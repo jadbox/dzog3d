@@ -326,8 +326,44 @@ struct PlanState {
 
 static PLAN: std::sync::Mutex<Option<PlanState>> = std::sync::Mutex::new(None);
 
+/// A body's palette is an observation of its own crop, so it is data like the
+/// form. The plan JSON may carry `palette` (radiance, as photographed); the
+/// engine converts it to albedo with the same radiance relation the fit uses.
+/// Without it the palette comes from the observed hologram, which is a room when
+/// the detector cropped a wall -- measured: a guard rendered 0.161/0.169/0.212
+/// against a source 0.533/0.388/0.263.
+static PLAN_PALETTE: std::sync::Mutex<Option<[f32; 15]>> = std::sync::Mutex::new(None);
+
 fn read_plan(path: &Path) -> Option<(crate::body::BodyPlan, Option<std::time::SystemTime>)> {
     let text = std::fs::read_to_string(path).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    if let Some(palette) = value.get("palette") {
+        let channel = |name: &str| -> Option<[f32; 3]> {
+            let array = palette.get(name)?.as_array()?;
+            Some([
+                array.first()?.as_f64()? as f32,
+                array.get(1)?.as_f64()? as f32,
+                array.get(2)?.as_f64()? as f32,
+            ])
+        };
+        if let (Some(skin), Some(dark), Some(bone), Some(armor), Some(eye)) = (
+            channel("skin"),
+            channel("dark"),
+            channel("bone"),
+            channel("armor"),
+            channel("eye"),
+        ) {
+            let mut flat = [0.0f32; 15];
+            flat[0..3].copy_from_slice(&skin);
+            flat[3..6].copy_from_slice(&dark);
+            flat[6..9].copy_from_slice(&bone);
+            flat[9..12].copy_from_slice(&armor);
+            flat[12..15].copy_from_slice(&eye);
+            if let Ok(mut slot) = PLAN_PALETTE.lock() {
+                *slot = Some(flat);
+            }
+        }
+    }
     let plan: crate::body::BodyPlan = match serde_json::from_str(&text) {
         Ok(plan) => plan,
         Err(error) => {
@@ -3297,6 +3333,16 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
             for value in channel.iter_mut() {
                 *value *= RADIANCE_TO_ALBEDO;
             }
+        }
+        // A palette the plan states is the observation of its own crop, so it
+        // replaces the hologram's (which is a wall when the crop went wrong).
+        if let Some(p) = PLAN_PALETTE.lock().ok().and_then(|slot| *slot) {
+            let albedo = |i: usize| [p[i] * RADIANCE_TO_ALBEDO, p[i + 1] * RADIANCE_TO_ALBEDO, p[i + 2] * RADIANCE_TO_ALBEDO];
+            spec.skin = albedo(0);
+            spec.dark = albedo(3);
+            spec.bone = albedo(6);
+            spec.armor = albedo(9);
+            spec.eye = albedo(12);
         }
         // Form is composed, not chosen. The anatomy is inference -- one view
         // cannot see depth, the far limbs, or what stands behind -- so the plan
