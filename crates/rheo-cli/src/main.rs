@@ -7457,15 +7457,12 @@ fn lift_actors(
         let body_width = 2.0 * support_distance * tan_h * width_frac as f32;
         let rotating = periodic && hit_spread <= (2.0 * body_width).max(0.05);
         const MIN_PARALLAX_PX: f32 = 6.0;
-        let translating = actor
-            .get("motion_class")
-            .and_then(|value| value.as_str())
-            .map(|value| value == "translation")
-            .unwrap_or(false);
         // The trajectory witness is data, not a label: run it whenever the
-        // support gives at least four samples, including a local plane (the
-        // discovery's motion class can miss a walk when the camera is panning).
-        let trajectory_rms = if translating || local_support.is_some() {
+        // support gives at least four samples. Gating it on the discovery's
+        // motion class silently skipped every track the discovery called Unknown
+        // -- which is most of them -- so the ride gate rejected bodies it had
+        // never measured. The class may say nothing; the pixels still can.
+        let trajectory_rms = if gate_hits.len() >= 4 {
             trajectory_rms_px(
                 &gate_hits,
                 &gate_times,

@@ -1,18 +1,3 @@
-## Level feel on the current build: the question decides, not the build
-
-`out/578` is the shipped walk, post-dating the display gain, the silhouette and the texel
-record. Two reads of the same frame, differing only in the question:
-
-> **Plain:** "does it read as a level from a Wolfenstein 3D style game?" -- **No.** "too
-> low-poly and cartoonish, lacking the iconic pixel-art textures ... more consistent with a
-> modern indie or early 3D engine game."
-
-> **Qualified:** "ignoring pixel art versus modern shading, does this read as a Wolfenstein 3D
-> style level?" -- **Yes.** Objects named: player, enemy, walls, floor, light source. Missing:
-> weapons, inventory HUD, more enemies, doors or secrets.
-
-So the earlier "Yes" was not a stale reading of a different build: the *same* frame answers both
-ways depending on whether the comparison includes 1992 pixel art. The qualified question is the
 one this project asks -- a remaster that keeps the level, not the raster -- and on that question
 the current build is confirmed.
 
@@ -948,3 +933,40 @@ All three agree on **material**; the bias the instrument names is **level**: our
 floor sits a little darker, our ceiling reads black where the source is dark grey.
 That is the class-level calibration, not the rule -- the rule put the right pattern
 on all three, and the palette/lighting term is the next measured adjustment.
+
+[showing lines 16-950 of 950; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_224b571af0015VVdAELS3Fm07V.out]
+## The body gate was blind, not wrong: Q1/Q2 residuals measured
+
+The lift's trajectory witness -- the check that a track moves like one rigid body in
+3-D -- was gated on the discovery's **motion class**:
+
+```
+let trajectory_rms = if translating || local_support.is_some() { ... } else { None };
+```
+
+Q1's and Q2's tracks are `Unknown` (the discovery cannot tell a walk from a pan at
+320x180), so the witness never ran, `trajectory_ok` was `false` for want of a
+measurement, and the ride gate rejected every track *untested*. The code's own
+comment already said the witness is "data, not a label".
+
+**Fix: run it whenever the support has four or more samples.** The class may say
+nothing; the pixels can. Consequence, measured on the same captures:
+
+| capture | before | after |
+| --- | --- | --- |
+| Q1 `q1walk_w15` | 17 tracks, 0 bodies, no residual | 17 tracks, **residuals 40.7 / 13.2 / 19.9 / 18.1 px** |
+| Q2 `q2_enemy` | 24 tracks, 0 bodies, no residual | 24 tracks, residual carried per track |
+
+So the gate was **blind** and is now **informative** -- and it still rejects these
+tracks, because their residuals are 10-40 px against a 2 px body gate. One Q2 track
+sits at 13.2 px with 26 local-support inliers, i.e. near the `near_body` band
+(12 px) but outside it.
+
+**What that means for the ten-game programme (priority a).** The body lift is not
+miscalibrated; the captures are: 36-60 frames at 320x180 and 4-6 fps give 5-9
+support hits and a 6-16 px parallax, and the trajectory residual follows. A second
+game needs either more samples (a longer, faster capture) or a tracker that holds a
+sub-2 px track over them. That is the input requirement, now quantified instead of
+guessed.
+
+Suites: 86 play, 19 + 5 CLI. No render change this pass.
