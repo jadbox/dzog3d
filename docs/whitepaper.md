@@ -1,25 +1,3 @@
-  the first wall. A session actor capsule spawns on the floor, moves under one
-  fixed clock with a third-person follow camera, and records to AV1/AAC. Five
-  objects carry `Toggle`/`Cycle`/`Pickup`/`Door` relations selected by
-  proximity + `E`, and a goal-seeking bot turns, walks and activates all five
-  under one clock. A pickup adds inventory, a door blocks passage until opened,
-  and combat adds enemy/actor health. A straight projectile fires on the same
-  clock (2 s life, 0.35 m hit radius, room-bound despawn); the bot holds range
-  and three hits defeat the enemy (`out/309_rheoplay_projectile.mp4`). A weapon
-  capsule extends from the hand and a muzzle flash appears for 0.18 s, driven
-  by the combat phase rather than a per-object timer; the melee swing is
-  `out/310_rheoplay_attack_anim.mp4`. A `Control` record carries continuous
-  forward, strafe and turn; `step_control` applies it, a radial deadzone maps
-  gamepad axes, and session mouse motion contributes yaw. Headless `--analog`
-  records a smooth 240-frame path (`out/311_rheoplay_analog.mp4`). A
-  distance-driven gait (1.4 m stride) supplies speed-scaled bob/sway and a
-  1.6 m first-person observer (`out/312_rheoplay_gait.mp4`). A generic
-  key→locked-door→enemy→exit mission completes under the bot in 420 frames,
-  8.65 m, HP 3/3, enemy 0/3 (`out/313_rheoplay_mission.mp4`); no Doom branch,
-  texture or sprite. A
-  tabular Q-learning policy over the same relations plus the enemy completes a
-  greedy episode in 241 steps (HP 2/3, 5/5, enemy 0) after 2,000 simulated
-  episodes; exploration-inclusive training win is 0.79 and a uniform-random
   control wins 0.12 at the same 280-step budget, so learning buys completion
   under a tight budget, not the only viable path. The S5 local-linear diagnostic remains p90 8.30%; the
   extrapolation-aware point model reaches **7.98%**, and the conformal
@@ -766,3 +744,35 @@ a different role, so each is a hard union and reads as equipment.
 
 The two compose: the plan is the generator's output, the shells are the form's
 distinctions, and the field draws both as one surface.
+
+[showing lines 23-768 of 768; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_224c5819c001uuXywSvVYW35iK.out]
+## A surface class carries its level at the appearance, not in the material record
+
+The room's visible colour was chased through three levers, each measured:
+
+| probe | moved |
+| --- | --- |
+| generated panel albedo (0.211 -> 0.369) | 0 px |
+| shell face albedo forced red | 0 px |
+| section material albedo forced red | 1,093 px |
+| the appearance result forced red | **362,913 px** (80,977 floor, 52,411 ceiling) |
+
+So the surface the eye sees is resolved at appearance_albedo -- after the page is
+sampled -- and not by the panel record, the shell, or the complex's section
+materials. A class law therefore belongs there: the source's floor is 2.6x its
+walls and its ceiling 1.3x (0.435 / 0.212 / 0.165), and the realised level of a
+horizontal face is that ratio against the render's own class level. Calibrated once
+on the render (floor x3.25, ceiling x1.60, display gain 2.33 -> 1.97):
+
+```
+mean 0.153 (0.99x)   contrast gap 0.005 (was 0.138)   distance 0.483 (was 0.576)
+```
+
+The gain is a calibration -- the ratio of the source's class level to the render's,
+measured on one bundle -- not a material constant. The hero pose still sits 15-25 %
+dark on the flat classes while the corpus matches, so the remaining term is
+per-pose exposure, and it is now separable from the class law.
+
+The two structural lessons: a class is a level as well as a hue, and the level is
+applied where the appearance is resolved -- a material record cannot carry it
+because the page has already replaced the record by then.
