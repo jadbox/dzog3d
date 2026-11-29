@@ -1137,11 +1137,16 @@ pub fn build(
     // only a ceiling above it. A room holds its standing observer, so the eye is
     // half the room: the measured ceiling sets the offset and the floor follows.
     let floor_observed = floor_y.is_some() || (cam_median - y0) > 0.25 * (y1 - y0);
-    let (height, eye_m) = if floor_observed {
-        (((y1 - y0) * scale).max(EYE_HEIGHT_M), (cam_median - y0) * scale)
+    // The observer idempotent: the gauge *is* the eye height, so the eye does not
+    // shrink when the floor is the cloud's own lower bound instead of a fitted
+    // plane. Measured on the UT99 dense seed: the span fallback set the scale from
+    // half the cloud while the offset still used the raw camera-to-bound distance,
+    // and the observer ended up at y 0.04 m -- a ground-level view of a room.
+    let eye_m = EYE_HEIGHT_M;
+    let height = if floor_observed {
+        ((y1 - y0) * scale).max(EYE_HEIGHT_M)
     } else {
-        let height = (EYE_HEIGHT_M + (y1 - cam_median) * scale).max(2.0 * EYE_HEIGHT_M);
-        (height, EYE_HEIGHT_M)
+        (EYE_HEIGHT_M + (y1 - cam_median) * scale).max(2.0 * EYE_HEIGHT_M)
     };
     // Floor at y = 0: a room is described from its floor, not the SfM origin.
     let room_min = [x0 * scale, 0.0, z0 * scale];
