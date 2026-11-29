@@ -1,38 +1,3 @@
-one this project asks -- a remaster that keeps the level, not the raster -- and on that question
-the current build is confirmed.
-
-What the model says is **missing** is concrete and worth taking: weapons (the held pistol is
-there, but it read the frame as having none), an inventory HUD, more than one enemy, and doors
-or secrets. Those are content, not rendering.
-
-## The pickup's identity is unresolved, and the model is not looking at the same object
-
-Three reads of f_0020's pickup: **"floor pickup (ammo)"**, **"looks like a chalice"**, and now
-**"a health item (a chalice or health pack)"**.
-
-The third read also estimates the object at **12-15 px tall** -- our measured box is **58 px**
-tall. A four-fold disagreement in the same frame means the model is not describing the object we
-cropped; it is describing something else on that floor, or averaging the scene.
-
-So the identity is **not resolvable from this footage with this instrument**: the sprite is
-~100 px wide in the source, the pickups differ from each other by a few dozen pixels, and the
-model's spatial grounding in a 960 x 450 frame is looser than the difference it is being asked
-to see.
-
-## What I need from you
-
-**One frame where a pickup is unmistakable** -- close to the camera, on open floor, not against a
-busy wall. With that, the chain that already works (crop -> page -> billboard -> measured support
--> silhouette -> taken) gives an object whose identity the model can name from its own pixels,
-and the last open question in the item closes.
-
-Everything else is measured: level feel (qualified), guard, weapon, courses, reflections, gate,
-pickup presence and removal, sprite texel scale, page texel scale.
-
-Suites: 301 field, 83 play, 19 + 5 CLI.
-
-[showing lines 50-1063 of 1063; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223da9a470011gvNE0Jf4DZ66i.out]
-## The scan for a nameable pickup found none (two passes, then the crops)
 
 A detector pass over all 72 frames with the weapon band excluded returned 473 candidates; the
 largest were 126 x 49, 53 x 103, 83 x 114, 65 x 120. Naming the four most plausible in one
@@ -970,3 +935,38 @@ sub-2 px track over them. That is the input requirement, now quantified instead 
 guessed.
 
 Suites: 86 play, 19 + 5 CLI. No render change this pass.
+
+[showing lines 36-972 of 972; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_224b9cb92001LtF36G1hAfT25J.out]
+## Two attempts, measured and reverted: the level bias is a loop, the room is not a field
+
+**The level bias is not a factor.** Measured on the whole bands, not crops: source
+floor 0.435 / ceiling 0.212, engine floor 0.141 / ceiling 0.110. The floor and
+ceiling shared one albedo (0.139) and one class level; the source's classes differ
+(floor 2.6x the walls, ceiling 1.3x).
+
+Two changes were built and measured:
+
+| attempt | floor | ceiling |
+| --- | --- | --- |
+| shared class level (shipped) | 0.141 | 0.110 |
+| class levels 2.6 / 1.3 | 0.561 | 0.482 |
+| calibrated 1.50 / 0.21 | 0.345 | 0.286 |
+| calibrated 2.50 / 0.11 | 0.537 | 0.463 |
+
+The last step went *backwards*: the horizontal class albedo feeds the palette fit
+("floor albedo 0.47 -> 1.05"), the palette feeds the class factor, and the pair
+oscillates. **Reverted** -- a fix that is not stable is not landed.
+
+The correct shape is now clear: the class's reflectance must come from the
+**source's own regions**, measured in `scene from-evidence` (which has the frames)
+and carried in the seed as data (`class_levels`), so the class level no longer
+multiplies a fitted palette. That removes the loop by construction.
+
+**The room has no field to trace.** The renderer's `field_index` is a lookup grid
+(point -> chart), not geometry; there is no field march in the primary path. Tracing
+the observed room as a field means voxelising it into an occupancy/SDF grid,
+adding `trace_field`, and carrying the page's UV in the cell so the brick survives
+-- a new renderer feature, not a hook-up. It was not attempted this pass.
+
+Gate after the revert: PASS, mean 0.150 (1.01x), contrast gap 0.138, distance 0.576.
+Suites: 86 play, 19 + 5 CLI. Tree clean.
