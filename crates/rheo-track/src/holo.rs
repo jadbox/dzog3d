@@ -21,6 +21,7 @@
 use std::path::{Path, PathBuf};
 
 use image::imageops::FilterType;
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::{global_motion, solve_global};
@@ -299,15 +300,23 @@ pub fn discover_frames(paths: &[PathBuf], options: HoloOptions) -> Result<HoloRe
     if paths.len() < 2 {
         return Err("holo: at least two frames are required".into());
     }
-    let mut frames = Vec::with_capacity(paths.len());
-    for path in paths {
-        let image = image::open(path)
-            .map_err(|error| format!("{}: {error}", path.display()))?
-            .to_rgb8();
-        let small =
-            image::imageops::resize(&image, options.width, options.height, FilterType::Triangle);
-        frames.push(small);
-    }
+    // Frames are independent: decode and downscale in parallel. A 1080p
+    // capture is dominated by PNG decode, and a serial decode is what made a
+    // 16 s clip cost minutes of observation.
+    let frames: Vec<image::RgbImage> = paths
+        .par_iter()
+        .map(|path| {
+            let image = image::open(path)
+                .map_err(|error| format!("{}: {error}", path.display()))?
+                .to_rgb8();
+            Ok(image::imageops::resize(
+                &image,
+                options.width,
+                options.height,
+                FilterType::Triangle,
+            ))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     Ok(discover_rgb(&frames, options))
 }
 
@@ -333,16 +342,15 @@ pub fn discover_rgb(frames: &[image::RgbImage], options: HoloOptions) -> HoloRep
     }
     let width = frames[0].width() as usize;
     let height = frames[0].height() as usize;
-    let lumas: Vec<Vec<u8>> = frames.iter().map(rgb_to_luma).collect();
+    let lumas: Vec<Vec<u8>> = frames.par_iter().map(rgb_to_luma).collect();
 
     // 1. Estimate global camera motion per consecutive frame pair.
-    let mut camera_models = Vec::with_capacity(n - 1);
-    let mut camera_speeds = Vec::with_capacity(n - 1);
-    for t in 0..n - 1 {
-        let (model, mean_speed) = estimate_camera_model(&lumas[t], &lumas[t + 1], width, height);
-        camera_models.push(model);
-        camera_speeds.push(mean_speed);
-    }
+    let estimated: Vec<([f32; 12], f32)> = (0..n - 1)
+        .into_par_iter()
+        .map(|t| estimate_camera_model(&lumas[t], &lumas[t + 1], width, height))
+        .collect();
+    let (camera_models, camera_speeds): (Vec<[f32; 12]>, Vec<f32>) =
+        estimated.into_iter().unzip();
 
     // 2. Screen-locked observer mask (HUD, pillarbox borders, static overlays).
     let internal_hud = detect_hud_mask(frames, &camera_speeds, width, height);
@@ -420,55 +428,63 @@ pub fn discover_rgb(frames: &[image::RgbImage], options: HoloOptions) -> HoloRep
     //    (A) camera-compensated dynamic residual (movers, backlit silhouettes, VFX)
     //    (B) local spatial distinction (grounded items & stationary props)
     let grid = options.grid();
-    let mut all_obs: Vec<Vec<Observation>> = vec![Vec::new(); n];
-    for t in 0..n - 1 {
-        // The candidate extraction is local: mask this frame's own silhouette,
-        // not the union over the capture (a union can mask pixels that were only
-        // locally still in some unrelated pair).
-        let mut frame_mask = internal_hud.clone();
-        if let Some(viewmodel) = viewmodel.as_ref() {
-            for (masked, locked) in frame_mask.iter_mut().zip(viewmodel) {
-                *masked |= *locked;
-            }
-        }
-        if let Some(per_frame) = observer_frames.as_ref() {
-            if let Some(local) = per_frame.get(t + 1).or_else(|| per_frame.get(t)) {
-                for (masked, locked) in frame_mask.iter_mut().zip(local) {
+    // A pair's candidates depend only on that pair, so the pass is frame-parallel
+    // and order-preserving: the association step still sees frames in order.
+    let extracted: Vec<(usize, Vec<Observation>)> = (0..n - 1)
+        .into_par_iter()
+        .map(|t| {
+            // The candidate extraction is local: mask this frame's own silhouette,
+            // not the union over the capture (a union can mask pixels that were only
+            // locally still in some unrelated pair).
+            let mut frame_mask = internal_hud.clone();
+            if let Some(viewmodel) = viewmodel.as_ref() {
+                for (masked, locked) in frame_mask.iter_mut().zip(viewmodel) {
                     *masked |= *locked;
                 }
             }
-        }
-        let dyn_obs = extract_dynamic_candidates(
-            &frames[t],
-            &frames[t + 1],
-            &camera_models[t],
-            &frame_mask,
-            width,
-            height,
-            t + 1,
-            grid,
-        );
-        let sal_obs = extract_salient_candidates(
-            &frames[t + 1],
-            &camera_models[t],
-            &frame_mask,
-            width,
-            height,
-            t + 1,
-            grid,
-        );
-        // Merge: if a salient box overlaps a dynamic box strongly, keep the dynamic
-        // observation (richer process signal); otherwise keep both so static items survive.
-        let mut merged = dyn_obs;
-        for candidate in sal_obs {
-            let duplicate = merged
-                .iter()
-                .any(|existing| bbox_iou(existing.bbox, candidate.bbox) > 0.35);
-            if !duplicate {
-                merged.push(candidate);
+            if let Some(per_frame) = observer_frames.as_ref() {
+                if let Some(local) = per_frame.get(t + 1).or_else(|| per_frame.get(t)) {
+                    for (masked, locked) in frame_mask.iter_mut().zip(local) {
+                        *masked |= *locked;
+                    }
+                }
             }
-        }
-        all_obs[t + 1] = merged;
+            let dyn_obs = extract_dynamic_candidates(
+                &frames[t],
+                &frames[t + 1],
+                &camera_models[t],
+                &frame_mask,
+                width,
+                height,
+                t + 1,
+                grid,
+            );
+            let sal_obs = extract_salient_candidates(
+                &frames[t + 1],
+                &camera_models[t],
+                &frame_mask,
+                width,
+                height,
+                t + 1,
+                grid,
+            );
+            // Merge: if a salient box overlaps a dynamic box strongly, keep the dynamic
+            // observation (richer process signal); otherwise keep both so static items survive.
+            let mut merged = dyn_obs;
+            for candidate in sal_obs {
+                let duplicate = merged
+                    .iter()
+                    .any(|existing| bbox_iou(existing.bbox, candidate.bbox) > 0.35);
+                if !duplicate {
+                    merged.push(candidate);
+                }
+            }
+            (t + 1, merged)
+        })
+        .collect();
+    let mut all_obs: Vec<Vec<Observation>> = vec![Vec::new(); n];
+    for (frame, observations) in extracted {
+        all_obs[frame] = observations;
     }
 
     // 4. Temporal association with camera-flow prediction and colour similarity.
@@ -477,9 +493,11 @@ pub fn discover_rgb(frames: &[image::RgbImage], options: HoloOptions) -> HoloRep
     // still has a trajectory. Carried samples are labelled and never contribute
     // to the consensus shape.
     // extension is opt-in for now (see extend_track)
-    for track in raw_tracks.iter_mut() {
-        extend_track(track, &lumas, width, height);
-    }
+    // Each track owns its samples and only reads the luma field, so the
+    // extension is track-parallel. It is the dominant pass on long captures.
+    raw_tracks
+        .par_iter_mut()
+        .for_each(|track| extend_track(track, &lumas, width, height));
 
     // 5. Process-first classification and consensus hologram extraction.
     let frame_area = (width * height) as f32;
@@ -2174,6 +2192,25 @@ fn extend_track(track: &mut RawTrack, lumas: &[Vec<u8>], width: usize, height: u
         return;
     }
     let template = latest;
+    // Score the template against a rectangle in place. The search below visits
+    // ~(2*gate+1)^2 offsets per frame; allocating a patch for each one was the
+    // measured bottleneck (76 % of a capture's analysis time).
+    let score_at = |frame: usize, bbox: [usize; 4]| -> Option<f32> {
+        let row = lumas.get(frame)?;
+        let [x0, y0, x1, y1] = bbox;
+        if x1 <= x0 || y1 <= y0 || x1 > width || y1 > height {
+            return None;
+        }
+        let mut sum = 0.0f32;
+        let mut index = 0usize;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                sum += (template[index] - row[y * width + x] as f32 / 255.0).abs();
+                index += 1;
+            }
+        }
+        Some(1.0 - sum / template.len() as f32)
+    };
     let gate = size[0].max(size[1]).max(4);
     let mut current = last_two[1].clone();
     let limit = (lumas.len().saturating_sub(1)).min(current.frame + 2 * observed.len());
@@ -2197,10 +2234,9 @@ fn extend_track(track: &mut RawTrack, lumas: &[Vec<u8>], width: usize, height: u
                     origin[0].saturating_sub(size[0] / 2) + size[0],
                     origin[1].saturating_sub(size[1] / 2) + size[1],
                 ];
-                let Some(candidate) = patch(frame, bbox) else {
+                let Some(value) = score_at(frame, bbox) else {
                     continue;
                 };
-                let value = score(&template, &candidate);
                 scores.push(value);
                 if best.is_none_or(|(b, _)| value > b) {
                     best = Some((value, bbox));

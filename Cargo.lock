@@ -5761,6 +5761,7 @@ name = "rheo-track"
 version = "0.2.0"
 dependencies = [
  "image",
+ "rayon",
  "rheo-motion",
  "serde",
  "serde_json",

@@ -9,6 +9,7 @@ description = "Block-matching video tracker with camera-motion compensation for 
 
 [dependencies]
 image.workspace = true
+rayon = "1"
 rheo-motion = { path = "../rheo-motion" }
 serde.workspace = true
 serde_json.workspace = true
