@@ -1,45 +1,3 @@
-A sheet that normalises scale is needed before that question is put to the model -- otherwise it
-is answering about my layout.
-
-## The object's identity is now uncertain, honestly
-
-Two reads of the same f_0020 sprite: earlier *"floor pickup (ammo)"*, now *"looks like a chalice"*.
-Both are the model's guess at 96 x 58 px of a 1992 pickup. What the record can say is that it is a
-small saturated floor sprite of the source's own pixels, measured at 4.65 m, drawn at
-0.938 x 0.563 m, seen growing and then taken. Its *name* is not resolved by this footage.
-
-[showing lines 53-1054 of 1054; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223c400c5001oFZbJ1wZgPsooW.out]
-## The display stage is found, the gain is in encoded space, and the level is fixed
-
-`fxaa.wgsl` is the display pass -- *"glare composite, one filmic curve, and compact FXAA"* --
-and it is the **only** pass that runs on this path (the LDR FXAA pass is skipped; instrumented).
-Its gain first went before the curve, then before the sRGB encode, and neither moved the contrast
-ratio correctly. The working form encodes, scales, and decodes, so the hardware's encode returns
-exactly `encoded x gain`:
-
-```wgsl
-let encoded = clamp(srgb_encode(tonemap(rgb + glow)) * gain, 0.0, 1.0);
-return vec4<f32>(srgb_decode(encoded), 1.0);
-```
-
-**Measured on the frontier, shipped value 2.45:**
-
-| gain | mean | ratio to source | contrast gap |
-| --- | --- | --- | --- |
-| 1.00 | 0.055 | 2.73 | 0.103 |
-| **2.45** | **0.136** | **1.11** | **0.119** |
-| 2.60 | 0.144 | 1.05 | 0.122 |
-| 2.76 | 0.153 | 0.99 | 0.125 |
-
-So the level goes from **2.73x dark to 1.11x** while the contrast gap stays inside 0.12. Reaching
-the source's mean exactly costs the band, and that is the tonemap's compression at the top end,
-not a scaling error.
-
-**And the baked path was verified, not assumed** -- the value in the bundle had no effect at
-first, because `display_gain` was added to `RoomOptions` but the scene parser never read it. That
-is the *third* time this family has bitten (ambient multiplier, unset env, missing parse). With
-the parser taught the field, the baked bundle reproduces the env result exactly: mean 0.136,
-gap 0.119, gate PASS.
 
 ## A real regression, and a claim of mine that was wrong
 
@@ -1001,3 +959,34 @@ is now: edit JSON, see the frame.
 
 Gate PASS, mean 0.150 (1.01x), contrast gap 0.143, distance 0.580. Suites: 86 play,
 19 + 5 CLI. Artifacts: `out/594_wolf3d_remaster_rifle.png`.
+
+[showing lines 43-1003 of 1003; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_2249c80e2001FVWKcMSs5hWfLA.out]
+## Cloth folds as data: visible, and still not cloth
+
+Folds were added the way the plan demands -- **as data**, through the online loop:
+`scripts/plan_folds.py` finds the tunic (the widest cloth shell on the body's axis)
+and hangs irregular capsules on its surface (2-5 cm proud, 10-25 cm long, leaning,
+with compression creases at the waist). Twelve variants were tried through the 1 s
+loop, no compiler.
+
+| variant | what the VLM said |
+| --- | --- |
+| 12 uniform folds | "clay or plastic -- smooth, molded" |
+| 8 irregular folds | "clay or plastic" |
+| 24 / 36 dense folds | fluting: a ribbed skirt |
+| 28 leaning folds + creases | "clay/plastic ... visible seams and molded details" |
+
+The folds are *there* -- the last read names "seams and molded details" -- and the
+material verdict does not move. **The bottleneck is not fold geometry at this
+distance; it is the fabric's own response** (albedo/roughness/normal at the 1-10 mm
+scale, i.e. a texture), which the body has none of: the field carries one albedo per
+role and a normal perturbation that averages away at 2 m. That is the "textures"
+half of the objective, and it is now the single measured gap on characters.
+
+Two things are now cheap and proven: a new garment idea costs **1 s** to see, and a
+fold script is the whole "generator" -- no rebuild, no restart. What is missing is a
+texture to put *on* the folds.
+
+Gate PASS, mean 0.150 (1.01x), contrast gap 0.143, distance 0.580. Suites: 86 play,
+19 + 5 CLI. Artifacts: `out/595_wolf3d_cloth_folds.png`,
+`scripts/plan_folds.py`.
