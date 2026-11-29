@@ -1,37 +1,3 @@
-
-Artifact for the owner: `out/579_pickup_candidates.png`, both candidates at 6x with their
-measurements, so the next frame can be compared like for like.
-
-Suites unchanged: 301 field, 83 play, 19 + 5 CLI.
-
-[showing lines 49-1054 of 1054; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223de7617001Ap26EPfXEA268l.out]
-## Content the model named missing, added without new footage (measured)
-
-The VLM's own list was: weapons visible, an inventory HUD, more than one enemy, doors or
-secrets. Two of those are now in, and both were checked by the model reading the frame back:
-
-**A second enemy.** A second creature seed at 6.5 m with a 1.6 m lateral offset, same measured
-support law, same dressed body. `out/580_wolf3d_two_guards.mp4`.
-
-**An inventory slot.** The status bar carried `NONE` where a carried thing should be; it now
-carries a count. The model read the bar back verbatim:
-
-> **HP 3/3   ENEMY 3/3   AMMO 0   ITEMS 0   NONE   FREE   1.9m**
-
-and counted the room independently:
-
-> (2) **Two humanoid enemies are visible** -- one large, central figure, and a smaller one to the
-> right.
-
-So the HUD is legible to the instrument that judges the frame, and the enemy count is a fact the
-model can see rather than one the engine asserts.
-
-**Not done: the door relation.** The generated world has doorway *openings* (four portals, brick
-framed) but no door leaf to open, so a `Door` interactable has nothing to act on. That is a
-generator relation, not a HUD or a count, and it is the next content item.
-
-**Also not done, and not claimed:** the qualified level-feel read on this build was cut off by
-the model before its first line, so the standing `Yes` remains the one on `out/578`. I am not
 treating a truncated answer as a confirmation.
 
 Suites: 83 play, 19 + 5 CLI.
@@ -966,3 +932,34 @@ albedo and its per-face class), not on the panels.
 
 Reverted: an unmeasured change is not a fix. Gate PASS, mean 0.150 (1.01x), contrast
 gap 0.138, distance 0.576. Suites: 86 play, 19 + 5 CLI. Tree clean.
+
+[showing lines 35-968 of 968; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_224be0f7b001L8PsudekkXb192.out]
+## Two more measured negatives: the level's colour is baked deeper, and a third capture refuses a body
+
+**The level's colour lever is not any of the three tried.** In order:
+
+1. the generated panel albedo (tripled: bundle 0.211 -> 0.369) -- render unchanged;
+2. the field program's floor/ceiling albedo (doubled behind a flag) -- the generated
+   panels stayed 0.211 because the CLI's horizontal-class block rewrites them;
+3. the CLI class block itself -- already tried in the previous pass, render unchanged.
+
+So the colour the eye sees on the floor and ceiling is neither the panel record nor
+the field program's class albedos: it is baked inside the field complex at play time.
+The next probe has to go into that bake (the complex's section albedo -> field
+storage), not the generator's outputs. That is a GPU-side investigation, and I
+stopped rather than guess a fourth time.
+
+**A third capture fails the same gate.** Q2 `q2nr_w40`: 60 frames, 8 creatures,
+`24 discovered tracks: 0 3-D-consistent bodies, 24 fragments`, and its evidence is
+degenerate -- 41 cameras and 1018 points reconstruct a room 0.8 x 0.8 m. Q1 and
+Q2 `q2_enemy` failed the same way. Three 3-D captures, zero liftable bodies: the
+Wolf3D actor remains the only one, and it was hand-built from crops.
+
+So the ten-game priority's blocker is the input corpus: the available captures are
+320x180, 30 fps windows whose tracks hold 10-40 px residuals and whose rooms
+reconstruct at sub-metre scale. A capture with a translating observer, a textured
+floor and a body over 1-2 m is what the lift needs; no tuning of the 2 px gate will
+substitute for it.
+
+Gate PASS, mean 0.150 (1.01x), contrast gap 0.138, distance 0.576. Suites: 86 play,
+19 + 5 CLI. Tree clean.
