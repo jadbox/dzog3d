@@ -112,9 +112,13 @@ it stays up to date on pure system design.
 > against the source or a measured gate.
 
 > **Iteration hygiene.** Commit a green baseline before a risky refactor, so
-> one `git checkout -- <paths>` restores a known state. After editing the
-> shader, rebuild **every** binary that embeds it (`demo3d`, `rheo-breakout`);
-> a stale binary silently recompiles the old shader and wastes a cold run. Use
+> one `git checkout -- <paths>` restores a known state. A shader is data: run
+> the player with `RHEO_SHADER_DIR=crates/rheo-dzog-render/src` and a WGSL edit
+> costs a restart (measured 4 s), not a rebuild. Without it the embedded source
+> is the truth and every embedding binary must be rebuilt. Builds are
+> incremental: 3 s for a shader edit, 1 s for a Rust edit. sccache is **not** a
+> rustc wrapper — a wedged server answered `UnsupportedCompiler`, silently made
+> every build cold, and that is what pushed builds past 5 min. Use
 > `scripts/qa-fast.sh` for the warm gate loop; reserve the full test suite,
 > `--e1`, and cold probes for a gate.
 >

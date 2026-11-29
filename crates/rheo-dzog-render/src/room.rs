@@ -31,6 +31,24 @@ pub const BLOOM_SHADER: &str = include_str!("bloom.wgsl");
 pub const TAA_SHADER: &str = include_str!("taa.wgsl");
 pub const FXAA_LDR_SHADER: &str = include_str!("fxaa_ldr.wgsl");
 pub const GI_CASCADE_SHADER: &str = include_str!("gi_cascade.wgsl");
+/// A shader is data. `RHEO_SHADER_DIR` points the renderer at a WGSL directory
+/// on disk so a shader edit costs a restart, not a rebuild of this crate and of
+/// every binary that embeds it. Without the variable the embedded source is the
+/// truth.
+fn shader_text(file: &str, embedded: &'static str) -> std::borrow::Cow<'static, str> {
+    let Some(dir) = std::env::var_os("RHEO_SHADER_DIR") else {
+        return std::borrow::Cow::Borrowed(embedded);
+    };
+    let path = std::path::Path::new(&dir).join(file);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => std::borrow::Cow::Owned(text),
+        Err(error) => {
+            eprintln!("shader override {}: {error}", path.display());
+            std::borrow::Cow::Borrowed(embedded)
+        }
+    }
+}
+
 // One active-set light pool. Scenes may declare more; the frame selects the
 // most important lights and labels the remainder `Stale`. This is streaming
 // capacity, not a scene cap.
@@ -4816,7 +4834,8 @@ impl RoomRenderer {
         if local_dims.contains(&0) || local_dims.iter().any(|size| *size > 64) {
             return Err("local scatter dims must be in 1..=64".into());
         }
-        let visibility_source = visibility_shader_source(SHADER);
+        let shader = shader_text("room.wgsl", SHADER);
+        let visibility_source = visibility_shader_source(shader.as_ref());
         if std::env::var("DZOG_PIPELINE_TIME").is_ok() {
             eprintln!("visibility shader {} bytes", visibility_source.len());
         }
@@ -4825,7 +4844,7 @@ impl RoomRenderer {
             source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(visibility_source)),
         });
         let diagnostic_module = if diagnostic_pipelines || debug_pipelines {
-            let diagnostic_source = diagnostic_shader_source(SHADER);
+            let diagnostic_source = diagnostic_shader_source(shader.as_ref());
             if std::env::var("DZOG_PIPELINE_TIME").is_ok() {
                 eprintln!("diagnostic shader {} bytes", diagnostic_source.len());
             }
@@ -4836,11 +4855,11 @@ impl RoomRenderer {
         } else {
             None
         };
-        let resolve_source = resolve_shader_source(SHADER);
+        let resolve_source = resolve_shader_source(shader.as_ref());
         if std::env::var("DZOG_PIPELINE_TIME").is_ok() {
             eprintln!(
                 "room shader {} bytes, resolve {} bytes",
-                SHADER.len(),
+                shader.len(),
                 resolve_source.len()
             );
         }
@@ -4848,7 +4867,7 @@ impl RoomRenderer {
             label: Some("dzog room resolve shader"),
             source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(resolve_source)),
         });
-        let transport_source = transport_shader_source(SHADER);
+        let transport_source = transport_shader_source(shader.as_ref());
         if std::env::var("DZOG_PIPELINE_TIME").is_ok() {
             eprintln!("transport shader {} bytes", transport_source.len());
         }
@@ -5343,7 +5362,7 @@ impl RoomRenderer {
         });
         let observed_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("dzog room observed visibility"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("room_observed.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(shader_text("room_observed.wgsl", include_str!("room_observed.wgsl"))),
         });
         let shadow_pipeline = timed_compute(
             &device,
@@ -6215,7 +6234,7 @@ impl RoomRenderer {
         });
         let gi_cascade_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("dzog room gi cascade shader"),
-            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(GI_CASCADE_SHADER)),
+            source: wgpu::ShaderSource::Wgsl(shader_text("gi_cascade.wgsl", GI_CASCADE_SHADER)),
         });
         let gi_cascade_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -6415,7 +6434,7 @@ impl RoomRenderer {
         });
         let fxaa_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("dzog room fxaa shader"),
-            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(FXAA_SHADER)),
+            source: wgpu::ShaderSource::Wgsl(shader_text("fxaa.wgsl", FXAA_SHADER)),
         });
         let fxaa_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("dzog room fxaa pipeline layout"),
@@ -6499,7 +6518,7 @@ impl RoomRenderer {
         });
         let bloom_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("dzog room bloom shader"),
-            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(BLOOM_SHADER)),
+            source: wgpu::ShaderSource::Wgsl(shader_text("bloom.wgsl", BLOOM_SHADER)),
         });
         let bloom_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -6634,7 +6653,7 @@ impl RoomRenderer {
         });
         let taa_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("dzog room taa shader"),
-            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(TAA_SHADER)),
+            source: wgpu::ShaderSource::Wgsl(shader_text("taa.wgsl", TAA_SHADER)),
         });
         let taa_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("dzog room taa pipeline layout"),
@@ -6718,7 +6737,7 @@ impl RoomRenderer {
         });
         let ldr_fxaa_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("dzog room ldr fxaa shader"),
-            source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(FXAA_LDR_SHADER)),
+            source: wgpu::ShaderSource::Wgsl(shader_text("fxaa_ldr.wgsl", FXAA_LDR_SHADER)),
         });
         let ldr_fxaa_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -11916,7 +11935,7 @@ impl RoomRenderer {
             });
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("dzog billboard shader"),
-                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(BILLBOARD_SHADER)),
+                source: wgpu::ShaderSource::Wgsl(shader_text("billboard.wgsl", BILLBOARD_SHADER)),
             });
             let pipeline_layout =
                 device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -13688,7 +13707,8 @@ impl RoomRenderer {
                             &self.resolve_module
                         } else {
                         self.secondary_module.get_or_insert_with(|| {
-                            let source = secondary_shader_source(SHADER);
+                            let shader = shader_text("room.wgsl", SHADER);
+                            let source = secondary_shader_source(shader.as_ref());
                             if std::env::var("DZOG_PIPELINE_TIME").is_ok() {
                                 eprintln!("secondary shader {} bytes", source.len());
                             }
