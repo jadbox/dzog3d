@@ -1,44 +1,3 @@
-it belongs to the same foundation as the online generators -- a simulation that cannot keep its
-own clock will not survive ten games.
-
-Suites: 301 field, 83 play.
-
-[showing lines 56-1058 of 1058; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223d2d7e0001l9yF4su8bI4g4l.out]
-## The step budget: one step at 1/60 (measured)
-
-The fixed step was 1/120 s (8.33 ms) while a field step measured **8.5-15 ms**. A clock that asks
-for more CPU than a second contains cannot be kept: the loop ran 2-3 steps per frame, and the
-accumulator clamped and discarded the rest (`dropped` 1 -> 88).
-
-The step is now 1/60 with catch-up capped at one step -- a clock the machine can keep:
-
-| | before | after |
-| --- | --- | --- |
-| steps/frame | 2-3 | **1** |
-| dropped by the same wall time | 88 at frame 2 220 | **8 at frame 3 480** |
-| frames in 50 s | ~2 220 | **~3 480** |
-
-`step_ms` also collapsed to ~0.01 ms on most frames, which says the heavy work moved out of the
-step path entirely: the frame is now prepare ~3.4-4.5 ms, upload ~1.7-2.0, render 1.6-6.4.
-
-That is the engine defect the user felt as sluggishness, fixed at its cause -- a fixed step that
-the frame could not afford -- rather than by trimming render work that was never the cost.
-
-## The silhouette, verified by presence (and the size question retired)
-
-After the page-quad fix, the pickup was re-recorded (`out/577`) and read on a sheet with an
-identical window and magnification:
-
-> (1) **Yes, Yes, Yes**   (2) largest in Frame 1
-
-Presence is confirmed in all three frames -- the sprite is drawn, as a masked silhouette.
-
-The size judgement is **not** usable and is retired for this object: three attempts, every one
-naming the first frame the largest, against a measured box that grows
-**28 x 12 -> 40 x 28 -> 54 x 32 px**. The measurement is the evidence; the model is not asked
-this question again for a sprite this small.
-
-Suites: 301 field, 83 play.
 
 [showing lines 33-1040 of 1040; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223d53c4a0014zij3RZyWwAgD7.out]
 ## World scale: measured, recorded, and it corrects a premise
@@ -976,3 +935,45 @@ guard's muzzle emits; the plan round trip still passes.
 
 Gate PASS, mean 0.150 (1.01x), contrast gap 0.142, distance 0.580. Suites: 86 play,
 19 + 5 CLI. Tools: `scripts/vlm_baseline.py`.
+
+[showing lines 42-978 of 978; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_224b1bf39002B8MIIt7VSKgd2M.out]
+## One material rule for room, body and weapon; and the lift refuses two games
+
+**The room now obeys the same rule as the bodies and the weapon.**
+`material_micro(p, family, base)` is one function: it band-limits by the camera's
+pixel angle, and selects the pattern from the material record -- 0 stone (fine
+grain inside the page's own bands), 1 cloth (warp/weft over a drape), 2 metal
+(brush). Bodies pass the family their optics select; the observed room passes the
+family its synth material selects; the weapon is a body, so it already did. One
+surface law, three records.
+
+Measured: the room's surfaces move **136 px** when the rule is added -- small, and
+correctly so: at 2-10 m the 3 mm grain is below the pixel and fades to its mean. The
+rule is in the shader and reaches the frame; it does not alias.
+
+Baseline on a brick crop, same prompt both sides:
+
+| | |
+| --- | --- |
+| source | "deep, saturated blue with a textured, block-like pattern" |
+| engine | "textured, staggered brick pattern in a palette of deep blues, grays, and blacks" |
+
+Agreement on the pattern and the hue; the difference the instrument names is
+**saturation** (ours greyer), which is a palette/lighting term, not a rule term.
+
+**The body lift refuses both second games.** With discovery reports built from
+their own frames:
+
+```
+Q1  q1walk_w15   36 frames, 4 creatures  -> 17 tracks, 0 bodies, 17 fragments
+Q2  q2_enemy     60 frames, 7 creatures  -> 24 tracks, 0 bodies, 24 fragments
+```
+
+The pipeline runs source-agnostically and finds the creatures; the *lift* -- the
+floor/parallax test that turns a track into a body -- rejects every one. This is not
+a plan or palette problem and not specific to Wolf3D: it is the gate that the
+ten-game programme depends on, and it is now the single measured blocker for
+observed actors beyond game one.
+
+Gate PASS, mean 0.150 (1.01x), contrast gap 0.138, distance 0.576. Suites: 86 play,
+19 + 5 CLI. Artifact: `out/599_wolf3d_one_rule.png`.

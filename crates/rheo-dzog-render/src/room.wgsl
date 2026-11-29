@@ -954,20 +954,11 @@ fn holon_field_material(p: vec3<f32>, base: u32, count: u32) -> HolonMaterial {
     // footprint, so a 9 mm thread is drawn where the eye can resolve it and fades
     // to its mean where it cannot. Scale without a mip chain, aliasing without a
     // blur: one field, many resolutions.
-    if (mat.metallic < 0.12 && mat.roughness > 0.55) {
-        // The footprint of one pixel at this distance, from the camera's own
-        // angle -- no derivatives, so the same field can be evaluated in any
-        // stage (shadow, GI, primary).
-        let fp = length(p - camera.position_time.xyz)
-            * 2.0 * camera.forward_tan.w / max(camera.resolution.y, 1.0);
-        let resolved = 1.0 - smoothstep(0.0035, 0.011, fp);
-        let warp = sin(p.y * 720.0) * sin(p.x * 720.0);
-        let weft = sin((p.x + p.z) * 520.0);
-        let drape = sin(p.y * 27.0 + p.z * 8.0) * sin(p.x * 23.0 + p.z * 6.0);
-        let thread = mix(0.0, 0.5 * (warp + weft), resolved);
-        let shade = 1.0 + 0.30 * thread + 0.18 * drape;
-        mat.albedo = clamp(mat.albedo * shade, vec3<f32>(0.0), vec3<f32>(1.0));
-        mat.roughness = clamp(mat.roughness + 0.16 * thread, 0.05, 1.0);
+    // The same rule the room uses, with the class the part's optics select.
+    let family = select(select(1u, 2u, mat.metallic > 0.60), 0u, mat.metallic < 0.12 && mat.roughness < 0.55);
+    mat.albedo = material_micro(p, family, mat.albedo);
+    if (family == 1u) {
+        mat.roughness = clamp(mat.roughness + 0.10, 0.05, 1.0);
     }
     // Enfolded micro-tonal variation coupled to the same 3-D gyroid relief
     // field: ridges catch slightly more light, troughs hold grime/shadow.
@@ -4513,6 +4504,13 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
             camera.sky_zenith.w >= 0.5,
         );
         albedo = appearance.rgb;
+        // The room obeys the same material rule as the bodies and the weapon,
+        // with the class its own material record selects: a metal fitting is
+        // brushed, stone is grained, and the page keeps its bands.
+        let level_slot = material_slot(hit.synth);
+        let level_mat = synth_materials[level_slot];
+        let level_metal = clamp(level_mat.medium.w, 0.0, 1.0);
+        albedo = material_micro(hit.p, select(0u, 2u, level_metal > 0.6), albedo);
         observed_light = appearance.a > 0.5;
         if (hit.water > 0.5) {
             albedo = mix(albedo, vec3<f32>(0.03, 0.10, 0.14), 0.55);
@@ -4650,6 +4648,32 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
     return split;
 }
 
+/// One band-limit and one material rule for every surface in the frame.
+///
+/// `class` comes from the material record the surface carries -- 0 stone/brick,
+/// 1 cloth, 2 metal -- so the room, the enemy and the weapon are shaded by the
+/// same law. The pattern appears only where a pixel can resolve it: at distance
+/// it fades to its mean, which is a mip chain obtained without one and without
+/// derivatives, so the shadow and GI stages evaluate the same field.
+fn material_micro(p: vec3<f32>, family: u32, base: vec3<f32>) -> vec3<f32> {
+    let fp = length(p - camera.position_time.xyz)
+        * 2.0 * camera.forward_tan.w / max(camera.resolution.y, 1.0);
+    let resolved = 1.0 - smoothstep(0.0035, 0.011, fp);
+    var shade = 1.0;
+    if (family == 1u) {
+        let warp = sin(p.y * 720.0) * sin(p.x * 720.0);
+        let weft = sin((p.x + p.z) * 520.0);
+        let drape = sin(p.y * 27.0 + p.z * 8.0) * sin(p.x * 23.0 + p.z * 6.0);
+        shade = 1.0 + 0.15 * resolved * (warp + weft) + 0.18 * drape;
+    } else if (family == 2u) {
+        let brush = value_noise2(vec2<f32>(p.x * 40.0, p.z * 700.0));
+        shade = 1.0 + 0.07 * (brush - 0.5);
+    } else {
+        let grain = value_noise2(p.xz * 320.0 + p.y * 120.0);
+        shade = 1.0 + 0.10 * resolved * (grain - 0.5);
+    }
+    return clamp(base * shade, vec3<f32>(0.0), vec3<f32>(1.0));
+}
 fn surface_split(hit: Hit, rd: vec3<f32>) -> Shade {
     return surface_split_mode(hit, rd, false);
 }
