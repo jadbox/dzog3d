@@ -1,40 +1,3 @@
-
-## A real regression, and a claim of mine that was wrong
-
-Making items billboards removed their capsule -- which was also the **interaction support**. The
-session then fell back to the generic interactables and the bot walked to a station 18 m away. My
-earlier record said the pickup was "visible and then gone after the interaction": it was not
-taken at all. The sprite simply left the frame as the bot walked off.
-
-Fixed in two parts:
-
-- a billboard item keeps a hairline support capsule (`radius 0.02`), so the world can take it;
-- and the sprite branch no longer `continue`s before the **actor record**, which is what
-  `parse_bodies` needs to build a pickup at all.
-
-Measured after the fix:
-
-```
-interactable 0 Pickup at [-1.97, 0.0, 0.70] radius 1.20
-bot interaction 1/1 at frame 57
-```
-
-**Still open, and named:** the billboard itself is not tied to the support's visibility, so the
-sprite stays drawn after it is taken. The support leaves; the picture remains. That is the next
-fix, and it is the last thing between this and a pickup that visibly disappears.
-
-Suites: 83 play, 19 + 5 CLI.
-
-[showing lines 55-1061 of 1061; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223c8622b001SZfq212tIfzOu7.out]
-## The sprite leaves with its support (measured)
-
-`set_billboards` was called once, before the loop, so a taken pickup's picture stayed on the
-floor. The frame loop now recomputes the visible sprite set whenever the taken supports change
-and re-uploads it:
-
-```rust
-let taken: Vec<[f32; 3]> = interactables ... filter(action == Pickup && active()) ... map(position);
-if taken != taken_supports { ... filter board.position against taken ... set_billboards(...) }
 ```
 
 **VLM on four consecutive frames, verbatim:**
@@ -990,3 +953,34 @@ texture to put *on* the folds.
 Gate PASS, mean 0.150 (1.01x), contrast gap 0.143, distance 0.580. Suites: 86 play,
 19 + 5 CLI. Artifacts: `out/595_wolf3d_cloth_folds.png`,
 `scripts/plan_folds.py`.
+
+[showing lines 38-992 of 992; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_2249f8243001KXhVARW20TjY9Q.out]
+## The fabric page: the character material now reads as cloth
+
+The gap the last pass measured -- "fold geometry visible, texture absent" -- was
+closed with one rule, and it is the level's page law applied to a body without UVs:
+**a fabric in world space, band-limited by the camera's own pixel angle.**
+
+- Cloth is selected by the optics the part carries (dielectric, roughness > 0.55);
+  nothing branches on what the object is.
+- The pattern is a 9 mm thread (warp x weft) over a 10-20 cm drape, with the thread
+  amplitude faded by `fp = distance * 2 tan(fov/2) / height`. Scale without a mip
+  chain: where a pixel cannot resolve the thread, the pattern fades to its mean.
+  This is also why it works in every stage -- no derivatives, so the shadow and GI
+  passes evaluate the same field.
+- The thread also modulates roughness (+0.16), so the sheen breaks up rather than
+  sitting flat.
+
+| | before | after |
+| --- | --- | --- |
+| changed px vs no page | 3 | **24,596** (max 34) |
+| VLM, wide pose | "clay or plastic" | "**cloth with a woven texture** ... the soft, fibrous look of fabric" |
+| VLM, close pose | "clay" | "**made of cloth, with a textured, fabric-like surface** ... holding a weapon" |
+
+The folds from the previous pass (28 leaning capsules, waist creases) are kept as
+plan data; the page is what makes them read as fabric rather than as moulded
+ridges.
+
+Gate PASS, mean 0.150 (1.01x), contrast gap 0.142, distance 0.580. Suites: 86 play,
+19 + 5 CLI. Artifacts: `out/595_wolf3d_cloth_folds.png` (folds), the page is in
+`room.wgsl`.

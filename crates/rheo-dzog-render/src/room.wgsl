@@ -948,6 +948,27 @@ fn holon_field_material(p: vec3<f32>, base: u32, count: u32) -> HolonMaterial {
             mat.roughness = rough;
         }
     }
+    // A fabric page in world space: the same law the level's observed pages use,
+    // without UVs. Cloth is chosen by the optics the part carries (a dielectric
+    // with high roughness), and the pattern is band-limited by the pixel
+    // footprint, so a 9 mm thread is drawn where the eye can resolve it and fades
+    // to its mean where it cannot. Scale without a mip chain, aliasing without a
+    // blur: one field, many resolutions.
+    if (mat.metallic < 0.12 && mat.roughness > 0.55) {
+        // The footprint of one pixel at this distance, from the camera's own
+        // angle -- no derivatives, so the same field can be evaluated in any
+        // stage (shadow, GI, primary).
+        let fp = length(p - camera.position_time.xyz)
+            * 2.0 * camera.forward_tan.w / max(camera.resolution.y, 1.0);
+        let resolved = 1.0 - smoothstep(0.0035, 0.011, fp);
+        let warp = sin(p.y * 720.0) * sin(p.x * 720.0);
+        let weft = sin((p.x + p.z) * 520.0);
+        let drape = sin(p.y * 27.0 + p.z * 8.0) * sin(p.x * 23.0 + p.z * 6.0);
+        let thread = mix(0.0, 0.5 * (warp + weft), resolved);
+        let shade = 1.0 + 0.30 * thread + 0.18 * drape;
+        mat.albedo = clamp(mat.albedo * shade, vec3<f32>(0.0), vec3<f32>(1.0));
+        mat.roughness = clamp(mat.roughness + 0.16 * thread, 0.05, 1.0);
+    }
     // Enfolded micro-tonal variation coupled to the same 3-D gyroid relief
     // field: ridges catch slightly more light, troughs hold grime/shadow.
     let micro = clamp(holon_relief(p) * 0.14, -0.18, 0.18);
