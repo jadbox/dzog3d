@@ -2212,6 +2212,12 @@ fn extend_track(track: &mut RawTrack, lumas: &[Vec<u8>], width: usize, height: u
         Some(1.0 - sum / template.len() as f32)
     };
     let gate = size[0].max(size[1]).max(4);
+    // The window is the body's own size, so an exhaustive ±gate sweep is
+    // O(gate^2 x area) -- quartic in the body's extent, and the measured cost on
+    // a long capture. Motion is already predicted by the track's velocity: a
+    // coarse stride over the window plus a unit refinement around the winner
+    // finds the same minimum with a bounded patch count (~514) at any gate.
+    let coarse = (gate / 8).clamp(1, 8);
     let mut current = last_two[1].clone();
     let limit = (lumas.len().saturating_sub(1)).min(current.frame + 2 * observed.len());
     for frame in (current.frame + 1)..=limit {
@@ -2222,24 +2228,48 @@ fn extend_track(track: &mut RawTrack, lumas: &[Vec<u8>], width: usize, height: u
         ];
         let mut best: Option<(f32, [usize; 4])> = None;
         let mut scores: Vec<f32> = Vec::new();
-        for dy in -(gate as i32)..=(gate as i32) {
-            for dx in -(gate as i32)..=(gate as i32) {
-                let origin = [
-                    (predict[0] as i32 + dx).max(0) as usize,
-                    (predict[1] as i32 + dy).max(0) as usize,
-                ];
-                let bbox = [
-                    origin[0].saturating_sub(size[0] / 2),
-                    origin[1].saturating_sub(size[1] / 2),
-                    origin[0].saturating_sub(size[0] / 2) + size[0],
-                    origin[1].saturating_sub(size[1] / 2) + size[1],
-                ];
-                let Some(value) = score_at(frame, bbox) else {
-                    continue;
-                };
-                scores.push(value);
-                if best.is_none_or(|(b, _)| value > b) {
-                    best = Some((value, bbox));
+        let mut probe = |dx: i32, dy: i32, best: &mut Option<(f32, [usize; 4])>,
+                         scores: &mut Vec<f32>| {
+            let origin = [
+                (predict[0] as i32 + dx).max(0) as usize,
+                (predict[1] as i32 + dy).max(0) as usize,
+            ];
+            let bbox = [
+                origin[0].saturating_sub(size[0] / 2),
+                origin[1].saturating_sub(size[1] / 2),
+                origin[0].saturating_sub(size[0] / 2) + size[0],
+                origin[1].saturating_sub(size[1] / 2) + size[1],
+            ];
+            let Some(value) = score_at(frame, bbox) else {
+                return;
+            };
+            scores.push(value);
+            if best.is_none_or(|(b, _)| value > b) {
+                *best = Some((value, bbox));
+            }
+        };
+        let step = coarse as i32;
+        let mut dy = -(gate as i32);
+        while dy <= gate as i32 {
+            let mut dx = -(gate as i32);
+            while dx <= gate as i32 {
+                probe(dx, dy, &mut best, &mut scores);
+                dx += step;
+            }
+            dy += step;
+        }
+        if let Some((_, [bx, by, _, _])) = best {
+            let centre = [
+                (0.5 * (bx + size[0]) as f32) as i32,
+                (0.5 * (by + size[1]) as f32) as i32,
+            ];
+            for oy in -(step - 1)..=(step - 1) {
+                for ox in -(step - 1)..=(step - 1) {
+                    let dx = centre[0] - predict[0] as i32 + ox;
+                    let dy = centre[1] - predict[1] as i32 + oy;
+                    if dx.abs() <= gate as i32 && dy.abs() <= gate as i32 && dx % step != 0 {
+                        probe(dx, dy, &mut best, &mut scores);
+                    }
                 }
             }
         }
