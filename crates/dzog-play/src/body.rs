@@ -66,6 +66,10 @@ pub struct PlanSegment {
     pub metallic: f32,
     #[serde(default = "unset", skip_serializing_if = "is_negative")]
     pub roughness: f32,
+    /// Self-emission, as data: a muzzle, a lamp, a glowing eye. Negative means
+    /// the role decides (only the eye emits by default).
+    #[serde(default = "unset", skip_serializing_if = "is_negative")]
+    pub emission: f32,
 }
 
 fn is_negative(v: &f32) -> bool {
@@ -93,6 +97,7 @@ impl Default for PlanSegment {
             parent: None,
             metallic: -1.0,
             roughness: -1.0,
+            emission: -1.0,
         }
     }
 }
@@ -116,6 +121,7 @@ impl PlanSegment {
             parent: None,
             metallic: -1.0,
             roughness: -1.0,
+            emission: -1.0,
         }
     }
 }
@@ -793,9 +799,9 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
             // lamps and the stock does not -- one surface, two materials.
             let steel = (0.55, 0.52);
             let wood = (0.00, 0.62);
-            let parts: [([f32; 3], [f32; 3], f32, f32, BodyRole, (f32, f32)); 5] = [
+            let parts: [([f32; 3], [f32; 3], f32, f32, BodyRole, (f32, f32)); 6] = [
                 (
-                    [0.0, -0.010, -0.26 * reach],
+                    [0.0, -0.010, -0.10 * reach],
                     [0.0, -0.020, 0.02 * reach],
                     (0.030 + 0.014 * reach) * b,
                     (0.026 + 0.010 * reach) * b,
@@ -811,12 +817,20 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
                     steel,
                 ),
                 (
-                    [0.0, 0.006, 0.22 * reach],
-                    [0.0, 0.006, 0.62 * reach],
-                    (0.016 + 0.006 * reach) * b,
-                    (0.013 + 0.004 * reach) * b,
+                    [0.0, 0.006, 0.12 * reach],
+                    [0.0, 0.006, 0.34 * reach],
+                    (0.015 + 0.005 * reach) * b,
+                    (0.011 + 0.003 * reach) * b,
                     BodyRole::Armor,
                     steel,
+                ),
+                (
+                    [0.0, 0.006, 0.86 * reach],
+                    [0.0, 0.006, 0.39 * reach],
+                    0.014 * b,
+                    0.012 * b,
+                    BodyRole::Eye,
+                    (0.0, 0.30),
                 ),
                 (
                     [0.0, -0.030, 0.12 * reach],
@@ -865,6 +879,11 @@ pub fn humanoid_plan(build: HumanoidBuild) -> BodyPlan {
                 );
                 segments[index].metallic = metallic;
                 segments[index].roughness = roughness;
+                // A part whose role is Eye emits: the muzzle is not a hole, it is
+                // the one part of the weapon that is a source.
+                if role == BodyRole::Eye {
+                    segments[index].emission = 2.0;
+                }
             }
         } else {
             for finger in 0..3 {
@@ -1609,10 +1628,16 @@ pub fn project_plan(
                 BodyRole::Cloth => armor,
                 BodyRole::Eye => eye,
             };
-            let emission = if segment.role == BodyRole::Eye {
+            let default_emission = if segment.role == BodyRole::Eye {
                 creature.eye_emission * (1.0 - fall) + 2.0 * flash
             } else {
                 0.0
+            };
+            // Data overrides the role here too: a muzzle is a part that emits.
+            let emission = if segment.emission >= 0.0 {
+                segment.emission
+            } else {
+                default_emission
             };
             let (default_metallic, default_roughness) = match segment.role {
                 BodyRole::Skin => (0.0, 0.72),

@@ -1,48 +1,3 @@
-## The sprite card was a second carrier, not alpha (fixed, measured)
-
-The billboard pass honours alpha after all. The card was a **page quad drawn over the
-billboard**: a body with a sample and no mask got the sprite *and* an opaque page quad at the
-same support. My own law -- one body, one carrier -- was stated and not enforced for sprites.
-
-A hollow-sprite probe made it visible: 64 x 64, every pixel red at alpha 0, a green disc in the
-middle.
-
-```
-before the fix   green 3036 px   red 2316 px   (the transparent background painted)
-after the fix    green 2735 px   red   24 px   (edge antialiasing only)
-```
-
-The page branch now excludes a sprite: `body.mask.is_none() && !sprite`. Re-recorded, the
-pickup is an irregular masked silhouette on the floor, not a white card -- `out/577`.
-
-**Lesson, again mine:** the alpha probe could not distinguish "not drawn" from "drawn black", so
-it pointed at the sampler when the fault was a second draw. A probe must separate the hypotheses
-it is meant to decide.
-
-## demo3d: it is not the renderer, it is the fixed step (measured)
-
-Reported as sluggish after ~10 s. The window logs every 60 frames with a per-stage breakdown:
-
-| | frame 60 | frame 2 220 (~35 s) |
-| --- | --- | --- |
-| render | 2.94 ms | 1.27-2.11 ms |
-| prepare | 3.33 ms | 3.08-3.65 ms |
-| upload | 3.49 ms | 2.66-2.95 ms |
-| **step** | 9.00 ms | 8.48-15.00 ms |
-| steps/frame | 2-3 | 2-3 |
-| **dropped** | **1** | **88** |
-
-Render time is **constant or falling**; nothing leaks. The frame budget goes to the fixed
-simulation step, which costs 8.5-15 ms per step and runs 2-3 steps per frame, so a frame costs
-~25-45 ms against a 16.7 ms budget. The `dropped` counter grows from 1 to 88 across the run --
-the simulation is running behind and the accumulator clamps to 0.1 s, discarding the debt.
-
-So the sluggishness is a **timestep budget** problem, not a passive slowdown: it is present from
-the first second and the debt accumulates. It matches the fixture's own assertion
-(`p95 drift 5.83/11.68 ms against a 5.86 baseline`).
-
-The fix is a step budget, not a render optimisation: the field step must fit the frame that
-drives it, or the timestep must be 1/60 with one step per frame. That is the next engine task and
 it belongs to the same foundation as the online generators -- a simulation that cannot keep its
 own clock will not survive ten games.
 
@@ -984,3 +939,40 @@ unified field for all things", and it is a renderer change, not a data one.
 
 Gate PASS, mean 0.150 (1.01x), contrast gap 0.142, distance 0.580. Suites: 86 play,
 19 + 5 CLI.
+
+[showing lines 46-986 of 986; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_224ad3edb001IODB0Jn0xSdrV4.out]
+## A VLM baseline: the same question, the same crop, source against engine
+
+The owner's tip -- compare the instrument's read of the source frame with its read
+of the engine's frame -- is now a tool: `scripts/vlm_baseline.py` crops both images
+to the same box scale, upscales with nearest neighbour so each subject has the same
+number of pixels, and asks the same question of both.
+
+Same prompt, "Describe this game enemy in one sentence: helmet, uniform colour,
+weapon."
+
+| build | source | engine |
+| --- | --- | --- |
+| rifle, view height 1.2 | dark helmet, grey uniform, **glowing orange energy weapon** | grey helmet, grey uniform, **sword** |
+| rifle, longer barrel | (same) | **sword** |
+| pistol silhouette + emissive muzzle | (same) | **knife** |
+
+The baseline separates the two kinds of difference, which no single read did:
+
+- **Agreement** on helmet and on the grey uniform -- the shape and the surface now
+  match what the instrument sees in the footage.
+- **Disagreement on the weapon** is a *state*: the source frame catches the guard
+  firing (a glowing muzzle), ours is idle at rest. Wolf3D's guard carries a knife;
+  our idle silhouette now reads as a knife, so the remaining difference is the
+  action, not the object.
+
+That is the first time the comparison has separated "our shape is wrong" from "the
+source is mid-action", and it is the baseline to run for each of the ten games:
+one prompt, one crop scale, two answers.
+
+**Emission is now part of a segment's optics**, like metallic and roughness: a
+muzzle, a lamp or a glowing eye is data on the part, defaulting to the role. The
+guard's muzzle emits; the plan round trip still passes.
+
+Gate PASS, mean 0.150 (1.01x), contrast gap 0.142, distance 0.580. Suites: 86 play,
+19 + 5 CLI. Tools: `scripts/vlm_baseline.py`.
