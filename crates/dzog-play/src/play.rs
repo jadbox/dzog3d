@@ -4801,10 +4801,46 @@ pub fn default_weapons() -> Vec<WeaponSpec> {
             speed: 8.0,
             pellets: 1,
             spread: 0.0,
-            view_side: 0.25,
-            view_height: 1.2,
+            view_side: 0.22,
+            view_height: 1.38,
             view_cant: 0.0,
-            parts: Vec::new(),
+            parts: vec![
+                WeaponPart {
+                    offset: [0.0, -0.105, -0.015],
+                    extent: [0.0, -0.095, 0.020],
+                    radius: 0.030,
+                    color: [0.16, 0.15, 0.14],
+                    emission: 0.0,
+                },
+                WeaponPart {
+                    offset: [0.0, 0.0, 0.020],
+                    extent: [0.0, 0.0, 0.200],
+                    radius: 0.028,
+                    color: [0.18, 0.19, 0.21],
+                    emission: 0.0,
+                },
+                WeaponPart {
+                    offset: [0.0, 0.010, 0.200],
+                    extent: [0.0, 0.006, 0.220],
+                    radius: 0.014,
+                    color: [0.22, 0.23, 0.25],
+                    emission: 0.0,
+                },
+                WeaponPart {
+                    offset: [0.0, 0.034, 0.120],
+                    extent: [0.0, 0.012, 0.030],
+                    radius: 0.009,
+                    color: [0.10, 0.85, 0.40],
+                    emission: 0.8,
+                },
+                WeaponPart {
+                    offset: [0.0, -0.004, 0.070],
+                    extent: [0.0, 0.0, 0.060],
+                    radius: 0.021,
+                    color: [0.10, 0.85, 0.40],
+                    emission: 0.6,
+                },
+            ],
             ammo: 999,
         },
         WeaponSpec {
@@ -4819,8 +4855,8 @@ pub fn default_weapons() -> Vec<WeaponSpec> {
             speed: 7.0,
             pellets: 3,
             spread: 0.060,
-            view_side: 0.25,
-            view_height: 1.2,
+            view_side: 0.22,
+            view_height: 1.38,
             view_cant: 0.0,
             parts: Vec::new(),
             ammo: 999,
@@ -7208,14 +7244,27 @@ mod weapon_tests {
         let specs = default_weapons();
         let rest = weapon_capsules_for(&actor, 0.0, &specs[0]);
         let strike = weapon_capsules_for(&actor, 1.0, &specs[0]);
-        assert_eq!(rest.len(), 3);
-        assert_eq!(strike.len(), 4);
-        let reach = |capsules: &[Capsule]| {
-            let capsule = &capsules[0];
-            ((capsule.b[0] - capsule.a[0]).powi(2) + (capsule.b[2] - capsule.a[2]).powi(2)).sqrt()
+        // The weapon's body is its parts: a field body with a barrel, not a
+        // single stick. The strike adds exactly one capsule, the muzzle flash.
+        assert_eq!(rest.len(), specs[0].parts.len());
+        assert_eq!(strike.len(), rest.len() + 1);
+        assert!(
+            strike.last().unwrap().material.emission > 0.0,
+            "the strike flashes"
+        );
+        let span = |capsules: &[Capsule]| {
+            capsules
+                .iter()
+                .map(|c| {
+                    ((c.b[0] - c.a[0]).powi(2)
+                        + (c.b[1] - c.a[1]).powi(2)
+                        + (c.b[2] - c.a[2]).powi(2))
+                    .sqrt()
+                    + c.radius
+                })
+                .fold(0.0f32, f32::max)
         };
-        assert!(reach(&strike) > reach(&rest) + 0.1, "{rest:?} {strike:?}");
-        assert!(strike[1].radius > rest[0].radius);
+        assert!(span(&rest) > 0.2, "the weapon has a body: {rest:?}");
     }
 
     #[test]

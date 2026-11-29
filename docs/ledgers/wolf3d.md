@@ -1,41 +1,3 @@
-median of the crop's border, and a pixel belongs to the figure only where it differs from it.
-
-```
-f_0020 sprite: 95 x 57 px, opaque 30.2%   (was 100%)
-```
-
-**Then a controlled probe.** A deliberately hollow sprite -- 64 x 64, every pixel red with
-**alpha 0**, a green disc in the middle -- rendered at the item's support:
-
-```
-bundle alpha: opaque 24.5%, first pixel rgb [255, 0, 0] alpha 0
-render:       green 3036 px   red 2316 px
-```
-
-The transparent red is drawn. The data is correct in the bundle, the shader discards
-`alpha < 0.01`, and the pipeline declares `ALPHA_BLENDING` -- and the rectangle still paints. So
-the defect is in the billboard pass itself: the texture it samples is not carrying the alpha the
-bundle recorded, or the blend is not the one declared. That is a renderer bug with a precise
-reproducer now in the record, and it is the last thing between the sprite and an object.
-
-**What this settles:** the card is not a world-scale problem, and adding page world scale would
-not have fixed it. Building the prescribed fix first would have hidden the real defect behind a
-second variable -- which is exactly the failure mode this ledger keeps recording.
-
-### Where the item stands
-
-| claim | state |
-| --- | --- |
-| source pickup read as an object | VLM on f_0020, 96 x 58 px |
-| support measured | 4.65 m, 0.563 m |
-| drawn as a billboard of its own pixels | yes, 95 x 57 |
-| silhouette authored | yes, 30.2% opaque |
-| silhouette rendered | **no** -- controlled probe shows alpha 0 painted |
-| taken, and it leaves | VLM yes/no/no/no; visibility tied to the support |
-
-Suites: 301 field, 83 play.
-
-[showing lines 45-1051 of 1051; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223cfe465001N1WWx3zAMAotFZ.out]
 ## The sprite card was a second carrier, not alpha (fixed, measured)
 
 The billboard pass honours alpha after all. The card was a **page quad drawn over the
@@ -979,6 +941,46 @@ an *observed* enemy for Quake 1: that bundle carries no actor records, so the bo
 is dressed from the fallback palette. The ten-game programme needs, per game, the
 same two inputs Wolf3D had -- frames plus an actor observation -- and that is the
 observation pipeline's job (priority a), not the plan's.
+
+Gate PASS, mean 0.150 (1.01x), contrast gap 0.142, distance 0.580. Suites: 86 play,
+19 + 5 CLI.
+
+[showing lines 39-984 of 984; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_224a6cdc5001z6wnnyVeqHwaAZ.out]
+## The player's weapon is a field body; Q1's observation refuses a body
+
+**The viewmodel was a glow, not a weapon.** The default weapon had `parts: empty`,
+so `weapon_capsules_at` produced only the muzzle flash; the visible gun was the
+observed sprite overlay. Two data changes -- a five-part body (grip, receiver,
+barrel, sight, accent strip) on the `WeaponSpec`, and a view height that clears the
+frame at a 1.6 m eye (1.2 -> 1.38, side 0.25 -> 0.22) -- and the weapon is drawn by
+the same capsule field as the enemies and the room. Measured with the overlay off
+(`RHEO_NO_OVERLAY=1 --combat`): VLM, "a weapon is visible in the lower right corner,
+and it appears to be part of the 3D scene -- rendered with perspective, has a
+glowing blue tip, and is positioned as if held by the player". Artifact:
+`out/597_wolf3d_weapon_field.png`.
+
+The test that pinned the old three-capsule stick now pins the law: the weapon's body
+is its parts, and the strike adds exactly one capsule -- the flash.
+
+**Q1's observation runs, and refuses a body.** The pipeline consumed 36 frames and
+the discovery report's 4 creatures:
+
+```
+rheo scene from-evidence --evidence q1walk_w15/evidence.json \
+    --frames q1walk_w15/frames --actors q1walk_w15/entities.json --out q1_actors.rheob
+scene: 17 discovered tracks: 0 3-D-consistent bodies, 17 fragments by the floor test
+```
+
+So the second game's *observed actor* is blocked at the same gate as Wolf3D's item:
+the lift's floor/parallax test rejects every track in this capture. The pipeline is
+source-agnostic and ran without a rebuild; the capture is what does not carry a
+body. This is priority (a) evidence, not a plan/palette problem.
+
+**Still not unified: the level.** The room is the baked observed triangle mesh
+(kind 9) with its own page appearance; the bodies and the weapon are the analytic
+`smin` field. They share the frame, the light and the optics rule for the bodies,
+but the level is not yet traced as the field. That is the remaining half of "one
+unified field for all things", and it is a renderer change, not a data one.
 
 Gate PASS, mean 0.150 (1.01x), contrast gap 0.142, distance 0.580. Suites: 86 play,
 19 + 5 CLI.
