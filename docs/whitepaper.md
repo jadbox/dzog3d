@@ -745,34 +745,39 @@ a different role, so each is a hard union and reads as equipment.
 The two compose: the plan is the generator's output, the shells are the form's
 distinctions, and the field draws both as one surface.
 
-[showing lines 23-768 of 768; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_224c5819c001uuXywSvVYW35iK.out]
-## A surface class carries its level at the appearance, not in the material record
+## One surface, one hit: what the room shares with a body, and what it does not
 
-The room's visible colour was chased through three levers, each measured:
+The room, the bodies and the weapon already shade through one block: one `Hit`,
+one `material_micro(p, family, base)`, one light field. The falsifier for the
+"one unified field" claim is therefore not whether the room *can* take the
+bodies' colour function — it does — but whether the **field record** carries the
+room's surface without the observed page.
 
-| probe | moved |
-| --- | --- |
-| generated panel albedo (0.211 -> 0.369) | 0 px |
-| shell face albedo forced red | 0 px |
-| section material albedo forced red | 1,093 px |
-| the appearance result forced red | **362,913 px** (80,977 floor, 52,411 ceiling) |
+A shader-only probe (`RHEO_SHADER_DIR`, no rebuild) replaced the page with the
+field's own material record (`synth_materials[slot].base.rgb * 6`), everything
+else untouched:
 
-So the surface the eye sees is resolved at appearance_albedo -- after the page is
-sampled -- and not by the panel record, the shell, or the complex's section
-materials. A class law therefore belongs there: the source's floor is 2.6x its
-walls and its ceiling 1.3x (0.435 / 0.212 / 0.165), and the realised level of a
-horizontal face is that ratio against the render's own class level. Calibrated once
-on the render (floor x3.25, ceiling x1.60, display gain 2.33 -> 1.97):
+| band | with the page | field record only |
+| --- | --- | --- |
+| floor | 0.384 | 0.525 |
+| ceiling | 0.161 | 0.435 |
+| brick | 0.102 | 0.584 |
 
-```
-mean 0.153 (0.99x)   contrast gap 0.005 (was 0.138)   distance 0.483 (was 0.576)
-```
+The record lights the room and carries its **material**, but it carries no
+**appearance**: the probe renders flat pale surfaces with no brick, no stone, no
+panel detail. The distinction the eye reads on the room is the observed page;
+the field record is uniform inference. That is the motto working as intended
+(`observed never upgrades`), and it settles what the demo may claim:
 
-The gain is a calibration -- the ratio of the source's class level to the render's,
-measured on one bundle -- not a material constant. The hero pose still sits 15-25 %
-dark on the flat classes while the corpus matches, so the remaining term is
-per-pose exposure, and it is now separable from the class law.
+- **Met:** one shading law, one material rule, one light field across room,
+  bodies and weapon; the room's light is the field's (GI, shadows, class levels).
+- **Not met:** one geometric representation. The room's distinction is an
+  observed mesh hit; bodies and the weapon are analytic primitives. Drawing the
+  room from its analytic panels instead renders near-black (0.133 / 0.004),
+  because the field carries the light and the observed mesh carries the surface.
 
-The two structural lessons: a class is a level as well as a hue, and the level is
-applied where the appearance is resolved -- a material record cannot carry it
-because the page has already replaced the record by then.
+The gate is unaffected by the probe (mean 0.153, contrast gap 0.005, distance
+0.483), and the shader suite passes. A "single field" claim that goes beyond one
+shading law and one light field would need the field record itself to carry a
+measured appearance — a per-cell form/albedo field — which is a research track,
+not a lever on the current demo.
