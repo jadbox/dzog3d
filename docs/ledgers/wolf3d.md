@@ -1,36 +1,4 @@
 
-A detector pass over all 72 frames with the weapon band excluded returned 473 candidates; the
-largest were 126 x 49, 53 x 103, 83 x 114, 65 x 120. Naming the four most plausible in one
-sheet, in a single pass:
-
-> A (f_0020): **door**.  B (f_0031): **wall**.  C (f_0011): **door**.  D (f_0026): **screen**.
-
-None is a pickup -- the detector is finding architecture. That is the honest result of the scan:
-on this capture, the largest saturated blobs in the floor band are doors and wall panels.
-
-**Then the two candidates that had been used, at 6x with no resampling**
-(`out/579_pickup_candidates.png`):
-
-- **A, f_0020, 96 x 58 px, floor cue 4.65 m / 0.563 m:** a broad orange mass with a dark band
-  across its top. At this magnification it does not read as an object on the floor. The most
-  consistent description of those pixels is a **guard's body**, not a pickup.
-- **B, f_0001, 48 x 22 px, floor cue 23.6 m (unreliable):** a teal smudge with a dark speck.
-
-So the three names that crop produced -- *ammo*, *chalice*, *health item* -- are what a model
-says when asked to name an unresolvable patch. And the ``ammo'' name that started this thread was
-attached to a region that may be the guard's own body. That is a worse finding than an ambiguous
-identity: **the world's item is grounded on a region that is not demonstrably a pickup at all.**
-
-## What this closes and what it opens
-
-Closed: the question "which frame holds a nameable pickup" is answered -- **none of the 72**, at
-the resolution they carry. Four candidate scans, two naming passes, and a magnified look all say
-the same thing.
-
-Open, and requiring footage I do not have: a frame where a pickup is unmistakable. With it the
-chain that already works (crop -> page -> billboard -> measured support -> silhouette -> taken)
-gives an object the model can name from its own pixels.
-
 Artifact for the owner: `out/579_pickup_candidates.png`, both candidates at 6x with their
 measurements, so the next frame can be compared like for like.
 
@@ -970,3 +938,31 @@ adding `trace_field`, and carrying the page's UV in the cell so the brick surviv
 
 Gate after the revert: PASS, mean 0.150 (1.01x), contrast gap 0.138, distance 0.576.
 Suites: 86 play, 19 + 5 CLI. Tree clean.
+
+[showing lines 33-972 of 972; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_224bbdf510016hkctAXHjUdOJn.out]
+## The class level is not the lever: the room's inferred surfaces take one albedo
+
+The previous pass left the level bias open and guessed the cause. This pass closed
+the guess with a direct experiment.
+
+**Experiment.** The top ceiling panel's albedo was tripled in the generator
+(0.211 -> 0.369; the bundle's palette diagnostic moved 0.1393 -> 0.3694). The render
+did not move by a single step: ceiling median 0.110 before and after, floor 0.141
+before and after.
+
+**So panel albedo does not reach the visible room.** The level's visible surfaces are
+the field complex's inferred geometry, generated at play time, and its colour is one
+scalar: the field program's floor albedo (0.1393). The panels' materials are carved
+into the pages and the field's chart, but the surface colour the eye sees on the
+floor and ceiling is that single inferred value -- which is also why the walls
+(observed geometry, with their own appearance) match the source at 0.145 against
+0.165, while the floor (0.141) and ceiling (0.110) do not.
+
+**Consequence for the class law.** Floor 0.435, ceiling 0.212, walls 0.165 in the
+source are three classes; our inferred room has one colour. Closing the bias
+requires the field's surface to carry a per-class albedo -- the same class-levels
+idea, applied where the field's surface colour is chosen (the field program's floor
+albedo and its per-face class), not on the panels.
+
+Reverted: an unmeasured change is not a fix. Gate PASS, mean 0.150 (1.01x), contrast
+gap 0.138, distance 0.576. Suites: 86 play, 19 + 5 CLI. Tree clean.
