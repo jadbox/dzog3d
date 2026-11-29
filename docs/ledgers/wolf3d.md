@@ -1,37 +1,3 @@
-```
-
-**VLM on four consecutive frames, verbatim:**
-
-> top-left: yes  (and *the player is closest to the pickup object in the top-left frame*)
-> top-right: no
-> bottom-left: no
-> bottom-right: no
-
-With the measured control: the same walk, with and without the item, grows the sprite's screen
-box **63 x 31 -> 76 x 33 -> 94 x 40 px** before it disappears. So the sequence is: approaching
-(measured growth), present and closest, then **taken and gone** -- read by the model and measured
-by the scene.
-
-`out/575_wolf3d_approach_to_pickup.mp4` -- 45 frames, 1120 x 560, trimmed to end at the pickup
-(no departure frames). `out/574_wolf3d_pickup_taken.mp4` is the 70-frame version that includes
-the frames after.
-
-**One honest blemish in the close-up:** at 0.5 m the sprite is a magnified card, because the
-crop carries the source's own background and it is upscaled ~10x. The billboard is the right
-primitive; drawing it that close exposes the crop's edges. A sprite scale that respects the
-source's pixel size (per-page world scale) is the fix, and it is the same work item as the
-page world scale.
-
-Suites: 83 play.
-
-[showing lines 38-1043 of 1043; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223cb498d0019c0eQX8S74qeu1.out]
-## The sprite card is neither scale nor data: the billboard pass paints alpha 0
-
-The reviewer's prescription was per-page world scale. I measured before building it, and the
-close-up card is not a scale error: a 0.56 m object at 0.5 m legitimately fills the frame. What
-makes it a card is that the sprite paints its rectangle.
-
-So the sprite now carries a silhouette -- *a page's alpha is its coverage*: the background is the
 median of the crop's border, and a pixel belongs to the figure only where it differs from it.
 
 ```
@@ -984,3 +950,35 @@ ridges.
 Gate PASS, mean 0.150 (1.01x), contrast gap 0.142, distance 0.580. Suites: 86 play,
 19 + 5 CLI. Artifacts: `out/595_wolf3d_cloth_folds.png` (folds), the page is in
 `room.wgsl`.
+
+[showing lines 35-986 of 986; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_224a17a35001R3EKOKgK9KavYH.out]
+## A second source game, and the fabric that reads as cloth
+
+**Cloth (the character-material gap) is closed** -- see the previous entry: the
+world-space fabric page, band-limited by the camera's pixel angle, took the VLM from
+"clay or plastic" to "cloth with a woven texture ... the soft, fibrous look of
+fabric", at two poses, moving 24,596 px.
+
+**A second source game runs on the same binary and the same generator, with data
+only.** Quake 1's seed (`q1walk_w15/seed.rheob`) plus the planned bodies:
+
+```
+rheo generate field --bundle q1walk_w15/seed.rheob --seed 33 \
+    --bodies bodies_guards.json --out q1_plan.rheob
+rheo-play --bundle q1_plan.rheob --plan guard_plan.json
+```
+
+No code changed between the Wolf3D run and this one. The result is a green-brick
+corridor with two figures standing in it; the VLM reads "a first-person shooter
+level with a narrow, brightly lit corridor ... the figures ahead are enemies".
+Artifact: `out/596_quake1_scene.png`.
+
+**What the second game does and does not show.** It shows the *engine and generator*
+are source-agnostic: a new seed, a new palette, a plan, no rebuild. It does not show
+an *observed* enemy for Quake 1: that bundle carries no actor records, so the body
+is dressed from the fallback palette. The ten-game programme needs, per game, the
+same two inputs Wolf3D had -- frames plus an actor observation -- and that is the
+observation pipeline's job (priority a), not the plan's.
+
+Gate PASS, mean 0.150 (1.01x), contrast gap 0.142, distance 0.580. Suites: 86 play,
+19 + 5 CLI.
