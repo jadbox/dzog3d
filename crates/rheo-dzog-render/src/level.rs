@@ -769,10 +769,15 @@ impl FieldComplex {
                 }
             }
             let index = materials.len() as u32;
+            let probe_albedo = if std::env::var("RHEO_SECTION_RED").is_ok() {
+                [0.80, 0.0, 0.0]
+            } else {
+                section.albedo
+            };
             materials.push(LevelMaterial {
                 texture: texture.unwrap_or("synthetic").into(),
                 flags: 0,
-                albedo: section.albedo,
+                albedo: probe_albedo,
                 watery: false,
                 sky: false,
             });
@@ -873,7 +878,12 @@ impl FieldComplex {
                 // Checker on horizontal faces, brick on vertical faces; the
                 // shader's kind 3/4 evaluate from world position.
                 let kind = if axis == 1 { 4 } else { 3 };
-                let base = [0.30, 0.30, 0.30];
+                // PROBE: is the shell the colour the eye sees on the floor?
+                let base = if std::env::var("RHEO_SHELL_RED").is_ok() {
+                    [0.80, 0.0, 0.0]
+                } else {
+                    [0.30, 0.30, 0.30]
+                };
                 let material = add_material(
                     &crate::material::MaterialSection {
                         albedo: base,

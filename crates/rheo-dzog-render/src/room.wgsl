@@ -4504,6 +4504,15 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
             camera.sky_zenith.w >= 0.5,
         );
         albedo = appearance.rgb;
+        // A horizontal face is a class, and each class carries its own level: the
+        // source's floor sits at 2.6x its walls and its ceiling at 1.3x. The
+        // appearance carries the page; the class scales it. (Probe factors.)
+        let up = normal.y;
+        if (up > 0.5) {
+            albedo = clamp(albedo * 3.25, vec3<f32>(0.0), vec3<f32>(1.0));
+        } else if (up < -0.5) {
+            albedo = clamp(albedo * 1.60, vec3<f32>(0.0), vec3<f32>(1.0));
+        }
         // The room obeys the same material rule as the bodies and the weapon,
         // with the class its own material record selects: a metal fitting is
         // brushed, stone is grained, and the page keeps its bands.

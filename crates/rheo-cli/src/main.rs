@@ -6166,7 +6166,7 @@ fn generate_field(args: &[String]) -> Result<(), String> {
     if let Some(options) = generated.get_mut("options").and_then(|value| value.as_object_mut()) {
         // Calibrated, not chosen: gain = source mean / render mean, measured on the
         // same corpus. With a neutral light the render's mean rose, so the gain fell.
-        options.insert("display_gain".into(), serde_json::json!(2.33));
+        options.insert("display_gain".into(), serde_json::json!(1.97));
     }
     if let Some(overlay) = scene.get("overlay") {
         generated["overlay"] = overlay.clone();
