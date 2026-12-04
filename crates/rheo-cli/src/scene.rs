@@ -7,6 +7,7 @@
 //! `Observed`, the completed box is `Inferred`.
 
 use rheo_evidence::{Evidence, Primitive};
+use rheo_relations::{cross, dot};
 
 /// A room recovered from evidence.
 #[derive(Clone, Debug)]
@@ -156,18 +157,6 @@ pub struct ShellPlane {
 fn normalize(v: [f32; 3]) -> [f32; 3] {
     let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1.0e-9);
     [v[0] / n, v[1] / n, v[2] / n]
-}
-
-fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
 /// Rotation that maps the estimated up vector onto `+Y`. Rows are its basis,
