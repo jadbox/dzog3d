@@ -155,22 +155,35 @@ pub fn mask_iou(a: &[bool], b: &[bool]) -> f64 {
 }
 
 /// Mean IoU across a labelled pair of masks; `(count, iou)`.
+///
+/// One pass builds a per-class intersection/union histogram, then the mean is
+/// read in class order. The pre-rewrite form rescanned both masks once per
+/// class (`O(classes * n)`); this is `O(n + classes)` and keeps the exact
+/// summation order, so the floating-point result is bit-identical. A label
+/// outside `0..classes` is ignored, as before.
 pub fn mean_iou(a: &[u32], b: &[u32], classes: u32) -> (usize, f64) {
+    let mut intersection = vec![0usize; classes as usize];
+    let mut union = vec![0usize; classes as usize];
+    for (left, right) in a.iter().zip(b.iter()) {
+        if let Some(slot) = union.get_mut(*left as usize) {
+            *slot += 1;
+        }
+        if right != left {
+            if let Some(slot) = union.get_mut(*right as usize) {
+                *slot += 1;
+            }
+        }
+        if left == right {
+            if let Some(slot) = intersection.get_mut(*left as usize) {
+                *slot += 1;
+            }
+        }
+    }
     let mut sum = 0.0;
     let mut used = 0;
-    for class in 0..classes {
-        let intersection = a
-            .iter()
-            .zip(b.iter())
-            .filter(|(a, b)| **a == class && **b == class)
-            .count();
-        let union = a
-            .iter()
-            .zip(b.iter())
-            .filter(|(a, b)| **a == class || **b == class)
-            .count();
-        if union > 0 {
-            sum += intersection as f64 / union as f64;
+    for class in 0..classes as usize {
+        if union[class] > 0 {
+            sum += intersection[class] as f64 / union[class] as f64;
             used += 1;
         }
     }
@@ -1632,6 +1645,124 @@ mod tests {
         let (used, iou) = mean_iou(&[0, 0, 1], &[0, 0, 1], 2);
         assert_eq!(used, 2);
         assert!((iou - 1.0).abs() < 1.0e-9);
+    }
+
+    /// The pre-rewrite `O(classes * n)` form, kept only as the differential
+    /// oracle: the rewritten histogram must agree with it bit for bit.
+    fn mean_iou_reference(a: &[u32], b: &[u32], classes: u32) -> (usize, f64) {
+        let mut sum = 0.0;
+        let mut used = 0;
+        for class in 0..classes {
+            let intersection = a
+                .iter()
+                .zip(b.iter())
+                .filter(|(a, b)| **a == class && **b == class)
+                .count();
+            let union = a
+                .iter()
+                .zip(b.iter())
+                .filter(|(a, b)| **a == class || **b == class)
+                .count();
+            if union > 0 {
+                sum += intersection as f64 / union as f64;
+                used += 1;
+            }
+        }
+        (used, if used == 0 { 0.0 } else { sum / used as f64 })
+    }
+
+    /// Every mask pair up to length 3 over three labels, every class count
+    /// `0..=4`, plus masks with labels outside `classes`.
+    fn mean_iou_cases() -> Vec<(Vec<u32>, Vec<u32>, u32)> {
+        fn masks(len: usize, labels: u32) -> Vec<Vec<u32>> {
+            let mut out = vec![Vec::new()];
+            for _ in 0..len {
+                let mut next = Vec::new();
+                for prefix in &out {
+                    for label in 0..labels {
+                        let mut mask = prefix.clone();
+                        mask.push(label);
+                        next.push(mask);
+                    }
+                }
+                out = next;
+            }
+            out
+        }
+        let mut cases = Vec::new();
+        for len in 0..=3 {
+            let all = masks(len, 3);
+            for a in &all {
+                for b in &all {
+                    for classes in 0..=4 {
+                        cases.push((a.clone(), b.clone(), classes));
+                    }
+                }
+            }
+        }
+        let a = vec![0, 1, 2, 3, 4, 1];
+        let b = vec![0, 2, 2, 4, 4, 0];
+        for classes in 0..=7 {
+            cases.push((a.clone(), b.clone(), classes));
+        }
+        cases
+    }
+
+    #[test]
+    fn mean_iou_matches_the_reference_over_a_grid() {
+        for (a, b, classes) in mean_iou_cases() {
+            assert_eq!(
+                mean_iou(&a, &b, classes),
+                mean_iou_reference(&a, &b, classes),
+                "a={a:?} b={b:?} classes={classes}"
+            );
+        }
+    }
+
+    /// Two plausible wrong rewrites; the grid must disagree with each, so the
+    /// oracle is live rather than a tautology.
+    #[test]
+    fn the_grid_kills_the_named_mean_iou_mutants() {
+        fn union_double_counts(a: &[u32], b: &[u32], classes: u32) -> (usize, f64) {
+            let mut intersection = vec![0usize; classes as usize];
+            let mut union = vec![0usize; classes as usize];
+            for (left, right) in a.iter().zip(b.iter()) {
+                if let Some(slot) = union.get_mut(*left as usize) {
+                    *slot += 1;
+                }
+                if let Some(slot) = union.get_mut(*right as usize) {
+                    *slot += 1;
+                }
+                if left == right {
+                    if let Some(slot) = intersection.get_mut(*left as usize) {
+                        *slot += 1;
+                    }
+                }
+            }
+            let mut sum = 0.0;
+            let mut used = 0;
+            for class in 0..classes as usize {
+                if union[class] > 0 {
+                    sum += intersection[class] as f64 / union[class] as f64;
+                    used += 1;
+                }
+            }
+            (used, if used == 0 { 0.0 } else { sum / used as f64 })
+        }
+        fn used_counts_empty_classes(a: &[u32], b: &[u32], classes: u32) -> (usize, f64) {
+            let (_, iou) = mean_iou(a, b, classes);
+            (classes as usize, iou)
+        }
+        let cases = mean_iou_cases();
+        for mutant in [
+            union_double_counts as fn(&[u32], &[u32], u32) -> (usize, f64),
+            used_counts_empty_classes,
+        ] {
+            let killed = cases
+                .iter()
+                .any(|(a, b, classes)| mutant(a, b, *classes) != mean_iou_reference(a, b, *classes));
+            assert!(killed, "a mutant survived the differential grid");
+        }
     }
 
     #[test]
