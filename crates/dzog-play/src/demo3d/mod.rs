@@ -9419,6 +9419,21 @@ fn run_outdoor() -> Result<(), String> {
     Ok(())
 }
 
+/// The field and stale provenance counts over one frame's bits: one pass.
+fn provenance_totals(bits: &[[u8; 4]]) -> (usize, usize) {
+    let mut field = 0;
+    let mut stale = 0;
+    for bit in bits {
+        if bit[0] != 0 {
+            field += 1;
+        }
+        if bit[1] != 0 {
+            stale += 1;
+        }
+    }
+    (field, stale)
+}
+
 fn run_bot() -> Result<(), String> {
     let mut scene = Scene::new()?;
     let initial_lights: Vec<f32> = scene
@@ -9545,9 +9560,8 @@ fn run_bot() -> Result<(), String> {
         height,
     )?;
     let base_bits = read_provenance(&device, &queue, &renderer, width, height)?;
-    if base_bits.iter().any(|bit| bit[0] != 0 || bit[1] != 0) {
-        let field = base_bits.iter().filter(|bit| bit[0] != 0).count();
-        let stale = base_bits.iter().filter(|bit| bit[1] != 0).count();
+    let (field, stale) = provenance_totals(&base_bits);
+    if field != 0 || stale != 0 {
         return Err(format!(
             "zero-contribution frame tainted the provenance channel: field {field} stale {stale}"
         ));
@@ -9956,6 +9970,22 @@ fn run_bot() -> Result<(), String> {
 #[cfg(test)]
 mod observer_ledger_tests {
     use super::*;
+
+    #[test]
+    fn provenance_totals_counts_field_and_stale() {
+        assert_eq!(provenance_totals(&[]), (0, 0));
+        assert_eq!(provenance_totals(&[[0, 0, 0, 0]]), (0, 0));
+        assert_eq!(
+            provenance_totals(&[[1, 0, 0, 0], [0, 1, 0, 0], [1, 1, 0, 0]]),
+            (2, 2)
+        );
+        // Asymmetric: field and stale differ, so a wrong column is caught.
+        assert_eq!(
+            provenance_totals(&[[1, 0, 0, 0], [1, 0, 0, 0], [0, 1, 0, 0]]),
+            (2, 1)
+        );
+        assert_eq!(provenance_totals(&[[0, 7, 0, 0], [1, 0, 0, 0]]), (1, 1));
+    }
 
     #[test]
     fn observed_views_do_not_upgrade_the_inferred_fold() {
