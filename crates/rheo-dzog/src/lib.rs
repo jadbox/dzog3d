@@ -28,7 +28,6 @@ pub mod equations;
 pub mod event;
 pub mod field;
 pub mod field_program;
-pub mod support_planes;
 pub mod fit;
 pub mod flow;
 pub mod form;
@@ -36,6 +35,7 @@ pub mod gi;
 pub mod gpe;
 #[cfg(feature = "gpu")]
 pub mod gpe_gpu;
+mod hash;
 pub mod heat;
 pub mod holon;
 pub mod material;
@@ -54,6 +54,7 @@ pub mod shell;
 #[cfg(feature = "gpu")]
 mod slot_compact;
 pub mod snapshot;
+pub mod support_planes;
 pub mod teacher;
 pub mod topology;
 pub mod transition;

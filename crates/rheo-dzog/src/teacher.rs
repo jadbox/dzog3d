@@ -8,6 +8,7 @@
 //! Every tuple is `Inferred`. The generator never copies or writes `Observed`,
 //! and the dataset cannot be used as a runtime input by construction.
 
+use crate::hash::{fnv_f32, fnv_u64};
 use serde::{Deserialize, Serialize};
 
 use crate::gpe::{GpeField, GpeIntegrator};
@@ -234,17 +235,6 @@ impl TeacherDataset {
         }
         hash
     }
-}
-
-fn fnv_u64(hash: &mut u64, value: u64) {
-    for byte in value.to_le_bytes() {
-        *hash ^= u64::from(byte);
-        *hash = hash.wrapping_mul(0x100_0000_01b3);
-    }
-}
-
-fn fnv_f32(hash: &mut u64, value: f32) {
-    fnv_u64(hash, u64::from(value.to_bits()));
 }
 
 fn apply_action(field: &mut GpeField, action: &TeacherAction) -> Result<(), String> {

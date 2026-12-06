@@ -5,6 +5,7 @@
 //! rank, validation error bound, coefficient domain, fallback, and load hash.
 //! No engine or bundle code is involved.
 
+use crate::hash::fnv_u64;
 use rheo_algebra::spectral::{DenseOperator, power_iteration};
 use serde::{Deserialize, Serialize};
 
@@ -281,13 +282,6 @@ impl RationalKrylovMode {
             Self::Packed(pack) => pack.approx_bytes(),
             Self::Regenerate(training) => training.approx_bytes(),
         }
-    }
-}
-
-fn fnv_u64(hash: &mut u64, value: u64) {
-    for byte in value.to_le_bytes() {
-        *hash ^= u64::from(byte);
-        *hash = hash.wrapping_mul(0x100_0000_01b3);
     }
 }
 
