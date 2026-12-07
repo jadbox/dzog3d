@@ -149,8 +149,9 @@ is the projectile law in the product path, replacing kinematic arrows.
   ranges, exact CPU bounds over a static block tree. Measured: cloth
   prepare 1.21 → 0.36 ms, physics measures identical, fixture count
   identical, bot frames differ in 38 edge pixels (BVH tie-breaks +
-  1-ulp normals) — inside the renegotiated parity budget, default
-  remains CPU emission pending acceptance.
+  1-ulp normals) — inside the renegotiated parity budget. **GPU cloth
+  expansion is now the default** (`RHEO_CLOTH_GPU=0` opts back into CPU
+  emission, bit-identical).
 - **P5 steps 1–3:** the camera orientation motor is uploaded live (16 PGA
   blades in the camera uniform) and derived in-shader by sandwich at every
   basis site — primary rays, world→camera transforms, billboard offsets,
@@ -186,7 +187,8 @@ is the projectile law in the product path, replacing kinematic arrows.
   over walkable columns only; the follower over it routes identically
   (wavenumber-invariant). Product agents still consume the geodesic
   slice by default — the provider is the seam a GPE wavefront fills.
-- **Open:** P4 GPU density dynamics.
+- **Open:** P4 topology-on-GPU (connectivity/rims derivation; expansion
+  and refit kernels are proven and wired).
 
 ### What v3 is not
 

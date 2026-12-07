@@ -2237,9 +2237,10 @@ impl Scene {
         // before the complex is borrowed.
         let mesh_start = std::time::Instant::now();
         let cloth_start = std::time::Instant::now();
-        // V3 P4: GPU-expanded cloth behind env toggle (default CPU emission).
+        // V3 P4: GPU-expanded cloth is the default path (measured gates in
+        // tasks 8.26); RHEO_CLOTH_GPU=0 opts back into CPU emission for A/B.
         let cloth_gpu_on =
-            std::env::var_os("RHEO_CLOTH_GPU").is_some_and(|v| v == "1");
+            !std::env::var_os("RHEO_CLOTH_GPU").is_some_and(|v| v == "0");
         let (cloth_pieces, gpu_cloth) = if cloth_gpu_on {
             match self.cloth_gpu_inputs() {
                 Some((section, rims)) => (rims, Some(section)),
