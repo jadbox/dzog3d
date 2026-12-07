@@ -17,6 +17,71 @@ struct TriBounds {
 @group(0) @binding(2) var<storage, read_write> tri_bounds: array<TriBounds>;
 @group(0) @binding(3) var<storage, read_write> block_bounds: array<TriBounds>;
 @group(0) @binding(4) var<uniform> params: vec4<u32>; // tri_count, block_size, block_count, pad
+@group(0) @binding(5) var<storage, read> rest_positions: array<vec4<f32>>;
+@group(0) @binding(6) var<storage, read> vertex_forms: array<vec4<f32>>;
+@group(0) @binding(7) var<storage, read_write> records: array<ObservedTri>;
+@group(0) @binding(8) var<uniform> tri_params: vec4<f32>; // material_index, cloth_min_x, cloth_min_y, extent_x
+@group(0) @binding(9) var<uniform> tri_params2: vec4<f32>; // extent_y, albedo_r, albedo_g, albedo_b
+
+struct ObservedTri {
+    p0: vec4<f32>,
+    p1: vec4<f32>,
+    p2: vec4<f32>,
+    normal: vec4<f32>,
+    albedo: vec4<f32>,
+    uv0: vec4<f32>,
+    uv1: vec4<f32>,
+    uv2: vec4<f32>,
+    corner0: vec4<f32>,
+    corner1: vec4<f32>,
+    corner2: vec4<f32>,
+};
+
+/// Expand pulled triangles into the exact `ObservedTri` records the CPU
+/// emission builds: positions from the position buffer, uv from rest
+/// positions, crease form from the per-vertex form buffer (xy packed with
+/// uv, as the CPU records do), face normal from the same cross product.
+@compute @workgroup_size(64)
+fn expand_triangles(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let t = gid.x;
+    if (t >= params.x) { return; }
+    let i0 = indices[t * 3u];
+    let i1 = indices[t * 3u + 1u];
+    let i2 = indices[t * 3u + 2u];
+    let p0 = positions[i0].xyz;
+    let p1 = positions[i1].xyz;
+    let p2 = positions[i2].xyz;
+    let e1 = p1 - p0;
+    let e2 = p2 - p0;
+    let n3 = vec3<f32>(
+        e1.y * e2.z - e1.z * e2.y,
+        e1.z * e2.x - e1.x * e2.z,
+        e1.x * e2.y - e1.y * e2.x,
+    );
+    let len = max(length(n3), 1.0e-9);
+    let n = n3 / len;
+    let extent = vec2<f32>(max(tri_params.w, 1.0e-6), max(tri_params2.x, 1.0e-6));
+    let min_xy = vec2<f32>(tri_params.y, tri_params.z);
+    let uv0 = (rest_positions[i0].xy - min_xy) / extent;
+    let uv1 = (rest_positions[i1].xy - min_xy) / extent;
+    let uv2 = (rest_positions[i2].xy - min_xy) / extent;
+    let f0 = vertex_forms[i0];
+    let f1 = vertex_forms[i1];
+    let f2 = vertex_forms[i2];
+    records[t] = ObservedTri(
+        vec4<f32>(p0, 0.0),
+        vec4<f32>(p1, 0.0),
+        vec4<f32>(p2, -1.0),
+        vec4<f32>(n, -2.0 - tri_params.x),
+        vec4<f32>(tri_params2.y, tri_params2.z, tri_params2.w, 0.0),
+        vec4<f32>(f0.x, f0.y, uv0.x, uv0.y),
+        vec4<f32>(f1.x, f1.y, uv1.x, uv1.y),
+        vec4<f32>(f2.x, f2.y, uv2.x, uv2.y),
+        vec4<f32>(0.0),
+        vec4<f32>(0.0),
+        vec4<f32>(0.0),
+    );
+}
 
 @compute @workgroup_size(64)
 fn refit_leaves(@builtin(global_invocation_id) gid: vec3<u32>) {

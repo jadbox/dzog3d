@@ -21,6 +21,36 @@ pub struct BvhRefit {
     leaf: wgpu::ComputePipeline,
     block: wgpu::ComputePipeline,
     params: wgpu::Buffer,
+    expand_layout: wgpu::BindGroupLayout,
+    expand: wgpu::ComputePipeline,
+    tri_params: wgpu::Buffer,
+    tri_params2: wgpu::Buffer,
+}
+
+fn storage_entry(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    }
+}
+
+fn uniform_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    }
 }
 
 impl BvhRefit {
@@ -105,12 +135,155 @@ impl BvhRefit {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        // Expand layout: only the bindings the expand entry point reads
+        // (0 positions, 1 indices, 4 counts, 5 rest, 6 forms, 7 records,
+        // 8/9 tri params); refit-only bindings 2/3 are stripped there.
+        let expand_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("bvh expand layout"),
+            entries: &[
+                storage_entry(0, true),
+                storage_entry(1, true),
+                uniform_entry(4),
+                storage_entry(5, true),
+                storage_entry(6, true),
+                storage_entry(7, false),
+                uniform_entry(8),
+                uniform_entry(9),
+            ],
+        });
+        let expand_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("bvh expand pipeline layout"),
+                bind_group_layouts: &[Some(&expand_layout)],
+                immediate_size: 0,
+            });
+        let expand = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("bvh expand pipeline"),
+            layout: Some(&expand_pipeline_layout),
+            module: &module,
+            entry_point: Some("expand_triangles"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let tri_params = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("bvh expand tri params"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let tri_params2 = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("bvh expand tri params 2"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         Self {
             layout,
             leaf: make("refit_leaves"),
             block: make("refit_blocks"),
             params,
+            expand_layout,
+            expand,
+            tri_params,
+            tri_params2,
         }
+    }
+
+    /// Expand pulled triangles into `ObservedTri` records on the GPU:
+    /// positions/rest/forms/indices in, records out (176 B each). Mirrors
+    /// the CPU emission record-for-record (see `expand_triangles`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn dispatch_expand(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        positions: &wgpu::Buffer,
+        rest_positions: &wgpu::Buffer,
+        vertex_forms: &wgpu::Buffer,
+        indices: &wgpu::Buffer,
+        records: &wgpu::Buffer,
+        tri_count: u32,
+        material_index: f32,
+        cloth_min_xy: [f32; 2],
+        cloth_extent_xy: [f32; 2],
+        albedo: [f32; 3],
+    ) {
+        queue.write_buffer(
+            &self.params,
+            0,
+            bytemuck::cast_slice(&[tri_count, 0u32, 0, 0]),
+        );
+        queue.write_buffer(
+            &self.tri_params,
+            0,
+            bytemuck::cast_slice(&[
+                material_index,
+                cloth_min_xy[0],
+                cloth_min_xy[1],
+                cloth_extent_xy[0],
+            ]),
+        );
+        queue.write_buffer(
+            &self.tri_params2,
+            0,
+            bytemuck::cast_slice(&[
+                cloth_extent_xy[1],
+                albedo[0],
+                albedo[1],
+                albedo[2],
+            ]),
+        );
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("bvh expand bind"),
+            layout: &self.expand_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: positions.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: indices.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: self.params.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: rest_positions.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: vertex_forms.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: records.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: self.tri_params.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: self.tri_params2.as_entire_binding(),
+                },
+            ],
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("bvh expand"),
+        });
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("bvh expand triangles"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.expand);
+            pass.set_bind_group(0, &bind, &[]);
+            pass.dispatch_workgroups(tri_count.div_ceil(64), 1, 1);
+        }
+        queue.submit(Some(encoder.finish()));
     }
 
     /// Refit bounds for `tri_count` triangles in blocks of `block_size`
@@ -338,6 +511,146 @@ mod tests {
         drop(mapped);
         staging.unmap();
         out
+    }
+
+    /// CPU reference records mirroring demo3d's cloth `build()` math:
+    /// 11 vec4 per triangle (176 B), same field order as `ObservedTri`.
+    fn cpu_records(
+        positions: &[[f32; 3]],
+        rest: &[[f32; 3]],
+        forms: &[[f32; 3]],
+        indices: &[u32],
+        material_index: f32,
+        cloth_min: [f32; 2],
+        cloth_extent: [f32; 2],
+        albedo: [f32; 3],
+    ) -> Vec<f32> {
+        let mut out = Vec::new();
+        for tri in indices.chunks_exact(3) {
+            let p: [[f32; 3]; 3] = [positions[tri[0] as usize], positions[tri[1] as usize], positions[tri[2] as usize]];
+            let e1 = [p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]];
+            let e2 = [p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]];
+            let n = [
+                e1[1] * e2[2] - e1[2] * e2[1],
+                e1[2] * e2[0] - e1[0] * e2[2],
+                e1[0] * e2[1] - e1[1] * e2[0],
+            ];
+            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1.0e-9);
+            let uv = |i: u32| {
+                let r = rest[i as usize];
+                [
+                    (r[0] - cloth_min[0]) / cloth_extent[0].max(1.0e-6),
+                    (r[1] - cloth_min[1]) / cloth_extent[1].max(1.0e-6),
+                ]
+            };
+            out.extend_from_slice(&[p[0][0], p[0][1], p[0][2], 0.0]);
+            out.extend_from_slice(&[p[1][0], p[1][1], p[1][2], 0.0]);
+            out.extend_from_slice(&[p[2][0], p[2][1], p[2][2], -1.0]);
+            out.extend_from_slice(&[n[0] / len, n[1] / len, n[2] / len, -2.0 - material_index]);
+            out.extend_from_slice(&[albedo[0], albedo[1], albedo[2], 0.0]);
+            for (corner, idx) in tri.iter().enumerate() {
+                let _ = corner;
+                let f = forms[*idx as usize];
+                let u = uv(*idx);
+                out.extend_from_slice(&[f[0], f[1], u[0], u[1]]);
+            }
+            out.extend_from_slice(&[0.0; 12]);
+        }
+        out
+    }
+
+    #[test]
+    fn gpu_expand_matches_cpu_records() {
+        let (device, queue) = headless();
+        let (cols, rows) = (17usize, 13usize);
+        let (positions, indices) = sheet(cols, rows, 0.7);
+        let (rest, _) = sheet(cols, rows, 0.0);
+        let forms: Vec<[f32; 3]> = (0..positions.len())
+            .map(|i| [(i as f32 * 0.37).sin() * 0.1, (i as f32 * 1.13).cos() * 0.1, 0.0])
+            .collect();
+        let tri_count = (indices.len() / 3) as u32;
+        let material_index = 5.0f32;
+        let cloth_min = [0.0f32, 0.0];
+        let cloth_extent = [0.05 * (cols - 1) as f32, 0.05 * (rows - 1) as f32];
+        let albedo = [0.4f32, 0.3, 0.2];
+
+        let refit = BvhRefit::new(&device);
+        let pos_buf = upload_positions(&device, &positions);
+        let rest_buf = upload_positions(&device, &rest);
+        let form_buf = upload_positions(&device, &forms);
+        let idx_buf = upload_indices(&device, &indices);
+        let records = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("bvh expand records"),
+            size: u64::from(tri_count) * 176,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        refit.dispatch_expand(
+            &device,
+            &queue,
+            &pos_buf,
+            &rest_buf,
+            &form_buf,
+            &idx_buf,
+            &records,
+            tri_count,
+            material_index,
+            cloth_min,
+            cloth_extent,
+            albedo,
+        );
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("bvh expand readback"),
+            size: u64::from(tri_count) * 176,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("bvh expand readback"),
+        });
+        encoder.copy_buffer_to_buffer(&records, 0, &staging, 0, u64::from(tri_count) * 176);
+        queue.submit(Some(encoder.finish()));
+        staging.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+        let expected = cpu_records(&positions, &rest, &forms, &indices, material_index, cloth_min, cloth_extent, albedo);
+        let (diffs, max_abs, by_slot) = {
+            let mapped = staging.slice(..).get_mapped_range().expect("map");
+            let got: &[f32] = bytemuck::cast_slice(&mapped);
+            assert_eq!(got.len(), expected.len(), "record float count");
+            let mut diffs = 0usize;
+            let mut max_abs = 0.0f32;
+            let mut by_slot = [0usize; 44];
+            for (i, (g, e)) in got.iter().zip(&expected).enumerate() {
+                if g.to_bits() != e.to_bits() {
+                    diffs += 1;
+                    by_slot[i % 44] += 1;
+                    max_abs = max_abs.max((g - e).abs());
+                }
+            }
+            println!("expand diffs by field slot: {by_slot:?}");
+            (diffs, max_abs, by_slot)
+        };
+        staging.unmap();
+        println!(
+            "expand parity: {tri_count} tris, {diffs} differing f32 fields, max abs {max_abs:.3e}"
+        );
+        // Measured envelope: GPU length()/division transcribe the CPU math
+        // to within 1 ulp, confined to normal xyz (slots 12-14) and uv.y
+        // (slots 23/27/31); all other fields are bit-identical.
+        assert!(
+            max_abs <= 1.5e-7,
+            "gpu expansion exceeds 1 ulp envelope: max abs {max_abs:.3e}"
+        );
+        for (slot, count) in by_slot.iter().enumerate() {
+            if *count > 0 {
+                assert!(
+                    matches!(slot, 12..=14 | 23 | 27 | 31),
+                    "diff outside normal/uv.y slots: slot {slot} count {count}"
+                );
+            }
+        }
     }
 
     #[test]
