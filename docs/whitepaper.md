@@ -132,7 +132,12 @@ is the projectile law in the product path, replacing kinematic arrows.
   0.865 ms of the 0.900 ms mesh span (96%) — but the pieces feed the
   dynamic BVH used by primary trace, shadow rays, and visibility, so
   deletion requires GPU BVH refit or density participation in the
-  renderer, not just emission removal. That is the remaining P4 build.
+  renderer, not just emission removal. A GPU BVH-refit prototype
+  (leaf bounds + block reduce from an uploaded position buffer) is
+  bit-identical to CPU bounds at cloth scale and dispatches in ~0.03 ms;
+  wiring it into the dynamic-mesh path (positions upload + traversal over
+  refit bounds, replacing ~776 KB of per-step triangle emission with a
+  ~24 KB position upload) is the remaining P4 build.
 - **P5 steps 1–3:** the camera orientation motor is uploaded live (16 PGA
   blades in the camera uniform) and derived in-shader by sandwich at every
   basis site — primary rays, world→camera transforms, billboard offsets,

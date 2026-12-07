@@ -10,6 +10,7 @@
 
 pub mod budget;
 pub mod bvh;
+pub mod bvh_refit;
 pub mod caustic;
 pub mod deferred;
 pub mod doom3;
