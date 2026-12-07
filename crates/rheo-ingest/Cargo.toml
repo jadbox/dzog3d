@@ -8,7 +8,7 @@ authors.workspace = true
 description = "COLMAP SfM/MVS ingest into typed ECRS evidence"
 
 [dependencies]
-rheo-algebra = { path = "../rheo-algebra" }
+rheo-algebra = { path = "../../../rheo-algebra" }
 rheo-evidence = { path = "../rheo-evidence" }
 image.workspace = true
 serde.workspace = true

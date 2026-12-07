@@ -1,7 +1,6 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/rheo-algebra",
     "crates/rheo-dzog",
     "crates/rheo-dzog-render",
     "crates/dzog-play",
@@ -25,9 +24,10 @@ license = "MIT OR Apache-2.0"
 authors = ["Jonathan Dunlap <https://www.linkedin.com/in/jonathandunlap/>"]
 
 [workspace.dependencies]
-# The engine's algebra: one frame, material, and groupoid record. Vendored so
-# the algebra can grow with the engine.
-rheo-algebra = { path = "crates/rheo-algebra" }
+# The engine's algebra: one frame, material, and groupoid record. Lives in
+# the sibling standalone repo (../rheo-algebra, jadbox/rheo-algebra-rs) and
+# is linked by path for development; switch to a version dep after publish.
+rheo-algebra = { path = "../rheo-algebra" }
 # Game frame captures arrive as png, jpeg, bmp, tga, webp and gif. A clip
 # must not fail on its container: the format is not game knowledge.
 image = { version = "0.25", default-features = false, features = ["png", "pnm", "jpeg", "bmp", "tga", "webp", "gif"] }
@@ -62,9 +62,6 @@ debug = 0
 lto = false
 codegen-units = 256
 
-# Local link: build rheo-algebra's `reference` backend against the
-# sibling Clifford checkout (the jadbox fork above) instead of fetching
-# it, so edits in ~/github/clifford are live here. Remove this patch to
-# build purely from the fork.
-[patch."https://github.com/jadbox/clifford"]
-clifford = { path = "../../../clifford/crates/clifford" }
+# rheo-algebra's `reference` backend now builds against crates.io clifford
+# 0.3 (the jadbox fork patch that lived here was removed with the standalone
+# extraction; upstream API suffices for the smoke/oracle use).
