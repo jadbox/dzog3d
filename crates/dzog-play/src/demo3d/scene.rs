@@ -334,8 +334,10 @@ fn brick_section() -> MaterialSection {
     }
 }
 
-/// The projectile projection: a relaxed 2D saturable soliton whose mass is the
-/// field's own `rho * norm * thickness`. The same section answers every shot.
+/// The projectile projection: a relaxed 3D saturable soliton brick whose
+/// mass is the field's own `rho * norm * thickness`. The same section
+/// answers every shot. (V3 P1c: dims/params are the `--soliton`-validated
+/// 3D mode — g=2, saturation 0.5, norm 20 — replacing the 2D axial slice.)
 fn arrow_section() -> Result<ProjectileSection, String> {
     let material = MaterialSection {
         albedo: [0.16, 0.1, 0.06],
@@ -346,16 +348,16 @@ fn arrow_section() -> Result<ProjectileSection, String> {
         ..Default::default()
     };
     let mode = CoherentMode::relaxed(
-        [32, 32, 1],
+        [32, 24, 24],
         [0.5, 0.5, 0.5],
         0.02,
-        1.0,
-        1.0,
-        [8.0, 8.0, 0.0],
+        2.0,
+        0.5,
+        [8.0, 6.0, 6.0],
         2.0,
         0.5,
         20.0,
-        1200,
+        800,
     )?;
     let target = ContactTarget {
         mass: 1.0,

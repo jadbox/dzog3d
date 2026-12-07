@@ -110,10 +110,11 @@ is the projectile law in the product path, replacing kinematic arrows.
 
 - **P0 done:** one clock everywhere; windowed demo3d advances physics
   (was silently frozen), p50/p95 ledger is live in the frame log.
-- **P1 harness + probe:** soliton holds where the linear control disperses,
+- **P1 complete:** soliton holds where the linear control disperses,
   measured in 1D and 3D; the product mode is 3D-capable and probed in
-  demo3d (`--soliton`). Swapping the Scene arrow itself to 3D awaits the
-  GPU brick (CPU relax cost).
+  demo3d (`--soliton`), and the Scene arrow itself now flies the 3D brick
+  mode (relax converged by ~600 steps; 800 fitted, +1.6 s startup,
+  pixel-identical output).
 - **P2:** the follower law reads any potential slice (geodesic distance is
   the S = distance case); amplitude/monotone invariance measured
   (falsifier #14); the mission agent steers through the generalized law,
@@ -161,7 +162,7 @@ is the projectile law in the product path, replacing kinematic arrows.
   over walkable columns only; the follower over it routes identically
   (wavenumber-invariant). Product agents still consume the geodesic
   slice by default — the provider is the seam a GPE wavefront fills.
-- **Open:** P1c, P4 GPU density dynamics, P7 shadow-path optimization.
+- **Open:** P4 GPU density dynamics, P7 shadow-path optimization.
 
 ### What v3 is not
 
