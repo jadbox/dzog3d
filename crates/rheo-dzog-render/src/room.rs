@@ -6790,7 +6790,7 @@ impl RoomRenderer {
         });
         let camera = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dzog room camera"),
-            size: 816,
+            size: 896,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -12060,7 +12060,7 @@ impl RoomRenderer {
         } else {
             [0.0, 0.0]
         };
-        let mut bytes = [0u8; 816];
+        let mut bytes = [0u8; 896];
         write_vec4(
             &mut bytes[0..16],
             [
@@ -12321,6 +12321,36 @@ impl RoomRenderer {
                 1.0,
                 self.field_thresholds[0],
                 self.field_thresholds[1],
+            ],
+        );
+        // V3 P5: the camera orientation motor, uploaded live. Blades in
+        // Pga3 order (16 = four vec4); motor_params.x selects motor-derived
+        // primary rays (1, default) vs the baked basis (0, A/B fallback).
+        let motor = rheo_dzog::FieldFrame::look_motor(camera.yaw, camera.pitch)
+            .unwrap_or_else(rheo_dzog::Pga3::identity);
+        for chunk in 0..4 {
+            let base = 816 + chunk * 16;
+            write_vec4(
+                &mut bytes[base..base + 16],
+                [
+                    motor.blades[chunk * 4],
+                    motor.blades[chunk * 4 + 1],
+                    motor.blades[chunk * 4 + 2],
+                    motor.blades[chunk * 4 + 3],
+                ],
+            );
+        }
+        write_vec4(
+            &mut bytes[880..896],
+            [
+                if std::env::var_os("RHEO_CAMERA_MOTOR").is_some_and(|v| v == "0") {
+                    0.0
+                } else {
+                    1.0
+                },
+                0.0,
+                0.0,
+                0.0,
             ],
         );
         let (local_min, local_max, local_dims) = match &scene.local_scatter {

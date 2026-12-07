@@ -50,7 +50,23 @@ struct Camera {
     sky_params: vec4<f32>,    // x, sky emitter enabled; y, reserved
     ambient: vec4<f32>,       // rgb additive ambient base, w reserved
     field_tex: vec4<f32>,     // x enabled, y tiling scale
+    motor0: vec4<f32>,        // PGA motor blades 0-3 (scalar, e0, e1, e2)
+    motor1: vec4<f32>,        // blades 4-7 (e3, e01, e02, e03)
+    motor2: vec4<f32>,        // blades 8-11 (e12, e13, e23, e012)
+    motor3: vec4<f32>,        // blades 12-15 (e013, e023, e123, e0123)
+    motor_params: vec4<f32>,  // x: 1 = primary rays from the motor, 0 = baked basis
 };
+
+/// Rotor sandwich on a Euclidean vector from the uploaded blades:
+/// `R v R~ = (2c²−1)v − 2c(b×v) + 2(b·v)b`, `b = (E23, −E13, E12)`.
+/// Pinned to `Pga3::sandwich` by `rotor_blade_rodrigues_matches_sandwich`
+/// in rheo-algebra; maps local +X/+Y/+Z to right/up/forward.
+fn motor_rotate(v: vec3<f32>) -> vec3<f32> {
+    let c = camera.motor0.x;
+    let b = vec3<f32>(camera.motor2.z, -camera.motor2.y, camera.motor2.x);
+    let k = 2.0 * c * c - 1.0;
+    return k * v - 2.0 * c * cross(b, v) + 2.0 * dot(b, v) * b;
+}
 
 struct ObservedTri {
     p0: vec4<f32>,       // xyz, water
@@ -5753,11 +5769,17 @@ fn fs(@builtin(position) frag: vec4<f32>) -> FsOut {
         (frag.x + camera.position_time.w) / res.x * 2.0 - 1.0,
         1.0 - (frag.y + camera.optics_min.w) / res.y * 2.0,
     );
-    let dir = normalize(
+    let basis_dir = normalize(
         camera.forward_tan.xyz
             + camera.right_aspect.xyz * (ndc.x * camera.right_aspect.w * camera.forward_tan.w)
             + camera.up_pad.xyz * (ndc.y * camera.forward_tan.w),
     );
+    let motor_dir = normalize(motor_rotate(vec3<f32>(
+        ndc.x * camera.right_aspect.w * camera.forward_tan.w,
+        ndc.y * camera.forward_tan.w,
+        1.0,
+    )));
+    let dir = select(basis_dir, motor_dir, camera.motor_params.x > 0.5);
     let ro = camera.position_time.xyz;
     var hit = trace(ro, dir);
     return shade_hit(ro, dir, hit);
@@ -5770,11 +5792,17 @@ fn fs_base(@builtin(position) frag: vec4<f32>) -> FsOut {
         (frag.x + camera.position_time.w) / res.x * 2.0 - 1.0,
         1.0 - (frag.y + camera.optics_min.w) / res.y * 2.0,
     );
-    let dir = normalize(
+    let basis_dir = normalize(
         camera.forward_tan.xyz
             + camera.right_aspect.xyz * (ndc.x * camera.right_aspect.w * camera.forward_tan.w)
             + camera.up_pad.xyz * (ndc.y * camera.forward_tan.w),
     );
+    let motor_dir = normalize(motor_rotate(vec3<f32>(
+        ndc.x * camera.right_aspect.w * camera.forward_tan.w,
+        ndc.y * camera.forward_tan.w,
+        1.0,
+    )));
+    let dir = select(basis_dir, motor_dir, camera.motor_params.x > 0.5);
     let ro = camera.position_time.xyz;
     var hit = trace(ro, dir);
 

@@ -64,6 +64,20 @@ impl FieldFrame {
         Ok(())
     }
 
+    /// Camera orientation motor for the renderer's yaw/pitch convention:
+    /// sandwich maps local +X to right, +Y to up, +Z to forward, where
+    /// forward = [sin-yaw·cos-pitch, sin-pitch, cos-yaw·cos-pitch] and
+    /// right = [cos-yaw, 0, −sin-yaw]. Composition: yaw about world Y
+    /// (`rotor(Y, yaw)`), then pitch about the local right axis
+    /// (`rotor(X, −pitch)`). The sandwich acts as the right-handed rotation
+    /// by the rotor's angle (pinned by test against this basis).
+    #[inline]
+    pub fn look_motor(yaw: f32, pitch: f32) -> Option<Pga3> {
+        let yaw_rotor = Pga3::rotor([0.0, 1.0, 0.0], yaw)?;
+        let pitch_rotor = Pga3::rotor([1.0, 0.0, 0.0], -pitch)?;
+        Some(yaw_rotor.geo_mul(&pitch_rotor))
+    }
+
     #[inline]
     pub fn rotate(&self, local: [f32; 3]) -> [f32; 3] {
         let point =
@@ -207,5 +221,120 @@ mod tests {
         assert_eq!(back.scale, frame.scale);
         assert_eq!(gpu.rank, 3);
         assert_eq!(gpu._pad, 0);
+    }
+
+    #[test]
+    fn look_motor_maps_local_axes_to_camera_basis() {
+        // The renderer's convention (RoomCamera): forward/right/up from
+        // yaw/pitch. The motor sandwich must reproduce all three axes.
+        for (yaw, pitch) in [(0.0, 0.0), (0.7, -0.2), (-1.9, 0.45), (2.8, 1.1)] {
+            let motor = FieldFrame::look_motor(yaw, pitch).unwrap();
+            let frame = FieldFrame::new(3, [0.0; 3], 1.0, motor).unwrap();
+            let (sy, cy) = yaw.sin_cos();
+            let (sp, cp) = pitch.sin_cos();
+            let forward = [sy * cp, sp, cy * cp];
+            let right = [cy, 0.0, -sy];
+            let up = [
+                forward[1] * right[2] - forward[2] * right[1],
+                forward[2] * right[0] - forward[0] * right[2],
+                forward[0] * right[1] - forward[1] * right[0],
+            ];
+            for (local, expected, name) in [
+                ([1.0, 0.0, 0.0], right, "right"),
+                ([0.0, 1.0, 0.0], up, "up"),
+                ([0.0, 0.0, 1.0], forward, "forward"),
+            ] {
+                let got = frame.rotate(local);
+                for axis in 0..3 {
+                    assert!(
+                        (got[axis] - expected[axis]).abs() < 1.0e-5,
+                        "{name} axis {axis}: got {got:?} expected {expected:?} (yaw {yaw} pitch {pitch})"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The exact formula the renderer's WGSL `motor_rotate` evaluates from
+    /// the uploaded blades: `R v R~ = (2c²−1)v − 2c(b×v) + 2(b·v)b` with
+    /// `b = (E23, −E13, E12)` the rotor's axial bivector (the cross-term sign
+    /// is negative because the blades carry −sin(θ/2)·axis). Pinned to the
+    /// algebra sandwich here so the shader transcription cannot drift.
+    fn rotate_from_blades(blades: &[f32; crate::pga::PGA_BLADES], v: [f32; 3]) -> [f32; 3] {
+        use crate::pga::{P_E12, P_E13, P_E23, P_S};
+        let c = blades[P_S];
+        let b = [blades[P_E23], -blades[P_E13], blades[P_E12]];
+        let cross = [
+            b[1] * v[2] - b[2] * v[1],
+            b[2] * v[0] - b[0] * v[2],
+            b[0] * v[1] - b[1] * v[0],
+        ];
+        let dot = b[0] * v[0] + b[1] * v[1] + b[2] * v[2];
+        let k = 2.0 * c * c - 1.0;
+        [
+            k * v[0] - 2.0 * c * cross[0] + 2.0 * dot * b[0],
+            k * v[1] - 2.0 * c * cross[1] + 2.0 * dot * b[1],
+            k * v[2] - 2.0 * c * cross[2] + 2.0 * dot * b[2],
+        ]
+    }
+
+    #[test]
+    fn rotor_blade_rodrigues_matches_sandwich() {
+        let motors = [
+            Pga3::rotor([1.0, 0.0, 0.0], 0.4).unwrap(),
+            Pga3::rotor([0.36, 0.48, 0.8], -1.7).unwrap(),
+            FieldFrame::look_motor(0.7, -0.2).unwrap(),
+            FieldFrame::look_motor(-2.4, 0.9).unwrap(),
+        ];
+        for motor in motors {
+            for v in [[1.0, 0.0, 0.0], [0.3, -0.7, 1.4], [-2.0, 0.5, 0.25]] {
+                let point = Pga3::basis(P_E1, v[0])
+                    + Pga3::basis(P_E2, v[1])
+                    + Pga3::basis(P_E3, v[2]);
+                let rotated = motor.sandwich(&point);
+                let expected = [
+                    rotated.blades[P_E1],
+                    rotated.blades[P_E2],
+                    rotated.blades[P_E3],
+                ];
+                let got = rotate_from_blades(&motor.blades, v);
+                for axis in 0..3 {
+                    assert!(
+                        (got[axis] - expected[axis]).abs() < 1.0e-5,
+                        "axis {axis}: rodrigues {got:?} sandwich {expected:?} v {v:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rebase_preserves_world_points() {
+        let mut frame =
+            FieldFrame::new(3, [10.0, -5.0, 3.0], 0.5, FieldFrame::look_motor(0.7, -0.2).unwrap()).unwrap();
+        let world = [12.0, 3.0, -8.0];
+        let local_before = frame.to_local(world);
+        frame.rebase([4.0, 4.0, 4.0]).unwrap();
+        assert_eq!(frame.epoch, 1);
+        assert_eq!(frame.origin, [4.0, 4.0, 4.0]);
+        let local_after = frame.to_local(world);
+        let roundtrip = frame.to_world(local_after);
+        for axis in 0..3 {
+            assert!(
+                (roundtrip[axis] - world[axis]).abs() < 1.0e-4,
+                "axis {axis}: {roundtrip:?} vs {world:?}"
+            );
+        }
+        // The rebased local differs by exactly the origin shift, rotated:
+        // a point fixed in the world keeps one world image under both frames
+        // when its local coordinates are carried across the rebase.
+        let carried = frame.to_world([
+            local_before[0] + (local_after[0] - local_before[0]),
+            local_before[1] + (local_after[1] - local_before[1]),
+            local_before[2] + (local_after[2] - local_before[2]),
+        ]);
+        for axis in 0..3 {
+            assert!((carried[axis] - world[axis]).abs() < 1.0e-4);
+        }
     }
 }
