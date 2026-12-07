@@ -153,10 +153,12 @@ is the projectile law in the product path, replacing kinematic arrows.
   dynamic-res lever, not the gate). Also landed: the deferred-off toggle
   on a product renderer no longer panics (named refusal when the merged
   pipeline was never built). The key-ray refinement policy (field-carried
-  interiors, exact ray only in the transition band) was A/B'd: it saves
-  ~1.4 ms avg at silhouette 0.05 but changes 5,797 bot pixels (max Δ112)
-  — not landed pending a visual acceptance decision; the exact ray
-  remains the default.
+  interiors, exact ray only in the transition band) was A/B'd cleanly
+  (bot wiring resolved: `--bot` uses the options default, not the bench
+  env): refine-on changes 3,811 bot pixels at silhouette 0.0005 (1,296 by
+  >3, max Δ112; fixture +1,155 px) and 5,797 at 0.05, saving ~1.4 ms avg
+  at 0.05 while p95 stays 19–21 ms — **decided against**: it spends
+  shadow correctness without meeting the gate. Exact ray remains default.
 - **P2 wavefront provider:** `NavField::wavefront_phase` supplies S = k·T,
   the eikonal phase of an outgoing wavefront from the goal, propagated
   over walkable columns only; the follower over it routes identically
