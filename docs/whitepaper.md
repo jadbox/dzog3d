@@ -106,6 +106,24 @@ is the projectile law in the product path, replacing kinematic arrows.
 - **P7 Production gate.** 1080p60 p95 ≤16.7 ms (#6); static caps replaced
   by paging; ECRS crates feed the renderer by data flow.
 
+### Progress (2026-12-07)
+
+- **P0 done:** one clock everywhere; windowed demo3d advances physics
+  (was silently frozen), p50/p95 ledger is live in the frame log.
+- **P1 harness + probe:** soliton holds where the linear control disperses,
+  measured in 1D and 3D; the product mode is 3D-capable and probed in
+  demo3d (`--soliton`). Swapping the Scene arrow itself to 3D awaits the
+  GPU brick (CPU relax cost).
+- **P2:** the follower law reads any potential slice (geodesic distance is
+  the S = distance case); amplitude/monotone invariance measured
+  (falsifier #14); the mission agent steers through the generalized law.
+  A wavefront-phase provider is the open slice.
+- **P3:** one strike law for cloth/wood/ceiling/brick shells (strain →
+  contact → optional breach → support release). Brick’s pack-residency
+  clearing remains, a residency difference, not a target-kind branch.
+- **Open:** P1c, P2 provider, P4 density dynamics, P5 motor live,
+  P6 wholes, P7 production gate.
+
 ### What v3 is not
 
 No dense 3D volume. No per-cell Clifford runtime. No neural pixel writer.

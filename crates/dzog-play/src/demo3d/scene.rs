@@ -1674,12 +1674,7 @@ impl Scene {
                 // One relation: the section's own contact radius and the patch
                 // strain its energy gives.
                 let radius = section_radius;
-                let cloth_youngs = self.cloth().material.youngs_modulus().max(1.0);
-                let cloth_patch = std::f32::consts::PI * radius * radius * self.cloth().thickness;
                 let energy = 0.5 * self.projectile_at(flying.heavy).coherent_mass() * speed * speed;
-                let cloth_strain = (2.0 * energy / (cloth_youngs * cloth_patch.max(1.0e-6)))
-                    .sqrt()
-                    .clamp(0.0, 1.0);
                 let patch = self.cloth_patch_mass(radius);
                 let section = self.projectile_at_mut(flying.heavy);
                 section.set_speed(speed);
@@ -1694,17 +1689,31 @@ impl Scene {
                     flying.direction[1] * impulse,
                     flying.direction[2] * impulse,
                 ];
-                // The section's samples are world points, like every other
-                // projection; the contact segment is the same segment.
-                let failed = self.cloth_mut().contact_capsule(
+                // The cloth goes through the one strike law with its own
+                // reaction; capture is the impulse exchange above, so it does
+                // not open the support. Split borrow: the shell lives in the
+                // projections vec, the support beside it.
+                let projections = &mut self.projections;
+                let cloth = projections
+                    .projections
+                    .iter_mut()
+                    .find_map(|projection| match projection {
+                        Projection::Shell(shell) => Some(shell),
+                        _ => None,
+                    })
+                    .expect("the scene carries one shell projection");
+                strike_shell(
+                    cloth,
+                    &mut projections.support,
+                    energy,
+                    radius,
                     previous,
                     position,
-                    radius,
                     reaction,
-                    cloth_strain,
+                    None,
+                    false,
                     dt,
                 );
-                let _ = failed;
                 if !flying.contacted {
                     flying.contacted = true;
                     self.cloth_hits += 1;
@@ -1758,7 +1767,9 @@ impl Scene {
                     radius,
                     previous,
                     position,
+                    [0.0; 3],
                     None,
+                    true,
                     dt,
                 );
                 if heavy {
@@ -1789,7 +1800,9 @@ impl Scene {
                     radius,
                     previous,
                     position,
+                    [0.0; 3],
                     Some([0.0, 0.6, 0.0]),
+                    true,
                     dt,
                 );
                 self.ceiling_hits += 1;
@@ -1820,7 +1833,9 @@ impl Scene {
                     radius,
                     previous,
                     position,
+                    [0.0; 3],
                     Some(BRICK_FRAME.push),
+                    true,
                     dt,
                 );
                 // A cannonball through brick keeps its coherent mode: the
@@ -3253,11 +3268,14 @@ impl Scene {
 /// The ceiling's support layer opens over the contact footprint, exactly like
 /// the wall's: the hole is the section's body, not a cell.
 
-/// One strike law for every framed shell section (wood, ceiling, brick): the
-/// impact energy density is the strain, the dent is the plastic response, an
-/// optional breach push carries the crossed samples along, and the failed
-/// structural links open the one support. Per-target code states only where
-/// the section sits (its rect test), whether it breaches, and its counters.
+/// One strike law for every shell section a projectile can meet (cloth,
+/// wood, ceiling, brick): the impact energy density is the strain, the dent
+/// is the plastic response, an optional breach push carries the crossed
+/// samples along, and failed structural links open the one support where the
+/// section's capture law says so. The reaction is the contact's own momentum
+/// exchange (zero for a section the support simply stops). Per-target code
+/// states only where the section sits (its rect test), its reaction, whether
+/// it breaches or opens the support, and its counters.
 fn strike_shell(
     shell: &mut Shell,
     support: &mut FieldSupport,
@@ -3265,17 +3283,21 @@ fn strike_shell(
     radius: f32,
     previous: [f32; 3],
     position: [f32; 3],
+    reaction: [f32; 3],
     breach_push: Option<[f32; 3]>,
+    open_support: bool,
     dt: f32,
 ) {
     let youngs = shell.material.youngs_modulus().max(1.0);
     let volume = (std::f32::consts::PI * radius * radius * shell.thickness).max(1.0e-6);
     let strain = (2.0 * energy / (youngs * volume)).sqrt().clamp(0.0, 1.0);
-    shell.contact_capsule(previous, position, radius, [0.0; 3], strain, dt);
+    shell.contact_capsule(previous, position, radius, reaction, strain, dt);
     if let Some(push) = breach_push {
         shell.breach(previous, position, radius, push);
     }
-    release_failed_cells(support, shell);
+    if open_support {
+        release_failed_cells(support, shell);
+    }
 }
 
 /// Open the one support over the failed structural links themselves. The
