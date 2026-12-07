@@ -162,9 +162,13 @@ is the projectile law in the product path, replacing kinematic arrows.
   bit-identical to the CPU record in parity tests, and cut-rim records
   are GPU-expanded in the cloth path (CPU rim pieces deleted from it;
   bot frames now within 1 px of the CPU-emission baseline). Wiring the
-  connectivity kernel into prepare remains open: partitioning needs the
-  labels host-side, so the product path still reads the cached CPU
-  record per topology.
+  connectivity kernel into prepare was measured and decided against:
+  at demo-cloth scale (48×42) GPU dispatch costs 3.3 ms and dispatch +
+  synchronous readback 3.5–3.8 ms per derivation, against 0.063–0.073 ms
+  for the CPU derivation on a topology change (0.037–0.044 ms cache hit)
+  — prepare partitioning is host-side, so labels must cross the bus, and
+  the cached CPU record wins by ~50×. The GPU kernel remains the proven
+  derivation for future GPU-resident consumers.
 - **P5 steps 1–3:** the camera orientation motor is uploaded live (16 PGA
   blades in the camera uniform) and derived in-shader by sandwich at every
   basis site — primary rays, world→camera transforms, billboard offsets,
@@ -176,8 +180,11 @@ is the projectile law in the product path, replacing kinematic arrows.
   measured. Page placement and rebase already run on this motor:
   `FieldPageTable` keys/bounds derive from the one `FieldFrame` sandwich,
   one rebase event moves every key, and the combined gate's rendered
-  rebase is bit-exact — P5's remaining work is exercising the epoch in
-  the demo3d windowed path, not new algebra.
+  rebase is bit-exact. The epoch is now exercised in demo3d's
+  prepare/render path (`--rebase`): one `rebase_pages([2,-1,1])` event
+  increments the epoch, shifts a fixed point's page key by exactly
+  -delta, and leaves the rendered frame bit-identical after residency/
+  temporal settling (24 prepares; still `out/614`).
 - **P6 first increment:** a shared-phase swarm forms with no per-agent
   steering — one carrier field (Chladni mode + optional barrier), one
   descent law, formation measured as settlement into nodal valleys
@@ -204,10 +211,11 @@ is the projectile law in the product path, replacing kinematic arrows.
   over walkable columns only; the follower over it routes identically
   (wavenumber-invariant). Product agents still consume the geodesic
   slice by default — the provider is the seam a GPE wavefront fills.
-- **Open:** P4 connectivity derivation in the product path (GPU kernel
-  proven bit-identical and rim expansion wired; prepare still partitions
-  from the cached CPU connectivity record), and P5's rebase epoch
-  exercised in demo3d's windowed path.
+- **Open:** P5 auto-rebase trigger in demo3d's windowed free-walk (the
+  epoch is exercised by `--rebase`; the demo room never travels far
+  enough to need one), and the fixture's absolute baseline (550,252 px
+  mismatch against a stale base image; every relative A/B gate in v3
+  held at that identical count).
 
 ### What v3 is not
 

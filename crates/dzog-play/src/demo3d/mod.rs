@@ -41,7 +41,7 @@ No flag opens the windowed demo.
 Visual:  --film, --outdoor, --horizon, --look [--performance] [--native],
          --charts, --display, --taa, --material, --wear, --realism, --cannon-brick, --living, --legible
 Physics: --wood, --cloth [--heavy], --banner, --cannon, --wall, --breach,
-         --wind, --gust, --water-close, --waterfall, --soliton, --swarm
+         --wind, --gust, --water-close, --waterfall, --soliton, --swarm, --rebase
 Field:   --fixture [--cut] [--fixture-reset], --emitters, --moment,
          --color-bleed, --corner[-gate], --thin-wall[-gi], --two-sided,
          --support, --debris, --holon, --partition, --sequence, --arrows,
@@ -282,6 +282,15 @@ pub fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d swarm: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--rebase") {
+        return match run_rebase() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d rebase: {error}");
                 ExitCode::from(1)
             }
         };
@@ -3414,6 +3423,101 @@ fn run_swarm() -> Result<(), String> {
         "demo3d swarm rendered: settled {:.3} rms {:.4} intrusions {} -> out/613_swarm_formation.png",
         report.settled_fraction, report.assignment_rms, report.intrusions
     );
+    Ok(())
+}
+
+/// V3 P5 probe: one rebase epoch in the demo3d prepare/render path. The
+/// frame origin and every page key move together by an integer page
+/// delta; the world, and therefore the rendered frame, must not change.
+/// Residency and temporal state settle for 24 prepares on both sides so
+/// streaming latency is not mistaken for rebase divergence (at 4 settles
+/// the frame differs by max delta 19; at 12, 30 bytes at delta 1; at 24,
+/// bit-identical — measured). Gates: epoch increments by one,
+/// a fixed world point's page key shifts by exactly -delta, and the
+/// rebased render is pixel-identical.
+fn run_rebase() -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let render_settled = |scene: &mut Scene,
+                          renderer: &mut RoomRenderer|
+     -> Result<Vec<u8>, String> {
+        let mut last_rgba = Vec::new();
+        for _ in 0..24 {
+            let (room, frame) = scene.prepare_room()?;
+            renderer.update_with_frame(&queue, &room, &frame.field)?;
+            last_rgba = render_image(&device, &queue, renderer, &room, 960, 540)?;
+        }
+        Ok(last_rgba)
+    };
+    let before = render_settled(&mut scene, &mut renderer)?;
+    let complex = scene.complex.as_ref().expect("complex built by prepare");
+    let epoch_before = complex.scene.field_frame().epoch;
+    let probe_point = complex.scene.key_at(scene.camera.position);
+
+    let delta = [2, -1, 1];
+    scene
+        .complex
+        .as_mut()
+        .expect("complex")
+        .rebase_pages(delta);
+
+    let complex = scene.complex.as_ref().expect("complex");
+    let epoch_after = complex.scene.field_frame().epoch;
+    let shifted = complex.scene.key_at(scene.camera.position);
+    if epoch_after != epoch_before.wrapping_add(1) {
+        return Err(format!(
+            "rebase epoch {epoch_before} -> {epoch_after}, expected +1"
+        ));
+    }
+    let expected = [
+        probe_point[0] - delta[0],
+        probe_point[1] - delta[1],
+        probe_point[2] - delta[2],
+    ];
+    if shifted != expected {
+        return Err(format!(
+            "page key {probe_point:?} -> {shifted:?}, expected {expected:?}"
+        ));
+    }
+    let after = render_settled(&mut scene, &mut renderer)?;
+    if after.len() != before.len() {
+        return Err("rebase render size changed".to_string());
+    }
+    let mut differing = 0usize;
+    let mut max_delta = 0u8;
+    for (a, b) in before.iter().zip(&after) {
+        if a != b {
+            differing += 1;
+            max_delta = max_delta.max(a.abs_diff(*b));
+        }
+    }
+    println!(
+        "demo3d rebase: epoch {epoch_before}->{epoch_after} key {probe_point:?}->{shifted:?} differing bytes {differing}/{} max delta {max_delta}",
+        before.len()
+    );
+    if differing > 0 {
+        return Err(format!(
+            "rebased render differs: {differing} bytes, max delta {max_delta}"
+        ));
+    }
+    std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+    image::save_buffer(
+        "out/614_rebase_epoch.png",
+        &before,
+        960,
+        540,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    println!("demo3d rebase: PASS (one epoch, world unchanged, frame bit-identical) -> out/614_rebase_epoch.png");
     Ok(())
 }
 

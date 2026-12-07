@@ -419,4 +419,127 @@ mod tests {
         assert!(cpu.held.iter().all(|held| *held));
         assert_matches_cpu(&device, &queue, &shell);
     }
+
+    /// The prepare-wiring question, measured at demo-cloth scale
+    /// (48x42 samples): if GPU derivation + synchronous readback +
+    /// host regroup does not beat the CPU derivation on a topology
+    /// change, the cached CPU read stays the product path — prepare
+    /// partitioning is host-side by construction, so labels must come
+    /// back across the bus either way.
+    #[test]
+    fn gpu_connectivity_readback_cost_vs_cpu() {
+        let _gpu = crate::test_lock::gpu();
+        let (device, queue) = headless();
+        let mut shell = Shell::hanging_rect(
+            rheo_dzog::material::MaterialSection::default(),
+            [48, 42],
+            [3.5, 3.0],
+        );
+        cut_row(&mut shell, 21);
+        let samples = shell.positions.len();
+        let links: Vec<[u32; 4]> = shell
+            .links
+            .iter()
+            .map(|link| {
+                [
+                    link.a as u32,
+                    link.b as u32,
+                    match link.kind {
+                        rheo_dzog::shell::LinkKind::Structural => 0,
+                        rheo_dzog::shell::LinkKind::Shear => 1,
+                        rheo_dzog::shell::LinkKind::Bending => 2,
+                    },
+                    link.failed as u32,
+                ]
+            })
+            .collect();
+        let clamped: Vec<u32> = shell.clamped.iter().map(|c| *c as u32).collect();
+        let topology = ClothTopology::new(&device);
+        let links_buf = upload_links(&device, &links);
+        let clamped_buf = upload_u32s(&device, &clamped, "topology clamped");
+        let parent = zero_u32s(&device, samples, "topology parent");
+        let roots = zero_u32s(&device, samples, "topology roots");
+        let labels = zero_u32s(&device, samples, "topology labels");
+        let label_of_root = max_u32s(&device, samples, "topology label_of_root");
+        let held = zero_u32s(&device, samples, "topology held");
+        let keys = max_u32s(&device, samples, "topology keys");
+        let dispatch = |device: &wgpu::Device, queue: &wgpu::Queue| {
+            topology.dispatch_connectivity(
+                device,
+                queue,
+                &links_buf,
+                &clamped_buf,
+                &parent,
+                &roots,
+                &labels,
+                &label_of_root,
+                &held,
+                &keys,
+                samples as u32,
+                links.len() as u32,
+                shell.cols as u32,
+                shell.rows as u32,
+                1,
+            );
+        };
+        dispatch(&device, &queue);
+        device.poll(wgpu::PollType::wait_indefinitely()).expect("warmup");
+
+        let reps = 200u32;
+        // CPU derivation on a cache miss: toggle one link per rep so the
+        // topology key changes every time (the prepare topology-change cost).
+        let probe = shell
+            .links
+            .iter()
+            .position(|link| link.kind == rheo_dzog::shell::LinkKind::Structural)
+            .expect("structural link");
+        let cpu_start = std::time::Instant::now();
+        for rep in 0..reps {
+            shell.links[probe].failed = rep % 2 == 0;
+            std::hint::black_box(shell.connectivity());
+        }
+        let cpu_ms = cpu_start.elapsed().as_secs_f64() * 1000.0 / f64::from(reps);
+        // CPU cache hit: same topology, the clone the product path pays.
+        let hit_start = std::time::Instant::now();
+        for _ in 0..reps {
+            std::hint::black_box(shell.connectivity());
+        }
+        let hit_ms = hit_start.elapsed().as_secs_f64() * 1000.0 / f64::from(reps);
+        // GPU dispatch only (queue saturated, one poll at the end).
+        for _ in 0..8 {
+            dispatch(&device, &queue);
+        }
+        device.poll(wgpu::PollType::wait_indefinitely()).expect("warmup");
+        let gpu_start = std::time::Instant::now();
+        for _ in 0..reps {
+            dispatch(&device, &queue);
+        }
+        device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+        let gpu_ms = gpu_start.elapsed().as_secs_f64() * 1000.0 / f64::from(reps);
+        // GPU + synchronous readback of labels (the prepare-relevant cost:
+        // partitioning reads labels/held on the host).
+        let rb_start = std::time::Instant::now();
+        for _ in 0..reps {
+            dispatch(&device, &queue);
+            std::hint::black_box(read_u32s(&device, &queue, &labels, samples));
+        }
+        let rb_ms = rb_start.elapsed().as_secs_f64() * 1000.0 / f64::from(reps);
+        // Host regroup: components rebuilt from labels (what prepare would
+        // pay to turn GPU labels back into the Connectivity record).
+        let gpu_labels = read_u32s(&device, &queue, &labels, samples);
+        let regroup_start = std::time::Instant::now();
+        for _ in 0..reps {
+            let mut groups: std::collections::BTreeMap<u32, Vec<usize>> =
+                std::collections::BTreeMap::new();
+            for (sample, label) in gpu_labels.iter().enumerate() {
+                groups.entry(*label).or_default().push(sample);
+            }
+            std::hint::black_box(groups);
+        }
+        let regroup_ms = regroup_start.elapsed().as_secs_f64() * 1000.0 / f64::from(reps);
+        println!(
+            "connectivity cost @48x42 ({samples} samples, {} links): cpu-miss {cpu_ms:.3} ms, cpu-hit {hit_ms:.3} ms, gpu-dispatch {gpu_ms:.3} ms, gpu+readback {rb_ms:.3} ms, regroup {regroup_ms:.3} ms",
+            links.len()
+        );
+    }
 }
