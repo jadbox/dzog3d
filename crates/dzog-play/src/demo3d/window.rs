@@ -13,12 +13,41 @@ use winit::window::{CursorGrabMode, Window, WindowId};
 use super::scene::Scene;
 use rheo_dzog_render::room::RoomRenderer;
 
-/// The fixed step. It must be a step the machine can actually take: measured at
-/// 8.5-15 ms per field step, a 1/120 s clock (8.33 ms) asks for more CPU than a
-/// second contains, so the loop ran 2-3 steps per frame and dropped the rest --
-/// 88 dropped frames by frame 2220. One step at 1/60 fits the frame that drives
-/// it, and the clock is then the clock the engine can keep.
-const DT: f64 = 1.0 / 60.0;
+/// The one clock (v3 P0). The window is a display cadence, not a physics
+/// clock: it accumulates wall time and steps the scene at the scene's own
+/// fixed dt (1/120, the `SimClock` in `Scene`). Stepping at the display rate
+/// (1/60) froze windowed physics outright: `Scene::step` rejects any dt that
+/// is not its clock, so every step failed while the camera kept moving.
+const DT: f64 = 1.0 / 120.0;
+/// Catch-up cap per redraw. At a measured 8.5–15 ms per field step a 60 fps
+/// frame owes ~2 steps; 4 absorbs a hitch without spiralling. Time beyond the
+/// cap is dropped and counted: under load the sim slows, it never freezes.
+const MAX_STEPS: u32 = 4;
+
+/// How many fixed steps an accumulated wall interval owes, capped.
+/// Returns (steps to take, remainder carried, steps dropped). Pure, so the
+/// one-clock law is testable without a window.
+fn owed_steps(accumulator: f64, dt: f64, max_steps: u32) -> (u32, f64, u64) {
+    let owed = (accumulator.max(0.0) / dt).floor();
+    let steps = owed.min(f64::from(max_steps));
+    let remainder = accumulator - steps * dt;
+    if steps >= f64::from(max_steps) && remainder >= dt {
+        ((max_steps), 0.0, (remainder / dt).floor() as u64)
+    } else {
+        (steps as u32, remainder, 0)
+    }
+}
+
+/// Nearest-rank percentile; 0 for no samples.
+fn percentile(samples: &[f64], q: f64) -> f64 {
+    if samples.is_empty() {
+        return 0.0;
+    }
+    let mut sorted = samples.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let rank = (q * samples.len() as f64).ceil() as usize;
+    sorted[rank.saturating_sub(1).min(sorted.len() - 1)]
+}
 
 pub fn run() -> Result<(), String> {
     let event_loop = EventLoop::new().map_err(|error| format!("event loop: {error}"))?;
@@ -82,6 +111,12 @@ struct WindowState {
     prepare_ms: f64,
     upload_ms: f64,
     render_ms: f64,
+    // Cumulative per-phase samples for the p50/p95 ledger (v3 P0). One f64 per
+    // phase per frame; a demo session is not a long-running service.
+    step_samples: Vec<f64>,
+    prepare_samples: Vec<f64>,
+    upload_samples: Vec<f64>,
+    render_samples: Vec<f64>,
     window: Arc<Window>,
 }
 
@@ -148,6 +183,15 @@ impl WindowState {
         }
         eprintln!("demo3d: window open; compiling pipelines (first launch is cold)");
         let scene = Scene::new()?;
+        // One clock, checked where the two meet: if the window's fixed step and
+        // the scene's SimClock ever disagree, fail at startup — never freeze
+        // physics behind a moving camera.
+        let scene_dt = f64::from(scene.projections.clock.dt);
+        if (DT - scene_dt).abs() > 1.0e-6 {
+            return Err(format!(
+                "window dt {DT} disagrees with scene clock {scene_dt}: one clock or none"
+            ));
+        }
         let renderer = RoomRenderer::new_reference(
             &device,
             &queue,
@@ -181,6 +225,10 @@ impl WindowState {
             prepare_ms: 0.0,
             upload_ms: 0.0,
             render_ms: 0.0,
+            step_samples: Vec::new(),
+            prepare_samples: Vec::new(),
+            upload_samples: Vec::new(),
+            render_samples: Vec::new(),
             window,
         })
     }
@@ -194,7 +242,7 @@ impl WindowState {
         self.surface.configure(&self.device, &self.config);
     }
 
-    fn update_scene(&mut self) {
+    fn update_scene(&mut self) -> Result<(), String> {
         if std::env::var("DEMO3D_AUTOWALK").is_ok() {
             self.keys.forward = true;
             self.scene.camera.yaw += 0.0015;
@@ -203,37 +251,70 @@ impl WindowState {
         let elapsed = (now - self.last).as_secs_f64().min(0.1);
         self.last = now;
         self.accumulator += elapsed;
-        // A slow frame must not spiral: cap the catch-up and drop the rest of
-        // the accumulated time. The field still advances on the one clock.
-        let mut steps = 0u32;
+        let (steps, remainder, dropped) = owed_steps(self.accumulator, DT, MAX_STEPS);
+        self.accumulator = remainder;
+        self.dropped += dropped;
         let step_start = Instant::now();
-        while self.accumulator >= DT && steps < 2 {
+        for _ in 0..steps {
             let forward = f32::from(self.keys.forward) - f32::from(self.keys.back);
             let strafe = f32::from(self.keys.right) - f32::from(self.keys.left);
             super::scene::move_camera(&mut self.scene.camera, forward, strafe, 4.0, DT as f32);
-            if let Err(error) = self.scene.step(DT as f32) {
-                eprintln!("demo3d step: {error}");
-            }
-            self.accumulator -= DT;
-            steps += 1;
-        }
-        if self.accumulator >= DT {
-            self.dropped += 1;
-            self.accumulator = 0.0;
+            // A step error is fatal, not a per-frame print: the startup check
+            // makes it unreachable, and if it ever fires the demo stops loudly
+            // instead of freezing physics behind a moving camera.
+            self.scene.step(DT as f32)?;
         }
         self.steps_in_frame = steps;
         self.step_ms = step_start.elapsed().as_secs_f64() * 1000.0;
+        self.step_samples.push(self.step_ms);
         self.scene.update_pages();
+        Ok(())
+    }
+
+    /// The timing ledger line: last-frame phase costs, cumulative p50/p95 per
+    /// phase, and the scene's own clock state — so a windowed run proves its
+    /// time advances, not just its camera.
+    fn ledger_line(&self) -> String {
+        format!(
+            "demo3d frame {}: steps/frame {} dropped {} t {:.2}s clocksteps {} | step {:.2} prepare {:.2} upload {:.2} render {:.2} ms | p50 step {:.2} prep {:.2} up {:.2} ren {:.2} | p95 step {:.2} prep {:.2} up {:.2} ren {:.2} ms | pieces {} pages {}/{}/{} bricks {}/{} gi {} lights {}",
+            self.frames,
+            self.steps_in_frame,
+            self.dropped,
+            self.scene.time,
+            self.scene.projections.clock.step,
+            self.step_ms,
+            self.prepare_ms,
+            self.upload_ms,
+            self.render_ms,
+            percentile(&self.step_samples, 0.50),
+            percentile(&self.prepare_samples, 0.50),
+            percentile(&self.upload_samples, 0.50),
+            percentile(&self.render_samples, 0.50),
+            percentile(&self.step_samples, 0.95),
+            percentile(&self.prepare_samples, 0.95),
+            percentile(&self.upload_samples, 0.95),
+            percentile(&self.render_samples, 0.95),
+            self.scene.wood_pieces(),
+            self.scene.resident_count(),
+            self.scene.pending_count(),
+            self.scene.stale_count(),
+            self.renderer.gi_brick_stats().active_bricks,
+            self.renderer.gi_brick_stats().total_bricks,
+            self.renderer.gi_support_counts()[0],
+            self.renderer.light_count(),
+        )
     }
 
     fn render(&mut self) -> Result<(), String> {
         let prepare_start = Instant::now();
         let (scene, frame) = self.scene.prepare_room()?;
         self.prepare_ms = prepare_start.elapsed().as_secs_f64() * 1000.0;
+        self.prepare_samples.push(self.prepare_ms);
         let upload_start = Instant::now();
         self.renderer
             .update_with_frame(&self.queue, &scene, &frame.field)?;
         self.upload_ms = upload_start.elapsed().as_secs_f64() * 1000.0;
+        self.upload_samples.push(self.upload_ms);
         let render_start = Instant::now();
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) => frame,
@@ -269,26 +350,10 @@ impl WindowState {
         )?;
         self.queue.present(frame);
         self.render_ms = render_start.elapsed().as_secs_f64() * 1000.0;
+        self.render_samples.push(self.render_ms);
         self.frames += 1;
         if self.frames % 60 == 0 {
-            eprintln!(
-                "demo3d frame {}: steps/frame {} dropped {} | step {:.2} prepare {:.2} upload {:.2} render {:.2} ms | pieces {} pages {}/{}/{} bricks {}/{} gi {} lights {}",
-                self.frames,
-                self.steps_in_frame,
-                self.dropped,
-                self.step_ms,
-                self.prepare_ms,
-                self.upload_ms,
-                self.render_ms,
-                self.scene.wood_pieces(),
-                self.scene.resident_count(),
-                self.scene.pending_count(),
-                self.scene.stale_count(),
-                self.renderer.gi_brick_stats().active_bricks,
-                self.renderer.gi_brick_stats().total_bricks,
-                self.renderer.gi_support_counts()[0],
-                self.renderer.light_count(),
-            );
+            eprintln!("{}", self.ledger_line());
         }
         Ok(())
     }
@@ -336,8 +401,7 @@ impl ApplicationHandler for App {
         match event {
             WindowEvent::Resized(size) => state.resize(size.width, size.height),
             WindowEvent::RedrawRequested => {
-                state.update_scene();
-                if let Err(error) = state.render() {
+                if let Err(error) = state.update_scene().and_then(|()| state.render()) {
                     eprintln!("demo3d: {error}");
                     event_loop.exit();
                 }
@@ -420,11 +484,55 @@ impl ApplicationHandler for App {
         if let Some(millis) = self.close_deadline
             && self.started.elapsed() >= millis
         {
+            if let Some(state) = self.state.as_ref() {
+                eprintln!("{}", state.ledger_line());
+            }
             self.close(event_loop);
             return;
         }
         if let Some(state) = self.state.as_ref() {
             state.window.request_redraw();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DT, MAX_STEPS, owed_steps, percentile};
+
+    #[test]
+    fn one_display_frame_owes_two_scene_steps() {
+        // The P0 law: a 60 fps frame at the 1/120 scene clock owes exactly 2
+        // steps — this is the relation the old 1/60 window step violated.
+        let (steps, remainder, dropped) = owed_steps(1.0 / 60.0, DT, MAX_STEPS);
+        assert_eq!(steps, 2);
+        assert!(remainder.abs() < 1.0e-9, "remainder {remainder}");
+        assert_eq!(dropped, 0);
+    }
+
+    #[test]
+    fn catch_up_is_capped_and_the_drop_is_counted() {
+        let (steps, remainder, dropped) = owed_steps(0.1, DT, MAX_STEPS);
+        assert_eq!(steps, MAX_STEPS);
+        assert_eq!(remainder, 0.0);
+        assert_eq!(dropped, 8); // 0.1 s owes 12 steps at 1/120; 4 taken, 8 dropped
+    }
+
+    #[test]
+    fn sub_step_remainder_is_carried_not_dropped() {
+        let acc = f64::from(MAX_STEPS) * DT + 0.4 * DT;
+        let (steps, remainder, dropped) = owed_steps(acc, DT, MAX_STEPS);
+        assert_eq!(steps, MAX_STEPS);
+        assert!((remainder - 0.4 * DT).abs() < 1.0e-9, "remainder {remainder}");
+        assert_eq!(dropped, 0);
+    }
+
+    #[test]
+    fn percentile_is_nearest_rank() {
+        assert_eq!(percentile(&[], 0.5), 0.0);
+        let samples: Vec<f64> = (1..=100).map(f64::from).collect();
+        assert_eq!(percentile(&samples, 0.50), 50.0);
+        assert_eq!(percentile(&samples, 0.95), 95.0);
+        assert_eq!(percentile(&samples[..1], 0.95), 1.0);
     }
 }
