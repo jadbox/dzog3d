@@ -17,7 +17,9 @@ pub struct CoherentMode {
     pub field: GpeField,
     pub integrator: GpeIntegrator,
     pub rest_norm: f32,
-    pub rest_width: [f32; 2],
+    /// Rest widths on all three axes. A 2D section (`dims[2] == 1`) has zero
+    /// rest width on z, which `coherence3` reports as no transverse drift.
+    pub rest_width: [f32; 3],
     pub rest_energy: f32,
     /// Clock-seconds accumulated toward the next internal GPE step.
     pub accumulator: f32,
@@ -46,7 +48,7 @@ impl CoherentMode {
         field.gaussian(seed_center, seed_sigma, amplitude);
         GpeIntegrator::new(field.len()).relax_normalized(&mut field, norm, relax_steps)?;
         let rest_norm = field.norm();
-        let rest_width = [field.width(0), field.width(1)];
+        let rest_width = [field.width(0), field.width(1), field.width(2)];
         let rest_energy = field.energy();
         Ok(Self {
             config,
@@ -95,6 +97,22 @@ impl CoherentMode {
         [
             self.field.width(0) / self.rest_width[0].max(1.0e-9) - 1.0,
             self.field.width(1) / self.rest_width[1].max(1.0e-9) - 1.0,
+            self.field.norm() / self.rest_norm.max(1.0e-9) - 1.0,
+        ]
+    }
+
+    /// Three-axis coherence: `(width_x, width_y, width_z, norm loss)`. The z
+    /// term is 0 for a 2D section (no third axis to drift on).
+    pub fn coherence3(&self) -> [f32; 4] {
+        let z = if self.rest_width[2] > 1.0e-9 {
+            self.field.width(2) / self.rest_width[2] - 1.0
+        } else {
+            0.0
+        };
+        [
+            self.field.width(0) / self.rest_width[0].max(1.0e-9) - 1.0,
+            self.field.width(1) / self.rest_width[1].max(1.0e-9) - 1.0,
+            z,
             self.field.norm() / self.rest_norm.max(1.0e-9) - 1.0,
         ]
     }
@@ -358,6 +376,40 @@ mod tests {
             3000,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn three_dimensional_mode_reports_transverse_coherence() {
+        // V3 P1: the mode is a 3D brick field, not a 2D slice. A relaxed 3D
+        // soliton holds all three widths at rest (coherence3 == 0 by
+        // construction) and stays coherent transversely after advancing.
+        let mut mode = CoherentMode::relaxed(
+            [24, 16, 16],
+            [0.5, 0.5, 0.5],
+            0.02,
+            2.0,
+            0.5,
+            [6.0, 4.0, 4.0],
+            2.0,
+            0.5,
+            20.0,
+            800,
+        )
+        .unwrap();
+        assert!(mode.rest_width[2] > 0.0, "3D mode has no z rest width");
+        let rest = mode.coherence3();
+        assert!(
+            rest.iter().all(|v| v.abs() < 1.0e-6),
+            "rest coherence {rest:?}"
+        );
+        for _ in 0..50 {
+            mode.integrator.step(&mut mode.field).unwrap();
+        }
+        let after = mode.coherence3();
+        assert!(
+            after[2].abs() < 0.10,
+            "transverse drift after 50 steps: {after:?}"
+        );
     }
 
     fn material() -> MaterialSection {
