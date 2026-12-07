@@ -299,10 +299,23 @@ impl NavField {
 
     /// Unit x/z direction down the potential at the nearest surface node.
     pub fn direction(&self, point: [f32; 3]) -> Option<[f32; 3]> {
+        self.direction_from(point, &self.distance)
+    }
+
+    /// The follower law over any potential `S` on this field's nodes: descent
+    /// to the lowest neighbouring surface node. The geodesic distance is the
+    /// special case S = distance; a phase potential supplies the same slice
+    /// shape. The law reads order only — scaling or offsetting `S` changes
+    /// no direction (v3 falsifier #14: form, not magnitude). `None` when the
+    /// slice does not cover this field's nodes.
+    pub fn direction_from(&self, point: [f32; 3], potential: &[f32]) -> Option<[f32; 3]> {
+        if potential.len() != self.nodes.len() {
+            return None;
+        }
         let Some(current) = self.node_at(point) else {
             return None;
         };
-        let mut best = self.distance[current];
+        let mut best = potential[current];
         let mut best_node = None;
         let node = &self.nodes[current];
         let ix = (node.column % self.width) as i32;
@@ -318,8 +331,8 @@ impl NavField {
                 if (self.nodes[next].y - node.y).abs() > self.step {
                     continue;
                 }
-                if self.distance[next] < best {
-                    best = self.distance[next];
+                if potential[next] < best {
+                    best = potential[next];
                     best_node = Some(next);
                 }
             }
@@ -343,8 +356,8 @@ impl NavField {
                     if rise <= 0.02 || rise > self.step || reach > self.radius * 2.0 + CELL {
                         continue;
                     }
-                    if self.distance[next] < best {
-                        best = self.distance[next];
+                    if potential[next] < best {
+                        best = potential[next];
                         best_node = Some(next);
                     }
                 }
@@ -354,8 +367,8 @@ impl NavField {
             if next == current || (self.nodes[next].y - node.y).abs() > self.step {
                 continue;
             }
-            if self.distance[next] < best {
-                best = self.distance[next];
+            if potential[next] < best {
+                best = potential[next];
                 best_node = Some(next);
             }
         }
@@ -369,7 +382,7 @@ impl NavField {
             }
         }
         // A body inside a wall margin: step to the nearest reachable surface.
-        if !self.distance[current].is_finite() {
+        if !potential[current].is_finite() {
             let mut best: Option<(f32, usize)> = None;
             for ring in 1..=3i32 {
                 for dz in -ring..=ring {
@@ -384,10 +397,10 @@ impl NavField {
                         }
                         let column = nz as usize * self.width + nx as usize;
                         for &next in &self.columns[column] {
-                            if self.distance[next].is_finite()
-                                && best.map_or(true, |(value, _)| self.distance[next] < value)
+                            if potential[next].is_finite()
+                                && best.map_or(true, |(value, _)| potential[next] < value)
                             {
-                                best = Some((self.distance[next], next));
+                                best = Some((potential[next], next));
                             }
                         }
                     }
@@ -843,6 +856,60 @@ mod tests {
         }
         assert!(passed, "field never crossed the doorway: {point:?}");
         assert!((point[0] - 5.5).hypot(point[2] - 3.0) < 0.5, "{point:?}");
+    }
+
+    #[test]
+    fn guidance_is_invariant_under_potential_scaling() {
+        // V3 falsifier #14: guidance reads the potential's form (order), not
+        // its magnitude. Scaling S by 2x or offsetting it by +100 changes no
+        // direction anywhere, and the follower under the scaled potential
+        // still routes through the doorway to the goal.
+        let panels = [
+            wall([2.0, 0.0, 0.0], [2.2, 2.0, 2.5]),
+            wall([2.0, 0.0, 3.5], [2.2, 2.0, 6.0]),
+        ];
+        let field = NavField::new(
+            [0.0, 0.0, 0.0],
+            [6.0, 2.0, 6.0],
+            &panels,
+            [5.5, 0.0, 3.0],
+            0.28,
+            0.35,
+        )
+        .unwrap();
+        let scaled: Vec<f32> = field.distance.iter().map(|d| d * 2.0).collect();
+        let offset: Vec<f32> = field.distance.iter().map(|d| d + 100.0).collect();
+        for x in [0.5, 1.5, 2.1, 3.0, 5.0] {
+            for z in [1.0, 3.0, 5.0] {
+                let point = [x, 0.0, z];
+                assert_eq!(
+                    field.direction_from(point, &scaled),
+                    field.direction(point),
+                    "scaled at {point:?}"
+                );
+                assert_eq!(
+                    field.direction_from(point, &offset),
+                    field.direction(point),
+                    "offset at {point:?}"
+                );
+            }
+        }
+        assert!(field.direction_from([0.5, 0.0, 3.0], &[]).is_none());
+        let mut point: [f32; 3] = [0.5, 0.0, 3.0];
+        for _ in 0..600 {
+            if (point[0] - 5.5).hypot(point[2] - 3.0) < 0.3 {
+                break;
+            }
+            let Some(dir) = field.direction_from(point, &scaled) else {
+                break;
+            };
+            point[0] += dir[0] * 0.10;
+            point[2] += dir[2] * 0.10;
+        }
+        assert!(
+            (point[0] - 5.5).hypot(point[2] - 3.0) < 0.5,
+            "scaled follower never reached the goal: {point:?}"
+        );
     }
 
     #[test]
