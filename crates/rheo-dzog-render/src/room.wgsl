@@ -3464,7 +3464,11 @@ fn shade(
     // Dynamic excitation is a later delta (L_out = L_base + L_field_dynamic),
     // not a second application of the seed's static light.
     if (observed_light) {
-        return Shade(albedo, vec3<f32>(0.0));
+        // The base is the observed radiance, untouched. Receiver caustics
+        // are field-dynamic light on that base (the same addition the
+        // terrain path makes), so they join as the field term, never by
+        // rewriting the observed colour.
+        return Shade(albedo, albedo * receiver_caustic(p));
     }
     var base = camera.ambient.rgb;
     // The per-plane orthographic material bake: floor (0), wall (1), ceiling

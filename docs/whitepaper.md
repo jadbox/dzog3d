@@ -168,7 +168,11 @@ is the projectile law in the product path, replacing kinematic arrows.
   for the CPU derivation on a topology change (0.037–0.044 ms cache hit)
   — prepare partitioning is host-side, so labels must cross the bus, and
   the cached CPU record wins by ~50×. The GPU kernel remains the proven
-  derivation for future GPU-resident consumers.
+  derivation for future GPU-resident consumers. Receiver caustics now
+  join observed surfaces as field-dynamic light (the observed early
+  return previously discarded the field term there); the demo range's
+  green sphere is hazy glass on the same record (transmission 0.88,
+  roughness 0.45) with its caustic chart received on the floor.
 - **P5 steps 1–3:** the camera orientation motor is uploaded live (16 PGA
   blades in the camera uniform) and derived in-shader by sandwich at every
   basis site — primary rays, world→camera transforms, billboard offsets,

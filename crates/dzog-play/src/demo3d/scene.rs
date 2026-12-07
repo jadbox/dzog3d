@@ -657,16 +657,18 @@ impl Scene {
                 center: SPHERE_CENTER,
                 radius: SPHERE_RADIUS,
                 material: PhysicalMaterial {
-                    // Green glass: the filter is the absorption, not a surface
+                    // Hazy green glass: the filter is the absorption, not a surface
                     // paint. Red and blue are absorbed; green passes, so both
                     // the refracted image and the light patch on the wall read
-                    // as green.
+                    // as green. Roughness is the haze: it perturbs the entry
+                    // normal (frosted refraction) and the caustic chart's
+                    // emitter radius widens to match the scattered focus.
                     albedo: [0.06, 0.55, 0.14],
                     emission: 0.0,
-                    transmission: 0.60,
+                    transmission: 0.88,
                     ior: 1.42,
                     metallic: 0.0,
-                    roughness: 0.03,
+                    roughness: 0.45,
                     absorption: [2.2, 0.02, 0.80],
                     // The mass density is physical; the optical density is the
                     // multiplier that makes the body a green filter. Zero here
@@ -3887,7 +3889,11 @@ fn terrain_layer(min: [f32; 3], max: [f32; 3]) -> TerrainLayer {
 /// it rather than on an authored floor rectangle.
 fn glass_caustic_chart(spot: &RoomLight) -> RefractiveChart {
     RefractiveChart::from_lens(
-        1.70,
+        // Receiver is the floor the ball stands over: the spot→lens axis
+        // extended to y=0 lands the patch on the tiles in front of the
+        // back wall, where a camera actually sees it. (At y=1.70 the
+        // chart plane intersected no surface in the room.)
+        0.0,
         SPHERE_CENTER,
         SPHERE_RADIUS,
         1.42,
@@ -3896,7 +3902,9 @@ fn glass_caustic_chart(spot: &RoomLight) -> RefractiveChart {
         spot.position,
         spot.radius.max(0.40),
         spot.color,
-        24.0,
+        // Chart peak at 24 was 0.25 (invisible); 200 puts the focused ring
+        // near display peak without blowing out the floor around it.
+        200.0,
     )
 }
 

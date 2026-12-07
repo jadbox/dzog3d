@@ -1389,6 +1389,29 @@ mod tests {
     }
 
     #[test]
+    fn lens_chart_on_the_floor_has_energy() {
+        // The demo3d glass ball's chart: receiver on the floor (y=0), the
+        // plane a camera sees. The footprint must land inside the chart
+        // bounds with nonzero energy, or the showcase ball casts nothing.
+        let chart = lens_chart(0.0);
+        let mut lit = 0usize;
+        let mut peak = [0.0f32; 3];
+        for c in &chart.caustic {
+            if c[0] + c[1] + c[2] > 1.0e-6 {
+                lit += 1;
+            }
+            for axis in 0..3 {
+                peak[axis] = peak[axis].max(c[axis]);
+            }
+        }
+        println!(
+            "floor lens chart: bounds {:?}..{:?} lit {lit} peak {peak:?}",
+            chart.min, chart.max
+        );
+        assert!(lit > 0, "the floor lens chart baked no caustic");
+    }
+
+    #[test]
     fn lens_caustic_footprint_is_inside_its_chart() {
         let chart = lens_chart(1.70);
         let mut lit = 0usize;
