@@ -1,7 +1,10 @@
-> **Current direction:** the v2 plan is [`docs/whitepaper.md`]. The dated
-> notes in this folder are historical: where they cite the v1 plan
-> (`docs/dzogplan.md`) or its section numbers, that is the record at the time,
-> not current guidance.
+> **Current direction:** the v3 design is [`docs/whitepaper.md`](./whitepaper.md)
+> §"Dzog v3" (2026-12-07, branch `v3`); execution is [`plan.md`](../plan.md)
+> (P0–P7). The v2 plan was the same whitepaper; the v1/v2 system plan is
+> archived at [`docs/archive/dzogplan-2026-12-07-v1v2.md`](./archive/dzogplan-2026-12-07-v1v2.md).
+> The dated notes in this folder are historical: where they cite the v1/v2
+> plan (`docs/dzogplan.md`) or its section numbers, that is the record at the
+> time, not current guidance.
 
 # Brainstorming: how this project argues with itself
 
@@ -29,7 +32,7 @@ Let's get you help...
 
 ## Next steps:
 
-**Read first:** [`implicate_model_philosophy.md`](./implicate_model_philosophy.md).
+**Read first:** [`implicate_model_philosophy.md`](../../implicatemodel/docs/implicate_model_philosophy.md).
 It states the engine's high-level philosophy — process before objects, one field
 law, provenance, evidence versus imagination. Keep it in mind for every session:
 the decisions below apply it, they do not replace it.

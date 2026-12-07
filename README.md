@@ -17,7 +17,8 @@ one `FieldFrame`, one `FieldSupport`, one `MaterialSection`, one active set, one
 provenance channel, one clock. V2, specified in
 [`docs/whitepaper.md`](./docs/whitepaper.md), folds the remaining geometry/light
 split into one **Field–Region Complex**; it is the plan on the `v2` branch, not
-a measured claim yet.
+a measured claim yet. Direction superseded by v3 on branch `v3` (2026-12-07):
+[`plan.md`](./plan.md) P0–P7, design in the whitepaper's Dzog v3 section.
 
 The base appearance always comes from the observed bundle; the field adds
 dynamic light, material response, and failure. The renderer is optional, and a
@@ -31,7 +32,8 @@ production gate remains open.
 
 > **Status:** system plan. V1 is the measured renderer; V2 is specified in
 > [`docs/whitepaper.md`](./docs/whitepaper.md) and gated task by task. No V2
-> performance figure below is a measured claim.
+> performance figure below is a measured claim. Current direction is v3 —
+> see [`plan.md`](./plan.md).
 
 V2 is not a faster path tracer, a rasterizer with a GI pass, a Gaussian-splat
 renderer, or a neural denoiser. It is one sparse hierarchical **Field–Region
