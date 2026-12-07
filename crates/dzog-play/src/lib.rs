@@ -11,4 +11,5 @@ pub mod play_window;
 pub mod profile;
 pub mod render;
 pub mod sculpt;
+pub mod swarm;
 pub mod unfold;

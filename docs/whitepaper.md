@@ -136,8 +136,13 @@ is the projectile law in the product path, replacing kinematic arrows.
   (basis mapping, blade-Rodrigues ≡ sandwich and inverse, rebase
   invariance); bot frames bit-identical A/B, fixture within one pixel,
   no frame-time regression measured.
+- **P6 first increment:** a shared-phase swarm forms with no per-agent
+  steering — one carrier field (Chladni mode + optional barrier), one
+  descent law, formation measured as settlement into nodal valleys
+  (empty field exact; with obstacle, settled outside it, zero intrusions).
+  Amplitude scaling changes no basin (falsifier #15 companion).
 - **Open:** P1c, P2 provider, P4 GPU density dynamics, P5 step 3
-  (motor-native pages/rebase in-shader), P6 wholes, P7 production gate.
+  (motor-native pages/rebase in-shader), P7 production gate.
 
 ### What v3 is not
 

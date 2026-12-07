@@ -41,7 +41,7 @@ No flag opens the windowed demo.
 Visual:  --film, --outdoor, --horizon, --look [--performance] [--native],
          --charts, --display, --taa, --material, --wear, --realism, --cannon-brick, --living, --legible
 Physics: --wood, --cloth [--heavy], --banner, --cannon, --wall, --breach,
-         --wind, --gust, --water-close, --waterfall, --soliton
+         --wind, --gust, --water-close, --waterfall, --soliton, --swarm
 Field:   --fixture [--cut] [--fixture-reset], --emitters, --moment,
          --color-bleed, --corner[-gate], --thin-wall[-gi], --two-sided,
          --support, --debris, --holon, --partition, --sequence, --arrows,
@@ -273,6 +273,15 @@ pub fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d color-bleed: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--swarm") {
+        return match run_swarm() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d swarm: {error}");
                 ExitCode::from(1)
             }
         };
@@ -3216,6 +3225,50 @@ fn project_pixel(
 /// V2.2 full gate: the corner brick carries four planes (two walls, floor, and
 /// a diagonal thin partition with both faces). The 3-plane pack is the control;
 /// any pixel more than 1 LSB outside the region's projected footprint is smear.
+/// V3 P6 probe: shared-phase swarm formation. One carrier field, one
+/// descent law, no pairwise terms — formation is settlement into the
+/// carrier's nodal valleys; the obstacle case adds the barrier to the same
+/// shared field. Falsifier #15: formation must pass with per-agent steering
+/// code absent (the swarm update reads only the field).
+fn run_swarm() -> Result<(), String> {
+    use crate::swarm::{Swarm, SwarmField};
+
+    for (label, obstacle) in [
+        ("empty", None),
+        ("obstacle", Some(([6.0, 6.0], 1.5, 3.0))),
+    ] {
+        let field = SwarmField::new(3, 3, [12.0, 12.0], obstacle);
+        let mut swarm = Swarm::scatter(field, 64, 7);
+        swarm.settle(4000);
+        let report = swarm.formation();
+        println!(
+            "demo3d swarm {label}: settled {:.3} assignment rms {:.4} max {:.4} intrusions {} agents {}",
+            report.settled_fraction,
+            report.assignment_rms,
+            report.assignment_max,
+            report.intrusions,
+            swarm.agents.len()
+        );
+        if report.settled_fraction < 0.9 {
+            return Err(format!(
+                "{label}: settled fraction {:.3} < 0.9",
+                report.settled_fraction
+            ));
+        }
+        if report.assignment_rms >= 0.35 {
+            return Err(format!(
+                "{label}: assignment rms {:.4} >= 0.35",
+                report.assignment_rms
+            ));
+        }
+        if report.intrusions > 0 {
+            return Err(format!("{label}: {} agents inside the obstacle", report.intrusions));
+        }
+    }
+    println!("demo3d swarm: PASS (formation from the shared field alone)");
+    Ok(())
+}
+
 /// V3 P1 probe: the arrow's coherent mode as a 3D GPE brick field, against
 /// its linear control (same relaxed packet, nonlinearity off). Flight is the
 /// 26 m arrow flight in mode time: `ProjectileSection` seeds the boost at
