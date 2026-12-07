@@ -163,7 +163,9 @@ is the projectile law in the product path, replacing kinematic arrows.
 - **P6 first increment:** a shared-phase swarm forms with no per-agent
   steering — one carrier field (Chladni mode + optional barrier), one
   descent law, formation measured as settlement into nodal valleys
-  (empty field exact; with obstacle, settled outside it, zero intrusions).
+  (empty field exact; with obstacle, settled outside it, zero
+  intrusions) and rendered in demo3d as capsule agents over the carrier
+  field (`--swarm`, still out/613).
   Amplitude scaling changes no basin (falsifier #15 companion).
 - **P7 GATE PASSES on frame cost:** production bench at native 1080p —
   avg ~10.8 ms after exact shadow-path pruning (selection-loop

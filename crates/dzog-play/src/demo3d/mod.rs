@@ -3360,6 +3360,54 @@ fn run_swarm() -> Result<(), String> {
         }
     }
     println!("demo3d swarm: PASS (formation from the shared field alone)");
+
+    // Rendered increment: agents as dynamic capsules over the carrier field
+    // in the range, animated from scatter to settled formation. The final
+    // frame's positions must pass the same formation gates.
+    let field = SwarmField::new(3, 3, [12.0, 12.0], Some(([6.0, 6.0], 1.5, 3.0)));
+    let mut swarm = Swarm::scatter(field, 64, 7);
+    let mut scene = Scene::new()?;
+    let origin = [-6.0, 0.0, 6.0];
+    scene.camera.position = [0.0, 1.7, 0.0];
+    scene.camera.yaw = 0.0;
+    scene.camera.pitch = -0.08;
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let mut last_rgba = Vec::new();
+    for _ in 0..24 {
+        swarm.settle(160);
+        scene.set_swarm_agents(&swarm.agents, origin, Some(([6.0, 6.0], 1.5)));
+        let (room, frame) = scene.prepare_room()?;
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        last_rgba = render_image(&device, &queue, &mut renderer, &room, 960, 540)?;
+    }
+    let report = swarm.formation();
+    if report.settled_fraction < 0.9 || report.assignment_rms >= 0.35 || report.intrusions > 0 {
+        return Err(format!(
+            "rendered swarm formation failed: settled {:.3} rms {:.4} intrusions {}",
+            report.settled_fraction, report.assignment_rms, report.intrusions
+        ));
+    }
+    std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+    image::save_buffer(
+        "out/613_swarm_formation.png",
+        &last_rgba,
+        960,
+        540,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    println!(
+        "demo3d swarm rendered: settled {:.3} rms {:.4} intrusions {} -> out/613_swarm_formation.png",
+        report.settled_fraction, report.assignment_rms, report.intrusions
+    );
     Ok(())
 }
 

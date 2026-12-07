@@ -2398,6 +2398,39 @@ impl Scene {
             .unwrap_or_default()
     }
 
+    /// Rendered swarm agents (v3 P6): replace the stuck-arrow capsules with
+    /// one rigid capsule per agent at its field position, plus an amber
+    /// marker capsule for the obstacle disc when present. Probe-only path:
+    /// the swarm's own formation gates run in `crate::swarm` tests.
+    pub fn set_swarm_agents(
+        &mut self,
+        agents: &[[f32; 2]],
+        origin: [f32; 3],
+        obstacle: Option<([f32; 2], f32)>,
+    ) {
+        self.arrows.clear();
+        for a in agents {
+            let p = [origin[0] + a[0], origin[1], origin[2] + a[1]];
+            self.arrows.push(Capsule::new(
+                [p[0], p[1] + 0.02, p[2]],
+                [p[0], p[1] + 0.9, p[2]],
+                0.12,
+                [0.25, 0.85, 0.75],
+                0.0,
+            ));
+        }
+        if let Some((c, r)) = obstacle {
+            let p = [origin[0] + c[0], origin[1], origin[2] + c[1]];
+            self.arrows.push(Capsule::new(
+                [p[0], p[1] + 0.02, p[2]],
+                [p[0], p[1] + 0.5, p[2]],
+                r,
+                [0.9, 0.6, 0.15],
+                0.0,
+            ));
+        }
+    }
+
     fn dynamic_capsules(&self) -> Vec<Capsule> {
         // The rotating pyramid is an animating asset: it is a boundary of the
         // dynamic section, not baked into the static observed complex. The
