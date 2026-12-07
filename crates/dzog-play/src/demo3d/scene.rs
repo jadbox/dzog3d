@@ -246,6 +246,8 @@ pub struct Scene {
     pub prepare_mesh_ms: f64,
     pub prepare_complex_ms: f64,
     pub prepare_observed_ms: f64,
+    /// Last `cloth_mesh` emission cost (ms) within the mesh span.
+    pub prepare_cloth_ms: f64,
     settled_brick: Vec<SettledSpan>,
     brick: Shell,
     ceiling_material: usize,
@@ -893,6 +895,7 @@ impl Scene {
             prepare_mesh_ms: 0.0,
             prepare_complex_ms: 0.0,
             prepare_observed_ms: 0.0,
+            prepare_cloth_ms: 0.0,
             settled_brick: Vec::new(),
             brick,
             ceiling_material: usize::MAX,
@@ -2087,7 +2090,9 @@ impl Scene {
         // the observed BVH whose generation is the one clock's step. It is read
         // before the complex is borrowed.
         let mesh_start = std::time::Instant::now();
+        let cloth_start = std::time::Instant::now();
         let cloth_mesh = self.cloth_mesh();
+        self.prepare_cloth_ms = cloth_start.elapsed().as_secs_f64() * 1000.0;
         let wood_mesh = if self.wood_material == usize::MAX {
             Vec::new()
         } else {

@@ -128,8 +128,11 @@ is the projectile law in the product path, replacing kinematic arrows.
   only when content moves; mesh span 1.33 → 0.93 ms, pixel-identical).
   Cloth still emits per step: a content cache for it measured negative
   (key cost exceeds hit savings while cloth moves), and a representation
-  change would break pixel parity — its deletion awaits the GPU density
-  path proper.
+  change would break pixel parity. Measured share: cloth emission is
+  0.865 ms of the 0.900 ms mesh span (96%) — but the pieces feed the
+  dynamic BVH used by primary trace, shadow rays, and visibility, so
+  deletion requires GPU BVH refit or density participation in the
+  renderer, not just emission removal. That is the remaining P4 build.
 - **P5 steps 1–3:** the camera orientation motor is uploaded live (16 PGA
   blades in the camera uniform) and derived in-shader by sandwich at every
   basis site — primary rays, world→camera transforms, billboard offsets,

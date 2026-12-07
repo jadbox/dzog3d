@@ -1007,6 +1007,10 @@ fn run_cloth(banner: bool, heavy: bool) -> Result<(), String> {
     // form channel leaves the pose, amplitude, and lights untouched.
     let peak_form = peak.as_ref().map(|peak| peak.2).unwrap_or(0.0);
     println!("demo3d cloth form peak: {peak_form:.5}");
+    println!(
+        "demo3d cloth emit: cloth_mesh {:.3} ms of mesh span {:.3} ms (last prepare)",
+        scene.prepare_cloth_ms, scene.prepare_mesh_ms
+    );
     let (room, mut frame) = match peak {
         Some((room, field, _)) => (room, field),
         None => {
