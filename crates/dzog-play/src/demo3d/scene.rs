@@ -1463,36 +1463,17 @@ impl Scene {
     /// The shell's faces as observed triangles in the world frame: the intact
     /// surface and the tear's detached faces (its debris), each with its own
     /// material slot in the one dynamic page.
-    fn cloth_mesh(
+    /// Triangle records for cloth faces (corners + rest corners) at one
+    /// material slot: face normals, rest-uv, crease form from `form_at`.
+    /// Shared by the CPU emission (`cloth_mesh`) and the GPU path's rim
+    /// records, so both build records identically.
+    fn cloth_records(
         &self,
-    ) -> Option<(
-        Vec<rheo_dzog_render::field_scene::DynamicPiece>,
-        usize,
-        usize,
-    )> {
-        let material = self.cloth_material;
-        if material == usize::MAX {
-            return None;
-        }
+        faces: &[([[f32; 3]; 3], [[f32; 3]; 3])],
+        material_index: usize,
+        form_at: &std::collections::HashMap<[u32; 3], [f32; 3]>,
+    ) -> (Vec<rheo_dzog_render::room::ObservedTriangle>, [f32; 3], [f32; 3]) {
         let cloth = self.cloth();
-        let t0 = std::time::Instant::now();
-        // Fragment count starts at 0: the sole caller discards the counts
-        // (prepare_room uses pieces only; `cloth_counts` is the counts API),
-        // and the final fragment count below still takes the max with the
-        // free-piece count. (An earlier draft called surface_and_fragments
-        // here too — measured 0.089 ms/call for a discarded count.)
-        let fragments = 0usize;
-        let generation = cloth.content_generation();
-        let t_gen = t0.elapsed().as_secs_f64() * 1000.0;
-        let strain_form = cloth.strain_form();
-        let mut form_at: std::collections::HashMap<[u32; 3], [f32; 3]> =
-            std::collections::HashMap::with_capacity(strain_form.len());
-        for (point, value) in cloth.positions.iter().zip(&strain_form) {
-            let bits = |value: f32| if value == 0.0 { 0 } else { value.to_bits() };
-            form_at
-                .entry([bits(point[0]), bits(point[1]), bits(point[2])])
-                .or_insert(*value);
-        }
         let form_for = |point: [f32; 3]| -> [f32; 3] {
             let bits = |value: f32| if value == 0.0 { 0 } else { value.to_bits() };
             *form_at
@@ -1502,7 +1483,7 @@ impl Scene {
         // The material coordinate is read from the rest corner, not the
         // deformed world position: a torn flap keeps its ring pattern instead
         // of sliding the world-projected bullseye into flat colour blocks.
-        let build = |faces: &[([[f32; 3]; 3], [[f32; 3]; 3])], material_index: usize| {
+
             let mut triangles = Vec::with_capacity(faces.len());
             let mut min = [f32::INFINITY; 3];
             let mut max = [f32::NEG_INFINITY; 3];
@@ -1554,7 +1535,38 @@ impl Scene {
                 });
             }
             (triangles, min, max)
-        };
+    }
+
+    fn cloth_mesh(
+        &self,
+    ) -> Option<(
+        Vec<rheo_dzog_render::field_scene::DynamicPiece>,
+        usize,
+        usize,
+    )> {
+        let material = self.cloth_material;
+        if material == usize::MAX {
+            return None;
+        }
+        let cloth = self.cloth();
+        let t0 = std::time::Instant::now();
+        // Fragment count starts at 0: the sole caller discards the counts
+        // (prepare_room uses pieces only; `cloth_counts` is the counts API),
+        // and the final fragment count below still takes the max with the
+        // free-piece count. (An earlier draft called surface_and_fragments
+        // here too — measured 0.089 ms/call for a discarded count.)
+        let fragments = 0usize;
+        let generation = cloth.content_generation();
+        let t_gen = t0.elapsed().as_secs_f64() * 1000.0;
+        let strain_form = cloth.strain_form();
+        let mut form_at: std::collections::HashMap<[u32; 3], [f32; 3]> =
+            std::collections::HashMap::with_capacity(strain_form.len());
+        for (point, value) in cloth.positions.iter().zip(&strain_form) {
+            let bits = |value: f32| if value == 0.0 { 0 } else { value.to_bits() };
+            form_at
+                .entry([bits(point[0]), bits(point[1]), bits(point[2])])
+                .or_insert(*value);
+        }
         // One piece for the held body, one for every free shard. The piece
         // count is the section's tenure, not the number of islands a tear
         // happens to cut.
@@ -1593,7 +1605,7 @@ impl Scene {
             if faces.is_empty() || material_index == usize::MAX {
                 continue;
             }
-            let (emitted, min, max) = build(&faces, material_index);
+            let (emitted, min, max) = self.cloth_records(&faces, material_index, &form_at);
             if emitted.is_empty() {
                 continue;
             }

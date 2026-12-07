@@ -41,10 +41,12 @@ struct ObservedTri {
 /// emission builds: positions from the position buffer, uv from rest
 /// positions, crease form from the per-vertex form buffer (xy packed with
 /// uv, as the CPU records do), face normal from the same cross product.
+/// `params.x` = piece tri count, `params.y` = destination record base,
+/// `params.z` = source triangle base in the index buffer.
 @compute @workgroup_size(64)
 fn expand_triangles(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let t = gid.x;
-    if (t >= params.x) { return; }
+    if (gid.x >= params.x) { return; }
+    let t = params.z + gid.x;
     let i0 = indices[t * 3u];
     let i1 = indices[t * 3u + 1u];
     let i2 = indices[t * 3u + 2u];
@@ -68,7 +70,7 @@ fn expand_triangles(@builtin(global_invocation_id) gid: vec3<u32>) {
     let f0 = vertex_forms[i0];
     let f1 = vertex_forms[i1];
     let f2 = vertex_forms[i2];
-    records[t] = ObservedTri(
+    records[params.y + gid.x] = ObservedTri(
         vec4<f32>(p0, 0.0),
         vec4<f32>(p1, 0.0),
         vec4<f32>(p2, -1.0),

@@ -585,6 +585,12 @@ pub struct PreparedFrame {
     /// One dynamic mesh section (deforming shell/fragments), refit through a
     /// fixed page root in the same observed BVH.
     pub dynamic_mesh: Option<DynamicMesh>,
+    /// GPU-expanded cloth section (v3 P4): indexed sheet topology + per-sample
+    /// position/rest/form arrays the renderer expands into dynamic records
+    /// on-GPU, replacing per-step CPU triangle emission for the sheet
+    /// surface. Rim triangles (interpolated corners) remain CPU pieces in
+    /// `dynamic_mesh`. `None` on the CPU emission path.
+    pub gpu_cloth: Option<GpuClothSection>,
     /// The support's aperture transmission per GI cell: 0 wall, 1 free,
     /// (0,1) a partial breach. A dedicated channel, not mask bits.
     pub aperture: Vec<f32>,
@@ -611,6 +617,29 @@ pub struct DynamicMesh {
     /// Changes when any piece changes.
     pub generation: u64,
     pub provenance: SectionProvenance,
+}
+
+/// Indexed sheet section expanded on-GPU (v3 P4): the held/free partitions
+/// of one shell as sample-index topology plus per-sample position, rest
+/// position, and strain-form arrays. `generation` hashes content+topology
+/// (positions, failed-link set, material) — the renderer's upload key.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GpuClothSection {
+    pub positions: Vec<[f32; 3]>,
+    pub rest: Vec<[f32; 3]>,
+    pub forms: Vec<[f32; 3]>,
+    pub held_indices: Vec<u32>,
+    pub free_indices: Vec<u32>,
+    pub held_bounds: ([f32; 3], [f32; 3]),
+    pub free_bounds: ([f32; 3], [f32; 3]),
+    /// Stable body identities (same minting as the CPU cloth pieces).
+    pub held_body: u64,
+    pub free_body: u64,
+    pub generation: u64,
+    pub material_index: f32,
+    pub cloth_min: [f32; 2],
+    pub cloth_extent: [f32; 2],
+    pub albedo: [f32; 3],
 }
 
 /// One connected component of a dynamic mesh section.
@@ -1170,6 +1199,7 @@ impl FieldScene {
             dynamic: None,
             shadow: None,
             dynamic_mesh: None,
+            gpu_cloth: None,
             aperture,
         }
     }

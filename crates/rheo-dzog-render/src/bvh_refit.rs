@@ -190,8 +190,10 @@ impl BvhRefit {
     }
 
     /// Expand pulled triangles into `ObservedTri` records on the GPU:
-    /// positions/rest/forms/indices in, records out (176 B each). Mirrors
-    /// the CPU emission record-for-record (see `expand_triangles`).
+    /// positions/rest/forms/indices in, records out (176 B each) at
+    /// `dest_base`, reading from triangle `index_base_tri` in the index
+    /// buffer. Mirrors the CPU emission record-for-record (see
+    /// `expand_triangles`).
     #[allow(clippy::too_many_arguments)]
     pub fn dispatch_expand(
         &self,
@@ -203,6 +205,8 @@ impl BvhRefit {
         indices: &wgpu::Buffer,
         records: &wgpu::Buffer,
         tri_count: u32,
+        dest_base: u32,
+        index_base_tri: u32,
         material_index: f32,
         cloth_min_xy: [f32; 2],
         cloth_extent_xy: [f32; 2],
@@ -211,7 +215,7 @@ impl BvhRefit {
         queue.write_buffer(
             &self.params,
             0,
-            bytemuck::cast_slice(&[tri_count, 0u32, 0, 0]),
+            bytemuck::cast_slice(&[tri_count, dest_base, index_base_tri, 0u32]),
         );
         queue.write_buffer(
             &self.tri_params,
@@ -596,6 +600,8 @@ mod tests {
             &idx_buf,
             &records,
             tri_count,
+            0,
+            0,
             material_index,
             cloth_min,
             cloth_extent,

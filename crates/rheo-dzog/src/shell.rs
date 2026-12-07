@@ -1039,31 +1039,29 @@ impl Shell {
     /// material coordinate read from the rest corner stays on the fabric when
     /// a flap tears and rotates; the current corner still carries the normal
     /// and the bounds.
-    pub fn piece_rest_tris_keyed(
+    /// Each piece's faces as sample indices (the same walk
+    /// `piece_rest_tris_keyed` uses, without copying corners): the indexed
+    /// topology a GPU expansion consumes directly. Bounds are over the
+    /// current positions of the indexed corners.
+    pub fn piece_face_indices_keyed(
         &self,
-    ) -> Vec<(
-        usize,
-        Vec<([[f32; 3]; 3], [[f32; 3]; 3])>,
-        ([f32; 3], [f32; 3]),
-    )> {
+    ) -> Vec<(usize, Vec<[usize; 3]>, ([f32; 3], [f32; 3]))> {
         let connectivity = self.connectivity();
         let components = &connectivity.components;
         let label = &connectivity.labels;
-        let mut pieces: Vec<(Vec<([[f32; 3]; 3], [[f32; 3]; 3])>, ([f32; 3], [f32; 3]))> =
-            components
-                .iter()
-                .map(|_| (Vec::new(), ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3])))
-                .collect();
+        let mut pieces: Vec<(Vec<[usize; 3]>, ([f32; 3], [f32; 3]))> = components
+            .iter()
+            .map(|_| (Vec::new(), ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3])))
+            .collect();
         self.for_each_face_indices(|_fragment, anchor, corners| {
             let piece = label[anchor];
             if piece == usize::MAX {
                 return;
             }
-            let world = corners.map(|sample| self.positions[sample]);
-            let rest = corners.map(|sample| self.rest[sample]);
             let (faces, (min, max)) = &mut pieces[piece];
-            faces.push((world, rest));
-            for point in world {
+            faces.push(corners);
+            for &sample in corners.iter() {
+                let point = self.positions[sample];
                 for axis in 0..3 {
                     min[axis] = min[axis].min(point[axis]);
                     max[axis] = max[axis].max(point[axis]);
@@ -1077,6 +1075,30 @@ impl Shell {
             .map(|(index, (faces, bounds))| {
                 let key = components[index].iter().copied().min().unwrap_or(index);
                 (key, faces, bounds)
+            })
+            .collect()
+    }
+
+    pub fn piece_rest_tris_keyed(
+        &self,
+    ) -> Vec<(
+        usize,
+        Vec<([[f32; 3]; 3], [[f32; 3]; 3])>,
+        ([f32; 3], [f32; 3]),
+    )> {
+        self.piece_face_indices_keyed()
+            .into_iter()
+            .map(|(key, faces, bounds)| {
+                let mapped = faces
+                    .into_iter()
+                    .map(|corners| {
+                        (
+                            corners.map(|sample| self.positions[sample]),
+                            corners.map(|sample| self.rest[sample]),
+                        )
+                    })
+                    .collect();
+                (key, mapped, bounds)
             })
             .collect()
     }
