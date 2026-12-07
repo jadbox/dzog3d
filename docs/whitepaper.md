@@ -121,7 +121,12 @@ is the projectile law in the product path, replacing kinematic arrows.
 - **P3:** one strike law for cloth/wood/ceiling/brick shells (strain →
   contact → optional breach → support release). Brick’s pack-residency
   clearing remains, a residency difference, not a target-kind branch.
-- **Open:** P1c, P2 provider, P4 density dynamics, P5 motor live,
+- **P4 scoped:** prepare baseline measured (mesh emission ≈1.3 ms of
+  ≈2.3 ms prepare; complex ≈0.2, observed pages ≈0.6). Static-section
+  emission is now content-cached (wood/ceiling/brick pieces re-emitted
+  only when content moves; mesh span 1.33 → 0.93 ms, pixel-identical).
+  Cloth still emits per step — its deletion awaits the GPU density path.
+- **Open:** P1c, P2 provider, P4 GPU density dynamics, P5 motor live,
   P6 wholes, P7 production gate.
 
 ### What v3 is not

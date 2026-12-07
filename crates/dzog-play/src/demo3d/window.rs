@@ -276,7 +276,7 @@ impl WindowState {
     /// time advances, not just its camera.
     fn ledger_line(&self) -> String {
         format!(
-            "demo3d frame {}: steps/frame {} dropped {} t {:.2}s clocksteps {} | step {:.2} prepare {:.2} upload {:.2} render {:.2} ms | p50 step {:.2} prep {:.2} up {:.2} ren {:.2} | p95 step {:.2} prep {:.2} up {:.2} ren {:.2} ms | pieces {} pages {}/{}/{} bricks {}/{} gi {} lights {}",
+            "demo3d frame {}: steps/frame {} dropped {} t {:.2}s clocksteps {} | step {:.2} prepare {:.2} upload {:.2} render {:.2} ms | prep-split mesh {:.2} complex {:.2} obs {:.2} | p50 step {:.2} prep {:.2} up {:.2} ren {:.2} | p95 step {:.2} prep {:.2} up {:.2} ren {:.2} ms | pieces {} pages {}/{}/{} bricks {}/{} gi {} lights {}",
             self.frames,
             self.steps_in_frame,
             self.dropped,
@@ -286,6 +286,9 @@ impl WindowState {
             self.prepare_ms,
             self.upload_ms,
             self.render_ms,
+            self.scene.prepare_mesh_ms,
+            self.scene.prepare_complex_ms,
+            self.scene.prepare_observed_ms,
             percentile(&self.step_samples, 0.50),
             percentile(&self.prepare_samples, 0.50),
             percentile(&self.upload_samples, 0.50),

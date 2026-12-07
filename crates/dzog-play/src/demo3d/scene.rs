@@ -226,6 +226,26 @@ pub struct Scene {
     ceiling: Shell,
     wood_falls: Vec<ComponentFall>,
     brick_falls: Vec<ComponentFall>,
+    /// V3 P4: emitted dynamic pieces cached by content generation. A resting
+    /// section re-emits identical pieces every frame; the cache serves the
+    /// clone until the section's content (or a fall offset) actually moves.
+    wood_mesh_cache: Option<(
+        u64,
+        Vec<rheo_dzog_render::field_scene::DynamicPiece>,
+    )>,
+    ceiling_mesh_cache: Option<(
+        u64,
+        Vec<rheo_dzog_render::field_scene::DynamicPiece>,
+    )>,
+    brick_mesh_cache: Option<(
+        u64,
+        Vec<rheo_dzog_render::field_scene::DynamicPiece>,
+    )>,
+    /// Last `prepare_room` phase costs (ms): dynamic-piece emission, complex
+    /// update/prepare, observed-page build. Read by the window ledger.
+    pub prepare_mesh_ms: f64,
+    pub prepare_complex_ms: f64,
+    pub prepare_observed_ms: f64,
     settled_brick: Vec<SettledSpan>,
     brick: Shell,
     ceiling_material: usize,
@@ -865,6 +885,12 @@ impl Scene {
             ceiling,
             wood_falls: Vec::new(),
             brick_falls: Vec::new(),
+            wood_mesh_cache: None,
+            ceiling_mesh_cache: None,
+            brick_mesh_cache: None,
+            prepare_mesh_ms: 0.0,
+            prepare_complex_ms: 0.0,
+            prepare_observed_ms: 0.0,
             settled_brick: Vec::new(),
             brick,
             ceiling_material: usize::MAX,
@@ -2058,27 +2084,22 @@ impl Scene {
         // The cloth's intact surface is the frame's dynamic mesh: one page of
         // the observed BVH whose generation is the one clock's step. It is read
         // before the complex is borrowed.
+        let mesh_start = std::time::Instant::now();
         let cloth_mesh = self.cloth_mesh();
         let wood_mesh = if self.wood_material == usize::MAX {
             Vec::new()
         } else {
-            self.wood_mesh(self.wood_material)
+            self.wood_mesh_cached(self.wood_material)
         };
         let ceiling_mesh = if self.ceiling_material == usize::MAX {
             Vec::new()
         } else {
-            self.ceiling_mesh(self.ceiling_material)
+            self.ceiling_mesh_cached(self.ceiling_material)
         };
         let brick_mesh = if self.brick_material == usize::MAX || !self.brick_is_boundary() {
             Vec::new()
         } else {
-            self.matter_mesh(
-                &self.brick,
-                self.brick_material,
-                &BRICK_FRAME,
-                &self.brick_falls,
-                &self.promoted_brick(),
-            )
+            self.brick_mesh_cached()
         };
         let mut water_pieces = Vec::new();
         if let Some(water) = &self.water {
@@ -2099,6 +2120,8 @@ impl Scene {
                 ));
             }
         }
+        self.prepare_mesh_ms = mesh_start.elapsed().as_secs_f64() * 1000.0;
+        let complex_start = std::time::Instant::now();
         // The authored chart table is the one source. Resolve it into the
         // complex's material namespace every frame; unchanged charts reuse
         // their slot, so a runtime edit (density, colour) reaches the frame.
@@ -2151,6 +2174,8 @@ impl Scene {
         if !pieces.is_empty() {
             level_frame.field.set_dynamic_pieces(pieces)?;
         }
+        self.prepare_complex_ms = complex_start.elapsed().as_secs_f64() * 1000.0;
+        let observed_start = std::time::Instant::now();
         let mut observed = complex.observed_geometry_pages(&level_frame);
         let mut coarse = (*observed.caustic).clone();
         if let Some(water) = &self.water {
@@ -2184,6 +2209,7 @@ impl Scene {
         room.panels.clear();
         room.capsules.clear();
         room.page_snapshot = None;
+        self.prepare_observed_ms = observed_start.elapsed().as_secs_f64() * 1000.0;
         Ok((room, level_frame))
     }
 
@@ -3093,6 +3119,31 @@ fn chip_cut(point: [f32; 3], frame: &MatterFrame) -> [f32; 3] {
 impl Scene {
     /// The wood's section pieces: one `DynamicPiece` per intact component,
     /// with the target's UV frame and the one synthetic material.
+    /// Cache key for one section's emitted pieces: the shell's own content
+    /// generation (positions quantized + failed links), the material slot,
+    /// thickness, and every fall's key + offset bits. Identical key means
+    /// identical pieces — the emission below is a pure function of these.
+    fn matter_cache_key(
+        shell: &Shell,
+        material_index: usize,
+        falls: &[ComponentFall],
+    ) -> u64 {
+        let mut hash = shell.content_generation();
+        hash ^= (material_index as u64).wrapping_mul(0x9e37_79b1_85eb_ca87);
+        hash = hash.wrapping_mul(1099511628211);
+        hash ^= shell.thickness.to_bits() as u64;
+        hash = hash.wrapping_mul(1099511628211);
+        for fall in falls {
+            hash ^= fall.key as u64;
+            hash = hash.wrapping_mul(1099511628211);
+            for axis in 0..3 {
+                hash ^= fall.offset[axis].to_bits() as u64;
+                hash = hash.wrapping_mul(1099511628211);
+            }
+        }
+        hash
+    }
+
     fn matter_mesh(
         &self,
         shell: &Shell,
@@ -3257,11 +3308,85 @@ impl Scene {
         )
     }
 
+    /// The frame's wood pieces through the content cache: identical pieces
+    /// while the section rests, re-emitted the moment its content moves.
+    /// Diagnostics keep the pure `wood_mesh` read above.
+    fn wood_mesh_cached(
+        &mut self,
+        material_index: usize,
+    ) -> Vec<rheo_dzog_render::field_scene::DynamicPiece> {
+        // DEMO3D_EMIT_CACHE=0: A/B measurement bypass (always re-emit).
+        if std::env::var_os("DEMO3D_EMIT_CACHE").is_some_and(|v| v == "0") {
+            return self.wood_mesh(material_index);
+        }
+        let key = Self::matter_cache_key(&self.wood, material_index, &self.wood_falls);
+        if let Some((cached_key, pieces)) = &self.wood_mesh_cache
+            && *cached_key == key
+        {
+            return pieces.clone();
+        }
+        let pieces = self.wood_mesh(material_index);
+        self.wood_mesh_cache = Some((key, pieces.clone()));
+        pieces
+    }
+
     fn ceiling_mesh(
         &self,
         material_index: usize,
     ) -> Vec<rheo_dzog_render::field_scene::DynamicPiece> {
         self.matter_mesh(&self.ceiling, material_index, &CEIL_FRAME, &[], &[])
+    }
+
+    /// Brick pieces through the cache: key adds the promoted-span skip set
+    /// to the content key, since `matter_mesh` filters those components.
+    fn brick_mesh_cached(&mut self) -> Vec<rheo_dzog_render::field_scene::DynamicPiece> {
+        if std::env::var_os("DEMO3D_EMIT_CACHE").is_some_and(|v| v == "0") {
+            return self.matter_mesh(
+                &self.brick,
+                self.brick_material,
+                &BRICK_FRAME,
+                &self.brick_falls,
+                &self.promoted_brick(),
+            );
+        }
+        let mut key =
+            Self::matter_cache_key(&self.brick, self.brick_material, &self.brick_falls);
+        for skipped in self.promoted_brick() {
+            key ^= (skipped as u64).wrapping_mul(0x9e37_79b1_85eb_ca87);
+            key = key.wrapping_mul(1099511628211);
+        }
+        if let Some((cached_key, pieces)) = &self.brick_mesh_cache
+            && *cached_key == key
+        {
+            return pieces.clone();
+        }
+        let pieces = self.matter_mesh(
+            &self.brick,
+            self.brick_material,
+            &BRICK_FRAME,
+            &self.brick_falls,
+            &self.promoted_brick(),
+        );
+        self.brick_mesh_cache = Some((key, pieces.clone()));
+        pieces
+    }
+
+    fn ceiling_mesh_cached(
+        &mut self,
+        material_index: usize,
+    ) -> Vec<rheo_dzog_render::field_scene::DynamicPiece> {
+        if std::env::var_os("DEMO3D_EMIT_CACHE").is_some_and(|v| v == "0") {
+            return self.ceiling_mesh(material_index);
+        }
+        let key = Self::matter_cache_key(&self.ceiling, material_index, &[]);
+        if let Some((cached_key, pieces)) = &self.ceiling_mesh_cache
+            && *cached_key == key
+        {
+            return pieces.clone();
+        }
+        let pieces = self.ceiling_mesh(material_index);
+        self.ceiling_mesh_cache = Some((key, pieces.clone()));
+        pieces
     }
 }
 
