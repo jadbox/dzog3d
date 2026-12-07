@@ -143,7 +143,14 @@ is the projectile law in the product path, replacing kinematic arrows.
   Wiring verdict from the measured split (record build 0.29 ms of 0.65 ms
   emission; topology derivation and strain form remain CPU): expansion
   alone buys ~13% of prepare — deferred until topology derivation also
-  moves GPU-side with the refit.
+  moves GPU-side with the refit. Update: the expansion+refit path is now
+  wired behind `RHEO_CLOTH_GPU=1` (default off): indexed topology +
+  position/rest/form uploads, GPU record expansion into the dynamic
+  ranges, exact CPU bounds over a static block tree. Measured: cloth
+  prepare 1.21 → 0.36 ms, physics measures identical, fixture count
+  identical, bot frames differ in 38 edge pixels (BVH tie-breaks +
+  1-ulp normals) — inside the renegotiated parity budget, default
+  remains CPU emission pending acceptance.
 - **P5 steps 1–3:** the camera orientation motor is uploaded live (16 PGA
   blades in the camera uniform) and derived in-shader by sandwich at every
   basis site — primary rays, world→camera transforms, billboard offsets,

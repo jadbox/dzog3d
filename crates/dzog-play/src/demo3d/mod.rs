@@ -1183,6 +1183,11 @@ fn run_cloth(banner: bool, heavy: bool) -> Result<(), String> {
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     let (room, frame) = scene.prepare_room()?;
+    let gpu_tris = frame
+        .field
+        .gpu_cloth
+        .as_ref()
+        .map_or(0, |g| (g.held_indices.len() + g.free_indices.len()) / 3);
     let section = frame
         .field
         .dynamic_mesh
@@ -1194,6 +1199,7 @@ fn run_cloth(banner: bool, heavy: bool) -> Result<(), String> {
                 .sum::<usize>()
         })
         .unwrap_or(0)
+        .saturating_add(gpu_tris)
         .saturating_sub(scene.wood_triangles())
         .saturating_sub(scene.ceiling_triangles())
         .saturating_sub(scene.brick_triangles());
@@ -1210,7 +1216,14 @@ fn run_cloth(banner: bool, heavy: bool) -> Result<(), String> {
         .dynamic_mesh
         .as_ref()
         .map(|mesh| mesh.pieces.len())
-        .unwrap_or(0);
+        .unwrap_or(0)
+        + frame
+            .field
+            .gpu_cloth
+            .as_ref()
+            .map_or(0, |g| {
+                (g.held_indices.len() > 0) as usize + (g.free_indices.len() > 0) as usize
+            });
     println!("demo3d dynamic pieces: {published_pieces} sections");
     renderer.update_with_frame(&queue, &room, &frame.field)?;
     for _ in 0..8 {

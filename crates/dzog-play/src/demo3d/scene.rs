@@ -1460,6 +1460,122 @@ impl Scene {
         cloth.material.density * std::f32::consts::PI * radius * radius * cloth.thickness
     }
 
+    /// GPU-path cloth inputs (v3 P4, env `RHEO_CLOTH_GPU=1`): indexed held/free
+    /// surface topology + per-sample arrays for renderer-side expansion, and
+    /// CPU rim pieces (rim corners are interpolated cut points, not samples,
+    /// so they keep the CPU record builder). Mirrors `cloth_mesh`'s
+    /// partition and body minting exactly.
+    fn cloth_gpu_inputs(
+        &self,
+    ) -> Option<(
+        rheo_dzog_render::field_scene::GpuClothSection,
+        Vec<rheo_dzog_render::field_scene::DynamicPiece>,
+    )> {
+        let material = self.cloth_material;
+        if material == usize::MAX {
+            return None;
+        }
+        let cloth = self.cloth();
+        let connectivity = cloth.connectivity();
+        let mut held_indices: Vec<u32> = Vec::new();
+        let mut free_indices: Vec<u32> = Vec::new();
+        let mut held_bounds = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+        let mut free_bounds = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+        for (key, faces, bounds) in cloth.piece_face_indices_keyed() {
+            let label = connectivity.labels[key];
+            let held = label != usize::MAX && connectivity.held[label];
+            let (indices, union) = if held {
+                (&mut held_indices, &mut held_bounds)
+            } else {
+                (&mut free_indices, &mut free_bounds)
+            };
+            for face in faces {
+                indices.extend(face.iter().map(|&i| i as u32));
+            }
+            for axis in 0..3 {
+                union.0[axis] = union.0[axis].min(bounds.0[axis]);
+                union.1[axis] = union.1[axis].max(bounds.1[axis]);
+            }
+        }
+        // Rim records through the shared CPU builder (same records as the
+        // CPU emission path produces for rim faces).
+        let strain_form = cloth.strain_form();
+        let mut form_at: std::collections::HashMap<[u32; 3], [f32; 3]> =
+            std::collections::HashMap::with_capacity(strain_form.len());
+        for (point, value) in cloth.positions.iter().zip(&strain_form) {
+            let bits = |value: f32| if value == 0.0 { 0 } else { value.to_bits() };
+            form_at
+                .entry([bits(point[0]), bits(point[1]), bits(point[2])])
+                .or_insert(*value);
+        }
+        let generation = cloth.content_generation();
+        let mut rim_pieces = Vec::new();
+        for (key, tris) in cloth.rim_tris_keyed(cloth.rest_normal(), cloth.thickness) {
+            if tris.is_empty() {
+                continue;
+            }
+            let faces: Vec<([[f32; 3]; 3], [[f32; 3]; 3])> =
+                tris.iter().map(|t| (*t, *t)).collect();
+            let (records, min, max) = self.cloth_records(&faces, material, &form_at);
+            if records.is_empty() {
+                continue;
+            }
+            let label = connectivity.labels[key];
+            let held = label != usize::MAX && connectivity.held[label];
+            rim_pieces.push(rheo_dzog_render::field_scene::DynamicPiece {
+                body: 0,
+                key: if held {
+                    0x1000_0000_0000_0000
+                } else {
+                    0x1000_0000_0000_0001
+                },
+                triangles: records,
+                bounds_min: min,
+                bounds_max: max,
+                generation,
+            });
+        }
+        // Carrier generation: content + failed-link set + material, the
+        // renderer's upload/reuse key for both GPU pieces.
+        let mut hash = generation;
+        hash ^= (material as u64).wrapping_mul(0x9e37_79b1_85eb_ca87);
+        hash = hash.wrapping_mul(1099511628211);
+        hash ^= cloth.thickness.to_bits() as u64;
+        hash = hash.wrapping_mul(1099511628211);
+        for channel in cloth.material.albedo {
+            hash ^= channel.to_bits() as u64;
+            hash = hash.wrapping_mul(1099511628211);
+        }
+        for (index, link) in cloth.links.iter().enumerate() {
+            if link.failed {
+                hash ^= index as u64;
+                hash = hash.wrapping_mul(1099511628211);
+            }
+        }
+        Some((
+            rheo_dzog_render::field_scene::GpuClothSection {
+                positions: cloth.positions.clone(),
+                rest: cloth.rest.clone(),
+                forms: strain_form,
+                held_indices,
+                free_indices,
+                held_bounds,
+                free_bounds,
+                held_body: 0x1000_0000_0000_0000,
+                free_body: 0x1000_0000_0000_0001,
+                generation: hash,
+                material_index: material as f32,
+                cloth_min: [CLOTH_MIN[0], CLOTH_MIN[1]],
+                cloth_extent: [
+                    CLOTH_MAX[0] - CLOTH_MIN[0],
+                    CLOTH_MAX[1] - CLOTH_MIN[1],
+                ],
+                albedo: cloth.material.albedo,
+            },
+            rim_pieces,
+        ))
+    }
+
     /// The shell's faces as observed triangles in the world frame: the intact
     /// surface and the tear's detached faces (its debris), each with its own
     /// material slot in the one dynamic page.
@@ -2121,7 +2237,27 @@ impl Scene {
         // before the complex is borrowed.
         let mesh_start = std::time::Instant::now();
         let cloth_start = std::time::Instant::now();
-        let cloth_mesh = self.cloth_mesh();
+        // V3 P4: GPU-expanded cloth behind env toggle (default CPU emission).
+        let cloth_gpu_on =
+            std::env::var_os("RHEO_CLOTH_GPU").is_some_and(|v| v == "1");
+        let (cloth_pieces, gpu_cloth) = if cloth_gpu_on {
+            match self.cloth_gpu_inputs() {
+                Some((section, rims)) => (rims, Some(section)),
+                None => (
+                    self.cloth_mesh()
+                        .map(|(pieces, ..)| pieces)
+                        .unwrap_or_default(),
+                    None,
+                ),
+            }
+        } else {
+            (
+                self.cloth_mesh()
+                    .map(|(pieces, ..)| pieces)
+                    .unwrap_or_default(),
+                None,
+            )
+        };
         self.prepare_cloth_ms = cloth_start.elapsed().as_secs_f64() * 1000.0;
         let wood_mesh = if self.wood_material == usize::MAX {
             Vec::new()
@@ -2187,6 +2323,7 @@ impl Scene {
             self.stale_door = false;
         }
         let mut level_frame = complex.prepare(self.camera.position);
+        level_frame.field.gpu_cloth = gpu_cloth;
         level_frame
             .field
             .set_lights(&authored.lights, self.camera.position);
@@ -2201,7 +2338,7 @@ impl Scene {
         complex.set_dynamic(&mut level_frame, &dynamic_capsules);
         // The wood is a matter section with the same damage law as the cloth;
         // its dent is a refit of this dynamic range, not a rebuild.
-        let mut pieces = cloth_mesh.map(|(pieces, ..)| pieces).unwrap_or_default();
+        let mut pieces = cloth_pieces;
         if self.wood_material != usize::MAX {
             pieces.extend(wood_mesh);
             pieces.extend(ceiling_mesh);
