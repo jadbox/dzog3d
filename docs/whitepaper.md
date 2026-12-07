@@ -125,7 +125,10 @@ is the projectile law in the product path, replacing kinematic arrows.
   ≈2.3 ms prepare; complex ≈0.2, observed pages ≈0.6). Static-section
   emission is now content-cached (wood/ceiling/brick pieces re-emitted
   only when content moves; mesh span 1.33 → 0.93 ms, pixel-identical).
-  Cloth still emits per step — its deletion awaits the GPU density path.
+  Cloth still emits per step: a content cache for it measured negative
+  (key cost exceeds hit savings while cloth moves), and a representation
+  change would break pixel parity — its deletion awaits the GPU density
+  path proper.
 - **Open:** P1c, P2 provider, P4 GPU density dynamics, P5 motor live,
   P6 wholes, P7 production gate.
 
