@@ -10,7 +10,7 @@ authors.workspace = true
 bytemuck.workspace = true
 serde.workspace = true
 nalgebra = { version = "0.35", optional = true }
-clifford = { version = "0.3", optional = true, default-features = false, features = ["serde"] }
+clifford = { git = "https://github.com/jadbox/clifford", optional = true, default-features = false, features = ["serde"] }
 faer = { version = "0.24", optional = true, default-features = false, features = ["std", "linalg"] }
 sprs = { version = "0.11", optional = true, default-features = false, features = ["serde"] }
 dexterior = { version = "0.4", optional = true, default-features = false }

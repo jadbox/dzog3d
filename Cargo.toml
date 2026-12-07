@@ -61,3 +61,10 @@ opt-level = 1
 debug = 0
 lto = false
 codegen-units = 256
+
+# Local link: build rheo-algebra's `reference` backend against the
+# sibling Clifford checkout (the jadbox fork above) instead of fetching
+# it, so edits in ~/github/clifford are live here. Remove this patch to
+# build purely from the fork.
+[patch."https://github.com/jadbox/clifford"]
+clifford = { path = "../../../clifford/crates/clifford" }
