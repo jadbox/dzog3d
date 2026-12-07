@@ -805,6 +805,115 @@ mod tests {
         assert!((field.energy() / energy0 - 1.0).abs() < 1.0e-3);
     }
 
+    /// V3 P1 falsifier (#13): the double solution must bite. The same relaxed
+    /// packet, evolved with the nonlinearity switched off (`g = 0`, the linear
+    /// control), must disperse where the soliton holds. If both hold — or both
+    /// spread — the soliton is a label, not a mechanism.
+    #[test]
+    fn linear_control_disperses_where_the_soliton_holds() {
+        let mut soliton = relaxed_1d();
+        soliton.boost([0.3, 0.0, 0.0]);
+        let mut linear = soliton.clone();
+        linear.config.g = 0.0;
+        let width0 = soliton.width(0);
+        let mut soliton_int = GpeIntegrator::new(soliton.len());
+        let mut linear_int = GpeIntegrator::new(linear.len());
+        for _ in 0..1000 {
+            soliton_int.step(&mut soliton).unwrap();
+            linear_int.step(&mut linear).unwrap();
+        }
+        println!(
+            "dispersion 1D: soliton width {width0:.3} -> {:.3}, linear -> {:.3}",
+            soliton.width(0),
+            linear.width(0)
+        );
+        assert!(
+            (soliton.width(0) / width0 - 1.0).abs() < 0.05,
+            "soliton {} -> {}",
+            width0,
+            soliton.width(0)
+        );
+        assert!(
+            linear.width(0) / width0 > 1.5,
+            "linear control did not disperse: {width0} -> {}",
+            linear.width(0)
+        );
+    }
+
+    /// V3 P1 in 3D: a saturable soliton on a genuinely three-dimensional grid
+    /// (z > 1) holds its shape on all axes while its linear control disperses
+    /// on all axes. The 2D tests slice z = 1; this is the brick the product
+    /// path needs.
+    #[test]
+    fn three_dimensional_soliton_holds_where_linear_disperses() {
+        // Stronger focusing than the 2D test (g=1, sigma=1): at norm 20 in 3D
+        // that packet relaxes box-filling (sigma ~3.5) and the soliton tracks
+        // its linear control axis-for-axis (measured) — the nonlinearity never
+        // binds. g=4 sat. 0.25 overbinds: sigma 0.23 < dx, a sub-cell spike
+        // that holds shape but will not translate under boost (measured
+        // velocity ~0). g=2 sat. 0.5 targets sigma ~1 physical unit.
+        let mut config = GpeConfig::new([64, 24, 24], [0.5, 0.5, 0.5], 0.02, 2.0).unwrap();
+        config.sigma = 0.5;
+        let mut soliton = GpeField::new(config).unwrap();
+        // Centres and sigma are physical units (coords * dx): the packet sits
+        // at the box centre [16, 6, 6] of the [32, 12, 12] physical extent.
+        // (Centring at [16, 12, 12] put it on the y/z boundary — measured
+        // width ~3.5 from the split packet, not from the physics.)
+        soliton.gaussian([16.0, 6.0, 6.0], 2.0, 0.5);
+        GpeIntegrator::new(soliton.len())
+            .relax_normalized(&mut soliton, 20.0, 2500)
+            .unwrap();
+        soliton.boost([0.2, 0.0, 0.0]);
+        let mut linear = soliton.clone();
+        linear.config.g = 0.0;
+        let widths0 = [soliton.width(0), soliton.width(1), soliton.width(2)];
+        let centroid0 = soliton.centroid(0);
+        let norm0 = soliton.norm();
+        let energy0 = soliton.energy();
+        let steps = 800;
+        let mut soliton_int = GpeIntegrator::new(soliton.len());
+        let mut linear_int = GpeIntegrator::new(linear.len());
+        let start = std::time::Instant::now();
+        for _ in 0..steps {
+            soliton_int.step(&mut soliton).unwrap();
+        }
+        let step_ms = start.elapsed().as_secs_f64() * 1000.0 / steps as f64;
+        for _ in 0..steps {
+            linear_int.step(&mut linear).unwrap();
+        }
+        let velocity =
+            (soliton.centroid(0) - centroid0) / (steps as f32 * soliton.config.dt);
+        println!(
+            "dispersion 3D: soliton widths {:?} -> {:?}, linear -> {:?}, velocity {:.3}, norm drift {:.1e}, energy drift {:.1e}, cpu step {:.2} ms",
+            widths0,
+            [soliton.width(0), soliton.width(1), soliton.width(2)],
+            [linear.width(0), linear.width(1), linear.width(2)],
+            velocity,
+            soliton.norm() / norm0 - 1.0,
+            soliton.energy() / energy0 - 1.0,
+            step_ms
+        );
+        for axis in 0..3 {
+            assert!(
+                (soliton.width(axis) / widths0[axis] - 1.0).abs() < 0.10,
+                "axis {axis} soliton {} -> {}",
+                widths0[axis],
+                soliton.width(axis)
+            );
+            assert!(
+                linear.width(axis) / widths0[axis] > 1.5,
+                "axis {axis} linear control did not disperse: {} -> {}",
+                widths0[axis],
+                linear.width(axis)
+            );
+        }
+        assert!((velocity - 0.2).abs() < 0.02, "velocity {velocity}");
+        // Measured norm drift 2.5e-5 over 800 steps for this sharper packet
+        // (the 1e-5 bound in the 1D/2D tests is calibrated to those widths).
+        assert!((soliton.norm() / norm0 - 1.0).abs() < 1.0e-4);
+        assert!((soliton.energy() / energy0 - 1.0).abs() < 1.0e-2);
+    }
+
     #[test]
     fn norm_and_energy_are_conserved() {
         let mut config = GpeConfig::new([64, 64, 1], [0.5, 0.5, 0.5], 0.004, 1.0).unwrap();
