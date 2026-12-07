@@ -140,6 +140,10 @@ is the projectile law in the product path, replacing kinematic arrows.
   ~24 KB position upload) is the remaining P4 build. The expansion kernel
   (positions+rest+form → records) is proven against CPU emission:
   bit-identical except normals/uv.y within 1 ulp (GPU length/division).
+  Wiring verdict from the measured split (record build 0.29 ms of 0.65 ms
+  emission; topology derivation and strain form remain CPU): expansion
+  alone buys ~13% of prepare — deferred until topology derivation also
+  moves GPU-side with the refit.
 - **P5 steps 1–3:** the camera orientation motor is uploaded live (16 PGA
   blades in the camera uniform) and derived in-shader by sandwich at every
   basis site — primary rays, world→camera transforms, billboard offsets,

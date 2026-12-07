@@ -1475,8 +1475,15 @@ impl Scene {
             return None;
         }
         let cloth = self.cloth();
-        let fragments = cloth.surface_and_fragments().1.len();
+        let t0 = std::time::Instant::now();
+        // Fragment count starts at 0: the sole caller discards the counts
+        // (prepare_room uses pieces only; `cloth_counts` is the counts API),
+        // and the final fragment count below still takes the max with the
+        // free-piece count. (An earlier draft called surface_and_fragments
+        // here too — measured 0.089 ms/call for a discarded count.)
+        let fragments = 0usize;
         let generation = cloth.content_generation();
+        let t_gen = t0.elapsed().as_secs_f64() * 1000.0;
         let strain_form = cloth.strain_form();
         let mut form_at: std::collections::HashMap<[u32; 3], [f32; 3]> =
             std::collections::HashMap::with_capacity(strain_form.len());
@@ -1551,6 +1558,7 @@ impl Scene {
         // One piece for the held body, one for every free shard. The piece
         // count is the section's tenure, not the number of islands a tear
         // happens to cut.
+        let t_form = t0.elapsed().as_secs_f64() * 1000.0;
         let connectivity = cloth.connectivity();
         // The same rim policy as every thin section: a severed structural link
         // closes its cut with a thickness band, on the piece that owns it.
@@ -1574,6 +1582,7 @@ impl Scene {
                 free_faces.extend(triangles);
             }
         }
+        let t_topo = t0.elapsed().as_secs_f64() * 1000.0;
         let intact_faces = held_faces.len();
         let fragments = free_faces.len();
         let mut pieces = Vec::new();
@@ -1600,10 +1609,19 @@ impl Scene {
                 generation,
             });
         }
+        let t_build = t0.elapsed().as_secs_f64() * 1000.0;
         let (_, free) = cloth.surface_and_fragments();
         let fragments = fragments.max(free.len());
         if pieces.is_empty() {
             return None;
+        }
+        if std::env::var_os("DEMO3D_CLOTH_TIMING").is_some() {
+            eprintln!(
+                "cloth-timing gen+form {:.3} topo {:.3} build+rest {:.3} ms",
+                t_form - t_gen,
+                t_topo - t_form,
+                t_build - t_topo
+            );
         }
         Some((pieces, intact_faces, fragments))
     }
