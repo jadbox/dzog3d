@@ -1751,13 +1751,16 @@ impl Scene {
                         section.cross_section,
                     )
                 };
-                let youngs = self.wood.material.youngs_modulus().max(1.0);
-                let volume =
-                    (std::f32::consts::PI * radius * radius * self.wood.thickness).max(1.0e-6);
-                let strain = (2.0 * energy / (youngs * volume)).sqrt().clamp(0.0, 1.0);
-                self.wood
-                    .contact_capsule(previous, position, radius, [0.0; 3], strain, dt);
-                release_failed_cells(&mut self.projections.support, &self.wood);
+                strike_shell(
+                    &mut self.wood,
+                    &mut self.projections.support,
+                    energy,
+                    radius,
+                    previous,
+                    position,
+                    None,
+                    dt,
+                );
                 if heavy {
                     self.cannon_hits += 1;
                 } else {
@@ -1779,15 +1782,16 @@ impl Scene {
                         section.cross_section,
                     )
                 };
-                let youngs = self.ceiling.material.youngs_modulus().max(1.0);
-                let volume =
-                    (std::f32::consts::PI * radius * radius * self.ceiling.thickness).max(1.0e-6);
-                let strain = (2.0 * energy / (youngs * volume)).sqrt().clamp(0.0, 1.0);
-                self.ceiling
-                    .contact_capsule(previous, position, radius, [0.0; 3], strain, dt);
-                self.ceiling
-                    .breach(previous, position, radius, [0.0, 0.6, 0.0]);
-                release_failed_cells(&mut self.projections.support, &self.ceiling);
+                strike_shell(
+                    &mut self.ceiling,
+                    &mut self.projections.support,
+                    energy,
+                    radius,
+                    previous,
+                    position,
+                    Some([0.0, 0.6, 0.0]),
+                    dt,
+                );
                 self.ceiling_hits += 1;
             }
             // The back brick wall is the same framed slab. The breach clears
@@ -1808,16 +1812,17 @@ impl Scene {
                         section.cross_section,
                     )
                 };
-                let youngs = self.brick.material.youngs_modulus().max(1.0);
-                let volume =
-                    (std::f32::consts::PI * radius * radius * self.brick.thickness).max(1.0e-6);
-                let strain = (2.0 * energy / (youngs * volume)).sqrt().clamp(0.0, 1.0);
                 let first_breach = self.brick.failed_links() == 0;
-                self.brick
-                    .contact_capsule(previous, position, radius, [0.0; 3], strain, dt);
-                self.brick
-                    .breach(previous, position, radius, BRICK_FRAME.push);
-                release_failed_cells(&mut self.projections.support, &self.brick);
+                strike_shell(
+                    &mut self.brick,
+                    &mut self.projections.support,
+                    energy,
+                    radius,
+                    previous,
+                    position,
+                    Some(BRICK_FRAME.push),
+                    dt,
+                );
                 // A cannonball through brick keeps its coherent mode: the
                 // breach opens the support before the stop, so the ball
                 // continues into the hole instead of plugging it.
@@ -3247,6 +3252,31 @@ impl Scene {
 
 /// The ceiling's support layer opens over the contact footprint, exactly like
 /// the wall's: the hole is the section's body, not a cell.
+
+/// One strike law for every framed shell section (wood, ceiling, brick): the
+/// impact energy density is the strain, the dent is the plastic response, an
+/// optional breach push carries the crossed samples along, and the failed
+/// structural links open the one support. Per-target code states only where
+/// the section sits (its rect test), whether it breaches, and its counters.
+fn strike_shell(
+    shell: &mut Shell,
+    support: &mut FieldSupport,
+    energy: f32,
+    radius: f32,
+    previous: [f32; 3],
+    position: [f32; 3],
+    breach_push: Option<[f32; 3]>,
+    dt: f32,
+) {
+    let youngs = shell.material.youngs_modulus().max(1.0);
+    let volume = (std::f32::consts::PI * radius * radius * shell.thickness).max(1.0e-6);
+    let strain = (2.0 * energy / (youngs * volume)).sqrt().clamp(0.0, 1.0);
+    shell.contact_capsule(previous, position, radius, [0.0; 3], strain, dt);
+    if let Some(push) = breach_push {
+        shell.breach(previous, position, radius, push);
+    }
+    release_failed_cells(support, shell);
+}
 
 /// Open the one support over the failed structural links themselves. The
 /// breach is the failed support cells, not a radius footprint or a second AABB.
