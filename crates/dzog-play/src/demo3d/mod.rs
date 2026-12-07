@@ -1187,7 +1187,10 @@ fn run_cloth(banner: bool, heavy: bool) -> Result<(), String> {
         .field
         .gpu_cloth
         .as_ref()
-        .map_or(0, |g| (g.held_indices.len() + g.free_indices.len()) / 3);
+        .map_or(0, |g| {
+            (g.held_indices.len() + g.free_indices.len()) / 3
+                + (g.rim_held_links.len() + g.rim_free_links.len()) * 2
+        });
     let section = frame
         .field
         .dynamic_mesh
@@ -1222,7 +1225,10 @@ fn run_cloth(banner: bool, heavy: bool) -> Result<(), String> {
             .gpu_cloth
             .as_ref()
             .map_or(0, |g| {
-                (g.held_indices.len() > 0) as usize + (g.free_indices.len() > 0) as usize
+                (g.held_indices.len() > 0) as usize
+                    + (g.free_indices.len() > 0) as usize
+                    + (g.rim_held_links.len() > 0) as usize
+                    + (g.rim_free_links.len() > 0) as usize
             });
     println!("demo3d dynamic pieces: {published_pieces} sections");
     renderer.update_with_frame(&queue, &room, &frame.field)?;

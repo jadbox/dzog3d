@@ -635,6 +635,19 @@ pub struct GpuClothSection {
     /// Stable body identities (same minting as the CPU cloth pieces).
     pub held_body: u64,
     pub free_body: u64,
+    /// Cut-rim topology (v3 P4): severed structural links as endpoint pairs,
+    /// grouped by component key ascending then link order (the CPU
+    /// `rim_tris_keyed` order), split held/free. Records are expanded on
+    /// GPU from positions/forms; per-tri bounds ride along for the block
+    /// tree the renderer builds on generation change.
+    pub rim_held_links: Vec<[u32; 2]>,
+    pub rim_free_links: Vec<[u32; 2]>,
+    pub rim_held_bounds: Vec<([f32; 3], [f32; 3])>,
+    pub rim_free_bounds: Vec<([f32; 3], [f32; 3])>,
+    pub rim_normal: [f32; 3],
+    pub rim_thickness: f32,
+    pub rim_held_body: u64,
+    pub rim_free_body: u64,
     pub generation: u64,
     pub material_index: f32,
     pub cloth_min: [f32; 2],

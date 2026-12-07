@@ -1,0 +1,422 @@
+//! GPU sheet-topology derivation (v3 P4): the connectivity record —
+//! components, per-sample labels, per-component held and key — derived on
+//! the GPU from the link/clamp arrays instead of on the CPU.
+//!
+//! The union pass runs the CPU union-find sequentially in link order (the
+//! parent array is order-dependent state); labelling, held, and key are
+//! parallel exact reductions. Proven bit-identical to
+//! `rheo_dzog::shell::Shell::connectivity` by the tests below; wiring into
+//! `cloth_gpu_inputs` follows the same prototype→wire path as expansion
+//! and refit did.
+
+use wgpu::util::DeviceExt;
+
+pub const TOPOLOGY_SHADER: &str = include_str!("topology.wgsl");
+
+/// Encoded link upload: `[a, b, kind disc (structural 0, shear 1, bending
+/// 2), failed01]`, in the shell's link order.
+pub fn upload_links(device: &wgpu::Device, links: &[[u32; 4]]) -> wgpu::Buffer {
+    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("topology links"),
+        contents: bytemuck::cast_slice(links),
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+    })
+}
+
+/// Upload a u32 array (clamps as 0/1, scratch initialisers).
+pub fn upload_u32s(device: &wgpu::Device, values: &[u32], label: &str) -> wgpu::Buffer {
+    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some(label),
+        contents: bytemuck::cast_slice(values),
+        usage: wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::COPY_DST
+            | wgpu::BufferUsages::COPY_SRC,
+    })
+}
+
+/// Zero-filled storage for `count` u32s (parent/roots/labels scratch).
+pub fn zero_u32s(device: &wgpu::Device, count: usize, label: &str) -> wgpu::Buffer {
+    upload_u32s(device, &vec![0u32; count], label)
+}
+
+/// `u32::MAX`-filled storage (label_of_root / keys initial state).
+pub fn max_u32s(device: &wgpu::Device, count: usize, label: &str) -> wgpu::Buffer {
+    upload_u32s(device, &vec![u32::MAX; count], label)
+}
+
+fn entry(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    }
+}
+
+/// Connectivity-derivation pipelines over the one topology bind layout.
+pub struct ClothTopology {
+    layout: wgpu::BindGroupLayout,
+    union: wgpu::ComputePipeline,
+    roots: wgpu::ComputePipeline,
+    root_labels: wgpu::ComputePipeline,
+    labels: wgpu::ComputePipeline,
+    held_keys: wgpu::ComputePipeline,
+    params: wgpu::Buffer,
+    params2: wgpu::Buffer,
+}
+
+impl ClothTopology {
+    pub fn new(device: &wgpu::Device) -> Self {
+        let uniform = |binding: u32| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("cloth topology layout"),
+            entries: &[
+                entry(0, true),
+                entry(1, false),
+                entry(2, false),
+                entry(3, false),
+                entry(4, false),
+                entry(5, false),
+                entry(6, false),
+                entry(7, true),
+                uniform(8),
+                uniform(9),
+            ],
+        });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("cloth topology shader"),
+            source: wgpu::ShaderSource::Wgsl(TOPOLOGY_SHADER.into()),
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("cloth topology pipeline layout"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let make = |name: &str, entry_point: &str| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(name),
+                layout: Some(&pipeline_layout),
+                module: &module,
+                entry_point: Some(entry_point),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        let make_uniform = |label: &str| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: 16,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        Self {
+            layout,
+            union: make("topo union", "topo_union"),
+            roots: make("topo roots", "topo_roots"),
+            root_labels: make("topo root labels", "topo_root_labels"),
+            labels: make("topo labels", "topo_labels"),
+            held_keys: make("topo held keys", "topo_held_keys"),
+            params: make_uniform("topology params"),
+            params2: make_uniform("topology params2"),
+        }
+    }
+
+    /// Derive labels/held/keys into the supplied buffers (each sized at
+    /// least `samples`): `links` is `[a, b, kind, failed]` per link,
+    /// `clamped` is 0/1 per sample, `boundary_disc` is 0 rigid / 1 membrane.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dispatch_connectivity(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        links: &wgpu::Buffer,
+        clamped: &wgpu::Buffer,
+        parent: &wgpu::Buffer,
+        roots: &wgpu::Buffer,
+        labels: &wgpu::Buffer,
+        label_of_root: &wgpu::Buffer,
+        held: &wgpu::Buffer,
+        keys: &wgpu::Buffer,
+        samples: u32,
+        link_count: u32,
+        cols: u32,
+        rows: u32,
+        boundary_disc: u32,
+    ) {
+        queue.write_buffer(
+            &self.params,
+            0,
+            bytemuck::cast_slice(&[samples, link_count, cols, rows]),
+        );
+        queue.write_buffer(
+            &self.params2,
+            0,
+            bytemuck::cast_slice(&[boundary_disc, 0u32, 0, 0]),
+        );
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("cloth topology bind"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: links.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: parent.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: roots.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: labels.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: label_of_root.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: held.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: keys.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: clamped.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: self.params.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: self.params2.as_entire_binding(),
+                },
+            ],
+        });
+        let groups = samples.div_ceil(64);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("cloth topology"),
+        });
+        for (pipeline, workgroups) in [
+            (&self.union, 1),
+            (&self.roots, groups),
+            (&self.root_labels, groups),
+            (&self.labels, groups),
+            (&self.held_keys, groups),
+        ] {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("cloth topology pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, &bind, &[]);
+            pass.dispatch_workgroups(workgroups, 1, 1);
+        }
+        queue.submit(Some(encoder.finish()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rheo_dzog::shell::{Boundary, Shell};
+
+    fn headless() -> (wgpu::Device, wgpu::Queue) {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        }))
+        .expect("adapter");
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("topology test"),
+            required_features: wgpu::Features::empty(),
+            required_limits: adapter.limits(),
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            memory_hints: wgpu::MemoryHints::Performance,
+            trace: wgpu::Trace::Off,
+        }))
+        .expect("device")
+    }
+
+    fn read_u32s(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        buffer: &wgpu::Buffer,
+        count: usize,
+    ) -> Vec<u32> {
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("topology readback"),
+            size: (count * 4) as u64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("topology readback"),
+        });
+        encoder.copy_buffer_to_buffer(buffer, 0, &staging, 0, (count * 4) as u64);
+        queue.submit(Some(encoder.finish()));
+        staging.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+        let out = {
+            let mapped = staging.slice(..).get_mapped_range().expect("map");
+            bytemuck::cast_slice::<u8, u32>(&mapped).to_vec()
+        };
+        staging.unmap();
+        out
+    }
+
+    /// GPU connectivity for `shell` must equal the CPU record field for
+    /// field: labels, held, and per-component keys (lowest sample).
+    fn assert_matches_cpu(device: &wgpu::Device, queue: &wgpu::Queue, shell: &Shell) {
+        let samples = shell.positions.len();
+        let links: Vec<[u32; 4]> = shell
+            .links
+            .iter()
+            .map(|link| {
+                [
+                    link.a as u32,
+                    link.b as u32,
+                    match link.kind {
+                        rheo_dzog::shell::LinkKind::Structural => 0,
+                        rheo_dzog::shell::LinkKind::Shear => 1,
+                        rheo_dzog::shell::LinkKind::Bending => 2,
+                    },
+                    link.failed as u32,
+                ]
+            })
+            .collect();
+        let clamped: Vec<u32> = shell.clamped.iter().map(|c| *c as u32).collect();
+        let topology = ClothTopology::new(device);
+        let links_buf = upload_links(device, &links);
+        let clamped_buf = upload_u32s(device, &clamped, "topology clamped");
+        let parent = zero_u32s(device, samples, "topology parent");
+        let roots = zero_u32s(device, samples, "topology roots");
+        let labels = zero_u32s(device, samples, "topology labels");
+        let label_of_root = max_u32s(device, samples, "topology label_of_root");
+        let held = zero_u32s(device, samples, "topology held");
+        let keys = max_u32s(device, samples, "topology keys");
+        topology.dispatch_connectivity(
+            device,
+            queue,
+            &links_buf,
+            &clamped_buf,
+            &parent,
+            &roots,
+            &labels,
+            &label_of_root,
+            &held,
+            &keys,
+            samples as u32,
+            links.len() as u32,
+            shell.cols as u32,
+            shell.rows as u32,
+            match shell.boundary {
+                Boundary::Rigid => 0,
+                Boundary::Membrane => 1,
+            },
+        );
+        let cpu = shell.connectivity();
+        let components = cpu.components.len();
+        let gpu_labels = read_u32s(device, queue, &labels, samples);
+        assert_eq!(gpu_labels.len(), cpu.labels.len());
+        for (i, (g, c)) in gpu_labels.iter().zip(&cpu.labels).enumerate() {
+            assert_eq!(*g as usize, *c, "label of sample {i}");
+        }
+        let gpu_held = read_u32s(device, queue, &held, components);
+        for (i, (g, c)) in gpu_held.iter().zip(&cpu.held).enumerate() {
+            assert_eq!(*g, *c as u32, "held[{i}]");
+        }
+        let gpu_keys = read_u32s(device, queue, &keys, components);
+        for (i, (g, component)) in gpu_keys.iter().zip(&cpu.components).enumerate() {
+            assert_eq!(
+                *g as usize,
+                component.iter().copied().min().unwrap_or(0),
+                "key[{i}]"
+            );
+        }
+        println!(
+            "topology parity: {samples} samples, {components} components, gpu==cpu"
+        );
+    }
+
+    fn cut_row(shell: &mut Shell, cut_row: usize) {
+        let cols = shell.cols;
+        for link in &mut shell.links {
+            let (low, high) = (link.a.min(link.b), link.a.max(link.b));
+            if low / cols < cut_row && high / cols >= cut_row {
+                link.failed = true;
+            }
+        }
+    }
+
+    #[test]
+    fn gpu_connectivity_matches_cpu_intact_cut_and_released() {
+        let _gpu = crate::test_lock::gpu();
+        let (device, queue) = headless();
+        let mut shell = Shell::hanging_rect(
+            rheo_dzog::material::MaterialSection::default(),
+            [12, 10],
+            [1.0, 0.8],
+        );
+        // Intact membrane: one held component.
+        assert_matches_cpu(&device, &queue, &shell);
+        // Cut across: two components, the lower unheld.
+        cut_row(&mut shell, 5);
+        assert_matches_cpu(&device, &queue, &shell);
+        // Released clamps: still two components, none held.
+        shell.clamped.fill(false);
+        assert_matches_cpu(&device, &queue, &shell);
+        // Healed cut with clamps restored returns to one held component.
+        for link in &mut shell.links {
+            link.failed = false;
+        }
+        let rows = shell.rows;
+        let cols = shell.cols;
+        for index in 0..shell.clamped.len() {
+            shell.clamped[index] = index / cols + 1 == rows;
+        }
+        assert_matches_cpu(&device, &queue, &shell);
+    }
+
+    #[test]
+    fn gpu_connectivity_matches_cpu_rigid_slab() {
+        let _gpu = crate::test_lock::gpu();
+        let (device, queue) = headless();
+        let mut shell = Shell::slab(
+            rheo_dzog::material::MaterialSection::default(),
+            [9, 7],
+            [0.8, 0.6],
+            0.02,
+        );
+        assert_matches_cpu(&device, &queue, &shell);
+        // A rigid cut: both halves touch the frame, so both are held.
+        cut_row(&mut shell, 3);
+        let cpu = shell.connectivity();
+        assert_eq!(cpu.components.len(), 2);
+        assert!(cpu.held.iter().all(|held| *held));
+        assert_matches_cpu(&device, &queue, &shell);
+    }
+}

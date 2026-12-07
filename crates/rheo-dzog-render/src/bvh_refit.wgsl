@@ -22,6 +22,8 @@ struct TriBounds {
 @group(0) @binding(7) var<storage, read_write> records: array<ObservedTri>;
 @group(0) @binding(8) var<uniform> tri_params: vec4<f32>; // material_index, cloth_min_x, cloth_min_y, extent_x
 @group(0) @binding(9) var<uniform> tri_params2: vec4<f32>; // extent_y, albedo_r, albedo_g, albedo_b
+@group(0) @binding(10) var<uniform> rim_params: vec4<f32>; // normal xyz, thickness
+@group(0) @binding(11) var<storage, read> rim_links: array<vec4<u32>>; // a, b, pad, pad
 
 struct ObservedTri {
     p0: vec4<f32>,
@@ -83,6 +85,60 @@ fn expand_triangles(@builtin(global_invocation_id) gid: vec3<u32>) {
         vec4<f32>(0.0),
         vec4<f32>(0.0),
     );
+}
+
+fn rim_record(p0: vec3<f32>, p1: vec3<f32>, p2: vec3<f32>, f0: vec3<f32>, f1: vec3<f32>, f2: vec3<f32>) -> ObservedTri {
+    let e1 = p1 - p0;
+    let e2 = p2 - p0;
+    let n3 = vec3<f32>(
+        e1.y * e2.z - e1.z * e2.y,
+        e1.z * e2.x - e1.x * e2.z,
+        e1.x * e2.y - e1.y * e2.x,
+    );
+    let len = max(length(n3), 1.0e-9);
+    let n = n3 / len;
+    let extent = vec2<f32>(max(tri_params.w, 1.0e-6), max(tri_params2.x, 1.0e-6));
+    let min_xy = vec2<f32>(tri_params.y, tri_params.z);
+    let uv0 = (p0.xy - min_xy) / extent;
+    let uv1 = (p1.xy - min_xy) / extent;
+    let uv2 = (p2.xy - min_xy) / extent;
+    return ObservedTri(
+        vec4<f32>(p0, 0.0),
+        vec4<f32>(p1, 0.0),
+        vec4<f32>(p2, -1.0),
+        vec4<f32>(n, -2.0 - tri_params.x),
+        vec4<f32>(tri_params2.y, tri_params2.z, tri_params2.w, 0.0),
+        vec4<f32>(f0.x, f0.y, uv0.x, uv0.y),
+        vec4<f32>(f1.x, f1.y, uv1.x, uv1.y),
+        vec4<f32>(f2.x, f2.y, uv2.x, uv2.y),
+        vec4<f32>(0.0),
+        vec4<f32>(0.0),
+        vec4<f32>(0.0),
+    );
+}
+
+/// Expand cut rims: two records per severed structural link, in the supplied
+/// list order (the CPU `rim_tris_keyed` order: component key ascending, then
+/// link order): `[p0, p1, q1]`, `[p0, q1, q0]` with q = p + normal*thickness.
+/// Corner forms are the endpoint samples' forms; offset corners are zero,
+/// as the CPU position-keyed form lookup finds no sample at a cut offset.
+/// `params.x` = rim link count, `params.y` = destination record base.
+@compute @workgroup_size(64)
+fn expand_rims(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let l = gid.x;
+    if (l >= params.x) { return; }
+    let a = rim_links[l].x;
+    let b = rim_links[l].y;
+    let p0 = positions[a].xyz;
+    let p1 = positions[b].xyz;
+    let offset = rim_params.xyz * rim_params.w;
+    let q0 = p0 + offset;
+    let q1 = p1 + offset;
+    let fa = vertex_forms[a].xyz;
+    let fb = vertex_forms[b].xyz;
+    let zero = vec3<f32>(0.0);
+    records[params.y + l * 2u] = rim_record(p0, p1, q1, fa, fb, zero);
+    records[params.y + l * 2u + 1u] = rim_record(p0, q1, q0, fa, zero, zero);
 }
 
 @compute @workgroup_size(64)

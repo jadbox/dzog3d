@@ -1497,45 +1497,79 @@ impl Scene {
                 union.1[axis] = union.1[axis].max(bounds.1[axis]);
             }
         }
-        // Rim records through the shared CPU builder (same records as the
-        // CPU emission path produces for rim faces).
+        // Rim topology for GPU expansion (v3 P4): severed structural links
+        // grouped by component key ascending, then link order — the CPU
+        // `rim_tris_keyed` order — split held/free. The renderer expands
+        // the records on GPU from positions/forms (parity-proven against
+        // the CPU records this replaced, bvh_refit rim test); only the
+        // per-tri bounds are derived here, from the same endpoints.
         let strain_form = cloth.strain_form();
-        let mut form_at: std::collections::HashMap<[u32; 3], [f32; 3]> =
-            std::collections::HashMap::with_capacity(strain_form.len());
-        for (point, value) in cloth.positions.iter().zip(&strain_form) {
-            let bits = |value: f32| if value == 0.0 { 0 } else { value.to_bits() };
-            form_at
-                .entry([bits(point[0]), bits(point[1]), bits(point[2])])
-                .or_insert(*value);
-        }
         let generation = cloth.content_generation();
-        let mut rim_pieces = Vec::new();
-        for (key, tris) in
-            cloth.rim_tris_keyed_with(&connectivity, cloth.rest_normal(), cloth.thickness)
-        {
-            if tris.is_empty() {
-                continue;
+        let rim_normal = cloth.rest_normal();
+        let rim_thickness = if cloth.thickness > 1.0e-6 {
+            cloth.thickness
+        } else {
+            0.0
+        };
+        let mut rim_groups: std::collections::BTreeMap<usize, (bool, Vec<[u32; 2]>)> =
+            std::collections::BTreeMap::new();
+        if rim_thickness > 0.0 {
+            for link in &cloth.links {
+                if !link.failed || link.kind != rheo_dzog::shell::LinkKind::Structural {
+                    continue;
+                }
+                let label = connectivity.labels[link.a];
+                if label == usize::MAX {
+                    continue;
+                }
+                let key = connectivity.components[label]
+                    .iter()
+                    .copied()
+                    .min()
+                    .unwrap_or(link.a);
+                rim_groups
+                    .entry(key)
+                    .or_insert_with(|| (connectivity.held[label], Vec::new()))
+                    .1
+                    .push([link.a as u32, link.b as u32]);
             }
-            let faces: Vec<([[f32; 3]; 3], [[f32; 3]; 3])> =
-                tris.iter().map(|t| (*t, *t)).collect();
-            let (records, min, max) = self.cloth_records(&faces, material, &form_at);
-            if records.is_empty() {
-                continue;
+        }
+        let mut rim_held_links: Vec<[u32; 2]> = Vec::new();
+        let mut rim_free_links: Vec<[u32; 2]> = Vec::new();
+        let mut rim_held_bounds: Vec<([f32; 3], [f32; 3])> = Vec::new();
+        let mut rim_free_bounds: Vec<([f32; 3], [f32; 3])> = Vec::new();
+        for (held, links) in rim_groups.into_values() {
+            let (link_sink, bound_sink) = if held {
+                (&mut rim_held_links, &mut rim_held_bounds)
+            } else {
+                (&mut rim_free_links, &mut rim_free_bounds)
+            };
+            for [a, b] in links {
+                link_sink.push([a, b]);
+                let p0 = cloth.positions[a as usize];
+                let p1 = cloth.positions[b as usize];
+                let q0 = [
+                    p0[0] + rim_normal[0] * rim_thickness,
+                    p0[1] + rim_normal[1] * rim_thickness,
+                    p0[2] + rim_normal[2] * rim_thickness,
+                ];
+                let q1 = [
+                    p1[0] + rim_normal[0] * rim_thickness,
+                    p1[1] + rim_normal[1] * rim_thickness,
+                    p1[2] + rim_normal[2] * rim_thickness,
+                ];
+                for tri in [[p0, p1, q1], [p0, q1, q0]] {
+                    let mut lo = [f32::INFINITY; 3];
+                    let mut hi = [f32::NEG_INFINITY; 3];
+                    for point in tri {
+                        for axis in 0..3 {
+                            lo[axis] = lo[axis].min(point[axis]);
+                            hi[axis] = hi[axis].max(point[axis]);
+                        }
+                    }
+                    bound_sink.push((lo, hi));
+                }
             }
-            let label = connectivity.labels[key];
-            let held = label != usize::MAX && connectivity.held[label];
-            rim_pieces.push(rheo_dzog_render::field_scene::DynamicPiece {
-                body: 0,
-                key: if held {
-                    0x1000_0000_0000_0000
-                } else {
-                    0x1000_0000_0000_0001
-                },
-                triangles: records,
-                bounds_min: min,
-                bounds_max: max,
-                generation,
-            });
         }
         // Carrier generation: content + failed-link set + material, the
         // renderer's upload/reuse key for both GPU pieces.
@@ -1565,6 +1599,14 @@ impl Scene {
                 free_bounds,
                 held_body: 0x1000_0000_0000_0000,
                 free_body: 0x1000_0000_0000_0001,
+                rim_held_links,
+                rim_free_links,
+                rim_held_bounds,
+                rim_free_bounds,
+                rim_normal,
+                rim_thickness,
+                rim_held_body: 0x1000_0000_0000_0010,
+                rim_free_body: 0x1000_0000_0000_0011,
                 generation: hash,
                 material_index: material as f32,
                 cloth_min: [CLOTH_MIN[0], CLOTH_MIN[1]],
@@ -1574,7 +1616,7 @@ impl Scene {
                 ],
                 albedo: cloth.material.albedo,
             },
-            rim_pieces,
+            Vec::new(),
         ))
     }
 

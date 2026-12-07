@@ -3475,8 +3475,10 @@ struct GpuClothBuffers {
     rest: wgpu::Buffer,
     forms: wgpu::Buffer,
     indices: wgpu::Buffer,
+    rim_links: wgpu::Buffer,
     vertex_cap: usize,
     index_cap: usize,
+    rim_link_cap: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -9373,8 +9375,16 @@ impl RoomRenderer {
         }
         let vertex_count = gpu.positions.len();
         let index_count = gpu.held_indices.len() + gpu.free_indices.len();
+        // The free rim slice starts at a 2-link (32 B) boundary: sliced
+        // storage bindings must respect the device offset alignment.
+        let rim_free_base = gpu.rim_held_links.len().div_ceil(2) * 2;
+        let rim_link_count = rim_free_base + gpu.rim_free_links.len();
         let need_new = match &self.gpu_cloth_buffers {
-            Some(b) => vertex_count > b.vertex_cap || index_count > b.index_cap,
+            Some(b) => {
+                vertex_count > b.vertex_cap
+                    || index_count > b.index_cap
+                    || rim_link_count > b.rim_link_cap
+            }
             None => true,
         };
         if need_new {
@@ -9391,8 +9401,10 @@ impl RoomRenderer {
                 rest: make("gpu cloth rest", (vertex_count * 16) as u64),
                 forms: make("gpu cloth forms", (vertex_count * 16) as u64),
                 indices: make("gpu cloth indices", (index_count * 4) as u64),
+                rim_links: make("gpu cloth rim links", (rim_link_count * 16) as u64),
                 vertex_cap: vertex_count,
                 index_cap: index_count,
+                rim_link_cap: rim_link_count,
             });
         }
         let pack = |samples: &[[f32; 3]]| -> Vec<f32> {
@@ -9420,6 +9432,27 @@ impl RoomRenderer {
             (gpu.held_indices.len() * 4) as u64,
             bytemuck::cast_slice(&gpu.free_indices),
         );
+        let pack_links = |links: &[[u32; 2]]| -> Vec<u32> {
+            let mut flat = Vec::with_capacity(links.len() * 4);
+            for [a, b] in links {
+                flat.extend_from_slice(&[*a, *b, 0, 0]);
+            }
+            flat
+        };
+        if !gpu.rim_held_links.is_empty() {
+            queue.write_buffer(
+                &buffers.rim_links,
+                0,
+                bytemuck::cast_slice(&pack_links(&gpu.rim_held_links)),
+            );
+        }
+        if !gpu.rim_free_links.is_empty() {
+            queue.write_buffer(
+                &buffers.rim_links,
+                (rim_free_base * 16) as u64,
+                bytemuck::cast_slice(&pack_links(&gpu.rim_free_links)),
+            );
+        }
         self.gpu_cloth_uploaded_generation = gpu.generation;
     }
 
@@ -9904,6 +9937,139 @@ impl RoomRenderer {
                             roots.push(root);
                             piece_refits += 1;
                         }
+                        // GPU-expanded cut rims (v3 P4): records expanded
+                        // on-GPU into each rim slot's triangle range from
+                        // the severed-link pairs; bounds arrive with the
+                        // section (per-tri, from the same endpoints).
+                        for (links, bounds, body, link_base) in [
+                            (
+                                &gpu.rim_held_links,
+                                &gpu.rim_held_bounds,
+                                gpu.rim_held_body,
+                                0u32,
+                            ),
+                            (
+                                &gpu.rim_free_links,
+                                &gpu.rim_free_bounds,
+                                gpu.rim_free_body,
+                                (gpu.rim_held_links.len().div_ceil(2) * 2) as u32,
+                            ),
+                        ] {
+                            let tri_count = links.len() * 2;
+                            if tri_count == 0 {
+                                continue;
+                            }
+                            let identity = (body, 0);
+                            let existing = self.dynamic_slots.get(&identity).cloned();
+                            if let Some(slot) = &existing {
+                                if slot.generation == gpu.generation
+                                    && tri_count <= slot.tri_capacity
+                                {
+                                    roots.push(slot.root);
+                                    piece_reused += 1;
+                                    continue;
+                                }
+                            }
+                            let mut slot = match existing {
+                                Some(slot) if tri_count <= slot.tri_capacity => slot,
+                                other => {
+                                    if let Some(old_slot) = other {
+                                        self.dynamic_free.push(old_slot);
+                                    }
+                                    let capacity = tri_count;
+                                    let node_capacity = piece_node_capacity(capacity);
+                                    if let Some(index) = self.dynamic_free.iter().position(|slot| {
+                                        slot.tri_capacity >= capacity
+                                            && slot.node_capacity >= node_capacity
+                                    }) {
+                                        let mut slot = self.dynamic_free.swap_remove(index);
+                                        slot.generation = u64::MAX;
+                                        slot
+                                    } else {
+                                        if self.dynamic_next_tri + capacity > MAX_DYNAMIC_TRIS {
+                                            return Err(format!(
+                                                "dynamic slots exceed {MAX_DYNAMIC_TRIS} triangles"
+                                            ));
+                                        }
+                                        if self.dynamic_next_node + node_capacity > MAX_DYNAMIC_NODES {
+                                            return Err(format!(
+                                                "dynamic slots exceed {MAX_DYNAMIC_NODES} nodes"
+                                            ));
+                                        }
+                                        let slot = DynamicSlot {
+                                            tri_base: self.dynamic_next_tri,
+                                            tri_capacity: capacity,
+                                            tri_count: 0,
+                                            node_base: self.dynamic_next_node,
+                                            node_capacity,
+                                            root: 0,
+                                            generation: u64::MAX,
+                                        };
+                                        self.dynamic_next_tri += capacity;
+                                        self.dynamic_next_node += node_capacity;
+                                        slot
+                                    }
+                                }
+                            };
+                            let leaf_max = tri_count.div_ceil(DYNAMIC_LEAF_TARGET).max(1);
+                            let (mut nodes, mut root) = build_block_tree(
+                                bounds,
+                                leaf_max,
+                                slot.tri_base as u32,
+                                slot.node_base as u32,
+                            );
+                            if nodes.len() > slot.node_capacity {
+                                let node_capacity = nodes.len().div_ceil(64) * 64;
+                                if self.dynamic_next_node + node_capacity > MAX_DYNAMIC_NODES {
+                                    return Err(format!(
+                                        "dynamic slots exceed {MAX_DYNAMIC_NODES} nodes"
+                                    ));
+                                }
+                                slot.node_base = self.dynamic_next_node;
+                                slot.node_capacity = node_capacity;
+                                self.dynamic_next_node += node_capacity;
+                                (nodes, root) = build_block_tree(
+                                    bounds,
+                                    leaf_max,
+                                    slot.tri_base as u32,
+                                    slot.node_base as u32,
+                                );
+                                if nodes.len() > slot.node_capacity {
+                                    return Err("a dynamic piece exceeded its node slot".into());
+                                }
+                            }
+                            queue.write_buffer(
+                                &self.observed_nodes,
+                                ((DYNAMIC_NODE_BASE + slot.node_base)
+                                    * std::mem::size_of::<ObservedNode>()) as u64,
+                                bytemuck::cast_slice(&nodes),
+                            );
+                            let buffers =
+                                self.gpu_cloth_buffers.as_ref().expect("uploaded above");
+                            refit.dispatch_expand_rims(
+                                &device,
+                                queue,
+                                &buffers.positions,
+                                &buffers.forms,
+                                &buffers.rim_links,
+                                &self.observed_tris,
+                                links.len() as u32,
+                                link_base,
+                                (DYNAMIC_TRI_BASE + slot.tri_base) as u32,
+                                gpu.material_index,
+                                gpu.cloth_min,
+                                gpu.cloth_extent,
+                                gpu.albedo,
+                                gpu.rim_normal,
+                                gpu.rim_thickness,
+                            );
+                            slot.generation = gpu.generation;
+                            slot.tri_count = tri_count;
+                            slot.root = root;
+                            self.dynamic_slots.insert(identity, slot);
+                            roots.push(root);
+                            piece_refits += 1;
+                        }
                     }
                     // Reclaim slots whose identity is no longer present. A
                     // sustained fire retires bodies as they tear, and those
@@ -9932,6 +10098,12 @@ impl RoomRenderer {
                             if !gpu.free_indices.is_empty() {
                                 present.insert((gpu.free_body, 0), ());
                             }
+                            if !gpu.rim_held_links.is_empty() {
+                                present.insert((gpu.rim_held_body, 0), ());
+                            }
+                            if !gpu.rim_free_links.is_empty() {
+                                present.insert((gpu.rim_free_body, 0), ());
+                            }
                         }
                         let retired: Vec<(u64, u32)> = self
                             .dynamic_slots
@@ -9953,6 +10125,8 @@ impl RoomRenderer {
                         + gpu_cloth.map_or(0, |g| {
                             (g.held_indices.len() > 0) as usize
                                 + (g.free_indices.len() > 0) as usize
+                                + (g.rim_held_links.len() > 0) as usize
+                                + (g.rim_free_links.len() > 0) as usize
                         });
                 } else {
                     self.dynamic_mesh_triangles = 0;
@@ -11641,6 +11815,14 @@ impl RoomRenderer {
                             used.insert((-encoded - 2.0) as u32);
                         }
                     }
+                }
+            }
+            // GPU-expanded cloth has no CPU triangles to scan: its material
+            // is used by construction. (It previously stayed resident only
+            // because the CPU rim pieces carried the same index.)
+            if let Some(gpu) = frame.and_then(|frame| frame.gpu_cloth.as_ref()) {
+                if !gpu.held_indices.is_empty() || !gpu.free_indices.is_empty() {
+                    used.insert(gpu.material_index as u32);
                 }
             }
             self.material_pool.assign(&used);

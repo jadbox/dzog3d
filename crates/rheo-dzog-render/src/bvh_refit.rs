@@ -25,6 +25,9 @@ pub struct BvhRefit {
     expand: wgpu::ComputePipeline,
     tri_params: wgpu::Buffer,
     tri_params2: wgpu::Buffer,
+    rim_layout: wgpu::BindGroupLayout,
+    rim: wgpu::ComputePipeline,
+    rim_params: wgpu::Buffer,
 }
 
 fn storage_entry(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
@@ -177,6 +180,41 @@ impl BvhRefit {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        // Rim layout: positions (0), params (4), forms (6), records (7),
+        // tri params (8/9), rim params (10), rim links (11).
+        let rim_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("bvh rim layout"),
+            entries: &[
+                storage_entry(0, true),
+                uniform_entry(4),
+                storage_entry(6, true),
+                storage_entry(7, false),
+                uniform_entry(8),
+                uniform_entry(9),
+                uniform_entry(10),
+                storage_entry(11, true),
+            ],
+        });
+        let rim_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("bvh rim pipeline layout"),
+                bind_group_layouts: &[Some(&rim_layout)],
+                immediate_size: 0,
+            });
+        let rim = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("bvh expand rims pipeline"),
+            layout: Some(&rim_pipeline_layout),
+            module: &module,
+            entry_point: Some("expand_rims"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let rim_params = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("bvh rim params"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         Self {
             layout,
             leaf: make("refit_leaves"),
@@ -186,6 +224,9 @@ impl BvhRefit {
             expand,
             tri_params,
             tri_params2,
+            rim_layout,
+            rim,
+            rim_params,
         }
     }
 
@@ -286,6 +327,117 @@ impl BvhRefit {
             pass.set_pipeline(&self.expand);
             pass.set_bind_group(0, &bind, &[]);
             pass.dispatch_workgroups(tri_count.div_ceil(64), 1, 1);
+        }
+        queue.submit(Some(encoder.finish()));
+    }
+
+    /// Expand cut rims into `ObservedTri` records on the GPU: two records
+    /// per rim link (`[a, b]` sample pairs in `rim_links`, in
+    /// `rim_tris_keyed` order) at `dest_base`. Mirrors the CPU rim records:
+    /// offset corners along `normal * thickness`, world-position uv,
+    /// endpoint-sample forms, zero form at offset corners.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dispatch_expand_rims(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        positions: &wgpu::Buffer,
+        vertex_forms: &wgpu::Buffer,
+        rim_links: &wgpu::Buffer,
+        records: &wgpu::Buffer,
+        link_count: u32,
+        link_base: u32,
+        dest_base: u32,
+        material_index: f32,
+        cloth_min_xy: [f32; 2],
+        cloth_extent_xy: [f32; 2],
+        albedo: [f32; 3],
+        normal: [f32; 3],
+        thickness: f32,
+    ) {
+        queue.write_buffer(
+            &self.params,
+            0,
+            bytemuck::cast_slice(&[link_count, dest_base, 0u32, 0]),
+        );
+        queue.write_buffer(
+            &self.tri_params,
+            0,
+            bytemuck::cast_slice(&[
+                material_index,
+                cloth_min_xy[0],
+                cloth_min_xy[1],
+                cloth_extent_xy[0],
+            ]),
+        );
+        queue.write_buffer(
+            &self.tri_params2,
+            0,
+            bytemuck::cast_slice(&[
+                cloth_extent_xy[1],
+                albedo[0],
+                albedo[1],
+                albedo[2],
+            ]),
+        );
+        queue.write_buffer(
+            &self.rim_params,
+            0,
+            bytemuck::cast_slice(&[normal[0], normal[1], normal[2], thickness]),
+        );
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("bvh rim bind"),
+            layout: &self.rim_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: positions.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: self.params.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: vertex_forms.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: records.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: self.tri_params.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: self.tri_params2.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 10,
+                    resource: self.rim_params.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 11,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: rim_links,
+                        offset: u64::from(link_base) * 16,
+                        size: None,
+                    }),
+                },
+            ],
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("bvh expand rims"),
+        });
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("bvh expand rims"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.rim);
+            pass.set_bind_group(0, &bind, &[]);
+            pass.dispatch_workgroups(link_count.div_ceil(64), 1, 1);
         }
         queue.submit(Some(encoder.finish()));
     }
@@ -654,6 +806,217 @@ mod tests {
                 assert!(
                     matches!(slot, 12..=14 | 23 | 27 | 31),
                     "diff outside normal/uv.y slots: slot {slot} count {count}"
+                );
+            }
+        }
+    }
+
+    /// CPU rim records mirroring demo3d's `cloth_records` over rim tris:
+    /// rest corner = world corner, form by exact-position lookup (first
+    /// sample wins), as the scene builds them.
+    fn cpu_rim_records(
+        tris: &[[[f32; 3]; 3]],
+        positions: &[[f32; 3]],
+        forms: &[[f32; 3]],
+        material_index: f32,
+        cloth_min: [f32; 2],
+        cloth_extent: [f32; 2],
+        albedo: [f32; 3],
+    ) -> Vec<f32> {
+        let bits = |value: f32| if value == 0.0 { 0 } else { value.to_bits() };
+        let mut form_at: std::collections::HashMap<[u32; 3], [f32; 3]> =
+            std::collections::HashMap::new();
+        for (point, value) in positions.iter().zip(forms) {
+            form_at
+                .entry([bits(point[0]), bits(point[1]), bits(point[2])])
+                .or_insert(*value);
+        }
+        let form_for = |point: [f32; 3]| {
+            *form_at
+                .get(&[bits(point[0]), bits(point[1]), bits(point[2])])
+                .unwrap_or(&[0.0; 3])
+        };
+        let mut out = Vec::new();
+        for p in tris {
+            let e1 = [p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]];
+            let e2 = [p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]];
+            let n = [
+                e1[1] * e2[2] - e1[2] * e2[1],
+                e1[2] * e2[0] - e1[0] * e2[2],
+                e1[0] * e2[1] - e1[1] * e2[0],
+            ];
+            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1.0e-9);
+            out.extend_from_slice(&[p[0][0], p[0][1], p[0][2], 0.0]);
+            out.extend_from_slice(&[p[1][0], p[1][1], p[1][2], 0.0]);
+            out.extend_from_slice(&[p[2][0], p[2][1], p[2][2], -1.0]);
+            out.extend_from_slice(&[n[0] / len, n[1] / len, n[2] / len, -2.0 - material_index]);
+            out.extend_from_slice(&[albedo[0], albedo[1], albedo[2], 0.0]);
+            for corner in p.iter() {
+                let f = form_for(*corner);
+                out.extend_from_slice(&[
+                    f[0],
+                    f[1],
+                    (corner[0] - cloth_min[0]) / cloth_extent[0].max(1.0e-6),
+                    (corner[1] - cloth_min[1]) / cloth_extent[1].max(1.0e-6),
+                ]);
+            }
+            out.extend_from_slice(&[0.0; 12]);
+        }
+        out
+    }
+
+    #[test]
+    fn gpu_rim_expansion_matches_cpu_records() {
+        use rheo_dzog::shell::{LinkKind, Shell};
+        let _gpu = crate::test_lock::gpu();
+        let (device, queue) = headless();
+        let mut shell = Shell::hanging_rect(
+            rheo_dzog::material::MaterialSection::default(),
+            [10, 8],
+            [0.9, 0.7],
+        );
+        for p in &mut shell.positions {
+            p[2] = 0.1 * (p[0] * 3.0).sin() + 0.05 * p[1];
+        }
+        let cols = shell.cols;
+        for link in &mut shell.links {
+            let (low, high) = (link.a.min(link.b), link.a.max(link.b));
+            if low / cols < 4 && high / cols >= 4 {
+                link.failed = true;
+            }
+        }
+        let forms: Vec<[f32; 3]> = (0..shell.positions.len())
+            .map(|i| [(i as f32 * 0.41).sin() * 0.2, (i as f32 * 1.7).cos() * 0.2, 0.0])
+            .collect();
+        let normal = shell.rest_normal();
+        let thickness = shell.thickness;
+        // Rim link order contract: component key ascending, then link order
+        // (the `rim_tris_keyed` grouping), endpoints as supplied pairs.
+        let connectivity = shell.connectivity();
+        let mut grouped: std::collections::BTreeMap<usize, Vec<[u32; 4]>> =
+            std::collections::BTreeMap::new();
+        for link in &shell.links {
+            if !link.failed || link.kind != LinkKind::Structural {
+                continue;
+            }
+            let label = connectivity.labels[link.a];
+            if label == usize::MAX {
+                continue;
+            }
+            let key = connectivity.components[label].iter().copied().min().unwrap();
+            grouped
+                .entry(key)
+                .or_default()
+                .push([link.a as u32, link.b as u32, 0, 0]);
+        }
+        let rim_links: Vec<[u32; 4]> = grouped.into_values().flatten().collect();
+        assert!(!rim_links.is_empty(), "the cut must sever structural links");
+        let tris: Vec<[[f32; 3]; 3]> = shell
+            .rim_tris_keyed(normal, thickness)
+            .into_iter()
+            .flat_map(|(_, tris)| tris)
+            .collect();
+        assert_eq!(tris.len(), rim_links.len() * 2);
+        let cloth_min = [
+            shell.rest.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min),
+            shell.rest.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min),
+        ];
+        let cloth_extent = [
+            shell.rest.iter().map(|p| p[0]).fold(f32::NEG_INFINITY, f32::max) - cloth_min[0],
+            shell.rest.iter().map(|p| p[1]).fold(f32::NEG_INFINITY, f32::max) - cloth_min[1],
+        ];
+        let material_index = 3.0f32;
+        let albedo = shell.material.albedo;
+
+        let refit = BvhRefit::new(&device);
+        let pos_buf = upload_positions(&device, &shell.positions);
+        let form_buf = upload_positions(&device, &forms);
+        let rim_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("rim links"),
+            contents: bytemuck::cast_slice(&rim_links),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
+        let tri_count = tris.len() as u32;
+        let records = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("bvh rim records"),
+            size: u64::from(tri_count) * 176,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        refit.dispatch_expand_rims(
+            &device,
+            &queue,
+            &pos_buf,
+            &form_buf,
+            &rim_buf,
+            &records,
+            rim_links.len() as u32,
+            0,
+            0,
+            material_index,
+            cloth_min,
+            cloth_extent,
+            albedo,
+            normal,
+            thickness,
+        );
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("bvh rim readback"),
+            size: u64::from(tri_count) * 176,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("bvh rim readback"),
+        });
+        encoder.copy_buffer_to_buffer(&records, 0, &staging, 0, u64::from(tri_count) * 176);
+        queue.submit(Some(encoder.finish()));
+        staging.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+        let expected = cpu_rim_records(
+            &tris,
+            &shell.positions,
+            &forms,
+            material_index,
+            cloth_min,
+            cloth_extent,
+            albedo,
+        );
+        let (diffs, max_abs, by_slot) = {
+            let mapped = staging.slice(..).get_mapped_range().expect("map");
+            let got: &[f32] = bytemuck::cast_slice(&mapped);
+            assert_eq!(got.len(), expected.len(), "rim record float count");
+            let mut diffs = 0usize;
+            let mut max_abs = 0.0f32;
+            let mut by_slot = [0usize; 44];
+            for (i, (g, e)) in got.iter().zip(&expected).enumerate() {
+                if g.to_bits() != e.to_bits() {
+                    diffs += 1;
+                    by_slot[i % 44] += 1;
+                    max_abs = max_abs.max((g - e).abs());
+                }
+            }
+            println!("rim diffs by field slot: {by_slot:?}");
+            (diffs, max_abs, by_slot)
+        };
+        staging.unmap();
+        println!(
+            "rim parity: {tri_count} tris from {} links, {diffs} differing f32 fields, max abs {max_abs:.3e}",
+            rim_links.len()
+        );
+        // Same envelope as surface expansion: 1 ulp confined to normals and
+        // uv coordinates; positions, forms, and material fields exact.
+        assert!(
+            max_abs <= 1.5e-7,
+            "gpu rim expansion exceeds 1 ulp envelope: max abs {max_abs:.3e}"
+        );
+        for (slot, count) in by_slot.iter().enumerate() {
+            if *count > 0 {
+                assert!(
+                    matches!(slot, 12..=14 | 22 | 23 | 26 | 27 | 30 | 31),
+                    "diff outside normal/uv slots: slot {slot} count {count}"
                 );
             }
         }

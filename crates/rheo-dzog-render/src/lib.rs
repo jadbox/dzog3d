@@ -26,6 +26,7 @@ pub mod q2;
 pub mod residency;
 pub mod room;
 pub mod shade3d;
+pub mod topology;
 pub mod terrain;
 
 pub use deferred::{
