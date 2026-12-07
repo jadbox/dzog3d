@@ -5147,9 +5147,10 @@ fn shade_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
                 if (reached_air) {
                     // Hand-blown density: two low-frequency bands through the
                     // body modulate the same absorption, so the green is not
-                    // a flat tint.
-                    let body = 0.82
-                        + 0.18
+                    // a flat tint. Kept subtle (0.92 ± 0.08): at 0.82 ± 0.18
+                    // the band read as a plastic seam across the equator.
+                    let body = 0.92
+                        + 0.08
                             * sin(dot(p_entry, vec3<f32>(7.3, 3.1, 5.7)) + 1.1)
                             * sin(dot(p_entry, vec3<f32>(2.4, 9.2, 4.5)) + 2.3);
                     let absorb = exp(
@@ -5941,9 +5942,10 @@ fn fs_base(@builtin(position) frag: vec4<f32>) -> FsOut {
                 if (reached_air) {
                     // Hand-blown density: two low-frequency bands through the
                     // body modulate the same absorption, so the green is not
-                    // a flat tint.
-                    let body = 0.82
-                        + 0.18
+                    // a flat tint. Kept subtle (0.92 ± 0.08): at 0.82 ± 0.18
+                    // the band read as a plastic seam across the equator.
+                    let body = 0.92
+                        + 0.08
                             * sin(dot(p_entry, vec3<f32>(7.3, 3.1, 5.7)) + 1.1)
                             * sin(dot(p_entry, vec3<f32>(2.4, 9.2, 4.5)) + 2.3);
                     let absorb = exp(

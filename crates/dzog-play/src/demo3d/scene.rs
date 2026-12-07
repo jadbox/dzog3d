@@ -661,19 +661,20 @@ impl Scene {
                 center: SPHERE_CENTER,
                 radius: SPHERE_RADIUS,
                 material: PhysicalMaterial {
-                    // Green glass: the filter is the absorption, not a surface
-                    // paint. Red and blue are absorbed; green passes, so both
-                    // the refracted image and the caustic pool on the floor
-                    // read as green. Light haze only (roughness 0.18 perturbs
-                    // the entry normal): heavier frost scattered the
-                    // refraction into a diffuse-looking ball.
-                    albedo: [0.06, 0.55, 0.14],
+                    // Green glass you can see through: the filter is the
+                    // absorption, not a surface paint — but absorption × albedo
+                    // tint double-filtered the background to flat green, and
+                    // roughness above ~0.1 scatters the transmitted image
+                    // away. Keep both light: the rings behind the ball stay
+                    // readable (refracted), tinted green, and the caustic
+                    // pool on the floor reads green without going opaque.
+                    albedo: [0.30, 0.62, 0.34],
                     emission: 0.0,
                     transmission: 0.95,
                     ior: 1.42,
                     metallic: 0.0,
-                    roughness: 0.18,
-                    absorption: [2.2, 0.02, 0.80],
+                    roughness: 0.05,
+                    absorption: [0.85, 0.02, 0.30],
                     // The mass density is physical; the optical density is the
                     // multiplier that makes the body a green filter. Zero here
                     // left the ball surface-tinted but perfectly clear inside.
@@ -3901,14 +3902,16 @@ fn glass_caustic_chart(spot: &RoomLight) -> RefractiveChart {
         SPHERE_CENTER,
         SPHERE_RADIUS,
         1.42,
-        [2.2, 0.02, 0.80],
+        [0.85, 0.02, 0.30],
         1.4,
         spot.position,
-        spot.radius.max(0.40),
+        // The spot's own radius, not a widened blur: a 0.40 m emitter
+        // washed the focused ring into a diffuse pool.
+        spot.radius.max(0.15),
         spot.color,
-        // Chart peak at 24 was 0.25 (invisible); 200 puts the focused ring
+        // Chart peak at 24 was 0.25 (invisible); 120 puts the focused ring
         // near display peak without blowing out the floor around it.
-        200.0,
+        120.0,
     )
 }
 
