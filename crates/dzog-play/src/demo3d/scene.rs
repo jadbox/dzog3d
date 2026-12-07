@@ -270,6 +270,9 @@ pub struct Scene {
     performance: bool,
     /// Shadow strata selected per frame; the performance preset lowers this.
     shadow_light_budget: u32,
+    /// Windowed auto-rebase anchor: the camera's page key at the last
+    /// rebase epoch. `None` until the complex exists (first prepare).
+    rebase_anchor_key: Option<[i32; 3]>,
 }
 
 /// One clamped membrane record. Bulk, shell, and contact read the same fields;
@@ -913,6 +916,7 @@ impl Scene {
             time: 0.0,
             performance: false,
             shadow_light_budget: 4,
+            rebase_anchor_key: None,
         })
     }
 
@@ -2233,6 +2237,47 @@ impl Scene {
     /// are not a renderer registry: panels/static capsules are projected, glass
     /// spheres are the complex's transmissive section, and only dynamic arrows
     /// remain per-frame capsules.
+    /// Windowed auto-rebase (v3 P5): when the camera's page key drifts
+    /// from the anchor set at the last epoch, rebase the one frame by
+    /// exactly that drift — origin and every page key move together,
+    /// the world does not. Returns true when an epoch fired. Called by
+    /// the window loop before `prepare_room`, so the whole frame
+    /// prepares in the new epoch; headless probes keep their authored
+    /// epoch unless they rebase explicitly (`--rebase`).
+    pub fn maybe_rebase_to_camera(&mut self) -> bool {
+        let Some(key) = self
+            .complex
+            .as_ref()
+            .map(|complex| complex.scene.key_at(self.camera.position))
+        else {
+            return false;
+        };
+        let Some(anchor) = self.rebase_anchor_key else {
+            self.rebase_anchor_key = Some(key);
+            return false;
+        };
+        let delta = [
+            key[0] - anchor[0],
+            key[1] - anchor[1],
+            key[2] - anchor[2],
+        ];
+        if delta == [0, 0, 0] {
+            return false;
+        }
+        self.complex
+            .as_mut()
+            .expect("complex read above")
+            .rebase_pages(delta);
+        true
+    }
+
+    /// The frame epoch of the resident complex (0 before it is built).
+    pub fn frame_epoch(&self) -> u64 {
+        self.complex
+            .as_ref()
+            .map_or(0, |complex| complex.scene.field_frame().epoch)
+    }
+
     pub fn prepare_room(
         &mut self,
     ) -> Result<(RoomScene, rheo_dzog_render::level::LevelFrame), String> {

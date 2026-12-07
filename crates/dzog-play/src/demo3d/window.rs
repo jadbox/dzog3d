@@ -309,6 +309,15 @@ impl WindowState {
     }
 
     fn render(&mut self) -> Result<(), String> {
+        // Floating origin: if free-walk carried the camera across a page
+        // boundary since the last epoch, rebase before preparing so the
+        // whole frame is read in the new epoch (world unchanged).
+        if self.scene.maybe_rebase_to_camera() {
+            eprintln!(
+                "demo3d window: rebase epoch {} (camera page drift)",
+                self.scene.frame_epoch()
+            );
+        }
         let prepare_start = Instant::now();
         let (scene, frame) = self.scene.prepare_room()?;
         self.prepare_ms = prepare_start.elapsed().as_secs_f64() * 1000.0;

@@ -10385,6 +10385,66 @@ fn run_bot() -> Result<(), String> {
 }
 
 #[cfg(test)]
+mod rebase_trigger_tests {
+    use super::*;
+
+    /// The windowed auto-rebase trigger: anchor on the first call, no-op
+    /// inside the anchor page, exactly one epoch when the camera drifts
+    /// across pages — and the drifted key lands back on the anchor.
+    #[test]
+    fn auto_rebase_fires_once_on_camera_page_drift() {
+        let mut scene = Scene::new().expect("scene");
+        scene.prepare_room().expect("prepare builds the complex");
+        assert_eq!(scene.frame_epoch(), 0);
+        assert!(!scene.maybe_rebase_to_camera(), "first call only anchors");
+        let anchor = scene
+            .complex
+            .as_ref()
+            .expect("complex")
+            .scene
+            .key_at(scene.camera.position);
+        let fixed_point = [0.0, 1.7, 10.0];
+        let fixed_before = scene
+            .complex
+            .as_ref()
+            .expect("complex")
+            .scene
+            .key_at(fixed_point);
+        assert!(!scene.maybe_rebase_to_camera(), "no drift, no epoch");
+
+        scene.camera.position[0] += 64.0;
+        let drifted = scene
+            .complex
+            .as_ref()
+            .expect("complex")
+            .scene
+            .key_at(scene.camera.position);
+        let delta = [
+            drifted[0] - anchor[0],
+            drifted[1] - anchor[1],
+            drifted[2] - anchor[2],
+        ];
+        assert_ne!(delta, [0, 0, 0], "the walk must cross a page");
+
+        assert!(scene.maybe_rebase_to_camera(), "drift fires one epoch");
+        assert_eq!(scene.frame_epoch(), 1);
+        let complex = scene.complex.as_ref().expect("complex");
+        assert_eq!(complex.scene.key_at(scene.camera.position), anchor);
+        assert_eq!(
+            complex.scene.key_at(fixed_point),
+            [
+                fixed_before[0] - delta[0],
+                fixed_before[1] - delta[1],
+                fixed_before[2] - delta[2],
+            ],
+            "world keys shift by -delta; the world itself does not move"
+        );
+        assert!(!scene.maybe_rebase_to_camera(), "settled: no second epoch");
+        assert_eq!(scene.frame_epoch(), 1);
+    }
+}
+
+#[cfg(test)]
 mod observer_ledger_tests {
     use super::*;
 

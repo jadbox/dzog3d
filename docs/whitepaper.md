@@ -184,7 +184,11 @@ is the projectile law in the product path, replacing kinematic arrows.
   prepare/render path (`--rebase`): one `rebase_pages([2,-1,1])` event
   increments the epoch, shifts a fixed point's page key by exactly
   -delta, and leaves the rendered frame bit-identical after residency/
-  temporal settling (24 prepares; still `out/614`).
+  temporal settling (24 prepares; still `out/614`). The windowed loop
+  auto-rebases on drift: before each prepare, if the camera's page key
+  moved from the anchor set at the last epoch, one rebase by exactly
+  that drift fires first (unit-pinned: epoch +1 once, camera key back
+  on the anchor, fixed world keys shift by -delta).
 - **P6 first increment:** a shared-phase swarm forms with no per-agent
   steering — one carrier field (Chladni mode + optional barrier), one
   descent law, formation measured as settlement into nodal valleys
@@ -211,9 +215,8 @@ is the projectile law in the product path, replacing kinematic arrows.
   over walkable columns only; the follower over it routes identically
   (wavenumber-invariant). Product agents still consume the geodesic
   slice by default — the provider is the seam a GPE wavefront fills.
-- **Open:** P5 auto-rebase trigger in demo3d's windowed free-walk (the
-  epoch is exercised by `--rebase`; the demo room never travels far
-  enough to need one).
+- **Open:** none in v3 scope. P0–P7 are landed or measured-decided;
+  remaining items are new work beyond this plan, not v3 debt.
 - **Fixture resolved:** the long-standing 550,252 px absolute mismatch
   was a stale untracked baseline (Nov 25 capture in ignored `out/`);
   old-vs-new comparison showed identical composition with only
