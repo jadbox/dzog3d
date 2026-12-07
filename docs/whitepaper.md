@@ -213,9 +213,13 @@ is the projectile law in the product path, replacing kinematic arrows.
   slice by default — the provider is the seam a GPE wavefront fills.
 - **Open:** P5 auto-rebase trigger in demo3d's windowed free-walk (the
   epoch is exercised by `--rebase`; the demo room never travels far
-  enough to need one), and the fixture's absolute baseline (550,252 px
-  mismatch against a stale base image; every relative A/B gate in v3
-  held at that identical count).
+  enough to need one).
+- **Fixture resolved:** the long-standing 550,252 px absolute mismatch
+  was a stale untracked baseline (Nov 25 capture in ignored `out/`);
+  old-vs-new comparison showed identical composition with only
+  appearance-page resampling and brightness calibration differing, so
+  the baseline was regenerated with evidence and `--fixture` now
+  passes at 0 px (parity, stream, and leave/return all clean).
 
 ### What v3 is not
 
