@@ -51,7 +51,47 @@ struct Camera {
     field_page: vec4<f32>,    // z extension, w enabled
     medium_min: vec4<f32>,    // xyz, step cell
     medium_max: vec4<f32>,    // xyz, present
+    light_split: vec4<f32>,   // x, per-pixel key light limit; y, total
+    moment_params: vec4<f32>, // x, grade-1 moment enabled
+    sky_params: vec4<f32>,    // x, sky emitter enabled; y, reserved
+    ambient: vec4<f32>,       // rgb additive ambient base, w reserved
+    field_tex: vec4<f32>,     // x enabled, y tiling scale
+    motor0: vec4<f32>,        // PGA motor blades 0-3 (scalar, e0, e1, e2)
+    motor1: vec4<f32>,        // blades 4-7 (e3, e01, e02, e03)
+    motor2: vec4<f32>,        // blades 8-11 (e12, e13, e23, e012)
+    motor3: vec4<f32>,        // blades 12-15 (e013, e023, e123, e0123)
+    motor_params: vec4<f32>,  // x: 1 = motor-derived view, 0 = baked basis
 };
+
+/// Rotor sandwich on a Euclidean vector from the uploaded blades (same
+/// formula as room.wgsl `motor_rotate`, pinned to the algebra sandwich).
+fn motor_rotate(v: vec3<f32>) -> vec3<f32> {
+    let c = camera.motor0.x;
+    let b = vec3<f32>(camera.motor2.z, -camera.motor2.y, camera.motor2.x);
+    let k = 2.0 * c * c - 1.0;
+    return k * v - 2.0 * c * cross(b, v) + 2.0 * dot(b, v) * b;
+}
+
+/// Inverse rotor sandwich `R~ v R`.
+fn motor_rotate_inverse(v: vec3<f32>) -> vec3<f32> {
+    let c = camera.motor0.x;
+    let b = vec3<f32>(camera.motor2.z, -camera.motor2.y, camera.motor2.x);
+    let k = 2.0 * c * c - 1.0;
+    return k * v + 2.0 * c * cross(b, v) + 2.0 * dot(b, v) * b;
+}
+
+/// World-relative vector -> camera axes (right, up, forward): motor-derived
+/// when enabled, baked basis otherwise (A/B fallback, identical math).
+fn world_to_cam(rel: vec3<f32>) -> vec3<f32> {
+    if (camera.motor_params.x < 0.5) {
+        return vec3<f32>(
+            dot(rel, camera.right_aspect.xyz),
+            dot(rel, camera.up_pad.xyz),
+            dot(rel, camera.forward_tan.xyz),
+        );
+    }
+    return motor_rotate_inverse(rel);
+}
 
 struct ObservedTri {
     p0: vec4<f32>,       // xyz, water
@@ -92,11 +132,7 @@ fn vs_observed_gbuffer(@builtin(vertex_index) index: u32) -> ObservedVaryings {
         p = tri.p2.xyz;
     }
     let rel = p - camera.position_time.xyz;
-    let view = vec3<f32>(
-        dot(rel, camera.right_aspect.xyz),
-        dot(rel, camera.up_pad.xyz),
-        dot(rel, camera.forward_tan.xyz),
-    );
+    let view = world_to_cam(rel);
     let near = 0.05;
     let far = 100.0;
     // The raster and the primary ray share one subpixel jitter, so a still-frame

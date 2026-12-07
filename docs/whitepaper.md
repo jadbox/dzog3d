@@ -129,13 +129,15 @@ is the projectile law in the product path, replacing kinematic arrows.
   (key cost exceeds hit savings while cloth moves), and a representation
   change would break pixel parity — its deletion awaits the GPU density
   path proper.
-- **P5 steps 1–2:** the camera orientation motor is uploaded live (16 PGA
+- **P5 steps 1–3:** the camera orientation motor is uploaded live (16 PGA
   blades in the camera uniform) and derived in-shader by sandwich at every
-  basis site — primary rays, world→camera transforms, billboard offsets —
-  with the baked basis as fallback behind one switch. Pinned by tests
-  (basis mapping, blade-Rodrigues ≡ sandwich and inverse, rebase
-  invariance); bot frames bit-identical A/B, fixture within one pixel,
-  no frame-time regression measured.
+  basis site — primary rays, world→camera transforms, billboard offsets,
+  and the observed-geometry visibility pass (whose Camera layout now
+  matches the main shader field-for-field) — with the baked basis as
+  fallback behind one switch. Pinned by tests (basis mapping,
+  blade-Rodrigues ≡ sandwich and inverse, rebase invariance); bot frames
+  bit-identical A/B, fixture within one pixel, no frame-time regression
+  measured.
 - **P6 first increment:** a shared-phase swarm forms with no per-agent
   steering — one carrier field (Chladni mode + optional barrier), one
   descent law, formation measured as settlement into nodal valleys
@@ -159,8 +161,7 @@ is the projectile law in the product path, replacing kinematic arrows.
   over walkable columns only; the follower over it routes identically
   (wavenumber-invariant). Product agents still consume the geodesic
   slice by default — the provider is the seam a GPE wavefront fills.
-- **Open:** P1c, P4 GPU density dynamics, P5 step 3
-  (motor-native pages/rebase in-shader), P7 shadow-path optimization.
+- **Open:** P1c, P4 GPU density dynamics, P7 shadow-path optimization.
 
 ### What v3 is not
 
