@@ -4533,7 +4533,11 @@ impl MissionBot {
         // corner, the field bends back, the target swings behind it) and its
         // blocked fallback aims straight through the wall. One descent step is
         // a local relation the collision can slide along.
-        let probe = match self.field.as_ref().and_then(|field| field.direction(actor.position)) {
+        let probe = match self
+            .field
+            .as_ref()
+            .and_then(|field| field.direction_from(actor.position, field.potential()))
+        {
             Some(dir) => [
                 actor.position[0] + dir[0] * 0.6,
                 actor.position[1],

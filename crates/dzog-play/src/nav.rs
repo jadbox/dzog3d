@@ -302,6 +302,13 @@ impl NavField {
         self.direction_from(point, &self.distance)
     }
 
+    /// The geodesic potential slice itself — the S a follower consumes via
+    /// `direction_from`. Exposed so a product agent steers through the same
+    /// generalized law a phase provider would supply.
+    pub fn potential(&self) -> &[f32] {
+        &self.distance
+    }
+
     /// The follower law over any potential `S` on this field's nodes: descent
     /// to the lowest neighbouring surface node. The geodesic distance is the
     /// special case S = distance; a phase potential supplies the same slice
@@ -879,6 +886,7 @@ mod tests {
         .unwrap();
         let scaled: Vec<f32> = field.distance.iter().map(|d| d * 2.0).collect();
         let offset: Vec<f32> = field.distance.iter().map(|d| d + 100.0).collect();
+        let squared: Vec<f32> = field.distance.iter().map(|d| d * d).collect();
         for x in [0.5, 1.5, 2.1, 3.0, 5.0] {
             for z in [1.0, 3.0, 5.0] {
                 let point = [x, 0.0, z];
@@ -891,6 +899,11 @@ mod tests {
                     field.direction_from(point, &offset),
                     field.direction(point),
                     "offset at {point:?}"
+                );
+                assert_eq!(
+                    field.direction_from(point, &squared),
+                    field.direction(point),
+                    "squared (monotone transform) at {point:?}"
                 );
             }
         }
