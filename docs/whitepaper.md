@@ -149,7 +149,11 @@ is the projectile law in the product path, replacing kinematic arrows.
   ≈0; shadow-strata count is minor. Internal scale 0.85 passes (the
   dynamic-res lever, not the gate). Also landed: the deferred-off toggle
   on a product renderer no longer panics (named refusal when the merged
-  pipeline was never built).
+  pipeline was never built). The key-ray refinement policy (field-carried
+  interiors, exact ray only in the transition band) was A/B'd: it saves
+  ~1.4 ms avg at silhouette 0.05 but changes 5,797 bot pixels (max Δ112)
+  — not landed pending a visual acceptance decision; the exact ray
+  remains the default.
 - **Open:** P1c, P2 provider, P4 GPU density dynamics, P5 step 3
   (motor-native pages/rebase in-shader), P7 shadow-path optimization.
 
