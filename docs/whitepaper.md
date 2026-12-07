@@ -151,7 +151,12 @@ is the projectile law in the product path, replacing kinematic arrows.
   identical, bot frames differ in 38 edge pixels (BVH tie-breaks +
   1-ulp normals) — inside the renegotiated parity budget. **GPU cloth
   expansion is now the default** (`RHEO_CLOTH_GPU=0` opts back into CPU
-  emission, bit-identical).
+  emission, bit-identical). Topology derivation is now one cached read:
+  `Shell` caches its connectivity record keyed by the failed-link set,
+  the clamp set, and the grid (positions are not topology), and the
+  partition/rim/face walks thread that one record instead of re-deriving
+  it up to four times per frame — behaviour bit-identical on both cloth
+  paths, measured emit unchanged within noise.
 - **P5 steps 1–3:** the camera orientation motor is uploaded live (16 PGA
   blades in the camera uniform) and derived in-shader by sandwich at every
   basis site — primary rays, world→camera transforms, billboard offsets,
@@ -187,8 +192,9 @@ is the projectile law in the product path, replacing kinematic arrows.
   over walkable columns only; the follower over it routes identically
   (wavenumber-invariant). Product agents still consume the geodesic
   slice by default — the provider is the seam a GPE wavefront fills.
-- **Open:** P4 topology-on-GPU (connectivity/rims derivation; expansion
-  and refit kernels are proven and wired).
+- **Open:** P4 topology derivation on GPU (connectivity/rims; expansion
+  and refit are wired, and the CPU derivation is now a single cached read
+  per topology).
 
 ### What v3 is not
 

@@ -52,7 +52,7 @@ pub struct ShellLink {
     pub failed: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Shell {
     pub material: MaterialSection,
     pub cols: usize,
@@ -72,6 +72,33 @@ pub struct Shell {
     /// Solver sweep cap; the loop exits earlier when the membrane residual is
     /// below its elastic resolution.
     pub iterations: usize,
+    /// The one connectivity read, cached by `topology_key`: the failed
+    /// structural set, the clamps, and the grid — never positions, so motion
+    /// alone does not bust it and a cut always does. Interior because every
+    /// consumer reads connectivity through `&self`.
+    connectivity_cache: std::cell::RefCell<Option<(u64, Connectivity)>>,
+}
+
+/// Equality is over the section's records, never its cache: two shells with
+/// the same material, samples, and links are the same section however often
+/// each has been read.
+impl PartialEq for Shell {
+    fn eq(&self, other: &Self) -> bool {
+        self.material == other.material
+            && self.cols == other.cols
+            && self.rows == other.rows
+            && self.spacing == other.spacing
+            && self.thickness == other.thickness
+            && self.positions == other.positions
+            && self.previous == other.previous
+            && self.rest == other.rest
+            && self.clamped == other.clamped
+            && self.boundary == other.boundary
+            && self.links == other.links
+            && self.damping == other.damping
+            && self.crack_form == other.crack_form
+            && self.iterations == other.iterations
+    }
 }
 
 /// One load-path read over the section's own structural graph. A component is
@@ -102,6 +129,7 @@ impl Support {
 /// One read of a shell's structural connectivity. Labels are per sample;
 /// `held` is per component. The solver, the surface walk, the fragment set and
 /// the release path all read this record.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Connectivity {
     pub components: Vec<Vec<usize>>,
     pub labels: Vec<usize>,
@@ -204,6 +232,7 @@ impl Shell {
             damping: material.damping,
             crack_form: true,
             iterations: 16,
+            connectivity_cache: std::cell::RefCell::new(None),
         }
     }
 
@@ -782,10 +811,36 @@ impl Shell {
         });
     }
 
+    fn for_each_face_with(
+        &self,
+        connectivity: &Connectivity,
+        mut visit: impl FnMut(bool, usize, [[f32; 3]; 3]),
+    ) {
+        self.for_each_face_indices_with(connectivity, |fragment, anchor, corners| {
+            visit(
+                fragment,
+                anchor,
+                corners.map(|sample| self.positions[sample]),
+            );
+        });
+    }
+
     /// Visit every emitted face with its corner sample indices. The indices let
     /// a consumer read the rest configuration, so a material coordinate stays
     /// attached to the section instead of to its deformed world position.
     fn for_each_face_indices(&self, mut visit: impl FnMut(bool, usize, [usize; 3])) {
+        self.with_connectivity(|connectivity| {
+            self.for_each_face_indices_with(connectivity, |fragment, anchor, corners| {
+                visit(fragment, anchor, corners);
+            });
+        });
+    }
+
+    fn for_each_face_indices_with(
+        &self,
+        connectivity: &Connectivity,
+        mut visit: impl FnMut(bool, usize, [usize; 3]),
+    ) {
         let mut severed = vec![false; self.cols * self.rows * 2];
         for link in &self.links {
             if !link.failed || link.kind != LinkKind::Structural {
@@ -800,7 +855,6 @@ impl Shell {
         }
         // The same record the solver reads: a component with a clamped
         // sample is held by the scene, a component without one is torn free.
-        let connectivity = self.connectivity();
         for row in 0..self.rows - 1 {
             for column in 0..self.cols - 1 {
                 let a = row * self.cols + column;
@@ -959,10 +1013,22 @@ impl Shell {
         normal: [f32; 3],
         thickness: f32,
     ) -> Vec<(usize, Vec<[[f32; 3]; 3]>)> {
+        self.with_connectivity(|connectivity| {
+            self.rim_tris_keyed_with(connectivity, normal, thickness)
+        })
+    }
+
+    /// `rim_tris_keyed` over a connectivity the caller already read: one
+    /// topology read serves the partition, the rims, and the face walk.
+    pub fn rim_tris_keyed_with(
+        &self,
+        connectivity: &Connectivity,
+        normal: [f32; 3],
+        thickness: f32,
+    ) -> Vec<(usize, Vec<[[f32; 3]; 3]>)> {
         if thickness <= 1.0e-6 {
             return Vec::new();
         }
-        let connectivity = self.connectivity();
         let mut rims: std::collections::BTreeMap<usize, Vec<[[f32; 3]; 3]>> =
             std::collections::BTreeMap::new();
         for link in &self.links {
@@ -1000,7 +1066,14 @@ impl Shell {
     /// `piece_tris` with each piece's component key (its lowest sample index),
     /// so a consumer can bind state to a piece without matching bounds.
     pub fn piece_tris_keyed(&self) -> Vec<(usize, Vec<[[f32; 3]; 3]>, ([f32; 3], [f32; 3]))> {
-        let connectivity = self.connectivity();
+        self.with_connectivity(|connectivity| self.piece_tris_keyed_with(connectivity))
+    }
+
+    /// `piece_tris_keyed` over a connectivity the caller already read.
+    pub fn piece_tris_keyed_with(
+        &self,
+        connectivity: &Connectivity,
+    ) -> Vec<(usize, Vec<[[f32; 3]; 3]>, ([f32; 3], [f32; 3]))> {
         let components = &connectivity.components;
         let label = &connectivity.labels;
         let mut pieces: Vec<(Vec<[[f32; 3]; 3]>, ([f32; 3], [f32; 3]))> = components
@@ -1010,7 +1083,7 @@ impl Shell {
         // Every component is a piece: a held body and a free shard are both
         // regions of the same section. Holes are already absent from the face
         // walk, so no piece carries a face that the material lost.
-        self.for_each_face(|_fragment, anchor, triangle| {
+        self.for_each_face_with(connectivity, |_fragment, anchor, triangle| {
             let piece = label[anchor];
             if piece == usize::MAX {
                 return;
@@ -1046,14 +1119,22 @@ impl Shell {
     pub fn piece_face_indices_keyed(
         &self,
     ) -> Vec<(usize, Vec<[usize; 3]>, ([f32; 3], [f32; 3]))> {
-        let connectivity = self.connectivity();
+        self.with_connectivity(|connectivity| self.piece_face_indices_keyed_with(connectivity))
+    }
+
+    /// `piece_face_indices_keyed` over a connectivity the caller already
+    /// read: the face walk and the partition share the one record.
+    pub fn piece_face_indices_keyed_with(
+        &self,
+        connectivity: &Connectivity,
+    ) -> Vec<(usize, Vec<[usize; 3]>, ([f32; 3], [f32; 3]))> {
         let components = &connectivity.components;
         let label = &connectivity.labels;
         let mut pieces: Vec<(Vec<[usize; 3]>, ([f32; 3], [f32; 3]))> = components
             .iter()
             .map(|_| (Vec::new(), ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3])))
             .collect();
-        self.for_each_face_indices(|_fragment, anchor, corners| {
+        self.for_each_face_indices_with(connectivity, |_fragment, anchor, corners| {
             let piece = label[anchor];
             if piece == usize::MAX {
                 return;
@@ -1086,7 +1167,19 @@ impl Shell {
         Vec<([[f32; 3]; 3], [[f32; 3]; 3])>,
         ([f32; 3], [f32; 3]),
     )> {
-        self.piece_face_indices_keyed()
+        self.with_connectivity(|connectivity| self.piece_rest_tris_keyed_with(connectivity))
+    }
+
+    /// `piece_rest_tris_keyed` over a connectivity the caller already read.
+    pub fn piece_rest_tris_keyed_with(
+        &self,
+        connectivity: &Connectivity,
+    ) -> Vec<(
+        usize,
+        Vec<([[f32; 3]; 3], [[f32; 3]; 3])>,
+        ([f32; 3], [f32; 3]),
+    )> {
+        self.piece_face_indices_keyed_with(connectivity)
             .into_iter()
             .map(|(key, faces, bounds)| {
                 let mapped = faces
@@ -1103,11 +1196,85 @@ impl Shell {
             .collect()
     }
 
+    /// The topology key: everything connectivity reads and nothing it does
+    /// not — grid, sample count, boundary, the clamp set, and every link's
+    /// endpoints, kind, and failed flag. Positions are absent on purpose:
+    /// motion is not topology, so a moving section keeps its cached read
+    /// and a cut (or a healed link, or a clamp edit) always busts it.
+    pub fn topology_key(&self) -> u64 {
+        let mut hash = 1469598103934665603u64;
+        let mut mix = |value: u64, hash: &mut u64| {
+            *hash ^= value;
+            *hash = hash.wrapping_mul(1099511628211);
+        };
+        mix(self.cols as u64, &mut hash);
+        mix(self.rows as u64, &mut hash);
+        mix(self.positions.len() as u64, &mut hash);
+        mix(self.links.len() as u64, &mut hash);
+        mix(
+            match self.boundary {
+                Boundary::Rigid => 0,
+                Boundary::Membrane => 1,
+            },
+            &mut hash,
+        );
+        for &clamped in &self.clamped {
+            mix(clamped as u64, &mut hash);
+        }
+        for link in &self.links {
+            mix(link.a as u64, &mut hash);
+            mix(link.b as u64, &mut hash);
+            mix(
+                match link.kind {
+                    LinkKind::Structural => 0,
+                    LinkKind::Shear => 1,
+                    LinkKind::Bending => 2,
+                },
+                &mut hash,
+            );
+            mix(link.failed as u64, &mut hash);
+        }
+        hash
+    }
+
+    /// Read connectivity, serving the cached record while the topology key
+    /// is unchanged. A cut is a key change, never a stale hit.
+    pub fn connectivity(&self) -> Connectivity {
+        let key = self.topology_key();
+        if let Some((cached, connectivity)) = self.connectivity_cache.borrow().as_ref() {
+            if *cached == key {
+                return connectivity.clone();
+            }
+        }
+        let connectivity = self.connectivity_uncached();
+        *self.connectivity_cache.borrow_mut() = Some((key, connectivity.clone()));
+        connectivity
+    }
+
+    /// Run `read` over the one connectivity record without cloning it: the
+    /// cache is borrowed for the call, so `read` must go through the
+    /// `*_with` walks, never back into `connectivity()`.
+    fn with_connectivity<R>(&self, read: impl FnOnce(&Connectivity) -> R) -> R {
+        let key = self.topology_key();
+        {
+            let cache = self.connectivity_cache.borrow();
+            if let Some((cached, connectivity)) = cache.as_ref() {
+                if *cached == key {
+                    return read(connectivity);
+                }
+            }
+        }
+        let connectivity = self.connectivity_uncached();
+        let result = read(&connectivity);
+        *self.connectivity_cache.borrow_mut() = Some((key, connectivity));
+        result
+    }
+
     /// The section's one connectivity record: the structural components, a
     /// label per sample, and whether each component is held by a clamped
     /// sample. Every consumer reads this, so the solver and the surface cannot
     /// disagree about a cut.
-    pub fn connectivity(&self) -> Connectivity {
+    fn connectivity_uncached(&self) -> Connectivity {
         let components = self.components();
         let mut labels = vec![usize::MAX; self.positions.len()];
         let mut held = vec![false; components.len()];
@@ -1485,6 +1652,49 @@ mod tests {
             },
             ..MaterialSection::default()
         }
+    }
+
+    #[test]
+    fn connectivity_cache_tracks_the_failed_set_and_the_clamps() {
+        let mut shell = Shell::hanging_rect(cloth(), [8, 6], [1.0, 1.0]);
+        let whole = shell.connectivity();
+        assert_eq!(whole.components.len(), 1);
+        assert!(whole.held[0]);
+        // A second read is the cache serving the same record.
+        assert_eq!(shell.connectivity(), whole);
+        // Motion is not topology: moving every sample changes no component.
+        for point in &mut shell.positions {
+            point[0] += 0.25;
+        }
+        assert_eq!(shell.connectivity().components, whole.components);
+        // A cut across the sheet busts the cache: the lower piece holds no
+        // clamp and is debris, so `held` flips with the components.
+        let cols = shell.cols;
+        for link in &mut shell.links {
+            let (low, high) = (link.a.min(link.b), link.a.max(link.b));
+            if low / cols < 3 && high / cols >= 3 {
+                link.failed = true;
+            }
+        }
+        let cut = shell.connectivity();
+        assert_eq!(cut.components.len(), 2);
+        assert_eq!(cut.held.iter().filter(|held| **held).count(), 1);
+        // Healing the cut restores the one piece — no stale half-cut record.
+        for link in &mut shell.links {
+            link.failed = false;
+        }
+        assert_eq!(shell.connectivity().components.len(), 1);
+        // The clamp set is topology too: releasing every clamp releases the
+        // held body without touching a single link.
+        shell.clamped.fill(false);
+        let released = shell.connectivity();
+        assert_eq!(released.components.len(), 1);
+        assert!(!released.held[0]);
+        // The threaded walk agrees with the standalone read it replaces.
+        assert_eq!(
+            shell.piece_face_indices_keyed_with(&released),
+            shell.piece_face_indices_keyed()
+        );
     }
 
     #[test]

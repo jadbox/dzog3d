@@ -1481,7 +1481,7 @@ impl Scene {
         let mut free_indices: Vec<u32> = Vec::new();
         let mut held_bounds = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
         let mut free_bounds = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
-        for (key, faces, bounds) in cloth.piece_face_indices_keyed() {
+        for (key, faces, bounds) in cloth.piece_face_indices_keyed_with(&connectivity) {
             let label = connectivity.labels[key];
             let held = label != usize::MAX && connectivity.held[label];
             let (indices, union) = if held {
@@ -1510,7 +1510,9 @@ impl Scene {
         }
         let generation = cloth.content_generation();
         let mut rim_pieces = Vec::new();
-        for (key, tris) in cloth.rim_tris_keyed(cloth.rest_normal(), cloth.thickness) {
+        for (key, tris) in
+            cloth.rim_tris_keyed_with(&connectivity, cloth.rest_normal(), cloth.thickness)
+        {
             if tris.is_empty() {
                 continue;
             }
@@ -1691,12 +1693,12 @@ impl Scene {
         // The same rim policy as every thin section: a severed structural link
         // closes its cut with a thickness band, on the piece that owns it.
         let mut rims: std::collections::BTreeMap<usize, Vec<[[f32; 3]; 3]>> = cloth
-            .rim_tris_keyed(cloth.rest_normal(), cloth.thickness)
+            .rim_tris_keyed_with(&connectivity, cloth.rest_normal(), cloth.thickness)
             .into_iter()
             .collect();
         let mut held_faces = Vec::new();
         let mut free_faces = Vec::new();
-        for (key, faces, _bounds) in cloth.piece_rest_tris_keyed() {
+        for (key, faces, _bounds) in cloth.piece_rest_tris_keyed_with(&connectivity) {
             let mut triangles = faces;
             if let Some(rim) = rims.remove(&key) {
                 // A rim is a cut face, not a surface patch: its material
