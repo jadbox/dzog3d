@@ -74,8 +74,6 @@ struct Sim {
     enemy_damage: u32,
     attack_cooldown: u32,
     objects: Vec<SimObject>,
-    min: [f32; 2],
-    max: [f32; 2],
     floor: f32,
 }
 
@@ -105,8 +103,6 @@ impl Sim {
             enemy_damage: 0,
             attack_cooldown: 0,
             objects,
-            min: [room_min[0] + 0.3, room_min[2] + 0.3],
-            max: [room_max[0] - 0.3, room_max[2] - 0.3],
             floor: room_min[1],
         }
     }

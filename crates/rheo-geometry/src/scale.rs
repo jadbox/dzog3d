@@ -434,7 +434,7 @@ pub fn estimate_hierarchical_interval(
     } else {
         0.0
     };
-    let nu = if excess_kurtosis > 0.0 {
+    let _nu = if excess_kurtosis > 0.0 {
         (4.0 + 6.0 / excess_kurtosis).clamp(4.1, 30.0)
     } else {
         30.0

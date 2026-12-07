@@ -288,14 +288,13 @@ pub fn fit_to_silhouette(plan: &mut BodyPlan, mask: &[f32], w: usize, h: usize) 
     /// A silhouette bounds a body's width; it does not license a new topology.
     const NARROWEST: f32 = 0.75;
     const WIDEST: f32 = 1.35;
-    let mut height = 0.0f32;
-    let mut measure = |plan: &BodyPlan| {
+    let measure = |plan: &BodyPlan| {
         plan.segments
             .iter()
             .map(|segment| segment.a[1].max(segment.b[1]) + segment.radius)
             .fold(0.0f32, f32::max)
     };
-    height = measure(plan);
+    let height = measure(plan);
     if height <= 0.05 || w == 0 || h == 0 {
         return SilhouetteFit {
             height: height.max(0.05),

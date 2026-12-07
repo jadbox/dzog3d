@@ -1440,7 +1440,7 @@ fn fuse_light_field(
     let nfx = height as f32 * 0.5 / tan_half;
     let ncx = width as f32 * 0.5;
     let ncy = height as f32 * 0.5;
-    let unproject = |view: &ObservedView, dx: usize, dy: usize, z: f32| -> [f32; 3] {
+    let _unproject = |view: &ObservedView, dx: usize, dy: usize, z: f32| -> [f32; 3] {
         let vw = view.width as f32;
         let vh = view.height as f32;
         let vfx = (vh * 0.5) / (0.5 * view.fov_deg.to_radians()).tan().max(1e-6);
@@ -2376,6 +2376,7 @@ struct ObservedJson {
 }
 
 #[derive(Clone, serde::Deserialize, Default)]
+#[allow(dead_code)] // bundle schema mirror; not every field is read
 struct ActorJson {
     #[serde(default)]
     id: usize,
@@ -2515,6 +2516,7 @@ impl BodyTrack {
 }
 
 #[derive(Clone, serde::Deserialize, Default)]
+#[allow(dead_code)] // bundle schema mirror; not every field is read
 struct TrackJson {
     #[serde(default)]
     t: f32,

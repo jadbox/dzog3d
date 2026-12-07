@@ -6,7 +6,7 @@ use rheo_dzog::FieldFrame;
 use rheo_dzog::gi::flicker;
 use rheo_dzog::holon::{HolonComplex, HolonPack, HolonPlane, HolonRegion, HolonSupport};
 use rheo_dzog::material::{MaterialDamage, MaterialForm, MaterialSection};
-use rheo_dzog::optics::{OpticalField, WAVE_AXIS};
+use rheo_dzog::optics::OpticalField;
 use rheo_dzog::projectile::{CoherentMode, ContactTarget, ProjectileSection};
 use rheo_dzog::projection::{FieldProjections, FieldSupport, Occupancy, Projection, SimClock};
 use rheo_dzog::provenance::Origin;
@@ -19,7 +19,7 @@ use rheo_dzog_render::field_scene::{FieldView, ViewSet};
 use rheo_dzog_render::level::{FieldComplex, SyntheticMaterial};
 use rheo_dzog_render::room::{
     Capsule, FieldChart, LocalScatter, MAX_CAPSULES, Panel, PanelKind, PhysicalMaterial, Portal,
-    PortalAxis, RoomCamera, RoomLight, RoomOptions, RoomScene, Sky, Sphere, SurfaceDetail, Terrain,
+    PortalAxis, RoomCamera, RoomLight, RoomOptions, RoomScene, Sky, Sphere, Terrain,
     TerrainLayer,
 };
 
@@ -218,8 +218,6 @@ pub struct Scene {
     /// Where the last projectile came to rest: the impact cell a charge is
     /// deposited into. The arrow carries a payload; the field receives it.
     pub last_impact: Option<[f32; 3]>,
-    /// The charge the current arrow carries.
-    pub arrow_charge: rheo_dzog::transition::ArrowCharge,
     pub wood_hits: u32,
     pub cannon_hits: u32,
     wood: Shell,
@@ -885,7 +883,6 @@ impl Scene {
             arrows: Vec::new(),
             flying: None,
             last_impact: None,
-            arrow_charge: rheo_dzog::transition::ArrowCharge::REGULAR,
             wood_hits: 0,
             cannon_hits: 0,
             wood,
@@ -1397,10 +1394,6 @@ impl Scene {
         self.complex = None;
     }
 
-    pub fn set_cloth_anisotropy(&mut self, value: f32) {
-        self.cloth_mut().material.form.anisotropy = value;
-    }
-
     pub fn cloth(&self) -> &Shell {
         self.projections
             .projections
@@ -1412,6 +1405,8 @@ impl Scene {
             .expect("the scene carries one shell projection")
     }
 
+    // Test-only handle in the lib build (the damage-form test drives it).
+    #[allow(dead_code)]
     fn cloth_mut(&mut self) -> &mut Shell {
         self.projections
             .projections
@@ -1421,14 +1416,6 @@ impl Scene {
                 _ => None,
             })
             .expect("the scene carries one shell projection")
-    }
-
-    fn projectile(&self) -> &ProjectileSection {
-        self.projectile_at(false)
-    }
-
-    fn projectile_mut(&mut self) -> &mut ProjectileSection {
-        self.projectile_at_mut(false)
     }
 
     /// Index 0 is the arrow, index 1 the cannon. Both are the same projection
@@ -1719,7 +1706,7 @@ impl Scene {
         // and the final fragment count below still takes the max with the
         // free-piece count. (An earlier draft called surface_and_fragments
         // here too — measured 0.089 ms/call for a discarded count.)
-        let fragments = 0usize;
+        let _fragments = 0usize;
         let generation = cloth.content_generation();
         let t_gen = t0.elapsed().as_secs_f64() * 1000.0;
         let strain_form = cloth.strain_form();

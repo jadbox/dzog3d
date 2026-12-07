@@ -426,7 +426,7 @@ impl WindowState {
             .position(|path| path == &options.bundle)
             .unwrap_or(0);
         let style = crate::play::load_style(&options.bundle).ok();
-        let mut state = Self {
+        let state = Self {
             window,
             surface,
             config,
@@ -1005,6 +1005,7 @@ fn menu_lines(
     lines
 }
 
+#[allow(dead_code)] // exercised by the bundle-picker test
 fn scan_bundles(dir: &Path) -> Vec<PathBuf> {
     let mut bundles: Vec<PathBuf> = std::fs::read_dir(dir)
         .ok()

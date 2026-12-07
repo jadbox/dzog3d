@@ -1593,7 +1593,7 @@ fn run_bench() -> Result<(), String> {
         });
     // wgpu 30 writes timestamps from a command encoder, not the queue: one
     // tiny submission bracketing each render submission, GPU-ordered.
-    let mut stamp = |index: u32| {
+    let stamp = |index: u32| {
         if let Some(qs) = &query_set {
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("bench timestamp"),
@@ -1653,7 +1653,7 @@ fn run_bench() -> Result<(), String> {
         }
         staging.unmap();
         durations.sort_by(f64::total_cmp);
-        let at = |q: f64| durations[(((durations.len() - 1) as f64 * q).round() as usize)];
+        let at = |q: f64| durations[((durations.len() - 1) as f64 * q).round() as usize];
         println!(
             "demo3d bench gpu: streamed frame gpu-time p50 {:.2} p95 {:.2} max {:.2} ms (timestamp period {:.3} ns)",
             at(0.50),
@@ -2530,7 +2530,7 @@ fn run_wear() -> Result<(), String> {
         + (max[2] - min[2]) / dims[2] as f32)
         / 3.0;
     let mut field = ChannelField::new(dims, min, cell)?;
-    let cell_of = |point: [f32; 3]| {
+    let _cell_of = |point: [f32; 3]| {
         [
             (((point[0] - min[0]) / cell).floor() as isize).clamp(0, dims[0] as isize - 1) as usize,
             (((point[1] - min[1]) / cell).floor() as isize).clamp(0, dims[1] as isize - 1) as usize,
@@ -2597,7 +2597,7 @@ fn run_wear() -> Result<(), String> {
         SCATTER_DIMS,
         LOCAL_SCATTER_DIMS,
     )?;
-    let mut shot = |renderer: &mut rheo_dzog_render::room::RoomRenderer,
+    let shot = |renderer: &mut rheo_dzog_render::room::RoomRenderer,
                     room: &rheo_dzog_render::room::RoomScene,
                     name: &str|
      -> Result<Vec<u8>, String> {
@@ -3278,11 +3278,10 @@ fn run_corner() -> Result<(), String> {
     }
     let counts = renderer.upload_holons_ao_only(&queue, &complex.pack(), false)?;
     renderer.update_with_frame(&queue, &room, &frame.field)?;
-    let mut rgba = Vec::new();
     for _ in 0..8 {
-        rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        let _ = render_image(&device, &queue, &mut renderer, &room, width, height)?;
     }
-    rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    let rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
     std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
     image::save_buffer(
         "out/demo3d_corner.png",
@@ -3688,14 +3687,13 @@ fn run_corner_gate() -> Result<(), String> {
     let pack3 = build(&[px, pz, floor_plane], &[px, pz])?;
     let pack4 = build(&[px, pz, floor_plane, thin], &[px, pz, thin, thin_back])?;
 
-    let mut render = |renderer: &mut rheo_dzog_render::room::RoomRenderer,
+    let render = |renderer: &mut rheo_dzog_render::room::RoomRenderer,
                       complex: &HolonComplex|
      -> Result<((u32, u32), Vec<u8>), String> {
         let counts = renderer.upload_holons_ao_only(&queue, &complex.pack(), false)?;
         renderer.update_with_frame(&queue, &room, &frame.field)?;
-        let mut rgba = Vec::new();
         for _ in 0..8 {
-            rgba = render_image(&device, &queue, renderer, &room, width, height)?;
+            let _ = render_image(&device, &queue, renderer, &room, width, height)?;
         }
         Ok((
             counts,
@@ -3905,7 +3903,7 @@ fn run_color_bleed() -> Result<(), String> {
         [8, 8, 8],
         [8, 8, 8],
     )?;
-    let mut render = |renderer: &mut rheo_dzog_render::room::RoomRenderer,
+    let render = |renderer: &mut rheo_dzog_render::room::RoomRenderer,
                       scene: &RoomScene,
                       frame: &rheo_dzog_render::level::LevelFrame|
      -> Result<Vec<u8>, String> {
@@ -4818,14 +4816,13 @@ fn run_thin_wall(gi: bool) -> Result<(), String> {
 
     let (device, queue) = headless_device()?;
     let mut renderer = new_renderer(&device, &queue, wall_dims, [8, 8, 8], [8, 8, 8], [8, 8, 8])?;
-    let mut render = |renderer: &mut rheo_dzog_render::room::RoomRenderer,
+    let render = |renderer: &mut rheo_dzog_render::room::RoomRenderer,
                       scene: &RoomScene,
                       frame: &rheo_dzog_render::level::LevelFrame|
      -> Result<Vec<u8>, String> {
         renderer.update_with_frame(&queue, scene, &frame.field)?;
-        let mut rgba = Vec::new();
         for _ in 0..8 {
-            rgba = render_image(&device, &queue, renderer, scene, width, height)?;
+            let _ = render_image(&device, &queue, renderer, scene, width, height)?;
         }
         render_image(&device, &queue, renderer, scene, width, height)
     };
@@ -5073,9 +5070,8 @@ fn run_holon() -> Result<(), String> {
         LOCAL_SCATTER_DIMS,
     )?;
     renderer.update_with_frame(&queue, &room, &frame.field)?;
-    let mut reference = Vec::new();
     for _ in 0..8 {
-        reference = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        let _ = render_image(&device, &queue, &mut renderer, &room, width, height)?;
     }
     let reference = render_image(&device, &queue, &mut renderer, &room, width, height)?;
 
@@ -5369,7 +5365,7 @@ fn run_shimmer() -> Result<(), String> {
         for _ in 0..WARM {
             last = render_image(&device, &queue, &mut renderer, &room, render_w, render_h)?;
         }
-        let mut last = if jitter {
+        let last = if jitter {
             let base = [
                 scene.camera.position[0],
                 scene.camera.position[1],
@@ -5461,9 +5457,9 @@ fn run_shimmer() -> Result<(), String> {
                 }
                 let luma = if jitter {
                     let px = (y * width as usize + x) * 4;
-                    (0.2126 * last[px] as f32
+                    0.2126 * last[px] as f32
                         + 0.7152 * last[px + 1] as f32
-                        + 0.0722 * last[px + 2] as f32)
+                        + 0.0722 * last[px + 2] as f32
                 } else {
                     let mut acc = 0.0f32;
                     for sy in 0..ss as usize {
@@ -5700,7 +5696,6 @@ fn run_fixture(cut: bool, reset: bool) -> Result<(), String> {
             }
         }
         let mut light_hash = 1469598103934665603u64;
-        let mut charts = 0usize;
         let mut chart_hash = 1469598103934665603u64;
         let mut synth_hash = 1469598103934665603u64;
         for light in &room.lights {
@@ -5711,7 +5706,7 @@ fn run_fixture(cut: bool, reset: bool) -> Result<(), String> {
             light_hash ^= light.intensity.to_bits() as u64;
             light_hash = light_hash.wrapping_mul(1099511628211);
         }
-        charts = room.field_charts.len();
+        let charts = room.field_charts.len();
         for chart in &room.field_charts {
             for value in chart.min.iter().chain(chart.max.iter()) {
                 chart_hash ^= value.to_bits() as u64;
@@ -6191,7 +6186,7 @@ fn run_qa_fabric() -> Result<(), String> {
     let (device, queue) = headless_device()?;
     let mut renderer: Option<RoomRenderer> = None;
     let (width, height) = (1280u32, 720u32);
-    let mut capture = |heavy: bool,
+    let capture = |heavy: bool,
                        steps: usize,
                        png: &str,
                        renderer: &mut Option<RoomRenderer>|
@@ -6796,7 +6791,7 @@ fn run_arrows() -> Result<(), String> {
     let laws = ChannelLaws::default();
     let transitions = TransitionLaw::default();
     // The impact cell is where the arrow *lands*, not where it was aimed.
-    let mut shoot_and_wait = |scene: &mut Scene| -> Result<[f32; 3], String> {
+    let shoot_and_wait = |scene: &mut Scene| -> Result<[f32; 3], String> {
         self::scene::look_at(&mut scene.camera, self::scene::WOOD_CENTER);
         scene.shoot();
         for _ in 0..600 {
@@ -6815,7 +6810,7 @@ fn run_arrows() -> Result<(), String> {
         ]
     };
     let reset = || ChannelField::new(dims, min, cell).expect("field");
-    let mut advance = |field: &mut ChannelField, steps: usize| {
+    let advance = |field: &mut ChannelField, steps: usize| {
         let mut peak = 0usize;
         for _ in 0..steps {
             field.step(1.0 / 60.0, laws);
@@ -6941,7 +6936,7 @@ fn run_load() -> Result<(), String> {
     ];
 
     let laws = ChannelLaws::default();
-    let mut drive = |strain: f32| -> Result<(f32, bool, f32, f32, Option<usize>), String> {
+    let drive = |strain: f32| -> Result<(f32, bool, f32, f32, Option<usize>), String> {
         let mut field = ChannelField::new(dims, min, cell)?;
         field.set(Channel::Stress, at, strain);
         let mut state = UniaxialState::default();
@@ -7245,7 +7240,7 @@ fn run_debris() -> Result<(), String> {
     // Settle is measured as position stability over 32 clocks, not an
     // instantaneous velocity: a resting body's contact sawtooth can bank a
     // velocity without moving.
-    let mut settle = |scene: &mut Scene| -> Result<(usize, f32), String> {
+    let settle = |scene: &mut Scene| -> Result<(usize, f32), String> {
         let first = scene.brick_falls_state();
         for _ in 0..32 {
             scene.step(1.0 / 120.0)?;
@@ -7374,7 +7369,7 @@ fn run_material() -> Result<(), String> {
         SCATTER_DIMS,
         LOCAL_SCATTER_DIMS,
     )?;
-    let mut render = |renderer: &mut rheo_dzog_render::room::RoomRenderer,
+    let render = |renderer: &mut rheo_dzog_render::room::RoomRenderer,
                       room: &rheo_dzog_render::room::RoomScene,
                       frame: &rheo_dzog_render::level::LevelFrame,
                       name: &str|
@@ -8069,7 +8064,7 @@ fn run_living() -> Result<(), String> {
     let mut wet_ignitions = 0usize;
     let mut extinguished_at: Option<usize> = None;
     let mut samples = Vec::with_capacity(frames as usize);
-    let mut latest = Vec::new();
+    let mut latest: Vec<u8>;
     let mut prepare_ms = 0.0f64;
     let mut render_ms = 0.0f64;
     for index in 0..frames {

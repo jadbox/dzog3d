@@ -641,7 +641,7 @@ pub fn generate_with_bodies(program: &FieldProgram, seed: u64, bodies: &[BodySee
     // height with headroom, and never rise into the last tenth of the room.
     // A doorway shorter than its observer is not a doorway.
     let door_lift = min_y + (program.camera.eye_height + 0.15 * height).min(0.9 * height);
-    let niche = (0.5 * height).min(0.3 * depth);
+    let _niche = (0.5 * height).min(0.3 * depth);
     let door_reveal = 0.15 * height.min(0.5 * width);
     // The gluing: a second region of different size joins through the
     // corridor. The portal keeps the corridor's aperture; the region beyond
@@ -1080,12 +1080,12 @@ pub fn generate_with_bodies(program: &FieldProgram, seed: u64, bodies: &[BodySee
         }
     }
     spacings.sort_by(f32::total_cmp);
-    let pitch = if spacings.is_empty() {
+    let _pitch = if spacings.is_empty() {
         0.5 * height
     } else {
         spacings[spacings.len() / 2]
     };
-    let mut composed: Vec<Facet> = shell.clone();
+    let composed: Vec<Facet> = shell.clone();
     // The wall that faces the observer (the smallest vertical component).
     let composed_bounds: Vec<Option<[f32; 4]>> = vec![None; composed.len()];
 

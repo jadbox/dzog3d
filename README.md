@@ -119,8 +119,10 @@ cargo run -p dzog-play --profile fast --bin rheo-breakout
 
 `demo3d` is the material/light acceptance test; `rheo-breakout` is the
 gameplay test (Bevy owns window/input/presentation; game law lives in
-`rheo-dzog`, the field in `rheo-dzog-render`). Recordings land in `out/`
-as indexed MP4s.
+`rheo-dzog`, the field in `rheo-dzog-render`). The demo3d window opens at
+1080p with a slow attract push-in toward the cloth target — any input
+takes over instantly (`DEMO3D_NO_ATTRACT=1` disables it). Recordings land
+in `out/` as indexed MP4s.
 
 ## Layout
 

@@ -4514,7 +4514,6 @@ pub struct RoomRenderer {
     gi_coarse_tex: wgpu::Texture,
     gi_coarse_b: wgpu::Texture,
     gi_coarse_sample: wgpu::Texture,
-    gi_coarse_moment: wgpu::Texture,
     gi_coarse_pipeline: wgpu::ComputePipeline,
     gi_coarse_cascade_pipeline: wgpu::ComputePipeline,
     gi_coarse_moment_pipeline: wgpu::ComputePipeline,
@@ -8477,7 +8476,6 @@ impl RoomRenderer {
             gi_coarse_tex,
             gi_coarse_b,
             gi_coarse_sample,
-            gi_coarse_moment,
             gi_coarse_pipeline,
             gi_coarse_cascade_pipeline,
             gi_coarse_moment_pipeline,
@@ -14159,7 +14157,7 @@ impl RoomRenderer {
                 .gbuffer_depth_view
                 .as_ref()
                 .ok_or_else(|| "gbuffer depth missing".to_string())?;
-            let bind = self
+            let _bind = self
                 .gbuffer_bind
                 .as_ref()
                 .ok_or_else(|| "gbuffer bind missing".to_string())?;

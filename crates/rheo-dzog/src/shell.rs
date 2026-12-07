@@ -1203,7 +1203,7 @@ impl Shell {
     /// and a cut (or a healed link, or a clamp edit) always busts it.
     pub fn topology_key(&self) -> u64 {
         let mut hash = 1469598103934665603u64;
-        let mut mix = |value: u64, hash: &mut u64| {
+        let mix = |value: u64, hash: &mut u64| {
             *hash ^= value;
             *hash = hash.wrapping_mul(1099511628211);
         };

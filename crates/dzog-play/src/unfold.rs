@@ -2245,7 +2245,7 @@ pub fn score_spec(
             rasterize_projected_capsules(&proj, w, h, world_w, world_h)
         }
     };
-    let edges = edge_mask(&mask, &rgb, w, h);
+    let _edges = edge_mask(&mask, &rgb, w, h);
     (
         bool_iou(&mask, &target),
         edge_agreement(&mask, &target, w, h),

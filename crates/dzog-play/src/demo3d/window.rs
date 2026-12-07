@@ -117,6 +117,11 @@ struct WindowState {
     prepare_samples: Vec<f64>,
     upload_samples: Vec<f64>,
     render_samples: Vec<f64>,
+    /// Opening attract drift (showcase): a slow push-in from the spawn
+    /// pose toward the cloth target until the first input. Off under
+    /// DEMO3D_AUTOWALK (that path drives) or DEMO3D_NO_ATTRACT=1.
+    attract: bool,
+    attract_started: Instant,
     window: Arc<Window>,
 }
 
@@ -127,7 +132,7 @@ impl WindowState {
                 .create_window(
                     Window::default_attributes()
                         .with_title("dzog demo3d — archery range")
-                        .with_inner_size(LogicalSize::new(1280, 720)),
+                        .with_inner_size(LogicalSize::new(1920, 1080)),
                 )
                 .map_err(|error| format!("window: {error}"))?,
         );
@@ -168,7 +173,7 @@ impl WindowState {
             .find(wgpu::TextureFormat::is_srgb)
             .unwrap_or(capabilities.formats[0]);
         let mut config = surface
-            .get_default_config(&adapter, 1280, 720)
+            .get_default_config(&adapter, 1920, 1080)
             .ok_or_else(|| "surface has no default config".to_string())?;
         config.format = format;
         // No vsync: the demo's frame time is the GPU's, not two compositor
@@ -229,6 +234,9 @@ impl WindowState {
             prepare_samples: Vec::new(),
             upload_samples: Vec::new(),
             render_samples: Vec::new(),
+            attract: std::env::var_os("DEMO3D_AUTOWALK").is_none()
+                && std::env::var_os("DEMO3D_NO_ATTRACT").is_none(),
+            attract_started: Instant::now(),
             window,
         })
     }
@@ -242,7 +250,30 @@ impl WindowState {
         self.surface.configure(&self.device, &self.config);
     }
 
+    /// Attract drift: a 60 s ping-pong push-in from the spawn pose toward
+    /// the cloth target and back, smoothstepped. Any input ends it (the
+    /// handlers clear `attract`), so the handoff is seamless.
+    fn attract_camera(&mut self) {
+        let t = self.attract_started.elapsed().as_secs_f32();
+        let phase = (t % 60.0) / 30.0;
+        let tri = if phase < 1.0 { phase } else { 2.0 - phase };
+        let u = tri * tri * (3.0 - 2.0 * tri);
+        let lerp = |a: [f32; 3], b: [f32; 3]| {
+            [
+                a[0] + (b[0] - a[0]) * u,
+                a[1] + (b[1] - a[1]) * u,
+                a[2] + (b[2] - a[2]) * u,
+            ]
+        };
+        self.scene.camera.position = lerp([0.0, 1.7, 2.0], [1.8, 2.15, 10.5]);
+        let target = lerp([0.0, 1.7, 12.0], [2.75, 2.5, 19.2]);
+        self.scene.aim(target);
+    }
+
     fn update_scene(&mut self) -> Result<(), String> {
+        if self.attract {
+            self.attract_camera();
+        }
         if std::env::var("DEMO3D_AUTOWALK").is_ok() {
             self.keys.forward = true;
             self.scene.camera.yaw += 0.0015;
@@ -419,6 +450,7 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
+                state.attract = false;
                 let pressed = event.state == ElementState::Pressed;
                 match event.physical_key {
                     PhysicalKey::Code(KeyCode::KeyW) => state.keys.forward = pressed,
@@ -457,12 +489,18 @@ impl ApplicationHandler for App {
                 state: ElementState::Pressed,
                 button: MouseButton::Left,
                 ..
-            } => state.scene.shoot(),
+            } => {
+                state.attract = false;
+                state.scene.shoot()
+            }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button: MouseButton::Right,
                 ..
-            } => state.scene.shoot_heavy(),
+            } => {
+                state.attract = false;
+                state.scene.shoot_heavy()
+            }
             WindowEvent::Focused(false) => {
                 state.keys.forward = false;
                 state.keys.back = false;
@@ -483,6 +521,7 @@ impl ApplicationHandler for App {
             return;
         };
         if let DeviceEvent::MouseMotion { delta } = event {
+            state.attract = false;
             state.scene.camera.yaw += delta.0 as f32 * 0.0025;
             state.scene.camera.pitch =
                 (state.scene.camera.pitch - delta.1 as f32 * 0.0025).clamp(-1.3, 1.3);
