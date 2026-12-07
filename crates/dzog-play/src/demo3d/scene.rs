@@ -587,18 +587,22 @@ impl Scene {
             [0.08, 0.08, 0.09],
             0.0,
         ));
-        let spot_target = [2.2, 1.5, 15.8];
+        // The spot hangs behind the glass ball, aimed through its centre:
+        // the ball backlights (transmitted glow toward camera) and its
+        // caustic pool lands on the open floor in front of it, where a
+        // camera actually sees it — not occluded behind the stand.
+        let spot_target = [1.0, 2.2, 17.2];
         let spot_offset: [f32; 3] = [
-            spot_target[0] - 0.0,
-            spot_target[1] - 4.65,
-            spot_target[2] - 11.5,
+            spot_target[0] - 1.0,
+            spot_target[1] - 4.9,
+            spot_target[2] - 20.0,
         ];
         let spot_length: f32 = (spot_offset[0] * spot_offset[0]
             + spot_offset[1] * spot_offset[1]
             + spot_offset[2] * spot_offset[2])
             .sqrt();
         let spot = RoomLight {
-            position: [0.0, 4.65, 11.5],
+            position: [1.0, 4.9, 20.0],
             color: [1.0, 0.85, 0.65],
             intensity: 200.0,
             radius: 0.20,
@@ -657,18 +661,18 @@ impl Scene {
                 center: SPHERE_CENTER,
                 radius: SPHERE_RADIUS,
                 material: PhysicalMaterial {
-                    // Hazy green glass: the filter is the absorption, not a surface
+                    // Green glass: the filter is the absorption, not a surface
                     // paint. Red and blue are absorbed; green passes, so both
-                    // the refracted image and the light patch on the wall read
-                    // as green. Roughness is the haze: it perturbs the entry
-                    // normal (frosted refraction) and the caustic chart's
-                    // emitter radius widens to match the scattered focus.
+                    // the refracted image and the caustic pool on the floor
+                    // read as green. Light haze only (roughness 0.18 perturbs
+                    // the entry normal): heavier frost scattered the
+                    // refraction into a diffuse-looking ball.
                     albedo: [0.06, 0.55, 0.14],
                     emission: 0.0,
-                    transmission: 0.88,
+                    transmission: 0.95,
                     ior: 1.42,
                     metallic: 0.0,
-                    roughness: 0.45,
+                    roughness: 0.18,
                     absorption: [2.2, 0.02, 0.80],
                     // The mass density is physical; the optical density is the
                     // multiplier that makes the body a green filter. Zero here
@@ -735,7 +739,7 @@ impl Scene {
             });
         }
         spheres.push(Sphere {
-            center: [0.0, 4.55, 11.5],
+            center: [1.0, 4.8, 20.0],
             radius: 0.16,
             material: PhysicalMaterial {
                 albedo: spot.color,
@@ -2668,8 +2672,8 @@ impl Scene {
         let mut capsules = self.posts.clone();
         // The pendant bulb hangs from the ceiling on its cord, not in mid-air.
         capsules.push(Capsule::new(
-            [0.0, 5.0, 11.5],
-            [0.0, 4.71, 11.5],
+            [1.0, 5.0, 20.0],
+            [1.0, 4.86, 20.0],
             0.012,
             [0.05, 0.05, 0.05],
             0.0,

@@ -171,8 +171,9 @@ is the projectile law in the product path, replacing kinematic arrows.
   derivation for future GPU-resident consumers. Receiver caustics now
   join observed surfaces as field-dynamic light (the observed early
   return previously discarded the field term there); the demo range's
-  green sphere is hazy glass on the same record (transmission 0.88,
-  roughness 0.45) with its caustic chart received on the floor.
+  green sphere is lightly frosted glass on the same record
+  (transmission 0.95, roughness 0.18), backlit by the spot behind it so
+  its caustic pool lands on the open floor in front of the stand.
 - **P5 steps 1–3:** the camera orientation motor is uploaded live (16 PGA
   blades in the camera uniform) and derived in-shader by sandwich at every
   basis site — primary rays, world→camera transforms, billboard offsets,

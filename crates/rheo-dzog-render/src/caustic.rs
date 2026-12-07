@@ -1412,6 +1412,60 @@ mod tests {
     }
 
     #[test]
+    fn lens_chart_behind_ball_spot_has_energy() {
+        // The demo3d showcase geometry: spot behind/above the ball aimed
+        // through it, receiver on the open floor in front. The chart must
+        // bake a lit footprint inside its bounds at the shipped intensity.
+        let chart = RefractiveChart::from_lens(
+            0.0,
+            [1.0, 2.3, 17.4],
+            0.7,
+            1.42,
+            [2.2, 0.02, 0.80],
+            1.4,
+            [1.0, 4.9, 20.0],
+            0.40,
+            [1.0, 0.85, 0.65],
+            200.0,
+        );
+        let mut lit = 0usize;
+        let mut peak = [0.0f32; 3];
+        for c in &chart.caustic {
+            if c[0] + c[1] + c[2] > 1.0e-6 {
+                lit += 1;
+            }
+            for axis in 0..3 {
+                peak[axis] = peak[axis].max(c[axis]);
+            }
+        }
+        let fine = chart.refine();
+        let (fine_lit, fine_peak, fine_bounds) = match &fine {
+            Some(f) => (
+                f.caustic
+                    .iter()
+                    .filter(|c| c[0] + c[1] + c[2] > 1.0e-6)
+                    .count(),
+                f.caustic.iter().copied().fold([0.0f32; 3], |a, b| [
+                    a[0].max(b[0]),
+                    a[1].max(b[1]),
+                    a[2].max(b[2]),
+                ]),
+                Some((f.min, f.max)),
+            ),
+            None => (0, [0.0; 3], None),
+        };
+        println!(
+            "behind-ball lens chart: bounds {:?}..{:?} lit {lit} peak {peak:?} fine_lit {fine_lit} fine_peak {fine_peak:?} fine_bounds {fine_bounds:?}",
+            chart.min, chart.max
+        );
+        assert!(lit > 0, "the behind-ball lens chart baked no caustic");
+        assert!(
+            fine.is_none() || fine_lit > 0,
+            "the fine lens chart baked no caustic (it shadows the coarse chart in selection)"
+        );
+    }
+
+    #[test]
     fn lens_caustic_footprint_is_inside_its_chart() {
         let chart = lens_chart(1.70);
         let mut lit = 0usize;
