@@ -129,12 +129,14 @@ is the projectile law in the product path, replacing kinematic arrows.
   (key cost exceeds hit savings while cloth moves), and a representation
   change would break pixel parity — its deletion awaits the GPU density
   path proper.
-- **P5 step 1:** the camera orientation motor is uploaded live (16 PGA
-  blades in the camera uniform) and primary rays are derived from it by
-  sandwich in-shader, with the baked basis as fallback. Pinned by tests
-  (basis mapping, blade-Rodrigues ≡ sandwich, rebase invariance) and
-  bit-identical output A/B; no frame-time regression measured.
-- **Open:** P1c, P2 provider, P4 GPU density dynamics, P5 step 2
+- **P5 steps 1–2:** the camera orientation motor is uploaded live (16 PGA
+  blades in the camera uniform) and derived in-shader by sandwich at every
+  basis site — primary rays, world→camera transforms, billboard offsets —
+  with the baked basis as fallback behind one switch. Pinned by tests
+  (basis mapping, blade-Rodrigues ≡ sandwich and inverse, rebase
+  invariance); bot frames bit-identical A/B, fixture within one pixel,
+  no frame-time regression measured.
+- **Open:** P1c, P2 provider, P4 GPU density dynamics, P5 step 3
   (motor-native pages/rebase in-shader), P6 wholes, P7 production gate.
 
 ### What v3 is not

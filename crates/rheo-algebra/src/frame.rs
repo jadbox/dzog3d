@@ -308,6 +308,62 @@ mod tests {
         }
     }
 
+    /// The WGSL `motor_rotate_inverse` formula (`b` negated in the cross
+    /// term): pinned to `reverse().sandwich` like the forward formula.
+    fn rotate_inverse_from_blades(blades: &[f32; crate::pga::PGA_BLADES], v: [f32; 3]) -> [f32; 3] {
+        use crate::pga::{P_E12, P_E13, P_E23, P_S};
+        let c = blades[P_S];
+        let b = [blades[P_E23], -blades[P_E13], blades[P_E12]];
+        let cross = [
+            b[1] * v[2] - b[2] * v[1],
+            b[2] * v[0] - b[0] * v[2],
+            b[0] * v[1] - b[1] * v[0],
+        ];
+        let dot = b[0] * v[0] + b[1] * v[1] + b[2] * v[2];
+        let k = 2.0 * c * c - 1.0;
+        [
+            k * v[0] + 2.0 * c * cross[0] + 2.0 * dot * b[0],
+            k * v[1] + 2.0 * c * cross[1] + 2.0 * dot * b[1],
+            k * v[2] + 2.0 * c * cross[2] + 2.0 * dot * b[2],
+        ]
+    }
+
+    #[test]
+    fn rotor_blade_inverse_matches_reverse_sandwich() {
+        let motors = [
+            Pga3::rotor([1.0, 0.0, 0.0], 0.4).unwrap(),
+            Pga3::rotor([0.36, 0.48, 0.8], -1.7).unwrap(),
+            FieldFrame::look_motor(0.7, -0.2).unwrap(),
+            FieldFrame::look_motor(-2.4, 0.9).unwrap(),
+        ];
+        for motor in motors {
+            let inverse = motor.reverse();
+            for v in [[1.0, 0.0, 0.0], [0.3, -0.7, 1.4], [-2.0, 0.5, 0.25]] {
+                let point = Pga3::basis(P_E1, v[0])
+                    + Pga3::basis(P_E2, v[1])
+                    + Pga3::basis(P_E3, v[2]);
+                let rotated = inverse.sandwich(&point);
+                let expected = [
+                    rotated.blades[P_E1],
+                    rotated.blades[P_E2],
+                    rotated.blades[P_E3],
+                ];
+                let got = rotate_inverse_from_blades(&motor.blades, v);
+                for axis in 0..3 {
+                    assert!(
+                        (got[axis] - expected[axis]).abs() < 1.0e-5,
+                        "axis {axis}: inverse rodrigues {got:?} sandwich {expected:?} v {v:?}"
+                    );
+                }
+                // Forward then inverse is the identity on vectors.
+                let back = rotate_inverse_from_blades(&motor.blades, rotate_from_blades(&motor.blades, v));
+                for axis in 0..3 {
+                    assert!((back[axis] - v[axis]).abs() < 1.0e-5, "roundtrip {back:?} vs {v:?}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn rebase_preserves_world_points() {
         let mut frame =

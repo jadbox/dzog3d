@@ -68,6 +68,56 @@ fn motor_rotate(v: vec3<f32>) -> vec3<f32> {
     return k * v - 2.0 * c * cross(b, v) + 2.0 * dot(b, v) * b;
 }
 
+fn motor_enabled() -> bool {
+    return camera.motor_params.x > 0.5;
+}
+
+/// Inverse rotor sandwich `R~ v R` (blades negated in the cross term).
+/// Pinned to `Pga3::reverse().sandwich` by the rheo-algebra blade test.
+fn motor_rotate_inverse(v: vec3<f32>) -> vec3<f32> {
+    let c = camera.motor0.x;
+    let b = vec3<f32>(camera.motor2.z, -camera.motor2.y, camera.motor2.x);
+    let k = 2.0 * c * c - 1.0;
+    return k * v + 2.0 * c * cross(b, v) + 2.0 * dot(b, v) * b;
+}
+
+/// Primary ray direction for an NDC point: motor-derived when enabled,
+/// baked basis otherwise (A/B fallback, identical math).
+fn cam_ray_dir(ndc: vec2<f32>) -> vec3<f32> {
+    if (!motor_enabled()) {
+        return normalize(
+            camera.forward_tan.xyz
+                + camera.right_aspect.xyz * (ndc.x * camera.right_aspect.w * camera.forward_tan.w)
+                + camera.up_pad.xyz * (ndc.y * camera.forward_tan.w),
+        );
+    }
+    return normalize(motor_rotate(vec3<f32>(
+        ndc.x * camera.right_aspect.w * camera.forward_tan.w,
+        ndc.y * camera.forward_tan.w,
+        1.0,
+    )));
+}
+
+/// World-relative vector -> camera axes (right, up, forward).
+fn world_to_cam(rel: vec3<f32>) -> vec3<f32> {
+    if (!motor_enabled()) {
+        return vec3<f32>(
+            dot(rel, camera.right_aspect.xyz),
+            dot(rel, camera.up_pad.xyz),
+            dot(rel, camera.forward_tan.xyz),
+        );
+    }
+    return motor_rotate_inverse(rel);
+}
+
+/// Camera-axis vector -> world direction.
+fn cam_to_world(v: vec3<f32>) -> vec3<f32> {
+    if (!motor_enabled()) {
+        return camera.right_aspect.xyz * v.x + camera.up_pad.xyz * v.y + camera.forward_tan.xyz * v.z;
+    }
+    return motor_rotate(v);
+}
+
 struct ObservedTri {
     p0: vec4<f32>,       // xyz, water
     p1: vec4<f32>,       // xyz, sky
@@ -5769,17 +5819,7 @@ fn fs(@builtin(position) frag: vec4<f32>) -> FsOut {
         (frag.x + camera.position_time.w) / res.x * 2.0 - 1.0,
         1.0 - (frag.y + camera.optics_min.w) / res.y * 2.0,
     );
-    let basis_dir = normalize(
-        camera.forward_tan.xyz
-            + camera.right_aspect.xyz * (ndc.x * camera.right_aspect.w * camera.forward_tan.w)
-            + camera.up_pad.xyz * (ndc.y * camera.forward_tan.w),
-    );
-    let motor_dir = normalize(motor_rotate(vec3<f32>(
-        ndc.x * camera.right_aspect.w * camera.forward_tan.w,
-        ndc.y * camera.forward_tan.w,
-        1.0,
-    )));
-    let dir = select(basis_dir, motor_dir, camera.motor_params.x > 0.5);
+    let dir = cam_ray_dir(ndc);
     let ro = camera.position_time.xyz;
     var hit = trace(ro, dir);
     return shade_hit(ro, dir, hit);
@@ -5792,17 +5832,7 @@ fn fs_base(@builtin(position) frag: vec4<f32>) -> FsOut {
         (frag.x + camera.position_time.w) / res.x * 2.0 - 1.0,
         1.0 - (frag.y + camera.optics_min.w) / res.y * 2.0,
     );
-    let basis_dir = normalize(
-        camera.forward_tan.xyz
-            + camera.right_aspect.xyz * (ndc.x * camera.right_aspect.w * camera.forward_tan.w)
-            + camera.up_pad.xyz * (ndc.y * camera.forward_tan.w),
-    );
-    let motor_dir = normalize(motor_rotate(vec3<f32>(
-        ndc.x * camera.right_aspect.w * camera.forward_tan.w,
-        ndc.y * camera.forward_tan.w,
-        1.0,
-    )));
-    let dir = select(basis_dir, motor_dir, camera.motor_params.x > 0.5);
+    let dir = cam_ray_dir(ndc);
     let ro = camera.position_time.xyz;
     var hit = trace(ro, dir);
 
@@ -5999,11 +6029,7 @@ fn fs_trace(@builtin(position) frag: vec4<f32>) -> FsOut {
         (frag.x + camera.position_time.w) / res.x * 2.0 - 1.0,
         1.0 - (frag.y + camera.optics_min.w) / res.y * 2.0,
     );
-    let dir = normalize(
-        camera.forward_tan.xyz
-            + camera.right_aspect.xyz * (ndc.x * camera.right_aspect.w * camera.forward_tan.w)
-            + camera.up_pad.xyz * (ndc.y * camera.forward_tan.w),
-    );
+    let dir = cam_ray_dir(ndc);
     let hit = trace(camera.position_time.xyz, dir);
     let color = select(vec3<f32>(0.0), hit.p, hit.valid);
     return FsOut(vec4<f32>(color, 1.0), vec4<u32>(0u));
@@ -6020,11 +6046,7 @@ fn vs_observed(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32
         p = tri.p2.xyz;
     }
     let rel = p - camera.position_time.xyz;
-    let view = vec3<f32>(
-        dot(rel, camera.right_aspect.xyz),
-        dot(rel, camera.up_pad.xyz),
-        dot(rel, camera.forward_tan.xyz),
-    );
+    let view = world_to_cam(rel);
     let near = 0.05;
     let far = 100.0;
     return vec4<f32>(
@@ -6062,11 +6084,7 @@ fn vs_observed_gbuffer(@builtin(vertex_index) index: u32) -> ObservedVaryings {
         p = tri.p2.xyz;
     }
     let rel = p - camera.position_time.xyz;
-    let view = vec3<f32>(
-        dot(rel, camera.right_aspect.xyz),
-        dot(rel, camera.up_pad.xyz),
-        dot(rel, camera.forward_tan.xyz),
-    );
+    let view = world_to_cam(rel);
     let near = 0.05;
     let far = 100.0;
     // The raster and the primary ray share one subpixel jitter, so a still-frame
@@ -6158,7 +6176,7 @@ const SECTION_TIE_BIAS: f32 = 0.0;
 /// behind it.
 fn window_depth(p: vec3<f32>) -> f32 {
     let rel = p - camera.position_time.xyz;
-    let z = dot(rel, camera.forward_tan.xyz);
+    let z = world_to_cam(rel).z;
     let near = 0.05;
     let far = 100.0;
     let depth = ((far + near) / (far - near) * z - 2.0 * far * near / (far - near)) / z;
@@ -6202,15 +6220,9 @@ fn vs_capsule_gbuffer(@builtin(vertex_index) index: u32) -> CapsuleVaryings {
         vec2<f32>(1.0, 1.0),
     );
     let off = offsets[corner];
-    let p = center
-        + camera.right_aspect.xyz * off.x * radius
-        + camera.up_pad.xyz * off.y * radius;
+    let p = center + cam_to_world(vec3<f32>(off.x * radius, off.y * radius, 0.0));
     let rel = p - camera.position_time.xyz;
-    let view = vec3<f32>(
-        dot(rel, camera.right_aspect.xyz),
-        dot(rel, camera.up_pad.xyz),
-        dot(rel, camera.forward_tan.xyz),
-    );
+    let view = world_to_cam(rel);
     // The billboard sits on the near plane so early depth never rejects it; the
     // fragment's analytic boundary depth is the one that participates.
     return CapsuleVaryings(
@@ -6233,11 +6245,7 @@ struct ImplicitVisOut {
 fn fs_capsule_depth(in: CapsuleVaryings) -> ImplicitVisOut {
     let res = camera.resolution.xy;
     let ndc = vec2<f32>(in.clip.x / res.x * 2.0 - 1.0, 1.0 - in.clip.y / res.y * 2.0);
-    let dir = normalize(
-        camera.forward_tan.xyz
-            + camera.right_aspect.xyz * (ndc.x * camera.right_aspect.w * camera.forward_tan.w)
-            + camera.up_pad.xyz * (ndc.y * camera.forward_tan.w),
-    );
+    let dir = cam_ray_dir(ndc);
     var cap = capsules[in.capsule_index];
     if (cap.form.x < 0.0) {
         discard;
@@ -6265,11 +6273,7 @@ fn fs_capsule_depth(in: CapsuleVaryings) -> ImplicitVisOut {
 fn fs_sphere_depth(in: SphereVaryings) -> ImplicitVisOut {
     let res = camera.resolution.xy;
     let ndc = vec2<f32>(in.clip.x / res.x * 2.0 - 1.0, 1.0 - in.clip.y / res.y * 2.0);
-    let dir = normalize(
-        camera.forward_tan.xyz
-            + camera.right_aspect.xyz * (ndc.x * camera.right_aspect.w * camera.forward_tan.w)
-            + camera.up_pad.xyz * (ndc.y * camera.forward_tan.w),
-    );
+    let dir = cam_ray_dir(ndc);
     let ro = camera.position_time.xyz;
     let t = sphere_entry(ro, dir, 1.0e4, spheres[in.sphere_index]);
     if (t <= 0.0) {
@@ -6306,11 +6310,7 @@ fn primary_ray(frag: vec4<f32>) -> PrimaryRay {
         (frag.x + camera.position_time.w) / res.x * 2.0 - 1.0,
         1.0 - (frag.y + camera.optics_min.w) / res.y * 2.0,
     );
-    let dir = normalize(
-        camera.forward_tan.xyz
-            + camera.right_aspect.xyz * (ndc.x * camera.right_aspect.w * camera.forward_tan.w)
-            + camera.up_pad.xyz * (ndc.y * camera.forward_tan.w),
-    );
+    let dir = cam_ray_dir(ndc);
     let ro = camera.position_time.xyz;
     let id = read_visibility(vec2<u32>(frag.xy));
     var hit = empty_hit(1.0e4);
@@ -6332,11 +6332,7 @@ fn mask_ray(frag: vec4<f32>) -> Hit {
         (frag.x + camera.position_time.w) / res.x * 2.0 - 1.0,
         1.0 - (frag.y + camera.optics_min.w) / res.y * 2.0,
     );
-    let dir = normalize(
-        camera.forward_tan.xyz
-            + camera.right_aspect.xyz * (ndc.x * camera.right_aspect.w * camera.forward_tan.w)
-            + camera.up_pad.xyz * (ndc.y * camera.forward_tan.w),
-    );
+    let dir = cam_ray_dir(ndc);
     let ro = camera.position_time.xyz;
     let id = read_visibility(vec2<u32>(frag.xy));
     var hit = empty_hit(1.0e4);
@@ -6454,15 +6450,9 @@ fn vs_sphere_gbuffer(@builtin(vertex_index) index: u32) -> SphereVaryings {
         vec2<f32>(1.0, 1.0),
     );
     let off = offsets[corner];
-    let p = sphere.center_radius.xyz
-        + camera.right_aspect.xyz * off.x * radius
-        + camera.up_pad.xyz * off.y * radius;
+    let p = sphere.center_radius.xyz + cam_to_world(vec3<f32>(off.x * radius, off.y * radius, 0.0));
     let rel = p - camera.position_time.xyz;
-    let view = vec3<f32>(
-        dot(rel, camera.right_aspect.xyz),
-        dot(rel, camera.up_pad.xyz),
-        dot(rel, camera.forward_tan.xyz),
-    );
+    let view = world_to_cam(rel);
     let near = 0.05;
     let far = 100.0;
     return SphereVaryings(
