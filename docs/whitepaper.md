@@ -116,8 +116,8 @@ is the projectile law in the product path, replacing kinematic arrows.
   GPU brick (CPU relax cost).
 - **P2:** the follower law reads any potential slice (geodesic distance is
   the S = distance case); amplitude/monotone invariance measured
-  (falsifier #14); the mission agent steers through the generalized law.
-  A wavefront-phase provider is the open slice.
+  (falsifier #14); the mission agent steers through the generalized law,
+  and a wavefront-phase provider now supplies S through the same seam.
 - **P3:** one strike law for cloth/wood/ceiling/brick shells (strain →
   contact → optional breach → support release). Brick’s pack-residency
   clearing remains, a residency difference, not a target-kind branch.
@@ -154,7 +154,12 @@ is the projectile law in the product path, replacing kinematic arrows.
   ~1.4 ms avg at silhouette 0.05 but changes 5,797 bot pixels (max Δ112)
   — not landed pending a visual acceptance decision; the exact ray
   remains the default.
-- **Open:** P1c, P2 provider, P4 GPU density dynamics, P5 step 3
+- **P2 wavefront provider:** `NavField::wavefront_phase` supplies S = k·T,
+  the eikonal phase of an outgoing wavefront from the goal, propagated
+  over walkable columns only; the follower over it routes identically
+  (wavenumber-invariant). Product agents still consume the geodesic
+  slice by default — the provider is the seam a GPE wavefront fills.
+- **Open:** P1c, P4 GPU density dynamics, P5 step 3
   (motor-native pages/rebase in-shader), P7 shadow-path optimization.
 
 ### What v3 is not

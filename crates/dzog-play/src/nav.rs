@@ -309,6 +309,52 @@ impl NavField {
         &self.distance
     }
 
+    /// Wavefront phase potential for a goal: the phase an outgoing
+    /// wavefront from the goal carries, `S = k·T`, where T is arrival time
+    /// over the walkable columns at unit wave speed — the eikonal limit of
+    /// a pilot wavefront (`|∇S| = k` along rays). The front travels the
+    /// support only: BFS expands solely through columns carrying a surface
+    /// node, never through solid. Any `k > 0` gives the same follower
+    /// directions (order only, falsifier #14); unreachable columns keep
+    /// infinite phase. `None` for a non-positive/non-finite `k` or a goal
+    /// whose column carries no surface node.
+    pub fn wavefront_phase(&self, goal: [f32; 3], k: f32) -> Option<Vec<f32>> {
+        if !k.is_finite() || k <= 0.0 {
+            return None;
+        }
+        let goal_column = self.column(goal);
+        if self.columns[goal_column].is_empty() {
+            return None;
+        }
+        let mut arrival = vec![f32::INFINITY; self.width * self.height];
+        let mut queue = std::collections::VecDeque::new();
+        arrival[goal_column] = 0.0;
+        queue.push_back(goal_column);
+        while let Some(column) = queue.pop_front() {
+            let ix = (column % self.width) as i32;
+            let iz = (column / self.width) as i32;
+            for (dx, dz) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                let nx = ix + dx;
+                let nz = iz + dz;
+                if nx < 0 || nz < 0 || nx >= self.width as i32 || nz >= self.height as i32 {
+                    continue;
+                }
+                let next = nz as usize * self.width + nx as usize;
+                if self.columns[next].is_empty() || arrival[next].is_finite() {
+                    continue;
+                }
+                arrival[next] = arrival[column] + CELL;
+                queue.push_back(next);
+            }
+        }
+        Some(
+            self.nodes
+                .iter()
+                .map(|node| k * arrival[node.column])
+                .collect(),
+        )
+    }
+
     /// The follower law over any potential `S` on this field's nodes: descent
     /// to the lowest neighbouring surface node. The geodesic distance is the
     /// special case S = distance; a phase potential supplies the same slice
@@ -923,6 +969,58 @@ mod tests {
             (point[0] - 5.5).hypot(point[2] - 3.0) < 0.5,
             "scaled follower never reached the goal: {point:?}"
         );
+    }
+
+    #[test]
+    fn wavefront_phase_routes_the_follower_through_the_doorway() {
+        // V3 P2: the follower law over a wavefront-supplied phase potential
+        // (not the geodesic slice) still routes through the doorway, is
+        // wavenumber-invariant, and refuses a goal inside solid.
+        let panels = [
+            wall([2.0, 0.0, 0.0], [2.2, 2.0, 2.5]),
+            wall([2.0, 0.0, 3.5], [2.2, 2.0, 6.0]),
+        ];
+        let field = NavField::new(
+            [0.0, 0.0, 0.0],
+            [6.0, 2.0, 6.0],
+            &panels,
+            [5.5, 0.0, 3.0],
+            0.28,
+            0.35,
+        )
+        .unwrap();
+        let phase = field.wavefront_phase([5.5, 0.0, 3.0], 2.0).unwrap();
+        let phase_low = field.wavefront_phase([5.5, 0.0, 3.0], 0.5).unwrap();
+        let phase_high = field.wavefront_phase([5.5, 0.0, 3.0], 7.0).unwrap();
+        assert!(field.wavefront_phase([2.1, 0.0, 1.0], 2.0).is_none());
+        assert!(field.wavefront_phase([5.5, 0.0, 3.0], 0.0).is_none());
+        for x in [0.5, 1.5, 2.1, 3.0, 5.0] {
+            for z in [1.0, 3.0, 5.0] {
+                let point = [x, 0.0, z];
+                assert_eq!(
+                    field.direction_from(point, &phase_low),
+                    field.direction_from(point, &phase_high),
+                    "wavenumber changed direction at {point:?}"
+                );
+            }
+        }
+        let mut point: [f32; 3] = [0.5, 0.0, 3.0];
+        let mut passed = false;
+        for _ in 0..600 {
+            if (point[0] - 5.5).hypot(point[2] - 3.0) < 0.3 {
+                break;
+            }
+            let Some(dir) = field.direction_from(point, &phase) else {
+                break;
+            };
+            point[0] += dir[0] * 0.10;
+            point[2] += dir[2] * 0.10;
+            if (point[0] - 2.1).abs() < 0.3 && (2.5..=3.5).contains(&point[2]) {
+                passed = true;
+            }
+        }
+        assert!(passed, "wavefront follower never crossed: {point:?}");
+        assert!((point[0] - 5.5).hypot(point[2] - 3.0) < 0.5, "{point:?}");
     }
 
     #[test]
