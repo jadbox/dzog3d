@@ -11518,8 +11518,23 @@ impl RoomRenderer {
 
     /// Use the G-buffer raster + deferred `shade_hit` path. The product path
     /// stays merged until the deferred image and p95 are verified.
-    pub fn set_deferred(&mut self, deferred: bool) {
+    ///
+    /// Turning deferred off selects the merged pipeline, which only a
+    /// diagnostic/full renderer builds; refusing here beats panicking at
+    /// draw time on a product renderer that never built it.
+    pub fn set_deferred(&mut self, deferred: bool) -> Result<(), String> {
+        if !deferred
+            && self.pipeline.is_none()
+            && !(self.base_only && self.base_pipeline.is_some())
+            && !(self.trace_only && self.trace_pipeline.is_some())
+        {
+            return Err(
+                "merged pipeline not built by this renderer (construct a diagnostic/full renderer)"
+                    .into(),
+            );
+        }
         self.deferred = deferred;
+        Ok(())
     }
 
     /// Upload the v2 Field–Region Complex as three read-only storage buffers.

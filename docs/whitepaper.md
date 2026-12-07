@@ -141,8 +141,15 @@ is the projectile law in the product path, replacing kinematic arrows.
   descent law, formation measured as settlement into nodal valleys
   (empty field exact; with obstacle, settled outside it, zero intrusions).
   Amplitude scaling changes no basin (falsifier #15 companion).
+- **P7 step 1 (measured, gate open):** production bench at native 1080p —
+  avg ~12.3 ms passes throughput, p95 ~19–20 ms fails the 16.7 ms gate.
+  Ablation: structural shadows dominate (~3.8 ms avg); GI, caustics and
+  the field term measure ≈0; shadow-strata count is minor. Internal
+  scale 0.85 passes (the dynamic-res lever, not the gate). Also landed:
+  the deferred-off toggle on a product renderer no longer panics (named
+  refusal when the merged pipeline was never built).
 - **Open:** P1c, P2 provider, P4 GPU density dynamics, P5 step 3
-  (motor-native pages/rebase in-shader), P7 production gate.
+  (motor-native pages/rebase in-shader), P7 shadow-path optimization.
 
 ### What v3 is not
 

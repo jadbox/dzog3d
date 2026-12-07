@@ -1425,7 +1425,7 @@ fn run_bench() -> Result<(), String> {
     let width = (output_width as f32 * bench_scale).round() as u32;
     let height = (output_height as f32 * bench_scale).round() as u32;
     if let Ok(value) = std::env::var("DEMO3D_DEFERRED") {
-        renderer.set_deferred(value != "0");
+        renderer.set_deferred(value != "0")?;
     }
     if std::env::var("NO_FIELD_SHADOW").is_ok() {
         renderer.set_shadow_field(false);
@@ -2830,7 +2830,7 @@ fn run_e1() -> Result<(), String> {
     // The e1 reference frame is the merged trace path, which is no longer the
     // product default; ask for it explicitly or the split compares deferred to
     // itself.
-    merged_renderer.set_deferred(false);
+    merged_renderer.set_deferred(false)?;
     merged_renderer.update_with_frame(&queue, &room, &frame.field)?;
     for _ in 0..10 {
         render_image(&device, &queue, &mut merged_renderer, &room, width, height)?;
@@ -2853,7 +2853,7 @@ fn run_e1() -> Result<(), String> {
         SCATTER_DIMS,
         LOCAL_SCATTER_DIMS,
     )?;
-    deferred_renderer.set_deferred(true);
+    deferred_renderer.set_deferred(true)?;
     deferred_renderer.update_with_frame(&queue, &room, &frame.field)?;
     for _ in 0..10 {
         render_image(
@@ -2890,7 +2890,7 @@ fn run_e1() -> Result<(), String> {
             SCATTER_DIMS,
             LOCAL_SCATTER_DIMS,
         )?;
-        dbg_renderer.set_deferred(true);
+        dbg_renderer.set_deferred(true)?;
         dbg_renderer.set_debug_gbuffer(true);
         dbg_renderer.update_with_frame(&queue, &room, &frame.field)?;
         for _ in 0..5 {
@@ -3104,7 +3104,7 @@ fn partition_measure(
     )?;
     renderer.set_base_only(base_only);
     renderer.set_trace_only(trace_only);
-    renderer.set_deferred(deferred);
+    renderer.set_deferred(deferred)?;
     renderer.update_with_frame(queue, room, field)?;
     // The GPU idles downclocked between runs; a longer warmup lets the clock
     // settle so p95 measures the frame, not the power state.
