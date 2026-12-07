@@ -1545,14 +1545,91 @@ fn run_bench() -> Result<(), String> {
     )
     .map_err(|error| format!("png: {error}"))?;
     let frames = 120u32;
+    // GPU timestamps around each streamed frame: per-frame GPU cost with the
+    // queue saturated, separated from the poll-per-frame latency below.
+    let query_set = device
+        .features()
+        .contains(
+            wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS,
+        )
+        .then(|| {
+            device.create_query_set(&wgpu::QuerySetDescriptor {
+                label: Some("bench frame timestamps"),
+                ty: wgpu::QueryType::Timestamp,
+                count: frames * 2,
+            })
+        });
+    // wgpu 30 writes timestamps from a command encoder, not the queue: one
+    // tiny submission bracketing each render submission, GPU-ordered.
+    let mut stamp = |index: u32| {
+        if let Some(qs) = &query_set {
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("bench timestamp"),
+            });
+            encoder.write_timestamp(qs, index);
+            queue.submit(Some(encoder.finish()));
+        }
+    };
     let start = Instant::now();
-    for _ in 0..frames {
+    for index in 0..frames {
+        stamp(2 * index);
         renderer.render(&device, &queue, &view, width, height, &room)?;
+        stamp(2 * index + 1);
     }
     device
         .poll(wgpu::PollType::wait_indefinitely())
         .map_err(|error| format!("GPU poll failed: {error}"))?;
     let ms = start.elapsed().as_secs_f64() * 1000.0 / f64::from(frames);
+    if let Some(qs) = &query_set {
+        let bytes = u64::from(frames * 2) * 8;
+        let resolve = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("bench timestamps resolve"),
+            size: bytes,
+            usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("bench timestamps staging"),
+            size: bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("bench timestamps resolve"),
+        });
+        encoder.resolve_query_set(qs, 0..frames * 2, &resolve, 0);
+        encoder.copy_buffer_to_buffer(&resolve, 0, &staging, 0, bytes);
+        queue.submit(Some(encoder.finish()));
+        staging.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| format!("GPU poll failed: {error}"))?;
+        let period = f64::from(queue.get_timestamp_period());
+        let mut durations = Vec::with_capacity(frames as usize);
+        {
+            let mapped = staging
+                .slice(..)
+                .get_mapped_range()
+                .map_err(|error| format!("GPU map failed: {error}"))?;
+            for index in 0..frames as usize {
+                let start_tick =
+                    u64::from_le_bytes(mapped[index * 16..index * 16 + 8].try_into().unwrap());
+                let end_tick =
+                    u64::from_le_bytes(mapped[index * 16 + 8..index * 16 + 16].try_into().unwrap());
+                durations.push(end_tick.wrapping_sub(start_tick) as f64 * period / 1.0e6);
+            }
+        }
+        staging.unmap();
+        durations.sort_by(f64::total_cmp);
+        let at = |q: f64| durations[(((durations.len() - 1) as f64 * q).round() as usize)];
+        println!(
+            "demo3d bench gpu: streamed frame gpu-time p50 {:.2} p95 {:.2} max {:.2} ms (timestamp period {:.3} ns)",
+            at(0.50),
+            at(0.95),
+            durations[durations.len() - 1],
+            period
+        );
+    }
     let mut samples = Vec::with_capacity(60);
     for _ in 0..60 {
         let frame_start = Instant::now();

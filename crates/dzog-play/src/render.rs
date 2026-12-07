@@ -16,9 +16,18 @@ pub fn headless_device() -> Result<(wgpu::Device, wgpu::Queue), String> {
     // adapter for the limits it actually reports rather than the downlevel
     // default, which caps a fragment stage at 16 sampled textures.
     let limits = adapter.limits();
+    // Timestamp queries where the adapter offers them: bench instruments
+    // separate GPU frame cost from CPU poll latency with these.
+    let stamp_features =
+        wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
+    let features = if adapter.features().contains(stamp_features) {
+        stamp_features
+    } else {
+        wgpu::Features::empty()
+    };
     pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("dzog headless"),
-        required_features: wgpu::Features::empty(),
+        required_features: features,
         required_limits: limits,
         experimental_features: wgpu::ExperimentalFeatures::disabled(),
         memory_hints: wgpu::MemoryHints::Performance,

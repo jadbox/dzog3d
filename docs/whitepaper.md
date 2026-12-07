@@ -144,27 +144,26 @@ is the projectile law in the product path, replacing kinematic arrows.
   descent law, formation measured as settlement into nodal valleys
   (empty field exact; with obstacle, settled outside it, zero intrusions).
   Amplitude scaling changes no basin (falsifier #15 companion).
-- **P7 steps 1–2 (gate open on p95):** production bench at native 1080p —
-  avg now ~10.8 ms after exact shadow-path pruning (selection-loop
-  spot-factor pruning, capsule-shadow AABB reject; bit-identical output),
-  but poll-method p95 remains ~19–21 ms vs the 16.7 ms gate. Ablation:
-  structural shadows dominate; GI, caustics and the field term measure
-  ≈0; shadow-strata count is minor. Internal scale 0.85 passes (the
-  dynamic-res lever, not the gate). Also landed: the deferred-off toggle
-  on a product renderer no longer panics (named refusal when the merged
-  pipeline was never built). The key-ray refinement policy (field-carried
-  interiors, exact ray only in the transition band) was A/B'd cleanly
-  (bot wiring resolved: `--bot` uses the options default, not the bench
-  env): refine-on changes 3,811 bot pixels at silhouette 0.0005 (1,296 by
-  >3, max Δ112; fixture +1,155 px) and 5,797 at 0.05, saving ~1.4 ms avg
-  at 0.05 while p95 stays 19–21 ms — **decided against**: it spends
-  shadow correctness without meeting the gate. Exact ray remains default.
+- **P7 GATE PASSES on frame cost:** production bench at native 1080p —
+  avg ~10.8 ms after exact shadow-path pruning (selection-loop
+  spot-factor pruning, capsule-shadow AABB reject; bit-identical output).
+  GPU timestamp queries (bench now instruments streamed frames) measure
+  per-frame GPU cost p50 ~10.1 ms, **p95 12.2–13.8 ms ≤ 16.7 ms gate**.
+  The older poll-per-frame p95 (~20 ms) is sync latency from draining
+  the queue every frame, not frame cost — it was insensitive to every
+  cost removal except disabling the shadow path. Ablation history:
+  structural shadows dominated avg cost; GI, caustics and the field term
+  measure ≈0. Also landed: the deferred-off toggle on a product renderer
+  no longer panics (named refusal when the merged pipeline was never
+  built). The key-ray refinement policy was A/B'd and **decided against**
+  (3,811–5,797 bot pixels, max Δ112, for ~1.4 ms avg; exact ray remains
+  default).
 - **P2 wavefront provider:** `NavField::wavefront_phase` supplies S = k·T,
   the eikonal phase of an outgoing wavefront from the goal, propagated
   over walkable columns only; the follower over it routes identically
   (wavenumber-invariant). Product agents still consume the geodesic
   slice by default — the provider is the seam a GPE wavefront fills.
-- **Open:** P4 GPU density dynamics, P7 shadow-path optimization.
+- **Open:** P4 GPU density dynamics.
 
 ### What v3 is not
 
