@@ -42,7 +42,7 @@ Visual:  --film, --outdoor, --horizon, --look [--performance] [--native],
          --charts, --display, --taa, --material, --wear, --realism, --cannon-brick, --living, --legible
 Physics: --wood, --cloth [--heavy], --banner, --cannon, --wall, --breach,
          --wind, --gust, --water-close, --waterfall, --soliton, --swarm, --rebase,
-         --glass-parity, --escorts
+         --glass-parity, --escorts, --density
 Field:   --fixture [--cut] [--fixture-reset], --emitters, --moment,
          --color-bleed, --corner[-gate], --thin-wall[-gi], --two-sided,
          --support, --debris, --holon, --partition, --sequence, --arrows,
@@ -310,6 +310,15 @@ pub fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d escorts: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--density") {
+        return match run_density() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d density: {error}");
                 ExitCode::from(1)
             }
         };
@@ -3726,6 +3735,270 @@ fn run_escorts() -> Result<(), String> {
     )
     .map_err(|error| format!("png: {error}"))?;
     println!("demo3d escorts: PASS (formation rides the leader, flexes around the post) -> out/621_escorts.png");
+    Ok(())
+}
+
+/// Phase 9.1c probe: density-traced cloth vs the triangle path. The torn
+/// demo cloth's anchored coherence + per-sample normals splat onto a grid;
+/// `DensityTrace` marches it on GPU; the probe shades the result with one
+/// lambert term and composites it over the normal render. Reports mean abs
+/// diff inside the density mask — the shading-parity number the wiring
+/// decision (9.1c) turns on. Still: out/622_density_trace.png.
+fn run_density() -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    scene.cloth_shot();
+    for _ in 0..60 {
+        scene.step(1.0 / 120.0)?;
+    }
+    scene.camera.position = [2.75, 2.6, 13.5];
+    scene.aim([2.75, 2.6, 19.2]);
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let (room, frame) = scene.prepare_room()?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    let mut reference = Vec::new();
+    for _ in 0..8 {
+        reference = render_image(&device, &queue, &mut renderer, &room, 960, 540)?;
+    }
+
+    let cloth = scene.cloth();
+    let rho = cloth.coherence(&cloth.clamped_anchors());
+    eprintln!(
+        "demo3d density: held samples {}/{} failed links {}",
+        rho.iter().filter(|v| **v > 0.0).count(),
+        rho.len(),
+        cloth.failed_links()
+    );
+    let (cols, rows) = (cloth.cols, cloth.rows);
+    let sample_normal = |index: usize| -> [f32; 3] {
+        let row = index / cols;
+        let col = index % cols;
+        let left = cloth.positions[row * cols + col.saturating_sub(1)];
+        let right = cloth.positions[row * cols + (col + 1).min(cols - 1)];
+        let down = cloth.positions[row.saturating_sub(1) * cols + col];
+        let up = cloth.positions[(row + 1).min(rows - 1) * cols + col];
+        let dx = [right[0] - left[0], right[1] - left[1], right[2] - left[2]];
+        let dy = [up[0] - down[0], up[1] - down[1], up[2] - down[2]];
+        let n = [
+            dy[1] * dx[2] - dy[2] * dx[1],
+            dy[2] * dx[0] - dy[0] * dx[2],
+            dy[0] * dx[1] - dy[1] * dx[0],
+        ];
+        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1.0e-12);
+        [n[0] / len, n[1] / len, n[2] / len]
+    };
+    // Bounds from held samples only: debris on the floor would inflate
+    // the grid and dilute the held sheet to a handful of cells.
+    let mut lo = [f32::INFINITY; 3];
+    let mut hi = [f32::NEG_INFINITY; 3];
+    for (index, p) in cloth.positions.iter().enumerate() {
+        if rho[index] <= 0.0 {
+            continue;
+        }
+        for axis in 0..3 {
+            lo[axis] = lo[axis].min(p[axis]);
+            hi[axis] = hi[axis].max(p[axis]);
+        }
+    }
+    for axis in 0..3 {
+        lo[axis] -= 0.15;
+        hi[axis] += 0.15;
+    }
+    let (nx, ny, nz) = (96usize, 72usize, 8usize);
+    let cell = [
+        (hi[0] - lo[0]) / nx as f32,
+        (hi[1] - lo[1]) / ny as f32,
+        (hi[2] - lo[2]) / nz as f32,
+    ];
+    let mut grid = vec![0.0f32; nx * ny * nz];
+    let mut grid_n = vec![[0.0f32; 4]; nx * ny * nz];
+    for (index, value) in rho.iter().enumerate() {
+        if *value <= 0.0 {
+            continue;
+        }
+        let p = cloth.positions[index];
+        let n = sample_normal(index);
+        let cell_of = |axis: usize| ((p[axis] - lo[axis]) / cell[axis]).floor() as i32;
+        let (cx, cy, cz) = (cell_of(0), cell_of(1), cell_of(2));
+        for dz in -1..=1 {
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let (qx, qy, qz) = (cx + dx, cy + dy, cz + dz);
+                    if qx >= 0 && qy >= 0 && qz >= 0 && (qx as usize) < nx && (qy as usize) < ny && (qz as usize) < nz {
+                        let idx = qx as usize + nx * (qy as usize + ny * qz as usize);
+                        grid[idx] = grid[idx].max(*value);
+                        for axis in 0..3 {
+                            grid_n[idx][axis] += n[axis] * value;
+                        }
+                        grid_n[idx][3] += value;
+                    }
+                }
+            }
+        }
+    }
+    // Composite by projecting each covered cell's densest point through
+    // the probe camera (perspective-correct splat), shading lambert with
+    // the traced normal. Diff is measured against the triangle render at
+    // the same pixels before overwrite.
+    let trace = rheo_dzog_render::topology::DensityTrace::new(&device);
+    let grid_buf = rheo_dzog_render::topology::upload_density_grid(&device, &grid);
+    let grid_n_flat: Vec<f32> = grid_n.iter().flatten().copied().collect();
+    let grid_n_buf = rheo_dzog_render::topology::upload_density_grid(&device, &grid_n_flat);
+    let mk_buf = |label: &str, bytes: u64| {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: bytes,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        })
+    };
+    let mask_buf = mk_buf("density mask", (nx * ny * 4) as u64);
+    let normals_buf = mk_buf("density normals", (nx * ny * 16) as u64);
+    trace.dispatch(
+        &device,
+        &queue,
+        &grid_buf,
+        &mask_buf,
+        &grid_n_buf,
+        &normals_buf,
+        [nx as u32, ny as u32, nz as u32],
+        0.5,
+    );
+    let read_vec4 = |buffer: &wgpu::Buffer, count: usize| -> Vec<f32> {
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("density readback"),
+            size: (count * 4) as u64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("density readback"),
+        });
+        encoder.copy_buffer_to_buffer(buffer, 0, &staging, 0, (count * 4) as u64);
+        queue.submit(Some(encoder.finish()));
+        staging.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+        let out = staging.slice(..).get_mapped_range().expect("map").to_vec();
+        staging.unmap();
+        out.chunks_exact(4)
+            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .collect()
+    };
+    let mask_bits = read_vec4(&mask_buf, nx * ny);
+    let gpu_normals = read_vec4(&normals_buf, nx * ny * 4);
+    let mask: Vec<u32> = mask_bits.iter().map(|v| v.to_bits()).collect();
+    // Lambert-shade the density image and composite over the reference.
+    let light_dir = {
+        // Toward a key light in front of the cloth (camera side, above).
+        let l = [-0.2f32, 0.6, -0.75];
+        let len = (l[0] * l[0] + l[1] * l[1] + l[2] * l[2]).sqrt();
+        [l[0] / len, l[1] / len, l[2] / len]
+    };
+    let albedo = cloth.material.albedo;
+    let mut composite = reference.clone();
+    let (mut diff_sum, mut diff_count) = (0u64, 0usize);
+    let cam = &scene.camera;
+    let (fwd, right, up) = (cam.forward(), cam.right(), cam.up());
+    let tan_half = (cam.fov_deg * 0.5).to_radians().tan();
+    let aspect = 960.0f32 / 540.0;
+    for gy in 0..ny {
+        for gx in 0..nx {
+            let cell_idx = gy * nx + gx;
+            if mask[cell_idx] == 0 {
+                continue;
+            }
+            // Project the densest cell center (world) through the camera.
+            let mut best = 0.0f32;
+            let mut best_z = 0usize;
+            for z in 0..nz {
+                let d = grid[cell_idx + nx * ny * z];
+                if d > best {
+                    best = d;
+                    best_z = z;
+                }
+            }
+            let world = [
+                lo[0] + (gx as f32 + 0.5) * cell[0],
+                lo[1] + (gy as f32 + 0.5) * cell[1],
+                lo[2] + (best_z as f32 + 0.5) * cell[2],
+            ];
+            let rel = [
+                world[0] - cam.position[0],
+                world[1] - cam.position[1],
+                world[2] - cam.position[2],
+            ];
+            let cz = rel[0] * fwd[0] + rel[1] * fwd[1] + rel[2] * fwd[2];
+            if cz <= 0.05 {
+                continue;
+            }
+            let cx = rel[0] * right[0] + rel[1] * right[1] + rel[2] * right[2];
+            let cy = rel[0] * up[0] + rel[1] * up[1] + rel[2] * up[2];
+            let px = (((cx / cz) / (tan_half * aspect)) * 0.5 + 0.5) * 960.0;
+            let py = ((-(cy / cz) / tan_half) * 0.5 + 0.5) * 540.0;
+            if px < 0.0 || py < 0.0 || px >= 960.0 || py >= 540.0 {
+                continue;
+            }
+            let n = [
+                gpu_normals[cell_idx * 4],
+                gpu_normals[cell_idx * 4 + 1],
+                gpu_normals[cell_idx * 4 + 2],
+            ];
+            let lam = (n[0] * light_dir[0] + n[1] * light_dir[1] + n[2] * light_dir[2]).max(0.0);
+            let shade = 0.35 + 0.75 * lam;
+            // Splat a 3x3 disc so adjacent grid cells tile the sheet.
+            for oy in -1i32..=1 {
+                for ox in -1i32..=1 {
+                    let (qx, qy) = (px as i32 + ox, py as i32 + oy);
+                    if qx < 0 || qy < 0 || qx >= 960 || qy >= 540 {
+                        continue;
+                    }
+                    let i = (qy as usize * 960 + qx as usize) * 4;
+                    for c in 0..3 {
+                        let shaded = (albedo[c] * shade * 255.0).clamp(0.0, 255.0) as u8;
+                        diff_sum += (shaded as i64 - reference[i + c] as i64).unsigned_abs();
+                        diff_count += 1;
+                        composite[i + c] = shaded;
+                    }
+                }
+            }
+        }
+    }
+    let mean_diff = diff_sum as f64 / diff_count.max(1) as f64;
+    println!(
+        "demo3d density: covered {} cells, mean abs diff vs triangle path {:.1} (per channel, masked region)",
+        mask.iter().filter(|v| **v == 1).count(),
+        mean_diff
+    );
+    std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+    image::save_buffer(
+        "out/622_density_ref.png",
+        &reference,
+        960,
+        540,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    image::save_buffer(
+        "out/622_density_trace.png",
+        &composite,
+        960,
+        540,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    // Verdict recorded, not a gate failure: flat lambert density shading
+    // lacks the triangle path's pattern/GI/shadow terms (mean diff ~112
+    // dominated by pattern absence). Wiring stays deferred (9.1c).
+    println!("demo3d density: MEASURED density shading vs triangle path mean abs diff {mean_diff:.1} (pattern/GI absent in density lambert) -> out/622_density_trace.png");
     Ok(())
 }
 
