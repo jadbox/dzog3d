@@ -121,6 +121,8 @@ struct WindowState {
     /// (room overview, glass ball + caustic, cloth target, terrace portal)
     /// until the first input. Poses derive from scene constants, one list.
     /// Off under DEMO3D_AUTOWALK (that path drives) or DEMO3D_NO_ATTRACT=1.
+    /// Water is not a vignette: enabling the fall in the windowed scene
+    /// measured ~170 ms observed-prepare/frame (8.56) — probe-only for now.
     attract: bool,
     attract_started: Instant,
     /// In-engine screenshot: env DEMO3D_SCREENSHOT_MS schedules one capture
