@@ -1,3 +1,91 @@
+# Tasks
+
+## Phase 9 — Finish v3 per the 2026-12-07 field-dynamics plan doc
+
+Basis: audit of `docs/brainstorming/2026-12-07-v3-field-dynamics-plan.md`
+(§2 architecture, §4 demo changes, §5 falsifiers) against the tree on
+2026-12-07. Phase 8 below is complete against `plan.md` P0–P7 (landed or
+measured-decided); Phase 9 is everything the plan doc still owes. Check
+an item only with a measured evidence row appended to the Phase 8 ledger.
+
+- [ ] **9.1 ρ-density rendering (plan §2 renderer / P4 thesis)**
+  Seed exists: `trace_holon_field` (`room.wgsl:1038`, SDF march over holon
+  planes) and per-sample coherence in `rheo-dzog::shell` (`coherence()`).
+  - [ ] 9.1a Define the density source: map Shell coherence/damage onto the
+    support grid ρ (no new field type); document the mapping in the whitepaper.
+  - [ ] 9.1b Prototype behind an env toggle for cloth only: GPU trace of ρ
+    (holon-field style) vs current expansion+refit path; parity harness like
+    `bvh_refit` tests (bounds/image diff budget stated up front).
+  - [ ] 9.1c Wire as default or record falsifier #4 verdict (density regresses
+    observed parity / costs more than emission) in whitepaper + ledger row.
+    Gate either way: `--cloth`/`--bot` measures unchanged, prepare time measured.
+- [ ] **9.2 Spectral global transport (plan §2 global stratum)**
+  No eigen/spectral transport exists in tree (grep: only dielectric spread).
+  - [ ] 9.2a Offline analysis: portal graph from `HolonComplex` planes for the
+    demo room, Laplacian eigenmodes on CPU (new `--modes` probe or test);
+    check modes localize per room.
+  - [ ] 9.2b Compare mode-concentrated regions against GI cascade steady-state
+    probes; record agreement/divergence numerically.
+  - [ ] 9.2c Only if 9.2b is positive: prototype spectral transport as GI
+    initial guess behind toggle, gate by `--bench` p95 + fixture parity.
+    Else record the negative result and close the item.
+- [ ] **9.3 Bundle-fitted materials in demo3d (plan §2 local stratum)**
+  Demo materials are hand-authored (`cloth_material()` etc., pushed via
+  `SyntheticMaterial::from_section`, `scene.rs:2305+`); fit artifacts exist
+  under `profiles/*.json` (14 plans: film/q1/q2/ow…) for the evidence path.
+  - [ ] 9.3a Inventory: map `profiles/*.json` fields onto `MaterialSection`
+    fields; list what is fit vs what stays authored (gap table in ledger row).
+  - [ ] 9.3b Wire one material (cloth: albedo/damping/damage) from fit output
+    behind the existing plan-JSON toggle pattern; A/B with `scripts/vlm_baseline.py`
+    + `--bot` measures. Keep hand values if fit is worse; record either way.
+- [ ] **9.4 Product swarm escorts (plan P6 completion)**
+  Formation exists (`crates/dzog-play/src/swarm.rs`) and renders in the
+  `--swarm` probe only (`set_swarm_agents`); mission agents still steer via
+  `direction_from` pairwise-free descent.
+  - [ ] 9.4a Escort group in the bot mission settles via the shared carrier
+    field (same `Swarm` descent law, no per-agent avoid code — grep-auditable).
+  - [ ] 9.4b Gate: mission still completes (`--bot` measures + prov mismatch 0),
+    formation RMS measured in-scene, ×2 amplitude invariance re-checked.
+- [ ] **9.5 Static caps paging audit (plan P7)**
+  Caps today (`room.rs:55-63`): `MAX_SPHERES=32`, `MAX_PANELS=128`,
+  `MAX_CAPSULES=1024`, `MAX_PORTALS=8`, `MAX_FIELD_CHARTS=16`; exceeding a cap
+  errors by name (`room.rs:4235`).
+  - [ ] 9.5a Measure cost of raising `MAX_SPHERES` 32→128/256 (buffer bytes,
+    compile time, `--bench` p95); page by residency like charts if cost bites.
+  - [ ] 9.5b Synthetic >32-sphere scene renders or errors by name (test).
+- [ ] **9.6 Soliton interference probe (plan §4 / §1 double solution)**
+  `run_soliton` (`mod.rs:3531`) flies one packet; interference was claimed
+  in §4 prose, never measured.
+  - [ ] 9.6a Two packets head-on in the [32,24,24] brick field; fringe
+    visibility (density contrast on axis) for soliton pair vs linear pair.
+  - [ ] 9.6b Record verdict in ledger (fringes persist ≥ linear control, or not).
+- [ ] **9.7 Falsifier #5 scale bench (plan §5)**
+  P1 gate was field step ≤6 ms at projectile scale; 1.5M active cells untested.
+  - [ ] 9.7a Synthetic brick load knob (activate N bricks via `rheo-dzog` GPE)
+    in `--bench` or a test; measure field-step ms at 1.5M cells.
+  - [ ] 9.7b Record falsifier #5 verdict with the number.
+- [ ] **9.8 File surgery: probe graveyard → gate table (plan §4)**
+  `mod.rs` is 10,455 lines with 61 `run_*` probes; deletion-first was not done.
+  - [ ] 9.8a Inventory: table of every probe → canonical phase gate (P0–P7/9.x)
+    or diagnostic-only; land the table in this ledger or `docs/`.
+  - [ ] 9.8b Extract/archive diagnostics (module split or deletion where a
+    probe has no gate and no caller); canonical probe outputs unchanged
+    (spot-check `--cloth`/`--bot`/`--fixture`/`--soliton`/`--swarm`/`--rebase`),
+    suites green.
+- [ ] **9.9 Deferred/merged glass parity guard**
+  Both paths now share `glass_shade_for_hit`, and the deferred secondary
+  mirrors the observed-glass branch (8.36), but nothing compares them.
+  - [ ] 9.9a In `--e1` (or a `--glass` check): same scene through merged
+    (`set_deferred(false)`, full renderer) and deferred; ball-crop pixel diff
+    budget stated up front; record measured diff.
+- [ ] **9.10 Publish `rheo-algebra` (BLOCKED on user)**
+  Standalone repo (`../rheo-algebra`, dry-run passes) awaited `cargo login`.
+  - [ ] 9.10a User runs `cargo login`; publish 0.2.0 to crates.io.
+  - [ ] 9.10b Flip dzog3d workspace dep from `path="../rheo-algebra"` to the
+    published version; full build + suites green on it.
+
+## Phase 8 ledger (complete)
+
 | 8.36 | **DONE 2026-12-07. Deferred glass landed: ball refracts in product path.** Root cause of 'fully diffuse' ball: demo ball is tessellated glass triangles (pattern 5), shaded in deferred secondary which had NO glass branch (merged shade_hit glass was dead code in product path) -- opaque vein marble. Fix: extracted glass_shade_for_hit helper shared by merged shade_hit + deferred secondary (kind7 primitive) + observed-glass branch in secondary (kind9 tessellated, replaces base like merged). Ball moved in front of red bullseye (emergent rays hit rings, not shelf plank -- plank was flattening transmitted image); spot+bulb+cord behind ball re-aimed through centre; optics grid recentered on ball (OPTICS_MIN/MAX followed SPHERE_CENTER -- moved ball had emptied optics, bot check_optics failed); absorption restored strong [2.2,.02,.8] (optics tint gate) now that refraction actually runs. Evidence: ball zoom shows inverted bullseye refracted inside sphere; floor caustic pool + ceiling bounce tint visible. Gates: --cloth identical measures; --bot completes (medium t .06/.97/.35) GPU-vs-CPU 0px; --fixture drift 83914px max43 localized ball+spot-lit wall (518..1279 x 91..719) -> baseline regenerated with that evidence, plain fixture PASS 0px; suites render 202 play 96. Still out/618 refreshed | next: Wolf3D hero bands |
 | 8.35c | **DONE 2026-12-07. Glass reads transparent: clearer material + sharper caustic.** User reported ball still diffuse/opaque. Root causes: absorption x albedo-tint double-filtered background to flat green, roughness .18 scattered transmitted image away, chart emitter .40 washed ring to pool. Fixes (material data + chart params + generic glass band amplitude .82+-.18 -> .92+-.08 in both glass paths): roughness .05, absorption [2.2,.02,.8]->[.85,.02,.30] (chart synced), albedo [.06,.55,.14]->[.30,.62,.34], chart emitter .40->.20 (spot's own radius), intensity 200->120. Zoom proof: shelf plank now visible THROUGH ball, rings behind readable tinted; caustic pool green on floor centre-frame. CPU chart test synced to shipped params (lit 114, peak G 5.78). Gates: --cloth identical measures; --bot identical + GPU/CPU 0px; --fixture drifted 2697px max12 (spot-lit wall region only, ball/chart change vicinity) -> baseline regenerated with that evidence, plain fixture PASS 0px; suites render 202 play 96. Still out/618 refreshed | next: Wolf3D hero bands |
 | 8.35b | **DONE 2026-12-07. Spot behind ball: caustic pool visible center-frame.** Follow-up to 8.35 (ball read fully diffuse + pool occluded): spot moved behind/above ball ([1.0,4.9,20.0], bulb+cord follow) aimed through centre -- ball backlights, caustic lands on open floor in front of stand (final4 render: green pool centre-frame, still out/618 refreshed). Glass cleared up: roughness .45->.18, transmission .88->.95 (heavy frost scattered refraction to diffuse mush; light haze keeps refracted image readable). Root-caused the earlier invisible pool: receiver y1.70 matched no surface; floor receiver + observed-surface field term (8.35) + selection proven by layer-encode debug (removed). CPU chart test synced to shipped geometry (peak G 10.3 @200, fine chart lit). Gates: --cloth identical measures; --bot identical measures prov0 + GPU-vs-CPU 0px; --fixture PASS 0px (no regen); suites render 202 play 96 | next: Wolf3D hero bands |
