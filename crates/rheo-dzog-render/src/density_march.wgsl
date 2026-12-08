@@ -36,6 +36,31 @@ fn cell_index(p: vec3<f32>) -> vec3<i32> {
     return vec3<i32>(floor((p - params.grid_lo) / params.voxel));
 }
 
+/// Trilinear sample at continuous position (cell centers at
+/// lo + (i+0.5)*voxel): sub-voxel surface position in surface mode,
+/// smooth color/density in volumetric mode.
+fn sample_trilinear(p: vec3<f32>) -> vec4<f32> {
+    let f = (p - params.grid_lo) / params.voxel - 0.5;
+    let i0 = vec3<i32>(floor(f));
+    let fr = f - vec3<f32>(i0);
+    let dims_i = vec3<i32>(params.grid_dims);
+    var acc = vec4<f32>(0.0);
+    for (var dz = 0; dz <= 1; dz++) {
+        for (var dy = 0; dy <= 1; dy++) {
+            for (var dx = 0; dx <= 1; dx++) {
+                let c = i0 + vec3<i32>(dx, dy, dz);
+                if (all(c >= vec3<i32>(0)) && all(c < dims_i)) {
+                    let wgt = mix(mix(1.0 - fr.x, fr.x, f32(dx)), mix(1.0 - fr.x, fr.x, f32(dx)), 1.0)
+                        * mix(1.0 - fr.y, fr.y, f32(dy)) * mix(1.0 - fr.z, fr.z, f32(dz));
+                    let idx = u32(c.x + dims_i.x * (c.y + dims_i.y * c.z));
+                    acc += cells[idx] * wgt;
+                }
+            }
+        }
+    }
+    return acc;
+}
+
 @compute @workgroup_size(8, 8)
 fn density_march(@builtin(global_invocation_id) id: vec3<u32>) {
     if (id.x >= params.img.x || id.y >= params.img.y) { return; }
@@ -62,17 +87,14 @@ fn density_march(@builtin(global_invocation_id) id: vec3<u32>) {
     var trans = 1.0;
     if (tmax > tmin) {
         let span = tmax - tmin;
-        let step = clamp(span / 512.0, params.voxel * 0.5, params.voxel * 1.25);
-        let dims_i = vec3<i32>(params.grid_dims);
+        let step = max(params.voxel * 0.6, span / 1024.0);
         var t = tmin;
         loop {
             if (t >= tmax || trans < 0.02) { break; }
             let p = ro + dir * t;
-            let c = cell_index(p);
-            if (all(c >= vec3<i32>(0)) && all(c < dims_i)) {
-                let idx = u32(c.x + dims_i.x * (c.y + dims_i.y * c.z));
-                let cell = cells[idx];
-                let d = cell.w;
+            let cell = sample_trilinear(p);
+            let d = cell.w;
+            {
                 if (params.gain < 0.0) {
                     // Surface mode: first cell past the coverage
                     // threshold is the hit (sharp, splat-like).
