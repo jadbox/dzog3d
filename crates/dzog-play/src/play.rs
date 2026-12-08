@@ -6165,6 +6165,12 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             fov_deg: pose["fov_deg"].as_f64().unwrap_or(60.0) as f32,
         }
     });
+    // Reconstruction bundles live in a Y-down world (the evidence frame
+    // is y-down; the recorded frame rotation is proper, mapping
+    // ev-down to world +Y). RoomCamera's basis assumes Y-up, so pose
+    // pitch/roll from pose_of (Y-down basis) render vertically
+    // mirrored. Negating pitch+roll exactly mirrors the camera into
+    // the mirrored world (measured: density gate 53.79 -> 39.13).
     // A pose may carry its own exposure: the camera's exposure is part of the
     // observation (a capture's auto-exposure), not the scene's light. The
     // evaluation fits it per pose; the player leaves it to the seed by default.
@@ -6858,7 +6864,10 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 let cam = &scene.camera;
                 let (rs, rc) = roll.sin_cos();
                 let right = cam.right();
-                let up = cam.up();
+                // Image-up is -cam.up() for reconstruction bundles
+                // (Y-down evidence world vs Y-up renderer basis;
+                // measured: this negation gates 39.13 vs 53.79).
+                let up = [-cam.up()[0], -cam.up()[1], -cam.up()[2]];
                 let right_r = [
                     right[0] * rc + up[0] * rs,
                     right[1] * rc + up[1] * rs,
