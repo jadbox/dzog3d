@@ -358,6 +358,58 @@ def render(bundle: Path, pose: dict, out_png: Path, exposure: float,
     return True
 
 
+def render_batch(bundle: Path, poses: list[dict], out_pngs: list[Path],
+                 width: int, height: int, work: Path) -> bool:
+    """Render many poses in ONE player process (poses batch mode).
+
+    Per-pose subprocesses (render()) pay bundle load + GI settle per
+    camera — measured ~30s each on filmrun exposure passes, the seed
+    build's dominant cost. The batch pays it once: warmup 0, recorded
+    frames are poses 0..N-1 in order, each pose may carry its own
+    `exposure`. Returns False if any frame is missing.
+    """
+    import json as _json
+    import shutil as _shutil
+    norm = []
+    for pose in poses:
+        p = {
+            "position": np.asarray(pose["position"], float).tolist(),
+            "yaw": float(pose["yaw"]),
+            "pitch": float(pose["pitch"]),
+            "fov_deg": float(pose.get("fov_deg", 0.0)),
+        }
+        if p["fov_deg"] <= 0.0:
+            raise ValueError("render_batch: pose carries no fov_deg")
+        if pose.get("exposure") is not None:
+            p["exposure"] = float(pose["exposure"])
+        if pose.get("roll") is not None:
+            p["roll"] = float(pose["roll"])
+        norm.append(p)
+    poses_path = work / "poses_batch.json"
+    work.mkdir(parents=True, exist_ok=True)
+    poses_path.write_text(_json.dumps(norm))
+    record = work / "record_batch"
+    if record.exists():
+        _shutil.rmtree(record)
+    result = subprocess.run(
+        [PLAY, "--bundle", str(bundle), "--play",
+         "--frames", str(len(norm)), "--width", str(width), "--height", str(height),
+         "--poses", str(poses_path), "--record", str(record),
+         *shlex.split(os.environ.get("RHEO_EXTRA", ""))],
+        env={**os.environ, "RHEO_WARMUP": "0"},
+        capture_output=True, text=True,
+    )
+    if result.returncode != 0:
+        return False
+    for i, out_png in enumerate(out_pngs):
+        frame = record / f"frame_{i:04d}.png"
+        if not frame.exists():
+            return False
+        out_png.parent.mkdir(parents=True, exist_ok=True)
+        out_png.write_bytes(frame.read_bytes())
+    return True
+
+
 def _gaussian(size: int = 11, sigma: float = 1.5) -> np.ndarray:
     x = np.arange(size) - size // 2
     kernel = np.exp(-(x * x) / (2.0 * sigma * sigma))

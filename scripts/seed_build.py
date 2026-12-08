@@ -110,19 +110,24 @@ def measure_exposure(bundle: Path, scene: dict, evidence: dict, frames: Path,
     fov = float(scene["camera"]["fov_deg"])
     panels = [(p["min"], p["max"]) for p in scene["panels"]]
     collected: dict[int, list[float]] = {}
+    # Batch render: one player process for all fit poses (per-pose
+    # subprocesses measured ~30s each — the seed build's dominant cost).
+    jobs = []
     for name, camera in fit.items():
         source_path = frames / name
         if not source_path.exists():
             continue
         pose = M.pose_of(camera, fov)
-        png = work / f"e_{name}"
-        if not M.render(bundle, pose, png, 1.0, width, height, work / "e"):
+        pose["exposure"] = 1.0
+        jobs.append((name, pose, source_path, work / f"e_{name}"))
+    M.render_batch(bundle, [j[1] for j in jobs], [j[3] for j in jobs],
+                   width, height, work / "e_batch")
+    for name, pose, source_path, png in jobs:
+        if not png.exists():
             continue
         source = np.asarray(Image.open(source_path).convert("L"), dtype=float)
         drawn = np.asarray(Image.open(png).convert("L"), dtype=float)
-        owner = M.ownership(panels, pose, fov, width, height, stride=4)[0]
-        xs = M.ownership(panels, pose, fov, width, height, stride=4)[1]
-        ys = M.ownership(panels, pose, fov, width, height, stride=4)[2]
+        owner, xs, ys = M.ownership(panels, pose, fov, width, height, stride=4)
         for index in range(len(panels)):
             mask = np.zeros((height, width), dtype=bool)
             mask[ys[owner == index], xs[owner == index]] = True
@@ -149,6 +154,7 @@ def measure_sky_anchor(bundle: Path, scene: dict, evidence: dict, frames: Path,
     fov = float(scene["camera"]["fov_deg"])
     panels = [(p["min"], p["max"]) for p in scene["panels"]]
     ratios = []
+    sky_jobs = []
     for name, camera in fit.items():
         source_path = frames / name
         if not source_path.exists():
@@ -159,8 +165,12 @@ def measure_sky_anchor(bundle: Path, scene: dict, evidence: dict, frames: Path,
         sky = ~np.isfinite(hit)
         if sky.mean() < 0.02:
             continue
-        png = work / f"sky_{name}"
-        if not M.render(bundle, pose, png, 1.0, width, height, work / "s"):
+        pose = dict(pose, exposure=1.0)
+        sky_jobs.append((pose, source_path, work / f"sky_{name}", sky))
+    M.render_batch(bundle, [j[0] for j in sky_jobs], [j[2] for j in sky_jobs],
+                   width, height, work / "s_batch")
+    for pose, source_path, png, sky in sky_jobs:
+        if not png.exists():
             continue
         source = np.asarray(Image.open(source_path).convert("L"), dtype=float)
         drawn = np.asarray(Image.open(png).convert("L"), dtype=float)

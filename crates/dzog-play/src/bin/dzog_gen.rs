@@ -169,12 +169,14 @@ fn real_main() -> Result<(), String> {
         },
         ..Default::default()
     };
+    let stage_t0 = std::time::Instant::now();
     let stats = sfm_run(&options, stem.clone())?;
     eprintln!(
-        "dzog-gen: sfm {} frames, {} registered, model {}",
+        "dzog-gen: sfm {} frames, {} registered, model {} ({:.1}s)",
         stats.frames,
         stats.registered,
-        stats.model.display()
+        stats.model.display(),
+        stage_t0.elapsed().as_secs_f64()
     );
     // Honesty guard: a bundle seeded from a failed registration is an
     // empty world with a meaningless gauge (measured: Doom mouse-look
@@ -190,7 +192,9 @@ fn real_main() -> Result<(), String> {
 
     // 2) Upright: gravity +Y from the dominant plane, oriented toward the
     //    observers (one rigid rotation of the whole record).
+    let stage_t0 = std::time::Instant::now();
     upright(&mut evidence)?;
+    eprintln!("dzog-gen: upright ({:.1}s)", stage_t0.elapsed().as_secs_f64());
 
     // 3) Gauge: meters per raw unit from the observer-height law
     //    (median camera height above the p5 ground = 1.6 m).
@@ -208,6 +212,7 @@ fn real_main() -> Result<(), String> {
     //    RANSAC planes on the evolved field) — denser geometry from the
     //    same seam. DepthPro2 python comes from DZOG_GEN_PYTHON or the
     //    depthpro venv.
+    let stage_t0 = std::time::Instant::now();
     let repo = repo_root()?;
     let primitives_path = if dense {
         let python = std::env::var("DZOG_GEN_PYTHON")
@@ -252,6 +257,10 @@ fn real_main() -> Result<(), String> {
         eprintln!("dzog-gen: {} primitives", planes.len());
         path
     };
+    eprintln!(
+        "dzog-gen: primitives ({:.1}s)",
+        stage_t0.elapsed().as_secs_f64()
+    );
 
     // 5) Pinned profile for the seed assembler (same fields seed_build.py
     //    reads; paths absolute so any cwd works).
@@ -275,6 +284,7 @@ fn real_main() -> Result<(), String> {
     //    pages -> exposure -> pack) live in seed_build.py + rheo
     //    subcommands; invoke the same assembler so the bundle digest
     //    semantics stay identical to the scripted pipeline.
+    let stage_t0 = std::time::Instant::now();
     let status = Command::new("python3")
         .arg(repo.join("scripts/seed_build.py"))
         .arg("--profile")
@@ -287,6 +297,10 @@ fn real_main() -> Result<(), String> {
     if !status.success() {
         return Err(format!("seed_build failed with {status}"));
     }
+    eprintln!(
+        "dzog-gen: seed assembly ({:.1}s)",
+        stage_t0.elapsed().as_secs_f64()
+    );
     println!("dzog-gen: wrote {} from {}", out.display(), video.display());
     Ok(())
 }

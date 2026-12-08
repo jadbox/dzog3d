@@ -44,6 +44,9 @@ prims = []
 for _ in range(MAXP):
     if len(remaining) < MIN_SUP:
         break
+    # Score candidates on a subsample (full scans per try dominated runtime);
+    # the winning plane is then refit on full inliers below.
+    sub = remaining if len(remaining) <= 24000 else rng.choice(remaining, size=24000, replace=False)
     best = None
     for _try in range(220):
         sel = rng.choice(remaining, size=3, replace=False)
@@ -54,13 +57,14 @@ for _ in range(MAXP):
             continue
         n = n / ln
         d = float(n @ x)
-        inl = np.abs(P[remaining] @ n - d) < TOL
+        inl = np.abs(P[sub] @ n - d) < TOL
         cnt = int(inl.sum())
         if best is None or cnt > best[0]:
-            best = (cnt, inl)
-    if best is None or best[0] < MIN_SUP:
+            best = (cnt, n.copy(), d)
+    if best is None or best[0] * (len(remaining) / max(len(sub),1)) < MIN_SUP:
         break
-    inl_idx = remaining[best[1]]
+    _bn, _bd = best[1], best[2]
+    inl_idx = remaining[np.abs(P[remaining] @ _bn - _bd) < TOL]
     pts = P[inl_idx]
     cen = pts.mean(axis=0)
     _, _, vt = np.linalg.svd(pts - cen, full_matrices=False)
