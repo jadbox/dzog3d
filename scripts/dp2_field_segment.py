@@ -25,7 +25,9 @@ ev = json.load(open(WORK / "evidence.json"))
 K = ev["intrinsics"]
 fx, fy, cx, cy = K["fx"], K["fy"], K["cx"], K["cy"]
 W, H = int(K["width"]), int(K["height"])
-SCALE = 0.7360  # DP2-anchored m/unit (dp2_fuse_probe median ratio)
+# meters per evidence unit, from the evidence gauge itself (dzog-gen
+# derives it from the camera-height gauge; DP2 cross-checks it live).
+SCALE = float(ev["gauge"]["scale_m_per_unit"])
 fit = [c for c in ev["cameras"] if c["split"] == "fit"]
 
 def quat_R(q):
@@ -67,7 +69,7 @@ if CACHE_NPZ.exists():
 else:
     pts_all, nms_all, cols_all = [], [], []
 for c in (fit if pts_all is not None else []):
-    d = np.load(WORK / "dp2_depth" / (c["name"].replace(".jpg", ".npy"))).astype(np.float32)
+    d = np.load(WORK / "dp2_depth" / (c["name"].rsplit(".", 1)[0] + ".npy")).astype(np.float32)
     pw, nw, valid = unproject_with_normals(c, d)
     img = np.asarray(Image.open(WORK / "frames" / c["name"]).convert("RGB"))[::STRIDE, ::STRIDE].reshape(-1, 3)
     assert len(pw) == int(valid.sum()), (len(pw), int(valid.sum()))

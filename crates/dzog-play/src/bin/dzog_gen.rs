@@ -34,6 +34,7 @@ fn real_main() -> Result<(), String> {
     let mut start = 2.0f64;
     let mut duration = 16.0f64;
     let mut width = 1920usize;
+    let mut dense = false;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -52,6 +53,10 @@ fn real_main() -> Result<(), String> {
             "--width" => {
                 width = args.get(i + 1).and_then(|v| v.parse().ok()).unwrap_or(width);
                 i += 2;
+            }
+            "--dense" => {
+                dense = true;
+                i += 1;
             }
             other if !other.starts_with('-') && video.is_none() => {
                 video = Some(PathBuf::from(other));
@@ -115,23 +120,56 @@ fn real_main() -> Result<(), String> {
     std::fs::write(&evidence_path, evidence.to_json()?)
         .map_err(|e| format!("{}: {e}", evidence_path.display()))?;
 
-    // 4) Primitives: dominant planes of the support (the seed's geometry
-    //    projection; dense-field segmentation can replace this source
-    //    without changing the seam).
-    let planes = fit_planes(
-        &evidence,
-        PlaneOptions {
-            max_planes: 48,
-            tolerance_m: 0.03,
-            min_support: 300,
-            ..Default::default()
-        },
-    );
-    let primitives_path = work.join("primitives.json");
-    let prim_json = serde_json::to_string_pretty(&planes).map_err(|e| e.to_string())?;
-    std::fs::write(&primitives_path, prim_json)
-        .map_err(|e| format!("{}: {e}", primitives_path.display()))?;
-    eprintln!("dzog-gen: {} primitives", planes.len());
+    // 4) Primitives. Default: dominant planes of the sparse support
+    //    (fit_planes in-process). --dense: the fused metric-depth field
+    //    segmented into support regions (scripts/dp2_field_segment.py,
+    //    RANSAC planes on the evolved field) — denser geometry from the
+    //    same seam. DepthPro2 python comes from DZOG_GEN_PYTHON or the
+    //    depthpro venv.
+    let repo = repo_root()?;
+    let primitives_path = if dense {
+        let python = std::env::var("DZOG_GEN_PYTHON")
+            .unwrap_or_else(|_| {
+                std::env::var("HOME")
+                    .map(|h| format!("{h}/.venvs/depthpro/bin/python"))
+                    .unwrap_or_else(|_| "python3".into())
+            });
+        run_logged(
+            &python,
+            &[repo.join("scripts/dp2_depth_all.py").to_string_lossy().into_owned(), work.to_string_lossy().into_owned()],
+            &repo,
+        )?;
+        run_logged(
+            &python,
+            &[
+                repo.join("scripts/dp2_field_segment.py").to_string_lossy().into_owned(),
+                work.to_string_lossy().into_owned(),
+            ],
+            &repo,
+        )?;
+        let segmented = work.join("primitives_segmented.json");
+        if !segmented.exists() {
+            return Err(format!("--dense: {} not produced", segmented.display()));
+        }
+        eprintln!("dzog-gen: dense-field primitives from {}", segmented.display());
+        segmented
+    } else {
+        let planes = fit_planes(
+            &evidence,
+            PlaneOptions {
+                max_planes: 48,
+                tolerance_m: 0.03,
+                min_support: 300,
+                ..Default::default()
+            },
+        );
+        let path = work.join("primitives.json");
+        let prim_json = serde_json::to_string_pretty(&planes).map_err(|e| e.to_string())?;
+        std::fs::write(&path, prim_json)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        eprintln!("dzog-gen: {} primitives", planes.len());
+        path
+    };
 
     // 5) Pinned profile for the seed assembler (same fields seed_build.py
     //    reads; paths absolute so any cwd works).
@@ -155,7 +193,6 @@ fn real_main() -> Result<(), String> {
     //    pages -> exposure -> pack) live in seed_build.py + rheo
     //    subcommands; invoke the same assembler so the bundle digest
     //    semantics stay identical to the scripted pipeline.
-    let repo = repo_root()?;
     let status = Command::new("python3")
         .arg(repo.join("scripts/seed_build.py"))
         .arg("--profile")
@@ -169,6 +206,18 @@ fn real_main() -> Result<(), String> {
         return Err(format!("seed_build failed with {status}"));
     }
     println!("dzog-gen: wrote {} from {}", out.display(), video.display());
+    Ok(())
+}
+
+fn run_logged(program: &str, args: &[String], cwd: &Path) -> Result<(), String> {
+    let status = Command::new(program)
+        .args(args)
+        .current_dir(cwd)
+        .status()
+        .map_err(|e| format!("{program} spawn: {e}"))?;
+    if !status.success() {
+        return Err(format!("{program} failed with {status}"));
+    }
     Ok(())
 }
 

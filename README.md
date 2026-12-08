@@ -120,23 +120,52 @@ cargo run -p dzog-play --profile fast --bin rheo-breakout
 `demo3d` is the material/light acceptance test; `rheo-breakout` is the
 gameplay test (Bevy owns window/input/presentation; game law lives in
 `rheo-dzog`, the field in `rheo-dzog-render`). The demo3d window opens at
-1080p with a slow attract push-in toward the cloth target — any input
-takes over instantly (`DEMO3D_NO_ATTRACT=1` disables it). Recordings land
-in `out/` as indexed MP4s.
+1080p with a slow attract *tour* of the features (overview → glass/caustic
+→ cloth target → terrace portal → waterfall; any input takes over
+instantly, `DEMO3D_NO_ATTRACT=1` disables it). Recordings land in `out/`
+as indexed MP4s.
+
+## Video → world (`dzog-gen` + `rheo-play`)
+
+Any walkthrough video becomes a playable world bundle — one field on one
+support, unfolded by the same renderer (the generator is an iterative
+solver: the support evolves against multi-view measurements and is
+scored only on held-out camera projections):
+
+```bash
+# 1) Generate: SfM poses/tracks (COLMAP) -> evidence -> upright/gauge ->
+#    primitives -> seeded bundle. --dense adds DepthPro2 metric depth
+#    fused into the support (needs ~/.venvs/depthpro, see below).
+cargo run -p dzog-play --profile fast --bin dzog-gen -- \
+  sources/film-run.mp4 out/filmrun.lvl --work /tmp/filmrun_work
+
+# 2) Play / free-roam / record
+cargo run -p dzog-play --profile fast --bin rheo-play -- \
+  --bundle out/filmrun.lvl --play --window
+cargo run -p dzog-play --profile fast --bin rheo-play -- \
+  --bundle out/filmrun.lvl --play --frames 120 --record-video out/filmrun_walk.mp4
+```
+
+Requirements: `ffmpeg` + `colmap` on PATH (SfM). The optional dense path
+uses DepthPro2 (`~/.venvs/depthpro/bin/python`, torch CUDA; research-only
+weights — scaffolding for the field, not a shipped dependency). The
+scripted equivalent of the whole chain is
+`scripts/reconstruct_video.sh`; measured evidence for every stage lives
+in `tasks.md`'s ledger.
 
 ## Layout
 
 ```text
 crates/rheo-dzog          field state and equations: GPE/Madelung, shells, material process
 crates/rheo-dzog-render   the renderer: observed pages, BVH, GI cascade, GPU cloth expansion/refit
-crates/dzog-play          player binaries: demo3d range, rheo-breakout
+crates/dzog-play          player binaries: demo3d range, rheo-breakout, rheo-play, dzog-gen
 crates/rheo-{evidence,bundle,ingest,track,motion,geometry,relations,metrics,cli,bench}
                           offline evidence pipeline (video → observed pages/support)
 ```
 
 `rheo-algebra` (the Clifford/PGA algebra) is the sibling standalone repo
-at `../rheo-algebra` (https://github.com/jadbox/rheo-algebra-rs), linked
-by path during development.
+at `../rheo-algebra` (https://github.com/jadbox/rheo-algebra-rs), consumed
+as the published crates.io `rheo-algebra 0.2.0`.
 
 More: [`docs/whitepaper.md`](./docs/whitepaper.md) (design truth),
 [`docs/philosophy.md`](./docs/philosophy.md), [`tasks.md`](./tasks.md)
