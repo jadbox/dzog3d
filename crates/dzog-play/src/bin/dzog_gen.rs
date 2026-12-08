@@ -36,6 +36,7 @@ fn real_main() -> Result<(), String> {
     let mut duration = 16.0f64;
     let mut width = 1920usize;
     let mut dense = false;
+    let mut fast = false;
     let mut mask_bottom = 0.0f32;
     let mut hfov = 90.0f64;
     let mut i = 0;
@@ -59,6 +60,10 @@ fn real_main() -> Result<(), String> {
             }
             "--dense" => {
                 dense = true;
+                i += 1;
+            }
+            "--fast" => {
+                fast = true;
                 i += 1;
             }
             "--mask-bottom" => {
@@ -274,6 +279,16 @@ fn real_main() -> Result<(), String> {
         "observed_views": true,
         "exposure_passes": 1,
     });
+    if fast {
+        // Geometry-only iteration bundle: no theme fit, no exposure
+        // passes. Steering only — acceptance bundles are full-dress
+        // (labelled tiers, brainstorming 2026-12-08-iteration-speed).
+        if let Some(obj) = profile.as_object_mut() {
+            obj.insert("skip_theme".into(), serde_json::json!(true));
+            obj.insert("exposure_passes".into(), serde_json::json!(0));
+        }
+        eprintln!("dzog-gen: --fast geometry-only bundle (no theme/exposure)");
+    }
     // NOTE: dense_points trimming is deliberately NOT enabled here:
     // measured worse on the holdout gate (85.3 vs 80.2 sparse-trimmed,
     // ledger 8.84 — dense rectangles span gaps with fabricated surface).

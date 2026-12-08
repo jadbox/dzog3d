@@ -70,13 +70,28 @@ else:
     vcol = ez["C"][nn] / 255.0
 GAIN = float(sys.argv[sys.argv.index("--gain") + 1]) if "--gain" in sys.argv else 1.5
 fcol = np.clip(vcol[faces_c].mean(axis=1) * GAIN, 0.0, 1.5)
-
 # evidence meters -> evidence units -> bundle world
 scene = M.bundle_scene(BUNDLE, Path("/tmp/opencode/mesh_section_unpack"))
 frame = M.Frame.of(scene)
 ev_units = cv / SCALE
 world = np.array([frame.to_world(p) for p in ev_units])
 tri = world[faces_c]
+if "--class-compensate" in sys.argv:
+    # Invert room.wgsl's observed-triangle response exactly. With no
+    # lightmap page, appearance is `color * 0.30` (alpha 1); the shader
+    # then multiplies by 3.25 (up-facing) or 1.60 (down-facing) and
+    # clamps to 1.0. Pre-division makes the emitted radiance equal the
+    # source color for wall faces, and preserves bright floor detail
+    # that the clamp would otherwise clip. Face normals are computed
+    # AFTER the frame transform so `up` matches the shader's normal.y.
+    _n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    _n /= np.maximum(np.linalg.norm(_n, axis=1, keepdims=True), 1e-12)
+    _class = np.where(_n[:, 1] > 0.5, 3.25, np.where(_n[:, 1] < -0.5, 1.60, 1.0))
+    # The shader clamps after multiplication, so values above the class
+    # ceiling cannot be represented in this branch; keep them at the
+    # ceiling rather than darkening the whole face.
+    fcol = np.clip(fcol / (0.30 * _class[:, None]), 0.0, 1.0 / _class[:, None])
+    print(f"class-compensated: up {(_n[:,1] > 0.5).mean():.2f}, down {(_n[:,1] < -0.5).mean():.2f}")
 out = WORK / "mesh_section.bin"
 with open(out, "wb") as fh:
     fh.write(b"DMESH1")

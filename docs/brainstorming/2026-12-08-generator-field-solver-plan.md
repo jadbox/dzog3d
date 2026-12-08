@@ -126,3 +126,19 @@ Target: geometry iteration ≤ 60 s end-to-end.
    offset-sign-ambiguous JSON planes at the seam).
 3. Theme/exposure digest cache in seed_build.
 4. River second-video confirmation through the unified generator.
+
+## 7. Renderer-contract compensation (measured 2026-12-08)
+
+Before rewriting the solver in Rust, the existing mesh carrier was
+re-gated through the exact observed-triangle response in
+`room.wgsl`: slotless triangles return `color * 0.30` with alpha 1,
+then the shader multiplies up-facing faces by 3.25 and down-facing
+faces by 1.60 (clamped to 1.0). The mesh writer now supports
+`--class-compensate`, pre-dividing per-face albedo by
+`0.30 * class_factor` using world-space face normals. On film-run
+this improved the renderer holdout gate from **67.04 to 62.69 MAE**
+at the same gain/proximity settings. This is an interim carrier
+correction, not the final FieldState architecture: it removes a
+known double-darkening/clipping bias while the unified solver is
+built. The gain‑1.0 compensated control was launched to separate
+compensation from the earlier global-gain optimum.

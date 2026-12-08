@@ -17,12 +17,25 @@ sys.path.insert(0, str(Path(__file__).parent))
 import rheo_measure as M
 
 WORK = Path(sys.argv[1])
-BUNDLES = [Path(p) for p in sys.argv[2:]]
+FAST = "--fast" in sys.argv
+BUNDLES = [Path(p) for p in sys.argv[2:] if not p.startswith("--")]
 ROOT = Path(__file__).resolve().parent.parent
 ev = json.load(open(WORK / "evidence.json"))
 hold = [c for c in ev["cameras"] if c["split"] == "holdout"]
-picks = [hold[i] for i in (0, len(hold)//4, len(hold)//2, 3*len(hold)//4, len(hold)-1, len(hold)//3)]
-print(f"holdout poses: {[c['name'] for c in picks]}")
+FULL_IDX = (0, None, None, None, -1, None)  # device below
+def _picks(n, fracs):
+    return [hold[min(n - 1, max(0, int(round(f * (n - 1)))))] for f in fracs]
+if FAST:
+    # Steering tier (labelled `fast`): 320x180, 3 poses, warmup 8.
+    # DISJOINT from acceptance poses (Neon hazard 1: zero leakage) and
+    # at interior quantiles, never sequence endpoints (hazard 2).
+    picks = _picks(len(hold), (0.22, 0.47, 0.72))
+    GW, GH, WARM = 320, 180, 8
+else:
+    # Acceptance tier: 640x360, 6 poses, warmup 24 (unchanged set).
+    picks = [hold[i] for i in (0, len(hold)//4, len(hold)//2, 3*len(hold)//4, len(hold)-1, len(hold)//3)]
+    GW, GH, WARM = 640, 360, 24
+print(f"holdout poses ({'fast' if FAST else 'full'} {GW}x{GH}): {[c['name'] for c in picks]}")
 
 def gate_one(bundle):
     unpacked = Path(f"/tmp/opencode/gate_{bundle.stem}")
@@ -38,21 +51,23 @@ def gate_one(bundle):
     outdir = Path(f"/tmp/opencode/gate_{bundle.stem}_frames")
     subprocess.run(["rm", "-rf", str(outdir)])
     import os
-    env = dict(os.environ, RHEO_WARMUP="24")
+    env = dict(os.environ, RHEO_WARMUP=str(WARM))
     r = subprocess.run(
         [str(ROOT / "target/fast/rheo-play"), "--bundle", str(bundle), "--play",
-         "--poses", str(poses_path), "--frames", str(24 + len(picks)),
+         "--poses", str(poses_path), "--frames", str(WARM + len(picks)),
+         "--width", str(GW), "--height", str(GH),
          "--record", str(outdir)],
-        capture_output=True, text=True, timeout=1200, env=env)
+        capture_output=True, text=True, timeout=290, env=env)
     if r.returncode != 0:
         return f"{bundle.name}: RENDER FAILED {r.stderr[-200:]}"
     frames = sorted(outdir.glob("*.png"))
     maes = []
     for pose_cam, frame_path in zip(picks, frames):
-        gt = np.asarray(Image.open(WORK / "frames" / pose_cam["name"]).convert("RGB").resize((640, 360)), float)
-        im = np.asarray(Image.open(frame_path).convert("RGB").resize((640, 360)), float)
+        gt = np.asarray(Image.open(WORK / "frames" / pose_cam["name"]).convert("RGB").resize((GW, GH)), float)
+        im = np.asarray(Image.open(frame_path).convert("RGB").resize((GW, GH)), float)
         maes.append(float(np.abs(im - gt).mean()))
-    return f"{bundle.name}: holdout MAE {np.mean(maes):.2f} per-pose {[round(m,1) for m in maes]}"
+    tier = "fast" if FAST else "full"
+    return f"{bundle.name}: holdout MAE [{tier}] {np.mean(maes):.2f} per-pose {[round(m,1) for m in maes]}"
 
 # Bundles render concurrently: each is its own process (load+settle dominates,
 # GPU has headroom for 3 players). Wall time ~= slowest bundle, not the sum.

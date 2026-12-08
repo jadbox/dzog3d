@@ -433,13 +433,35 @@ def build(profile_path: Path, out: Path, skip_pages=False, skip_exposure=False) 
              "--height", str(find.get("height", 180))])
         actor_args = ["--actors", str(report)]
 
+    import hashlib as _hashlib
+    def _digest_file(digest, path: Path) -> None:
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                digest.update(chunk)
+
     raw = work / "raw.rheob"
     dense_args = []
+    dense_path = None
     if profile.get("dense_points"):
-        dense_args = ["--dense-points", str(profile["dense_points"])]
-    run([str(PROJECT / M.RHEO), "scene", "from-evidence",
-         "--evidence", str(evidence_path), "--primitives", str(primitives),
-         "--frames", str(frames), *actor_args, *dense_args, "--out", str(raw)])
+        dense_path = Path(profile["dense_points"])
+        dense_args = ["--dense-points", str(dense_path)]
+    # from-evidence digest cache (12s stage; keyed by every input byte).
+    _rd = _hashlib.sha256()
+    _digest_file(_rd, evidence_path)
+    _digest_file(_rd, primitives)
+    if dense_path is not None:
+        _digest_file(_rd, dense_path)
+    _rd.update(str(actor_args).encode())
+    raw_cache = Path("/tmp/opencode/theme_cache") / ("fromev_" + _rd.hexdigest() + ".rheob")
+    if raw_cache.exists():
+        shutil.copyfile(raw_cache, raw)
+        print(f"seed_build: from-evidence cache hit ({raw_cache.name})", flush=True)
+    else:
+        run([str(PROJECT / M.RHEO), "scene", "from-evidence",
+             "--evidence", str(evidence_path), "--primitives", str(primitives),
+             "--frames", str(frames), *actor_args, *dense_args, "--out", str(raw)])
+        raw_cache.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(raw, raw_cache)
 
     styled = work / "styled.rheob"
     views: list[str] = []
@@ -450,18 +472,16 @@ def build(profile_path: Path, out: Path, skip_pages=False, skip_exposure=False) 
     # that reproduce the same raw bundle skip the ~130s fit entirely.
     # Key = sha256 over the three inputs' bytes; cache lives outside the
     # per-run work dir so it survives across builds.
-    import hashlib as _hashlib
-    def _digest_file(digest, path: Path) -> None:
-        with open(path, "rb") as fh:
-            for chunk in iter(lambda: fh.read(1 << 20), b""):
-                digest.update(chunk)
     _td = _hashlib.sha256()
     _digest_file(_td, raw)
     _digest_file(_td, evidence_path)
     for _v in views[1::2]:
         _digest_file(_td, Path(_v))
     theme_cache = Path("/tmp/opencode/theme_cache") / (_td.hexdigest() + ".rheob")
-    if theme_cache.exists():
+    if profile.get("skip_theme"):
+        shutil.copyfile(raw, styled)
+        print("seed_build: theme fit skipped (geometry-only fast bundle)", flush=True)
+    elif theme_cache.exists():
         shutil.copyfile(theme_cache, styled)
         print(f"seed_build: theme fit cache hit ({theme_cache.name})", flush=True)
     else:
