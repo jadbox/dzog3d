@@ -24,7 +24,7 @@ ev = json.load(open(WORK / "evidence.json"))
 K = ev["intrinsics"]
 fx, fy, cx, cy = K["fx"], K["fy"], K["cx"], K["cy"]
 W, H = int(K["width"]), int(K["height"])
-SCALE = 0.7360
+SCALE = float(sys.argv[sys.argv.index("--scale") + 1]) if "--scale" in sys.argv else 0.7360
 fit = [c for c in ev["cameras"] if c["split"] == "fit"]
 hold = [c for c in ev["cameras"] if c["split"] == "holdout"]
 
@@ -37,7 +37,7 @@ def quat_R(q):
     ])
 
 def load_depth(name):
-    return np.load(WORK / "dp2_depth" / name.replace(".jpg", ".npy")).astype(np.float32)
+    return np.load(WORK / "dp2_depth" / (name.rsplit(".", 1)[0] + ".npy")).astype(np.float32)
 
 # initial field: cached fused cloud, voxel-merged
 z = np.load(WORK / "fused_field.npz")
@@ -130,6 +130,16 @@ for rnd in range(1, ROUNDS + 1):
     step = np.zeros_like(P)
     step[seen] = vec_vote[seen] / wsum[seen][:, None]
     P[seen] += step[seen] * (0.7 * 0.65 ** (rnd - 1))
+    # Laplacian regularization (NeDO-style smoothness energy): pull each
+    # surfel toward the centroid of its k nearest neighbours (KDTree).
+    # Inside the loop, so the field itself becomes smooth — post-hoc
+    # TSDF smoothing measured worse (8.89).
+    SMOOTH = float(sys.argv[sys.argv.index("--smooth") + 1]) if "--smooth" in sys.argv else 0.0
+    if SMOOTH > 0:
+        from scipy.spatial import cKDTree
+        _d, _idx = cKDTree(P).query(P, k=9, workers=4)
+        target = P[_idx[:, 1:]].mean(axis=1)
+        P += (target - P) * SMOOTH
     mae, cov = holdout_score(P, C)
     print(f"round {rnd}: holdout MAE {mae:.2f} cov {cov:.3f} (moved {int(seen.sum())} surfels, mean|step| {np.linalg.norm(step[seen], axis=1).mean():.4f} m)")
 

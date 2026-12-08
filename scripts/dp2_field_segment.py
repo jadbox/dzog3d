@@ -27,7 +27,7 @@ fx, fy, cx, cy = K["fx"], K["fy"], K["cx"], K["cy"]
 W, H = int(K["width"]), int(K["height"])
 # meters per evidence unit, from the evidence gauge itself (dzog-gen
 # derives it from the camera-height gauge; DP2 cross-checks it live).
-SCALE = float(ev["gauge"]["scale_m_per_unit"])
+SCALE = float(sys.argv[sys.argv.index("--scale") + 1]) if "--scale" in sys.argv else float(ev["gauge"]["scale_m_per_unit"])
 fit = [c for c in ev["cameras"] if c["split"] == "fit"]
 
 def quat_R(q):
