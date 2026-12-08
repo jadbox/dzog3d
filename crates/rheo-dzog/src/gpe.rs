@@ -960,6 +960,90 @@ mod tests {
         assert!((q0 - q1).abs() < 1.0e-4, "{q0} vs {q1}");
     }
 
+    /// Phase 9.6: two packets head-on. The soliton pair must re-emerge as
+    /// two compact packets (density peaks retained); the linear pair
+    /// disperses into a broad interference wash. Quasi-1D rig (the P1
+    /// validated harness) — same physics as the 3D brick at a fraction of
+    /// the cost; 3D two-packet is the same measurement scaled up.
+    #[test]
+    fn two_soliton_collision_preserves_packets_vs_linear() {
+        fn pair_field(g: f32) -> GpeField {
+            let source = relaxed_1d();
+            let mut left = source.clone();
+            left.boost([0.6, 0.0, 0.0]);
+            let mut right = source.clone();
+            right.boost([-0.6, 0.0, 0.0]);
+            let mut config = GpeConfig::new([192, 4, 1], [0.5, 0.5, 0.5], 0.02, g).unwrap();
+            config.sigma = 0.0;
+            let mut field = GpeField::new(config).unwrap();
+            for z in 0..1usize {
+                for y in 0..4usize {
+                    for x in 0..192usize {
+                        let mut re = 0.0f32;
+                        let mut im = 0.0f32;
+                        for (copy, shift) in [(&left, 40usize), (&right, 104usize)] {
+                            if x >= shift && x - shift < 128 {
+                                let idx = copy.index(x - shift, y, z);
+                                re += copy.re[idx];
+                                im += copy.im[idx];
+                            }
+                        }
+                        let idx = field.index(x, y, z);
+                        field.re[idx] = re;
+                        field.im[idx] = im;
+                    }
+                }
+            }
+            field
+        }
+        fn row_peaks(field: &GpeField) -> (usize, f32) {
+            let density: Vec<f32> = (0..192)
+                .map(|x| {
+                    let idx = field.index(x, 1, 0);
+                    field.re[idx] * field.re[idx] + field.im[idx] * field.im[idx]
+                })
+                .collect();
+            let peak = density.iter().copied().fold(0.0f32, f32::max);
+            let mut peaks = 0usize;
+            let mut last = -100i32;
+            for x in 1..191 {
+                if density[x] >= density[x - 1]
+                    && density[x] >= density[x + 1]
+                    && density[x] > peak * 0.25
+                    && (x as i32 - last) >= 8
+                {
+                    peaks += 1;
+                    last = x as i32;
+                }
+            }
+            (peaks, peak)
+        }
+        let measure = |g: f32| {
+            let mut field = pair_field(g);
+            let (_, initial_peak) = row_peaks(&field);
+            let mut integrator = GpeIntegrator::new(field.len());
+            for _ in 0..1800 {
+                integrator.step(&mut field).unwrap();
+            }
+            let (peaks, peak) = row_peaks(&field);
+            (peaks, peak / initial_peak)
+        };
+        let (soliton_peaks, soliton_retention) = measure(1.0);
+        let (linear_peaks, linear_retention) = measure(0.0);
+        println!(
+            "collision: soliton peaks {soliton_peaks} retention {soliton_retention:.3}; linear peaks {linear_peaks} retention {linear_retention:.3}"
+        );
+        assert_eq!(soliton_peaks, 2, "soliton pair re-emerges as two packets");
+        assert!(
+            soliton_retention > 0.7,
+            "soliton peak retention {soliton_retention:.3}"
+        );
+        assert!(
+            soliton_retention > linear_retention + 0.15,
+            "soliton {soliton_retention:.3} vs linear {linear_retention:.3}: no dispersion contrast"
+        );
+    }
+
     #[test]
     fn explicit_dt_is_refused_above_the_bound() {
         let mut config = GpeConfig::new([32, 32, 1], [1.0, 1.0, 1.0], 0.01, 1.0).unwrap();

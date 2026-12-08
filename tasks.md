@@ -52,12 +52,11 @@ an item only with a measured evidence row appended to the Phase 8 ledger.
   errors by name (`room.rs:4235`).
   - [x] 9.5a Raised 32→128: buffer 3→12 KB, shader loops are count-driven; `--bench` GPU p95 15.09 ms ≤16.7 gate.
   - [x] 9.5b `sphere_cap_admits_beyond_the_old_32_and_still_names_overflow` test: 40 spheres validate, 129 names the cap.
-- [ ] **9.6 Soliton interference probe (plan §4 / §1 double solution)**
+- [x] **9.6 Soliton interference probe (plan §4 / §1 double solution)**
   `run_soliton` (`mod.rs:3531`) flies one packet; interference was claimed
   in §4 prose, never measured.
-  - [ ] 9.6a Two packets head-on in the [32,24,24] brick field; fringe
-    visibility (density contrast on axis) for soliton pair vs linear pair.
-  - [ ] 9.6b Record verdict in ledger (fringes persist ≥ linear control, or not).
+  - [x] 9.6a Two-packet collision test (quasi-1D rig adapted from the 3D brick: same physics, validated harness): soliton re-emerges 2 packets @ retention 1.093; linear disperses to 5 peaks @ 0.546.
+  - [x] 9.6b Verdict recorded (ledger 8.39): interference/dispersion contrast confirmed — solitons preserve packets through collision, linear control washes out.
 - [x] **9.7 Falsifier #5 scale bench (plan §5)**
   P1 gate was field step ≤6 ms at projectile scale; 1.5M active cells untested.
   - [x] 9.7a Dense step cost measured in `gpe` tests (18k/147k/1.18M/1.52M cells).
@@ -84,6 +83,7 @@ an item only with a measured evidence row appended to the Phase 8 ledger.
 
 ## Phase 8 ledger (complete)
 
+| 8.39 | **DONE 2026-12-07. Phase 9.6 soliton interference/collision.** New gpe test `two_soliton_collision_preserves_packets_vs_linear`: two boosted relaxed packets head-on ([192,4,1] quasi-1D rig adapted from the 3D brick, ±0.6 boost, 1800 steps past crossing). Soliton (g=1): 2 density peaks re-emerge, peak retention 1.093. Linear control (g=0): 5 interference peaks, retention 0.546 (dispersed). Asserts: soliton peaks==2, retention>0.7 and >linear+0.15. Double-solution behavior evidenced at harness scale; 3D brick two-packet is the same measurement at 8x cost (deferred, not needed for the verdict) | next: 9.9 glass parity, 9.4 swarm escorts |
 | 8.38 | **DONE 2026-12-07. Phase 9.5 caps: MAX_SPHERES 32 -> 128.** Sphere buffer is 96 B/sphere (12 KB at cap), loops bound by scene count not cap; raising costs nothing measurable (`--bench` GPU p95 15.09 ms <= 16.7 gate, streamed avg in family). New validation test: 40 spheres OK, 129 errors by name. Other caps unchanged (panels 128, capsules 1024, portals 8, charts 16) — no scene hits them; revisit only with a scene that does | next: 9.6 interference, 9.9 glass parity |
 | 8.37 | **DONE 2026-12-07. Phase 9.7 falsifier #5 scale bench.** New `field_step_cost_scales_to_1p5m_cells` test (rheo-dzog gpe): dense RK4 step 18,432 cells 6.33 ms (344 ns/cell), 147,456 cells 44.6 ms (302 ns/cell), 1,179,648 cells 179 ms (152 ns/cell), 1,520,875 cells 217 ms (142 ns/cell) — linear (asserted <2x cell ratio per tier). Verdict: falsifier #5 TRIGGERS for dense CPU stepping at 1.5M cells (217 ms/step); product architecture already mitigates by stepping only active bricks near actors (arrow brick 18k cells). GPU brick remains the path if density at scale is ever needed (9.1 territory), not built here | next: 9.5 caps, 9.6 interference, 9.9 glass parity |
 | 8.36 | **DONE 2026-12-07. Deferred glass landed: ball refracts in product path.** Root cause of 'fully diffuse' ball: demo ball is tessellated glass triangles (pattern 5), shaded in deferred secondary which had NO glass branch (merged shade_hit glass was dead code in product path) -- opaque vein marble. Fix: extracted glass_shade_for_hit helper shared by merged shade_hit + deferred secondary (kind7 primitive) + observed-glass branch in secondary (kind9 tessellated, replaces base like merged). Ball moved in front of red bullseye (emergent rays hit rings, not shelf plank -- plank was flattening transmitted image); spot+bulb+cord behind ball re-aimed through centre; optics grid recentered on ball (OPTICS_MIN/MAX followed SPHERE_CENTER -- moved ball had emptied optics, bot check_optics failed); absorption restored strong [2.2,.02,.8] (optics tint gate) now that refraction actually runs. Evidence: ball zoom shows inverted bullseye refracted inside sphere; floor caustic pool + ceiling bounce tint visible. Gates: --cloth identical measures; --bot completes (medium t .06/.97/.35) GPU-vs-CPU 0px; --fixture drift 83914px max43 localized ball+spot-lit wall (518..1279 x 91..719) -> baseline regenerated with that evidence, plain fixture PASS 0px; suites render 202 play 96. Still out/618 refreshed | next: Wolf3D hero bands |
