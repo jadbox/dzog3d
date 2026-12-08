@@ -2318,6 +2318,8 @@ impl Scene {
             if let Some(water) = &mut self.water {
                 water.material = complex
                     .push_synthetic_material(SyntheticMaterial::from_section(&water.fall.material));
+                water.pool_material = complex
+                    .push_synthetic_material(SyntheticMaterial::from_section(&water.pool.material));
             }
             self.complex = Some(complex);
         }
@@ -2375,23 +2377,19 @@ impl Scene {
                     &[],
                 ));
                 // Fall and pool are two shells sharing one material index:
-                // matter_mesh mints body from (material, component key),
-                // so both would mint body(key 0) and collide in the
-                // renderer's piece cache — the pool silently overwrote the
-                // fall (measured: sheet absent though emitted, ledger
-                // 8.67). Two shells of one material are two bodies:
-                // renumber the pool's into its own body base.
-                let mut pool_pieces = self.matter_mesh(
+                // matter_mesh mints body from (material, component key):
+                // with one shared material index both shells minted
+                // body(key 0) and collided in the renderer's piece cache
+                // — the pool silently overwrote the fall (ledger 8.67).
+                // The pool now registers its own material slot, so fall
+                // and pool mint distinct bodies by construction.
+                let pool_pieces = self.matter_mesh(
                     &water.pool,
-                    water.material,
+                    water.pool_material,
                     &water.pool_frame,
                     &[],
                     &[],
                 );
-                for piece in &mut pool_pieces {
-                    piece.body ^= 0x1000_0000_0000_0000;
-                    piece.key = piece.body;
-                }
                 water_pieces.extend(pool_pieces);
             }
         }
@@ -3105,6 +3103,10 @@ struct WaterSection {
     fall: Shell,
     pool: Shell,
     material: usize,
+    /// The pool's own material slot: standing water is near-opaque and
+    /// calm where the fall is transmissive and aerated — one section law,
+    /// two registered materials (ledger 8.70).
+    pool_material: usize,
     fall_frame: MatterFrame,
     pool_frame: MatterFrame,
 }
@@ -3122,7 +3124,7 @@ impl WaterSection {
             point[1] += WATER_MIN[1];
             point[2] += WATER_MIN[2];
         }
-        let mut pool = Shell::slab(water_material(), [24, 16], [4.5, 5.0], 0.12);
+        let mut pool = Shell::slab(pool_material(), [24, 16], [4.5, 5.0], 0.12);
         // The pool is the same section in the horizontal frame: its grid was
         // built in XY, so the plane is rotated (a rotation, not a new type).
         for point in pool
@@ -3143,6 +3145,7 @@ impl WaterSection {
             fall,
             pool,
             material: usize::MAX,
+            pool_material: usize::MAX,
             fall_frame: MatterFrame {
                 uv_axes: [0, 1],
                 uv_origin: WATER_MIN,
@@ -3169,6 +3172,22 @@ impl WaterSection {
     }
 }
 
+/// Standing pool water: same section law as the fall, calm values — near
+/// opaque so the slab reads as a surface, not a window onto the floor
+/// tiles and caustic foci beneath it (the measured camo-blotch pool,
+/// ledger 8.70).
+fn pool_material() -> MaterialSection {
+    MaterialSection {
+        // Opaque surface: any transmission let the terrace floor and the
+        // caustic foci beneath read through as camo blotches (8.70). Calm
+        // water reads by specular, not by seeing through.
+        transmission: 0.0,
+        roughness: 0.14,
+        albedo: [0.10, 0.34, 0.40],
+        ..water_material()
+    }
+}
+
 fn water_material() -> MaterialSection {
     MaterialSection {
         albedo: [0.22, 0.48, 0.54],
@@ -3178,7 +3197,7 @@ fn water_material() -> MaterialSection {
         // door: at 0.85/0.18 the sheet measured near-invisible against the
         // dark terrace (ledger 8.62 shots) — aerated falling water reads
         // brighter and more scattering than a still pool surface.
-        transmission: 0.45,
+        transmission: 0.18,
         // A falling sheet is a boundary with two faces: from the room it
         // must not backface-cull away (measured invisible before, 8.62).
         two_sided: true,

@@ -3912,6 +3912,23 @@ fn synth_material_color(
     }
     let accent = material.accent.rgb;
     let scale = material.accent.w;
+    if (kind == 5u) {
+        // Flowing water: samples stream down the fall in world space while
+        // uv stays rest-anchored, so appearance carries the flow — streaks
+        // advect toward -v with frame time. Vertical boundaries flow; the
+        // horizontal pool (|n.y| ~ 1) is standing water: same law, the
+        // flow factor is the surface's own tilt, no per-object branch.
+        let flow = clamp(1.0 - abs(n.y), 0.0, 1.0);
+        let advected = uv.y + camera.position_time.w * (0.55 * flow);
+        let wander = 0.04 * sin(uv.x * 28.0 + advected * 6.0);
+        let foot = max(fwidth(uv.x), fwidth(uv.y)) * 38.0;
+        let gain = 1.0 - smoothstep(0.4, 1.0, foot);
+        let streak = 0.5 + 0.5 * sin((advected + wander) * 38.0 + 2.0 * sin(uv.x * 20.0));
+        let contrast = mix(0.15, 0.55, flow) * gain + (1.0 - gain) * 0.15 * (1.0 - flow);
+        var color = mix(base, accent, streak * 0.30 * contrast);
+        color *= 1.0 - 0.18 * contrast + 0.22 * streak * contrast;
+        return color;
+    }
     if (kind == 3u) {
         return brick_color(base, accent, p, n, brick_width(material.form));
     }

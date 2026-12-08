@@ -267,7 +267,15 @@ impl WindowState {
             render_samples: Vec::new(),
             attract: std::env::var_os("DEMO3D_AUTOWALK").is_none()
                 && std::env::var_os("DEMO3D_NO_ATTRACT").is_none(),
-            attract_started: Instant::now(),
+            // DEMO3D_TOUR_OFFSET_MS starts the tour at a later vignette
+            // (showcase clips of one feature without the wait).
+            attract_started: Instant::now()
+                - std::time::Duration::from_millis(
+                    std::env::var("DEMO3D_TOUR_OFFSET_MS")
+                        .ok()
+                        .and_then(|v| v.parse::<u64>().ok())
+                        .unwrap_or(0),
+                ),
             screenshot_at: std::env::var("DEMO3D_SCREENSHOT_MS")
                 .ok()
                 .and_then(|v| v.parse::<u64>().ok())
