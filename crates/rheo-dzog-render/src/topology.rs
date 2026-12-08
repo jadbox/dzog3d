@@ -236,6 +236,143 @@ impl ClothTopology {
     }
 }
 
+pub const DENSITY_SHADER: &str = include_str!("density.wgsl");
+
+/// GPU density-trace prototype (Phase 9.1c): marches a coherence-density
+/// grid and emits the coverage mask. Parity vs the CPU splat projection
+/// is exact by construction (max reduction); the shell-side silhouette
+/// IoU vs triangles is proven in `rheo-dzog`'s density test.
+pub struct DensityTrace {
+    layout: wgpu::BindGroupLayout,
+    pipeline: wgpu::ComputePipeline,
+    params: wgpu::Buffer,
+}
+
+impl DensityTrace {
+    pub fn new(device: &wgpu::Device) -> Self {
+        let entry = |binding: u32, read_only: bool| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("density trace layout"),
+            entries: &[
+                entry(0, true),
+                entry(1, false),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("density trace shader"),
+            source: wgpu::ShaderSource::Wgsl(DENSITY_SHADER.into()),
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("density trace pipeline layout"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("density trace pipeline"),
+            layout: Some(&pipeline_layout),
+            module: &module,
+            entry_point: Some("density_trace"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let params = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("density trace params"),
+            size: 32,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Self {
+            layout,
+            pipeline,
+            params,
+        }
+    }
+
+    /// March `grid` (nx*ny*nz f32, x-fastest) into `mask` (nx*ny u32):
+    /// 1 where the ray-max density exceeds `thresh`.
+    pub fn dispatch(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        grid: &wgpu::Buffer,
+        mask: &wgpu::Buffer,
+        dims: [u32; 3],
+        thresh: f32,
+    ) {
+        queue.write_buffer(
+            &self.params,
+            0,
+            bytemuck::cast_slice(&[dims[0], dims[1], dims[2], 0u32]),
+        );
+        queue.write_buffer(
+            &self.params,
+            16,
+            bytemuck::cast_slice(&[thresh, 0.0f32, 0.0, 0.0]),
+        );
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("density trace bind"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: grid.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: mask.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.params.as_entire_binding(),
+                },
+            ],
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("density trace"),
+        });
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("density trace"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &bind, &[]);
+            pass.dispatch_workgroups(dims[0].div_ceil(8), dims[1].div_ceil(8), 1);
+        }
+        queue.submit(Some(encoder.finish()));
+    }
+}
+
+/// Upload a density grid (f32 cells, x-fastest) for `DensityTrace`.
+pub fn upload_density_grid(device: &wgpu::Device, grid: &[f32]) -> wgpu::Buffer {
+    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("density grid"),
+        contents: bytemuck::cast_slice(grid),
+        usage: wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::COPY_DST
+            | wgpu::BufferUsages::COPY_SRC,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -540,6 +677,91 @@ mod tests {
         println!(
             "connectivity cost @48x42 ({samples} samples, {} links): cpu-miss {cpu_ms:.3} ms, cpu-hit {hit_ms:.3} ms, gpu-dispatch {gpu_ms:.3} ms, gpu+readback {rb_ms:.3} ms, regroup {regroup_ms:.3} ms",
             links.len()
+        );
+    }
+
+    /// Phase 9.1c prototype: GPU density trace over a coherence grid torn
+    /// from a cut shell. The mask must equal the CPU splat projection
+    /// exactly (max reduction is exact); dispatch cost is printed for the
+    /// wiring decision (density trace vs expansion+refit record path).
+    #[test]
+    fn gpu_density_trace_matches_cpu_splat() {
+        let _gpu = crate::test_lock::gpu();
+        let (device, queue) = headless();
+        let mut shell = Shell::hanging_rect(
+            rheo_dzog::material::MaterialSection::default(),
+            [24, 20],
+            [3.0, 2.5],
+        );
+        for p in &mut shell.positions {
+            p[2] = 0.1 * (p[0] * 2.0).sin();
+        }
+        let cols = shell.cols;
+        for link in &mut shell.links {
+            let (low, high) = (link.a.min(link.b), link.a.max(link.b));
+            if low / cols < 12 && high / cols >= 12 {
+                link.failed = true;
+            }
+        }
+        let rho = shell.coherence(&shell.clamped_anchors());
+        let (nx, ny, nz) = (48usize, 40usize, 8usize);
+        let (min, cell) = ([0.0f32, 0.0, -0.3], [3.0 / nx as f32, 2.5 / ny as f32, 0.6 / nz as f32]);
+        let mut grid = vec![0.0f32; nx * ny * nz];
+        for (index, value) in rho.iter().enumerate() {
+            if *value <= 0.0 {
+                continue;
+            }
+            let p = shell.positions[index];
+            let cell_of = |axis: usize| ((p[axis] - min[axis]) / cell[axis]).floor() as i32;
+            let (cx, cy, cz) = (cell_of(0), cell_of(1), cell_of(2));
+            for dz in -1..=1 {
+                for dy in -1..=1 {
+                    for dx in -1..=1 {
+                        let (qx, qy, qz) = (cx + dx, cy + dy, cz + dz);
+                        if qx >= 0 && qy >= 0 && qz >= 0 && (qx as usize) < nx && (qy as usize) < ny && (qz as usize) < nz {
+                            let idx = qx as usize + nx * (qy as usize + ny * qz as usize);
+                            grid[idx] = grid[idx].max(*value);
+                        }
+                    }
+                }
+            }
+        }
+        let cpu_mask: Vec<u32> = (0..nx * ny)
+            .map(|xy| {
+                let best = (0..nz).map(|z| grid[xy + nx * ny * z]).fold(0.0f32, f32::max);
+                u32::from(best > 0.5)
+            })
+            .collect();
+        let trace = DensityTrace::new(&device);
+        let grid_buf = upload_density_grid(&device, &grid);
+        let mask_buf = {
+            let zeros = vec![0u32; nx * ny];
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("density mask"),
+                contents: bytemuck::cast_slice(&zeros),
+                usage: wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_DST
+                    | wgpu::BufferUsages::COPY_SRC,
+            })
+        };
+        trace.dispatch(&device, &queue, &grid_buf, &mask_buf, [nx as u32, ny as u32, nz as u32], 0.5);
+        let gpu_mask = read_u32s(&device, &queue, &mask_buf, nx * ny);
+        assert_eq!(gpu_mask, cpu_mask, "gpu density mask != cpu splat projection");
+        // Dispatch cost at cloth scale (queue saturated, one poll at end).
+        for _ in 0..8 {
+            trace.dispatch(&device, &queue, &grid_buf, &mask_buf, [nx as u32, ny as u32, nz as u32], 0.5);
+        }
+        device.poll(wgpu::PollType::wait_indefinitely()).expect("warmup");
+        let reps = 200u32;
+        let started = std::time::Instant::now();
+        for _ in 0..reps {
+            trace.dispatch(&device, &queue, &grid_buf, &mask_buf, [nx as u32, ny as u32, nz as u32], 0.5);
+        }
+        device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+        let per = started.elapsed().as_secs_f64() * 1000.0 / reps as f64;
+        let covered = cpu_mask.iter().filter(|v| **v == 1).count();
+        println!(
+            "density trace: {nx}x{ny}x{nz} grid, covered {covered} px, gpu dispatch {per:.3} ms"
         );
     }
 }
