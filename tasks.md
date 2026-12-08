@@ -52,9 +52,10 @@ an item only with a measured evidence row appended to the Phase 8 ledger.
   - [ ] 9.8b Extract/archive diagnostics (module split or deletion where a
     probe has no gate and no caller); canonical probe outputs unchanged
     (spot-check `--cloth`/`--bot`/`--fixture`/`--soliton`/`--swarm`/`--rebase`),
-    suites green. STARTED (8.50): new `demo3d/diagnostics.rs`;
-    `--glass` moved verbatim (76 lines), still dispatches, suites green.
-    Remaining diagnostics move one family at a time per probe-gates.md.
+    suites green. STARTED (8.50/8.51): `demo3d/diagnostics.rs` holds
+    `--glass`, `--look`, `--display`, `--charts` moved verbatim (each
+    re-verified); mod.rs down ~380 lines. Remaining diagnostics move one
+    family at a time per probe-gates.md.
 - [x] **9.9 Deferred/merged glass parity guard**
   Both paths now share `glass_shade_for_hit`, and the deferred secondary
   mirrors the observed-glass branch (8.36), but nothing compares them.
@@ -67,6 +68,7 @@ an item only with a measured evidence row appended to the Phase 8 ledger.
 
 ## Phase 8 ledger (complete)
 
+| 8.51 | **DONE 2026-12-07. Phase 9.8b extraction slice 2.** `--look` (117), `--display` (117), `--charts` (74) moved verbatim to `diagnostics.rs` (now 4 probes, ~480 lines out of mod.rs); shared `present_bilinear` became `pub(super)`. `--charts` re-verified post-move (exit 0, medium on/off 0 px). Two splice accidents during the move were caught by the compiler and restored from git before landing (string-corruption at a stale offset, then brace-counted re-extraction) — recorded so the method stays: brace-counted blocks, reverse-positional splices. Suites play 97 render 204; windowed in-engine screenshot refreshed (spawn pose, both balls + caustic pools) | next: 9.8b next family, or 9.1c in-renderer density |
 | 8.50 | **MEASURED 2026-12-07. Phase 9.1c exact-ring A/B + 9.8b first extraction.** `--density` now measures flat vs the shader's exact cloth law (kind-8 fallthrough: base*(1+0.05 sin uv.x*38), pattern mix 0.68 to bullseye(uv,pattern_scale,accent)) in one run: ring 53.5 vs flat 41.7 mean abs diff/channel over 6248 cells. Rings visually phase-correct (concentric, centred) but too dark/saturated: probe lambert scale ~0.91 vs renderer lighting+tonemap, plus 96x72 cell-constant uv pixelates edges (out/622_density_trace.png shows flat best-variant composite = the earlier grey sheet). Verdict: pattern/geometry of density are proven; absolute shading can only be judged in-renderer — 9.1c wiring = density trace → renderer shade path, then re-measure. Also 9.8b started: `demo3d/diagnostics.rs` created, `--glass` moved verbatim and re-verified (exit 0, p95 11.76 ms); suites play 97 render 204 | next: 9.8b next diagnostic family, or 9.1c in-renderer density shading |
 | 8.49 | **MEASURED 2026-12-07. Phase 9.1c shading A/B completed; window screenshot API.** DensityTrace now also carries uv+form (binding 5/6, GPU-vs-CPU max diff 0.0); `--density` probe composites perspective-sized splats with flat lambert (mean abs diff 41.7/channel over 6248 cells vs triangle path). Variants measured worse and reverted: uv ring term (71.0, phase mismatch) and form darkening (63.4). Verdict stands: density shading not yet equivalent (pattern/GI/shadow terms absent) — wiring deferred until density carries form/uv into the renderer shading pathproperly. Also: windowed screenshot via in-engine readback (`DEMO3D_SCREENSHOT_MS` env or F9; offscreen render + copy, surface textures are not copyable) replacing OS screenshots (lock-screen proof); suites render 204 play 97 | next: 9.8b extraction or density form/uv wiring |
 | 8.48 | **MEASURED 2026-12-07. Phase 9.1c shading A/B.** New `--density` probe: torn demo cloth coherence+normal splat (96x72x8 grid, held-bounds) -> GPU trace -> lambert composite over triangle render via perspective projection. Covered 6248 cells; mean abs diff vs triangle path 41.7/channel (112.1 with light from behind — convention caught). Residual is pattern/GI/shadow absence in density lambert, not geometry (silhouette IoU .938, normals cos .9999 from 8.44/8.47). Verdict: density shading NOT yet equivalent — wiring deferred until density carries form/uv; falsifier #4 partially addressed (silhouette+orientation exact, appearance open). Still out/622_density_trace.png | next: density form/uv carry, or 9.8b extraction |
