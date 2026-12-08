@@ -19,8 +19,13 @@ WORK = Path(sys.argv[1]); BUNDLE = Path(sys.argv[2])
 VOX_M = float(sys.argv[sys.argv.index("--voxel") + 1]) if "--voxel" in sys.argv else 0.3  # meters; converted below
 ev = json.load(open(WORK / "evidence.json"))
 SCALE = float(sys.argv[sys.argv.index("--scale") + 1]) if "--scale" in sys.argv else float(ev["gauge"]["scale_m_per_unit"])
-src = WORK / "field_state.npz" if (WORK / "field_state.npz").exists() else WORK / "field_evolved.npz"
-ez = np.load(src)
+if "--from-fused" in sys.argv:
+    _fz = np.load(WORK / "fused_field.npz")
+    ez = {"P": _fz["P"], "C": _fz["COL"]}
+    src = WORK / "fused_field.npz"
+else:
+    src = WORK / "field_state.npz" if (WORK / "field_state.npz").exists() else WORK / "field_evolved.npz"
+    ez = np.load(src)
 P = ez["P"].astype(np.float64); C = ez["C"].astype(np.float64) / 255.0
 scene = M.bundle_scene(BUNDLE, Path("/tmp/opencode/density_unpack"))
 frame = M.Frame.of(scene)
