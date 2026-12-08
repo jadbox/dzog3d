@@ -262,8 +262,10 @@ fn extract_frames(video: &Path, work: &Path, options: &SparseOptions) -> Result<
         eprintln!("sfm: reusing {}", frames.display());
         return Ok(frames);
     }
-    let height = options.width * 9 / 16;
-    let filter = format!("fps={},scale={}:{}", options.fps, options.width, height);
+    // Preserve source aspect (portrait phone footage must not squash to
+    // 16:9 — measured: river 720x1280 at 43/84 registered squashed vs
+    // filmrun 96/96 at native 16:9). Downstream reads true frame dims.
+    let filter = format!("fps={},scale={}:-2", options.fps, options.width);
     let pattern = frames.join("%05d.png");
     let ffmpeg = std::env::var("RHEO_FFMPEG").unwrap_or_else(|_| "ffmpeg".into());
     run_tool(

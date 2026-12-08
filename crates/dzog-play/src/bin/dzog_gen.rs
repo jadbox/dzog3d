@@ -35,6 +35,8 @@ fn real_main() -> Result<(), String> {
     let mut duration = 16.0f64;
     let mut width = 1920usize;
     let mut dense = false;
+    let mut mask_bottom = 0.0f32;
+    let mut hfov = 90.0f64;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -57,6 +59,14 @@ fn real_main() -> Result<(), String> {
             "--dense" => {
                 dense = true;
                 i += 1;
+            }
+            "--mask-bottom" => {
+                mask_bottom = args.get(i + 1).and_then(|v| v.parse().ok()).unwrap_or(0.0);
+                i += 2;
+            }
+            "--hfov" => {
+                hfov = args.get(i + 1).and_then(|v| v.parse().ok()).unwrap_or(hfov);
+                i += 2;
             }
             other if !other.starts_with('-') && video.is_none() => {
                 video = Some(PathBuf::from(other));
@@ -83,14 +93,76 @@ fn real_main() -> Result<(), String> {
 
     // 1) Sparse SfM in-process (ffmpeg extract + COLMAP PINHOLE + BA):
     //    poses and tracks are the Observed scaffold everything else reads.
+    // Screen-fixed overlays (HUD, weapon viewmodel) match at zero
+    // parallax and poison SfM initialization on gameplay footage
+    // (measured: Doom init failure, ledger 8.82). --mask-bottom
+    // pre-extracts frames exactly as sfm would, then writes ignore
+    // masks (bottom band + centre weapon cone) for COLMAP to exclude.
+    let mask_path = if mask_bottom > 0.0 {
+        let frames = work.join("frames");
+        std::fs::create_dir_all(&frames).map_err(|e| format!("{}: {e}", frames.display()))?;
+        let has_frames = std::fs::read_dir(&frames)
+            .map(|mut it| it.any(|e| e.is_ok()))
+            .unwrap_or(false);
+        if !has_frames {
+            let height = width * 9 / 16;
+            let status = Command::new("ffmpeg")
+                .args([
+                    "-hide_banner", "-loglevel", "error", "-y",
+                    "-ss", &start.to_string(), "-t", &duration.to_string(),
+                    "-i", &video.to_string_lossy(),
+                    "-vf", &format!("fps=6,scale={width}:{height}"),
+                    "-start_number", "0",
+                    &frames.join("%05d.png").to_string_lossy(),
+                ])
+                .status()
+                .map_err(|e| format!("ffmpeg frames: {e}"))?;
+            if !status.success() {
+                return Err(format!("ffmpeg frame extraction failed: {status}"));
+            }
+        }
+        let masks = work.join("masks");
+        std::fs::create_dir_all(&masks).map_err(|e| format!("{}: {e}", masks.display()))?;
+        for entry in std::fs::read_dir(&frames).map_err(|e| e.to_string())? {
+            let path = entry.map_err(|e| e.to_string())?.path();
+            let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+                continue;
+            };
+            let img = image::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let (w, h) = (img.width(), img.height());
+            let mut mask = image::GrayImage::from_pixel(w, h, image::Luma([255u8]));
+            let band_top = ((1.0 - mask_bottom) * h as f32) as u32;
+            for y in band_top..h {
+                for x in 0..w {
+                    mask.put_pixel(x, y, image::Luma([0u8]));
+                }
+            }
+            // Weapon cone: centre-bottom trapezoid above the band.
+            for y in (h / 2)..h {
+                let half = ((y - h / 2) as f32 / (h / 2) as f32) * (w as f32 * 0.09);
+                let cx = w as f32 * 0.5;
+                for x in ((cx - half) as i32).max(0) as u32..((cx + half) as i32).min(w as i32) as u32 {
+                    mask.put_pixel(x, y, image::Luma([0u8]));
+                }
+            }
+            mask.save(masks.join(&name))
+                .map_err(|e| format!("mask {name}: {e}"))?;
+        }
+        eprintln!("dzog-gen: HUD masks in {}", masks.display());
+        Some(masks)
+    } else {
+        None
+    };
+
     let options = SparseOptions {
         video: Some(video.clone()),
         work: work.clone(),
+        mask_path,
         start,
         duration,
         fps: 6.0,
         width,
-        hfov: 62.0,
+        hfov,
         gauge: rheo_evidence::Gauge {
             scale_m_per_unit: 1.0,
             camera_height_m: 1.6,
@@ -104,6 +176,16 @@ fn real_main() -> Result<(), String> {
         stats.registered,
         stats.model.display()
     );
+    // Honesty guard: a bundle seeded from a failed registration is an
+    // empty world with a meaningless gauge (measured: Doom mouse-look
+    // registered 2/117 and gauged 2571 m/unit). Refuse loudly instead.
+    if stats.registered * 2 < stats.frames {
+        return Err(format!(
+            "sfm registered only {}/{} frames (rotation-dominated or low-parallax footage?): \
+             pick a translating window or denser capture",
+            stats.registered, stats.frames
+        ));
+    }
     let mut evidence = stats.evidence;
 
     // 2) Upright: gravity +Y from the dominant plane, oriented toward the
