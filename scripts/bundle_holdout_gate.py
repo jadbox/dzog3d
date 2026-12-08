@@ -18,7 +18,18 @@ import rheo_measure as M
 
 WORK = Path(sys.argv[1])
 FAST = "--fast" in sys.argv
-BUNDLES = [Path(p) for p in sys.argv[2:] if not p.startswith("--")]
+BUNDLES = []
+_skip_next = False
+for _a in sys.argv[2:]:
+    if _skip_next:
+        _skip_next = False
+        continue
+    if _a == "--mesh-override":
+        _skip_next = True
+        continue
+    if _a.startswith("--"):
+        continue
+    BUNDLES.append(Path(_a))
 ROOT = Path(__file__).resolve().parent.parent
 ev = json.load(open(WORK / "evidence.json"))
 hold = [c for c in ev["cameras"] if c["split"] == "holdout"]
@@ -37,6 +48,11 @@ else:
     GW, GH, WARM = 640, 360, 24
 print(f"holdout poses ({'fast' if FAST else 'full'} {GW}x{GH}): {[c['name'] for c in picks]}")
 
+MESH_OVERRIDE = None
+for i, a in enumerate(sys.argv):
+    if a == "--mesh-override" and i + 1 < len(sys.argv):
+        MESH_OVERRIDE = sys.argv[i + 1]
+
 def gate_one(bundle):
     unpacked = Path(f"/tmp/opencode/gate_{bundle.stem}")
     scene = M.bundle_scene(bundle, unpacked)
@@ -52,6 +68,8 @@ def gate_one(bundle):
     subprocess.run(["rm", "-rf", str(outdir)])
     import os
     env = dict(os.environ, RHEO_WARMUP=str(WARM))
+    if MESH_OVERRIDE:
+        env["RHEO_MESH_OVERRIDE"] = MESH_OVERRIDE
     r = subprocess.run(
         [str(ROOT / "target/fast/rheo-play"), "--bundle", str(bundle), "--play",
          "--poses", str(poses_path), "--frames", str(WARM + len(picks)),

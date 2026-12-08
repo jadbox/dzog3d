@@ -5523,7 +5523,12 @@ pub(crate) fn swept_move(
 fn load_mesh_geometry(bundle: &Path) -> Option<rheo_dzog_render::room::ObservedGeometry> {
     use rheo_dzog_render::room::{ObservedGeometry, ObservedNode, ObservedTriangle};
     let bytes = std::fs::read(bundle).ok()?;
-    let raw = read_section(&bytes, "evidence/mesh").ok()?;
+    // Solver override: score a freshly evolved mesh section without
+    // repacking the whole bundle per round (renderer-in-the-loop).
+    let raw = match std::env::var("RHEO_MESH_OVERRIDE") {
+        Ok(path) => std::fs::read(&path).ok()?,
+        Err(_) => read_section(&bytes, "evidence/mesh").ok()?,
+    };
     if raw.len() < 10 || (&raw[0..6] != b"DMESH1" && &raw[0..6] != b"DMESH2") {
         return None;
     }

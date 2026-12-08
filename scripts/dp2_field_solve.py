@@ -56,22 +56,33 @@ def pack_mesh(tag):
          "--seed", *spec, "--out", str(out)])
     return out
 
-def gate(bundle):
-    out = run(["python3", "scripts/bundle_holdout_gate.py", str(WORK), str(bundle)])
+def gate(bundle, fast=True):
+    # Renderer-in-the-loop: score the current mesh section directly via
+    # RHEO_MESH_OVERRIDE (no bundle pack per round). Tier is labelled in
+    # the gate output; acceptance stays the full gate.
+    args = ["python3", "scripts/bundle_holdout_gate.py", str(WORK)]
+    if fast:
+        args.append("--fast")
+    args += [str(bundle), "--mesh-override", str(WORK / "mesh_section.bin")]
+    out = run(args)
     for line in out.splitlines():
         if "holdout MAE" in line:
-            return float(line.split("holdout MAE")[1].split()[0]), line.strip()
+            # "[fast] 53.89" or "MAE 69.53": take the number after MAE/tier.
+            import re
+            m = re.search(r"holdout MAE(?: \[fast\])? ([0-9.]+)", line)
+            if m:
+                return float(m.group(1)), line.strip()
     return float("inf"), out[-200:]
 
 best = (float("inf"), None)
 for rnd in range(1, ROUNDS + 1):
     def do_round(rnd=rnd):
         run([PY, "scripts/dp2_field_iterate_fast.py", str(WORK), "--rounds", "1", "--round-offset", str(ROUND_OFFSET + rnd - 1), "--scale", SCALE, "--smooth", "0.25"])
-        run([PY, "scripts/dp2_tsdf_probe.py", str(WORK), "--voxel", "0.12", "--scale", SCALE, "--from-state"])
-        run([PY, "scripts/dp2_mesh_section.py", str(WORK), str(BASE), "--scale", SCALE, "--from-state", "--gain", "1.0"])
+        run([PY, "scripts/dp2_tsdf_probe.py", str(WORK), "--voxel", "0.12", "--scale", SCALE, "--from-field", "--from-state"])
+        run([PY, "scripts/dp2_mesh_section.py", str(WORK), str(BASE), "--scale", SCALE, "--from-state", "--gain", "1.0", "--prox", "0.8"])
         return pack_mesh(f"r{rnd}")
     bundle = stage(f"round {rnd} evolve+mesh+pack", do_round)
-    mae, line = stage(f"round {rnd} renderer gate", lambda: gate(bundle))
+    mae, line = stage(f"round {rnd} renderer gate [fast]", lambda: gate(BASE, fast=True))
     print(f"[solve] round {rnd}: {line}", flush=True)
     if mae < best[0]:
         best = (mae, bundle)
