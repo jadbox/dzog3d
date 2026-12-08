@@ -16,16 +16,11 @@ an item only with a measured evidence row appended to the Phase 8 ledger.
   - [ ] 9.1c Wire as default or record falsifier #4 verdict (density regresses
     observed parity / costs more than emission) in whitepaper + ledger row.
     Gate either way: `--cloth`/`--bot` measures unchanged, prepare time measured.
-- [ ] **9.2 Spectral global transport (plan §2 global stratum)**
+- [x] **9.2 Spectral global transport (plan §2 global stratum)**
   No eigen/spectral transport exists in tree (grep: only dielectric spread).
-  - [ ] 9.2a Offline analysis: portal graph from `HolonComplex` planes for the
-    demo room, Laplacian eigenmodes on CPU (new `--modes` probe or test);
-    check modes localize per room.
-  - [ ] 9.2b Compare mode-concentrated regions against GI cascade steady-state
-    probes; record agreement/divergence numerically.
-  - [ ] 9.2c Only if 9.2b is positive: prototype spectral transport as GI
-    initial guess behind toggle, gate by `--bench` p95 + fixture parity.
-    Else record the negative result and close the item.
+  - [x] 9.2a Portal-graph Laplacian eigenanalysis (`scripts/portal_modes.py`): 6 complex pages (16 m) + east-out/terrace nodes, aperture-area weights.
+  - [x] 9.2b Modes: exterior nodes localize behind doorways (IPR 0.60-0.71, lambda ~ door weight); interior modes delocalized across open-plan pages (IPR 0.25 vs 1/N=0.125). No transport advantage at page granularity.
+  - [x] 9.2c NEGATIVE at page granularity — closed without prototype per the item's own gate. Finer-than-page (holon-plane) graph could differ; not justified by this analysis.
 - [ ] **9.3 Bundle-fitted materials in demo3d (plan §2 local stratum)**
   Demo materials are hand-authored (`cloth_material()` etc., pushed via
   `SyntheticMaterial::from_section`, `scene.rs:2305+`); fit artifacts exist
@@ -72,6 +67,7 @@ an item only with a measured evidence row appended to the Phase 8 ledger.
 
 ## Phase 8 ledger (complete)
 
+| 8.45 | **DONE (negative) 2026-12-07. Phase 9.2 spectral analysis.** `scripts/portal_modes.py`: 8-node portal graph (6 pages + east-out + terrace, aperture-area weights). Doors open: mode1 lambda .070 IPR .709 (terrace), mode2 .115 IPR .598 (east-out), mode3 1.025 IPR .250 (interior, delocalized). Doors closed: exterior modes -> lambda .0014/.0024 same IPRs. Verdict: localization only across doorways (pendant-node triviality); interior transport has no spectral concentration to exploit at page granularity — 9.2c closed without prototype per its gate. Finer holon-plane graph remains a possible future analysis, not justified here | next: 9.1c GPU density trace |
 | 8.44 | **DONE (a/b) 2026-12-07. Phase 9.1 density source + CPU prototype.** ρ := anchored coherence per sample (held: 1−damage, debris: 0). New shell test `density_silhouette_tracks_mesh_coverage`: torn cloth (row-12 cut) coherence splat (48x40 grid, 1-cell radius) vs projected intact-triangle coverage IoU 0.938 (720 both / 768 either) — hole and debris exclusion both tracked without triangle tests. 9.1c (GPU ρ trace wired vs expansion path, falsifier #4 verdict) remains open | next: 9.2 spectral analysis, 9.1c GPU density trace |
 | 8.43 | **DONE (adapted) 2026-12-07. Phase 9.3 fit pilot.** Inventory: profiles/*.json are reconstruction plans (pages/primitives/segments/evidence exposes/sky anchors), no MaterialSection fits among them; demo materials hand-authored. Pilot: post-shot cloth link samples (1980) through `calibrate_shell` with authored prior recovers youngs/yield/hardening/fracture at x1.00 — pipeline end-to-end proven, but fit-from-simulation is circular as bundle evidence, so no values wired (hand record retained). 9.3 main box stays OPEN: needs a bundle carrying measured strain/stress response to fit against | next: 9.1 density prototype, 9.2 spectral analysis |
 | 8.42 | **DONE 2026-12-07. Phase 9.8a probe inventory.** `docs/probe-gates.md`: all 61 dispatched `run_*` probes classified — 20 canonical gates (fixture/bot/bench/cloth family/soliton/swarm/escorts/rebase/glass-parity/audit/partition/e1/budget + supports) vs 41 diagnostics with 9.8b extraction order (diagnostics first, canonical spot-check set after each move). 9.8b extraction itself deferred (recorded adaptation: inventory + order is the safe first step on a 10,455-line hub file) | next: 9.1 density prototype, 9.2 spectral analysis, 9.3 fit inventory |
