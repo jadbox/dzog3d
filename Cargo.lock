@@ -4921,6 +4921,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rheo-algebra"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c59148975cc1db62d4a80e887a7118c7540643d8783a576995912f25bf9700e6"
+dependencies = [
+ "bytemuck",
+ "serde",
+]
+
+[[package]]
 name = "rheo-bench"
 version = "0.2.0"
 dependencies = [
@@ -4947,7 +4957,7 @@ name = "rheo-cli"
 version = "0.2.0"
 dependencies = [
  "image",
- "rheo-algebra",
+ "rheo-algebra 0.2.0",
  "rheo-bundle",
  "rheo-dzog",
  "rheo-evidence",
@@ -4967,7 +4977,7 @@ dependencies = [
  "bytemuck",
  "half",
  "pollster",
- "rheo-algebra",
+ "rheo-algebra 0.2.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "serde",
  "serde_json",
  "wgpu",
@@ -5008,7 +5018,7 @@ name = "rheo-ingest"
 version = "0.2.0"
 dependencies = [
  "image",
- "rheo-algebra",
+ "rheo-algebra 0.2.0",
  "rheo-evidence",
  "serde",
  "serde_json",

@@ -24,10 +24,10 @@ license = "MIT OR Apache-2.0"
 authors = ["Jonathan Dunlap <https://www.linkedin.com/in/jonathandunlap/>"]
 
 [workspace.dependencies]
-# The engine's algebra: one frame, material, and groupoid record. Lives in
-# the sibling standalone repo (../rheo-algebra, jadbox/rheo-algebra-rs) and
-# is linked by path for development; switch to a version dep after publish.
-rheo-algebra = { path = "../rheo-algebra" }
+# The engine's algebra: one frame, material, and groupoid record. Published
+# from the sibling standalone repo (../rheo-algebra, jadbox/rheo-algebra-rs)
+# as crates.io rheo-algebra 0.2.0 (ledger 8.65); path dep retired.
+rheo-algebra = "0.2.0"
 # Game frame captures arrive as png, jpeg, bmp, tga, webp and gif. A clip
 # must not fail on its container: the format is not game knowledge.
 image = { version = "0.25", default-features = false, features = ["png", "pnm", "jpeg", "bmp", "tga", "webp", "gif"] }
