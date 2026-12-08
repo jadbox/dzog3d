@@ -7,6 +7,7 @@
 pub mod appearance;
 pub mod audio;
 pub mod breadth;
+pub mod bohm;
 pub mod breakout;
 pub mod brick;
 pub mod brick3;

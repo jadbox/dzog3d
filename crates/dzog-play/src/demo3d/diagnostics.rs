@@ -5807,3 +5807,103 @@ fn linear_to_srgb(value: f32) -> u8 {
     };
     (encoded * 255.0 + 0.5) as u8
 }
+
+/// Bohm Fig. 3.1/3.2 in-engine: the two-slit pilot wave's quantum
+/// potential landscape with beables advected by ∇S. Valleys of Q
+/// (blue) channel the trajectories into fringes; the classical control
+/// (straight lines) stays uniform. The held-out measure is the screen
+/// fringe contrast, guided vs classical (ledger 8.73).
+pub fn run_twoslit() -> Result<(), String> {
+    use rheo_dzog::bohm::{advect_path, fringe_contrast, quantum_potential};
+    let (sep, k) = (2.0, 3.0);
+    let (w, h) = (960usize, 640usize);
+    let (z_max, y_max) = (14.0f32, 6.0f32);
+    let to_px = |z: f32, y: f32| -> (i32, i32) {
+        (
+            (z / z_max * w as f32) as i32,
+            ((1.0 - (y + y_max) / (2.0 * y_max)) * h as f32) as i32,
+        )
+    };
+    let mut img = vec![0u8; w * h * 4];
+    // Q landscape: tanh-scaled diverging map (negatives blue valleys).
+    for py in 0..h {
+        let y = y_max - (py as f32 / h as f32) * 2.0 * y_max;
+        for px in 0..w {
+            let z = px as f32 / w as f32 * z_max;
+            let q = quantum_potential(z.max(0.05), y, sep, k, 0.05).tanh();
+            let i = (py * w + px) * 4;
+            if q < 0.0 {
+                let a = -q;
+                img[i] = (20.0 * a) as u8;
+                img[i + 1] = (60.0 * a) as u8;
+                img[i + 2] = (30.0 + 200.0 * a) as u8;
+            } else {
+                img[i] = (30.0 + 210.0 * q) as u8;
+                img[i + 1] = (50.0 * q) as u8;
+                img[i + 2] = (25.0 * q) as u8;
+            }
+            img[i + 3] = 255;
+        }
+    }
+    // Trajectories (white, 1px polylines between RK2 points).
+    let n = 160usize;
+    let mut guided_ys = Vec::with_capacity(n);
+    let mut classical_ys = Vec::with_capacity(n);
+    for j in 0..n {
+        let y0 = -5.4 + 10.8 * (j as f32 + 0.5) / n as f32;
+        let path = advect_path(1.2, y0, z_max, sep, k);
+        if let Some(last) = path.last() {
+            guided_ys.push(last[1]);
+        }
+        classical_ys.push(y0);
+        for step in path.windows(2) {
+            let (x0, y0p) = to_px(step[0][0], step[0][1]);
+            let (x1, y1p) = to_px(step[1][0], step[1][1]);
+            let steps = (x1 - x0).abs().max((y1p - y0p).abs()).max(1);
+            for s in 0..=steps {
+                let x = x0 + (x1 - x0) * s / steps;
+                let y = y0p + (y1p - y0p) * s / steps;
+                if x >= 0 && y >= 0 && x < w as i32 && y < h as i32 {
+                    let i = (y as usize * w + x as usize) * 4;
+                    img[i] = 255;
+                    img[i + 1] = 255;
+                    img[i + 2] = 255;
+                }
+            }
+        }
+    }
+    // Slit sources as bright markers on the left edge.
+    for source_y in [-0.5 * sep, 0.5 * sep] {
+        let (sx, sy) = to_px(0.15, source_y);
+        for dy in -4..=4 {
+            for dx in -4..=4 {
+                if dx * dx + dy * dy <= 16 {
+                    let i = ((sy + dy) as usize * w + (sx + dx) as usize) * 4;
+                    img[i] = 255;
+                    img[i + 1] = 255;
+                    img[i + 2] = 180;
+                }
+            }
+        }
+    }
+    let guided = fringe_contrast(&guided_ys, (-5.4, 5.4), 48);
+    let classical = fringe_contrast(&classical_ys, (-5.4, 5.4), 48);
+    std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+    image::save_buffer(
+        "out/626_twoslit_q.png",
+        &img,
+        w as u32,
+        h as u32,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    println!(
+        "demo3d twoslit: fringe contrast guided {guided:.3} classical {classical:.3} -> out/626_twoslit_q.png"
+    );
+    if guided < classical + 0.25 {
+        return Err(format!(
+            "guidance did not bunch beyond classical: guided {guided:.3} classical {classical:.3}"
+        ));
+    }
+    Ok(())
+}

@@ -114,6 +114,26 @@ and are recorded here rather than silently dropped:
 Also recorded as future consumer, not debt: per-pixel density raymarch
 product path (9.1c verdict, whitepaper P4).
 
+- [ ] **10.8 Tech-demo showcase of the book's insight (assessment
+  2026-12-08, ledger 8.73).** Verdict: dzog already embodies the
+  Undivided Universe ontology measurably — Madelung ψ=R·e^{iS} on
+  bricks, guidance p=∇S (direction_from/wavefront), Q form-not-magnitude
+  (degree-0 falsifiers), active information (field carries phase,
+  bodies book energy; strike-law reaction split), common-pool wholes
+  (shared-phase swarm, capture/fission strike law), double solution
+  (soliton + pilot phase, interference measured 9.6), observer as
+  idempotent (PGA motor camera), empty-wave discipline (provenance
+  labels never upgrade), pre-space regions/contact primary, observed
+  BVH as classical limit. What a viewer cannot see is any of it: the
+  product render shows a game scene, not the field. Showcase gaps:
+  - [x] Two-slit Q landscape + ∇S trajectories (book Fig. 3.1/3.2):
+    `--twoslit` probe, out/626 (guided contrast 1.000 vs classical
+    0.071; `rheo_dzog::bohm` kernel + tests).
+  - [ ] In-product field visualization in the tour (phase/Q/guidance
+    overlay on the live scene, swarm carrier made visible).
+  - [ ] Amplitude-invariance visual (field ×2, identical paths —
+    falsifier #14 as a watchable demo).
+
 Renderer-realism upgrades listed in the whitepaper but not yet tasked
 (user-prioritised 2026-12-08 over new features):
 
@@ -140,6 +160,7 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
 
 ## Phase 8 ledger (complete)
 
+| 8.73 | **DONE 2026-12-08 (assessment + first showcase piece). Book-grounded tech-demo audit; two-slit Q demo landed.** Read The_Undivided_universe.md ch.3 (guidance p=∇S, Q form-only, active information), §4.2 (common pool wholeness), §5.5 (capture/fission into limit cycles), §6.2 (empty waves = inactive information), §15.7/15.10 (implicate algebra: transformations + projection idempotents; pre-space p-sets, field↔region duality, contact matrix). Verdict recorded as 10.8: the engine already embodies this ontology measurably (ledger refs in item); the missing piece is visibility. Landed `rheo_dzog::bohm` (two-slit ψ, Q=-∇²R/R, ∇S advection; unit tests: Q scale-invariance, fringe bunching vs classical) + `--twoslit` probe rendering the Q landscape with guided trajectories (out/626; guided contrast 1.000 vs classical 0.071). Repo pushed (v3 on origin incl. all Phase 9 work) |
 | 8.72 | **MEASURED 2026-12-08. Renderer-realism audit + 10.4 TAA verdict.** tasks.md vs plan doc re-audited at user request: §10 backlog added for whitepaper-listed renderer upgrades with no task (10.4 TAA, 10.5 relief_reflections default, 10.6 sky-emitter carrier, 10.7 leaf-scale/section activity); features (fire etc.) explicitly on hold per user direction. TAA motion arm (`RHEO_TAA_MOTION=1` on `--taa`): 48-frame dolly, edge MAE TAA 2.132 vs FXAA 2.113 (641k px) — accumulation keyed on camera+static key resets every live frame, degenerating to unfiltered; still-frame arm passes (1.683 < 2.025). Default stays off (decided against, 10.4 checked); whitepaper TAA paragraph updated to match |
 | 8.71 | **DONE 2026-12-08 (user critique: camera unstable, pool unrealistic). Stable tour dwell + calm pool final.** Tour timing now dwells each vignette 40% of its segment before travelling (stable frames to look at; dwell-pair diffs: wall 0.28 = camera locked, sheet 2.33 = streaks flowing, pool 1.52 = calm). Water pose moved inside terrace sector (x 8.6 was inside the wall). Pool final tuning: opaque, roughness 0.32, deep teal — transmission passes (0.25/0.06) variously showed floor+caustic camo or mirrored the dark terrace in patches; opaque+soft reads as a calm lit surface (dwell screenshots in conversation). Clip refreshed: out/625_waterfall_stable.mp4 (5.0 s AV1/AAC, portal approach -> stable fall/pool dwell). Suites play 98 render 205; --cloth identical | next: showcase polish as seen |
 | 8.70 | **DONE 2026-12-08 (user critique: fall doesn't flow, pool strange). Water motion + calm pool.** Fall: kind-5 synth branch now advects streaks with frame time on vertical boundaries (flow = surface tilt, one law; samples already streamed in world space but rest-uv kept appearance static). Measured motion: sheet-region frame diff 16.5 vs static wall 2.4 at dwell (0.4 s pair). Pool: own material slot (near-opaque, calm roughness) — transmission had let floor tiles + caustic foci read through as camo blotches; opaque pool now reads as a calm teal surface (screenshots in conversation) and fall/pool mint distinct bodies by material index (superseding 8.67's renumber). Water material also two_sided + tuned (transmission 0.18 fall). New clip out/624_waterfall_flow.mp4 (AV1/AAC 5.5 s: portal approach -> fall+pool dwell -> return; tour offset env DEMO3D_TOUR_OFFSET_MS added for clip framing). Suites play 98 render 205; --cloth identical | next: showcase polish as seen |

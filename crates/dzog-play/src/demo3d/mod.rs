@@ -576,6 +576,15 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--twoslit") {
+        return match diagnostics::run_twoslit() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d twoslit: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--taa") {
         return match diagnostics::run_taa() {
             Ok(()) => ExitCode::SUCCESS,
