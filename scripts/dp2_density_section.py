@@ -63,11 +63,13 @@ cells[nz, :3] = colsum[nz] / dens[nz, None]
 # and of how densely the field was sampled.
 occ = 1.0 - np.exp(-dens / 6.0)
 cells[:, 3] = (occ / VOX).astype(np.float32)
+GAIN_DEFAULT = float(sys.argv[sys.argv.index("--gain") + 1]) if "--gain" in sys.argv else 1.2
 out = WORK / "density_section.bin"
 with open(out, "wb") as fh:
-    fh.write(b"DDENS1")
+    fh.write(b"DDENS2")
     fh.write(struct.pack("<3I", *dims.tolist()))
     fh.write(lo.astype("<f4").tobytes())
     fh.write(struct.pack("<f", VOX))
+    fh.write(struct.pack("<f", GAIN_DEFAULT))
     cells.tofile(fh)
 print(f"wrote {out}: {n} cells, occupied {(dens>0.02).mean():.3f}, dens p50/max {np.percentile(dens[nz],50):.2f}/{dens.max():.1f}")

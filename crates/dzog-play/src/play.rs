@@ -5956,7 +5956,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     }) {
         Some(path) => {
             let raw = std::fs::read(&path).map_err(|e| format!("density {path}: {e}"))?;
-            if raw.len() < 34 || &raw[..6] != b"DDENS1" {
+            if raw.len() < 34 || (&raw[..6] != b"DDENS1" && &raw[..6] != b"DDENS2") {
                 return Err(format!("density {path}: bad magic"));
             }
             let u32at = |o: usize| u32::from_le_bytes([raw[o], raw[o + 1], raw[o + 2], raw[o + 3]]);
@@ -5964,9 +5964,16 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             let dims = [u32at(6), u32at(10), u32at(14)];
             let lo = [f32at(18), f32at(22), f32at(26)];
             let voxel = f32at(30);
+            // DDENS2 carries the carrier gain (negative = surface mode);
+            // RHEO_DENSITY_GAIN overrides. DDENS1 defaults volumetric.
+            let (data_off, stored_gain) = if &raw[..6] == b"DDENS2" {
+                (38usize, Some(f32at(34)))
+            } else {
+                (34usize, None)
+            };
             let cells = rheo_dzog_render::topology::upload_density_grid(&device, &{
                 let n = (dims[0] * dims[1] * dims[2]) as usize;
-                raw[34..34 + n * 16]
+                raw[data_off..data_off + n * 16]
                     .chunks_exact(4)
                     .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
                     .collect::<Vec<f32>>()
@@ -5993,6 +6000,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 gain: std::env::var("RHEO_DENSITY_GAIN")
                     .ok()
                     .and_then(|v| v.parse().ok())
+                    .or(stored_gain)
                     .unwrap_or(1.2), // coverage-density mu: surface alpha ~1-exp(-occ*gain*~2)
                 bg: std::env::var("RHEO_DENSITY_BG")
                     .ok()

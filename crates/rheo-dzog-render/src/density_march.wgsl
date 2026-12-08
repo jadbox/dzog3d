@@ -74,9 +74,10 @@ fn density_march(@builtin(global_invocation_id) id: vec3<u32>) {
                 let cell = cells[idx];
                 let d = cell.w;
                 if (params.gain < 0.0) {
-                    // Surface mode: first cell past the density
+                    // Surface mode: first cell past the coverage
                     // threshold is the hit (sharp, splat-like).
-                    if (d > -params.gain) {
+                    // cell.w is mu = occ/voxel, so occ = d * voxel.
+                    if (d * params.voxel > -params.gain) {
                         acc = cell.rgb;
                         trans = 0.0;
                         break;
