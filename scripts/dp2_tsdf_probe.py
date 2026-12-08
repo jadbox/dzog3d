@@ -25,7 +25,7 @@ ev = json.load(open(WORK / "evidence.json"))
 K = ev["intrinsics"]
 fx, fy, cx, cy = K["fx"], K["fy"], K["cx"], K["cy"]
 W, H = int(K["width"]), int(K["height"])
-SCALE = float(ev["gauge"]["scale_m_per_unit"])
+SCALE = float(sys.argv[sys.argv.index("--scale") + 1]) if "--scale" in sys.argv else float(ev["gauge"]["scale_m_per_unit"])
 fit = [c for c in ev["cameras"] if c["split"] == "fit"]
 hold = [c for c in ev["cameras"] if c["split"] == "holdout"]
 print(f"gauge {SCALE} m/unit, fit {len(fit)} hold {len(hold)}")

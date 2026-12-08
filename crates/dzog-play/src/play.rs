@@ -5514,6 +5514,175 @@ pub(crate) fn swept_move(
     }
 }
 
+
+/// Field-carrier mesh section (`evidence/mesh`, DMESH1): TSDF
+/// iso-surface triangles with per-triangle albedo in bundle-world
+/// meters. Loaded as ObservedGeometry directly (normal.w = -1 keeps
+/// tex/synth invalid, so appearance is the triangle's own albedo —
+/// the field unfolds through the existing BVH trace, no new organ).
+fn load_mesh_geometry(bundle: &Path) -> Option<rheo_dzog_render::room::ObservedGeometry> {
+    use rheo_dzog_render::room::{ObservedGeometry, ObservedNode, ObservedTriangle};
+    let bytes = std::fs::read(bundle).ok()?;
+    let raw = read_section(&bytes, "evidence/mesh").ok()?;
+    if raw.len() < 10 || &raw[0..6] != b"DMESH1" {
+        return None;
+    }
+    let count = u32::from_le_bytes([raw[6], raw[7], raw[8], raw[9]]) as usize;
+    if raw.len() < 10 + count * 48 {
+        eprintln!("mesh section: truncated ({count} tris declared)");
+        return None;
+    }
+    let mut tris: Vec<ObservedTriangle> = Vec::with_capacity(count);
+    for i in 0..count {
+        let o = 10 + i * 48;
+        let f = |k: usize| f32::from_le_bytes([raw[o + 4 * k], raw[o + 4 * k + 1], raw[o + 4 * k + 2], raw[o + 4 * k + 3]]);
+        let (p0, p1, p2) = ([f(0), f(1), f(2)], [f(3), f(4), f(5)], [f(6), f(7), f(8)]);
+        let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+        let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
+        let n = [
+            e1[1] * e2[2] - e1[2] * e2[1],
+            e1[2] * e2[0] - e1[0] * e2[2],
+            e1[0] * e2[1] - e1[1] * e2[0],
+        ];
+        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1.0e-12);
+        tris.push(ObservedTriangle {
+            p0: [p0[0], p0[1], p0[2], 0.0],
+            p1: [p1[0], p1[1], p1[2], 0.0],
+            p2: [p2[0], p2[1], p2[2], -1.0],
+            normal: [n[0] / len, n[1] / len, n[2] / len, -1.0],
+            albedo: [f(9), f(10), f(11), 0.0],
+            uv0: [0.0; 4],
+            uv1: [0.0; 4],
+            uv2: [0.0; 4],
+            corner_normals: [[0.0; 4]; 3],
+        });
+    }
+    // Median-split BVH (deterministic), triangles reordered leaf-first.
+    fn bounds(t: &ObservedTriangle) -> ([f32; 3], [f32; 3]) {
+        let mut lo = [f32::INFINITY; 3];
+        let mut hi = [f32::NEG_INFINITY; 3];
+        for p in [t.p0, t.p1, t.p2] {
+            for a in 0..3 {
+                lo[a] = lo[a].min(p[a]);
+                hi[a] = hi[a].max(p[a]);
+            }
+        }
+        (lo, hi)
+    }
+    let mut order: Vec<u32> = (0..tris.len() as u32).collect();
+    let mut nodes: Vec<ObservedNode> = Vec::new();
+    fn build(
+        tris: &[ObservedTriangle],
+        order: &mut [u32],
+        nodes: &mut Vec<ObservedNode>,
+        depth: u32,
+    ) -> u32 {
+        let index = nodes.len() as u32;
+        nodes.push(ObservedNode { min: [0.0; 4], max: [0.0; 4], first: 0, right: 0, count: 0, pad: 0 });
+        let mut lo = [f32::INFINITY; 3];
+        let mut hi = [f32::NEG_INFINITY; 3];
+        let mut clo = [f32::INFINITY; 3];
+        let mut chi = [f32::NEG_INFINITY; 3];
+        for &ti in order.iter() {
+            let (a, b) = bounds(&tris[ti as usize]);
+            for ax in 0..3 {
+                lo[ax] = lo[ax].min(a[ax]);
+                hi[ax] = hi[ax].max(b[ax]);
+                let c = (a[ax] + b[ax]) * 0.5;
+                clo[ax] = clo[ax].min(c);
+                chi[ax] = chi[ax].max(c);
+            }
+        }
+        nodes[index as usize].min = [lo[0], lo[1], lo[2], 0.0];
+        nodes[index as usize].max = [hi[0], hi[1], hi[2], 0.0];
+        if order.len() <= 8 || depth >= 24 {
+            nodes[index as usize].first = 0; // patched by caller via slice offset below
+            nodes[index as usize].count = order.len() as u32;
+            return index;
+        }
+        let axis = (0..3).max_by(|&a, &b| (chi[a] - clo[a]).total_cmp(&(chi[b] - clo[b]))).unwrap_or(0);
+        let mid = order.len() / 2;
+        order.select_nth_unstable_by(mid, |&x, &y| {
+            let cx = |t: u32| {
+                let (a, b) = bounds(&tris[t as usize]);
+                (a[axis] + b[axis]) * 0.5
+            };
+            cx(x).total_cmp(&cx(y))
+        });
+        let (left, right) = order.split_at_mut(mid);
+        let left_root = build(tris, left, nodes, depth + 1);
+        let right_root = build(tris, right, nodes, depth + 1);
+        nodes[index as usize].first = left_root;
+        nodes[index as usize].right = right_root;
+        nodes[index as usize].count = 0;
+        index
+    }
+    // Leaf `first` must be the offset into the reordered triangle array:
+    // build() only knows local slices, so patch offsets in a second pass
+    // by walking the tree with running offsets (preorder == leaf order).
+    let root = build(&tris, &mut order, &mut nodes, 0);
+    let mut ordered: Vec<ObservedTriangle> = order.iter().map(|&i| tris[i as usize]).collect();
+    // Mesh facets from clustering shade as confetti under face normals;
+    // the renderer's own weld smoothing (shared with observed pages)
+    // makes the surface read as one continuous skin.
+    rheo_dzog_render::room::smooth_observed_normals(&mut ordered);
+    fn patch(nodes: &mut [ObservedNode], index: u32, offset: &mut u32) {
+        if nodes[index as usize].count > 0 {
+            nodes[index as usize].first = *offset;
+            *offset += nodes[index as usize].count;
+            return;
+        }
+        let (l, r) = (nodes[index as usize].first, nodes[index as usize].right);
+        patch(nodes, l, offset);
+        patch(nodes, r, offset);
+    }
+    let mut off = 0u32;
+    patch(&mut nodes, root, &mut off);
+    eprintln!("mesh carrier: {} tris, {} nodes", ordered.len(), nodes.len());
+    Some(ObservedGeometry {
+        triangles: std::sync::Arc::new(ordered),
+        vertex_indices: std::sync::Arc::new(Vec::new()),
+        nodes: std::sync::Arc::new(nodes),
+        lightmaps: std::sync::Arc::new(Vec::new()),
+        caustic: std::sync::Arc::new(Vec::new()),
+        page_roots: Vec::new(),
+        page_tri_base: Vec::new(),
+        page_tri_count: Vec::new(),
+        page_resident: Vec::new(),
+        base_page: false,
+        generation: 0,
+        geometry_generation: 1,
+        textures: std::sync::Arc::new(Vec::new()),
+        texture_hash: 0,
+        material_textures: std::sync::Arc::new(Vec::new()),
+        synthetic: std::sync::Arc::new(Vec::new()),
+    })
+}
+
+fn clone_mesh_geometry(
+    g: &rheo_dzog_render::room::ObservedGeometry,
+) -> rheo_dzog_render::room::ObservedGeometry {
+    use rheo_dzog_render::room::ObservedGeometry;
+    ObservedGeometry {
+        triangles: g.triangles.clone(),
+        vertex_indices: g.vertex_indices.clone(),
+        nodes: g.nodes.clone(),
+        lightmaps: g.lightmaps.clone(),
+        caustic: g.caustic.clone(),
+        page_roots: g.page_roots.clone(),
+        page_tri_base: g.page_tri_base.clone(),
+        page_tri_count: g.page_tri_count.clone(),
+        page_resident: g.page_resident.clone(),
+        base_page: g.base_page,
+        generation: g.generation,
+        geometry_generation: g.geometry_generation,
+        textures: g.textures.clone(),
+        texture_hash: g.texture_hash,
+        material_textures: g.material_textures.clone(),
+        synthetic: g.synthetic.clone(),
+    }
+}
+
 fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> Result<(), String> {
     let style = load_style(&options.bundle)?;
     // The observer's face is measured but its identity is not settled: on Doom
@@ -5552,6 +5721,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             eprintln!("surfel dump: {error}");
         }
     }
+    let mesh_geometry = load_mesh_geometry(&options.bundle);
     let observed_views = &observed_field.views;
     let anchors = load_mission(&options.bundle)?;
     let (device, queue) = headless_device()?;
@@ -6207,7 +6377,10 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             );
             complex.set_dynamic(&mut level_frame, &faced);
         }
-        let observed = complex.observed_geometry_pages(&level_frame);
+        let observed = match &mesh_geometry {
+            Some(mesh) => clone_mesh_geometry(mesh),
+            None => complex.observed_geometry_pages(&level_frame),
+        };
         scene.observed = Some(observed);
         scene.field_charts = complex.field_charts.clone();
         scene.panels.clear();

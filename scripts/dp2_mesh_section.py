@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""TSDF mesh -> bundle `evidence/mesh` section (field carrier, track 1).
+
+Input: <workdir>/tsdf_mesh.npz (verts in meters, evidence-upright frame)
+       + field_evolved.npz (surfel colors) + evidence.json gauge.
+Output: <workdir>/mesh_section.bin — "DMESH1", u32 tri count, then per
+triangle 12 f32: p0 xyz, p1 xyz, p2 xyz (BUNDLE WORLD meters), rgb.
+Vertex clustering at --voxel, degenerate faces dropped, capped by area.
+Colors: nearest evolved surfel (KDTree), because the TSDF probe's voxel
+lookup greys unmatched regions.
+
+usage: dp2_mesh_section.py <workdir> <bundle.rheob> [--voxel 0.14] [--max-tris 650000]
+"""
+import json, struct, sys
+from pathlib import Path
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).parent))
+import rheo_measure as M
+
+WORK = Path(sys.argv[1])
+BUNDLE = Path(sys.argv[2])
+VOX = float(sys.argv[sys.argv.index("--voxel") + 1]) if "--voxel" in sys.argv else 0.14
+MAXT = int(sys.argv[sys.argv.index("--max-tris") + 1]) if "--max-tris" in sys.argv else 650_000
+
+ev = json.load(open(WORK / "evidence.json"))
+SCALE = float(sys.argv[sys.argv.index("--scale") + 1]) if "--scale" in sys.argv else float(ev["gauge"]["scale_m_per_unit"])
+mesh = np.load(WORK / "tsdf_mesh.npz")
+verts, faces = mesh["verts"].astype(np.float64), mesh["faces"]
+print(f"mesh {len(verts)} verts {len(faces)} faces, gauge {SCALE}")
+
+# vertex clustering
+keys = np.floor(verts / VOX).astype(np.int64)
+uniq, inv = np.unique(keys, axis=0, return_inverse=True)
+cnt = np.bincount(inv).astype(np.float64)
+cv = np.zeros((len(uniq), 3))
+np.add.at(cv, inv, verts)
+cv /= cnt[:, None]
+faces_c = inv[faces]
+deg = (faces_c[:, 0] == faces_c[:, 1]) | (faces_c[:, 1] == faces_c[:, 2]) | (faces_c[:, 0] == faces_c[:, 2])
+faces_c = faces_c[~deg]
+print(f"clustered verts {len(cv)} faces {len(faces_c)} (dropped {int(deg.sum())} degenerate)")
+if len(faces_c) > MAXT:
+    a, b, c = cv[faces_c[:, 0]], cv[faces_c[:, 1]], cv[faces_c[:, 2]]
+    area = 0.5 * np.linalg.norm(np.cross(b - a, c - a), axis=1)
+    keep = np.argsort(-area)[:MAXT]
+    faces_c = faces_c[keep]
+    print(f"capped to {len(faces_c)} faces by area")
+
+# colors from evolved surfels (nearest neighbor); faces far from the
+# evolved field are TSDF outliers (grid-bound junk) and are dropped —
+# measured: full mesh renders as clutter shards in front of the scene.
+ez = np.load(WORK / "field_evolved.npz")
+from scipy.spatial import cKDTree
+tree = cKDTree(ez["P"])
+cen_c = cv[faces_c].mean(axis=1)
+dist_cen, _ = tree.query(cen_c, workers=4)
+keep_f = dist_cen < 0.3
+faces_c = faces_c[keep_f]
+print(f"field-proximity filter: kept {len(faces_c)}/{len(cen_c)} clustered faces")
+_, nn = tree.query(cv, workers=4)
+vcol = ez["C"][nn] / 255.0
+fcol = vcol[faces_c].mean(axis=1)
+
+# evidence meters -> evidence units -> bundle world
+scene = M.bundle_scene(BUNDLE, Path("/tmp/opencode/mesh_section_unpack"))
+frame = M.Frame.of(scene)
+ev_units = cv / SCALE
+world = np.array([frame.to_world(p) for p in ev_units])
+tri = world[faces_c]
+out = WORK / "mesh_section.bin"
+with open(out, "wb") as fh:
+    fh.write(b"DMESH1")
+    fh.write(struct.pack("<I", len(faces_c)))
+    block = np.hstack([tri.reshape(-1, 9), fcol]).astype("<f4")
+    block.tofile(fh)
+print(f"wrote {out}: {len(faces_c)} tris, {out.stat().st_size/1e6:.1f} MB, world bounds min {world.min(axis=0).round(1)} max {world.max(axis=0).round(1)}")
