@@ -5938,6 +5938,8 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     struct DensityCarrier {
         march: rheo_dzog_render::topology::DensityMarch,
         cells: wgpu::Buffer,
+        cells_hi: wgpu::Buffer,
+        split_z: u32,
         out_img: wgpu::Buffer,
         staging: wgpu::Buffer,
         lo: [f32; 3],
@@ -5971,17 +5973,37 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             } else {
                 (34usize, None)
             };
-            let cells = rheo_dzog_render::topology::upload_density_grid(&device, &{
+            let all_f32: Vec<f32> = {
                 let n = (dims[0] * dims[1] * dims[2]) as usize;
                 raw[data_off..data_off + n * 16]
                     .chunks_exact(4)
                     .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
                     .collect::<Vec<f32>>()
-            });
+            };
+            // Split along z across two buffers when the grid would
+            // exceed the 2 GiB binding limit (film-run 0.05 m grid).
+            let layer = (dims[0] * dims[1]) as usize;
+            let split_z = if (dims[0] as u64 * dims[1] as u64 * dims[2] as u64) * 16 > 1_900_000_000 {
+                dims[2] / 2
+            } else {
+                dims[2]
+            };
+            let cut = split_z as usize * layer * 4;
+            let cells = rheo_dzog_render::topology::upload_density_grid(&device, &all_f32[..cut]);
+            let cells_hi = rheo_dzog_render::topology::upload_density_grid(
+                &device,
+                if cut < all_f32.len() {
+                    &all_f32[cut..]
+                } else {
+                    &[0.0f32; 4]
+                },
+            );
             let npix = (options.width * options.height) as usize;
             Some(DensityCarrier {
                 march: rheo_dzog_render::topology::DensityMarch::new(&device),
                 cells,
+                cells_hi,
+                split_z,
                 out_img: device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("density march out"),
                     size: (npix * 16) as u64,
@@ -6882,6 +6904,8 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                     &device,
                     &queue,
                     &dc.cells,
+                    &dc.cells_hi,
+                    dc.split_z,
                     &dc.out_img,
                     cam.position,
                     right_r,

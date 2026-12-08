@@ -427,6 +427,7 @@ impl DensityMarch {
                     },
                     count: None,
                 },
+                entry(3, true),
             ],
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -465,6 +466,8 @@ impl DensityMarch {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         cells: &wgpu::Buffer,
+        cells_hi: &wgpu::Buffer,
+        split_z: u32,
         out_img: &wgpu::Buffer,
         cam_pos: [f32; 3],
         cam_right: [f32; 3],
@@ -494,6 +497,7 @@ impl DensityMarch {
         p[20] = f32::from_bits(grid_dims[0]);
         p[21] = f32::from_bits(grid_dims[1]);
         p[22] = f32::from_bits(grid_dims[2]);
+        p[23] = f32::from_bits(split_z);
         p[24] = voxel;
         p[25] = gain;
         p[26] = tan_half_fov;
@@ -517,6 +521,10 @@ impl DensityMarch {
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: self.params.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: cells_hi.as_entire_binding(),
                 },
             ],
         });

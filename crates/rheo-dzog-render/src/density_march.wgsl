@@ -16,7 +16,7 @@ struct Params {
     grid_lo: vec3<f32>,
     _p4: f32,
     grid_dims: vec3<u32>,
-    _p5: u32,
+    split_z: u32,
     voxel: f32,
     gain: f32,
     tan_half_fov: f32,
@@ -31,6 +31,7 @@ struct Params {
 @group(0) @binding(0) var<storage, read> cells: array<vec4<f32>>;
 @group(0) @binding(1) var<storage, read_write> out_img: array<vec4<f32>>;
 @group(0) @binding(2) var<uniform> params: Params;
+@group(0) @binding(3) var<storage, read> cells_hi: array<vec4<f32>>;
 
 fn cell_index(p: vec3<f32>) -> vec3<i32> {
     return vec3<i32>(floor((p - params.grid_lo) / params.voxel));
@@ -50,10 +51,16 @@ fn sample_trilinear(p: vec3<f32>) -> vec4<f32> {
             for (var dx = 0; dx <= 1; dx++) {
                 let c = i0 + vec3<i32>(dx, dy, dz);
                 if (all(c >= vec3<i32>(0)) && all(c < dims_i)) {
-                    let wgt = mix(mix(1.0 - fr.x, fr.x, f32(dx)), mix(1.0 - fr.x, fr.x, f32(dx)), 1.0)
+                    let wgt = mix(1.0 - fr.x, fr.x, f32(dx))
                         * mix(1.0 - fr.y, fr.y, f32(dy)) * mix(1.0 - fr.z, fr.z, f32(dz));
-                    let idx = u32(c.x + dims_i.x * (c.y + dims_i.y * c.z));
-                    acc += cells[idx] * wgt;
+                    // Grid split along z across two buffers (2 GiB
+                    // binding limit): hi half rebased to z=0.
+                    if (c.z >= i32(params.split_z)) {
+                        let hz = c.z - i32(params.split_z);
+                        acc += cells_hi[u32(c.x + dims_i.x * (c.y + dims_i.y * hz))] * wgt;
+                    } else {
+                        acc += cells[u32(c.x + dims_i.x * (c.y + dims_i.y * c.z))] * wgt;
+                    }
                 }
             }
         }

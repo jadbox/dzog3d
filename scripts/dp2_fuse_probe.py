@@ -40,7 +40,7 @@ def quat_R(q):
 
 def depth_for(name):
     """DP2 metric depth (m) for one frame, cached as float16 npy."""
-    out = CACHE / (name.replace(".jpg", ".npy"))
+    out = CACHE / (name.rsplit(".", 1)[0] + ".npy")
     if out.exists():
         return np.load(out).astype(np.float32)
     import torch

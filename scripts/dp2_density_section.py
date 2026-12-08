@@ -61,8 +61,28 @@ cells[nz, :3] = colsum[nz] / dens[nz, None]
 # coefficient per world length. Surface crossing optical depth
 # ~ occ x gain x thickness_in_voxels — independent of voxel size
 # and of how densely the field was sampled.
-occ = 1.0 - np.exp(-dens / 6.0)
+# Saturation count scales with voxel area (surface cells): reference
+# 6.0 at the film-run 0.07 m grid (0.119 world units).
+_cref = 6.0 * (VOX / 0.119) ** 2
+occ = 1.0 - np.exp(-dens / _cref)
 cells[:, 3] = (occ / VOX).astype(np.float32)
+ERODE = float(sys.argv[sys.argv.index("--erode-path") + 1]) if "--erode-path" in sys.argv else 0.0
+if ERODE > 0.0:
+    # Zero cells near fit-camera centers (world): surfels within
+    # arm's reach of the path fill the frame with murk (river banks).
+    from scipy.spatial import cKDTree
+    centers = np.array([c["center"] for c in ev["cameras"] if c["split"] == "fit"], float)
+    cw = frame.scale * ((frame.rotation @ centers.T).T - frame.origin)
+    # cell centers in world, x-fastest flat order (matches shader idx)
+    flat_idx = np.arange(n)
+    cx = flat_idx % dims[0]
+    cy = (flat_idx // dims[0]) % dims[1]
+    cz = flat_idx // (dims[0] * dims[1])
+    cen = np.stack([lo[0] + (cx + 0.5) * VOX, lo[1] + (cy + 0.5) * VOX, lo[2] + (cz + 0.5) * VOX], axis=1)
+    dmin, _ = cKDTree(cw).query(cen, workers=4)
+    kill = dmin < ERODE
+    cells[kill] = 0.0
+    print(f"path erosion {ERODE} world units: zeroed {int(kill.sum())} cells")
 GAIN_DEFAULT = float(sys.argv[sys.argv.index("--gain") + 1]) if "--gain" in sys.argv else 1.2
 out = WORK / "density_section.bin"
 with open(out, "wb") as fh:
