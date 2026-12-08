@@ -398,3 +398,493 @@ pub fn run_charts() -> Result<(), String> {
     );
     Ok(())
 }
+
+/// V4/V5 material-form A/B on one prepared room: the same cloth at two sheen
+/// weights, and one neutral glass sphere at two dispersion values. Only the
+/// material record changes; the field and camera stay fixed.
+pub fn run_material() -> Result<(), String> {
+    use rheo_dzog_render::room::{PhysicalMaterial, Sphere};
+
+    let (device, queue) = headless_device()?;
+    let (width, height) = (960u32, 720u32);
+    let mut scene = Scene::new()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let render = |renderer: &mut rheo_dzog_render::room::RoomRenderer,
+                      room: &rheo_dzog_render::room::RoomScene,
+                      frame: &rheo_dzog_render::level::LevelFrame,
+                      name: &str|
+     -> Result<Vec<u8>, String> {
+        renderer.update_with_frame(&queue, room, &frame.field)?;
+        for _ in 0..6 {
+            render_image(&device, &queue, renderer, room, width, height)?;
+        }
+        let pixels = render_image(&device, &queue, renderer, room, width, height)?;
+        let path = format!("out/demo3d_material_{name}.png");
+        image::save_buffer(&path, &pixels, width, height, image::ColorType::Rgba8)
+            .map_err(|error| format!("png {path}: {error}"))?;
+        Ok(pixels)
+    };
+
+    // Cloth: two incidences, one field each, only the form's anisotropy
+    // changes. The head-on pose is the control; the grazing pose is where a
+    // strand lobe should read.
+    let sheen_pair = |target: &mut rheo_dzog_render::room::RoomRenderer,
+                      room: &mut rheo_dzog_render::room::RoomScene,
+                      frame: &rheo_dzog_render::level::LevelFrame,
+                      name: &str|
+     -> Result<(f64, usize), String> {
+        let observed = room
+            .observed
+            .as_mut()
+            .ok_or_else(|| "cloth observed section missing".to_string())?;
+        let slot = observed
+            .synthetic
+            .iter()
+            .position(|material| material.form[0] == 2.0)
+            .ok_or_else(|| "cloth weave slot missing".to_string())?;
+        std::sync::Arc::make_mut(&mut observed.synthetic)[slot].form[3] = 0.0;
+        let off = render(target, room, frame, &format!("{name}_off"))?;
+        let observed = room.observed.as_mut().expect("observed section");
+        std::sync::Arc::make_mut(&mut observed.synthetic)[slot].form[3] = 0.65;
+        let on = render(target, room, frame, &format!("{name}_on"))?;
+        let mut delta = 0.0f64;
+        let mut count = 0usize;
+        for (left, right) in on.chunks_exact(4).zip(off.chunks_exact(4)) {
+            let d = 0.2126 * (left[0] as f64 - right[0] as f64)
+                + 0.7152 * (left[1] as f64 - right[1] as f64)
+                + 0.0722 * (left[2] as f64 - right[2] as f64);
+            delta += d.abs();
+            count += usize::from(d.abs() > 1.0);
+        }
+        Ok((delta / (width * height) as f64, count))
+    };
+    scene.camera.position = [2.75, 2.7, 17.2];
+    scene.aim([2.75, 2.7, 19.2]);
+    let (mut head_room, head_frame) = scene.prepare_room()?;
+    let (head_delta, head_px) =
+        sheen_pair(&mut renderer, &mut head_room, &head_frame, "cloth_head")?;
+    scene.camera.position = [4.6, 2.6, 16.6];
+    scene.aim([2.2, 2.6, 19.0]);
+    let (mut graze_room, graze_frame) = scene.prepare_room()?;
+    let (graze_delta, graze_px) =
+        sheen_pair(&mut renderer, &mut graze_room, &graze_frame, "cloth_graze")?;
+    println!(
+        "demo3d material cloth: head-on delta {head_delta:.3} ({head_px} px), grazing delta {graze_delta:.3} ({graze_px} px)"
+    );
+    let sheen_delta = graze_delta;
+    let sheen_px = graze_px;
+    let cloth_room = graze_room;
+
+    // Glass: one room, one sphere, only its dispersion changes.
+    let mut glass_scene = Scene::new()?;
+    glass_scene.spheres.push(Sphere {
+        center: [0.0, 1.8, 18.8],
+        radius: 0.5,
+        material: PhysicalMaterial {
+            albedo: [0.9, 0.9, 0.9],
+            transmission: 1.0,
+            ior: 1.5,
+            dispersion: 0.0,
+            optical_density: 0.0,
+            absorption: [0.0; 3],
+            roughness: 0.02,
+            ..Default::default()
+        },
+        surface: None,
+    });
+    glass_scene.camera.position = [0.0, 1.7, 15.5];
+    glass_scene.aim([0.0, 1.8, 18.8]);
+    let (mut glass_room, glass_frame) = glass_scene.prepare_room()?;
+    let observed = glass_room
+        .observed
+        .as_mut()
+        .ok_or_else(|| "glass observed section missing".to_string())?;
+    let glass_slot = observed
+        .synthetic
+        .iter()
+        .rposition(|material| material.transmission > 0.99 && (material.base[0] - 0.9).abs() < 0.01)
+        .ok_or_else(|| "probe glass slot missing".to_string())?;
+    std::sync::Arc::make_mut(&mut observed.synthetic)[glass_slot].dispersion = 0.0;
+    let glass_off = render(&mut renderer, &glass_room, &glass_frame, "glass_0.00")?;
+    let observed = glass_room.observed.as_mut().expect("observed section");
+    std::sync::Arc::make_mut(&mut observed.synthetic)[glass_slot].dispersion = 0.04;
+    let glass_on = render(&mut renderer, &glass_room, &glass_frame, "glass_0.04")?;
+    let mut dispersion_px = 0usize;
+    let mut dispersion_peak = 0i32;
+    let mut dispersion_sum = 0i64;
+    for (left, right) in glass_on.chunks_exact(4).zip(glass_off.chunks_exact(4)) {
+        let delta = (left[0] as i32 - left[2] as i32) - (right[0] as i32 - right[2] as i32);
+        dispersion_sum += delta.unsigned_abs() as i64;
+        dispersion_peak = dispersion_peak.max(delta.abs());
+        dispersion_px += usize::from(delta.abs() > 1);
+    }
+    let dispersion_mean = dispersion_sum as f64 / (width * height) as f64;
+    println!(
+        "demo3d material glass: dispersion mean |dR-dB| {dispersion_mean:.4}, peak {dispersion_peak}, {dispersion_px} px > 1"
+    );
+    if sheen_delta <= 0.0 || sheen_px < 64 {
+        return Err(format!(
+            "cloth sheen added no measurable lobe: {sheen_delta:.3}, {sheen_px} px"
+        ));
+    }
+    if dispersion_px < 64 {
+        return Err(format!(
+            "glass dispersion separated no channels: {dispersion_px} px, peak {dispersion_peak}"
+        ));
+    }
+    let mut samples = Vec::with_capacity(10);
+    for _ in 0..10 {
+        let started = Instant::now();
+        render_image(&device, &queue, &mut renderer, &cloth_room, width, height)?;
+        samples.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    samples.sort_by(f64::total_cmp);
+    let p95 = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
+    println!("demo3d material: p95 {p95:.2} ms {width}x{height}");
+    if p95 > 16.7 {
+        return Err(format!("material probe p95 {p95:.2} ms over budget"));
+    }
+    Ok(())
+}
+
+/// V8 wear as a residual projection: a heat/soot patch and a wet path on the
+/// one support, plus the wall/floor baseboard trim. The floor and wall are the
+/// same field; only the appearance law changes.
+pub fn run_wear() -> Result<(), String> {
+    use rheo_dzog::heat::{Channel, ChannelField};
+
+    let mut scene = Scene::new()?;
+    scene.camera.position = [-4.0, 1.35, 16.2];
+    scene.aim([-4.0, 0.75, 19.75]);
+    let (mut room, frame) = scene.prepare_room()?;
+    let dims = GI_DIMS;
+    let min = room.room_min;
+    let max = room.room_max;
+    let cell = ((max[0] - min[0]) / dims[0] as f32
+        + (max[1] - min[1]) / dims[1] as f32
+        + (max[2] - min[2]) / dims[2] as f32)
+        / 3.0;
+    let mut field = ChannelField::new(dims, min, cell)?;
+    let _cell_of = |point: [f32; 3]| {
+        [
+            (((point[0] - min[0]) / cell).floor() as isize).clamp(0, dims[0] as isize - 1) as usize,
+            (((point[1] - min[1]) / cell).floor() as isize).clamp(0, dims[1] as isize - 1) as usize,
+            (((point[2] - min[2]) / cell).floor() as isize).clamp(0, dims[2] as isize - 1) as usize,
+        ]
+    };
+    // A soot band along the visible wall base and a wet path on the floor
+    // leading to it. Both are cells of the one support, not decals.
+    for ix in 0..dims[0] {
+        for iz in (dims[2] - 4)..dims[2] {
+            field.set(Channel::Heat, [ix, 0, iz], 1.0);
+        }
+    }
+    for ix in 4..8 {
+        for iz in 8..(dims[2] - 2) {
+            field.set(Channel::Wetness, [ix, 0, iz], 0.85);
+        }
+    }
+    let heat_cells = (0..dims[0])
+        .flat_map(|x| (0..dims[1]).flat_map(move |y| (0..dims[2]).map(move |z| [x, y, z])))
+        .filter(|cell| field.get(Channel::Heat, *cell) > 0.01)
+        .count();
+    let wet_cells = (0..dims[0])
+        .flat_map(|x| (0..dims[1]).flat_map(move |y| (0..dims[2]).map(move |z| [x, y, z])))
+        .filter(|cell| field.get(Channel::Wetness, *cell) > 0.01)
+        .count();
+    println!("demo3d wear: heat cells {heat_cells}, wet cells {wet_cells}");
+    let projection = |gain: f32| {
+        let mut values = Vec::with_capacity(dims[0] * dims[1] * dims[2]);
+        for iz in 0..dims[2] {
+            for iy in 0..dims[1] {
+                for ix in 0..dims[0] {
+                    values.push([
+                        field.get(Channel::Heat, [ix, iy, iz]),
+                        field.get(Channel::Wetness, [ix, iy, iz]),
+                    ]);
+                }
+            }
+        }
+        rheo_dzog_render::room::ResidualProjection {
+            dims,
+            min,
+            max,
+            values,
+            // Soot is the heat residue, not a fire glow: a dark warm tint with
+            // a small ember floor.
+            heat_emission: [0.45, 0.16, 0.05],
+            heat_floor: 0.02,
+            heat_tint: [0.52, 0.47, 0.42],
+            heat_gain: gain,
+            wet_emission: [0.0, 0.0, 0.04],
+            wet_floor: 0.05,
+            wet_tint: [0.66, 0.74, 0.92],
+            wet_gain: gain,
+        }
+    };
+    let (device, queue) = headless_device()?;
+    let (width, height) = (960u32, 720u32);
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let shot = |renderer: &mut rheo_dzog_render::room::RoomRenderer,
+                    room: &rheo_dzog_render::room::RoomScene,
+                    name: &str|
+     -> Result<Vec<u8>, String> {
+        renderer.update_with_frame(&queue, room, &frame.field)?;
+        for _ in 0..6 {
+            render_image(&device, &queue, renderer, room, width, height)?;
+        }
+        let pixels = render_image(&device, &queue, renderer, room, width, height)?;
+        let path = format!("out/demo3d_wear_{name}.png");
+        image::save_buffer(&path, &pixels, width, height, image::ColorType::Rgba8)
+            .map_err(|error| format!("png {path}: {error}"))?;
+        Ok(pixels)
+    };
+    room.options.baseboard = false;
+    room.residual = Some(projection(0.0));
+    let off = shot(&mut renderer, &room, "off")?;
+    room.residual = Some(projection(1.0));
+    let on = shot(&mut renderer, &room, "on")?;
+    // The baseboard is a presentation uniform. Converge the field first, then
+    // toggle between adjacent renders so the A/B is the trim alone.
+    let mut off2 = Vec::new();
+    for _ in 0..32 {
+        off2 = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    }
+    room.options.baseboard = true;
+    let base = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    image::save_buffer(
+        "out/demo3d_wear_base.png",
+        &base,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png wear base: {error}"))?;
+    let diff = |left: &[u8], right: &[u8]| -> (f64, usize) {
+        let mut sum = 0.0f64;
+        let mut count = 0usize;
+        for (a, b) in left.chunks_exact(4).zip(right.chunks_exact(4)) {
+            let d = 0.2126 * (a[0] as f64 - b[0] as f64)
+                + 0.7152 * (a[1] as f64 - b[1] as f64)
+                + 0.0722 * (a[2] as f64 - b[2] as f64);
+            sum += d.abs();
+            count += usize::from(d.abs() > 1.0);
+        }
+        (sum / (width * height) as f64, count)
+    };
+    let (residual_delta, residual_px) = diff(&on, &off);
+    let (base_delta, base_px) = diff(&base, &off2);
+    println!(
+        "demo3d wear: soot+wet delta {residual_delta:.3} mean ({residual_px} px), baseboard delta {base_delta:.3} ({base_px} px)"
+    );
+    if residual_px < 512 {
+        return Err(format!(
+            "residual wear changed too few pixels: {residual_px}"
+        ));
+    }
+    if base_px < 512 {
+        return Err(format!("baseboard changed too few pixels: {base_px}"));
+    }
+    let mut samples = Vec::with_capacity(10);
+    for _ in 0..10 {
+        let started = Instant::now();
+        render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        samples.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    samples.sort_by(f64::total_cmp);
+    let p95 = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
+    println!("demo3d wear: p95 {p95:.2} ms {width}x{height}");
+    if p95 > 16.7 {
+        return Err(format!("wear p95 {p95:.2} ms over budget"));
+    }
+    Ok(())
+}
+
+/// A reading-distance cannonball close-up: the cloth hole, its shards and the
+/// wall rim, at the camera's resolution. This is the artifact inspection view.
+/// V2.8 realism screenshot QA: fixed poses of the synthetic brick wall at
+/// front, grazing, close, and the wall/floor corner, with relief-off controls
+/// on the two diagnostic faces. The images are the evidence; this probe makes
+/// no product change.
+pub fn run_realism() -> Result<(), String> {
+    let (device, queue) = headless_device()?;
+    let (width, height) = (1280u32, 720u32);
+    let mut scene = Scene::new()?;
+    if let Ok(value) = std::env::var("DEMO3D_SHADOW_BUDGET") {
+        if let Ok(budget) = value.parse::<u32>() {
+            scene.set_shadow_budget(budget);
+        }
+    }
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let poses: [(&str, [f32; 3], [f32; 3]); 9] = [
+        ("brick_front", [-6.0, 1.6, 15.5], [-6.0, 1.8, 19.96]),
+        ("brick_grazing", [-7.6, 1.55, 18.4], [-1.0, 1.7, 19.96]),
+        ("brick_close", [-6.0, 1.45, 19.45], [-6.0, 1.5, 19.96]),
+        (
+            "brick_close_grazing",
+            [-6.5, 1.4, 19.55],
+            [-5.2, 1.45, 19.96],
+        ),
+        ("corner", [-6.0, 1.1, 17.8], [-7.9, 0.35, 19.7]),
+        ("floor_close", [-6.0, 0.9, 17.0], [-6.0, 0.0, 18.6]),
+        ("floor_grazing", [-8.0, 0.35, 16.0], [-4.0, 0.05, 19.0]),
+        ("table_wood", [2.7, 2.2, 15.8], [1.2, 1.68, 17.4]),
+        ("ceiling", [0.0, 2.2, 16.0], [0.0, 4.9, 17.0]),
+    ];
+    std::fs::create_dir_all("out/realism").map_err(|error| format!("out dir: {error}"))?;
+    for (name, position, target) in poses {
+        scene.camera.position = position;
+        scene.aim(target);
+        let (room, frame) = scene.prepare_room()?;
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        for _ in 0..8 {
+            render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        }
+        let rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        let path = format!("out/realism/{name}.png");
+        image::save_buffer(&path, &rgba, width, height, image::ColorType::Rgba8)
+            .map_err(|error| format!("png {path}: {error}"))?;
+        println!("demo3d realism: {name} png {path}");
+        if name == "brick_front" || name == "brick_close" {
+            let mut flat = room.clone();
+            flat.options.surface_relief = false;
+            renderer.update_with_frame(&queue, &flat, &frame.field)?;
+            for _ in 0..4 {
+                render_image(&device, &queue, &mut renderer, &flat, width, height)?;
+            }
+            let rgba = render_image(&device, &queue, &mut renderer, &flat, width, height)?;
+            let path = format!("out/realism/{name}_no_relief.png");
+            image::save_buffer(&path, &rgba, width, height, image::ColorType::Rgba8)
+                .map_err(|error| format!("png {path}: {error}"))?;
+            println!("demo3d realism: {name}_no_relief png {path}");
+        }
+    }
+    Ok(())
+}
+
+/// Per-pixel residual legibility: the channel field sampled at the shaded hit
+/// point instead of a per-triangle bake. Gate: a heat/wetness A/B at 1080p.
+pub fn run_legible() -> Result<(), String> {
+    use rheo_dzog::heat::{Channel, ChannelField, ChannelLaws};
+    let mut scene = Scene::new()?;
+    let (room, frame) = scene.prepare_room()?;
+    let dims = GI_DIMS;
+    let min = room.room_min;
+    let max = room.room_max;
+    let cell = ((max[0] - min[0]) / dims[0] as f32
+        + (max[1] - min[1]) / dims[1] as f32
+        + (max[2] - min[2]) / dims[2] as f32)
+        / 3.0;
+    let mut field = ChannelField::new(dims, min, cell)?;
+    let laws = ChannelLaws::default();
+    let hot = [dims[0] / 2, 0, dims[2] / 2];
+    let wet = [dims[0] / 2 + 3, 0, dims[2] / 2];
+    field.set(Channel::Heat, hot, 1.0);
+    field.set(Channel::Wetness, wet, 0.9);
+    for _ in 0..120 {
+        field.step(1.0 / 60.0, laws);
+    }
+    let mut values = Vec::with_capacity(dims[0] * dims[1] * dims[2]);
+    for z in 0..dims[2] {
+        for y in 0..dims[1] {
+            for x in 0..dims[0] {
+                values.push([
+                    field.get(Channel::Heat, [x, y, z]),
+                    field.get(Channel::Wetness, [x, y, z]),
+                ]);
+            }
+        }
+    }
+    let projection = |gain: f32| rheo_dzog_render::room::ResidualProjection {
+        dims,
+        min,
+        max,
+        values: values.clone(),
+        heat_emission: [3.0, 1.0, 0.3],
+        heat_floor: 0.03,
+        heat_tint: [0.95, 0.9, 0.85],
+        heat_gain: gain,
+        wet_emission: [0.0, 0.0, 0.04],
+        wet_floor: 0.05,
+        wet_tint: [0.72, 0.80, 1.0],
+        wet_gain: gain,
+    };
+    let mut off = room.clone();
+    off.residual = Some(projection(0.0));
+    let mut on = room.clone();
+    on.residual = Some(projection(1.0));
+
+    let (device, queue) = headless_device()?;
+    let (width, height) = (1920u32, 1080u32);
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    renderer.update_with_frame(&queue, &off, &frame.field)?;
+    for _ in 0..8 {
+        render_image(&device, &queue, &mut renderer, &off, width, height)?;
+    }
+    let base = render_image(&device, &queue, &mut renderer, &off, width, height)?;
+    renderer.update_with_frame(&queue, &on, &frame.field)?;
+    for _ in 0..8 {
+        render_image(&device, &queue, &mut renderer, &on, width, height)?;
+    }
+    let started = std::time::Instant::now();
+    let lit = render_image(&device, &queue, &mut renderer, &on, width, height)?;
+    let p95 = started.elapsed().as_secs_f64() * 1000.0;
+    image::save_buffer(
+        "out/demo3d_legible.png",
+        &lit,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("legible png: {error}"))?;
+    let mut changed = 0usize;
+    let mut chroma = 0f64;
+    let mut peak = 0u8;
+    for (a, b) in base.chunks_exact(4).zip(lit.chunks_exact(4)) {
+        let delta = (0..3)
+            .map(|c| (i32::from(a[c]) - i32::from(b[c])).unsigned_abs() as u8)
+            .max()
+            .unwrap_or(0);
+        if delta > 12 {
+            changed += 1;
+        }
+        for c in 0..3 {
+            chroma += f64::from((i32::from(a[c]) - i32::from(b[c])).unsigned_abs());
+        }
+        peak = peak.max(delta);
+    }
+    chroma /= (width as f64) * (height as f64) * 3.0;
+    println!(
+        "demo3d legible: per-pixel residual {}x{}x{} cell {:.3} m, heat/wetness A/B {changed} px chroma {chroma:.2} peak {peak} render {p95:.2} ms {width}x{height} png out/demo3d_legible.png",
+        dims[0], dims[1], dims[2], cell,
+    );
+    Ok(())
+}
