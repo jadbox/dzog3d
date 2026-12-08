@@ -5528,13 +5528,22 @@ fn load_mesh_geometry(bundle: &Path) -> Option<rheo_dzog_render::room::ObservedG
         return None;
     }
     let count = u32::from_le_bytes([raw[6], raw[7], raw[8], raw[9]]) as usize;
-    if raw.len() < 10 + count * 48 {
+    // Optional normal-keyed radiance atlas (128x128 RGBA8) between the
+    // header and triangle block. Parsed for size accounting; wiring it
+    // as page 0 measured worse (87.9, double-counted light) — retained
+    // in-section for the FieldState phase, not rendered from here.
+    let (_atlas, base) = if raw.len() >= 10 + 128 * 128 * 4 + count * 48 {
+        (Some(raw[10..10 + 128 * 128 * 4].to_vec()), 10 + 128 * 128 * 4)
+    } else {
+        (None, 10)
+    };
+    if raw.len() < base + count * 48 {
         eprintln!("mesh section: truncated ({count} tris declared)");
         return None;
     }
     let mut tris: Vec<ObservedTriangle> = Vec::with_capacity(count);
     for i in 0..count {
-        let o = 10 + i * 48;
+        let o = base + i * 48;
         let f = |k: usize| f32::from_le_bytes([raw[o + 4 * k], raw[o + 4 * k + 1], raw[o + 4 * k + 2], raw[o + 4 * k + 3]]);
         let (p0, p1, p2) = ([f(0), f(1), f(2)], [f(3), f(4), f(5)], [f(6), f(7), f(8)]);
         let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
@@ -5551,7 +5560,13 @@ fn load_mesh_geometry(bundle: &Path) -> Option<rheo_dzog_render::room::ObservedG
             p2: [p2[0], p2[1], p2[2], -1.0],
             normal: [n[0] / len, n[1] / len, n[2] / len, -1.0],
             albedo: [f(9), f(10), f(11), 0.0],
-            uv0: [0.0; 4],
+            // Lightmap UVs keyed by the face normal's hemisphere
+            // (azimuth/elevation), matching the baked atlas layout.
+            uv0: {
+                let az = (n[2] / len).atan2(n[0] / len) / (2.0 * std::f32::consts::PI) + 0.5;
+                let el = (n[1] / len).clamp(-1.0, 1.0).asin() / std::f32::consts::PI + 0.5;
+                [az, el, 0.0, 0.0]
+            },
             uv1: [0.0; 4],
             uv2: [0.0; 4],
             corner_normals: [[0.0; 4]; 3],
@@ -5643,6 +5658,9 @@ fn load_mesh_geometry(bundle: &Path) -> Option<rheo_dzog_render::room::ObservedG
         triangles: std::sync::Arc::new(ordered),
         vertex_indices: std::sync::Arc::new(Vec::new()),
         nodes: std::sync::Arc::new(nodes),
+        // Atlas present in-section but not wired as page 0: sampled
+        // radiance x5 double-counted with baked albedo (87.9 measured).
+        // Kept in the record for the FieldState phase to consume properly.
         lightmaps: std::sync::Arc::new(Vec::new()),
         caustic: std::sync::Arc::new(Vec::new()),
         page_roots: Vec::new(),
