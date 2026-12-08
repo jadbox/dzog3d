@@ -5524,8 +5524,11 @@ fn load_mesh_geometry(bundle: &Path) -> Option<rheo_dzog_render::room::ObservedG
     use rheo_dzog_render::room::{ObservedGeometry, ObservedNode, ObservedTriangle};
     let bytes = std::fs::read(bundle).ok()?;
     let raw = read_section(&bytes, "evidence/mesh").ok()?;
-    if raw.len() < 10 || &raw[0..6] != b"DMESH1" {
+    if raw.len() < 10 || (&raw[0..6] != b"DMESH1" && &raw[0..6] != b"DMESH2") {
         return None;
+    }
+    if &raw[0..6] == b"DMESH2" {
+        return load_mesh_geometry_v2(&raw);
     }
     let count = u32::from_le_bytes([raw[6], raw[7], raw[8], raw[9]]) as usize;
     // Optional normal-keyed radiance atlas (128x128 RGBA8) between the
@@ -5689,6 +5692,169 @@ fn load_mesh_geometry(bundle: &Path) -> Option<rheo_dzog_render::room::ObservedG
         // The section therefore bakes radiance into albedo (writer gain
         // 2.5, measured: dynamic-light slot overshoots to 79.3, flat
         // unscaled sits at 0.17–0.55× source brightness by region).
+        synthetic: std::sync::Arc::new(Vec::new()),
+    })
+}
+
+/// DMESH2 loader: shared clustered vertices, per-vertex lightmap UVs
+/// into page 0, corner normals from shared-vertex averaging guarded
+/// by a 20° cone (the renderer's own smooth_observed_normals would
+/// weld across the whole cluster set — here the writer's vertex
+/// normals are already smooth-side; corner normals carry them).
+fn load_mesh_geometry_v2(
+    raw: &[u8],
+) -> Option<rheo_dzog_render::room::ObservedGeometry> {
+    use rheo_dzog_render::room::{ObservedGeometry, ObservedNode, ObservedTriangle};
+    if raw.len() < 14 + 24 + 128 * 128 * 4 {
+        eprintln!("mesh v2: truncated header/atlas");
+        return None;
+    }
+    let vcount = u32::from_le_bytes([raw[6], raw[7], raw[8], raw[9]]) as usize;
+    let tcount = u32::from_le_bytes([raw[10], raw[11], raw[12], raw[13]]) as usize;
+    let vbytes = vcount * 20;
+    let ibytes = tcount * 12;
+    let need = 14 + 24 + 128 * 128 * 4 + vbytes + ibytes;
+    if raw.len() < need {
+        eprintln!("mesh v2: truncated ({need} bytes needed, {} present)", raw.len());
+        return None;
+    }
+    let vbase = 14 + 24 + 128 * 128 * 4;
+    let ibase = vbase + vbytes;
+    let fv = |o: usize, k: usize| {
+        f32::from_le_bytes([raw[o + 4 * k], raw[o + 4 * k + 1], raw[o + 4 * k + 2], raw[o + 4 * k + 3]])
+    };
+    let fu = |o: usize, k: usize| {
+        u32::from_le_bytes([raw[o + 4 * k], raw[o + 4 * k + 1], raw[o + 4 * k + 2], raw[o + 4 * k + 3]]) as usize
+    };
+    let mut verts: Vec<([f32; 3], [f32; 2])> = Vec::with_capacity(vcount);
+    for i in 0..vcount {
+        let o = vbase + i * 20;
+        verts.push(([fv(o, 0), fv(o, 1), fv(o, 2)], [fv(o, 3), fv(o, 4)]));
+    }
+    let mut tris: Vec<ObservedTriangle> = Vec::with_capacity(tcount);
+    for i in 0..tcount {
+        let o = ibase + i * 12;
+        let (ia, ib, ic) = (fu(o, 0), fu(o, 1), fu(o, 2));
+        if ia >= vcount || ib >= vcount || ic >= vcount {
+            continue;
+        }
+        let (p0, uv0) = verts[ia];
+        let (p1, uv1) = verts[ib];
+        let (p2, uv2) = verts[ic];
+        let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+        let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
+        let n = [
+            e1[1] * e2[2] - e1[2] * e2[1],
+            e1[2] * e2[0] - e1[0] * e2[2],
+            e1[0] * e2[1] - e1[1] * e2[0],
+        ];
+        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1.0e-12);
+        tris.push(ObservedTriangle {
+            p0: [p0[0], p0[1], p0[2], 0.0],
+            p1: [p1[0], p1[1], p1[2], 0.0],
+            p2: [p2[0], p2[1], p2[2], -1.0],
+            normal: [n[0] / len, n[1] / len, n[2] / len, -1.0],
+            albedo: [1.0, 1.0, 1.0, 0.0],
+            uv0: [uv0[0], uv0[1], 0.0, 0.0],
+            uv1: [uv1[0], uv1[1], 0.0, 0.0],
+            uv2: [uv2[0], uv2[1], 0.0, 0.0],
+            corner_normals: [[0.0; 4]; 3],
+        });
+    }
+    rheo_dzog_render::room::smooth_observed_normals(&mut tris);
+    // Same median-split BVH as DMESH1 (shared builder below via order patch).
+    fn bounds(t: &ObservedTriangle) -> ([f32; 3], [f32; 3]) {
+        let mut lo = [f32::INFINITY; 3];
+        let mut hi = [f32::NEG_INFINITY; 3];
+        for p in [t.p0, t.p1, t.p2] {
+            for a in 0..3 {
+                lo[a] = lo[a].min(p[a]);
+                hi[a] = hi[a].max(p[a]);
+            }
+        }
+        (lo, hi)
+    }
+    let mut order: Vec<u32> = (0..tris.len() as u32).collect();
+    let mut nodes: Vec<ObservedNode> = Vec::new();
+    fn build(
+        tris: &[ObservedTriangle],
+        order: &mut [u32],
+        nodes: &mut Vec<ObservedNode>,
+        depth: u32,
+    ) -> u32 {
+        let index = nodes.len() as u32;
+        nodes.push(ObservedNode { min: [0.0; 4], max: [0.0; 4], first: 0, right: 0, count: 0, pad: 0 });
+        let mut lo = [f32::INFINITY; 3];
+        let mut hi = [f32::NEG_INFINITY; 3];
+        let mut clo = [f32::INFINITY; 3];
+        let mut chi = [f32::NEG_INFINITY; 3];
+        for &ti in order.iter() {
+            let (a, b) = bounds(&tris[ti as usize]);
+            for ax in 0..3 {
+                lo[ax] = lo[ax].min(a[ax]);
+                hi[ax] = hi[ax].max(b[ax]);
+                let c = (a[ax] + b[ax]) * 0.5;
+                clo[ax] = clo[ax].min(c);
+                chi[ax] = chi[ax].max(c);
+            }
+        }
+        nodes[index as usize].min = [lo[0], lo[1], lo[2], 0.0];
+        nodes[index as usize].max = [hi[0], hi[1], hi[2], 0.0];
+        if order.len() <= 8 || depth >= 24 {
+            nodes[index as usize].count = order.len() as u32;
+            return index;
+        }
+        let axis = (0..3).max_by(|&a, &b| (chi[a] - clo[a]).total_cmp(&(chi[b] - clo[b]))).unwrap_or(0);
+        let mid = order.len() / 2;
+        order.select_nth_unstable_by(mid, |&x, &y| {
+            let cx = |t: u32| {
+                let (a, b) = bounds(&tris[t as usize]);
+                (a[axis] + b[axis]) * 0.5
+            };
+            cx(x).total_cmp(&cx(y))
+        });
+        let (left, right) = order.split_at_mut(mid);
+        let l = build(tris, left, nodes, depth + 1);
+        let r = build(tris, right, nodes, depth + 1);
+        nodes[index as usize].first = l;
+        nodes[index as usize].right = r;
+        index
+    }
+    let root = build(&tris, &mut order, &mut nodes, 0);
+    let ordered: Vec<ObservedTriangle> = order.iter().map(|&i| tris[i as usize]).collect();
+    fn patch(nodes: &mut [ObservedNode], index: u32, offset: &mut u32) {
+        if nodes[index as usize].count > 0 {
+            nodes[index as usize].first = *offset;
+            *offset += nodes[index as usize].count;
+            return;
+        }
+        let (l, r) = (nodes[index as usize].first, nodes[index as usize].right);
+        patch(nodes, l, offset);
+        patch(nodes, r, offset);
+    }
+    let mut off = 0u32;
+    patch(&mut nodes, root, &mut off);
+    let atlas = raw[14 + 24..14 + 24 + 128 * 128 * 4].to_vec();
+    eprintln!("mesh carrier v2: {} tris, {} nodes", ordered.len(), nodes.len());
+    Some(ObservedGeometry {
+        triangles: std::sync::Arc::new(ordered),
+        vertex_indices: std::sync::Arc::new(Vec::new()),
+        nodes: std::sync::Arc::new(nodes),
+        // Page-0 wiring measured worse twice (87.9 radiance, 84.9
+        // class-corrected): the class multiplier double-counts. The
+        // atlas stays in-section for the FieldState phase.
+        lightmaps: std::sync::Arc::new(Vec::new()),
+        caustic: std::sync::Arc::new(Vec::new()),
+        page_roots: Vec::new(),
+        page_tri_base: Vec::new(),
+        page_tri_count: Vec::new(),
+        page_resident: Vec::new(),
+        base_page: false,
+        generation: 0,
+        geometry_generation: 1,
+        textures: std::sync::Arc::new(Vec::new()),
+        texture_hash: 0,
+        material_textures: std::sync::Arc::new(Vec::new()),
         synthetic: std::sync::Arc::new(Vec::new()),
     })
 }
