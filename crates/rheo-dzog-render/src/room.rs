@@ -54,7 +54,10 @@ fn shader_text(file: &str, embedded: &'static str) -> std::borrow::Cow<'static, 
 // capacity, not a scene cap.
 pub const MAX_LIGHTS: usize = 256;
 pub const MAX_PORTALS: usize = 8;
-pub const MAX_PANELS: usize = 128;
+/// Panel upload cap: dense-field reconstructions segment into hundreds
+/// of support panels (48 planes -> 162 panels measured, ledger 8.77).
+/// Buffer is 64 B/panel (32 KB at cap); loops bound by scene count.
+pub const MAX_PANELS: usize = 512;
 // Streaming capacity, not a scene cap: an observed body decomposes into many
 // capsules (a 9-creature lift is 803), and the frame's active set decides what
 // is uploaded. 512 refused the first non-Wolf3D reconstruction outright.
