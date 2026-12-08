@@ -5532,8 +5532,18 @@ fn load_mesh_geometry(bundle: &Path) -> Option<rheo_dzog_render::room::ObservedG
     // header and triangle block. Parsed for size accounting; wiring it
     // as page 0 measured worse (87.9, double-counted light) — retained
     // in-section for the FieldState phase, not rendered from here.
-    let (_atlas, base) = if raw.len() >= 10 + 128 * 128 * 4 + count * 48 {
+    // DMESH1 layout is decided by exact length, never by a size
+    // heuristic: plain records are 48 B/tri; atlas records prepend
+    // 65,536 B. (The heuristic misparsed large plain sections.)
+    let plain_len = 10 + count * 48;
+    let atlas_len = 10 + 128 * 128 * 4 + count * 48;
+    let (_atlas, base) = if raw.len() == atlas_len {
         (Some(raw[10..10 + 128 * 128 * 4].to_vec()), 10 + 128 * 128 * 4)
+    } else if raw.len() == plain_len {
+        (None, 10)
+    } else if raw.len() > plain_len {
+        // Forward-tolerant: unknown trailing bytes are ignored.
+        (None, 10)
     } else {
         (None, 10)
     };
