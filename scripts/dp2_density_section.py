@@ -28,8 +28,8 @@ eu = P / SCALE
 world = frame.scale * ((frame.rotation @ eu.T).T - frame.origin)
 VOX = VOX_M * frame.scale / SCALE  # world units per meter
 lin = np.power(np.clip(C, 0.0, 1.0), 2.2)
-lo = np.percentile(world, 1.0, axis=0) - 0.6
-hi = np.percentile(world, 99.0, axis=0) + 0.6
+lo = np.percentile(world, 2.0, axis=0) - 0.4
+hi = np.percentile(world, 98.0, axis=0) + 0.4
 dims = np.maximum(1, np.ceil((hi - lo) / VOX).astype(int))
 print(f"grid dims {dims} voxel {VOX} lo {lo.round(1)} surfels {len(P)}")
 n = int(dims[0] * dims[1] * dims[2])
@@ -56,7 +56,13 @@ for dx, dy, dz, w in offsets:
 cells = np.zeros((n, 4), np.float32)
 nz = dens > 1e-6
 cells[nz, :3] = colsum[nz] / dens[nz, None]
-cells[:, 3] = dens
+# Coverage density (sampling- and voxel-invariant): occ saturates
+# with surfel count per cell, mu = occ / voxel is an occlusion
+# coefficient per world length. Surface crossing optical depth
+# ~ occ x gain x thickness_in_voxels — independent of voxel size
+# and of how densely the field was sampled.
+occ = 1.0 - np.exp(-dens / 6.0)
+cells[:, 3] = (occ / VOX).astype(np.float32)
 out = WORK / "density_section.bin"
 with open(out, "wb") as fh:
     fh.write(b"DDENS1")

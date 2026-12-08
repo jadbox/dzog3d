@@ -62,7 +62,7 @@ fn density_march(@builtin(global_invocation_id) id: vec3<u32>) {
     var trans = 1.0;
     if (tmax > tmin) {
         let span = tmax - tmin;
-        let step = clamp(span / 240.0, params.voxel * 0.5, params.voxel * 1.25);
+        let step = clamp(span / 512.0, params.voxel * 0.5, params.voxel * 1.25);
         let dims_i = vec3<i32>(params.grid_dims);
         var t = tmin;
         loop {

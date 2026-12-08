@@ -5993,7 +5993,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 gain: std::env::var("RHEO_DENSITY_GAIN")
                     .ok()
                     .and_then(|v| v.parse().ok())
-                    .unwrap_or(0.7),
+                    .unwrap_or(1.2), // coverage-density mu: surface alpha ~1-exp(-occ*gain*~2)
                 bg: std::env::var("RHEO_DENSITY_BG")
                     .ok()
                     .and_then(|v| {
