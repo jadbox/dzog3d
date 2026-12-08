@@ -2375,4 +2375,129 @@ mod tests {
         println!("density silhouette: IoU {iou:.3} (both {both}, either {either})");
         assert!(iou > 0.75, "density silhouette IoU {iou:.3} vs mesh coverage");
     }
+
+    /// Phase 9.1c shading-parity prerequisite: a density field that only
+    /// carries occupancy cannot shade a sheet. Splat per-sample surface
+    /// normals (central differences on the section grid) weighted by the
+    /// same coherence, and compare against averaged mesh face normals at
+    /// covered cells — mean cosine is the shading-parityulp number a GPU
+    /// density trace would have to beat to replace triangle shading.
+    #[test]
+    fn density_normals_track_mesh_normals() {
+        let mut shell = Shell::hanging_rect(cloth(), [24, 20], [3.0, 2.5]);
+        for p in &mut shell.positions {
+            p[2] = 0.15 * (p[0] * 2.0).sin() * (p[1] * 1.3).cos();
+        }
+        let cols = shell.cols;
+        for link in &mut shell.links {
+            let (low, high) = (link.a.min(link.b), link.a.max(link.b));
+            if low / cols < 12 && high / cols >= 12 {
+                link.failed = true;
+            }
+        }
+        let rho = shell.coherence(&shell.clamped_anchors());
+        let rows = shell.rows;
+        let sample_normal = |index: usize| -> [f32; 3] {
+            let row = index / cols;
+            let col = index % cols;
+            let left = shell.positions[row * cols + col.saturating_sub(1)];
+            let right = shell.positions[row * cols + (col + 1).min(cols - 1)];
+            let down = shell.positions[row.saturating_sub(1) * cols + col];
+            let up = shell.positions[(row + 1).min(rows - 1) * cols + col];
+            let dx = [right[0] - left[0], right[1] - left[1], right[2] - left[2]];
+            let dy = [up[0] - down[0], up[1] - down[1], up[2] - down[2]];
+            // dy x dx: matches the face winding ([a,c,b] / [b,c,d]) the
+            // mesh normals use — measured cos was -0.9998 before alignment.
+            let n = [
+                dy[1] * dx[2] - dy[2] * dx[1],
+                dy[2] * dx[0] - dy[0] * dx[2],
+                dy[0] * dx[1] - dy[1] * dx[0],
+            ];
+            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1.0e-12);
+            [n[0] / len, n[1] / len, n[2] / len]
+        };
+        let (gx, gy) = (48usize, 40usize);
+        let (x_max, y_max) = (3.0f32, 2.5f32);
+        let mut normal_sum = vec![[0.0f32; 3]; gx * gy];
+        let mut weight_sum = vec![0.0f32; gx * gy];
+        for (index, value) in rho.iter().enumerate() {
+            if *value <= 0.0 {
+                continue;
+            }
+            let p = shell.positions[index];
+            let n = sample_normal(index);
+            let cx = (p[0] / x_max * gx as f32) as i32;
+            let cy = (p[1] / y_max * gy as f32) as i32;
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let (qx, qy) = (cx + dx, cy + dy);
+                    if qx >= 0 && qy >= 0 && (qx as usize) < gx && (qy as usize) < gy {
+                        let cell = qy as usize * gx + qx as usize;
+                        for axis in 0..3 {
+                            normal_sum[cell][axis] += n[axis] * value;
+                        }
+                        weight_sum[cell] += value;
+                    }
+                }
+            }
+        }
+        let tris = shell.surface_tris();
+        let inside = |p: [f32; 2], tri: &[[f32; 3]; 3]| -> bool {
+            let bary = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| {
+                (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
+            };
+            let d = bary([tri[0][0], tri[0][1]], [tri[1][0], tri[1][1]], [tri[2][0], tri[2][1]]);
+            if d.abs() < 1.0e-12 {
+                return false;
+            }
+            let u = bary(p, [tri[1][0], tri[1][1]], [tri[2][0], tri[2][1]]) / d;
+            let v = bary([tri[0][0], tri[0][1]], p, [tri[2][0], tri[2][1]]) / d;
+            u >= 0.0 && v >= 0.0 && u + v <= 1.0
+        };
+        let (mut dot_sum, mut compared) = (0.0f64, 0usize);
+        for gy_i in 0..gy {
+            for gx_i in 0..gx {
+                let cell = gy_i * gx + gx_i;
+                if weight_sum[cell] <= 0.0 {
+                    continue;
+                }
+                let center = [
+                    (gx_i as f32 + 0.5) / gx as f32 * x_max,
+                    (gy_i as f32 + 0.5) / gy as f32 * y_max,
+                ];
+                let mut mesh_n = [0.0f32; 3];
+                let mut hits = 0usize;
+                for tri in &tris {
+                    if inside(center, tri) {
+                        let e1 = [tri[1][0] - tri[0][0], tri[1][1] - tri[0][1], tri[1][2] - tri[0][2]];
+                        let e2 = [tri[2][0] - tri[0][0], tri[2][1] - tri[0][1], tri[2][2] - tri[0][2]];
+                        mesh_n[0] += e1[1] * e2[2] - e1[2] * e2[1];
+                        mesh_n[1] += e1[2] * e2[0] - e1[0] * e2[2];
+                        mesh_n[2] += e1[0] * e2[1] - e1[1] * e2[0];
+                        hits += 1;
+                    }
+                }
+                if hits == 0 {
+                    continue;
+                }
+                let mlen = (mesh_n[0] * mesh_n[0] + mesh_n[1] * mesh_n[1] + mesh_n[2] * mesh_n[2])
+                    .sqrt()
+                    .max(1.0e-12);
+                let slen = (normal_sum[cell][0] * normal_sum[cell][0]
+                    + normal_sum[cell][1] * normal_sum[cell][1]
+                    + normal_sum[cell][2] * normal_sum[cell][2])
+                    .sqrt()
+                    .max(1.0e-12);
+                let dot: f64 = (0..3)
+                    .map(|axis| (normal_sum[cell][axis] / slen * (mesh_n[axis] / mlen)) as f64)
+                    .sum();
+                dot_sum += dot;
+                compared += 1;
+            }
+        }
+        let mean_dot = dot_sum / compared.max(1) as f64;
+        println!("density normals: mean cos vs mesh {mean_dot:.4} over {compared} cells");
+        assert!(compared > 100, "too few comparable cells: {compared}");
+        assert!(mean_dot > 0.85, "density normal mean cos {mean_dot:.4}");
+    }
 }
