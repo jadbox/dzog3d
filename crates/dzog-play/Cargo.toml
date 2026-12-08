@@ -19,9 +19,16 @@ path = "src/bin/demo3d.rs"
 name = "rheo-play"
 path = "src/bin/rheo-play.rs"
 
+[[bin]]
+name = "dzog-gen"
+path = "src/bin/dzog_gen.rs"
+
 [dependencies]
 rheo-dzog = { path = "../rheo-dzog" }
 rheo-bundle = { path = "../rheo-bundle" }
+rheo-evidence = { path = "../rheo-evidence" }
+rheo-geometry = { path = "../rheo-geometry" }
+rheo-ingest = { path = "../rheo-ingest" }
 rheo-relations = { path = "../rheo-relations" }
 serde.workspace = true
 ab_glyph = "0.2"
