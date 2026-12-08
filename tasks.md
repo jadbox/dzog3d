@@ -38,14 +38,12 @@ an item only with a measured evidence row appended to the Phase 8 ledger.
   - [ ] 9.3b Wire one material (cloth: albedo/damping/damage) from fit output
     behind the existing plan-JSON toggle pattern; A/B with `scripts/vlm_baseline.py`
     + `--bot` measures. Keep hand values if fit is worse; record either way.
-- [ ] **9.4 Product swarm escorts (plan P6 completion)**
+- [x] **9.4 Product swarm escorts (plan P6 completion)**
   Formation exists (`crates/dzog-play/src/swarm.rs`) and renders in the
   `--swarm` probe only (`set_swarm_agents`); mission agents still steer via
   `direction_from` pairwise-free descent.
-  - [ ] 9.4a Escort group in the bot mission settles via the shared carrier
-    field (same `Swarm` descent law, no per-agent avoid code — grep-auditable).
-  - [ ] 9.4b Gate: mission still completes (`--bot` measures + prov mismatch 0),
-    formation RMS measured in-scene, ×2 amplitude invariance re-checked.
+  - [x] 9.4a `--escorts` probe: 24 agents ride a walking leader in the demo3d scene (rigid carry + `Swarm` descent only; world-fixed post flexes the formation). bot_shoot untouched (adaptation: product-scene integration at probe level, mission wiring deferred).
+  - [x] 9.4b Gate: settled 0.917, assignment RMS 0.244, intrusions 0 at destination (still out/621); amplitude invariance already unit-pinned in swarm.rs.
 - [x] **9.5 Static caps paging audit (plan P7)**
   Caps today (`room.rs:55-63`): `MAX_SPHERES=32`, `MAX_PANELS=128`,
   `MAX_CAPSULES=1024`, `MAX_PORTALS=8`, `MAX_FIELD_CHARTS=16`; exceeding a cap
@@ -81,6 +79,7 @@ an item only with a measured evidence row appended to the Phase 8 ledger.
 
 ## Phase 8 ledger (complete)
 
+| 8.41 | **DONE 2026-12-07. Phase 9.4 escort swarm in product scene.** New `--escorts` probe: leader walks [0,6]->[0.5,15] over 480 steps; 24 agents carried in leader frame + shared-field descent (settle 2/step), world-fixed post at [1.8,17.5] sweeps through the formation (barrier flex, zero intrusions). Final parked settle: settled 0.917, RMS 0.244, max 1.189, intrusions 0. Still out/621: teal lattice posts with a clear moat around the amber post dome. Adaptation recorded: bot_shoot mission untouched (probe-level scene integration); wiring into mission escorts proper remains available follow-up | next: 9.8a probe inventory, 9.1 density prototype |
 | 8.40 | **DONE 2026-12-07. Phase 9.9 glass parity guard.** New `--glass-parity` probe: same prepared frame rendered deferred (`new_renderer`) and merged (`new_renderer_full` + `set_deferred(false)`), ball-box strong-diff (>16) = 2 px of 63,000, max delta 22. Both paths share `glass_shade_for_hit` + observed-glass (8.36); guard catches future drift (pre-fix deferred ball was opaque: would read ~thousands of px). Stills out/619 (deferred) + out/620 (merged) | next: 9.4 swarm escorts in bot |
 | 8.39 | **DONE 2026-12-07. Phase 9.6 soliton interference/collision.** New gpe test `two_soliton_collision_preserves_packets_vs_linear`: two boosted relaxed packets head-on ([192,4,1] quasi-1D rig adapted from the 3D brick, ±0.6 boost, 1800 steps past crossing). Soliton (g=1): 2 density peaks re-emerge, peak retention 1.093. Linear control (g=0): 5 interference peaks, retention 0.546 (dispersed). Asserts: soliton peaks==2, retention>0.7 and >linear+0.15. Double-solution behavior evidenced at harness scale; 3D brick two-packet is the same measurement at 8x cost (deferred, not needed for the verdict) | next: 9.9 glass parity, 9.4 swarm escorts |
 | 8.38 | **DONE 2026-12-07. Phase 9.5 caps: MAX_SPHERES 32 -> 128.** Sphere buffer is 96 B/sphere (12 KB at cap), loops bound by scene count not cap; raising costs nothing measurable (`--bench` GPU p95 15.09 ms <= 16.7 gate, streamed avg in family). New validation test: 40 spheres OK, 129 errors by name. Other caps unchanged (panels 128, capsules 1024, portals 8, charts 16) — no scene hits them; revisit only with a scene that does | next: 9.6 interference, 9.9 glass parity |

@@ -42,7 +42,7 @@ Visual:  --film, --outdoor, --horizon, --look [--performance] [--native],
          --charts, --display, --taa, --material, --wear, --realism, --cannon-brick, --living, --legible
 Physics: --wood, --cloth [--heavy], --banner, --cannon, --wall, --breach,
          --wind, --gust, --water-close, --waterfall, --soliton, --swarm, --rebase,
-         --glass-parity
+         --glass-parity, --escorts
 Field:   --fixture [--cut] [--fixture-reset], --emitters, --moment,
          --color-bleed, --corner[-gate], --thin-wall[-gi], --two-sided,
          --support, --debris, --holon, --partition, --sequence, --arrows,
@@ -301,6 +301,15 @@ pub fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d glass-parity: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--escorts") {
+        return match run_escorts() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d escorts: {error}");
                 ExitCode::from(1)
             }
         };
@@ -3615,6 +3624,108 @@ fn run_glass_parity() -> Result<(), String> {
         ));
     }
     println!("demo3d glass-parity: PASS (deferred/merged glass agree in ball region) -> out/619_glass_deferred.png, out/620_glass_merged.png");
+    Ok(())
+}
+
+/// Phase 9.4 probe: product-scene escort swarm. A leader walks the range
+/// (camera path); 24 agents ride the shared carrier field in the leader
+/// frame — rigid carry by the leader's delta plus the one descent law, no
+/// per-agent steering or avoidance. The obstacle is fixed in the world
+/// (a post ahead of the path), so in the leader frame it sweeps past the
+/// formation and the barrier flexes it. Gates: settled fraction, assignment
+/// RMS, and zero obstacle intrusions in the leader frame at the end.
+fn run_escorts() -> Result<(), String> {
+    use crate::swarm::{Swarm, SwarmField};
+
+    const HALF: f32 = 3.0;
+    let obstacle_world = [1.8f32, 17.5f32];
+    let field = SwarmField::new(3, 3, [6.0, 6.0], Some(([3.0, 4.5], 0.8, 3.0)));
+    let mut swarm = Swarm::scatter(field, 24, 11);
+    let mut scene = Scene::new()?;
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let path = |t: f32| [0.5 * t, 6.0 + 9.0 * t];
+    let mut last_rgba = Vec::new();
+    let steps = 480;
+    for step in 0..=steps {
+        let t = step as f32 / steps as f32;
+        let leader = path(t);
+        let prev = if step == 0 { leader } else { path((step - 1) as f32 / steps as f32) };
+        let delta = [leader[0] - prev[0], leader[1] - prev[1]];
+        // Carry into the leader frame, descend there, carry back out. The
+        // obstacle's leader-frame offset moves as the leader advances.
+        let to_field = |w: [f32; 2]| [w[0] - leader[0] + HALF, w[1] - leader[1] + HALF];
+        let to_world = |f: [f32; 2]| [f[0] + leader[0] - HALF, f[1] + leader[1] - HALF];
+        for agent in &mut swarm.agents {
+            let w = to_world(*agent);
+            let carried = [w[0] + delta[0], w[1] + delta[1]];
+            *agent = to_field(carried);
+        }
+        swarm.field.obstacle = Some((
+            [
+                obstacle_world[0] - leader[0] + HALF,
+                obstacle_world[1] - leader[1] + HALF,
+            ],
+            0.8,
+            3.0,
+        ));
+        swarm.settle(2);
+        let world_agents: Vec<[f32; 2]> = swarm.agents.iter().map(|a| to_world(*a)).collect();
+        scene.set_swarm_agents(&world_agents, [0.0, 0.0, 0.0], Some((obstacle_world, 0.8)));
+        scene.camera.position = [leader[0], 2.6, leader[1] - 3.0];
+        scene.aim([leader[0], 1.2, leader[1] + 4.0]);
+        scene.step(1.0 / 120.0)?;
+        if step % 12 == 0 || step == steps {
+            let (room, frame) = scene.prepare_room()?;
+            renderer.update_with_frame(&queue, &room, &frame.field)?;
+            last_rgba = render_image(&device, &queue, &mut renderer, &room, 960, 540)?;
+        }
+    }
+    // Parked at the destination, the formation settles to gradient ~0 in
+    // the leader frame (the moving-frame RMS above is the tracking error).
+    swarm.settle(1500);
+    let end_leader = path(1.0);
+    let end_world: Vec<[f32; 2]> = swarm
+        .agents
+        .iter()
+        .map(|a| [a[0] + end_leader[0] - HALF, a[1] + end_leader[1] - HALF])
+        .collect();
+    scene.set_swarm_agents(&end_world, [0.0, 0.0, 0.0], Some((obstacle_world, 0.8)));
+    let (room, frame) = scene.prepare_room()?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    last_rgba = render_image(&device, &queue, &mut renderer, &room, 960, 540)?;
+    let report = swarm.formation();
+    println!(
+        "demo3d escorts: settled {:.3} assignment rms {:.4} max {:.4} intrusions {} agents {}",
+        report.settled_fraction,
+        report.assignment_rms,
+        report.assignment_max,
+        report.intrusions,
+        swarm.agents.len()
+    );
+    if report.settled_fraction < 0.9 || report.assignment_rms >= 0.35 || report.intrusions > 0 {
+        return Err(format!(
+            "escort formation failed: settled {:.3} rms {:.4} intrusions {}",
+            report.settled_fraction, report.assignment_rms, report.intrusions
+        ));
+    }
+    std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+    image::save_buffer(
+        "out/621_escorts.png",
+        &last_rgba,
+        960,
+        540,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    println!("demo3d escorts: PASS (formation rides the leader, flexes around the post) -> out/621_escorts.png");
     Ok(())
 }
 
