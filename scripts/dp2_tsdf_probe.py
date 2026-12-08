@@ -86,6 +86,22 @@ for c in fit:
     print("fused", c["name"], flush=True)
 seen = weight > 0
 tsdf[seen] /= weight[seen]
+FROM_FIELD = "--from-field" in sys.argv
+if FROM_FIELD:
+    # Field-native extraction: the evolved surfels ARE the support.
+    # Splat them to occupancy, smooth, iso-surface at a low level —
+    # the surface the evolution converged to, not a re-integration
+    # of raw depth (which re-noises it, measured 8.89/8.90).
+    from scipy.ndimage import gaussian_filter
+    occ = np.zeros(dims, np.float32)
+    fidx = np.floor((ez["P"] - lo) / VOX).astype(int)
+    fin = np.all(fidx >= 0, axis=1) & np.all(fidx < dims, axis=1)
+    fi = fidx[fin]
+    np.add.at(occ, (fi[:, 0], fi[:, 1], fi[:, 2]), 1.0)
+    sigma = float(sys.argv[sys.argv.index("--fsigma") + 1]) if "--fsigma" in sys.argv else 1.0
+    tsdf = gaussian_filter(occ, sigma)
+    LEVEL = float(sys.argv[sys.argv.index("--level") + 1]) if "--level" in sys.argv else 0.35
+    print(f"from-field: occ max {occ.max():.0f}, smoothed max {tsdf.max():.2f}, level {LEVEL}")
 SMOOTH = float(sys.argv[sys.argv.index("--smooth") + 1]) if "--smooth" in sys.argv else 0.0
 if SMOOTH > 0:
     # Normalized convolution: smooth the signed field over observed
@@ -99,7 +115,8 @@ if SMOOTH > 0:
 print(f"observed voxels {int(seen.sum())}/{tsdf.size}")
 
 from skimage.measure import marching_cubes
-verts, faces, normals, _ = marching_cubes(tsdf, level=0.0, spacing=(VOX, VOX, VOX))
+_mc_level = LEVEL if FROM_FIELD else 0.0
+verts, faces, normals, _ = marching_cubes(tsdf, level=_mc_level, spacing=(VOX, VOX, VOX))
 verts = verts + lo
 print(f"mesh: {len(verts)} verts {len(faces)} faces")
 np.savez(WORK / "tsdf_mesh.npz", verts=verts, faces=faces)
@@ -118,22 +135,11 @@ def sample_mesh(verts, faces, n_target=400_000):
 MP = sample_mesh(verts, faces)
 # colors: nearest evolved surfel color per mesh point via voxel lookup
 def colors_for(P):
-    ekeys = np.floor(ez["P"] / VOX).astype(np.int64)
-    table = {}
-    # build voxel->mean color from evolved field once
-    from collections import defaultdict
-    acc = {}
-    for k, col in zip(map(tuple, ekeys), ez["C"]):
-        if k in acc:
-            s, n = acc[k]; acc[k] = (s + col, n + 1)
-        else:
-            acc[k] = (col.copy(), 1)
-    MK = np.floor(P / VOX).astype(np.int64)
-    out = np.zeros_like(P)
-    for i, k in enumerate(map(tuple, MK)):
-        v = acc.get(k)
-        out[i] = v[0] / v[1] if v else [128, 128, 128]
-    return out
+    # Nearest evolved surfel color (the voxel-table lookup greys
+    # unmatched regions and confounded earlier mesh scorings).
+    from scipy.spatial import cKDTree
+    _, nn = cKDTree(ez["P"]).query(P, workers=4)
+    return ez["C"][nn]
 
 MC = colors_for(MP)
 
