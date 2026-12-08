@@ -58,9 +58,33 @@ for dx, dy, dz, w in offsets:
     flat = ii[:, 0] + dims[0] * (ii[:, 1] + dims[1] * ii[:, 2])
     np.add.at(dens, flat, w)
     np.add.at(colsum, flat, lin[m].astype(np.float32) * w)
+SMOOTH = float(sys.argv[sys.argv.index("--smooth") + 1]) if "--smooth" in sys.argv else 0.0
+if SMOOTH > 0.0:
+    # Normalized-convolution smoothing of density+color (sharper occ
+    # crossings, less speckle; color stays a local mean).
+    from scipy.ndimage import gaussian_filter
+    shp = (dims[2], dims[1], dims[0])
+    dens = gaussian_filter(dens.reshape(shp), SMOOTH).ravel()
+    colsum = gaussian_filter(colsum.reshape((*shp, 3)), (SMOOTH, SMOOTH, SMOOTH, 0)).reshape(n, 3)
+    print(f"smoothed dens/colsum sigma {SMOOTH}")
+if "--color-narrow" in sys.argv:
+    # Color from center-cell deposits only (no cross-cell averaging):
+    # sharper texture, density keeps the wide kernel.
+    cdens = np.zeros(n, np.float32)
+    ccol = np.zeros((n, 3), np.float32)
+    m = np.all((base >= 0) & (base < dims), axis=1)
+    ii = base[m]
+    flat = ii[:, 0] + dims[0] * (ii[:, 1] + dims[1] * ii[:, 2])
+    np.add.at(cdens, flat, 1.0)
+    np.add.at(ccol, flat, lin[m].astype(np.float32))
+    print(f"color-narrow: {int((cdens>0).sum())} cells with center color")
+else:
+    cdens, ccol = dens, colsum
 cells = np.zeros((n, 4), np.float32)
 nz = dens > 1e-6
 cells[nz, :3] = colsum[nz] / dens[nz, None]
+cm = cdens > 0
+cells[cm, :3] = ccol[cm] / cdens[cm, None]
 # Coverage density (sampling- and voxel-invariant): occ saturates
 # with surfel count per cell, mu = occ / voxel is an occlusion
 # coefficient per world length. Surface crossing optical depth
