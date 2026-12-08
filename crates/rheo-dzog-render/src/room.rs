@@ -55,9 +55,12 @@ fn shader_text(file: &str, embedded: &'static str) -> std::borrow::Cow<'static, 
 pub const MAX_LIGHTS: usize = 256;
 pub const MAX_PORTALS: usize = 8;
 /// Panel upload cap: dense-field reconstructions segment into hundreds
-/// of support panels (48 planes -> 162 panels measured, ledger 8.77).
-/// Buffer is 64 B/panel (32 KB at cap); loops bound by scene count.
-pub const MAX_PANELS: usize = 512;
+/// of support panels (48 planes -> 162 panels; dense trimming -> 670
+/// panels, both measured, ledger 8.77/8.84).
+/// Buffer is 64 B/panel; the bind-group range limit (64 KB) caps this
+/// at 1024 — a storage bound, not a quality knob (loops are
+/// count-driven; panels trace via the observed BVH).
+pub const MAX_PANELS: usize = 1024;
 // Streaming capacity, not a scene cap: an observed body decomposes into many
 // capsules (a 9-creature lift is 803), and the frame's active set decides what
 // is uploaded. 512 refused the first non-Wolf3D reconstruction outright.

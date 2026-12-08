@@ -350,6 +350,7 @@ fn plane_patches(
     scale: f32,
     y0: f32,
     fit_only: bool,
+    dense_points: &[[f32; 3]],
 ) -> Vec<WorldPlane> {
     const PATCH_TOLERANCE: f32 = 0.05;
     let fit: std::collections::HashSet<&str> = evidence
@@ -358,7 +359,11 @@ fn plane_patches(
         .filter(|camera| !fit_only || camera.split == rheo_evidence::Split::Fit)
         .map(|camera| camera.name.as_str())
         .collect();
-    let points: Vec<[f32; 3]> = evidence
+    // Patch trimming decides by the field's full support when dense
+    // points are supplied: sparse tracks alone leave cell gaps that
+    // read as missing surfaces (measured: holdout MAE dominated by
+    // coverage, ledger 8.83/8.84).
+    let mut points: Vec<[f32; 3]> = evidence
         .points
         .iter()
         .filter(|point| {
@@ -369,6 +374,7 @@ fn plane_patches(
         })
         .map(|point| point.xyz)
         .collect();
+    points.extend(dense_points.iter().copied());
     let world = |p: [f32; 3]| -> [f32; 3] {
         [
             scale * (align[0][0] * p[0] + align[0][1] * p[1] + align[0][2] * p[2]),
@@ -1235,7 +1241,7 @@ pub fn build_with_dense(
             boundaries.push(plane.clone());
         }
     }
-    let planes = plane_patches(evidence, &boundaries, align, scale, y0, fit_only);
+    let planes = plane_patches(evidence, &boundaries, align, scale, y0, fit_only, dense_points);
     // A measured surface is the bound; the quantile box is the fallback. When a
     // fitted plane sits a finish quantum outside the box, widening the room to
     // its normal-axis extent keeps the surface instead of rejecting the panel

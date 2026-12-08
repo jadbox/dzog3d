@@ -59,7 +59,10 @@ def code_revision() -> str:
 
 
 def run(command: list[str]) -> None:
+    import time as _time
+    t0 = _time.time()
     result = subprocess.run(command, capture_output=True, text=True)
+    print(f"seed_build: {' '.join(command[:3])} ({_time.time() - t0:.1f}s)", flush=True)
     if result.returncode != 0:
         raise SystemExit(f"{' '.join(command[:3])} failed:\n{result.stderr.strip()}")
 
@@ -556,6 +559,11 @@ def build(profile_path: Path, out: Path, skip_pages=False, skip_exposure=False) 
         provenance_path.write_text(json.dumps(existing, indent=1))
     run([str(PROJECT / M.RHEO), "bundle", "pack", "--manifest",
          str(unpacked / "manifest.json"), "--seed", *spec, "--out", str(out)])
+    # Work dir holds frames + intermediate bundles (~1 GB/run); on
+    # success it is disposable — remove it or /tmp fills silently
+    # (measured: 32G tmpfs at 100% in 2026-12-08 session). On failure
+    # build() raises before here and the dir stays for debugging.
+    shutil.rmtree(work, ignore_errors=True)
     return provenance
 
 

@@ -24,7 +24,7 @@ hold = [c for c in ev["cameras"] if c["split"] == "holdout"]
 picks = [hold[i] for i in (0, len(hold)//4, len(hold)//2, 3*len(hold)//4, len(hold)-1, len(hold)//3)]
 print(f"holdout poses: {[c['name'] for c in picks]}")
 
-for bundle in BUNDLES:
+def gate_one(bundle):
     unpacked = Path(f"/tmp/opencode/gate_{bundle.stem}")
     scene = M.bundle_scene(bundle, unpacked)
     frame = M.Frame.of(scene)
@@ -45,12 +45,18 @@ for bundle in BUNDLES:
          "--record", str(outdir)],
         capture_output=True, text=True, timeout=1200, env=env)
     if r.returncode != 0:
-        print(bundle.name, "RENDER FAILED", r.stderr[-300:])
-        continue
+        return f"{bundle.name}: RENDER FAILED {r.stderr[-200:]}"
     frames = sorted(outdir.glob("*.png"))
     maes = []
     for pose_cam, frame_path in zip(picks, frames):
         gt = np.asarray(Image.open(WORK / "frames" / pose_cam["name"]).convert("RGB").resize((640, 360)), float)
         im = np.asarray(Image.open(frame_path).convert("RGB").resize((640, 360)), float)
         maes.append(float(np.abs(im - gt).mean()))
-    print(f"{bundle.name}: holdout MAE {np.mean(maes):.2f} per-pose {[round(m,1) for m in maes]}")
+    return f"{bundle.name}: holdout MAE {np.mean(maes):.2f} per-pose {[round(m,1) for m in maes]}"
+
+# Bundles render concurrently: each is its own process (load+settle dominates,
+# GPU has headroom for 3 players). Wall time ~= slowest bundle, not the sum.
+from concurrent.futures import ThreadPoolExecutor
+with ThreadPoolExecutor(max_workers=max(1, min(3, len(BUNDLES)))) as ex:
+    for line in ex.map(gate_one, BUNDLES):
+        print(line, flush=True)
