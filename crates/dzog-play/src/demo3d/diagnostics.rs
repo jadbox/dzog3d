@@ -5,7 +5,7 @@
 
 use std::time::Instant;
 
-use super::scene::{GI_DIMS, LOCAL_SCATTER_DIMS, SCATTER_DIMS, Scene};
+use super::scene::{GI_DIMS, LOCAL_SCATTER_DIMS, ROOM_MAX, ROOM_MIN, SCATTER_DIMS, Scene};
 use rheo_dzog_render::room::RoomRenderer;
 
 use super::present_bilinear;
@@ -1565,5 +1565,269 @@ pub fn run_heat() -> Result<(), String> {
         width,
         height,
     );
+    Ok(())
+}
+
+/// Wind is a chart, not a particle effect: fire the same arrow with and
+/// without the field and compare its lateral position at a plane.
+pub fn run_wind() -> Result<(), String> {
+    let fly = |wind: bool| -> Result<f32, String> {
+        let mut scene = Scene::new()?;
+        if wind {
+            scene.add_flow_chart(rheo_dzog::flow::FlowChart {
+                min: [-3.0, 1.0, 9.0],
+                max: [1.0, 3.5, 18.0],
+                velocity: [2.5, 0.0, 0.0],
+                buoyancy: 0.0,
+                drag: 1.0,
+                priority: 1.0,
+            });
+        }
+        scene.camera.position = [0.5, 2.0, 8.0];
+        scene.aim([-2.5, 2.4, 19.5]);
+        scene.shoot();
+        for _ in 0..240 {
+            scene.step(1.0 / 120.0)?;
+        }
+        Ok(scene.last_shot_x())
+    };
+    let still = fly(false)?;
+    let windy = fly(true)?;
+    println!(
+        "demo3d wind: still x {still:.3}, wind x {windy:.3}, drift {:.3}",
+        windy - still
+    );
+    if (windy - still).abs() < 0.02 {
+        return Err("the flow chart did not move the arrow".into());
+    }
+    Ok(())
+}
+
+/// Wind A/B: one chart-driven gust across the cloth. The same flow chart
+/// moves the cloth and would move an arrow; no wind path.
+pub fn run_gust() -> Result<(), String> {
+    let mut on = Scene::new()?;
+    let mut off = Scene::new()?;
+    on.add_gust();
+    for _ in 0..120 {
+        on.step(1.0 / 120.0)?;
+        off.step(1.0 / 120.0)?;
+    }
+    let with = on.cloth().max_displacement(2);
+    let without = off.cloth().max_displacement(2);
+    // The same field with the chart removed: the cloth must settle, not keep
+    // drifting on a per-element wind.
+    let moving = on.cloth().max_step();
+    on.clear_flow();
+    for _ in 0..720 {
+        on.step(1.0 / 120.0)?;
+    }
+    let settled = on.cloth().max_displacement(2);
+    let at_rest = on.cloth().max_step();
+    for scene in [&mut on] {
+        scene.camera.position = [2.75, 2.2, 14.2];
+        scene.aim([2.75, 2.8, 18.9]);
+    }
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        on.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let (width, height) = (960u32, 720u32);
+    let (room, frame) = on.prepare_room()?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    for _ in 0..8 {
+        render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    }
+    let rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    image::save_buffer(
+        "out/demo3d_gust.png",
+        &rgba,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    for _ in 0..4 {
+        render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    }
+    let mut samples = Vec::with_capacity(30);
+    // The gate is the frame render, as in --waterfall: the PNG readback is a
+    // capture cost, not a player cost.
+    let view = device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("demo3d gust timing"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: renderer.format(),
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        })
+        .create_view(&wgpu::TextureViewDescriptor::default());
+    for _ in 0..30 {
+        let start = Instant::now();
+        renderer.render(&device, &queue, &view, width, height, &room)?;
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| format!("GPU poll failed: {error}"))?;
+        samples.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    samples.sort_by(f64::total_cmp);
+    let p95 = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
+    println!(
+        "demo3d gust: cloth |z| with {with:.4} without {without:.4} m, settled {settled:.4} m, step {moving:.4} -> {at_rest:.4} m, p95 {p95:.2} ms {width}x{height} png out/demo3d_gust.png"
+    );
+    if with <= without + 0.02 {
+        return Err(format!(
+            "the gust did not move the cloth: {with:.4} vs {without:.4}"
+        ));
+    }
+    // A gust leaves a plastic set; settling is the motion stopping, not an
+    // elastic return. The set must not grow after the flow is removed.
+    if settled > with + 0.05 {
+        return Err(format!(
+            "the cloth moved further after the flow stopped: {settled:.4} vs {with:.4}"
+        ));
+    }
+    if at_rest >= moving * 0.25 {
+        return Err(format!(
+            "the cloth kept moving after the flow stopped: {at_rest:.4} vs {moving:.4}"
+        ));
+    }
+    Ok(())
+}
+
+/// Close-up QA of the cloth under both projectile sections. The camera is
+/// 4.2 m from the target so the rim, shards, back faces and the stuck section
+/// are readable; each capture reports the section counts and bounds.
+pub fn run_qa_fabric() -> Result<(), String> {
+    let (device, queue) = headless_device()?;
+    let mut renderer: Option<RoomRenderer> = None;
+    let (width, height) = (1280u32, 720u32);
+    let capture = |heavy: bool,
+                       steps: usize,
+                       png: &str,
+                       renderer: &mut Option<RoomRenderer>|
+     -> Result<(), String> {
+        let mut scene = Scene::new()?;
+        scene.camera.position = [2.75, 2.7, 15.0];
+        scene.aim([2.75, 2.7, 19.2]);
+        if heavy {
+            scene.shoot_heavy();
+        } else {
+            scene.shoot();
+        }
+        for _ in 0..steps {
+            scene.step(1.0 / 120.0)?;
+        }
+        let (room, frame) = scene.prepare_room()?;
+        // A glitch is often a vertex escaping the section bounds; audit the
+        // published mesh before it reaches the renderer.
+        let (space, finite, escaped) = frame
+            .field
+            .dynamic_mesh
+            .as_ref()
+            .map(|mesh| {
+                let (mut space, mut finite, mut escaped) = (0usize, 0usize, 0usize);
+                for piece in &mesh.pieces {
+                    for triangle in &piece.triangles {
+                        space += 1;
+                        for p in [triangle.p0, triangle.p1, triangle.p2] {
+                            if !p[..3].iter().all(|value| value.is_finite()) {
+                                finite += 1;
+                                continue;
+                            }
+                            if p[0] < ROOM_MIN[0] - 1.0
+                                || p[0] > ROOM_MAX[0] + 1.0
+                                || p[1] < ROOM_MIN[1] - 1.0
+                                || p[1] > ROOM_MAX[1] + 1.0
+                                || p[2] < ROOM_MIN[2] - 1.0
+                                || p[2] > ROOM_MAX[2] + 1.0
+                            {
+                                escaped += 1;
+                            }
+                        }
+                    }
+                }
+                (space, finite, escaped)
+            })
+            .unwrap_or((0, 0, 0));
+        let renderer = match renderer {
+            Some(renderer) => renderer,
+            slot => slot.insert(new_renderer(
+                &device,
+                &queue,
+                GI_DIMS,
+                scene.optics.dims,
+                SCATTER_DIMS,
+                LOCAL_SCATTER_DIMS,
+            )?),
+        };
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        for _ in 0..6 {
+            render_image(&device, &queue, renderer, &room, width, height)?;
+        }
+        let rgba = render_image(&device, &queue, renderer, &room, width, height)?;
+        image::save_buffer(png, &rgba, width, height, image::ColorType::Rgba8)
+            .map_err(|error| format!("png: {error}"))?;
+        // Label the reverse side: magenta pixels are the cloth's back face.
+        let back_png = png.trim_end_matches(".png").to_string() + "_backfaces.png";
+        scene.set_cloth_back_albedo([1.0, 0.0, 1.0]);
+        let (room_back, frame_back) = scene.prepare_room()?;
+        renderer.update_with_frame(&queue, &room_back, &frame_back.field)?;
+        let back = render_image(&device, &queue, renderer, &room_back, width, height)?;
+        image::save_buffer(&back_png, &back, width, height, image::ColorType::Rgba8)
+            .map_err(|error| format!("png: {error}"))?;
+        let (intact, fragments) = scene.cloth_counts();
+        let rim = scene.cloth_rim_triangles();
+        let cloth = scene.cloth();
+        let mut low = f32::INFINITY;
+        let mut high = f32::NEG_INFINITY;
+        for link in &cloth.links {
+            if !link.failed {
+                continue;
+            }
+            let y = (cloth.positions[link.a][1] + cloth.positions[link.b][1]) * 0.5;
+            low = low.min(y);
+            high = high.max(y);
+        }
+        let hole = if low.is_finite() { high - low } else { 0.0 };
+        println!(
+            "demo3d qa fabric: {} hits {} hole {:.3} m failed {} intact {intact} fragments {fragments} rim {rim} pieces {} triangles {space} non-finite {finite} escaped {escaped} png {png}",
+            if heavy { "cannon" } else { "arrow" },
+            scene.cloth_hits,
+            hole,
+            cloth.failed_links(),
+            cloth
+                .components()
+                .iter()
+                .filter(|part| part.len() >= 4)
+                .count(),
+        );
+        if finite > 0 || escaped > 0 {
+            return Err(format!(
+                "dynamic mesh is invalid: {finite} non-finite, {escaped} escaped"
+            ));
+        }
+        Ok(())
+    };
+    // Arrow: 4.2 m at 26 m/s is ~19 steps; capture just after impact.
+    capture(false, 23, "out/demo3d_qa_arrow.png", &mut renderer)?;
+    // Cannon: 4.2 m at 17 m/s is ~30 steps; capture just after impact.
+    capture(true, 34, "out/demo3d_qa_cannon.png", &mut renderer)?;
+    // Settled frames: shards should keep their pattern and leave the hole.
+    capture(false, 80, "out/demo3d_qa_arrow_late.png", &mut renderer)?;
+    capture(true, 90, "out/demo3d_qa_cannon_late.png", &mut renderer)?;
     Ok(())
 }
