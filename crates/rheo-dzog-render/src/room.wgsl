@@ -3919,7 +3919,8 @@ fn synth_material_color(
         // horizontal pool (|n.y| ~ 1) is standing water: same law, the
         // flow factor is the surface's own tilt, no per-object branch.
         let flow = clamp(1.0 - abs(n.y), 0.0, 1.0);
-        let advected = uv.y + camera.position_time.w * (0.55 * flow);
+        // Standing water creeps almost imperceptibly; the fall streams.
+        let advected = uv.y + camera.position_time.w * mix(0.02, 0.55, flow);
         let wander = 0.04 * sin(uv.x * 28.0 + advected * 6.0);
         let foot = max(fwidth(uv.x), fwidth(uv.y)) * 38.0;
         let gain = 1.0 - smoothstep(0.4, 1.0, foot);

@@ -3178,12 +3178,13 @@ impl WaterSection {
 /// ledger 8.70).
 fn pool_material() -> MaterialSection {
     MaterialSection {
-        // Opaque surface: any transmission let the terrace floor and the
-        // caustic foci beneath read through as camo blotches (8.70). Calm
-        // water reads by specular, not by seeing through.
+        // Calm standing water, final tuning (8.71): opaque with a soft
+        // specular sheen. Transmission let floor+caustics read through
+        // as camo; low roughness mirrored the dark terrace in patches;
+        // opaque+rough reads as a still surface under lamp light.
         transmission: 0.0,
-        roughness: 0.14,
-        albedo: [0.10, 0.34, 0.40],
+        roughness: 0.32,
+        albedo: [0.06, 0.26, 0.32],
         ..water_material()
     }
 }

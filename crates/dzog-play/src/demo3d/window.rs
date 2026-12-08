@@ -325,7 +325,8 @@ impl WindowState {
             ([3.2, 1.9, 15.0], portal), // terrace portal
             // On the terrace at a three-quarter angle: sheet against the
             // sky, pool at its foot (the dolly continues out the door).
-            ([8.6, 2.1, 26.5], [fall[0], fall[1] - 0.5, fall[2]]),
+            // x stays inside the terrace sector (ROOM_MAX.x = 8).
+            ([7.4, 2.0, 25.5], [fall[0], fall[1] - 0.5, fall[2]]),
         ];
         const SEGMENT_S: f32 = 9.0;
         let t = self.attract_started.elapsed().as_secs_f32();
@@ -333,7 +334,10 @@ impl WindowState {
         let phase = (t % cycle) / SEGMENT_S;
         let from = (phase.floor() as usize) % poses.len();
         let to = (from + 1) % poses.len();
-        let raw = phase.fract();
+        // Dwell then travel: hold the vignette for the first 40% of the
+        // segment (a stable frame to actually look at), then smoothstep
+        // to the next. Without the hold the tour never rests anywhere.
+        let raw = ((phase.fract() - 0.4) / 0.6).clamp(0.0, 1.0);
         let u = raw * raw * (3.0 - 2.0 * raw);
         let lerp = |a: [f32; 3], b: [f32; 3]| {
             [
