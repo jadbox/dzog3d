@@ -275,6 +275,8 @@ impl DensityTrace {
                     },
                     count: None,
                 },
+                entry(3, true),
+                entry(4, false),
             ],
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -308,13 +310,18 @@ impl DensityTrace {
     }
 
     /// March `grid` (nx*ny*nz f32, x-fastest) into `mask` (nx*ny u32):
-    /// 1 where the ray-max density exceeds `thresh`.
+    /// 1 where the ray-max density exceeds `thresh`; `normals` (nx*ny
+    /// vec4) receives the normalized weighted normal at the densest cell
+    /// along the ray (w = that cell's density), zero where uncovered.
+    #[allow(clippy::too_many_arguments)]
     pub fn dispatch(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         grid: &wgpu::Buffer,
         mask: &wgpu::Buffer,
+        grid_n: &wgpu::Buffer,
+        normals: &wgpu::Buffer,
         dims: [u32; 3],
         thresh: f32,
     ) {
@@ -343,6 +350,14 @@ impl DensityTrace {
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: self.params.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: grid_n.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: normals.as_entire_binding(),
                 },
             ],
         });
@@ -707,11 +722,31 @@ mod tests {
         let (nx, ny, nz) = (48usize, 40usize, 8usize);
         let (min, cell) = ([0.0f32, 0.0, -0.3], [3.0 / nx as f32, 2.5 / ny as f32, 0.6 / nz as f32]);
         let mut grid = vec![0.0f32; nx * ny * nz];
+        let mut grid_n = vec![[0.0f32; 4]; nx * ny * nz];
+        let sample_normal = |index: usize| -> [f32; 3] {
+            let rows = shell.rows;
+            let row = index / cols;
+            let col = index % cols;
+            let left = shell.positions[row * cols + col.saturating_sub(1)];
+            let right = shell.positions[row * cols + (col + 1).min(cols - 1)];
+            let down = shell.positions[row.saturating_sub(1) * cols + col];
+            let up = shell.positions[(row + 1).min(rows - 1) * cols + col];
+            let dx = [right[0] - left[0], right[1] - left[1], right[2] - left[2]];
+            let dy = [up[0] - down[0], up[1] - down[1], up[2] - down[2]];
+            let n = [
+                dy[1] * dx[2] - dy[2] * dx[1],
+                dy[2] * dx[0] - dy[0] * dx[2],
+                dy[0] * dx[1] - dy[1] * dx[0],
+            ];
+            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1.0e-12);
+            [n[0] / len, n[1] / len, n[2] / len]
+        };
         for (index, value) in rho.iter().enumerate() {
             if *value <= 0.0 {
                 continue;
             }
             let p = shell.positions[index];
+            let sn = sample_normal(index);
             let cell_of = |axis: usize| ((p[axis] - min[axis]) / cell[axis]).floor() as i32;
             let (cx, cy, cz) = (cell_of(0), cell_of(1), cell_of(2));
             for dz in -1..=1 {
@@ -721,6 +756,10 @@ mod tests {
                         if qx >= 0 && qy >= 0 && qz >= 0 && (qx as usize) < nx && (qy as usize) < ny && (qz as usize) < nz {
                             let idx = qx as usize + nx * (qy as usize + ny * qz as usize);
                             grid[idx] = grid[idx].max(*value);
+                            for axis in 0..3 {
+                                grid_n[idx][axis] += sn[axis] * value;
+                            }
+                            grid_n[idx][3] += value;
                         }
                     }
                 }
@@ -744,18 +783,125 @@ mod tests {
                     | wgpu::BufferUsages::COPY_SRC,
             })
         };
-        trace.dispatch(&device, &queue, &grid_buf, &mask_buf, [nx as u32, ny as u32, nz as u32], 0.5);
+        let grid_n_buf = upload_density_grid(&device, bytemuck::cast_slice(&grid_n));
+        let normals_buf = {
+            let zeros = vec![[0.0f32; 4]; nx * ny];
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("density normals"),
+                contents: bytemuck::cast_slice(&zeros),
+                usage: wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_DST
+                    | wgpu::BufferUsages::COPY_SRC,
+            })
+        };
+        let dims3 = [nx as u32, ny as u32, nz as u32];
+        trace.dispatch(&device, &queue, &grid_buf, &mask_buf, &grid_n_buf, &normals_buf, dims3, 0.5);
         let gpu_mask = read_u32s(&device, &queue, &mask_buf, nx * ny);
         assert_eq!(gpu_mask, cpu_mask, "gpu density mask != cpu splat projection");
+        // GPU normals vs CPU splat normals at the densest cell per ray.
+        let gpu_normals_bits = read_u32s(&device, &queue, &normals_buf, nx * ny * 4);
+        let gpu_normals: Vec<[f32; 4]> = gpu_normals_bits
+            .chunks_exact(4)
+            .map(|c| [f32::from_bits(c[0]), f32::from_bits(c[1]), f32::from_bits(c[2]), f32::from_bits(c[3])])
+            .collect();
+        let mut max_normal_diff = 0.0f32;
+        let mut compared = 0usize;
+        for xy in 0..nx * ny {
+            if cpu_mask[xy] == 0 {
+                continue;
+            }
+            let mut best = 0.0f32;
+            let mut best_idx = 0usize;
+            for z in 0..nz {
+                let idx = xy + nx * ny * z;
+                if grid[idx] > best {
+                    best = grid[idx];
+                    best_idx = idx;
+                }
+            }
+            let sum = grid_n[best_idx];
+            let len = (sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]).sqrt();
+            if len <= 1.0e-12 {
+                continue;
+            }
+            compared += 1;
+            for axis in 0..3 {
+                let expected = sum[axis] / len;
+                max_normal_diff = max_normal_diff.max((gpu_normals[xy][axis] - expected).abs());
+            }
+            assert!((gpu_normals[xy][3] - best).abs() < 1.0e-6, "normal w = best density");
+        }
+        assert!(compared > 100, "too few compared normals: {compared}");
+        assert!(
+            max_normal_diff < 1.0e-3,
+            "gpu normals diverge from cpu splat: max abs diff {max_normal_diff}"
+        );
+        // Shading parity vs mesh: mean cos of GPU normals against averaged
+        // mesh face normals at covered cells (CPU reference, shell test).
+        let tris = shell.surface_tris();
+        let inside = |p: [f32; 2], tri: &[[f32; 3]; 3]| -> bool {
+            let bary = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| {
+                (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
+            };
+            let d = bary([tri[0][0], tri[0][1]], [tri[1][0], tri[1][1]], [tri[2][0], tri[2][1]]);
+            if d.abs() < 1.0e-12 {
+                return false;
+            }
+            let u = bary(p, [tri[1][0], tri[1][1]], [tri[2][0], tri[2][1]]) / d;
+            let v = bary([tri[0][0], tri[0][1]], p, [tri[2][0], tri[2][1]]) / d;
+            u >= 0.0 && v >= 0.0 && u + v <= 1.0
+        };
+        let (mut dot_sum, mut mesh_compared) = (0.0f64, 0usize);
+        for gy_i in 0..ny {
+            for gx_i in 0..nx {
+                let xy = gy_i * nx + gx_i;
+                if cpu_mask[xy] == 0 {
+                    continue;
+                }
+                let center = [
+                    (gx_i as f32 + 0.5) / nx as f32 * 3.0,
+                    (gy_i as f32 + 0.5) / ny as f32 * 2.5,
+                ];
+                let mut mesh_n = [0.0f32; 3];
+                let mut hits = 0usize;
+                for tri in &tris {
+                    if inside(center, tri) {
+                        let e1 = [tri[1][0] - tri[0][0], tri[1][1] - tri[0][1], tri[1][2] - tri[0][2]];
+                        let e2 = [tri[2][0] - tri[0][0], tri[2][1] - tri[0][1], tri[2][2] - tri[0][2]];
+                        mesh_n[0] += e1[1] * e2[2] - e1[2] * e2[1];
+                        mesh_n[1] += e1[2] * e2[0] - e1[0] * e2[2];
+                        mesh_n[2] += e1[0] * e2[1] - e1[1] * e2[0];
+                        hits += 1;
+                    }
+                }
+                if hits == 0 {
+                    continue;
+                }
+                let mlen = (mesh_n[0] * mesh_n[0] + mesh_n[1] * mesh_n[1] + mesh_n[2] * mesh_n[2])
+                    .sqrt()
+                    .max(1.0e-12);
+                let dot: f64 = (0..3)
+                    .map(|axis| (gpu_normals[xy][axis] * (mesh_n[axis] / mlen)) as f64)
+                    .sum();
+                dot_sum += dot;
+                mesh_compared += 1;
+            }
+        }
+        let mean_cos = dot_sum / mesh_compared.max(1) as f64;
+        println!(
+            "density normals: gpu-vs-cpu max diff {max_normal_diff:.2e}; mean cos vs mesh {mean_cos:.4} over {mesh_compared} cells"
+        );
+        assert!(mesh_compared > 100, "too few mesh-compared cells: {mesh_compared}");
+        assert!(mean_cos > 0.85, "gpu density normal mean cos {mean_cos:.4}");
         // Dispatch cost at cloth scale (queue saturated, one poll at end).
         for _ in 0..8 {
-            trace.dispatch(&device, &queue, &grid_buf, &mask_buf, [nx as u32, ny as u32, nz as u32], 0.5);
+            trace.dispatch(&device, &queue, &grid_buf, &mask_buf, &grid_n_buf, &normals_buf, dims3, 0.5);
         }
         device.poll(wgpu::PollType::wait_indefinitely()).expect("warmup");
         let reps = 200u32;
         let started = std::time::Instant::now();
         for _ in 0..reps {
-            trace.dispatch(&device, &queue, &grid_buf, &mask_buf, [nx as u32, ny as u32, nz as u32], 0.5);
+            trace.dispatch(&device, &queue, &grid_buf, &mask_buf, &grid_n_buf, &normals_buf, dims3, 0.5);
         }
         device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
         let per = started.elapsed().as_secs_f64() * 1000.0 / reps as f64;
