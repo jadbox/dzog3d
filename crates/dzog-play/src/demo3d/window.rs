@@ -10,7 +10,9 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Window, WindowId};
 
-use super::scene::{CLOTH_MAX, CLOTH_MIN, PORTAL_MAX, PORTAL_MIN, SPHERE_CENTER, Scene};
+use super::scene::{
+    CLOTH_MAX, CLOTH_MIN, PORTAL_MAX, PORTAL_MIN, SPHERE_CENTER, WATER_MAX, WATER_MIN, Scene,
+};
 
 /// The windowed showcase scene: the certified room plus the scenic
 /// waterfall outside the door (hanging sheet + pool, one Shell + flow
@@ -131,10 +133,10 @@ struct WindowState {
     upload_samples: Vec<f64>,
     render_samples: Vec<f64>,
     /// Opening attract tour (showcase): a slow loop of feature vignettes
-    /// (room overview, glass ball + caustic, cloth target, terrace portal
-    /// with the waterfall pool reading through it) until the first input.
-    /// Poses derive from scene constants, one list. Off under
-    /// DEMO3D_AUTOWALK (that path drives) or DEMO3D_NO_ATTRACT=1.
+    /// (room overview, glass ball + caustic, cloth target, terrace portal,
+    /// waterfall + pool) until the first input. Poses derive from scene
+    /// constants, one list. Off under DEMO3D_AUTOWALK (that path drives)
+    /// or DEMO3D_NO_ATTRACT=1.
     attract: bool,
     attract_started: Instant,
     /// In-engine screenshot: env DEMO3D_SCREENSHOT_MS schedules one capture
@@ -289,11 +291,15 @@ impl WindowState {
         };
         let cloth = mid(CLOTH_MIN, CLOTH_MAX);
         let portal = mid(PORTAL_MIN, PORTAL_MAX);
-        let poses: [([f32; 3], [f32; 3]); 4] = [
+        let fall = mid(WATER_MIN, WATER_MAX);
+        let poses: [([f32; 3], [f32; 3]); 5] = [
             ([0.0, 1.7, 2.0], [0.0, 1.8, 14.0]), // room overview
             ([-0.5, 2.2, 13.0], SPHERE_CENTER),  // glass ball + caustic pool
             ([cloth[0] - 1.2, cloth[1] - 0.4, cloth[2] - 7.5], cloth), // cloth target
-            ([3.2, 1.9, 15.0], portal), // terrace portal (pool reads through it)
+            ([3.2, 1.9, 15.0], portal), // terrace portal
+            // On the terrace at a three-quarter angle: sheet against the
+            // sky, pool at its foot (the dolly continues out the door).
+            ([8.6, 2.1, 26.5], [fall[0], fall[1] - 0.5, fall[2]]),
         ];
         const SEGMENT_S: f32 = 9.0;
         let t = self.attract_started.elapsed().as_secs_f32();

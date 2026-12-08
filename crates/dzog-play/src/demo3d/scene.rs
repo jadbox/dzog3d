@@ -2374,13 +2374,25 @@ impl Scene {
                     &[],
                     &[],
                 ));
-                water_pieces.extend(self.matter_mesh(
+                // Fall and pool are two shells sharing one material index:
+                // matter_mesh mints body from (material, component key),
+                // so both would mint body(key 0) and collide in the
+                // renderer's piece cache — the pool silently overwrote the
+                // fall (measured: sheet absent though emitted, ledger
+                // 8.67). Two shells of one material are two bodies:
+                // renumber the pool's into its own body base.
+                let mut pool_pieces = self.matter_mesh(
                     &water.pool,
                     water.material,
                     &water.pool_frame,
                     &[],
                     &[],
-                ));
+                );
+                for piece in &mut pool_pieces {
+                    piece.body ^= 0x1000_0000_0000_0000;
+                    piece.key = piece.body;
+                }
+                water_pieces.extend(pool_pieces);
             }
         }
         self.prepare_mesh_ms = mesh_start.elapsed().as_secs_f64() * 1000.0;
@@ -3159,15 +3171,22 @@ impl WaterSection {
 
 fn water_material() -> MaterialSection {
     MaterialSection {
-        albedo: [0.10, 0.32, 0.38],
+        albedo: [0.22, 0.48, 0.54],
         pattern: 5,
-        accent: [0.55, 0.78, 0.88],
-        transmission: 0.85,
+        accent: [0.65, 0.85, 0.92],
+        // Transmission/roughness tuned for a readable fall from the room
+        // door: at 0.85/0.18 the sheet measured near-invisible against the
+        // dark terrace (ledger 8.62 shots) — aerated falling water reads
+        // brighter and more scattering than a still pool surface.
+        transmission: 0.45,
+        // A falling sheet is a boundary with two faces: from the room it
+        // must not backface-cull away (measured invisible before, 8.62).
+        two_sided: true,
         ior: 1.33,
         absorption: [0.22, 0.07, 0.05],
         density: 1000.0,
         optical_density: 1.0,
-        roughness: 0.18,
+        roughness: 0.42,
         stiffness: 2.0e5,
         damping: 0.9,
         damage: MaterialDamage {
