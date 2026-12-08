@@ -14,7 +14,7 @@ use super::scene as scene_mod;
 use super::{CONTACT_AO_ON, CONTACT_BEVEL_ON, present_bilinear, project_pixel};
 use crate::render::{
     headless_device, new_renderer, optical_difference, page_pixel_counts, read_provenance,
-    render_image,
+    render_frame, render_image,
 };
 
 pub fn run_glass() -> Result<(), String> {
@@ -4544,4 +4544,1188 @@ pub fn run_shimmer_warm() -> Result<(), String> {
         .unwrap_or(0);
     println!("  warm 256 vs {last}: {settle} px differ at all");
     Ok(())
+}
+
+/// V9 still-frame supersampling: one still view, FXAA only vs 12 jittered
+/// frames accumulated on one history, both against a 2x supersampled
+/// reference. The gate is edge MAE and the frame budget, not a profile.
+pub fn run_taa() -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    scene.camera.position = [-6.0, 1.6, 15.5];
+    scene.aim([-6.0, 1.8, 19.96]);
+    let (device, queue) = headless_device()?;
+    let (width, height) = (960u32, 720u32);
+    let (mut room, frame) = scene.prepare_room()?;
+    // Controlled edge: no micro-form and no trim, so the 2x reference is a
+    // true supersample of the same geometric edge rather than a different
+    // screen-derivative relief.
+    if std::env::var("RHEO_TAA_RELIEF").is_err() {
+        room.options.surface_relief = false;
+        room.options.baseboard = false;
+    }
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let mut off_room = room.clone();
+    off_room.options.taa = false;
+    off_room.options.fxaa = true;
+    renderer.update_with_frame(&queue, &off_room, &frame.field)?;
+    for _ in 0..6 {
+        render_image(&device, &queue, &mut renderer, &off_room, width, height)?;
+    }
+    let off = render_image(&device, &queue, &mut renderer, &off_room, width, height)?;
+    // The reference is the same field at 2x with no FXAA, box-downsampled.
+    let (ref_width, ref_height) = (width * 2, height * 2);
+    let mut ref_room = room.clone();
+    ref_room.options.taa = false;
+    ref_room.options.fxaa = false;
+    renderer.update_with_frame(&queue, &ref_room, &frame.field)?;
+    for _ in 0..2 {
+        render_image(
+            &device,
+            &queue,
+            &mut renderer,
+            &ref_room,
+            ref_width,
+            ref_height,
+        )?;
+    }
+    let reference_big = render_image(
+        &device,
+        &queue,
+        &mut renderer,
+        &ref_room,
+        ref_width,
+        ref_height,
+    )?;
+    let reference = box_downsample(&reference_big, ref_width, ref_height);
+    // Twelve jittered samples on the native view; the last frame is the
+    // accumulated result.
+    let mut on_room = room.clone();
+    on_room.options.taa = true;
+    // The supersampled arm is the AA: adding FXAA on top would blur an
+    // already-averaged edge and measure the wrong thing.
+    on_room.options.fxaa = false;
+    on_room.options.taa_samples = 64;
+    renderer.update_with_frame(&queue, &on_room, &frame.field)?;
+    for _ in 0..80 {
+        render_image(&device, &queue, &mut renderer, &on_room, width, height)?;
+    }
+    let on = render_image(&device, &queue, &mut renderer, &on_room, width, height)?;
+    let mask = edge_mask(&reference, width, height, 24);
+    let edge = |pixels: &[u8]| -> (f64, usize) {
+        let mut sum = 0.0f64;
+        let mut count = 0usize;
+        for (index, is_edge) in mask.iter().enumerate() {
+            if !is_edge {
+                continue;
+            }
+            let base = index * 4;
+            for channel in 0..3 {
+                sum += (pixels[base + channel] as f64 - reference[base + channel] as f64).abs();
+            }
+            count += 1;
+        }
+        (sum / (count.max(1) * 3) as f64, count)
+    };
+    let (off_edge, edge_px) = edge(&off);
+    let (on_edge, _) = edge(&on);
+    let (off_all, _) = whole_mae(&off, &reference);
+    let (on_all, _) = whole_mae(&on, &reference);
+    image::save_buffer(
+        "out/demo3d_taa_off.png",
+        &off,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png off: {error}"))?;
+    image::save_buffer(
+        "out/demo3d_taa_on.png",
+        &on,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png on: {error}"))?;
+    image::save_buffer(
+        "out/demo3d_taa_reference.png",
+        &reference,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png reference: {error}"))?;
+    let mut samples = Vec::with_capacity(10);
+    for _ in 0..10 {
+        let started = Instant::now();
+        render_image(&device, &queue, &mut renderer, &on_room, width, height)?;
+        samples.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    samples.sort_by(f64::total_cmp);
+    let p95 = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
+    println!(
+        "demo3d taa: edge MAE off {off_edge:.3} on {on_edge:.3} ({} px), whole off {off_all:.3} on {on_all:.3}, p95 {p95:.2} ms {width}x{height} pngs out/demo3d_taa_*.png",
+        edge_px
+    );
+    if on_edge >= off_edge {
+        return Err(format!(
+            "still supersampling did not cut edge error: off {off_edge:.3} on {on_edge:.3}"
+        ));
+    }
+    if p95 > 16.7 {
+        return Err(format!("taa p95 {p95:.2} ms over budget"));
+    }
+    Ok(())
+}
+
+/// Grade-1 moment probe: a white receiver wall faces a red wall, with the
+/// camera between them. The moment-on/off difference on the receiver is the
+/// directional term; the floor is the perpendicular control.
+pub fn run_moment() -> Result<(), String> {
+    use rheo_dzog_render::level::{FieldComplex, LevelFrame};
+    use rheo_dzog_render::room::{Panel, PanelKind, RoomCamera, RoomLight, RoomOptions, RoomScene};
+
+    let (width, height) = (1280u32, 720u32);
+    let room_min = [-2.0, 0.0, -2.0];
+    let room_max = [2.0, 3.0, 2.0];
+    // Production dims: 6x3x8 = 144 bricks, fully inside the 256-brick
+    // resident window. MOMENT_BIG exercises the 1296-brick fallback.
+    let wall_dims = if std::env::var("MOMENT_BIG").is_ok() {
+        [48usize, 36, 48]
+    } else {
+        [24usize, 10, 30]
+    };
+    let position: [f32; 3] = [-0.7, 1.3, 0.9];
+    let target: [f32; 3] = [0.0, 0.9, 0.0];
+    let delta = [
+        target[0] - position[0],
+        target[1] - position[1],
+        target[2] - position[2],
+    ];
+    let length = (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt();
+    let camera = RoomCamera {
+        position,
+        yaw: delta[0].atan2(delta[2]),
+        pitch: (delta[1] / length.max(1.0e-6)).asin(),
+        fov_deg: 55.0,
+    };
+    let light = RoomLight {
+        position: [0.0, 2.8, 0.0],
+        color: [1.0, 1.0, 1.0],
+        intensity: 12.0,
+        radius: 0.08,
+        direction: [0.0; 3],
+        outer_cos: -1.0,
+        inner_cos: -1.0,
+        shadows: true,
+        caustics: false,
+        room: 0,
+    };
+    let mut floor = Panel::new(
+        [-2.0, 0.0, -2.0],
+        [2.0, 0.01, 2.0],
+        PanelKind::Plain,
+        [0.8, 0.8, 0.8],
+        [0.8, 0.8, 0.8],
+        0.0,
+    );
+    floor.material.roughness = 1.0;
+    floor.material.metallic = 0.0;
+    let mut red = Panel::new(
+        [-1.5, 0.0, -2.0],
+        [-1.3, 2.0, 2.0],
+        PanelKind::Plain,
+        [0.8, 0.02, 0.02],
+        [0.8, 0.02, 0.02],
+        0.0,
+    );
+    red.material.roughness = 1.0;
+    red.material.metallic = 0.0;
+    let mut receiver = Panel::new(
+        [0.0, 0.2, -1.0],
+        [0.05, 2.0, 1.0],
+        PanelKind::Plain,
+        [0.8, 0.8, 0.8],
+        [0.8, 0.8, 0.8],
+        0.0,
+    );
+    receiver.material.roughness = 1.0;
+    receiver.material.metallic = 0.0;
+    let options = RoomOptions {
+        fxaa: false,
+        gi_support: true,
+        gi_albedo: 0.6,
+        gi_threshold: 0.02,
+        metal_reflections: false,
+        field_gain: 1.0,
+        ..RoomOptions::default()
+    };
+    let authored = RoomScene {
+        residual: None,
+        observed: None,
+        camera,
+        room_min,
+        room_max,
+        lights: vec![light],
+        panels: vec![floor, red, receiver],
+        optics: None,
+        scatter: None,
+        local_scatter: None,
+        field_charts: Vec::new(),
+        options: options.clone(),
+        spheres: Vec::new(),
+        capsules: Vec::new(),
+        side_room: None,
+        portal: None,
+        sectors: vec![(room_min, room_max)],
+        portals: Vec::new(),
+        sky: None,
+        terrain: None,
+        page_snapshot: None,
+    };
+    let mut complex = FieldComplex::from_scene_sections(&authored, 16.0, 24, wall_dims)?;
+    complex.update(camera.position, camera.forward(), 64.0);
+    complex.flush();
+    let mut frame: LevelFrame = complex.prepare(camera.position);
+    frame.field.set_lights(&authored.lights, camera.position);
+    frame.field.support_section = None;
+    let observed = complex.observed_geometry_pages(&frame);
+    let mut room = authored;
+    room.observed = Some(observed);
+    room.field_charts = complex.field_charts.clone();
+    if std::env::var("CHART").is_ok() {
+        // A neutral whole-room chart; the red wall is an observed boundary
+        // inside it. The local cascade's per-cell albedo is the gradient.
+        room.field_charts = vec![rheo_dzog_render::room::FieldChart {
+            min: room_min,
+            max: room_max,
+            sources: 1,
+            priority: 1.0,
+            medium_density: 0.0,
+            medium_radius: 1.0,
+            medium_albedo: [1.0; 3],
+            medium_extinction: 0.0,
+            medium_form: false,
+            gi_albedo: [0.8; 3],
+        }];
+        frame.field.active.charts = vec![0];
+    }
+    room.panels.clear();
+    room.spheres.clear();
+    room.capsules.clear();
+
+    let (device, queue) = headless_device()?;
+    let mut renderer = if std::env::var("SPARSE").is_ok() {
+        new_renderer(&device, &queue, wall_dims, [8, 8, 8], [8, 8, 8], [8, 8, 8])?
+    } else {
+        rheo_dzog_render::room::RoomRenderer::new(
+            &device,
+            &queue,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            wall_dims,
+            [8, 8, 8],
+            [8, 8, 8],
+            [8, 8, 8],
+        )?
+    };
+    let sparse_moment = std::env::var("SPARSE").is_ok();
+    let mut render = |renderer: &mut rheo_dzog_render::room::RoomRenderer,
+                      moment: bool|
+     -> Result<Vec<u8>, String> {
+        room.options.gi_moment = moment;
+        let frames = if sparse_moment { 1024 } else { 320 };
+        let mut rgba = Vec::new();
+        for _ in 0..frames {
+            renderer.update_with_frame(&queue, &room, &frame.field)?;
+            rgba = render_image(&device, &queue, renderer, &room, width, height)?;
+        }
+        Ok(rgba)
+    };
+    let off = render(&mut renderer, false)?;
+
+    let on = render(&mut renderer, true)?;
+    std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+    image::save_buffer(
+        "out/demo3d_moment_off.png",
+        &off,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    image::save_buffer(
+        "out/demo3d_moment_on.png",
+        &on,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+
+    let excess = |rgba: &[u8], p: [f32; 2]| -> f32 {
+        let cx = p[0].round().clamp(2.0, width as f32 - 3.0) as u32;
+        let cy = p[1].round().clamp(2.0, height as f32 - 3.0) as u32;
+        let mut sum = 0.0;
+        for y in cy - 2..=cy + 2 {
+            for x in cx - 2..=cx + 2 {
+                let i = ((y * width + x) * 4) as usize;
+                sum += rgba[i] as f32 - (rgba[i + 1] as f32 + rgba[i + 2] as f32) * 0.5;
+            }
+        }
+        sum / 25.0
+    };
+    let sample = |camera: &rheo_dzog_render::room::RoomCamera, point: [f32; 3]| {
+        project_pixel(camera, point, width as f32, height as f32)
+    };
+    let receiver_points = [[0.0, 0.7, -0.4], [0.0, 0.9, 0.0], [0.0, 1.1, 0.4]];
+    let floor_point = [-0.4, 0.02, 0.2];
+    let mut recv = (0.0f32, 0.0f32);
+    for point in receiver_points {
+        if let Some(p) = sample(&room.camera, point) {
+            recv.0 += excess(&off, p);
+            recv.1 += excess(&on, p);
+        }
+    }
+    recv.0 /= receiver_points.len() as f32;
+    recv.1 /= receiver_points.len() as f32;
+    let floor_off = sample(&room.camera, floor_point)
+        .map(|p| excess(&off, p))
+        .unwrap_or(0.0);
+    let floor_on = sample(&room.camera, floor_point)
+        .map(|p| excess(&on, p))
+        .unwrap_or(0.0);
+    let delta = recv.1 - recv.0;
+    let floor_delta = floor_on - floor_off;
+    let gate = delta > 0.5 && floor_delta.abs() <= 1.0;
+    println!(
+        "demo3d moment: receiver tint off {:.2} on {:.2} delta {delta:.2} | floor off {:.2} on {:.2} delta {floor_delta:.2} | gate directional {gate} png out/demo3d_moment_on.png",
+        recv.0, recv.1, floor_off, floor_on
+    );
+    if !gate {
+        return Err(format!(
+            "moment directional gate failed: receiver delta {delta:.2}, floor delta {floor_delta:.2}"
+        ));
+    }
+    Ok(())
+}
+
+pub fn run_film() -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    scene.bot_shoot()?;
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let width = 1280u32;
+    let height = 720u32;
+    let dir = "/tmp/opencode/demo3d_outdoor_frames";
+    let _ = std::fs::remove_dir_all(dir);
+    std::fs::create_dir_all(dir).map_err(|error| format!("frames dir: {error}"))?;
+    let frames = 288u32;
+    let mut near_frames = 0u32;
+    for index in 0..frames {
+        let t = index as f32 / (frames - 1) as f32 * 12.0;
+        let position = film_camera(t);
+        if position[2] <= 280.0 {
+            near_frames += 1;
+        }
+        scene.camera = RoomCamera {
+            position,
+            yaw: 0.0,
+            pitch: 0.01,
+            fov_deg: 74.0,
+        };
+        let (room, frame) = scene.prepare_room()?;
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        let rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        image::save_buffer(
+            format!("{dir}/frame_{index:04}.png"),
+            &rgba,
+            width,
+            height,
+            image::ColorType::Rgba8,
+        )
+        .map_err(|error| format!("png: {error}"))?;
+    }
+    let output = "out/294_demo3d_outdoor_4km.mp4";
+    let status = Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-framerate",
+            "24",
+            "-i",
+            &format!("{dir}/frame_%04d.png"),
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=channel_layout=stereo:sample_rate=44100",
+            "-c:v",
+            "libsvtav1",
+            "-preset",
+            "6",
+            "-crf",
+            "28",
+            "-profile:v",
+            "main",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
+            "-shortest",
+            output,
+        ])
+        .status()
+        .map_err(|error| format!("ffmpeg: {error}"))?;
+    if !status.success() {
+        return Err(format!("ffmpeg exited with {status}"));
+    }
+    let page_bits = read_provenance(&device, &queue, &renderer, width, height)?;
+    let page_counts = page_pixel_counts(&page_bits);
+    scene.camera = RoomCamera {
+        position: film_camera(12.0),
+        yaw: 0.0,
+        pitch: 0.0,
+        fov_deg: 74.0,
+    };
+    let (bench_room, bench_frame) = scene.prepare_room()?;
+    renderer.update_with_frame(&queue, &bench_room, &bench_frame.field)?;
+    let bench = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("demo3d film bench"),
+        size: wgpu::Extent3d {
+            width: 1920,
+            height: 1080,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: renderer.format(),
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let bench_view = bench.create_view(&wgpu::TextureViewDescriptor::default());
+    for _ in 0..8 {
+        renderer.render(&device, &queue, &bench_view, 1920, 1080, &bench_room)?;
+    }
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|error| format!("GPU poll failed: {error}"))?;
+    let mut samples = Vec::with_capacity(60);
+    for _ in 0..60 {
+        let start = Instant::now();
+        renderer.render(&device, &queue, &bench_view, 1920, 1080, &bench_room)?;
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| format!("GPU poll failed: {error}"))?;
+        samples.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    samples.sort_by(f64::total_cmp);
+    let p95 = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
+    println!(
+        "demo3d film: {frames} frames terrain near/far {}/{} pages {} resident {} pending(Unknown) latency {} {} stale page px resident/stale/unknown/base/outside {}/{}/{}/{}/{} bricks {}/{} 1080p p95 {p95:.2} ms gi/terrain/page bytes {}/{}/{} png {dir} mp4 {output}",
+        near_frames,
+        frames - near_frames,
+        scene.resident_count(),
+        scene.pending_count(),
+        scene.stream_latency(),
+        scene.stale_count(),
+        page_counts[0],
+        page_counts[1],
+        page_counts[2],
+        page_counts[3],
+        page_counts[4],
+        renderer.gi_brick_stats().active_bricks,
+        renderer.gi_brick_stats().total_bricks,
+        renderer.gi_memory_bytes(),
+        renderer.terrain_memory_bytes(),
+        rheo_dzog_render::room::PAGE_TABLE_BYTES
+    );
+    Ok(())
+}
+
+/// Idle / ripple / after-shot / settle sequence at the performance preset's
+/// internal frame. The per-piece counters show whether the static wall is
+/// rebuilt while the cloth moves.
+pub fn run_sequence() -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    scene.set_performance();
+    scene.camera.position = [0.0, 1.7, 2.0];
+    scene.camera.yaw = 0.0;
+    scene.camera.pitch = 0.0;
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let (width, height) = (1440u32, 900u32);
+    println!("demo3d sequence: internal {width}x{height} for 2560x1600 performance");
+    let idle = sequence_phase(
+        &mut scene,
+        &mut renderer,
+        &device,
+        &queue,
+        width,
+        height,
+        30,
+        false,
+    )?;
+    println!(
+        "  idle: update p95 {:.2} ms render p95 {:.2} ms, mesh refits +{}, pieces +{}/{}",
+        idle.0, idle.1, idle.2, idle.3, idle.4
+    );
+    scene.add_gust();
+    let ripple = sequence_phase(
+        &mut scene,
+        &mut renderer,
+        &device,
+        &queue,
+        width,
+        height,
+        30,
+        true,
+    )?;
+    println!(
+        "  ripple: update p95 {:.2} ms render p95 {:.2} ms, mesh refits +{}, pieces +{}/{}",
+        ripple.0, ripple.1, ripple.2, ripple.3, ripple.4
+    );
+    scene.clear_flow();
+    scene.camera.position = [1.4, 2.1, 10.5];
+    scene.aim([3.4, 2.2, 19.2]);
+    scene.shoot_heavy();
+    let shot = sequence_phase(
+        &mut scene,
+        &mut renderer,
+        &device,
+        &queue,
+        width,
+        height,
+        60,
+        true,
+    )?;
+    println!(
+        "  shot: update p95 {:.2} ms render p95 {:.2} ms, mesh refits +{}, pieces +{}/{}",
+        shot.0, shot.1, shot.2, shot.3, shot.4
+    );
+    let settle = sequence_phase(
+        &mut scene,
+        &mut renderer,
+        &device,
+        &queue,
+        width,
+        height,
+        120,
+        true,
+    )?;
+    let after = sequence_phase(
+        &mut scene,
+        &mut renderer,
+        &device,
+        &queue,
+        width,
+        height,
+        30,
+        false,
+    )?;
+    println!(
+        "  settle: update p95 {:.2} ms render p95 {:.2} ms, mesh refits +{}, pieces +{}/{}",
+        settle.0, settle.1, settle.2, settle.3, settle.4
+    );
+    println!(
+        "  idle after: update p95 {:.2} ms render p95 {:.2} ms, mesh refits +{}, pieces +{}/{}",
+        after.0, after.1, after.2, after.3, after.4
+    );
+    if idle.2 != 0 || after.2 != 0 {
+        return Err("an idle phase refit the dynamic mesh".into());
+    }
+    Ok(())
+}
+
+/// V2.3 directional color-bleed probe: a white floor beside a red wall, with
+/// the same geometry and light and a white wall as the control. The red minus
+/// white image isolates the transported wall colour from the neutral bounce.
+pub fn run_color_bleed() -> Result<(), String> {
+    use rheo_dzog_render::level::FieldComplex;
+    use rheo_dzog_render::room::{Panel, PanelKind, RoomCamera, RoomLight, RoomOptions, RoomScene};
+
+    let (width, height) = (1280u32, 720u32);
+    let room_min = [-2.0, 0.0, -2.0];
+    let room_max = [2.0, 3.0, 2.0];
+    // 180 bricks: the whole room fits the fine cascade window, so the probe
+    // measures transport, not the coarse isotropic fallback.
+    let wall_dims = [24usize, 18, 24];
+    let position: [f32; 3] = [0.9, 1.5, 2.0];
+    let target: [f32; 3] = [-0.5, 0.0, 0.1];
+    let delta = [
+        target[0] - position[0],
+        target[1] - position[1],
+        target[2] - position[2],
+    ];
+    let length = (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt();
+    let camera = RoomCamera {
+        position,
+        yaw: delta[0].atan2(delta[2]),
+        pitch: (delta[1] / length.max(1.0e-6)).asin(),
+        fov_deg: 55.0,
+    };
+    let light = RoomLight {
+        position: [0.0, 2.8, 0.0],
+        color: [1.0, 1.0, 1.0],
+        intensity: 6.0,
+        radius: 0.08,
+        direction: [0.0; 3],
+        outer_cos: -1.0,
+        inner_cos: -1.0,
+        shadows: true,
+        caustics: false,
+        room: 0,
+    };
+    let build =
+        |wall_color: [f32; 3]| -> Result<(RoomScene, rheo_dzog_render::level::LevelFrame), String> {
+            let mut floor = Panel::new(
+                [-2.0, 0.0, -2.0],
+                [2.0, 0.01, 2.0],
+                PanelKind::Plain,
+                [0.8, 0.8, 0.8],
+                [0.8, 0.8, 0.8],
+                0.0,
+            );
+            floor.material.roughness = 1.0;
+            floor.material.metallic = 0.0;
+            let mut wall = Panel::new(
+                [-1.5, 0.0, -2.0],
+                [-1.3, 2.0, 2.0],
+                PanelKind::Plain,
+                wall_color,
+                wall_color,
+                0.0,
+            );
+            wall.material.roughness = 1.0;
+            wall.material.metallic = 0.0;
+            let options = RoomOptions {
+                fxaa: false,
+                gi_support: true,
+                // A converging series: 0.999 albedo with a 0.002 threshold asks
+                // for 64 bounces and saturates the 8-bit field to neutral white.
+                gi_albedo: 0.6,
+                gi_threshold: 0.02,
+                metal_reflections: false,
+                field_gain: 1.0,
+                ..RoomOptions::default()
+            };
+            let authored = RoomScene {
+                residual: None,
+                observed: None,
+                camera,
+                room_min,
+                room_max,
+                lights: vec![light],
+                panels: vec![floor, wall],
+                optics: None,
+                scatter: None,
+                local_scatter: None,
+                field_charts: Vec::new(),
+                options: options.clone(),
+                spheres: Vec::new(),
+                capsules: Vec::new(),
+                side_room: None,
+                portal: None,
+                sectors: vec![(room_min, room_max)],
+                portals: Vec::new(),
+                sky: None,
+                terrain: None,
+                page_snapshot: None,
+            };
+            let mut complex = FieldComplex::from_scene_sections(&authored, 16.0, 24, wall_dims)?;
+            complex.update(camera.position, camera.forward(), 64.0);
+            complex.flush();
+            let mut level_frame = complex.prepare(camera.position);
+            level_frame
+                .field
+                .set_lights(&authored.lights, camera.position);
+            // The voxelized support is the boundary authority: the wall cells are
+            // solid, so the GI albedo lands in the lit air cell in front of them.
+            level_frame.field.support_section = None;
+            let observed = complex.observed_geometry_pages(&level_frame);
+            let mut scene = authored;
+            scene.observed = Some(observed);
+            scene.field_charts = complex.field_charts.clone();
+            scene.panels.clear();
+            scene.spheres.clear();
+            scene.capsules.clear();
+            Ok((scene, level_frame))
+        };
+
+    let (device, queue) = headless_device()?;
+    let mut renderer = rheo_dzog_render::room::RoomRenderer::new(
+        &device,
+        &queue,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        wall_dims,
+        [8, 8, 8],
+        [8, 8, 8],
+        [8, 8, 8],
+    )?;
+    let render = |renderer: &mut rheo_dzog_render::room::RoomRenderer,
+                      scene: &RoomScene,
+                      frame: &rheo_dzog_render::level::LevelFrame|
+     -> Result<Vec<u8>, String> {
+        renderer.update_with_frame(&queue, scene, &frame.field)?;
+        let mut rgba = Vec::new();
+        for _ in 0..64 {
+            rgba = render_image(&device, &queue, renderer, scene, width, height)?;
+        }
+        Ok(rgba)
+    };
+
+    // White first, so the red pass converges from a neutral history.
+    let (white_scene, white_frame) = build([0.8, 0.8, 0.8])?;
+    let white = render(&mut renderer, &white_scene, &white_frame)?;
+    let (red_scene, red_frame) = build([0.8, 0.02, 0.02])?;
+    let red = render(&mut renderer, &red_scene, &red_frame)?;
+    std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+    image::save_buffer(
+        "out/demo3d_color_bleed_white.png",
+        &white,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    image::save_buffer(
+        "out/demo3d_color_bleed_red.png",
+        &red,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+
+    // A 5x5 average of the red excess R - (G+B)/2 at a floor point.
+    let excess = |rgba: &[u8], p: [f32; 2]| -> f32 {
+        let cx = p[0].round().clamp(2.0, width as f32 - 3.0) as u32;
+        let cy = p[1].round().clamp(2.0, height as f32 - 3.0) as u32;
+        let mut sum = 0.0;
+        for y in cy - 2..=cy + 2 {
+            for x in cx - 2..=cx + 2 {
+                let i = ((y * width + x) * 4) as usize;
+                let r = rgba[i] as f32;
+                let g = rgba[i + 1] as f32;
+                let b = rgba[i + 2] as f32;
+                sum += r - (g + b) * 0.5;
+            }
+        }
+        sum / 25.0
+    };
+    let distances = [-1.05f32, -0.75, -0.45, -0.15, 0.15, 0.45];
+    let mut tints = [0.0f32; 6];
+    let mut control = 0.0f32;
+    for (slot, x) in distances.iter().enumerate() {
+        let point = [*x, 0.02, 0.1];
+        let p = project_pixel(&red_scene.camera, point, width as f32, height as f32)
+            .ok_or("color bleed point behind camera")?;
+        tints[slot] = excess(&red, p) - excess(&white, p);
+        control = control.max(excess(&white, p).abs());
+    }
+    let peak = tints.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+    let decay = tints.windows(2).all(|pair| pair[1] <= pair[0] + 0.5);
+    let tint_ok = peak >= 1.0;
+    let control_ok = control <= 1.0;
+    println!(
+        "demo3d color-bleed: tint/0.6m {:?} peak {:.2} control {:.2} | gate tint {tint_ok} decay {decay} control {control_ok} png out/demo3d_color_bleed_red.png",
+        tints.map(|t| (t * 100.0).round() / 100.0),
+        peak,
+        control
+    );
+    if !(tint_ok && decay && control_ok) {
+        return Err("color bleed failed its tint/decay/control gate".into());
+    }
+    Ok(())
+}
+
+/// F4 two-sided boundary probe: a one-cell slab, red on the -x face and blue
+/// on the +x face, with a white receiver on each side. Two observers measure
+/// whether the field carries the two boundary colors independently. The gate
+/// requires the correct sign on each side, not a global gain.
+pub fn run_two_sided() -> Result<(), String> {
+    use rheo_dzog_render::level::{FieldComplex, LevelFrame};
+    use rheo_dzog_render::room::{Panel, PanelKind, RoomCamera, RoomLight, RoomOptions, RoomScene};
+
+    let (width, height) = (1280u32, 720u32);
+    let room_min = [-2.0, 0.0, -2.0];
+    let room_max = [2.0, 3.0, 2.0];
+    let wall_dims = [24usize, 10, 30];
+    let camera_at = |position: [f32; 3], target: [f32; 3]| {
+        let delta = [
+            target[0] - position[0],
+            target[1] - position[1],
+            target[2] - position[2],
+        ];
+        let length = (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2])
+            .sqrt()
+            .max(1.0e-6);
+        RoomCamera {
+            position,
+            yaw: delta[0].atan2(delta[2]),
+            pitch: (delta[1] / length).asin(),
+            fov_deg: 55.0,
+        }
+    };
+    let left_camera = camera_at([-0.7, 1.5, 0.0], [-1.0, 1.0, 0.0]);
+    let right_camera = camera_at([0.7, 1.5, 0.0], [1.0, 1.0, 0.0]);
+    let side_light = |x: f32| RoomLight {
+        position: [x, 2.8, 0.0],
+        color: [1.0, 1.0, 1.0],
+        intensity: 12.0,
+        radius: 0.08,
+        direction: [0.0; 3],
+        outer_cos: -1.0,
+        inner_cos: -1.0,
+        shadows: true,
+        caustics: false,
+        room: 0,
+    };
+    let left_light = side_light(-1.0);
+    let right_light = side_light(1.0);
+    let mut floor = Panel::new(
+        room_min,
+        [2.0, 0.01, 2.0],
+        PanelKind::Plain,
+        [0.8, 0.8, 0.8],
+        [0.8, 0.8, 0.8],
+        0.0,
+    );
+    floor.material.roughness = 1.0;
+    floor.material.metallic = 0.0;
+    let mut left = Panel::new(
+        [-1.05, 0.2, -1.0],
+        [-1.0, 2.0, 1.0],
+        PanelKind::Plain,
+        [0.8, 0.8, 0.8],
+        [0.8, 0.8, 0.8],
+        0.0,
+    );
+    left.material.roughness = 1.0;
+    left.material.metallic = 0.0;
+    let mut right = Panel::new(
+        [1.0, 0.2, -1.0],
+        [1.05, 2.0, 1.0],
+        PanelKind::Plain,
+        [0.8, 0.8, 0.8],
+        [0.8, 0.8, 0.8],
+        0.0,
+    );
+    right.material.roughness = 1.0;
+    right.material.metallic = 0.0;
+    // One zero-thickness sheet: red on the -x face, blue on the +x face.
+    // A sheet, not a box, so each side is a single boundary.
+    let mut sheet = Panel::new(
+        [0.0, 0.0, -2.0],
+        [0.0, 3.0, 2.0],
+        PanelKind::Plain,
+        [0.02, 0.05, 0.8],
+        [0.02, 0.05, 0.8],
+        0.0,
+    );
+    sheet.material.roughness = 1.0;
+    sheet.material.metallic = 0.0;
+    sheet.material.two_sided = true;
+    // The sheet's normal is +x; the right receiver sees the blue front and
+    // the left receiver the red back.
+    sheet.material.back_albedo = [0.8, 0.02, 0.02];
+    let options = RoomOptions {
+        fxaa: false,
+        gi_support: true,
+        gi_albedo: 0.6,
+        gi_threshold: 0.02,
+        metal_reflections: false,
+        field_gain: 1.0,
+        ..RoomOptions::default()
+    };
+    let authored = RoomScene {
+        residual: None,
+        observed: None,
+        camera: left_camera,
+        room_min,
+        room_max,
+        lights: vec![left_light, right_light],
+        panels: vec![floor, sheet, left, right],
+        optics: None,
+        scatter: None,
+        local_scatter: None,
+        field_charts: Vec::new(),
+        options: options.clone(),
+        spheres: Vec::new(),
+        capsules: Vec::new(),
+        side_room: None,
+        portal: None,
+        sectors: vec![(room_min, room_max)],
+        portals: Vec::new(),
+        sky: None,
+        terrain: None,
+        page_snapshot: None,
+    };
+    let mut complex = FieldComplex::from_scene_sections(&authored, 16.0, 24, wall_dims)?;
+    complex.update(left_camera.position, left_camera.forward(), 64.0);
+    complex.flush();
+    let mut frame: LevelFrame = complex.prepare(left_camera.position);
+    frame
+        .field
+        .set_lights(&authored.lights, left_camera.position);
+    frame.field.support_section = None;
+    let observed = complex.observed_geometry_pages(&frame);
+    let mut room = authored;
+    room.observed = Some(observed);
+    room.field_charts = complex.field_charts.clone();
+    room.panels.clear();
+    room.spheres.clear();
+    room.capsules.clear();
+
+    let (device, queue) = headless_device()?;
+    let mut renderer = rheo_dzog_render::room::RoomRenderer::new(
+        &device,
+        &queue,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        wall_dims,
+        [8, 8, 8],
+        [8, 8, 8],
+        [8, 8, 8],
+    )?;
+    let mut render = |renderer: &mut rheo_dzog_render::room::RoomRenderer,
+                      camera: RoomCamera|
+     -> Result<Vec<u8>, String> {
+        room.camera = camera;
+        for _ in 0..320 {
+            renderer.update_with_frame(&queue, &room, &frame.field)?;
+        }
+        render_image(&device, &queue, renderer, &room, width, height)
+    };
+    let left_image = render(&mut renderer, left_camera)?;
+    let right_image = render(&mut renderer, right_camera)?;
+    // The strict gate is the field itself: the free cell on each side of the
+    // one solid distinction. The rendered receivers are the presentation.
+    let gi = renderer.read_gi(&device, &queue, room_min, room_max)?;
+    let left_field = gi.probe([10, 3, 15]);
+    let right_field = gi.probe([13, 3, 15]);
+    let field_gate = match (left_field, right_field) {
+        (Some(left), Some(right)) => left[0] > left[2] * 1.5 && right[2] > right[0] * 1.5,
+        _ => false,
+    };
+    std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+    image::save_buffer(
+        "out/demo3d_two_sided_left.png",
+        &left_image,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    image::save_buffer(
+        "out/demo3d_two_sided_right.png",
+        &right_image,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+
+    let excess = |rgba: &[u8], p: [f32; 2], channel: usize| -> f32 {
+        let cx = p[0].round().clamp(2.0, width as f32 - 3.0) as u32;
+        let cy = p[1].round().clamp(2.0, height as f32 - 3.0) as u32;
+        let mut sum = 0.0;
+        for y in cy - 2..=cy + 2 {
+            for x in cx - 2..=cx + 2 {
+                let i = ((y * width + x) * 4) as usize;
+                let r = rgba[i] as f32;
+                let g = rgba[i + 1] as f32;
+                let b = rgba[i + 2] as f32;
+                sum += match channel {
+                    0 => r - (g + b) * 0.5,
+                    2 => b - (r + g) * 0.5,
+                    _ => 0.0,
+                };
+            }
+        }
+        sum / 25.0
+    };
+    let left_point = project_pixel(&left_camera, [-1.0, 1.0, 0.0], width as f32, height as f32)
+        .ok_or_else(|| "left receiver is not visible".to_string())?;
+    let right_point = project_pixel(&right_camera, [1.0, 1.0, 0.0], width as f32, height as f32)
+        .ok_or_else(|| "right receiver is not visible".to_string())?;
+    let left_red = excess(&left_image, left_point, 0);
+    let left_blue = excess(&left_image, left_point, 2);
+    let right_blue = excess(&right_image, right_point, 2);
+    let right_red = excess(&right_image, right_point, 0);
+    // Each side must read its own colour, not merely a cross-channel
+    // contrast: a red-dominant right side is still a one-sided field.
+    println!(
+        "demo3d two-sided: field left {left_field:?} right {right_field:?} | gate {field_gate} | receiver left red {left_red:.2} blue {left_blue:.2} right blue {right_blue:.2} red {right_red:.2} png out/demo3d_two_sided_left.png out/demo3d_two_sided_right.png"
+    );
+    if !field_gate {
+        return Err(format!(
+            "two-sided field gate failed: left {left_field:?} right {right_field:?}"
+        ));
+    }
+    Ok(())
+}
+
+/// Box downsample in linear light: the display target is sRGB, and averaging
+/// its bytes would darken exactly the high-contrast edges the TAA gate reads.
+fn box_downsample(pixels: &[u8], width: u32, height: u32) -> Vec<u8> {
+    let (out_width, out_height) = (width / 2, height / 2);
+    let mut out = Vec::with_capacity((out_width * out_height * 4) as usize);
+    for y in 0..out_height {
+        for x in 0..out_width {
+            let mut sum = [0.0f32; 3];
+            for dy in 0..2 {
+                for dx in 0..2 {
+                    let index = (((y * 2 + dy) * width + (x * 2 + dx)) * 4) as usize;
+                    for channel in 0..3 {
+                        sum[channel] += srgb_to_linear(pixels[index + channel]);
+                    }
+                }
+            }
+            for value in sum {
+                out.push(linear_to_srgb(value / 4.0));
+            }
+            out.push(255);
+        }
+    }
+    out
+}
+
+fn edge_mask(pixels: &[u8], width: u32, height: u32, threshold: u32) -> Vec<bool> {
+    let luma = |x: u32, y: u32| -> i32 {
+        let index = ((y * width + x) * 4) as usize;
+        3 * pixels[index] as i32 + 5 * pixels[index + 1] as i32 + 2 * pixels[index + 2] as i32
+    };
+    let mut mask = vec![false; (width * height) as usize];
+    for y in 1..height - 1 {
+        for x in 1..width - 1 {
+            let gx = (luma(x + 1, y - 1) + 2 * luma(x + 1, y) + luma(x + 1, y + 1))
+                - (luma(x - 1, y - 1) + 2 * luma(x - 1, y) + luma(x - 1, y + 1));
+            let gy = (luma(x - 1, y + 1) + 2 * luma(x, y + 1) + luma(x + 1, y + 1))
+                - (luma(x - 1, y - 1) + 2 * luma(x, y - 1) + luma(x + 1, y - 1));
+            mask[(y * width + x) as usize] = gx.abs() + gy.abs() > threshold as i32;
+        }
+    }
+    mask
+}
+
+fn whole_mae(pixels: &[u8], reference: &[u8]) -> (f64, usize) {
+    let mut sum = 0.0f64;
+    for (left, right) in pixels.chunks_exact(4).zip(reference.chunks_exact(4)) {
+        for channel in 0..3 {
+            sum += (left[channel] as f64 - right[channel] as f64).abs();
+        }
+    }
+    (sum / (pixels.len() / 4 * 3).max(1) as f64, pixels.len() / 4)
+}
+
+fn film_camera(t: f32) -> [f32; 3] {
+    let keys = [
+        (0.0f32, [0.0f32, 1.7, 2.0]),
+        (2.0, [6.2, 1.7, 14.0]),
+        (3.5, [6.0, 1.7, 22.8]),
+        (5.0, [6.0, 6.0, 60.0]),
+        (8.0, [6.0, 25.0, 1000.0]),
+        (12.0, [6.0, 40.0, 3900.0]),
+    ];
+    for pair in keys.windows(2) {
+        let (t0, p0) = pair[0];
+        let (t1, p1) = pair[1];
+        if t <= t1 {
+            let f = ((t - t0) / (t1 - t0)).clamp(0.0, 1.0);
+            let f = f * f * (3.0 - 2.0 * f);
+            return [
+                p0[0] + (p1[0] - p0[0]) * f,
+                p0[1] + (p1[1] - p0[1]) * f,
+                p0[2] + (p1[2] - p0[2]) * f,
+            ];
+        }
+    }
+    keys[keys.len() - 1].1
+}
+
+/// One measured phase: update (refit/upload) and render p95, plus the
+/// cumulative dynamic-refit deltas. The internal frame is the performance
+/// preset for a 2560x1600 panel.
+fn sequence_phase(
+    scene: &mut Scene,
+    renderer: &mut RoomRenderer,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    width: u32,
+    height: u32,
+    steps: usize,
+    step_scene: bool,
+) -> Result<(f64, f64, u64, u64, u64), String> {
+    let (room, prepared) = scene.prepare_room()?;
+    renderer.update_with_frame(queue, &room, &prepared.field)?;
+    let (_, base) = render_frame(device, queue, renderer, &room, width, height)?;
+    let base_mesh_refits = base.dynamic_mesh_refits;
+    let base_piece_refits = base.dynamic_piece_refits;
+    let base_piece_reused = base.dynamic_piece_reused;
+    let mut updates = Vec::with_capacity(steps);
+    let mut renders = Vec::with_capacity(steps);
+    let mut report = base;
+    for _ in 0..steps {
+        if step_scene {
+            scene.step(1.0 / 120.0)?;
+        }
+        let (room, prepared) = scene.prepare_room()?;
+        let started = Instant::now();
+        renderer.update_with_frame(queue, &room, &prepared.field)?;
+        updates.push(started.elapsed().as_secs_f64() * 1000.0);
+        let started = Instant::now();
+        let (_, current) = render_frame(device, queue, renderer, &room, width, height)?;
+        renders.push(started.elapsed().as_secs_f64() * 1000.0);
+        report = current;
+    }
+    let p95 = |samples: &mut Vec<f64>| {
+        samples.sort_by(f64::total_cmp);
+        samples[((samples.len() - 1) as f64 * 0.95).round() as usize]
+    };
+    Ok((
+        p95(&mut updates),
+        p95(&mut renders),
+        report.dynamic_mesh_refits.wrapping_sub(base_mesh_refits),
+        report.dynamic_piece_refits.wrapping_sub(base_piece_refits),
+        report.dynamic_piece_reused.wrapping_sub(base_piece_reused),
+    ))
+}
+
+fn srgb_to_linear(value: u8) -> f32 {
+    let c = value as f32 / 255.0;
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn linear_to_srgb(value: f32) -> u8 {
+    let c = value.clamp(0.0, 1.0);
+    let encoded = if c <= 0.003_130_8 {
+        12.92 * c
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    };
+    (encoded * 255.0 + 0.5) as u8
 }
