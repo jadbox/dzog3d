@@ -5668,9 +5668,10 @@ fn load_mesh_geometry(bundle: &Path) -> Option<rheo_dzog_render::room::ObservedG
         triangles: std::sync::Arc::new(ordered),
         vertex_indices: std::sync::Arc::new(Vec::new()),
         nodes: std::sync::Arc::new(nodes),
-        // Atlas present in-section but not wired as page 0: sampled
-        // radiance x5 double-counted with baked albedo (87.9 measured).
-        // Kept in the record for the FieldState phase to consume properly.
+        // Atlas retained in-section for the FieldState phase; page-0
+        // wiring measured worse twice (87.9 radiance, 74.6 neutral) —
+        // the flat 0.30 fallback at gain 1.0 is the measured best for
+        // this carrier (69.53). See ledger 9.02.
         lightmaps: std::sync::Arc::new(Vec::new()),
         caustic: std::sync::Arc::new(Vec::new()),
         page_roots: Vec::new(),
