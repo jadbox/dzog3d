@@ -422,8 +422,30 @@ def build(profile_path: Path, out: Path, skip_pages=False, skip_exposure=False) 
     views: list[str] = []
     for name in fit_views(evidence):
         views += ["--view", str(frames / name)]
-    run([str(PROJECT / M.RHEO), "theme", "fit", "--bundle", str(raw),
-         "--evidence", str(evidence_path), "--out", str(styled), *views])
+    # Digest-keyed stage cache (plan 8.94 Phase D): theme fit depends only
+    # on (raw bundle, evidence, view images). Geometry-only iterations
+    # that reproduce the same raw bundle skip the ~130s fit entirely.
+    # Key = sha256 over the three inputs' bytes; cache lives outside the
+    # per-run work dir so it survives across builds.
+    import hashlib as _hashlib
+    def _digest_file(digest, path: Path) -> None:
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                digest.update(chunk)
+    _td = _hashlib.sha256()
+    _digest_file(_td, raw)
+    _digest_file(_td, evidence_path)
+    for _v in views[1::2]:
+        _digest_file(_td, Path(_v))
+    theme_cache = Path("/tmp/opencode/theme_cache") / (_td.hexdigest() + ".rheob")
+    if theme_cache.exists():
+        shutil.copyfile(theme_cache, styled)
+        print(f"seed_build: theme fit cache hit ({theme_cache.name})", flush=True)
+    else:
+        run([str(PROJECT / M.RHEO), "theme", "fit", "--bundle", str(raw),
+             "--evidence", str(evidence_path), "--out", str(styled), *views])
+        theme_cache.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(styled, theme_cache)
 
     current = styled
     sky_dropped = False
