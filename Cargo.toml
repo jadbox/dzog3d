@@ -62,6 +62,8 @@ debug = 0
 lto = false
 codegen-units = 256
 
-# rheo-algebra's `reference` backend now builds against crates.io clifford
-# 0.3 (the jadbox fork patch that lived here was removed with the standalone
-# extraction; upstream API suffices for the smoke/oracle use).
+# rheo-algebra's `reference` backend cross-checks against the local
+# Clifford fork (~/github/clifford): PGA bug fixes land there first.
+# Workspace patch only — the published rheo-algebra crate is unaffected.
+[patch.crates-io]
+clifford = { path = "../../../clifford/crates/clifford" }

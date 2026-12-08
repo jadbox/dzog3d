@@ -2596,6 +2596,7 @@ dependencies = [
  "libc",
  "pollster",
  "pprof",
+ "rheo-algebra 0.2.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "rheo-bundle",
  "rheo-dzog",
  "rheo-dzog-render",
@@ -7040,3 +7041,7 @@ checksum = "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296"
 dependencies = [
  "zune-core",
 ]
+
+[[patch.unused]]
+name = "clifford"
+version = "0.3.0"

@@ -15,6 +15,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use rheo_algebra::pga::Pga3;
 use rheo_evidence::Evidence;
 use rheo_geometry::primitives::{PlaneOptions, fit_planes};
 use rheo_ingest::sfm::{SparseOptions, run as sfm_run};
@@ -273,16 +274,11 @@ fn real_main() -> Result<(), String> {
         "observed_views": true,
         "exposure_passes": 1,
     });
-    if dense {
-        // Fused-field points (written by the segment step) trim panels by
-        // the field itself rather than sparse COLMAP tracks (8.83).
-        if let Some(obj) = profile.as_object_mut() {
-            obj.insert(
-                "dense_points".into(),
-                serde_json::json!(work.join("dense_points.bin")),
-            );
-        }
-    }
+    // NOTE: dense_points trimming is deliberately NOT enabled here:
+    // measured worse on the holdout gate (85.3 vs 80.2 sparse-trimmed,
+    // ledger 8.84 — dense rectangles span gaps with fabricated surface).
+    // The capability stays in from-evidence/seed_build for experiments;
+    // dzog-gen's --dense path keeps sparse trimming + dense primitives.
     let profile_path = work.join("profile.json");
     std::fs::write(
         &profile_path,
@@ -373,17 +369,33 @@ fn upright(evidence: &mut Evidence) -> Result<(), String> {
     } else {
         up
     };
-    let r = rotation_from_to(up, [0.0, 1.0, 0.0]);
+    // One rigid motor for the whole record (points by sandwich,
+    // camera rotations by composition) — the frame change is a single
+    // algebra element, so points/cameras/planes cannot drift apart by
+    // independent convention choices (the offset-sign bug class).
+    let up_n = scale3(up, 1.0 / norm3(up));
+    let cos_a = dot3(up_n, [0.0, 1.0, 0.0]).clamp(-1.0, 1.0);
+    let axis = cross3(up_n, [0.0, 1.0, 0.0]);
+    let rotor = if norm3(axis) < 1.0e-9 {
+        if cos_a > 0.0 {
+            Pga3::identity()
+        } else {
+            Pga3::rotor([1.0, 0.0, 0.0], std::f32::consts::PI)
+                .ok_or("upright: rotor construction failed")?
+        }
+    } else {
+        Pga3::rotor(axis, cos_a.acos()).ok_or("upright: rotor construction failed")?
+    };
     // Self-check on one observation: uv must not move under a rigid world rotation.
     let before = project_uv(evidence, 0);
     for p in &mut evidence.points {
-        p.xyz = apply3(&r, p.xyz);
+        p.xyz = mv_point(&rotor.sandwich(&point_mv(p.xyz)));
     }
     for c in &mut evidence.cameras {
-        c.center = apply3(&r, c.center);
-        let rw = quat_to_mat(c.quaternion);
-        let rn = mat_mul(&rw, &transpose3(&r));
-        c.quaternion = mat_to_quat(&rn);
+        c.center = mv_point(&rotor.sandwich(&point_mv(c.center)));
+        let m_old = quat_to_rotor(c.quaternion);
+        let m_new = m_old.geo_mul(&rotor.reverse());
+        c.quaternion = rotor_to_quat(&m_new);
     }
     if let Some((c0, p0)) = before {
         let after = project_uv(evidence, 0);
@@ -452,96 +464,55 @@ fn apply3(r: &[[f32; 3]; 3], p: [f32; 3]) -> [f32; 3] {
         r[2][0] * p[0] + r[2][1] * p[1] + r[2][2] * p[2],
     ]
 }
-fn transpose3(r: &[[f32; 3]; 3]) -> [[f32; 3]; 3] {
+/// PGA point embedding: e0 - x e023 + y e013 + z e012. Signs pinned by
+/// the unit tests below (rotor z +90° must map x→y, y→−x, z→z) — the
+/// convention is measured, not assumed.
+fn point_mv(p: [f32; 3]) -> Pga3 {
+    let mut blades = [0.0f32; rheo_algebra::pga::PGA_BLADES];
+    blades[rheo_algebra::pga::P_E0] = 1.0;
+    blades[rheo_algebra::pga::P_E023] = -p[0];
+    blades[rheo_algebra::pga::P_E013] = p[1];
+    blades[rheo_algebra::pga::P_E012] = p[2];
+    Pga3 { blades }
+}
+
+fn mv_point(m: &Pga3) -> [f32; 3] {
+    use rheo_algebra::pga::{P_E0, P_E012, P_E013, P_E023};
+    let w = m.blades[P_E0];
+    if w.abs() < 1.0e-12 {
+        return [0.0, 0.0, 0.0];
+    }
     [
-        [r[0][0], r[1][0], r[2][0]],
-        [r[0][1], r[1][1], r[2][1]],
-        [r[0][2], r[1][2], r[2][2]],
+        -m.blades[P_E023] / w,
+        m.blades[P_E013] / w,
+        m.blades[P_E012] / w,
     ]
 }
-fn mat_mul(a: &[[f32; 3]; 3], b: &[[f32; 3]; 3]) -> [[f32; 3]; 3] {
-    let mut out = [[0.0f32; 3]; 3];
-    for i in 0..3 {
-        for j in 0..3 {
-            out[i][j] = a[i][0] * b[0][j] + a[i][1] * b[1][j] + a[i][2] * b[2][j];
-        }
-    }
-    out
-}
-fn rotation_from_to(from: [f32; 3], to: [f32; 3]) -> [[f32; 3]; 3] {
-    let f = scale3(from, 1.0 / norm3(from));
-    let t = scale3(to, 1.0 / norm3(to));
-    let v = cross3(f, t);
-    let s = norm3(v);
-    let c = dot3(f, t);
+
+/// World-to-camera quaternion -> rotor (axis-angle from the quat).
+fn quat_to_rotor(q: [f32; 4]) -> Pga3 {
+    let n = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt().max(1.0e-12);
+    let (w, x, y, z) = (q[0] / n, q[1] / n, q[2] / n, q[3] / n);
+    let s = (x * x + y * y + z * z).sqrt();
     if s < 1.0e-9 {
-        if c > 0.0 {
-            return [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-        }
-        // opposite: rotate 180° about x
-        return [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]];
+        return Pga3::identity();
     }
-    let vx = scale3(v, 1.0 / s);
-    let (x, y, z) = (vx[0], vx[1], vx[2]);
-    // Rodrigues with sinθ = s * sign aligned to v direction: use skew(v)*s + skew²*(1-c)
-    let k = [[0.0, -z, y], [z, 0.0, -x], [-y, x, 0.0]];
-    let mut out = [[0.0f32; 3]; 3];
-    for i in 0..3 {
-        for j in 0..3 {
-            let mut acc = if i == j { 1.0 } else { 0.0 } + k[i][j] * s;
-            for m in 0..3 {
-                acc += (1.0 - c) * k[i][m] * k[m][j];
-            }
-            out[i][j] = acc;
-        }
-    }
-    out
+    Pga3::rotor([x / s, y / s, z / s], 2.0 * w.clamp(-1.0, 1.0).acos())
+        .unwrap_or_else(Pga3::identity)
 }
-fn quat_to_mat(q: [f32; 4]) -> [[f32; 3]; 3] {
-    let (w, x, y, z) = (q[0], q[1], q[2], q[3]);
-    [
-        [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w)],
-        [2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w)],
-        [2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y)],
-    ]
-}
-fn mat_to_quat(m: &[[f32; 3]; 3]) -> [f32; 4] {
-    let tr = m[0][0] + m[1][1] + m[2][2];
-    let (w, x, y, z) = if tr > 0.0 {
-        let s = (tr + 1.0).sqrt() * 2.0;
-        (
-            0.25 * s,
-            (m[2][1] - m[1][2]) / s,
-            (m[0][2] - m[2][0]) / s,
-            (m[1][0] - m[0][1]) / s,
-        )
-    } else if m[0][0] > m[1][1] && m[0][0] > m[2][2] {
-        let s = (1.0 + m[0][0] - m[1][1] - m[2][2]).sqrt() * 2.0;
-        (
-            (m[2][1] - m[1][2]) / s,
-            0.25 * s,
-            (m[0][1] + m[1][0]) / s,
-            (m[0][2] + m[2][0]) / s,
-        )
-    } else if m[1][1] > m[2][2] {
-        let s = (1.0 + m[1][1] - m[0][0] - m[2][2]).sqrt() * 2.0;
-        (
-            (m[0][2] - m[2][0]) / s,
-            (m[0][1] + m[1][0]) / s,
-            0.25 * s,
-            (m[1][2] + m[2][1]) / s,
-        )
-    } else {
-        let s = (1.0 + m[2][2] - m[0][0] - m[1][1]).sqrt() * 2.0;
-        (
-            (m[1][0] - m[0][1]) / s,
-            (m[0][2] + m[2][0]) / s,
-            (m[1][2] + m[2][1]) / s,
-            0.25 * s,
-        )
-    };
-    let n = (w * w + x * x + y * y + z * z).sqrt().max(1.0e-12);
-    [w / n, x / n, y / n, z / n]
+
+/// Rotor -> quaternion [w, x, y, z] (inverse of quat_to_rotor; signs
+/// from Pga3::rotor's blade convention E23=-s*x, E13=+s*y, E12=-s*z).
+fn rotor_to_quat(r: &Pga3) -> [f32; 4] {
+    use rheo_algebra::pga::{P_E12, P_E13, P_E23, P_S};
+    let q = [
+        r.blades[P_S],
+        -r.blades[P_E23],
+        r.blades[P_E13],
+        -r.blades[P_E12],
+    ];
+    let n = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt().max(1.0e-12);
+    [q[0] / n, q[1] / n, q[2] / n, q[3] / n]
 }
 
 /// Project point 0 through its first observing camera; used only for the
@@ -551,9 +522,9 @@ fn project_uv(evidence: &Evidence, point_index: usize) -> Option<(usize, [f32; 2
     let obs = point.observations.first()?;
     let cam = evidence.cameras.iter().find(|c| c.name == obs.camera)?;
     let k = evidence.intrinsics.as_ref()?;
-    let r = quat_to_mat(cam.quaternion);
+    let r = quat_to_rotor(cam.quaternion);
     let rel = sub3(point.xyz, cam.center);
-    let pc = apply3(&r, rel);
+    let pc = mv_point(&r.sandwich(&point_mv(rel)));
     if pc[2] <= 1.0e-9 {
         return None;
     }
@@ -569,4 +540,31 @@ fn project_uv(evidence: &Evidence, point_index: usize) -> Option<(usize, [f32; 2
 #[allow(dead_code)]
 fn _path_unused(p: &Path) -> bool {
     p.exists()
+}
+
+#[cfg(test)]
+mod motor_tests {
+    use super::*;
+
+    #[test]
+    fn rotor_z90_maps_x_to_y() {
+        let r = Pga3::rotor([0.0, 0.0, 1.0], std::f32::consts::FRAC_PI_2).expect("rotor");
+        let ox = mv_point(&r.sandwich(&point_mv([1.0, 0.0, 0.0])));
+        let oy = mv_point(&r.sandwich(&point_mv([0.0, 1.0, 0.0])));
+        let oz = mv_point(&r.sandwich(&point_mv([0.0, 0.0, 1.0])));
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-5;
+        assert!(near(ox[0], 0.0) && near(ox[1], 1.0) && near(ox[2], 0.0), "x->{ox:?}");
+        assert!(near(oy[0], -1.0) && near(oy[1], 0.0) && near(oy[2], 0.0), "y->{oy:?}");
+        assert!(near(oz[0], 0.0) && near(oz[1], 0.0) && near(oz[2], 1.0), "z->{oz:?}");
+        // Roundtrip: embedding is invertible.
+        assert_eq!(mv_point(&point_mv([1.5, -2.0, 3.25])), [1.5, -2.0, 3.25]);
+    }
+
+    #[test]
+    fn quat_rotor_roundtrip() {
+        let q = [0.7071068f32, 0.0, 0.7071068, 0.0];
+        let back = rotor_to_quat(&quat_to_rotor(q));
+        let dot: f32 = q.iter().zip(&back).map(|(a, b)| a * b).sum::<f32>().abs();
+        assert!((dot - 1.0).abs() < 1e-5, "roundtrip dot {dot}");
+    }
 }
