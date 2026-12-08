@@ -83,8 +83,40 @@ an item only with a measured evidence row appended to the Phase 8 ledger.
     lock resolves registry; full build + suites green (play 98, render
     205, rheo-dzog 309), `--cloth` identical.
 
+## Post-Phase-9 audit backlog — plan-doc coverage (2026-12-08)
+
+Audit of `docs/brainstorming/2026-12-07-v3-field-dynamics-plan.md` (§0–§7)
+against this file. Verdict: the plan's render-relevant big ideas are
+captured — P0 clock, P1 soliton (9.6 interference), P2 ∇S guidance +
+wavefront provider, P3 one strike law, P4 GPU expansion/refit default +
+density verdict (9.1c), P5 PGA motor/rebase, P6 shared-phase swarm +
+escorts (9.4), P7 caps audit (9.5) + scale bench (9.7), probe-gate surgery
+(9.8), glass parity (9.9), algebra publish (9.10), falsifiers §5.1–5.6 each
+mapped to a landed gate. Three plan ideas were **not** captured anywhere
+and are recorded here rather than silently dropped:
+
+- [ ] **10.1 Sound as flux projection (§2 global stratum).** "Light and
+  sound are two flux projections of the same K" — no audio task exists in
+  this file (out/ MP4s carry silent AAC placeholders). Scope when taken:
+  one portal-graph/audition probe reading the same support the renderer
+  reads, with a falsifier (sound field must not need a second graph).
+- [ ] **10.2 Limit-cycle states (§1, states = attractors).** Actor/material
+  states as attractors of guided flow with separatrix crossings — mission
+  gates pass today without it; no task names it. Scope when taken: one
+  state-law prototype (e.g. guard alert cycle) or an explicit rejection
+  with measured rationale, in the 9.2 style.
+- [ ] **10.3 ECRS → renderer input (§3 P7 second half).** rheo-geometry/
+  relations feed the CLI evidence pipeline and dzog-play reconstruction,
+  but rheo-dzog-render still consumes bundles, not ECRS output by data
+  flow; material-fit feeding is blocked with 9.3's prerequisite. Track
+  here so "orphan status ended" is not overstated.
+
+Also recorded as future consumer, not debt: per-pixel density raymarch
+product path (9.1c verdict, whitepaper P4).
+
 ## Phase 8 ledger (complete)
 
+| 8.69 | **AUDIT 2026-12-08. Plan-doc coverage of tasks.md.** Full read of `2026-12-07-v3-field-dynamics-plan.md` §0–§7 against this file: all P0–P7 phase gates, §5 falsifiers 1–6, §4 demo changes, and §6 risks (CFL active bricks, determinism via fixed-order tests + rebase epoch) map to landed/measured items. Three plan ideas had no task anywhere and are now recorded as 10.1 (sound flux projection), 10.2 (limit-cycle states), 10.3 (ECRS→renderer feed, partially true today: geometry/relations feed CLI + dzog-play reconstruction, not rheo-dzog-render). No Phase 9 item reopened; no render improvement in the plan doc was found uncaptured beyond these three |
 | 8.54 | **DONE 2026-12-07. Phase 9.8b extraction slice 5 (fire family).** `--fire` (72) + `--burn` (132) + `--heat` (192) moved verbatim to `diagnostics.rs`; clean build. `--fire` run-verified: exit 0, A/B mean |d| 17.04, p95 6.93 ms, out/demo3d_fire.png. Suites play 97. Next in the same round: windowed attract becomes a feature tour (glass/caustic, cloth target, terrace portal vignettes from scene constants) | next: showcase tour verification |
 | 8.68 | **DONE 2026-12-08 (showcase media). Frame-sequence capture + waterfall clip.** Windowed demo3d gains env-gated sequence capture (`DEMO3D_CAPTURE_DIR`/`_EVERY_MS`/`_START_MS`) reusing the readback path — frames to /tmp/opencode (throwaway), stitch per out/ convention. Waterfall tour clip encoded: out/623_waterfall_tour.mp4 (AV1 Main yuv420p 1280x720, AAC-LC stereo silent, 5.6 s, 575 KB): portal approach -> terrace fall+pool dwell -> pull-back. MP4 mid-frame extracted and inspected (tour travelling, fall visible through door). Suites play 98 | next: showcase polish as seen |
 | 8.67 | **DONE 2026-12-08 (post-Phase-9 showcase improvement). Waterfall fall now renders.** Root cause of the invisible sheet (8.62): fall and pool are two shells sharing one material index, and `matter_mesh` mints piece body from (material, component key) — both shells' single component is key 0, so fall and pool minted identical body/key and collided in the renderer's piece cache; the pool overwrote the fall though 874 triangles were emitted with correct bounds (proven by env-gated debug counts, since removed). Fix at the minting seam: pool pieces renumbered into their own body base at emission (two shells of one material are two bodies). Also: water material two_sided (a falling sheet is a two-sided boundary) and tuned transmission 0.45 / roughness 0.42 / brighter albedo for door readability. Evidence: `--waterfall` shot now shows the pale sheet over the pool through the door (was absent); windowed tour regains its 5th vignette (terrace three-quarter, screenshot in conversation: sheet rising from pool against terrace wall). Windowed ledger nominal with water (step p50 ~4.9, prepare ~1.4, upload ~2.1 ms). Suites play 98 render 205; `--cloth` identical | next: showcase polish as seen |
