@@ -41,7 +41,8 @@ No flag opens the windowed demo.
 Visual:  --film, --outdoor, --horizon, --look [--performance] [--native],
          --charts, --display, --taa, --material, --wear, --realism, --cannon-brick, --living, --legible
 Physics: --wood, --cloth [--heavy], --banner, --cannon, --wall, --breach,
-         --wind, --gust, --water-close, --waterfall, --soliton, --swarm, --rebase
+         --wind, --gust, --water-close, --waterfall, --soliton, --swarm, --rebase,
+         --glass-parity
 Field:   --fixture [--cut] [--fixture-reset], --emitters, --moment,
          --color-bleed, --corner[-gate], --thin-wall[-gi], --two-sided,
          --support, --debris, --holon, --partition, --sequence, --arrows,
@@ -291,6 +292,15 @@ pub fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d rebase: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--glass-parity") {
+        return match run_glass_parity() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d glass-parity: {error}");
                 ExitCode::from(1)
             }
         };
@@ -3517,6 +3527,94 @@ fn run_rebase() -> Result<(), String> {
     )
     .map_err(|error| format!("png: {error}"))?;
     println!("demo3d rebase: PASS (one epoch, world unchanged, frame bit-identical) -> out/614_rebase_epoch.png");
+    Ok(())
+}
+
+/// Phase 9.9 probe: deferred vs merged glassparity on the same prepared
+/// frame. Both paths share `glass_shade_for_hit`; this guards against one
+/// drifting (the deferred secondary shipped without glass until 8.36).
+/// Gate: ball-region pixels agree within the stated budget — a gross
+/// divergence (opaque vs refractive) shows up as thousands of ball pixels.
+fn run_glass_parity() -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    let (device, queue) = headless_device()?;
+    let (room, frame) = scene.prepare_room()?;
+    let render_settled = |renderer: &mut RoomRenderer| -> Result<Vec<u8>, String> {
+        let mut last = Vec::new();
+        for _ in 0..8 {
+            renderer.update_with_frame(&queue, &room, &frame.field)?;
+            last = render_image(&device, &queue, renderer, &room, 960, 540)?;
+        }
+        Ok(last)
+    };
+    let mut deferred = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let deferred_rgba = render_settled(&mut deferred)?;
+    let mut merged = new_renderer_full(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    merged.set_deferred(false)?;
+    let merged_rgba = render_settled(&mut merged)?;
+    if deferred_rgba.len() != merged_rgba.len() {
+        return Err("glass parity render size changed".to_string());
+    }
+    // Ball screen region at 960x540 from the default pose: generous box
+    // around the glass sphere; the gate counts only strongly differing px.
+    let (x0, y0, x1, y1) = (120usize, 120usize, 420usize, 330usize);
+    let (mut ball_diff, mut ball_max) = (0usize, 0i32);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let i = (y * 960 + x) * 4;
+            for c in 0..3 {
+                let d = (deferred_rgba[i + c] as i32 - merged_rgba[i + c] as i32).abs();
+                ball_max = ball_max.max(d);
+            }
+            let strong = (0..3).any(|c| {
+                (deferred_rgba[i + c] as i32 - merged_rgba[i + c] as i32).abs() > 16
+            });
+            if strong {
+                ball_diff += 1;
+            }
+        }
+    }
+    println!(
+        "demo3d glass-parity: ball-region strong-diff px {ball_diff} (box {} px) max delta {ball_max}",
+        (x1 - x0) * (y1 - y0)
+    );
+    std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+    image::save_buffer(
+        "out/619_glass_deferred.png",
+        &deferred_rgba,
+        960,
+        540,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    image::save_buffer(
+        "out/620_glass_merged.png",
+        &merged_rgba,
+        960,
+        540,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    if ball_diff > 1500 {
+        return Err(format!(
+            "glass paths diverge: {ball_diff} ball pixels differ strongly (budget 1500)"
+        ));
+    }
+    println!("demo3d glass-parity: PASS (deferred/merged glass agree in ball region) -> out/619_glass_deferred.png, out/620_glass_merged.png");
     Ok(())
 }
 

@@ -69,12 +69,10 @@ an item only with a measured evidence row appended to the Phase 8 ledger.
     probe has no gate and no caller); canonical probe outputs unchanged
     (spot-check `--cloth`/`--bot`/`--fixture`/`--soliton`/`--swarm`/`--rebase`),
     suites green.
-- [ ] **9.9 Deferred/merged glass parity guard**
+- [x] **9.9 Deferred/merged glass parity guard**
   Both paths now share `glass_shade_for_hit`, and the deferred secondary
   mirrors the observed-glass branch (8.36), but nothing compares them.
-  - [ ] 9.9a In `--e1` (or a `--glass` check): same scene through merged
-    (`set_deferred(false)`, full renderer) and deferred; ball-crop pixel diff
-    budget stated up front; record measured diff.
+  - [x] 9.9a `--glass-parity` probe: same prepared frame through deferred and merged renderers; ball-region strong-diff 2 px (max delta 22) — paths agree (out/619 deferred, out/620 merged).
 - [ ] **9.10 Publish `rheo-algebra` (BLOCKED on user)**
   Standalone repo (`../rheo-algebra`, dry-run passes) awaited `cargo login`.
   - [ ] 9.10a User runs `cargo login`; publish 0.2.0 to crates.io.
@@ -83,6 +81,7 @@ an item only with a measured evidence row appended to the Phase 8 ledger.
 
 ## Phase 8 ledger (complete)
 
+| 8.40 | **DONE 2026-12-07. Phase 9.9 glass parity guard.** New `--glass-parity` probe: same prepared frame rendered deferred (`new_renderer`) and merged (`new_renderer_full` + `set_deferred(false)`), ball-box strong-diff (>16) = 2 px of 63,000, max delta 22. Both paths share `glass_shade_for_hit` + observed-glass (8.36); guard catches future drift (pre-fix deferred ball was opaque: would read ~thousands of px). Stills out/619 (deferred) + out/620 (merged) | next: 9.4 swarm escorts in bot |
 | 8.39 | **DONE 2026-12-07. Phase 9.6 soliton interference/collision.** New gpe test `two_soliton_collision_preserves_packets_vs_linear`: two boosted relaxed packets head-on ([192,4,1] quasi-1D rig adapted from the 3D brick, ±0.6 boost, 1800 steps past crossing). Soliton (g=1): 2 density peaks re-emerge, peak retention 1.093. Linear control (g=0): 5 interference peaks, retention 0.546 (dispersed). Asserts: soliton peaks==2, retention>0.7 and >linear+0.15. Double-solution behavior evidenced at harness scale; 3D brick two-packet is the same measurement at 8x cost (deferred, not needed for the verdict) | next: 9.9 glass parity, 9.4 swarm escorts |
 | 8.38 | **DONE 2026-12-07. Phase 9.5 caps: MAX_SPHERES 32 -> 128.** Sphere buffer is 96 B/sphere (12 KB at cap), loops bound by scene count not cap; raising costs nothing measurable (`--bench` GPU p95 15.09 ms <= 16.7 gate, streamed avg in family). New validation test: 40 spheres OK, 129 errors by name. Other caps unchanged (panels 128, capsules 1024, portals 8, charts 16) — no scene hits them; revisit only with a scene that does | next: 9.6 interference, 9.9 glass parity |
 | 8.37 | **DONE 2026-12-07. Phase 9.7 falsifier #5 scale bench.** New `field_step_cost_scales_to_1p5m_cells` test (rheo-dzog gpe): dense RK4 step 18,432 cells 6.33 ms (344 ns/cell), 147,456 cells 44.6 ms (302 ns/cell), 1,179,648 cells 179 ms (152 ns/cell), 1,520,875 cells 217 ms (142 ns/cell) — linear (asserted <2x cell ratio per tier). Verdict: falsifier #5 TRIGGERS for dense CPU stepping at 1.5M cells (217 ms/step); product architecture already mitigates by stepping only active bricks near actors (arrow brick 18k cells). GPU brick remains the path if density at scale is ever needed (9.1 territory), not built here | next: 9.5 caps, 9.6 interference, 9.9 glass parity |
