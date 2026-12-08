@@ -137,6 +137,15 @@ product path (9.1c verdict, whitepaper P4).
   absolutely, retiring camera-height gauge guesses). Weights are
   research-licensed: scaffolding for evaluation/distillation, not a
   shipped dependency.
+  Decision order (brainstorming 2026-12-08, generator-carrier-speed):
+  (1) mesh carrier — TSDF iso-surface triangles as `evidence/mesh`
+  section → ObservedGeometry via existing BVH trace (per-triangle
+  albedo, normal.w=-1 bypasses material slots); falsifier: holdout
+  MAE < 60 vs panels' 72.21. (2) TSDF section recorded in-bundle as
+  the evolved field's canonical form; in-shader march gated on (1)
+  plateauing. (3) Digest-keyed stage caching (theme/exposure) for
+  5–10x iteration. Capture density remains the unpriced variable
+  behind all three.
 
 - [ ] **10.8 Tech-demo showcase of the book's insight (assessment
   2026-12-08, ledger 8.73).** Verdict: dzog already embodies the
@@ -189,6 +198,7 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
 ## Phase 8 ledger (complete)
 
 | 8.82 | **MEASURED 2026-12-08. Generality tests: Doom fails honestly, river passes pipeline.** dzog-gen on sources/doom_gameplay_raw.webm: COLMAP init fails without mask (HUD/weapon zero-parallax features); with --mask-bottom 0.38 + hfov 90 (my hardcoded 62° prior was wrong — now a flag, default 90) it registers only 2/117 (pure-rotation mouse-look starves tracks) — new honesty guard refuses bundles below 50% registration instead of writing empty worlds with absurd gauges (measured 2571 m/unit pre-guard). Portrait fix: sfm extract now preserves source aspect (scale=-2) instead of forcing 16:9 (river squashed scored 43/84; native aspect 84/84). film-river.mp4: 84/84 registered, gauge 1.06, bundle playable — but 9 planes cannot hold a mossy canyon (pose still shown in conversation: slabs + one textured panel vs the source gorge). Organic terrain is the plane-projection wall, again indicting TSDF/surfel-direct extraction as the next step |
+| 8.87 | **MEASURED 2026-12-08. Pages neutral (72.67); carrier/speed brainstorming held.** Observed-page bake on top-12 panels (dense support buffer, skip-box-occlusion: bake 290s-timeout → ~6s) gated **72.67** vs dense-trimmed 72.21 — appearance bake is not the bottleneck; geometry coverage is. Session doc `docs/brainstorming/2026-12-08-generator-carrier-speed.md`: decision = mesh carrier first (rides existing ObservedGeometry BVH trace; per-triangle albedo with normal.w=-1 needs no material slot), TSDF section recorded beside it, digest-keyed stage caching for speed. Falsifier: mesh bundle ≥65 MAE → appearance/capture indicted, carrier deferred. Panel_pages pack path sanitization fixed (same '/'→'__' bug as seed_build) |
 | 8.86 | **MEASURED 2026-12-08. Greedy-box extraction loses (102.8); exposure vectorized.** Greedy axis-boxes from evolved occupancy (480 rects → plane primitives, --skip-exposure caveat noted): holdout MAE **102.81** vs dense-trimmed seg1 72.21 — recorded loser (axis slabs include interior volume spans; chaos visible in gate frame). seed_build exposure accumulation vectorized (bincount; was per-panel full-image masks) + stage timing prints in seed_build/dzog-gen; greedy build with skip-exposure 2m29s. Remaining appearance hypothesis: filmrun profile bakes no observed pages (film.json does) — panels render fitted-flat; pages step is the next gate candidate |
 | 8.85 | **MEASURED 2026-12-08. Patch-level dense trimming wins (72.21); pipeline hygiene.** Threading dense_points into plane_patches (not just the shell bound): dense-trimmed seg1 bundle holdout MAE **72.21** vs sparse-trimmed 80.20 — panels now fill from the field's own support. MAX_PANELS 512→1024 (670 panels measured; 64KB bind limit is the ceiling, raised from 512). seed_build work-dir cleanup on success (tmpfs hit 100% from accumulated ~1GB/run dirs — caused stalls; also /tmp/opencode pruned >12h files). dzog-gen stage timing ledger + RANSAC subsample scoring landed same round |
 | 8.84 | **MEASURED 2026-12-08. Dense trimming loses (85.3 vs 80.2); Clifford fork linked.** Dense-support panel trimming (fused-field points in from-evidence, seg1 primitives) gated **85.26** vs sparse-trimmed sign-fixed seg1 **80.20** — dense rectangles span gaps with fabricated surface, worse than honest void. Recorded loser; dzog-gen does not enable dense_points by default (capability remains opt-in in from-evidence/seed_build). Also: rheo-algebra now links the local Clifford fork (~/github/clifford) via workspace [patch.crates-io] in both repos (reference backend builds+tests green against fork; published crate unaffected). Upright in dzog-gen rewritten on PGA motors (rotor sandwich, unit-tested conventions) |

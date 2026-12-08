@@ -86,6 +86,15 @@ def main() -> None:
     reflectance = set()
     if "--reflectance" in sys.argv:
         reflectance = {int(v) for v in sys.argv[sys.argv.index("--reflectance") + 1].split(",") if v}
+    # Dense support (--dense-points <f32 xyz evidence units>): the fused
+    # field joins the occlusion support, and --skip-box-occlusion then
+    # replaces the O(panels) slab loop (the bake's dominant cost at
+    # hundreds of panels) with the per-camera support depth buffer.
+    dense_points = None
+    if "--dense-points" in sys.argv:
+        raw = np.fromfile(sys.argv[sys.argv.index("--dense-points") + 1], dtype="<f4")
+        dense_points = raw.reshape(-1, 3).astype(float)
+    skip_box_occlusion = "--skip-box-occlusion" in sys.argv
     work = out.parent / (out.stem + "_pages")
     if work.exists():
         shutil.rmtree(work)
@@ -125,6 +134,8 @@ def main() -> None:
     # a foreground actor is not a box, and baking its pixels into the wall is the
     # measured cause of a salmon slab that sweeps as the camera moves.
     support = np.array([q["xyz"] for q in evidence.get("points", [])], float)
+    if dense_points is not None and len(dense_points):
+        support = np.vstack([support, dense_points]) if len(support) else dense_points
     if len(support):
         support = scale * (support @ rotation.T) - scale * origin
     else:
@@ -243,12 +254,13 @@ def main() -> None:
                 occ_v = np.clip((v / step).astype(int), 0, bh - 1)
                 nearest = buffer_[occ_v, occ_u]
                 visible &= ~(nearest < safe - 0.08)
-            for other, (olo, ohi) in enumerate(boxes):
-                if other == index:
-                    continue
-                enter, exit_ = slab_enter(position, direction, olo, ohi)
-                blocks = (enter > 1e-3) & (enter < safe - 0.05) & (exit_ > enter)
-                visible &= ~blocks
+            if not skip_box_occlusion:
+                for other, (olo, ohi) in enumerate(boxes):
+                    if other == index:
+                        continue
+                    enter, exit_ = slab_enter(position, direction, olo, ohi)
+                    blocks = (enter > 1e-3) & (enter < safe - 0.05) & (exit_ > enter)
+                    visible &= ~blocks
             if visible.sum() < 16:
                 continue
             ui = np.clip(np.round(u).astype(int), 0, width_px - 1)
@@ -326,8 +338,10 @@ def main() -> None:
     manifest = work / "manifest.json"
     spec = []
     for section in json.loads(manifest.read_text())["sections"]:
+        # Unpack sanitizes '/' -> '__' in filenames (seed_build fixed the
+        # same bug there; keep both packers consistent).
         spec += ["--section",
-                 f"{section['name']}={section['role']}={work / 'sections' / (section['name'] + '.bin')}"]
+                 f"{section['name']}={section['role']}={work / 'sections' / (section['name'].replace('/', '__') + '.bin')}"]
     subprocess.run([RHEO, "bundle", "pack", "--manifest", str(manifest), "--seed", *spec,
                     "--out", str(out)], check=True, capture_output=True)
     print(f"pages -> {out}")
