@@ -966,4 +966,44 @@ mod tests {
         config.dt = config.stable_dt() * 2.0;
         assert!(config.validate().is_err());
     }
+
+    /// Falsifier #5 scale probe (Phase 9.7): dense RK4 step cost vs grid
+    /// size, measured on CPU. The product path steps only active bricks
+    /// near actors, so a dense field is the per-cell ceiling; cost must
+    /// scale linearly (no hidden superlinear term) up to ~1.5M cells.
+    #[test]
+    fn field_step_cost_scales_to_1p5m_cells() {
+        let mut previous: Option<(usize, f64)> = None;
+        for dims in [[32, 24, 24], [64, 48, 48], [128, 96, 96], [115, 115, 115]] {
+            let config = GpeConfig::new(dims, [0.5, 0.5, 0.5], 0.02, 1.0).unwrap();
+            let mut field = GpeField::new(config).unwrap();
+            let center = [
+                dims[0] as f32 * 0.5,
+                dims[1] as f32 * 0.5,
+                dims[2] as f32 * 0.5,
+            ];
+            field.gaussian(center, 2.0, 0.5);
+            let mut integrator = GpeIntegrator::new(field.len());
+            let reps = 5;
+            let started = std::time::Instant::now();
+            for _ in 0..reps {
+                integrator.step(&mut field).unwrap();
+            }
+            let per_step = started.elapsed().as_secs_f64() * 1000.0 / reps as f64;
+            let cells = field.len();
+            println!("field step: {cells} cells {per_step:.2} ms ({:.1} ns/cell)", per_step * 1.0e6 / cells as f64);
+            if let Some((prev_cells, prev_ms)) = previous {
+                let ratio = per_step / prev_ms;
+                let cells_ratio = cells as f64 / prev_cells as f64;
+                assert!(
+                    ratio < cells_ratio * 2.0,
+                    "superlinear step cost: {prev_cells} cells {prev_ms:.2} ms -> {cells} cells {per_step:.2} ms"
+                );
+            }
+            previous = Some((cells, per_step));
+            if cells >= 1_500_000 {
+                break;
+            }
+        }
+    }
 }
