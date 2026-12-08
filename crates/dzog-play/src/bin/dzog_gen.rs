@@ -237,6 +237,10 @@ fn real_main() -> Result<(), String> {
             &[repo.join("scripts/dp2_depth_all.py").to_string_lossy().into_owned(), work.to_string_lossy().into_owned()],
             &repo,
         )?;
+        // Capture observability gate: dense depth must agree (up to the
+        // median gauge ratio) with sparse SfM projections before the
+        // field is segmented into primitives.
+        depth_agreement(&evidence, &work)?;
         run_logged(
             &python,
             &[
@@ -557,6 +561,261 @@ fn project_uv(evidence: &Evidence, point_index: usize) -> Option<(usize, [f32; 2
     ))
 }
 
+/// Depth-agreement observability gate for the --dense path.
+///
+/// For every 6th fit camera, project the sparse points it observed into
+/// its dense depth map (native resolution, meters) and collect
+/// `sampled_depth / pc_z` (pc_z in evidence units). The median absorbs
+/// the meters-per-unit gauge; the spread does not. Prints the relative
+/// IQR, warns above 0.35, and refuses above 1.5 (calibration: film-run
+/// 0.168 good, river 1.173 murky but shippable).
+fn depth_agreement(evidence: &Evidence, work: &Path) -> Result<(), String> {
+    use std::collections::HashMap;
+
+    let Some(k) = evidence.intrinsics else {
+        eprintln!("dzog-gen: warning: depth agreement skipped (no intrinsics)");
+        return Ok(());
+    };
+    let selected: Vec<&rheo_evidence::CameraPose> = evidence
+        .cameras
+        .iter()
+        .filter(|c| c.split == rheo_evidence::Split::Fit)
+        .step_by(6)
+        .collect();
+    if selected.is_empty() {
+        eprintln!("dzog-gen: warning: depth agreement skipped (no fit cameras)");
+        return Ok(());
+    }
+    // Points observed by each selected camera (one pass over tracks).
+    let cam_index: HashMap<&str, usize> = selected
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (c.name.as_str(), i))
+        .collect();
+    let mut observed: Vec<Vec<usize>> = vec![Vec::new(); selected.len()];
+    for (point_index, point) in evidence.points.iter().enumerate() {
+        for observation in &point.observations {
+            if let Some(&camera_index) = cam_index.get(observation.camera.as_str()) {
+                observed[camera_index].push(point_index);
+            }
+        }
+    }
+
+    let mut ratios: Vec<f32> = Vec::new();
+    for (camera_index, cam) in selected.iter().enumerate() {
+        let stem = cam.name.rsplit_once('.').map_or(cam.name.as_str(), |(s, _)| s);
+        let depth_path = work.join("dp2_depth").join(format!("{stem}.npy"));
+        let depth = match read_depth_npy(&depth_path) {
+            Ok(depth) => depth,
+            Err(error) => {
+                eprintln!("dzog-gen: warning: depth agreement skipping {}: {error}", depth_path.display());
+                continue;
+            }
+        };
+        let rotor = quat_to_rotor(cam.quaternion);
+        for &point_index in &observed[camera_index] {
+            let point = &evidence.points[point_index];
+            let rel = sub3(point.xyz, cam.center);
+            let pc = mv_point(&rotor.sandwich(&point_mv(rel)));
+            if !(pc[2].is_finite() && pc[2] > 1.0e-9) {
+                continue;
+            }
+            let u = pc[0] / pc[2] * k.fx + k.cx;
+            let v = pc[1] / pc[2] * k.fy + k.cy;
+            // Evidence intrinsics are at the frame size; rescale into
+            // the depth map's native resolution before sampling.
+            let iu = (u * depth.width as f32 / k.width.max(1) as f32).round();
+            let iv = (v * depth.height as f32 / k.height.max(1) as f32).round();
+            if iu < 0.0 || iv < 0.0 || iu >= depth.width as f32 || iv >= depth.height as f32 {
+                continue;
+            }
+            let index = (iv as usize * depth.width + iu as usize) * depth.channels;
+            let Some(sampled) = depth.data.get(index).copied() else {
+                continue;
+            };
+            if sampled.is_finite() && sampled > 0.0 {
+                let ratio = sampled / pc[2];
+                if ratio.is_finite() && ratio > 0.0 {
+                    ratios.push(ratio);
+                }
+            }
+        }
+    }
+
+    if ratios.is_empty() {
+        eprintln!("dzog-gen: warning: depth agreement skipped (n=0 usable samples)");
+        return Ok(());
+    }
+    ratios.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let median = quantile(&ratios, 0.5);
+    let rel_iqr = (quantile(&ratios, 0.75) - quantile(&ratios, 0.25)) / median;
+    eprintln!("dzog-gen: depth agreement relIQR {:.3} (n={})", rel_iqr, ratios.len());
+    if rel_iqr > 1.5 {
+        return Err(format!(
+            "depth agreement relIQR {rel_iqr:.3} > 1.5 (n={}): dense depth and sparse poses disagree — refusing --dense, recapture with more parallax/overlap",
+            ratios.len()
+        ));
+    }
+    if rel_iqr > 0.35 {
+        eprintln!("dzog-gen: warning: depth agreement relIQR {rel_iqr:.3} > 0.35 (murky capture)");
+    }
+    Ok(())
+}
+
+struct DepthMap {
+    width: usize,
+    height: usize,
+    channels: usize,
+    data: Vec<f32>,
+}
+
+fn read_depth_npy(path: &Path) -> Result<DepthMap, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("{e}"))?;
+    parse_depth_npy(&bytes, path)
+}
+
+/// Minimal .npy reader for dense depth: little-endian float16/float32,
+/// C-order, shape taken from the header's `shape` tuple (never from
+/// digits elsewhere in the header).
+fn parse_depth_npy(bytes: &[u8], path: &Path) -> Result<DepthMap, String> {
+    let where_ = path.display();
+    if bytes.len() < 10 || &bytes[0..6] != b"\x93NUMPY" {
+        return Err(format!("{where_}: not an .npy file"));
+    }
+    let (header_len, data_start) = match bytes[6] {
+        1 => (
+            u16::from_le_bytes([bytes[8], bytes[9]]) as usize,
+            10,
+        ),
+        2 | 3 => {
+            if bytes.len() < 12 {
+                return Err(format!("{where_}: truncated .npy header"));
+            }
+            (
+                u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize,
+                12,
+            )
+        }
+        version => return Err(format!("{where_}: unsupported .npy version {version}")),
+    };
+    let data_offset = data_start + header_len;
+    if data_offset > bytes.len() {
+        return Err(format!("{where_}: truncated .npy header"));
+    }
+    let header = String::from_utf8_lossy(&bytes[data_start..data_offset]);
+    if header_value(&header, "fortran_order") == Some("True") {
+        return Err(format!("{where_}: Fortran-order .npy unsupported"));
+    }
+    let descr = header_value(&header, "descr")
+        .ok_or_else(|| format!("{where_}: .npy header has no descr"))?;
+    let element_bytes = match descr {
+        "<f2" => 2usize,
+        "<f4" => 4usize,
+        other => return Err(format!("{where_}: unsupported depth dtype {other:?}")),
+    };
+    let shape: Vec<usize> = {
+        let start = header
+            .find("'shape'")
+            .ok_or_else(|| format!("{where_}: .npy header has no shape"))?;
+        let rest = &header[start + "'shape'".len()..];
+        let open = rest.find('(').ok_or_else(|| format!("{where_}: malformed shape"))?;
+        let close = rest[open..]
+            .find(')')
+            .ok_or_else(|| format!("{where_}: malformed shape"))?
+            + open;
+        rest[open + 1..close]
+            .split(',')
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .map(|part| {
+                part.parse::<usize>()
+                    .map_err(|_| format!("{where_}: malformed shape dimension {part:?}"))
+            })
+            .collect::<Result<Vec<usize>, String>>()?
+    };
+    let (height, width, channels) = match shape.as_slice() {
+        [height, width] => (*height, *width, 1usize),
+        [height, width, channels] => (*height, *width, *channels),
+        _ => return Err(format!("{where_}: unsupported depth shape {shape:?}")),
+    };
+    if height == 0 || width == 0 || channels == 0 {
+        return Err(format!("{where_}: empty depth shape {shape:?}"));
+    }
+    let count = height
+        .checked_mul(width)
+        .and_then(|n| n.checked_mul(channels))
+        .ok_or_else(|| format!("{where_}: depth shape overflow"))?;
+    let data = &bytes[data_offset..];
+    if data.len() < count * element_bytes {
+        return Err(format!("{where_}: truncated depth data"));
+    }
+    let mut values = Vec::with_capacity(count);
+    if element_bytes == 2 {
+        for chunk in data[..count * 2].chunks_exact(2) {
+            values.push(half_to_f32(u16::from_le_bytes([chunk[0], chunk[1]])));
+        }
+    } else {
+        for chunk in data[..count * 4].chunks_exact(4) {
+            values.push(f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+        }
+    }
+    Ok(DepthMap {
+        width,
+        height,
+        channels,
+        data: values,
+    })
+}
+
+/// Value after `'key':` in an .npy header dict — quoted if the value is
+/// a string, otherwise up to the next comma, trimmed.
+fn header_value<'a>(header: &'a str, key: &str) -> Option<&'a str> {
+    let pattern = format!("'{key}'");
+    let start = header.find(&pattern)? + pattern.len();
+    let rest = &header[start..];
+    let rest = &rest[rest.find(':')? + 1..];
+    let rest = rest.trim_start();
+    if let Some(quoted) = rest.strip_prefix('\'') {
+        quoted.find('\'').map(|end| &quoted[..end])
+    } else {
+        rest.split(',').next().map(str::trim)
+    }
+}
+
+fn half_to_f32(half: u16) -> f32 {
+    let sign = ((half >> 15) & 1) as u32;
+    let exponent = ((half >> 10) & 0x1f) as i32;
+    let fraction = (half & 0x03ff) as u32;
+    let bits = if exponent == 0 {
+        if fraction == 0 {
+            sign << 31
+        } else {
+            // Half subnormal: normalize the fraction into f32 range.
+            let mut fraction = fraction;
+            let mut exponent = -14i32;
+            while fraction & 0x0400 == 0 {
+                fraction <<= 1;
+                exponent -= 1;
+            }
+            (sign << 31) | (((exponent + 127) as u32) << 23) | ((fraction & 0x03ff) << 13)
+        }
+    } else if exponent == 31 {
+        (sign << 31) | 0x7f80_0000 | (fraction << 13)
+    } else {
+        (sign << 31) | (((exponent - 15 + 127) as u32) << 23) | (fraction << 13)
+    };
+    f32::from_bits(bits)
+}
+
+fn quantile(sorted: &[f32], q: f32) -> f32 {
+    let last = sorted.len().saturating_sub(1) as f32;
+    let position = (q * last).clamp(0.0, last);
+    let lower = position.floor() as usize;
+    let upper = position.ceil() as usize;
+    let fraction = position - lower as f32;
+    sorted[lower] * (1.0 - fraction) + sorted[upper] * fraction
+}
+
 #[allow(dead_code)]
 fn _path_unused(p: &Path) -> bool {
     p.exists()
@@ -578,6 +837,35 @@ mod motor_tests {
         assert!(near(oz[0], 0.0) && near(oz[1], 0.0) && near(oz[2], 1.0), "z->{oz:?}");
         // Roundtrip: embedding is invertible.
         assert_eq!(mv_point(&point_mv([1.5, -2.0, 3.25])), [1.5, -2.0, 3.25]);
+    }
+
+    #[test]
+    fn half_to_f32_values() {
+        assert_eq!(half_to_f32(0x3c00), 1.0);
+        assert_eq!(half_to_f32(0xc000), -2.0);
+        assert_eq!(half_to_f32(0x0000), 0.0);
+        assert_eq!(half_to_f32(0x0001), f32::powi(2.0, -24));
+        assert!(half_to_f32(0x7c00).is_infinite());
+        assert!((half_to_f32(0x3555) - 1.0 / 3.0).abs() < 1.0e-3);
+    }
+
+    #[test]
+    fn npy_depth_shape_and_f16() {
+        // Header digits in descr ('<f2') must not leak into the shape.
+        let mut header = "{'descr': '<f2', 'fortran_order': False, 'shape': (2, 3), }".to_string();
+        while (10 + header.len() + 1) % 64 != 0 {
+            header.push(' ');
+        }
+        header.push('\n');
+        let mut bytes = b"\x93NUMPY\x01\x00".to_vec();
+        bytes.extend((header.len() as u16).to_le_bytes());
+        bytes.extend(header.as_bytes());
+        for value in [0x3c00u16, 0x4000, 0x4200, 0x4400, 0x4500, 0x4600] {
+            bytes.extend(value.to_le_bytes());
+        }
+        let depth = parse_depth_npy(&bytes, Path::new("test.npy")).expect("parse");
+        assert_eq!((depth.height, depth.width, depth.channels), (2, 3, 1));
+        assert_eq!(depth.data, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
     }
 
     #[test]

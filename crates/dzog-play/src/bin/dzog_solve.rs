@@ -190,7 +190,11 @@ fn load_depth(path: &Path) -> Result<(usize, usize, Vec<f32>), String> {
         other => return Err(format!("npy version {other}")),
     };
     let hdr = String::from_utf8_lossy(&raw[hdr_off..data_off]).to_string();
-    let nums: Vec<usize> = hdr
+    // Shape from the 'shape' tuple only (descr digits polluted the old
+    // parse: float16 files read as h=2 garbage, silently killing the
+    // depth term in every Rust evolution — measured 2026-12-08).
+    let shape_at = hdr.find("shape").ok_or("npy: no shape")?;
+    let nums: Vec<usize> = hdr[shape_at..]
         .split(|c: char| !c.is_ascii_digit())
         .filter(|s| !s.is_empty())
         .filter_map(|s| s.parse().ok())
@@ -199,10 +203,41 @@ fn load_depth(path: &Path) -> Result<(usize, usize, Vec<f32>), String> {
         return Err(format!("{}: bad shape {hdr}", path.display()));
     }
     let (h, w) = (nums[0], nums[1]);
-    let data: Vec<f32> = raw[data_off..]
-        .chunks_exact(4)
-        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-        .collect();
+    let half_to_f32 = |bits: u16| -> f32 {
+        let sign = ((bits >> 15) & 1) as u32;
+        let exp = ((bits >> 10) & 0x1f) as i32;
+        let frac = (bits & 0x3ff) as u32;
+        let fbits = if exp == 0 {
+            if frac == 0 {
+                sign << 31
+            } else {
+                // subnormal: normalize
+                let mut e = -14i32;
+                let mut f = frac;
+                while f & 0x400 == 0 {
+                    f <<= 1;
+                    e -= 1;
+                }
+                (sign << 31) | (((e + 127) as u32) << 23) | ((f & 0x3ff) << 13)
+            }
+        } else if exp == 31 {
+            (sign << 31) | (0xff << 23) | (frac << 13)
+        } else {
+            (sign << 31) | (((exp - 15 + 127) as u32) << 23) | (frac << 13)
+        };
+        f32::from_bits(fbits)
+    };
+    let data: Vec<f32> = if hdr.contains("<f2") {
+        raw[data_off..]
+            .chunks_exact(2)
+            .map(|c| half_to_f32(u16::from_le_bytes([c[0], c[1]])))
+            .collect()
+    } else {
+        raw[data_off..]
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .collect()
+    };
     if data.len() < h * w {
         return Err(format!("{}: truncated", path.display()));
     }
