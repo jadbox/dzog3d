@@ -23,6 +23,37 @@ use rheo_dzog_render::room::{
     TerrainLayer,
 };
 
+/// Showcase realism switches (env-gated A/B; unset = product defaults,
+/// gates untouched): sky-emitter light through portals and relief-
+/// perturbed metallic reflections, plus exposure. Cached on first read.
+/// Tri-state env flag: unset → product default, "0" → off, anything
+/// else → on. (Presence-only reads would force the field off whenever
+/// the env is absent, silently overriding flipped defaults.)
+fn demo_flag(name: &'static str, default: bool) -> bool {
+    use std::sync::OnceLock;
+    static SKY: OnceLock<bool> = OnceLock::new();
+    static RELIEF: OnceLock<bool> = OnceLock::new();
+    let read = |name: &str| match std::env::var(name) {
+        Ok(v) => v != "0",
+        Err(_) => default,
+    };
+    match name {
+        "DEMO3D_SKY_EMITTER" => *SKY.get_or_init(|| read(name)),
+        "DEMO3D_RELIEF_REFLECTIONS" => *RELIEF.get_or_init(|| read(name)),
+        _ => read(name),
+    }
+}
+
+fn demo_exposure() -> Option<f32> {
+    use std::sync::OnceLock;
+    static EXPOSURE: OnceLock<Option<f32>> = OnceLock::new();
+    *EXPOSURE.get_or_init(|| {
+        std::env::var("DEMO3D_EXPOSURE")
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok())
+    })
+}
+
 pub const ROOM_MIN: [f32; 3] = [-8.0, 0.0, -2.0];
 pub const ROOM_MAX: [f32; 3] = [8.0, 5.0, 24.0];
 pub const SIDE_MIN: [f32; 3] = [-8.0, 0.0, 20.0];
@@ -2802,6 +2833,12 @@ impl Scene {
                 },
                 chart_gi: !self.performance,
                 apertures: Vec::new(),
+                sky_emitter: demo_flag("DEMO3D_SKY_EMITTER", false),
+                relief_reflections: demo_flag(
+                    "DEMO3D_RELIEF_REFLECTIONS",
+                    RoomOptions::default().relief_reflections,
+                ),
+                exposure: demo_exposure().unwrap_or(RoomOptions::default().exposure),
                 ..RoomOptions::default()
             },
             spheres: self.spheres.clone(),

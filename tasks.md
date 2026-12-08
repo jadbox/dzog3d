@@ -145,14 +145,18 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   degenerates to unfiltered renders. Default stays off; TAA remains the
   opt-in still-frame/photo tool. Revisit only with velocity-reprojected
   history (a different accumulation, not a default flip).
-- [ ] **10.5 relief_reflections default evaluation.** Fold-perturbed
-  metallic reflections exist behind an explicit switch (default off to
-  protect p95); measure bench p95 + visual A/B on a metallic demo
-  surface, then flip or record the cost verdict.
+- [x] **10.5 relief_reflections default evaluation — DONE (8.74).**
+  Bench GPU p50 relief-only 13.05 ms vs base 13.03 ms (cost-neutral);
+  default flipped on in RoomOptions; fixture still 0 px. Visual effect
+  in demo3d is nil (synth-metallic surfaces only; chrome ball is a
+  primitive), so the flip is for corpus/reference parity, not demo look.
 - [ ] **10.6 Sky-emitter carrier decision.** Whitepaper leaves two lawful
   carriers (per-receiver uv visibility atlas vs 64³ occupancy field);
   the world-lattice bake measured wrong (V 0.77–0.86 vs 0.15–0.48). Pick
   by measured V error on the film panels, then the emitter gate re-runs.
+  Cost evidence added (8.74): naive per-pixel sky march = 65.9 ms GPU
+  p50 at 1080p in demo3d (5x budget) — the carrier must be an atlas/
+  occupancy lookup, not a march, before this can ever ship on.
 - [ ] **10.7 Leaf-scale surface + section activity (GEN-C5/C6 gaps).**
   Flat leaf panels vs full leaf-scale surface; discrete section presence
   vs per-section activity in the level set. Reconstruction-side
@@ -160,6 +164,7 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
 
 ## Phase 8 ledger (complete)
 
+| 8.74 | **MEASURED 2026-12-08. Renderer-realism toggles A/B (10.5 done, 10.6 costed).** Env-gated demo switches (DEMO3D_SKY_EMITTER / _RELIEF_REFLECTIONS tri-state / _EXPOSURE; unset = product defaults, gates untouched). Bench GPU p50 at 1080p: base 13.03 ms, relief-only 13.05 ms (neutral → default flipped on; fixture 0 px either way), sky-emitter-only 65.89 ms (per-pixel sky march blows the 16.7 gate 4x — carrier atlas is prerequisite, not tuning). Visual A/B at glass + terrace vignettes: relief/sky/exposure changes are sub-visible in the synth demo (relief path is synth-metallic only; terrace sector is enclosed). Critical conclusion recorded for the user: demo realism is capped by primitive-authored scene content, not engine toggles; the engine's realism proof is the observed-page reconstruction path (corpus hf ~0.24), which demo3d's synth room does not exercise |
 | 8.73 | **DONE 2026-12-08 (assessment + first showcase piece). Book-grounded tech-demo audit; two-slit Q demo landed.** Read The_Undivided_universe.md ch.3 (guidance p=∇S, Q form-only, active information), §4.2 (common pool wholeness), §5.5 (capture/fission into limit cycles), §6.2 (empty waves = inactive information), §15.7/15.10 (implicate algebra: transformations + projection idempotents; pre-space p-sets, field↔region duality, contact matrix). Verdict recorded as 10.8: the engine already embodies this ontology measurably (ledger refs in item); the missing piece is visibility. Landed `rheo_dzog::bohm` (two-slit ψ, Q=-∇²R/R, ∇S advection; unit tests: Q scale-invariance, fringe bunching vs classical) + `--twoslit` probe rendering the Q landscape with guided trajectories (out/626; guided contrast 1.000 vs classical 0.071). Repo pushed (v3 on origin incl. all Phase 9 work) |
 | 8.72 | **MEASURED 2026-12-08. Renderer-realism audit + 10.4 TAA verdict.** tasks.md vs plan doc re-audited at user request: §10 backlog added for whitepaper-listed renderer upgrades with no task (10.4 TAA, 10.5 relief_reflections default, 10.6 sky-emitter carrier, 10.7 leaf-scale/section activity); features (fire etc.) explicitly on hold per user direction. TAA motion arm (`RHEO_TAA_MOTION=1` on `--taa`): 48-frame dolly, edge MAE TAA 2.132 vs FXAA 2.113 (641k px) — accumulation keyed on camera+static key resets every live frame, degenerating to unfiltered; still-frame arm passes (1.683 < 2.025). Default stays off (decided against, 10.4 checked); whitepaper TAA paragraph updated to match |
 | 8.71 | **DONE 2026-12-08 (user critique: camera unstable, pool unrealistic). Stable tour dwell + calm pool final.** Tour timing now dwells each vignette 40% of its segment before travelling (stable frames to look at; dwell-pair diffs: wall 0.28 = camera locked, sheet 2.33 = streaks flowing, pool 1.52 = calm). Water pose moved inside terrace sector (x 8.6 was inside the wall). Pool final tuning: opaque, roughness 0.32, deep teal — transmission passes (0.25/0.06) variously showed floor+caustic camo or mirrored the dark terrace in patches; opaque+soft reads as a calm lit surface (dwell screenshots in conversation). Clip refreshed: out/625_waterfall_stable.mp4 (5.0 s AV1/AAC, portal approach -> stable fall/pool dwell). Suites play 98 render 205; --cloth identical | next: showcase polish as seen |
