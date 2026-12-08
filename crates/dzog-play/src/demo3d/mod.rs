@@ -2909,6 +2909,11 @@ fn run_escorts() -> Result<(), String> {
 /// diff inside the density mask — the shading-parity number the wiring
 /// decision (9.1c) turns on. Still: out/622_density_trace.png.
 fn run_density() -> Result<(), String> {
+    // CPU cloth emission: the A/B replaces CPU cloth pieces with density
+    // proxy pieces in the prepared frame (GPU expansion is identical by
+    // the 8.28 budget, but its pieces never materialize host-side).
+    // SAFETY: probe is single-threaded at this point; env restored by process exit.
+    unsafe { std::env::set_var("RHEO_CLOTH_GPU", "0") };
     let mut scene = Scene::new()?;
     scene.cloth_shot();
     for _ in 0..60 {
@@ -2925,7 +2930,7 @@ fn run_density() -> Result<(), String> {
         SCATTER_DIMS,
         LOCAL_SCATTER_DIMS,
     )?;
-    let (room, frame) = scene.prepare_room()?;
+    let (room, mut frame) = scene.prepare_room()?;
     renderer.update_with_frame(&queue, &room, &frame.field)?;
     let mut reference = Vec::new();
     for _ in 0..8 {
@@ -3080,27 +3085,117 @@ fn run_density() -> Result<(), String> {
     let gpu_normals = read_vec4(&normals_buf, nx * ny * 4);
     let gpu_uvform = read_vec4(&uvform_buf, nx * ny * 4);
     let mask: Vec<u32> = mask_bits.iter().map(|v| v.to_bits()).collect();
-    // Lambert-shade the density image and composite over the reference.
-    let light_dir = {
-        // Toward a key light in front of the cloth (camera side, above).
-        let l = [-0.2f32, 0.6, -0.75];
-        let len = (l[0] * l[0] + l[1] * l[1] + l[2] * l[2]).sqrt();
-        [l[0] / len, l[1] / len, l[2] / len]
+    // In-renderer A/B (9.1c wiring verdict): replace the cloth dynamic
+    // pieces in the prepared frame with proxy quads carrying the traced
+    // density data (densest cell per column, GPU-traced normal/uv/form),
+    // then render through the identical pipeline — synth material,
+    // lights, GI, shadows, tonemap all shared by construction. The only
+    // differences left are representational: grid quantization (96x72x8),
+    // cell-constant uv/normal/form, max-projection along world z, and
+    // held-sheet scope (rho=0 debris excluded, as in the splat).
+    let cloth_albedo = cloth.material.albedo;
+    let is_cloth_tri = |tri: &rheo_dzog_render::room::ObservedTriangle| {
+        tri.albedo[0] == cloth_albedo[0]
+            && tri.albedo[1] == cloth_albedo[1]
+            && tri.albedo[2] == cloth_albedo[2]
     };
-    let albedo = cloth.material.albedo;
-    let mut composite = reference.clone();
-    let (mut diff_sum, mut flat_sum, mut diff_count) = (0u64, 0u64, 0usize);
-    let cam = &scene.camera;
-    let (fwd, right, up) = (cam.forward(), cam.right(), cam.up());
-    let tan_half = (cam.fov_deg * 0.5).to_radians().tan();
-    let aspect = 960.0f32 / 540.0;
+    let mesh = frame
+        .field
+        .dynamic_mesh
+        .as_mut()
+        .expect("cpu cloth dynamic mesh");
+    let (template, body, key) = mesh
+        .pieces
+        .iter()
+        .filter_map(|piece| {
+            piece
+                .triangles
+                .iter()
+                .find(|tri| is_cloth_tri(tri))
+                .map(|tri| (*tri, piece.body, piece.key))
+        })
+        .next()
+        .expect("cloth piece in prepared frame");
+    let mut proxy: Vec<rheo_dzog_render::room::ObservedTriangle> = Vec::new();
+    let mut covered_cols = 0usize;
     for gy in 0..ny {
         for gx in 0..nx {
             let cell_idx = gy * nx + gx;
             if mask[cell_idx] == 0 {
                 continue;
             }
-            // Project the densest cell center (world) through the camera.
+            covered_cols += 1;
+            let mut best = 0.0f32;
+            let mut best_z = 0usize;
+            for z in 0..nz {
+                let d = grid[cell_idx + nx * ny * z];
+                if d > best {
+                    best = d;
+                    best_z = z;
+                }
+            }
+            let zc = lo[2] + (best_z as f32 + 0.5) * cell[2];
+            let x0 = lo[0] + gx as f32 * cell[0];
+            let x1 = x0 + cell[0];
+            let y0 = lo[1] + gy as f32 * cell[1];
+            let y1 = y0 + cell[1];
+            let n = [
+                gpu_normals[cell_idx * 4],
+                gpu_normals[cell_idx * 4 + 1],
+                gpu_normals[cell_idx * 4 + 2],
+            ];
+            let uvf = [
+                gpu_uvform[cell_idx * 4],
+                gpu_uvform[cell_idx * 4 + 1],
+                gpu_uvform[cell_idx * 4 + 2],
+                gpu_uvform[cell_idx * 4 + 3],
+            ];
+            let quad = |a: [f32; 3], b: [f32; 3], c: [f32; 3]| {
+                let mut tri = template;
+                tri.p0 = [a[0], a[1], a[2], 0.0];
+                tri.p1 = [b[0], b[1], b[2], 0.0];
+                tri.p2 = [c[0], c[1], c[2], -1.0];
+                tri.normal = [n[0], n[1], n[2], template.normal[3]];
+                tri.uv0 = [uvf[2], uvf[3], uvf[0], uvf[1]];
+                tri.uv1 = tri.uv0;
+                tri.uv2 = tri.uv0;
+                tri
+            };
+            proxy.push(quad([x0, y0, zc], [x0, y1, zc], [x1, y1, zc]));
+            proxy.push(quad([x0, y0, zc], [x1, y1, zc], [x1, y0, zc]));
+        }
+    }
+    mesh.pieces.retain(|piece| {
+        !piece.triangles.iter().any(is_cloth_tri)
+    });
+    mesh.pieces.push(rheo_dzog_render::field_scene::DynamicPiece {
+        body,
+        key,
+        triangles: proxy,
+        bounds_min: lo,
+        bounds_max: hi,
+        generation: 1,
+    });
+    mesh.generation = mesh.generation.wrapping_add(1);
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    let mut density_frame = Vec::new();
+    for _ in 0..8 {
+        density_frame = render_image(&device, &queue, &mut renderer, &room, 960, 540)?;
+    }
+    // Diff mask: project covered columns through the probe camera (the
+    // same projection the old CPU composite used) and splat discs.
+    let cam = &scene.camera;
+    let (fwd, right, up) = (cam.forward(), cam.right(), cam.up());
+    let tan_half = (cam.fov_deg * 0.5).to_radians().tan();
+    let aspect = 960.0f32 / 540.0;
+    let focal_px = 270.0 / tan_half;
+    let mut screen_mask = vec![false; 960 * 540];
+    for gy in 0..ny {
+        for gx in 0..nx {
+            let cell_idx = gy * nx + gx;
+            if mask[cell_idx] == 0 {
+                continue;
+            }
             let mut best = 0.0f32;
             let mut best_z = 0usize;
             for z in 0..nz {
@@ -3131,86 +3226,34 @@ fn run_density() -> Result<(), String> {
             if px < 0.0 || py < 0.0 || px >= 960.0 || py >= 540.0 {
                 continue;
             }
-            let n = [
-                gpu_normals[cell_idx * 4],
-                gpu_normals[cell_idx * 4 + 1],
-                gpu_normals[cell_idx * 4 + 2],
-            ];
-            let lam = (n[0] * light_dir[0] + n[1] * light_dir[1] + n[2] * light_dir[2]).max(0.0);
-            // Ring pattern + crease form from the traced uv/form (the
-            // triangle path's bullseye, approximated on the density field).
-            let uv = [gpu_uvform[cell_idx * 4], gpu_uvform[cell_idx * 4 + 1]];
-            let form_mag = (gpu_uvform[cell_idx * 4 + 2] * gpu_uvform[cell_idx * 4 + 2]
-                + gpu_uvform[cell_idx * 4 + 3] * gpu_uvform[cell_idx * 4 + 3])
-                .sqrt()
-                .min(1.0);
-            let _ = form_mag;
-            let shade = 0.35 + 0.75 * lam;
-            // Exact replica of the shader's cloth law (synth_material_color
-            // kind-8 fallthrough + bullseye in room.wgsl): weave footprint
-            // is sub-pixel at this distance (gain 0), base *= 1+0.05sin(
-            // uv.x*38), then pattern mixes 0.68 toward bullseye(uv, scale,
-            // accent). Measured in this same run: ring 53.5 vs flat 41.7 —
-            // rings are phase-correct but land too dark/saturated because
-            // this probe's lambert scale (~0.91) is not the renderer's
-            // lighting+tonemap, and cell-constant uv pixelates ring edges.
-            // A CPU composite therefore cannot judge density shading;
-            // wiring must shade inside the renderer path (9.1c verdict).
-            let mat = cloth.material;
-            let ring_base = [
-                albedo[0] * (1.0 + 0.05 * (uv[0] * 38.0).sin()),
-                albedo[1] * (1.0 + 0.05 * (uv[0] * 38.0).sin()),
-                albedo[2] * (1.0 + 0.05 * (uv[0] * 38.0).sin()),
-            ];
-            let bull = {
-                let dx = (uv[0] - 0.5) * mat.pattern_scale;
-                let dy = (uv[1] - 0.5) * mat.pattern_scale;
-                let d = (dx * dx + dy * dy).sqrt();
-                if d < 0.05 {
-                    [mat.accent[0] * 1.25, mat.accent[1] * 1.25, mat.accent[2] * 1.25]
-                } else if (d / 0.18).floor() as i32 % 2 == 0 {
-                    mat.accent
-                } else {
-                    [0.90, 0.84, 0.72]
-                }
-            };
-            let ring_rgb = [
-                ring_base[0] * 0.32 + bull[0] * 0.68,
-                ring_base[1] * 0.32 + bull[1] * 0.68,
-                ring_base[2] * 0.32 + bull[2] * 0.68,
-            ];
-            // Splat a perspective-sized disc so adjacent cells tile solidly.
-            let focal_px = 270.0 / tan_half;
             let disc = (cell[0] * focal_px / cz * 0.5).clamp(1.0, 9.0) as i32;
             for oy in -disc..=disc {
                 for ox in -disc..=disc {
                     let (qx, qy) = (px as i32 + ox, py as i32 + oy);
-                    if qx < 0 || qy < 0 || qx >= 960 || qy >= 540 {
-                        continue;
-                    }
-                    let i = (qy as usize * 960 + qx as usize) * 4;
-                    for c in 0..3 {
-                        let flat = (albedo[c] * shade * 255.0).clamp(0.0, 255.0) as u8;
-                        let shaded = (ring_rgb[c] * shade * 255.0).clamp(0.0, 255.0) as u8;
-                        diff_sum += (shaded as i64 - reference[i + c] as i64).unsigned_abs();
-                        flat_sum += (flat as i64 - reference[i + c] as i64).unsigned_abs();
-                        diff_count += 1;
-                        // Composite shows the best measured variant (flat):
-                        // the ring variant is phase-correct but its absolute
-                        // colours miss by the probe's fake lighting scale.
-                        composite[i + c] = flat;
+                    if qx >= 0 && qy >= 0 && qx < 960 && qy < 540 {
+                        screen_mask[qy as usize * 960 + qx as usize] = true;
                     }
                 }
             }
         }
     }
+    let (mut diff_sum, mut diff_count) = (0u64, 0usize);
+    for (i, hit) in screen_mask.iter().enumerate() {
+        if !hit {
+            continue;
+        }
+        for c in 0..3 {
+            diff_sum +=
+                (density_frame[i * 4 + c] as i64 - reference[i * 4 + c] as i64).unsigned_abs();
+            diff_count += 1;
+        }
+    }
     let mean_diff = diff_sum as f64 / diff_count.max(1) as f64;
-    let flat_diff = flat_sum as f64 / diff_count.max(1) as f64;
     println!(
-        "demo3d density: covered {} cells, mean abs diff vs triangle path ring {:.1} flat {:.1} (per channel, masked region)",
-        mask.iter().filter(|v| **v == 1).count(),
+        "demo3d density: covered {} columns, in-renderer mean abs diff vs triangle path {:.1} (per channel, projected mask {} px)",
+        covered_cols,
         mean_diff,
-        flat_diff
+        diff_count / 3
     );
     std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
     image::save_buffer(
@@ -3223,17 +3266,16 @@ fn run_density() -> Result<(), String> {
     .map_err(|error| format!("png: {error}"))?;
     image::save_buffer(
         "out/622_density_trace.png",
-        &composite,
+        &density_frame,
         960,
         540,
         image::ColorType::Rgba8,
     )
     .map_err(|error| format!("png: {error}"))?;
-    // Verdict recorded, not a gate failure: residual after the exact ring
-    // law is lighting (fake single lambert vs the renderer's GI/shadow/
-    // tonemap), not pattern. Wiring stays deferred (9.1c) until the
-    // density trace shades inside the renderer path itself.
-    println!("demo3d density: MEASURED density shading vs triangle path mean abs diff ring {mean_diff:.1} flat {flat_diff:.1} (residual = lighting terms absent in density lambert) -> out/622_density_trace.png");
+    // Verdict recorded, not a gate failure: this is the in-renderer A/B
+    // (identical lighting by construction). Residual = representation
+    // (quantization, cell-constant attributes, z-projection, held-only).
+    println!("demo3d density: MEASURED in-renderer density shading vs triangle path mean abs diff {mean_diff:.1} -> out/622_density_trace.png");
     Ok(())
 }
 
