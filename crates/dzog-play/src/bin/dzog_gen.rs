@@ -39,6 +39,7 @@ fn real_main() -> Result<(), String> {
     let mut fast = false;
     let mut mask_bottom = 0.0f32;
     let mut hfov = 90.0f64;
+    let mut fps = 6.0f64;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -72,6 +73,10 @@ fn real_main() -> Result<(), String> {
             }
             "--hfov" => {
                 hfov = args.get(i + 1).and_then(|v| v.parse().ok()).unwrap_or(hfov);
+                i += 2;
+            }
+            "--fps" => {
+                fps = args.get(i + 1).and_then(|v| v.parse().ok()).unwrap_or(fps);
                 i += 2;
             }
             other if !other.starts_with('-') && video.is_none() => {
@@ -117,7 +122,7 @@ fn real_main() -> Result<(), String> {
                     "-hide_banner", "-loglevel", "error", "-y",
                     "-ss", &start.to_string(), "-t", &duration.to_string(),
                     "-i", &video.to_string_lossy(),
-                    "-vf", &format!("fps=6,scale={width}:{height}"),
+                    "-vf", &format!("fps={fps},scale={width}:{height}"),
                     "-start_number", "0",
                     &frames.join("%05d.png").to_string_lossy(),
                 ])
@@ -166,7 +171,7 @@ fn real_main() -> Result<(), String> {
         mask_path,
         start,
         duration,
-        fps: 6.0,
+        fps,
         width,
         hfov,
         gauge: rheo_evidence::Gauge {
