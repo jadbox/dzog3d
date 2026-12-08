@@ -111,6 +111,9 @@ keys = np.floor(P / VOXEL).astype(np.int64)
 _, idx, inv = np.unique(keys, axis=0, return_index=True, return_inverse=True)
 P = P[idx]; COL = COL[idx]
 print(f"voxel {VOXEL}m -> {len(P)} surfels")
+np.savez(WORK / "fused_field.npz", P=P, COL=COL)
+json.dump({"scale_m_per_unit": float(median_ratio)}, open(WORK / "scale.json", "w"))
+print("saved fused_field.npz + scale.json")
 
 # sparse control cloud (evidence points, meters)
 SP = np.array([p["xyz"] for p in ev["points"]], float) * median_ratio

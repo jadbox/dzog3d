@@ -389,6 +389,153 @@ impl DensityTrace {
     }
 }
 
+pub const DENSITY_MARCH_SHADER: &str = include_str!("density_march.wgsl");
+
+/// Perspective density march (field-native carrier): front-to-back
+/// compositing of a world-space (linear rgb, density) cell grid along
+/// camera rays. See density_march.wgsl for the param layout (144 B).
+pub struct DensityMarch {
+    pipeline: wgpu::ComputePipeline,
+    layout: wgpu::BindGroupLayout,
+    params: wgpu::Buffer,
+}
+
+impl DensityMarch {
+    pub fn new(device: &wgpu::Device) -> Self {
+        let entry = |binding: u32, read_only: bool| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("density march layout"),
+            entries: &[
+                entry(0, true),
+                entry(1, false),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("density march shader"),
+            source: wgpu::ShaderSource::Wgsl(DENSITY_MARCH_SHADER.into()),
+        });
+        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("density march pipeline layout"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("density march pipeline"),
+            layout: Some(&pl),
+            module: &module,
+            entry_point: Some("density_march"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let params = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("density march params"),
+            size: 144,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Self {
+            pipeline,
+            layout,
+            params,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn dispatch(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        cells: &wgpu::Buffer,
+        out_img: &wgpu::Buffer,
+        cam_pos: [f32; 3],
+        cam_right: [f32; 3],
+        cam_up: [f32; 3],
+        cam_fwd: [f32; 3],
+        grid_lo: [f32; 3],
+        grid_dims: [u32; 3],
+        voxel: f32,
+        gain: f32,
+        tan_half_fov: f32,
+        aspect: f32,
+        bg: [f32; 3],
+        img_w: u32,
+        img_h: u32,
+    ) {
+        let mut p = [0.0f32; 36];
+        let put3 = |p: &mut [f32; 36], off: usize, v: [f32; 3]| {
+            p[off] = v[0];
+            p[off + 1] = v[1];
+            p[off + 2] = v[2];
+        };
+        put3(&mut p, 0, cam_pos);
+        put3(&mut p, 4, cam_right);
+        put3(&mut p, 8, cam_up);
+        put3(&mut p, 12, cam_fwd);
+        put3(&mut p, 16, grid_lo);
+        p[20] = f32::from_bits(grid_dims[0]);
+        p[21] = f32::from_bits(grid_dims[1]);
+        p[22] = f32::from_bits(grid_dims[2]);
+        p[24] = voxel;
+        p[25] = gain;
+        p[26] = tan_half_fov;
+        p[27] = aspect;
+        put3(&mut p, 28, bg);
+        p[32] = f32::from_bits(img_w);
+        p[33] = f32::from_bits(img_h);
+        queue.write_buffer(&self.params, 0, bytemuck::cast_slice(&p));
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("density march bind"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: cells.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: out_img.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.params.as_entire_binding(),
+                },
+            ],
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("density march"),
+        });
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("density march"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &bind, &[]);
+            pass.dispatch_workgroups(img_w.div_ceil(8), img_h.div_ceil(8), 1);
+        }
+        queue.submit(Some(encoder.finish()));
+    }
+}
+
 /// Upload a density grid (f32 cells, x-fastest) for `DensityTrace`.
 pub fn upload_density_grid(device: &wgpu::Device, grid: &[f32]) -> wgpu::Buffer {
     device.create_buffer_init(&wgpu::util::BufferInitDescriptor {

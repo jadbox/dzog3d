@@ -42,10 +42,20 @@ if todo:
     # Video batch inference (16-frame batches, joint temporal attention):
     # measured faster + temporally steadier than per-frame loops.
     with torch.no_grad():
-        for start in range(0, len(todo), 16):
-            batch = todo[start:start + 16]
-            tensors = [transform(np.asarray(Image.open(frames_dir / n).convert("RGB"))) for n in batch]
-            for name, pred in zip(batch, model.infer_video(tensors, f_px=fx)):
+        for start in range(0, len(todo), 8):
+            batch = todo[start:start + 8]
+            imgs = []
+            for n in batch:
+                im = Image.open(frames_dir / n).convert("RGB")
+                W0, H0 = im.size
+                scale = min(1.0, 1024.0 / max(W0, H0))
+                if scale < 1.0:
+                    im = im.resize((round(W0 * scale), round(H0 * scale)), Image.BILINEAR)
+                imgs.append((im, (W0, H0)))
+            tensors = [transform(np.asarray(im)) for im, _ in imgs]
+            for (im, (W0, H0)), name, pred in zip(imgs, batch, model.infer_video(tensors, f_px=fx)):
                 d = pred["depth"].float().cpu().numpy()
+                if d.shape != (H0, W0):
+                    d = np.asarray(Image.fromarray(d, mode="F").resize((W0, H0), Image.BILINEAR))
                 np.save(CACHE / (name.rsplit(".", 1)[0] + ".npy"), d.astype(np.float16))
     print(f"depth: computed {len(todo)}")

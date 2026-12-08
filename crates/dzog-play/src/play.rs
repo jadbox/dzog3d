@@ -5930,6 +5930,88 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     let observed_views = &observed_field.views;
     let anchors = load_mission(&options.bundle)?;
     let (device, queue) = headless_device()?;
+    // Field-native density carrier (prototype): when RHEO_DENSITY_FILE
+    // names a DDENS1 grid section, recorded frames are perspective
+    // density marches of the evolved field instead of mesh renders.
+    // Gate-compatible (same PNG output); acceptance is the same
+    // holdout gate. Env: RHEO_DENSITY_GAIN, RHEO_DENSITY_BG="r,g,b".
+    struct DensityCarrier {
+        march: rheo_dzog_render::topology::DensityMarch,
+        cells: wgpu::Buffer,
+        out_img: wgpu::Buffer,
+        staging: wgpu::Buffer,
+        lo: [f32; 3],
+        dims: [u32; 3],
+        voxel: f32,
+        gain: f32,
+        bg: [f32; 3],
+    }
+    let density_carrier: Option<DensityCarrier> = match std::env::var("RHEO_DENSITY_FILE").ok().or_else(|| {
+        // Bundle-carried grid: `evidence/density` section when present.
+        let bytes = std::fs::read(&options.bundle).ok()?;
+        let raw = read_section(&bytes, "evidence/density").ok()?;
+        let tmp = std::env::temp_dir().join("rheo_density_bundle.bin");
+        std::fs::write(&tmp, &raw).ok()?;
+        Some(tmp.to_string_lossy().into_owned())
+    }) {
+        Some(path) => {
+            let raw = std::fs::read(&path).map_err(|e| format!("density {path}: {e}"))?;
+            if raw.len() < 34 || &raw[..6] != b"DDENS1" {
+                return Err(format!("density {path}: bad magic"));
+            }
+            let u32at = |o: usize| u32::from_le_bytes([raw[o], raw[o + 1], raw[o + 2], raw[o + 3]]);
+            let f32at = |o: usize| f32::from_le_bytes([raw[o], raw[o + 1], raw[o + 2], raw[o + 3]]);
+            let dims = [u32at(6), u32at(10), u32at(14)];
+            let lo = [f32at(18), f32at(22), f32at(26)];
+            let voxel = f32at(30);
+            let cells = rheo_dzog_render::topology::upload_density_grid(&device, &{
+                let n = (dims[0] * dims[1] * dims[2]) as usize;
+                raw[34..34 + n * 16]
+                    .chunks_exact(4)
+                    .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                    .collect::<Vec<f32>>()
+            });
+            let npix = (options.width * options.height) as usize;
+            Some(DensityCarrier {
+                march: rheo_dzog_render::topology::DensityMarch::new(&device),
+                cells,
+                out_img: device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("density march out"),
+                    size: (npix * 16) as u64,
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+                    mapped_at_creation: false,
+                }),
+                staging: device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("density march staging"),
+                    size: (npix * 16) as u64,
+                    usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }),
+                lo,
+                dims,
+                voxel,
+                gain: std::env::var("RHEO_DENSITY_GAIN")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0.7),
+                bg: std::env::var("RHEO_DENSITY_BG")
+                    .ok()
+                    .and_then(|v| {
+                        let p: Vec<f32> = v.split(',').filter_map(|s| s.parse().ok()).collect();
+                        if p.len() == 3 {
+                            Some([p[0], p[1], p[2]])
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or([0.42, 0.46, 0.48]),
+            })
+        }
+        None => None,
+    };
+    if density_carrier.is_some() {
+        eprintln!("density carrier: perspective march active (RHEO_DENSITY_FILE)");
+    }
     let gi_period: u32 = std::env::var("RHEO_GI_PERIOD")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -6763,7 +6845,74 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         }
         drop(mapped);
         readback.unmap();
-        if let Some(palette) = palette.as_ref() {
+        if let Some(dc) = density_carrier.as_ref() {
+            if frame >= warmup {
+                let cam = &scene.camera;
+                let (rs, rc) = roll.sin_cos();
+                let right = cam.right();
+                let up = cam.up();
+                let right_r = [
+                    right[0] * rc + up[0] * rs,
+                    right[1] * rc + up[1] * rs,
+                    right[2] * rc + up[2] * rs,
+                ];
+                let up_r = [
+                    up[0] * rc - right[0] * rs,
+                    up[1] * rc - right[1] * rs,
+                    up[2] * rc - right[2] * rs,
+                ];
+                dc.march.dispatch(
+                    &device,
+                    &queue,
+                    &dc.cells,
+                    &dc.out_img,
+                    cam.position,
+                    right_r,
+                    up_r,
+                    cam.forward(),
+                    dc.lo,
+                    dc.dims,
+                    dc.voxel,
+                    dc.gain,
+                    (0.5 * cam.fov_deg.to_radians()).tan(),
+                    options.width as f32 / options.height.max(1) as f32,
+                    dc.bg,
+                    options.width,
+                    options.height,
+                );
+                let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("density copy"),
+                });
+                enc.copy_buffer_to_buffer(&dc.out_img, 0, &dc.staging, 0, dc.staging.size());
+                queue.submit(Some(enc.finish()));
+                let slice = dc.staging.slice(..);
+                let (tx, rx) = std::sync::mpsc::channel();
+                slice.map_async(wgpu::MapMode::Read, move |r| {
+                    let _ = tx.send(r);
+                });
+                device
+                    .poll(wgpu::PollType::wait_indefinitely())
+                    .map_err(|error| format!("GPU poll: {error}"))?;
+                rx.recv()
+                    .map_err(|error| format!("map channel: {error}"))?
+                    .map_err(|error| format!("map: {error}"))?;
+                let mapped = slice
+                    .get_mapped_range()
+                    .map_err(|error| format!("map range: {error}"))?;
+                rgba.clear();
+                for px in mapped.chunks_exact(16) {
+                    for c in 0..3 {
+                        let v = f32::from_le_bytes([px[4 * c], px[4 * c + 1], px[4 * c + 2], px[4 * c + 3]]);
+                        rgba.push((v.clamp(0.0, 1.0) * 255.0) as u8);
+                    }
+                    rgba.push(255);
+                }
+                drop(mapped);
+                dc.staging.unmap();
+            }
+        }
+        if density_carrier.is_none() {
+            if let Some(palette) = palette.as_ref() {
             quantize_rgba(
                 &mut rgba,
                 options.width,
@@ -6771,6 +6920,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 palette,
                 scene.options.dither,
             );
+            }
         }
         if options.temporal > 0.0 {
             // Temporal filter with neighbourhood clamping — the part of TAA that
@@ -6857,7 +7007,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 );
             }
         }
-        if observed.is_none() {
+        if observed.is_none() && density_carrier.is_none() {
             let hud = crate::overlay::rasterize_status(&status);
             let hud_y = options.height.saturating_sub(300);
             crate::overlay::composite(&mut rgba, options.width, options.height, &hud, 8, hud_y);

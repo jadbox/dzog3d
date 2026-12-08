@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""Evolved surfel field -> world-space density grid section (DDENS1).
+
+One support, no meshing: surfels splat (separable [0.25,0.5,0.25] kernel)
+into a voxel grid in bundle-world coordinates; cells carry linearized
+mean color + accumulated density. Consumed by the perspective density
+march in rheo-play (RHEO_DENSITY_FILE or bundle `evidence/density`).
+
+usage: dp2_density_section.py <workdir> <bundle.rheob> [--voxel 0.3] [--scale M]
+"""
+import json, struct, sys
+from pathlib import Path
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).parent))
+import rheo_measure as M
+
+WORK = Path(sys.argv[1]); BUNDLE = Path(sys.argv[2])
+VOX_M = float(sys.argv[sys.argv.index("--voxel") + 1]) if "--voxel" in sys.argv else 0.3  # meters; converted below
+ev = json.load(open(WORK / "evidence.json"))
+SCALE = float(sys.argv[sys.argv.index("--scale") + 1]) if "--scale" in sys.argv else float(ev["gauge"]["scale_m_per_unit"])
+src = WORK / "field_state.npz" if (WORK / "field_state.npz").exists() else WORK / "field_evolved.npz"
+ez = np.load(src)
+P = ez["P"].astype(np.float64); C = ez["C"].astype(np.float64) / 255.0
+scene = M.bundle_scene(BUNDLE, Path("/tmp/opencode/density_unpack"))
+frame = M.Frame.of(scene)
+eu = P / SCALE
+world = frame.scale * ((frame.rotation @ eu.T).T - frame.origin)
+VOX = VOX_M * frame.scale / SCALE  # world units per meter
+lin = np.power(np.clip(C, 0.0, 1.0), 2.2)
+lo = np.percentile(world, 1.0, axis=0) - 0.6
+hi = np.percentile(world, 99.0, axis=0) + 0.6
+dims = np.maximum(1, np.ceil((hi - lo) / VOX).astype(int))
+print(f"grid dims {dims} voxel {VOX} lo {lo.round(1)} surfels {len(P)}")
+n = int(dims[0] * dims[1] * dims[2])
+dens = np.zeros(n, np.float32)
+colsum = np.zeros((n, 3), np.float32)
+base = np.floor((world - lo) / VOX).astype(int)
+kern = [(0, 0.25), (1, 0.5), (2, 0.25)]  # offsets -1,0,+1 by axis index below
+offsets = []
+for dx, wx in ((-1, 0.25), (0, 0.5), (1, 0.25)):
+    for dy, wy in ((-1, 0.25), (0, 0.5), (1, 0.25)):
+        for dz, wz in ((-1, 0.25), (0, 0.5), (1, 0.25)):
+            offsets.append((dx, dy, dz, wx * wy * wz * 8.0))  # *8: kernel sums to 1 -> scale so surface cells ~O(1..3)
+for dx, dy, dz, w in offsets:
+    idx = base + np.array([dx, dy, dz])
+    m = np.all((idx >= 0) & (idx < dims), axis=1)
+    if not m.any():
+        continue
+    ii = idx[m]
+    flat = ii[:, 0] * dims[1] * dims[2] + ii[:, 1] * dims[2] + ii[:, 2]  # x-major? keep consistent with shader below
+    # shader index: c.x + dims.x*(c.y + dims.y*c.z)  (x-fastest)
+    flat = ii[:, 0] + dims[0] * (ii[:, 1] + dims[1] * ii[:, 2])
+    np.add.at(dens, flat, w)
+    np.add.at(colsum, flat, lin[m].astype(np.float32) * w)
+cells = np.zeros((n, 4), np.float32)
+nz = dens > 1e-6
+cells[nz, :3] = colsum[nz] / dens[nz, None]
+cells[:, 3] = dens
+out = WORK / "density_section.bin"
+with open(out, "wb") as fh:
+    fh.write(b"DDENS1")
+    fh.write(struct.pack("<3I", *dims.tolist()))
+    fh.write(lo.astype("<f4").tobytes())
+    fh.write(struct.pack("<f", VOX))
+    cells.tofile(fh)
+print(f"wrote {out}: {n} cells, occupied {(dens>0.02).mean():.3f}, dens p50/max {np.percentile(dens[nz],50):.2f}/{dens.max():.1f}")

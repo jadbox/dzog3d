@@ -509,6 +509,7 @@ fn emit_section(
     f: &Field,
     radius: f32,
     gain: f32,
+    lin: bool,
 ) -> Result<PathBuf, String> {
     let frame_path = work.join("frame.json");
     let text = std::fs::read_to_string(&frame_path).map_err(|e| format!("{e}"))?;
@@ -539,10 +540,57 @@ fn emit_section(
             rmat[2][0] * d[0] + rmat[2][1] * d[1] + rmat[2][2] * d[2],
         ])
     };
+    // Adaptive radius (radius<=0): per-surfel disc sized by nearest-
+    // neighbor spacing — sparse regions (walls) get coverage without
+    // bridging gaps the way a continuous surface does.
+    let radii: Vec<f32> = if radius <= 0.0 {
+        let cell = 0.5f32;
+        let mut grid: HashMap<(i32, i32, i32), Vec<u32>> = HashMap::new();
+        for (i, pt) in f.p.iter().enumerate() {
+            let key = (
+                (pt[0] / cell).floor() as i32,
+                (pt[1] / cell).floor() as i32,
+                (pt[2] / cell).floor() as i32,
+            );
+            grid.entry(key).or_default().push(i as u32);
+        }
+        f.p.iter()
+            .enumerate()
+            .map(|(i, pt)| {
+                let base = (
+                    (pt[0] / cell).floor() as i32,
+                    (pt[1] / cell).floor() as i32,
+                    (pt[2] / cell).floor() as i32,
+                );
+                let mut best = f32::INFINITY;
+                for dx in -1..=1 {
+                    for dy in -1..=1 {
+                        for dz in -1..=1 {
+                            if let Some(m) = grid.get(&(base.0 + dx, base.1 + dy, base.2 + dz)) {
+                                for &j in m {
+                                    if j as usize == i {
+                                        continue;
+                                    }
+                                    let d = norm(sub(f.p[j as usize], *pt));
+                                    if d < best {
+                                        best = d;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                (best * 1.5).clamp(0.07, 0.6)
+            })
+            .collect()
+    } else {
+        vec![radius; f.p.len()]
+    };
     let mut bytes = Vec::new();
     bytes.extend_from_slice(b"DMESH1");
     bytes.extend_from_slice(&((2 * f.p.len()) as u32).to_le_bytes());
     for i in 0..f.p.len() {
+        let radius = radii[i];
         let n = unit(f.nrm[i]);
         let helper: V3 = if n[1].abs() < 0.9 {
             [0.0, 1.0, 0.0]
@@ -567,8 +615,9 @@ fn emit_section(
         // Exact inverse of the observed-triangle response with sRGB
         // linearization (encode measured: display ~= linear^(1/2.2)).
         let col: [f32; 3] = std::array::from_fn(|ch| {
-            let lin = (f.c[i][ch] / 255.0).clamp(0.0, 1.0).powf(2.2);
-            (lin * gain / (0.30 * class)).clamp(0.0, 8.0)
+            let base = (f.c[i][ch] / 255.0).clamp(0.0, 1.0);
+            let v = if lin { base.powf(2.2) } else { base };
+            (v * gain / (0.30 * class)).clamp(0.0, 8.0)
         });
         for tri in [[c00, c10, c11], [c00, c11, c01]] {
             for vtx in tri {
@@ -1016,6 +1065,7 @@ fn run() -> Result<(), String> {
     let mut union_fill_args: Option<(PathBuf, PathBuf, PathBuf)> = None;
     let mut mesh_out: Option<PathBuf> = None;
     let mut damp = 0.7f32;
+    let mut quad_lin = true;
     let mut i = 2usize;
     while i < args.len() {
         let next = |args: &[String], i: &mut usize| -> Result<String, String> {
@@ -1039,6 +1089,8 @@ fn run() -> Result<(), String> {
             }
             "--mesh-out" => mesh_out = Some(PathBuf::from(next(&args, &mut i)?)),
             "--damp" => damp = next(&args, &mut i)?.parse().map_err(|_| "damp")?,
+            "--quad-raw" => quad_lin = false,
+            "--quad-lin" => quad_lin = true,
             other => return Err(format!("unknown arg {other}")),
         }
         i += 1;
@@ -1088,7 +1140,7 @@ fn run() -> Result<(), String> {
         );
     }
     if emit {
-        let out = emit_section(&work, &ev, &f, radius, gain)?;
+        let out = emit_section(&work, &ev, &f, radius, gain, quad_lin)?;
         println!("section: {}", out.display());
     }
     Ok(())
