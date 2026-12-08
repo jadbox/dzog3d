@@ -48,8 +48,9 @@ N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-12)
 P, C = ez["P"].astype(np.float32), ez["C"].astype(np.float32)
 out = WORK / "field_in.bin"
 with open(out, "wb") as fh:
-    fh.write(b"FSTATE1"); fh.write(struct.pack("<I", len(P)))
+    fh.write(b"FSTATE2"); fh.write(struct.pack("<I", len(P)))
     P.tofile(fh); C.tofile(fh); N.astype(np.float32).tofile(fh)
+    np.zeros((len(P), 3), np.float32).tofile(fh)  # spec lobe init 0
 scene = M.bundle_scene(BUNDLE, Path("/tmp/opencode/export_frame_unpack"))
 fr = M.Frame.of(scene)
 json.dump({"rotation": fr.rotation.tolist(), "scale": fr.scale, "origin": fr.origin.tolist()},

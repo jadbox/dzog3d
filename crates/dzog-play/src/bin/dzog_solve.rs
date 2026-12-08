@@ -228,11 +228,15 @@ struct Field {
     p: Vec<V3>,
     c: Vec<V3>,
     nrm: Vec<V3>,
+    /// View-dependent lobe: color(dir) = c + spec * max(dir·n, 0),
+    /// dir = unit vector surfel->camera. FSTATE2 only (zeros in v1).
+    spec: Vec<V3>,
 }
 
 fn load_field(path: &Path) -> Result<Field, String> {
     let raw = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    if raw.len() < 12 || &raw[..7] != b"FSTATE1" {
+    let v2 = raw.len() >= 7 && &raw[..7] == b"FSTATE2";
+    if raw.len() < 12 || !(v2 || &raw[..7] == b"FSTATE1") {
         return Err(format!("{}: bad magic (run dp2_export_field.py)", path.display()));
     }
     let n = u32::from_le_bytes([raw[7], raw[8], raw[9], raw[10]]) as usize;
@@ -240,7 +244,7 @@ fn load_field(path: &Path) -> Result<Field, String> {
         .chunks_exact(4)
         .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
         .collect();
-    if f32s.len() < 9 * n {
+    if f32s.len() < 9 * n || (v2 && f32s.len() < 12 * n) {
         return Err("field truncated".into());
     }
     let take = |off: usize| -> Vec<V3> {
@@ -258,16 +262,17 @@ fn load_field(path: &Path) -> Result<Field, String> {
         p: take(0),
         c: take(3 * n),
         nrm: take(6 * n),
+        spec: if v2 { take(9 * n) } else { vec![[0.0; 3]; n] },
     })
 }
 
 fn save_field(path: &Path, f: &Field) -> Result<(), String> {
     let tmp = path.with_extension("tmp");
     {
-        let mut bytes = Vec::with_capacity(11 + 36 * f.p.len());
-        bytes.extend_from_slice(b"FSTATE1");
+        let mut bytes = Vec::with_capacity(11 + 48 * f.p.len());
+        bytes.extend_from_slice(b"FSTATE2");
         bytes.extend_from_slice(&(f.p.len() as u32).to_le_bytes());
-        for v in [&f.p, &f.c, &f.nrm] {
+        for v in [&f.p, &f.c, &f.nrm, &f.spec] {
             for p in v.iter() {
                 for x in p {
                     bytes.extend_from_slice(&x.to_le_bytes());
@@ -317,9 +322,21 @@ fn holdout_score(
             }
         }
         hits.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        // View-dependent color per hit: c + spec * max(v·n, 0).
+        let hit_cols: Vec<V3> = hits
+            .iter()
+            .map(|&(_, _, _, i)| {
+                let t = dot(unit(sub(ctr_m, f.p[i])), f.nrm[i]).clamp(0.0, 1.0);
+                [
+                    f.c[i][0] + f.spec[i][0] * t,
+                    f.c[i][1] + f.spec[i][1] * t,
+                    f.c[i][2] + f.spec[i][2] * t,
+                ]
+            })
+            .collect();
         let mut img = vec![[0.0f32; 3]; ev.w * ev.h];
         let mut covered = vec![false; ev.w * ev.h];
-        for &(_, u, v, i) in &hits {
+        for (hi, &(_, u, v, i)) in hits.iter().enumerate() {
             for dy in -2i64..=2 {
                 for dx in -2i64..=2 {
                     let (uu, vv) = (u as i64 + dx, v as i64 + dy);
@@ -327,7 +344,7 @@ fn holdout_score(
                         continue;
                     }
                     let k = vv as usize * ev.w + uu as usize;
-                    img[k] = f.c[i];
+                    img[k] = hit_cols[hi];
                     covered[k] = true;
                 }
             }
@@ -455,12 +472,20 @@ fn evolve_round(
             if !(obs.is_finite() && obs > 0.2 && obs < 80.0) {
                 continue;
             }
-            // Photo term (form ratio): relax color toward observed.
-            f.c[i] = [
-                0.7 * f.c[i][0] + 0.3 * gt[px][0],
-                0.7 * f.c[i][1] + 0.3 * gt[px][1],
-                0.7 * f.c[i][2] + 0.3 * gt[px][2],
-            ];
+            // Photo term (form ratio): relax base+spec toward observed
+            // along the view lobe: pred = c + spec*max(v·n,0), one
+            // gradient step split between base and spec (lr 0.15 each;
+            // at v·n=1 the pair moves pred by 0.3*err, the old EMA).
+            {
+                let vdir = unit(sub(ctr_m, f.p[i]));
+                let t = dot(vdir, f.nrm[i]).clamp(0.0, 1.0);
+                for ch in 0..3 {
+                    let pred = f.c[i][ch] + f.spec[i][ch] * t;
+                    let err = gt[px][ch] - pred;
+                    f.c[i][ch] += 0.15 * err;
+                    f.spec[i][ch] = (f.spec[i][ch] + 0.15 * err * t).clamp(-255.0, 255.0);
+                }
+            }
             // Depth term as PGA meet: viewing ray (line through camera
             // center and surfel) meets the tangent plane offset by the
             // depth residual along the ray. Grazing incidence falls
