@@ -4661,6 +4661,84 @@ pub fn run_taa() -> Result<(), String> {
         image::ColorType::Rgba8,
     )
     .map_err(|error| format!("png reference: {error}"))?;
+    // Motion arm (RHEO_TAA_MOTION=1): slow dolly, per-frame prepare. TAA
+    // accumulation keys on camera+static key, so motion may reset it
+    // every frame (degenerates to unfiltered) — measure, don't assume.
+    // Arms: TAA-on vs FXAA-only, both vs the 2x reference at the final
+    // pose. Report-only (no gate change to the still arm above).
+    if std::env::var("RHEO_TAA_MOTION").is_ok() {
+        let frames = 48u32;
+        let mut run_dolly = |taa_on: bool| -> Result<Vec<u8>, String> {
+            let mut last = Vec::new();
+            for i in 0..frames {
+                let u = i as f32 / (frames - 1) as f32;
+                scene.camera.position = [-6.0 + u * 1.5, 1.6 + u * 0.3, 15.5 - u * 1.0];
+                scene.aim([-6.0, 1.8, 19.96]);
+                let (mut mroom, mframe) = scene.prepare_room()?;
+                if std::env::var("RHEO_TAA_RELIEF").is_err() {
+                    mroom.options.surface_relief = false;
+                    mroom.options.baseboard = false;
+                }
+                mroom.options.taa = taa_on;
+                mroom.options.taa_samples = 8;
+                mroom.options.fxaa = !taa_on;
+                renderer.update_with_frame(&queue, &mroom, &mframe.field)?;
+                last = render_image(&device, &queue, &mut renderer, &mroom, width, height)?;
+            }
+            Ok(last)
+        };
+        let motion_taa = run_dolly(true)?;
+        let motion_fxaa = run_dolly(false)?;
+        // Reference at the final dolly pose, same relief control.
+        let (mut rroom, rframe) = scene.prepare_room()?;
+        if std::env::var("RHEO_TAA_RELIEF").is_err() {
+            rroom.options.surface_relief = false;
+            rroom.options.baseboard = false;
+        }
+        rroom.options.taa = false;
+        rroom.options.fxaa = false;
+        renderer.update_with_frame(&queue, &rroom, &rframe.field)?;
+        let ref_big = render_image(
+            &device,
+            &queue,
+            &mut renderer,
+            &rroom,
+            ref_width,
+            ref_height,
+        )?;
+        let motion_ref = box_downsample(&ref_big, ref_width, ref_height);
+        let mmask = edge_mask(&motion_ref, width, height, 24);
+        let edge_of = |pixels: &[u8]| -> f64 {
+            let (mut sum, mut count) = (0.0f64, 0usize);
+            for (index, is_edge) in mmask.iter().enumerate() {
+                if !is_edge {
+                    continue;
+                }
+                for channel in 0..3 {
+                    sum += (pixels[index * 4 + channel] as f64
+                        - motion_ref[index * 4 + channel] as f64)
+                        .abs();
+                }
+                count += 1;
+            }
+            sum / (count.max(1) * 3) as f64
+        };
+        println!(
+            "demo3d taa motion: edge MAE taa {:.3} fxaa {:.3} ({} px, {} dolly frames)",
+            edge_of(&motion_taa),
+            edge_of(&motion_fxaa),
+            mmask.iter().filter(|v| **v).count(),
+            frames
+        );
+        image::save_buffer(
+            "out/demo3d_taa_motion.png",
+            &motion_taa,
+            width,
+            height,
+            image::ColorType::Rgba8,
+        )
+        .map_err(|error| format!("png motion: {error}"))?;
+    }
     let mut samples = Vec::with_capacity(10);
     for _ in 0..10 {
         let started = Instant::now();

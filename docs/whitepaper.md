@@ -897,6 +897,13 @@ MAE **2.233** versus FXAA-only **1.804** against a 2x linear-downsampled
 reference, so it does not land. `RoomOptions.taa` is opt-in and defaults off;
 `--taa` is the falsifier. The reference is confounded by
 resolution-dependent micro-form, so a better edge metric remains open.
+Update (2026-12-08): with the probe's relief control the still arm now
+passes (on **1.683** < off **2.025**), but a 48-frame dolly motion arm
+measures TAA **2.132** ≈ FXAA **2.113** — accumulation keys on the
+camera+static key, so live motion/flicker resets it every frame and it
+degenerates to unfiltered renders. Default stays off (decided against);
+TAA remains an opt-in still-frame tool until history is reprojected by
+velocity rather than keyed on stillness.
 
 **Two observers, one field (V2.7 first slice).** `--split` sets a `ViewSet` of
 two cameras over one `FieldComplex`; one prepared frame feeds both 960×1080

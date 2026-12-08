@@ -114,8 +114,33 @@ and are recorded here rather than silently dropped:
 Also recorded as future consumer, not debt: per-pixel density raymarch
 product path (9.1c verdict, whitepaper P4).
 
+Renderer-realism upgrades listed in the whitepaper but not yet tasked
+(user-prioritised 2026-12-08 over new features):
+
+- [x] **10.4 TAA default decision — DECIDED AGAINST (8.72).** Still-frame
+  probe passes (on 1.683 < off 2.025; whitepaper's 2.233/1.804 predates
+  the probe's relief control), but the new motion arm (48-frame dolly vs
+  2x reference) measures TAA 2.132 ≈ FXAA 2.113: accumulation keys on
+  camera+static key, so live motion/flicker resets it every frame and it
+  degenerates to unfiltered renders. Default stays off; TAA remains the
+  opt-in still-frame/photo tool. Revisit only with velocity-reprojected
+  history (a different accumulation, not a default flip).
+- [ ] **10.5 relief_reflections default evaluation.** Fold-perturbed
+  metallic reflections exist behind an explicit switch (default off to
+  protect p95); measure bench p95 + visual A/B on a metallic demo
+  surface, then flip or record the cost verdict.
+- [ ] **10.6 Sky-emitter carrier decision.** Whitepaper leaves two lawful
+  carriers (per-receiver uv visibility atlas vs 64³ occupancy field);
+  the world-lattice bake measured wrong (V 0.77–0.86 vs 0.15–0.48). Pick
+  by measured V error on the film panels, then the emitter gate re-runs.
+- [ ] **10.7 Leaf-scale surface + section activity (GEN-C5/C6 gaps).**
+  Flat leaf panels vs full leaf-scale surface; discrete section presence
+  vs per-section activity in the level set. Reconstruction-side
+  resolution, recorded so the gaps stay named.
+
 ## Phase 8 ledger (complete)
 
+| 8.72 | **MEASURED 2026-12-08. Renderer-realism audit + 10.4 TAA verdict.** tasks.md vs plan doc re-audited at user request: §10 backlog added for whitepaper-listed renderer upgrades with no task (10.4 TAA, 10.5 relief_reflections default, 10.6 sky-emitter carrier, 10.7 leaf-scale/section activity); features (fire etc.) explicitly on hold per user direction. TAA motion arm (`RHEO_TAA_MOTION=1` on `--taa`): 48-frame dolly, edge MAE TAA 2.132 vs FXAA 2.113 (641k px) — accumulation keyed on camera+static key resets every live frame, degenerating to unfiltered; still-frame arm passes (1.683 < 2.025). Default stays off (decided against, 10.4 checked); whitepaper TAA paragraph updated to match |
 | 8.71 | **DONE 2026-12-08 (user critique: camera unstable, pool unrealistic). Stable tour dwell + calm pool final.** Tour timing now dwells each vignette 40% of its segment before travelling (stable frames to look at; dwell-pair diffs: wall 0.28 = camera locked, sheet 2.33 = streaks flowing, pool 1.52 = calm). Water pose moved inside terrace sector (x 8.6 was inside the wall). Pool final tuning: opaque, roughness 0.32, deep teal — transmission passes (0.25/0.06) variously showed floor+caustic camo or mirrored the dark terrace in patches; opaque+soft reads as a calm lit surface (dwell screenshots in conversation). Clip refreshed: out/625_waterfall_stable.mp4 (5.0 s AV1/AAC, portal approach -> stable fall/pool dwell). Suites play 98 render 205; --cloth identical | next: showcase polish as seen |
 | 8.70 | **DONE 2026-12-08 (user critique: fall doesn't flow, pool strange). Water motion + calm pool.** Fall: kind-5 synth branch now advects streaks with frame time on vertical boundaries (flow = surface tilt, one law; samples already streamed in world space but rest-uv kept appearance static). Measured motion: sheet-region frame diff 16.5 vs static wall 2.4 at dwell (0.4 s pair). Pool: own material slot (near-opaque, calm roughness) — transmission had let floor tiles + caustic foci read through as camo blotches; opaque pool now reads as a calm teal surface (screenshots in conversation) and fall/pool mint distinct bodies by material index (superseding 8.67's renumber). Water material also two_sided + tuned (transmission 0.18 fall). New clip out/624_waterfall_flow.mp4 (AV1/AAC 5.5 s: portal approach -> fall+pool dwell -> return; tour offset env DEMO3D_TOUR_OFFSET_MS added for clip framing). Suites play 98 render 205; --cloth identical | next: showcase polish as seen |
 | 8.69 | **AUDIT 2026-12-08. Plan-doc coverage of tasks.md.** Full read of `2026-12-07-v3-field-dynamics-plan.md` §0–§7 against this file: all P0–P7 phase gates, §5 falsifiers 1–6, §4 demo changes, and §6 risks (CFL active bricks, determinism via fixed-order tests + rebase epoch) map to landed/measured items. Three plan ideas had no task anywhere and are now recorded as 10.1 (sound flux projection), 10.2 (limit-cycle states), 10.3 (ECRS→renderer feed, partially true today: geometry/relations feed CLI + dzog-play reconstruction, not rheo-dzog-render). No Phase 9 item reopened; no render improvement in the plan doc was found uncaptured beyond these three |
