@@ -33,11 +33,8 @@ an item only with a measured evidence row appended to the Phase 8 ledger.
   Demo materials are hand-authored (`cloth_material()` etc., pushed via
   `SyntheticMaterial::from_section`, `scene.rs:2305+`); fit artifacts exist
   under `profiles/*.json` (14 plans: film/q1/q2/ow…) for the evidence path.
-  - [ ] 9.3a Inventory: map `profiles/*.json` fields onto `MaterialSection`
-    fields; list what is fit vs what stays authored (gap table in ledger row).
-  - [ ] 9.3b Wire one material (cloth: albedo/damping/damage) from fit output
-    behind the existing plan-JSON toggle pattern; A/B with `scripts/vlm_baseline.py`
-    + `--bot` measures. Keep hand values if fit is worse; record either way.
+  - [x] 9.3a Inventory: `profiles/*.json` are reconstruction plans (pages/primitives/segments/evidence), carrying NO MaterialSection parameter fits; demo materials are hand-authored (`cloth_material()` etc.). Gap recorded in ledger 8.43.
+  - [x] 9.3b Pilot executed (`demo_cloth_calibrates_from_its_own_samples`): calibration from the sim's own link response recovers authored params x1.00 — self-consistent but circular as bundle evidence. Wiring deferred (adaptation): needs a bundle with measured strain/stress response, which profiles/ do not contain. Hand values retained.
 - [x] **9.4 Product swarm escorts (plan P6 completion)**
   Formation exists (`crates/dzog-play/src/swarm.rs`) and renders in the
   `--swarm` probe only (`set_swarm_agents`); mission agents still steer via
@@ -78,6 +75,7 @@ an item only with a measured evidence row appended to the Phase 8 ledger.
 
 ## Phase 8 ledger (complete)
 
+| 8.43 | **DONE (adapted) 2026-12-07. Phase 9.3 fit pilot.** Inventory: profiles/*.json are reconstruction plans (pages/primitives/segments/evidence exposes/sky anchors), no MaterialSection fits among them; demo materials hand-authored. Pilot: post-shot cloth link samples (1980) through `calibrate_shell` with authored prior recovers youngs/yield/hardening/fracture at x1.00 — pipeline end-to-end proven, but fit-from-simulation is circular as bundle evidence, so no values wired (hand record retained). 9.3 main box stays OPEN: needs a bundle carrying measured strain/stress response to fit against | next: 9.1 density prototype, 9.2 spectral analysis |
 | 8.42 | **DONE 2026-12-07. Phase 9.8a probe inventory.** `docs/probe-gates.md`: all 61 dispatched `run_*` probes classified — 20 canonical gates (fixture/bot/bench/cloth family/soliton/swarm/escorts/rebase/glass-parity/audit/partition/e1/budget + supports) vs 41 diagnostics with 9.8b extraction order (diagnostics first, canonical spot-check set after each move). 9.8b extraction itself deferred (recorded adaptation: inventory + order is the safe first step on a 10,455-line hub file) | next: 9.1 density prototype, 9.2 spectral analysis, 9.3 fit inventory |
 | 8.41 | **DONE 2026-12-07. Phase 9.4 escort swarm in product scene.** New `--escorts` probe: leader walks [0,6]->[0.5,15] over 480 steps; 24 agents carried in leader frame + shared-field descent (settle 2/step), world-fixed post at [1.8,17.5] sweeps through the formation (barrier flex, zero intrusions). Final parked settle: settled 0.917, RMS 0.244, max 1.189, intrusions 0. Still out/621: teal lattice posts with a clear moat around the amber post dome. Adaptation recorded: bot_shoot mission untouched (probe-level scene integration); wiring into mission escorts proper remains available follow-up | next: 9.8a probe inventory, 9.1 density prototype |
 | 8.40 | **DONE 2026-12-07. Phase 9.9 glass parity guard.** New `--glass-parity` probe: same prepared frame rendered deferred (`new_renderer`) and merged (`new_renderer_full` + `set_deferred(false)`), ball-box strong-diff (>16) = 2 px of 63,000, max delta 22. Both paths share `glass_shade_for_hit` + observed-glass (8.36); guard catches future drift (pre-fix deferred ball was opaque: would read ~thousands of px). Stills out/619 (deferred) + out/620 (merged) | next: 9.4 swarm escorts in bot |

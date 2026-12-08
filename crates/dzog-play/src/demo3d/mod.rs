@@ -10649,6 +10649,66 @@ mod rebase_trigger_tests {
 }
 
 #[cfg(test)]
+mod fit_pilot_tests {
+    use super::*;
+
+    /// Phase 9.3 pilot: calibrate the demo cloth material from its own
+    /// measured link response (post-shot strains) and compare against the
+    /// hand-authored record. Report-only gate: the fit must run and stay
+    /// within an order of magnitude of authored; wiring fitted values into
+    /// the scene record is a separate, gated step (ledger 8.43).
+    #[test]
+    fn demo_cloth_calibrates_from_its_own_samples() {
+        let mut scene = Scene::new().expect("scene");
+        scene.cloth_shot();
+        for _ in 0..80 {
+            scene.step(1.0 / 120.0).expect("step");
+        }
+        let cloth = scene.cloth();
+        let samples = rheo_dzog::calibrate::shell_samples(cloth);
+        assert!(
+            samples.len() >= 4,
+            "post-shot cloth yielded only {} strained links",
+            samples.len()
+        );
+        let prior = rheo_dzog::calibrate::MaterialPrior {
+            youngs: cloth.material.youngs_modulus(),
+            yield_strain: cloth.material.damage.yield_strain,
+            hardening: cloth.material.damage.hardening,
+            fracture_energy: cloth.material.damage.fracture_energy,
+        };
+        let fitted = rheo_dzog::calibrate::calibrate_shell(&samples, prior).expect("calibrate");
+        let (youngs, yield_strain, hardening, fracture) = (
+            fitted.youngs(),
+            fitted.yield_strain(),
+            fitted.hardening(),
+            fitted.fracture_energy(),
+        );
+        println!(
+            "cloth fit: {} samples; youngs authored {:.3e} fitted {:.3e} (x{:.2}); \
+             yield authored {:.4} fitted {:.4}; hardening authored {:.3e} fitted {:.3e}; \
+             fracture authored {:.3e} fitted {:.3e}",
+            samples.len(),
+            prior.youngs,
+            youngs,
+            youngs / prior.youngs,
+            prior.yield_strain,
+            yield_strain,
+            prior.hardening,
+            hardening,
+            prior.fracture_energy,
+            fracture,
+        );
+        assert!(youngs.is_finite() && youngs > 0.0);
+        let ratio = youngs / prior.youngs;
+        assert!(
+            (0.05..=20.0).contains(&ratio),
+            "fitted youngs x{ratio:.2} of authored — pilot records, does not wire"
+        );
+    }
+}
+
+#[cfg(test)]
 mod observer_ledger_tests {
     use super::*;
 
