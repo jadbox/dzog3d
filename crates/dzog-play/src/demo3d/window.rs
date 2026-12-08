@@ -145,6 +145,14 @@ struct WindowState {
     /// lock screens / headless sessions cannot corrupt the evidence.
     screenshot_at: Option<Instant>,
     screenshot_done: bool,
+    /// Frame-sequence capture for showcase clips: DEMO3D_CAPTURE_DIR +
+    /// DEMO3D_CAPTURE_EVERY_MS (+ optional DEMO3D_CAPTURE_START_MS) writes
+    /// frame_NNNN.png at an interval via the same readback path; stitch
+    /// with ffmpeg into out/ MP4 per the media convention.
+    capture_dir: Option<String>,
+    capture_every: Option<std::time::Duration>,
+    capture_due: Option<Instant>,
+    capture_index: u32,
     window: Arc<Window>,
 }
 
@@ -265,6 +273,16 @@ impl WindowState {
                 .and_then(|v| v.parse::<u64>().ok())
                 .map(|ms| Instant::now() + std::time::Duration::from_millis(ms)),
             screenshot_done: false,
+            capture_dir: std::env::var("DEMO3D_CAPTURE_DIR").ok(),
+            capture_every: std::env::var("DEMO3D_CAPTURE_EVERY_MS")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok())
+                .map(std::time::Duration::from_millis),
+            capture_due: std::env::var("DEMO3D_CAPTURE_START_MS")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok())
+                .map(|ms| Instant::now() + std::time::Duration::from_millis(ms)),
+            capture_index: 0,
             window,
         })
     }
@@ -354,7 +372,11 @@ impl WindowState {
 
     /// Copy the just-rendered surface frame to a PNG via GPU readback.
     /// BGRA surfaces are swizzled to RGBA; padded rows are stripped.
-    fn capture_frame(&mut self, scene: &rheo_dzog_render::room::RoomScene) -> Result<(), String> {
+    fn capture_frame(
+        &mut self,
+        scene: &rheo_dzog_render::room::RoomScene,
+        path: &str,
+    ) -> Result<(), String> {
         let (width, height) = (self.config.width, self.config.height);
         // Surface textures are RENDER_ATTACHMENT-only (no COPY_SRC), so the
         // capture renders the same frame to a copyable offscreen target.
@@ -429,16 +451,12 @@ impl WindowState {
             }
         }
         staging.unmap();
-        std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
-        image::save_buffer(
-            "out/demo3d_window_shot.png",
-            &rgba,
-            width,
-            height,
-            image::ColorType::Rgba8,
-        )
-        .map_err(|error| format!("screenshot png: {error}"))?;
-        eprintln!("demo3d: screenshot -> out/demo3d_window_shot.png");
+        if let Some(parent) = std::path::Path::new(path).parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent).map_err(|error| format!("capture dir: {error}"))?;
+        }
+        image::save_buffer(path, &rgba, width, height, image::ColorType::Rgba8)
+            .map_err(|error| format!("screenshot png: {error}"))?;
+        eprintln!("demo3d: screenshot -> {path}");
         Ok(())
     }
 
@@ -533,7 +551,16 @@ impl WindowState {
         )?;
         if self.screenshot_at.is_some_and(|t| Instant::now() >= t) && !self.screenshot_done {
             self.screenshot_done = true;
-            self.capture_frame(&scene)?;
+            self.capture_frame(&scene, "out/demo3d_window_shot.png")?;
+        }
+        if let (Some(dir), Some(every)) = (&self.capture_dir.clone(), self.capture_every) {
+            let due = self.capture_due.is_none_or(|t| Instant::now() >= t);
+            if due {
+                let path = format!("{dir}/frame_{:04}.png", self.capture_index);
+                self.capture_frame(&scene, &path)?;
+                self.capture_index += 1;
+                self.capture_due = Some(Instant::now() + every);
+            }
         }
         self.queue.present(frame);
         self.render_ms = render_start.elapsed().as_secs_f64() * 1000.0;
