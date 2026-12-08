@@ -509,14 +509,25 @@ fn rectangles(cells: &[[i32; 2]]) -> Vec<(i32, i32, i32, i32)> {
     rects
 }
 
-fn shell_from_planes(evidence: &Evidence, planes: &[Primitive], fit_only: bool) -> Vec<ShellPlane> {
+fn shell_from_planes(
+    evidence: &Evidence,
+    planes: &[Primitive],
+    fit_only: bool,
+    dense_points: &[[f32; 3]],
+) -> Vec<ShellPlane> {
     let fit_cameras: std::collections::HashSet<&str> = evidence
         .cameras
         .iter()
         .filter(|camera| !fit_only || camera.split == rheo_evidence::Split::Fit)
         .map(|camera| camera.name.as_str())
         .collect();
-    let fit_points: Vec<[f32; 3]> = evidence
+    // Dense support (fused field points in evidence units) joins the
+    // trimming support: sparse COLMAP points alone leave coverage gaps
+    // the panel rectangles then span or drop (measured: bundle holdout
+    // MAE dominated by missing surfaces, ledger 8.83). Dense points are
+    // the same support law at higher sampling — trimming decides by
+    // the field, not by which points SfM happened to track.
+    let mut fit_points: Vec<[f32; 3]> = evidence
         .points
         .iter()
         .filter(|point| {
@@ -527,6 +538,7 @@ fn shell_from_planes(evidence: &Evidence, planes: &[Primitive], fit_only: bool) 
         })
         .map(|point| point.xyz)
         .collect();
+    fit_points.extend(dense_points.iter().copied());
     const PATCH_TOLERANCE: f32 = 0.05;
     // A point inside a fitted cylinder is the cylinder's surface, not a plane's.
     // Without this, a dense post can carry a plane through its tangent, and the
@@ -690,6 +702,19 @@ pub fn build(
     trim: f32,
     frames: Option<&std::path::Path>,
     fit_only: bool,
+) -> Result<ObservedScene, String> {
+    build_with_dense(evidence, planes, trim, frames, fit_only, &[])
+}
+
+/// `build` with dense trimming support (fused-field points, evidence
+/// units). Empty slice = sparse-only trimming (the historical path).
+pub fn build_with_dense(
+    evidence: &Evidence,
+    planes: &[Primitive],
+    trim: f32,
+    frames: Option<&std::path::Path>,
+    fit_only: bool,
+    dense_points: &[[f32; 3]],
 ) -> Result<ObservedScene, String> {
     if evidence.points.len() < 64 {
         return Err("observed scene needs at least 64 points".into());
@@ -1194,7 +1219,7 @@ pub fn build(
     let observed_appearance =
         frames.and_then(|dir| observed_appearance(evidence, dir, &align, scale, y0, fov_deg));
 
-    let shell = shell_from_planes(evidence, &primitives, fit_only);
+    let shell = shell_from_planes(evidence, &primitives, fit_only, dense_points);
     // Panels are built per *plane*, not per support rectangle: the shell's
     // split is the analysis bound (a held-out ray through an opening must find
     // no surface), while a plane's panel is one surface with the openings cut

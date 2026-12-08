@@ -91,6 +91,10 @@ def mean_by(arr):
 P = mean_by(P)
 N = mean_by(N); N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-12)
 print(f"voxels {len(P)}")
+# Dense trimming support for from-evidence (evidence units, f32 xyz):
+# panel rectangles trim by the field itself, not only sparse tracks.
+(P / SCALE).astype("<f4").tofile(WORK / "dense_points.bin")
+print(f"dense_points.bin: {len(P)} pts")
 
 # Sequential RANSAC plane extraction on the fused support: dominant
 # planes emerge from the field itself (the same law the sparse evaluator

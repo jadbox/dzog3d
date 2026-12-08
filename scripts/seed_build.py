@@ -401,9 +401,12 @@ def build(profile_path: Path, out: Path, skip_pages=False, skip_exposure=False) 
         actor_args = ["--actors", str(report)]
 
     raw = work / "raw.rheob"
+    dense_args = []
+    if profile.get("dense_points"):
+        dense_args = ["--dense-points", str(profile["dense_points"])]
     run([str(PROJECT / M.RHEO), "scene", "from-evidence",
          "--evidence", str(evidence_path), "--primitives", str(primitives),
-         "--frames", str(frames), *actor_args, "--out", str(raw)])
+         "--frames", str(frames), *actor_args, *dense_args, "--out", str(raw)])
 
     styled = work / "styled.rheob"
     views: list[str] = []

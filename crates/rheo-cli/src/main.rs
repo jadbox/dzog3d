@@ -7602,6 +7602,7 @@ fn scene_from_evidence(args: &[String]) -> Result<(), String> {
     let mut fit_only = false;
     let mut frames_path: Option<PathBuf> = None;
     let mut actors_path: Option<PathBuf> = None;
+    let mut dense_points_path: Option<PathBuf> = None;
     let mut local = false;
     let mut fov_override: Option<f32> = None;
     let mut index = 0;
@@ -7616,6 +7617,7 @@ fn scene_from_evidence(args: &[String]) -> Result<(), String> {
             ("--trim", Some(v)) => trim = v.parse().map_err(|_| "--trim must be a number")?,
             ("--frames", Some(v)) => frames_path = Some(PathBuf::from(v)),
             ("--actors", Some(v)) => actors_path = Some(PathBuf::from(v)),
+            ("--dense-points", Some(v)) => dense_points_path = Some(PathBuf::from(v)),
             ("--fit", _) => {
                 fit_only = true;
                 index += 1;
@@ -7727,7 +7729,47 @@ fn scene_from_evidence(args: &[String]) -> Result<(), String> {
         ),
         None => Vec::new(),
     };
-    let mut scene = scene::build(&evidence, &planes, trim, frames_path.as_deref(), fit_only)?;
+    // Dense trimming support: raw little-endian f32 xyz triples in
+    // evidence units (fused field, see dzog-gen --dense). Optional.
+    let dense_points: Vec<[f32; 3]> = match &dense_points_path {
+        Some(path) => {
+            let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            if bytes.len() % 12 != 0 {
+                return Err(format!(
+                    "{}: dense points size {} is not a multiple of 12",
+                    path.display(),
+                    bytes.len()
+                ));
+            }
+            bytes
+                .chunks_exact(12)
+                .map(|c| {
+                    [
+                        f32::from_le_bytes([c[0], c[1], c[2], c[3]]),
+                        f32::from_le_bytes([c[4], c[5], c[6], c[7]]),
+                        f32::from_le_bytes([c[8], c[9], c[10], c[11]]),
+                    ]
+                })
+                .filter(|p| p.iter().all(|v| v.is_finite()))
+                .collect()
+        }
+        None => Vec::new(),
+    };
+    if !dense_points.is_empty() {
+        eprintln!(
+            "scene: dense trimming support {} points from {}",
+            dense_points.len(),
+            dense_points_path.as_ref().unwrap().display()
+        );
+    }
+    let mut scene = scene::build_with_dense(
+        &evidence,
+        &planes,
+        trim,
+        frames_path.as_deref(),
+        fit_only,
+        &dense_points,
+    )?;
     match scene.sun {
         Some(sun) => eprintln!(
             "scene: sun inferred from the sky, az {:.0} deg el {:.0} deg, directional share {:.2}, holdout gain {:.2} ({:.1} -> {:.1} luma, {} samples)",

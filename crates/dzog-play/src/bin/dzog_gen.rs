@@ -79,8 +79,8 @@ fn real_main() -> Result<(), String> {
             other => return Err(format!("unknown option {other}")),
         }
     }
-    let video = video.ok_or("usage: dzog-gen <video.mp4> <out.lvl> [--work DIR] [--start S] [--duration S] [--width PX]")?;
-    let out = out.ok_or("usage: dzog-gen <video.mp4> <out.lvl> [--work DIR] [--start S] [--duration S] [--width PX]")?;
+    let video = video.ok_or("usage: dzog-gen <video.mp4> <out.lvl> [--work DIR] [--start S] [--duration S] [--width PX] [--hfov DEG] [--dense] [--mask-bottom FRAC]")?;
+    let out = out.ok_or("usage: dzog-gen <video.mp4> <out.lvl> [--work DIR] [--start S] [--duration S] [--width PX] [--hfov DEG] [--dense] [--mask-bottom FRAC]")?;
     let stem = video
         .file_stem()
         .and_then(|s| s.to_str())
@@ -265,7 +265,7 @@ fn real_main() -> Result<(), String> {
     // 5) Pinned profile for the seed assembler (same fields seed_build.py
     //    reads; paths absolute so any cwd works).
     let frames_dir = work.join("frames");
-    let profile = serde_json::json!({
+    let mut profile = serde_json::json!({
         "name": stem,
         "evidence": evidence_path,
         "primitives": primitives_path,
@@ -273,6 +273,16 @@ fn real_main() -> Result<(), String> {
         "observed_views": true,
         "exposure_passes": 1,
     });
+    if dense {
+        // Fused-field points (written by the segment step) trim panels by
+        // the field itself rather than sparse COLMAP tracks (8.83).
+        if let Some(obj) = profile.as_object_mut() {
+            obj.insert(
+                "dense_points".into(),
+                serde_json::json!(work.join("dense_points.bin")),
+            );
+        }
+    }
     let profile_path = work.join("profile.json");
     std::fs::write(
         &profile_path,
