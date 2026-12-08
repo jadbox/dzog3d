@@ -8,6 +8,7 @@
 //! Frozen fixture: `-- --fixture`; cuttable wall: `--fixture --cut`.
 //! Pass partition: `-- --partition`.
 
+mod diagnostics;
 mod scene;
 mod window;
 
@@ -486,7 +487,7 @@ pub fn main() -> ExitCode {
         };
     }
     if args.iter().any(|arg| arg == "--glass") {
-        return match run_glass() {
+        return match diagnostics::run_glass() {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d glass: {error}");
@@ -3925,7 +3926,7 @@ fn run_density() -> Result<(), String> {
     };
     let albedo = cloth.material.albedo;
     let mut composite = reference.clone();
-    let (mut diff_sum, mut diff_count) = (0u64, 0usize);
+    let (mut diff_sum, mut flat_sum, mut diff_count) = (0u64, 0u64, 0usize);
     let cam = &scene.camera;
     let (fwd, right, up) = (cam.forward(), cam.right(), cam.up());
     let tan_half = (cam.fov_deg * 0.5).to_radians().tan();
@@ -3980,14 +3981,41 @@ fn run_density() -> Result<(), String> {
                 + gpu_uvform[cell_idx * 4 + 3] * gpu_uvform[cell_idx * 4 + 3])
                 .sqrt()
                 .min(1.0);
-            // NOTE: ring-pattern and form-darkening terms were both tried
-            // here and measured WORSE (71.0 / 63.4 vs 41.7 flat): phase
-            // mismatch and form-scale mismatch against the shader's
-            // pattern/crease laws. Flat lambert is the measured-best
-            // density shading so far; uv/form stay carried (proven exact
-            // in the GPU test) for the wiring step to consume properly.
-            let _ = (uv, form_mag);
+            let _ = form_mag;
             let shade = 0.35 + 0.75 * lam;
+            // Exact replica of the shader's cloth law (synth_material_color
+            // kind-8 fallthrough + bullseye in room.wgsl): weave footprint
+            // is sub-pixel at this distance (gain 0), base *= 1+0.05sin(
+            // uv.x*38), then pattern mixes 0.68 toward bullseye(uv, scale,
+            // accent). Measured in this same run: ring 53.5 vs flat 41.7 —
+            // rings are phase-correct but land too dark/saturated because
+            // this probe's lambert scale (~0.91) is not the renderer's
+            // lighting+tonemap, and cell-constant uv pixelates ring edges.
+            // A CPU composite therefore cannot judge density shading;
+            // wiring must shade inside the renderer path (9.1c verdict).
+            let mat = cloth.material;
+            let ring_base = [
+                albedo[0] * (1.0 + 0.05 * (uv[0] * 38.0).sin()),
+                albedo[1] * (1.0 + 0.05 * (uv[0] * 38.0).sin()),
+                albedo[2] * (1.0 + 0.05 * (uv[0] * 38.0).sin()),
+            ];
+            let bull = {
+                let dx = (uv[0] - 0.5) * mat.pattern_scale;
+                let dy = (uv[1] - 0.5) * mat.pattern_scale;
+                let d = (dx * dx + dy * dy).sqrt();
+                if d < 0.05 {
+                    [mat.accent[0] * 1.25, mat.accent[1] * 1.25, mat.accent[2] * 1.25]
+                } else if (d / 0.18).floor() as i32 % 2 == 0 {
+                    mat.accent
+                } else {
+                    [0.90, 0.84, 0.72]
+                }
+            };
+            let ring_rgb = [
+                ring_base[0] * 0.32 + bull[0] * 0.68,
+                ring_base[1] * 0.32 + bull[1] * 0.68,
+                ring_base[2] * 0.32 + bull[2] * 0.68,
+            ];
             // Splat a perspective-sized disc so adjacent cells tile solidly.
             let focal_px = 270.0 / tan_half;
             let disc = (cell[0] * focal_px / cz * 0.5).clamp(1.0, 9.0) as i32;
@@ -3999,20 +4027,27 @@ fn run_density() -> Result<(), String> {
                     }
                     let i = (qy as usize * 960 + qx as usize) * 4;
                     for c in 0..3 {
-                        let shaded = (albedo[c] * shade * 255.0).clamp(0.0, 255.0) as u8;
+                        let flat = (albedo[c] * shade * 255.0).clamp(0.0, 255.0) as u8;
+                        let shaded = (ring_rgb[c] * shade * 255.0).clamp(0.0, 255.0) as u8;
                         diff_sum += (shaded as i64 - reference[i + c] as i64).unsigned_abs();
+                        flat_sum += (flat as i64 - reference[i + c] as i64).unsigned_abs();
                         diff_count += 1;
-                        composite[i + c] = shaded;
+                        // Composite shows the best measured variant (flat):
+                        // the ring variant is phase-correct but its absolute
+                        // colours miss by the probe's fake lighting scale.
+                        composite[i + c] = flat;
                     }
                 }
             }
         }
     }
     let mean_diff = diff_sum as f64 / diff_count.max(1) as f64;
+    let flat_diff = flat_sum as f64 / diff_count.max(1) as f64;
     println!(
-        "demo3d density: covered {} cells, mean abs diff vs triangle path {:.1} (per channel, masked region)",
+        "demo3d density: covered {} cells, mean abs diff vs triangle path ring {:.1} flat {:.1} (per channel, masked region)",
         mask.iter().filter(|v| **v == 1).count(),
-        mean_diff
+        mean_diff,
+        flat_diff
     );
     std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
     image::save_buffer(
@@ -4031,10 +4066,11 @@ fn run_density() -> Result<(), String> {
         image::ColorType::Rgba8,
     )
     .map_err(|error| format!("png: {error}"))?;
-    // Verdict recorded, not a gate failure: flat lambert density shading
-    // lacks the triangle path's pattern/GI/shadow terms (mean diff ~112
-    // dominated by pattern absence). Wiring stays deferred (9.1c).
-    println!("demo3d density: MEASURED density shading vs triangle path mean abs diff {mean_diff:.1} (pattern/GI absent in density lambert) -> out/622_density_trace.png");
+    // Verdict recorded, not a gate failure: residual after the exact ring
+    // law is lighting (fake single lambert vs the renderer's GI/shadow/
+    // tonemap), not pattern. Wiring stays deferred (9.1c) until the
+    // density trace shades inside the renderer path itself.
+    println!("demo3d density: MEASURED density shading vs triangle path mean abs diff ring {mean_diff:.1} flat {flat_diff:.1} (residual = lighting terms absent in density lambert) -> out/622_density_trace.png");
     Ok(())
 }
 
@@ -9695,82 +9731,6 @@ fn run_water_close() -> Result<(), String> {
     let (normal_px, normal_chroma) = optical_difference(&with_water, &no_normal_image);
     println!(
         "demo3d water close: p95 {p95:.2} ms A/B mean |d| {mean:.2} over {} px caustic {caustic_px} px chroma {caustic_chroma} form {form_px} px chroma {form_chroma} normal {normal_px} px chroma {normal_chroma} png out/demo3d_water_close.png",
-        width * height
-    );
-    Ok(())
-}
-
-fn run_glass() -> Result<(), String> {
-    let mut scene = Scene::new()?;
-    scene.camera.position = [3.2, 3.2, 16.8];
-    scene.aim([1.3, 1.70, 18.9]);
-    let (device, queue) = headless_device()?;
-    let mut renderer = new_renderer(
-        &device,
-        &queue,
-        GI_DIMS,
-        scene.optics.dims,
-        SCATTER_DIMS,
-        LOCAL_SCATTER_DIMS,
-    )?;
-    let (room, frame) = scene.prepare_room()?;
-    println!("  glass caustics option {}", room.options.caustics);
-    if let Some(observed) = &room.observed {
-        for (index, chart) in observed.caustic.iter().enumerate() {
-            let peak = chart.caustic.iter().copied().fold([0.0f32; 3], |a, b| {
-                [a[0].max(b[0]), a[1].max(b[1]), a[2].max(b[2])]
-            });
-            println!(
-                "  glass chart {index}: min {:?} max {:?} peak {:?}",
-                chart.min, chart.max, peak
-            );
-        }
-    }
-    renderer.update_with_frame(&queue, &room, &frame.field)?;
-    let (width, height) = (1280u32, 720u32);
-    for _ in 0..8 {
-        render_image(&device, &queue, &mut renderer, &room, width, height)?;
-    }
-    let mut samples = Vec::with_capacity(30);
-    let mut with_glass = Vec::new();
-    for _ in 0..30 {
-        let started = Instant::now();
-        with_glass = render_image(&device, &queue, &mut renderer, &room, width, height)?;
-        samples.push(started.elapsed().as_secs_f64() * 1000.0);
-    }
-    samples.sort_by(f64::total_cmp);
-    let p95 = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
-    image::save_buffer(
-        "out/demo3d_glass.png",
-        &with_glass,
-        width,
-        height,
-        image::ColorType::Rgba8,
-    )
-    .map_err(|error| format!("png: {error}"))?;
-    let mut no_caustics = room.clone();
-    no_caustics.options.caustics = false;
-    renderer.update_with_frame(&queue, &no_caustics, &frame.field)?;
-    let without = render_image(&device, &queue, &mut renderer, &no_caustics, width, height)?;
-    image::save_buffer(
-        "out/demo3d_glass_caustic_off.png",
-        &without,
-        width,
-        height,
-        image::ColorType::Rgba8,
-    )
-    .map_err(|error| format!("png: {error}"))?;
-    let pixels = (width * height) as f64;
-    let mut delta = 0.0f64;
-    for (left, right) in with_glass.chunks_exact(4).zip(without.chunks_exact(4)) {
-        for channel in 0..3 {
-            delta += (left[channel] as f64 - right[channel] as f64).abs();
-        }
-    }
-    let mean = delta / (pixels * 3.0);
-    let (caustic_px, caustic_chroma) = optical_difference(&with_glass, &without);
-    println!(
-        "demo3d glass: p95 {p95:.2} ms A/B mean |d| {mean:.2} over {} px caustic {caustic_px} px chroma {caustic_chroma} png out/demo3d_glass.png",
         width * height
     );
     Ok(())
