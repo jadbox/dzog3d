@@ -10,7 +10,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Window, WindowId};
 
-use super::scene::Scene;
+use super::scene::{CLOTH_MAX, CLOTH_MIN, PORTAL_MAX, PORTAL_MIN, SPHERE_CENTER, Scene};
 use rheo_dzog_render::room::RoomRenderer;
 
 /// The one clock (v3 P0). The window is a display cadence, not a physics
@@ -117,9 +117,10 @@ struct WindowState {
     prepare_samples: Vec<f64>,
     upload_samples: Vec<f64>,
     render_samples: Vec<f64>,
-    /// Opening attract drift (showcase): a slow push-in from the spawn
-    /// pose toward the cloth target until the first input. Off under
-    /// DEMO3D_AUTOWALK (that path drives) or DEMO3D_NO_ATTRACT=1.
+    /// Opening attract tour (showcase): a slow loop of feature vignettes
+    /// (room overview, glass ball + caustic, cloth target, terrace portal)
+    /// until the first input. Poses derive from scene constants, one list.
+    /// Off under DEMO3D_AUTOWALK (that path drives) or DEMO3D_NO_ATTRACT=1.
     attract: bool,
     attract_started: Instant,
     /// In-engine screenshot: env DEMO3D_SCREENSHOT_MS schedules one capture
@@ -261,14 +262,33 @@ impl WindowState {
         self.surface.configure(&self.device, &self.config);
     }
 
-    /// Attract drift: a 60 s ping-pong push-in from the spawn pose toward
-    /// the cloth target and back, smoothstepped. Any input ends it (the
-    /// handlers clear `attract`), so the handoff is seamless.
+    /// Attract tour: one looped list of (camera, look-at) vignettes, one
+    /// per headline feature, targets derived from scene constants (sphere
+    /// centre, cloth bounds, portal bounds) so the tour follows the scene
+    /// if it moves. Each 9 s segment smoothsteps between vignettes — the
+    /// easing dwells at both ends, so each feature holds in frame before
+    /// the camera travels on. Any input ends the tour (handlers clear
+    /// `attract`), so the handoff is seamless.
     fn attract_camera(&mut self) {
+        let mid = |a: [f32; 3], b: [f32; 3]| {
+            [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, (a[2] + b[2]) * 0.5]
+        };
+        let cloth = mid(CLOTH_MIN, CLOTH_MAX);
+        let portal = mid(PORTAL_MIN, PORTAL_MAX);
+        let poses: [([f32; 3], [f32; 3]); 4] = [
+            ([0.0, 1.7, 2.0], [0.0, 1.8, 14.0]), // room overview
+            ([-0.5, 2.2, 13.0], SPHERE_CENTER),  // glass ball + caustic pool
+            ([cloth[0] - 1.2, cloth[1] - 0.4, cloth[2] - 7.5], cloth), // cloth target
+            ([3.2, 1.9, 15.0], portal),          // terrace portal
+        ];
+        const SEGMENT_S: f32 = 9.0;
         let t = self.attract_started.elapsed().as_secs_f32();
-        let phase = (t % 60.0) / 30.0;
-        let tri = if phase < 1.0 { phase } else { 2.0 - phase };
-        let u = tri * tri * (3.0 - 2.0 * tri);
+        let cycle = SEGMENT_S * poses.len() as f32;
+        let phase = (t % cycle) / SEGMENT_S;
+        let from = (phase.floor() as usize) % poses.len();
+        let to = (from + 1) % poses.len();
+        let raw = phase.fract();
+        let u = raw * raw * (3.0 - 2.0 * raw);
         let lerp = |a: [f32; 3], b: [f32; 3]| {
             [
                 a[0] + (b[0] - a[0]) * u,
@@ -276,9 +296,8 @@ impl WindowState {
                 a[2] + (b[2] - a[2]) * u,
             ]
         };
-        self.scene.camera.position = lerp([0.0, 1.7, 2.0], [1.8, 2.15, 10.5]);
-        let target = lerp([0.0, 1.7, 12.0], [2.75, 2.5, 19.2]);
-        self.scene.aim(target);
+        self.scene.camera.position = lerp(poses[from].0, poses[to].0);
+        self.scene.aim(lerp(poses[from].1, poses[to].1));
     }
 
     fn update_scene(&mut self) -> Result<(), String> {
