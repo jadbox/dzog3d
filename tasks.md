@@ -46,13 +46,12 @@ an item only with a measured evidence row appended to the Phase 8 ledger.
     field (same `Swarm` descent law, no per-agent avoid code — grep-auditable).
   - [ ] 9.4b Gate: mission still completes (`--bot` measures + prov mismatch 0),
     formation RMS measured in-scene, ×2 amplitude invariance re-checked.
-- [ ] **9.5 Static caps paging audit (plan P7)**
+- [x] **9.5 Static caps paging audit (plan P7)**
   Caps today (`room.rs:55-63`): `MAX_SPHERES=32`, `MAX_PANELS=128`,
   `MAX_CAPSULES=1024`, `MAX_PORTALS=8`, `MAX_FIELD_CHARTS=16`; exceeding a cap
   errors by name (`room.rs:4235`).
-  - [ ] 9.5a Measure cost of raising `MAX_SPHERES` 32→128/256 (buffer bytes,
-    compile time, `--bench` p95); page by residency like charts if cost bites.
-  - [ ] 9.5b Synthetic >32-sphere scene renders or errors by name (test).
+  - [x] 9.5a Raised 32→128: buffer 3→12 KB, shader loops are count-driven; `--bench` GPU p95 15.09 ms ≤16.7 gate.
+  - [x] 9.5b `sphere_cap_admits_beyond_the_old_32_and_still_names_overflow` test: 40 spheres validate, 129 names the cap.
 - [ ] **9.6 Soliton interference probe (plan §4 / §1 double solution)**
   `run_soliton` (`mod.rs:3531`) flies one packet; interference was claimed
   in §4 prose, never measured.
@@ -85,6 +84,7 @@ an item only with a measured evidence row appended to the Phase 8 ledger.
 
 ## Phase 8 ledger (complete)
 
+| 8.38 | **DONE 2026-12-07. Phase 9.5 caps: MAX_SPHERES 32 -> 128.** Sphere buffer is 96 B/sphere (12 KB at cap), loops bound by scene count not cap; raising costs nothing measurable (`--bench` GPU p95 15.09 ms <= 16.7 gate, streamed avg in family). New validation test: 40 spheres OK, 129 errors by name. Other caps unchanged (panels 128, capsules 1024, portals 8, charts 16) — no scene hits them; revisit only with a scene that does | next: 9.6 interference, 9.9 glass parity |
 | 8.37 | **DONE 2026-12-07. Phase 9.7 falsifier #5 scale bench.** New `field_step_cost_scales_to_1p5m_cells` test (rheo-dzog gpe): dense RK4 step 18,432 cells 6.33 ms (344 ns/cell), 147,456 cells 44.6 ms (302 ns/cell), 1,179,648 cells 179 ms (152 ns/cell), 1,520,875 cells 217 ms (142 ns/cell) — linear (asserted <2x cell ratio per tier). Verdict: falsifier #5 TRIGGERS for dense CPU stepping at 1.5M cells (217 ms/step); product architecture already mitigates by stepping only active bricks near actors (arrow brick 18k cells). GPU brick remains the path if density at scale is ever needed (9.1 territory), not built here | next: 9.5 caps, 9.6 interference, 9.9 glass parity |
 | 8.36 | **DONE 2026-12-07. Deferred glass landed: ball refracts in product path.** Root cause of 'fully diffuse' ball: demo ball is tessellated glass triangles (pattern 5), shaded in deferred secondary which had NO glass branch (merged shade_hit glass was dead code in product path) -- opaque vein marble. Fix: extracted glass_shade_for_hit helper shared by merged shade_hit + deferred secondary (kind7 primitive) + observed-glass branch in secondary (kind9 tessellated, replaces base like merged). Ball moved in front of red bullseye (emergent rays hit rings, not shelf plank -- plank was flattening transmitted image); spot+bulb+cord behind ball re-aimed through centre; optics grid recentered on ball (OPTICS_MIN/MAX followed SPHERE_CENTER -- moved ball had emptied optics, bot check_optics failed); absorption restored strong [2.2,.02,.8] (optics tint gate) now that refraction actually runs. Evidence: ball zoom shows inverted bullseye refracted inside sphere; floor caustic pool + ceiling bounce tint visible. Gates: --cloth identical measures; --bot completes (medium t .06/.97/.35) GPU-vs-CPU 0px; --fixture drift 83914px max43 localized ball+spot-lit wall (518..1279 x 91..719) -> baseline regenerated with that evidence, plain fixture PASS 0px; suites render 202 play 96. Still out/618 refreshed | next: Wolf3D hero bands |
 | 8.35c | **DONE 2026-12-07. Glass reads transparent: clearer material + sharper caustic.** User reported ball still diffuse/opaque. Root causes: absorption x albedo-tint double-filtered background to flat green, roughness .18 scattered transmitted image away, chart emitter .40 washed ring to pool. Fixes (material data + chart params + generic glass band amplitude .82+-.18 -> .92+-.08 in both glass paths): roughness .05, absorption [2.2,.02,.8]->[.85,.02,.30] (chart synced), albedo [.06,.55,.14]->[.30,.62,.34], chart emitter .40->.20 (spot's own radius), intensity 200->120. Zoom proof: shelf plank now visible THROUGH ball, rings behind readable tinted; caustic pool green on floor centre-frame. CPU chart test synced to shipped params (lit 114, peak G 5.78). Gates: --cloth identical measures; --bot identical + GPU/CPU 0px; --fixture drifted 2697px max12 (spot-lit wall region only, ball/chart change vicinity) -> baseline regenerated with that evidence, plain fixture PASS 0px; suites render 202 play 96. Still out/618 refreshed | next: Wolf3D hero bands |

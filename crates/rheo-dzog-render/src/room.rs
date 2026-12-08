@@ -59,7 +59,7 @@ pub const MAX_PANELS: usize = 128;
 // capsules (a 9-creature lift is 803), and the frame's active set decides what
 // is uploaded. 512 refused the first non-Wolf3D reconstruction outright.
 pub const MAX_CAPSULES: usize = 1024;
-pub const MAX_SPHERES: usize = 32;
+pub const MAX_SPHERES: usize = 128;
 pub const MAX_FIELD_CHARTS: usize = 16;
 /// The outdoor page extends the room field in +z to the terrace. The waterfall
 /// is at z = 31; the room ends at 24. A named first-slice depth, not a second
@@ -15394,6 +15394,23 @@ mod tests {
             density: 1.0,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn sphere_cap_admits_beyond_the_old_32_and_still_names_overflow() {
+        // Phase 9.5: the cap is a buffer budget (96 B/sphere), not a scene
+        // limit worth hitting at demo scale. 128 admits real scenes; the
+        // overflow error stays named past it.
+        let mut scene = valid_scene();
+        for _ in 0..40 {
+            scene.spheres.push(sphere(0.0));
+        }
+        assert!(scene.validate().is_ok(), "40 spheres within the raised cap");
+        for _ in 40..(MAX_SPHERES + 1) {
+            scene.spheres.push(sphere(0.0));
+        }
+        let error = scene.validate().expect_err("129 spheres must name the cap");
+        assert!(error.contains("exceed"), "{error}");
     }
 
     fn sphere(transmission: f32) -> Sphere {
