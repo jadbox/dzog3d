@@ -25,7 +25,8 @@ MAXT = int(sys.argv[sys.argv.index("--max-tris") + 1]) if "--max-tris" in sys.ar
 
 ev = json.load(open(WORK / "evidence.json"))
 SCALE = float(sys.argv[sys.argv.index("--scale") + 1]) if "--scale" in sys.argv else float(ev["gauge"]["scale_m_per_unit"])
-mesh = np.load(WORK / "tsdf_mesh.npz")
+MESH_FILE = Path(sys.argv[sys.argv.index("--mesh-file") + 1]) if "--mesh-file" in sys.argv else WORK / "tsdf_mesh.npz"
+mesh = np.load(MESH_FILE)
 verts, faces = mesh["verts"].astype(np.float64), mesh["faces"]
 print(f"mesh {len(verts)} verts {len(faces)} faces, gauge {SCALE}")
 
