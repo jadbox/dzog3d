@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+"""Holdout bundle gate (brainstorming 2026-12-08 falsifier): render each
+bundle at held-out camera poses (poses converted through the bundle's own
+recorded frame) and score MAE/coverage vs the source frames. The winner
+is whichever extraction generalizes to unseen cameras — fit-pose renders
+reward memorization and are not evidence.
+
+usage: bundle_holdout_gate.py <workdir> <bundle1.rheob> [bundle2 ...]
+Evidence + frames are read from <workdir>/evidence.json + frames/.
+"""
+import json, subprocess, sys
+from pathlib import Path
+import numpy as np
+from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).parent))
+import rheo_measure as M
+
+WORK = Path(sys.argv[1])
+BUNDLES = [Path(p) for p in sys.argv[2:]]
+ROOT = Path(__file__).resolve().parent.parent
+ev = json.load(open(WORK / "evidence.json"))
+hold = [c for c in ev["cameras"] if c["split"] == "holdout"]
+picks = [hold[i] for i in (0, len(hold)//4, len(hold)//2, 3*len(hold)//4, len(hold)-1, len(hold)//3)]
+print(f"holdout poses: {[c['name'] for c in picks]}")
+
+for bundle in BUNDLES:
+    unpacked = Path(f"/tmp/opencode/gate_{bundle.stem}")
+    scene = M.bundle_scene(bundle, unpacked)
+    frame = M.Frame.of(scene)
+    fov = float(scene["camera"]["fov_deg"])
+    poses = []
+    for hc in picks:
+        cam = M.cameras(ev, frame, "all")[hc["name"]]
+        poses.append(M.pose_of(cam, fov))
+    poses_path = Path(f"/tmp/opencode/gate_{bundle.stem}_poses.json")
+    json.dump(poses, open(poses_path, "w"))
+    outdir = Path(f"/tmp/opencode/gate_{bundle.stem}_frames")
+    subprocess.run(["rm", "-rf", str(outdir)])
+    r = subprocess.run(
+        [str(ROOT / "target/fast/rheo-play"), "--bundle", str(bundle), "--play",
+         "--poses", str(poses_path), "--record", str(outdir)],
+        capture_output=True, text=True, timeout=1200)
+    if r.returncode != 0:
+        print(bundle.name, "RENDER FAILED", r.stderr[-300:])
+        continue
+    frames = sorted(outdir.glob("*.png"))
+    maes = []
+    for pose_cam, frame_path in zip(picks, frames):
+        gt = np.asarray(Image.open(WORK / "frames" / pose_cam["name"]).convert("RGB").resize((640, 360)), float)
+        im = np.asarray(Image.open(frame_path).convert("RGB").resize((640, 360)), float)
+        maes.append(float(np.abs(im - gt).mean()))
+    print(f"{bundle.name}: holdout MAE {np.mean(maes):.2f} per-pose {[round(m,1) for m in maes]}")
