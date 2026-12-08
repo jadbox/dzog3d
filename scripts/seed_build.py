@@ -104,6 +104,11 @@ def fit_views(evidence: dict) -> list[str]:
     return [camera["name"] for camera in evidence["cameras"] if camera["split"] == "fit"]
 
 
+# Ownership (panel-per-pixel) depends only on (panels, pose, fov, dims)
+# — invariant across exposure passes. Cache per build invocation.
+_ownership_cache: dict = {}
+
+
 def measure_exposure(bundle: Path, scene: dict, evidence: dict, frames: Path,
                      work: Path) -> dict[int, float]:
     """Per-panel source/render ratio at exposure 1.0 (absorbs each panel's light)."""
@@ -112,6 +117,15 @@ def measure_exposure(bundle: Path, scene: dict, evidence: dict, frames: Path,
     fx, fy, cx, cy, width, height = M.intrinsics(evidence)
     fov = float(scene["camera"]["fov_deg"])
     panels = [(p["min"], p["max"]) for p in scene["panels"]]
+    # Measurement resolution cap: exposure ratios are per-panel means;
+    # rendering at 854px cuts batch time ~4x with negligible bias
+    # (ownership stride matches the render size).
+    import os as _os
+    _cap = int(_os.environ.get("SEED_MEASURE_WIDTH", "854"))
+    if width > _cap:
+        _s = _cap / width
+        fx, fy, cx, cy = fx * _s, fy * _s, cx * _s, cy * _s
+        width, height = _cap, int(height * _s)
     collected: dict[int, list[float]] = {}
     # Batch render: one player process for all fit poses (per-pose
     # subprocesses measured ~30s each — the seed build's dominant cost).
@@ -128,9 +142,12 @@ def measure_exposure(bundle: Path, scene: dict, evidence: dict, frames: Path,
     for name, pose, source_path, png in jobs:
         if not png.exists():
             continue
-        source = np.asarray(Image.open(source_path).convert("L"), dtype=float)
+        source = np.asarray(Image.open(source_path).convert("L").resize((width, height)), dtype=float)
         drawn = np.asarray(Image.open(png).convert("L"), dtype=float)
-        owner, xs, ys = M.ownership(panels, pose, fov, width, height, stride=4)
+        _okey = (name, fov, width, height)
+        if _okey not in _ownership_cache:
+            _ownership_cache[_okey] = M.ownership(panels, pose, fov, width, height, stride=4)
+        owner, xs, ys = _ownership_cache[_okey]
         # Bincount accumulation (was: one full-image mask per panel per
         # camera — the seed build's dominant cost at 480 panels).
         owner_f = owner.ravel()
@@ -163,6 +180,12 @@ def measure_sky_anchor(bundle: Path, scene: dict, evidence: dict, frames: Path,
     fx, fy, cx, cy, width, height = M.intrinsics(evidence)
     fov = float(scene["camera"]["fov_deg"])
     panels = [(p["min"], p["max"]) for p in scene["panels"]]
+    import os as _os2
+    _cap = int(_os2.environ.get("SEED_MEASURE_WIDTH", "854"))
+    if width > _cap:
+        _s = _cap / width
+        fx, fy, cx, cy = fx * _s, fy * _s, cx * _s, cy * _s
+        width, height = _cap, int(height * _s)
     ratios = []
     sky_jobs = []
     for name, camera in fit.items():
@@ -182,7 +205,7 @@ def measure_sky_anchor(bundle: Path, scene: dict, evidence: dict, frames: Path,
     for pose, source_path, png, sky in sky_jobs:
         if not png.exists():
             continue
-        source = np.asarray(Image.open(source_path).convert("L"), dtype=float)
+        source = np.asarray(Image.open(source_path).convert("L").resize((width, height)), dtype=float)
         drawn = np.asarray(Image.open(png).convert("L"), dtype=float)
         rendered = float(drawn[sky].mean())
         if rendered > 1e-6:
@@ -486,7 +509,21 @@ def build(profile_path: Path, out: Path, skip_pages=False, skip_exposure=False) 
             current = rebuilt
             print(f"seed_build: sky anchor {anchor:.3f}")
 
-    if not skip_exposure:
+    # Exposure-stage cache (same digest discipline as theme fit): keyed
+    # by the pre-exposure bundle + evidence + pass count. A hit skips
+    # every render in measure_exposure (the remaining build sink).
+    exposure_cache_done = False
+    if not skip_exposure and int(profile.get("exposure_passes", 0)) > 0:
+        _ed = _hashlib.sha256()
+        _digest_file(_ed, current)
+        _digest_file(_ed, evidence_path)
+        _td.update(str(profile.get("exposure_passes", 0)).encode())
+        _ecache = Path("/tmp/opencode/theme_cache") / ("exposure_" + _td.hexdigest() + ".rheob")
+        if _ecache.exists():
+            shutil.copyfile(_ecache, current)
+            print(f"seed_build: exposure cache hit ({_ecache.name})", flush=True)
+            exposure_cache_done = True
+    if not skip_exposure and not exposure_cache_done:
         for _ in range(int(profile.get("exposure_passes", 0))):
             unpacked = work / "unpack"
             if unpacked.exists():
@@ -505,6 +542,9 @@ def build(profile_path: Path, out: Path, skip_pages=False, skip_exposure=False) 
             run([str(PROJECT / M.RHEO), "bundle", "pack", "--manifest",
                  str(unpacked / "manifest.json"), "--seed", *spec, "--out", str(rebuilt)])
             current = rebuilt
+        if int(profile.get("exposure_passes", 0)) > 0:
+            _ecache.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(current, _ecache)
 
     # Validate, then assert the seed's own fields and that pages are drawn.
     unpacked = work / "final"

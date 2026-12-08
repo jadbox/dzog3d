@@ -206,7 +206,22 @@ def ownership(panels, pose: dict, fov: float, width: int, height: int, stride: i
     eye = np.asarray(pose["position"], float)
     best = np.full(xs.shape, np.inf)
     owner = np.full(xs.shape, -1, dtype=int)
-    for index, (lo, hi) in enumerate(panels):
+    # Prefilter: panels whose centres fall outside a generous cone
+    # around the view direction cannot win pixels (exactness preserved
+    # by 20 degrees of slack; measured cost is in the slab tests).
+    panel_arr = np.array(panels, dtype=float) if len(panels) else np.zeros((0, 2, 3))
+    if len(panel_arr):
+        centres = 0.5 * (panel_arr[:, 0] + panel_arr[:, 1]) - eye
+        dists = np.linalg.norm(centres, axis=1)
+        cosang = (centres @ forward) / np.maximum(dists, 1e-9)
+        radius = np.linalg.norm(panel_arr[:, 1] - panel_arr[:, 0], axis=1) * 0.5
+        slack = np.sin(np.arctan2(radius, np.maximum(dists, 1e-9)))
+        keep = cosang > np.cos(np.arctan(np.tan(np.radians(fov) * 0.5) * np.hypot(1.0, aspect)) + 0.35) - slack
+        candidates = [i for i in range(len(panels)) if keep[i]]
+    else:
+        candidates = []
+    for index in candidates:
+        lo, hi = panels[index]
         lo = np.asarray(lo, float)
         hi = np.asarray(hi, float)
         with np.errstate(divide="ignore", invalid="ignore"):
