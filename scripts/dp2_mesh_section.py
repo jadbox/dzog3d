@@ -68,7 +68,7 @@ if KNN > 1:
 else:
     _, nn = tree.query(cv, workers=4)
     vcol = ez["C"][nn] / 255.0
-GAIN = float(sys.argv[sys.argv.index("--gain") + 1]) if "--gain" in sys.argv else 2.5
+GAIN = float(sys.argv[sys.argv.index("--gain") + 1]) if "--gain" in sys.argv else 1.5
 fcol = np.clip(vcol[faces_c].mean(axis=1) * GAIN, 0.0, 1.5)
 
 # evidence meters -> evidence units -> bundle world
