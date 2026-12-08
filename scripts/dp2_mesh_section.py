@@ -58,8 +58,14 @@ dist_cen, _ = tree.query(cen_c, workers=4)
 keep_f = dist_cen < 0.3
 faces_c = faces_c[keep_f]
 print(f"field-proximity filter: kept {len(faces_c)}/{len(cen_c)} clustered faces")
-_, nn = tree.query(cv, workers=4)
-vcol = ez["C"][nn] / 255.0
+KNN = int(sys.argv[sys.argv.index("--color-knn") + 1]) if "--color-knn" in sys.argv else 1
+if KNN > 1:
+    dd, nn = tree.query(cv, k=KNN, workers=4)
+    w = 1.0 / (dd + 0.05)
+    vcol = (ez["C"][nn] * w[:, :, None]).sum(axis=1) / w.sum(axis=1)[:, None] / 255.0
+else:
+    _, nn = tree.query(cv, workers=4)
+    vcol = ez["C"][nn] / 255.0
 fcol = vcol[faces_c].mean(axis=1)
 
 # evidence meters -> evidence units -> bundle world
