@@ -11,6 +11,19 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Window, WindowId};
 
 use super::scene::{CLOTH_MAX, CLOTH_MIN, PORTAL_MAX, PORTAL_MIN, SPHERE_CENTER, Scene};
+
+/// The windowed showcase scene: the certified room plus the scenic
+/// waterfall outside the door (hanging sheet + pool, one Shell + flow
+/// charts). Deliberately window-only — headless gates build `Scene::new()`
+/// directly and stay bit-identical; the showcase adds, never alters, the
+/// certified scene. Used at startup and on the R reset alike. Affordable
+/// only since the caustic focus cache (ledger 8.61): before it, water cost
+/// ~180 ms/frame in prepare, then ~180 ms in upload via chart rebuilds.
+fn showcase_scene() -> Result<Scene, String> {
+    let mut scene = Scene::new()?;
+    scene.add_waterfall();
+    Ok(scene)
+}
 use rheo_dzog_render::room::RoomRenderer;
 
 /// The one clock (v3 P0). The window is a display cadence, not a physics
@@ -118,11 +131,10 @@ struct WindowState {
     upload_samples: Vec<f64>,
     render_samples: Vec<f64>,
     /// Opening attract tour (showcase): a slow loop of feature vignettes
-    /// (room overview, glass ball + caustic, cloth target, terrace portal)
-    /// until the first input. Poses derive from scene constants, one list.
-    /// Off under DEMO3D_AUTOWALK (that path drives) or DEMO3D_NO_ATTRACT=1.
-    /// Water is not a vignette: windowed water still costs ~180 ms upload
-    /// + ~15 ms step per frame (ledger 8.61) — probe-only for now.
+    /// (room overview, glass ball + caustic, cloth target, terrace portal
+    /// with the waterfall pool reading through it) until the first input.
+    /// Poses derive from scene constants, one list. Off under
+    /// DEMO3D_AUTOWALK (that path drives) or DEMO3D_NO_ATTRACT=1.
     attract: bool,
     attract_started: Instant,
     /// In-engine screenshot: env DEMO3D_SCREENSHOT_MS schedules one capture
@@ -196,7 +208,7 @@ impl WindowState {
             eprintln!("demo3d: window map frame: {error}");
         }
         eprintln!("demo3d: window open; compiling pipelines (first launch is cold)");
-        let scene = Scene::new()?;
+        let scene = showcase_scene()?;
         // One clock, checked where the two meet: if the window's fixed step and
         // the scene's SimClock ever disagree, fail at startup — never freeze
         // physics behind a moving camera.
@@ -281,7 +293,7 @@ impl WindowState {
             ([0.0, 1.7, 2.0], [0.0, 1.8, 14.0]), // room overview
             ([-0.5, 2.2, 13.0], SPHERE_CENTER),  // glass ball + caustic pool
             ([cloth[0] - 1.2, cloth[1] - 0.4, cloth[2] - 7.5], cloth), // cloth target
-            ([3.2, 1.9, 15.0], portal),          // terrace portal
+            ([3.2, 1.9, 15.0], portal), // terrace portal (pool reads through it)
         ];
         const SEGMENT_S: f32 = 9.0;
         let t = self.attract_started.elapsed().as_secs_f32();
@@ -597,7 +609,7 @@ impl ApplicationHandler for App {
                         state.scene.camera.pitch = 0.0;
                     }
                     PhysicalKey::Code(KeyCode::KeyR) if pressed => {
-                        if let Ok(scene) = Scene::new() {
+                        if let Ok(scene) = showcase_scene() {
                             state.scene = scene;
                         }
                     }

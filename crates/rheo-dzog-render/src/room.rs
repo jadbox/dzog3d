@@ -9568,6 +9568,11 @@ impl RoomRenderer {
         scene: &RoomScene,
         frame: Option<&PreparedFrame>,
     ) -> Result<(), String> {
+        // Upload-span sub-timings (DEMO3D_UPLOAD_TIMING=1, every 60th call):
+        // the water page cost ~180 ms here (ledger 8.62); marks attribute it.
+        let upload_timing = std::env::var_os("DEMO3D_UPLOAD_TIMING").is_some();
+        let up_t0 = std::time::Instant::now();
+        let mut up_t1 = up_t0;
         // A chart is authored against the scene's light order. Project its
         // source bits through the frame's active source order once, so the
         // rest of the frame reads one chart table.
@@ -10144,6 +10149,7 @@ impl RoomRenderer {
             self.gpu_cloth_generation = 0;
             self.dynamic_mesh_provenance = SectionProvenance::Stale;
         }
+        up_t1 = std::time::Instant::now();
         // Per-pixel residual legibility: upload the channel field once per
         // change, and the appearance law as uniforms.
         let mut params = [0.0f32; 28];
@@ -10531,6 +10537,7 @@ impl RoomRenderer {
         } else {
             u32::MAX
         };
+        let up_t2 = std::time::Instant::now();
         let page_snapshot = frame
             .map(|frame| &frame.page_snapshot)
             .or(scene.page_snapshot.as_ref());
@@ -10757,6 +10764,7 @@ impl RoomRenderer {
             queue.write_buffer(&self.gi_active, 0, &active);
         }
         self.upload_gi_support(queue, &support_bytes, &support_aperture);
+        let up_t3 = std::time::Instant::now();
         // The support texture is a static relation of the room and the portal
         // state; rebuild and upload only when that relation changes.
         let mut support_upload_hash = 1469598103934665603u64;
@@ -10939,6 +10947,7 @@ impl RoomRenderer {
                 ],
             );
         }
+        let up_t3b = std::time::Instant::now();
         queue.write_buffer(&self.lights, 0, &light_bytes);
 
         let mut panel_bytes = vec![0u8; MAX_PANELS * 64];
@@ -11688,6 +11697,7 @@ impl RoomRenderer {
             }
         }
         self.shadow_hash = shadow_hash;
+        let up_t3c = std::time::Instant::now();
         queue.write_buffer(&self.page_table, 0, &page_bytes);
         if let Some(observed) = &scene.observed
             && !self.observed_overflow
@@ -12042,6 +12052,26 @@ impl RoomRenderer {
                 },
             );
             queue.write_buffer(&self.caustic_params, 0, &caustic_bytes);
+        }
+        if upload_timing {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static UPLOAD_CALLS: AtomicU64 = AtomicU64::new(0);
+            if UPLOAD_CALLS.fetch_add(1, Ordering::Relaxed) % 60 == 0 {
+                let ms = |a: std::time::Instant, b: std::time::Instant| {
+                    b.duration_since(a).as_secs_f64() * 1000.0
+                };
+                let up_t4 = std::time::Instant::now();
+                eprintln!(
+                    "upload span: dynamic {:.2} ms, select+keys {:.2} ms, gi-solve+support {:.2} ms, support-tex {:.2} ms, buffers+pages {:.2} ms, rest {:.2} ms (chart_gi_valid {})",
+                    ms(up_t0, up_t1),
+                    ms(up_t1, up_t2),
+                    ms(up_t2, up_t3),
+                    ms(up_t3, up_t3b),
+                    ms(up_t3b, up_t3c),
+                    ms(up_t3c, up_t4),
+                    self.chart_gi_valid
+                );
+            }
         }
         Ok(())
     }

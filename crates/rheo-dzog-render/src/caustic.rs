@@ -654,11 +654,25 @@ impl RefractiveChart {
     /// Attach the frame's caustic-light section. Rebuilding bakes the source
     /// spectrum into every texel, so the shader samples radiance directly.
     pub fn set_lights(&mut self, lights: Vec<crate::room::RoomLight>) {
+        // Gains-only update: focus grids bake light positions/radii, so an
+        // intensity/color change (lamp flicker) recombines gains instead
+        // of re-integrating the boundary. Any geometry change rebuilds.
+        let gains_only = !self.focus_sun.is_empty()
+            && self.focus_lights.len() == lights.len()
+            && self
+                .lights
+                .iter()
+                .zip(&lights)
+                .all(|(a, b)| a.position == b.position && a.radius == b.radius);
         self.lights = lights;
         if !self.lights.is_empty() {
             self.source_mask |= CAUSTIC_SOURCE_LIGHT;
         }
-        self.build();
+        if gains_only {
+            self.refresh_gains();
+        } else {
+            self.build();
+        }
     }
 
     pub fn build(&mut self) {
