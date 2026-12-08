@@ -5655,6 +5655,11 @@ fn load_mesh_geometry(bundle: &Path) -> Option<rheo_dzog_render::room::ObservedG
         textures: std::sync::Arc::new(Vec::new()),
         texture_hash: 0,
         material_textures: std::sync::Arc::new(Vec::new()),
+        // Slotless mesh triangles take the observed-lightmap branch
+        // (flat 0.30 fallback, alpha=1: albedo × light, no dynamic law).
+        // The section therefore bakes radiance into albedo (writer gain
+        // 2.5, measured: dynamic-light slot overshoots to 79.3, flat
+        // unscaled sits at 0.17–0.55× source brightness by region).
         synthetic: std::sync::Arc::new(Vec::new()),
     })
 }
