@@ -86,6 +86,16 @@ for c in fit:
     print("fused", c["name"], flush=True)
 seen = weight > 0
 tsdf[seen] /= weight[seen]
+SMOOTH = float(sys.argv[sys.argv.index("--smooth") + 1]) if "--smooth" in sys.argv else 0.0
+if SMOOTH > 0:
+    # Normalized convolution: smooth the signed field over observed
+    # support only (unobserved voxels stay 0, they are not surface).
+    from scipy.ndimage import gaussian_filter
+    w = (weight > 0).astype(np.float32)
+    num = gaussian_filter(tsdf * w, SMOOTH)
+    den = gaussian_filter(w, SMOOTH)
+    tsdf = np.where(den > 1e-3, num / np.maximum(den, 1e-9), 0.0).astype(np.float32)
+    print(f"smoothed sigma {SMOOTH} voxels")
 print(f"observed voxels {int(seen.sum())}/{tsdf.size}")
 
 from skimage.measure import marching_cubes
