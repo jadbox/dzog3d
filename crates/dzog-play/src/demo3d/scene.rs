@@ -108,13 +108,13 @@ pub const ARROW_SPEED: f32 = 26.0;
 /// The heavy alt-fire section: more coherent mass, lower speed.
 pub const CANNON_SPEED: f32 = 17.0;
 pub const GI_DIMS: [usize; 3] = [24, 10, 30];
-pub const OPTICS_MIN: [f32; 3] = [0.0, 1.4, 16.4];
-pub const OPTICS_MAX: [f32; 3] = [2.0, 3.2, 18.4];
+pub const OPTICS_MIN: [f32; 3] = [-3.2, 1.8, 16.4];
+pub const OPTICS_MAX: [f32; 3] = [-1.2, 3.6, 18.4];
 pub const OPTICS_DIMS: [usize; 3] = [24, 24, 24];
 pub const SCATTER_DIMS: [usize; 3] = [48, 24, 48];
 pub const LOCAL_SCATTER_DIMS: [usize; 3] = [64, 64, 64];
 pub const SCATTER_DENSITY: f32 = 0.035;
-pub const SPHERE_CENTER: [f32; 3] = [1.0, 2.3, 17.4];
+pub const SPHERE_CENTER: [f32; 3] = [-2.2, 2.7, 17.4]; // raised: transmitted rays clear the shelf plank and hit the ring target, so refraction reads // in front of the red wood target: high-contrast rings behind glass read as refraction, pale cloth did not
 pub const SPHERE_RADIUS: f32 = 0.7;
 
 #[derive(Clone, Copy, Debug)]
@@ -526,7 +526,7 @@ impl Scene {
         }
         posts.push(Capsule::new(
             [SPHERE_CENTER[0], 0.0, SPHERE_CENTER[2]],
-            [SPHERE_CENTER[0], 1.6, SPHERE_CENTER[2]],
+            [SPHERE_CENTER[0], SPHERE_CENTER[1] - SPHERE_RADIUS + 0.05, SPHERE_CENTER[2]],
             0.09,
             [0.16, 0.14, 0.12],
             0.0,
@@ -591,9 +591,9 @@ impl Scene {
         // the ball backlights (transmitted glow toward camera) and its
         // caustic pool lands on the open floor in front of it, where a
         // camera actually sees it — not occluded behind the stand.
-        let spot_target = [1.0, 2.2, 17.2];
+        let spot_target = [-2.2, 2.5, 17.2];
         let spot_offset: [f32; 3] = [
-            spot_target[0] - 1.0,
+            spot_target[0] - (-2.2),
             spot_target[1] - 4.9,
             spot_target[2] - 20.0,
         ];
@@ -602,7 +602,7 @@ impl Scene {
             + spot_offset[2] * spot_offset[2])
             .sqrt();
         let spot = RoomLight {
-            position: [1.0, 4.9, 20.0],
+            position: [-2.2, 4.9, 20.0],
             color: [1.0, 0.85, 0.65],
             intensity: 200.0,
             radius: 0.20,
@@ -674,7 +674,7 @@ impl Scene {
                     ior: 1.42,
                     metallic: 0.0,
                     roughness: 0.05,
-                    absorption: [0.85, 0.02, 0.30],
+                    absorption: [2.2, 0.02, 0.80],
                     // The mass density is physical; the optical density is the
                     // multiplier that makes the body a green filter. Zero here
                     // left the ball surface-tinted but perfectly clear inside.
@@ -740,7 +740,7 @@ impl Scene {
             });
         }
         spheres.push(Sphere {
-            center: [1.0, 4.8, 20.0],
+            center: [-2.2, 4.8, 20.0],
             radius: 0.16,
             material: PhysicalMaterial {
                 albedo: spot.color,
@@ -2673,8 +2673,8 @@ impl Scene {
         let mut capsules = self.posts.clone();
         // The pendant bulb hangs from the ceiling on its cord, not in mid-air.
         capsules.push(Capsule::new(
-            [1.0, 5.0, 20.0],
-            [1.0, 4.86, 20.0],
+            [-2.2, 5.0, 20.0],
+            [-2.2, 4.86, 20.0],
             0.012,
             [0.05, 0.05, 0.05],
             0.0,
@@ -3902,7 +3902,7 @@ fn glass_caustic_chart(spot: &RoomLight) -> RefractiveChart {
         SPHERE_CENTER,
         SPHERE_RADIUS,
         1.42,
-        [0.85, 0.02, 0.30],
+        [2.2, 0.02, 0.80],
         1.4,
         spot.position,
         // The spot's own radius, not a widened blur: a 0.40 m emitter

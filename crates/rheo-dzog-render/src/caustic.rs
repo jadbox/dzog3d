@@ -1418,12 +1418,12 @@ mod tests {
         // bake a lit footprint inside its bounds at the shipped intensity.
         let chart = RefractiveChart::from_lens(
             0.0,
-            [1.0, 2.3, 17.4],
+            [-2.2, 2.7, 17.4],
             0.7,
             1.42,
-            [0.85, 0.02, 0.30],
+            [2.2, 0.02, 0.80],
             1.4,
-            [1.0, 4.9, 20.0],
+            [-2.2, 4.9, 20.0],
             0.20,
             [1.0, 0.85, 0.65],
             120.0,

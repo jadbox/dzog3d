@@ -172,9 +172,10 @@ is the projectile law in the product path, replacing kinematic arrows.
   join observed surfaces as field-dynamic light (the observed early
   return previously discarded the field term there); the demo range's
   green sphere is lightly frosted glass on the same record
-  (transmission 0.95, roughness 0.05, lighter absorption so the
-  refracted background stays readable), backlit by the spot behind it so
-  its caustic pool lands on the open floor in front of the stand.
+  (transmission 0.95, roughness 0.05), backlit by the spot behind it so
+  its caustic pool lands on the open floor in front of the stand; both
+  shade paths share one glass helper (the deferred secondary previously
+  shaded transmissive sections as opaque vein).
 - **P5 steps 1–3:** the camera orientation motor is uploaded live (16 PGA
   blades in the camera uniform) and derived in-shader by sandwich at every
   basis site — primary rays, world→camera transforms, billboard offsets,

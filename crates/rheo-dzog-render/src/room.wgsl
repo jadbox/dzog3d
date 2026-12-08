@@ -5094,12 +5094,16 @@ fn disperse_transmit(
     return rgb;
 }
 
-fn shade_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
-    var hit = hit_in;
-    if (CONTACT_BEVEL == 1u && hit.valid && hit.kind != 7u && hit.kind != 3u) {
-        hit.n = holon_bevel_normal(hit.p, hit.n);
-    }
+struct GlassShade {
+    valid: bool,
+    color: vec3<f32>,
+}
 
+/// The transmissive-sphere refraction both shade paths share: refract in,
+/// march the body, refract out, absorb by chord. The merged path blends it
+/// in shade_hit; the deferred secondary pass blends it the same way — one
+/// glass law, two compositions.
+fn glass_shade_for_hit(hit: Hit, dir: vec3<f32>) -> GlassShade {
     var glass_valid = false;
     var glass_color = vec3<f32>(0.0);
     if (hit.valid && hit.kind == 7u && camera.coarse_params.w > 0.5) {
@@ -5201,6 +5205,19 @@ fn shade_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
             }
         }
     }
+
+    return GlassShade(glass_valid, glass_color);
+}
+
+fn shade_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
+    var hit = hit_in;
+    if (CONTACT_BEVEL == 1u && hit.valid && hit.kind != 7u && hit.kind != 3u) {
+        hit.n = holon_bevel_normal(hit.p, hit.n);
+    }
+
+    let glass = glass_shade_for_hit(hit, dir);
+    var glass_valid = glass.valid;
+    var glass_color = glass.color;
 
     var observed_glass_valid = false;
     var observed_glass_color = vec3<f32>(0.0);
@@ -5396,6 +5413,28 @@ fn fs_deferred_secondary(@builtin(position) frag: vec4<f32>) -> FsOut {
                     metallic,
                     clamp(material.absorption.w, 0.0, 1.0),
                 ) * metallic;
+        }
+    }
+    if (hit.kind == 7u) {
+        // Same glass law as the merged path: the secondary pass exists so
+        // transmissive boundaries pay the refraction cost only where the
+        // mask asked for it.
+        let glass = glass_shade_for_hit(hit, ray.direction);
+        if (glass.valid) {
+            let sphere = spheres[hit.sphere];
+            let surface = split.base + split.field;
+            field_color = split.field + (glass.color - surface) * sphere.medium.x;
+        }
+    }
+    // Observed glass (tessellated transmissive sections, pattern 5): the
+    // same replacement the merged path makes — the glass colour is the
+    // base, the field term stays dark. Without this the deferred secondary
+    // shades glass triangles as opaque vein.
+    if (hit.valid && camera.coarse_params.w > 0.5) {
+        let observed = observed_glass(hit, ray.direction);
+        if (observed.valid) {
+            base_color = observed.color;
+            field_color = vec3<f32>(0.0);
         }
     }
     return resolve_shade_out(ray.origin, ray.direction, hit, base_color, field_color);
