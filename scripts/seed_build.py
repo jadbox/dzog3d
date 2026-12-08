@@ -264,7 +264,7 @@ def repack(unpacked: Path, out: Path) -> None:
     spec = []
     for section in manifest["sections"]:
         spec += ["--section",
-                 f"{section['name']}={section['role']}={unpacked / 'sections' / (section['name'] + '.bin')}"]
+                 f"{section['name']}={section['role']}={unpacked / 'sections' / (section['name'].replace('/', '__') + '.bin')}"]
     run([str(PROJECT / M.RHEO), "bundle", "pack", "--manifest",
          str(unpacked / "manifest.json"), "--seed", *spec, "--out", str(out)])
 
@@ -435,7 +435,7 @@ def build(profile_path: Path, out: Path, skip_pages=False, skip_exposure=False) 
             spec = []
             for section in manifest["sections"]:
                 spec += ["--section",
-                         f"{section['name']}={section['role']}={unpacked / 'sections' / (section['name'] + '.bin')}"]
+                         f"{section['name']}={section['role']}={unpacked / 'sections' / (section['name'].replace('/', '__') + '.bin')}"]
             run([str(PROJECT / M.RHEO), "bundle", "pack", "--manifest",
                  str(unpacked / "manifest.json"), "--seed", *spec, "--out", str(rebuilt)])
             current = rebuilt
@@ -456,7 +456,7 @@ def build(profile_path: Path, out: Path, skip_pages=False, skip_exposure=False) 
             spec = []
             for section in manifest["sections"]:
                 spec += ["--section",
-                         f"{section['name']}={section['role']}={unpacked / 'sections' / (section['name'] + '.bin')}"]
+                         f"{section['name']}={section['role']}={unpacked / 'sections' / (section['name'].replace('/', '__') + '.bin')}"]
             run([str(PROJECT / M.RHEO), "bundle", "pack", "--manifest",
                  str(unpacked / "manifest.json"), "--seed", *spec, "--out", str(rebuilt)])
             current = rebuilt
@@ -508,18 +508,35 @@ def build(profile_path: Path, out: Path, skip_pages=False, skip_exposure=False) 
     existing["seed_build"] = provenance
     provenance_path.write_text(json.dumps(existing, indent=1))
     manifest = json.loads((unpacked / "manifest.json").read_text())
+    # Unpack sanitizes section names for the filesystem ('/' -> '__');
+    # spec paths must use the same sanitized names or pack cannot find
+    # the files (measured: sections/evidence/appearance.bin vs the
+    # on-disk evidence__appearance.bin).
+    def section_path(name: str) -> Path:
+        return unpacked / "sections" / (name.replace("/", "__") + ".bin")
+
     spec = []
     for section in manifest["sections"]:
         spec += ["--section",
-                 f"{section['name']}={section['role']}={unpacked / 'sections' / (section['name'] + '.bin')}"]
+                 f"{section['name']}={section['role']}={section_path(section['name'])}"]
     observed_views = 0
     if profile.get("observed_views"):
-        appearance = unpacked / "sections/appearance.bin"
-        observed_views = write_observed_views(scene, evidence, frames, appearance)
-        spec += ["--section", f"evidence/appearance=inferred={appearance}"]
+        # from-evidence already writes the OBSV blob into the appearance
+        # section; rewriting it is idempotent, re-registering it is a
+        # duplicate section. Write only when the section is absent.
+        names = {s["name"] for s in manifest["sections"]}
+        if "evidence/appearance" not in names:
+            appearance = section_path("evidence/appearance")
+            observed_views = write_observed_views(scene, evidence, frames, appearance)
+            spec += ["--section", f"evidence/appearance=inferred={appearance}"]
+        else:
+            import struct as _struct
+            with open(section_path("evidence/appearance"), "rb") as fh:
+                fh.seek(4)
+                observed_views = _struct.unpack("<I", fh.read(4))[0]
         provenance["decisions"]["observed_views"] = observed_views
-        if profile.get("dense"):
-            depth_section = unpacked / "sections/dense.bin"
+        if profile.get("dense") and "evidence/dense" not in names:
+            depth_section = section_path("evidence/dense")
             depth_views = write_observed_depth(scene, evidence, Path(profile["dense"]), depth_section)
             spec += ["--section", f"evidence/dense=inferred={depth_section}"]
             provenance["decisions"]["dense_views"] = depth_views

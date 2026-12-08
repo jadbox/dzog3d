@@ -114,6 +114,30 @@ and are recorded here rather than silently dropped:
 Also recorded as future consumer, not debt: per-pixel density raymarch
 product path (9.1c verdict, whitepaper P4).
 
+- [ ] **10.9 Holographic field generator (design law, 2026-12-08).**
+  Hyper-real reconstruction-from-video must not place parts: the
+  generator is one field on one support (pages/density/occupancy as
+  projections of a single complex), *evolved* by whole-field updates
+  against reprojection error on held-out views — analysis-by-synthesis
+  as enfoldment, the renderer as unfoldment (book §15.7: successive
+  transformations Tⁿ of one distribution; §15.10: field↔region duality).
+  Guardrails: parameters live on the support (texels/pages/cells), never
+  per-object placements; the update law is one gradient over the whole
+  field; success is measured on holdout poses the generator never saw
+  (the empty-wave discipline: inferred never upgrades to observed by
+  fitting). Current pipeline (SfM → planes → pages) is the Cartesian
+  scaffold: planes are a first projection, not the generator. Scope when
+  taken: iterative support refinement loop (surfel/page texels) scored
+  by holdout reprojection, seeded from the rebuilt filmrun evidence —
+  repeatable per video via `scripts/reconstruct_video.sh`.
+  DepthPro2 verdict (8.75): both, asymmetric roles — COLMAP poses/tracks
+  (Observed) + DepthPro2 dense metric depth (Inferred initialization,
+  replaces-or-A/Bs PatchMatch dense; median ratio to COLMAP depth
+  0.53–0.63 with tight IQR = one global scale factor, which DP2 anchors
+  absolutely, retiring camera-height gauge guesses). Weights are
+  research-licensed: scaffolding for evaluation/distillation, not a
+  shipped dependency.
+
 - [ ] **10.8 Tech-demo showcase of the book's insight (assessment
   2026-12-08, ledger 8.73).** Verdict: dzog already embodies the
   Undivided Universe ontology measurably — Madelung ψ=R·e^{iS} on
@@ -164,6 +188,7 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
 
 ## Phase 8 ledger (complete)
 
+| 8.75 | **DONE 2026-12-08 (pipeline + DepthPro2 A/B). Repeatable video→bundle; monocular metric depth cross-checked.** (1) `scripts/reconstruct_video.sh` lands the full chain (frames→COLMAP PINHOLE→ingest→upright→gauge→primitives→seed_build) and ran end-to-end exit 0 (bundle digest d03fe7c1; gauge auto-scale 1.2318 m/unit — later cross-check suggests ~0.70, recorded). Pipeline bug fixed in seed_build.py: section spec paths now sanitize '/'→'__' (unpack convention) at all 3 sites + deduped evidence/appearance registration (from-evidence already writes the OBSV blob; duplicate registration at unsanitized path broke pack). (2) DepthPro2 installed (~/.venvs/depthpro, torch CUDA, model B): at COLMAP sparse points on 3 frames, DP2/COLMAP depth ratio medians 0.534/0.627/0.543 with tight IQRs — relative depth agrees strongly, one global scale offset (DP2 anchors absolute scale; camera-height gauge was ~1.75x off). Roles decided: COLMAP = poses/tracks (Observed, non-negotiable), DepthPro2 = dense metric initialization (Inferred), evolution loop arbitrates on holdout (10.9). Weights research-licensed |
 | 8.74 | **MEASURED 2026-12-08. Renderer-realism toggles A/B (10.5 done, 10.6 costed).** Env-gated demo switches (DEMO3D_SKY_EMITTER / _RELIEF_REFLECTIONS tri-state / _EXPOSURE; unset = product defaults, gates untouched). Bench GPU p50 at 1080p: base 13.03 ms, relief-only 13.05 ms (neutral → default flipped on; fixture 0 px either way), sky-emitter-only 65.89 ms (per-pixel sky march blows the 16.7 gate 4x — carrier atlas is prerequisite, not tuning). Visual A/B at glass + terrace vignettes: relief/sky/exposure changes are sub-visible in the synth demo (relief path is synth-metallic only; terrace sector is enclosed). Critical conclusion recorded for the user: demo realism is capped by primitive-authored scene content, not engine toggles; the engine's realism proof is the observed-page reconstruction path (corpus hf ~0.24), which demo3d's synth room does not exercise |
 | 8.73 | **DONE 2026-12-08 (assessment + first showcase piece). Book-grounded tech-demo audit; two-slit Q demo landed.** Read The_Undivided_universe.md ch.3 (guidance p=∇S, Q form-only, active information), §4.2 (common pool wholeness), §5.5 (capture/fission into limit cycles), §6.2 (empty waves = inactive information), §15.7/15.10 (implicate algebra: transformations + projection idempotents; pre-space p-sets, field↔region duality, contact matrix). Verdict recorded as 10.8: the engine already embodies this ontology measurably (ledger refs in item); the missing piece is visibility. Landed `rheo_dzog::bohm` (two-slit ψ, Q=-∇²R/R, ∇S advection; unit tests: Q scale-invariance, fringe bunching vs classical) + `--twoslit` probe rendering the Q landscape with guided trajectories (out/626; guided contrast 1.000 vs classical 0.071). Repo pushed (v3 on origin incl. all Phase 9 work) |
 | 8.72 | **MEASURED 2026-12-08. Renderer-realism audit + 10.4 TAA verdict.** tasks.md vs plan doc re-audited at user request: §10 backlog added for whitepaper-listed renderer upgrades with no task (10.4 TAA, 10.5 relief_reflections default, 10.6 sky-emitter carrier, 10.7 leaf-scale/section activity); features (fire etc.) explicitly on hold per user direction. TAA motion arm (`RHEO_TAA_MOTION=1` on `--taa`): 48-frame dolly, edge MAE TAA 2.132 vs FXAA 2.113 (641k px) — accumulation keyed on camera+static key resets every live frame, degenerating to unfiltered; still-frame arm passes (1.683 < 2.025). Default stays off (decided against, 10.4 checked); whitepaper TAA paragraph updated to match |
