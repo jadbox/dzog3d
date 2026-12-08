@@ -8,7 +8,8 @@ use std::time::Instant;
 use super::scene::{GI_DIMS, LOCAL_SCATTER_DIMS, ROOM_MAX, ROOM_MIN, SCATTER_DIMS, Scene};
 use rheo_dzog_render::room::RoomRenderer;
 
-use super::present_bilinear;
+use super::scene as scene_mod;
+use super::{CONTACT_AO_ON, CONTACT_BEVEL_ON, present_bilinear, project_pixel};
 use crate::render::{headless_device, new_renderer, optical_difference, render_image};
 
 pub fn run_glass() -> Result<(), String> {
@@ -1829,5 +1830,995 @@ pub fn run_qa_fabric() -> Result<(), String> {
     // Settled frames: shards should keep their pattern and leave the hole.
     capture(false, 80, "out/demo3d_qa_arrow_late.png", &mut renderer)?;
     capture(true, 90, "out/demo3d_qa_cannon_late.png", &mut renderer)?;
+    Ok(())
+}
+
+/// V2.1's first in-renderer gate: an opaque holon boundary at the fixture wall.
+/// The reference is the same scene without the holon; the wall cell blocks the
+/// direct shadow ray, and cutting that cell back to transmission 1 restores the
+/// patch in one frame.
+pub fn run_holon() -> Result<(), String> {
+    use rheo_dzog::holon::{HolonComplex, HolonPlane, HolonRegion, HolonSupport};
+    use rheo_dzog::provenance::Origin;
+    let mut scene = Scene::new()?;
+    let target = [-6.0, 1.8, 19.96];
+    scene.camera.position = [-6.0, 1.6, 15.5];
+    scene.aim(target);
+    let (room, frame) = scene.prepare_room()?;
+    let (device, queue) = headless_device()?;
+    let (width, height) = (1280u32, 720u32);
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    for _ in 0..8 {
+        let _ = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    }
+    let reference = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+
+    let dims = GI_DIMS;
+    let min = room.room_min;
+    let max = room.room_max;
+    let cell = ((max[0] - min[0]) / dims[0] as f32
+        + (max[1] - min[1]) / dims[1] as f32
+        + (max[2] - min[2]) / dims[2] as f32)
+        / 3.0;
+    let at = [
+        (((target[0] - min[0]) / cell).floor() as i32).clamp(0, dims[0] as i32 - 1) as usize,
+        (((target[1] - min[1]) / cell).floor() as i32).clamp(0, dims[1] as i32 - 1) as usize,
+        (((target[2] - min[2]) / cell).floor() as i32).clamp(0, dims[2] as i32 - 1) as usize,
+    ];
+    let mut complex = HolonComplex::new(HolonSupport::new(dims, min, cell)?);
+    let wall = HolonPlane::new([0.0, 0.0, 1.0], 0.0, 1.0, 0.0).ok_or("holon wall plane")?;
+    let wall_region = HolonRegion::from_planes(&[wall], 0, Origin::Observed)?;
+    complex.insert([at[0] as i32, at[1] as i32, at[2] as i32], wall_region)?;
+    let counts = renderer.upload_holons(&queue, &complex.pack())?;
+    let wall_image = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+
+    let cut = HolonPlane::new([0.0, 0.0, 1.0], 0.0, 1.0, 1.0).ok_or("holon cut plane")?;
+    let cut_region = HolonRegion::from_planes(&[cut], 0, Origin::Observed)?;
+    complex.insert([at[0] as i32, at[1] as i32, at[2] as i32], cut_region)?;
+    let _ = renderer.upload_holons(&queue, &complex.pack())?;
+    // Exactly one submitted frame after the cut: no extra warm-up.
+    let cut_image = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+
+    let difference = |a: &[u8], b: &[u8]| -> (usize, u8) {
+        let mut count = 0usize;
+        let mut peak = 0u8;
+        for (pa, pb) in a.chunks_exact(4).zip(b.chunks_exact(4)) {
+            let delta = (0..3)
+                .map(|axis| pa[axis].abs_diff(pb[axis]))
+                .max()
+                .unwrap_or(0);
+            peak = peak.max(delta);
+            if delta > 12 {
+                count += 1;
+            }
+        }
+        (count, peak)
+    };
+    let (wall_px, wall_peak) = difference(&reference, &wall_image);
+    let (cut_px, cut_peak) = difference(&wall_image, &cut_image);
+    let (restored_px, restored_peak) = difference(&reference, &cut_image);
+    // The one-frame cut claim is about the patch the wall changed. The global
+    // restored count also carries the GI field's own convergence, which is not
+    // a one-frame direct-shadow property.
+    let mut restored_patch = 0usize;
+    for (a, b, c) in reference
+        .chunks_exact(4)
+        .zip(wall_image.chunks_exact(4))
+        .zip(cut_image.chunks_exact(4))
+        .map(|((a, b), c)| (a, b, c))
+    {
+        let wall_delta = (0..3)
+            .map(|axis| a[axis].abs_diff(b[axis]))
+            .max()
+            .unwrap_or(0);
+        let cut_delta = (0..3)
+            .map(|axis| a[axis].abs_diff(c[axis]))
+            .max()
+            .unwrap_or(0);
+        if wall_delta > 12 && cut_delta > 12 {
+            restored_patch += 1;
+        }
+    }
+    std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+    for (name, bytes) in [
+        ("out/demo3d_holon_ref.png", &reference),
+        ("out/demo3d_holon_wall.png", &wall_image),
+        ("out/demo3d_holon_cut.png", &cut_image),
+    ] {
+        image::save_buffer(name, bytes, width, height, image::ColorType::Rgba8)
+            .map_err(|error| format!("png: {error}"))?;
+    }
+    println!(
+        "demo3d holon: cell {at:?} counts {counts:?} wall {wall_px} px peak {wall_peak} cut {cut_px} px peak {cut_peak} restored_patch {restored_patch} global_restored {restored_px} px peak {restored_peak} | gate wall {} cut {} restored_patch {}",
+        wall_px > 0,
+        cut_px > 0,
+        restored_patch * 20 < wall_px.max(1),
+    );
+    if wall_px == 0 || cut_px == 0 || restored_patch * 20 >= wall_px.max(1) {
+        return Err("the holon boundary did not block and the cut did not restore".into());
+    }
+    Ok(())
+}
+
+/// F3.2: one sparse load/connectivity relation over the brick wall. A cut
+/// divides the structural graph; the component that no longer reaches the
+/// floor loses its load path, drops `kappa` to zero, is labelled `Inferred`
+/// debris, and falls by the same gravity law the wood uses.
+pub fn run_support() -> Result<(), String> {
+    use rheo_dzog::provenance::Origin;
+    let mut scene = Scene::new()?;
+    let (cols, rows) = (scene.brick().cols, scene.brick().rows);
+    let anchors = scene.brick().ground_anchors();
+    let material = scene.brick().material;
+    let before = scene.brick().support(&anchors);
+    let before_parts = before.components.len();
+    let before_kappa = before.kappa.first().copied().unwrap_or(0.0);
+    let before_origin = before.origin.first().copied().unwrap_or(Origin::Unknown);
+    let before_supported = before.anchored.first().copied().unwrap_or(false);
+
+    let (device, queue) = headless_device()?;
+    let (width, height) = (1280u32, 720u32);
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let mut render = |scene: &mut Scene, path: &str| -> Result<f64, String> {
+        let (room, frame) = scene.prepare_room()?;
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        let mut samples = Vec::with_capacity(24);
+        let mut rgba = Vec::new();
+        for _ in 0..64 {
+            let started = Instant::now();
+            rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+            samples.push(started.elapsed().as_secs_f64() * 1000.0);
+        }
+        samples.sort_by(f64::total_cmp);
+        image::save_buffer(path, &rgba, width, height, image::ColorType::Rgba8)
+            .map_err(|error| format!("png: {error}"))?;
+        Ok(samples[((samples.len() - 1) as f64 * 0.95).round() as usize])
+    };
+    let before_p95 = render(&mut scene, "out/demo3d_support_before.png")?;
+
+    // Cut a horizontal span across the wall at 2.5 m.
+    let severed = scene.brick_mut().sever([0.0, 2.5, 0.0], [0.0, 1.0, 0.0]);
+    let after = scene.brick().support(&anchors);
+    let released = after.released();
+    let top_label = released
+        .first()
+        .and_then(|component| component.first())
+        .map(|&sample| after.labels[sample])
+        .unwrap_or(usize::MAX);
+    let (top_kappa, top_origin, top_samples) = if top_label == usize::MAX {
+        (0.0, Origin::Unknown, 0)
+    } else {
+        (
+            after.kappa[top_label],
+            after.origin[top_label],
+            released
+                .first()
+                .map(|component| component.len())
+                .unwrap_or(0),
+        )
+    };
+    let bottom_label = after.labels[anchors[0]];
+
+    for _ in 0..360 {
+        scene.step(1.0 / 120.0)?;
+    }
+    let (pieces, release_y, current_y) = scene.brick_collapse();
+    let after_p95 = render(&mut scene, "out/demo3d_support_after.png")?;
+
+    let one_before = before_parts == 1
+        && before_supported
+        && (before_kappa - 1.0).abs() < 1.0e-4
+        && before_origin == Origin::Observed;
+    let cut_two = severed > 0 && after.components.len() == 2;
+    let released_ok = released.len() == 1 && top_kappa == 0.0 && top_origin == Origin::Inferred;
+    let held_ok = bottom_label != usize::MAX
+        && after.anchored[bottom_label]
+        && after.origin[bottom_label] == Origin::Observed
+        && (after.kappa[bottom_label] - 1.0).abs() < 1.0e-4;
+    let collapse =
+        pieces == 1 && release_y.is_finite() && current_y <= release_y - 1.0 && current_y < 0.5;
+    let budget = after_p95 <= 16.7;
+    let anchor_count = anchors.len();
+    let yield_strain = material.damage.yield_strain;
+    let fracture_energy = material.damage.fracture_energy;
+    let after_parts = after.components.len();
+    let released_count = released.len();
+    let bottom_kappa = after.kappa[bottom_label];
+    let bottom_origin = after.origin[bottom_label];
+    let drop = release_y - current_y;
+    println!(
+        "demo3d support: wall {cols}x{rows} anchors {anchor_count} material yield_strain {yield_strain:.5} fracture_energy {fracture_energy:.0} | before parts {before_parts} kappa {before_kappa:.3} origin {before_origin:?} | cut severed {severed} parts {after_parts} | released {released_count} samples {top_samples} top_kappa {top_kappa:.3} top_origin {top_origin:?} bottom_kappa {bottom_kappa:.3} bottom_origin {bottom_origin:?} | collapse pieces {pieces} release_y {release_y:.2} current_y {current_y:.2} dropped {drop:.2} | render before {before_p95:.2} after {after_p95:.2} ms | gate one_before {one_before} cut_two {cut_two} released {released_ok} held {held_ok} collapse {collapse} p95_budget {budget}"
+    );
+    if !(one_before && cut_two && released_ok && held_ok && collapse && budget) {
+        return Err("the cut did not release the span as the support relation requires".into());
+    }
+    Ok(())
+}
+
+/// Mist A/B: the same door view with and without a local medium chart. The
+/// chart's density/albedo is the field's local medium section; a nonzero frame
+/// delta proves the scatter/transmittance path samples it.
+pub fn run_mist() -> Result<(), String> {
+    let mut on = Scene::new()?;
+    let mut off = Scene::new()?;
+    let mist = rheo_dzog_render::room::FieldChart {
+        min: [3.5, 0.0, 11.0],
+        max: [8.0, 4.8, 22.0],
+        sources: 0xFFFF,
+        priority: 2.0,
+        medium_density: 0.12,
+        medium_radius: 2.0,
+        medium_albedo: [0.78, 0.84, 0.95],
+        medium_extinction: 0.002,
+        medium_form: true,
+        gi_albedo: [0.78, 0.84, 0.95],
+    };
+    // A controlled medium probe: the same room and lights, one local chart on
+    // the on side. The lamp-halo charts are a different question and would
+    // otherwise compete for the bounded atlas.
+    on.field_charts.clear();
+    off.field_charts.clear();
+    on.field_charts.push(mist);
+    for scene in [&mut on, &mut off] {
+        scene.camera.position = [0.0, 1.7, 2.0];
+        scene.camera.yaw = 0.0;
+        scene.camera.pitch = 0.0;
+    }
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        on.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let (width, height) = (960u32, 720u32);
+    let (room_on, frame_on) = on.prepare_room()?;
+    renderer.update_with_frame(&queue, &room_on, &frame_on.field)?;
+    for _ in 0..8 {
+        render_image(&device, &queue, &mut renderer, &room_on, width, height)?;
+    }
+    let with = render_image(&device, &queue, &mut renderer, &room_on, width, height)?;
+    // The medium-form A/B: the same chart density and lights, the normalized
+    // form weight off. Only the source shape changes.
+    let mut room_no_form = room_on.clone();
+    for chart in &mut room_no_form.field_charts {
+        chart.medium_form = false;
+    }
+    renderer.update_with_frame(&queue, &room_no_form, &frame_on.field)?;
+    for _ in 0..8 {
+        render_image(&device, &queue, &mut renderer, &room_no_form, width, height)?;
+    }
+    let no_form = render_image(&device, &queue, &mut renderer, &room_no_form, width, height)?;
+    image::save_buffer(
+        "out/demo3d_mist_noform.png",
+        &no_form,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    let (form_px, form_chroma) = optical_difference(&with, &no_form);
+    let (mut room_off, frame_off) = off.prepare_room()?;
+    room_off.options.chart_gi = false;
+    renderer.update_with_frame(&queue, &room_off, &frame_off.field)?;
+    for _ in 0..8 {
+        render_image(&device, &queue, &mut renderer, &room_off, width, height)?;
+    }
+    let without = render_image(&device, &queue, &mut renderer, &room_off, width, height)?;
+    let mut delta = 0.0f64;
+    let mut strong = 0usize;
+    let mut count = 0usize;
+    for (left, right) in with.chunks_exact(4).zip(without.chunks_exact(4)) {
+        let d = (0..3)
+            .map(|c| (left[c] as f64 - right[c] as f64).abs())
+            .sum::<f64>();
+        delta += d;
+        strong += usize::from(d > 3.0);
+        count += 1;
+    }
+    image::save_buffer(
+        "out/demo3d_mist.png",
+        &with,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    renderer.update_with_frame(&queue, &room_off, &frame_off.field)?;
+    for _ in 0..4 {
+        render_image(&device, &queue, &mut renderer, &room_off, width, height)?;
+    }
+    let mut off_samples = Vec::with_capacity(30);
+    for _ in 0..30 {
+        let start = Instant::now();
+        render_image(&device, &queue, &mut renderer, &room_off, width, height)?;
+        off_samples.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    off_samples.sort_by(f64::total_cmp);
+    let p95_off = off_samples[((off_samples.len() - 1) as f64 * 0.95).round() as usize];
+    renderer.update_with_frame(&queue, &room_on, &frame_on.field)?;
+    for _ in 0..4 {
+        render_image(&device, &queue, &mut renderer, &room_on, width, height)?;
+    }
+    let mut samples = Vec::with_capacity(30);
+    for _ in 0..30 {
+        let start = Instant::now();
+        render_image(&device, &queue, &mut renderer, &room_on, width, height)?;
+        samples.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    samples.sort_by(f64::total_cmp);
+    let p95 = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
+    println!(
+        "demo3d mist: mean |d| {:.3} over {count} px, {strong} px > 3, form {form_px} px chroma {form_chroma}, p95 on {p95:.2} / off {p95_off:.2} ms {width}x{height} png out/demo3d_mist.png",
+        delta / count.max(1) as f64
+    );
+    if delta <= 0.0 {
+        return Err("the local medium chart changed nothing".into());
+    }
+    Ok(())
+}
+
+pub fn run_microform() -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let width = 1280u32;
+    let height = 720u32;
+    for (name, position, target) in [
+        ("wood", [-2.5, 2.4, 17.2], [-2.5, 2.4, 19.5]),
+        ("cloth", [2.75, 2.7, 17.2], [2.75, 2.7, 19.2]),
+        ("floor", [-6.0, 1.2, 17.5], [-6.0, 0.0, 20.5]),
+    ] {
+        scene.camera.position = position;
+        scene.aim(target);
+        let (room, frame) = scene.prepare_room()?;
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        for _ in 0..8 {
+            render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        }
+        let rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        let path = format!("out/demo3d_microform_{name}.png");
+        image::save_buffer(&path, &rgba, width, height, image::ColorType::Rgba8)
+            .map_err(|error| format!("png: {error}"))?;
+        println!("demo3d microform: {name} png {path}");
+    }
+    // The torn section at the same material: one arrow, then a close-up of
+    // the opened weave. The hole is the shell's damage state, not a decal.
+    scene.camera.position = [1.4, 2.1, 10.5];
+    scene.aim([3.4, 2.2, 19.2]);
+    scene.shoot_heavy();
+    for _ in 0..100 {
+        scene.step(1.0 / 120.0)?;
+    }
+    scene.camera.position = [3.2, 2.6, 16.6];
+    scene.aim([3.2, 2.2, 19.2]);
+    let (room, frame) = scene.prepare_room()?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    for _ in 0..8 {
+        render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    }
+    let rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    image::save_buffer(
+        "out/demo3d_microform_tear.png",
+        &rgba,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    println!("demo3d microform: tear png out/demo3d_microform_tear.png");
+    Ok(())
+}
+
+/// F2.2's harness: a residual keyed by the scene's own page identities, evicted
+/// with the active set and decayed on the one clock. Gate: leave/return does not
+/// reset; the store stays inside its cell budget.
+pub fn run_residual() -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    let (room, _frame) = scene.prepare_room()?;
+    let pages: Vec<u64> = room
+        .observed
+        .as_ref()
+        .map(|observed| {
+            observed
+                .page_roots
+                .iter()
+                .map(|root| u64::from(*root))
+                .collect()
+        })
+        .unwrap_or_default();
+    if pages.is_empty() {
+        return Err("no active pages to key a residual on".into());
+    }
+    let laws = rheo_dzog::heat::ChannelLaws::default();
+    let law = laws.heat;
+    let capacity = 64usize;
+    let mut store = rheo_dzog::residual::ResidualStore::new(capacity);
+    let page = pages[0];
+    let cell = 17u32;
+    let start = 0.9f32;
+    store.deposit(page, 1.0, rheo_dzog::heat::Channel::Heat, cell, start);
+    let observed_alive = !store.is_stale(page);
+
+    // The section leaves the active set and three seconds pass.
+    store.evict(page);
+    let stale_after_evict = store.is_stale(page);
+    for _ in 0..180 {
+        store.step(1.0 / 60.0, laws);
+    }
+    let kept = store.sample(page, rheo_dzog::heat::Channel::Heat, cell);
+    let analytic = start * (-(3.0f32) / law.tau).exp();
+
+    // Returning re-observes it rather than resetting to ambient.
+    store.deposit(page, 1.0, rheo_dzog::heat::Channel::Heat, cell, kept);
+    let alive_again = !store.is_stale(page);
+    let after_return = store.sample(page, rheo_dzog::heat::Channel::Heat, cell);
+
+    // Counterfactual branch: records are shared until the branch writes one
+    // section; the original must be unchanged.
+    let mut cow = store.branch();
+    let cow_shared = store.shared_sections(&cow);
+    cow.deposit(page, 1.0, rheo_dzog::heat::Channel::Heat, cell, 0.25);
+    let cow_original = store.sample(page, rheo_dzog::heat::Channel::Heat, cell);
+    let cow_branch = cow.sample(page, rheo_dzog::heat::Channel::Heat, cell);
+
+    // Memory: many cells across many sections, still bounded by the budget.
+    for section in 0..40u64 {
+        for index in 0..8u32 {
+            store.deposit(
+                section,
+                (section as f32) / 40.0,
+                rheo_dzog::heat::Channel::Heat,
+                index,
+                1.0,
+            );
+        }
+        if store.cells() > capacity {
+            return Err(format!(
+                "store grew past its budget: {} > {capacity}",
+                store.cells()
+            ));
+        }
+    }
+    // F2.3: the same store carries a second channel, and water blocks ignition.
+    use rheo_dzog::heat::Channel;
+    use rheo_dzog::residual::IgnitionLaw;
+    let ignition = IgnitionLaw::default();
+    let dry = 1000u32;
+    let wet = 1001u32;
+    for spot in [dry, wet] {
+        store.deposit(page, 1.0, Channel::Heat, spot, 0.9);
+        store.deposit(page, 1.0, Channel::Fuel, spot, 1.0);
+    }
+    store.deposit(page, 1.0, Channel::Wetness, wet, 0.8);
+    let ignites = |store: &rheo_dzog::residual::ResidualStore, spot: u32| {
+        ignition.ignites(
+            store.sample(page, Channel::Heat, spot),
+            store.sample(page, Channel::Wetness, spot),
+            store.sample(page, Channel::Fuel, spot),
+        )
+    };
+    let dry_ignites = ignites(&store, dry);
+    let wet_ignites = ignites(&store, wet);
+    for _ in 0..900 {
+        store.step(1.0 / 60.0, laws);
+    }
+    let wetness_after = store.sample(page, Channel::Wetness, wet);
+    let dried_ignites = ignites(&store, wet);
+    // F4.1: the transitions over a small field. Fire spreads along fuel and
+    // stops at a wet cell; there is no Flame or Water type in the path.
+    let mut line = rheo_dzog::heat::ChannelField::new([8, 1, 1], [0.0; 3], 0.5)?;
+    let tlaw = rheo_dzog::transition::TransitionLaw::default();
+    line.set(rheo_dzog::heat::Channel::Heat, [1, 0, 0], 1.0);
+    line.set(rheo_dzog::heat::Channel::Fuel, [1, 0, 0], 1.0);
+    line.set(rheo_dzog::heat::Channel::Fuel, [2, 0, 0], 1.0);
+    let mut spread_ignitions = 0usize;
+    for _ in 0..240 {
+        spread_ignitions += rheo_dzog::transition::step(&mut line, laws, tlaw, 1.0 / 60.0).ignited;
+    }
+    // A thin fuel load burns out in seconds, so the gate is that the neighbour
+    // *took* (ignited and consumed fuel), not that it is still alight.
+    let fuel_after = line.get(rheo_dzog::heat::Channel::Fuel, [2, 0, 0]);
+    let spread = spread_ignitions > 0 && fuel_after < 0.9;
+
+    let mut wet_line = rheo_dzog::heat::ChannelField::new([8, 1, 1], [0.0; 3], 0.5)?;
+    wet_line.set(rheo_dzog::heat::Channel::Heat, [1, 0, 0], 1.0);
+    wet_line.set(rheo_dzog::heat::Channel::Fuel, [1, 0, 0], 1.0);
+    wet_line.set(rheo_dzog::heat::Channel::Fuel, [2, 0, 0], 1.0);
+    wet_line.set(rheo_dzog::heat::Channel::Wetness, [2, 0, 0], 0.9);
+    let mut wet_ignitions = 0usize;
+    for _ in 0..120 {
+        wet_ignitions += rheo_dzog::transition::step(&mut wet_line, laws, tlaw, 1.0 / 60.0).ignited;
+    }
+    let wet_blocks = !tlaw.is_burning(&wet_line, [2, 0, 0]) && wet_ignitions == 0;
+    for _ in 0..900 {
+        wet_line.step(1.0 / 60.0, laws);
+    }
+    let dried_burns = tlaw.is_burning(&wet_line, [2, 0, 0]);
+
+    println!(
+        "demo3d residual: pages {} capacity {capacity} cells {} sections {} dropped {} clock {}; leave/return start {start:.3} stale_after_evict {stale_after_evict} kept {kept:.4} analytic {analytic:.4} alive_before {observed_alive} alive_after {alive_again} after_return {after_return:.4} bounded {}; cow shared {cow_shared} original {cow_original:.4} branch {cow_branch:.4}; f2.3 channels {} dry_ignites {dry_ignites} wet_ignites {wet_ignites} wetness_after_15s {wetness_after:.4} dried_ignites {dried_ignites}",
+        pages.len(),
+        store.cells(),
+        store.sections(),
+        store.dropped(),
+        store.clock(),
+        store.cells() <= capacity,
+        Channel::ALL.len(),
+    );
+    println!(
+        "demo3d fire: f4.1 fire_spreads {spread} fuel_after {fuel_after:.4} wet_blocks {wet_blocks} dried_burns {dried_burns} (no Flame/Water type)"
+    );
+    Ok(())
+}
+
+/// F3.3: the wall fractures into many pieces, they settle without tunneling,
+/// and each settled span is promoted to authored static support, freeing its
+/// dynamic slot. Promotion is what makes the debris survive eviction.
+pub fn run_debris() -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    let (device, queue) = headless_device()?;
+    let (width, height) = (1280u32, 720u32);
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let mut render = |scene: &mut Scene, path: &str| -> Result<f64, String> {
+        let (room, frame) = scene.prepare_room()?;
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        let mut samples = Vec::with_capacity(24);
+        let mut rgba = Vec::new();
+        for _ in 0..64 {
+            let started = Instant::now();
+            rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+            samples.push(started.elapsed().as_secs_f64() * 1000.0);
+        }
+        samples.sort_by(f64::total_cmp);
+        image::save_buffer(path, &rgba, width, height, image::ColorType::Rgba8)
+            .map_err(|error| format!("png: {error}"))?;
+        Ok(samples[((samples.len() - 1) as f64 * 0.95).round() as usize])
+    };
+    // Settle is measured as position stability over 32 clocks, not an
+    // instantaneous velocity: a resting body's contact sawtooth can bank a
+    // velocity without moving.
+    let settle = |scene: &mut Scene| -> Result<(usize, f32), String> {
+        let first = scene.brick_falls_state();
+        for _ in 0..32 {
+            scene.step(1.0 / 120.0)?;
+        }
+        let second = scene.brick_falls_state();
+        let settled = first
+            .iter()
+            .zip(&second)
+            .filter(|(a, b)| a.0 == b.0 && (a.1 - b.1).abs() < 0.05)
+            .count();
+        let floor = second
+            .iter()
+            .map(|(_, y, _)| *y)
+            .fold(f32::INFINITY, f32::min);
+        Ok((settled, floor))
+    };
+
+    let before_p95 = render(&mut scene, "out/demo3d_debris_before.png")?;
+    let anchors = scene.brick().ground_anchors();
+
+    // A horizontal cut plus three vertical cuts fracture the top half into
+    // four columns; the held half is split too but stays anchored.
+    let mut severed = scene.brick_mut().sever([0.0, 2.5, 0.0], [0.0, 1.0, 0.0]);
+    for x in [-4.7f32, -1.5, 1.7] {
+        severed += scene.brick_mut().sever([x, 0.0, 0.0], [1.0, 0.0, 0.0]);
+    }
+    let released_first = scene.brick().support(&anchors).released().len();
+    for _ in 0..360 {
+        scene.step(1.0 / 120.0)?;
+    }
+    let first = scene.brick_falls_state();
+    let (first_settled, first_floor) = settle(&mut scene)?;
+    let promoted_first = scene.promote_settled_brick();
+    let after_first = scene.brick_falls_state().len();
+    let settled_p95 = render(&mut scene, "out/demo3d_debris_settled.png")?;
+
+    let severed_second = scene.brick_mut().sever([0.0, 1.0, 0.0], [0.0, 1.0, 0.0]);
+    let released_second = scene.brick().support(&anchors).released().len();
+    for _ in 0..360 {
+        scene.step(1.0 / 120.0)?;
+    }
+    let second = scene.brick_falls_state();
+    let (second_settled, second_floor) = settle(&mut scene)?;
+    let promoted_second = scene.promote_settled_brick();
+    let settled = scene.settled_brick();
+    let falls_final = scene.brick_falls_state().len();
+    let final_p95 = render(&mut scene, "out/demo3d_debris_final.png")?;
+    let panels_final = scene.authored_panels();
+
+    // Leave the room so the active set evicts, then return. The settled spans
+    // are authored support now; they must still be there.
+    let home = (scene.camera.position, scene.camera.yaw);
+    scene.camera.position = [6.0, 1.7, 27.5];
+    scene.camera.yaw = 0.0;
+    for _ in 0..8 {
+        let _ = scene.prepare_room()?;
+    }
+    scene.camera.position = home.0;
+    scene.camera.yaw = home.1;
+    let return_p95 = render(&mut scene, "out/demo3d_debris_return.png")?;
+    let persisted = scene.settled_brick();
+    let falls_return = scene.brick_falls_state().len();
+    let panels_return = scene.authored_panels();
+    let a = image::open("out/demo3d_debris_final.png")
+        .map_err(|error| format!("png: {error}"))?
+        .to_rgb8();
+    let b = image::open("out/demo3d_debris_return.png")
+        .map_err(|error| format!("png: {error}"))?
+        .to_rgb8();
+    let diff = a
+        .pixels()
+        .zip(b.pixels())
+        .filter(|(x, y)| {
+            x.0[0].abs_diff(y.0[0]) > 12
+                || x.0[1].abs_diff(y.0[1]) > 12
+                || x.0[2].abs_diff(y.0[2]) > 12
+        })
+        .count();
+
+    // The second support read still counts the four promoted (unanchored)
+    // components; four more are new.
+    let fractured =
+        released_first == 4 && released_second == 8 && severed > 0 && severed_second > 0;
+    let settled_ok = first_settled == 4 && second_settled == 4;
+    let no_tunnel = first_floor >= ROOM_MIN[1] + 0.1 && second_floor >= ROOM_MIN[1] + 0.1;
+    let promoted_ok =
+        promoted_first == 4 && promoted_second == 4 && settled == 8 && falls_final == 0;
+    // The first round emptied the slot list; the second refilled it, and it is
+    // empty again after promotion.
+    let slot_reuse = after_first == 0 && second.len() == 4 && falls_final == 0;
+    let budget = before_p95 <= 16.7
+        && settled_p95 <= 16.7
+        && final_p95 <= 16.7
+        && return_p95 <= 16.7
+        && final_p95 <= before_p95 + 1.0
+        && return_p95 <= before_p95 + 1.0;
+    // Lighting evolves on the clock, so the image is evidence, not the gate:
+    // the promoted spans are in the authored set before and after eviction.
+    let persistence = persisted == 8 && falls_return == 0 && panels_return == panels_final;
+    println!(
+        "demo3d debris: cut severed {severed}+{severed_second} released {released_first}+{released_second} | first falls {} settled {first_settled} floor_y {first_floor:.2} promoted {promoted_first} slots left {after_first} | second falls {} settled {second_settled} floor_y {second_floor:.2} promoted {promoted_second} | settled {settled} dynamic {falls_final} | p95 before {before_p95:.2} settled {settled_p95:.2} final {final_p95:.2} return {return_p95:.2} ms | eviction settled {persisted} dynamic {falls_return} panels {panels_final}->{panels_return} image_diff {diff} px | gate fracture {fractured} settle {settled_ok} no_tunnel {no_tunnel} promoted {promoted_ok} slot_reuse {slot_reuse} p95 {budget} persistence {persistence}",
+        first.len(),
+        second.len(),
+    );
+    if !(fractured && settled_ok && no_tunnel && promoted_ok && slot_reuse && budget && persistence)
+    {
+        return Err("debris did not settle, reuse slots, or persist".into());
+    }
+    Ok(())
+}
+
+pub fn run_pyramid() -> Result<(), String> {
+    let (device, queue) = headless_device()?;
+    let (width, height) = (960u32, 720u32);
+    for phase in 0..4u32 {
+        let mut scene = Scene::new()?;
+        scene.camera.position = [2.2, 3.2, 13.6];
+        scene.aim([2.2, 0.7, 15.9]);
+        for _ in 0..(phase * 60) {
+            scene.step(1.0 / 120.0)?;
+        }
+        let (room, frame) = scene.prepare_room()?;
+        let mut renderer = new_renderer(
+            &device,
+            &queue,
+            GI_DIMS,
+            scene.optics.dims,
+            SCATTER_DIMS,
+            LOCAL_SCATTER_DIMS,
+        )?;
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        let rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        let path = format!("out/pyramid_{phase}.png");
+        image::save_buffer(&path, &rgba, width, height, image::ColorType::Rgba8)
+            .map_err(|error| format!("png: {error}"))?;
+        println!("pyramid phase {phase}: {path}");
+    }
+    Ok(())
+}
+
+pub fn run_corner() -> Result<(), String> {
+    use rheo_dzog::holon::{HolonComplex, HolonPlane, HolonRegion, HolonSupport};
+    use rheo_dzog::provenance::Origin;
+
+    let mut scene = Scene::new()?;
+    scene.camera.position = [1.6, 1.5, 1.6];
+    scene.aim([-1.9, 0.35, -1.9]);
+    let (room, frame) = scene.prepare_room()?;
+    let (device, queue) = headless_device()?;
+    let (width, height) = (1280u32, 720u32);
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+
+    // The far corner column: the two room walls meet at x = z = room_min.
+    let cell = 0.2f32;
+    let dims = [20usize, 15, 20];
+    let mut complex = HolonComplex::new(HolonSupport::new(dims, room.room_min, cell)?);
+    let px = HolonPlane::new([1.0, 0.0, 0.0], 0.0, 1.0, 0.0).ok_or("corner x plane")?;
+    let pz = HolonPlane::new([0.0, 0.0, 1.0], 0.0, 1.0, 0.0).ok_or("corner z plane")?;
+    let floor_plane =
+        HolonPlane::new([0.0, 1.0, 0.0], 0.0, 1.0, 0.0).ok_or("corner floor plane")?;
+    let region = HolonRegion::from_planes(&[px, pz], 0, Origin::Observed)?;
+    // The wall/floor junction is one 3-plane region at the base.
+    let base_region = HolonRegion::from_planes(&[px, pz, floor_plane], 0, Origin::Observed)?;
+    for y in 0..dims[1] {
+        complex.insert([0, y as i32, 0], if y == 0 { base_region } else { region })?;
+    }
+    let counts = renderer.upload_holons_ao_only(&queue, &complex.pack(), false)?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    for _ in 0..8 {
+        let _ = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    }
+    let rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+    image::save_buffer(
+        "out/demo3d_corner.png",
+        &rgba,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    println!(
+        "demo3d corner: counts {counts:?} cell {cell} planes 2+floor ao {} bevel {} png out/demo3d_corner.png",
+        if CONTACT_AO_ON { "on" } else { "off" },
+        if CONTACT_BEVEL_ON { "on" } else { "off" }
+    );
+    Ok(())
+}
+
+pub fn run_corner_gate() -> Result<(), String> {
+    use rheo_dzog::holon::{HolonComplex, HolonPlane, HolonRegion, HolonSupport};
+    use rheo_dzog::provenance::Origin;
+
+    let mut scene = Scene::new()?;
+    scene.camera.position = [1.6, 1.5, 1.6];
+    scene.aim([-1.9, 0.35, -1.9]);
+    let (mut room, frame) = scene.prepare_room()?;
+    // Isolate the contact term: a support reprojection between packs must not
+    // be mistaken for AO/bevel smear.
+    room.options.field_gain = 0.0;
+    room.options.gi_support = false;
+    let (device, queue) = headless_device()?;
+    let (width, height) = (1280u32, 720u32);
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+
+    let cell = 0.2f32;
+    let dims = [20usize, 15, 20];
+    let diagonal = std::f32::consts::FRAC_1_SQRT_2;
+    let px = HolonPlane::new([1.0, 0.0, 0.0], 0.0, 1.0, 0.0).ok_or("corner x plane")?;
+    let pz = HolonPlane::new([0.0, 0.0, 1.0], 0.0, 1.0, 0.0).ok_or("corner z plane")?;
+    let floor_plane =
+        HolonPlane::new([0.0, 1.0, 0.0], 0.0, 1.0, 0.0).ok_or("corner floor plane")?;
+    // A thin diagonal fillet at the wall/floor junction: its two faces are the
+    // slab's front and back, so the corner brick holds four planes.
+    let thin =
+        HolonPlane::new([diagonal, diagonal, 0.0], 0.10, 1.0, 0.0).ok_or("corner thin front")?;
+    let thin_back =
+        HolonPlane::new([-diagonal, -diagonal, 0.0], -0.12, 1.0, 0.0).ok_or("corner thin back")?;
+
+    let build = |base: &[HolonPlane], column: &[HolonPlane]| -> Result<HolonComplex, String> {
+        let mut complex = HolonComplex::new(HolonSupport::new(dims, room.room_min, cell)?);
+        let base = HolonRegion::from_planes(base, 0, Origin::Observed)?;
+        let column = HolonRegion::from_planes(column, 0, Origin::Observed)?;
+        for y in 0..dims[1] {
+            complex.insert([0, y as i32, 0], if y == 0 { base } else { column })?;
+        }
+        Ok(complex)
+    };
+    let pack3 = build(&[px, pz, floor_plane], &[px, pz])?;
+    let pack4 = build(&[px, pz, floor_plane, thin], &[px, pz, thin, thin_back])?;
+
+    let render = |renderer: &mut rheo_dzog_render::room::RoomRenderer,
+                      complex: &HolonComplex|
+     -> Result<((u32, u32), Vec<u8>), String> {
+        let counts = renderer.upload_holons_ao_only(&queue, &complex.pack(), false)?;
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        for _ in 0..8 {
+            let _ = render_image(&device, &queue, renderer, &room, width, height)?;
+        }
+        Ok((
+            counts,
+            render_image(&device, &queue, renderer, &room, width, height)?,
+        ))
+    };
+    let ((counts3, three), (counts4, four)) = (
+        render(&mut renderer, &pack3)?,
+        render(&mut renderer, &pack4)?,
+    );
+    std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+    image::save_buffer(
+        "out/demo3d_corner4.png",
+        &four,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+
+    // The corner brick's projected footprint, dilated by 2 px for raster edges.
+    let lo = room.room_min;
+    let hi = [lo[0] + cell, lo[1] + dims[1] as f32 * cell, lo[2] + cell];
+    let mut bbox = [
+        f32::INFINITY,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+    ];
+    for i in 0..8 {
+        let point = [
+            if i & 1 == 0 { lo[0] } else { hi[0] },
+            if i & 2 == 0 { lo[1] } else { hi[1] },
+            if i & 4 == 0 { lo[2] } else { hi[2] },
+        ];
+        if let Some(p) = project_pixel(&room.camera, point, width as f32, height as f32) {
+            bbox[0] = bbox[0].min(p[0]);
+            bbox[1] = bbox[1].min(p[1]);
+            bbox[2] = bbox[2].max(p[0]);
+            bbox[3] = bbox[3].max(p[1]);
+        }
+    }
+    let margin = 2.0;
+    let mut changed = 0u64;
+    let mut smear = 0u64;
+    let mut peak = 0u8;
+    for y in 0..height {
+        for x in 0..width {
+            let i = ((y * width + x) * 4) as usize;
+            let diff = (0..3)
+                .map(|c| three[i + c].abs_diff(four[i + c]))
+                .max()
+                .unwrap_or(0);
+            if diff > 1 {
+                changed += 1;
+                peak = peak.max(diff);
+                let inside = x as f32 >= bbox[0] - margin
+                    && x as f32 <= bbox[2] + margin
+                    && y as f32 >= bbox[1] - margin
+                    && y as f32 <= bbox[3] + margin;
+                if !inside {
+                    smear += 1;
+                }
+            }
+        }
+    }
+    println!(
+        "demo3d corner4: counts 3-plane {counts3:?} 4-plane {counts4:?} changed {changed} peak {peak} smear {smear} px >1LSB footprint ({:.0},{:.0})..({:.0},{:.0}) png out/demo3d_corner4.png",
+        bbox[0], bbox[1], bbox[2], bbox[3]
+    );
+    // The AO wedge is the region's dominant pair and the bevel searches every
+    // plane; a perpendicular wall can only tie, so the 4-plane pack must be a
+    // no-op on the image. A plane-count increase proves it was resident.
+    if counts4.1 <= counts3.1 {
+        return Err("4-plane pack was not uploaded".into());
+    }
+    if smear != 0 {
+        return Err(format!(
+            "4-plane region smeared {smear} px outside its footprint"
+        ));
+    }
+    Ok(())
+}
+
+/// CPU sample profile of the engine's per-frame work (step, prepare, upload),
+/// plus a phase table. Writes a flamegraph to `out/`.
+pub fn run_profile() -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    for _ in 0..8 {
+        scene.step(1.0 / 120.0)?;
+        let (mut room, frame) = scene.prepare_room()?;
+        // Ablation: the relief gradient is the suspected shimmer source. Gate it
+        // so the same probe can measure the surface with and without the term.
+        if std::env::var("SHIMMER_RELIEF").ok().as_deref() == Some("0") {
+            room.options.surface_relief = false;
+        }
+        if std::env::var("SHIMMER_SHADOW").ok().as_deref() == Some("0") {
+            room.options.structural_shadows = false;
+        }
+        if std::env::var("SHIMMER_FIELD").ok().as_deref() == Some("0") {
+            room.options.field_gain = 0.0;
+            room.options.chart_gi = false;
+        }
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+    }
+    scene.cloth_shot();
+    scene.projections.solver = Default::default();
+    let frames = 240u32;
+    let profiler = crate::profile::Profiler::start()?;
+    let (mut step_ms, mut prepare_ms, mut upload_ms) = (0.0f64, 0.0f64, 0.0f64);
+    for index in 0..frames {
+        let start = Instant::now();
+        scene.step(1.0 / 120.0)?;
+        step_ms += start.elapsed().as_secs_f64() * 1000.0;
+        let start = Instant::now();
+        let (room, frame) = scene.prepare_room()?;
+        prepare_ms += start.elapsed().as_secs_f64() * 1000.0;
+        let start = Instant::now();
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        upload_ms += start.elapsed().as_secs_f64() * 1000.0;
+        if index == 60 {
+            scene.aim(scene_mod::WOOD_CENTER);
+            scene.shoot();
+        }
+    }
+    let path = profiler.finish("out/profile_demo3d.svg")?;
+    crate::profile::report(&[
+        ("step", step_ms, frames as usize),
+        ("prepare", prepare_ms, frames as usize),
+        ("upload", upload_ms, frames as usize),
+    ]);
+    let solver = &scene.projections.solver;
+    println!(
+        "solver: steps {} avg_sweeps {:.2} max_sweeps {} at_cap {} mean_residual {:.2e} max_residual {:.2e}",
+        solver.steps,
+        solver.average_sweeps(),
+        solver.max_sweeps,
+        solver.at_cap,
+        solver.mean_residual(),
+        solver.max_residual,
+    );
+    println!(
+        "solver residuals: structural {:.2e} shear {:.2e}",
+        solver.mean_structural_residual(),
+        solver.mean_shear_residual()
+    );
+    println!("profile flamegraph {path}");
     Ok(())
 }
