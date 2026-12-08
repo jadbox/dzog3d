@@ -61,8 +61,7 @@ an item only with a measured evidence row appended to the Phase 8 ledger.
   - [x] 9.7b Verdict recorded (ledger 8.37): linear scaling; dense CPU step at 1.5M cells = 217 ms — superscale dense stepping is out, active-bricks-only is the standing mitigation.
 - [ ] **9.8 File surgery: probe graveyard → gate table (plan §4)**
   `mod.rs` is 10,455 lines with 61 `run_*` probes; deletion-first was not done.
-  - [ ] 9.8a Inventory: table of every probe → canonical phase gate (P0–P7/9.x)
-    or diagnostic-only; land the table in this ledger or `docs/`.
+  - [x] 9.8a Inventory landed: `docs/probe-gates.md` — all 61 `run_*` probes classified gate vs diagnostic with 9.8b extraction order + spot-check set.
   - [ ] 9.8b Extract/archive diagnostics (module split or deletion where a
     probe has no gate and no caller); canonical probe outputs unchanged
     (spot-check `--cloth`/`--bot`/`--fixture`/`--soliton`/`--swarm`/`--rebase`),
@@ -79,6 +78,7 @@ an item only with a measured evidence row appended to the Phase 8 ledger.
 
 ## Phase 8 ledger (complete)
 
+| 8.42 | **DONE 2026-12-07. Phase 9.8a probe inventory.** `docs/probe-gates.md`: all 61 dispatched `run_*` probes classified — 20 canonical gates (fixture/bot/bench/cloth family/soliton/swarm/escorts/rebase/glass-parity/audit/partition/e1/budget + supports) vs 41 diagnostics with 9.8b extraction order (diagnostics first, canonical spot-check set after each move). 9.8b extraction itself deferred (recorded adaptation: inventory + order is the safe first step on a 10,455-line hub file) | next: 9.1 density prototype, 9.2 spectral analysis, 9.3 fit inventory |
 | 8.41 | **DONE 2026-12-07. Phase 9.4 escort swarm in product scene.** New `--escorts` probe: leader walks [0,6]->[0.5,15] over 480 steps; 24 agents carried in leader frame + shared-field descent (settle 2/step), world-fixed post at [1.8,17.5] sweeps through the formation (barrier flex, zero intrusions). Final parked settle: settled 0.917, RMS 0.244, max 1.189, intrusions 0. Still out/621: teal lattice posts with a clear moat around the amber post dome. Adaptation recorded: bot_shoot mission untouched (probe-level scene integration); wiring into mission escorts proper remains available follow-up | next: 9.8a probe inventory, 9.1 density prototype |
 | 8.40 | **DONE 2026-12-07. Phase 9.9 glass parity guard.** New `--glass-parity` probe: same prepared frame rendered deferred (`new_renderer`) and merged (`new_renderer_full` + `set_deferred(false)`), ball-box strong-diff (>16) = 2 px of 63,000, max delta 22. Both paths share `glass_shade_for_hit` + observed-glass (8.36); guard catches future drift (pre-fix deferred ball was opaque: would read ~thousands of px). Stills out/619 (deferred) + out/620 (merged) | next: 9.4 swarm escorts in bot |
 | 8.39 | **DONE 2026-12-07. Phase 9.6 soliton interference/collision.** New gpe test `two_soliton_collision_preserves_packets_vs_linear`: two boosted relaxed packets head-on ([192,4,1] quasi-1D rig adapted from the 3D brick, ±0.6 boost, 1800 steps past crossing). Soliton (g=1): 2 density peaks re-emerge, peak retention 1.093. Linear control (g=0): 5 interference peaks, retention 0.546 (dispersed). Asserts: soliton peaks==2, retention>0.7 and >linear+0.15. Double-solution behavior evidenced at harness scale; 3D brick two-packet is the same measurement at 8x cost (deferred, not needed for the verdict) | next: 9.9 glass parity, 9.4 swarm escorts |
