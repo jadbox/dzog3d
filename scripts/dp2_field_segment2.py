@@ -123,7 +123,7 @@ for _round in range(48):
         prims.append({
             "kind": "plane",
             "normal": [float(v) for v in n],
-            "offset": d / SCALE,
+            "offset": -d / SCALE,
             "support": int(len(largest)),
             "residual": rms / SCALE,
             "covariance": None,

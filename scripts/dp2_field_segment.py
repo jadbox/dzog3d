@@ -133,7 +133,7 @@ for _ in range(MAX_PLANES):
     prims.append({
         "kind": "plane",
         "normal": [float(v) for v in n],
-        "offset": d / SCALE,
+        "offset": -d / SCALE,
         "support": int(len(inl_idx)),
         "residual": rms / SCALE,
         "covariance": None,
