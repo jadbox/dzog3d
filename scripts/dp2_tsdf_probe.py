@@ -46,8 +46,8 @@ _state = WORK / "field_state.npz"
 ez = np.load(_state) if (_state.exists() and "--from-state" in sys.argv) else np.load(WORK / "field_evolved.npz")
 FROM_FIELD_EARLY = "--from-field" in sys.argv
 PE = ez["P"]
-lo = np.percentile(PE, 0.5, axis=0) - 0.5
-hi = np.percentile(PE, 99.5, axis=0) + 0.5
+lo = np.percentile(PE, 0.2, axis=0) - 2.0
+hi = np.percentile(PE, 99.8, axis=0) + 2.0
 dims = np.ceil((hi - lo) / VOX).astype(int)
 print("grid", dims, "from", lo.round(2), "to", hi.round(2))
 tsdf = np.zeros(dims, np.float32)

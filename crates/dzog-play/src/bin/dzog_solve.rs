@@ -586,6 +586,413 @@ fn emit_section(
     Ok(out)
 }
 
+// --- renderer-true per-face color optimization (mesh-opt) ---
+//
+// CPU twin of the observed-triangle response (room.wgsl kind-9
+// slotless branch): linear_out = clamp(stored * 0.30 * class),
+// display = linear_out^(1/2.2). Fit-view renders (barycentric
+// rasterizer, z-buffer) accumulate per-face target/current ratios in
+// linear domain; stored colors update multiplicatively. Geometry
+// fixed; holdout poses never touched. Acceptance stays the
+// external renderer gate.
+
+fn response_linear(stored: V3, class: f32) -> V3 {
+    [
+        (stored[0] * 0.30 * class).clamp(0.0, 1.0),
+        (stored[1] * 0.30 * class).clamp(0.0, 1.0),
+        (stored[2] * 0.30 * class).clamp(0.0, 1.0),
+    ]
+}
+
+fn face_class(p0: V3, p1: V3, p2: V3) -> f32 {
+    let n = unit(cross(sub(p1, p0), sub(p2, p0)));
+    if n[1] > 0.5 {
+        3.25
+    } else if n[1] < -0.5 {
+        1.60
+    } else {
+        1.0
+    }
+}
+
+fn load_rgb_wh(work: &Path, name: &str, w: usize, h: usize) -> Result<Vec<[f32; 3]>, String> {
+    let path = work.join("frames").join(name);
+    let img = image::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let img = img
+        .resize_exact(w as u32, h as u32, image::imageops::FilterType::Triangle)
+        .to_rgb8();
+    Ok(img
+        .pixels()
+        .map(|p| [p[0] as f32, p[1] as f32, p[2] as f32])
+        .collect())
+}
+
+struct Frame3 {
+    rot: [[f32; 3]; 3],
+    scale: f32,
+    origin: V3,
+}
+
+fn load_frame(work: &Path) -> Result<Frame3, String> {
+    let text =
+        std::fs::read_to_string(work.join("frame.json")).map_err(|e| format!("{e}"))?;
+    let fr: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{e}"))?;
+    let r = fr["rotation"].as_array().ok_or("frame.rotation")?;
+    Ok(Frame3 {
+        rot: std::array::from_fn(|i| {
+            std::array::from_fn(|j| r[i][j].as_f64().unwrap_or(0.0) as f32)
+        }),
+        scale: fr["scale"].as_f64().unwrap_or(1.0) as f32,
+        origin: [
+            fr["origin"][0].as_f64().unwrap_or(0.0) as f32,
+            fr["origin"][1].as_f64().unwrap_or(0.0) as f32,
+            fr["origin"][2].as_f64().unwrap_or(0.0) as f32,
+        ],
+    })
+}
+
+fn world_to_evidence_m(fr: &Frame3, gauge: f32, w: V3) -> V3 {
+    // eu = R^T (world/scale + origin); evidence meters = eu * gauge
+    let q = add(scale(w, 1.0 / fr.scale), fr.origin);
+    let eu = [
+        fr.rot[0][0] * q[0] + fr.rot[1][0] * q[1] + fr.rot[2][0] * q[2],
+        fr.rot[0][1] * q[0] + fr.rot[1][1] * q[1] + fr.rot[2][1] * q[2],
+        fr.rot[0][2] * q[0] + fr.rot[1][2] * q[1] + fr.rot[2][2] * q[2],
+    ];
+    scale(eu, gauge)
+}
+
+fn load_dmesh(path: &Path) -> Result<(Vec<[V3; 3]>, Vec<V3>), String> {
+    let raw = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if raw.len() < 10 || &raw[..6] != b"DMESH1" {
+        return Err(format!("{}: not DMESH1", path.display()));
+    }
+    let cnt = u32::from_le_bytes([raw[6], raw[7], raw[8], raw[9]]) as usize;
+    let plain = 10 + cnt * 48;
+    let atlas = plain + 128 * 128 * 4;
+    let base = if raw.len() == atlas { atlas } else { 10 };
+    if raw.len() < base + cnt * 48 {
+        return Err("dmesh truncated".into());
+    }
+    let f = |o: usize, k: usize| {
+        f32::from_le_bytes([raw[o + 4 * k], raw[o + 4 * k + 1], raw[o + 4 * k + 2], raw[o + 4 * k + 3]])
+    };
+    let mut tris = Vec::with_capacity(cnt);
+    let mut cols = Vec::with_capacity(cnt);
+    for i in 0..cnt {
+        let o = base + i * 48;
+        tris.push([
+            [f(o, 0), f(o, 1), f(o, 2)],
+            [f(o, 3), f(o, 4), f(o, 5)],
+            [f(o, 6), f(o, 7), f(o, 8)],
+        ]);
+        cols.push([f(o, 9), f(o, 10), f(o, 11)]);
+    }
+    Ok((tris, cols))
+}
+
+fn save_dmesh(path: &Path, tris: &[[V3; 3]], cols: &[V3]) -> Result<(), String> {
+    let mut bytes = Vec::with_capacity(10 + 48 * tris.len());
+    bytes.extend_from_slice(b"DMESH1");
+    bytes.extend_from_slice(&(tris.len() as u32).to_le_bytes());
+    for (i, tri) in tris.iter().enumerate() {
+        for vtx in tri {
+            for x in vtx {
+                bytes.extend_from_slice(&x.to_le_bytes());
+            }
+        }
+        for x in cols[i] {
+            bytes.extend_from_slice(&x.to_le_bytes());
+        }
+    }
+    std::fs::write(path, &bytes).map_err(|e| format!("{e}"))?;
+    Ok(())
+}
+
+fn mesh_optimize(
+    work: &Path,
+    ev: &Evidence,
+    tris_world: &[[V3; 3]],
+    cols: &mut [V3],
+    rounds: usize,
+    damp: f32,
+) -> Result<(), String> {
+    let fr = load_frame(work)?;
+    let tris_ev: Vec<[V3; 3]> = tris_world
+        .iter()
+        .map(|t| std::array::from_fn(|i| world_to_evidence_m(&fr, ev.gauge, t[i])))
+        .collect();
+    let classes: Vec<f32> = tris_world.iter().map(|t| face_class(t[0], t[1], t[2])).collect();
+    let (gw, gh) = (640usize, 360usize);
+    let (sx, sy) = (gw as f32 / ev.w as f32, gh as f32 / ev.h as f32);
+    let (gfx, gfy, gcx, gcy) = (ev.fx * sx, ev.fy * sy, ev.cx * sx, ev.cy * sy);
+    // Preload fit GT once (linearized).
+    let mut gts: Vec<Vec<[f32; 3]>> = Vec::with_capacity(ev.fit.len());
+    for cam in &ev.fit {
+        let rgb = load_rgb_wh(work, &cam.name, gw, gh)?;
+        gts.push(
+            rgb.iter()
+                .map(|p| {
+                    [
+                        (p[0] / 255.0).powf(2.2),
+                        (p[1] / 255.0).powf(2.2),
+                        (p[2] / 255.0).powf(2.2),
+                    ]
+                })
+                .collect(),
+        );
+    }
+    let n = tris_ev.len();
+    for round in 1..=rounds {
+        let t0 = std::time::Instant::now();
+        let mut gt_sum = vec![[0.0f32; 3]; n];
+        let mut cnt = vec![0u32; n];
+        let mut zbuf = vec![f32::INFINITY; gw * gh];
+        let mut idbuf = vec![u32::MAX; gw * gh];
+        for (ci, cam) in ev.fit.iter().enumerate() {
+            zbuf.fill(f32::INFINITY);
+            idbuf.fill(u32::MAX);
+            let ctr_m = scale(cam.center, ev.gauge);
+            for (fi, tri) in tris_ev.iter().enumerate() {
+                let mut sp = [[0.0f32; 2]; 3];
+                let mut sz = [0.0f32; 3];
+                let mut ok = true;
+                for vi in 0..3 {
+                    let rel = sub(tri[vi], ctr_m);
+                    let pc = [
+                        cam.rot[0][0] * rel[0] + cam.rot[0][1] * rel[1] + cam.rot[0][2] * rel[2],
+                        cam.rot[1][0] * rel[0] + cam.rot[1][1] * rel[1] + cam.rot[1][2] * rel[2],
+                        cam.rot[2][0] * rel[0] + cam.rot[2][1] * rel[1] + cam.rot[2][2] * rel[2],
+                    ];
+                    if pc[2] < 0.2 || pc[2] > 300.0 {
+                        ok = false;
+                        break;
+                    }
+                    sz[vi] = pc[2];
+                    sp[vi] = [pc[0] / pc[2] * gfx + gcx, pc[1] / pc[2] * gfy + gcy];
+                }
+                if !ok {
+                    continue;
+                }
+                let (x0, x1) = (
+                    sp.iter().map(|s| s[0]).fold(f32::INFINITY, f32::min),
+                    sp.iter().map(|s| s[0]).fold(f32::NEG_INFINITY, f32::max),
+                );
+                let (y0, y1) = (
+                    sp.iter().map(|s| s[1]).fold(f32::INFINITY, f32::min),
+                    sp.iter().map(|s| s[1]).fold(f32::NEG_INFINITY, f32::max),
+                );
+                let (bx0, bx1) = ((x0.floor() as i64).max(0), (x1.ceil() as i64).min(gw as i64 - 1));
+                let (by0, by1) = ((y0.floor() as i64).max(0), (y1.ceil() as i64).min(gh as i64 - 1));
+                if bx1 < bx0 || by1 < by0 {
+                    continue;
+                }
+                let denom = (sp[1][1] - sp[2][1]) * (sp[0][0] - sp[2][0])
+                    + (sp[2][0] - sp[1][0]) * (sp[0][1] - sp[2][1]);
+                if denom.abs() < 1e-9 {
+                    continue;
+                }
+                for yy in by0..=by1 {
+                    for xx in bx0..=bx1 {
+                        let (px, py) = (xx as f32 + 0.5, yy as f32 + 0.5);
+                        let w0 = ((sp[1][1] - sp[2][1]) * (px - sp[2][0])
+                            + (sp[2][0] - sp[1][0]) * (py - sp[2][1]))
+                            / denom;
+                        let w1 = ((sp[2][1] - sp[0][1]) * (px - sp[2][0])
+                            + (sp[0][0] - sp[2][0]) * (py - sp[2][1]))
+                            / denom;
+                        let w2 = 1.0 - w0 - w1;
+                        if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 {
+                            continue;
+                        }
+                        let z = w0 * sz[0] + w1 * sz[1] + w2 * sz[2];
+                        let k = yy as usize * gw + xx as usize;
+                        if z < zbuf[k] {
+                            zbuf[k] = z;
+                            idbuf[k] = fi as u32;
+                        }
+                    }
+                }
+            }
+            let gt = &gts[ci];
+            for k in 0..idbuf.len() {
+                let id = idbuf[k];
+                if id != u32::MAX {
+                    let f = id as usize;
+                    gt_sum[f] = add(gt_sum[f], gt[k]);
+                    cnt[f] += 1;
+                }
+            }
+        }
+        let (mut updated, mut dev) = (0u32, 0.0f64);
+        for fi in 0..n {
+            if cnt[fi] < 1 {
+                continue;
+            }
+            // Confidence-weighted step: faces seen in few pixels move less.
+            let damp_f = damp * (cnt[fi] as f32 / (cnt[fi] as f32 + 8.0));
+            let cur = response_linear(cols[fi], classes[fi]);
+            let mut ratio = [1.0f32; 3];
+            for ch in 0..3 {
+                let target = gt_sum[fi][ch] / cnt[fi] as f32;
+                ratio[ch] = (target / cur[ch].max(1e-4)).clamp(0.05, 20.0);
+            }
+            dev += ((ratio[0] - 1.0).abs() + (ratio[1] - 1.0).abs() + (ratio[2] - 1.0).abs()) as f64;
+            for ch in 0..3 {
+                cols[fi][ch] = (cols[fi][ch] * ratio[ch].powf(damp_f)).clamp(0.0, 8.0);
+            }
+            updated += 1;
+        }
+        println!(
+            "mesh-opt round {}: updated {} faces, mean |ratio-1| {:.3} ({:.1}s)",
+            round,
+            updated,
+            if updated > 0 {
+                dev / updated as f64 / 3.0
+            } else {
+                0.0
+            },
+            t0.elapsed().as_secs_f32()
+        );
+    }
+    Ok(())
+}
+
+/// Visibility union-fill: rasterize base; fill faces that win pixels
+/// where base is empty (over all fit views) are appended. Coverage is
+/// an observer-projection property (§15.7), so selection happens in
+/// projection space, not 3D distance.
+fn union_fill(
+    work: &Path,
+    ev: &Evidence,
+    base: &[[V3; 3]],
+    fill: &[[V3; 3]],
+    min_wins: u32,
+) -> Result<Vec<usize>, String> {
+    let fr = load_frame(work)?;
+    let to_ev = |tris: &[[V3; 3]]| -> Vec<[V3; 3]> {
+        tris.iter()
+            .map(|t| std::array::from_fn(|i| world_to_evidence_m(&fr, ev.gauge, t[i])))
+            .collect()
+    };
+    let base_ev = to_ev(base);
+    let fill_ev = to_ev(fill);
+    let (gw, gh) = (640usize, 360usize);
+    let (sx, sy) = (gw as f32 / ev.w as f32, gh as f32 / ev.h as f32);
+    let (gfx, gfy, gcx, gcy) = (ev.fx * sx, ev.fy * sy, ev.cx * sx, ev.cy * sy);
+    let mut wins = vec![0u32; fill_ev.len()];
+    let mut zbuf = vec![f32::INFINITY; gw * gh];
+    let mut idbuf = vec![u32::MAX; gw * gh];
+    let raster = |tris: &[[V3; 3]],
+                  cam: &Cam,
+                  zbuf: &mut [f32],
+                  idbuf: &mut [u32],
+                  only_empty: bool,
+                  wins: &mut [u32]| {
+        let ctr_m = scale(cam.center, ev.gauge);
+        for (fi, tri) in tris.iter().enumerate() {
+            let mut sp = [[0.0f32; 2]; 3];
+            let mut sz = [0.0f32; 3];
+            let mut ok = true;
+            for vi in 0..3 {
+                let rel = sub(tri[vi], ctr_m);
+                let pc = [
+                    cam.rot[0][0] * rel[0] + cam.rot[0][1] * rel[1] + cam.rot[0][2] * rel[2],
+                    cam.rot[1][0] * rel[0] + cam.rot[1][1] * rel[1] + cam.rot[1][2] * rel[2],
+                    cam.rot[2][0] * rel[0] + cam.rot[2][1] * rel[1] + cam.rot[2][2] * rel[2],
+                ];
+                if pc[2] < 0.2 || pc[2] > 300.0 {
+                    ok = false;
+                    break;
+                }
+                sz[vi] = pc[2];
+                sp[vi] = [pc[0] / pc[2] * gfx + gcx, pc[1] / pc[2] * gfy + gcy];
+            }
+            if !ok {
+                continue;
+            }
+            let (x0, x1) = (
+                sp.iter().map(|s| s[0]).fold(f32::INFINITY, f32::min),
+                sp.iter().map(|s| s[0]).fold(f32::NEG_INFINITY, f32::max),
+            );
+            let (y0, y1) = (
+                sp.iter().map(|s| s[1]).fold(f32::INFINITY, f32::min),
+                sp.iter().map(|s| s[1]).fold(f32::NEG_INFINITY, f32::max),
+            );
+            let (bx0, bx1) = ((x0.floor() as i64).max(0), (x1.ceil() as i64).min(gw as i64 - 1));
+            let (by0, by1) = ((y0.floor() as i64).max(0), (y1.ceil() as i64).min(gh as i64 - 1));
+            if bx1 < bx0 || by1 < by0 {
+                continue;
+            }
+            let denom = (sp[1][1] - sp[2][1]) * (sp[0][0] - sp[2][0])
+                + (sp[2][0] - sp[1][0]) * (sp[0][1] - sp[2][1]);
+            if denom.abs() < 1e-9 {
+                continue;
+            }
+            for yy in by0..=by1 {
+                for xx in bx0..=bx1 {
+                    let (px, py) = (xx as f32 + 0.5, yy as f32 + 0.5);
+                    let w0 = ((sp[1][1] - sp[2][1]) * (px - sp[2][0])
+                        + (sp[2][0] - sp[1][0]) * (py - sp[2][1]))
+                        / denom;
+                    let w1 = ((sp[2][1] - sp[0][1]) * (px - sp[2][0])
+                        + (sp[0][0] - sp[2][0]) * (py - sp[2][1]))
+                        / denom;
+                    let w2 = 1.0 - w0 - w1;
+                    if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 {
+                        continue;
+                    }
+                    let z = w0 * sz[0] + w1 * sz[1] + w2 * sz[2];
+                    let k = yy as usize * gw + xx as usize;
+                    if only_empty && idbuf[k] != u32::MAX {
+                        continue;
+                    }
+                    if z < zbuf[k] {
+                        zbuf[k] = z;
+                        idbuf[k] = fi as u32;
+                        if only_empty {
+                            wins[fi] += 1;
+                        }
+                    }
+                }
+            }
+        }
+    };
+    for cam in &ev.fit {
+        zbuf.fill(f32::INFINITY);
+        idbuf.fill(u32::MAX);
+        raster(&base_ev, cam, &mut zbuf, &mut idbuf, false, &mut []);
+        // Fill pass: fresh z-buffer but only where base is empty.
+        let base_id = idbuf.clone();
+        zbuf.fill(f32::INFINITY);
+        idbuf.fill(u32::MAX);
+        // Temporarily restore base ids as blockers via only_empty check
+        // against base_id: emulate by rasterizing fill into separate
+        // buffers then counting wins on base-empty pixels.
+        let mut fz = vec![f32::INFINITY; gw * gh];
+        let mut fid = vec![u32::MAX; gw * gh];
+        let mut fwins = vec![0u32; fill_ev.len()];
+        raster(&fill_ev, cam, &mut fz, &mut fid, false, &mut []);
+        for k in 0..fid.len() {
+            if fid[k] != u32::MAX && base_id[k] == u32::MAX {
+                fwins[fid[k] as usize] += 1;
+            }
+        }
+        for i in 0..wins.len() {
+            wins[i] += fwins[i];
+        }
+    }
+    let kept: Vec<usize> = (0..fill_ev.len())
+        .filter(|&i| wins[i] >= min_wins)
+        .collect();
+    println!(
+        "union-fill: {} fill faces with >={} empty-pixel wins",
+        kept.len(),
+        min_wins
+    );
+    Ok(kept)
+}
+
 fn main() {
     if let Err(e) = run() {
         eprintln!("dzog-solve: {e}");
@@ -605,6 +1012,10 @@ fn run() -> Result<(), String> {
     let mut radius = 0.12f32;
     let mut gain = 1.0f32;
     let mut emit = false;
+    let mut mesh_opt: Option<PathBuf> = None;
+    let mut union_fill_args: Option<(PathBuf, PathBuf, PathBuf)> = None;
+    let mut mesh_out: Option<PathBuf> = None;
+    let mut damp = 0.7f32;
     let mut i = 2usize;
     while i < args.len() {
         let next = |args: &[String], i: &mut usize| -> Result<String, String> {
@@ -619,11 +1030,47 @@ fn run() -> Result<(), String> {
             "--radius" => radius = next(&args, &mut i)?.parse().map_err(|_| "radius")?,
             "--gain" => gain = next(&args, &mut i)?.parse().map_err(|_| "gain")?,
             "--emit-section" => emit = true,
+            "--mesh-opt" => mesh_opt = Some(PathBuf::from(next(&args, &mut i)?)),
+            "--union-fill" => {
+                let b = PathBuf::from(next(&args, &mut i)?);
+                let f = PathBuf::from(next(&args, &mut i)?);
+                let o = PathBuf::from(next(&args, &mut i)?);
+                union_fill_args = Some((b, f, o));
+            }
+            "--mesh-out" => mesh_out = Some(PathBuf::from(next(&args, &mut i)?)),
+            "--damp" => damp = next(&args, &mut i)?.parse().map_err(|_| "damp")?,
             other => return Err(format!("unknown arg {other}")),
         }
         i += 1;
     }
     let ev = load_evidence(&work, scale_override)?;
+    if let Some((base_p, fill_p, out_p)) = union_fill_args {
+        let (base_tris, base_cols) = load_dmesh(&base_p)?;
+        let (fill_tris, fill_cols) = load_dmesh(&fill_p)?;
+        let kept = union_fill(&work, &ev, &base_tris, &fill_tris, 3)?;
+        let mut tris = base_tris.clone();
+        let mut cols = base_cols.clone();
+        for &i in &kept {
+            tris.push(fill_tris[i]);
+            cols.push(fill_cols[i]);
+        }
+        save_dmesh(&out_p, &tris, &cols)?;
+        println!("union-fill section: {} ({} tris)", out_p.display(), tris.len());
+        return Ok(());
+    }
+    if let Some(inp) = mesh_opt {
+        let (tris, mut cols) = load_dmesh(&inp)?;
+        println!("mesh-opt: {} tris from {}", tris.len(), inp.display());
+        mesh_optimize(&work, &ev, &tris, &mut cols, rounds, damp)?;
+        let out = mesh_out.unwrap_or_else(|| {
+            let mut s = inp.clone();
+            s.set_file_name(format!("{}_opt.bin", inp.file_stem().unwrap_or_default().to_string_lossy()));
+            s
+        });
+        save_dmesh(&out, &tris, &cols)?;
+        println!("mesh-opt section: {}", out.display());
+        return Ok(());
+    }
     let mut f = load_field(&work.join("field_in.bin"))?;
     println!("dzog-solve: {} surfels, fit {} hold {}", f.p.len(), ev.fit.len(), ev.hold.len());
     let (mae0, cov0) = holdout_score(&work, &ev, &f)?;
