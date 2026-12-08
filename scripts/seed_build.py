@@ -131,14 +131,21 @@ def measure_exposure(bundle: Path, scene: dict, evidence: dict, frames: Path,
         source = np.asarray(Image.open(source_path).convert("L"), dtype=float)
         drawn = np.asarray(Image.open(png).convert("L"), dtype=float)
         owner, xs, ys = M.ownership(panels, pose, fov, width, height, stride=4)
+        # Bincount accumulation (was: one full-image mask per panel per
+        # camera — the seed build's dominant cost at 480 panels).
+        owner_f = owner.ravel()
+        valid = owner_f >= 0
+        src_s = source[ys, xs].ravel()
+        drw_s = drawn[ys, xs].ravel()
+        cnt = np.bincount(owner_f[valid], minlength=len(panels)).astype(float)
+        src_sum = np.bincount(owner_f[valid], weights=src_s[valid], minlength=len(panels))
+        drw_sum = np.bincount(owner_f[valid], weights=drw_s[valid], minlength=len(panels))
         for index in range(len(panels)):
-            mask = np.zeros((height, width), dtype=bool)
-            mask[ys[owner == index], xs[owner == index]] = True
-            if mask.sum() < 512:
+            if cnt[index] < 512:
                 continue
-            rendered = float(drawn[mask].mean())
+            rendered = float(drw_sum[index] / cnt[index])
             if rendered > 1e-6:
-                collected.setdefault(index, []).append(float(source[mask].mean()) / rendered)
+                collected.setdefault(index, []).append(float(src_sum[index] / cnt[index]) / rendered)
     return {index: float(np.median(values)) for index, values in collected.items() if len(values) >= 4}
 
 
