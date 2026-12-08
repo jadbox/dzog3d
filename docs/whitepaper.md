@@ -168,7 +168,15 @@ is the projectile law in the product path, replacing kinematic arrows.
   for the CPU derivation on a topology change (0.037–0.044 ms cache hit)
   — prepare partitioning is host-side, so labels must cross the bus, and
   the cached CPU record wins by ~50×. The GPU kernel remains the proven
-  derivation for future GPU-resident consumers. Receiver caustics now
+  derivation for future GPU-resident consumers. Density verdict (Phase
+  9.1c, falsifier #16): the coherence-density representation carries
+  coverage, orientation, uv and strain form GPU-exact (silhouette IoU
+  0.938, normal cos 0.9999, uv/form diff 0.0), and shaded in-renderer
+  through the identical pipeline it measures 14.6/channel against the
+  triangle path — density parity holds; the residual is grid
+  quantization, not lighting. The product path stays GPU triangle
+  expansion (default since P4) until a per-pixel raymarch consumer
+  exists; density participation is proven, not yet default. Receiver caustics now
   join observed surfaces as field-dynamic light (the observed early
   return previously discarded the field term there); the demo range's
   green sphere is lightly frosted glass on the same record
