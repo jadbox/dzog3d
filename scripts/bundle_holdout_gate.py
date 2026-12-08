@@ -37,10 +37,13 @@ for bundle in BUNDLES:
     json.dump(poses, open(poses_path, "w"))
     outdir = Path(f"/tmp/opencode/gate_{bundle.stem}_frames")
     subprocess.run(["rm", "-rf", str(outdir)])
+    import os
+    env = dict(os.environ, RHEO_WARMUP="24")
     r = subprocess.run(
         [str(ROOT / "target/fast/rheo-play"), "--bundle", str(bundle), "--play",
-         "--poses", str(poses_path), "--record", str(outdir)],
-        capture_output=True, text=True, timeout=1200)
+         "--poses", str(poses_path), "--frames", str(24 + len(picks)),
+         "--record", str(outdir)],
+        capture_output=True, text=True, timeout=1200, env=env)
     if r.returncode != 0:
         print(bundle.name, "RENDER FAILED", r.stderr[-300:])
         continue
