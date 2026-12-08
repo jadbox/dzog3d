@@ -372,7 +372,7 @@ fn holdout_score(
     ))
 }
 
-fn laplacian_smooth(p: &mut [V3], weight: f32) {
+fn laplacian_smooth(p: &mut [V3], nrm: &[V3], weight: f32) {
     let cell = 0.25f32;
     let mut grid: HashMap<(i32, i32, i32), Vec<u32>> = HashMap::new();
     for (i, pt) in p.iter().enumerate() {
@@ -417,13 +417,22 @@ fn laplacian_smooth(p: &mut [V3], weight: f32) {
                 a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)
             });
         }
-        let (mut sum, mut cnt) = ([0.0f32; 3], 0u32);
+        // Normal-aware (edge-preserving): neighbors across a crease
+        // (normal agreement < 0.3) don't smooth; tangent neighbors
+        // weight by agreement^2. Preserves bank/post edges that the
+        // plain Laplacian blurs into murk.
+        let (mut sum, mut wsum) = ([0.0f32; 3], 0.0f32);
         for &(_, j) in &cand[..keep] {
-            sum = add(sum, p[j as usize]);
-            cnt += 1;
+            let dn = dot(nrm[i], nrm[j as usize]);
+            if dn < 0.3 {
+                continue;
+            }
+            let w = dn * dn;
+            sum = add(sum, scale(p[j as usize], w));
+            wsum += w;
         }
-        if cnt > 0 {
-            delta[i] = scale(sub(scale(sum, 1.0 / cnt as f32), *pt), weight);
+        if wsum > 0.0 {
+            delta[i] = scale(sub(scale(sum, 1.0 / wsum), *pt), weight);
         }
     }
     for i in 0..p.len() {
@@ -503,7 +512,7 @@ fn evolve_round(
         }
     }
     if smooth > 0.0 {
-        laplacian_smooth(&mut f.p, smooth);
+        laplacian_smooth(&mut f.p, &f.nrm, smooth);
     }
     Ok(())
 }
