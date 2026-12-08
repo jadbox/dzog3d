@@ -42,7 +42,8 @@ def load_depth(name):
     return np.load(WORK / "dp2_depth" / (name.rsplit(".", 1)[0] + ".npy")).astype(np.float32)
 
 # bounds from evolved field percentiles (meters)
-ez = np.load(WORK / "field_evolved.npz")
+_state = WORK / "field_state.npz"
+ez = np.load(_state) if (_state.exists() and "--from-state" in sys.argv) else np.load(WORK / "field_evolved.npz")
 PE = ez["P"]
 lo = np.percentile(PE, 0.5, axis=0) - 0.5
 hi = np.percentile(PE, 99.5, axis=0) + 0.5

@@ -51,12 +51,13 @@ if len(faces_c) > MAXT:
 # colors from evolved surfels (nearest neighbor); faces far from the
 # evolved field are TSDF outliers (grid-bound junk) and are dropped —
 # measured: full mesh renders as clutter shards in front of the scene.
-ez = np.load(WORK / "field_evolved.npz")
+ez = np.load(WORK / "field_state.npz") if (WORK / "field_state.npz").exists() and "--from-state" in sys.argv else np.load(WORK / "field_evolved.npz")
 from scipy.spatial import cKDTree
 tree = cKDTree(ez["P"])
 cen_c = cv[faces_c].mean(axis=1)
 dist_cen, _ = tree.query(cen_c, workers=4)
-keep_f = dist_cen < 0.3
+PROX = float(sys.argv[sys.argv.index("--prox") + 1]) if "--prox" in sys.argv else 0.3
+keep_f = dist_cen < PROX
 faces_c = faces_c[keep_f]
 print(f"field-proximity filter: kept {len(faces_c)}/{len(cen_c)} clustered faces")
 KNN = int(sys.argv[sys.argv.index("--color-knn") + 1]) if "--color-knn" in sys.argv else 1
