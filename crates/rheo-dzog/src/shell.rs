@@ -2301,4 +2301,78 @@ mod tests {
             "a chart away from the sheet changed it"
         );
     }
+
+    /// Phase 9.1 prototype: the coherence field as a density source. ρ at a
+    /// sample is its anchored coherence (1 − damage while held, 0 in
+    /// debris); splatting ρ onto a coarse grid should recover the intact
+    /// mesh's silhouette — hole and debris exclusion included — without
+    /// any triangle tests. This is the CPU reference a GPU ρ trace (the
+    /// `trace_holon_field` seed) would render against.
+    #[test]
+    fn density_silhouette_tracks_mesh_coverage() {
+        let mut shell = Shell::hanging_rect(cloth(), [24, 20], [3.0, 2.5]);
+        let cols = shell.cols;
+        for link in &mut shell.links {
+            let (low, high) = (link.a.min(link.b), link.a.max(link.b));
+            if low / cols < 12 && high / cols >= 12 {
+                link.failed = true;
+            }
+        }
+        let anchors = shell.clamped_anchors();
+        let rho = shell.coherence(&anchors);
+        // Density splat: max coherence within one cell of each sample.
+        let (gx, gy) = (48usize, 40usize);
+        let (x_max, y_max) = (3.0f32, 2.5f32);
+        let mut density = vec![0.0f32; gx * gy];
+        for (index, value) in rho.iter().enumerate() {
+            if *value <= 0.0 {
+                continue;
+            }
+            let p = shell.positions[index];
+            let cx = (p[0] / x_max * gx as f32) as i32;
+            let cy = (p[1] / y_max * gy as f32) as i32;
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let (qx, qy) = (cx + dx, cy + dy);
+                    if qx >= 0 && qy >= 0 && (qx as usize) < gx && (qy as usize) < gy {
+                        let cell = &mut density[qy as usize * gx + qx as usize];
+                        *cell = cell.max(*value);
+                    }
+                }
+            }
+        }
+        let tris = shell.surface_tris();
+        let inside = |p: [f32; 2], tri: &[[f32; 3]; 3]| -> bool {
+            let bary = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| {
+                (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
+            };
+            let d = bary([tri[0][0], tri[0][1]], [tri[1][0], tri[1][1]], [tri[2][0], tri[2][1]]);
+            if d.abs() < 1.0e-12 {
+                return false;
+            }
+            let u = bary(p, [tri[1][0], tri[1][1]], [tri[2][0], tri[2][1]]) / d;
+            let v = bary([tri[0][0], tri[0][1]], p, [tri[2][0], tri[2][1]]) / d;
+            u >= 0.0 && v >= 0.0 && u + v <= 1.0
+        };
+        let (mut both, mut either) = (0usize, 0usize);
+        for gy_i in 0..gy {
+            for gx_i in 0..gx {
+                let center = [
+                    (gx_i as f32 + 0.5) / gx as f32 * x_max,
+                    (gy_i as f32 + 0.5) / gy as f32 * y_max,
+                ];
+                let mesh_hit = tris.iter().any(|tri| inside(center, tri));
+                let density_hit = density[gy_i * gx + gx_i] > 0.5;
+                if mesh_hit || density_hit {
+                    either += 1;
+                }
+                if mesh_hit && density_hit {
+                    both += 1;
+                }
+            }
+        }
+        let iou = both as f32 / either.max(1) as f32;
+        println!("density silhouette: IoU {iou:.3} (both {both}, either {either})");
+        assert!(iou > 0.75, "density silhouette IoU {iou:.3} vs mesh coverage");
+    }
 }

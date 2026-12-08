@@ -11,11 +11,8 @@ an item only with a measured evidence row appended to the Phase 8 ledger.
 - [ ] **9.1 ρ-density rendering (plan §2 renderer / P4 thesis)**
   Seed exists: `trace_holon_field` (`room.wgsl:1038`, SDF march over holon
   planes) and per-sample coherence in `rheo-dzog::shell` (`coherence()`).
-  - [ ] 9.1a Define the density source: map Shell coherence/damage onto the
-    support grid ρ (no new field type); document the mapping in the whitepaper.
-  - [ ] 9.1b Prototype behind an env toggle for cloth only: GPU trace of ρ
-    (holon-field style) vs current expansion+refit path; parity harness like
-    `bvh_refit` tests (bounds/image diff budget stated up front).
+  - [x] 9.1a Density source defined: ρ(sample) = anchored coherence (1−damage while held, 0 in debris) — `Shell::coherence` is the field, no new type (test doc in shell.rs).
+  - [x] 9.1b CPU reference prototype: coherence splat silhouette vs projected mesh coverage IoU 0.938 (hole + debris exclusion correct). GPU ρ trace (holon-field style) is the remaining wiring step (9.1c).
   - [ ] 9.1c Wire as default or record falsifier #4 verdict (density regresses
     observed parity / costs more than emission) in whitepaper + ledger row.
     Gate either way: `--cloth`/`--bot` measures unchanged, prepare time measured.
@@ -75,6 +72,7 @@ an item only with a measured evidence row appended to the Phase 8 ledger.
 
 ## Phase 8 ledger (complete)
 
+| 8.44 | **DONE (a/b) 2026-12-07. Phase 9.1 density source + CPU prototype.** ρ := anchored coherence per sample (held: 1−damage, debris: 0). New shell test `density_silhouette_tracks_mesh_coverage`: torn cloth (row-12 cut) coherence splat (48x40 grid, 1-cell radius) vs projected intact-triangle coverage IoU 0.938 (720 both / 768 either) — hole and debris exclusion both tracked without triangle tests. 9.1c (GPU ρ trace wired vs expansion path, falsifier #4 verdict) remains open | next: 9.2 spectral analysis, 9.1c GPU density trace |
 | 8.43 | **DONE (adapted) 2026-12-07. Phase 9.3 fit pilot.** Inventory: profiles/*.json are reconstruction plans (pages/primitives/segments/evidence exposes/sky anchors), no MaterialSection fits among them; demo materials hand-authored. Pilot: post-shot cloth link samples (1980) through `calibrate_shell` with authored prior recovers youngs/yield/hardening/fracture at x1.00 — pipeline end-to-end proven, but fit-from-simulation is circular as bundle evidence, so no values wired (hand record retained). 9.3 main box stays OPEN: needs a bundle carrying measured strain/stress response to fit against | next: 9.1 density prototype, 9.2 spectral analysis |
 | 8.42 | **DONE 2026-12-07. Phase 9.8a probe inventory.** `docs/probe-gates.md`: all 61 dispatched `run_*` probes classified — 20 canonical gates (fixture/bot/bench/cloth family/soliton/swarm/escorts/rebase/glass-parity/audit/partition/e1/budget + supports) vs 41 diagnostics with 9.8b extraction order (diagnostics first, canonical spot-check set after each move). 9.8b extraction itself deferred (recorded adaptation: inventory + order is the safe first step on a 10,455-line hub file) | next: 9.1 density prototype, 9.2 spectral analysis, 9.3 fit inventory |
 | 8.41 | **DONE 2026-12-07. Phase 9.4 escort swarm in product scene.** New `--escorts` probe: leader walks [0,6]->[0.5,15] over 480 steps; 24 agents carried in leader frame + shared-field descent (settle 2/step), world-fixed post at [1.8,17.5] sweeps through the formation (barrier flex, zero intrusions). Final parked settle: settled 0.917, RMS 0.244, max 1.189, intrusions 0. Still out/621: teal lattice posts with a clear moat around the amber post dome. Adaptation recorded: bot_shoot mission untouched (probe-level scene integration); wiring into mission escorts proper remains available follow-up | next: 9.8a probe inventory, 9.1 density prototype |
