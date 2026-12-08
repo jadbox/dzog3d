@@ -122,6 +122,12 @@ struct WindowState {
     /// DEMO3D_AUTOWALK (that path drives) or DEMO3D_NO_ATTRACT=1.
     attract: bool,
     attract_started: Instant,
+    /// In-engine screenshot: env DEMO3D_SCREENSHOT_MS schedules one capture
+    /// (ms after window creation), F9 re-arms it immediately. Captures copy
+    /// the presented frame via GPU readback — no OS screenshot involved, so
+    /// lock screens / headless sessions cannot corrupt the evidence.
+    screenshot_at: Option<Instant>,
+    screenshot_done: bool,
     window: Arc<Window>,
 }
 
@@ -237,6 +243,11 @@ impl WindowState {
             attract: std::env::var_os("DEMO3D_AUTOWALK").is_none()
                 && std::env::var_os("DEMO3D_NO_ATTRACT").is_none(),
             attract_started: Instant::now(),
+            screenshot_at: std::env::var("DEMO3D_SCREENSHOT_MS")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok())
+                .map(|ms| Instant::now() + std::time::Duration::from_millis(ms)),
+            screenshot_done: false,
             window,
         })
     }
@@ -299,6 +310,96 @@ impl WindowState {
         self.step_ms = step_start.elapsed().as_secs_f64() * 1000.0;
         self.step_samples.push(self.step_ms);
         self.scene.update_pages();
+        Ok(())
+    }
+
+    /// Copy the just-rendered surface frame to a PNG via GPU readback.
+    /// BGRA surfaces are swizzled to RGBA; padded rows are stripped.
+    fn capture_frame(&mut self, scene: &rheo_dzog_render::room::RoomScene) -> Result<(), String> {
+        let (width, height) = (self.config.width, self.config.height);
+        // Surface textures are RENDER_ATTACHMENT-only (no COPY_SRC), so the
+        // capture renders the same frame to a copyable offscreen target.
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("demo3d screenshot target"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.config.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        self.renderer
+            .render(&self.device, &self.queue, &view, width, height, scene)?;
+        let texture = &texture;
+        let padded = (width * 4).div_ceil(256) * 256;
+        let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("demo3d screenshot readback"),
+            size: (padded * height) as u64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("demo3d screenshot"),
+            });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &staging,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.queue.submit(Some(encoder.finish()));
+        staging.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| format!("screenshot poll: {error}"))?;
+        let bgra = self.config.format == wgpu::TextureFormat::Bgra8UnormSrgb;
+        let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+        {
+            let mapped = staging.slice(..).get_mapped_range().expect("screenshot map");
+            for row in mapped.chunks_exact(padded as usize) {
+                if bgra {
+                    for px in row[..(width * 4) as usize].chunks_exact(4) {
+                        rgba.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+                    }
+                } else {
+                    rgba.extend_from_slice(&row[..(width * 4) as usize]);
+                }
+            }
+        }
+        staging.unmap();
+        std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+        image::save_buffer(
+            "out/demo3d_window_shot.png",
+            &rgba,
+            width,
+            height,
+            image::ColorType::Rgba8,
+        )
+        .map_err(|error| format!("screenshot png: {error}"))?;
+        eprintln!("demo3d: screenshot -> out/demo3d_window_shot.png");
         Ok(())
     }
 
@@ -391,6 +492,10 @@ impl WindowState {
             self.config.height,
             &scene,
         )?;
+        if self.screenshot_at.is_some_and(|t| Instant::now() >= t) && !self.screenshot_done {
+            self.screenshot_done = true;
+            self.capture_frame(&scene)?;
+        }
         self.queue.present(frame);
         self.render_ms = render_start.elapsed().as_secs_f64() * 1000.0;
         self.render_samples.push(self.render_ms);
@@ -474,6 +579,10 @@ impl ApplicationHandler for App {
                         if let Ok(scene) = Scene::new() {
                             state.scene = scene;
                         }
+                    }
+                    PhysicalKey::Code(KeyCode::F9) if pressed => {
+                        state.screenshot_at = Some(Instant::now());
+                        state.screenshot_done = false;
                     }
                     PhysicalKey::Code(KeyCode::Escape) => {
                         // Do not release the cursor grab here: on Wayland that

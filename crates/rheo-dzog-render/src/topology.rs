@@ -277,6 +277,8 @@ impl DensityTrace {
                 },
                 entry(3, true),
                 entry(4, false),
+                entry(5, true),
+                entry(6, false),
             ],
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -322,6 +324,8 @@ impl DensityTrace {
         mask: &wgpu::Buffer,
         grid_n: &wgpu::Buffer,
         normals: &wgpu::Buffer,
+        grid_uv: &wgpu::Buffer,
+        uvform: &wgpu::Buffer,
         dims: [u32; 3],
         thresh: f32,
     ) {
@@ -358,6 +362,14 @@ impl DensityTrace {
                 wgpu::BindGroupEntry {
                     binding: 4,
                     resource: normals.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: grid_uv.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: uvform.as_entire_binding(),
                 },
             ],
         });
@@ -723,6 +735,16 @@ mod tests {
         let (min, cell) = ([0.0f32, 0.0, -0.3], [3.0 / nx as f32, 2.5 / ny as f32, 0.6 / nz as f32]);
         let mut grid = vec![0.0f32; nx * ny * nz];
         let mut grid_n = vec![[0.0f32; 4]; nx * ny * nz];
+        let mut grid_uv = vec![[0.0f32; 4]; nx * ny * nz];
+        let strain_form = shell.strain_form();
+        let rest_lo = [
+            shell.rest.iter().map(|q| q[0]).fold(f32::INFINITY, f32::min),
+            shell.rest.iter().map(|q| q[1]).fold(f32::INFINITY, f32::min),
+        ];
+        let rest_span = [
+            shell.rest.iter().map(|q| q[0]).fold(f32::NEG_INFINITY, f32::max) - rest_lo[0],
+            shell.rest.iter().map(|q| q[1]).fold(f32::NEG_INFINITY, f32::max) - rest_lo[1],
+        ];
         let sample_normal = |index: usize| -> [f32; 3] {
             let rows = shell.rows;
             let row = index / cols;
@@ -760,6 +782,10 @@ mod tests {
                                 grid_n[idx][axis] += sn[axis] * value;
                             }
                             grid_n[idx][3] += value;
+                            grid_uv[idx][0] += (shell.rest[index][0] - rest_lo[0]) / rest_span[0] * value;
+                            grid_uv[idx][1] += (shell.rest[index][1] - rest_lo[1]) / rest_span[1] * value;
+                            grid_uv[idx][2] += strain_form[index][0] * value;
+                            grid_uv[idx][3] += strain_form[index][1] * value;
                         }
                     }
                 }
@@ -794,8 +820,20 @@ mod tests {
                     | wgpu::BufferUsages::COPY_SRC,
             })
         };
+        let grid_uv_flat: Vec<f32> = grid_uv.iter().flatten().copied().collect();
+        let grid_uv_buf = upload_density_grid(&device, &grid_uv_flat);
+        let uvform_buf = {
+            let zeros = vec![[0.0f32; 4]; nx * ny];
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("density uvform"),
+                contents: bytemuck::cast_slice(&zeros),
+                usage: wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_DST
+                    | wgpu::BufferUsages::COPY_SRC,
+            })
+        };
         let dims3 = [nx as u32, ny as u32, nz as u32];
-        trace.dispatch(&device, &queue, &grid_buf, &mask_buf, &grid_n_buf, &normals_buf, dims3, 0.5);
+        trace.dispatch(&device, &queue, &grid_buf, &mask_buf, &grid_n_buf, &normals_buf, &grid_uv_buf, &uvform_buf, dims3, 0.5);
         let gpu_mask = read_u32s(&device, &queue, &mask_buf, nx * ny);
         assert_eq!(gpu_mask, cpu_mask, "gpu density mask != cpu splat projection");
         // GPU normals vs CPU splat normals at the densest cell per ray.
@@ -891,17 +929,45 @@ mod tests {
         println!(
             "density normals: gpu-vs-cpu max diff {max_normal_diff:.2e}; mean cos vs mesh {mean_cos:.4} over {mesh_compared} cells"
         );
+        // uv/form at the densest cell: exact vs CPU packed/w.
+        let gpu_uvform_bits = read_u32s(&device, &queue, &uvform_buf, nx * ny * 4);
+        let gpu_uvform: Vec<[f32; 4]> = gpu_uvform_bits
+            .chunks_exact(4)
+            .map(|c| [f32::from_bits(c[0]), f32::from_bits(c[1]), f32::from_bits(c[2]), f32::from_bits(c[3])])
+            .collect();
+        let mut max_uvform_diff = 0.0f32;
+        for xy in 0..nx * ny {
+            if cpu_mask[xy] == 0 {
+                continue;
+            }
+            let mut best = 0.0f32;
+            let mut best_idx = 0usize;
+            for z in 0..nz {
+                let idx = xy + nx * ny * z;
+                if grid[idx] > best {
+                    best = grid[idx];
+                    best_idx = idx;
+                }
+            }
+            let w = grid_n[best_idx][3].max(1.0e-12);
+            for axis in 0..3 {
+                let expected = grid_uv[best_idx][axis] / w;
+                max_uvform_diff = max_uvform_diff.max((gpu_uvform[xy][axis] - expected).abs());
+            }
+        }
+        println!("density uvform: gpu-vs-cpu max diff {max_uvform_diff:.2e}");
+        assert!(max_uvform_diff < 1.0e-3, "gpu uvform diverges: {max_uvform_diff}");
         assert!(mesh_compared > 100, "too few mesh-compared cells: {mesh_compared}");
         assert!(mean_cos > 0.85, "gpu density normal mean cos {mean_cos:.4}");
         // Dispatch cost at cloth scale (queue saturated, one poll at end).
         for _ in 0..8 {
-            trace.dispatch(&device, &queue, &grid_buf, &mask_buf, &grid_n_buf, &normals_buf, dims3, 0.5);
+            trace.dispatch(&device, &queue, &grid_buf, &mask_buf, &grid_n_buf, &normals_buf, &grid_uv_buf, &uvform_buf, dims3, 0.5);
         }
         device.poll(wgpu::PollType::wait_indefinitely()).expect("warmup");
         let reps = 200u32;
         let started = std::time::Instant::now();
         for _ in 0..reps {
-            trace.dispatch(&device, &queue, &grid_buf, &mask_buf, &grid_n_buf, &normals_buf, dims3, 0.5);
+            trace.dispatch(&device, &queue, &grid_buf, &mask_buf, &grid_n_buf, &normals_buf, &grid_uv_buf, &uvform_buf, dims3, 0.5);
         }
         device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
         let per = started.elapsed().as_secs_f64() * 1000.0 / reps as f64;

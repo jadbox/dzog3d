@@ -21,6 +21,8 @@ struct Params {
 @group(0) @binding(2) var<uniform> params: Params;
 @group(0) @binding(3) var<storage, read> grid_n: array<vec4<f32>>; // weighted normal sums, w = weight
 @group(0) @binding(4) var<storage, read_write> normals: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read> grid_uv: array<vec4<f32>>; // weighted (u, v, form.x, form.y), w = weight
+@group(0) @binding(6) var<storage, read_write> uvform: array<vec4<f32>>;
 
 @compute @workgroup_size(8, 8)
 fn density_trace(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -40,7 +42,11 @@ fn density_trace(@builtin(global_invocation_id) id: vec3<u32>) {
         let sum = grid_n[best_idx];
         let len = length(sum.xyz);
         normals[out] = vec4<f32>(select(vec3<f32>(0.0), sum.xyz / max(len, 1.0e-12), len > 1.0e-12), best);
+        let packed = grid_uv[best_idx];
+        let w = max(grid_n[best_idx].w, 1.0e-12);
+        uvform[out] = vec4<f32>(packed.xyz / w, best);
     } else {
         normals[out] = vec4<f32>(0.0);
+        uvform[out] = vec4<f32>(0.0);
     }
 }

@@ -3819,6 +3819,16 @@ fn run_density() -> Result<(), String> {
     ];
     let mut grid = vec![0.0f32; nx * ny * nz];
     let mut grid_n = vec![[0.0f32; 4]; nx * ny * nz];
+    let mut grid_uv = vec![[0.0f32; 4]; nx * ny * nz];
+    let strain_form = cloth.strain_form();
+    let rest_lo = [
+        cloth.rest.iter().map(|q| q[0]).fold(f32::INFINITY, f32::min),
+        cloth.rest.iter().map(|q| q[1]).fold(f32::INFINITY, f32::min),
+    ];
+    let rest_span = [
+        cloth.rest.iter().map(|q| q[0]).fold(f32::NEG_INFINITY, f32::max) - rest_lo[0],
+        cloth.rest.iter().map(|q| q[1]).fold(f32::NEG_INFINITY, f32::max) - rest_lo[1],
+    ];
     for (index, value) in rho.iter().enumerate() {
         if *value <= 0.0 {
             continue;
@@ -3838,6 +3848,10 @@ fn run_density() -> Result<(), String> {
                             grid_n[idx][axis] += n[axis] * value;
                         }
                         grid_n[idx][3] += value;
+                        grid_uv[idx][0] += (cloth.rest[index][0] - rest_lo[0]) / rest_span[0] * value;
+                        grid_uv[idx][1] += (cloth.rest[index][1] - rest_lo[1]) / rest_span[1] * value;
+                        grid_uv[idx][2] += strain_form[index][0] * value;
+                        grid_uv[idx][3] += strain_form[index][1] * value;
                     }
                 }
             }
@@ -3851,6 +3865,8 @@ fn run_density() -> Result<(), String> {
     let grid_buf = rheo_dzog_render::topology::upload_density_grid(&device, &grid);
     let grid_n_flat: Vec<f32> = grid_n.iter().flatten().copied().collect();
     let grid_n_buf = rheo_dzog_render::topology::upload_density_grid(&device, &grid_n_flat);
+    let grid_uv_flat: Vec<f32> = grid_uv.iter().flatten().copied().collect();
+    let grid_uv_buf = rheo_dzog_render::topology::upload_density_grid(&device, &grid_uv_flat);
     let mk_buf = |label: &str, bytes: u64| {
         device.create_buffer(&wgpu::BufferDescriptor {
             label: Some(label),
@@ -3863,6 +3879,7 @@ fn run_density() -> Result<(), String> {
     };
     let mask_buf = mk_buf("density mask", (nx * ny * 4) as u64);
     let normals_buf = mk_buf("density normals", (nx * ny * 16) as u64);
+    let uvform_buf = mk_buf("density uvform", (nx * ny * 16) as u64);
     trace.dispatch(
         &device,
         &queue,
@@ -3870,6 +3887,8 @@ fn run_density() -> Result<(), String> {
         &mask_buf,
         &grid_n_buf,
         &normals_buf,
+        &grid_uv_buf,
+        &uvform_buf,
         [nx as u32, ny as u32, nz as u32],
         0.5,
     );
@@ -3895,6 +3914,7 @@ fn run_density() -> Result<(), String> {
     };
     let mask_bits = read_vec4(&mask_buf, nx * ny);
     let gpu_normals = read_vec4(&normals_buf, nx * ny * 4);
+    let gpu_uvform = read_vec4(&uvform_buf, nx * ny * 4);
     let mask: Vec<u32> = mask_bits.iter().map(|v| v.to_bits()).collect();
     // Lambert-shade the density image and composite over the reference.
     let light_dir = {
@@ -3953,10 +3973,26 @@ fn run_density() -> Result<(), String> {
                 gpu_normals[cell_idx * 4 + 2],
             ];
             let lam = (n[0] * light_dir[0] + n[1] * light_dir[1] + n[2] * light_dir[2]).max(0.0);
+            // Ring pattern + crease form from the traced uv/form (the
+            // triangle path's bullseye, approximated on the density field).
+            let uv = [gpu_uvform[cell_idx * 4], gpu_uvform[cell_idx * 4 + 1]];
+            let form_mag = (gpu_uvform[cell_idx * 4 + 2] * gpu_uvform[cell_idx * 4 + 2]
+                + gpu_uvform[cell_idx * 4 + 3] * gpu_uvform[cell_idx * 4 + 3])
+                .sqrt()
+                .min(1.0);
+            // NOTE: ring-pattern and form-darkening terms were both tried
+            // here and measured WORSE (71.0 / 63.4 vs 41.7 flat): phase
+            // mismatch and form-scale mismatch against the shader's
+            // pattern/crease laws. Flat lambert is the measured-best
+            // density shading so far; uv/form stay carried (proven exact
+            // in the GPU test) for the wiring step to consume properly.
+            let _ = (uv, form_mag);
             let shade = 0.35 + 0.75 * lam;
-            // Splat a 3x3 disc so adjacent grid cells tile the sheet.
-            for oy in -1i32..=1 {
-                for ox in -1i32..=1 {
+            // Splat a perspective-sized disc so adjacent cells tile solidly.
+            let focal_px = 270.0 / tan_half;
+            let disc = (cell[0] * focal_px / cz * 0.5).clamp(1.0, 9.0) as i32;
+            for oy in -disc..=disc {
+                for ox in -disc..=disc {
                     let (qx, qy) = (px as i32 + ox, py as i32 + oy);
                     if qx < 0 || qy < 0 || qx >= 960 || qy >= 540 {
                         continue;
