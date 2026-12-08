@@ -54,8 +54,9 @@ an item only with a measured evidence row appended to the Phase 8 ledger.
     (spot-check `--cloth`/`--bot`/`--fixture`/`--soliton`/`--swarm`/`--rebase`),
     suites green. STARTED (8.50-8.52): `demo3d/diagnostics.rs` holds
     `--glass`, `--look`, `--display`, `--charts`, `--material`, `--wear`,
-    `--realism`, `--legible` moved verbatim (each build-verified, key
-    ones run-verified); mod.rs down ~870 lines. Remaining diagnostics
+    `--realism`, `--legible`, `--water-close`, `--waterfall` moved
+    verbatim (each build-verified, key ones run-verified); mod.rs down
+    ~1,150 lines. Remaining diagnostics
     move one family at a time per probe-gates.md (scan: most remaining
     run_* have no local deps beyond render helpers + scene constants).
 - [x] **9.9 Deferred/merged glass parity guard**
@@ -70,6 +71,7 @@ an item only with a measured evidence row appended to the Phase 8 ledger.
 
 ## Phase 8 ledger (complete)
 
+| 8.53 | **DONE 2026-12-07. Phase 9.8b extraction slice 4 (water family).** `--water-close` (145) + `--waterfall` (133) moved verbatim to `diagnostics.rs`; clean build first try. `--waterfall` run-verified post-move: exit 0, p95 7.60 ms, A/B mean |d| 12.21 (water sheet present), PNGs out/demo3d_waterfall{,_off}.png. Suites play 97. Method note: extraction stays philosophy-clean — probes are diagnostics (probe-gates.md), gates stay in mod.rs, dispatch/output unchanged, helpers promoted only when shared by a gate (`present_bilinear` precedent) | next: fire family (--fire/--burn/--heat) |
 | 8.52 | **DONE 2026-12-07. Phase 9.8b extraction slice 3 (appearance family).** `--material` (154), `--wear` (159), `--realism` (67), `--legible` (105) moved verbatim to `diagnostics.rs` (485 lines; brace-counted, reverse-positional splice, clean build first try). `--realism` exposed a pre-existing probe bug on first post-move run: saved to `out/realism/` without creating it (exit 1, os error 2) — fixed with create_dir_all at the probe head, re-verified exit 0 (brick/front/grazing/close/floor/ceiling PNGs). Canonical spot-check `--cloth` unchanged (exit 0, emit 0.214 ms). Suites play 97 | next: 9.8b water/fire/holon families (all NONE-local-dep per scan) or 9.1c in-renderer density |
 | 8.51 | **DONE 2026-12-07. Phase 9.8b extraction slice 2.** `--look` (117), `--display` (117), `--charts` (74) moved verbatim to `diagnostics.rs` (now 4 probes, ~480 lines out of mod.rs); shared `present_bilinear` became `pub(super)`. `--charts` re-verified post-move (exit 0, medium on/off 0 px). Two splice accidents during the move were caught by the compiler and restored from git before landing (string-corruption at a stale offset, then brace-counted re-extraction) — recorded so the method stays: brace-counted blocks, reverse-positional splices. Suites play 97 render 204; windowed in-engine screenshot refreshed (spawn pose, both balls + caustic pools) | next: 9.8b next family, or 9.1c in-renderer density |
 | 8.50 | **MEASURED 2026-12-07. Phase 9.1c exact-ring A/B + 9.8b first extraction.** `--density` now measures flat vs the shader's exact cloth law (kind-8 fallthrough: base*(1+0.05 sin uv.x*38), pattern mix 0.68 to bullseye(uv,pattern_scale,accent)) in one run: ring 53.5 vs flat 41.7 mean abs diff/channel over 6248 cells. Rings visually phase-correct (concentric, centred) but too dark/saturated: probe lambert scale ~0.91 vs renderer lighting+tonemap, plus 96x72 cell-constant uv pixelates edges (out/622_density_trace.png shows flat best-variant composite = the earlier grey sheet). Verdict: pattern/geometry of density are proven; absolute shading can only be judged in-renderer — 9.1c wiring = density trace → renderer shade path, then re-measure. Also 9.8b started: `demo3d/diagnostics.rs` created, `--glass` moved verbatim and re-verified (exit 0, p95 11.76 ms); suites play 97 render 204 | next: 9.8b next diagnostic family, or 9.1c in-renderer density shading |
