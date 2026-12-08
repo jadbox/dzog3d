@@ -32,7 +32,8 @@ MAXS = int(sys.argv[sys.argv.index("--max-surfel") + 1]) if "--max-surfel" in sy
 ev = json.load(open(WORK / "evidence.json"))
 SCALE = float(sys.argv[sys.argv.index("--scale") + 1]) if "--scale" in sys.argv else float(ev["gauge"]["scale_m_per_unit"])
 
-ez = np.load(WORK / "field_evolved.npz")
+_state = WORK / "field_state.npz"
+ez = np.load(_state) if (_state.exists() and "--from-state" in sys.argv) else np.load(WORK / "field_evolved.npz")
 fz = np.load(WORK / "fused_field.npz")
 P, C = ez["P"].astype(np.float64), ez["C"].astype(np.float64)
 from scipy.spatial import cKDTree
@@ -66,7 +67,18 @@ c00 = to_world_arr(P - t1 * RADIUS - t2 * RADIUS)
 c10 = to_world_arr(P + t1 * RADIUS - t2 * RADIUS)
 c11 = to_world_arr(P + t1 * RADIUS + t2 * RADIUS)
 c01 = to_world_arr(P - t1 * RADIUS + t2 * RADIUS)
-col = np.clip((C / 255.0) * GAIN, 0.0, 1.5)
+base_col = C / 255.0
+if "--srgb-lin" in sys.argv:
+    base_col = np.power(np.clip(base_col, 0.0, 1.0), 2.2)
+col = np.clip(base_col * GAIN, 0.0, 1.5)
+if "--class-compensate" in sys.argv:
+    # Exact inverse of the observed-triangle response (see
+    # dp2_mesh_section.py): final = clamp(base*gain) per class.
+    _fn = np.cross(c10 - c00, c11 - c00)
+    _fn /= np.maximum(np.linalg.norm(_fn, axis=1, keepdims=True), 1e-12)
+    _class = np.where(_fn[:, 1] > 0.5, 3.25, np.where(_fn[:, 1] < -0.5, 1.60, 1.0))
+    col = np.clip(base_col * GAIN / (0.30 * _class[:, None]), 0.0, 8.0)
+    print(f"class-compensated surfels: up {(_fn[:,1] > 0.5).mean():.2f}, down {(_fn[:,1] < -0.5).mean():.2f}")
 n = len(P)
 block = np.empty((2 * n, 12), np.float32)
 block[0::2, 0:3] = c00; block[0::2, 3:6] = c10; block[0::2, 6:9] = c11; block[0::2, 9:12] = col

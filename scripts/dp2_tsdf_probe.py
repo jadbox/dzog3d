@@ -44,6 +44,7 @@ def load_depth(name):
 # bounds from evolved field percentiles (meters)
 _state = WORK / "field_state.npz"
 ez = np.load(_state) if (_state.exists() and "--from-state" in sys.argv) else np.load(WORK / "field_evolved.npz")
+FROM_FIELD_EARLY = "--from-field" in sys.argv
 PE = ez["P"]
 lo = np.percentile(PE, 0.5, axis=0) - 0.5
 hi = np.percentile(PE, 99.5, axis=0) + 0.5
@@ -53,7 +54,7 @@ tsdf = np.zeros(dims, np.float32)
 weight = np.zeros(dims, np.float32)
 
 vs, us = np.mgrid[0:H:STRIDE, 0:W:STRIDE]
-for c in fit:
+for c in ([] if FROM_FIELD_EARLY else fit):
     dmap = load_depth(c["name"])
     z = dmap[::STRIDE, ::STRIDE].astype(np.float64)
     valid = np.isfinite(z) & (z > 0.2) & (z < 80)
@@ -87,6 +88,10 @@ for c in fit:
     print("fused", c["name"], flush=True)
 seen = weight > 0
 tsdf[seen] /= weight[seen]
+# Unobserved voxels must sit OUTSIDE (+TRUNC), not at 0: 0 is the iso
+# level, so the old init skinned every void (shard shells in renders;
+# measured 2026-12-08). Field-native mode overwrites tsdf below.
+tsdf[~seen] = TRUNC
 FROM_FIELD = "--from-field" in sys.argv
 if FROM_FIELD:
     # Field-native extraction: the evolved surfels ARE the support.
@@ -103,6 +108,7 @@ if FROM_FIELD:
     tsdf = gaussian_filter(occ, sigma)
     LEVEL = float(sys.argv[sys.argv.index("--level") + 1]) if "--level" in sys.argv else 0.35
     print(f"from-field: occ max {occ.max():.0f}, smoothed max {tsdf.max():.2f}, level {LEVEL}")
+    seen = tsdf > LEVEL
 SMOOTH = float(sys.argv[sys.argv.index("--smooth") + 1]) if "--smooth" in sys.argv else 0.0
 if SMOOTH > 0:
     # Normalized convolution: smooth the signed field over observed

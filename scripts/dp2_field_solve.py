@@ -80,11 +80,12 @@ for rnd in range(1, ROUNDS + 1):
         run([PY, "scripts/dp2_field_iterate_fast.py", str(WORK), "--rounds", "1", "--round-offset", str(ROUND_OFFSET + rnd - 1), "--scale", SCALE, "--smooth", "0.25"])
         run([PY, "scripts/dp2_tsdf_probe.py", str(WORK), "--voxel", "0.12", "--scale", SCALE, "--from-field", "--from-state"])
         run([PY, "scripts/dp2_mesh_section.py", str(WORK), str(BASE), "--scale", SCALE, "--from-state", "--gain", "1.0", "--prox", "0.8"])
-        return pack_mesh(f"r{rnd}")
-    bundle = stage(f"round {rnd} evolve+mesh+pack", do_round)
+        return WORK / "mesh_section.bin"
+    stage(f"round {rnd} evolve+mesh", do_round)
     mae, line = stage(f"round {rnd} renderer gate [fast]", lambda: gate(BASE, fast=True))
     print(f"[solve] round {rnd}: {line}", flush=True)
     if mae < best[0]:
+        bundle = stage(f"round {rnd} pack best", lambda: pack_mesh(f"r{rnd}"))
         best = (mae, bundle)
         print(f"[solve] new best {mae:.2f}: {bundle}", flush=True)
 print(f"[solve] BEST {best[0]:.2f} {best[1]}")
