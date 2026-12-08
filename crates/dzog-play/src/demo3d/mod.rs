@@ -5373,6 +5373,36 @@ mod rebase_trigger_tests {
 }
 
 #[cfg(test)]
+mod obs_timing_tests {
+    use super::*;
+
+    /// Ledger 8.61 regression guard: the water page's caustic chart is
+    /// focus-cached (gains refresh per prepare), so steady-state observed
+    /// prepare with water on must stay in the dry scene's class (~0.6 ms),
+    /// never the ~178 ms rebuild-every-frame measured in 8.56. Sub-spans
+    /// print when DEMO3D_OBS_TIMING=1.
+    #[test]
+    fn water_page_prepare_stays_cheap() {
+        let mut scene = Scene::new().expect("scene");
+        for _ in 0..10 {
+            scene.step(1.0 / 120.0).expect("step");
+        }
+        let _ = scene.prepare_room().expect("prepare dry");
+        let dry_ms = scene.prepare_observed_ms;
+        scene.add_waterfall();
+        for _ in 0..10 {
+            scene.step(1.0 / 120.0).expect("step water");
+        }
+        let _ = scene.prepare_room().expect("first water prepare builds focus");
+        let _ = scene.prepare_room().expect("steady water prepare");
+        let water_ms = scene.prepare_observed_ms;
+        assert!(
+            water_ms < 5.0,
+            "water observed prepare regressed: {water_ms:.2} ms (dry {dry_ms:.2} ms)"
+        );
+    }
+}
+
 mod fit_pilot_tests {
     use super::*;
 

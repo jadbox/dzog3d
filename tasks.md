@@ -67,14 +67,18 @@ an item only with a measured evidence row appended to the Phase 8 ledger.
   Both paths now share `glass_shade_for_hit`, and the deferred secondary
   mirrors the observed-glass branch (8.36), but nothing compares them.
   - [x] 9.9a `--glass-parity` probe: same prepared frame through deferred and merged renderers; ball-region strong-diff 2 px (max delta 22) — paths agree (out/619 deferred, out/620 merged).
-- [ ] **9.11 Water in the interactive showcase scene (measured blocker)**
+- [ ] **9.11 Water in the interactive showcase scene (partially unblocked)**
   The scenic waterfall (sheet + pool outside the terrace door) exists as a
   headless probe (`--waterfall`/`--water-close`) but is not in the windowed
-  demo: enabling it measured ~170 ms observed-prepare/frame (8.56).
-  - [ ] Profile the obs span with `water_page` on (caustic-chart refine vs
-    observed page bake vs water piece emission); land water in
-    `showcase_scene()` + tour vignette only when prepare returns to ~1 ms
-    class. Until then water stays probe-showcased, honestly labelled.
+  demo yet.
+  - [x] Observed-prepare attribution + fix (8.61): caustic focus cache;
+    steady water observed prepare 0.58 ms (was ~178 ms).
+  - [ ] Upload span under `water_page` (~180-215 ms/frame measured;
+    suspected appearance-page dirty re-upload from the moving fall —
+    unconfirmed) and step cost (~14.7 ms p50 water sim). Land
+    `showcase_scene()` + tour vignette only when a windowed water run
+    holds nominal ledger numbers. Until then water stays
+    probe-showcased, honestly labelled.
 - [ ] **9.10 Publish `rheo-algebra` (BLOCKED on user)**
   Standalone repo (`../rheo-algebra`, dry-run passes) awaited `cargo login`.
   - [ ] 9.10a User runs `cargo login`; publish 0.2.0 to crates.io.
@@ -84,6 +88,7 @@ an item only with a measured evidence row appended to the Phase 8 ledger.
 ## Phase 8 ledger (complete)
 
 | 8.54 | **DONE 2026-12-07. Phase 9.8b extraction slice 5 (fire family).** `--fire` (72) + `--burn` (132) + `--heat` (192) moved verbatim to `diagnostics.rs`; clean build. `--fire` run-verified: exit 0, A/B mean |d| 17.04, p95 6.93 ms, out/demo3d_fire.png. Suites play 97. Next in the same round: windowed attract becomes a feature tour (glass/caustic, cloth target, terrace portal vignettes from scene constants) | next: showcase tour verification |
+| 8.61 | **PROFILED + FIXED (prepare) 2026-12-07. Phase 9.11 obs span attributed.** Env-gated sub-span timing (DEMO3D_OBS_TIMING, retained) + repeated-prepare driver: dry observed 0.55 ms (pages 0.01 / charts 0.25 / refine 0.30); with water_page observed 177.7 ms — attribution: pages 0.01, refine 0.32, **charts 177.4 ms = `water_caustic_chart` rebuild**, specifically `RefractiveChart::build` re-integrating the 64x64 grid x (sun + 16 lights) analytic refraction every prepare, though pool/sky/light geometry are static. Fix (general law, renderer-side): build() now caches per-source focus grids (`focus_sun`/`focus_lights` on the chart); `refresh_gains()` recombines current intensities (flicker preserved) at ~0.3 ms. Scene caches the water chart (invalidated on add/clear water). Evidence: unit test `refreshed_gains_match_a_full_rebuild` (refresh == rebuild <1e-6); regression guard `water_page_prepare_stays_cheap` (steady observed 0.58 ms); `--waterfall` A/B |d| identical 12.21 (pixel-neutral); suites render 205 play 98. Remaining windowed-water blockers measured same round: upload ~180-215 ms/frame (suspect: moving fall dirties appearance pages -> re-upload; unconfirmed) + step ~14.7 ms p50 (water sim). Windowed water reverted again; 9.11 stays open on those two | next: profile upload span under water_page |
 | 8.60 | **DONE 2026-12-07. Phase 9.8b CLOSED (helper-bearing tail).** `--taa` (137, +helpers box_downsample/edge_mask/whole_mae/srgb pairs moved with it), `--moment` (230), `--film` (140, +film_camera), `--sequence` (100, +sequence_phase), `--color-bleed` (201), `--two-sided` (225) extracted verbatim to `diagnostics.rs`. Helpers were probe-private (verified by call-site grep) so they moved, not promoted; project_pixel was already pub(super) from slice 7. Verification: `--two-sided` exit 0 (gate true, receiver chroma as recorded); `--cloth` identical (hits 1 hole 0.151 intact 3847 gen 320); suites play 97 render 204. mod.rs now 5,448 lines holding ONLY the 25 canonical gate probes (fixture/bot/bench/cloth family/soliton/swarm/escorts/rebase/glass-parity/audit/partition/e1/budget + density as active 9.1c probe); diagnostics.rs 5,731 lines, all 41 diagnostics dispatched unchanged from main. 9.8 + 9.8b checked | next: 9.1c in-renderer density, or 9.11 obs-span profile |
 | 8.59 | **DONE 2026-12-07. Phase 9.8b extraction slice 8 (scene views).** `--outdoor` (217), `--horizon` (122), `--thin-wall`+`--thin-wall-gi` one fn `run_thin_wall(gi)` (362), `--living` (360), `--emitters` (238), `--shimmer` (320) + `--shimmer-warm` (67) moved verbatim to `diagnostics.rs` (1,686 lines). Compile fixes were import-only: RoomCamera, read_provenance/page_pixel_counts, std Command + Write (ffmpeg path in --living), and the second thin-wall dispatch site. Verification: `--horizon` exit 0 (4 km reference mean 0.6309, p95 6.69 ms); `--cloth` spot-check identical (hits 1 hole 0.151 intact 3847 gen 320); suites play 97 render 204. mod.rs now 6,606 lines (down ~4,480); 31 of ~41 diagnostics extracted | next: helper-bearing tail (--taa/--moment/--film/--sequence/--color-bleed/--two-sided) closes 9.8b |
 | 8.58 | **DONE 2026-12-07. Phase 9.8b extraction slice 7 (ambient visuals).** `--holon` (114), `--support` (101), `--mist` (124), `--microform` (58), `--residual` (141), `--debris` (144), `--pyramid` (28), `--corner` (56), `--corner-gate` (140), `--profile` (74) moved verbatim to `diagnostics.rs` (980 lines). Shared deps promoted pub(super) per precedent: CONTACT_AO_ON/CONTACT_BEVEL_ON consts + `project_pixel` (also used by remaining gate-side probes moment/color-bleed/two-sided — their later move gets cheaper). Verification: `--pyramid` exit 0; `--cloth` spot-check identical (hits 1 hole 0.151 intact 3847 gen 320); suites play 97 render 204. mod.rs now 8,310 lines (down ~2,780 from Phase 9 start); 24 of ~41 diagnostics extracted | next: scene-views family (outdoor/horizon/thin-wall/living/emitters/shimmer) |

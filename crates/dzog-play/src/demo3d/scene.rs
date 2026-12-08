@@ -257,6 +257,11 @@ pub struct Scene {
     /// The outdoor page is a property of the scene, not of the section: the
     /// A/B removes the water but keeps the same page and chart-GI policy.
     water_page: bool,
+    /// Cached pool caustic chart: boundary focus grids are static (pool is
+    /// clamped, sky fixed), only light gains flicker — refreshed per
+    /// prepare via `refresh_gains` (ledger 8.61). Invalidated with the
+    /// water section itself.
+    water_chart: Option<RefractiveChart>,
     /// The gust view uses the same cheap local chart cascade as the water
     /// page; the room scenes keep the full cascade.
     gust_page: bool,
@@ -912,6 +917,7 @@ impl Scene {
             flow: rheo_dzog::flow::VelocityField::default(),
             water: None,
             water_page: false,
+            water_chart: None,
             gust_page: false,
             shot_x: 0.0,
             wood_material: usize::MAX,
@@ -2434,12 +2440,31 @@ impl Scene {
         }
         self.prepare_complex_ms = complex_start.elapsed().as_secs_f64() * 1000.0;
         let observed_start = std::time::Instant::now();
+        // Obs-span sub-timings (DEMO3D_OBS_TIMING=1): the water page cost
+        // ~170 ms/frame here (ledger 8.56); these marks attribute it.
+        let obs_timing = std::env::var_os("DEMO3D_OBS_TIMING").is_some();
         let mut observed = complex.observed_geometry_pages(&level_frame);
+        let pages_ms = observed_start.elapsed().as_secs_f64() * 1000.0;
         let mut coarse = (*observed.caustic).clone();
+        let chart_start = std::time::Instant::now();
         if let Some(water) = &self.water {
-            coarse.push(water_caustic_chart(water, self.sky, &authored.lights));
+            if self.water_chart.is_none() {
+                self.water_chart =
+                    Some(water_caustic_chart(water, self.sky, &authored.lights));
+            }
+            let mut chart = self.water_chart.clone().expect("water chart cached above");
+            chart.lights = authored
+                .lights
+                .iter()
+                .filter(|light| light.caustics)
+                .copied()
+                .collect();
+            chart.refresh_gains();
+            coarse.push(chart);
         }
         coarse.push(glass_caustic_chart(&self.spot));
+        let charts_ms = chart_start.elapsed().as_secs_f64() * 1000.0;
+        let refine_start = std::time::Instant::now();
         // A fine chart is the same relation on a tighter receiver patch. It
         // goes ahead of its coarse chart so the shader's containment test
         // selects it first; the coarse chart remains the fallback.
@@ -2456,6 +2481,13 @@ impl Scene {
             }
         }
         charts.truncate(MAX_CAUSTIC_CHARTS);
+        if obs_timing {
+            eprintln!(
+                "obs span: pages {pages_ms:.2} ms, charts {charts_ms:.2} ms, refine {:.2} ms, water {}",
+                refine_start.elapsed().as_secs_f64() * 1000.0,
+                self.water.is_some()
+            );
+        }
         observed.caustic = Arc::new(charts);
         let glass = complex.transmissive_spheres().to_vec();
         let mut room = authored;
@@ -2543,6 +2575,7 @@ impl Scene {
     /// the downward flow chart that carries the fall.
     pub fn add_waterfall(&mut self) {
         self.water = Some(WaterSection::new());
+        self.water_chart = None;
         self.water_page = true;
         // The lip throws the sheet toward the room; the fall carries it down.
         // Two charts, one field: the same priority rule the renderer uses.
@@ -2585,6 +2618,7 @@ impl Scene {
     /// untouched.
     pub fn clear_water(&mut self) {
         self.water = None;
+        self.water_chart = None;
         self.field_charts
             .retain(|chart| chart.priority != WATER_CHART_PRIORITY);
     }
@@ -3191,6 +3225,8 @@ fn water_caustic_chart(water: &WaterSection, sky: Sky, lights: &[RoomLight]) -> 
         lens_light_intensity: 0.0,
         lights: Vec::new(),
         caustic: vec![[1.0; 3]; CAUSTIC_DIMS[0] * CAUSTIC_DIMS[1]],
+        focus_sun: Vec::new(),
+        focus_lights: Vec::new(),
     };
     chart.set_lights(
         lights

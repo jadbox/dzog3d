@@ -97,6 +97,15 @@ pub struct RefractiveChart {
     pub lights: Vec<crate::room::RoomLight>,
     /// Focused radiance per texel, RGB, already scaled by each source.
     pub caustic: Vec<[f32; 3]>,
+    /// Cached static focus grids from `build_focus`: the sun's grid and one
+    /// grid per light (in `lights` order), unscaled by source colour/gain.
+    /// Focus depends on boundary form + source geometry (both static per
+    /// chart); only gains flicker. `refresh_gains` recombines these grids
+    /// with current intensities instead of re-integrating the boundary
+    /// (~177 ms measured per rebuild at 64x64x16 lights, ledger 8.61).
+    /// Empty until the surface path builds; lens/prism charts never fill.
+    pub focus_sun: Vec<[f32; 3]>,
+    pub focus_lights: Vec<Vec<[f32; 3]>>,
 }
 
 impl RefractiveChart {
@@ -249,6 +258,8 @@ impl RefractiveChart {
             lens_light_intensity: 0.0,
             lights: Vec::new(),
             caustic: vec![[1.0; 3]; CAUSTIC_DIMS[0] * CAUSTIC_DIMS[1]],
+            focus_sun: Vec::new(),
+            focus_lights: Vec::new(),
         };
         chart.build();
         chart
@@ -357,6 +368,8 @@ impl RefractiveChart {
             lens_light_intensity,
             lights: Vec::new(),
             caustic: vec![[0.0; 3]; CAUSTIC_DIMS[0] * CAUSTIC_DIMS[1]],
+            focus_sun: Vec::new(),
+            focus_lights: Vec::new(),
         };
         chart.build();
         chart
@@ -410,6 +423,8 @@ impl RefractiveChart {
             lens_light_intensity: 0.0,
             lights: Vec::new(),
             caustic: vec![[0.0; 3]; CAUSTIC_DIMS[0] * CAUSTIC_DIMS[1]],
+            focus_sun: Vec::new(),
+            focus_lights: Vec::new(),
         };
         chart.build();
         chart
@@ -655,20 +670,22 @@ impl RefractiveChart {
             self.build_prism();
             return;
         }
+        // Static part: per-source focus grids (boundary form x analytic
+        // refraction). Gains are the only time-varying part and recombine
+        // in refresh_gains; build() fills both and ends with a refresh, so
+        // a rebuilt chart is pixel-identical to the pre-split build.
+        let cells = CAUSTIC_DIMS[0] * CAUSTIC_DIMS[1];
+        self.focus_sun = vec![[0.0; 3]; cells];
+        self.focus_lights = vec![vec![[0.0; 3]; cells]; self.lights.len()];
         let sx = (self.max[0] - self.min[0]).max(1.0e-4);
         let sz = (self.max[2] - self.min[2]).max(1.0e-4);
         let receiver_y = self.receiver_y;
-        let center = [
-            0.5 * (self.min[0] + self.max[0]),
-            self.plane_y,
-            0.5 * (self.min[2] + self.max[2]),
-        ];
         for z in 0..CAUSTIC_DIMS[1] {
             for x in 0..CAUSTIC_DIMS[0] {
                 let px = self.min[0] + (x as f32 + 0.5) / CAUSTIC_DIMS[0] as f32 * sx;
                 let pz = self.min[2] + (z as f32 + 0.5) / CAUSTIC_DIMS[1] as f32 * sz;
                 let p = [px, receiver_y, pz];
-                let mut rgb = [0.0f32; 3];
+                let idx = z * CAUSTIC_DIMS[0] + x;
                 let form = if self.form_focus {
                     self.boundary_form(px, pz).focus()
                 } else {
@@ -677,31 +694,67 @@ impl RefractiveChart {
                 let direction = self.sun_direction;
                 let sun_incident = move |_| direction;
                 for axis in 0..3 {
-                    let sun =
+                    self.focus_sun[idx][axis] =
                         self.analytic_from_ior(p, 1.0, &sun_incident, self.ior_rgb[axis]) * form;
-                    rgb[axis] += self.sun_color[axis] * SUN_CAUSTIC_GAIN * sun;
                 }
-                for light in &self.lights {
-                    let offset = [
-                        light.position[0] - center[0],
-                        light.position[1] - center[1],
-                        light.position[2] - center[2],
-                    ];
-                    let d2 = offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2];
-                    let gain = light.intensity / (0.6 + d2);
+                for (li, light) in self.lights.iter().enumerate() {
                     let position = light.position;
                     let radius = light.radius;
                     let incident = |q: [f32; 3]| {
                         normalize([position[0] - q[0], position[1] - q[1], position[2] - q[2]])
                     };
                     for axis in 0..3 {
-                        let focus =
+                        self.focus_lights[li][idx][axis] =
                             form * self.analytic_from_ior(p, radius, &incident, self.ior_rgb[axis]);
-                        rgb[axis] += light.color[axis] * gain * focus;
                     }
                 }
-                self.caustic[z * CAUSTIC_DIMS[0] + x] = rgb;
             }
+        }
+        self.refresh_gains();
+    }
+
+    /// Recombine the cached focus grids with the current lights' gains.
+    /// Caller updates `lights` intensities first (the flicker path); source
+    /// geometry must not change — positions/radii are baked into the focus
+    /// grids, so a moved light requires a full `build()`. Falls back to
+    /// `build()` when no focus grids exist (lens/prism charts).
+    pub fn refresh_gains(&mut self) {
+        if self.focus_sun.is_empty() || self.focus_lights.len() != self.lights.len() {
+            self.build();
+            return;
+        }
+        let center = [
+            0.5 * (self.min[0] + self.max[0]),
+            self.plane_y,
+            0.5 * (self.min[2] + self.max[2]),
+        ];
+        let gains: Vec<f32> = self
+            .lights
+            .iter()
+            .map(|light| {
+                let offset = [
+                    light.position[0] - center[0],
+                    light.position[1] - center[1],
+                    light.position[2] - center[2],
+                ];
+                let d2 = offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2];
+                light.intensity / (0.6 + d2)
+            })
+            .collect();
+        for (idx, rgb) in self.caustic.iter_mut().enumerate() {
+            let sun = self.focus_sun[idx];
+            let mut acc = [
+                self.sun_color[0] * SUN_CAUSTIC_GAIN * sun[0],
+                self.sun_color[1] * SUN_CAUSTIC_GAIN * sun[1],
+                self.sun_color[2] * SUN_CAUSTIC_GAIN * sun[2],
+            ];
+            for (li, light) in self.lights.iter().enumerate() {
+                let focus = self.focus_lights[li][idx];
+                for axis in 0..3 {
+                    acc[axis] += light.color[axis] * gains[li] * focus[axis];
+                }
+            }
+            *rgb = acc;
         }
     }
 
@@ -1155,6 +1208,8 @@ mod tests {
             lens_light_intensity: 0.0,
             lights: Vec::new(),
             caustic: vec![[1.0; 3]; CAUSTIC_DIMS[0] * CAUSTIC_DIMS[1]],
+            focus_sun: Vec::new(),
+            focus_lights: Vec::new(),
         };
         chart.build();
         chart
@@ -1225,6 +1280,37 @@ mod tests {
         for axis in 0..3 {
             assert!((b[axis] - 2.0 * a[axis]).abs() < 1.0e-4, "{a:?} vs {b:?}");
         }
+    }
+
+    /// The gain split (ledger 8.61): refreshing cached focus grids with a
+    /// changed light intensity must reproduce a full rebuild exactly —
+    /// flicker recombines gains, it never re-integrates the boundary.
+    #[test]
+    fn refreshed_gains_match_a_full_rebuild() {
+        let light = crate::room::RoomLight {
+            position: [2.0, 6.0, -1.0],
+            color: [1.0, 0.6, 0.3],
+            intensity: 20.0,
+            radius: 0.5,
+            ..Default::default()
+        };
+        let mut chart = flat_chart();
+        chart.set_lights(vec![light.clone()]);
+        let before = chart.caustic.clone();
+        let mut refreshed = chart.clone();
+        refreshed.lights[0].intensity = 7.0;
+        refreshed.refresh_gains();
+        let mut rebuilt = chart;
+        rebuilt.lights[0].intensity = 7.0;
+        rebuilt.build();
+        assert_eq!(refreshed.caustic.len(), rebuilt.caustic.len());
+        for (a, b) in refreshed.caustic.iter().zip(&rebuilt.caustic) {
+            for axis in 0..3 {
+                assert!((a[axis] - b[axis]).abs() < 1.0e-6, "{a:?} vs {b:?}");
+            }
+        }
+        // And the refresh actually changed the grid (intensity 20 -> 7).
+        assert!(refreshed.caustic != before);
     }
 
     #[test]
