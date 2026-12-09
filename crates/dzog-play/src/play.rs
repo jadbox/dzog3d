@@ -638,9 +638,20 @@ fn parse_observed_views(bytes: &[u8]) -> Option<Vec<ObservedView>> {
     if bytes.len() < 8 || &bytes[0..4] != b"OBSV" {
         return None;
     }
+    struct Entry<'a> {
+        name: String,
+        position: [f32; 3],
+        yaw: f32,
+        pitch: f32,
+        fov_deg: f32,
+        roll: f32,
+        width: usize,
+        height: usize,
+        png: &'a [u8],
+    }
     let count = u32::from_le_bytes(bytes[4..8].try_into().ok()?) as usize;
     let mut offset = 8usize;
-    let mut views = Vec::with_capacity(count);
+    let mut entries: Vec<Entry> = Vec::with_capacity(count);
     for _ in 0..count {
         if offset + 32 > bytes.len() {
             return None;
@@ -665,11 +676,7 @@ fn parse_observed_views(bytes: &[u8]) -> Option<Vec<ObservedView>> {
         if png_start + length > bytes.len() {
             return None;
         }
-        let image = image::load_from_memory(&bytes[png_start..png_start + length]).ok()?.to_rgba8();
-        if image.width() as usize != width || image.height() as usize != height {
-            return None;
-        }
-        views.push(ObservedView {
+        entries.push(Entry {
             name,
             position,
             yaw,
@@ -678,12 +685,54 @@ fn parse_observed_views(bytes: &[u8]) -> Option<Vec<ObservedView>> {
             roll,
             width,
             height,
-            rgba: image.into_raw(),
+            png: &bytes[png_start..png_start + length],
+        });
+        offset = png_start + length;
+    }
+    // PNG decode is the startup's dominant cost (measured: 34 s of a 40 s
+    // startup for 96 720p views, single-threaded). Decode in parallel across
+    // all cores: the result is identical, only the wall time changes.
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .min(entries.len().max(1));
+    let chunk = entries.len().div_ceil(threads).max(1);
+    let mut decoded: Vec<Option<(Vec<u8>, usize, usize)>> = vec![None; entries.len()];
+    std::thread::scope(|scope| {
+        for (chunk_entries, chunk_out) in
+            entries.chunks(chunk).zip(decoded.chunks_mut(chunk))
+        {
+            scope.spawn(move || {
+                for (entry, slot) in chunk_entries.iter().zip(chunk_out.iter_mut()) {
+                    if let Ok(image) = image::load_from_memory(entry.png) {
+                        let image = image.to_rgba8();
+                        if image.width() as usize == entry.width
+                            && image.height() as usize == entry.height
+                        {
+                            *slot = Some((image.into_raw(), entry.width, entry.height));
+                        }
+                    }
+                }
+            });
+        }
+    });
+    let mut views = Vec::with_capacity(entries.len());
+    for (entry, decoded) in entries.into_iter().zip(decoded) {
+        let (rgba, width, height) = decoded?;
+        views.push(ObservedView {
+            name: entry.name,
+            position: entry.position,
+            yaw: entry.yaw,
+            pitch: entry.pitch,
+            fov_deg: entry.fov_deg,
+            roll: entry.roll,
+            width,
+            height,
+            rgba,
             depth_width: 0,
             depth_height: 0,
             depth: Vec::new(),
         });
-        offset = png_start + length;
     }
     Some(views)
 }
@@ -946,7 +995,14 @@ pub fn load_observed_field(path: &Path) -> ObservedField {
     // The fused surfel support is only needed for the fusion warp; the
     // per-view depth warp does not use it. RHEO_SKIP_SURFELS skips the
     // minutes-long voxelisation at load (the window path).
-    let (surfels, cell) = if std::env::var_os("RHEO_SKIP_SURFELS").is_some() {
+    // The fused surfel support is only consumed by the fusion warp
+    // (RHEO_WARP_FUSION); the field-surface appearance path never reads it.
+    // Voxelising 12M depth samples cost 30 s of a 40 s startup, so it is
+    // built only when a caller asks for fusion (or the window's legacy path
+    // via RHEO_BUILD_SURFELS).
+    let need_surfels = std::env::var_os("RHEO_WARP_FUSION").is_some()
+        || std::env::var_os("RHEO_BUILD_SURFELS").is_some();
+    let (surfels, cell) = if !need_surfels {
         // Cell from the depth median only (the warp's footprint law needs
         // it); the voxelisation itself is skipped.
         let mut samples: Vec<f32> = views
@@ -6555,6 +6611,8 @@ fn clone_mesh_geometry(
 }
 
 fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> Result<(), String> {
+    let startup = std::time::Instant::now();
+    let timing = std::env::var("RHEO_STARTUP_TIMING").is_ok();
     let style = load_style(&options.bundle)?;
     // The observer's face is measured but its identity is not settled: on Doom
     // the extractor picks a region that reads as the status bar, whose black UI
@@ -6575,6 +6633,9 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     // player consumes it as the observed field. They are separable, and this
     // switch separates them so the bake can keep the pixels while the render
     // path stays exactly as measured without them.
+    if timing {
+        eprintln!("startup: bundle sections + surfels read at {:.2} s", startup.elapsed().as_secs_f32());
+    }
     let observed_field = if std::env::var("RHEO_NO_OBSERVED_FIELD").is_ok() {
         ObservedField {
             views: Vec::new(),
@@ -6595,7 +6656,13 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     let mesh_geometry = load_mesh_geometry(&options.bundle);
     let observed_views = &observed_field.views;
     let anchors = load_mission(&options.bundle)?;
+    if timing {
+        eprintln!("startup: observed field loaded at {:.2} s", startup.elapsed().as_secs_f32());
+    }
     let (device, queue) = headless_device()?;
+    if timing {
+        eprintln!("startup: device at {:.2} s", startup.elapsed().as_secs_f32());
+    }
     // Field-native density carrier (prototype): when RHEO_DENSITY_FILE
     // names a DDENS1 grid section, recorded frames are perspective
     // density marches of the evolved field instead of mesh renders.
@@ -7051,6 +7118,9 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(1);
+    if timing {
+        eprintln!("startup: renderer init start at {:.2} s", startup.elapsed().as_secs_f32());
+    }
     let mut renderer = RoomRenderer::new_sparse(
         &device,
         &queue,
@@ -7121,6 +7191,13 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         mapped_at_creation: false,
     });
     let mut previous: Option<Vec<u8>> = None;
+    // Control protocol: one running player, many experiments. A JSON file
+    // named by RHEO_CONTROL carries {pose, shot, quit}; the apply is read only
+    // when the file changes, so tuning costs a render, not a rebuild.
+    let control = std::env::var("RHEO_CONTROL").ok();
+    let mut control_last = String::new();
+    let mut controlled: Option<rheo_dzog_render::room::RoomCamera> = None;
+    let mut pending_shot: Option<String> = None;
     // `--record-video` owns its frames: an explicit `--record` may name them,
     // otherwise they live in a sibling `.frames` directory that is removed once
     // the encode is done (`RHEO_KEEP_FRAMES=1` keeps them for a QA diff).
@@ -7377,6 +7454,33 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     let door_leaves = load_doors(&options.bundle);
     let mut roll = 0.0f32;
     for frame in 0..total_frames {
+        if let Some(path) = control.as_ref() {
+            if let Ok(text) = std::fs::read_to_string(path) {
+                if text != control_last {
+                    control_last = text.clone();
+                    if let Ok(command) = serde_json::from_str::<serde_json::Value>(&text) {
+                        if let Some(pose) = command.get("pose") {
+                            controlled = Some(rheo_dzog_render::room::RoomCamera {
+                                position: [
+                                    pose["position"][0].as_f64().unwrap_or(0.0) as f32,
+                                    pose["position"][1].as_f64().unwrap_or(0.0) as f32,
+                                    pose["position"][2].as_f64().unwrap_or(0.0) as f32,
+                                ],
+                                yaw: pose["yaw"].as_f64().unwrap_or(0.0) as f32,
+                                pitch: pose["pitch"].as_f64().unwrap_or(0.0) as f32,
+                                fov_deg: pose["fov_deg"].as_f64().unwrap_or(60.0) as f32,
+                            });
+                        }
+                        if let Some(shot) = command.get("shot").and_then(|v| v.as_str()) {
+                            pending_shot = Some(shot.to_string());
+                        }
+                        if command.get("quit").and_then(|v| v.as_bool()).unwrap_or(false) {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
         // The plan is watched: an edit on disk reprojects the body before this
         // frame is drawn, so the loop needs no restart. The scene, the camera and
         // the field are untouched -- only the form moved.
@@ -7571,6 +7675,9 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         } else {
             scene.camera.yaw = base_yaw + frame as f32 * 0.01;
         }
+        if let Some(pose) = controlled.as_ref() {
+            scene.camera = pose.clone();
+        }
         // Confirmed bodies move along their observed world tracks: the capsule
         // is the body's own primitive, and the track is the footage's claim.
         if !bodies.is_empty() {
@@ -7762,7 +7869,10 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 renderer.set_billboards(&device, &queue, &sprites);
             }
         }
-        let report = renderer.render(&device, &queue, &view, render_w, render_h, &scene)?;
+        if timing && frame == warmup {
+        eprintln!("startup: first render at {:.2} s", startup.elapsed().as_secs_f32());
+    }
+    let report = renderer.render(&device, &queue, &view, render_w, render_h, &scene)?;
         // Field-surface appearance: the density march is the geometry (one
         // surface crossing per ray); the footage is its radiance. Set when the
         // observed views have textured the field's own face this frame.
@@ -8161,6 +8271,31 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 image::ColorType::Rgba8,
             )
             .map_err(|error| format!("{}: {error}", path.display()))?;
+        }
+        if let Some(shot) = pending_shot.take() {
+            image::save_buffer(
+                &shot,
+                &rgba,
+                options.width,
+                options.height,
+                image::ColorType::Rgba8,
+            )
+            .map_err(|error| format!("{shot}: {error}"))?;
+            let status = serde_json::json!({
+                "frame": frame,
+                "shot": shot,
+                "camera": {
+                    "position": scene.camera.position,
+                    "yaw": scene.camera.yaw,
+                    "pitch": scene.camera.pitch,
+                    "fov_deg": scene.camera.fov_deg,
+                },
+                "elapsed_s": startup.elapsed().as_secs_f32(),
+            });
+            let status_path = format!("{}.status", control.as_deref().unwrap_or("shot"));
+            std::fs::write(&status_path, serde_json::to_string_pretty(&status).unwrap_or_default())
+                .map_err(|error| format!("{status_path}: {error}"))?;
+            eprintln!("control: shot {shot} at frame {frame} ({status_path})");
         }
         if frame >= warmup {
             println!(

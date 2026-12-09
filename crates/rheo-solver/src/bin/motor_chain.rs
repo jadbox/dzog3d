@@ -552,8 +552,30 @@ fn main() -> Result<(), String> {
     if calibrate && !scale_ratios.is_empty() {
         let mut sorted = scale_ratios.clone();
         sorted.sort_by(f64::total_cmp);
-        let median = sorted[(sorted.len() - 1) / 2];
+        // The scale witness is admitted only inside a robust IQR: a pair whose
+        // depth field disagrees with its neighbour's by metres is a measurement
+        // failure, not a scale claim. The centre is the median of that core.
+        let at = |q: f64| sorted[((sorted.len() - 1) as f64 * q) as usize];
+        let (q1, q3) = (at(0.25), at(0.75));
+        let iqr = (q3 - q1).max(1e-6);
+        let (low, high) = (q1 - 1.5 * iqr, q3 + 1.5 * iqr);
+        let mut core: Vec<f64> = sorted.iter().copied().filter(|v| *v >= low && *v <= high).collect();
+        if core.len() < 3 {
+            core = sorted.clone();
+        }
+        core.sort_by(f64::total_cmp);
+        let median = core[(core.len() - 1) / 2];
         let calibrated = depth_gauge / median;
+        println!(
+            "scale witness: IQR {:.2}-{:.2} (Tukey {:.2}-{:.2}), core {}/{} pairs, centre {:.3}",
+            q1,
+            q3,
+            low,
+            high,
+            core.len(),
+            sorted.len(),
+            median
+        );
         let payload = serde_json::json!({
             "metric_gauge": calibrated,
             "previous": depth_gauge,
@@ -567,8 +589,8 @@ fn main() -> Result<(), String> {
         )
         .map_err(|e| format!("{}: {e}", work.display()))?;
         println!(
-            "calibrated metric gauge: {calibrated:.3} (depth gauge {depth_gauge:.3} / median {median:.3}, n {}) -> metric_gauge.json",
-            sorted.len()
+            "calibrated metric gauge: {calibrated:.3} (depth gauge {depth_gauge:.3} / robust centre {median:.3}, core {}) -> metric_gauge.json",
+            core.len()
         );
     }
     if !position_errors.is_empty() {

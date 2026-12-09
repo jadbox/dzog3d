@@ -64,6 +64,11 @@ the solver is the breath between them — one loop, not three systems.
   nearest-surface visibility and photometric agreement; 720p: **15.3 fps
   (3 views) / 14.6 (1 view) vs 3.2 CPU** — 4.8x, witnesses nearly free. Near-wall
   stills are field-resolution limited, not witness-limited.
+  **Iteration cost cut**: `RHEO_STARTUP_TIMING` exposed 34.3 s of surfel
+  voxelisation unused by the appearance path -> lazy (startup 40 s -> ~3 s);
+  PNG decode parallel; `RHEO_CONTROL` protocol gives one-process pose/shot
+  iteration (`{pose, shot, quit}` -> `.status`). Film-run gauge robust IQR:
+  scale p50 1.52x -> 1.00x, position RMS 1.36.
 
 ## The plan — the revised route (2026-12-09, Data and the motor of the world)
 

@@ -84,3 +84,16 @@ probe, (b) a robust chain with loop closure, and (c) the field build from
 transported sections. That is a multi-stage programme, not a flag. The right
 move is to keep COLMAP as the oracle and replace one stage at a time, each with
 its measured gate — which is what `scripts/motor_probe.py` begins.
+
+## Fast iteration is a design law (2026-12-09)
+
+Measured: a 40 s startup hid 34 s of **surfel voxelisation** that the
+field-surface appearance path never reads. It was built for the fusion warp, a
+path no longer on the default. Making it lazy took startup to ~3 s; parallel PNG
+decode removed another second. The lesson is the book's: cut what is not on the
+path, not what is slow to compute. A control file (`RHEO_CONTROL`) now lets one
+running player take poses and screenshots (`{pose, shot, quit}` → `.status`), so
+an experiment costs a frame, not a rebuild. The remaining slow tail is the
+Python probes (frame scans, FFT mosaics); each one that becomes hot gets a Rust
+sibling (`motor_chain` already replaced `motor_probe`'s chain work), and the
+Rust tests (99 in ~11 s) are the lossless gate.
