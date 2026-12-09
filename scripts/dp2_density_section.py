@@ -48,6 +48,22 @@ for dx, wx in ((-1, 0.25), (0, 0.5), (1, 0.25)):
     for dy, wy in ((-1, 0.25), (0, 0.5), (1, 0.25)):
         for dz, wz in ((-1, 0.25), (0, 0.5), (1, 0.25)):
             offsets.append((dx, dy, dz, wx * wy * wz * 8.0))  # *8: kernel sums to 1 -> scale so surface cells ~O(1..3)
+ANISO = float(sys.argv[sys.argv.index("--aniso") + 1]) if "--aniso" in sys.argv else 0.0
+Nw = None
+if ANISO > 0.0:
+    # Surfel normals in world space (field N if present, else NN
+    # transfer from fused_field). Tangent-plane deposits: weight
+    # falls off across the plane normal, not isotropically.
+    if "N" in ez:
+        Nev = ez["N"].astype(np.float64)
+    else:
+        from scipy.spatial import cKDTree
+        fz = np.load(WORK / "fused_field.npz")
+        _, nn = cKDTree(fz["P"]).query(P, workers=4)
+        Nev = fz["N"][nn].astype(np.float64)
+    Nev /= np.maximum(np.linalg.norm(Nev, axis=1, keepdims=True), 1e-12)
+    Nw = (frame.rotation @ Nev.T).T
+    print(f"anisotropic deposit K={ANISO} (tangent-plane splat)")
 for dx, dy, dz, w in offsets:
     idx = base + np.array([dx, dy, dz])
     m = np.all((idx >= 0) & (idx < dims), axis=1)
@@ -57,8 +73,13 @@ for dx, dy, dz, w in offsets:
     flat = ii[:, 0] * dims[1] * dims[2] + ii[:, 1] * dims[2] + ii[:, 2]  # x-major? keep consistent with shader below
     # shader index: c.x + dims.x*(c.y + dims.y*c.z)  (x-fastest)
     flat = ii[:, 0] + dims[0] * (ii[:, 1] + dims[1] * ii[:, 2])
-    np.add.at(dens, flat, w)
-    np.add.at(colsum, flat, lin[m].astype(np.float32) * w)
+    if Nw is not None:
+        dn = Nw[m] @ np.array([dx, dy, dz], float)
+        wgt = (w * np.exp(-ANISO * dn * dn)).astype(np.float32)
+    else:
+        wgt = np.full(int(m.sum()), w, np.float32)
+    np.add.at(dens, flat, wgt)
+    np.add.at(colsum, flat, lin[m].astype(np.float32) * np.asarray(wgt)[:, None])
 SMOOTH = float(sys.argv[sys.argv.index("--smooth") + 1]) if "--smooth" in sys.argv else 0.0
 if SMOOTH > 0.0:
     # Normalized-convolution smoothing of density+color (sharper occ
