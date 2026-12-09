@@ -366,7 +366,7 @@ fn main() -> Result<(), String> {
         // consecutive/skip-2 support cannot connect. They are edges of the
         // same kind: admitted only by the same support gate.
         let mut longs: Vec<(usize, usize, Est)> = Vec::new();
-        for gap in 3..=4usize {
+        for gap in 3..=8usize {
             for index in 0..count.saturating_sub(gap) {
                 if let Some(est) = estimate(index, index + gap) {
                     if gate.admit(est.inliers, est.matches) && est.cheirality >= 0.60 {
@@ -375,7 +375,7 @@ fn main() -> Result<(), String> {
                 }
             }
         }
-        println!("long edges: {} admitted (skip 3-4)", longs.len());
+        println!("long edges: {} admitted (skip 3-8)", longs.len());
         let strong: Vec<bool> = estimates
             .iter()
             .map(|e| {

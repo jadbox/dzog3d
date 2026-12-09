@@ -568,3 +568,8 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   difference (blit vs warp+SSAA/rotation). Future gates should compare
   projections to projections, not to the blit. Roll fix stands (bench 60.95 ->
   50.43, overall 44.13 -> 35.97).
+- **Support bridging DECISIVE NEGATIVE (2026-12-09):** skip-5..8 edges admit
+  zero on Q2 (component stays 11/20) and lift film-run only to 15/20. The gaps
+  are observational; no connected 20-view graph exists on these clips, so
+  native evidence export correctly refuses. The remaining path is a capture
+  with continuous texture across the gaps.
