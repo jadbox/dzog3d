@@ -852,8 +852,15 @@ impl WindowState {
         // output ray, and its colour is the radiance. RHEO_CPU_WARP=1 restores
         // the CPU composite for A/B measurement.
         let (width, height) = (self.config.width, self.config.height);
+        // The GPU observed pass is opt-in until its witness sampling is
+        // verified: measured at debug level 1 it falls back for ~85% of hit
+        // pixels (61% from the witness depth sample), so the CPU inverse warp
+        // — the path with the depth-field fill and the measured gauge — stays
+        // the default and the product. RHEO_GPU_OBSERVED=1 enables the
+        // experiment; RHEO_CPU_WARP=1 forces the control.
         let want_gpu = !self.observed.views.is_empty()
             && self.renderer.density_active()
+            && std::env::var("RHEO_GPU_OBSERVED").is_ok()
             && std::env::var("RHEO_CPU_WARP").is_err()
             && std::env::var("RHEO_WARP_SPLAT").is_err();
         let mut gpu_observed = false;
@@ -865,7 +872,17 @@ impl WindowState {
             // The nearest three witnesses that carry a depth field. A lateral
             // pose disoccludes what one view saw; three can vouch for more.
             let mut candidates: Vec<(f32, usize)> = Vec::new();
+            // RHEO_GPU_STRIDE simulates a sparser capture: only every Nth view
+            // is a witness, so the nearest one is N times farther away.
+            let stride: usize = std::env::var("RHEO_GPU_STRIDE")
+                .ok()
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(1)
+                .max(1);
             for (index, observed) in self.observed.views.iter().enumerate() {
+                if stride > 1 && index % stride != 0 {
+                    continue;
+                }
                 if observed.depth_width == 0
                     || observed.depth.len() != observed.depth_width * observed.depth_height
                 {
@@ -926,7 +943,10 @@ impl WindowState {
                 put(4, [width as f32, height as f32, 0.0, 0.0]);
                 put(5, [
                     indices.len() as f32,
-                    if std::env::var("RHEO_GPU_DEBUG").is_ok() { 1.0 } else { 0.0 },
+                    std::env::var("RHEO_GPU_DEBUG")
+                        .ok()
+                        .and_then(|value| value.parse::<f32>().ok())
+                        .unwrap_or(0.0),
                     0.0,
                     0.0,
                 ]);
@@ -1710,6 +1730,17 @@ impl ObservedGpu {
         self.sizes.clear();
         for &index in indices {
             let view = &views[index];
+            if std::env::var("RHEO_WINDOW_DEBUG").is_ok() {
+                let valid = view.depth.iter().filter(|d| **d > 0.05).count();
+                eprintln!(
+                    "gpu observed: {} depth {}x{} valid {:.3} ({} samples)",
+                    view.name,
+                    view.depth_width,
+                    view.depth_height,
+                    valid as f32 / view.depth.len().max(1) as f32,
+                    view.depth.len()
+                );
+            }
             let colour = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("observed comp colour"),
                 size: wgpu::Extent3d {
@@ -1757,9 +1788,17 @@ impl ObservedGpu {
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
             });
-            let mut bytes = Vec::with_capacity(view.depth.len() * 4);
-            for value in &view.depth {
-                bytes.extend_from_slice(&value.to_le_bytes());
+            // Rows must be 256-byte aligned for the copy; 360*4 = 1440 is
+            // not, and the unpadded upload produced a mostly-zero depth
+            // texture (measured: 61% of hit pixels had no witness depth).
+            let row_bytes = view.depth_width * 4;
+            let padded_row = row_bytes.div_ceil(256) * 256;
+            let mut bytes = vec![0u8; padded_row * view.depth_height];
+            for (y, line) in view.depth.chunks(view.depth_width).enumerate() {
+                for (x, value) in line.iter().enumerate() {
+                    let at = y * padded_row + x * 4;
+                    bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+                }
             }
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
@@ -1771,7 +1810,7 @@ impl ObservedGpu {
                 &bytes,
                 wgpu::TexelCopyBufferLayout {
                     offset: 0,
-                    bytes_per_row: Some(view.depth_width as u32 * 4),
+                    bytes_per_row: Some(padded_row as u32),
                     rows_per_image: Some(view.depth_height as u32),
                 },
                 wgpu::Extent3d {
@@ -1780,6 +1819,62 @@ impl ObservedGpu {
                     depth_or_array_layers: 1,
                 },
             );
+            if std::env::var("RHEO_DEPTH_READBACK").is_ok() {
+                let read = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("depth readback"),
+                    size: (padded_row * view.depth_height) as u64,
+                    usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+                encoder.copy_texture_to_buffer(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &depth,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: &read,
+                        layout: wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(padded_row as u32),
+                            rows_per_image: Some(view.depth_height as u32),
+                        },
+                    },
+                    wgpu::Extent3d { width: view.depth_width as u32, height: view.depth_height as u32, depth_or_array_layers: 1 },
+                );
+                queue.submit(Some(encoder.finish()));
+                let slice = read.slice(..);
+                let (tx, rx) = std::sync::mpsc::channel();
+                slice.map_async(wgpu::MapMode::Read, move |r| { let _ = tx.send(r); });
+                let _ = device.poll(wgpu::PollType::wait_indefinitely());
+                if let Ok(Ok(())) = rx.recv() {
+                    let mapped = slice.get_mapped_range().unwrap();
+                    let at = |x: usize, y: usize| f32::from_le_bytes([
+                        mapped[y * padded_row + x * 4],
+                        mapped[y * padded_row + x * 4 + 1],
+                        mapped[y * padded_row + x * 4 + 2],
+                        mapped[y * padded_row + x * 4 + 3],
+                    ]);
+                    let mut valid = 0usize;
+                    for y in 0..view.depth_height {
+                        for x in 0..view.depth_width {
+                            if at(x, y) > 0.05 { valid += 1; }
+                        }
+                    }
+                    eprintln!(
+                        "depth readback {}x{}: valid {:.3}, centre {:.3}, first {:.3}",
+                        view.depth_width,
+                        view.depth_height,
+                        valid as f32 / (view.depth_width * view.depth_height) as f32,
+                        at(view.depth_width / 2, view.depth_height / 2),
+                        at(10, 10)
+                    );
+                    drop(mapped);
+                    read.unmap();
+                }
+            }
             self.colour.push(colour.create_view(&wgpu::TextureViewDescriptor::default()));
             self.depth.push(depth.create_view(&wgpu::TextureViewDescriptor::default()));
             self.sizes.push((

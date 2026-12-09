@@ -136,9 +136,11 @@ settled.
 | `RHEO_DENSITY_GAIN` | surface threshold; `-0.35` heals grazing-angle holes, `-0.55` is sharper |
 | `RHEO_WALK_CELL` | support cell in metres (cyberpunk 0.8, Q2 0.35, film-run 0.4) |
 | `RHEO_WALK_FLOOR="y,down"` | measured floor datum when the seed plane is a scaffold |
-| `RHEO_CPU_WARP=1` | window: CPU composite instead of the GPU observed pass |
+| `RHEO_CPU_WARP=1` | window: force the CPU inverse warp (the default) |
+| `RHEO_GPU_OBSERVED=1` | window: opt in to the GPU observed pass (experimental; witness sampling unverified) |
 | `RHEO_GPU_VIEWS=1..3` | window: witnesses for the GPU observed pass |
 | `RHEO_GPU_DEBUG=1` | window: green = extra witness filled a disocclusion, magenta = none |
+| `RHEO_GPU_STRIDE=N` | window: only every Nth view is a witness (simulates a sparser capture) |
 | `RHEO_WARP_FUSION=1` | build the fused surfel support (otherwise skipped) |
 | `RHEO_BUILD_SURFELS=1` | same, explicitly |
 | `RHEO_SHADER_DIR=crates/rheo-dzog-render/src` | load WGSL from disk, so a shader edit costs a restart, not a rebuild |

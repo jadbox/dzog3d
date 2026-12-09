@@ -110,6 +110,7 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     var best_colour = vec3<f32>(0.0);
     var found = false;
     var nearest_landed = false;
+    var fail_code = 0u;
     for (var k = 0u; k < 3u; k++) {
         if (f32(k) >= params.count.x) {
             break;
@@ -122,6 +123,7 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
             let off = point - params.views.pos[k].xyz;
             let zc = dot(off, params.views.fwd[k].xyz);
             if (zc <= 0.05) {
+                fail_code = 1u;
                 break;
             }
             su = params.views.right[k].w
@@ -131,6 +133,7 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
             if (su < 1.0 || sv < 1.0
                 || su >= params.views.size[k].x - 2.0
                 || sv >= params.views.size[k].y - 2.0) {
+                fail_code = 2u;
                 break;
             }
             let dx = clamp(su / params.views.size[k].x * params.views.size[k].z - 0.5,
@@ -143,6 +146,7 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
                 vec2<i32>(i32(params.views.size[k].z), i32(params.views.size[k].w)),
             );
             if (!(raw > 0.05)) {
+                fail_code = 3u;
                 break;
             }
             let world = raw * params.cam_pos.w;
@@ -192,6 +196,13 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
                 best_colour = mix(best_colour, colour, 0.5);
             }
         }
+    }
+    if (params.count.y > 1.5) {
+        if (fail_code == 1u) { return vec4<f32>(0.0, 0.0, 1.0, 1.0); }
+        if (fail_code == 2u) { return vec4<f32>(0.0, 1.0, 1.0, 1.0); }
+        if (fail_code == 3u) { return vec4<f32>(1.0, 1.0, 0.0, 1.0); }
+        if (!found) { return vec4<f32>(1.0, 0.5, 0.0, 1.0); }
+        return scene;
     }
     if (params.count.y > 0.5) {
         // Debug: green = the nearest witness could not see the surface and an

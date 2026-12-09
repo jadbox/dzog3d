@@ -437,3 +437,9 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   walk all show **0% extra-witness fills** on film-run: the 96-view path samples
   every ~0.2 m, so the nearest witness always lands. Unshown on this capture;
   needs a sparser or between-paths capture.
+- **GPU witness branch correction (2026-12-09):** debug level 2 shows 61% of hit
+  pixels failing at the raw depth sample (arrays 98.3% valid), and level 1
+  shows 85% no-witness: the GPU observed pass is mostly falling back to the
+  density scene. It is now opt-in (`RHEO_GPU_OBSERVED=1`); the CPU inverse warp
+  is the default. The chain reached 80 cyberpunk views at 4.23 deg, scale p50
+  1.00x, position RMS 3.23.

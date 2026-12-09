@@ -3842,9 +3842,12 @@ against that view's depth field by fixed point, and samples the radiance.
 The pass carries up to **three witnesses**: the nearest converged surface wins
 (visibility), and only witnesses within 2 cm that also agree photometrically are
 averaged; a depth map's measurement holes fill from their own neighbourhood.
-Measured at 1280x720 on film-run: **15.3 fps (three witnesses) / 14.6 fps (one)**
-against **3.2 fps** for the CPU composite (4.8x, and the extra witnesses are
-nearly free — the room render dominates). At 640x360 the one-view pass measured
+**But the GPU witness branch is not yet verified as the law**: with debug codes,
+85% of hit pixels report "no witness" and 61% fail at the raw depth sample,
+while the depth arrays themselves are 98.3% valid. The GPU pass is therefore
+opt-in (`RHEO_GPU_OBSERVED=1`); the CPU inverse warp is the default product. Its
+frame rates are real (15.3 fps three-witness / 14.6 one vs 3.2 CPU at 720p), but
+they mostly measured the density scene until the sampling is fixed. At 640x360 the one-view pass measured
 **19.0 fps** against **11.9 fps** CPU — the gain is the removed readback and CPU
 loop, not raw compute (the offscreen target is one extra full-frame render).
 Both stills agree, including the density's voxel-colour fallback.
