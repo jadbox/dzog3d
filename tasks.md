@@ -583,3 +583,6 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   camera motion and the native support span in seconds. Overwatch practice
   range: STATIONARY (0.00 px/s) in 0.6 s. Film-run: INGEST, 24-view span in
   6.5 s. Refuse a clip before ingesting it.
+- **Triage scratch on disk (2026-12-09):** the first all-sources batch filled
+  `/tmp` (32 GB tmpfs) and failed silently. Workdirs now live under
+  `RHEO_SCRATCH` and are removed per clip; 26 GB of stale tmp cleaned.

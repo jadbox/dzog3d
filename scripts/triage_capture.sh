@@ -15,8 +15,11 @@ SRC=${1:?usage: triage_capture.sh <video|frames_dir> [--width N] [--fps N]}
 WIDTH=${3:-640}
 FPS=${5:-6}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-WORK=${RHEO_TRIAGE_DIR:-/tmp/opencode/triage_$(basename "${SRC%.*}")}
+SCRATCH=${RHEO_SCRATCH:-/mnt/storage/opencode/tmp}
+mkdir -p "$SCRATCH"
+WORK=${RHEO_TRIAGE_DIR:-$SCRATCH/triage_$(basename "${SRC%.*}")}
 
+rm -rf "$WORK"
 mkdir -p "$WORK/frames"
 
 echo "== triage: $SRC"
