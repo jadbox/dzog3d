@@ -3882,7 +3882,15 @@ the density-crossing-only law — and the grazing-angle siding streaks disappear
 threshold (`occ > −gain`) at −0.55 punches grazing-angle holes on the pavilion
 columns; at −0.35 the same support textures **84%** of the marched surface and
 the columns and path read continuously (`out/777`). The threshold is an
-occupancy relation (the field's own blur radius), not a display knob.
+occupancy relation (the field's own blur radius), not a display knob. The window
+loader ignored the headless override and rendered at the stored −0.55 for a
+while: at 720p that measured **11.1% exact-background pixels** against **4.16%**
+at −0.35, and loosening further to −0.12 (1.62%) inflates the canopy into a
+false surface — −0.35 is the measured operating point, now honoured on every
+path. Layer separation at the spawn pose (debug codes): {density misses 4.17%,
+witness failures after fills 0.58%, extra-witness fills 1.07%} — the remaining
+grey is density coverage, so the next law is a depth-field ray search for
+misses, not a better threshold.
 
 ---
 

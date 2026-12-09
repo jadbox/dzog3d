@@ -455,3 +455,10 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   fill **0.83%** of hit pixels (1-view control 0.77% bounds failures); 17.6 fps
   at 640x360, 13.6 at 720p. The pass is default again; the blue bench was the
   capture swap.
+- **Window threshold honoured (2026-12-09):** the window ignored
+  `RHEO_DENSITY_GAIN` and rendered at the stored -0.55 (11.1% background at
+  720p). Same override as headless now: -0.35 -> 4.16% background; -0.12 ->
+  1.62% but inflates the canopy. Layer split at spawn: density misses 4.17%,
+  witness failures 0.58%, extra-witness fills 1.07%. Next: depth-field ray
+  search for density misses; edge-aware seeding at discontinuities (bench slat
+  tearing is the visible case; the bench's flat tan is the source's).

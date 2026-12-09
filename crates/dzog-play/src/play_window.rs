@@ -349,11 +349,18 @@ fn set_bundle_density(
     let dims = [u32at(6), u32at(10), u32at(14)];
     let lo = [f32at(18), f32at(22), f32at(26)];
     let voxel = f32at(30);
-    let (off, gain) = if &raw[..6] == b"DDENS2" {
+    let (off, stored_gain) = if &raw[..6] == b"DDENS2" {
         (38usize, f32at(34))
     } else {
         (34usize, 1.2f32)
     };
+    // Same override as the headless carrier: the window used to ignore
+    // RHEO_DENSITY_GAIN and render at the stored -0.55 threshold, which
+    // measured 11.1% exact-background pixels at 720p against 0.4% at -0.35.
+    let gain = std::env::var("RHEO_DENSITY_GAIN")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(stored_gain);
     let n = (dims[0] as usize) * (dims[1] as usize) * (dims[2] as usize);
     if raw.len() < off + n * 16 {
         return;
@@ -363,7 +370,7 @@ fn set_bundle_density(
         .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
         .collect();
     renderer.set_density_grid(device, queue, cells, lo, dims, voxel, gain);
-    eprintln!("window: density grid set ({dims:?}, voxel {voxel:.3})");
+    eprintln!("window: density grid set ({dims:?}, voxel {voxel:.3}, gain {gain:.2})");
 }
 
 impl WindowState {
