@@ -686,3 +686,8 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   Witness count (2-8) and a new `RHEO_WITNESS_SLACK` (2-8x) are near no-ops;
   depth holes are 0.0-0.4%. The remaining limiter is the radiance fallback
   (voxel colour where no view vouches), not the field resolution.
+- **Midpoint interpolation (2026-12-09):** 19 poses between consecutive
+  geometry views score mean 29.3 / median 23.2 MAE against the nearer source
+  (which is 1-1.5 cm away, so parallax-inclusive). The world interpolates along
+  its observed manifold ~20-30 MAE and degrades to voxel colour where coverage
+  is absent. The limiter is coverage, not resolution.
