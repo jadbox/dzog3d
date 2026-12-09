@@ -223,7 +223,12 @@ record-path march (9.09–9.35); product-path unification is 10.11 below.
   Python march vs GPU march same grid/pose, pixel-diff near zero),
   then composite via separate tiny module only (never room.wgsl).
   Deferred-shading of density is future work; merged path first.
-- [ ] **10.12 River recapture (BLOCKED on user footage).** Spec +
+- [ ] **10.12 River recapture (BLOCKED on user footage).** `scripts/river_chain.sh`
+  is the one-command delivery path: dzog-gen --dense with the relIQR<0.35 guard →
+  DP2 depths → fuse → export → energy evolution → field_state → density →
+  all-views appearance + depths → gate. Dry-run verified; it refuses the old
+  capture (relIQR 1.173). On delivery: `./scripts/river_chain.sh <video>
+  <workdir> <out.rheob>`; gate frames under `$RHEO_SCRATCH/gate_<stem>_frames`. Spec +
   acceptance in ledger 9.31: lateral sway ±1 m @~0.2 Hz + ≥2
   back-and-forth passes (heading reversals ≥120°); verified at
   capture by dzog-gen depth-agreement relIQR < 0.35. Chain ready
