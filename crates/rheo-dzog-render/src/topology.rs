@@ -416,7 +416,16 @@ impl DensityMarch {
             label: Some("density march layout"),
             entries: &[
                 entry(0, true),
-                entry(1, false),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: wgpu::TextureFormat::Rgba16Float,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                    },
+                    count: None,
+                },
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
                     visibility: wgpu::ShaderStages::COMPUTE,
@@ -468,7 +477,7 @@ impl DensityMarch {
         cells: &wgpu::Buffer,
         cells_hi: &wgpu::Buffer,
         split_z: u32,
-        out_img: &wgpu::Buffer,
+        out_img: &wgpu::TextureView,
         cam_pos: [f32; 3],
         cam_right: [f32; 3],
         cam_up: [f32; 3],
@@ -516,7 +525,7 @@ impl DensityMarch {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: out_img.as_entire_binding(),
+                    resource: wgpu::BindingResource::TextureView(out_img),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,

@@ -29,13 +29,9 @@ struct Params {
 };
 
 @group(0) @binding(0) var<storage, read> cells: array<vec4<f32>>;
-@group(0) @binding(1) var<storage, read_write> out_img: array<vec4<f32>>;
+@group(0) @binding(1) var out_img: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(2) var<uniform> params: Params;
 @group(0) @binding(3) var<storage, read> cells_hi: array<vec4<f32>>;
-
-fn cell_index(p: vec3<f32>) -> vec3<i32> {
-    return vec3<i32>(floor((p - params.grid_lo) / params.voxel));
-}
 
 /// Trilinear sample at continuous position (cell centers at
 /// lo + (i+0.5)*voxel): sub-voxel surface position in surface mode,
@@ -92,6 +88,7 @@ fn density_march(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     var acc = vec3<f32>(0.0);
     var trans = 1.0;
+    var hit_t = 65504.0;
     if (tmax > tmin) {
         let span = tmax - tmin;
         let step = max(params.voxel * 0.6, span / 1024.0);
@@ -109,6 +106,7 @@ fn density_march(@builtin(global_invocation_id) id: vec3<u32>) {
                     if (d * params.voxel > -params.gain) {
                         acc = cell.rgb;
                         trans = 0.0;
+                        hit_t = t;
                         break;
                     }
                 } else if (d > 0.02) {
@@ -120,7 +118,8 @@ fn density_march(@builtin(global_invocation_id) id: vec3<u32>) {
             t += step;
         }
     }
-    let col = acc + trans * params.bg;
-    let disp = pow(max(col, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2));
-    out_img[id.y * params.img.x + id.x] = vec4<f32>(disp, 1.0);
+    // Output (linear premultiplied rgb, alpha): surface mode alpha =
+    // hit distance (65504 = miss); volumetric alpha = transmittance.
+    let alpha = select(trans, hit_t, params.gain < 0.0);
+    textureStore(out_img, vec2<i32>(id.xy), vec4<f32>(max(acc, vec3<f32>(0.0)), alpha));
 }

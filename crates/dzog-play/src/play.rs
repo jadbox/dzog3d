@@ -5940,7 +5940,8 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         cells: wgpu::Buffer,
         cells_hi: wgpu::Buffer,
         split_z: u32,
-        out_img: wgpu::Buffer,
+        out_img: wgpu::Texture,
+        out_view: wgpu::TextureView,
         staging: wgpu::Buffer,
         lo: [f32; 3],
         dims: [u32; 3],
@@ -5948,6 +5949,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         gain: f32,
         bg: [f32; 3],
     }
+    let mut density_grid: Option<(Vec<f32>, [f32; 3], [u32; 3], f32, f32)> = None;
     let density_carrier: Option<DensityCarrier> = match std::env::var("RHEO_DENSITY_FILE").ok().or_else(|| {
         // Bundle-carried grid: `evidence/density` section when present.
         let bytes = std::fs::read(&options.bundle).ok()?;
@@ -5989,6 +5991,15 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 dims[2]
             };
             let cut = split_z as usize * layer * 4;
+            let gain = std::env::var("RHEO_DENSITY_GAIN")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .or(stored_gain)
+                .unwrap_or(1.2);
+            if std::env::var_os("RHEO_DENSITY_BYPASS").is_none() {
+                density_grid = Some((all_f32, lo, dims, voxel, gain));
+                None
+            } else {
             let cells = rheo_dzog_render::topology::upload_density_grid(&device, &all_f32[..cut]);
             let cells_hi = rheo_dzog_render::topology::upload_density_grid(
                 &device,
@@ -5999,17 +6010,28 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 },
             );
             let npix = (options.width * options.height) as usize;
+            let out_tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("density march out"),
+                size: wgpu::Extent3d {
+                    width: options.width,
+                    height: options.height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let out_view = out_tex.create_view(&wgpu::TextureViewDescriptor::default());
             Some(DensityCarrier {
                 march: rheo_dzog_render::topology::DensityMarch::new(&device),
                 cells,
                 cells_hi,
                 split_z,
-                out_img: device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("density march out"),
-                    size: (npix * 16) as u64,
-                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-                    mapped_at_creation: false,
-                }),
+                out_img: out_tex,
+                out_view,
                 staging: device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("density march staging"),
                     size: (npix * 16) as u64,
@@ -6036,6 +6058,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                     })
                     .unwrap_or([0.42, 0.46, 0.48]),
             })
+            }
         }
         None => None,
     };
@@ -6056,6 +6079,10 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         env_dims("RHEO_DIMS_local", LOCAL_DIMS),
     )?;
     renderer.set_gi_period(gi_period);
+    if let Some((cells, lo, dims, voxel, gain)) = density_grid {
+        renderer.set_density_grid(&device, &queue, cells, lo, dims, voxel, gain);
+        eprintln!("density carrier: in-renderer march active");
+    }
     // The observed material atlas, carried onto the generated surfaces.
     if let Some((texture, thresholds)) = load_field_texture(&options.bundle) {
         renderer.set_field_texture(&queue, &texture, thresholds);
@@ -6906,7 +6933,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                     &dc.cells,
                     &dc.cells_hi,
                     dc.split_z,
-                    &dc.out_img,
+                    &dc.out_view,
                     cam.position,
                     right_r,
                     up_r,
@@ -6924,7 +6951,27 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("density copy"),
                 });
-                enc.copy_buffer_to_buffer(&dc.out_img, 0, &dc.staging, 0, dc.staging.size());
+                enc.copy_texture_to_buffer(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &dc.out_img,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: &dc.staging,
+                        layout: wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(options.width * 16),
+                            rows_per_image: Some(options.height),
+                        },
+                    },
+                    wgpu::Extent3d {
+                        width: options.width,
+                        height: options.height,
+                        depth_or_array_layers: 1,
+                    },
+                );
                 queue.submit(Some(enc.finish()));
                 let slice = dc.staging.slice(..);
                 let (tx, rx) = std::sync::mpsc::channel();
@@ -6942,9 +6989,19 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                     .map_err(|error| format!("map range: {error}"))?;
                 rgba.clear();
                 for px in mapped.chunks_exact(16) {
+                    let rd = |c: usize| {
+                        f32::from_le_bytes([px[4 * c], px[4 * c + 1], px[4 * c + 2], px[4 * c + 3]])
+                    };
+                    let a = rd(3);
+                    let lin: [f32; 3] = if dc.gain < 0.0 {
+                        // Surface: alpha = hit distance (65504 = miss -> bg).
+                        if a < 65504.0 { [rd(0), rd(1), rd(2)] } else { dc.bg }
+                    } else {
+                        // Volumetric: alpha = transmittance over bg.
+                        [rd(0) + a * dc.bg[0], rd(1) + a * dc.bg[1], rd(2) + a * dc.bg[2]]
+                    };
                     for c in 0..3 {
-                        let v = f32::from_le_bytes([px[4 * c], px[4 * c + 1], px[4 * c + 2], px[4 * c + 3]]);
-                        rgba.push((v.clamp(0.0, 1.0) * 255.0) as u8);
+                        rgba.push((lin[c].clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0) as u8);
                     }
                     rgba.push(255);
                 }
@@ -7048,7 +7105,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 );
             }
         }
-        if observed.is_none() && density_carrier.is_none() {
+        if observed.is_none() && density_carrier.is_none() && !renderer.density_active() {
             let hud = crate::overlay::rasterize_status(&status);
             let hud_y = options.height.saturating_sub(300);
             crate::overlay::composite(&mut rgba, options.width, options.height, &hud, 8, hud_y);

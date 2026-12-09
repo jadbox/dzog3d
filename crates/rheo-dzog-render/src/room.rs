@@ -4469,6 +4469,17 @@ pub struct RoomRenderer {
     deferred: bool,
     bind_group: wgpu::BindGroup,
     extra_bind: wgpu::BindGroup,
+    /// Field-native density carrier: march pipeline + grid buffers +
+    /// output texture + params/bind for the composite pass. Present
+    /// but disabled (dummy 1x1) until set_density_grid is called.
+    density_march: Option<crate::topology::DensityMarch>,
+    density_cells: Option<(wgpu::Buffer, wgpu::Buffer, u32)>,
+    density_meta: Option<([f32; 3], [u32; 3], f32, f32)>,
+    density_tex: Option<(wgpu::Texture, wgpu::TextureView, (u32, u32))>,
+    density_params: wgpu::Buffer,
+    density_bind: wgpu::BindGroup,
+    density_layout: wgpu::BindGroupLayout,
+    density_comp_pipeline: wgpu::RenderPipeline,
     extra_buffer: wgpu::Buffer,
     shadow_params: wgpu::Buffer,
     shadow_visibility: wgpu::Buffer,
@@ -5801,6 +5812,117 @@ impl RoomRenderer {
                     count: None,
                 },
             ],
+        });
+        // Density composite group: primary output + march output +
+        // params. Own tiny module (density_comp.wgsl) — never the
+        // giant room shader (JIT explosion measured, ledger 9.29).
+        let density_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("dzog room density composite layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let density_dummy_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room density dummy"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let density_dummy_view = density_dummy_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let density_params_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room density params"),
+            size: 32,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let density_bind_init = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("dzog room density bind"),
+            layout: &density_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&density_dummy_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&density_dummy_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: density_params_buf.as_entire_binding(),
+                },
+            ],
+        });
+        let density_comp_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("dzog room density composite"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("density_comp.wgsl").into()),
+        });
+        let density_comp_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("dzog room density composite pipeline layout"),
+            bind_group_layouts: &[Some(&density_layout)],
+            immediate_size: 0,
+        });
+        let density_comp_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("dzog room density composite"),
+            layout: Some(&density_comp_layout),
+            vertex: wgpu::VertexState {
+                module: &density_comp_module,
+                entry_point: Some("vs"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &density_comp_module,
+                entry_point: Some("fs"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            multiview_mask: None,
+            cache: None,
         });
         let field_gi_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -8439,6 +8561,14 @@ impl RoomRenderer {
             deferred: true,
             bind_group,
             extra_bind,
+            density_march: None,
+            density_cells: None,
+            density_meta: None,
+            density_tex: None,
+            density_params: density_params_buf,
+            density_bind: density_bind_init,
+            density_layout,
+            density_comp_pipeline,
             extra_buffer,
             shadow_params,
             shadow_visibility,
@@ -9033,6 +9163,58 @@ impl RoomRenderer {
     /// Upload the baked per-plane material atlas (384x128: floor, wall, ceiling)
     /// into atlas tiles 0-2 and enable the surface-local sample. The generated
     /// level has no observed geometry; this is its carried appearance.
+    /// Upload a field-native density grid (DDENS cells: interleaved
+    /// linearized rgb + coverage mu, x-fastest). Splits along z across
+    /// two buffers when the grid would exceed the 2 GiB binding limit.
+    /// gain < 0 = surface-cast at occ > -gain; otherwise volumetric.
+    pub fn density_active(&self) -> bool {
+        self.density_cells.is_some()
+    }
+
+    pub fn set_density_grid(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        cells: Vec<f32>,
+        lo: [f32; 3],
+        dims: [u32; 3],
+        voxel: f32,
+        gain: f32,
+    ) {
+        let layer = (dims[0] * dims[1]) as usize;
+        let split_z = if (dims[0] as u64 * dims[1] as u64 * dims[2] as u64) * 16 > 1_900_000_000 {
+            dims[2] / 2
+        } else {
+            dims[2]
+        };
+        let cut = split_z as usize * layer * 4;
+        let buf0 = crate::topology::upload_density_grid(device, &cells[..cut.min(cells.len())]);
+        let buf1 = crate::topology::upload_density_grid(
+            device,
+            if cut < cells.len() {
+                &cells[cut..]
+            } else {
+                &[0.0f32; 4]
+            },
+        );
+        if self.density_march.is_none() {
+            self.density_march = Some(crate::topology::DensityMarch::new(device));
+        }
+        self.density_cells = Some((buf0, buf1, split_z));
+        self.density_meta = Some((lo, dims, voxel, gain));
+        let surface = if gain < 0.0 { 1.0f32 } else { 0.0f32 };
+        let debug_tex = if std::env::var_os("RHEO_DENSITY_DEBUG_TEX").is_some() {
+            1.0f32
+        } else {
+            0.0f32
+        };
+        queue.write_buffer(
+            &self.density_params,
+            0,
+            bytemuck::cast_slice(&[1.0f32, surface, debug_tex, 0.0, 0.42, 0.46, 0.48, 0.0]),
+        );
+    }
+
     pub fn set_field_texture(&mut self, queue: &wgpu::Queue, rgba: &[u8], thresholds: [f32; 2]) {
         let tile = OBSERVED_TEXTURE_SIZE as u32;
         let width = tile * 5;
@@ -13668,6 +13850,77 @@ impl RoomRenderer {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("dzog room render"),
         });
+        // Density march (field-native carrier): compute the grid into
+        // the density texture before the primary passes; the composite
+        // pass below blends it over the finished image. Image-up is
+        // -up() (reconstruction worlds are Y-down; density grids only
+        // exist there). Roll applies post-hoc in the player.
+        if self.density_cells.is_some() {
+            let (lo, dims, voxel, gain) = self.density_meta.expect("density meta with cells");
+            let need_size = (width, height);
+            let sized = matches!(&self.density_tex, Some((_, _, sz)) if *sz == need_size);
+            if !sized {
+                let tex = device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("dzog room density out"),
+                    size: wgpu::Extent3d {
+                        width,
+                        height,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    usage: wgpu::TextureUsages::STORAGE_BINDING
+                        | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                });
+                let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+                self.density_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("dzog room density bind"),
+                    layout: &self.density_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(scene_view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::TextureView(&view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: self.density_params.as_entire_binding(),
+                        },
+                    ],
+                });
+                self.density_tex = Some((tex, view, need_size));
+            }
+            let (buf0, buf1, split_z) = self.density_cells.as_ref().expect("density cells");
+            let view = &self.density_tex.as_ref().expect("density tex").1;
+            let up_img = [-up[0], -up[1], -up[2]];
+            self.density_march.as_ref().expect("density march").dispatch(
+                device,
+                queue,
+                buf0,
+                buf1,
+                *split_z,
+                view,
+                camera.position,
+                right,
+                up_img,
+                forward,
+                lo,
+                dims,
+                voxel,
+                gain,
+                tan,
+                aspect,
+                [0.42, 0.46, 0.48],
+                width,
+                height,
+            );
+        }
         let gi_dims = self.gi_copy_dims;
         let table_len = self.gi_brick_table.len();
         // A moving emitter is scoped to its influence radius below. Only a
@@ -14962,6 +15215,30 @@ impl RoomRenderer {
                 }
                 pass.draw(0..self.billboard_vertex_count, 0..1);
             }
+        }
+        // Density composite: blend the march texture over the finished
+        // primary render into the caller's view (last writer wins, so
+        // carrier pixels are not re-filtered by post passes).
+        if self.density_cells.is_some() {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("dzog room density composite"),
+                multiview_mask: None,
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            pass.set_pipeline(&self.density_comp_pipeline);
+            pass.set_bind_group(0, &self.density_bind, &[]);
+            pass.draw(0..3, 0..1);
         }
         queue.submit(Some(encoder.finish()));
         report.gi_updates = self.gi_updates;
