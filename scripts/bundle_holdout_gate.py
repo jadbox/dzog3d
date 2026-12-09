@@ -44,7 +44,15 @@ if FAST:
     GW, GH, WARM = 320, 180, 8
 else:
     # Acceptance tier: 640x360, 6 poses, warmup 24 (unchanged set).
-    picks = [hold[i] for i in (0, len(hold)//4, len(hold)//2, 3*len(hold)//4, len(hold)-1, len(hold)//3)]
+    # designate_picks.py (protocol v2) may name exact picks; the
+    # measurement bundle then excludes pick neighborhoods from its fit
+    # set via the evidence split. Falls back to holdout quantiles.
+    _pj = WORK / "picks.json"
+    if _pj.exists():
+        _by_name = {c["name"]: c for c in ev["cameras"]}
+        picks = [_by_name[nm] for nm in json.load(open(_pj))["picks"]]
+    else:
+        picks = [hold[i] for i in (0, len(hold)//4, len(hold)//2, 3*len(hold)//4, len(hold)-1, len(hold)//3)]
     GW, GH, WARM = 640, 360, 24
 print(f"holdout poses ({'fast' if FAST else 'full'} {GW}x{GH}): {[c['name'] for c in picks]}")
 

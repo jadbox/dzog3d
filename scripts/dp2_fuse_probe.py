@@ -26,7 +26,10 @@ K = ev["intrinsics"]
 fx, fy, cx, cy = K["fx"], K["fy"], K["cx"], K["cy"]
 W, H = int(K["width"]), int(K["height"])
 cams = {c["name"]: c for c in ev["cameras"]}
-fit = [c for c in ev["cameras"] if c["split"] == "fit"]
+import os as _os
+# DZOG_FIT_ALL=1: product fit over every registered frame; the holdout
+# list stays for the diagnostic render only (in-sample then, ledger 9.41).
+fit = [c for c in ev["cameras"] if c["split"] == "fit" or _os.environ.get("DZOG_FIT_ALL")]
 hold = [c for c in ev["cameras"] if c["split"] == "holdout"]
 print(f"fit {len(fit)} holdout {len(hold)}")
 

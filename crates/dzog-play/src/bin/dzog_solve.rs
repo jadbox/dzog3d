@@ -123,6 +123,7 @@ struct Evidence {
     hold: Vec<Cam>,
 }
 
+#[derive(Clone)]
 struct Cam {
     name: String,
     center: V3, // evidence units
@@ -154,9 +155,19 @@ fn load_evidence(work: &Path, scale_override: Option<f32>) -> Result<Evidence, S
                 q[3].as_f64().unwrap_or(0.0) as f32,
             ]),
         };
+        // DZOG_FIT_ALL=1: product fit — every registered frame is a fit
+        // view (the evidence split designates measurement picks only;
+        // shipping a bundle that ignores held-out footage was the Q2
+        // coverage-hole bug class, ledger 9.41).
+        let fit_all = std::env::var_os("DZOG_FIT_ALL").is_some();
         match c["split"].as_str() {
             Some("fit") => fit.push(cam),
-            Some("holdout") => hold.push(cam),
+            Some("holdout") => {
+                hold.push(cam.clone());
+                if fit_all {
+                    fit.push(cam);
+                }
+            }
             _ => {}
         }
     }

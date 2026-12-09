@@ -26,8 +26,13 @@ pub use colmap::{Camera, ColmapImage, ColmapModel};
 
 /// Convert a COLMAP sparse model directory into typed evidence.
 ///
-/// Registered images alternate fit/holdout in name order. The caller
-/// supplies the metric gauge (COLMAP has no metric scale).
+/// Every eighth registered image (name order) is designated a holdout
+/// measurement pick; the rest are fit. The designation exists only to
+/// build measurement bundles for acceptance gating — product bundles
+/// fit every registered frame (`DZOG_FIT_ALL`), because a field that
+/// never sees part of the footage cannot represent that part (Q2 hole,
+/// ledger 9.40/9.41). The caller supplies the metric gauge (COLMAP has
+/// no metric scale).
 pub fn evidence_from_model(
     model_dir: &Path,
     gauge: Gauge,
@@ -43,13 +48,14 @@ pub fn evidence_from_model(
     // frame name before splitting, or the holdout becomes an arbitrary subset.
     let mut images = model.images.clone();
     images.sort_by(|a, b| a.name.cmp(&b.name));
-    // Interleaved split: a contiguous first-half/second-half split makes
-    // the whole second half of a path trajectory pure extrapolation (the
-    // field never observes geometry only late frames see — measured as a
-    // coverage hole on Q2, ledger 9.40). Alternating frames keeps every
-    // observed surface within one frame of a fit view; the holdout still
-    // measures interpolation honesty at excluded poses.
-    let fit_count = frames.div_ceil(2);
+    // Measurement picks are strided through the whole trajectory (not a
+    // contiguous half, which blinds the fit set to the path tail — the
+    // Q2 coverage hole — and not alternating every frame, which makes
+    // holdout poses near-duplicates of their fit neighbors). Downstream
+    // product fits may include the picks (DZOG_FIT_ALL); the gate's
+    // measurement bundle excludes pick neighborhoods (designate_picks).
+    let is_pick = |index: usize| index % 8 == 4;
+    let fit_count = frames - (0..frames).filter(|&i| is_pick(i)).count();
     let camera = model.single_camera()?;
     // The engine's one projection is a pinhole. A model that carries lens
     // distortion states a different camera; its observations will reproject
@@ -105,10 +111,10 @@ pub fn evidence_from_model(
         }
         evidence.cameras.push(CameraPose {
             name: image.name.clone(),
-            split: if index % 2 == 0 {
-                Split::Fit
-            } else {
+            split: if is_pick(index) {
                 Split::Holdout
+            } else {
+                Split::Fit
             },
             center,
             quaternion: [q[0] as f32, q[1] as f32, q[2] as f32, q[3] as f32],

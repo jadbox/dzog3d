@@ -18,7 +18,10 @@ CACHE.mkdir(exist_ok=True)
 
 ev = json.load(open(WORK / "evidence.json"))
 fx = float(ev["intrinsics"]["fx"]) if ev.get("intrinsics") else None
-fit = [c["name"] for c in ev["cameras"] if c["split"] == "fit"]
+import os
+# DZOG_FIT_ALL=1: product fit over every registered frame (the split
+# designates measurement picks only, ledger 9.41).
+fit = [c["name"] for c in ev["cameras"] if c["split"] == "fit" or os.environ.get("DZOG_FIT_ALL")]
 todo = [n for n in fit if not (CACHE / (n.rsplit(".", 1)[0] + ".npy")).exists()]
 print(f"depth: {len(todo)} to compute, {len(fit)-len(todo)} cached")
 
