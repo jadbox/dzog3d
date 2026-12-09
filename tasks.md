@@ -646,3 +646,10 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   observed and 23.6 at +1 cm. The field renderer is validated on both products;
   the native bundle (71 -> 89) is the failure, not the player. Evidence:
   out/867 (Q2), out/868 (film-run).
+- **Depth-consistency instrument (2026-12-09):** `scripts/depth_consistency.py`
+  compares back-projected depth of view A against view B's own depth. Native
+  evidence 84% within 15% (median 3.5%), COLMAP oracle 93% (5.0%), convention B
+  worse. The native poses/depth co-register; the earlier 1-3% voxel verdict is
+  retracted. The bundle still fails the 1 cm gate, and yaw+pi restores a
+  coherent scene, so the fault is the bundle's pose frame (upright quaternion
+  composition / seed appearance forward), not the evidence.

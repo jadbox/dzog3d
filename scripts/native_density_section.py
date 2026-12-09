@@ -66,7 +66,7 @@ for cam in ev["cameras"]:
     uu, vv, d = uu[ok], vv[ok], d[ok]
     ray = np.stack([(uu + 0.5 - cx) / fx, (vv + 0.5 - cy) / fy, np.ones_like(d)], axis=1)
     cam_pts = ray * d[:, None]
-    world_ev = (R @ cam_pts.T).T + c            # evidence frame (camera->world)
+    world_ev = (R.T @ cam_pts.T).T + c          # evidence frame (world->camera rotor)
     points.append(world_ev)
     if frame_img is not None:
         fh, fw = frame_img.shape[:2]
