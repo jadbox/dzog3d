@@ -2231,6 +2231,7 @@ pub(crate) fn project_field_observed(
     let mut identity_hits = 0usize;
     let mut pixels_covered = 0usize;
     let mut pixels_fallback = 0usize;
+    let mut warp_fallback = 0usize;
     let mut scan_reseeds = 0usize;
     let mut in_bounds = 0usize;
     let mut depth_ok = 0usize;
@@ -2748,6 +2749,12 @@ pub(crate) fn project_field_observed(
             // views where their depth vouches for it.
             if weight_sum == 0.0 {
                 pixels_fallback += 1;
+            // Coverage-aware warp fallback: remember the nearest in-bounds
+            // projection even when its depth disagrees. If no view vouches by
+            // depth, that projection still carries the footage's radiance --
+            // the field owns the geometry, the view lends the light. The
+            // all-or-nothing RHEO_FIELD_NODEPTH switch is the old control.
+            let mut guess: Option<(f32, usize, f32, f32)> = None;
             for frame in &frames {
                 let view = &views[frame.index];
                 let off = [
@@ -2809,6 +2816,22 @@ pub(crate) fn project_field_observed(
                         );
                     }
                 }
+                // The projection is in bounds: keep the best (lowest range
+                // error) candidate as the warp fallback, before the depth
+                // gate can reject it.
+                let (gu, gv) = if view.roll.abs() < 1.0e-6 {
+                    (su, sv)
+                } else {
+                    let rx = su - frame.cx;
+                    let ry = sv - frame.cy;
+                    (
+                        frame.cx + frame.roll_cos * rx - frame.roll_sin * ry,
+                        frame.cy + frame.roll_sin * rx + frame.roll_cos * ry,
+                    )
+                };
+                if guess.map_or(true, |(best, _, _, _)| err < best) {
+                    guess = Some((err, frame.index, gu, gv));
+                }
                 if err > witness_slack * (0.12 + 0.03 * zc) && !skip_depth {
                     continue;
                 }
@@ -2843,6 +2866,28 @@ pub(crate) fn project_field_observed(
                 }
                 weight_sum += weight;
             }
+            if weight_sum == 0.0
+                && std::env::var("RHEO_NO_WARP_FALLBACK").is_err()
+                && let Some((_, index, gu, gv)) = guess
+            {
+                let view = &views[index];
+                let u = (gu - 0.5).clamp(0.0, view.width as f32 - 1.001);
+                let v = (gv - 0.5).clamp(0.0, view.height as f32 - 1.001);
+                let x0 = u.floor() as usize;
+                let y0 = v.floor() as usize;
+                let fx = u - x0 as f32;
+                let fy = v - y0 as f32;
+                for channel in 0..3 {
+                    let at = |px: usize, py: usize| {
+                        view.rgba[(py * view.width + px) * 4 + channel] as f32
+                    };
+                    let top = at(x0, y0) * (1.0 - fx) + at(x0 + 1, y0) * fx;
+                    let bot = at(x0, y0 + 1) * (1.0 - fx) + at(x0 + 1, y0 + 1) * fx;
+                    acc[channel] += top * (1.0 - fy) + bot * fy;
+                }
+                weight_sum = 1.0;
+                warp_fallback += 1;
+            }
             }
             if weight_sum > 0.0 {
                 pixels_covered += 1;
@@ -2871,12 +2916,13 @@ pub(crate) fn project_field_observed(
     }
     if std::env::var("RHEO_WARP_DEBUG").is_ok() {
         eprintln!(
-            "field appearance stats (gauge {:.3}): inverse {:.3}, identity {}, covered {:.3}, fallback {:.3}, miss-filled {:.3}, edge {} (reseeds {}), uncorroborated {}, hits {:.3}, in-bounds {:.3}, depth-ok {:.3}, err mean {:.3} (n {})",
+            "field appearance stats (gauge {:.3}): inverse {:.3}, identity {}, covered {:.3}, fallback {:.3}, warp-fallback {:.3}, miss-filled {:.3}, edge {} (reseeds {}), uncorroborated {}, hits {:.3}, in-bounds {:.3}, depth-ok {:.3}, err mean {:.3} (n {})",
             gauge,
             inverse_filled as f32 / (width * height).max(1) as f32,
             identity_hits,
             pixels_covered as f32 / (width * height).max(1) as f32,
             pixels_fallback as f32 / (width * height).max(1) as f32,
+            warp_fallback as f32 / (width * height).max(1) as f32,
             miss_filled as f32 / (width * height).max(1) as f32,
             edge_hits,
             scan_reseeds,

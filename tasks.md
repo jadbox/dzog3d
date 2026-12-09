@@ -691,3 +691,8 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   (which is 1-1.5 cm away, so parallax-inclusive). The world interpolates along
   its observed manifold ~20-30 MAE and degrades to voxel colour where coverage
   is absent. The limiter is coverage, not resolution.
+- **Coverage-aware warp fallback (2026-12-09):** per-pixel best in-bounds
+  projection when no view vouches by depth (`RHEO_NO_WARP_FALLBACK=1` control).
+  Fires on 2.0% of the 10 cm-gap pixels; gap 37.1 -> 36.5, midpoints 29.3 ->
+  28.1, tail unchanged. Only 10% of gap pixels project into any view, so the
+  floor is observation coverage, not fallback or resolution.
