@@ -3842,12 +3842,19 @@ against that view's depth field by fixed point, and samples the radiance.
 The pass carries up to **three witnesses**: the nearest converged surface wins
 (visibility), and only witnesses within 2 cm that also agree photometrically are
 averaged; a depth map's measurement holes fill from their own neighbourhood.
-**But the GPU witness branch is not yet verified as the law**: with debug codes,
-85% of hit pixels report "no witness" and 61% fail at the raw depth sample,
-while the depth arrays themselves are 98.3% valid. The GPU pass is therefore
-opt-in (`RHEO_GPU_OBSERVED=1`); the CPU inverse warp is the default product. Its
-frame rates are real (15.3 fps three-witness / 14.6 one vs 3.2 CPU at 720p), but
-they mostly measured the density scene until the sampling is fixed. At 640x360 the one-view pass measured
+The witness uniform was briefly written per view while the WGSL declares
+per-field arrays (`pos[3]`, `right[3]`, ...), which garbled every witness after
+the first (60.9% bounds failures) and made an earlier "61% raw-depth" reading
+wrong — the debug colours were also being read through a BGRA capture swap
+(red recorded as blue, cyan as yellow). Fixed the layout, moved the uv probe
+before the bounds break, and swapped R/B in the capture: bounds failures fell
+to ~30% (genuine nearest-view out-of-frustum), and **three witnesses fill 0.83%
+of hit pixels the nearest cannot project** (1-view control: 0.77% bounds
+failures on the same frames). The GPU pass is the default again; the CPU
+inverse warp is the A/B control. Frame rates: 17.6 fps (3-view) / 18.1 (1) at
+640x360, 13.6 fps at 720p with the pass actually running. The earlier "blue
+bench" was the capture swap, not the field; the grey patches that remain are
+the density's own face. At 640x360 the one-view pass measured
 **19.0 fps** against **11.9 fps** CPU — the gain is the removed readback and CPU
 loop, not raw compute (the offscreen target is one extra full-frame render).
 Both stills agree, including the density's voxel-colour fallback.

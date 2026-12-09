@@ -130,6 +130,12 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
                 + params.views.pos[k].w * dot(off, params.views.right[k].xyz) / zc;
             sv = params.views.up[k].w
                 - params.views.pos[k].w * dot(off, params.views.up[k].xyz) / zc;
+            if (params.count.y > 3.5 && k == 0u) {
+                // Debug 4: the projected coordinate as colour, even when out
+                // of bounds (this is the coordinate layer, before visibility).
+                return vec4<f32>(clamp(su / params.views.size[k].x, 0.0, 1.0),
+                                 clamp(sv / params.views.size[k].y, 0.0, 1.0), 0.0, 1.0);
+            }
             if (su < 1.0 || sv < 1.0
                 || su >= params.views.size[k].x - 2.0
                 || sv >= params.views.size[k].y - 2.0) {
@@ -207,10 +213,17 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         }
     }
     if (params.count.y > 1.5) {
-        if (fail_code == 1u) { return vec4<f32>(0.0, 0.0, 1.0, 1.0); }
-        if (fail_code == 2u) { return vec4<f32>(0.0, 1.0, 1.0, 1.0); }
-        if (fail_code == 3u) { return vec4<f32>(1.0, 1.0, 0.0, 1.0); }
-        if (!found) { return vec4<f32>(1.0, 0.5, 0.0, 1.0); }
+        // Report the failure only when *no* witness landed; a failed nearest
+        // view is not a failure if an extra witness supplied the surface.
+        if (!found) {
+            if (fail_code == 1u) { return vec4<f32>(0.0, 0.0, 1.0, 1.0); }
+            if (fail_code == 2u) { return vec4<f32>(0.0, 1.0, 1.0, 1.0); }
+            if (fail_code == 3u) { return vec4<f32>(1.0, 1.0, 0.0, 1.0); }
+            return vec4<f32>(1.0, 0.5, 0.0, 1.0);
+        }
+        if (!nearest_landed) {
+            return vec4<f32>(0.0, 1.0, 0.0, 1.0);
+        }
         return scene;
     }
     if (params.count.y > 0.5) {

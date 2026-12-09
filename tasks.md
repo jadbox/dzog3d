@@ -449,3 +449,9 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   raw-depth figure is withdrawn. The GPU pass remains opt-in; the CPU inverse
   warp is the product. Next: a single-fragment uniform test and a per-pixel
   su/sv/depth comparison against `project_field_observed`.
+- **GPU witness bug CLOSED (2026-12-09):** root cause was the witness uniform
+  layout (per-view written, per-field declared) plus a BGRA capture swap. After
+  the fix: bounds failures 60.9% -> 30% (genuine out-of-frustum), 3 witnesses
+  fill **0.83%** of hit pixels (1-view control 0.77% bounds failures); 17.6 fps
+  at 640x360, 13.6 at 720p. The pass is default again; the blue bench was the
+  capture swap.

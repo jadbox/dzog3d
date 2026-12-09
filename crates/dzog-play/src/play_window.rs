@@ -852,15 +852,14 @@ impl WindowState {
         // output ray, and its colour is the radiance. RHEO_CPU_WARP=1 restores
         // the CPU composite for A/B measurement.
         let (width, height) = (self.config.width, self.config.height);
-        // The GPU observed pass is opt-in until its witness sampling is
-        // verified: measured at debug level 1 it falls back for ~85% of hit
-        // pixels (61% from the witness depth sample), so the CPU inverse warp
-        // — the path with the depth-field fill and the measured gauge — stays
-        // the default and the product. RHEO_GPU_OBSERVED=1 enables the
-        // experiment; RHEO_CPU_WARP=1 forces the control.
+        // Field-surface appearance on the GPU: verified after the witness
+        // uniform was corrected to per-field arrays (the per-view layout had
+        // garbled every witness after the first: 61% bounds failures). With
+        // three witnesses the extra ones fill 0.83% of hit pixels the nearest
+        // cannot project (1-view control: 0.77% bounds failures). The CPU
+        // inverse warp remains the A/B control (RHEO_CPU_WARP=1).
         let want_gpu = !self.observed.views.is_empty()
             && self.renderer.density_active()
-            && std::env::var("RHEO_GPU_OBSERVED").is_ok()
             && std::env::var("RHEO_CPU_WARP").is_err()
             && std::env::var("RHEO_WARP_SPLAT").is_err();
         let mut gpu_observed = false;
@@ -975,12 +974,15 @@ impl WindowState {
                     let vu = cross(vr, vf);
                     let focal = (observed.height as f32 * 0.5)
                         / (0.5 * observed.fov_deg.to_radians()).tan().max(1e-6);
-                    let base = 6 + slot * 5;
-                    put(base, [observed.position[0], observed.position[1], observed.position[2], focal]);
-                    put(base + 1, [vr[0], vr[1], vr[2], observed.width as f32 * 0.5]);
-                    put(base + 2, [vu[0], vu[1], vu[2], observed.height as f32 * 0.5]);
-                    put(base + 3, [vf[0], vf[1], vf[2], observed.roll]);
-                    put(base + 4, [
+                    // The WGSL declares arrays per field: pos[3], right[3],
+                    // up[3], fwd[3], size[3]. Writing the five vectors
+                    // contiguously per view garbled every view after the
+                    // first (measured: 61% bounds failures).
+                    put(6 + slot, [observed.position[0], observed.position[1], observed.position[2], focal]);
+                    put(9 + slot, [vr[0], vr[1], vr[2], observed.width as f32 * 0.5]);
+                    put(12 + slot, [vu[0], vu[1], vu[2], observed.height as f32 * 0.5]);
+                    put(15 + slot, [vf[0], vf[1], vf[2], observed.roll]);
+                    put(18 + slot, [
                         observed.width as f32,
                         observed.height as f32,
                         observed.depth_width as f32,
@@ -1307,6 +1309,18 @@ impl WindowState {
                     }
                     drop(mapped);
                     self.readback.unmap();
+                    // The surface is BGRA; the PNG/MP4 writer wants RGBA. The
+                    // CPU warp swaps around its write-back, but the GPU pass
+                    // writes the surface directly, so the capture must swap.
+                    // Measured: a shader returning red recorded as blue.
+                    if matches!(
+                        self.config.format,
+                        wgpu::TextureFormat::Bgra8UnormSrgb | wgpu::TextureFormat::Bgra8Unorm
+                    ) {
+                        for pixel in rgba.chunks_exact_mut(4) {
+                            pixel.swap(0, 2);
+                        }
+                    }
                     let path = dir.join(format!("frame_{:04}.png", self.frame_index));
                     if let Err(error) = image::save_buffer(
                         &path,
