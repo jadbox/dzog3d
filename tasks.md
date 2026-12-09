@@ -17,6 +17,12 @@ the solver is the breath between them — one loop, not three systems.
 
 - **Engine v3:** landed against its plan; 1080p p95 12.2–13.8 ms; render/lib
   suites green (205 render, 26 ingest).
+- **Test scope (user directive, 2026-12-09):** test only with **film-run**,
+  **Quake 2 RTX**, and the **Overwatch practice range**. Cyberpunk/river/
+  Diablo2/Blake Stone results already on record stand as history; no new
+  probes or gates on them. Overwatch's bundle/workdir was pruned
+  (`/mnt/storage/opencode` at 45 GB); regenerate from
+  `sources/overwatch_practice_range_raw.mp4` when its turn comes.
 - **Film-run:** champion full MAE **35.58** (in-renderer density,
   `meshpack/filmrun_density_narrow.rheob`), per-pose 29.1–41.1. Old v2-pick
   champion 33.57; new v2 fuse recipe measured worse (38.07) — kept out.

@@ -145,6 +145,14 @@ settled.
 | `RHEO_SHADER_DIR=crates/rheo-dzog-render/src` | load WGSL from disk, so a shader edit costs a restart, not a rebuild |
 | `RHEO_WASD_SCRIPT="w:6,a:2"` | window: scripted Keys (OS key injection is blocked on native Wayland) |
 
+## Test scope
+
+Test only with **film-run**, **Quake 2 RTX**, and the **Overwatch practice
+range** (user directive). Current products:
+film-run `filmrun_allviews_dense.rheob`, Q2 `meshpack/q2_density.rheob`.
+The Overwatch bundle was pruned; regenerate it with `dzog-gen` from
+`sources/overwatch_practice_range_raw.mp4`.
+
 ## Caveats
 
 - The control file drives the **headless** player. The window is interactive
