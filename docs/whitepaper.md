@@ -4008,3 +4008,40 @@ The gate is unaffected by the probe (mean 0.153, contrast gap 0.005, distance
 shading law and one light field would need the field record itself to carry a
 measured appearance — a per-cell form/albedo field — which is a research track,
 not a lever on the current demo.
+
+#### 6b.10 Support is certified by cycles; evidence is exported from the certified component (2026-12-09)
+
+A chain is a claim that every consecutive pair is a link. One refused pair
+fragments the world into segments, and an exporter that refuses a partial world
+is right to refuse — but the chain is not the object. **The supported graph is.**
+A capture can be fully connected through edges the chain never uses.
+
+Two laws follow, and they retire the direct endpoint pair as the only closure:
+
+> **Cycle closure.** Every skip-2 edge closes a triangle with its two
+> consecutive edges. The median and p90 of the composed residual over admitted
+> triangles certify the component. The test never touches a direct `0 -> N`
+> estimate, so it certifies a component whose endpoints never see each other.
+> Measured (480-wide): film-run **20/20 connected, 15 triangles, p90 1.03°**;
+> raptor 19/20, p90 0.10°.
+
+> **Export from the certified component, not the chain.** Place every camera on
+> a spanning tree of the supported edges: rotors from the rotation average,
+> baselines measured from the metric depth fields, centres by
+> `c_v = c_from − R_v^T t_{from->v}`, then a Gauss-Seidel pass lets every edge
+> pull the centres. The world is anchored at camera 0. Geometry is the depth
+> field back-projected through those same poses, so upright/gauge/primitives
+> read one continuous record (no second instrument, no point-cloud search).
+
+**Native evidence is already metric.** Its depth fields are metres, so the
+observer-height gauge law — which exists to scale *scale-free* COLMAP evidence —
+would re-scale a measured world. It also misfires on open scenery, whose lowest
+points are a distant valley rather than the floor the camera stands on. A native
+bundle therefore keeps `scale_m_per_unit = 1.0`; the height law remains the
+fallback for scale-free evidence.
+
+Evidence requires both `fit` and `holdout` splits; a native export marks its
+last views as holdout. Measured on film-run: exported rotors agree with the
+oracle at **mean 0.58°, worst 1.06°** over 20 views; the native bundle renders
+its registered poses at **MAE 3.07** against the source frames (miss search
+off), and the full bundle assembles in **18 s**.

@@ -40,6 +40,8 @@ fn real_main() -> Result<(), String> {
     let mut mask_bottom = 0.0f32;
     let mut hfov = 90.0f64;
     let mut fps = 6.0f64;
+    let mut solver = String::from("colmap");
+    let mut evidence_in: Option<PathBuf> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -75,6 +77,14 @@ fn real_main() -> Result<(), String> {
                 hfov = args.get(i + 1).and_then(|v| v.parse().ok()).unwrap_or(hfov);
                 i += 2;
             }
+            "--solver" => {
+                solver = args.get(i + 1).cloned().unwrap_or(solver);
+                i += 2;
+            }
+            "--evidence" => {
+                evidence_in = args.get(i + 1).map(PathBuf::from);
+                i += 2;
+            }
             "--fps" => {
                 fps = args.get(i + 1).and_then(|v| v.parse().ok()).unwrap_or(fps);
                 i += 2;
@@ -89,6 +99,13 @@ fn real_main() -> Result<(), String> {
             }
             other => return Err(format!("unknown option {other}")),
         }
+    }
+    let native = solver == "native";
+    if !native && solver != "colmap" {
+        return Err(format!("--solver {solver}: expected colmap or native"));
+    }
+    if native && evidence_in.is_none() {
+        return Err("--solver native requires --evidence PATH".into());
     }
     let video = video.ok_or("usage: dzog-gen <video.mp4> <out.lvl> [--work DIR] [--start S] [--duration S] [--width PX] [--hfov DEG] [--dense] [--mask-bottom FRAC]")?;
     let out = out.ok_or("usage: dzog-gen <video.mp4> <out.lvl> [--work DIR] [--start S] [--duration S] [--width PX] [--hfov DEG] [--dense] [--mask-bottom FRAC]")?;
@@ -181,25 +198,43 @@ fn real_main() -> Result<(), String> {
         ..Default::default()
     };
     let stage_t0 = std::time::Instant::now();
-    let stats = sfm_run(&options, stem.clone())?;
-    eprintln!(
-        "dzog-gen: sfm {} frames, {} registered, model {} ({:.1}s)",
-        stats.frames,
-        stats.registered,
-        stats.model.display(),
-        stage_t0.elapsed().as_secs_f64()
-    );
-    // Honesty guard: a bundle seeded from a failed registration is an
-    // empty world with a meaningless gauge (measured: Doom mouse-look
-    // registered 2/117 and gauged 2571 m/unit). Refuse loudly instead.
-    if stats.registered * 2 < stats.frames {
-        return Err(format!(
-            "sfm registered only {}/{} frames (rotation-dominated or low-parallax footage?): \
-             pick a translating window or denser capture",
-            stats.registered, stats.frames
-        ));
-    }
-    let mut evidence = stats.evidence;
+    let mut evidence = if native {
+        // Native evidence: the engine's own motor solver already produced the
+        // certified poses, metric baselines and depth-field geometry. SfM would
+        // be a second, independent instrument -- exactly the oracle this path
+        // exists to retire.
+        let path = evidence_in.as_ref().ok_or("--solver native requires --evidence")?;
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let evidence = Evidence::from_json(&text)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        eprintln!(
+            "dzog-gen: native evidence {} cameras, {} points ({:.1}s)",
+            evidence.cameras.len(),
+            evidence.points.len(),
+            stage_t0.elapsed().as_secs_f64()
+        );
+        evidence
+    } else {
+        let stats = sfm_run(&options, stem.clone())?;
+        eprintln!(
+            "dzog-gen: sfm {} frames, {} registered, model {} ({:.1}s)",
+            stats.frames,
+            stats.registered,
+            stats.model.display(),
+            stage_t0.elapsed().as_secs_f64()
+        );
+        // Honesty guard: a bundle seeded from a failed registration is an
+        // empty world with a meaningless gauge (measured: Doom mouse-look
+        // registered 2/117 and gauged 2571 m/unit). Refuse loudly instead.
+        if stats.registered * 2 < stats.frames {
+            return Err(format!(
+                "sfm registered only {}/{} frames (rotation-dominated or low-parallax footage?): \
+                 pick a translating window or denser capture",
+                stats.registered, stats.frames
+            ));
+        }
+        stats.evidence
+    };
 
     // 2) Upright: gravity +Y from the dominant plane, oriented toward the
     //    observers (one rigid rotation of the whole record).
@@ -209,9 +244,20 @@ fn real_main() -> Result<(), String> {
 
     // 3) Gauge: meters per raw unit from the observer-height law
     //    (median camera height above the p5 ground = 1.6 m).
-    let scale = gauge_scale(&evidence)?;
+    // Native evidence is already metric: its depth fields are metres, so the
+    // observer-height law would re-scale a measured world (and it misfires on
+    // open scenery, whose lowest points are a distant valley, not the floor
+    // the camera stands on). Trust the measured gauge.
+    let scale = if native {
+        evidence.gauge.scale_m_per_unit
+    } else {
+        gauge_scale(&evidence)?
+    };
     evidence.gauge.scale_m_per_unit = scale;
-    eprintln!("dzog-gen: gauge scale {scale:.4} m/unit");
+    eprintln!(
+        "dzog-gen: gauge scale {scale:.4} m/unit ({})",
+        if native { "measured, native" } else { "observer-height law" }
+    );
 
     let evidence_path = work.join("evidence.json");
     std::fs::write(&evidence_path, evidence.to_json()?)
@@ -331,7 +377,11 @@ fn real_main() -> Result<(), String> {
         "dzog-gen: seed assembly ({:.1}s)",
         stage_t0.elapsed().as_secs_f64()
     );
-    println!("dzog-gen: wrote {} from {}", out.display(), video.display());
+    println!(
+        "dzog-gen: wrote {} from {}",
+        out.display(),
+        video.display()
+    );
     Ok(())
 }
 

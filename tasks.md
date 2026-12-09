@@ -621,3 +621,10 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   re-verified: film-run 20/20, p90 1.64. Next: implement as a separate
   function `export_certified(edges, estimates, intrinsics, frame_size,
   depth_root, gauge)` -> JSON, called after the graph build.
+- **Native evidence + COLMAP-free bundle (2026-12-09):** `export_certified()`
+  writes evidence from the cycle-certified component (spanning tree, averaged
+  rotors, metric depth baselines, depth back-projected geometry).
+  `dzog-gen --solver native --evidence PATH` skips SfM. Film-run: 20 cameras,
+  61,816 points, rotors vs oracle mean 0.58 deg; bundle out/854 in 18 s;
+  registered-pose MAE 3.07 vs source; walk out/856. Native gauge stays 1.0
+  (measured); the observer-height law is the scale-free fallback.

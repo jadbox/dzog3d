@@ -95,6 +95,320 @@ fn sample_depth(depth: &Depth, u: f64, v: f64) -> Option<f32> {
     (d.is_finite() && d > 0.05 && d < 1000.0).then_some(d)
 }
 
+/// One pairwise estimate in the certify pass.
+struct Est {
+    r: Mat3,
+    inliers: usize,
+    matches: usize,
+    cheirality: f64,
+    pa: Vec<[f64; 2]>,
+    pb: Vec<[f64; 2]>,
+    mask: Vec<bool>,
+}
+
+/// One supported edge of the view graph, with the correspondences that
+/// produced it (needed for the metric baseline).
+struct Edge {
+    i: usize,
+    j: usize,
+    r: Mat3,
+    w: f64,
+    pa: Vec<[f64; 2]>,
+    pb: Vec<[f64; 2]>,
+    mask: Vec<bool>,
+}
+
+
+/// Metric support horizon: depths beyond this are the field's distant tail
+/// (sky, far background), not geometry the camera stands on.
+const DEPTH_CAP: f32 = 60.0;
+
+/// Native evidence from a certified view graph.
+///
+/// The streaming chain breaks wherever one consecutive pair is refused; the
+/// certified component is connected by *other* supported edges. This places
+/// every camera on a spanning tree of those edges: the rotors come from the
+/// rotation average, the baselines from the metric depth fields, so the output
+/// is a connected, measured pose set rather than a chain of guesses.
+#[allow(clippy::too_many_arguments)]
+fn export_certified(
+    path: &str,
+    abs: &[Mat3],
+    edges: &[Edge],
+    cameras_list: &[(String, Oracle)],
+    intrinsics: [f64; 4],
+    frame_size: (usize, usize),
+    scale_used: f64,
+    depth_root: &Path,
+    depth_gauge: f64,
+    no_oracle: bool,
+) -> Result<(), String> {
+    let [fx, fy, cx, cy] = intrinsics;
+    let count = abs.len();
+    let (w, h) = frame_size;
+    // Depth fields are sections of the same metric world; load them once.
+    let depths: Vec<Option<Depth>> = (0..count)
+        .map(|index| {
+            let name = &cameras_list[index].0;
+            let stem = name.rsplit_once('.').map_or(name.as_str(), |(s, _)| s);
+            read_depth(&depth_root.join(format!("{stem}.npy"))).ok()
+        })
+        .collect();
+
+    // Metric baseline for an edge in its stored i->j direction.
+    let baseline = |edge: &Edge| -> Option<[f64; 3]> {
+        let da = depths[edge.i].as_ref()?;
+        let db = depths[edge.j].as_ref()?;
+        let mut ts: Vec<[f64; 3]> = Vec::new();
+        for (k, inlier) in edge.mask.iter().enumerate() {
+            if !inlier || ts.len() >= 300 {
+                continue;
+            }
+            let (ua, va) = (edge.pa[k][0] * fx + cx, edge.pa[k][1] * fy + cy);
+            let (ub, vb) = (edge.pb[k][0] * fx + cx, edge.pb[k][1] * fy + cy);
+            let (ua, va, ub, vb) = (ua / w as f64, va / h as f64, ub / w as f64, vb / h as f64);
+            let (Some(da), Some(db)) = (sample_depth(da, ua, va), sample_depth(db, ub, vb)) else {
+                continue;
+            };
+            // Sky and distant background are not metric supports: a depth of
+            // hundreds of metres is the field's "no surface" tail.
+            if da > DEPTH_CAP || db > DEPTH_CAP {
+                continue;
+            }
+            let pa3 = [depth_gauge * da as f64 * edge.pa[k][0], depth_gauge * da as f64 * edge.pa[k][1], depth_gauge * da as f64];
+            let pb3 = [depth_gauge * db as f64 * edge.pb[k][0], depth_gauge * db as f64 * edge.pb[k][1], depth_gauge * db as f64];
+            let rpa = mul_vec(edge.r, pa3);
+            ts.push([pb3[0] - rpa[0], pb3[1] - rpa[1], pb3[2] - rpa[2]]);
+        }
+        if ts.is_empty() {
+            return None;
+        }
+        let mut each = [Vec::new(), Vec::new(), Vec::new()];
+        for t in &ts {
+            for c in 0..3 {
+                each[c].push(t[c]);
+            }
+        }
+        let mut out = [0.0f64; 3];
+        for c in 0..3 {
+            each[c].sort_by(f64::total_cmp);
+            out[c] = each[c][each[c].len() / 2];
+        }
+        Some(out)
+    };
+
+    // Spanning tree over the supported edges (BFS from view 0).
+    let mut adj: Vec<Vec<(usize, usize, bool)>> = vec![Vec::new(); count];
+    for (ei, edge) in edges.iter().enumerate() {
+        adj[edge.i].push((edge.j, ei, true));
+        adj[edge.j].push((edge.i, ei, false));
+    }
+    let mut parent: Vec<Option<(usize, usize, bool)>> = vec![None; count];
+    let mut seen = vec![false; count];
+    let mut order = vec![0usize];
+    seen[0] = true;
+    let mut queue = std::collections::VecDeque::from([0usize]);
+    while let Some(v) = queue.pop_front() {
+        for &(nb, ei, forward) in &adj[v] {
+            if !seen[nb] {
+                seen[nb] = true;
+                parent[nb] = Some((v, ei, forward));
+                order.push(nb);
+                queue.push_back(nb);
+            }
+        }
+    }
+    if let Some(missing) = seen.iter().position(|s| !*s) {
+        return Err(format!("certified graph does not reach view {missing}"));
+    }
+
+    // Place camera centres along the tree: c_v = c_from - R_v^T t_{from->v}.
+    let mut centres = vec![[0.0f64; 3]; count];
+    for &v in &order[1..] {
+        let (from, ei, forward) = *parent[v].as_ref().unwrap();
+        let edge = &edges[ei];
+        let t_ij = baseline(edge).ok_or_else(|| {
+            format!("{}->{}: no metric depth baseline", edge.i, edge.j)
+        })?;
+        let t_fv = if forward {
+            t_ij
+        } else {
+            let rt = mul_vec(transpose(edge.r), t_ij);
+            [-rt[0], -rt[1], -rt[2]]
+        };
+        let rv = mul_vec(transpose(abs[v]), t_fv);
+        centres[v] = [
+            centres[from][0] - rv[0],
+            centres[from][1] - rv[1],
+            centres[from][2] - rv[2],
+        ];
+    }
+    // Gauss-Seidel: let every edge, not just the tree, pull the centres.
+    let mut t_edge: Vec<Option<[f64; 3]>> = (0..edges.len()).map(|_| None).collect();
+    for (ei, edge) in edges.iter().enumerate() {
+        t_edge[ei] = baseline(edge);
+    }
+    for _ in 0..40 {
+        for (ei, edge) in edges.iter().enumerate() {
+            let Some(t_ij) = t_edge[ei] else { continue };
+            let rj = mul_vec(transpose(abs[edge.j]), t_ij);
+            let e = [
+                centres[edge.j][0] - centres[edge.i][0] + rj[0],
+                centres[edge.j][1] - centres[edge.i][1] + rj[1],
+                centres[edge.j][2] - centres[edge.i][2] + rj[2],
+            ];
+            for c in 0..3 {
+                centres[edge.i][c] += 0.35 * e[c];
+                centres[edge.j][c] -= 0.35 * e[c];
+            }
+        }
+    }
+    // Anchor the world at the first camera.
+    let anchor = centres[0];
+    for c in centres.iter_mut() {
+        for k in 0..3 {
+            c[k] -= anchor[k];
+        }
+    }
+
+    // Geometry from the same evidence: back-project the metric depth fields
+    // through the averaged poses. These are not a point cloud search -- they
+    // are the surface sampled by the depth field, so upright/gauge/primitives
+    // read one continuous record of the same world.
+    let frames_dir = depth_root.parent().map(|w| w.join("frames"));
+    let mut points: Vec<serde_json::Value> = Vec::new();
+    let per_view = 3000usize;
+    for index in 0..count {
+        let Some(depth) = depths[index].as_ref() else { continue };
+        let (dw, dh) = (depth.width, depth.height);
+        let stride = (((dw * dh) as f64 / per_view as f64).sqrt() as usize).max(2);
+        let frame = frames_dir
+            .as_ref()
+            .and_then(|dir| image::open(dir.join(&cameras_list[index].0)).ok())
+            .map(|img| img.to_rgb8());
+        let r = abs[index];
+        for v in (0..dh).step_by(stride) {
+            for u in (0..dw).step_by(stride) {
+                let Some(d) = sample_depth(depth, (u as f64 + 0.5) / dw as f64, (v as f64 + 0.5) / dh as f64) else {
+                    continue;
+                };
+                if d > DEPTH_CAP {
+                    continue;
+                }
+                let ray = [
+                    (u as f64 + 0.5 - cx) / fx,
+                    (v as f64 + 0.5 - cy) / fy,
+                    1.0,
+                ];
+                let scale = depth_gauge * d as f64;
+                let cam = [scale * ray[0], scale * ray[1], scale * ray[2]];
+                let rt = mul_vec(transpose(r), cam);
+                let xyz = [rt[0] + centres[index][0], rt[1] + centres[index][1], rt[2] + centres[index][2]];
+                let rgb = frame
+                    .as_ref()
+                    .map(|img| {
+                        let (fw, fh) = img.dimensions();
+                        let px = ((u as f64 / dw as f64) * fw as f64) as u32;
+                        let py = ((v as f64 / dh as f64) * fh as f64) as u32;
+                        let p = img.get_pixel(px.min(fw - 1), py.min(fh - 1)).0;
+                        [p[0], p[1], p[2]]
+                    })
+                    .unwrap_or([128, 128, 128]);
+                points.push(serde_json::json!({
+                    "xyz": xyz,
+                    "rgb": rgb,
+                    "covariance": null,
+                    "observations": [{
+                        "camera": cameras_list[index].0,
+                        "uv": [u as f64, v as f64],
+                    }],
+                    "reprojection_error": null,
+                    "provenance": "observed",
+                }));
+            }
+        }
+    }
+    println!("evidence points: {} back-projected from the depth fields", points.len());
+
+    let quaternion = |m: Mat3| -> [f64; 4] {
+        let trace = m[0][0] + m[1][1] + m[2][2];
+        if trace > 0.0 {
+            let s = (trace + 1.0).sqrt() * 2.0;
+            [0.25 * s, (m[2][1] - m[1][2]) / s, (m[0][2] - m[2][0]) / s, (m[1][0] - m[0][1]) / s]
+        } else if m[0][0] > m[1][1] && m[0][0] > m[2][2] {
+            let s = (1.0 + m[0][0] - m[1][1] - m[2][2]).sqrt() * 2.0;
+            [(m[2][1] - m[1][2]) / s, 0.25 * s, (m[0][1] + m[1][0]) / s, (m[0][2] + m[2][0]) / s]
+        } else if m[1][1] > m[2][2] {
+            let s = (1.0 + m[1][1] - m[0][0] - m[2][2]).sqrt() * 2.0;
+            [(m[0][2] - m[2][0]) / s, (m[0][1] + m[1][0]) / s, 0.25 * s, (m[1][2] + m[2][1]) / s]
+        } else {
+            let s = (1.0 + m[2][2] - m[0][0] - m[1][1]).sqrt() * 2.0;
+            [(m[1][0] - m[0][1]) / s, (m[0][2] + m[2][0]) / s, (m[1][2] + m[2][1]) / s, 0.25 * s]
+        }
+    };
+    // Held-out views: the evidence contract requires both splits, and the
+    // last views are the natural holdout for a forward capture.
+    let holdout_from = count.saturating_sub(4);
+    let cameras: Vec<serde_json::Value> = (0..count)
+        .map(|index| serde_json::json!({
+            "name": cameras_list[index].0,
+            "split": if index >= holdout_from { "holdout" } else { "fit" },
+            "center": centres[index],
+            "quaternion": quaternion(abs[index]),
+            "covariance": null,
+            "provenance": "observed",
+        }))
+        .collect();
+    // Oracle agreement is a report, never a gate input.
+    if !no_oracle {
+        let mut sum = 0.0f64;
+        let mut worst = 0.0f64;
+        for index in 1..count {
+            let r_or = compose(cameras_list[index].1.rotation, transpose(cameras_list[0].1.rotation));
+            let err = rotation_error(abs[index], r_or);
+            sum += err;
+            worst = worst.max(err);
+        }
+        println!(
+            "export rotors vs oracle: mean {:.2} deg, worst {:.2} deg over {} views",
+            sum / (count - 1).max(1) as f64,
+            worst,
+            count
+        );
+        let mut span = 0.0f64;
+        for index in 0..count.saturating_sub(1) {
+            let d = [
+                centres[index + 1][0] - centres[index][0],
+                centres[index + 1][1] - centres[index][1],
+                centres[index + 1][2] - centres[index][2],
+            ];
+            span += (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        }
+        println!("export path length: {span:.2} m over {count} views");
+    }
+    let evidence = serde_json::json!({
+        "schema": "ecrs/evidence/1",
+        "source": "rheo-solver",
+        "window": format!("{}..{}", cameras_list[0].0, cameras_list[count - 1].0),
+        "intrinsics": {
+            "width": (w as f64 / scale_used).round() as u32,
+            "height": (h as f64 / scale_used).round() as u32,
+            "fx": fx / scale_used,
+            "fy": fy / scale_used,
+            "cx": cx / scale_used,
+            "cy": cy / scale_used,
+        },
+        "gauge": { "scale_m_per_unit": 1.0, "camera_height_m": 1.6 },
+        "cameras": cameras,
+        "points": points,
+        "solver": { "name": "rheo-solver", "mode": "cycle-certified-tree", "oracle": !no_oracle },
+    });
+    std::fs::write(path, serde_json::to_string_pretty(&evidence).map_err(|e| format!("{e}"))?)
+        .map_err(|e| format!("{path}: {e}"))?;
+    println!("write-evidence: {path} ({} cameras, certified tree, metric baselines)", count);
+    Ok(())
+}
+
 fn main() -> Result<(), String> {
     let mut work = PathBuf::new();
     let mut chain_len = 20usize;
@@ -289,12 +603,6 @@ fn main() -> Result<(), String> {
         // main chain is untouched.
         let gate = Gate { min_inliers: 120, min_ratio: 0.15 };
         let threshold = threshold_px / fx;
-        struct Est {
-            r: Mat3,
-            inliers: usize,
-            matches: usize,
-            cheirality: f64,
-        }
         // One estimator for any view pair (consecutive or skip-2).
         let estimate = |a: usize, b: usize| -> Option<Est> {
             let (w, h) = frame_size;
@@ -351,6 +659,9 @@ fn main() -> Result<(), String> {
                     inliers: result.count,
                     matches: pa.len(),
                     cheirality,
+                    pa: pa.clone(),
+                    pb: pb.clone(),
+                    mask: result.inliers.clone(),
                 }
             })
         };
@@ -388,6 +699,7 @@ fn main() -> Result<(), String> {
         // two consecutive edges. The cycle residual is a chain-of-edges test -
         // it never uses a direct 0->N estimate, so it can certify a component
         // whose endpoints do not see each other.
+        let mut cycles_certified = false;
         {
             let mut residuals: Vec<f64> = Vec::new();
             for index in 0..estimates.len().saturating_sub(1) {
@@ -415,6 +727,7 @@ fn main() -> Result<(), String> {
                     p90,
                     if p90 <= 3.0 { "CERTIFIED" } else { "REFUSED (p90 > 3 deg)" }
                 );
+                cycles_certified = p90 <= 3.0;
             } else {
                 println!("cycle certification: fewer than 3 closed triangles (cannot certify)");
             }
@@ -426,24 +739,47 @@ fn main() -> Result<(), String> {
         // relaxed so each edge's measured relative rotor is best satisfied.
         // The endpoint closure is then tested against a direct estimate that
         // is NOT an edge of the average, so internal consistency cannot fake it.
-        struct Edge { i: usize, j: usize, r: Mat3, w: f64 }
         let mut edges: Vec<Edge> = Vec::new();
         for (index, est) in estimates.iter().enumerate() {
             if let Some(est) = est {
                 if gate.admit(est.inliers, est.matches) && est.cheirality >= 0.60 {
-                    edges.push(Edge { i: index, j: index + 1, r: est.r, w: est.cheirality });
+                    edges.push(Edge {
+                        i: index,
+                        j: index + 1,
+                        r: est.r,
+                        w: est.cheirality,
+                        pa: est.pa.clone(),
+                        pb: est.pb.clone(),
+                        mask: est.mask.clone(),
+                    });
                 }
             }
         }
         for (index, est) in skip2.iter().enumerate() {
             if let Some(est) = est {
                 if gate.admit(est.inliers, est.matches) && est.cheirality >= 0.60 {
-                    edges.push(Edge { i: index, j: index + 2, r: est.r, w: est.cheirality });
+                    edges.push(Edge {
+                        i: index,
+                        j: index + 2,
+                        r: est.r,
+                        w: est.cheirality,
+                        pa: est.pa.clone(),
+                        pb: est.pb.clone(),
+                        mask: est.mask.clone(),
+                    });
                 }
             }
         }
         for (i, j, est) in &longs {
-            edges.push(Edge { i: *i, j: *j, r: est.r, w: est.cheirality });
+            edges.push(Edge {
+                i: *i,
+                j: *j,
+                r: est.r,
+                w: est.cheirality,
+                pa: est.pa.clone(),
+                pb: est.pb.clone(),
+                mask: est.mask.clone(),
+            });
         }
         println!(
             "rotation-average: {} supported edges over {} views ({} consecutive, {} skip-2)",
@@ -550,6 +886,30 @@ fn main() -> Result<(), String> {
                     );
                 }
                 None => println!("rotation-average closure: no direct estimate (cannot certify)"),
+            }
+            // Export native evidence from the certified component, not the
+            // streaming chain: the averaged rotors plus depth-measured
+            // baselines over a spanning tree of the supported edges.
+            if let Some(path) = write_evidence.as_ref() {
+                if largest == count && cycles_certified {
+                    export_certified(
+                        path,
+                        &abs,
+                        &edges,
+                        &cameras_list,
+                        [fx, fy, cx, cy],
+                        frame_size,
+                        scale_used,
+                        &depth_dir.clone().unwrap_or_else(|| work.join("dp2_depth")),
+                        depth_gauge,
+                        no_oracle,
+                    )?;
+                } else {
+                    eprintln!(
+                        "write-evidence: certified component {largest}/{count}, cycles {}; refusing to export an uncertified world",
+                        if cycles_certified { "closed" } else { "open" }
+                    );
+                }
             }
         } else {
             println!("rotation-average: too few supported edges to average");
