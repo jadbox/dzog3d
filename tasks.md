@@ -41,7 +41,7 @@ played from another state.
 |---|---|---|---|
 | **A** | Recipe provenance: champion as a rebuildable artifact. | One command rebuilds byte-identically. | **DONE (record).** Tool found a replay bug (interpreter), fixed. |
 | **B1** | One support for look and touch: collision/nav from the same occupancy the density march reads. | Body traverses, contacts, passes an aperture, returns; surfaces agree. | **PASS on film-run** (1429 cells, 462 walkable, 28–47 m, 0.50 m clearance, 4 apertures; rays 3% inside). Q2 datum mismatch recorded. |
-| **B2** | **Observation operator**: one gauge for positions and orientations, then a material/light law. | Novel-view MAE against source frames the fit never saw; beats nearest-view reprojection. | **CONVENTION FIX — real win.** The appearance section stored positions in bundle world but orientations in the capture frame; `scripts/rewrite_appearance_poses.py` writes each view through `pose_of` into the renderer frame. Gate **33.55 → 22.42**; in-capture poses **5.7 / 9.7 / 6.0** (near-idempotent); out-of-capture **31.6 / 36.2 / 45.3** (honest novel mean ≈37.7 vs density 33.5). The novel face is still the frontier; the fit face is fixed. |
+| **B2** | **Observation operator**: one gauge for positions and orientations, then a material/light law. | Novel-view MAE against source frames the fit never saw; beats nearest-view reprojection. | **FILM-RUN: gauge fixed, novel still behind.** Aligned views + 48 depths: gate 33.55→22.42; in-capture 2.7/5.7/2.9 (bilinear blit); out-of-capture 31.6/36.2/45.3 (37.7 vs density 33.5). **Q2: WIN.** Aligned views + 26 depths: gate **26.93→9.74**; out-of-capture **21.4 / 15.3 / 19.1** (mean **18.6** vs 33.5). **Material/light: NEGATIVE** — albedo×shared-light is an identity under a fixed light; the mean-colour surfel surface is worse (out covered 38–65). |
 | **B3** | **Action groupoid, minimal**: infer the lawful action set (move/look/open) from support, apertures, observed actions. | From a held-out state, compose an action and predict the next observation; beat no-change. | Not started. First "understands the operation" gate. |
 | **D** | **Motor inference**: output an explicit program (PGA motors, planes, apertures, material classes, process laws, variation laws) with provenance; the field is its projection. | Compression (few motors, many views) + held-out re-unfolding; each motor pays rent by ablation. | Not started; the centre of gravity after B2/B3. |
 | **E** | Counterfactual and interactive: interventions unfold through the motors; user constraints as potentials. | Predictions beat no-change; every unobserved consequence labelled `Predicted`. | Not started. |
@@ -59,9 +59,15 @@ honest data point: the support composes, the appearance does not.
    body radius. Gate: 1429 support cells, 462 walkable, 28–47 m, 0.50 m
    clearance, 4 apertures, reached. Ray check: 3% inside, 4% near, median
    first-hit 5.71 m.
-3. **B1 Q2 — datum mismatch.** Seed base 0.03 vs density floor ~1.0/2.0;
-   60% of eye points inside after the eye-side fix. A bundle datum bug, not a
-   walk bug. Next: derive the density in the seed's own gauge and verify.
+3. **B1 Q2 — datum resolved: the seed base is a scaffold, the field floor is
+   the room.** Bottom-centre DP2 depth at the recorded cameras puts the floor
+   at **Y 1.02** (Y-up), eye **0.62**; the seed's largest plane (0.03) is the
+   outdoor base, not the corridor floor. Q2 is now packed with aligned views +
+   26 depths (`q2_aligned_dense.rheob`, meshpack champion) and gates **9.74**;
+   out-of-capture **18.6**. The walk uses the field datum via
+   `RHEO_WALK_FLOOR` and the measured eye law (capture median Y − floor). Path
+   edges still graze geometry (33% of eye rays <0.25 m); the render face is
+   the strong evidence (`out/709–710`).
 4. **B1 visuals — negative.** Walk frames 56–68 MAE against nearest source
    even with capture-follow; the density is a reconstruction surface, not a
    view-synthesis carrier. The champion render at a holdout pose remains the

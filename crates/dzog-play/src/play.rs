@@ -6111,8 +6111,19 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 // depth of a recorded view is a floor point. This settles the
                 // world's up and the capture's eye height together, with no
                 // convention assumed (the two bundles differ).
-                let mut floor_override: Option<(f32, f32)> = None;
-                let mut eye = 1.6f32;
+                // A measured datum may be supplied explicitly (the field's
+                // floor when the seed's plane is a scaffold base, not a room
+                // floor): RHEO_WALK_FLOOR="y,down" (+1 = floor at larger Y).
+                let mut floor_override: Option<(f32, f32)> = std::env::var("RHEO_WALK_FLOOR")
+                    .ok()
+                    .and_then(|v| {
+                        let p: Vec<f32> = v.split(',').filter_map(|x| x.parse().ok()).collect();
+                        (p.len() == 2).then(|| (p[0], p[1]))
+                    });
+                let mut eye = std::env::var("RHEO_WALK_EYE")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0.0f32);
                 if let Some(v) = observed_views
                     .iter()
                     .find(|v| v.depth_width > 0 && v.depth_height > 0)
@@ -6254,6 +6265,19 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 }
                 support.floor_y = floor_y;
                 support.down_y = down_y;
+                if eye <= 0.0 {
+                    let mut ys: Vec<f32> =
+                        observed_views.iter().map(|v| v.position[1]).collect();
+                    if !ys.is_empty() {
+                        ys.sort_by(f32::total_cmp);
+                        let median = ys[ys.len() / 2];
+                        eye = ((median - floor_y) * down_y).abs().clamp(0.3, 2.6);
+                    } else {
+                        eye = 1.6;
+                    }
+                    eprintln!("walk: measured eye {eye:.2} (capture median Y {:.2}, floor {floor_y:.2})",
+                        if ys.is_empty() { 0.0 } else { *ys.last().unwrap() });
+                }
                 eprintln!(
                     "walk: dims {:?} lo {:?} voxel {:.3} gain {:.2} cell {:.2} floor {:.2} down {:+.0}",
                     dims, lo, voxel, gain, cell, support.floor_y, support.down_y
