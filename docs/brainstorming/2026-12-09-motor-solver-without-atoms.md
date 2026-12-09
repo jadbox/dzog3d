@@ -1,0 +1,85 @@
+# The motor solver: ingest without atoms (2026-12-09)
+
+## Where the atomism is now
+
+The renderer is being de-pointed: appearance is the density march's surface
+crossing, textured by the footage (§6b.9). Ingest is not. Poses come from
+COLMAP, whose instrument is a set of 3-D points selected by SIFT and refined by
+bundle adjustment. That point set is not the world either; it is a *shadow* of
+the motors that carried the observer. The user's instruction is exact:
+
+> move away from COLMAP to our own feature engine of `rheo-solver` and
+> `rheo-algebra`; use COLMAP as an oracle until we do not need it.
+
+## What the ingest problem actually is
+
+One capture is a **groupoid of views**: view *i* and view *j* are related by a
+motor `M_ij` in PGA (a rotor and a translator). The world is the field that all
+the motors agree on; a track is an invariant of the motors (the same corpuscle
+seen through many projections). Nothing in that statement is a point cloud. A
+depth map is a *field section*, and a pose is a motor, not a position plus a
+point cloud.
+
+So the lawful solver is:
+
+1. **Observe invariants.** Dense/subpixel tracks between neighbouring views
+   (`rheo-track` flow already produces residual flow; COLMAP track residuals
+   already score a pose to 0.31 px). Tracks are the feature engine; they are
+   *correspondences*, not 3-D atoms.
+2. **Solve pair motors.** From normalized correspondences, the essential
+   relation gives the relative motor: an 8-point solve in the algebra
+   (rank-2 projection), RANSAC on the Sampson residual, decomposition by
+   cheirality. A first native probe measured **2.79° rotation error** at a
+   0.73-unit baseline (`scripts/motor_probe.py`); larger baselines fail on
+   sparse Harris features, not on the algebra.
+3. **Compose, then close.** Chain the pair motors along the capture (groupoid
+   composition). Drift is closed by the tracks that see the same surface twice
+   (loop tracks), with the residual energy as the loss; the gauge falls out of
+   the same composition (already measured: the appearance gauge is the bundle
+   scale × anchor).
+4. **Evolve the field, not a point cloud.** The support is the distribution the
+   transported depth sections agree on — the density field already in the
+   bundles. Triangulated points are never required to build it; the pair motor
+   transports a view's depth section into its neighbour, and occupancy
+   accumulates where the sections cross. This is the same splatless ontology as
+   §6b.9, one level up.
+5. **Score only through observer projections.** Every gate is a projection of
+   the field through a held-out motor (holdout MAE, novel gate, body rays).
+   The solver never scores its own parameter vector.
+
+## Energy as loss, anytime iterates
+
+The field evolution is already an incremental potential: the density
+normalisation `mu = (1-exp(-count/cref))/voxel` is the closed form of an
+occupancy energy, and the accepted rounds (cyberpunk 23.00 → 18.43 before the
+cap) are any-time iterates — every state is renderable, more iterations buy
+accuracy, none are invalid. That is the cloth-solver pattern the user points
+at, and it is the book's: one field on one support, evolved by whole-field
+transformations, scored through observer idempotents.
+
+The solver therefore never needs a globally converged point cloud before it can
+show a world. It needs:
+
+- a pair-motor estimate that is lawful at each step (measured, not assumed);
+- a residual energy that only has its minimum at the true motor (tracks:
+  measured); photometric/depth splat energies were already falsified for pose
+  identification, so they stay as appearance energies, never as motor losses;
+- a loop-closure pass that composes motors around every cycle.
+
+## Staged gates (each falsifiable)
+
+| Stage | Gate | Status |
+|---|---|---|
+| Native pair motor | rotation error < 3° at < 1 unit baseline, on ≥ 10 pairs | **first pair 2.79°; not yet across pairs** |
+| Native chain | chained poses reproduce the oracle pose to < 3° / < 5% baseline over 10 views | not started |
+| Native support | transported depth sections give a density whose body gate matches the COLMAP-built bundle (inside < 5%) | not started |
+| Replacement | novel gate and body walk within 10% of the COLMAP product on film-run, Q2, cyberpunk | not started |
+
+## Honest cost
+
+COLMAP wins on SIFT's invariance and incremental BA's global consistency. A
+native path needs (a) denser, subpixel tracks than the current 79-match Harris
+probe, (b) a robust chain with loop closure, and (c) the field build from
+transported sections. That is a multi-stage programme, not a flag. The right
+move is to keep COLMAP as the oracle and replace one stage at a time, each with
+its measured gate — which is what `scripts/motor_probe.py` begins.

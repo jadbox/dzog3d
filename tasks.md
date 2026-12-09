@@ -26,6 +26,15 @@ the solver is the breath between them — one loop, not three systems.
   67.02 median-flagged. Do not substitute.
 - **Plateau:** ~25 consecutive carrier/statistic variants measured neutral or
   negative. The remaining loss is capture- and support-side, not solver-side.
+- **Appearance (2026-12-09):** the splat warp is retired from the default path;
+  the density march's surface crossing is textured by the projected footage
+  (gauge **1.690** measured from the field; coverage 64% at gain −0.55, **84%**
+  at −0.35; `out/777`). The splat survives only behind `RHEO_WARP_SPLAT=1` as
+  the A/B control.
+- **Native motor (2026-12-09):** our own Harris+NCC correspondences and the
+  normalized 8-point motor recover a pair at **2.79°** rotation error (0.73-unit
+  baseline) against COLMAP as oracle; sparse features limit longer baselines.
+  Plan and staged gates: `docs/brainstorming/2026-12-09-motor-solver-without-atoms.md`.
 
 ## The plan — the revised route (2026-12-09, Data and the motor of the world)
 

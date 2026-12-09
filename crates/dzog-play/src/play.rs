@@ -1854,6 +1854,333 @@ fn fuse_light_field(
     }
 }
 
+/// Field-surface appearance: the density march gave one surface crossing per
+/// ray; the observed views give its radiance. Each crossing point is projected
+/// into the nearest views and the footage is sampled where that view's own
+/// measured depth agrees with the projected range (a visibility claim, not a
+/// search). Radiance is weighted by that agreement. Nothing is splatted: the
+/// surface is the field's, the light is the footage's, and every output pixel
+/// that met the field gets one continuous sample.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn project_field_observed(
+    rgba: &mut [u8],
+    width: usize,
+    height: usize,
+    hits: &[f32],
+    right: [f32; 3],
+    up: [f32; 3],
+    forward: [f32; 3],
+    camera: &rheo_dzog_render::room::RoomCamera,
+    views: &[ObservedView],
+) -> f32 {
+    if width < 2 || height < 2 || rgba.len() < width * height * 4 || hits.len() != width * height {
+        return 0.0;
+    }
+    let cross = |a: [f32; 3], b: [f32; 3]| {
+        [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    };
+    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let unit = |a: [f32; 3]| {
+        let n = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt().max(1e-9);
+        [a[0] / n, a[1] / n, a[2] / n]
+    };
+    // One frame per observed view that carries a measured depth field.
+    struct ViewFrame {
+        index: usize,
+        forward: [f32; 3],
+        right: [f32; 3],
+        up: [f32; 3],
+        focal: f32,
+        cx: f32,
+        cy: f32,
+        roll_sin: f32,
+        roll_cos: f32,
+        distance: f32,
+    }
+    let mut frames: Vec<ViewFrame> = views
+        .iter()
+        .enumerate()
+        .filter(|(_, view)| {
+            view.depth_width > 0
+                && view.depth_height > 0
+                && view.depth.len() == view.depth_width * view.depth_height
+        })
+        .map(|(index, view)| {
+            let forward_v = [
+                view.yaw.sin() * view.pitch.cos(),
+                view.pitch.sin(),
+                view.yaw.cos() * view.pitch.cos(),
+            ];
+            let right_v = unit(cross([0.0, 1.0, 0.0], forward_v));
+            let up_v = cross(right_v, forward_v);
+            let d = [
+                view.position[0] - camera.position[0],
+                view.position[1] - camera.position[1],
+                view.position[2] - camera.position[2],
+            ];
+            let (roll_sin, roll_cos) = view.roll.sin_cos();
+            ViewFrame {
+                index,
+                forward: forward_v,
+                right: right_v,
+                up: up_v,
+                focal: (view.height as f32 * 0.5)
+                    / (0.5 * view.fov_deg.to_radians()).tan().max(1e-6),
+                cx: view.width as f32 * 0.5,
+                cy: view.height as f32 * 0.5,
+                roll_sin,
+                roll_cos,
+                distance: dot(d, d),
+            }
+        })
+        .collect();
+    // The nearest views are the same surface seen recently; a distant view is
+    // a different face, not a second opinion.
+    frames.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+    let keep: usize = std::env::var("RHEO_FIELD_VIEWS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(3)
+        .clamp(1, 6);
+    frames.truncate(keep);
+    if frames.is_empty() {
+        return 0.0;
+    }
+    if std::env::var("RHEO_WARP_DEBUG").is_ok() {
+        let view = &views[frames[0].index];
+        let mut vals: Vec<f32> = view.depth.iter().copied().filter(|d| d.is_finite()).collect();
+        vals.sort_by(f32::total_cmp);
+        let at = |q: f32| vals.get(((vals.len().saturating_sub(1)) as f32 * q) as usize).copied().unwrap_or(0.0);
+        eprintln!(
+            "field appearance: view {} depth n {} p10 {:.2} p50 {:.2} p90 {:.2} in0.2-80 {:.3}, hit t p50 {:.2}",
+            view.name,
+            vals.len(),
+            at(0.1),
+            at(0.5),
+            at(0.9),
+            vals.iter().filter(|d| **d > 0.2 && **d < 80.0).count() as f32 / vals.len().max(1) as f32,
+            {
+                let mut h: Vec<f32> = hits.iter().copied().filter(|t| t.is_finite()).collect();
+                h.sort_by(f32::total_cmp);
+                h.get(h.len() / 2).copied().unwrap_or(f32::NAN)
+            },
+        );
+    }
+    let tan_half = (0.5 * camera.fov_deg.to_radians()).tan();
+    let aspect = width as f32 / height as f32;
+    // Measured appearance gauge: the observed depth field carries its own
+    // unit (a monocular metric prior), the pose/density world carries the
+    // bundle's. The relation is one scalar per world — read from the field
+    // itself as the median ratio of the depth the nearest view claims for a
+    // surface to the range at which the density crossing put it. Not a
+    // constant, and not a per-game guess: the footage measures it.
+    // One gauge per world: the depth field's unit against the pose world's.
+    // It is a property of the capture, so it is measured once (from the first
+    // frame with enough crossings) and then reused; a per-frame estimate
+    // drifts with the nearest view and ghosts the radiance.
+    static WORLD_GAUGE: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    let mut gauge = std::env::var("RHEO_FIELD_GAUGE")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .or_else(|| WORLD_GAUGE.get().copied())
+        .unwrap_or(0.0);
+    let mut ratios: Vec<f32> = Vec::new();
+    for frame in frames.iter() {
+        if gauge > 0.0 || ratios.len() > 4000 {
+            break;
+        }
+        let view = &views[frame.index];
+        let (dw, dh) = (view.depth_width, view.depth_height);
+        for y in (0..height).step_by(3) {
+            let gy = (1.0 - 2.0 * (y as f32 + 0.5) / height as f32) * tan_half;
+            for x in (0..width).step_by(3) {
+                let t = hits[y * width + x];
+                if !(t.is_finite() && t > 0.0 && t < 65000.0) {
+                    continue;
+                }
+                let gx = (2.0 * (x as f32 + 0.5) / width as f32 - 1.0) * tan_half * aspect;
+                let dir = unit([
+                    forward[0] + gx * right[0] + gy * up[0],
+                    forward[1] + gx * right[1] + gy * up[1],
+                    forward[2] + gx * right[2] + gy * up[2],
+                ]);
+                let point = [
+                    camera.position[0] + dir[0] * t,
+                    camera.position[1] + dir[1] * t,
+                    camera.position[2] + dir[2] * t,
+                ];
+                let off = [
+                    point[0] - view.position[0],
+                    point[1] - view.position[1],
+                    point[2] - view.position[2],
+                ];
+                let zc = dot(off, frame.forward);
+                if zc <= 0.1 {
+                    continue;
+                }
+                let su = frame.cx + frame.focal * dot(off, frame.right) / zc;
+                let sv = frame.cy - frame.focal * dot(off, frame.up) / zc;
+                if su < 1.0 || sv < 1.0 || su >= view.width as f32 - 2.0 || sv >= view.height as f32 - 2.0
+                {
+                    continue;
+                }
+                let dx = (su / view.width as f32 * dw as f32 - 0.5).clamp(0.0, dw as f32 - 1.001);
+                let dy = (sv / view.height as f32 * dh as f32 - 0.5).clamp(0.0, dh as f32 - 1.001);
+                let x0 = dx.floor() as usize;
+                let y0 = dy.floor() as usize;
+                let fx = dx - x0 as f32;
+                let fy = dy - y0 as f32;
+                let at_depth = |px: usize, py: usize| view.depth[py * dw + px];
+                let d_top = at_depth(x0, y0) * (1.0 - fx) + at_depth(x0 + 1, y0) * fx;
+                let d_bot = at_depth(x0, y0 + 1) * (1.0 - fx) + at_depth(x0 + 1, y0 + 1) * fx;
+                let d = d_top * (1.0 - fy) + d_bot * fy;
+                if d > 0.05 && d < 1000.0 {
+                    ratios.push(d / zc);
+                }
+            }
+        }
+    }
+    if gauge <= 0.0 && ratios.len() > 4000 {
+        ratios.sort_by(f32::total_cmp);
+        // ratio = depth units per world unit; its reciprocal is the
+        // world-scale applied to the depth field.
+        gauge = (1.0 / ratios[ratios.len() / 2]).clamp(0.2, 8.0);
+        let _ = WORLD_GAUGE.set(gauge);
+    }
+    if gauge <= 0.0 {
+        gauge = 1.0;
+    }
+    let mut filled = 0usize;
+    let mut finite_hits = 0usize;
+    let mut in_bounds = 0usize;
+    let mut depth_ok = 0usize;
+    let mut err_sum = 0.0f32;
+    let mut err_n = 0usize;
+    let mut ratios: Vec<f32> = Vec::new();
+    let skip_depth = std::env::var("RHEO_FIELD_NODEPTH").is_ok();
+    for y in 0..height {
+        let gy = (1.0 - 2.0 * (y as f32 + 0.5) / height as f32) * tan_half;
+        let row = y * width;
+        for x in 0..width {
+            let t = hits[row + x];
+            // 65504 is Rgba16Float's max normal and the march's miss marker.
+            if !(t.is_finite() && t > 0.0 && t < 65000.0) {
+                continue;
+            }
+            finite_hits += 1;
+            let gx = (2.0 * (x as f32 + 0.5) / width as f32 - 1.0) * tan_half * aspect;
+            let dir = unit([
+                forward[0] + gx * right[0] + gy * up[0],
+                forward[1] + gx * right[1] + gy * up[1],
+                forward[2] + gx * right[2] + gy * up[2],
+            ]);
+            let point = [
+                camera.position[0] + dir[0] * t,
+                camera.position[1] + dir[1] * t,
+                camera.position[2] + dir[2] * t,
+            ];
+            let mut weight_sum = 0.0f32;
+            let mut acc = [0.0f32; 3];
+            for frame in &frames {
+                let view = &views[frame.index];
+                let off = [
+                    point[0] - view.position[0],
+                    point[1] - view.position[1],
+                    point[2] - view.position[2],
+                ];
+                let zc = dot(off, frame.forward);
+                if zc <= 0.1 {
+                    continue;
+                }
+                let su = frame.cx + frame.focal * dot(off, frame.right) / zc;
+                let sv = frame.cy - frame.focal * dot(off, frame.up) / zc;
+                if su < 1.0 || sv < 1.0 || su >= view.width as f32 - 2.0 || sv >= view.height as f32 - 2.0
+                {
+                    continue;
+                }
+                in_bounds += 1;
+                // The view's measured depth vouches for the surface point.
+                let (dw, dh) = (view.depth_width, view.depth_height);
+                let dx = (su / view.width as f32 * dw as f32 - 0.5).clamp(0.0, dw as f32 - 1.001);
+                let dy = (sv / view.height as f32 * dh as f32 - 0.5).clamp(0.0, dh as f32 - 1.001);
+                let x0 = dx.floor() as usize;
+                let y0 = dy.floor() as usize;
+                let fx = dx - x0 as f32;
+                let fy = dy - y0 as f32;
+                let at_depth = |px: usize, py: usize| view.depth[py * dw + px];
+                let d_top = at_depth(x0, y0) * (1.0 - fx) + at_depth(x0 + 1, y0) * fx;
+                let d_bot = at_depth(x0, y0 + 1) * (1.0 - fx) + at_depth(x0 + 1, y0 + 1) * fx;
+                let d = d_top * (1.0 - fy) + d_bot * fy;
+                if !(d > 0.05) {
+                    continue;
+                }
+                let err = (d * gauge - zc).abs();
+                if std::env::var("RHEO_WARP_DEBUG").is_ok() {
+                    err_sum += err;
+                    err_n += 1;
+                    ratios.push(d / zc);
+                    if err_n <= 4 {
+                        eprintln!(
+                            "field sample: view {} su {:.1} sv {:.1} zc {:.2} d {:.2} err {:.2} point {:?}",
+                            view.name, su, sv, zc, d, err, point
+                        );
+                    }
+                }
+                if err > 0.12 + 0.03 * zc && !skip_depth {
+                    continue;
+                }
+                depth_ok += 1;
+                // The source image is rolled; the camera basis is unrolled.
+                let (u, v) = if view.roll.abs() < 1e-6 {
+                    (su, sv)
+                } else {
+                    let rx = su - frame.cx;
+                    let ry = sv - frame.cy;
+                    (
+                        frame.cx + frame.roll_cos * rx - frame.roll_sin * ry,
+                        frame.cy + frame.roll_sin * rx + frame.roll_cos * ry,
+                    )
+                };
+                let u = u.clamp(0.0, view.width as f32 - 1.001);
+                let v = v.clamp(0.0, view.height as f32 - 1.001);
+                let x0 = u.floor() as usize;
+                let y0 = v.floor() as usize;
+                let fx = u - x0 as f32;
+                let fy = v - y0 as f32;
+                let weight = 1.0 / ((0.02 + err * err * 4.0) * (0.25 + frame.distance));
+                for channel in 0..3 {
+                    let at = |px: usize, py: usize| view.rgba[(py * view.width + px) * 4 + channel] as f32;
+                    let top = at(x0, y0) * (1.0 - fx) + at(x0 + 1, y0) * fx;
+                    let bot = at(x0, y0 + 1) * (1.0 - fx) + at(x0 + 1, y0 + 1) * fx;
+                    acc[channel] += (top * (1.0 - fy) + bot * fy) * weight;
+                }
+                weight_sum += weight;
+            }
+            if weight_sum > 0.0 {
+                let target = (row + x) * 4;
+                for channel in 0..3 {
+                    rgba[target + channel] =
+                        (acc[channel] / weight_sum).round().clamp(0.0, 255.0) as u8;
+                }
+                rgba[target + 3] = 255;
+                filled += 1;
+            }
+        }
+    }
+    if std::env::var("RHEO_WARP_DEBUG").is_ok() {
+        eprintln!(
+            "field appearance stats (gauge {:.3}): hits {:.3}, in-bounds {:.3}, depth-ok {:.3}, err mean {:.3} (n {})",
+            gauge,
+            finite_hits as f32 / (width * height).max(1) as f32,
+            in_bounds as f32 / (width * height).max(1) as f32,
+            depth_ok as f32 / (width * height).max(1) as f32,
+            if err_n > 0 { err_sum / err_n as f32 } else { 0.0 },
+            err_n,
+        );
+    }
+    filled as f32 / (width * height).max(1) as f32
+}
+
 /// Novel-pose reprojection: the proxy is the depth instrument, the observed
 /// views are the radiance. For each output ray, intersect the proxy panels,
 /// project the hit point into the nearest observed view, and sample that view's
@@ -7264,6 +7591,10 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             }
         }
         let report = renderer.render(&device, &queue, &view, render_w, render_h, &scene)?;
+        // Field-surface appearance: the density march is the geometry (one
+        // surface crossing per ray); the footage is its radiance. Set when the
+        // observed views have textured the field's own face this frame.
+        let mut field_textured = false;
         if page_stats {
             eprintln!(
                 "page: frame {frame} pages {}r/{}p/{}s bricks_dropped {} dirty {} obs_stale {} obs_overflow {} mats_dropped {} tex {}ev",
@@ -7400,6 +7731,47 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         }
         drop(mapped);
         readback.unmap();
+        // The field's own surface, textured by the footage: every ray that met
+        // the density crossing gets its radiance projected from the observed
+        // views. This is the appearance law (surface from the field, light from
+        // the source views), not a point splat. RHEO_WARP_SPLAT=1 restores the
+        // old carrier for A/B measurement only.
+        if renderer.density_active()
+            && !observed_views.is_empty()
+            && std::env::var("RHEO_WARP_SPLAT").is_err()
+        {
+            if let Some((hit_w, hit_h, raw_hits)) = renderer.density_hits(&device, &queue) {
+                let centre = (ssaa / 2) as usize;
+                let mut hits = Vec::with_capacity((options.width * options.height) as usize);
+                for y in 0..options.height as usize {
+                    let row = (y * ssaa as usize + centre).min(hit_h as usize - 1);
+                    for x in 0..options.width as usize {
+                        let column = (x * ssaa as usize + centre).min(hit_w as usize - 1);
+                        hits.push(raw_hits[row * hit_w as usize + column]);
+                    }
+                }
+                let cam = &scene.camera;
+                let covered = project_field_observed(
+                    &mut rgba,
+                    options.width as usize,
+                    options.height as usize,
+                    &hits,
+                    cam.right(),
+                    [-cam.up()[0], -cam.up()[1], -cam.up()[2]],
+                    cam.forward(),
+                    cam,
+                    observed_views,
+                );
+                if std::env::var("RHEO_WARP_DEBUG").is_ok() {
+                    eprintln!(
+                        "field appearance: {:.3} of the marched surface textured from {} views",
+                        covered,
+                        observed_views.len()
+                    );
+                }
+                field_textured = true;
+            }
+        }
         if let Some(dc) = density_carrier.as_ref() {
             if frame >= warmup {
                 let cam = &scene.camera;
@@ -7565,7 +7937,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         let observed = observed_views
             .iter()
             .find(|view| view.matches(&scene.camera));
-        if observed.is_none() && !observed_views.is_empty() {
+        if observed.is_none() && !observed_views.is_empty() && !field_textured {
             reproject_observed(
                 &mut rgba,
                 options.width as usize,
@@ -7581,7 +7953,12 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             rotate_rgba(&mut rgba, options.width as usize, options.height as usize, roll);
         }
         if let Some(view) = observed {
-            view.blit(&mut rgba, options.width as usize, options.height as usize);
+            // The blit is the identity control (a recorded pose shows its own
+            // frame). RHEO_FIELD_AT_OBSERVED=1 removes it so the projection law
+            // itself can be scored at an observed pose.
+            if std::env::var("RHEO_FIELD_AT_OBSERVED").is_err() {
+                view.blit(&mut rgba, options.width as usize, options.height as usize);
+            }
         }
         // The observer's own appearance is screen-fixed, so it composites after
         // the world's roll and *on top of* the observed field: one is the

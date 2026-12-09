@@ -3802,6 +3802,51 @@ precedence (density wins where present) is correct until traced
 content is reconstruction-grade. Provenance is exact `Rgba32Uint`
 (was clamped 8-bit).
 
+#### 6b.9 Appearance is the field's surface, sampled by the footage — not a splat (2026-12-09)
+
+The observed-radiance path was a point splat: each dense-depth pixel became a
+surfel, splatted into the novel camera with an adaptive footprint. It filled the
+frame, but it is the Cartesian atomism the book refuses — and it looked like a
+point cloud, correctly. The law is the motto's duality, not a better splat:
+
+> **Geometry is the density march's first crossing (one hit per ray). Radiance is
+> the footage sampled at that crossing.** A view vouches for a surface point only
+> where its own measured depth agrees with the projected range. Nothing is stored
+> as a point, splatted, or rasterised; every output pixel that met the field gets
+> one continuous projective sample.
+
+This is a composite law, not a second renderer: the march already computes the
+hit distance per ray (surface mode writes it into alpha). The player reads that
+one texture, reconstructs the world crossing, projects it into the nearest
+observed views, and samples radiance there. Pixels whose crossing no view
+vouches for keep the field's own voxel colour — the inferred face stays labelled.
+
+**The depth field's unit is not the pose world's unit.** Measured on film-run:
+the observed dense depth (DepthPro2, metric) and the bundle's pose/density world
+differ by a gauge of **1.690** (median of `zc/d` over ~30k in-bounds crossings).
+Without it the depth test admits **0.7%** of samples; with it **1.28
+projections per pixel** (56% of candidates) pass, and **64%** of the marched
+surface is textured at gain −0.55. The gauge is a relation of the world, read
+from the field itself (the density crossing against the view's depth claim), not
+a constant and not derivable from the evidence scale alone: cyberpunk measures
+**0.676** to film-run's 1.690 on the same law. A COLMAP model is scale-free, so
+the bundle's gauge estimate and the monocular depth's metric prior meet at a
+different ratio in every capture; the field measures it, and one number per
+world is enough. That, not a shared constant, is why film-run and cyberpunk
+both texture coherently.
+
+**Scored at an observed pose** (the identity blit removed, so only the
+projection law runs): coverage **70.7%**, field-vs-source MAE **19.87** (p90
+57.0) at the measured gauge; forcing gauge 1.0 drops coverage to **1.4%** and
+MAE to **31.41** (p90 82.0). The gauge is not a tuning preference; it is the
+difference between the field's face and a scatter.
+
+**A hole is the threshold's shadow, not missing geometry.** The surface-cast
+threshold (`occ > −gain`) at −0.55 punches grazing-angle holes on the pavilion
+columns; at −0.35 the same support textures **84%** of the marched surface and
+the columns and path read continuously (`out/777`). The threshold is an
+occupancy relation (the field's own blur radius), not a display knob.
+
 ---
 
 ## One surface, and a join is a relation of identity

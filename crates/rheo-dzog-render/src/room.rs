@@ -9201,6 +9201,88 @@ impl RoomRenderer {
         self.density_cells.is_some()
     }
 
+    /// The density march's per-pixel surface crossing: alpha is the hit
+    /// distance in metres in surface mode (65504 = miss). The player textures
+    /// this surface with the observed views, so the geometry stays the field
+    /// and the radiance stays the footage — no point is splatted.
+    pub fn density_hits(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Option<(u32, u32, Vec<f32>)> {
+        let (texture, _, (width, height)) = self.density_tex.as_ref()?;
+        let bytes_per_row = (width * 8).div_ceil(256) * 256;
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("density hits readback"),
+            size: (bytes_per_row as u64) * (*height as u64),
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("density hits copy"),
+        });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(bytes_per_row),
+                    rows_per_image: Some(*height),
+                },
+            },
+            wgpu::Extent3d {
+                width: *width,
+                height: *height,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit(Some(encoder.finish()));
+        let slice = buffer.slice(..);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |result| {
+            let _ = sender.send(result);
+        });
+        device.poll(wgpu::PollType::wait_indefinitely()).ok()?;
+        receiver.recv().ok()?.ok()?;
+        let mapped = slice.get_mapped_range().ok()?;
+        let mut hits = Vec::with_capacity((*width as usize) * (*height as usize));
+        for row in 0..*height as usize {
+            for column in 0..*width as usize {
+                let offset = row * bytes_per_row as usize + column * 8 + 6;
+                let bits = u16::from_le_bytes([mapped[offset], mapped[offset + 1]]);
+                hits.push(half_to_f32(bits));
+            }
+        }
+        if std::env::var("RHEO_DENSITY_HITS_DEBUG").is_ok() {
+            let sample = |index: usize| {
+                let offset = (index / *width as usize) * bytes_per_row as usize
+                    + (index % *width as usize) * 8;
+                let mut channel = [0f32; 4];
+                for c in 0..4 {
+                    let bits = u16::from_le_bytes([mapped[offset + 2 * c], mapped[offset + 2 * c + 1]]);
+                    channel[c] = half_to_f32(bits);
+                }
+                channel
+            };
+            let mid = (*height as usize / 2) * *width as usize + *width as usize / 2;
+            eprintln!(
+                "density hits debug: {}x{} first {:?} mid {:?} last {:?}",
+                width,
+                height,
+                sample(0),
+                sample(mid),
+                sample((*width as usize) * (*height as usize) - 1)
+            );
+        }
+        Some((*width, *height, hits))
+    }
+
     pub fn set_density_grid(
         &mut self,
         device: &wgpu::Device,
@@ -13920,7 +14002,8 @@ impl RoomRenderer {
                     dimension: wgpu::TextureDimension::D2,
                     format: wgpu::TextureFormat::Rgba16Float,
                     usage: wgpu::TextureUsages::STORAGE_BINDING
-                        | wgpu::TextureUsages::TEXTURE_BINDING,
+                        | wgpu::TextureUsages::TEXTURE_BINDING
+                        | wgpu::TextureUsages::COPY_SRC,
                     view_formats: &[],
                 });
                 let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
@@ -17584,4 +17667,19 @@ mod shadow_slot_tests {
             "the two shadows must be distinct"
         );
     }
+}
+
+/// IEEE 754 binary16 -> f32 (the density texture is Rgba16Float).
+fn half_to_f32(bits: u16) -> f32 {
+    let sign = (bits >> 15) & 1;
+    let exponent = (bits >> 10) & 0x1f;
+    let mantissa = bits & 0x3ff;
+    let value = if exponent == 0 {
+        (mantissa as f32) * 2f32.powi(-24)
+    } else if exponent == 31 {
+        if mantissa == 0 { f32::INFINITY } else { f32::NAN }
+    } else {
+        (1.0 + mantissa as f32 / 1024.0) * 2f32.powi(exponent as i32 - 15)
+    };
+    if sign == 1 { -value } else { value }
 }

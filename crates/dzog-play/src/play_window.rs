@@ -903,11 +903,34 @@ impl WindowState {
                     let view = &self.observed.views[vi];
                     view.blit(&mut rgba, w as usize, h as usize);
                 } else if !self.observed.views.is_empty() {
-                    let _ = crate::play::reproject_observed(
-                        &mut rgba, w as usize, h as usize,
-                        &self.observed.panels, &cam, &self.observed.views,
-                        &self.observed.surfels, self.observed.cell,
-                    );
+                    // Field-surface appearance: the density march's crossing
+                    // is the geometry, the footage is its radiance. The splat
+                    // warp is the fallback only when no field is carried.
+                    let mut textured = false;
+                    if self.renderer.density_active()
+                        && std::env::var("RHEO_WARP_SPLAT").is_err()
+                    {
+                        if let Some((hit_w, hit_h, hits)) =
+                            self.renderer.density_hits(&self.device, &self.queue)
+                        {
+                            if hit_w == w && hit_h == h {
+                                let covered = crate::play::project_field_observed(
+                                    &mut rgba, w as usize, h as usize, &hits,
+                                    cam.right(),
+                                    [-cam.up()[0], -cam.up()[1], -cam.up()[2]],
+                                    cam.forward(), &cam, &self.observed.views,
+                                );
+                                textured = covered > 0.0;
+                            }
+                        }
+                    }
+                    if !textured {
+                        let _ = crate::play::reproject_observed(
+                            &mut rgba, w as usize, h as usize,
+                            &self.observed.panels, &cam, &self.observed.views,
+                            &self.observed.surfels, self.observed.cell,
+                        );
+                    }
                 }
                 if bgra {
                     for px in rgba.chunks_exact_mut(4) { px.swap(0, 2); }
