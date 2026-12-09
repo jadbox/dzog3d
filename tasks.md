@@ -107,11 +107,15 @@ honest data point: the support composes, the appearance does not.
 
 ## Open work
 
-- [ ] **10.21 3D general case (next, after the source probe).** Cyberpunk walk
-  primary + Doom 44-54 s playability/aperture control: full dzog-gen chain,
-  relIQR < 0.35, all-views appearance + depths, novel coverage gate. Locks the
-  perspective/volume case before any 2D profile. Source assessment:
-  `2026-12-09-source-selection.md`.
+- [x] **10.21 3D general case — PASS on cyberpunk walk.** `cyberpunk_walk_raw`
+  20 s: **relIQR 0.274**, 175 registered views, fuse 1.74M surfels (proxy
+  23.84), energy evolution 2 rounds (23.00→18.43), density 0.138 m, 169-view
+  product (6 gate picks excluded) **gate 7.59** (per-pose 6.8/7.0/9.2/8.0/7.1/
+  7.4), all six truly novel. Best novel result yet and a new modern-game
+  family; renders `out/716-717`. Doom 44-54 s control: the 10 s/6 fps window
+  failed COLMAP (no initial pair); the audited window needs its original
+  extraction (60 frames at 10 fps), recorded as the control re-run.
+  Source assessment: `2026-12-09-source-selection.md`.
 - [ ] **10.22 Isometric / 2.5D profile (after 10.21).** A different projection,
   not a smaller one: near-orthographic/affine camera, ground-plane prior,
   sprite/actor separation with provenance, 2D navigation, map-coverage gate.
@@ -234,7 +238,15 @@ record-path march (9.09–9.35); product-path unification is 10.11 below.
   Python march vs GPU march same grid/pose, pixel-diff near zero),
   then composite via separate tiny module only (never room.wgsl).
   Deferred-shading of density is future work; merged path first.
-- [ ] **10.12 River recapture (BLOCKED on user footage).** `scripts/river_chain.sh`
+- [ ] **10.12 River recapture (BLOCKED on user footage).** New finding: the
+  2–18 s window of the existing clip at 6 fps has depth-agreement **relIQR
+  0.294** (passes the 0.35 bar; the full-clip 1.173 was misleading), and the
+  full chain builds an idempotent 90-view product (in-sample gate 0.54). But
+  the honest 84-view novel gate is **102.61**, worse than the old 72.88
+  champion: the one-way drone has depth agreement but not angular coverage.
+  Capture acceptance must therefore include angular diversity/overlap, not
+  only relIQR. The recapture spec stands (sway ±1 m @~0.2 Hz, ≥2 back-and-forth
+  passes). `scripts/river_chain.sh`
   is the one-command delivery path: dzog-gen --dense with the relIQR<0.35 guard →
   DP2 depths → fuse → export → energy evolution → field_state → density →
   all-views appearance + depths → gate. Dry-run verified; it refuses the old
