@@ -307,6 +307,7 @@ struct WindowState {
     /// with the headless walk. None falls back to the seed actor.
     support: Option<(crate::nav::FieldSupport, f32)>,
     observed: crate::play::ObservedField,
+    started: std::time::Instant,
     interactables: Vec<Interactable>,
     interactions: u32,
     bot: Option<SessionBot>,
@@ -508,6 +509,7 @@ impl WindowState {
             actor: actor_init,
             support,
             observed,
+            started: std::time::Instant::now(),
             interactables: if options.mission {
                 Interactable::spawn_mission(
                     authored,
@@ -670,6 +672,37 @@ impl WindowState {
             self.keys.forward = true;
             self.scene.camera.yaw += 0.0008;
             self.mouse_turn += 0.0012;
+        }
+        // Scripted WASD (same Keys path as physical input): comma segments
+        // key:seconds starting at t=8s (after load), e.g. "w:6,a:2,d:4,s:2".
+        // Synthetic OS keys cannot reach a native Wayland window here (no
+        // virtual-keyboard protocol), so the schedule drives Keys directly.
+        if let Ok(spec) = std::env::var("RHEO_WASD_SCRIPT") {
+            let t = self.started.elapsed().as_secs_f32();
+            let mut acc = 8.0f32;
+            self.keys.forward = false;
+            self.keys.back = false;
+            self.keys.left = false;
+            self.keys.right = false;
+            self.keys.yaw_left = false;
+            self.keys.yaw_right = false;
+            for seg in spec.split(',') {
+                let Some((k, dur)) = seg.split_once(':') else { continue };
+                let Some(dur) = dur.trim().parse::<f32>().ok() else { continue };
+                if t >= acc && t < acc + dur {
+                    match k.trim() {
+                        "w" => self.keys.forward = true,
+                        "s" => self.keys.back = true,
+                        "a" => self.keys.left = true,
+                        "d" => self.keys.right = true,
+                        "q" => self.keys.yaw_left = true,
+                        "e" => self.keys.yaw_right = true,
+                        _ => {}
+                    }
+                    break;
+                }
+                acc += dur;
+            }
         }
         let forward = [
             self.scene.camera.yaw.sin(),
