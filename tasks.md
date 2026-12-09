@@ -674,3 +674,9 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   out/874. Q2's +1 cm failure is observational: its own evidence+depth
   co-register at 16% (median 51%), i.e. its frames are not a continuous
   observation. Hand-play remains user-only.
+- **Novel-excursion radius (2026-12-09):** the clean native world is coherent at
+  +0.1 m along the path, but a true 4-frame interior gap (~10 cm) gives MAE 47.1
+  / NCC 0.48 and the tail (0.1-0.4 m past the span) gives 46-70. So the field
+  interpolates within a few cm of an observation and does not bridge 10 cm. The
+  appearance witness radius and the 0.119 m density voxel are the limiter.
+  Evidence out/877-879.
