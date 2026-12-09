@@ -628,3 +628,9 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   61,816 points, rotors vs oracle mean 0.58 deg; bundle out/854 in 18 s;
   registered-pose MAE 3.07 vs source; walk out/856. Native gauge stays 1.0
   (measured); the observer-height law is the scale-free fallback.
+- **Plane window path (2026-12-09):** `plane_window.rs` presents a plane bundle
+  as one texture + one camera; W/A/S/D move the observer, the pose clamps to
+  the observed extent. `--window` routes plane bundles there (no refusal).
+  Shot path uses an offscreen target, so an occluded window still renders.
+  Verified: shot vs mosaic crop correlation 0.999 (out/858-860). Keys are wired;
+  hand-play remains user-only.

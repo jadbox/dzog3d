@@ -191,11 +191,9 @@ pub fn run(options: &PlayOptions) -> Result<(), String> {
             return Ok(());
         }
         if options.window {
-            return Err(
-                "plane world: the interactive window path is not implemented yet; \
-                 use --poses with --record/--record-video (free-roam by camera translation)"
-                    .into(),
-            );
+            // The plane window is the same camera-translation motor, presented
+            // interactively: one texture, one camera, keys move the observer.
+            return crate::plane_window::run(options, &mosaic, world_w, world_h);
         }
         let record_dir = options.record.clone().or_else(|| {
             options.record_video.as_ref().map(|video| {

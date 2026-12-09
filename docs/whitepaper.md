@@ -4045,3 +4045,31 @@ last views as holdout. Measured on film-run: exported rotors agree with the
 oracle at **mean 0.58°, worst 1.06°** over 20 views; the native bundle renders
 its registered poses at **MAE 3.07** against the source frames (miss search
 off), and the full bundle assembles in **18 s**.
+
+#### 6b.11 A plane world is a camera over a field (2026-12-09)
+
+A top-down scroller contains no volume to reconstruct. Its motion is a camera
+translating over a plane, so SfM is the wrong instrument (no parallax) and a
+volume would be invented. The field law is the same one the 3D path obeys:
+
+> **The world is the agreement of its observations; the entities are the
+> residual.** Accumulate every observed frame into the plane and take the
+> per-pixel median. Background is what all views agree on; moving sprites are
+> what no two views agree on, so the median leaves them out. A bounded ring of
+> the last *N* observations keeps memory flat for long clips, and the median of
+> that ring is the local field.
+
+Free-roam is then camera translation, not reprojection: novel positions are
+bilinear samples of the plane, clamped to the observed extent. Unobserved
+margins stay black — the field's silence is shown, not filled. The bundle
+carries `plane/mosaic` (the accumulated plane) and `scene/plane` (extent and
+motor), so the main player and a dedicated window both read one world through
+the ordinary pose interface.
+
+Measured on Raptor (the only ingestable 2D source in the corpus, 24-view native
+span): scroll **4.92 px/frame**, world **348×2033 px**, coverage **93.9%**,
+**34 observations/pixel**, residual **6.21 grey levels**. The window samples the
+same plane as headless play: its shot and the mosaic crop agree at **0.999**
+per-channel correlation with identical channel means. A shot is rendered into
+an offscreen target of the same format, so an occluded window still produces
+the same pixels the interactive path draws.
