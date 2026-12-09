@@ -1854,6 +1854,55 @@ fn fuse_light_field(
     }
 }
 
+
+/// Bilinear depth at a view pixel; where the measurement is invalid, the field
+/// fills from its own neighbourhood (median of the nearest valid samples). A
+/// depth map is a field section, so its holes are the field's continuity, not
+/// an absence to be splatted over.
+fn sample_depth_field(view: &ObservedView, dx: f32, dy: f32) -> Option<f32> {
+    let (dw, dh) = (view.depth_width, view.depth_height);
+    if dw < 3 || dh < 3 {
+        return None;
+    }
+    let dx = dx.clamp(0.0, dw as f32 - 1.001);
+    let dy = dy.clamp(0.0, dh as f32 - 1.001);
+    let x0 = dx.floor() as usize;
+    let y0 = dy.floor() as usize;
+    let fx = dx - x0 as f32;
+    let fy = dy - y0 as f32;
+    let at = |px: usize, py: usize| view.depth[py * dw + px];
+    let top = at(x0, y0) * (1.0 - fx) + at(x0 + 1, y0) * fx;
+    let bot = at(x0, y0 + 1) * (1.0 - fx) + at(x0 + 1, y0 + 1) * fx;
+    let d = top * (1.0 - fy) + bot * fy;
+    if d.is_finite() && d > 0.05 && d < 1000.0 {
+        return Some(d);
+    }
+    let cx = dx.round() as i64;
+    let cy = dy.round() as i64;
+    let mut vals = [0.0f32; 25];
+    let mut count = 0usize;
+    for oy in -2i64..=2 {
+        for ox in -2i64..=2 {
+            let px = cx + ox;
+            let py = cy + oy;
+            if px < 0 || py < 0 || px >= dw as i64 || py >= dh as i64 {
+                continue;
+            }
+            let v = at(px as usize, py as usize);
+            if v.is_finite() && v > 0.05 && v < 1000.0 {
+                vals[count] = v;
+                count += 1;
+            }
+        }
+    }
+    if count == 0 {
+        return None;
+    }
+    let slice = &mut vals[..count];
+    slice.sort_by(f32::total_cmp);
+    Some(slice[count / 2])
+}
+
 /// Field-surface appearance: the density march gave one surface crossing per
 /// ray; the observed views give its radiance. Each crossing point is projected
 /// into the nearest views and the footage is sampled where that view's own
@@ -2026,31 +2075,62 @@ pub(crate) fn project_field_observed(
                 }
                 let dx = (su / view.width as f32 * dw as f32 - 0.5).clamp(0.0, dw as f32 - 1.001);
                 let dy = (sv / view.height as f32 * dh as f32 - 0.5).clamp(0.0, dh as f32 - 1.001);
-                let x0 = dx.floor() as usize;
-                let y0 = dy.floor() as usize;
-                let fx = dx - x0 as f32;
-                let fy = dy - y0 as f32;
-                let at_depth = |px: usize, py: usize| view.depth[py * dw + px];
-                let d_top = at_depth(x0, y0) * (1.0 - fx) + at_depth(x0 + 1, y0) * fx;
-                let d_bot = at_depth(x0, y0 + 1) * (1.0 - fx) + at_depth(x0 + 1, y0 + 1) * fx;
-                let d = d_top * (1.0 - fy) + d_bot * fy;
-                if d > 0.05 && d < 1000.0 {
+                if let Some(d) = sample_depth_field(view, dx, dy) {
                     ratios.push(d / zc);
                 }
             }
         }
     }
     if gauge <= 0.0 && ratios.len() > 4000 {
-        ratios.sort_by(f32::total_cmp);
-        // ratio = depth units per world unit; its reciprocal is the
-        // world-scale applied to the depth field.
-        gauge = (1.0 / ratios[ratios.len() / 2]).clamp(0.2, 8.0);
+        // The clean surface is a *mode*, not a median. An occluder only ever
+        // lies nearer than the crossing, so it skews the distribution but does
+        // not move its peak; log-distance bins keep the mode scale-free.
+        const LOW: f32 = 0.15;
+        const HIGH: f32 = 6.0;
+        const BINS: usize = 96;
+        let at = |index: usize| LOW * (HIGH / LOW).powf(index as f32 / (BINS - 1) as f32);
+        let mut bins = [0usize; BINS];
+        for &ratio in &ratios {
+            if ratio > LOW && ratio < HIGH {
+                let t = (ratio / LOW).ln() / (HIGH / LOW).ln();
+                bins[((t * (BINS - 1) as f32) as usize).min(BINS - 1)] += 1;
+            }
+        }
+        let mut peak = 1usize;
+        let mut best = 0usize;
+        for index in 1..BINS - 1 {
+            let count = bins[index - 1] + 2 * bins[index] + bins[index + 1];
+            if count > best {
+                best = count;
+                peak = index;
+            }
+        }
+        // Refine inside the peak's neighbourhood with the mean of its ratios.
+        let (lo, hi) = (at(peak.saturating_sub(1)), at((peak + 1).min(BINS - 1)));
+        let mut sum = 0.0f32;
+        let mut count = 0usize;
+        for &ratio in &ratios {
+            if ratio >= lo && ratio <= hi {
+                sum += ratio;
+                count += 1;
+            }
+        }
+        let ratio = if count > 0 { sum / count as f32 } else { at(peak) };
+        gauge = (1.0 / ratio).clamp(0.2, 8.0);
         let _ = WORLD_GAUGE.set(gauge);
+        if std::env::var("RHEO_WARP_DEBUG").is_ok() {
+            eprintln!(
+                "field gauge: mode bin {peak} ratio {ratio:.3} from {count} of {} samples -> gauge {gauge:.3}",
+                ratios.len()
+            );
+        }
     }
     if gauge <= 0.0 {
         gauge = 1.0;
     }
+    let inverse_views = std::env::var("RHEO_FIELD_NOINVERSE").is_err();
     let mut filled = 0usize;
+    let mut inverse_filled = 0usize;
     let mut finite_hits = 0usize;
     let mut in_bounds = 0usize;
     let mut depth_ok = 0usize;
@@ -2058,6 +2138,7 @@ pub(crate) fn project_field_observed(
     let mut err_n = 0usize;
     let mut ratios: Vec<f32> = Vec::new();
     let skip_depth = std::env::var("RHEO_FIELD_NODEPTH").is_ok();
+    let debug = std::env::var("RHEO_WARP_DEBUG").is_ok();
     for y in 0..height {
         let gy = (1.0 - 2.0 * (y as f32 + 0.5) / height as f32) * tan_half;
         let row = y * width;
@@ -2081,6 +2162,107 @@ pub(crate) fn project_field_observed(
             ];
             let mut weight_sum = 0.0f32;
             let mut acc = [0.0f32; 3];
+            // (A) Inverse warp on the observed depth fields. A depth map is a
+            // field section, so solving the output ray against it (fixed
+            // point) is a projection of the surface, not a splat of points: no
+            // gap, no dot, and no grazing-angle voxel aliasing. The nearest
+            // converged surface wins outright (visibility, no blending).
+            let mut nearest_t = f32::INFINITY;
+            for frame in frames.iter().take(if inverse_views { 2 } else { 0 }) {
+                let view = &views[frame.index];
+                let (dw, dh) = (view.depth_width, view.depth_height);
+                let mut trace = if t.is_finite() { t } else { frame.distance.sqrt() + 1.0 };
+                let mut landed: Option<(f32, f32, f32)> = None;
+                for _ in 0..4 {
+                    let p = [
+                        camera.position[0] + dir[0] * trace,
+                        camera.position[1] + dir[1] * trace,
+                        camera.position[2] + dir[2] * trace,
+                    ];
+                    let off = [
+                        p[0] - view.position[0],
+                        p[1] - view.position[1],
+                        p[2] - view.position[2],
+                    ];
+                    let zc = dot(off, frame.forward);
+                    if zc <= 0.05 {
+                        break;
+                    }
+                    let su = frame.cx + frame.focal * dot(off, frame.right) / zc;
+                    let sv = frame.cy - frame.focal * dot(off, frame.up) / zc;
+                    if su < 1.0
+                        || sv < 1.0
+                        || su >= view.width as f32 - 2.0
+                        || sv >= view.height as f32 - 2.0
+                    {
+                        break;
+                    }
+                    let dx = (su / view.width as f32 * dw as f32 - 0.5).clamp(0.0, dw as f32 - 1.001);
+                    let dy = (sv / view.height as f32 * dh as f32 - 0.5).clamp(0.0, dh as f32 - 1.001);
+                    let Some(d) = sample_depth_field(view, dx, dy) else { break };
+                    let world = d * gauge;
+                    let px = (su - frame.cx) / frame.focal;
+                    let py = -(sv - frame.cy) / frame.focal;
+                    let q = [
+                        view.position[0]
+                            + world * (frame.right[0] * px + frame.up[0] * py + frame.forward[0]),
+                        view.position[1]
+                            + world * (frame.right[1] * px + frame.up[1] * py + frame.forward[1]),
+                        view.position[2]
+                            + world * (frame.right[2] * px + frame.up[2] * py + frame.forward[2]),
+                    ];
+                    let t_next = dot(
+                        [q[0] - camera.position[0], q[1] - camera.position[1], q[2] - camera.position[2]],
+                        dir,
+                    );
+                    if t_next <= 0.05 {
+                        break;
+                    }
+                    let residual = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+                    let miss = dot(residual, residual).sqrt();
+                    if miss < 0.01 + 0.01 * world && (t_next - trace).abs() < 0.02 + 0.02 * world {
+                        landed = Some((t_next, su, sv));
+                        break;
+                    }
+                    trace = t_next;
+                }
+                let Some((landed_t, su, sv)) = landed else { continue };
+                if landed_t >= nearest_t {
+                    continue;
+                }
+                // The nearest view that saw the surface owns the pixel; a
+                // farther view cannot reveal a nearer face without parallax,
+                // and blending two parallax faces is the ghost we removed.
+                let (u, v) = if view.roll.abs() < 1e-6 {
+                    (su, sv)
+                } else {
+                    let rx = su - frame.cx;
+                    let ry = sv - frame.cy;
+                    (
+                        frame.cx + frame.roll_cos * rx - frame.roll_sin * ry,
+                        frame.cy + frame.roll_sin * rx + frame.roll_cos * ry,
+                    )
+                };
+                let u = u.clamp(0.0, view.width as f32 - 1.001);
+                let v = v.clamp(0.0, view.height as f32 - 1.001);
+                let x0 = u.floor() as usize;
+                let y0 = v.floor() as usize;
+                let fx = u - x0 as f32;
+                let fy = v - y0 as f32;
+                for channel in 0..3 {
+                    let at = |px: usize, py: usize| view.rgba[(py * view.width + px) * 4 + channel] as f32;
+                    let top = at(x0, y0) * (1.0 - fx) + at(x0 + 1, y0) * fx;
+                    let bot = at(x0, y0 + 1) * (1.0 - fx) + at(x0 + 1, y0 + 1) * fx;
+                    acc[channel] = top * (1.0 - fy) + bot * fy;
+                }
+                weight_sum = 1.0;
+                inverse_filled += 1;
+                nearest_t = landed_t;
+                break;
+            }
+            // (B) Fallback: the density crossing, textured by the nearest
+            // views where their depth vouches for it.
+            if weight_sum == 0.0 {
             for frame in &frames {
                 let view = &views[frame.index];
                 let off = [
@@ -2103,22 +2285,11 @@ pub(crate) fn project_field_observed(
                 let (dw, dh) = (view.depth_width, view.depth_height);
                 let dx = (su / view.width as f32 * dw as f32 - 0.5).clamp(0.0, dw as f32 - 1.001);
                 let dy = (sv / view.height as f32 * dh as f32 - 0.5).clamp(0.0, dh as f32 - 1.001);
-                let x0 = dx.floor() as usize;
-                let y0 = dy.floor() as usize;
-                let fx = dx - x0 as f32;
-                let fy = dy - y0 as f32;
-                let at_depth = |px: usize, py: usize| view.depth[py * dw + px];
-                let d_top = at_depth(x0, y0) * (1.0 - fx) + at_depth(x0 + 1, y0) * fx;
-                let d_bot = at_depth(x0, y0 + 1) * (1.0 - fx) + at_depth(x0 + 1, y0 + 1) * fx;
-                let d = d_top * (1.0 - fy) + d_bot * fy;
-                if !(d > 0.05) {
-                    continue;
-                }
+                let Some(d) = sample_depth_field(view, dx, dy) else { continue };
                 let err = (d * gauge - zc).abs();
-                if std::env::var("RHEO_WARP_DEBUG").is_ok() {
+                if debug {
                     err_sum += err;
                     err_n += 1;
-                    ratios.push(d / zc);
                     if err_n <= 4 {
                         eprintln!(
                             "field sample: view {} su {:.1} sv {:.1} zc {:.2} d {:.2} err {:.2} point {:?}",
@@ -2156,6 +2327,7 @@ pub(crate) fn project_field_observed(
                 }
                 weight_sum += weight;
             }
+            }
             if weight_sum > 0.0 {
                 let target = (row + x) * 4;
                 for channel in 0..3 {
@@ -2169,8 +2341,9 @@ pub(crate) fn project_field_observed(
     }
     if std::env::var("RHEO_WARP_DEBUG").is_ok() {
         eprintln!(
-            "field appearance stats (gauge {:.3}): hits {:.3}, in-bounds {:.3}, depth-ok {:.3}, err mean {:.3} (n {})",
+            "field appearance stats (gauge {:.3}): inverse {:.3}, hits {:.3}, in-bounds {:.3}, depth-ok {:.3}, err mean {:.3} (n {})",
             gauge,
+            inverse_filled as f32 / (width * height).max(1) as f32,
             finite_hits as f32 / (width * height).max(1) as f32,
             in_bounds as f32 / (width * height).max(1) as f32,
             depth_ok as f32 / (width * height).max(1) as f32,

@@ -21,8 +21,8 @@ PAIRS = sys.argv[2:] or ["0001", "0003"]
 SCALE = 0.5          # frames are 1920x1080; work at 960x540
 PATCH = 9            # odd patch side
 SEARCH = 44          # +/- pixels in the second frame
-CORNER_MIN_DIST = 10
-MAX_CORNERS = 500
+CORNER_MIN_DIST = 7
+MAX_CORNERS = 900
 RANSAC_ITERS = 600
 THRESHOLD_PX = 1.6
 
@@ -137,6 +137,51 @@ def eight_point(pa, pb):
     return E
 
 
+
+def pair_motor(a_stem, b_stem):
+    """One relative motor from our own correspondences."""
+    a_img, b_img = load_gray(a_stem), load_gray(b_stem)
+    corners = harris(a_img)
+    m = match(a_img, b_img, corners)
+    if len(m) < 12:
+        return None
+    pa = (Kinv @ np.c_[m[:, 0], m[:, 1], np.ones(len(m))].T).T[:, :2]
+    pb = (Kinv @ np.c_[m[:, 2], m[:, 3], np.ones(len(m))].T).T[:, :2]
+    best = None
+    rng = np.random.default_rng(7)
+    for _ in range(RANSAC_ITERS):
+        pick = rng.choice(len(pa), 8, replace=False)
+        try:
+            E = eight_point(pa[pick], pb[pick])
+        except np.linalg.LinAlgError:
+            continue
+        pa_h = np.c_[pa, np.ones(len(pa))]
+        pb_h = np.c_[pb, np.ones(len(pb))]
+        d = np.abs(np.einsum("ij,ij->i", pb_h, (E @ pa_h.T).T))
+        inliers = d < THRESHOLD_PX / fx
+        if best is None or inliers.sum() > best[0]:
+            best = (int(inliers.sum()), E, inliers)
+    count, E, inliers = best
+    # Local optimisation: refit the essential on the inliers and rescore; a
+    # degenerate eight-point draw is common on foliage, and one refit removes
+    # most of them.
+    for _ in range(2):
+        if inliers.sum() < 8:
+            break
+        E = eight_point(pa[inliers], pb[inliers])
+        pa_h = np.c_[pa, np.ones(len(pa))]
+        pb_h = np.c_[pb, np.ones(len(pb))]
+        d = np.abs(np.einsum("ij,ij->i", pb_h, (E @ pa_h.T).T))
+        new = d < THRESHOLD_PX / fx
+        if new.sum() <= inliers.sum():
+            break
+        inliers = new
+    count = int(inliers.sum())
+    R, t = decompose(E, pa[inliers], pb[inliers])
+    return R, t, len(corners), len(m), count
+
+
+
 def decompose(E, pa, pb):
     U, _, Vt = np.linalg.svd(E)
     if np.linalg.det(U) < 0:
@@ -203,6 +248,46 @@ if "--self-test" in sys.argv:
     rot = float(np.degrees(np.arccos(np.clip((np.trace(R_est.T @ R_true) - 1) / 2, -1, 1))))
     base = angle(t_est, t_true)
     print(f"self-test: rotation err {rot:.4f} deg, baseline dir err {base:.4f} deg")
+
+# Chain mode: compose consecutive pair motors and score the cumulative
+# rotation against the oracle. Translation is scale-free in a monocular
+# chain, so the gate is rotation drift (the motor's rotor part).
+if "--chain" in sys.argv:
+    count = int(sys.argv[sys.argv.index("--chain") + 1]) if len(sys.argv) > sys.argv.index("--chain") + 1 else 15
+    names = sorted(cams)[:count]
+    # A motor is admitted only if its support is broad: few inliers on many
+    # matches means the model found foliage, not the world. A rejected pair
+    # starts a new segment (the principled form of a dropped frame).
+    MIN_INLIERS = 24
+    MIN_RATIO = 0.22
+    segments = []
+    segment = {"start": names[0], "views": 1, "best_cum": 0.0}
+    R_est_cum = np.eye(3)
+    R_or_cum = np.eye(3)
+    print(f"chain {len(names)} views, gate inliers>={MIN_INLIERS} ratio>={MIN_RATIO}")
+    for a_stem, b_stem in zip(names, names[1:]):
+        out = pair_motor(a_stem.rsplit(".", 1)[0], b_stem.rsplit(".", 1)[0])
+        Ra, Rb = rotation(cams[a_stem]["quaternion"]), rotation(cams[b_stem]["quaternion"])
+        R_or_cum = Rb @ Ra.T @ R_or_cum
+        if out is None or out[4] < MIN_INLIERS or out[4] / max(out[3], 1) < MIN_RATIO:
+            segments.append(segment)
+            segment = {"start": b_stem, "views": 1, "best_cum": 0.0}
+            R_est_cum = np.eye(3)
+            R_or_cum = np.eye(3)
+            note = "no motor" if out is None else f"rejected ({out[4]}/{out[3]} inliers)"
+            print(f"  {a_stem}->{b_stem}: {note} -> new segment at {b_stem}")
+            continue
+        R_rel, t_rel, n_corner, n_match, n_in = out
+        R_est_cum = R_rel @ R_est_cum
+        step = float(np.degrees(np.arccos(np.clip((np.trace(R_rel.T @ (Rb @ Ra.T)) - 1) / 2, -1, 1))))
+        cum = float(np.degrees(np.arccos(np.clip((np.trace(R_est_cum.T @ R_or_cum) - 1) / 2, -1, 1))))
+        segment["views"] += 1
+        segment["best_cum"] = cum
+        print(f"  {a_stem}->{b_stem}: corners {n_corner}, matches {n_match}, inliers {n_in}, "
+              f"step err {step:.2f} deg, cumulative err {cum:.2f} deg")
+    segments.append(segment)
+    print("segments:", [(seg["start"], seg["views"], round(seg["best_cum"], 2)) for seg in segments])
+    sys.exit(0)
 
 pairs = [(PAIRS[i], PAIRS[i + 1]) for i in range(0, len(PAIRS) - 1, 2)] if len(PAIRS) > 2 else [
     ("0001", "0003")]

@@ -70,8 +70,8 @@ show a world. It needs:
 
 | Stage | Gate | Status |
 |---|---|---|
-| Native pair motor | rotation error < 3° at < 1 unit baseline, on ≥ 10 pairs | **first pair 2.79°; not yet across pairs** |
-| Native chain | chained poses reproduce the oracle pose to < 3° / < 5% baseline over 10 views | not started |
+| Native pair motor | rotation error < 3° at < 1 unit baseline, on ≥ 10 pairs | **consecutive pairs 0.45–2.6°; 2.79° at 0.73-unit baseline; longer baselines fail on sparse features** |
+| Native chain | chained poses reproduce the oracle pose to < 3° / < 5% baseline over 10 views | **7-view segment 3.59° cumulative; a foliage-only stretch (0007–0011) is refused by the inlier gate, which starts a new segment instead of composing a wrong rotor** |
 | Native support | transported depth sections give a density whose body gate matches the COLMAP-built bundle (inside < 5%) | not started |
 | Replacement | novel gate and body walk within 10% of the COLMAP product on film-run, Q2, cyberpunk | not started |
 

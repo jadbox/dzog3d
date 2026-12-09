@@ -3841,6 +3841,19 @@ projection law runs): coverage **70.7%**, field-vs-source MAE **19.87** (p90
 MAE to **31.41** (p90 82.0). The gauge is not a tuning preference; it is the
 difference between the field's face and a scatter.
 
+
+**The observed depth field is the primary surface; the density crossing is the
+fallback.** A depth map is already a field section, so the renderer solves the
+output ray against it by fixed point (four iterations, nearest two views) and
+takes the nearest converged surface outright — a projection of a field, not a
+splat of points. Where the fixed point does not land, the density march's
+crossing carries the pixel, and a depth map's own measurement holes fill from
+its neighbourhood (median of the nearest valid samples), because a field's holes
+are its continuity, not an absence. Measured at film-run view 0001: coverage
+**92.6%**, field-vs-source MAE **12.2** (p90 36.0), against 70.7% / 19.87 for
+the density-crossing-only law — and the grazing-angle siding streaks disappear
+(`out/787`, `out/791`).
+
 **A hole is the threshold's shadow, not missing geometry.** The surface-cast
 threshold (`occ > −gain`) at −0.55 punches grazing-angle holes on the pavilion
 columns; at −0.35 the same support textures **84%** of the marched surface and

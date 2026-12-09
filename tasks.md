@@ -35,6 +35,11 @@ the solver is the breath between them — one loop, not three systems.
   normalized 8-point motor recover a pair at **2.79°** rotation error (0.73-unit
   baseline) against COLMAP as oracle; sparse features limit longer baselines.
   Plan and staged gates: `docs/brainstorming/2026-12-09-motor-solver-without-atoms.md`.
+  Native chain (`--chain`): consecutive pairs 0.45–2.6°, a **7-view segment at
+  3.59° cumulative**; foliage-only pairs are refused by the inlier gate
+  (22/162, 16/143, 20/161, 17/148) and start a new segment rather than compose
+  a wrong rotor. Classification of the rejected stretch is the next test
+  (wind-moved foliage vs. genuine low texture).
 
 ## The plan — the revised route (2026-12-09, Data and the motor of the world)
 
