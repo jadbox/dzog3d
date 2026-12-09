@@ -714,3 +714,9 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   attempt must be a separate forward-warp pass with per-view hole filling, and
   the evaluation must use held-out ground truth (the nearest-source metric
   structurally rewards selecting that source).
+- **Forward-warp synthesis built and measured (2026-12-09):** `synth.rs` pushes
+  each view's depth+radiance into the target (z-buffer, 4 cm agreement blend,
+  hole fill); self-warp covers 82.5% at a known pose, so the warp is right. On
+  95 midpoints it scores 38.7 MAE vs the single witness's 30.7. Averaging,
+  voting and forward warping all lose to selection: the limiter is depth
+  precision (0.119 m) relative to the 0.1 m offset, not the compositor.

@@ -8618,6 +8618,37 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 field_textured = true;
             }
         }
+        // Forward-warp synthesis (opt-in): each observed view pushes its own
+        // depth and radiance into this camera; the target reconciles them by
+        // occlusion and depth agreement, then fills holes. It composes a view
+        // instead of selecting one.
+        if std::env::var("RHEO_FORWARD_SYNTH").is_ok() && !observed_views.is_empty() {
+            let gauge: f32 = std::env::var("RHEO_SYNTH_GAUGE")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(1.0);
+            let views: usize = std::env::var("RHEO_SYNTH_VIEWS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(8);
+            let stride: usize = std::env::var("RHEO_SYNTH_STRIDE")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(2);
+            let filled = crate::synth::forward_synthesize(
+                &mut rgba,
+                options.width as usize,
+                options.height as usize,
+                &scene.camera,
+                observed_views,
+                gauge,
+                views,
+                stride,
+            );
+            if std::env::var("RHEO_WARP_DEBUG").is_ok() {
+                eprintln!("forward synth: {filled:.3} pixels written");
+            }
+        }
         if let Some(dc) = density_carrier.as_ref() {
             if frame >= warmup {
                 let cam = &scene.camera;
