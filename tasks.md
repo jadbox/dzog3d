@@ -520,3 +520,8 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   ACCEPT (too short). Weak pairs are clustered, so composition-based joint
   correction cannot fire; the next step would be true joint estimation of all
   three rotors.
+- **True joint estimation (2026-12-09):** geodesic rotation averaging over
+  consecutive + skip-2 edges with a connectivity gate and an independent
+  endpoint closure. Q2: 15 edges but largest component **10 of 20**; film-run
+  **6 of 20**. Averaging refuses to run on disconnected support - the blocker
+  is matcher support on the failing pairs, not the estimation scheme.

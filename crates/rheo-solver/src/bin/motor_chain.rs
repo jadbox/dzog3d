@@ -357,6 +357,135 @@ fn main() -> Result<(), String> {
                     .unwrap_or(false)
             })
             .collect();
+        // True joint estimation: rotation averaging over every supported
+        // edge (consecutive + skip-2), instead of composing a chain and
+        // patching weak links. Absolute rotors R_i (world -> camera_i) are
+        // relaxed so each edge's measured relative rotor is best satisfied.
+        // The endpoint closure is then tested against a direct estimate that
+        // is NOT an edge of the average, so internal consistency cannot fake it.
+        struct Edge { i: usize, j: usize, r: Mat3, w: f64 }
+        let mut edges: Vec<Edge> = Vec::new();
+        for (index, est) in estimates.iter().enumerate() {
+            if let Some(est) = est {
+                if gate.admit(est.inliers, est.matches) && est.cheirality >= 0.60 {
+                    edges.push(Edge { i: index, j: index + 1, r: est.r, w: est.cheirality });
+                }
+            }
+        }
+        for (index, est) in skip2.iter().enumerate() {
+            if let Some(est) = est {
+                if gate.admit(est.inliers, est.matches) && est.cheirality >= 0.60 {
+                    edges.push(Edge { i: index, j: index + 2, r: est.r, w: est.cheirality });
+                }
+            }
+        }
+        println!(
+            "rotation-average: {} supported edges over {} views ({} consecutive, {} skip-2)",
+            edges.len(),
+            count,
+            edges.iter().filter(|e| e.j - e.i == 1).count(),
+            edges.iter().filter(|e| e.j - e.i == 2).count()
+        );
+        // Connectivity, not edge count, is what a graph average needs.
+        let mut parent: Vec<usize> = (0..count).collect();
+        fn find(parent: &mut Vec<usize>, x: usize) -> usize {
+            let mut root = x;
+            while parent[root] != root {
+                root = parent[root];
+            }
+            let mut node = x;
+            while parent[node] != root {
+                let next = parent[node];
+                parent[node] = root;
+                node = next;
+            }
+            root
+        }
+        for edge in &edges {
+            let (a, b) = (find(&mut parent, edge.i), find(&mut parent, edge.j));
+            if a != b {
+                parent[a] = b;
+            }
+        }
+        let mut component_sizes: std::collections::BTreeMap<usize, usize> = std::collections::BTreeMap::new();
+        for index in 0..count {
+            *component_sizes.entry(find(&mut parent, index)).or_insert(0) += 1;
+        }
+        let largest = component_sizes.values().copied().max().unwrap_or(0);
+        println!(
+            "rotation-average: largest supported component {} of {} views",
+            largest, count
+        );
+        if edges.len() >= count - 1 && largest == count {
+            // Initialise by chaining consecutive edges (identity elsewhere).
+            let mut abs: Vec<Mat3> = vec![identity(); count];
+            for index in 0..count - 1 {
+                if let Some(est) = estimates[index].as_ref() {
+                    abs[index + 1] = compose(est.r, abs[index]);
+                } else {
+                    abs[index + 1] = abs[index];
+                }
+            }
+            // Geodesic relaxation: pull each node toward its edge predictions.
+            for _ in 0..120 {
+                for edge in &edges {
+                    let pred = compose(edge.r, abs[edge.i]);
+                    let v = rotation_log(compose(transpose(abs[edge.j]), pred));
+                    let step = [
+                        0.25 * edge.w * v[0],
+                        0.25 * edge.w * v[1],
+                        0.25 * edge.w * v[2],
+                    ];
+                    abs[edge.j] = compose(abs[edge.j], rotation_exp(step));
+                    // Symmetric pull on the leading node.
+                    let pred_rev = compose(transpose(edge.r), abs[edge.j]);
+                    let v2 = rotation_log(compose(transpose(abs[edge.i]), pred_rev));
+                    let step2 = [
+                        0.25 * edge.w * v2[0],
+                        0.25 * edge.w * v2[1],
+                        0.25 * edge.w * v2[2],
+                    ];
+                    abs[edge.i] = compose(abs[edge.i], rotation_exp(step2));
+                }
+            }
+            // Oracle error of the averaged rotors over the longest connected
+            // span, and endpoint closure vs a direct (non-edge) estimate.
+            if !no_oracle {
+                let mut worst = 0.0f64;
+                let mut sum = 0.0f64;
+                let mut n = 0usize;
+                for index in 0..count {
+                    let r_or = compose(cameras_list[index].1.rotation, transpose(cameras_list[0].1.rotation));
+                    let err = rotation_error(abs[index], r_or);
+                    worst = worst.max(err);
+                    sum += err;
+                    n += 1;
+                }
+                println!(
+                    "rotation-average vs oracle: mean {:.2} deg, worst {:.2} deg over {} views",
+                    sum / n.max(1) as f64,
+                    worst,
+                    count
+                );
+            }
+            // The closure edge spans the whole run; it is never an edge of
+            // the average (skip-2 only reaches 2), so this is independent.
+            let direct = estimate(0, count - 1);
+            match direct {
+                Some(c) => {
+                    let residual = rotation_error(abs[count - 1], c.r);
+                    println!(
+                        "rotation-average closure (direct 0->{}): {residual:.2} deg -> {}",
+                        count - 1,
+                        if residual <= 8.0 { "ACCEPT" } else { "REFUSE" }
+                    );
+                }
+                None => println!("rotation-average closure: no direct estimate (cannot certify)"),
+            }
+        } else {
+            println!("rotation-average: too few supported edges to average");
+        }
+
         // Joint 3-view rotor: a weak pair i is replaced by R_{i-1->i+1} *
         // R_{i-1->i}^T when the leading pair and the skip-2 pair are both
         // strong. The middle pair's own (bad) estimate is discarded, so it
