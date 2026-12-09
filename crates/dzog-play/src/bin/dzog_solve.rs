@@ -505,6 +505,18 @@ fn compute_direction(
     smooth: f32,
 ) -> Result<(Vec<V3>, Vec<V3>, Vec<V3>), String> {
     let n = f.p.len();
+    // Contact-graph smoothing (env DZOG_CONTACT_SMOOTH): neighbors by
+    // co-visibility (image-adjacent front-most in some fit view) —
+    // the book's contact matrix: relations first, container distance
+    // never. Smoothing across occlusion boundaries cannot happen
+    // because occluding/occluded surfels are never image-adjacent
+    // front-most in the same view.
+    let contact_mode = std::env::var_os("DZOG_CONTACT_SMOOTH").is_some();
+    let mut adj: Vec<Vec<u32>> = if contact_mode {
+        vec![Vec::new(); n]
+    } else {
+        Vec::new()
+    };
     let mut moves = vec![[0.0f32; 3]; n];
     let mut dc_sum = vec![[0.0f32; 3]; n];
     let mut ds_sum = vec![[0.0f32; 3]; n];
@@ -526,12 +538,20 @@ fn compute_direction(
         }
         hits.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
         let mut seen_px: Vec<bool> = vec![false; ev.w * ev.h];
+        let mut pixmap: Vec<i32> = if contact_mode {
+            vec![-1; ev.w * ev.h]
+        } else {
+            Vec::new()
+        };
         for &(z, u, v, i) in &hits {
             let px = v * ev.w + u;
             if seen_px[px] {
                 continue;
             }
             seen_px[px] = true;
+            if contact_mode {
+                pixmap[px] = i as i32;
+            }
             if u >= dw || v >= dh {
                 continue;
             }
@@ -561,6 +581,37 @@ fn compute_direction(
             moves[i] = add(moves[i], sub(meet, f.p[i]));
             wsum[i] += 1.0;
         }
+        if contact_mode {
+            // Contact edges: image-adjacent front-most surfels.
+            for y in 0..ev.h {
+                for x in 0..ev.w {
+                    let a = pixmap[y * ev.w + x];
+                    if a < 0 {
+                        continue;
+                    }
+                    if x + 1 < ev.w {
+                        let b = pixmap[y * ev.w + x + 1];
+                        if b >= 0 && b != a {
+                            adj[a as usize].push(b as u32);
+                            adj[b as usize].push(a as u32);
+                        }
+                    }
+                    if y + 1 < ev.h {
+                        let b = pixmap[(y + 1) * ev.w + x];
+                        if b >= 0 && b != a {
+                            adj[a as usize].push(b as u32);
+                            adj[b as usize].push(a as u32);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if contact_mode {
+        for a in adj.iter_mut() {
+            a.sort_unstable();
+            a.dedup();
+        }
     }
     let mut dp = vec![[0.0f32; 3]; n];
     let mut dc = vec![[0.0f32; 3]; n];
@@ -572,7 +623,21 @@ fn compute_direction(
             ds[i] = scale(ds_sum[i], 0.3 / wsum[i]);
         }
     }
-    if smooth > 0.0 {
+    if smooth > 0.0 && contact_mode {
+        // Contact smoothing: mean of co-visible neighbors (relation
+        // neighborhood), falling back to no smoothing when isolated.
+        for i in 0..n {
+            if adj[i].is_empty() {
+                continue;
+            }
+            let mut mean = [0.0f32; 3];
+            for &j in &adj[i] {
+                mean = add(mean, f.p[j as usize]);
+            }
+            mean = scale(mean, 1.0 / adj[i].len() as f32);
+            dp[i] = add(dp[i], scale(sub(mean, f.p[i]), smooth));
+        }
+    } else if smooth > 0.0 {
         let mut smoothed = f.p.clone();
         laplacian_smooth(&mut smoothed, &f.nrm, 1.0);
         for i in 0..n {
