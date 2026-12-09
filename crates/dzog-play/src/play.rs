@@ -2672,8 +2672,27 @@ pub(crate) fn project_field_observed(
                 // bilinear samples at integer indices. Without the -0.5 the
                 // sample lands half a pixel off (measured: observed-pose MAE
                 // 13.94 vs the blit's 3.69).
+                let u_raw = u;
+                let v_raw = v;
                 let u = (u - 0.5).clamp(0.0, view.width as f32 - 1.001);
                 let v = (v - 0.5).clamp(0.0, view.height as f32 - 1.001);
+                if std::env::var("RHEO_PIXEL_DEBUG").is_ok()
+                    && (x == 0 || x == width - 1)
+                    && y == height / 2
+                {
+                    static EDGE: [std::sync::Once; 2] = [std::sync::Once::new(), std::sync::Once::new()];
+                    let slot = if x == 0 { 0 } else { 1 };
+                    EDGE[slot].call_once(|| {
+                        let x0 = u.floor() as usize;
+                        let y0 = v.floor() as usize;
+                        let at = |px: usize, py: usize, c: usize| view.rgba[(py * view.width + px) * 4 + c];
+                        eprintln!(
+                            "edge x={x}: su {u_raw:.3} -> u {u:.3} x0 {x0} fx {:.3} | source {}x{} bytes [{},{},{}] at ({x0},{y0})",
+                            u - x0 as f32,
+                            view.width, view.height, at(x0, y0, 0), at(x0, y0, 1), at(x0, y0, 2)
+                        );
+                    });
+                }
                 let x0 = u.floor() as usize;
                 let y0 = v.floor() as usize;
                 let fx = u - x0 as f32;
@@ -2796,6 +2815,19 @@ pub(crate) fn project_field_observed(
                         (acc[channel] / weight_sum).round().clamp(0.0, 255.0) as u8;
                 }
                 rgba[target + 3] = 255;
+                if std::env::var("RHEO_PIXEL_DEBUG").is_ok()
+                    && (x == 0 || x == width - 1)
+                    && y == height / 2
+                {
+                    static OUT: [std::sync::Once; 2] = [std::sync::Once::new(), std::sync::Once::new()];
+                    let slot = if x == 0 { 0 } else { 1 };
+                    OUT[slot].call_once(|| {
+                        eprintln!(
+                            "edge x={x}: written [{},{},{}]",
+                            rgba[target], rgba[target + 1], rgba[target + 2]
+                        );
+                    });
+                }
                 filled += 1;
             }
         }
