@@ -943,7 +943,31 @@ pub fn load_observed_field(path: &Path) -> ObservedField {
             Some(out)
         })
         .unwrap_or_default();
-    let (surfels, cell) = build_surfels(&views);
+    // The fused surfel support is only needed for the fusion warp; the
+    // per-view depth warp does not use it. RHEO_SKIP_SURFELS skips the
+    // minutes-long voxelisation at load (the window path).
+    let (surfels, cell) = if std::env::var_os("RHEO_SKIP_SURFELS").is_some() {
+        // Cell from the depth median only (the warp's footprint law needs
+        // it); the voxelisation itself is skipped.
+        let mut samples: Vec<f32> = views
+            .iter()
+            .filter(|v| v.depth_width > 0)
+            .flat_map(|v| v.depth.iter().step_by(32).copied())
+            .filter(|z| *z > 0.05)
+            .collect();
+        let cell = if samples.is_empty() || views.is_empty() {
+            0.0
+        } else {
+            samples.sort_by(f32::total_cmp);
+            let median_depth = samples[samples.len() / 2];
+            let dh = views.iter().filter(|v| v.depth_height > 0).map(|v| v.depth_height).min().unwrap_or(1) as f32;
+            let tan_half = (0.5 * views[0].fov_deg.to_radians()).tan();
+            (median_depth * 2.0 * tan_half / dh.max(1.0)).clamp(0.02, 0.25)
+        };
+        (Vec::new(), cell)
+    } else {
+        build_surfels(&views)
+    };
     ObservedField {
         views,
         panels,
@@ -1386,12 +1410,18 @@ fn forward_warp_observed(
                     let bottom = at(x0, y0 + 1, channel) * (1.0 - fx) + at(x0 + 1, y0 + 1, channel) * fx;
                     colour[channel] = (top * (1.0 - fy) + bottom * fy).round().clamp(0.0, 255.0) as u8;
                 }
-                let sx0 = sx.round() as usize;
-                let sy0 = sy.round() as usize;
-                for ox in 0..2 {
-                    for oy in 0..2 {
-                        let xx = (sx0 + ox).min(width - 1);
-                        let yy = (sy0 + oy).min(height - 1);
+                // Adaptive footprint: a surfel of size `cell` at depth zc
+                // projects to nfx*cell/zc pixels. Fixed 2x2 splats separate
+                // into dots as the camera moves off the recorded views;
+                // the footprint grows with magnification so the surface
+                // stays healed (density fill shows only where no surfel is).
+                let foot = ((nfx * cell / zc).round() as i32).clamp(2, 6);
+                let sx0 = sx.round() as i32 - foot / 2;
+                let sy0 = sy.round() as i32 - foot / 2;
+                for oy in 0..foot {
+                    for ox in 0..foot {
+                        let xx = (sx0 + ox).clamp(0, width as i32 - 1) as usize;
+                        let yy = (sy0 + oy).clamp(0, height as i32 - 1) as usize;
                         let at_pixel = yy * width + xx;
                         // Coverage priority keeps the nearest view's appearance
                         // and lets farther views only fill its holes; depth
@@ -1830,7 +1860,7 @@ fn fuse_light_field(
 /// own pixels (through the view's roll). Pixels with no hit or no view sample
 /// keep the proxy render: the inferred fill. The result is unrolled; the
 /// caller's roll rotation then applies the current camera's face.
-fn reproject_observed(
+pub(crate) fn reproject_observed(
     rgba: &mut [u8],
     width: usize,
     height: usize,
@@ -3915,6 +3945,111 @@ impl SessionActor {
         self.distance += ((self.position[0] - before[0]).powi(2)
             + (self.position[2] - before[2]).powi(2))
         .sqrt();
+    }
+
+    /// Spawn the body on the one field support: nearest walkable cell to the
+    /// authored observer, foot on the measured floor.
+    pub fn spawn_on_support(
+        scene: &RoomScene,
+        support: &crate::nav::FieldSupport,
+        yaw: f32,
+    ) -> Self {
+        let (sx, sz) = if support.spawn[0] != 0.0 || support.spawn[2] != 0.0 {
+            (support.spawn[0], support.spawn[2])
+        } else {
+            (scene.camera.position[0], scene.camera.position[2])
+        };
+        let mut best: Option<(usize, usize, f32)> = None;
+        for iz in 0..support.height {
+            for ix in 0..support.width {
+                if !support.walkable[iz * support.width + ix] {
+                    continue;
+                }
+                let x = support.min_x + (ix as f32 + 0.5) * support.cell;
+                let z = support.min_z + (iz as f32 + 0.5) * support.cell;
+                let d = (x - sx).hypot(z - sz);
+                if best.map_or(true, |(_, _, bd)| d < bd) {
+                    best = Some((ix, iz, d));
+                }
+            }
+        }
+        let (x, z) = match best {
+            Some((ix, iz, _)) => (
+                support.min_x + (ix as f32 + 0.5) * support.cell,
+                support.min_z + (iz as f32 + 0.5) * support.cell,
+            ),
+            None => (sx, sz),
+        };
+        Self {
+            position: [x, support.floor_y, z],
+            yaw: if support.spawn_yaw != 0.0 { support.spawn_yaw } else { yaw },
+            radius: 0.3,
+            distance: 0.0,
+            speed: 0.0,
+        }
+    }
+
+    /// Move on the field support: the walkable mask is the collision; the
+    /// floor is the measured plane. No seed panel is consulted.
+    pub fn step_control_on_support(
+        &mut self,
+        support: &crate::nav::FieldSupport,
+        control: Control,
+        dt: f32,
+    ) {
+        self.yaw += control.turn * dt;
+        let control = Control {
+            forward: control.forward.clamp(-1.0, 1.0),
+            strafe: control.strafe.clamp(-1.0, 1.0),
+            turn: control.turn,
+        };
+        self.speed = (control.forward.hypot(control.strafe) * 2.0).min(2.0);
+        let delta = control_delta(self.yaw, control, 2.0, dt);
+        let (x, z) = (self.position[0], self.position[2]);
+        let ok = |px: f32, pz: f32| support.walkable_at(px, pz);
+        let (mut nx, mut nz) = (x, z);
+        if ok(x + delta[0], z + delta[2]) {
+            nx = x + delta[0];
+            nz = z + delta[2];
+        } else if ok(x + delta[0], z) {
+            nx = x + delta[0];
+        } else if ok(x, z + delta[2]) {
+            nz = z + delta[2];
+        } else {
+            self.speed = 0.0;
+        }
+        let before = self.position;
+        self.position = [nx, support.floor_y, nz];
+        self.distance += ((self.position[0] - before[0]).powi(2)
+            + (self.position[2] - before[2]).powi(2))
+        .sqrt();
+    }
+
+    /// Eye above the measured floor along the support's up direction (the
+    /// reconstruction world is Y-down: floor - down*eye).
+    pub fn first_person_camera_on_support(
+        &self,
+        scene: &RoomScene,
+        support: &crate::nav::FieldSupport,
+        eye: f32,
+    ) -> RoomCamera {
+        // Height and pitch follow the nearest recorded view (the footage's
+        // own gaze at this place); yaw is the player's.
+        let nearest = support.capture.iter().min_by(|a, b| {
+            (a.0[0] - self.position[0]).hypot(a.0[2] - self.position[2])
+                .total_cmp(&(b.0[0] - self.position[0]).hypot(b.0[2] - self.position[2]))
+        });
+        let (y, pitch) = match nearest {
+            Some((pos, _, p)) => (pos[1], *p),
+            None => (support.floor_y - support.down_y * eye, 0.0),
+        };
+        let _ = nearest;
+        RoomCamera {
+            position: [self.position[0], y, self.position[2]],
+            yaw: self.yaw,
+            pitch,
+            fov_deg: scene.camera.fov_deg,
+        }
     }
 }
 
@@ -7852,6 +7987,228 @@ mod palette_tests {
         assert_eq!(a[3], 255);
         assert_eq!(a[7], 255);
     }
+}
+
+/// The one support, shared by the headless walk and the window player.
+///
+/// The measured floor comes from the capture (`RHEO_WALK_FLOOR="y,down"`);
+/// the field's occupancy says where that floor is walkable and where an
+/// obstacle stands; the eye is the capture's own height above it. Providing a
+/// datum is the caller's act; the support is built from it once.
+pub fn build_support_for_bundle(
+    bundle: &Path,
+    cell: f32,
+) -> Option<(crate::nav::FieldSupport, f32)> {
+    // Floor: explicit datum if given, else measured from the first dense
+    // view's bottom-centre depth in this bundle's own frame (the same law
+    // the headless walk uses). Never a floor from another bundle's frame.
+    let env_floor: Option<(f32, f32)> = std::env::var("RHEO_WALK_FLOOR")
+        .ok()
+        .and_then(|v| {
+            let p: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            (p.len() == 2).then(|| (p[0], p[1]))
+        });
+    let bytes = std::fs::read(bundle).ok()?;
+    let raw = read_section(&bytes, "evidence/density").ok()?;
+    if raw.len() < 34 || (&raw[..6] != b"DDENS1" && &raw[..6] != b"DDENS2") {
+        return None;
+    }
+    let u32at = |o: usize| u32::from_le_bytes([raw[o], raw[o + 1], raw[o + 2], raw[o + 3]]);
+    let f32at = |o: usize| f32::from_le_bytes([raw[o], raw[o + 1], raw[o + 2], raw[o + 3]]);
+    let dims = [u32at(6), u32at(10), u32at(14)];
+    let lo = [f32at(18), f32at(22), f32at(26)];
+    let voxel = f32at(30);
+    let (data_off, stored_gain) = if &raw[..6] == b"DDENS2" {
+        (38usize, Some(f32at(34)))
+    } else {
+        (34usize, None)
+    };
+    let n = (dims[0] as usize) * (dims[1] as usize) * (dims[2] as usize);
+    if raw.len() < data_off + n * 16 {
+        return None;
+    }
+    let cells: Vec<f32> = raw[data_off..data_off + n * 16]
+        .chunks_exact(4)
+        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .collect();
+    let gain = std::env::var("RHEO_DENSITY_GAIN")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .or(stored_gain)
+        .unwrap_or(1.2);
+    // Header-only scan: positions and yaws, no PNG decode. Decoding every
+    // view to find the envelope made the window load take minutes.
+    let (envelope, first_yaw, view_yaws, view_pitch, view_fov, view_roll, view_names): (
+        Vec<[f32; 3]>, f32, Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<String>,
+    ) = {
+        let mut env: Vec<[f32; 3]> = Vec::new();
+        let mut yaws: Vec<f32> = Vec::new();
+        let mut pitches: Vec<f32> = Vec::new();
+        let mut fovs: Vec<f32> = Vec::new();
+        let mut rolls: Vec<f32> = Vec::new();
+        let mut names: Vec<String> = Vec::new();
+        let mut fyaw = 0.0f32;
+        if let Ok(app) = read_section(&bytes, "evidence/appearance") {
+            if app.len() >= 8 && &app[0..4] == b"OBSV" {
+                let count = u32::from_le_bytes(app[4..8].try_into().unwrap()) as usize;
+                let mut off = 8usize;
+                for _ in 0..count {
+                    if off + 32 > app.len() { break; }
+                    let f = |at: usize| f32::from_le_bytes(app[at..at + 4].try_into().unwrap());
+                    let u = |at: usize| u32::from_le_bytes(app[at..at + 4].try_into().unwrap()) as usize;
+                    env.push([f(off), f(off + 4), f(off + 8)]);
+                    yaws.push(f(off + 12));
+                    pitches.push(f(off + 16));
+                    fovs.push(f(off + 20));
+                    rolls.push(f(off + 24));
+                    names.push(String::from_utf8_lossy(&app[off + 32..off + 32 + u(off + 28)]).into_owned());
+                    if env.len() == 1 { fyaw = f(off + 12); }
+                    let nl = u(off + 28);
+                    let hs = off + 32 + nl;
+                    if hs + 12 > app.len() { break; }
+                    let ln = u(hs + 8);
+                    off = hs + 12 + ln;
+                }
+            }
+        }
+        (env, fyaw, yaws, pitches, fovs, rolls, names)
+    };
+    let floor = match env_floor {
+        Some(f) => f,
+        None => {
+            // First OBSV view with a DNSV depth entry; bottom-centre median.
+            let mut found: Option<(f32, f32)> = None;
+            if let Ok(dense) = read_section(&bytes, "evidence/dense") {
+                if dense.len() >= 8 && &dense[0..4] == b"DNSV" {
+                    let count = u32::from_le_bytes(dense[4..8].try_into().unwrap()) as usize;
+                    let mut off = 8usize;
+                    let mut entries: Vec<(String, usize, usize, usize)> = Vec::new();
+                    for _ in 0..count {
+                        if off + 4 > dense.len() { break; }
+                        let nl = u32::from_le_bytes(dense[off..off + 4].try_into().unwrap()) as usize;
+                        let name = String::from_utf8_lossy(&dense[off + 4..off + 4 + nl]).into_owned();
+                        let hs = off + 4 + nl;
+                        if hs + 8 > dense.len() { break; }
+                        let w = u32::from_le_bytes(dense[hs..hs + 4].try_into().unwrap()) as usize;
+                        let h = u32::from_le_bytes(dense[hs + 4..hs + 8].try_into().unwrap()) as usize;
+                        entries.push((name, w, h, hs + 8));
+                        off = hs + 8 + w * h * 4;
+                    }
+                    'outer: for (vi, vname) in view_names.iter().enumerate() {
+                        let Some(&(_, dw, dh, doff)) = entries.iter().find(|(n, _, _, _)| n == vname) else { continue };
+                        let pos = envelope[vi];
+                        let (yaw, pitch, fov) = (view_yaws[vi], view_pitch[vi], view_fov[vi]);
+                        let fwd = [yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos()];
+                        let right = {
+                            let r = [fwd[2] * 0.0 - fwd[1] * 0.0, 0.0, 0.0];
+                            let _ = r;
+                            let mut v = [fwd[1] * 0.0 - fwd[2] * 1.0, fwd[2] * 0.0 - fwd[0] * 0.0, fwd[0] * 1.0 - fwd[1] * 0.0];
+                            // right = up0 x fwd with up0 = +Y (same basis as the walk)
+                            v = [1.0 * fwd[2] - 0.0 * fwd[1], 0.0 * fwd[0] - 0.0 * fwd[2], 0.0 * fwd[1] - 1.0 * fwd[0]];
+                            let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-9);
+                            [v[0] / n, v[1] / n, v[2] / n]
+                        };
+                        let up = [
+                            fwd[1] * right[2] - fwd[2] * right[1],
+                            fwd[2] * right[0] - fwd[0] * right[2],
+                            fwd[0] * right[1] - fwd[1] * right[0],
+                        ];
+                        let aspect = dw as f32 / dh.max(1) as f32;
+                        let tan = (0.5 * fov.to_radians()).tan();
+                        let mut ys2: Vec<f32> = Vec::new();
+                        for iv in 0..8 {
+                            for iu in 0..5 {
+                                let u = 0.40 + 0.05 * iu as f32;
+                                let vv = 0.80 + 0.02 * iv as f32;
+                                let x = ((u * dw as f32) as usize).min(dw - 1);
+                                let y = ((vv * dh as f32) as usize).min(dh - 1);
+                                let at = doff + (y * dw + x) * 4;
+                                if at + 4 > dense.len() { continue; }
+                                let d = f32::from_le_bytes(dense[at..at + 4].try_into().unwrap());
+                                if !(d.is_finite() && d > 0.2 && d < 80.0) { continue; }
+                                let ray = [
+                                    fwd[0] + right[0] * (2.0 * u - 1.0) * tan * aspect + up[0] * (1.0 - 2.0 * vv) * tan,
+                                    fwd[1] + right[1] * (2.0 * u - 1.0) * tan * aspect + up[1] * (1.0 - 2.0 * vv) * tan,
+                                    fwd[2] + right[2] * (2.0 * u - 1.0) * tan * aspect + up[2] * (1.0 - 2.0 * vv) * tan,
+                                ];
+                                let denom = ray[0] * fwd[0] + ray[1] * fwd[1] + ray[2] * fwd[2];
+                                if denom <= 1e-4 { continue; }
+                                let t = d / denom;
+                                ys2.push(pos[1] + ray[1] * t);
+                            }
+                        }
+                        if !ys2.is_empty() {
+                            ys2.sort_by(f32::total_cmp);
+                            let fy = ys2[ys2.len() / 2];
+                            let down = if fy >= pos[1] { 1.0 } else { -1.0 };
+                            let measured = (fy - pos[1]).abs();
+                            if (0.3..=2.6).contains(&measured) {
+                                found = Some((fy, down));
+                                break 'outer;
+                            }
+                        }
+                    }
+                }
+            }
+            found?
+        }
+    };
+    let mut ys: Vec<f32> = envelope.iter().map(|v| v[1]).collect();
+    let observer = if ys.is_empty() {
+        floor.0
+    } else {
+        ys.sort_by(f32::total_cmp);
+        ys[ys.len() / 2]
+    };
+    let eye = std::env::var("RHEO_WALK_EYE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or_else(|| ((observer - floor.0) * floor.1).abs().clamp(0.3, 2.6));
+    let mut support = crate::nav::field_support(
+        &cells, dims, lo, voxel, gain, observer, cell, Some(floor),
+    );
+    support.fill_floor(floor.0, &envelope, 5.0);
+    support.restrict_to_path(&envelope, 5.0);
+    if let Some(first) = envelope.first() {
+        support.spawn = *first;
+        support.spawn_yaw = first_yaw;
+    }
+    support.capture = envelope
+        .iter()
+        .enumerate()
+        .map(|(i, pos)| (*pos, view_yaws.get(i).copied().unwrap_or(0.0), view_pitch.get(i).copied().unwrap_or(0.0)))
+        .collect();
+    // Spawn at the recorded view that already stands on walkable ground:
+    // the first view can sit outside the density bounds, and its nearest
+    // walkable cell may be metres away under a stall.
+    {
+        let mut best: Option<(f32, usize)> = None;
+        for (vi, v) in envelope.iter().enumerate() {
+            let mut bd = f32::INFINITY;
+            for iz in 0..support.height {
+                for ix in 0..support.width {
+                    if !support.walkable[iz * support.width + ix] {
+                        continue;
+                    }
+                    let x = support.min_x + (ix as f32 + 0.5) * support.cell;
+                    let z = support.min_z + (iz as f32 + 0.5) * support.cell;
+                    let d = (x - v[0]).hypot(z - v[2]);
+                    if d < bd { bd = d; }
+                }
+            }
+            if best.map_or(true, |(b, _)| bd < b) {
+                best = Some((bd, vi));
+            }
+        }
+        if let Some((bd, vi)) = best {
+            if bd < support.cell * 2.0 {
+                support.spawn = envelope[vi];
+                support.spawn_yaw = view_yaws.get(vi).copied().unwrap_or(first_yaw);
+                eprintln!("support spawn: view {vi} dist {bd:.2} m");
+            }
+        }
+    }
+    Some((support, eye))
 }
 
 #[cfg(test)]

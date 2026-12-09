@@ -818,6 +818,13 @@ pub struct FieldSupport {
     /// The voted floor plane and the direction that reads as down (+1 = +Y).
     pub floor_y: f32,
     pub down_y: f32,
+    /// The capture's first recorded viewpoint: where a body enters the world.
+    pub spawn: [f32; 3],
+    pub spawn_yaw: f32,
+    /// Recorded viewpoints (pos, yaw, pitch): the gaze the footage had at
+    /// each place. The body camera follows them (height and pitch), while
+    /// yaw stays the player's.
+    pub capture: Vec<([f32; 3], f32, f32)>,
 }
 
 impl FieldSupport {
@@ -1189,6 +1196,9 @@ pub fn field_support(
             blocked,
             floor_y: mode,
             down_y: down,
+            spawn: [0.0; 3],
+            spawn_yaw: 0.0,
+            capture: Vec::new(),
         };
         if best.as_ref().map_or(true, |(s, _)| score > *s) {
             best = Some((score, support));
@@ -1205,6 +1215,9 @@ pub fn field_support(
         blocked: vec![false; width * height],
         floor_y: 0.0,
         down_y: 1.0,
+        spawn: [0.0; 3],
+        spawn_yaw: 0.0,
+        capture: Vec::new(),
     })
 }
 

@@ -303,6 +303,10 @@ struct WindowState {
     script_frame: u32,
     keys: Keys,
     actor: Option<SessionActor>,
+    /// The one field support (measured floor/eye, walkable, blocked), shared
+    /// with the headless walk. None falls back to the seed actor.
+    support: Option<(crate::nav::FieldSupport, f32)>,
+    observed: crate::play::ObservedField,
     interactables: Vec<Interactable>,
     interactions: u32,
     bot: Option<SessionBot>,
@@ -322,6 +326,41 @@ struct WindowState {
     readback: wgpu::Buffer,
     padded: u32,
     _instance: wgpu::Instance,
+}
+
+/// Upload the bundle's density grid to the window renderer: the field is
+/// the world in the window exactly as in the headless record.
+fn set_bundle_density(
+    renderer: &mut RoomRenderer,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    bundle: &Path,
+) {
+    let Ok(bytes) = std::fs::read(bundle) else { return };
+    let Ok(raw) = rheo_bundle::read_section(&bytes, "evidence/density") else { return };
+    if raw.len() < 34 || (&raw[..6] != b"DDENS1" && &raw[..6] != b"DDENS2") {
+        return;
+    }
+    let u32at = |o: usize| u32::from_le_bytes([raw[o], raw[o + 1], raw[o + 2], raw[o + 3]]);
+    let f32at = |o: usize| f32::from_le_bytes([raw[o], raw[o + 1], raw[o + 2], raw[o + 3]]);
+    let dims = [u32at(6), u32at(10), u32at(14)];
+    let lo = [f32at(18), f32at(22), f32at(26)];
+    let voxel = f32at(30);
+    let (off, gain) = if &raw[..6] == b"DDENS2" {
+        (38usize, f32at(34))
+    } else {
+        (34usize, 1.2f32)
+    };
+    let n = (dims[0] as usize) * (dims[1] as usize) * (dims[2] as usize);
+    if raw.len() < off + n * 16 {
+        return;
+    }
+    let cells: Vec<f32> = raw[off..off + n * 16]
+        .chunks_exact(4)
+        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .collect();
+    renderer.set_density_grid(device, queue, cells, lo, dims, voxel, gain);
+    eprintln!("window: density grid set ({dims:?}, voxel {voxel:.3})");
 }
 
 impl WindowState {
@@ -369,10 +408,12 @@ impl WindowState {
             .get_default_config(&adapter, options.width.max(1), options.height.max(1))
             .ok_or_else(|| "surface has no default config".to_string())?;
         config.format = format;
-        config.usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
+        config.usage = wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST;
         config.present_mode = wgpu::PresentMode::AutoVsync;
         surface.configure(&device, &config);
-        let renderer = RoomRenderer::new_sparse(
+        let mut renderer = RoomRenderer::new_sparse(
             &device,
             &queue,
             format,
@@ -381,6 +422,7 @@ impl WindowState {
             SCATTER_DIMS,
             LOCAL_DIMS,
         )?;
+        set_bundle_density(&mut renderer, &device, &queue, &options.bundle);
         let overlay = Overlay::new(&device, format);
         let mut complex = FieldComplex::from_scene_sections(authored, 16.0, 24, GI_DIMS)?;
         complex.update(authored.camera.position, authored.camera.forward(), 64.0);
@@ -426,6 +468,24 @@ impl WindowState {
             .position(|path| path == &options.bundle)
             .unwrap_or(0);
         let style = crate::play::load_style(&options.bundle).ok();
+        let walk_cell = std::env::var("RHEO_WALK_CELL")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0.8f32);
+        let support = crate::play::build_support_for_bundle(&options.bundle, walk_cell);
+        let actor_init = if options.session {
+            match support.as_ref() {
+                Some((field_support, _)) => Some(SessionActor::spawn_on_support(
+                    authored,
+                    field_support,
+                    authored.camera.yaw,
+                )),
+                None => Some(SessionActor::spawn(authored)),
+            }
+        } else {
+            None
+        };
+        let observed = crate::play::load_observed_field(&options.bundle);
         let state = Self {
             window,
             surface,
@@ -445,7 +505,9 @@ impl WindowState {
             script: std::env::var("RHEOPLAY_SCRIPT").as_deref() == Ok("picker"),
             script_frame: 0,
             keys: Keys::default(),
-            actor: options.session.then(|| SessionActor::spawn(authored)),
+            actor: actor_init,
+            support,
+            observed,
             interactables: if options.mission {
                 Interactable::spawn_mission(
                     authored,
@@ -483,8 +545,14 @@ impl WindowState {
             session: options.session,
             first_person: options.first_person,
             playing: false,
-            recording: options.record.is_some(),
-            record_dir: options.record.clone(),
+            recording: options.record.is_some() || options.record_video.is_some(),
+            record_dir: options.record.clone().or_else(|| {
+                options.record_video.as_ref().map(|video| {
+                    let mut dir = video.clone().into_os_string();
+                    dir.push(".frames");
+                    PathBuf::from(dir)
+                })
+            }),
             record_video: options.record_video.clone(),
             frame_index: 0,
             record_limit: if options.frames > 1 {
@@ -635,15 +703,16 @@ impl WindowState {
                 let turn = f32::from(self.keys.right) - f32::from(self.keys.left)
                     + f32::from(self.keys.yaw_right)
                     - f32::from(self.keys.yaw_left);
-                actor.step_control(
-                    &self.scene,
-                    Control {
-                        forward: move_forward + self.pad.forward,
-                        strafe: self.pad.strafe,
-                        turn: turn + self.pad.turn + self.mouse_turn,
-                    },
-                    dt,
-                );
+                let control = Control {
+                    forward: move_forward + self.pad.forward,
+                    strafe: self.pad.strafe,
+                    turn: turn + self.pad.turn + self.mouse_turn,
+                };
+                if let Some((field_support, _)) = self.support.as_ref() {
+                    actor.step_control_on_support(field_support, control, dt);
+                } else {
+                    actor.step_control(&self.scene, control, dt);
+                }
                 self.mouse_turn = 0.0;
             }
             door_block(actor, &self.interactables);
@@ -660,7 +729,14 @@ impl WindowState {
                 self.interactions += 1;
             }
             self.scene.camera = if self.first_person {
-                actor.first_person_camera(&self.scene)
+                match self.support.as_ref() {
+                    Some((field_support, eye)) => actor.first_person_camera_on_support(
+                        &self.scene,
+                        field_support,
+                        *eye,
+                    ),
+                    None => actor.first_person_camera(&self.scene),
+                }
             } else {
                 actor.follow_camera(&self.scene)
             };
@@ -742,6 +818,84 @@ impl WindowState {
             self.config.height,
             &self.scene,
         )?;
+        // Observed warp: the density is the fill; the footage's own radiance
+        // is the face wherever a recorded view can see. Copy the frame,
+        // warp on CPU, write back. Bgra surfaces swap R/B around the warp.
+        if !self.observed.views.is_empty() {
+            let (w, h) = (self.config.width, self.config.height);
+            let bgra = matches!(
+                self.config.format,
+                wgpu::TextureFormat::Bgra8UnormSrgb | wgpu::TextureFormat::Bgra8Unorm
+            );
+            let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("rheo-play window warp copy"),
+            });
+            encoder.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &frame.texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &self.readback,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(self.padded),
+                        rows_per_image: Some(h),
+                    },
+                },
+                wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            );
+            self.queue.submit(Some(encoder.finish()));
+            let slice = self.readback.slice(..);
+            let (sender, receiver) = std::sync::mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |r| { let _ = sender.send(r); });
+            self.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| format!("GPU poll: {e}"))?;
+            if receiver.recv().is_ok() {
+                let mapped = slice.get_mapped_range().map_err(|e| format!("map: {e}"))?;
+                let mut rgba: Vec<u8> = Vec::with_capacity((w * h * 4) as usize);
+                for row in 0..h {
+                    let start = (row * self.padded) as usize;
+                    rgba.extend_from_slice(&mapped[start..start + (w * 4) as usize]);
+                }
+                drop(mapped);
+                self.readback.unmap();
+                if bgra {
+                    for px in rgba.chunks_exact_mut(4) { px.swap(0, 2); }
+                }
+                let cam = self.scene.camera;
+                let matched_idx = self.observed.views.iter().position(|v| v.matches(&cam));
+                if let Some(vi) = matched_idx {
+                    let view = &self.observed.views[vi];
+                    view.blit(&mut rgba, w as usize, h as usize);
+                } else if !self.observed.views.is_empty() {
+                    let _ = crate::play::reproject_observed(
+                        &mut rgba, w as usize, h as usize,
+                        &self.observed.panels, &cam, &self.observed.views,
+                        &self.observed.surfels, self.observed.cell,
+                    );
+                }
+                if bgra {
+                    for px in rgba.chunks_exact_mut(4) { px.swap(0, 2); }
+                }
+                self.queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &frame.texture,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    &rgba,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(w * 4),
+                        rows_per_image: Some(h),
+                    },
+                    wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                );
+            }
+        }
         let mut lines = menu_lines(
             &self.bundle,
             self.frame_index,
@@ -926,7 +1080,25 @@ impl WindowState {
         self.scene = scene;
         self.complex = complex;
         self.bundle = path.to_path_buf();
-        self.actor = self.session.then(|| SessionActor::spawn(&self.scene));
+        let walk_cell = std::env::var("RHEO_WALK_CELL")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0.8f32);
+        self.support = crate::play::build_support_for_bundle(path, walk_cell);
+        self.observed = crate::play::load_observed_field(path);
+        set_bundle_density(&mut self.renderer, &self.device, &self.queue, path);
+        self.actor = if self.session {
+            match self.support.as_ref() {
+                Some((field_support, _)) => Some(SessionActor::spawn_on_support(
+                    &self.scene,
+                    field_support,
+                    self.scene.camera.yaw,
+                )),
+                None => Some(SessionActor::spawn(&self.scene)),
+            }
+        } else {
+            None
+        };
         self.interactables = if self.session {
             Interactable::spawn_all(&self.scene)
         } else {
