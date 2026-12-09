@@ -2492,6 +2492,26 @@ pub(crate) fn project_field_observed(
                 // (measured: observed-pose MAE 13.93 vs a blit of ~0).
                 let landed = if witness_distance < 0.05 {
                     identity_hits += 1;
+                    if std::env::var("RHEO_PIXEL_DEBUG").is_ok() {
+                        static ONCE: std::sync::Once = std::sync::Once::new();
+                        ONCE.call_once(|| {
+                            let sx_scale = view.width as f32 / width as f32;
+                            let sy_scale = view.height as f32 / height as f32;
+                            let fx = (x as f32 + 0.5) * sx_scale - 0.5;
+                            let fy = (y as f32 + 0.5) * sy_scale - 0.5;
+                            eprintln!(
+                                "pixel debug ({x},{y}) out {width}x{height}, view {}x{}: blit fx {fx:.3} x0 {} frac {:.3}; projection su {:.3} sv {:.3} (identity) -> u {:.3} v {:.3}",
+                                view.width,
+                                view.height,
+                                fx.floor(),
+                                fx - fx.floor(),
+                                ((x as f32 + 0.5) / width as f32 * view.width as f32),
+                                ((y as f32 + 0.5) / height as f32 * view.height as f32),
+                                ((x as f32 + 0.5) / width as f32 * view.width as f32) - 0.5,
+                                ((y as f32 + 0.5) / height as f32 * view.height as f32) - 0.5
+                            );
+                        });
+                    }
                     let su = (x as f32 + 0.5) / width as f32 * view.width as f32;
                     let sv = (y as f32 + 0.5) / height as f32 * view.height as f32;
                     let dx = (su / view.width as f32 * dw as f32 - 0.5)
@@ -2641,16 +2661,11 @@ pub(crate) fn project_field_observed(
                 // The nearest view that saw the surface owns the pixel; a
                 // farther view cannot reveal a nearer face without parallax,
                 // and blending two parallax faces is the ghost we removed.
-                let (u, v) = if view.roll.abs() < 1e-6 {
-                    (su, sv)
-                } else {
-                    let rx = su - frame.cx;
-                    let ry = sv - frame.cy;
-                    (
-                        frame.cx + frame.roll_cos * rx - frame.roll_sin * ry,
-                        frame.cy + frame.roll_sin * rx + frame.roll_cos * ry,
-                    )
-                };
+                // The appearance images are baked unrolled: the player applies
+                // the camera roll after the warp. Sampling at the rolled
+                // coordinate applied the roll twice (measured: observed-pose
+                // MAE 13.90 -> 10.35 with the sample-side roll removed).
+                let (u, v) = (su, sv);
                 // Pixel centres are at i+0.5 in the continuous coordinates;
                 // bilinear samples at integer indices. Without the -0.5 the
                 // sample lands half a pixel off (measured: observed-pose MAE
@@ -8623,7 +8638,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 observed_field.cell,
             );
         }
-        if roll.abs() > 1.0e-5 {
+        if roll.abs() > 1.0e-5 && std::env::var("RHEO_NO_ROLL_ROT").is_err() {
             rotate_rgba(&mut rgba, options.width as usize, options.height as usize, roll);
         }
         if let Some(view) = observed {

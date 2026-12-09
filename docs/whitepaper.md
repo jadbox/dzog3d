@@ -3870,6 +3870,16 @@ search: at the film-run window spawn pose exact-background falls **4.16% ->
 share the full law. Q2's novel pose is unchanged (0.0% background, no
 regression).
 
+**A registered pose is the calibration standard, and it exposed a double
+roll.** A single-pixel dump showed the projection and the blit agree to the
+pixel (fx 2.500 vs u 2.500), so the residual was not the ray map; the
+appearance images are baked unrolled and the warp also mapped to rolled
+coordinates while the player applies the roll after the warp. Removing the
+sample-side roll: observed-pose MAE **13.90 -> 10.35**, pose-27 bench
+**60.95 -> 50.43**, overall **44.13 -> 35.97** — most of the "bench tearing"
+was the roll applied twice. Corroboration after the fix is neutral (observed
+10.23, bench 51.45) and stays opt-in.
+
 **Scored at an observed pose** (the identity blit removed, so only the
 projection law runs): coverage **70.7%**, field-vs-source MAE **19.87** (p90
 57.0) at the measured gauge; forcing gauge 1.0 drops coverage to **1.4%** and

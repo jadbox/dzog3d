@@ -554,3 +554,8 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   13.9 vs the blit's 3.69 and the diff is a pure edge map -> sub-pixel shift,
   cause unidentified. Next: dump one pixel's su/sv/colour index beside the
   blit's.
+- **Double-roll FIXED (2026-12-09):** single-pixel dump showed projection ==
+  blit coordinates; the bug was the sample-side roll applied on top of the
+  player's post-warp roll. Removed: observed MAE 13.90 -> 10.35, pose-27 bench
+  60.95 -> 50.43, overall 44.13 -> 35.97. Corroboration neutral after the fix,
+  stays opt-in.
