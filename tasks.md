@@ -549,3 +549,8 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   gain came from rejecting the identity witness, i.e. the inverse warp is not
   pixel-exact at a registered pose. Opt-in (`RHEO_CORROBORATE=1`); fix the
   registered-pose alignment first.
+- **Registered-pose alignment (2026-12-09, open):** identity ray map taken for
+  99.3% of pixels, half-pixel convention corrected; observed-pose MAE stays
+  13.9 vs the blit's 3.69 and the diff is a pure edge map -> sub-pixel shift,
+  cause unidentified. Next: dump one pixel's su/sv/colour index beside the
+  blit's.
