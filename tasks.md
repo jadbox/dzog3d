@@ -535,3 +535,7 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   Support improves materially: film-run component 6 -> 13 of 20 views (run
   6 -> 11), Q2 10 -> 11 (21 edges). Still no connected 20-view graph; the
   averaging gate correctly refuses. Next: skip-3/4 edges.
+- **Skip-3/4 edges (2026-12-09):** admitted by the same gate; Q2 5 long
+  edges (26 total, component 11/20), film-run 7 (29 total, component 14/20,
+  was 13). They add support but do not bridge the 6-view gap; no connected
+  20-view graph, so native evidence still refuses.

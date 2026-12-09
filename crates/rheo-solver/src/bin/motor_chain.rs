@@ -362,6 +362,20 @@ fn main() -> Result<(), String> {
         for index in 0..count.saturating_sub(2) {
             skip2.push(estimate(index, index + 2));
         }
+        // Longer skip edges (3, 4 views apart) exist to bridge clusters the
+        // consecutive/skip-2 support cannot connect. They are edges of the
+        // same kind: admitted only by the same support gate.
+        let mut longs: Vec<(usize, usize, Est)> = Vec::new();
+        for gap in 3..=4usize {
+            for index in 0..count.saturating_sub(gap) {
+                if let Some(est) = estimate(index, index + gap) {
+                    if gate.admit(est.inliers, est.matches) && est.cheirality >= 0.60 {
+                        longs.push((index, index + gap, est));
+                    }
+                }
+            }
+        }
+        println!("long edges: {} admitted (skip 3-4)", longs.len());
         let strong: Vec<bool> = estimates
             .iter()
             .map(|e| {
@@ -391,6 +405,9 @@ fn main() -> Result<(), String> {
                     edges.push(Edge { i: index, j: index + 2, r: est.r, w: est.cheirality });
                 }
             }
+        }
+        for (i, j, est) in &longs {
+            edges.push(Edge { i: *i, j: *j, r: est.r, w: est.cheirality });
         }
         println!(
             "rotation-average: {} supported edges over {} views ({} consecutive, {} skip-2)",
