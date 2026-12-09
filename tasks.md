@@ -680,3 +680,9 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   interpolates within a few cm of an observation and does not bridge 10 cm. The
   appearance witness radius and the 0.119 m density voxel are the limiter.
   Evidence out/877-879.
+- **Gap: field vs witness (2026-12-09):** building the density from the native
+  depth fields (not the carried COLMAP field) improves the 10 cm gap from
+  47.1 to 37.5 MAE (NCC 0.48 -> 0.64); a 0.06 m voxel gives 37.1/0.65.
+  Witness count (2-8) and a new `RHEO_WITNESS_SLACK` (2-8x) are near no-ops;
+  depth holes are 0.0-0.4%. The remaining limiter is the radiance fallback
+  (voxel colour where no view vouches), not the field resolution.

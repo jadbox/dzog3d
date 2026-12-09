@@ -2010,6 +2010,14 @@ pub(crate) fn project_field_observed(
     if width < 2 || height < 2 || rgba.len() < width * height * 4 || hits.len() != width * height {
         return 0.0;
     }
+    // Witness slack: the depth-agreement tolerance is a measurement (0.12 m +
+    // 4%), not a law. Widening it trades a looser visibility claim for radiance
+    // where the fused surface is a voxel or two off the view's own depth.
+    let witness_slack: f32 = std::env::var("RHEO_WITNESS_SLACK")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1.0_f32)
+        .clamp(0.25, 16.0);
     let cross = |a: [f32; 3], b: [f32; 3]| {
         [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
     };
@@ -2678,7 +2686,7 @@ pub(crate) fn project_field_observed(
                         let ody = (osv / ov.height as f32 * ov.depth_height as f32 - 0.5)
                             .clamp(0.0, ov.depth_height as f32 - 1.001);
                         if let Some(od) = sample_depth_field(ov, odx, ody) {
-                            if (od * gauge - zc).abs() < 0.12 + 0.04 * zc {
+                            if (od * gauge - zc).abs() < witness_slack * (0.12 + 0.04 * zc) {
                                 corroborated = true;
                                 break;
                             }
@@ -2801,7 +2809,7 @@ pub(crate) fn project_field_observed(
                         );
                     }
                 }
-                if err > 0.12 + 0.03 * zc && !skip_depth {
+                if err > witness_slack * (0.12 + 0.03 * zc) && !skip_depth {
                     continue;
                 }
                 depth_ok += 1;
