@@ -725,3 +725,9 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   (30.7). Fidelity ladder: 1 cm 15.8, 2 cm holdout 26.9, 10 cm gap 36.5, tail
   46-70. The limiter is depth accuracy (~3.5-5% range) and coverage. Free-roam
   needs refined multi-view depth, a larger build.
+- **Per-view depth scale calibration (2026-12-09):** `depth_calibrate.py` solves
+  per-view log scales from pairwise range ratios (spread 0.68-1.51, pair
+  residual 2.1%). Applied it moves the 10 cm gap 36.6 -> 35.8 but worsens the
+  2 cm holdout 26.9 -> 29.1: the scales absorb pose differences, not a true
+  bias. Not adopted. Remaining error is per-pixel depth noise + coverage;
+  removing it needs PatchMatch/BA depth refinement.
