@@ -57,6 +57,10 @@ the solver is the breath between them — one loop, not three systems.
   Coarse-to-fine flow landed (`flow_correspondences_coarse`): the 1-unit
   closure still yields only 12% inliers at full res, so closure remains
   refused — the edge lacks shared texture at that parallax.
+  **GPU window path landed**: offscreen room render + observed colour/depth
+  uploads + fixed-point sampling pass; 19.0 fps vs 11.9 fps CPU at 640x360
+  (100% GPU-observed). The window now runs the same appearance law as the
+  recorded video (`observed_comp.wgsl`).
 
 ## The plan — the revised route (2026-12-09, Data and the motor of the world)
 

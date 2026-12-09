@@ -307,6 +307,8 @@ struct WindowState {
     /// with the headless walk. None falls back to the seed actor.
     support: Option<(crate::nav::FieldSupport, f32)>,
     observed: crate::play::ObservedField,
+    observed_gpu: Option<ObservedGpu>,
+    gpu_observed_frames: u32,
     started: std::time::Instant,
     interactables: Vec<Interactable>,
     interactions: u32,
@@ -509,6 +511,8 @@ impl WindowState {
             actor: actor_init,
             support,
             observed,
+            observed_gpu: None,
+            gpu_observed_frames: 0,
             started: std::time::Instant::now(),
             interactables: if options.mission {
                 Interactable::spawn_mission(
@@ -843,18 +847,157 @@ impl WindowState {
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        self.renderer.render(
-            &self.device,
-            &self.queue,
-            &view,
-            self.config.width,
-            self.config.height,
-            &self.scene,
-        )?;
+        // Field-surface appearance on the GPU: the density crossing is the
+        // geometry, the nearest recorded view's depth field is solved for the
+        // output ray, and its colour is the radiance. RHEO_CPU_WARP=1 restores
+        // the CPU composite for A/B measurement.
+        let (width, height) = (self.config.width, self.config.height);
+        let want_gpu = !self.observed.views.is_empty()
+            && self.renderer.density_active()
+            && std::env::var("RHEO_CPU_WARP").is_err()
+            && std::env::var("RHEO_WARP_SPLAT").is_err();
+        let mut gpu_observed = false;
+        if want_gpu {
+            if self.observed_gpu.is_none() {
+                self.observed_gpu = Some(ObservedGpu::new(&self.device, self.config.format));
+            }
+            let mut nearest: Option<usize> = None;
+            let mut best = f32::INFINITY;
+            for (index, observed) in self.observed.views.iter().enumerate() {
+                if observed.depth_width == 0
+                    || observed.depth.len() != observed.depth_width * observed.depth_height
+                {
+                    continue;
+                }
+                let d = [
+                    observed.position[0] - self.scene.camera.position[0],
+                    observed.position[1] - self.scene.camera.position[1],
+                    observed.position[2] - self.scene.camera.position[2],
+                ];
+                let distance = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+                if distance < best {
+                    best = distance;
+                    nearest = Some(index);
+                }
+            }
+            if let Some(index) = nearest {
+                let og = self.observed_gpu.as_mut().unwrap();
+                og.ensure_scene(&self.device, width, height, self.config.format);
+                og.ensure_view(&self.device, &self.queue, index, &self.observed.views[index]);
+                let scene_view = og.scene.as_ref().unwrap().0.create_view(&wgpu::TextureViewDescriptor::default());
+                self.renderer.render(&self.device, &self.queue, &scene_view, width, height, &self.scene)?;
+
+                let cam = &self.scene.camera;
+                let right = cam.right();
+                let up = [-cam.up()[0], -cam.up()[1], -cam.up()[2]];
+                let forward = cam.forward();
+                let tan_half = (0.5 * cam.fov_deg.to_radians()).tan();
+                let aspect = width as f32 / height as f32;
+                let observed = &self.observed.views[index];
+                let view_forward = [
+                    observed.yaw.sin() * observed.pitch.cos(),
+                    observed.pitch.sin(),
+                    observed.yaw.cos() * observed.pitch.cos(),
+                ];
+                let cross = |a: [f32; 3], b: [f32; 3]| {
+                    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+                };
+                let unit = |a: [f32; 3]| {
+                    let n = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt().max(1e-9);
+                    [a[0] / n, a[1] / n, a[2] / n]
+                };
+                let view_right = unit(cross([0.0, 1.0, 0.0], view_forward));
+                let view_up = cross(view_right, view_forward);
+                let focal = (observed.height as f32 * 0.5)
+                    / (0.5 * observed.fov_deg.to_radians()).tan().max(1e-6);
+                let gauge: f32 = std::env::var("RHEO_FIELD_GAUGE")
+                    .ok()
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(1.0);
+                let mut params = [0.0f32; 40];
+                let put = |params: &mut [f32; 40], slot: usize, value: [f32; 4]| {
+                    params[slot * 4..slot * 4 + 4].copy_from_slice(&value);
+                };
+                put(&mut params, 0, [cam.position[0], cam.position[1], cam.position[2], gauge]);
+                put(&mut params, 1, [right[0], right[1], right[2], tan_half * aspect]);
+                put(&mut params, 2, [up[0], up[1], up[2], tan_half]);
+                put(&mut params, 3, [forward[0], forward[1], forward[2], 0.0]);
+                put(&mut params, 4, [observed.position[0], observed.position[1], observed.position[2], focal]);
+                put(&mut params, 5, [view_right[0], view_right[1], view_right[2], observed.width as f32 * 0.5]);
+                put(&mut params, 6, [view_up[0], view_up[1], view_up[2], observed.height as f32 * 0.5]);
+                put(&mut params, 7, [view_forward[0], view_forward[1], view_forward[2], observed.roll]);
+                put(&mut params, 8, [width as f32, height as f32, 0.0, 0.0]);
+                put(&mut params, 9, [
+                    observed.width as f32,
+                    observed.height as f32,
+                    observed.depth_width as f32,
+                    observed.depth_height as f32,
+                ]);
+                let mut bytes = Vec::with_capacity(160);
+                for value in params.iter() {
+                    bytes.extend_from_slice(&value.to_le_bytes());
+                }
+                self.queue.write_buffer(&og.params, 0, &bytes);
+                let scene_view = og.scene.as_ref().unwrap().0.create_view(&wgpu::TextureViewDescriptor::default());
+                let colour_view = &og.colour.as_ref().unwrap().1;
+                let depth_view = &og.depth.as_ref().unwrap().1;
+                if let Some(density_view) = self.renderer.density_texture_view() {
+                    let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("observed comp bind"),
+                        layout: &og.layout,
+                        entries: &[
+                            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&scene_view) },
+                            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(density_view) },
+                            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(colour_view) },
+                            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(depth_view) },
+                            wgpu::BindGroupEntry { binding: 4, resource: og.params.as_entire_binding() },
+                            wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(&og.sampler) },
+                        ],
+                    });
+                    let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("observed comp pass"),
+                    });
+                    {
+                        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                            label: Some("observed comp"),
+                            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                view: &view,
+                                resolve_target: None,
+                                ops: wgpu::Operations {
+                                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                                    store: wgpu::StoreOp::Store,
+                                },
+                                depth_slice: None,
+                            })],
+                            depth_stencil_attachment: None,
+                            timestamp_writes: None,
+                            occlusion_query_set: None,
+                            multiview_mask: None,
+                        });
+                        pass.set_pipeline(&og.pipeline);
+                        pass.set_bind_group(0, &bind, &[]);
+                        pass.draw(0..3, 0..1);
+                    }
+                    self.queue.submit(Some(encoder.finish()));
+                    gpu_observed = true;
+                    self.gpu_observed_frames += 1;
+                }
+            }
+        }
+        if !gpu_observed {
+            self.renderer.render(
+                &self.device,
+                &self.queue,
+                &view,
+                self.config.width,
+                self.config.height,
+                &self.scene,
+            )?;
+        }
         // Observed warp: the density is the fill; the footage's own radiance
         // is the face wherever a recorded view can see. Copy the frame,
         // warp on CPU, write back. Bgra surfaces swap R/B around the warp.
-        if !self.observed.views.is_empty() {
+        if !self.observed.views.is_empty() && !gpu_observed {
             let (w, h) = (self.config.width, self.config.height);
             let bgra = matches!(
                 self.config.format,
@@ -1106,6 +1249,15 @@ impl WindowState {
                         eprintln!("rheo-play record {}: {error}", path.display());
                     }
                     self.frame_index += 1;
+                    if std::env::var("RHEO_WINDOW_DEBUG").is_ok() && self.frame_index % 30 == 0 {
+                        let elapsed = self.started.elapsed().as_secs_f32().max(1e-3);
+                        eprintln!(
+                            "window: frame {} at {:.1} fps ({:.1}% GPU observed)",
+                            self.frame_index,
+                            self.frame_index as f32 / elapsed,
+                            100.0 * self.gpu_observed_frames as f32 / self.frame_index as f32
+                        );
+                    }
                     if self.frame_index >= self.record_limit {
                         self.recording = false;
                         self.finished = true;
@@ -1337,3 +1489,229 @@ mod tests {
 
 #[allow(dead_code)]
 fn _path_type(_: &Path) {}
+
+/// The GPU observed-radiance pass: the density crossing is the geometry and
+/// the nearest recorded view's depth field is solved for the output ray. This
+/// replaces the CPU inverse warp in the interactive window.
+struct ObservedGpu {
+    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+    params: wgpu::Buffer,
+    sampler: wgpu::Sampler,
+    scene: Option<(wgpu::Texture, u32, u32)>,
+    colour: Option<(usize, wgpu::TextureView, u32, u32)>,
+    depth: Option<(usize, wgpu::TextureView, u32, u32)>,
+}
+
+impl ObservedGpu {
+    fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("observed comp"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("observed_comp.wgsl").into()),
+        });
+        let texture = |binding: u32| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("observed comp layout"),
+            entries: &[
+                texture(0),
+                texture(1),
+                texture(2),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        // Depth is r32float: not filterable, loaded by index.
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("observed comp pipeline layout"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("observed comp pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let params = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("observed comp params"),
+            size: 16 * 10,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("observed comp sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        Self {
+            pipeline,
+            layout,
+            params,
+            sampler,
+            scene: None,
+            colour: None,
+            depth: None,
+        }
+    }
+
+    fn ensure_scene(&mut self, device: &wgpu::Device, width: u32, height: u32, format: wgpu::TextureFormat) {
+        let sized = matches!(&self.scene, Some((_, w, h)) if *w == width && *h == height);
+        if !sized {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("observed comp scene"),
+                size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            self.scene = Some((texture, width, height));
+        }
+    }
+
+    fn ensure_view(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        index: usize,
+        view: &crate::play::ObservedView,
+    ) {
+        let depth_ok = matches!(&self.depth, Some((i, _, w, h)) if *i == index && *w as usize == view.depth_width && *h as usize == view.depth_height);
+        if !depth_ok {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("observed comp depth"),
+                size: wgpu::Extent3d {
+                    width: view.depth_width as u32,
+                    height: view.depth_height as u32,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::R32Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let mut bytes = Vec::with_capacity(view.depth.len() * 4);
+            for value in &view.depth {
+                bytes.extend_from_slice(&value.to_le_bytes());
+            }
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &bytes,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(view.depth_width as u32 * 4),
+                    rows_per_image: Some(view.depth_height as u32),
+                },
+                wgpu::Extent3d {
+                    width: view.depth_width as u32,
+                    height: view.depth_height as u32,
+                    depth_or_array_layers: 1,
+                },
+            );
+            let view_tex = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            self.depth = Some((index, view_tex, view.depth_width as u32, view.depth_height as u32));
+        }
+        let colour_ok = matches!(&self.colour, Some((i, _, w, h)) if *i == index && *w as usize == view.width && *h as usize == view.height);
+        if !colour_ok {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("observed comp colour"),
+                size: wgpu::Extent3d {
+                    width: view.width as u32,
+                    height: view.height as u32,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &view.rgba,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(view.width as u32 * 4),
+                    rows_per_image: Some(view.height as u32),
+                },
+                wgpu::Extent3d {
+                    width: view.width as u32,
+                    height: view.height as u32,
+                    depth_or_array_layers: 1,
+                },
+            );
+            let view_tex = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            self.colour = Some((index, view_tex, view.width as u32, view.height as u32));
+        }
+    }
+}

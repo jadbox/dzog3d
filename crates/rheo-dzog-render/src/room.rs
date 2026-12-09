@@ -9201,6 +9201,12 @@ impl RoomRenderer {
         self.density_cells.is_some()
     }
 
+    /// The density march's output view (Rgba16Float; alpha = hit distance in
+    /// surface mode). The window's observed-radiance pass samples it.
+    pub fn density_texture_view(&self) -> Option<&wgpu::TextureView> {
+        self.density_tex.as_ref().map(|(_, view, _)| view)
+    }
+
     /// The density march's per-pixel surface crossing: alpha is the hit
     /// distance in metres in surface mode (65504 = miss). The player textures
     /// this surface with the observed views, so the geometry stays the field

@@ -3835,6 +3835,15 @@ different ratio in every capture; the field measures it, and one number per
 world is enough. That, not a shared constant, is why film-run and cyberpunk
 both texture coherently.
 
+**The interactive window runs this law on the GPU.** The room renders into an
+offscreen target; the nearest recorded view's colour and depth are uploaded as
+textures; a fullscreen pass takes the density crossing, solves the output ray
+against that view's depth field by fixed point, and samples the radiance.
+Measured at 640x360 on film-run: **19.0 fps, 100% GPU-observed**, against
+**11.9 fps** for the CPU composite — the gain is the removed readback and CPU
+loop, not raw compute (the offscreen target is one extra full-frame render).
+Both stills agree, including the density's voxel-colour fallback.
+
 **Scored at an observed pose** (the identity blit removed, so only the
 projection law runs): coverage **70.7%**, field-vs-source MAE **19.87** (p90
 57.0) at the measured gauge; forcing gauge 1.0 drops coverage to **1.4%** and
