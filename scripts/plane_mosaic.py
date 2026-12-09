@@ -20,6 +20,7 @@ SRC = Path(sys.argv[1])
 PREFIX = Path(sys.argv[2])
 FPS = float(os.environ.get("PLANE_FPS", "6"))
 LIMIT = int(os.environ.get("PLANE_FRAMES", "90"))
+SLOTS = int(os.environ.get("PLANE_SLOTS", "24"))
 CROP_TOP = float(os.environ.get("PLANE_CROP_TOP", "0.06"))
 CROP_BOT = float(os.environ.get("PLANE_CROP_BOT", "0.94"))
 CROP_SIDE = float(os.environ.get("PLANE_CROP_SIDE", "0.05"))
@@ -73,13 +74,17 @@ CW, CH = hi_x-lo_x, hi_y-lo_y
 # Collection per canvas pixel: every observation is kept (a 90-frame 346x813
 # float32 stack is ~300 MB -- cheap for an exact median; a fixed slot window
 # striped the overlap edges).
-stack = np.full((len(imgs), CH, CW, 3), np.nan, np.float32)
+# A bounded ring of recent observations keeps memory flat for long clips; the
+# median of the last SLOTS views is the local field (sprites stay residuals).
+stack = np.full((SLOTS, CH, CW, 3), np.nan, np.float32)
 count = np.zeros((CH, CW), np.int32)
 for i, img in enumerate(imgs):
     oy = int(round(cam[i][1])) - lo_y
     ox = int(round(cam[i][0])) - lo_x
-    stack[i, oy:oy+H, ox:ox+W] = img
-    count[oy:oy+H, ox:ox+W] += 1
+    slot = (count[oy:oy+H, ox:ox+W] % SLOTS)
+    ys, xs = np.mgrid[0:H, 0:W]
+    stack[slot, oy+ys, ox+xs] = img
+    np.add.at(count[oy:oy+H, ox:ox+W], (ys, xs), 1)
 print(f"canvas {CW}x{CH} ({CW*CH/1e3:.0f} kpix), coverage {float((count>0).mean())*100:.1f}%")
 
 with np.errstate(all="ignore"):

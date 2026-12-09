@@ -446,7 +446,10 @@ fn main() -> Result<(), String> {
             "rotation-average: largest supported component {} of {} views",
             largest, count
         );
-        if edges.len() >= count - 1 && largest == count {
+        // The largest component is the world that the data supports; a stray
+        // unlinked view must not forbid averaging the rest (measured: raptor
+        // 39/40 connected, previously refused by == count).
+        if largest >= 16 && edges.len() + 1 >= largest {
             // Initialise by chaining consecutive edges (identity elsewhere).
             let mut abs: Vec<Mat3> = vec![identity(); count];
             for index in 0..count - 1 {

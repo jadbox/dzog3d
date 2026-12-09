@@ -605,3 +605,9 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   `rheo-play` branches before 3D seed validation, free-roams by translation via
   the ordinary `--poses/--record-video` interface. Bundle out/845, MP4 out/846,
   still out/847. `--window` refuses explicitly (not implemented).
+- **Full Raptor plane + raptor.mp4 support (2026-12-09):** bounded 24-slot ring
+  in `plane_mosaic.py`; 300-frame reconstruction -> **348x2033**, 93.9%
+  coverage, 34 obs/pixel, residual 6.21 (bundle out/849, roam out/850).
+  `raptor.mp4`: 39/40 connected support (169 edges) after relaxing the
+  averaging gate to the largest component, but no direct endpoint estimate, so
+  it remains uncertified.
