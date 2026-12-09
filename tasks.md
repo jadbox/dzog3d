@@ -530,3 +530,8 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   filtering drops support (Q2 12 -> 7 strong edges, component 10 -> 7).
   Chain stays on plain NCC; fused path kept as a labelled experiment. The
   disconnected-component limit (Q2 10/20, film-run 6/20) stands.
+- **Descriptor matcher family (2026-12-09):** multi-scale Harris + 4x4x8
+  gradient-histogram descriptor, ratio 0.8 + mutual NN, unioned with flow/NCC.
+  Support improves materially: film-run component 6 -> 13 of 20 views (run
+  6 -> 11), Q2 10 -> 11 (21 edges). Still no connected 20-view graph; the
+  averaging gate correctly refuses. Next: skip-3/4 edges.

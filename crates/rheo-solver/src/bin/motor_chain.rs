@@ -12,7 +12,7 @@ use rheo_solver::motor::{
     rotation_angle, rotation_exp, rotation_log, Mat3,
 };
 use rheo_solver::linalg::{mul_vec, norm, transpose};
-use rheo_track::flow::{flow_correspondences_coarse, flow_correspondences_ncc, Correspondence};
+use rheo_track::flow::{descriptor_correspondences, flow_correspondences_coarse, flow_correspondences_ncc, Correspondence};
 
 struct Oracle {
     rotation: Mat3,
@@ -298,7 +298,20 @@ fn main() -> Result<(), String> {
         // One estimator for any view pair (consecutive or skip-2).
         let estimate = |a: usize, b: usize| -> Option<Est> {
             let (w, h) = frame_size;
-            let correspondences = flow_correspondences_ncc(&frames[a].1, &frames[b].1, w, h);
+            // Two matcher families, unioned: subpixel flow/NCC (dense, local)
+            // and SIFT-like descriptors (scale-aware, structure). A descriptor
+            // point within 3 px of a flow source is a duplicate and is dropped;
+            // the families are complementary, not alternative opinions.
+            let mut correspondences = flow_correspondences_ncc(&frames[a].1, &frames[b].1, w, h);
+            if std::env::var("RHEO_NO_DESCRIPTOR").is_err() {
+                for c in descriptor_correspondences(&frames[a].1, &frames[b].1, w, h) {
+                    if !correspondences.iter().any(|x| {
+                        (x.from[0] - c.from[0]).abs() < 3.0 && (x.from[1] - c.from[1]).abs() < 3.0
+                    }) {
+                        correspondences.push(c);
+                    }
+                }
+            }
             let cells_x = 12usize;
             let cells_y = 8usize;
             let per_cell = (max_points / (cells_x * cells_y)).max(8);

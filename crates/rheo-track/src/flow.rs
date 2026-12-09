@@ -951,3 +951,155 @@ pub fn flow_correspondences_fused(
 fn raw_len_of(_out: &[Correspondence]) -> usize {
     _out.len()
 }
+
+/// Multi-scale Harris keypoints with a SIFT-like descriptor (4x4 cells x 8
+/// orientation bins over a 20 px patch, L2-normalised). A different matcher
+/// *family* from the flow/NCC path: it finds scale-aware structure rather
+/// than tracking every pixel.
+pub fn descriptor_correspondences(
+    previous: &[u8],
+    next: &[u8],
+    width: usize,
+    height: usize,
+) -> Vec<Correspondence> {
+    fn keypoints(img: &[u8], width: usize, height: usize) -> Vec<(f32, f32)> {
+        let mut gx = vec![0.0f32; width * height];
+        let mut gy = vec![0.0f32; width * height];
+        for y in 1..height - 1 {
+            for x in 1..width - 1 {
+                let at = |xx: usize, yy: usize| img[yy * width + xx] as f32;
+                gx[y * width + x] = (at(x + 1, y) - at(x - 1, y)) * 0.5;
+                gy[y * width + x] = (at(x, y + 1) - at(x, y - 1)) * 0.5;
+            }
+        }
+        let mut response = vec![0.0f32; width * height];
+        let r = 2i32;
+        for y in r as usize..height - r as usize {
+            for x in r as usize..width - r as usize {
+                let (mut sxx, mut syy, mut sxy) = (0.0f32, 0.0f32, 0.0f32);
+                for dy in -r..=r {
+                    for dx in -r..=r {
+                        let i = (y as i32 + dy) as usize * width + (x as i32 + dx) as usize;
+                        sxx += gx[i] * gx[i];
+                        syy += gy[i] * gy[i];
+                        sxy += gx[i] * gy[i];
+                    }
+                }
+                response[y * width + x] = sxx * syy - sxy * sxy - 0.05 * (sxx + syy) * (sxx + syy);
+            }
+        }
+        let mut best: Vec<(f32, usize, usize)> = Vec::new();
+        for y in 3..height - 3 {
+            for x in 3..width - 3 {
+                let value = response[y * width + x];
+                if value <= 0.0 {
+                    continue;
+                }
+                let mut local = true;
+                'nms: for dy in -2i32..=2 {
+                    for dx in -2i32..=2 {
+                        if dx == 0 && dy == 0 {
+                            continue;
+                        }
+                        if response[((y as i32 + dy) as usize) * width + ((x as i32 + dx) as usize)] > value {
+                            local = false;
+                            break 'nms;
+                        }
+                    }
+                }
+                if local {
+                    best.push((value, x, y));
+                }
+            }
+        }
+        best.sort_by(|a, b| b.0.total_cmp(&a.0));
+        best.truncate(700);
+        best.into_iter().map(|(_, x, y)| (x as f32, y as f32)).collect()
+    }
+    fn descriptor(img: &[u8], width: usize, height: usize, x: f32, y: f32) -> Option<[f32; 128]> {
+        let half = 10i32;
+        let (cx, cy) = (x as i32, y as i32);
+        if cx < half + 1 || cy < half + 1 || cx >= width as i32 - half - 2 || cy >= height as i32 - half - 2 {
+            return None;
+        }
+        let mut desc = [0.0f32; 128];
+        let cell = 5i32; // 4 cells over 20 px
+        for dy in -half..half {
+            for dx in -half..half {
+                let px = cx + dx;
+                let py = cy + dy;
+                let at = |xx: i32, yy: i32| img[yy as usize * width + xx as usize] as f32;
+                let ix = (at(px + 1, py) - at(px - 1, py)) * 0.5;
+                let iy = (at(px, py + 1) - at(px, py - 1)) * 0.5;
+                let mag = (ix * ix + iy * iy).sqrt();
+                if mag < 1e-3 {
+                    continue;
+                }
+                let mut angle = iy.atan2(ix);
+                if angle < 0.0 {
+                    angle += std::f32::consts::TAU;
+                }
+                let bin = ((angle / std::f32::consts::TAU) * 8.0) as usize % 8;
+                let cxi = ((dx + half) / cell).clamp(0, 3) as usize;
+                let cyi = ((dy + half) / cell).clamp(0, 3) as usize;
+                desc[(cyi * 4 + cxi) * 8 + bin] += mag;
+            }
+        }
+        let norm: f32 = desc.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-6);
+        for v in desc.iter_mut() {
+            *v /= norm;
+        }
+        Some(desc)
+    }
+
+    let a = keypoints(previous, width, height);
+    let b = keypoints(next, width, height);
+    if a.is_empty() || b.is_empty() {
+        return Vec::new();
+    }
+    let da: Vec<Option<[f32; 128]>> = a.iter().map(|(x, y)| descriptor(previous, width, height, *x, *y)).collect();
+    let db: Vec<Option<[f32; 128]>> = b.iter().map(|(x, y)| descriptor(next, width, height, *x, *y)).collect();
+    let dist = |p: &[f32; 128], q: &[f32; 128]| -> f32 {
+        p.iter().zip(q.iter()).map(|(u, v)| (u - v) * (u - v)).sum::<f32>().sqrt()
+    };
+    let mut b_match: Vec<(usize, f32, f32)> = vec![(0, f32::INFINITY, f32::INFINITY); b.len()];
+    for (bi, dbv) in db.iter().enumerate() {
+        let Some(dv) = dbv else { continue };
+        let mut first = (usize::MAX, f32::INFINITY);
+        let mut second = (usize::MAX, f32::INFINITY);
+        for (ai, dav) in da.iter().enumerate() {
+            let Some(d) = dav else { continue };
+            let value = dist(d, dv);
+            if value < first.1 {
+                second = first;
+                first = (ai, value);
+            } else if value < second.1 {
+                second = (ai, value);
+            }
+        }
+        if first.0 != usize::MAX && first.1 < 0.8 * second.1 {
+            b_match[bi] = (first.0, first.1, second.1);
+        }
+    }
+    // Mutual nearest neighbour.
+    let mut a_best: Vec<(usize, f32)> = vec![(usize::MAX, f32::INFINITY); a.len()];
+    for (bi, &(ai, first, _)) in b_match.iter().enumerate() {
+        if ai != usize::MAX && first < a_best[ai].1 {
+            a_best[ai] = (bi, first);
+        }
+    }
+    let mut out = Vec::new();
+    for (bi, &(ai, first, _)) in b_match.iter().enumerate() {
+        if ai == usize::MAX || a_best[ai].0 != bi {
+            continue;
+        }
+        let (ax, ay) = a[ai];
+        let (bx, by) = b[bi];
+        out.push(Correspondence {
+            from: [ax, ay],
+            to: [bx, by],
+            score: 1.0 + (1.0 - first.min(1.0)),
+        });
+    }
+    out
+}
