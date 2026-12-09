@@ -443,3 +443,49 @@ mod tests {
         assert!(baseline_error(te, t) < 1e-6, "baseline {}", baseline_error(te, t));
     }
 }
+
+/// Log map of a rotation: the axis-angle vector (radians).
+pub fn rotation_log(r: Mat3) -> [f64; 3] {
+    let trace = r[0][0] + r[1][1] + r[2][2];
+    let angle = (((trace - 1.0) / 2.0).clamp(-1.0, 1.0)).acos();
+    if angle < 1e-10 {
+        return [0.0; 3];
+    }
+    let k = angle / (2.0 * angle.sin());
+    [
+        (r[2][1] - r[1][2]) * k,
+        (r[0][2] - r[2][0]) * k,
+        (r[1][0] - r[0][1]) * k,
+    ]
+}
+
+/// Exponential map: axis-angle vector (radians) to a rotation (Rodrigues).
+pub fn rotation_exp(v: [f64; 3]) -> Mat3 {
+    let angle = norm(v);
+    if angle < 1e-12 {
+        return identity();
+    }
+    let [x, y, z] = [v[0] / angle, v[1] / angle, v[2] / angle];
+    let c = angle.cos();
+    let s = angle.sin();
+    let t = 1.0 - c;
+    [
+        [t * x * x + c, t * x * y - s * z, t * x * z + s * y],
+        [t * x * y + s * z, t * y * y + c, t * y * z - s * x],
+        [t * x * z - s * y, t * y * z + s * x, t * z * z + c],
+    ]
+}
+
+#[cfg(test)]
+mod exp_tests {
+    use super::*;
+    #[test]
+    fn log_exp_round_trip() {
+        let q: [f64; 4] = [0.96, 0.1, -0.2, 0.05];
+        let n = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
+        let r = quaternion_rotation([q[0] / n, q[1] / n, q[2] / n, q[3] / n]);
+        let v = rotation_log(r);
+        let back = rotation_exp(v);
+        assert!(rotation_error(back, r) < 1e-8);
+    }
+}

@@ -45,7 +45,11 @@ the solver is the breath between them — one loop, not three systems.
   chain -> **6-view segment 0.67°** with 13 pairs refused; cyberpunk moving
   stretch -> **20/20 pairs admitted, 0.67° cumulative over 20 views (gate <3°
   PASSES)**. The next lever for film-run is a temporal continuity gate or flow
-  seeded at corners.
+  seeded at corners. Metric translation anchor landed: cyberpunk 21 views
+  scale p50 0.87x vs oracle, position RMS 0.33 units; film-run needs its own
+  capture factor (1.52x). Loop closure exists but the 1-unit closure edge is
+  refused (9% inliers, correction would worsen 0.23 -> 4.75 deg): wide-baseline
+  flow is the missing witness.
 
 ## The plan — the revised route (2026-12-09, Data and the motor of the world)
 

@@ -72,7 +72,8 @@ show a world. It needs:
 |---|---|---|
 | Native pair motor | rotation error < 3° at < 1 unit baseline, on ≥ 10 pairs | **consecutive pairs 0.45–2.6°; 2.79° at 0.73-unit baseline; longer baselines fail on sparse features** |
 | Native chain | chained poses reproduce the oracle pose to < 3° / < 5% baseline over 10 views | **Dense-flow engine (`rheo-solver`): 20 views -> 6-view segment **0.67°** cumulative, 13 pairs refused (foliage, 7-13% inliers). Sparse NCC engine: 7 views / 3.59°, more pairs admitted. Dense flow is the more precise witness when it admits. **Cyberpunk moving stretch: 20/20 pairs admitted, cumulative 0.67 deg over 20 views — the 20-view gate (<3 deg) PASSES on a moving 3-D capture.** Film-run's foliage is the availability limit.** |
-| Native support | transported depth sections give a density whose body gate matches the COLMAP-built bundle (inside < 5%) | not started |
+| Metric translation | composed baselines match the oracle within 20% over 20 views | **cyberpunk 21 views: scale p50 0.87x, position RMS 0.33 units; film-run needs a per-capture factor (1.52x)** |
+| Loop closure | a closure edge with valid support reduces cumulative drift | **non-consecutive (1-unit baseline) closure is not estimable by the current flow (9% inliers); correctly refused. Needs pyramidal/wide-baseline flow or a capture that truly returns.** |
 | Replacement | novel gate and body walk within 10% of the COLMAP product on film-run, Q2, cyberpunk | not started |
 
 ## Honest cost

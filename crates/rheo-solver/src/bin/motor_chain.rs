@@ -8,13 +8,91 @@ use std::path::{Path, PathBuf};
 use image::imageops::FilterType;
 use rheo_solver::chain::{compose, Gate, Segment};
 use rheo_solver::motor::{
-    baseline_error, decompose, identity, quaternion_rotation, ransac, rotation_error, Mat3,
+    baseline_error, decompose, identity, quaternion_rotation, ransac, rotation_error,
+    rotation_exp, rotation_log, Mat3,
 };
+use rheo_solver::linalg::{mul_vec, norm, transpose};
 use rheo_track::flow::{flow_correspondences, Correspondence};
 
 struct Oracle {
     rotation: Mat3,
     center: [f64; 3],
+}
+
+
+/// One measured depth field (DepthPro2, metric). A depth map is a field
+/// section; sampling it at a correspondence gives the metric witness for the
+/// baseline, so the chain's translation is anchored by measurement, not by the
+/// oracle.
+struct Depth {
+    width: usize,
+    height: usize,
+    data: Vec<f32>,
+}
+
+fn half_to_f32(bits: u16) -> f32 {
+    let sign = (bits >> 15) & 1;
+    let exponent = (bits >> 10) & 0x1f;
+    let mantissa = bits & 0x3ff;
+    let value = if exponent == 0 {
+        (mantissa as f32) * 2f32.powi(-24)
+    } else if exponent == 31 {
+        if mantissa == 0 { f32::INFINITY } else { f32::NAN }
+    } else {
+        (1.0 + mantissa as f32 / 1024.0) * 2f32.powi(exponent as i32 - 15)
+    };
+    if sign == 1 { -value } else { value }
+}
+
+fn read_depth(path: &Path) -> Result<Depth, String> {
+    let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    if bytes.len() < 10 || &bytes[..6] != b"\x93NUMPY" {
+        return Err(format!("{}: not npy", path.display()));
+    }
+    let major = bytes[6];
+    let (header_start, header_len) = if major == 1 {
+        (10usize, u16::from_le_bytes([bytes[8], bytes[9]]) as usize)
+    } else {
+        (12usize, u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize)
+    };
+    let header = std::str::from_utf8(&bytes[header_start..header_start + header_len])
+        .map_err(|error| format!("{}: header {error}", path.display()))?;
+    let shape_at = header.find("'shape'").ok_or("npy shape")?;
+    let open = header[shape_at..].find('(').ok_or("npy shape (")? + shape_at;
+    let close = header[open..].find(')').ok_or("npy shape )")? + open;
+    let dims: Vec<usize> = header[open + 1..close]
+        .split(',')
+        .filter_map(|v| v.trim().parse().ok())
+        .collect();
+    if dims.len() != 2 {
+        return Err(format!("{}: depth must be 2-D", path.display()));
+    }
+    let (height, width) = (dims[0], dims[1]);
+    let data_at = header_start + header_len;
+    let count = width * height;
+    if bytes.len() < data_at + count * 2 {
+        return Err(format!("{}: truncated depth", path.display()));
+    }
+    let mut data = Vec::with_capacity(count);
+    for index in 0..count {
+        let offset = data_at + index * 2;
+        data.push(half_to_f32(u16::from_le_bytes([bytes[offset], bytes[offset + 1]])));
+    }
+    Ok(Depth { width, height, data })
+}
+
+fn sample_depth(depth: &Depth, u: f64, v: f64) -> Option<f32> {
+    let x = (u * depth.width as f64).clamp(0.0, depth.width as f64 - 1.001);
+    let y = (v * depth.height as f64).clamp(0.0, depth.height as f64 - 1.001);
+    let x0 = x.floor() as usize;
+    let y0 = y.floor() as usize;
+    let fx = (x - x0 as f64) as f32;
+    let fy = (y - y0 as f64) as f32;
+    let at = |px: usize, py: usize| depth.data[py * depth.width + px];
+    let top = at(x0, y0) * (1.0 - fx) + at(x0 + 1, y0) * fx;
+    let bot = at(x0, y0 + 1) * (1.0 - fx) + at(x0 + 1, y0 + 1) * fx;
+    let d = top * (1.0 - fy) + bot * fy;
+    (d.is_finite() && d > 0.05 && d < 1000.0).then_some(d)
 }
 
 fn main() -> Result<(), String> {
@@ -24,6 +102,9 @@ fn main() -> Result<(), String> {
     let mut max_points = 3000usize;
     let mut threshold_px = 1.5f64;
     let mut start = 0usize;
+    let mut depth_gauge = 1.0f64;
+    let mut close_loop = false;
+    let mut depth_dir: Option<PathBuf> = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -32,6 +113,9 @@ fn main() -> Result<(), String> {
             "--views" => max_points = args.next().ok_or("--views N")?.parse().map_err(|e| format!("{e}"))?,
             "--threshold" => threshold_px = args.next().ok_or("--threshold PX")?.parse().map_err(|e| format!("{e}"))?,
             "--start" => start = args.next().ok_or("--start N")?.parse().map_err(|e| format!("{e}"))?,
+            "--depth-gauge" => depth_gauge = args.next().ok_or("--depth-gauge X")?.parse().map_err(|e| format!("{e}"))?,
+            "--depth-dir" => depth_dir = Some(PathBuf::from(args.next().ok_or("--depth-dir DIR")?)),
+            "--close" => close_loop = true,
             other => work = PathBuf::from(other),
         }
     }
@@ -113,6 +197,16 @@ fn main() -> Result<(), String> {
     let mut oracle_cum = identity();
     let mut admitted = 0usize;
     let mut refused = 0usize;
+    // Metric translation: the chained motor keeps a rotor and a metric
+    // baseline, anchored by the depth fields. Positions are then a claim, not
+    // just a sequence of rotations.
+    let depth_root = depth_dir.unwrap_or_else(|| work.join("dp2_depth"));
+    let mut depth_cache: Vec<Option<Depth>> = (0..count).map(|_| None).collect();
+    let mut t_cum = [0.0f64; 3];
+    let mut est_abs: Vec<Mat3> = vec![identity()];
+    let mut oracle_abs: Vec<Mat3> = vec![identity()];
+    let mut scale_ratios: Vec<f64> = Vec::new();
+    let mut position_errors: Vec<f64> = Vec::new();
 
     for index in 0..count - 1 {
         let (name_a, a) = &cameras[index];
@@ -174,8 +268,18 @@ fn main() -> Result<(), String> {
             out
         };
         oracle_cum = compose(r_or, oracle_cum);
+        oracle_abs.push(oracle_cum);
 
         let threshold = threshold_px / fx;
+        // Depth fields for the metric baseline (loaded once per view).
+        let stem_a = name_a.rsplit_once('.').map_or(name_a.as_str(), |(s, _)| s);
+        let stem_b = name_b.rsplit_once('.').map_or(name_b.as_str(), |(s, _)| s);
+        if depth_cache[index].is_none() {
+            depth_cache[index] = read_depth(&depth_root.join(format!("{stem_a}.npy"))).ok();
+        }
+        if depth_cache[index + 1].is_none() {
+            depth_cache[index + 1] = read_depth(&depth_root.join(format!("{stem_b}.npy"))).ok();
+        }
         let result = ransac(&pa, &pb, threshold, 400);
         let estimate = if result.count >= 8 {
             decompose(result.essential, &pa, &pb).map(|(r, t)| {
@@ -196,17 +300,96 @@ fn main() -> Result<(), String> {
         if admitted_here {
             let (r, _, step, base) = estimate.as_ref().unwrap();
             est_cum = compose(*r, est_cum);
+            est_abs.push(est_cum);
             segment.views += 1;
             segment.cumulative_error_deg = rotation_error(est_cum, oracle_cum);
             admitted += 1;
+            // Metric baseline from the two depth fields at the inliers.
+            let mut metric = [0.0f64; 3];
+            let mut metric_n = 0usize;
+            let mut ts: Vec<[f64; 3]> = Vec::new();
+            if let (Some(depth_a), Some(depth_b)) =
+                (depth_cache[index].as_ref(), depth_cache[index + 1].as_ref())
+            {
+                let (w, h) = frame_size;
+                for (k, inlier) in result.inliers.iter().enumerate() {
+                    if !inlier {
+                        continue;
+                    }
+                    let ca = scored[k].0;
+                    let ua = ca.from[0] as f64 / w as f64;
+                    let va = ca.from[1] as f64 / h as f64;
+                    let ub = ca.to[0] as f64 / w as f64;
+                    let vb = ca.to[1] as f64 / h as f64;
+                    let (Some(da), Some(db)) = (sample_depth(depth_a, ua, va), sample_depth(depth_b, ub, vb)) else {
+                        continue;
+                    };
+                    let pa3 = [
+                        depth_gauge * da as f64 * pa[k][0],
+                        depth_gauge * da as f64 * pa[k][1],
+                        depth_gauge * da as f64,
+                    ];
+                    let pb3 = [
+                        depth_gauge * db as f64 * pb[k][0],
+                        depth_gauge * db as f64 * pb[k][1],
+                        depth_gauge * db as f64,
+                    ];
+                    let rpa = mul_vec(*r, pa3);
+                    ts.push([pb3[0] - rpa[0], pb3[1] - rpa[1], pb3[2] - rpa[2]]);
+                    if ts.len() >= 300 {
+                        break;
+                    }
+                }
+                if !ts.is_empty() {
+                    let mut each = [Vec::new(), Vec::new(), Vec::new()];
+                    for t in &ts {
+                        for c in 0..3 {
+                            each[c].push(t[c]);
+                        }
+                    }
+                    for c in 0..3 {
+                        each[c].sort_by(f64::total_cmp);
+                        metric[c] = each[c][each[c].len() / 2];
+                    }
+                    metric_n = ts.len();
+                }
+            }
+            let metric_norm = (metric[0] * metric[0] + metric[1] * metric[1] + metric[2] * metric[2]).sqrt();
+            let oracle_norm = (t_or[0] * t_or[0] + t_or[1] * t_or[1] + t_or[2] * t_or[2]).sqrt();
+            let scale = if oracle_norm > 1e-9 { metric_norm / oracle_norm } else { 0.0 };
+            if metric_n > 0 && oracle_norm > 1e-9 {
+                scale_ratios.push(scale);
+            }
+            // Compose the metric motor: x_next = R x + t.
+            let rt = mul_vec(*r, t_cum);
+            t_cum = [rt[0] + metric[0], rt[1] + metric[1], rt[2] + metric[2]];
+            // Camera centre in the first view's frame.
+            let rt2 = mul_vec(transpose(*r), t_cum);
+            let centre = [-rt2[0], -rt2[1], -rt2[2]];
+            let r0t = transpose(cameras[0].1.rotation);
+            let d0 = [
+                cameras[index + 1].1.center[0] - cameras[0].1.center[0],
+                cameras[index + 1].1.center[1] - cameras[0].1.center[1],
+                cameras[index + 1].1.center[2] - cameras[0].1.center[2],
+            ];
+            let oracle_centre = mul_vec(r0t, d0);
+            let position_error = ((centre[0] - oracle_centre[0]).powi(2)
+                + (centre[1] - oracle_centre[1]).powi(2)
+                + (centre[2] - oracle_centre[2]).powi(2))
+            .sqrt();
+            position_errors.push(position_error);
             println!(
-                "  {name_a}->{name_b}: flow {}, inliers {} ({:.0}%), step {:.2} deg, baseline {:.2} deg, cumulative {:.2} deg",
+                "  {name_a}->{name_b}: flow {}, inliers {} ({:.0}%), step {:.2} deg, baseline {:.2} deg, cumulative {:.2} deg, metric {:.2} / oracle {:.2} ({:.2}x), pos err {:.2}",
                 pa.len(),
                 result.count,
                 100.0 * result.count as f64 / pa.len().max(1) as f64,
                 step,
                 base,
-                segment.cumulative_error_deg
+                segment.cumulative_error_deg,
+                metric_norm,
+                oracle_norm,
+                scale,
+                position_error
             );
         } else {
             refused += 1;
@@ -246,5 +429,96 @@ fn main() -> Result<(), String> {
         .map(|s| s.cumulative_error_deg)
         .fold(f64::INFINITY, f64::min);
     println!("gate: longest {longest} views, best cumulative {best_error:.2} deg");
+    if !scale_ratios.is_empty() {
+        let mut sorted = scale_ratios.clone();
+        sorted.sort_by(f64::total_cmp);
+        let at = |q: f64| sorted[((sorted.len() - 1) as f64 * q) as usize];
+        println!(
+            "metric scale vs oracle: p10 {:.2}x p50 {:.2}x p90 {:.2}x (n {})",
+            at(0.1),
+            at(0.5),
+            at(0.9),
+            sorted.len()
+        );
+    }
+    if close_loop && segments.len() == 1 && est_abs.len() == count {
+        let (w, h) = frame_size;
+        let (name_a, _) = &cameras[0];
+        let (name_b, _) = &cameras[count - 1];
+        let correspondences = flow_correspondences(&frames[0].1, &frames[count - 1].1, w, h);
+        let mut scored: Vec<(Correspondence, f32)> = correspondences
+            .iter()
+            .filter(|c| c.score > 1.0)
+            .map(|c| (*c, c.score))
+            .collect();
+        scored.sort_by(|x, y| y.1.total_cmp(&x.1));
+        scored.truncate(max_points);
+        let pa: Vec<[f64; 2]> = scored
+            .iter()
+            .map(|(c, _)| [((c.from[0] as f64) - cx) / fx, ((c.from[1] as f64) - cy) / fy])
+            .collect();
+        let pb: Vec<[f64; 2]> = scored
+            .iter()
+            .map(|(c, _)| [((c.to[0] as f64) - cx) / fx, ((c.to[1] as f64) - cy) / fy])
+            .collect();
+        let result = ransac(&pa, &pb, threshold_px / fx, 400);
+        // The closure edge obeys the same support law as the chain: a wide
+        // baseline estimated on 9% of the flow is not a witness, and applying
+        // its correction makes the chain worse (measured 0.23 -> 4.75 deg).
+        let closure_support = result.count >= 300
+            && result.count as f64 / pa.len().max(1) as f64 >= 0.30;
+        if result.count >= 8 && !closure_support {
+            println!(
+                "loop closure {name_a}->{name_b}: REFUSED (weak support {}/{}, {:.0}%)",
+                result.count,
+                pa.len(),
+                100.0 * result.count as f64 / pa.len().max(1) as f64
+            );
+        } else if result.count >= 8 {
+            if let Some((r_close, t_close)) = decompose(result.essential, &pa, &pb) {
+                let chain_rel = *est_abs.last().unwrap();
+                let residual = rotation_log(compose(r_close, transpose(chain_rel)));
+                let degrees = norm(residual).to_degrees();
+                let rms = |a: &[Mat3], b: &[Mat3]| {
+                    let mut sum = 0.0;
+                    for i in 0..a.len().min(b.len()) {
+                        let e = rotation_error(a[i], b[i]);
+                        sum += e * e;
+                    }
+                    (sum / a.len().max(1) as f64).sqrt()
+                };
+                let before = rms(&est_abs, &oracle_abs);
+                let n = (est_abs.len() - 1).max(1) as f64;
+                let step = [residual[0] / n, residual[1] / n, residual[2] / n];
+                let mut corrected = Vec::with_capacity(est_abs.len());
+                for (i, c) in est_abs.iter().enumerate() {
+                    let u = rotation_exp([step[0] * i as f64, step[1] * i as f64, step[2] * i as f64]);
+                    corrected.push(compose(u, *c));
+                }
+                let after = rms(&corrected, &oracle_abs);
+                println!(
+                    "loop closure {name_a}->{name_b}: closure inliers {}/{}, baseline {:.2} (chain path {:.2}), residual {:.2} deg, cumulative RMS {:.2} -> {:.2} deg",
+                    result.count,
+                    pa.len(),
+                    norm(t_close),
+                    norm(t_cum),
+                    degrees,
+                    before,
+                    after
+                );
+            }
+        } else {
+            println!(
+                "loop closure {name_a}->{name_b}: REFUSED (inliers {}/{})",
+                result.count,
+                pa.len()
+            );
+        }
+    }
+    if !position_errors.is_empty() {
+        let rms = (position_errors.iter().map(|e| e * e).sum::<f64>() / position_errors.len() as f64).sqrt();
+        let last = *position_errors.last().unwrap();
+        println!("position: RMS {rms:.2}, final {last:.2} (bundle units)");
+    }
     Ok(())
 }
