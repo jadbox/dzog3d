@@ -20,6 +20,10 @@ name = "rheo-play"
 path = "src/bin/rheo-play.rs"
 
 [[bin]]
+name = "rheo-plane"
+path = "src/bin/rheo_plane.rs"
+
+[[bin]]
 name = "dzog-gen"
 path = "src/bin/dzog_gen.rs"
 

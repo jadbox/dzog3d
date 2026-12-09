@@ -597,3 +597,7 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   95.2% coverage, 27 obs/pixel, residual 5.14. Mosaic, novel view and a 4 s
   pan MP4. Sprites are residuals (removed), leaving the terrain. Next: a 2D
   bundle profile so the player can free-roam the plane.
+- **Raptor plane free-roam (2026-12-09):** `rheo-plane` renders novel camera
+  positions over the plane (bilinear, clamped): `--poses` or `--pan`. Roam MP4
+  320x720 4 s; novel views out/843-844. Dedicated 2D player, not yet a bundle
+  section of the main player.
