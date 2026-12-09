@@ -6212,8 +6212,13 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 // says which one carries a body.
                 let mut candidates: Vec<(f32, f32)> = Vec::new();
                 if let Some((y, _)) = floor_override {
+                    // A measured datum is authoritative: the support is the
+                    // field at that plane, filled across the observed
+                    // envelope. The seed's planes only propose when no
+                    // measurement exists.
                     candidates.push((y, 1.0e6));
                 }
+                if floor_override.is_none() {
                 for panel in &authored.panels {
                     if (panel.max[1] - panel.min[1]) >= 0.3 {
                         continue;
@@ -6233,6 +6238,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                             candidates.push((y, area));
                         }
                     }
+                }
                 }
                 candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
                 let mut best: Option<(f32, crate::nav::FieldSupport, f32, f32)> = None;

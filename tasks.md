@@ -107,6 +107,17 @@ honest data point: the support composes, the appearance does not.
 
 ## Open work
 
+- [ ] **10.21a Body free-roam gate (hard requirement, 2026-12-09).** A 0.4 m
+  free-look dolly is **not** a playable world. The gate: a body at the
+  measured eye height traverses the field support, stays outside geometry
+  (<5% of eye rays inside), passes an aperture and returns; the view at
+  unobserved poses is the inferred field, labelled, and remains coherent.
+  Cyberpunk measured datum: cameras at Y 1.92, street floor from the
+  bottom-centre depth Y 3.34 (field top 3.10), eye 1.18–1.42; the seed's 0.47
+  plane is a scaffold. The walk must use the measured datum; `RHEO_WALK_FLOOR`
+  is now authoritative (fill across the observed envelope). Video only after
+  the gate passes; a negative recording if the one-path capture cannot support
+  it.
 - [x] **10.21 3D general case — PASS on cyberpunk walk.** `cyberpunk_walk_raw`
   20 s: **relIQR 0.274**, 175 registered views, fuse 1.74M surfels (proxy
   23.84), energy evolution 2 rounds (23.00→18.43), density 0.138 m, 169-view
