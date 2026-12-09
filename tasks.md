@@ -592,3 +592,8 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   Diablo2, Q2 captures). The only new ingestable world is Raptor, a 2D
   scroller needing a flat-plane profile. Table:
   `docs/ledgers/capture_triage_2026-12-09.md`, summary `out/840`.
+- **Raptor plane world (2026-12-09):** `scripts/plane_mosaic.py` recovers the
+  scroll (4.92 px/frame) and accumulates the plane by median: 346x813 px,
+  95.2% coverage, 27 obs/pixel, residual 5.14. Mosaic, novel view and a 4 s
+  pan MP4. Sprites are residuals (removed), leaving the terrain. Next: a 2D
+  bundle profile so the player can free-roam the plane.
