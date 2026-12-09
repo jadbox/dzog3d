@@ -49,7 +49,11 @@ the solver is the breath between them — one loop, not three systems.
   scale p50 0.87x vs oracle, position RMS 0.33 units; film-run needs its own
   capture factor (1.52x). Loop closure exists but the 1-unit closure edge is
   refused (9% inliers, correction would worsen 0.23 -> 4.75 deg): wide-baseline
-  flow is the missing witness.
+  flow is the missing witness. Per-bundle `metric_gauge.json` landed
+  (calibrated 0.794 on cyberpunk -> scale p50 0.99x, RMS 0.33); film-run's
+  depth witness spreads 0.67-1.73x over 12 pairs, too noisy for a stable
+  scalar. Coarse closure reaches 56% support at 160 px but a 3.83 deg residual,
+  correctly refused; the chain (0.23 deg) is already more precise.
 
 ## The plan — the revised route (2026-12-09, Data and the motor of the world)
 
