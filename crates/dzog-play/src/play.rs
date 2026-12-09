@@ -6124,6 +6124,8 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                     .ok()
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(0.0f32);
+                // An explicit measured datum wins over the auto estimate.
+                if floor_override.is_none() {
                 if let Some(v) = observed_views
                     .iter()
                     .find(|v| v.depth_width > 0 && v.depth_height > 0)
@@ -6185,6 +6187,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                             );
                         }
                     }
+                }
                 }
                 if std::env::var("RHEO_WALK_DEBUG").is_ok() {
                     let mut hs: Vec<(f32, f32)> = authored

@@ -813,6 +813,8 @@ pub struct FieldSupport {
     pub ground: Vec<Option<f32>>,
     /// Eroded by one cell so a body of `radius` fits.
     pub walkable: Vec<bool>,
+    /// Headroom says an obstacle stands here: a hole is filled, a wall is not.
+    pub blocked: Vec<bool>,
     /// The voted floor plane and the direction that reads as down (+1 = +Y).
     pub floor_y: f32,
     pub down_y: f32,
@@ -875,7 +877,7 @@ impl FieldSupport {
                     .any(|c| (x - c[0]).powi(2) + (z - c[2]).powi(2) <= r2);
                 if near {
                     let index = iz * self.width + ix;
-                    if self.ground[index].is_none() {
+                    if !self.blocked[index] && self.ground[index].is_none() {
                         self.ground[index] = Some(floor_y);
                     }
                 }
@@ -1076,6 +1078,7 @@ pub fn field_support(
             peak as f32 / 4.0
         };
         let mut ground = vec![None; width * height];
+        let mut blocked = vec![false; width * height];
         let head_start = (0.25 / voxel).ceil() as i32;
         let head_end = (BODY_HEIGHT / voxel).ceil() as i32;
         let mode_iy = ((mode - lo[1]) / voxel).round() as i32;
@@ -1123,6 +1126,7 @@ pub fn field_support(
                     }
                 }
                 if samples > 0 && occupied * 5 > samples {
+                    blocked[index] = true;
                     continue;
                 }
                 ground[index] = Some(mode);
@@ -1182,6 +1186,7 @@ pub fn field_support(
             height,
             ground,
             walkable,
+            blocked,
             floor_y: mode,
             down_y: down,
         };
@@ -1197,6 +1202,7 @@ pub fn field_support(
         height,
         ground: vec![None; width * height],
         walkable: vec![false; width * height],
+        blocked: vec![false; width * height],
         floor_y: 0.0,
         down_y: 1.0,
     })

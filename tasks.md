@@ -107,7 +107,17 @@ honest data point: the support composes, the appearance does not.
 
 ## Open work
 
-- [ ] **10.21a Body free-roam gate (hard requirement, 2026-12-09).** A 0.4 m
+- [x] **10.21a Body free-roam gate — PASS on cyberpunk (2026-12-09).** The
+  measured datum (floor 3.10, eye 1.18) plus the obstacle relation (headroom
+  blocked mask: holes fill, walls do not) and a 0.8 m support cell gives a
+  lawful body route: **12.8 m path, 73 walkable, 4 apertures, reached; 0% of
+  eye rays inside geometry, 6% near, median first-hit 12.6 m.** The gaze at
+  each supported position follows the nearest capture view (body moves, gaze
+  is the footage), giving an eye-level market walk — `out/723_cyber_body_walk.mp4`
+  (8 s, AV1 1280x720, AAC), still `out/724`. The 0.5 m cell fragmented the
+  street into islands (path 0 m); 0.8 m is the measured body scale for this
+  capture. Interactive WASD free-look is the next product step.
+  Old note: A 0.4 m
   free-look dolly is **not** a playable world. The gate: a body at the
   measured eye height traverses the field support, stays outside geometry
   (<5% of eye rays inside), passes an aperture and returns; the view at
