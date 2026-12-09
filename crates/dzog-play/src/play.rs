@@ -2258,7 +2258,6 @@ pub(crate) fn project_field_observed(
                 weight_sum = 1.0;
                 inverse_filled += 1;
                 nearest_t = landed_t;
-                break;
             }
             // (B) Fallback: the density crossing, textured by the nearest
             // views where their depth vouches for it.
