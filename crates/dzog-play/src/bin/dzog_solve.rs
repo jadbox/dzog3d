@@ -940,6 +940,273 @@ fn load_frame(work: &Path) -> Result<Frame3, String> {
     })
 }
 
+
+// --- per-view pose refinement (PGA motor coordinate descent) ---
+// A camera is an observer motor: centre + rotor. Refinement moves that
+// motor by small whole steps (metres + axis-angle), accepted only when the
+// same fit-view projection energy falls. Holdout poses are never touched:
+// each refined motor is scored by its own view only.
+
+fn mat_mul(a: [[f32; 3]; 3], b: [[f32; 3]; 3]) -> [[f32; 3]; 3] {
+    let mut out = [[0.0f32; 3]; 3];
+    for i in 0..3 {
+        for j in 0..3 {
+            out[i][j] = a[i][0] * b[0][j] + a[i][1] * b[1][j] + a[i][2] * b[2][j];
+        }
+    }
+    out
+}
+
+fn rot_axis_angle(v: V3) -> [[f32; 3]; 3] {
+    let angle = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    if angle < 1e-12 {
+        return [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    }
+    let (x, y, z) = (v[0] / angle, v[1] / angle, v[2] / angle);
+    let (c, sn) = (angle.cos(), angle.sin());
+    let t = 1.0 - c;
+    [
+        [t * x * x + c, t * x * y - sn * z, t * x * z + sn * y],
+        [t * x * y + sn * z, t * y * y + c, t * y * z - sn * x],
+        [t * x * z - sn * y, t * y * z + sn * x, t * z * z + c],
+    ]
+}
+
+/// Apply [tx,ty,tz metres, rx,ry,rz axis-angle] to a camera motor.
+fn cam_apply(base: &Cam, params: [f32; 6], gauge: f32) -> Cam {
+    let dr = rot_axis_angle([params[3], params[4], params[5]]);
+    Cam {
+        name: base.name.clone(),
+        center: [
+            base.center[0] + params[0] / gauge,
+            base.center[1] + params[1] / gauge,
+            base.center[2] + params[2] / gauge,
+        ],
+        rot: mat_mul(dr, base.rot),
+    }
+}
+
+fn rot_angle_between(a: [[f32; 3]; 3], b: [[f32; 3]; 3]) -> f32 {
+    // angle of a * b^T
+    let mut tr = 0.0f32;
+    for i in 0..3 {
+        for k in 0..3 {
+            tr += a[i][k] * b[i][k];
+        }
+    }
+    ((tr - 1.0) * 0.5).clamp(-1.0, 1.0).acos()
+}
+
+
+/// Per-view energy for pose refinement: photometric MAE on the nearest
+/// splat (1 px, sharp) plus depth consistency against the view's DP2 map.
+/// The photometric term alone is too flat to identify a pose (measured:
+/// a perturbed pose recovers *below* the true energy while wandering
+/// 0.47 m); depth edges anchor it.
+fn cam_energy(
+    work: &Path,
+    ev: &Evidence,
+    f: &Field,
+    cam: &Cam,
+    gt: &[[f32; 3]],
+    depth: Option<(usize, usize, &[f32])>,
+) -> f32 {
+    let ctr_m = scale(cam.center, ev.gauge);
+    let mut img = vec![[0.0f32; 3]; ev.w * ev.h];
+    let mut zbuf = vec![f32::INFINITY; ev.w * ev.h];
+    let mut covered = vec![false; ev.w * ev.h];
+    for (i, p) in f.p.iter().enumerate() {
+        let Some((pc, u, v)) = project(ev, cam, *p, ctr_m) else { continue };
+        let k = v * ev.w + u;
+        if pc[2] < zbuf[k] {
+            zbuf[k] = pc[2];
+            let t = dot(unit(sub(ctr_m, f.p[i])), f.nrm[i]).clamp(0.0, 1.0);
+            img[k] = [
+                f.c[i][0] + f.spec[i][0] * t,
+                f.c[i][1] + f.spec[i][1] * t,
+                f.c[i][2] + f.spec[i][2] * t,
+            ];
+            covered[k] = true;
+        }
+    }
+    let (mut se, mut sd, mut cnt) = (0.0f64, 0.0f64, 0u64);
+    for k in 0..covered.len() {
+        if !covered[k] {
+            continue;
+        }
+        for ch in 0..3 {
+            se += (img[k][ch] - gt[k][ch]).abs() as f64;
+        }
+        if let Some((dw, dh, dmap)) = depth {
+            let u = (k % ev.w) as f32 * dw as f32 / ev.w as f32;
+            let v = (k / ev.w) as f32 * dh as f32 / ev.h as f32;
+            let du = (u as usize).min(dw - 1);
+            let dv = (v as usize).min(dh - 1);
+            let dz = dmap[dv * dw + du];
+            if dz > 0.05 && dz < 80.0 {
+                sd += (zbuf[k] - dz).abs() as f64;
+                cnt += 1;
+            }
+        }
+    }
+    let ncov = covered.iter().filter(|&&c| c).count().max(1) as f64;
+    let photo = se / (ncov * 3.0);
+    let dep = if cnt > 0 { sd / cnt as f64 } else { 0.0 };
+    (photo + 100.0 * dep) as f32
+}
+
+
+/// Pattern search over one camera motor against a caller energy.
+fn refine_with<F: Fn(&Cam) -> f32>(
+    base: &Cam,
+    gauge: f32,
+    budget: usize,
+    energy_of: F,
+) -> (Cam, f32, usize) {
+    let mut params = [0.0f32; 6];
+    let mut cur = energy_of(base);
+    let mut evals = 1usize;
+    let mut steps = [0.05f32, 0.05, 0.05, 0.004, 0.004, 0.004];
+    let mins = [0.001f32, 0.001, 0.001, 0.0001, 0.0001, 0.0001];
+    while evals < budget && steps.iter().zip(mins.iter()).any(|(s, m)| s > m) {
+        let mut improved = false;
+        for i in 0..6 {
+            if evals >= budget { break; }
+            let mut best: Option<(f32, [f32; 6])> = None;
+            for sign in [1.0f32, -1.0] {
+                if evals >= budget { break; }
+                let mut trial = params;
+                trial[i] += sign * steps[i];
+                let e = energy_of(&cam_apply(base, trial, gauge));
+                evals += 1;
+                if e < cur && best.as_ref().map_or(true, |(be, _)| e < *be) {
+                    best = Some((e, trial));
+                }
+            }
+            if let Some((e, trial)) = best {
+                params = trial;
+                cur = e;
+                improved = true;
+            }
+        }
+        if !improved {
+            for st in steps.iter_mut() { *st *= 0.5; }
+        }
+    }
+    (cam_apply(base, params, gauge), cur, evals)
+}
+
+/// Track reprojection energy (px, robust): the sharp observable. Points are
+/// evidence metres; observations are subpixel COLMAP tracks.
+fn track_energy(ev: &Evidence, tracks: &[(V3, [f32; 2])], cam: &Cam) -> f32 {
+    let ctr_m = scale(cam.center, ev.gauge);
+    let (mut sum, mut n) = (0.0f64, 0u64);
+    for (p, uv) in tracks {
+        let rel = sub(*p, ctr_m);
+        let pc = [
+            cam.rot[0][0] * rel[0] + cam.rot[0][1] * rel[1] + cam.rot[0][2] * rel[2],
+            cam.rot[1][0] * rel[0] + cam.rot[1][1] * rel[1] + cam.rot[1][2] * rel[2],
+            cam.rot[2][0] * rel[0] + cam.rot[2][1] * rel[1] + cam.rot[2][2] * rel[2],
+        ];
+        if pc[2] <= 0.2 { continue; }
+        let u = pc[0] / pc[2] * ev.fx + ev.cx;
+        let v = pc[1] / pc[2] * ev.fy + ev.cy;
+        // Pseudo-Huber (delta 5 px): quadratic near zero, linear far away —
+        // a hard clamp saturates flat at a perturbed pose and the search
+        // has no gradient to climb back.
+        let e = ((u - uv[0]).powi(2) + (v - uv[1]).powi(2)).sqrt();
+        let e = 5.0 * ((1.0 + (e / 5.0).powi(2)).sqrt() - 1.0);
+        sum += e as f64;
+        n += 1;
+    }
+    if n < 10 { return 1e6; }
+    (sum / n as f64) as f32
+}
+
+/// Per-camera track lists from evidence points (metres).
+fn load_tracks(work: &Path, gauge: f32) -> Result<std::collections::HashMap<String, Vec<(V3, [f32; 2])>>, String> {
+    let text = std::fs::read_to_string(work.join("evidence.json")).map_err(|e| format!("{e}"))?;
+    let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{e}"))?;
+    let mut map: std::collections::HashMap<String, Vec<(V3, [f32; 2])>> = std::collections::HashMap::new();
+    for pt in v["points"].as_array().ok_or("evidence.points")? {
+        let xyz = pt["xyz"].as_array().ok_or("point.xyz")?;
+        let p = scale([
+            xyz[0].as_f64().unwrap_or(0.0) as f32,
+            xyz[1].as_f64().unwrap_or(0.0) as f32,
+            xyz[2].as_f64().unwrap_or(0.0) as f32,
+        ], gauge);
+        for ob in pt["observations"].as_array().cloned().unwrap_or_default() {
+            let name = ob["camera"].as_str().unwrap_or("");
+            let uv = ob["uv"].as_array().ok_or("obs.uv")?;
+            map.entry(name.to_string()).or_default().push((p, [
+                uv[0].as_f64().unwrap_or(0.0) as f32,
+                uv[1].as_f64().unwrap_or(0.0) as f32,
+            ]));
+        }
+    }
+    Ok(map)
+}
+
+/// Pattern-search one camera motor against its own fit energy.
+fn refine_cam(
+    work: &Path,
+    ev: &Evidence,
+    f: &Field,
+    base: &Cam,
+    budget: usize,
+) -> Result<(Cam, f32, usize), String> {
+    let gt = load_rgb(work, ev, &base.name)?;
+    let stem = base.name.rsplit('.').next().map_or(base.name.as_str(), |_| {
+        base.name.rsplit_once('.').map_or(base.name.as_str(), |(s0, _)| s0)
+    });
+    let depth_owned: Option<(usize, usize, Vec<f32>)> =
+        match load_depth(&work.join("dp2_depth").join(format!("{stem}.npy"))) {
+            Ok((dw, dh, d)) => Some((dw, dh, d)),
+            Err(_) => None,
+        };
+    let depth_ref = depth_owned
+        .as_ref()
+        .map(|(dw, dh, d)| (*dw, *dh, d.as_slice()));
+    let energy = |cam: &Cam| cam_energy(work, ev, f, cam, &gt, depth_ref);
+    let mut params = [0.0f32; 6];
+    let mut cur = energy(base);
+    let mut evals = 1usize;
+    let mut steps = [0.05f32, 0.05, 0.05, 0.004, 0.004, 0.004];
+    let mins = [0.002f32, 0.002, 0.002, 0.0002, 0.0002, 0.0002];
+    while evals < budget && steps.iter().zip(mins.iter()).any(|(s, m)| s > m) {
+        let mut improved = false;
+        for i in 0..6 {
+            if evals >= budget {
+                break;
+            }
+            let mut best: Option<(f32, [f32; 6])> = None;
+            for sign in [1.0f32, -1.0] {
+                if evals >= budget {
+                    break;
+                }
+                let mut trial = params;
+                trial[i] += sign * steps[i];
+                let e = energy(&cam_apply(base, trial, ev.gauge));
+                evals += 1;
+                if e < cur && best.as_ref().map_or(true, |(be, _)| e < *be) {
+                    best = Some((e, trial));
+                }
+            }
+            if let Some((e, trial)) = best {
+                params = trial;
+                cur = e;
+                improved = true;
+            }
+        }
+        if !improved {
+            for s in steps.iter_mut() {
+                *s *= 0.5;
+            }
+        }
+    }
+    Ok((cam_apply(base, params, ev.gauge), cur, evals))
+}
+
 fn world_to_evidence_m(fr: &Frame3, gauge: f32, w: V3) -> V3 {
     // eu = R^T (world/scale + origin); evidence meters = eu * gauge
     let q = add(scale(w, 1.0 / fr.scale), fr.origin);
@@ -1304,6 +1571,8 @@ fn run() -> Result<(), String> {
     let mut mesh_opt: Option<PathBuf> = None;
     let mut union_fill_args: Option<(PathBuf, PathBuf, PathBuf)> = None;
     let mut mesh_out: Option<PathBuf> = None;
+    let mut pose_test = false;
+    let mut pose_refine = false;
     let mut damp = 0.7f32;
     let mut quad_lin = true;
     let mut i = 2usize;
@@ -1331,11 +1600,13 @@ fn run() -> Result<(), String> {
             "--damp" => damp = next(&args, &mut i)?.parse().map_err(|_| "damp")?,
             "--quad-raw" => quad_lin = false,
             "--quad-lin" => quad_lin = true,
+            "--pose-test" => pose_test = true,
+            "--pose-refine" => pose_refine = true,
             other => return Err(format!("unknown arg {other}")),
         }
         i += 1;
     }
-    let ev = load_evidence(&work, scale_override)?;
+    let mut ev = load_evidence(&work, scale_override)?;
     if let Some((base_p, fill_p, out_p)) = union_fill_args {
         let (base_tris, base_cols) = load_dmesh(&base_p)?;
         let (fill_tris, fill_cols) = load_dmesh(&fill_p)?;
@@ -1365,6 +1636,60 @@ fn run() -> Result<(), String> {
     }
     let mut f = load_field(&work.join("field_in.bin"))?;
     println!("dzog-solve: {} surfels, fit {} hold {}", f.p.len(), ev.fit.len(), ev.hold.len());
+    if pose_test {
+        let true_cam = ev.fit[10.min(ev.fit.len() - 1)].clone();
+        let pert_params = [0.12f32, -0.08, 0.05, 0.025, -0.035, 0.020];
+        let perturbed = cam_apply(&true_cam, pert_params, ev.gauge);
+        // Track reprojection residual is the sharp observable (the splat
+        // photometric/depth energies measured flat: recovery wandered
+        // 0.34 m while lowering energy). Tracks identify the motor.
+        let track_map = load_tracks(&work, ev.gauge)?;
+        let tracks = track_map.get(&true_cam.name).cloned().unwrap_or_default();
+        println!("pose-test {}: {} tracks", true_cam.name, tracks.len());
+        let e0 = track_energy(&ev, &tracks, &true_cam);
+        let ep = track_energy(&ev, &tracks, &perturbed);
+        let (rec, er, evals) = refine_with(&perturbed, ev.gauge, 600, |c| track_energy(&ev, &tracks, c));
+        let dc = sub(rec.center, true_cam.center);
+        let center_err_m = (dc[0] * dc[0] + dc[1] * dc[1] + dc[2] * dc[2]).sqrt() * ev.gauge;
+        let rot_err = rot_angle_between(rec.rot, true_cam.rot);
+        let pass = center_err_m < 0.02 && rot_err < 0.003 && er <= e0 * 1.10;
+        println!(
+            "pose-test {}: track px true {:.3} perturbed {:.3} recovered {:.3} | center err {:.4} m rot err {:.5} rad evals {}",
+            if pass { "PASS" } else { "FAIL" }, e0, ep, er, center_err_m, rot_err, evals
+        );
+        return Ok(());
+    }
+    if pose_refine {
+        let track_map = load_tracks(&work, ev.gauge)?;
+        let mut moved = Vec::new();
+        for i in 0..ev.fit.len() {
+            let before = ev.fit[i].clone();
+            let tracks = track_map.get(&before.name).cloned().unwrap_or_default();
+            let (rec, e, _) = if tracks.len() >= 10 {
+                refine_with(&before, ev.gauge, 300, |c| track_energy(&ev, &tracks, c))
+            } else {
+                refine_cam(&work, &ev, &f, &before, 24)?
+            };
+            let dc = sub(rec.center, before.center);
+            let dm = (dc[0] * dc[0] + dc[1] * dc[1] + dc[2] * dc[2]).sqrt() * ev.gauge;
+            let dr = rot_angle_between(rec.rot, before.rot);
+            if dm > 1e-4 || dr > 1e-5 {
+                moved.push((dm, dr));
+            }
+            ev.fit[i] = rec;
+            let _ = e;
+        }
+        if !moved.is_empty() {
+            let md: f32 = moved.iter().map(|x| x.0).sum::<f32>() / moved.len() as f32;
+            let mr: f32 = moved.iter().map(|x| x.1).sum::<f32>() / moved.len() as f32;
+            println!(
+                "pose-refine: {} cameras moved, mean {:.3} m / {:.4} rad",
+                moved.len(), md, mr
+            );
+        } else {
+            println!("pose-refine: no camera moved");
+        }
+    }
     // Energy-as-loss: acceptance on FIT-view projection energy only
     // (backtracking line search along the whole-field direction);
     // holdout proxy is monitoring, never selection. Every accepted
