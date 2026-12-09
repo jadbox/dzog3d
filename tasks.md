@@ -667,3 +667,10 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   (median |delta| 0.30, seven of eight under 0.7). Window opens the bundle (density grid 438x98x223).
   Bundle out/872, gate out/873. The three corrections are post-hoc scripts;
   folding them into the seed/dzog-gen is the next build.
+- **Native pipeline self-contained (2026-12-09):** `dzog-gen --solver native`
+  now folds the four corrections (geometry appearance poses, `evidence/dense`,
+  field carry, density rebuild). One clean command reproduces the gate:
+  8-pose field MAE 15.8, +1 cm 14.2, median |delta| 0.30, 15.9 s. Bundle
+  out/874. Q2's +1 cm failure is observational: its own evidence+depth
+  co-register at 16% (median 51%), i.e. its frames are not a continuous
+  observation. Hand-play remains user-only.

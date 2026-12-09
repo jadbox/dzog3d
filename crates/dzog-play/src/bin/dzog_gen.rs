@@ -377,6 +377,107 @@ fn real_main() -> Result<(), String> {
         "dzog-gen: seed assembly ({:.1}s)",
         stage_t0.elapsed().as_secs_f64()
     );
+
+    // Native post-assembly: three corrections that the seed's generic path
+    // cannot make for a native record, folded here so one dzog-gen command
+    // produces the corrected world.
+    //   1. appearance poses from the geometry rotor (`forward = R^T e_z`);
+    //   2. `evidence/dense` from the measured depth (the appearance law needs
+    //      a per-view depth witness, or the field falls back to voxel colour);
+    //   3. the evolved field carried into the native frame through the two
+    //      solves' similarity, rebuilt as the density section.
+    if native {
+        let stage = std::time::Instant::now();
+        let python = std::env::var("DZOG_GEN_PYTHON").unwrap_or_else(|_| "python3".into());
+        let uprighted = work.join("evidence.json");
+        run_logged(
+            &python,
+            &[
+                repo.join("scripts/rewrite_appearance_poses.py").to_string_lossy().into_owned(),
+                out.to_string_lossy().into_owned(),
+                uprighted.to_string_lossy().into_owned(),
+                out.to_string_lossy().into_owned(),
+            ],
+            &repo,
+        )?;
+        let dense = work.join("dense_section.bin");
+        run_logged(
+            &python,
+            &[
+                repo.join("scripts/native_dense_section.py").to_string_lossy().into_owned(),
+                work.to_string_lossy().into_owned(),
+                out.to_string_lossy().into_owned(),
+                dense.to_string_lossy().into_owned(),
+            ],
+            &repo,
+        )?;
+        run_logged(
+            &python,
+            &[
+                repo.join("scripts/pack_section.py").to_string_lossy().into_owned(),
+                dense.to_string_lossy().into_owned(),
+                "evidence/dense".into(),
+                out.to_string_lossy().into_owned(),
+                out.to_string_lossy().into_owned(),
+            ],
+            &repo,
+        )?;
+        // The evolved field is only usable when its own solve is available to
+        // map it: the field lives in the COLMAP evidence frame.
+        let oracle = work.join("evidence_oracle.json");
+        let field = work.join("field_state.npz");
+        let carried = work.join("native_work");
+        if oracle.exists() && field.exists() {
+            run_logged(
+                &python,
+                &[
+                    repo.join("scripts/field_to_native_frame.py").to_string_lossy().into_owned(),
+                    work.to_string_lossy().into_owned(),
+                    oracle.to_string_lossy().into_owned(),
+                    uprighted.to_string_lossy().into_owned(),
+                    carried.to_string_lossy().into_owned(),
+                ],
+                &repo,
+            )?;
+            run_logged(
+                &python,
+                &[
+                    repo.join("scripts/dp2_density_section.py").to_string_lossy().into_owned(),
+                    carried.to_string_lossy().into_owned(),
+                    out.to_string_lossy().into_owned(),
+                    "--voxel".into(),
+                    "0.119".into(),
+                    "--scale".into(),
+                    "1.0".into(),
+                    "--gain".into(),
+                    "-0.35".into(),
+                ],
+                &repo,
+            )?;
+            run_logged(
+                &python,
+                &[
+                    repo.join("scripts/pack_section.py").to_string_lossy().into_owned(),
+                    carried.join("density_section.bin").to_string_lossy().into_owned(),
+                    "evidence/density".into(),
+                    out.to_string_lossy().into_owned(),
+                    out.to_string_lossy().into_owned(),
+                ],
+                &repo,
+            )?;
+            eprintln!("dzog-gen: native field carried into the evidence frame");
+        } else {
+            eprintln!(
+                "dzog-gen: native field carry skipped ({} / {} missing)",
+                oracle.display(),
+                field.display()
+            );
+        }
+        eprintln!(
+            "dzog-gen: native post-assembly ({:.1}s)",
+            stage.elapsed().as_secs_f64()
+        );
+    }
     println!(
         "dzog-gen: wrote {} from {}",
         out.display(),
