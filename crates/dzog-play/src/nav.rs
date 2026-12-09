@@ -1130,7 +1130,10 @@ pub fn field_support(
                                 continue;
                             }
                             samples += 1;
-                            if occ(sx as usize, iy as usize, sz as usize) > thresh {
+                            // Half-threshold for obstacles: a post or hedge
+                            // is sparse in voxels but solid to a body (film-run
+                            // walk measured 12% centre rays inside foliage).
+                            if occ(sx as usize, iy as usize, sz as usize) > thresh * 0.5 {
                                 occupied += 1;
                             }
                         }
