@@ -708,3 +708,9 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   single-witness 30.7 / 0.65: naive averaging ghosts. The single witness stays
   best; true synthesis needs per-view forward warping, hole filling and a
   consistency vote, not a weighted average.
+- **Synthesis votes rejected (2026-12-09):** weighted average 33.2, median-range
+  vote 38.4, single witness 30.7 MAE on 95 midpoints. No weighting of
+  back-projected samples beats selecting the minimum-error view; the next
+  attempt must be a separate forward-warp pass with per-view hole filling, and
+  the evaluation must use held-out ground truth (the nearest-source metric
+  structurally rewards selecting that source).

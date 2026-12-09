@@ -2746,11 +2746,18 @@ pub(crate) fn project_field_observed(
                     acc[channel] = top * (1.0 - fy) + bot * fy;
                 }
                 weight_sum = 1.0;
+                if synth {
+                    // Synthesis owns the pixel: the inverse fill is only a
+                    // candidate, not the answer.
+                    weight_sum = 0.0;
+                    acc = [0.0; 3];
+                }
                 inverse_filled += 1;
                 nearest_t = landed_t;
             }
             // (B) Fallback: the density crossing, textured by the nearest
             // views where their depth vouches for it.
+            let mut votes: Vec<(f32, [f32; 3])> = Vec::new();
             if weight_sum == 0.0 || synth {
                 pixels_fallback += 1;
             // Coverage-aware warp fallback: remember the nearest in-bounds
@@ -2862,11 +2869,19 @@ pub(crate) fn project_field_observed(
                 let fx = u - x0 as f32;
                 let fy = v - y0 as f32;
                 let weight = 1.0 / ((0.02 + err * err * 4.0) * (0.25 + frame.distance));
+                let mut cand = [0.0f32; 3];
                 for channel in 0..3 {
                     let at = |px: usize, py: usize| view.rgba[(py * view.width + px) * 4 + channel] as f32;
                     let top = at(x0, y0) * (1.0 - fx) + at(x0 + 1, y0) * fx;
                     let bot = at(x0, y0 + 1) * (1.0 - fx) + at(x0 + 1, y0 + 1) * fx;
-                    acc[channel] += (top * (1.0 - fy) + bot * fy) * weight;
+                    cand[channel] = top * (1.0 - fy) + bot * fy;
+                    acc[channel] += cand[channel] * weight;
+                }
+                if synth {
+                    // Consistency vote: keep the candidate's own projected
+                    // range, so the vote can prefer agreement in depth, not
+                    // just colour.
+                    votes.push((zc, cand));
                 }
                 weight_sum += weight;
             }
@@ -2891,6 +2906,15 @@ pub(crate) fn project_field_observed(
                 }
                 weight_sum = 1.0;
                 warp_fallback += 1;
+            }
+            if synth && !votes.is_empty() {
+                // Median vote by the candidates' own projected ranges: the
+                // face most views agree on wins, a lone misregistered view
+                // cannot ghost the pixel. This is composition, not averaging.
+                votes.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let (_, colour) = votes[votes.len() / 2];
+                acc = colour;
+                weight_sum = 1.0;
             }
             }
             if weight_sum > 0.0 {
