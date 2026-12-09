@@ -616,3 +616,8 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   480-wide; raptor.mp4 19/20, p90 0.10. The streaming chain still fragments
   (3 segments) so `--write-evidence` refuses; exporting the averaged component
   (rotors + depth translations) is the next build.
+- **Certified-component exporter (2026-12-09, pending):** first inline attempt
+  landed in the wrong scopes and was reverted (no regression). Certified state
+  re-verified: film-run 20/20, p90 1.64. Next: implement as a separate
+  function `export_certified(edges, estimates, intrinsics, frame_size,
+  depth_root, gauge)` -> JSON, called after the graph build.
