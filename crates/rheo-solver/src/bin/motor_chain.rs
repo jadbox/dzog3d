@@ -306,36 +306,7 @@ fn main() -> Result<(), String> {
         let (name_a, a) = &cameras[index];
         let (name_b, b) = &cameras[index + 1];
         let (w, h) = frame_size;
-        let correspondences = flow_correspondences(&frames[index].1, &frames[index + 1].1, w, h);
-        // Stratified by image cell: the motor is a relation over the whole
-        // field, so the sample must cover it. Ranking globally by texture
-        // strength elects the foliage and ignores the wall that is static.
-        let cells_x = 12usize;
-        let cells_y = 8usize;
-        let per_cell = (max_points / (cells_x * cells_y)).max(8);
-        let mut buckets: Vec<Vec<(Correspondence, f32)>> = vec![Vec::new(); cells_x * cells_y];
-        for c in correspondences.iter().filter(|c| c.score > 1.0) {
-            let cx_i = ((c.from[0] as usize) * cells_x / frame_size.0).min(cells_x - 1);
-            let cy_i = ((c.from[1] as usize) * cells_y / frame_size.1).min(cells_y - 1);
-            buckets[cy_i * cells_x + cx_i].push((*c, c.score));
-        }
-        let mut scored: Vec<(Correspondence, f32)> = Vec::new();
-        for bucket in buckets.iter_mut() {
-            bucket.sort_by(|x, y| y.1.total_cmp(&x.1));
-            scored.extend(bucket.iter().take(per_cell).copied());
-        }
-        scored.sort_by(|x, y| y.1.total_cmp(&x.1));
-        scored.truncate(max_points);
-        let pa: Vec<[f64; 2]> = scored
-            .iter()
-            .map(|(c, _)| [((c.from[0] as f64) - cx) / fx, ((c.from[1] as f64) - cy) / fy])
-            .collect();
-        let pb: Vec<[f64; 2]> = scored
-            .iter()
-            .map(|(c, _)| [((c.to[0] as f64) - cx) / fx, ((c.to[1] as f64) - cy) / fy])
-            .collect();
-
-        // The oracle's own relative motor for this pair.
+        // The oracle's own relative motor for this pair (independent of flow).
         let r_or = {
             let mut product = [[0.0f64; 3]; 3];
             for i in 0..3 {
@@ -374,23 +345,74 @@ fn main() -> Result<(), String> {
         if depth_cache[index + 1].is_none() {
             depth_cache[index + 1] = read_depth(&depth_root.join(format!("{stem_b}.npy"))).ok();
         }
-        let result = ransac(&pa, &pb, threshold, 400);
-        let estimate = if result.count >= 8 {
-            decompose(result.essential, &pa, &pb).map(|(r, t)| {
-                (
-                    r,
-                    t,
-                    rotation_error(r, r_or),
-                    baseline_error(t, t_or),
-                )
-            })
-        } else {
-            None
+
+        // Adaptive basin: a fast capture moves farther than the fine +/-24 px
+        // search can span. Try the fine flow, then the coarse-to-fine pyramid
+        // (factor 2, then 3). A wider basin must earn admission through the
+        // same support gate; if none clears it, the best fine result is kept
+        // (and refused, as before).
+        let mut chosen: Option<(
+            Vec<(Correspondence, f32)>,
+            Vec<[f64; 2]>,
+            Vec<[f64; 2]>,
+            rheo_solver::motor::RansacResult,
+            Option<(Mat3, [f64; 3], f64, f64)>,
+            bool,
+            usize,
+        )> = None;
+        for factor in [1usize, 2, 3] {
+            let correspondences = if factor == 1 {
+                flow_correspondences(&frames[index].1, &frames[index + 1].1, w, h)
+            } else {
+                flow_correspondences_coarse(&frames[index].1, &frames[index + 1].1, w, h, factor)
+            };
+            let cells_x = 12usize;
+            let cells_y = 8usize;
+            let per_cell = (max_points / (cells_x * cells_y)).max(8);
+            let mut buckets: Vec<Vec<(Correspondence, f32)>> = vec![Vec::new(); cells_x * cells_y];
+            for c in correspondences.iter().filter(|c| c.score > 1.0) {
+                let cx_i = ((c.from[0] as usize) * cells_x / frame_size.0).min(cells_x - 1);
+                let cy_i = ((c.from[1] as usize) * cells_y / frame_size.1).min(cells_y - 1);
+                buckets[cy_i * cells_x + cx_i].push((*c, c.score));
+            }
+            let mut scored: Vec<(Correspondence, f32)> = Vec::new();
+            for bucket in buckets.iter_mut() {
+                bucket.sort_by(|x, y| y.1.total_cmp(&x.1));
+                scored.extend(bucket.iter().take(per_cell).copied());
+            }
+            scored.sort_by(|x, y| y.1.total_cmp(&x.1));
+            scored.truncate(max_points);
+            let pa: Vec<[f64; 2]> = scored
+                .iter()
+                .map(|(c, _)| [((c.from[0] as f64) - cx) / fx, ((c.from[1] as f64) - cy) / fy])
+                .collect();
+            let pb: Vec<[f64; 2]> = scored
+                .iter()
+                .map(|(c, _)| [((c.to[0] as f64) - cx) / fx, ((c.to[1] as f64) - cy) / fy])
+                .collect();
+            let result = ransac(&pa, &pb, threshold, 400);
+            let estimate = if result.count >= 8 {
+                decompose(result.essential, &pa, &pb).map(|(r, t)| (r, t, rotation_error(r, r_or), baseline_error(t, t_or)))
+            } else {
+                None
+            };
+            let admitted_here = match &estimate {
+                Some(_) => gate.admit(result.count, pa.len()),
+                None => false,
+            };
+            if admitted_here || chosen.is_none() {
+                chosen = Some((scored, pa, pb, result, estimate, admitted_here, factor));
+            }
+            if admitted_here {
+                break;
+            }
+        }
+        let Some((scored, pa, pb, result, estimate, admitted_here, flow_factor)) = chosen else {
+            continue;
         };
-        let admitted_here = match &estimate {
-            Some((_, _, _, _)) => gate.admit(result.count, pa.len()),
-            None => false,
-        };
+        if flow_factor > 1 {
+            println!("  (basin widened to 1/{flow_factor})");
+        }
         if admitted_here {
             let (r, _, step, base) = estimate.as_ref().unwrap();
             est_cum = compose(*r, est_cum);

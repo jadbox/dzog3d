@@ -494,3 +494,9 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   Q2's native chain fragments (33 segments / 40 views, depth gauge p50 92.7x),
   so no native evidence yet. Falsified: 960-wide depth for the bench (no gain).
   New tool: `rheo bundle set` (single-section replace, 2.2 s).
+- **Adaptive flow basin (2026-12-09):** `motor_chain` tries fine flow then
+  pyramid (factor 2, 3) per pair, admitting only what clears the support gate.
+  Q2's walking segment (frames 55-74, ~0.57 units/frame) still fragments
+  (9 segments, 10-view best, 14.24 deg); film-run unchanged. Native evidence
+  export remains blocked by matcher quality on repetitive/low-texture
+  corridors, not basin width.
