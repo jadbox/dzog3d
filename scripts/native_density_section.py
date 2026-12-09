@@ -82,6 +82,12 @@ VOX = VOX_M * frame.scale
 print(f"surfels {len(P)}, voxel {VOX:.4f}, world span {world.min(0).round(1)} .. {world.max(0).round(1)}")
 lo = np.percentile(world, 2.0, axis=0) - 0.4
 hi = np.percentile(world, 98.0, axis=0) + 0.4
+# The observer must stand inside the field's box: a camera outside the grid
+# marches nothing and the frame is empty (measured: flat grey at every pose).
+cw = np.array([frame.scale * (frame.rotation @ np.array(c["center"], float) - frame.origin)
+               for c in ev["cameras"]], float)
+lo = np.minimum(lo, cw.min(0) - 1.0)
+hi = np.maximum(hi, cw.max(0) + 1.0)
 dims = np.maximum(1, np.ceil((hi - lo) / VOX).astype(int))
 print(f"grid dims {dims} ({dims.prod()/1e6:.1f} Mcells)")
 n = int(dims.prod())

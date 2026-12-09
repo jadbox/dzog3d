@@ -641,3 +641,8 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   co-register the measured surfaces. Certified rotors and support graph are
   real; the field geometry is not. Next: recover the relative-translation
   convention against the depth overlap diagnostic.
+- **Product field continuity (2026-12-09):** blit-free (`RHEO_FIELD_AT_OBSERVED=1`)
+  film-run product 9.6 MAE at observed poses and **9.6 at +1 cm**; Q2 RTX 3.5 at
+  observed and 23.6 at +1 cm. The field renderer is validated on both products;
+  the native bundle (71 -> 89) is the failure, not the player. Evidence:
+  out/867 (Q2), out/868 (film-run).
