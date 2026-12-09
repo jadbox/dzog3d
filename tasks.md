@@ -543,3 +543,9 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   rotated grid reduced Q2 support (edges 26 -> 18, component 11 -> 9,
   long edges 5 -> 1). Upright descriptors restored; the invariant matcher is
   in git history and recorded. Invariance costs keypoints on thin texture.
+- **Corroboration diagnostic (2026-12-09):** corroboration moved pose-27 bench
+  60.95 -> 57.83 but regressed the observed pose 14.01 -> 17.12; the identity
+  exemption restored the observed pose (13.93) and removed the gain. The bench
+  gain came from rejecting the identity witness, i.e. the inverse warp is not
+  pixel-exact at a registered pose. Opt-in (`RHEO_CORROBORATE=1`); fix the
+  registered-pose alignment first.

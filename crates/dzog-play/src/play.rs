@@ -2190,6 +2190,7 @@ pub(crate) fn project_field_observed(
     let mut finite_hits = 0usize;
     let mut miss_filled = 0usize;
     let mut edge_hits = 0usize;
+    let mut corroborated_hits = 0usize;
     let mut scan_reseeds = 0usize;
     let mut in_bounds = 0usize;
     let mut depth_ok = 0usize;
@@ -2544,6 +2545,72 @@ pub(crate) fn project_field_observed(
                         }
                     }
                 }
+                // Independent-witness corroboration (not a threshold/resolution
+                // knob): the landed surface point must be supported by another
+                // view at that same point. A witness that only one view can see
+                // is the tell-tale of a discontinuity jump; the density face is
+                // the safer face there. RHEO_NO_CORROBORATE=1 is the control.
+                // A witness that IS the camera (registered pose) needs no
+                // second opinion: it is the same ray. Corroboration there only
+                // rejects the best sample (measured: observed-pose MAE 14.01 ->
+                // 17.12 before this exemption).
+                let witness_distance = {
+                    let d = [
+                        view.position[0] - camera.position[0],
+                        view.position[1] - camera.position[1],
+                        view.position[2] - camera.position[2],
+                    ];
+                    dot(d, d).sqrt()
+                };
+                if std::env::var("RHEO_CORROBORATE").is_ok()
+                    && frames.len() > 1
+                    && witness_distance > 0.05
+                {
+                    let point = [
+                        camera.position[0] + dir[0] * landed_t,
+                        camera.position[1] + dir[1] * landed_t,
+                        camera.position[2] + dir[2] * landed_t,
+                    ];
+                    let mut corroborated = false;
+                    for other in frames.iter().take(2) {
+                        if other.index == frame.index {
+                            continue;
+                        }
+                        let ov = &views[other.index];
+                        let off = [
+                            point[0] - ov.position[0],
+                            point[1] - ov.position[1],
+                            point[2] - ov.position[2],
+                        ];
+                        let zc = dot(off, other.forward);
+                        if zc <= 0.1 {
+                            continue;
+                        }
+                        let osu = other.cx + other.focal * dot(off, other.right) / zc;
+                        let osv = other.cy - other.focal * dot(off, other.up) / zc;
+                        if osu < 1.0
+                            || osv < 1.0
+                            || osu >= ov.width as f32 - 2.0
+                            || osv >= ov.height as f32 - 2.0
+                        {
+                            continue;
+                        }
+                        let odx = (osu / ov.width as f32 * ov.depth_width as f32 - 0.5)
+                            .clamp(0.0, ov.depth_width as f32 - 1.001);
+                        let ody = (osv / ov.height as f32 * ov.depth_height as f32 - 0.5)
+                            .clamp(0.0, ov.depth_height as f32 - 1.001);
+                        if let Some(od) = sample_depth_field(ov, odx, ody) {
+                            if (od * gauge - zc).abs() < 0.12 + 0.04 * zc {
+                                corroborated = true;
+                                break;
+                            }
+                        }
+                    }
+                    if !corroborated {
+                        corroborated_hits += 1;
+                        continue;
+                    }
+                }
                 // The nearest view that saw the surface owns the pixel; a
                 // farther view cannot reveal a nearer face without parallax,
                 // and blending two parallax faces is the ghost we removed.
@@ -2681,12 +2748,13 @@ pub(crate) fn project_field_observed(
     }
     if std::env::var("RHEO_WARP_DEBUG").is_ok() {
         eprintln!(
-            "field appearance stats (gauge {:.3}): inverse {:.3}, miss-filled {:.3}, edge {} (reseeds {}), hits {:.3}, in-bounds {:.3}, depth-ok {:.3}, err mean {:.3} (n {})",
+            "field appearance stats (gauge {:.3}): inverse {:.3}, miss-filled {:.3}, edge {} (reseeds {}), uncorroborated {}, hits {:.3}, in-bounds {:.3}, depth-ok {:.3}, err mean {:.3} (n {})",
             gauge,
             inverse_filled as f32 / (width * height).max(1) as f32,
             miss_filled as f32 / (width * height).max(1) as f32,
             edge_hits,
             scan_reseeds,
+            corroborated_hits,
             finite_hits as f32 / (width * height).max(1) as f32,
             in_bounds as f32 / (width * height).max(1) as f32,
             depth_ok as f32 / (width * height).max(1) as f32,
