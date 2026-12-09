@@ -664,6 +664,6 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   tuned field into the native frame, posing from the geometry convention,
   rewriting the appearance poses to it, and adding the missing
   `evidence/dense`: 8-pose field MAE **15.8** at the pose, **14.2** at +1 cm
-  (median |delta| 0.60). Window opens the bundle (density grid 438x98x223).
+  (median |delta| 0.30, seven of eight under 0.7). Window opens the bundle (density grid 438x98x223).
   Bundle out/872, gate out/873. The three corrections are post-hoc scripts;
   folding them into the seed/dzog-gen is the next build.
