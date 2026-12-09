@@ -731,3 +731,11 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   2 cm holdout 26.9 -> 29.1: the scales absorb pose differences, not a true
   bias. Not adopted. Remaining error is per-pixel depth noise + coverage;
   removing it needs PatchMatch/BA depth refinement.
+- **MVS depth refinement tested (2026-12-09):** plane-sweep per pixel (7 scales,
+  3 neighbour images) updates 2-6% of pixels and does not improve the gates
+  (2 cm holdout 28.3 vs 26.9; gap 36.6 vs 36.5). Corrected the per-view
+  calibration projection (R vs R^T): scales 0.967-1.073, pair residual 0.2%,
+  but the 2 cm holdout is 27.7 - still not better than baseline. Range bias is
+  not the limiter; the appearance's spatial fidelity and the 0.119 m field
+  against 2 cm of pose change are. Previous turn's calibration figures are
+  corrected.

@@ -50,7 +50,7 @@ def pair_ratio(A, B):
     uu, vv, dd = uu[ok], vv[ok], dd[ok]
     x = (uu + 0.5 - cx) / fx * dd; y = (vv + 0.5 - cy) / fy * dd
     P = (RA.T @ np.stack([x, y, dd], 1).T).T + cA
-    Q = (P - cB) @ RB
+    Q = (P - cB) @ RB.T
     Z = Q[:, 2]; keep = Z > 0.2
     up = cx + fx * Q[keep, 0] / Z[keep]; vp = cy + fy * Q[keep, 1] / Z[keep]; Z = Z[keep]
     keep = (up >= 0) & (up < depth[B].shape[1] * STRIDE) & (vp >= 0) & (vp < depth[B].shape[0] * STRIDE)
