@@ -12,7 +12,7 @@ use rheo_solver::motor::{
     rotation_exp, rotation_log, Mat3,
 };
 use rheo_solver::linalg::{mul_vec, norm, transpose};
-use rheo_track::flow::{flow_correspondences, Correspondence};
+use rheo_track::flow::{flow_correspondences, flow_correspondences_coarse, Correspondence};
 
 struct Oracle {
     rotation: Mat3,
@@ -105,7 +105,7 @@ fn main() -> Result<(), String> {
     let mut depth_gauge: Option<f64> = None;
     let mut calibrate = false;
     let mut close_loop = false;
-    let mut closure_width = 320usize;
+    let mut closure_factor = 4usize;
     let mut depth_dir: Option<PathBuf> = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -119,7 +119,7 @@ fn main() -> Result<(), String> {
             "--calibrate" => calibrate = true,
             "--depth-dir" => depth_dir = Some(PathBuf::from(args.next().ok_or("--depth-dir DIR")?)),
             "--close" => close_loop = true,
-            "--closure-width" => closure_width = args.next().ok_or("--closure-width PX")?.parse().map_err(|e| format!("{e}"))?,
+            "--closure-factor" => closure_factor = args.next().ok_or("--closure-factor N")?.parse().map_err(|e| format!("{e}"))?,
             other => work = PathBuf::from(other),
         }
     }
@@ -462,23 +462,17 @@ fn main() -> Result<(), String> {
     if close_loop && segments.len() == 1 && est_abs.len() == count {
         let (name_a, _) = &cameras[0];
         let (name_b, _) = &cameras[count - 1];
-        // Wide-baseline witness: estimate the closure at coarse resolution, a
-        // single-level pyramid. The flow search basin is +/-24 px at every
-        // resolution, so a 1-unit baseline that spans ~100 px at full res
-        // spans ~33 px at 1/3 width -- inside the basin. This is the cheap
-        // form; a full KLT pyramid refines the coarse field back to full res.
-        let scale_c = closure_width as f64 / frame_size.0 as f64 * scale;
-        let cw = closure_width;
-        let ch = (frame_size.1 as f64 * cw as f64 / frame_size.0 as f64).round() as usize;
-        let mut coarse: Vec<Vec<u8>> = Vec::new();
-        for name in [name_a, name_b] {
-            let path = work.join("frames").join(name);
-            let image = image::open(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-            let small = image.resize_exact(cw as u32, ch as u32, FilterType::Triangle).to_luma8();
-            coarse.push(small.into_raw());
-        }
-        let (fx_c, fy_c, cx_c, cy_c) = (fx / scale * scale_c, fy / scale * scale_c, cx / scale * scale_c, cy / scale * scale_c);
-        let correspondences = flow_correspondences(&coarse[0], &coarse[1], cw, ch);
+        // Wide-baseline witness: a coarse-to-fine pyramid. The flow is solved
+        // at 1/factor resolution, where the +/-24 px search basin spans
+        // factor*24 px, then refined level by level to full resolution.
+        let (cw, ch) = frame_size;
+        let correspondences = flow_correspondences_coarse(
+            &frames[0].1,
+            &frames[count - 1].1,
+            cw,
+            ch,
+            closure_factor,
+        );
         let mut scored: Vec<(Correspondence, f32)> = correspondences
             .iter()
             .filter(|c| c.score > 1.0)
@@ -488,13 +482,13 @@ fn main() -> Result<(), String> {
         scored.truncate(max_points);
         let pa: Vec<[f64; 2]> = scored
             .iter()
-            .map(|(c, _)| [((c.from[0] as f64) - cx_c) / fx_c, ((c.from[1] as f64) - cy_c) / fy_c])
+            .map(|(c, _)| [((c.from[0] as f64) - cx) / fx, ((c.from[1] as f64) - cy) / fy])
             .collect();
         let pb: Vec<[f64; 2]> = scored
             .iter()
-            .map(|(c, _)| [((c.to[0] as f64) - cx_c) / fx_c, ((c.to[1] as f64) - cy_c) / fy_c])
+            .map(|(c, _)| [((c.to[0] as f64) - cx) / fx, ((c.to[1] as f64) - cy) / fy])
             .collect();
-        let result = ransac(&pa, &pb, threshold_px / fx_c, 400);
+        let result = ransac(&pa, &pb, threshold_px / fx, 400);
         // The closure edge obeys the same support law as the chain: a wide
         // baseline estimated on 9% of the flow is not a witness, and applying
         // its correction makes the chain worse (measured 0.23 -> 4.75 deg).

@@ -384,6 +384,8 @@ mod tests {
     use super::*;
     use crate::{Injection, TrackOptions};
 
+
+
     #[test]
     fn block_flow_finds_the_injected_patch() {
         let mut first = image::GrayImage::from_pixel(480, 270, image::Luma([0]));
@@ -590,6 +592,134 @@ pub fn flow_correspondences(
                 });
             }
         }
+    }
+    out
+}
+
+/// Coarse-to-fine correspondences: the flow is solved at 1/factor resolution
+/// (where the +/-24 px search basin spans factor*24 px of the full image) and
+/// each match is refined at full resolution. This is the two-level form of a
+/// KLT pyramid; it is what lets a wide baseline (a closure edge) be estimated
+/// without changing the fine-scale precision.
+pub fn flow_correspondences_coarse(
+    previous: &[u8],
+    next: &[u8],
+    width: usize,
+    height: usize,
+    factor: usize,
+) -> Vec<Correspondence> {
+    let factor = factor.max(2);
+    if width / factor < 40 || height / factor < 30 {
+        return flow_correspondences(previous, next, width, height);
+    }
+    let (w, h) = (width / factor, height / factor);
+    let downsample = |src: &[u8], sw: usize, sh: usize, f: usize| {
+        let (dw, dh) = (sw / f, sh / f);
+        let mut out = vec![0u8; dw * dh];
+        for y in 0..dh {
+            for x in 0..dw {
+                let mut sum = 0u32;
+                for dy in 0..f {
+                    for dx in 0..f {
+                        sum += src[(y * f + dy) * sw + x * f + dx] as u32;
+                    }
+                }
+                out[y * dw + x] = (sum / (f * f) as u32) as u8;
+            }
+        }
+        out
+    };
+    let coarse_prev = downsample(previous, width, height, factor);
+    let coarse_next = downsample(next, width, height, factor);
+    // Raw coarse grid: no NMS or cycle filtering here. The pyramid's whole
+    // point is to *carry* every coarse location to full resolution; the
+    // support laws (NMS, cycle) are applied once, at the finest level.
+    let blocks = block_flow(&coarse_prev, &coarse_next, w, h);
+    let columns = (w.saturating_sub(BLOCK)) / BLOCK_STRIDE + 1;
+    let mut raw: Vec<(f32, f32, f32, f32, f32)> = Vec::new();
+    let mut y = BLOCK / 2;
+    while y < h - BLOCK / 2 {
+        let mut x = BLOCK / 2;
+        while x < w - BLOCK / 2 {
+            let bc = x / BLOCK_STRIDE;
+            let br = y / BLOCK_STRIDE;
+            let index = br.min(columns.saturating_sub(1)) * columns + bc.min(columns.saturating_sub(1));
+            let (u0, v0) = blocks.get(index).copied().unwrap_or((0.0, 0.0));
+            let (u, v) = lk_refine(&coarse_prev, &coarse_next, w, h, x as f32, y as f32, u0, v0);
+            if u.is_finite() && v.is_finite() && u.abs() < 120.0 && v.abs() < 120.0 {
+                // Structure strength at the coarse point: the correspondence's
+                // own support, used by the caller to rank it.
+                raw.push((x as f32, y as f32, u, v, 1.0));
+            }
+            x += FLOW_STEP;
+        }
+        y += FLOW_STEP;
+    }
+    let mut out = Vec::with_capacity(raw.len());
+    for (cx, cy, cu, cv, _) in raw {
+        let mut x = cx;
+        let mut y = cy;
+        let mut u = cu;
+        let mut v = cv;
+        let mut scale = factor;
+        while scale > 1 {
+            scale /= 2;
+            let (pw, ph) = (width / scale, height / scale);
+            let pp = downsample(previous, width, height, scale);
+            let pn = downsample(next, width, height, scale);
+            let (rx, ry) = (x * 2.0, y * 2.0);
+            let (ru, rv) = (u * 2.0, v * 2.0);
+            let (nu, nv) = lk_refine(&pp, &pn, pw, ph, rx, ry, ru, rv);
+            if !nu.is_finite() || !nv.is_finite() {
+                break;
+            }
+            x = rx;
+            y = ry;
+            u = nu;
+            v = nv;
+        }
+        if (x as usize) >= width || (y as usize) >= height {
+            continue;
+        }
+        let (u, v) = lk_refine(previous, next, width, height, x, y, u, v);
+        if !u.is_finite() || !v.is_finite() {
+            continue;
+        }
+        let (ub, vb) = lk_refine(next, previous, width, height, x + u, y + v, -u, -v);
+        if (u + ub).hypot(v + vb) > 1.0 {
+            continue;
+        }
+        // Full-resolution structure score for ranking.
+        let mut gxx = 0.0f32;
+        let mut gyy = 0.0f32;
+        let mut gxy = 0.0f32;
+        for dy in -3i32..=3 {
+            for dx in -3i32..=3 {
+                let px = x as i32 + dx;
+                let py = y as i32 + dy;
+                if px < 1 || py < 1 || px + 1 >= width as i32 || py + 1 >= height as i32 {
+                    continue;
+                }
+                let ix = (previous[py as usize * width + (px + 1) as usize] as f32
+                    - previous[py as usize * width + (px - 1) as usize] as f32)
+                    * 0.5;
+                let iy = (previous[(py + 1) as usize * width + px as usize] as f32
+                    - previous[(py - 1) as usize * width + px as usize] as f32)
+                    * 0.5;
+                gxx += ix * ix;
+                gyy += iy * iy;
+                gxy += ix * iy;
+            }
+        }
+        let score = (gxx * gyy - gxy * gxy).max(0.0).sqrt();
+        if score <= 1.0 {
+            continue;
+        }
+        out.push(Correspondence {
+            from: [x, y],
+            to: [x + u, y + v],
+            score,
+        });
     }
     out
 }

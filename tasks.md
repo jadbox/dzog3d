@@ -54,6 +54,9 @@ the solver is the breath between them — one loop, not three systems.
   depth witness spreads 0.67-1.73x over 12 pairs, too noisy for a stable
   scalar. Coarse closure reaches 56% support at 160 px but a 3.83 deg residual,
   correctly refused; the chain (0.23 deg) is already more precise.
+  Coarse-to-fine flow landed (`flow_correspondences_coarse`): the 1-unit
+  closure still yields only 12% inliers at full res, so closure remains
+  refused — the edge lacks shared texture at that parallax.
 
 ## The plan — the revised route (2026-12-09, Data and the motor of the world)
 
