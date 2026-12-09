@@ -579,3 +579,7 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   base bench 50.43 / overall 35.97; corroboration 51.45 / 35.77 (wash, kept
   off); miss-search no effect at a registered pose. Projection-to-projection
   differences 0.9-2.0 counts.
+- **Capture triage tool (2026-12-09):** `scripts/triage_capture.sh` reports
+  camera motion and the native support span in seconds. Overwatch practice
+  range: STATIONARY (0.00 px/s) in 0.6 s. Film-run: INGEST, 24-view span in
+  6.5 s. Refuse a clip before ingesting it.

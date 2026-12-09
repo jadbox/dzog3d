@@ -153,6 +153,23 @@ film-run `filmrun_allviews_dense.rheob`, Q2 `meshpack/q2_density.rheob`.
 The Overwatch bundle was pruned; regenerate it with `dzog-gen` from
 `sources/overwatch_practice_range_raw.mp4`.
 
+## Capture triage (seconds, not ingest)
+
+Judge a clip before spending a rebuild on it:
+
+```sh
+scripts/triage_capture.sh sources/clip.mp4
+# camera motion: median 70.67 px/s, p90 193.84 px/s
+# support: segment 0001.png: 24 views, total rotation 52.56 deg (no oracle)
+# VERDICT: INGEST — 24-view contiguous span recovered.
+```
+
+It reports camera motion (phase correlation across 1 s steps), the native
+chain's largest contiguous support span, and exits `2` for stationary footage,
+`3` for fragmented support, `0` when a >= 16-view span is recovered. Measured:
+the Overwatch practice-range clip is refused as stationary in **0.6 s**;
+film-run is accepted with a **24-view** span in **6.5 s**.
+
 ## Caveats
 
 - The control file drives the **headless** player. The window is interactive
