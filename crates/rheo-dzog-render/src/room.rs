@@ -5849,6 +5849,16 @@ impl RoomRenderer {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Uint,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let density_dummy_tex = device.create_texture(&wgpu::TextureDescriptor {
@@ -5872,6 +5882,22 @@ impl RoomRenderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let density_dummy_uint = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room density dummy uint"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Uint,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let density_dummy_uint_view =
+            density_dummy_uint.create_view(&wgpu::TextureViewDescriptor::default());
         let density_bind_init = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("dzog room density bind"),
             layout: &density_layout,
@@ -5887,6 +5913,10 @@ impl RoomRenderer {
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: density_params_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&density_dummy_uint_view),
                 },
             ],
         });
@@ -5984,7 +6014,7 @@ impl RoomRenderer {
                                 write_mask: wgpu::ColorWrites::ALL,
                             }),
                             Some(wgpu::ColorTargetState {
-                                format: wgpu::TextureFormat::Rgba8Uint,
+                                format: wgpu::TextureFormat::Rgba32Uint,
                                 blend: None,
                                 write_mask: wgpu::ColorWrites::ALL,
                             }),
@@ -6024,7 +6054,7 @@ impl RoomRenderer {
                                 write_mask: wgpu::ColorWrites::ALL,
                             }),
                             Some(wgpu::ColorTargetState {
-                                format: wgpu::TextureFormat::Rgba8Uint,
+                                format: wgpu::TextureFormat::Rgba32Uint,
                                 blend: None,
                                 write_mask: wgpu::ColorWrites::ALL,
                             }),
@@ -6064,7 +6094,7 @@ impl RoomRenderer {
                                 write_mask: wgpu::ColorWrites::ALL,
                             }),
                             Some(wgpu::ColorTargetState {
-                                format: wgpu::TextureFormat::Rgba8Uint,
+                                format: wgpu::TextureFormat::Rgba32Uint,
                                 blend: None,
                                 write_mask: wgpu::ColorWrites::ALL,
                             }),
@@ -6244,7 +6274,7 @@ impl RoomRenderer {
                                 write_mask: wgpu::ColorWrites::ALL,
                             }),
                             Some(wgpu::ColorTargetState {
-                                format: wgpu::TextureFormat::Rgba8Uint,
+                                format: wgpu::TextureFormat::Rgba32Uint,
                                 blend: None,
                                 write_mask: wgpu::ColorWrites::ALL,
                             }),
@@ -6287,7 +6317,7 @@ impl RoomRenderer {
                             write_mask: wgpu::ColorWrites::ALL,
                         }),
                         Some(wgpu::ColorTargetState {
-                            format: wgpu::TextureFormat::Rgba8Uint,
+                            format: wgpu::TextureFormat::Rgba32Uint,
                             blend: None,
                             write_mask: wgpu::ColorWrites::ALL,
                         }),
@@ -9208,10 +9238,24 @@ impl RoomRenderer {
         } else {
             0.0f32
         };
+        let debug_depth = if std::env::var_os("RHEO_DENSITY_DEBUG_DEPTH").is_some() {
+            1.0f32
+        } else {
+            0.0f32
+        };
         queue.write_buffer(
             &self.density_params,
             0,
-            bytemuck::cast_slice(&[1.0f32, surface, debug_tex, 0.0, 0.42, 0.46, 0.48, 0.0]),
+            bytemuck::cast_slice(&[
+                1.0f32,
+                surface,
+                debug_tex,
+                debug_depth,
+                0.42,
+                0.46,
+                0.48,
+                0.0,
+            ]),
         );
     }
 
@@ -13125,7 +13169,9 @@ impl RoomRenderer {
                 } else {
                     1.0
                 },
-                0.0,
+                // y: density carrier active — shade_hit publishes hit.t*1000
+                // in provenance.w for the depth-ordered composite.
+                if self.density_cells.is_some() { 1.0 } else { 0.0 },
                 0.0,
                 0.0,
             ],
@@ -13714,8 +13760,10 @@ impl RoomRenderer {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8Uint,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                format: wgpu::TextureFormat::Rgba32Uint,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::COPY_SRC
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             });
             let provenance_view = provenance.create_view(&wgpu::TextureViewDescriptor::default());
@@ -13891,6 +13939,12 @@ impl RoomRenderer {
                         wgpu::BindGroupEntry {
                             binding: 2,
                             resource: self.density_params.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: wgpu::BindingResource::TextureView(
+                                self.provenance_view.as_ref().expect("provenance view"),
+                            ),
                         },
                     ],
                 });
@@ -14630,7 +14684,7 @@ impl RoomRenderer {
                                         write_mask: wgpu::ColorWrites::ALL,
                                     }),
                                     Some(wgpu::ColorTargetState {
-                                        format: wgpu::TextureFormat::Rgba8Uint,
+                                        format: wgpu::TextureFormat::Rgba32Uint,
                                         blend: None,
                                         write_mask: wgpu::ColorWrites::ALL,
                                     }),

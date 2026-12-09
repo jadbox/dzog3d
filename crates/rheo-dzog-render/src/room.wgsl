@@ -5364,21 +5364,33 @@ fn resolve_shade_out(
             );
         }
     }
-    return FsOut(
-        vec4<f32>(color, 1.0),
-        provenance_bits(
-            full,
-            base_color,
-            stale,
-            gi_coverage,
-            gi_correction,
-            page_state,
-            camera.field_params.z > 0.5,
-        ),
+    let prov = provenance_bits(
+        full,
+        base_color,
+        stale,
+        gi_coverage,
+        gi_correction,
+        page_state,
+        camera.field_params.z > 0.5,
     );
+    // Density composite depth channel: when a density grid is active
+    // (motor_params.y), provenance.w carries hit.t*1000 (clamped) so
+    // the composite pass can depth-order density vs traced hits.
+    // Provenance for density bundles is thereby approximate (w only).
+    let prov2 = select(
+        prov,
+        vec4<u32>(
+            prov.x, prov.y, prov.z,
+            u32(clamp(max_t * 1000.0, 0.0, 4294967295.0)),
+        ),
+        camera.motor_params.y > 0.5,
+    );
+    return FsOut(vec4<f32>(color, 1.0), prov2);
 }
 
 fn sky_miss_out(dir: vec3<f32>) -> FsOut {
+    // Density depth channel: sky = infinite hit distance (see shade_hit).
+    let dw = select(0u, 4294967295u, camera.motor_params.y > 0.5);
     if (camera.sky_sun.w > 0.5 && camera.field_params.x > 0.0) {
         let sky = sky_color(dir);
         return FsOut(
@@ -5387,7 +5399,7 @@ fn sky_miss_out(dir: vec3<f32>) -> FsOut {
                 1u,
                 0u,
                 select(3u, 0u, camera.field_params.z > 0.5),
-                0u,
+                dw,
             ),
         );
     }
@@ -5397,7 +5409,7 @@ fn sky_miss_out(dir: vec3<f32>) -> FsOut {
             0u,
             0u,
             select(3u, 0u, camera.field_params.z > 0.5),
-            0u,
+            dw,
         ),
     );
 }

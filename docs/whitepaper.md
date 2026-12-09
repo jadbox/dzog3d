@@ -3772,7 +3772,8 @@ compositing or first-crossing surface-cast on occ) — the renderer is the
 observer projection of the one support, and every carrier boundary after
 the field (TSDF mesh, surfel quads) measured as a loss: film-run full-tier
 holdout MAE by carrier — panels 72.21, TSDF mesh 69.53→61.87 (mesh-opt),
-quads 62.45 (fast), density surface-cast **39.35** (packed-verified).
+quads 62.45 (fast), density surface-cast **35.58** in the RoomRenderer
+product path (packed-verified; record-path march measured 39.35).
 River honest density 72.08; coarse saturated grid 67.12 is a median
 artifact, recorded as such. Two conventions are load-bearing and were
 measured the hard way: reconstruction worlds are **Y-down** (evidence
@@ -3782,9 +3783,16 @@ never shared by assumption; and display encode is sRGB^1/2.2, pinned by
 constant-color probe. Capture observability is now a dzog-gen gate
 (depth-agreement relIQR: warn >0.35, refuse >1.5) — a trajectory that
 cannot support a field fails at capture, as provenance, not at the gate.
-The density march is a record-path integration, not yet the RoomRenderer
-product path; making it one surface with the observed-triangle trace
-(one hit law for mesh and density) is the recorded next step.
+The density march runs inside `RoomRenderer` (own tiny composite
+module — `textureLoad` in the giant room shader explodes NVIDIA JIT,
+measured) and is the default density path. One hit law for mesh and
+density remains deferred by measurement: depth-ordering the composite
+(density crossing vs traced `hit.t`, carried in provenance.w) gated
+70.38 vs 35.58 — reconstruction bundles still carry dzog-gen scaffold
+primitives that sit in front of the density surface, so carrier
+precedence (density wins where present) is correct until traced
+content is reconstruction-grade. Provenance is exact `Rgba32Uint`
+(was clamped 8-bit).
 
 ---
 
