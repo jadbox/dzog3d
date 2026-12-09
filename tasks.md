@@ -601,3 +601,7 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   positions over the plane (bilinear, clamped): `--poses` or `--pan`. Roam MP4
   320x720 4 s; novel views out/843-844. Dedicated 2D player, not yet a bundle
   section of the main player.
+- **Raptor as a bundle (2026-12-09):** `plane/mosaic` + `scene/plane` sections;
+  `rheo-play` branches before 3D seed validation, free-roams by translation via
+  the ordinary `--poses/--record-video` interface. Bundle out/845, MP4 out/846,
+  still out/847. `--window` refuses explicitly (not implemented).
