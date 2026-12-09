@@ -1207,6 +1207,127 @@ fn refine_cam(
     Ok((cam_apply(base, params, ev.gauge), cur, evals))
 }
 
+
+/// Matrix (columns are basis images) -> quaternion [w,x,y,z]; inverse of
+/// rotor_matrix's convention.
+fn quat_from_matrix(m: [[f32; 3]; 3]) -> [f32; 4] {
+    let (m00, m01, m02) = (m[0][0], m[0][1], m[0][2]);
+    let (m10, m11, m12) = (m[1][0], m[1][1], m[1][2]);
+    let (m20, m21, m22) = (m[2][0], m[2][1], m[2][2]);
+    let tr = m00 + m11 + m22;
+    let q = if tr > 0.0 {
+        let s = (tr + 1.0).sqrt() * 2.0;
+        [(s * 0.25), (m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s]
+    } else if m00 > m11 && m00 > m22 {
+        let s = (1.0 + m00 - m11 - m22).sqrt() * 2.0;
+        [(m21 - m12) / s, s * 0.25, (m01 + m10) / s, (m02 + m20) / s]
+    } else if m11 > m22 {
+        let s = (1.0 + m11 - m00 - m22).sqrt() * 2.0;
+        [(m02 - m20) / s, (m01 + m10) / s, s * 0.25, (m12 + m21) / s]
+    } else {
+        let s = (1.0 + m22 - m00 - m11).sqrt() * 2.0;
+        [(m10 - m01) / s, (m02 + m20) / s, (m12 + m21) / s, s * 0.25]
+    };
+    let n = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt().max(1e-12);
+    [q[0] / n, q[1] / n, q[2] / n, q[3] / n]
+}
+
+fn frame_index(name: &str) -> Option<i64> {
+    name.rsplit_once('.').and_then(|(stem, _)| stem.parse::<i64>().ok())
+}
+
+/// Initial motor for a dropped frame from its registered neighbours:
+/// interpolated when bracketed, constant-velocity extrapolated at the ends.
+fn init_from_neighbors(all: &[Cam], name: &str) -> Option<Cam> {
+    let idx = frame_index(name)?;
+    let mut sorted: Vec<&Cam> = all.iter().collect();
+    sorted.sort_by_key(|c| frame_index(&c.name).unwrap_or(0));
+    let prev_opt = sorted.iter().rev().find(|c| frame_index(&c.name).map_or(false, |i| i < idx));
+    let next = sorted.iter().find(|c| frame_index(&c.name).map_or(false, |i| i > idx));
+    let prev = match prev_opt {
+        Some(prev) => prev,
+        None => {
+            // Head extrapolation: velocity from next -> next2, backwards.
+            let next = next?;
+            let ni = frame_index(&next.name)?;
+            let next2 = sorted.iter().find(|c| frame_index(&c.name).map_or(false, |i| i > ni))?;
+            let span = (frame_index(&next2.name)? - ni).max(1) as f32;
+            let t = (ni - idx) as f32 / span;
+            let mut qa = quat_from_matrix(next.rot);
+            let mut qb = quat_from_matrix(next2.rot);
+            if qa[0] * qb[0] + qa[1] * qb[1] + qa[2] * qb[2] + qa[3] * qb[3] < 0.0 {
+                for x in qb.iter_mut() { *x = -*x; }
+            }
+            let mut q = [0.0f32; 4];
+            for i in 0..4 { q[i] = qa[i] - (qb[i] - qa[i]) * t; }
+            let n = (q.iter().map(|x| x * x).sum::<f32>()).sqrt().max(1e-12);
+            for x in q.iter_mut() { *x /= n; }
+            return Some(Cam {
+                name: name.to_string(),
+                center: [
+                    next.center[0] - (next2.center[0] - next.center[0]) * t,
+                    next.center[1] - (next2.center[1] - next.center[1]) * t,
+                    next.center[2] - (next2.center[2] - next.center[2]) * t,
+                ],
+                rot: rotor_matrix(q),
+            });
+        }
+    };
+    let nlerp = |a: &Cam, b: &Cam, t: f32| -> Cam {
+        let mut qa = quat_from_matrix(a.rot);
+        let mut qb = quat_from_matrix(b.rot);
+        if qa[0] * qb[0] + qa[1] * qb[1] + qa[2] * qb[2] + qa[3] * qb[3] < 0.0 {
+            for x in qb.iter_mut() { *x = -*x; }
+        }
+        let mut q = [0.0f32; 4];
+        for i in 0..4 { q[i] = qa[i] + (qb[i] - qa[i]) * t; }
+        let n = (q.iter().map(|x| x * x).sum::<f32>()).sqrt().max(1e-12);
+        for x in q.iter_mut() { *x /= n; }
+        let _ = &mut qa;
+        Cam {
+            name: name.to_string(),
+            center: [
+                a.center[0] + (b.center[0] - a.center[0]) * t,
+                a.center[1] + (b.center[1] - a.center[1]) * t,
+                a.center[2] + (b.center[2] - a.center[2]) * t,
+            ],
+            rot: rotor_matrix(q),
+        }
+    };
+    let pi = frame_index(&prev.name)?;
+    match next {
+        Some(next) => {
+            let ni = frame_index(&next.name)?;
+            let t = (idx - pi) as f32 / (ni - pi).max(1) as f32;
+            Some(nlerp(prev, next, t))
+        }
+        None => {
+            let prev2 = sorted.iter().rev().find(|c| frame_index(&c.name).map_or(false, |i| i < pi))?;
+            let span = (pi - frame_index(&prev2.name)?).max(1) as f32;
+            let t = (idx - pi) as f32 / span;
+            // extrapolate past prev along prev2 -> prev
+            let mut qb = quat_from_matrix(prev.rot);
+            let qa = quat_from_matrix(prev2.rot);
+            if qa[0] * qb[0] + qa[1] * qb[1] + qa[2] * qb[2] + qa[3] * qb[3] < 0.0 {
+                for x in qb.iter_mut() { *x = -*x; }
+            }
+            let mut q = [0.0f32; 4];
+            for i in 0..4 { q[i] = qb[i] + (qb[i] - qa[i]) * t; }
+            let n = (q.iter().map(|x| x * x).sum::<f32>()).sqrt().max(1e-12);
+            for x in q.iter_mut() { *x /= n; }
+            Some(Cam {
+                name: name.to_string(),
+                center: [
+                    prev.center[0] + (prev.center[0] - prev2.center[0]) * t,
+                    prev.center[1] + (prev.center[1] - prev2.center[1]) * t,
+                    prev.center[2] + (prev.center[2] - prev2.center[2]) * t,
+                ],
+                rot: rotor_matrix(q),
+            })
+        }
+    }
+}
+
 fn world_to_evidence_m(fr: &Frame3, gauge: f32, w: V3) -> V3 {
     // eu = R^T (world/scale + origin); evidence meters = eu * gauge
     let q = add(scale(w, 1.0 / fr.scale), fr.origin);
@@ -1573,6 +1694,7 @@ fn run() -> Result<(), String> {
     let mut mesh_out: Option<PathBuf> = None;
     let mut pose_test = false;
     let mut pose_refine = false;
+    let mut register_dropped: Option<String> = None;
     let mut damp = 0.7f32;
     let mut quad_lin = true;
     let mut i = 2usize;
@@ -1602,6 +1724,7 @@ fn run() -> Result<(), String> {
             "--quad-lin" => quad_lin = true,
             "--pose-test" => pose_test = true,
             "--pose-refine" => pose_refine = true,
+            "--register-dropped" => register_dropped = Some(next(&args, &mut i)?),
             other => return Err(format!("unknown arg {other}")),
         }
         i += 1;
@@ -1695,6 +1818,46 @@ fn run() -> Result<(), String> {
     // holdout proxy is monitoring, never selection. Every accepted
     // iterate is a valid field written atomically (anytime).
     let _ = offset;
+    if let Some(name) = register_dropped.as_ref() {
+        let mut all: Vec<Cam> = ev.fit.iter().chain(ev.hold.iter()).cloned().collect();
+        let init = init_from_neighbors(&all, name)
+            .ok_or_else(|| format!("no registered neighbours for {name}"))?;
+        let gt = load_rgb(&work, &ev, name)?;
+        let stem = name.rsplit_once('.').map_or(name.as_str(), |(s0, _)| s0);
+        let depth_owned = load_depth(&work.join("dp2_depth").join(format!("{stem}.npy"))).ok();
+        let depth_ref = depth_owned.as_ref().map(|(dw, dh, d)| (*dw, *dh, d.as_slice()));
+        let e_init = cam_energy(&work, &ev, &f, &init, &gt, depth_ref);
+        let (rec, er, evals) = refine_cam(&work, &ev, &f, &init, 300)?;
+        let dc = sub(rec.center, init.center);
+        let dm = (dc[0] * dc[0] + dc[1] * dc[1] + dc[2] * dc[2]).sqrt() * ev.gauge;
+        let dr = rot_angle_between(rec.rot, init.rot);
+        // nearest registered neighbour distance (plausibility)
+        let nnd = all.iter().map(|c| {
+            let d = sub(rec.center, c.center);
+            (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() * ev.gauge
+        }).fold(f32::INFINITY, f32::min);
+        println!(
+            "register {}: E init {:.2} refined {:.2} | moved {:.3} m / {:.4} rad | nearest registered {:.3} m | evals {}",
+            name, e_init, er, dm, dr, nnd, evals
+        );
+        println!(
+            "register {}: center_ev {:?} rot_row0 {:?}",
+            name, rec.center, rec.rot[0]
+        );
+        if let Some(true_cam) = all.iter().find(|c| &c.name == name) {
+            let dc = sub(rec.center, true_cam.center);
+            let ce = (dc[0] * dc[0] + dc[1] * dc[1] + dc[2] * dc[2]).sqrt() * ev.gauge;
+            let re = rot_angle_between(rec.rot, true_cam.rot);
+            let dc0 = sub(init.center, true_cam.center);
+            let ce0 = (dc0[0] * dc0[0] + dc0[1] * dc0[1] + dc0[2] * dc0[2]).sqrt() * ev.gauge;
+            let re0 = rot_angle_between(init.rot, true_cam.rot);
+            println!(
+                "register {} self-test: init err {:.3} m / {:.4} rad -> recovered err {:.3} m / {:.4} rad",
+                name, ce0, re0, ce, re
+            );
+        }
+        return Ok(());
+    }
     let (mae0, cov0) = score_cams(&work, &ev, &f, &ev.hold, false)?;
     println!("round 0: holdout splat MAE [proxy] {:.2} cov {:.3}", mae0, cov0);
     let mut cur_e = score_cams(&work, &ev, &f, &ev.fit, true)?.0;
