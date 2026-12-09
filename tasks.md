@@ -107,6 +107,17 @@ honest data point: the support composes, the appearance does not.
 
 ## Open work
 
+- [ ] **10.21 3D general case (next, after the source probe).** Cyberpunk walk
+  primary + Doom 44-54 s playability/aperture control: full dzog-gen chain,
+  relIQR < 0.35, all-views appearance + depths, novel coverage gate. Locks the
+  perspective/volume case before any 2D profile. Source assessment:
+  `2026-12-09-source-selection.md`.
+- [ ] **10.22 Isometric / 2.5D profile (after 10.21).** A different projection,
+  not a smaller one: near-orthographic/affine camera, ground-plane prior,
+  sprite/actor separation with provenance, 2D navigation, map-coverage gate.
+  Candidate Diablo2 desert; Blake Stone is the 2.5D first-person control. Do
+  not apply the 3D novel-view gate (category error). Design:
+  `2026-12-09-generality-3d-and-isometric.md`.
 - [ ] **10.19 B2 — the observation operator (next).** A novel pose must unfold
   observed radiance: carry measured depth (or a surfel radiance warp) in the
   bundle and fit a per-surface material/light law from the views that observe
