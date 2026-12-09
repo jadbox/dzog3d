@@ -2387,6 +2387,42 @@ pub(crate) fn project_field_observed(
                 if landed_t >= nearest_t {
                     continue;
                 }
+                // Edge-aware seeding: at a depth discontinuity the fixed
+                // point can converge onto the wrong side of the edge (the
+                // bench slat tearing). If the witness depth neighbourhood
+                // straddles a jump, this view does not own the pixel: the
+                // next witness, then the density face, supplies it instead of
+                // a wrong-surface sample. Raw depths (not the filled field)
+                // so the fill cannot mask the edge. RHEO_EDGE_GUARD=0 disables.
+                if std::env::var("RHEO_EDGE_GUARD").is_ok() {
+                    let dx = (su / view.width as f32 * dw as f32 - 0.5)
+                        .clamp(0.0, dw as f32 - 1.001);
+                    let dy = (sv / view.height as f32 * dh as f32 - 0.5)
+                        .clamp(0.0, dh as f32 - 1.001);
+                    let cx = dx.round() as i64;
+                    let cy = dy.round() as i64;
+                    let raw_at = |px: i64, py: i64| -> Option<f32> {
+                        if px < 0 || py < 0 || px >= dw as i64 || py >= dh as i64 {
+                            return None;
+                        }
+                        let v = view.depth[py as usize * dw + px as usize];
+                        (v.is_finite() && v > 0.05 && v < 1000.0).then_some(v)
+                    };
+                    if let Some(centre) = raw_at(cx, cy) {
+                        let mut lo = centre;
+                        let mut hi = centre;
+                        for (ox, oy) in [(-2, 0), (2, 0), (0, -2), (0, 2), (-2, -2), (2, 2), (-2, 2), (2, -2)] {
+                            if let Some(v) = raw_at(cx + ox, cy + oy) {
+                                lo = lo.min(v);
+                                hi = hi.max(v);
+                            }
+                        }
+                        let world = centre * gauge;
+                        if (hi - lo) * gauge > 0.06 + 0.03 * world {
+                            continue;
+                        }
+                    }
+                }
                 // The nearest view that saw the surface owns the pixel; a
                 // farther view cannot reveal a nearer face without parallax,
                 // and blending two parallax faces is the ghost we removed.
@@ -2442,6 +2478,33 @@ pub(crate) fn project_field_observed(
                 let dx = (su / view.width as f32 * dw as f32 - 0.5).clamp(0.0, dw as f32 - 1.001);
                 let dy = (sv / view.height as f32 * dh as f32 - 0.5).clamp(0.0, dh as f32 - 1.001);
                 let Some(d) = sample_depth_field(view, dx, dy) else { continue };
+                // Same edge guard as the inverse warp: a straddled
+                // discontinuity must not supply the pixel here either (the
+                // unguarded fallback was measurably worse on the bench).
+                if std::env::var("RHEO_EDGE_GUARD").is_ok() {
+                    let cx = dx.round() as i64;
+                    let cy = dy.round() as i64;
+                    let raw_at = |px: i64, py: i64| -> Option<f32> {
+                        if px < 0 || py < 0 || px >= dw as i64 || py >= dh as i64 {
+                            return None;
+                        }
+                        let v = view.depth[py as usize * dw + px as usize];
+                        (v.is_finite() && v > 0.05 && v < 1000.0).then_some(v)
+                    };
+                    if let Some(centre) = raw_at(cx, cy) {
+                        let mut lo = centre;
+                        let mut hi = centre;
+                        for (ox, oy) in [(-2, 0), (2, 0), (0, -2), (0, 2), (-2, -2), (2, 2), (-2, 2), (2, -2)] {
+                            if let Some(v) = raw_at(cx + ox, cy + oy) {
+                                lo = lo.min(v);
+                                hi = hi.max(v);
+                            }
+                        }
+                        if (hi - lo) * gauge > 0.06 + 0.03 * (centre * gauge) {
+                            continue;
+                        }
+                    }
+                }
                 let err = (d * gauge - zc).abs();
                 if debug {
                     err_sum += err;

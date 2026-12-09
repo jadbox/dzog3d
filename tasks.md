@@ -478,3 +478,8 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   99.2%, MAE 12.86 -> 11.49 at view 0001; pose-34 background 2.2% -> 0.43%.
   GPU port landed (window exact-bg 4.16% -> 1.09% at 14.8 fps). OverWatch2.mp4 scan NEGATIVE (median 0.0 px/s; spikes are
   round-end cuts, out/828): Overwatch still needs a walking capture.
+- **Edge guard measured (2026-12-09):** rejecting discontinuity-straddling
+  witness samples improves overall MAE (35.59 -> 33.54) but worsens the bench
+  gate (mean 41.14 -> 43.69, background 0.97% -> 3.07%, visually more torn).
+  Opt-in only (`RHEO_EDGE_GUARD=1`). Next bench law: scan-seeding from the
+  first depth-field crossing along the ray.
