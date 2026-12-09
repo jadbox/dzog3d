@@ -4073,3 +4073,19 @@ same plane as headless play: its shot and the mosaic crop agree at **0.999**
 per-channel correlation with identical channel means. A shot is rendered into
 an offscreen target of the same format, so an occluded window still produces
 the same pixels the interactive path draws.
+
+**Correction (same day): the registered-pose number was the identity control.**
+The player blits the source frame when a pose matches an observed view
+(`ObservedView::blit`), so an observed-pose MAE near 3 measures the resample,
+not the field. Re-measured with `RHEO_FIELD_AT_OBSERVED=1`, the native film-run
+field renders at **60–71 MAE**; a **1 cm** camera offset from an observed pose
+(camera translation, no blit) jumps to **~89 MAE** on every axis. A density
+rebuilt from the same evidence depth fields lands as a grey blur, and adjacent
+views' back-projected depth clouds overlap at only **1–3%** of voxels under both
+quaternion conventions. So the native export is a **certified pose set with
+metric baselines**, not yet a coherent field: the relative translations (or the
+depth-to-pose convention) do not co-register the measured surfaces. The held-out
+cameras agree: tail holdout **86–140 MAE** (mean 103); evenly spaced interior
+holdout **79–92** (mean 84). Until the co-registration is fixed, the honest
+statement is that the native world's geometry is unproven, and only its support
+graph and rotors are measured.

@@ -634,3 +634,10 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   Shot path uses an offscreen target, so an occluded window still renders.
   Verified: shot vs mosaic crop correlation 0.999 (out/858-860). Keys are wired;
   hand-play remains user-only.
+- **Native field gate: NEGATIVE (2026-12-09).** The 3.07 registered-pose MAE
+  was the identity blit. Field-only is 60-71; a 1 cm offset gives ~89; tail
+  holdout 103, interior holdout 84. Adjacent views' depth clouds overlap 1-3%,
+  so the native relative translations (or depth-to-pose convention) do not
+  co-register the measured surfaces. Certified rotors and support graph are
+  real; the field geometry is not. Next: recover the relative-translation
+  convention against the depth overlap diagnostic.

@@ -346,13 +346,22 @@ fn export_certified(
             [(m[1][0] - m[0][1]) / s, (m[0][2] + m[2][0]) / s, (m[1][2] + m[2][1]) / s, 0.25 * s]
         }
     };
-    // Held-out views: the evidence contract requires both splits, and the
-    // last views are the natural holdout for a forward capture.
+    // Held-out views: the evidence contract requires both splits. `RHEO_HOLDOUT_INTERIOR`
+    // holds out evenly spaced interior views, which tests inference inside the observed
+    // span; the default holds out the tail, which tests extrapolation beyond it.
+    let interior = std::env::var("RHEO_HOLDOUT_INTERIOR").is_ok();
     let holdout_from = count.saturating_sub(4);
+    let is_holdout = |index: usize| {
+        if interior {
+            index % 4 == 3 && index + 1 < count
+        } else {
+            index >= holdout_from
+        }
+    };
     let cameras: Vec<serde_json::Value> = (0..count)
         .map(|index| serde_json::json!({
             "name": cameras_list[index].0,
-            "split": if index >= holdout_from { "holdout" } else { "fit" },
+            "split": if is_holdout(index) { "holdout" } else { "fit" },
             "center": centres[index],
             "quaternion": quaternion(abs[index]),
             "covariance": null,
