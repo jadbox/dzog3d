@@ -696,3 +696,10 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   Fires on 2.0% of the 10 cm-gap pixels; gap 37.1 -> 36.5, midpoints 29.3 ->
   28.1, tail unchanged. Only 10% of gap pixels project into any view, so the
   floor is observation coverage, not fallback or resolution.
+- **Dense-coverage free-roam (2026-12-09):** 96-view product, 95 midpoints:
+  MAE 30.7 / NCC 0.65 (depth test off 30.6, no change); continuity between
+  midpoints 0.2 m apart NCC 0.47; excursions non-monotonic (0.36/0.54/0.37).
+  The midpoint score is parallax-inclusive; true fidelity remains the held-out
+  pose (1 cm 15.8, 10 cm 36.5). Dense coverage does not cure free-roam: the
+  appearance still selects-and-warps rather than synthesising a blend. Next
+  structural lever: multi-view depth-warped synthesis with disocclusion.
