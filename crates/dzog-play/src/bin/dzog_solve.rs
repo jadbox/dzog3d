@@ -517,6 +517,15 @@ fn compute_direction(
     } else {
         Vec::new()
     };
+    // Cycle-consistency weighting (env DZOG_CYCLE): each view's meet
+    // scored by leave-one-out agreement with the consensus of the
+    // others (composition form, self-normalized by field median).
+    let cycle_mode = std::env::var_os("DZOG_CYCLE").is_some();
+    let mut meets: Vec<Vec<V3>> = if cycle_mode {
+        vec![Vec::new(); n]
+    } else {
+        Vec::new()
+    };
     let mut moves = vec![[0.0f32; 3]; n];
     let mut dc_sum = vec![[0.0f32; 3]; n];
     let mut ds_sum = vec![[0.0f32; 3]; n];
@@ -580,6 +589,9 @@ fn compute_direction(
             let meet = meet_ray_plane(ctr_m, f.p[i], f.nrm[i], target);
             moves[i] = add(moves[i], sub(meet, f.p[i]));
             wsum[i] += 1.0;
+            if cycle_mode {
+                meets[i].push(meet);
+            }
         }
         if contact_mode {
             // Contact edges: image-adjacent front-most surfels.
@@ -613,12 +625,53 @@ fn compute_direction(
             a.dedup();
         }
     }
+    // Cycle weights: global median LOO squared residual (self-norm).
+    let cycle_sigma2 = if cycle_mode {
+        let mut res: Vec<f32> = Vec::new();
+        for ms in &meets {
+            if ms.len() >= 3 {
+                let tot = ms.iter().fold([0.0f32; 3], |a, m| add(a, *m));
+                let cnt = ms.len() as f32;
+                for m in ms {
+                    let loo = scale(sub(tot, *m), 1.0 / (cnt - 1.0));
+                    let d = sub(*m, loo);
+                    res.push(dot(d, d));
+                }
+            }
+        }
+        if res.is_empty() {
+            1.0
+        } else {
+            let mid = res.len() / 2;
+            res.select_nth_unstable_by(mid, |a, b| {
+                a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)
+            });
+            res[mid].max(1.0e-9)
+        }
+    } else {
+        1.0
+    };
     let mut dp = vec![[0.0f32; 3]; n];
     let mut dc = vec![[0.0f32; 3]; n];
     let mut ds = vec![[0.0f32; 3]; n];
     for i in 0..n {
         if wsum[i] > 0.0 {
-            dp[i] = scale(moves[i], 1.0 / wsum[i]);
+            if cycle_mode && meets[i].len() >= 3 {
+                let ms = &meets[i];
+                let tot = ms.iter().fold([0.0f32; 3], |a, m| add(a, *m));
+                let cnt = ms.len() as f32;
+                let (mut acc, mut wacc) = ([0.0f32; 3], 0.0f32);
+                for m in ms {
+                    let loo = scale(sub(tot, *m), 1.0 / (cnt - 1.0));
+                    let d = sub(*m, loo);
+                    let w = (-dot(d, d) / cycle_sigma2).exp();
+                    acc = add(acc, scale(sub(*m, f.p[i]), w));
+                    wacc += w;
+                }
+                dp[i] = scale(acc, 1.0 / wacc.max(1.0e-9));
+            } else {
+                dp[i] = scale(moves[i], 1.0 / wsum[i]);
+            }
             dc[i] = scale(dc_sum[i], 0.3 / wsum[i]);
             ds[i] = scale(ds_sum[i], 0.3 / wsum[i]);
         }
