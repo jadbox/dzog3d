@@ -340,6 +340,26 @@ pub fn decompose(e: Mat3, pa: &[Point], pb: &[Point]) -> Option<(Mat3, [f64; 3])
     Some((r, [tt[0] / n, tt[1] / n, tt[2] / n]))
 }
 
+/// Fraction of correspondences that triangulate in front of both cameras.
+/// A model that "explains" inliers behind a camera is not a motor; this is a
+/// model-quality term, not a gate on the data.
+pub fn cheirality_fraction(r: Mat3, t: [f64; 3], pa: &[Point], pb: &[Point]) -> f64 {
+    let step = (pa.len() / 64).max(1);
+    let mut good = 0usize;
+    let mut total = 0usize;
+    for index in (0..pa.len()).step_by(step) {
+        total += 1;
+        if in_front(r, t, pa[index], pb[index]) {
+            good += 1;
+        }
+    }
+    if total == 0 {
+        0.0
+    } else {
+        good as f64 / total as f64
+    }
+}
+
 /// Rotation angle of a rotation matrix, degrees.
 pub fn rotation_angle(r: Mat3) -> f64 {
     let trace = r[0][0] + r[1][1] + r[2][2];

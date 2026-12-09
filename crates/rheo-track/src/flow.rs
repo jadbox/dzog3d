@@ -655,21 +655,32 @@ pub fn flow_correspondences_coarse(
         }
         y += FLOW_STEP;
     }
+    // Precompute every pyramid level once: downsampling inside the per-point
+    // loop made this path O(points x image) (measured: 4 min for 20 pairs).
+    let mut pyramid: Vec<(Vec<u8>, Vec<u8>, usize, usize)> = Vec::new();
+    {
+        let mut scale = factor;
+        while scale > 1 {
+            scale /= 2;
+            let (pw, ph) = (width / scale, height / scale);
+            pyramid.push((
+                downsample(previous, width, height, scale),
+                downsample(next, width, height, scale),
+                pw,
+                ph,
+            ));
+        }
+    }
     let mut out = Vec::with_capacity(raw.len());
     for (cx, cy, cu, cv, _) in raw {
         let mut x = cx;
         let mut y = cy;
         let mut u = cu;
         let mut v = cv;
-        let mut scale = factor;
-        while scale > 1 {
-            scale /= 2;
-            let (pw, ph) = (width / scale, height / scale);
-            let pp = downsample(previous, width, height, scale);
-            let pn = downsample(next, width, height, scale);
+        for (pp, pn, pw, ph) in pyramid.iter() {
             let (rx, ry) = (x * 2.0, y * 2.0);
             let (ru, rv) = (u * 2.0, v * 2.0);
-            let (nu, nv) = lk_refine(&pp, &pn, pw, ph, rx, ry, ru, rv);
+            let (nu, nv) = lk_refine(pp, pn, *pw, *ph, rx, ry, ru, rv);
             if !nu.is_finite() || !nv.is_finite() {
                 break;
             }
@@ -719,6 +730,114 @@ pub fn flow_correspondences_coarse(
             from: [x, y],
             to: [x + u, y + v],
             score,
+        });
+    }
+    out
+}
+
+/// Gradient-normalised NCC refinement: the flow is only an initial guess.
+/// Each correspondence is re-localised by maximising the correlation of the
+/// *gradient vector field* (not raw intensity) in a small window, which is
+/// insensitive to flat/repetitive regions where raw NCC locks onto the wrong
+/// self-similar patch. Returns refined correspondences with `score` = NCC.
+pub fn flow_correspondences_ncc(
+    previous: &[u8],
+    next: &[u8],
+    width: usize,
+    height: usize,
+) -> Vec<Correspondence> {
+    let mut base = flow_correspondences(previous, next, width, height);
+    // NCC is the expensive step: keep the strongest correspondences only.
+    base.sort_by(|a, b| b.score.total_cmp(&a.score));
+    base.truncate(1200);
+    let grad = |img: &[u8], x: i32, y: i32| -> (f32, f32) {
+        let at = |xx: i32, yy: i32| img[yy as usize * width + xx as usize] as f32;
+        (
+            (at(x + 1, y) - at(x - 1, y)) * 0.5,
+            (at(x, y + 1) - at(x, y - 1)) * 0.5,
+        )
+    };
+    let radius = 4i32; // 9x9 patch
+    let search = 3i32;
+    let mut out = Vec::with_capacity(base.len());
+    for c in base {
+        let (px, py) = (c.from[0] as i32, c.from[1] as i32);
+        if px < radius + 1 || py < radius + 1 || px >= width as i32 - radius - 2 || py >= height as i32 - radius - 2 {
+            continue;
+        }
+        // Reference gradient vectors (zero-mean, unit norm).
+        let mut ref_vec = Vec::with_capacity(((2 * radius + 1) * (2 * radius + 1) * 2) as usize);
+        let mut mean = (0.0f32, 0.0f32);
+        for dy in -radius..=radius {
+            for dx in -radius..=radius {
+                let (gx, gy) = grad(previous, px + dx, py + dy);
+                mean.0 += gx;
+                mean.1 += gy;
+            }
+        }
+        let n = ((2 * radius + 1) * (2 * radius + 1)) as f32;
+        mean.0 /= n;
+        mean.1 /= n;
+        let mut norm = 0.0f32;
+        for dy in -radius..=radius {
+            for dx in -radius..=radius {
+                let (gx, gy) = grad(previous, px + dx, py + dy);
+                let (gx, gy) = (gx - mean.0, gy - mean.1);
+                ref_vec.push(gx);
+                ref_vec.push(gy);
+                norm += gx * gx + gy * gy;
+            }
+        }
+        if norm.sqrt() < 1e-3 {
+            continue;
+        }
+        let inv = 1.0 / norm.sqrt();
+        for v in ref_vec.iter_mut() {
+            *v *= inv;
+        }
+        let (cx, cy) = (c.to[0] as i32, c.to[1] as i32);
+        let mut best = (-1.0f32, cx, cy);
+        for oy in -search..=search {
+            for ox in -search..=search {
+                let (qx, qy) = (cx + ox, cy + oy);
+                if qx < radius + 1 || qy < radius + 1 || qx >= width as i32 - radius - 2 || qy >= height as i32 - radius - 2 {
+                    continue;
+                }
+                let mut mean_q = (0.0f32, 0.0f32);
+                for dy in -radius..=radius {
+                    for dx in -radius..=radius {
+                        let (gx, gy) = grad(next, qx + dx, qy + dy);
+                        mean_q.0 += gx;
+                        mean_q.1 += gy;
+                    }
+                }
+                mean_q.0 /= n;
+                mean_q.1 /= n;
+                let mut num = 0.0f32;
+                let mut den = 0.0f32;
+                let mut i = 0usize;
+                for dy in -radius..=radius {
+                    for dx in -radius..=radius {
+                        let (gx, gy) = grad(next, qx + dx, qy + dy);
+                        let (gx, gy) = (gx - mean_q.0, gy - mean_q.1);
+                        num += ref_vec[i] * gx + ref_vec[i + 1] * gy;
+                        den += gx * gx + gy * gy;
+                        i += 2;
+                    }
+                }
+                let score = if den > 1e-6 { num / den.sqrt() } else { -1.0 };
+                if score > best.0 {
+                    best = (score, qx, qy);
+                }
+            }
+        }
+        if best.0 < 0.55 {
+            continue;
+        }
+        out.push(Correspondence {
+            from: c.from,
+            to: [best.1 as f32, best.2 as f32],
+            score: best.0,
         });
     }
     out

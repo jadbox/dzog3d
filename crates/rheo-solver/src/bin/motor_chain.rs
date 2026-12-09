@@ -12,7 +12,7 @@ use rheo_solver::motor::{
     rotation_exp, rotation_log, Mat3,
 };
 use rheo_solver::linalg::{mul_vec, norm, transpose};
-use rheo_track::flow::{flow_correspondences, flow_correspondences_coarse, Correspondence};
+use rheo_track::flow::{flow_correspondences_coarse, flow_correspondences_ncc, Correspondence};
 
 struct Oracle {
     rotation: Mat3,
@@ -351,6 +351,7 @@ fn main() -> Result<(), String> {
         // (factor 2, then 3). A wider basin must earn admission through the
         // same support gate; if none clears it, the best fine result is kept
         // (and refused, as before).
+        let mut cheirality = 0.0f64;
         let mut chosen: Option<(
             Vec<(Correspondence, f32)>,
             Vec<[f64; 2]>,
@@ -360,9 +361,9 @@ fn main() -> Result<(), String> {
             bool,
             usize,
         )> = None;
-        for factor in [1usize, 2, 3] {
+        for factor in [1usize, 2] {
             let correspondences = if factor == 1 {
-                flow_correspondences(&frames[index].1, &frames[index + 1].1, w, h)
+                flow_correspondences_ncc(&frames[index].1, &frames[index + 1].1, w, h)
             } else {
                 flow_correspondences_coarse(&frames[index].1, &frames[index + 1].1, w, h, factor)
             };
@@ -396,8 +397,21 @@ fn main() -> Result<(), String> {
             } else {
                 None
             };
+            // Model quality: a motor must place its inliers in front of both
+            // cameras. A high-consensus model that triangulates behind a
+            // camera is an artefact of repetitive texture, not a motor.
+            cheirality = estimate
+                .as_ref()
+                .map(|(r, t, _, _)| {
+                    let (ia, ib): (Vec<[f64; 2]>, Vec<[f64; 2]>) = (0..pa.len())
+                        .filter(|&k| result.inliers[k])
+                        .map(|k| (pa[k], pb[k]))
+                        .unzip();
+                    rheo_solver::motor::cheirality_fraction(*r, *t, &ia, &ib)
+                })
+                .unwrap_or(0.0);
             let admitted_here = match &estimate {
-                Some(_) => gate.admit(result.count, pa.len()),
+                Some(_) => gate.admit(result.count, pa.len()) && cheirality >= 0.60,
                 None => false,
             };
             if admitted_here || chosen.is_none() {
@@ -531,10 +545,11 @@ fn main() -> Result<(), String> {
             est_cum = identity();
             oracle_cum = identity();
             println!(
-                "  {name_a}->{name_b}: REFUSED (inliers {}/{}, {:.0}%) -> new segment at {name_b}",
+                "  {name_a}->{name_b}: REFUSED (inliers {}/{}, {:.0}%, cheirality {:.2}) -> new segment at {name_b}",
                 result.count,
                 pa.len(),
-                100.0 * result.count as f64 / pa.len().max(1) as f64
+                100.0 * result.count as f64 / pa.len().max(1) as f64,
+                cheirality
             );
         }
     }

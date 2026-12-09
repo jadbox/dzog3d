@@ -500,3 +500,9 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   (9 segments, 10-view best, 14.24 deg); film-run unchanged. Native evidence
   export remains blocked by matcher quality on repetitive/low-texture
   corridors, not basin width.
+- **NCC matcher + cheirality (2026-12-09):** gradient-normalised NCC (flow as
+  the guess only) lifts Q2 inlier ratios 11-19% -> 28-46% and admission to
+  12/19; cheirality >= 0.60 now required. Coarse-path pyramid bug fixed
+  (O(points x image) -> precomputed): runtime 4:10 -> 9.6 s (25x). Still no
+  20-view contiguous span (Q2 11 views/13 deg; film-run 9/4.8). Next: 3-frame
+  consistency for the step rotation.
