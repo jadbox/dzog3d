@@ -744,3 +744,7 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   surfels are too sparse to fill finer cells. Every depth/field lever is now
   measured and exhausted; the appearance needs denser measurement or a
   different synthesis.
+- **Dense-surfel field tested (2026-12-09):** 0.06 m with stride-2 surfels
+  (10% occupancy) gives the 2 cm holdout 28.4, still worse than the 26.9
+  baseline. The 2 cm floor (~27) is the architecture and measurement, not a
+  field knob. The depth/field/appearance axis is exhausted.
