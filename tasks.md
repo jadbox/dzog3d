@@ -720,3 +720,8 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   95 midpoints it scores 38.7 MAE vs the single witness's 30.7. Averaging,
   voting and forward warping all lose to selection: the limiter is depth
   precision (0.119 m) relative to the 0.1 m offset, not the compositor.
+- **Depth resolution ruled out (2026-12-09):** full-resolution `evidence/dense`
+  changes the 10 cm gap by 0.5 (37.1 -> 36.6) and the 95 midpoints by 0.0
+  (30.7). Fidelity ladder: 1 cm 15.8, 2 cm holdout 26.9, 10 cm gap 36.5, tail
+  46-70. The limiter is depth accuracy (~3.5-5% range) and coverage. Free-roam
+  needs refined multi-view depth, a larger build.
