@@ -3864,8 +3864,11 @@ nothing (65504), the ray is searched against the nearest view's depth field:
 a geometric scan for the first sign change of `t_q - t`, bisected, then seeded
 into the same inverse warp. At film-run view 0001 coverage rises **92.6% ->
 99.2%** and MAE falls **12.86 -> 11.49** (p90 36 -> 32); at novel pose 34 the
-exact-background fraction falls **2.2% -> 0.43%**. The CPU law is proven; the
-GPU pass still seeds only from the crossing (port pending).
+exact-background fraction falls **2.2% -> 0.43%**. The GPU pass runs the same
+search: at the film-run window spawn pose exact-background falls **4.16% ->
+1.09%** at 14.8 fps (only miss pixels pay for the scan) — window and video now
+share the full law. Q2's novel pose is unchanged (0.0% background, no
+regression).
 
 **Scored at an observed pose** (the identity blit removed, so only the
 projection law runs): coverage **70.7%**, field-vs-source MAE **19.87** (p90
