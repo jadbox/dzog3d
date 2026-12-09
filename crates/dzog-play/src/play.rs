@@ -2192,6 +2192,8 @@ pub(crate) fn project_field_observed(
     let mut edge_hits = 0usize;
     let mut corroborated_hits = 0usize;
     let mut identity_hits = 0usize;
+    let mut pixels_covered = 0usize;
+    let mut pixels_fallback = 0usize;
     let mut scan_reseeds = 0usize;
     let mut in_bounds = 0usize;
     let mut depth_ok = 0usize;
@@ -2689,6 +2691,7 @@ pub(crate) fn project_field_observed(
             // (B) Fallback: the density crossing, textured by the nearest
             // views where their depth vouches for it.
             if weight_sum == 0.0 {
+                pixels_fallback += 1;
             for frame in &frames {
                 let view = &views[frame.index];
                 let off = [
@@ -2786,6 +2789,7 @@ pub(crate) fn project_field_observed(
             }
             }
             if weight_sum > 0.0 {
+                pixels_covered += 1;
                 let target = (row + x) * 4;
                 for channel in 0..3 {
                     rgba[target + channel] =
@@ -2798,10 +2802,12 @@ pub(crate) fn project_field_observed(
     }
     if std::env::var("RHEO_WARP_DEBUG").is_ok() {
         eprintln!(
-            "field appearance stats (gauge {:.3}): inverse {:.3}, identity {}, miss-filled {:.3}, edge {} (reseeds {}), uncorroborated {}, hits {:.3}, in-bounds {:.3}, depth-ok {:.3}, err mean {:.3} (n {})",
+            "field appearance stats (gauge {:.3}): inverse {:.3}, identity {}, covered {:.3}, fallback {:.3}, miss-filled {:.3}, edge {} (reseeds {}), uncorroborated {}, hits {:.3}, in-bounds {:.3}, depth-ok {:.3}, err mean {:.3} (n {})",
             gauge,
             inverse_filled as f32 / (width * height).max(1) as f32,
             identity_hits,
+            pixels_covered as f32 / (width * height).max(1) as f32,
+            pixels_fallback as f32 / (width * height).max(1) as f32,
             miss_filled as f32 / (width * height).max(1) as f32,
             edge_hits,
             scan_reseeds,

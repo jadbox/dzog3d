@@ -559,3 +559,6 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   player's post-warp roll. Removed: observed MAE 13.90 -> 10.35, pose-27 bench
   60.95 -> 50.43, overall 44.13 -> 35.97. Corroboration neutral after the fix,
   stays opt-in.
+- **Residual observed-pose gap (2026-12-09, open):** coverage 99.3%, fallback
+  0.0%, coordinates and roll ruled out; projection-vs-blit differs by 11.4
+  with a left-to-right gradient. Next: per-column index dump at both edges.
