@@ -604,13 +604,31 @@ impl ObservedView {
         if width == 0 || height == 0 || self.width == 0 || self.height == 0 {
             return;
         }
+        // Bilinear resample. Nearest-neighbour at 1920->640 is a 5.7-count
+        // error on detailed frames and reads as jagged stair-steps; the
+        // source is exact (0.08 vs the gold frame) once the resample is.
+        let sx_scale = self.width as f32 / width as f32;
+        let sy_scale = self.height as f32 / height as f32;
         for y in 0..height {
-            let sy = (y * self.height / height).min(self.height - 1);
+            let fy = (y as f32 + 0.5) * sy_scale - 0.5;
+            let y0 = fy.floor().max(0.0) as usize;
+            let y1 = (y0 + 1).min(self.height - 1);
+            let ty = (fy - y0 as f32).clamp(0.0, 1.0);
             for x in 0..width {
-                let sx = (x * self.width / width).min(self.width - 1);
-                let source = (sy * self.width + sx) * 4;
+                let fx = (x as f32 + 0.5) * sx_scale - 0.5;
+                let x0 = fx.floor().max(0.0) as usize;
+                let x1 = (x0 + 1).min(self.width - 1);
+                let tx = (fx - x0 as f32).clamp(0.0, 1.0);
                 let target = (y * width + x) * 4;
-                rgba[target..target + 4].copy_from_slice(&self.rgba[source..source + 4]);
+                for c in 0..4 {
+                    let at = |px: usize, py: usize| {
+                        self.rgba[(py * self.width + px) * 4 + c] as f32
+                    };
+                    let top = at(x0, y0) * (1.0 - tx) + at(x1, y0) * tx;
+                    let bottom = at(x0, y1) * (1.0 - tx) + at(x1, y1) * tx;
+                    rgba[target + c] =
+                        (top * (1.0 - ty) + bottom * ty).round().clamp(0.0, 255.0) as u8;
+                }
             }
         }
     }
@@ -6296,10 +6314,10 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                                 None
                             };
                             let (pos_y, cam_yaw, cam_pitch, cam_roll, cam_fov) = match capture {
-                                // The bundle's observed pitch/roll are the
-                                // capture convention; the render path is
-                                // Y-down, so the gate's pose_of negates both.
-                                Some(v) => (v.position[1], v.yaw, -v.pitch, -v.roll, v.fov_deg),
+                                // The OBSV is already in the renderer frame
+                                // (rewritten through pose_of); no second
+                                // negation or the pitch flips.
+                                Some(v) => (v.position[1], v.yaw, v.pitch, v.roll, v.fov_deg),
                                 None => (eye_y, yaw, 0.0, walk_roll, 62.0),
                             };
                             walk_poses.push(rheo_dzog_render::room::RoomCamera {

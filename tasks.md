@@ -66,7 +66,18 @@ honest data point: the support composes, the appearance does not.
    even with capture-follow; the density is a reconstruction surface, not a
    view-synthesis carrier. The champion render at a holdout pose remains the
    visual evidence (`out/703`, 33.55).
-5. **B2 — the gauge fix (real progress).** Two scripts: `dense_section.py`
+5. **B2 — resample fix + the product carries the whole observation.** The
+   observed blit was nearest-neighbour (5.68 MAE, jagged stair-steps); it is
+   now bilinear (0.08 at native vs the gold frame, 2.65 through the player) —
+   `out/708` is the in-capture source resampled correctly. The product bundle
+   now carries **all 96 views** (`build_appearance_all.py`) and **96 depths**
+   (`dense_section.py`): `filmrun_allviews_dense.rheob` (232 MB) renders any
+   registered pose at **3.61** (per-pose 1.5–5.9) — product idempotence. The
+   honest novel number stays the 48-view measurement bundle's out-of-capture
+   subset (37.7 vs density 33.5). The walk now uses the aligned OBSV directly
+   (double pitch-negation removed); its source-MAE is a viewpoint-shift
+   comparison, not a novel-view score.
+6. **B2 — the gauge fix (real progress).** Two scripts: `dense_section.py`
    packs 48 DP2 depth maps (480×270, metres→world 1.0146); and
    `rewrite_appearance_poses.py` rewrites every observed view's yaw/pitch/roll
    through `pose_of` into the renderer frame. The bundle had stored positions

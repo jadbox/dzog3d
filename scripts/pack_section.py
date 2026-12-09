@@ -4,12 +4,14 @@
 usage: pack_section.py <section.bin> <section_name> <base.rheob> <out.rheob>
 e.g. pack_section.py density_section.bin evidence/density base.rheob out.rheob
 """
-import json, shutil, subprocess, sys
+import json, os, shutil, subprocess, sys
 from pathlib import Path
 section = Path(sys.argv[1]); name = sys.argv[2]; base = Path(sys.argv[3]); out = Path(sys.argv[4])
 ROOT = Path(__file__).resolve().parent.parent
+SCRATCH = Path(os.environ.get("RHEO_SCRATCH", "/mnt/storage/opencode/tmp"))
+SCRATCH.mkdir(parents=True, exist_ok=True)
 flat = name.replace('/', '__') + '.bin'
-unpacked = Path(f"/tmp/opencode/pack_{out.stem}")
+unpacked = Path(f"{SCRATCH}/pack_{out.stem}")
 shutil.rmtree(unpacked, ignore_errors=True)
 subprocess.run([str(ROOT/"target/fast/rheo"), "bundle", "unpack", str(base), str(unpacked)], check=True)
 shutil.copyfile(section, unpacked / "sections" / flat)

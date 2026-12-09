@@ -10,11 +10,13 @@ the player already parses.
 usage: dense_section.py <workdir> <bundle.rheob> [--downsample 4]
        [--world-per-metre 1.0] [--out <workdir>/dense_section.bin]
 """
-import json, struct, subprocess, sys, tempfile
+import json, os, struct, subprocess, sys, tempfile
 from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
+SCRATCH = Path(os.environ.get("RHEO_SCRATCH", "/mnt/storage/opencode/tmp"))
+SCRATCH.mkdir(parents=True, exist_ok=True)
 WORK = Path(sys.argv[1]); BUNDLE = Path(sys.argv[2])
 def arg(flag, default):
     return sys.argv[sys.argv.index(flag) + 1] if flag in sys.argv else default
@@ -23,7 +25,7 @@ WPM = float(arg("--world-per-metre", 1.0))
 OUT = Path(arg("--out", str(WORK / "dense_section.bin")))
 
 # The bundle's observed view names are the authority for matching.
-tmp = Path(tempfile.mkdtemp(prefix="dense_"))
+tmp = Path(tempfile.mkdtemp(prefix="dense_", dir=SCRATCH))
 subprocess.run([str(ROOT / "target/fast/rheo"), "bundle", "unpack", str(BUNDLE), str(tmp)],
                check=True, capture_output=True)
 app = (tmp / "sections" / "evidence__appearance.bin").read_bytes()
