@@ -115,10 +115,62 @@ Also recorded as future consumer, not debt: per-pixel density raymarch
 product path (9.1c verdict, whitepaper P4) — partially landed as the
 record-path march (9.09–9.35); product-path unification is 10.11 below.
 
+**Focus direction (2026-12-09 sage assessment — supersedes the 12-08 ordering
+below): the ontology is right; the drift is an inverted P-vector and two
+supports. Current work is P0/P1 (evidence fidelity, visual coherence) while
+the product gate is P2/P3 (playability, agency), and appearance (density
+grid) and touch (scaffold panels) still live on different surfaces. Ordered
+route: 10.18 recipe provenance → 10.14 one support for look and touch →
+10.15 relations quotient → 10.16 process signatures → 10.17 counterfactual
+rollout. Stop carrier/statistic variants: the plateau is capture- and
+support-side. Full argument:
+`docs/brainstorming/2026-12-09-intelligence-and-the-order-of-orders.md`.**
+
 **Focus direction (2026-12-08, sage assessment): the ontology is right
 (one field, iterated by whole-field transformations, scored only through
 observer projections); the remaining gaps are composition and capture,
 not carriers or vote statistics. Ordered by expected value:**
+
+- [ ] **10.14 One support for look and touch (P2 gate; route assessment
+  2026-12-09, `docs/brainstorming/2026-12-09-intelligence-and-the-order-of-orders.md`).**
+  The density grid is appearance-only; the bot and `NavField` walk
+  `scene.panels`, and 9.39 measured those scaffold panels in front of the
+  density surface — two candidate surfaces, one to see and one to stand on.
+  Derive collision/navigation from the same occupancy the march reads (or
+  the TSDF iso-surface of the same evolved field); retire the scaffold from
+  the reconstruction path or label it the classical-limit fallback.
+  Falsifier: the bot only walks when it walks the scaffold. Gate: free body
+  traverses film-run and Q2 bundles, contacts ground, passes the observed
+  aperture, returns; visual and collision surfaces agree (no float/clip).
+  ~1–2 d on the existing NavField seam.
+- [ ] **10.15 Level 2 — relations as a live quotient.** Promote
+  `rheo-relations` (planes, regions, apertures, support control) from
+  offline evidence plumbing to a level of the live complex: a distinction
+  over the one support with its own provenance. Gate (re-unfolding): each
+  relation predicts observable pairs at holdout poses (contact,
+  reachability, same-surface, aperture crossing) against a shuffled/control
+  graph; report F1 and prediction error beside the control. ~1 wk.
+- [ ] **10.16 Level 3 — process signatures, torch vs enemy (generator P3
+  as a falsifier).** Per region, the temporal signature of the same support
+  (appearance residual, occupancy change, motion, support change) fitted to
+  a small general vocabulary (static, periodic, monotone, switching;
+  attractor + separatrix for reacts-to-observer). Gate: an intervention
+  (occlude, move observer, wait) separates an animating level asset from an
+  agent with no type label; the fixed family must not fire. Uses cached
+  Q2/Doom sequences. ~1 wk.
+- [ ] **10.17 Level 4 — counterfactual field rollout.** Apply the
+  generator's analysis-by-synthesis to interventions: remove a support,
+  move a light, strike a surface; unfold the field forward; score where
+  observations exist, label `Predicted` where they do not. Gate: on a
+  held-out temporal segment the rollout beats a no-change control on
+  occupancy/appearance prediction, every unobserved consequence carries
+  `Predicted`. Reuses dzog-solve rollout. ~1–2 wk after 10.14–10.16.
+- [ ] **10.18 Recipe provenance (champion as an artifact).** The film-run
+  champion's fuse recipe was lost; rebuild under v2 produced 1.26M surfels
+  and 38.07 vs the champion's 33.57 at the same picks (9.42). Store the
+  recipe (fuse stride/voxel, anchor, density voxel/scale/gain/narrow,
+  builder env) with the packed bundle plus a digest; one command rebuilds
+  byte-identically. Cheap; prevents a repeat. ~half day.
 
 - [ ] **10.10 Cycle-consistency energy in dzog-solve (groupoid fold).**
   Views compose pairwise as PGA motors; a surfel's position must make
