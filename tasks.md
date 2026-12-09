@@ -72,7 +72,17 @@ honest data point: the support composes, the appearance does not.
    even with capture-follow; the density is a reconstruction surface, not a
    view-synthesis carrier. The champion render at a holdout pose remains the
    visual evidence (`out/703`, 33.55).
-5. **B2 — resample fix + the product carries the whole observation.** The
+5. **B2 — film-run walk source-faithfulness and the 0088 tail.** The walk's
+   56–69 MAE was a **viewpoint-shift comparison**: the path cell is 0.1–3 m
+   from the source view, so the frame is a different view. With
+   `RHEO_WALK_CAPTURE=1 RHEO_WALK_SOURCE_POS=1` the walk uses each source
+   view's own position and orientation: **3.7 mean MAE (2.6–5.7), 12/12
+   matched, distance 0.0** — the product is source-faithful along the capture.
+   Free-roam novelty remains the coverage gate. The 0088 tail is partly
+   coverage: adding its even neighbours (0082–0094, 0088 itself excluded)
+   moves 0088 **45.9 → 41.3** and the out mean **28.8 → 27.3**; the residual is
+   a genuine capture hole. Q2 47-view gate 13.59 (all six novel).
+6. **B2 — resample fix + the product carries the whole observation.** The
    observed blit was nearest-neighbour (5.68 MAE, jagged stair-steps); it is
    now bilinear (0.08 at native vs the gold frame, 2.65 through the player) —
    `out/708` is the in-capture source resampled correctly. The product bundle

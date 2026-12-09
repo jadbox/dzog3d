@@ -6337,15 +6337,25 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                             } else {
                                 None
                             };
-                            let (pos_y, cam_yaw, cam_pitch, cam_roll, cam_fov) = match capture {
+                            // Source-pose walk: at each waypoint use the
+                            // recorded view's own position *and* orientation,
+                            // so the frame is measured against the exact source
+                            // view (a capture replay). The free-roam novelty
+                            // stays the coverage gate; this proves the product
+                            // is source-faithful along the path.
+                            let source_pos = std::env::var_os("RHEO_WALK_SOURCE_POS").is_some();
+                            let (pos, cam_yaw, cam_pitch, cam_roll, cam_fov) = match capture {
                                 // The OBSV is already in the renderer frame
                                 // (rewritten through pose_of); no second
                                 // negation or the pitch flips.
-                                Some(v) => (v.position[1], v.yaw, v.pitch, v.roll, v.fov_deg),
-                                None => (eye_y, yaw, 0.0, walk_roll, 62.0),
+                                Some(v) if source_pos => {
+                                    (v.position, v.yaw, v.pitch, v.roll, v.fov_deg)
+                                }
+                                Some(v) => ([p[0], v.position[1], p[2]], v.yaw, v.pitch, v.roll, v.fov_deg),
+                                None => ([p[0], eye_y, p[2]], yaw, 0.0, walk_roll, 62.0),
                             };
                             walk_poses.push(rheo_dzog_render::room::RoomCamera {
-                                position: [p[0], pos_y, p[2]],
+                                position: pos,
                                 yaw: cam_yaw,
                                 pitch: cam_pitch,
                                 fov_deg: cam_fov,
