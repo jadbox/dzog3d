@@ -432,3 +432,8 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   Flat leaf panels vs full leaf-scale surface; discrete section presence
   vs per-section activity in the level set. Reconstruction-side
   resolution, recorded so the gaps stay named.
+- **Multi-witness fill (2026-12-09):** debug marker proven with a forced-green
+  control (85.5%). Five disocclusion-target poses and a 120-frame lateral window
+  walk all show **0% extra-witness fills** on film-run: the 96-view path samples
+  every ~0.2 m, so the nearest witness always lands. Unshown on this capture;
+  needs a sparser or between-paths capture.
