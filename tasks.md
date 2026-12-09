@@ -506,3 +506,10 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   (O(points x image) -> precomputed): runtime 4:10 -> 9.6 s (25x). Still no
   20-view contiguous span (Q2 11 views/13 deg; film-run 9/4.8). Next: 3-frame
   consistency for the step rotation.
+- **NCC score bug + certification (2026-12-09):** NCC scores (correlation in
+  [0,1]) failed the shared `score > 1.0` filter, so the NCC path was silently
+  dead and the chain always fell back to coarse flow. Fixed. Q2 now 12/19
+  strong, longest 10 views; certification added (`--certify`) but 0 pairs
+  certified where neighbours were not both strong. Drift improved (Q2 13.04 ->
+  9.65 deg; film-run 1.78 deg over 9 views). 20-view gap still open: pair
+  estimates are bimodal.

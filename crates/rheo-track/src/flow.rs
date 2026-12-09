@@ -837,7 +837,10 @@ pub fn flow_correspondences_ncc(
         out.push(Correspondence {
             from: c.from,
             to: [best.1 as f32, best.2 as f32],
-            score: best.0,
+            // NCC correlation is in [0,1]; the shared support filter requires
+            // > 1.0 (the flow path scores structure strength). Offset so NCC
+            // matches pass the same filter and rank by correlation.
+            score: 1.0 + best.0,
         });
     }
     out

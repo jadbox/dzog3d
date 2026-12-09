@@ -9,7 +9,7 @@ use image::imageops::FilterType;
 use rheo_solver::chain::{compose, Gate, Segment};
 use rheo_solver::motor::{
     baseline_error, decompose, identity, quaternion_rotation, ransac, rotation_error,
-    rotation_exp, rotation_log, Mat3,
+    rotation_angle, rotation_exp, rotation_log, Mat3,
 };
 use rheo_solver::linalg::{mul_vec, norm, transpose};
 use rheo_track::flow::{flow_correspondences_coarse, flow_correspondences_ncc, Correspondence};
@@ -107,6 +107,7 @@ fn main() -> Result<(), String> {
     let mut no_oracle = false;
     let mut hfov_deg = 90.0f64;
     let mut write_evidence: Option<String> = None;
+    let mut certify = false;
     let mut close_loop = false;
     let mut closure_factor = 4usize;
     let mut depth_dir: Option<PathBuf> = None;
@@ -123,6 +124,7 @@ fn main() -> Result<(), String> {
             "--no-oracle" => no_oracle = true,
             "--hfov" => hfov_deg = args.next().ok_or("--hfov DEG")?.parse().map_err(|e| format!("{e}"))?,
             "--write-evidence" => write_evidence = Some(args.next().ok_or("--write-evidence PATH")?),
+            "--certify" => certify = true,
             "--depth-dir" => depth_dir = Some(PathBuf::from(args.next().ok_or("--depth-dir DIR")?)),
             "--close" => close_loop = true,
             "--closure-factor" => closure_factor = args.next().ok_or("--closure-factor N")?.parse().map_err(|e| format!("{e}"))?,
@@ -277,6 +279,146 @@ fn main() -> Result<(), String> {
         let luma = small.to_luma8();
         frame_size = (luma.width() as usize, luma.height() as usize);
         frames.push((name.clone(), luma.into_raw()));
+    }
+
+    if certify {
+        // 3-frame consistency: every pair's rotor is estimated independently,
+        // then a pair that fails support is certified iff it agrees (within
+        // 5 deg) with BOTH strong neighbours -- constant-velocity continuity.
+        // This is a measurement of whether continuity can close the span; the
+        // main chain is untouched.
+        let gate = Gate { min_inliers: 120, min_ratio: 0.15 };
+        let threshold = threshold_px / fx;
+        struct Est {
+            r: Mat3,
+            inliers: usize,
+            matches: usize,
+            cheirality: f64,
+        }
+        let mut estimates: Vec<Option<Est>> = Vec::new();
+        for index in 0..count - 1 {
+            let (w, h) = frame_size;
+            let correspondences = flow_correspondences_ncc(&frames[index].1, &frames[index + 1].1, w, h);
+            let correspondences_len = correspondences.len();
+            // Same stratified sampling as the chain: the motor is a relation
+            // over the whole field, not over its most textured patch.
+            let cells_x = 12usize;
+            let cells_y = 8usize;
+            let per_cell = (max_points / (cells_x * cells_y)).max(8);
+            let mut buckets: Vec<Vec<(Correspondence, f32)>> = vec![Vec::new(); cells_x * cells_y];
+            for c in correspondences.iter().filter(|c| c.score > 1.0) {
+                let cx_i = ((c.from[0] as usize) * cells_x / frame_size.0).min(cells_x - 1);
+                let cy_i = ((c.from[1] as usize) * cells_y / frame_size.1).min(cells_y - 1);
+                buckets[cy_i * cells_x + cx_i].push((*c, c.score));
+            }
+            let mut scored: Vec<(Correspondence, f32)> = Vec::new();
+            for bucket in buckets.iter_mut() {
+                bucket.sort_by(|x, y| y.1.total_cmp(&x.1));
+                scored.extend(bucket.iter().take(per_cell).copied());
+            }
+            scored.sort_by(|x, y| y.1.total_cmp(&x.1));
+            scored.truncate(max_points);
+            let scored_len = scored.len();
+            let pa: Vec<[f64; 2]> = scored
+                .iter()
+                .map(|(c, _)| [((c.from[0] as f64) - cx) / fx, ((c.from[1] as f64) - cy) / fy])
+                .collect();
+            let pb: Vec<[f64; 2]> = scored
+                .iter()
+                .map(|(c, _)| [((c.to[0] as f64) - cx) / fx, ((c.to[1] as f64) - cy) / fy])
+                .collect();
+            let result = ransac(&pa, &pb, threshold, 400);
+            let est = if result.count >= 8 {
+                decompose(result.essential, &pa, &pb).map(|(r, t)| {
+                    let (ia, ib): (Vec<[f64; 2]>, Vec<[f64; 2]>) = (0..pa.len())
+                        .filter(|&k| result.inliers[k])
+                        .map(|k| (pa[k], pb[k]))
+                        .unzip();
+                    let cheirality = rheo_solver::motor::cheirality_fraction(r, t, &ia, &ib);
+                    Est { r, inliers: result.count, matches: pa.len(), cheirality }
+                })
+            } else {
+                None
+            };
+            if std::env::var("RHEO_CERTIFY_DEBUG").is_ok() {
+                eprintln!("  pair {index}: ncc {}, scored {}, est {}", correspondences_len, scored_len, estimates.last().map(|e| e.is_some()).unwrap_or(false));
+            }
+            estimates.push(est);
+        }
+        let strong: Vec<bool> = estimates
+            .iter()
+            .map(|e| {
+                e.as_ref()
+                    .map(|est| gate.admit(est.inliers, est.matches) && est.cheirality >= 0.60)
+                    .unwrap_or(false)
+            })
+            .collect();
+        let mut certified = strong.clone();
+        let mut newly = 0usize;
+        for index in 0..estimates.len() {
+            if certified[index] {
+                continue;
+            }
+            let Some(est) = estimates[index].as_ref() else { continue };
+            let left = index.checked_sub(1).map(|k| (certified[k], estimates[k].as_ref())).unwrap_or((false, None));
+            let right = if index + 1 < estimates.len() {
+                (certified[index + 1], estimates[index + 1].as_ref())
+            } else {
+                (false, None)
+            };
+            let agree = |other: &Option<&Est>| {
+                other
+                    .as_ref()
+                    .map(|o| rotation_error(est.r, o.r) <= 5.0)
+                    .unwrap_or(false)
+            };
+            if left.0 && right.0 && agree(&left.1) && agree(&right.1) {
+                certified[index] = true;
+                newly += 1;
+            }
+        }
+        // Longest certified run.
+        let mut best = (0usize, 0usize);
+        let mut start = 0usize;
+        for index in 0..=certified.len() {
+            let on = index < certified.len() && certified[index];
+            if on && (index == 0 || !certified[index - 1]) {
+                start = index;
+            }
+            if !on && index > 0 && certified[index - 1] {
+                let len = index - start;
+                if len > best.0 {
+                    best = (len, start);
+                }
+            }
+        }
+        println!(
+            "certify: {} pairs, {} strong, {} newly certified, longest run {} pairs ({} views) at pair {}",
+            estimates.len(),
+            strong.iter().filter(|s| **s).count(),
+            newly,
+            best.0,
+            best.0 + 1,
+            best.1
+        );
+        let mut acc = identity();
+        for index in best.1..best.1 + best.0 {
+            if let Some(est) = estimates[index].as_ref() {
+                acc = compose(est.r, acc);
+                println!(
+                    "  {}->{}: inliers {}/{} (cheirality {:.2}), step {:.2} deg, total {:.2} deg{}",
+                    cameras[index].0,
+                    cameras[index + 1].0,
+                    est.inliers,
+                    est.matches,
+                    est.cheirality,
+                    rotation_angle(est.r),
+                    rotation_angle(acc),
+                    if strong[index] { "" } else { " [certified]" }
+                );
+            }
+        }
+        return Ok(());
     }
 
     let gate = Gate { min_inliers: 120, min_ratio: 0.15 };
