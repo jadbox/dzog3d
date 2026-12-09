@@ -460,3 +460,136 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
+
+/// One dense correspondence: the same surface seen in two frames.
+#[derive(Clone, Copy, Debug)]
+pub struct Correspondence {
+    pub from: [f32; 2],
+    pub to: [f32; 2],
+    /// Local structure strength: how much the patch constrains the flow.
+    pub score: f32,
+}
+
+/// Dense correspondences for a motion solve. This is the same per-pixel
+/// Lucas-Kanade field the tracker measures, exported as observations rather
+/// than classified as motion forms: a correspondence is a corpuscle seen
+/// twice, and the motor that relates the views is what has to be solved.
+pub fn flow_correspondences(
+    previous: &[u8],
+    next: &[u8],
+    width: usize,
+    height: usize,
+) -> Vec<Correspondence> {
+    if width < BLOCK * 2 || height < BLOCK * 2 || previous.len() < width * height {
+        return Vec::new();
+    }
+    let blocks = block_flow(previous, next, width, height);
+    let columns = (width.saturating_sub(BLOCK)) / BLOCK_STRIDE + 1;
+    let grid_w = (width - BLOCK / 2) / FLOW_STEP + 1;
+    let grid_h = (height - BLOCK / 2) / FLOW_STEP + 1;
+    let mut cells: Vec<Option<(f32, f32, f32, f32, f32)>> = vec![None; grid_w * grid_h];
+    let mut y = BLOCK / 2;
+    let mut row = 0usize;
+    while y < height - BLOCK / 2 {
+        let mut x = BLOCK / 2;
+        let mut column = 0usize;
+        while x < width - BLOCK / 2 {
+            let block_column = x / BLOCK_STRIDE;
+            let block_row = y / BLOCK_STRIDE;
+            let index = block_row.min(columns - 1) * columns + block_column.min(columns - 1);
+            let (u0, v0) = blocks.get(index).copied().unwrap_or((0.0, 0.0));
+            let (u, v) = lk_refine(previous, next, width, height, x as f32, y as f32, u0, v0);
+            if !u.is_finite() || !v.is_finite() || u.abs() > 120.0 || v.abs() > 120.0 {
+                x += FLOW_STEP;
+                column += 1;
+                continue;
+            }
+            // Structure tensor of the source patch (the correspondence is only
+            // as good as the texture that holds it).
+            let mut gxx = 0.0f32;
+            let mut gyy = 0.0f32;
+            let mut gxy = 0.0f32;
+            for dy in -3i32..=3 {
+                for dx in -3i32..=3 {
+                    let px = x as i32 + dx;
+                    let py = y as i32 + dy;
+                    if px < 1 || py < 1 || px + 1 >= width as i32 || py + 1 >= height as i32 {
+                        continue;
+                    }
+                    let ix = (previous[py as usize * width + (px + 1) as usize] as f32
+                        - previous[py as usize * width + (px - 1) as usize] as f32)
+                        * 0.5;
+                    let iy = (previous[(py + 1) as usize * width + px as usize] as f32
+                        - previous[(py - 1) as usize * width + px as usize] as f32)
+                        * 0.5;
+                    gxx += ix * ix;
+                    gyy += iy * iy;
+                    gxy += ix * iy;
+                }
+            }
+            let score = (gxx * gyy - gxy * gxy).max(0.0).sqrt();
+            // Cycle consistency: a correspondence is only as good as the
+            // reverse flow agreeing with it. This drops aperture and occlusion
+            // errors while keeping parallax (a global motion model would keep
+            // only the plane at infinity, which cannot identify a motor).
+            let (ub, vb) = lk_refine(
+                next,
+                previous,
+                width,
+                height,
+                x as f32 + u,
+                y as f32 + v,
+                -u,
+                -v,
+            );
+            if (u + ub).hypot(v + vb) <= 1.0 {
+                cells[row.min(grid_h - 1) * grid_w + column.min(grid_w - 1)] =
+                    Some((x as f32, y as f32, u, v, score));
+            }
+            x += FLOW_STEP;
+            column += 1;
+        }
+        y += FLOW_STEP;
+        row += 1;
+    }
+    // Non-maximum suppression: a corner, not a texture plateau. Without it a
+    // leaf cluster supplies hundreds of near-identical votes and a coherent
+    // wrong motor out-consensus the world.
+    let score_at = |index: usize| cells[index].map(|c| c.4).unwrap_or(-1.0);
+    let mut out = Vec::new();
+    for row in 0..grid_h {
+        for column in 0..grid_w {
+            let index = row * grid_w + column;
+            let Some((x, y, u, v, score)) = cells[index] else {
+                continue;
+            };
+            if score <= 1.0 {
+                continue;
+            }
+            let mut is_max = true;
+            for dy in -1i32..=1 {
+                for dx in -1i32..=1 {
+                    if dx == 0 && dy == 0 {
+                        continue;
+                    }
+                    let nx = column as i32 + dx;
+                    let ny = row as i32 + dy;
+                    if nx < 0 || ny < 0 || nx >= grid_w as i32 || ny >= grid_h as i32 {
+                        continue;
+                    }
+                    if score_at(ny as usize * grid_w + nx as usize) > score {
+                        is_max = false;
+                    }
+                }
+            }
+            if is_max {
+                out.push(Correspondence {
+                    from: [x, y],
+                    to: [x + u, y + v],
+                    score,
+                });
+            }
+        }
+    }
+    out
+}

@@ -71,7 +71,7 @@ show a world. It needs:
 | Stage | Gate | Status |
 |---|---|---|
 | Native pair motor | rotation error < 3° at < 1 unit baseline, on ≥ 10 pairs | **consecutive pairs 0.45–2.6°; 2.79° at 0.73-unit baseline; longer baselines fail on sparse features** |
-| Native chain | chained poses reproduce the oracle pose to < 3° / < 5% baseline over 10 views | **40-view run: best segment 7 views / 3.59° cumulative, 6 / 1.34°, 5 / 0.37°; ~half the pairs refused by the inlier gate (foliage-dominant), each refusal starting a new segment. The gate works; the feature engine is the limit.** |
+| Native chain | chained poses reproduce the oracle pose to < 3° / < 5% baseline over 10 views | **Dense-flow engine (`rheo-solver`): 20 views -> 6-view segment **0.67°** cumulative, 13 pairs refused (foliage, 7-13% inliers). Sparse NCC engine: 7 views / 3.59°, more pairs admitted. Dense flow is the more precise witness when it admits; availability is the limit.** |
 | Native support | transported depth sections give a density whose body gate matches the COLMAP-built bundle (inside < 5%) | not started |
 | Replacement | novel gate and body walk within 10% of the COLMAP product on film-run, Q2, cyberpunk | not started |
 

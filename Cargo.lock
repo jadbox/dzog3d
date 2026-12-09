@@ -5056,6 +5056,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rheo-solver"
+version = "0.2.0"
+dependencies = [
+ "image",
+ "rheo-track",
+ "serde_json",
+]
+
+[[package]]
 name = "rheo-track"
 version = "0.2.0"
 dependencies = [

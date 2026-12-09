@@ -40,6 +40,11 @@ the solver is the breath between them — one loop, not three systems.
   (22/162, 16/143, 20/161, 17/148) and start a new segment rather than compose
   a wrong rotor. Classification of the rejected stretch is the next test
   (wind-moved foliage vs. genuine low texture).
+  **Dense-flow engine landed** (`crates/rheo-solver`, `rheo-track::flow::
+  flow_correspondences`): 8-point/RANSAC/cheirality self-test exact; 20-view
+  chain -> **6-view segment 0.67°** with 13 pairs refused. Precision improved,
+  availability did not; the next lever is a temporal continuity gate or flow
+  seeded at corners.
 
 ## The plan — the revised route (2026-12-09, Data and the motor of the world)
 
