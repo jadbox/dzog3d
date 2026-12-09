@@ -18,11 +18,17 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import rheo_measure as M
 
 WORK = Path(sys.argv[1]); BUNDLE = Path(sys.argv[2]); OUT = Path(sys.argv[3])
+def arg(flag, default=None):
+    return sys.argv[sys.argv.index(flag) + 1] if flag in sys.argv else default
+NAMES_FILE = arg("--names-file")
 ev = json.load(open(WORK / "evidence.json"))
 scene = M.bundle_scene(BUNDLE, Path(tempfile.mkdtemp(prefix="all_app_scene_")))
 frame = M.Frame.of(scene)
 fov = float(scene["camera"]["fov_deg"])
 cams = M.cameras(ev, frame, "all")
+if NAMES_FILE:
+    keep = {line.strip() for line in open(NAMES_FILE) if line.strip()}
+    cams = {k: v for k, v in cams.items() if k in keep}
 
 entries = []
 for name, cam in cams.items():
