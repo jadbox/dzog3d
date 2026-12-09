@@ -483,3 +483,8 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   gate (mean 41.14 -> 43.69, background 0.97% -> 3.07%, visually more torn).
   Opt-in only (`RHEO_EDGE_GUARD=1`). Next bench law: scan-seeding from the
   first depth-field crossing along the ray.
+- **Scan-seeding measured neutral (2026-12-09):** edge suspects are 59% of
+  pixels and 99.9% reseed successfully, yet bench MAE is unchanged
+  (41.14 -> 41.15) - both seeds converge to the same surface because the
+  witness depth ramp (480-wide) is the limiter, not the seed side. Opt-in
+  (`RHEO_SCAN_SEED=1`). Next bench lever: 960-wide depth in the bundle.

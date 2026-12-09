@@ -2189,6 +2189,8 @@ pub(crate) fn project_field_observed(
     let mut inverse_filled = 0usize;
     let mut finite_hits = 0usize;
     let mut miss_filled = 0usize;
+    let mut edge_hits = 0usize;
+    let mut scan_reseeds = 0usize;
     let mut in_bounds = 0usize;
     let mut depth_ok = 0usize;
     let mut err_sum = 0.0f32;
@@ -2328,7 +2330,96 @@ pub(crate) fn project_field_observed(
             for frame in frames.iter().take(if inverse_views { 2 } else { 0 }) {
                 let view = &views[frame.index];
                 let (dw, dh) = (view.depth_width, view.depth_height);
-                let mut trace = if t.is_finite() { t } else { frame.distance.sqrt() + 1.0 };
+                // First crossing of this view's depth field along the ray
+                // (the miss-search scan, generalized to any seed purpose):
+                // used to reseed edge-suspect landings on the foreground side.
+                let first_crossing = |frame: &ViewFrame, view: &ObservedView| -> Option<f32> {
+                    let (dw, dh) = (view.depth_width, view.depth_height);
+                    let residual = |tt: f32| -> Option<f32> {
+                        let point = [
+                            camera.position[0] + dir[0] * tt,
+                            camera.position[1] + dir[1] * tt,
+                            camera.position[2] + dir[2] * tt,
+                        ];
+                        let off = [
+                            point[0] - view.position[0],
+                            point[1] - view.position[1],
+                            point[2] - view.position[2],
+                        ];
+                        let zc = dot(off, frame.forward);
+                        if zc <= 0.05 {
+                            return None;
+                        }
+                        let su = frame.cx + frame.focal * dot(off, frame.right) / zc;
+                        let sv = frame.cy - frame.focal * dot(off, frame.up) / zc;
+                        if su < 1.0
+                            || sv < 1.0
+                            || su >= view.width as f32 - 2.0
+                            || sv >= view.height as f32 - 2.0
+                        {
+                            return None;
+                        }
+                        let dx = (su / view.width as f32 * dw as f32 - 0.5)
+                            .clamp(0.0, dw as f32 - 1.001);
+                        let dy = (sv / view.height as f32 * dh as f32 - 0.5)
+                            .clamp(0.0, dh as f32 - 1.001);
+                        let d = sample_depth_field(view, dx, dy)?;
+                        let world = d * gauge;
+                        let px = (su - frame.cx) / frame.focal;
+                        let py = -(sv - frame.cy) / frame.focal;
+                        let q = [
+                            view.position[0]
+                                + world * (frame.right[0] * px + frame.up[0] * py + frame.forward[0]),
+                            view.position[1]
+                                + world * (frame.right[1] * px + frame.up[1] * py + frame.forward[1]),
+                            view.position[2]
+                                + world * (frame.right[2] * px + frame.up[2] * py + frame.forward[2]),
+                        ];
+                        Some(
+                            dot(
+                                [
+                                    q[0] - camera.position[0],
+                                    q[1] - camera.position[1],
+                                    q[2] - camera.position[2],
+                                ],
+                                dir,
+                            ) - tt,
+                        )
+                    };
+                    let mut found_t: Option<f32> = None;
+                    let mut prev: Option<(f32, f32)> = None;
+                    let mut tt = 0.4f32;
+                    for _ in 0..56 {
+                        match residual(tt) {
+                            Some(f) => {
+                                if let Some((pt, pf)) = prev {
+                                    if pf > 0.0 && f <= 0.0 {
+                                        let (mut lo, mut hi) = (pt, tt);
+                                        for _ in 0..8 {
+                                            let mid = 0.5 * (lo + hi);
+                                            match residual(mid) {
+                                                Some(mf) if mf > 0.0 => lo = mid,
+                                                Some(_) => hi = mid,
+                                                None => break,
+                                            }
+                                        }
+                                        found_t = Some(0.5 * (lo + hi));
+                                        break;
+                                    }
+                                }
+                                prev = Some((tt, f));
+                            }
+                            None => prev = None,
+                        }
+                        tt *= 1.14;
+                        if tt > 400.0 {
+                            break;
+                        }
+                    }
+                    found_t
+                };
+                let run_fixed = |seed: f32| -> Option<(f32, f32, f32)> {
+                let mut trace = seed;
                 let mut landed: Option<(f32, f32, f32)> = None;
                 for _ in 0..4 {
                     let p = [
@@ -2383,43 +2474,73 @@ pub(crate) fn project_field_observed(
                     }
                     trace = t_next;
                 }
-                let Some((landed_t, su, sv)) = landed else { continue };
+                landed
+                };
+                let seed = if t.is_finite() { t } else { frame.distance.sqrt() + 1.0 };
+                let landed = run_fixed(seed);
+                let Some((mut landed_t, mut su, mut sv)) = landed else { continue };
                 if landed_t >= nearest_t {
                     continue;
                 }
                 // Edge-aware seeding: at a depth discontinuity the fixed
                 // point can converge onto the wrong side of the edge (the
-                // bench slat tearing). If the witness depth neighbourhood
-                // straddles a jump, this view does not own the pixel: the
-                // next witness, then the density face, supplies it instead of
-                // a wrong-surface sample. Raw depths (not the filled field)
-                // so the fill cannot mask the edge. RHEO_EDGE_GUARD=0 disables.
-                if std::env::var("RHEO_EDGE_GUARD").is_ok() {
-                    let dx = (su / view.width as f32 * dw as f32 - 0.5)
-                        .clamp(0.0, dw as f32 - 1.001);
-                    let dy = (sv / view.height as f32 * dh as f32 - 0.5)
-                        .clamp(0.0, dh as f32 - 1.001);
-                    let cx = dx.round() as i64;
-                    let cy = dy.round() as i64;
-                    let raw_at = |px: i64, py: i64| -> Option<f32> {
-                        if px < 0 || py < 0 || px >= dw as i64 || py >= dh as i64 {
-                            return None;
-                        }
-                        let v = view.depth[py as usize * dw + px as usize];
-                        (v.is_finite() && v > 0.05 && v < 1000.0).then_some(v)
-                    };
-                    if let Some(centre) = raw_at(cx, cy) {
-                        let mut lo = centre;
-                        let mut hi = centre;
-                        for (ox, oy) in [(-2, 0), (2, 0), (0, -2), (0, 2), (-2, -2), (2, 2), (-2, 2), (2, -2)] {
-                            if let Some(v) = raw_at(cx + ox, cy + oy) {
-                                lo = lo.min(v);
-                                hi = hi.max(v);
+                // bench slat tearing). Raw depth neighbourhoods (not the
+                // filled field) detect it. Response, in order: reseed from
+                // the first depth-field crossing along this ray (scan-seed,
+                // opt-in via RHEO_SCAN_SEED=1: measured neutral on the bench,
+                // where the witness depth ramp itself is the limiter); only
+                // if that fails does
+                // the opt-in guard (RHEO_EDGE_GUARD=1) reject the view.
+                {
+                    let scan_on = std::env::var("RHEO_SCAN_SEED").is_ok();
+                    let guard_on = std::env::var("RHEO_EDGE_GUARD").is_ok();
+                    if scan_on || guard_on {
+                        let dx = (su / view.width as f32 * dw as f32 - 0.5)
+                            .clamp(0.0, dw as f32 - 1.001);
+                        let dy = (sv / view.height as f32 * dh as f32 - 0.5)
+                            .clamp(0.0, dh as f32 - 1.001);
+                        let cx = dx.round() as i64;
+                        let cy = dy.round() as i64;
+                        let raw_at = |px: i64, py: i64| -> Option<f32> {
+                            if px < 0 || py < 0 || px >= dw as i64 || py >= dh as i64 {
+                                return None;
                             }
-                        }
-                        let world = centre * gauge;
-                        if (hi - lo) * gauge > 0.06 + 0.03 * world {
-                            continue;
+                            let v = view.depth[py as usize * dw + px as usize];
+                            (v.is_finite() && v > 0.05 && v < 1000.0).then_some(v)
+                        };
+                        let edge_suspect =
+                            if let Some(centre) = raw_at(cx, cy) {
+                                let mut lo = centre;
+                                let mut hi = centre;
+                                for (ox, oy) in [(-2, 0), (2, 0), (0, -2), (0, 2), (-2, -2), (2, 2), (-2, 2), (2, -2)] {
+                                    if let Some(v) = raw_at(cx + ox, cy + oy) {
+                                        lo = lo.min(v);
+                                        hi = hi.max(v);
+                                    }
+                                }
+                                (hi - lo) * gauge > 0.06 + 0.03 * (centre * gauge)
+                            } else {
+                                false
+                            };
+                        if edge_suspect {
+                            edge_hits += 1;
+                            let mut reseeded = false;
+                            if scan_on {
+                                if let Some(ts) = first_crossing(frame, view) {
+                                    if (ts - landed_t).abs() > 1e-6 {
+                                        if let Some((rt, rsu, rsv)) = run_fixed(ts) {
+                                            landed_t = rt;
+                                            su = rsu;
+                                            sv = rsv;
+                                            reseeded = true;
+                                            scan_reseeds += 1;
+                                        }
+                                    }
+                                }
+                            }
+                            if !reseeded && guard_on {
+                                continue;
+                            }
                         }
                     }
                 }
@@ -2560,10 +2681,12 @@ pub(crate) fn project_field_observed(
     }
     if std::env::var("RHEO_WARP_DEBUG").is_ok() {
         eprintln!(
-            "field appearance stats (gauge {:.3}): inverse {:.3}, miss-filled {:.3}, hits {:.3}, in-bounds {:.3}, depth-ok {:.3}, err mean {:.3} (n {})",
+            "field appearance stats (gauge {:.3}): inverse {:.3}, miss-filled {:.3}, edge {} (reseeds {}), hits {:.3}, in-bounds {:.3}, depth-ok {:.3}, err mean {:.3} (n {})",
             gauge,
             inverse_filled as f32 / (width * height).max(1) as f32,
             miss_filled as f32 / (width * height).max(1) as f32,
+            edge_hits,
+            scan_reseeds,
             finite_hits as f32 / (width * height).max(1) as f32,
             in_bounds as f32 / (width * height).max(1) as f32,
             depth_ok as f32 / (width * height).max(1) as f32,
