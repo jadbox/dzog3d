@@ -23,6 +23,7 @@ fn main() -> Result<(), String> {
     let mut width = 960usize;
     let mut max_points = 3000usize;
     let mut threshold_px = 1.5f64;
+    let mut start = 0usize;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -30,6 +31,7 @@ fn main() -> Result<(), String> {
             "--width" => width = args.next().ok_or("--width N")?.parse().map_err(|e| format!("{e}"))?,
             "--views" => max_points = args.next().ok_or("--views N")?.parse().map_err(|e| format!("{e}"))?,
             "--threshold" => threshold_px = args.next().ok_or("--threshold PX")?.parse().map_err(|e| format!("{e}"))?,
+            "--start" => start = args.next().ok_or("--start N")?.parse().map_err(|e| format!("{e}"))?,
             other => work = PathBuf::from(other),
         }
     }
@@ -78,6 +80,7 @@ fn main() -> Result<(), String> {
     if cameras.len() < 2 {
         return Err("evidence has fewer than two cameras".into());
     }
+    let cameras: Vec<(String, Oracle)> = cameras.into_iter().skip(start).collect();
     let count = chain_len.min(cameras.len());
     println!(
         "motor chain: {} / {} cameras, working width {} (xf {:.1})",
