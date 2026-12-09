@@ -78,6 +78,15 @@ for cam in ev["cameras"]:
     print(f"{stem}: {len(d)} surfels")
 P = np.concatenate(points); C = np.concatenate(colours)
 world = frame.scale * ((frame.rotation @ P.T).T - frame.origin)
+# Local fine field: crop to a sphere around the observation path so a
+# sub-2 cm voxel is affordable. Unobserved distance is not invented.
+RADIUS = arg("--radius", 0.0)
+if RADIUS > 0.0:
+    centre = world.mean(0)
+    keep = ((world - centre) ** 2).sum(1) <= RADIUS * RADIUS
+    world = world[keep]
+    C = C[keep]
+    print(f"local field: {int(keep.sum())}/{len(keep)} surfels within {RADIUS} world units of the path centroid")
 VOX = VOX_M * frame.scale
 print(f"surfels {len(P)}, voxel {VOX:.4f}, world span {world.min(0).round(1)} .. {world.max(0).round(1)}")
 lo = np.percentile(world, 2.0, axis=0) - 0.4
@@ -86,8 +95,11 @@ hi = np.percentile(world, 98.0, axis=0) + 0.4
 # marches nothing and the frame is empty (measured: flat grey at every pose).
 cw = np.array([frame.scale * (frame.rotation @ np.array(c["center"], float) - frame.origin)
                for c in ev["cameras"]], float)
-lo = np.minimum(lo, cw.min(0) - 1.0)
-hi = np.maximum(hi, cw.max(0) + 1.0)
+# A local fine field does not need a 4 m camera margin; that only dilutes
+# the grid. Keep the observers inside with a voxel-scale margin instead.
+CAM_MARGIN = 0.15 if RADIUS > 0.0 else 1.0
+lo = np.minimum(lo, cw.min(0) - CAM_MARGIN)
+hi = np.maximum(hi, cw.max(0) + CAM_MARGIN)
 dims = np.maximum(1, np.ceil((hi - lo) / VOX).astype(int))
 print(f"grid dims {dims} ({dims.prod()/1e6:.1f} Mcells)")
 n = int(dims.prod())

@@ -739,3 +739,8 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   not the limiter; the appearance's spatial fidelity and the 0.119 m field
   against 2 cm of pose change are. Previous turn's calibration figures are
   corrected.
+- **Local sub-2 cm field tested (2026-12-09):** 0.03 m voxels cropped to the
+  path give the 2 cm holdout 29.5 MAE (vs 26.9 at 0.119 m): the measured
+  surfels are too sparse to fill finer cells. Every depth/field lever is now
+  measured and exhausted; the appearance needs denser measurement or a
+  different synthesis.
