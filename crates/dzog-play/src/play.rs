@@ -3839,10 +3839,14 @@ impl SessionActor {
         let forward = [self.yaw.sin(), 0.0, self.yaw.cos()];
         let right = [forward[2], 0.0, -forward[0]];
         let (bob, sway) = self.gait_offsets();
+        let eye_y = std::env::var("RHEO_CAMERA_Y")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(self.position[1] + 1.6 + bob);
         let position = [
             (self.position[0] + right[0] * sway)
                 .clamp(scene.room_min[0] + 0.25, scene.room_max[0] - 0.25),
-            self.position[1] + 1.6 + bob,
+            eye_y,
             (self.position[2] + right[2] * sway)
                 .clamp(scene.room_min[2] + 0.25, scene.room_max[2] - 0.25),
         ];
@@ -3903,6 +3907,11 @@ impl SessionActor {
             self.position[2],
             &scene.panels,
         );
+        if let Ok(v) = std::env::var("RHEO_WALK_FLOOR")
+            && let Some(y) = v.split(',').next().and_then(|s| s.parse::<f32>().ok())
+        {
+            self.position[1] = y;
+        }
         self.distance += ((self.position[0] - before[0]).powi(2)
             + (self.position[2] - before[2]).powi(2))
         .sqrt();

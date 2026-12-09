@@ -601,6 +601,7 @@ impl WindowState {
         if std::env::var("RHEOPLAY_AUTOWALK").is_ok() {
             self.keys.forward = true;
             self.scene.camera.yaw += 0.0008;
+            self.mouse_turn += 0.0012;
         }
         let forward = [
             self.scene.camera.yaw.sin(),
