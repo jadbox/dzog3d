@@ -919,27 +919,8 @@ impl FieldSupport {
                 walkable[iz * w + ix] = ok;
             }
         }
-        let solid = walkable.clone();
-        for iz in 0..h {
-            for ix in 0..w {
-                if !solid[iz * w + ix] {
-                    continue;
-                }
-                for (dx, dz) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
-                    let nx = ix as i32 + dx;
-                    let nz = iz as i32 + dz;
-                    if nx < 0
-                        || nz < 0
-                        || nx >= w as i32
-                        || nz >= h as i32
-                        || !solid[nz as usize * w + nx as usize]
-                    {
-                        walkable[iz * w + ix] = false;
-                        break;
-                    }
-                }
-            }
-        }
+        let erode_k = ((0.35f32 / self.cell).ceil() as usize).clamp(1, 3);
+        erode_walkable(&mut walkable, w, h, erode_k);
         self.walkable = walkable;
     }
 
@@ -957,6 +938,29 @@ impl FieldSupport {
 
 /// Build the walking support from a DDENS cell array (`x`-fastest, then `y`,
 /// then `z`; each cell is `[r,g,b,mu]` with `occ = mu * voxel`).
+/// Erode the walkable mask by `k` cells (the body radius in support cells).
+fn erode_walkable(walkable: &mut [bool], w: usize, h: usize, k: usize) {
+    for _ in 0..k {
+        let solid = walkable.to_vec();
+        for iz in 0..h {
+            for ix in 0..w {
+                let index = iz * w + ix;
+                if !solid[index] { continue; }
+                for (dx, dz) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
+                    let nx = ix as i32 + dx;
+                    let nz = iz as i32 + dz;
+                    if nx < 0 || nz < 0 || nx >= w as i32 || nz >= h as i32
+                        || !solid[nz as usize * w + nx as usize]
+                    {
+                        walkable[index] = false;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+}
+
 pub fn field_support(
     cells: &[f32],
     dims: [u32; 3],
@@ -1162,27 +1166,8 @@ pub fn field_support(
                 walkable[iz * width + ix] = ok;
             }
         }
-        let solid = walkable.clone();
-        for iz in 0..height {
-            for ix in 0..width {
-                if !solid[iz * width + ix] {
-                    continue;
-                }
-                for (dx, dz) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
-                    let nx2 = ix as i32 + dx;
-                    let nz2 = iz as i32 + dz;
-                    if nx2 < 0
-                        || nz2 < 0
-                        || nx2 >= width as i32
-                        || nz2 >= height as i32
-                        || !solid[nz2 as usize * width + nx2 as usize]
-                    {
-                        walkable[iz * width + ix] = false;
-                        break;
-                    }
-                }
-            }
-        }
+    let erode_k = ((0.35f32 / cell).ceil() as usize).clamp(1, 3);
+    erode_walkable(&mut walkable, width, height, erode_k);
         let walk_n = walkable.iter().filter(|w| **w).count();
         let score = walk_n as f32;
         let support = FieldSupport {
