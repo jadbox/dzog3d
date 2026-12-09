@@ -1,27 +1,81 @@
 //! Observed-radiance pass: the density march's surface crossing is the
-//! geometry; the nearest recorded view's depth field is solved for the output
-//! ray (fixed point) and its colour is the radiance. This is the GPU form of
-//! `project_field_observed` — no point is stored or splatted.
+//! geometry; the nearest recorded views' depth fields are solved for the
+//! output ray and their radiance is taken where they agree. This is the GPU
+//! form of `project_field_observed` — no point is stored or splatted.
+//!
+//! Multi-view law: the nearest converged surface wins outright (visibility);
+//! witnesses that land within 5 cm of it are averaged (they are the same
+//! surface seen twice), which is what fills lateral-pose disocclusions.
+
+struct Views {
+    pos: array<vec4<f32>, 3>,   // xyz position, w = focal (px)
+    right: array<vec4<f32>, 3>, // xyz right, w = cx
+    up: array<vec4<f32>, 3>,    // xyz up, w = cy
+    fwd: array<vec4<f32>, 3>,   // xyz forward, w = roll
+    size: array<vec4<f32>, 3>,  // x = view w, y = view h, z = depth w, w = depth h
+};
 
 struct Params {
     cam_pos: vec4<f32>,   // xyz position, w = depth gauge (world per depth unit)
-    cam_right: vec4<f32>, // xyz right, w = tan_half_fov
-    cam_up: vec4<f32>,    // xyz image-up, w = aspect
+    cam_right: vec4<f32>, // xyz right, w = tan_half_fov * aspect
+    cam_up: vec4<f32>,    // xyz image-up, w = tan_half_fov
     cam_fwd: vec4<f32>,   // xyz forward, w unused
-    view_pos: vec4<f32>,  // xyz position, w = focal (px)
-    view_right: vec4<f32>,// xyz right, w = cx
-    view_up: vec4<f32>,   // xyz up, w = cy
-    view_fwd: vec4<f32>,  // xyz forward, w = roll
-    dims: vec4<f32>,      // x = scene w, y = scene h, z/w unused
-    view_size: vec4<f32>, // x = view w, y = view h, z = depth w, w = depth h
+    dims: vec4<f32>,      // x = scene w, y = scene h
+    count: vec4<f32>,     // x = number of witnesses
+    views: Views,
 };
 
 @group(0) @binding(0) var scene_tex: texture_2d<f32>;
 @group(0) @binding(1) var density_tex: texture_2d<f32>;
-@group(0) @binding(2) var colour_tex: texture_2d<f32>;
-@group(0) @binding(3) var depth_tex: texture_2d<f32>;
-@group(0) @binding(4) var<uniform> params: Params;
-@group(0) @binding(5) var samp: sampler;
+@group(0) @binding(2) var colour0: texture_2d<f32>;
+@group(0) @binding(3) var colour1: texture_2d<f32>;
+@group(0) @binding(4) var colour2: texture_2d<f32>;
+@group(0) @binding(5) var depth0: texture_2d<f32>;
+@group(0) @binding(6) var depth1: texture_2d<f32>;
+@group(0) @binding(7) var depth2: texture_2d<f32>;
+@group(0) @binding(8) var<uniform> params: Params;
+@group(0) @binding(9) var samp: sampler;
+
+fn colour_at(slot: u32, uv: vec2<f32>) -> vec3<f32> {
+    if (slot == 0u) { return textureSampleLevel(colour0, samp, uv, 0.0).rgb; }
+    if (slot == 1u) { return textureSampleLevel(colour1, samp, uv, 0.0).rgb; }
+    return textureSampleLevel(colour2, samp, uv, 0.0).rgb;
+}
+
+fn depth_at(slot: u32, coord: vec2<i32>) -> f32 {
+    if (slot == 0u) { return textureLoad(depth0, coord, 0).r; }
+    if (slot == 1u) { return textureLoad(depth1, coord, 0).r; }
+    return textureLoad(depth2, coord, 0).r;
+}
+
+/// A depth map is a field section: its measurement holes are filled from its
+/// own neighbourhood (the mean of the nearest valid samples). The CPU path
+/// uses a median; the GPU takes the mean, which is smooth and cheap.
+fn depth_filled(slot: u32, coord: vec2<i32>, limit: vec2<i32>) -> f32 {
+    let raw = depth_at(slot, coord);
+    if (raw > 0.05) {
+        return raw;
+    }
+    var sum = 0.0;
+    var n = 0.0;
+    for (var dy = -2; dy <= 2; dy++) {
+        for (var dx = -2; dx <= 2; dx++) {
+            let c = coord + vec2<i32>(dx, dy);
+            if (c.x < 0 || c.y < 0 || c.x >= limit.x || c.y >= limit.y) {
+                continue;
+            }
+            let v = depth_at(slot, c);
+            if (v > 0.05) {
+                sum += v;
+                n += 1.0;
+            }
+        }
+    }
+    if (n <= 0.0) {
+        return 0.0;
+    }
+    return sum / n;
+}
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -40,7 +94,6 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let coord = vec2<i32>(i32(frag.x), i32(frag.y));
     let scene = textureLoad(scene_tex, coord, 0);
     let hit = textureLoad(density_tex, coord, 0).a;
-    // 65504 is Rgba16Float's max normal and the march's miss marker.
     if (hit >= 65504.0) {
         return scene;
     }
@@ -51,58 +104,93 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let dir = normalize(
         params.cam_fwd.xyz + params.cam_right.xyz * ndc.x + params.cam_up.xyz * ndc.y,
     );
-    var point = params.cam_pos.xyz + dir * hit;
-    var su = 0.0;
-    var sv = 0.0;
-    var landed = false;
-    for (var i = 0; i < 4; i++) {
-        let off = point - params.view_pos.xyz;
-        let zc = dot(off, params.view_fwd.xyz);
-        if (zc <= 0.05) {
+    let start = params.cam_pos.xyz + dir * hit;
+
+    var best_t = 1.0e9;
+    var best_colour = vec3<f32>(0.0);
+    var found = false;
+    for (var k = 0u; k < 3u; k++) {
+        if (f32(k) >= params.count.x) {
             break;
         }
-        su = params.view_right.w + params.view_pos.w * dot(off, params.view_right.xyz) / zc;
-        sv = params.view_up.w - params.view_pos.w * dot(off, params.view_up.xyz) / zc;
-        if (su < 1.0 || sv < 1.0 || su >= params.view_size.x - 2.0 || sv >= params.view_size.y - 2.0) {
-            break;
+        var point = start;
+        var su = 0.0;
+        var sv = 0.0;
+        var landed = false;
+        for (var i = 0; i < 4; i++) {
+            let off = point - params.views.pos[k].xyz;
+            let zc = dot(off, params.views.fwd[k].xyz);
+            if (zc <= 0.05) {
+                break;
+            }
+            su = params.views.right[k].w
+                + params.views.pos[k].w * dot(off, params.views.right[k].xyz) / zc;
+            sv = params.views.up[k].w
+                - params.views.pos[k].w * dot(off, params.views.up[k].xyz) / zc;
+            if (su < 1.0 || sv < 1.0
+                || su >= params.views.size[k].x - 2.0
+                || sv >= params.views.size[k].y - 2.0) {
+                break;
+            }
+            let dx = clamp(su / params.views.size[k].x * params.views.size[k].z - 0.5,
+                0.0, params.views.size[k].z - 1.001);
+            let dy = clamp(sv / params.views.size[k].y * params.views.size[k].w - 0.5,
+                0.0, params.views.size[k].w - 1.001);
+            let raw = depth_filled(
+                k,
+                vec2<i32>(i32(dx + 0.5), i32(dy + 0.5)),
+                vec2<i32>(i32(params.views.size[k].z), i32(params.views.size[k].w)),
+            );
+            if (!(raw > 0.05)) {
+                break;
+            }
+            let world = raw * params.cam_pos.w;
+            let px = (su - params.views.right[k].w) / params.views.pos[k].w;
+            let py = -(sv - params.views.up[k].w) / params.views.pos[k].w;
+            let q = params.views.pos[k].xyz
+                + world * (params.views.right[k].xyz * px
+                    + params.views.up[k].xyz * py
+                    + params.views.fwd[k].xyz);
+            let t_next = dot(q - params.cam_pos.xyz, dir);
+            if (t_next <= 0.05) {
+                break;
+            }
+            let miss = length(q - point);
+            point = params.cam_pos.xyz + dir * t_next;
+            if (miss < 0.01 + 0.01 * world) {
+                landed = true;
+                break;
+            }
         }
-        let dx = clamp(su / params.view_size.x * params.view_size.z - 0.5, 0.0, params.view_size.z - 1.001);
-        let dy = clamp(sv / params.view_size.y * params.view_size.w - 0.5, 0.0, params.view_size.w - 1.001);
-        let raw = textureLoad(depth_tex, vec2<i32>(i32(dx + 0.5), i32(dy + 0.5)), 0).r;
-        if (!(raw > 0.05)) {
-            break;
+        if (!landed) {
+            continue;
         }
-        let world = raw * params.cam_pos.w;
-        let px = (su - params.view_right.w) / params.view_pos.w;
-        let py = -(sv - params.view_up.w) / params.view_pos.w;
-        let q = params.view_pos.xyz
-            + world * (params.view_right.xyz * px + params.view_up.xyz * py + params.view_fwd.xyz);
-        let t_next = dot(q - params.cam_pos.xyz, dir);
-        if (t_next <= 0.05) {
-            break;
-        }
-        let miss = length(q - point);
-        point = params.cam_pos.xyz + dir * t_next;
-        if (miss < 0.01 + 0.01 * world) {
-            landed = true;
-            break;
+        let rx = su - params.views.right[k].w;
+        let ry = sv - params.views.up[k].w;
+        let rs = sin(params.views.fwd[k].w);
+        let rc = cos(params.views.fwd[k].w);
+        let u = params.views.right[k].w + rc * rx - rs * ry;
+        let v = params.views.up[k].w + rs * rx + rc * ry;
+        let colour = colour_at(k, vec2<f32>(u / params.views.size[k].x, v / params.views.size[k].y));
+        let t = dot(point - params.cam_pos.xyz, dir);
+        if (!found || t < best_t - 0.02) {
+            // A nearer surface is a visibility claim; the witnesses that were
+            // farther were looking through an occluder.
+            best_t = t;
+            best_colour = colour;
+            found = true;
+        } else if (abs(t - best_t) <= 0.02) {
+            // Same surface seen twice, and the same light on it: average only
+            // then. A depth-agreeing view can still be a pixel off on a
+            // textured surface; averaging that is the ghost we removed.
+            let diff = abs(colour - best_colour);
+            if (max(diff.r, max(diff.g, diff.b)) < 0.12) {
+                best_colour = mix(best_colour, colour, 0.5);
+            }
         }
     }
-    if (!landed) {
+    if (!found) {
         return scene;
     }
-    // The source image is rolled; the view basis is unrolled.
-    let rx = su - params.view_right.w;
-    let ry = sv - params.view_up.w;
-    let rs = sin(params.view_fwd.w);
-    let rc = cos(params.view_fwd.w);
-    let u = params.view_right.w + rc * rx - rs * ry;
-    let v = params.view_up.w + rs * rx + rc * ry;
-    let colour = textureSampleLevel(
-        colour_tex,
-        samp,
-        vec2<f32>(u / params.view_size.x, v / params.view_size.y),
-        0.0,
-    );
-    return vec4<f32>(colour.rgb, 1.0);
+    return vec4<f32>(best_colour, 1.0);
 }

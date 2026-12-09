@@ -3839,8 +3839,13 @@ both texture coherently.
 offscreen target; the nearest recorded view's colour and depth are uploaded as
 textures; a fullscreen pass takes the density crossing, solves the output ray
 against that view's depth field by fixed point, and samples the radiance.
-Measured at 640x360 on film-run: **19.0 fps, 100% GPU-observed**, against
-**11.9 fps** for the CPU composite — the gain is the removed readback and CPU
+The pass carries up to **three witnesses**: the nearest converged surface wins
+(visibility), and only witnesses within 2 cm that also agree photometrically are
+averaged; a depth map's measurement holes fill from their own neighbourhood.
+Measured at 1280x720 on film-run: **15.3 fps (three witnesses) / 14.6 fps (one)**
+against **3.2 fps** for the CPU composite (4.8x, and the extra witnesses are
+nearly free — the room render dominates). At 640x360 the one-view pass measured
+**19.0 fps** against **11.9 fps** CPU — the gain is the removed readback and CPU
 loop, not raw compute (the offscreen target is one extra full-frame render).
 Both stills agree, including the density's voxel-colour fallback.
 

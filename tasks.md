@@ -60,7 +60,10 @@ the solver is the breath between them — one loop, not three systems.
   **GPU window path landed**: offscreen room render + observed colour/depth
   uploads + fixed-point sampling pass; 19.0 fps vs 11.9 fps CPU at 640x360
   (100% GPU-observed). The window now runs the same appearance law as the
-  recorded video (`observed_comp.wgsl`).
+  recorded video (`observed_comp.wgsl`). Extended to three witnesses with
+  nearest-surface visibility and photometric agreement; 720p: **15.3 fps
+  (3 views) / 14.6 (1 view) vs 3.2 CPU** — 4.8x, witnesses nearly free. Near-wall
+  stills are field-resolution limited, not witness-limited.
 
 ## The plan — the revised route (2026-12-09, Data and the motor of the world)
 

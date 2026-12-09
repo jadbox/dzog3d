@@ -859,10 +859,12 @@ impl WindowState {
         let mut gpu_observed = false;
         if want_gpu {
             if self.observed_gpu.is_none() {
-                self.observed_gpu = Some(ObservedGpu::new(&self.device, self.config.format));
+                self.observed_gpu =
+                    Some(ObservedGpu::new(&self.device, &self.queue, self.config.format));
             }
-            let mut nearest: Option<usize> = None;
-            let mut best = f32::INFINITY;
+            // The nearest three witnesses that carry a depth field. A lateral
+            // pose disoccludes what one view saw; three can vouch for more.
+            let mut candidates: Vec<(f32, usize)> = Vec::new();
             for (index, observed) in self.observed.views.iter().enumerate() {
                 if observed.depth_width == 0
                     || observed.depth.len() != observed.depth_width * observed.depth_height
@@ -874,18 +876,34 @@ impl WindowState {
                     observed.position[1] - self.scene.camera.position[1],
                     observed.position[2] - self.scene.camera.position[2],
                 ];
-                let distance = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-                if distance < best {
-                    best = distance;
-                    nearest = Some(index);
-                }
+                candidates.push((d[0] * d[0] + d[1] * d[1] + d[2] * d[2], index));
             }
-            if let Some(index) = nearest {
+            candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let witnesses: usize = std::env::var("RHEO_GPU_VIEWS")
+                .ok()
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(3)
+                .clamp(1, 3);
+            candidates.truncate(witnesses);
+            if !candidates.is_empty() {
+                let indices: Vec<usize> = candidates.iter().map(|c| c.1).collect();
                 let og = self.observed_gpu.as_mut().unwrap();
                 og.ensure_scene(&self.device, width, height, self.config.format);
-                og.ensure_view(&self.device, &self.queue, index, &self.observed.views[index]);
-                let scene_view = og.scene.as_ref().unwrap().0.create_view(&wgpu::TextureViewDescriptor::default());
-                self.renderer.render(&self.device, &self.queue, &scene_view, width, height, &self.scene)?;
+                og.ensure_views(&self.device, &self.queue, &indices, &self.observed.views);
+                let scene_view = og
+                    .scene
+                    .as_ref()
+                    .unwrap()
+                    .0
+                    .create_view(&wgpu::TextureViewDescriptor::default());
+                self.renderer.render(
+                    &self.device,
+                    &self.queue,
+                    &scene_view,
+                    width,
+                    height,
+                    &self.scene,
+                )?;
 
                 let cam = &self.scene.camera;
                 let right = cam.right();
@@ -893,12 +911,20 @@ impl WindowState {
                 let forward = cam.forward();
                 let tan_half = (0.5 * cam.fov_deg.to_radians()).tan();
                 let aspect = width as f32 / height as f32;
-                let observed = &self.observed.views[index];
-                let view_forward = [
-                    observed.yaw.sin() * observed.pitch.cos(),
-                    observed.pitch.sin(),
-                    observed.yaw.cos() * observed.pitch.cos(),
-                ];
+                let gauge: f32 = std::env::var("RHEO_FIELD_GAUGE")
+                    .ok()
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(1.0);
+                let mut params = [0.0f32; 84];
+                let mut put = |slot: usize, value: [f32; 4]| {
+                    params[slot * 4..slot * 4 + 4].copy_from_slice(&value);
+                };
+                put(0, [cam.position[0], cam.position[1], cam.position[2], gauge]);
+                put(1, [right[0], right[1], right[2], tan_half * aspect]);
+                put(2, [up[0], up[1], up[2], tan_half]);
+                put(3, [forward[0], forward[1], forward[2], 0.0]);
+                put(4, [width as f32, height as f32, 0.0, 0.0]);
+                put(5, [indices.len() as f32, 0.0, 0.0, 0.0]);
                 let cross = |a: [f32; 3], b: [f32; 3]| {
                     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
                 };
@@ -906,41 +932,48 @@ impl WindowState {
                     let n = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt().max(1e-9);
                     [a[0] / n, a[1] / n, a[2] / n]
                 };
-                let view_right = unit(cross([0.0, 1.0, 0.0], view_forward));
-                let view_up = cross(view_right, view_forward);
-                let focal = (observed.height as f32 * 0.5)
-                    / (0.5 * observed.fov_deg.to_radians()).tan().max(1e-6);
-                let gauge: f32 = std::env::var("RHEO_FIELD_GAUGE")
-                    .ok()
-                    .and_then(|value| value.parse().ok())
-                    .unwrap_or(1.0);
-                let mut params = [0.0f32; 40];
-                let put = |params: &mut [f32; 40], slot: usize, value: [f32; 4]| {
-                    params[slot * 4..slot * 4 + 4].copy_from_slice(&value);
-                };
-                put(&mut params, 0, [cam.position[0], cam.position[1], cam.position[2], gauge]);
-                put(&mut params, 1, [right[0], right[1], right[2], tan_half * aspect]);
-                put(&mut params, 2, [up[0], up[1], up[2], tan_half]);
-                put(&mut params, 3, [forward[0], forward[1], forward[2], 0.0]);
-                put(&mut params, 4, [observed.position[0], observed.position[1], observed.position[2], focal]);
-                put(&mut params, 5, [view_right[0], view_right[1], view_right[2], observed.width as f32 * 0.5]);
-                put(&mut params, 6, [view_up[0], view_up[1], view_up[2], observed.height as f32 * 0.5]);
-                put(&mut params, 7, [view_forward[0], view_forward[1], view_forward[2], observed.roll]);
-                put(&mut params, 8, [width as f32, height as f32, 0.0, 0.0]);
-                put(&mut params, 9, [
-                    observed.width as f32,
-                    observed.height as f32,
-                    observed.depth_width as f32,
-                    observed.depth_height as f32,
-                ]);
-                let mut bytes = Vec::with_capacity(160);
-                for value in params.iter() {
-                    bytes.extend_from_slice(&value.to_le_bytes());
+                for (slot, &index) in indices.iter().enumerate() {
+                    let observed = &self.observed.views[index];
+                    let vf = [
+                        observed.yaw.sin() * observed.pitch.cos(),
+                        observed.pitch.sin(),
+                        observed.yaw.cos() * observed.pitch.cos(),
+                    ];
+                    let vr = unit(cross([0.0, 1.0, 0.0], vf));
+                    let vu = cross(vr, vf);
+                    let focal = (observed.height as f32 * 0.5)
+                        / (0.5 * observed.fov_deg.to_radians()).tan().max(1e-6);
+                    let base = 6 + slot * 5;
+                    put(base, [observed.position[0], observed.position[1], observed.position[2], focal]);
+                    put(base + 1, [vr[0], vr[1], vr[2], observed.width as f32 * 0.5]);
+                    put(base + 2, [vu[0], vu[1], vu[2], observed.height as f32 * 0.5]);
+                    put(base + 3, [vf[0], vf[1], vf[2], observed.roll]);
+                    put(base + 4, [
+                        observed.width as f32,
+                        observed.height as f32,
+                        observed.depth_width as f32,
+                        observed.depth_height as f32,
+                    ]);
                 }
-                self.queue.write_buffer(&og.params, 0, &bytes);
-                let scene_view = og.scene.as_ref().unwrap().0.create_view(&wgpu::TextureViewDescriptor::default());
-                let colour_view = &og.colour.as_ref().unwrap().1;
-                let depth_view = &og.depth.as_ref().unwrap().1;
+                {
+                    let og = self.observed_gpu.as_mut().unwrap();
+                    let mut bytes = Vec::with_capacity(84 * 4);
+                    for value in params.iter() {
+                        bytes.extend_from_slice(&value.to_le_bytes());
+                    }
+                    self.queue.write_buffer(&og.params, 0, &bytes);
+                }
+                let og = self.observed_gpu.as_ref().unwrap();
+                let scene_view = og
+                    .scene
+                    .as_ref()
+                    .unwrap()
+                    .0
+                    .create_view(&wgpu::TextureViewDescriptor::default());
+                let pick_colour = |slot: usize| {
+                    og.colour.get(slot).unwrap_or(&og.dummy_colour)
+                };
+                let pick_depth = |slot: usize| og.depth.get(slot).unwrap_or(&og.dummy_depth);
                 if let Some(density_view) = self.renderer.density_texture_view() {
                     let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                         label: Some("observed comp bind"),
@@ -948,10 +981,14 @@ impl WindowState {
                         entries: &[
                             wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&scene_view) },
                             wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(density_view) },
-                            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(colour_view) },
-                            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(depth_view) },
-                            wgpu::BindGroupEntry { binding: 4, resource: og.params.as_entire_binding() },
-                            wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(&og.sampler) },
+                            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(pick_colour(0)) },
+                            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(pick_colour(1)) },
+                            wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(pick_colour(2)) },
+                            wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(pick_depth(0)) },
+                            wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(pick_depth(1)) },
+                            wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(pick_depth(2)) },
+                            wgpu::BindGroupEntry { binding: 8, resource: og.params.as_entire_binding() },
+                            wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::Sampler(&og.sampler) },
                         ],
                     });
                     let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -1491,29 +1528,33 @@ mod tests {
 fn _path_type(_: &Path) {}
 
 /// The GPU observed-radiance pass: the density crossing is the geometry and
-/// the nearest recorded view's depth field is solved for the output ray. This
-/// replaces the CPU inverse warp in the interactive window.
+/// the nearest recorded views' depth fields are solved for the output ray.
+/// This replaces the CPU inverse warp in the interactive window.
 struct ObservedGpu {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     params: wgpu::Buffer,
     sampler: wgpu::Sampler,
     scene: Option<(wgpu::Texture, u32, u32)>,
-    colour: Option<(usize, wgpu::TextureView, u32, u32)>,
-    depth: Option<(usize, wgpu::TextureView, u32, u32)>,
+    indices: Vec<usize>,
+    colour: Vec<wgpu::TextureView>,
+    depth: Vec<wgpu::TextureView>,
+    sizes: Vec<(u32, u32, u32, u32)>,
+    dummy_colour: wgpu::TextureView,
+    dummy_depth: wgpu::TextureView,
 }
 
 impl ObservedGpu {
-    fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("observed comp"),
             source: wgpu::ShaderSource::Wgsl(include_str!("observed_comp.wgsl").into()),
         });
-        let texture = |binding: u32| wgpu::BindGroupLayoutEntry {
+        let texture = |binding: u32, filterable: bool| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
             ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                sample_type: wgpu::TextureSampleType::Float { filterable },
                 view_dimension: wgpu::TextureViewDimension::D2,
                 multisampled: false,
             },
@@ -1522,22 +1563,16 @@ impl ObservedGpu {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("observed comp layout"),
             entries: &[
-                texture(0),
-                texture(1),
-                texture(2),
+                texture(0, true),
+                texture(1, true),
+                texture(2, true),
+                texture(3, true),
+                texture(4, true),
+                texture(5, false),
+                texture(6, false),
+                texture(7, false),
                 wgpu::BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        // Depth is r32float: not filterable, loaded by index.
-                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 4,
+                    binding: 8,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
@@ -1547,7 +1582,7 @@ impl ObservedGpu {
                     count: None,
                 },
                 wgpu::BindGroupLayoutEntry {
-                    binding: 5,
+                    binding: 9,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
@@ -1586,7 +1621,7 @@ impl ObservedGpu {
         });
         let params = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("observed comp params"),
-            size: 16 * 10,
+            size: 16 * 21,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -1598,14 +1633,42 @@ impl ObservedGpu {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+        let dummy = |format: wgpu::TextureFormat| {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("observed comp dummy"),
+                size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &[0u8; 8],
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4), rows_per_image: Some(1) },
+                wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+            );
+            texture.create_view(&wgpu::TextureViewDescriptor::default())
+        };
         Self {
             pipeline,
             layout,
             params,
             sampler,
             scene: None,
-            colour: None,
-            depth: None,
+            indices: Vec::new(),
+            colour: Vec::new(),
+            depth: Vec::new(),
+            sizes: Vec::new(),
+            dummy_colour: dummy(wgpu::TextureFormat::Rgba8UnormSrgb),
+            dummy_depth: dummy(wgpu::TextureFormat::R32Float),
         }
     }
 
@@ -1626,16 +1689,56 @@ impl ObservedGpu {
         }
     }
 
-    fn ensure_view(
+    fn ensure_views(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        index: usize,
-        view: &crate::play::ObservedView,
+        indices: &[usize],
+        views: &[crate::play::ObservedView],
     ) {
-        let depth_ok = matches!(&self.depth, Some((i, _, w, h)) if *i == index && *w as usize == view.depth_width && *h as usize == view.depth_height);
-        if !depth_ok {
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
+        if self.indices == indices {
+            return;
+        }
+        self.indices = indices.to_vec();
+        self.colour.clear();
+        self.depth.clear();
+        self.sizes.clear();
+        for &index in indices {
+            let view = &views[index];
+            let colour = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("observed comp colour"),
+                size: wgpu::Extent3d {
+                    width: view.width as u32,
+                    height: view.height as u32,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &colour,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &view.rgba,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(view.width as u32 * 4),
+                    rows_per_image: Some(view.height as u32),
+                },
+                wgpu::Extent3d {
+                    width: view.width as u32,
+                    height: view.height as u32,
+                    depth_or_array_layers: 1,
+                },
+            );
+            let depth = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("observed comp depth"),
                 size: wgpu::Extent3d {
                     width: view.depth_width as u32,
@@ -1655,7 +1758,7 @@ impl ObservedGpu {
             }
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
-                    texture: &texture,
+                    texture: &depth,
                     mip_level: 0,
                     origin: wgpu::Origin3d::ZERO,
                     aspect: wgpu::TextureAspect::All,
@@ -1672,46 +1775,14 @@ impl ObservedGpu {
                     depth_or_array_layers: 1,
                 },
             );
-            let view_tex = texture.create_view(&wgpu::TextureViewDescriptor::default());
-            self.depth = Some((index, view_tex, view.depth_width as u32, view.depth_height as u32));
-        }
-        let colour_ok = matches!(&self.colour, Some((i, _, w, h)) if *i == index && *w as usize == view.width && *h as usize == view.height);
-        if !colour_ok {
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("observed comp colour"),
-                size: wgpu::Extent3d {
-                    width: view.width as u32,
-                    height: view.height as u32,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8UnormSrgb,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            });
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &texture,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                &view.rgba,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(view.width as u32 * 4),
-                    rows_per_image: Some(view.height as u32),
-                },
-                wgpu::Extent3d {
-                    width: view.width as u32,
-                    height: view.height as u32,
-                    depth_or_array_layers: 1,
-                },
-            );
-            let view_tex = texture.create_view(&wgpu::TextureViewDescriptor::default());
-            self.colour = Some((index, view_tex, view.width as u32, view.height as u32));
+            self.colour.push(colour.create_view(&wgpu::TextureViewDescriptor::default()));
+            self.depth.push(depth.create_view(&wgpu::TextureViewDescriptor::default()));
+            self.sizes.push((
+                view.width as u32,
+                view.height as u32,
+                view.depth_width as u32,
+                view.depth_height as u32,
+            ));
         }
     }
 }
