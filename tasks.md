@@ -443,3 +443,9 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   density scene. It is now opt-in (`RHEO_GPU_OBSERVED=1`); the CPU inverse warp
   is the default. The chain reached 80 cyberpunk views at 4.23 deg, scale p50
   1.00x, position RMS 3.23.
+- **GPU witness bug (2026-12-09, open):** depth textures verified valid
+  (98.3%); debug levels 2/3/4 return identical frames despite Rust confirming
+  the uniform value, so the instrumentation is untrustworthy and the 61%
+  raw-depth figure is withdrawn. The GPU pass remains opt-in; the CPU inverse
+  warp is the product. Next: a single-fragment uniform test and a per-pixel
+  su/sv/depth comparison against `project_field_observed`.

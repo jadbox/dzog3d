@@ -145,6 +145,15 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
                 vec2<i32>(i32(dx + 0.5), i32(dy + 0.5)),
                 vec2<i32>(i32(params.views.size[k].z), i32(params.views.size[k].w)),
             );
+            if (params.count.y > 3.5 && k == 0u) {
+                // Debug 4: the projected coordinate, as colour (uv * size).
+                return vec4<f32>(su / params.views.size[k].x, sv / params.views.size[k].y, 0.0, 1.0);
+            }
+            if (params.count.y > 2.5 && k == 0u) {
+                // Debug 3: the sampled witness depth, as grey (metres / 10).
+                let g = clamp(raw / 10.0, 0.0, 1.0);
+                return vec4<f32>(g, g, g, 1.0);
+            }
             if (!(raw > 0.05)) {
                 fail_code = 3u;
                 break;

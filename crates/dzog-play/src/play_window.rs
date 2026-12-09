@@ -941,12 +941,19 @@ impl WindowState {
                 put(2, [up[0], up[1], up[2], tan_half]);
                 put(3, [forward[0], forward[1], forward[2], 0.0]);
                 put(4, [width as f32, height as f32, 0.0, 0.0]);
+                let debug_level: f32 = std::env::var("RHEO_GPU_DEBUG")
+                    .ok()
+                    .and_then(|value| value.parse::<f32>().ok())
+                    .unwrap_or(0.0);
+                static DEBUG_ONCE: std::sync::Once = std::sync::Once::new();
+                DEBUG_ONCE.call_once(|| {
+                    if std::env::var("RHEO_WINDOW_DEBUG").is_ok() {
+                        eprintln!("gpu observed: debug level {debug_level}");
+                    }
+                });
                 put(5, [
                     indices.len() as f32,
-                    std::env::var("RHEO_GPU_DEBUG")
-                        .ok()
-                        .and_then(|value| value.parse::<f32>().ok())
-                        .unwrap_or(0.0),
+                    debug_level,
                     0.0,
                     0.0,
                 ]);
@@ -1785,7 +1792,9 @@ impl ObservedGpu {
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format: wgpu::TextureFormat::R32Float,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::COPY_DST
+                    | wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
             });
             // Rows must be 256-byte aligned for the copy; 360*4 = 1440 is
