@@ -845,3 +845,109 @@ pub fn flow_correspondences_ncc(
     }
     out
 }
+
+/// Local contrast normalisation: subtract the 9x9 local mean and divide by the
+/// local standard deviation. Separable box filters, O(pixels). This removes
+/// exposure/tonemap differences between frames (dark corridors, shaded
+/// foliage) that bias intensity-based matching.
+fn local_normalise(src: &[u8], width: usize, height: usize) -> Vec<u8> {
+    let r = 4i32;
+    let mean = box_blur(src, width, height, r, false);
+    let sq = box_blur(src, width, height, r, true);
+    let mut out = vec![0u8; width * height];
+    for index in 0..width * height {
+        let m = mean[index];
+        let v = (sq[index] - m * m).max(0.0).sqrt();
+        let value = (src[index] as f32 - m) / (v + 4.0) * 42.0 + 128.0;
+        out[index] = value.clamp(0.0, 255.0) as u8;
+    }
+    out
+}
+
+fn box_blur(src: &[u8], width: usize, height: usize, radius: i32, square: bool) -> Vec<f32> {
+    let mut horizontal = vec![0.0f32; width * height];
+    let mut out = vec![0.0f32; width * height];
+    let at = |x: usize, y: usize| {
+        let v = src[y * width + x] as f32;
+        if square { v * v } else { v }
+    };
+    for y in 0..height {
+        let mut sum = 0.0f32;
+        let mut count = 0.0f32;
+        for x in 0..width {
+            let added = x as i32 + radius;
+            if added < width as i32 {
+                sum += at(added as usize, y);
+                count += 1.0;
+            }
+            let removed = x as i32 - radius - 1;
+            if removed >= 0 {
+                sum -= at(removed as usize, y);
+                count -= 1.0;
+            }
+            horizontal[y * width + x] = sum / count.max(1.0);
+        }
+    }
+    for x in 0..width {
+        let mut sum = 0.0f32;
+        let mut count = 0.0f32;
+        for y in 0..height {
+            let added = y as i32 + radius;
+            if added < height as i32 {
+                sum += horizontal[added as usize * width + x];
+                count += 1.0;
+            }
+            let removed = y as i32 - radius - 1;
+            if removed >= 0 {
+                sum -= horizontal[removed as usize * width + x];
+                count -= 1.0;
+            }
+            out[y * width + x] = sum / count.max(1.0);
+        }
+    }
+    out
+}
+
+/// Fuse two matchers by agreement: gradient-NCC on the raw frames and on
+/// locally contrast-normalised frames. A correspondence is kept only where
+/// both representations agree within 1.5 px, so exposure/tonemap differences
+/// cannot vote a false match into the support set.
+/// FALSIFIED (2026-12-09): exposure-normalised support filtering drops
+/// support on Q2/film-run (12 -> 7 strong edges). Kept as a recorded
+/// experiment, not used by the chain.
+#[allow(dead_code)]
+pub fn flow_correspondences_fused(
+    previous: &[u8],
+    next: &[u8],
+    width: usize,
+    height: usize,
+) -> Vec<Correspondence> {
+    let raw = flow_correspondences_ncc(previous, next, width, height);
+    if raw.is_empty() {
+        return raw;
+    }
+    // Agreement must be tested at the *same point*: two independent matchers
+    // sample different strong points, so set intersection is meaningless
+    // (measured: raw 759, normalised 325, agreed 7). Instead, refine each raw
+    // displacement on the locally normalised pair: the normalised image must
+    // support the same displacement within 1.5 px.
+    let norm_prev = local_normalise(previous, width, height);
+    let norm_next = local_normalise(next, width, height);
+    let mut out = Vec::with_capacity(raw.len());
+    for c in raw {
+        let u = c.to[0] - c.from[0];
+        let v = c.to[1] - c.from[1];
+        let (nu, nv) = lk_refine(&norm_prev, &norm_next, width, height, c.from[0], c.from[1], u, v);
+        if (nu - u).hypot(nv - v) <= 1.5 {
+            out.push(c);
+        }
+    }
+    if std::env::var("RHEO_FUSE_DEBUG").is_ok() {
+        eprintln!("fuse: raw {}, normalised-supported {}", raw_len_of(&out), out.len());
+    }
+    out
+}
+
+fn raw_len_of(_out: &[Correspondence]) -> usize {
+    _out.len()
+}

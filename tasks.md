@@ -525,3 +525,8 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   endpoint closure. Q2: 15 edges but largest component **10 of 20**; film-run
   **6 of 20**. Averaging refuses to run on disconnected support - the blocker
   is matcher support on the failing pairs, not the estimation scheme.
+- **Exposure-normalised fusion FALSIFIED (2026-12-09):** set intersection of
+  two matchers is meaningless (agreed 7 of 759/325); same-point support
+  filtering drops support (Q2 12 -> 7 strong edges, component 10 -> 7).
+  Chain stays on plain NCC; fused path kept as a labelled experiment. The
+  disconnected-component limit (Q2 10/20, film-run 6/20) stands.
