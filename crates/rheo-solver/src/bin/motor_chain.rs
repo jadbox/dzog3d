@@ -104,6 +104,8 @@ fn main() -> Result<(), String> {
     let mut start = 0usize;
     let mut depth_gauge: Option<f64> = None;
     let mut calibrate = false;
+    let mut no_oracle = false;
+    let mut hfov_deg = 90.0f64;
     let mut close_loop = false;
     let mut closure_factor = 4usize;
     let mut depth_dir: Option<PathBuf> = None;
@@ -117,6 +119,8 @@ fn main() -> Result<(), String> {
             "--start" => start = args.next().ok_or("--start N")?.parse().map_err(|e| format!("{e}"))?,
             "--depth-gauge" => depth_gauge = Some(args.next().ok_or("--depth-gauge X")?.parse().map_err(|e| format!("{e}"))?),
             "--calibrate" => calibrate = true,
+            "--no-oracle" => no_oracle = true,
+            "--hfov" => hfov_deg = args.next().ok_or("--hfov DEG")?.parse().map_err(|e| format!("{e}"))?,
             "--depth-dir" => depth_dir = Some(PathBuf::from(args.next().ok_or("--depth-dir DIR")?)),
             "--close" => close_loop = true,
             "--closure-factor" => closure_factor = args.next().ok_or("--closure-factor N")?.parse().map_err(|e| format!("{e}"))?,
@@ -126,45 +130,100 @@ fn main() -> Result<(), String> {
     if work.as_os_str().is_empty() {
         return Err("usage: motor_chain <workdir> [--chain N] [--width PX] [--views K]".into());
     }
-    let text = std::fs::read_to_string(work.join("evidence.json"))
-        .map_err(|error| format!("{}: {error}", work.display()))?;
-    let value: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{e}"))?;
-    let intrinsics = &value["intrinsics"];
-    let fx = intrinsics["fx"].as_f64().ok_or("intrinsics.fx")?;
-    let fy = intrinsics["fy"].as_f64().ok_or("intrinsics.fy")?;
-    let cx = intrinsics["cx"].as_f64().unwrap_or(0.0);
-    let cy = intrinsics["cy"].as_f64().unwrap_or(0.0);
-    let full_width = intrinsics["width"].as_f64().ok_or("intrinsics.width")?;
-    let scale = width as f64 / full_width;
-    let (fx, fy, cx, cy) = (fx * scale, fy * scale, cx * scale, cy * scale);
-    let cameras: Vec<(String, Oracle)> = value["cameras"]
-        .as_array()
-        .ok_or("cameras")?
-        .iter()
-        .filter_map(|camera| {
-            let name = camera["name"].as_str()?.to_string();
-            let quaternion: Vec<f64> = camera["quaternion"]
-                .as_array()?
-                .iter()
-                .map(|v| v.as_f64().unwrap_or(0.0))
+    // Oracle mode reads evidence.json; --no-oracle ingests a frames directory
+    // directly (the solver replaces COLMAP, so the oracle stops being a
+    // dependency of the instrument — it only ever scored it).
+    let (fx, fy, cx, cy, cameras): (f64, f64, f64, f64, Vec<(String, Oracle)>) =
+        if no_oracle {
+            let mut names: Vec<String> = Vec::new();
+            let frames_dir = work.join("frames");
+            let mut entries: Vec<PathBuf> = std::fs::read_dir(&frames_dir)
+                .map_err(|error| format!("{}: {error}", frames_dir.display()))?
+                .filter_map(|entry| entry.ok().map(|e| e.path()))
+                .filter(|path| {
+                    path.extension()
+                        .is_some_and(|ext| ext == "png" || ext == "jpg" || ext == "jpeg")
+                })
                 .collect();
-            let center: Vec<f64> = camera["center"]
-                .as_array()?
-                .iter()
-                .map(|v| v.as_f64().unwrap_or(0.0))
-                .collect();
-            if quaternion.len() != 4 || center.len() != 3 {
-                return None;
+            entries.sort();
+            if entries.len() < 2 {
+                return Err("no-oracle needs at least two frames in <workdir>/frames".into());
             }
-            Some((
-                name,
-                Oracle {
-                    rotation: quaternion_rotation([quaternion[0], quaternion[1], quaternion[2], quaternion[3]]),
-                    center: [center[0], center[1], center[2]],
-                },
-            ))
-        })
-        .collect();
+            let first = image::open(&entries[0])
+                .map_err(|error| format!("{}: {error}", entries[0].display()))?;
+            let (fw, fh) = (first.width() as f64, first.height() as f64);
+            let scale = width as f64 / fw;
+            let fx_full = (fw * 0.5) / (0.5 * hfov_deg.to_radians()).tan();
+            let mut cams = Vec::new();
+            for path in &entries {
+                names.push(
+                    path.file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+                cams.push((
+                    names.last().unwrap().clone(),
+                    Oracle {
+                        rotation: identity(),
+                        center: [0.0, 0.0, 0.0],
+                    },
+                ));
+            }
+            eprintln!(
+                "motor chain: no-oracle mode, {} frames, assumed hfov {hfov_deg} deg (fx {:.1} full res)",
+                cams.len(),
+                fx_full
+            );
+            (
+                fx_full * scale,
+                fx_full * scale,
+                fw * 0.5 * scale,
+                fh * 0.5 * scale,
+                cams,
+            )
+        } else {
+        let text = std::fs::read_to_string(work.join("evidence.json"))
+            .map_err(|error| format!("{}: {error}", work.display()))?;
+        let value: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{e}"))?;
+        let intrinsics = &value["intrinsics"];
+        let fx = intrinsics["fx"].as_f64().ok_or("intrinsics.fx")?;
+        let fy = intrinsics["fy"].as_f64().ok_or("intrinsics.fy")?;
+        let cx = intrinsics["cx"].as_f64().unwrap_or(0.0);
+        let cy = intrinsics["cy"].as_f64().unwrap_or(0.0);
+        let full_width = intrinsics["width"].as_f64().ok_or("intrinsics.width")?;
+        let scale = width as f64 / full_width;
+        let (fx, fy, cx, cy) = (fx * scale, fy * scale, cx * scale, cy * scale);
+        let cameras: Vec<(String, Oracle)> = value["cameras"]
+            .as_array()
+            .ok_or("cameras")?
+            .iter()
+            .filter_map(|camera| {
+                let name = camera["name"].as_str()?.to_string();
+                let quaternion: Vec<f64> = camera["quaternion"]
+                    .as_array()?
+                    .iter()
+                    .map(|v| v.as_f64().unwrap_or(0.0))
+                    .collect();
+                let center: Vec<f64> = camera["center"]
+                    .as_array()?
+                    .iter()
+                    .map(|v| v.as_f64().unwrap_or(0.0))
+                    .collect();
+                if quaternion.len() != 4 || center.len() != 3 {
+                    return None;
+                }
+                Some((
+                    name,
+                    Oracle {
+                        rotation: quaternion_rotation([quaternion[0], quaternion[1], quaternion[2], quaternion[3]]),
+                        center: [center[0], center[1], center[2]],
+                    },
+                ))
+            })
+            .collect();
+            (fx, fy, cx, cy, cameras)
+        };
     if cameras.len() < 2 {
         return Err("evidence has fewer than two cameras".into());
     }
@@ -197,7 +256,7 @@ fn main() -> Result<(), String> {
     for (name, _) in &cameras[..count] {
         let path = work.join("frames").join(name);
         let image = image::open(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-        let height = (image.height() as f64 * scale).round() as u32;
+        let height = (image.height() as f64 * width as f64 / image.width() as f64).round() as u32;
         let small = image.resize_exact(width as u32, height.max(2), FilterType::Triangle);
         let luma = small.to_luma8();
         frame_size = (luma.width() as usize, luma.height() as usize);
@@ -395,7 +454,19 @@ fn main() -> Result<(), String> {
                 + (centre[1] - oracle_centre[1]).powi(2)
                 + (centre[2] - oracle_centre[2]).powi(2))
             .sqrt();
-            position_errors.push(position_error);
+            if !no_oracle {
+                position_errors.push(position_error);
+            }
+            if no_oracle {
+                println!(
+                    "  {name_a}->{name_b}: flow {}, inliers {} ({:.0}%), step {:.2} deg (no oracle)",
+                    pa.len(),
+                    result.count,
+                    100.0 * result.count as f64 / pa.len().max(1) as f64,
+                    step
+                );
+                continue;
+            }
             println!(
                 "  {name_a}->{name_b}: flow {}, inliers {} ({:.0}%), step {:.2} deg, baseline {:.2} deg, cumulative {:.2} deg, metric {:.2} / oracle {:.2} ({:.2}x), pos err {:.2}",
                 pa.len(),
@@ -434,10 +505,17 @@ fn main() -> Result<(), String> {
     );
     for seg in &segments {
         if seg.views > 1 {
-            println!(
-                "  segment {}: {} views, cumulative {:.2} deg",
-                seg.start, seg.views, seg.cumulative_error_deg
-            );
+            if no_oracle {
+                println!(
+                    "  segment {}: {} views, total rotation {:.2} deg (no oracle)",
+                    seg.start, seg.views, seg.cumulative_error_deg
+                );
+            } else {
+                println!(
+                    "  segment {}: {} views, cumulative {:.2} deg",
+                    seg.start, seg.views, seg.cumulative_error_deg
+                );
+            }
         }
     }
     let longest = segments.iter().map(|s| s.views).max().unwrap_or(1);
@@ -446,7 +524,11 @@ fn main() -> Result<(), String> {
         .filter(|s| s.views > 1)
         .map(|s| s.cumulative_error_deg)
         .fold(f64::INFINITY, f64::min);
-    println!("gate: longest {longest} views, best cumulative {best_error:.2} deg");
+    if no_oracle {
+        println!("gate: longest {longest} views (no oracle; cumulative is total rotation)");
+    } else {
+        println!("gate: longest {longest} views, best cumulative {best_error:.2} deg");
+    }
     if !scale_ratios.is_empty() {
         let mut sorted = scale_ratios.clone();
         sorted.sort_by(f64::total_cmp);

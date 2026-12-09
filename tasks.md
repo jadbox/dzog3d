@@ -22,7 +22,12 @@ the solver is the breath between them — one loop, not three systems.
   Diablo2/Blake Stone results already on record stand as history; no new
   probes or gates on them. Overwatch's bundle/workdir was pruned
   (`/mnt/storage/opencode` at 45 GB); regenerate from
-  `sources/overwatch_practice_range_raw.mp4` when its turn comes.
+  `sources/overwatch_practice_range_raw.mp4` when its turn comes. Retried
+  2026-12-09: COLMAP aborts (31/162 @6fps) or mapper struggles >10 min
+  (@10fps); the clip is stationary aiming (median phase shift 0.0 px).
+  `motor_chain --no-oracle` ingests its frames in 32 s for 60 pairs
+  (segments 27/8/23 views, near-identity motors) - triage PASS, world
+  NEGATIVE: needs a walking traversal capture.
 - **Film-run:** champion full MAE **35.58** (in-renderer density,
   `meshpack/filmrun_density_narrow.rheob`), per-pose 29.1–41.1. Old v2-pick
   champion 33.57; new v2 fuse recipe measured worse (38.07) — kept out.
