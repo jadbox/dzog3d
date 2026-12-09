@@ -259,6 +259,7 @@ fn load_rgb(work: &Path, ev: &Evidence, name: &str) -> Result<Vec<[f32; 3]>, Str
         .collect())
 }
 
+#[derive(Clone)]
 struct Field {
     p: Vec<V3>,
     c: Vec<V3>,
@@ -340,14 +341,16 @@ fn project(ev: &Evidence, cam: &Cam, p: V3, ctr_m: V3) -> Option<(V3, usize, usi
     Some((pc, u as usize, v as usize))
 }
 
-fn holdout_score(
+fn score_cams(
     work: &Path,
     ev: &Evidence,
     f: &Field,
+    cams: &[Cam],
+    full_frame: bool,
 ) -> Result<(f32, f32), String> {
     let mut maes = Vec::new();
     let mut covs = Vec::new();
-    for cam in &ev.hold {
+    for cam in cams {
         let gt = load_rgb(work, ev, &cam.name)?;
         let ctr_m = scale(cam.center, ev.gauge);
         let mut hits: Vec<(f32, usize, usize, usize)> = Vec::new();
@@ -386,7 +389,7 @@ fn holdout_score(
         }
         let (mut se, mut cnt) = (0.0f64, 0u64);
         for k in 0..covered.len() {
-            if covered[k] {
+            if covered[k] || full_frame {
                 for ch in 0..3 {
                     se += (img[k][ch] - gt[k][ch]).abs() as f64;
                 }
@@ -395,7 +398,9 @@ fn holdout_score(
         }
         if cnt > 100 {
             maes.push((se / (cnt as f64 * 3.0)) as f32);
-            covs.push(cnt as f32 / (ev.w * ev.h) as f32);
+            covs.push(
+                covered.iter().filter(|&&c| c).count() as f32 / (ev.w * ev.h) as f32,
+            );
         }
     }
     if maes.is_empty() {
@@ -475,16 +480,21 @@ fn laplacian_smooth(p: &mut [V3], nrm: &[V3], weight: f32) {
     }
 }
 
-/// One whole-field transformation (Jacobi sweep over fit views).
-fn evolve_round(
+/// Whole-field descent direction (Jacobi sweep over fit views):
+/// mean depth-meet offsets + photo/spec mean errors + Laplacian
+/// smoothing target, all as one direction field. The caller line-
+/// searches along it against fit-view projection energy (energy-
+/// as-loss; no step schedule magic numbers).
+fn compute_direction(
     work: &Path,
     ev: &Evidence,
-    f: &mut Field,
-    step: f32,
+    f: &Field,
     smooth: f32,
-) -> Result<(), String> {
+) -> Result<(Vec<V3>, Vec<V3>, Vec<V3>), String> {
     let n = f.p.len();
     let mut moves = vec![[0.0f32; 3]; n];
+    let mut dc_sum = vec![[0.0f32; 3]; n];
+    let mut ds_sum = vec![[0.0f32; 3]; n];
     let mut wsum = vec![0.0f32; n];
     for cam in &ev.fit {
         let depth_path = {
@@ -516,18 +526,16 @@ fn evolve_round(
             if !(obs.is_finite() && obs > 0.2 && obs < 80.0) {
                 continue;
             }
-            // Photo term (form ratio): relax base+spec toward observed
-            // along the view lobe: pred = c + spec*max(v·n,0), one
-            // gradient step split between base and spec (lr 0.15 each;
-            // at v·n=1 the pair moves pred by 0.3*err, the old EMA).
+            // Photo term: accumulate mean error along the view lobe
+            // (pred = c + spec*max(v·n,0)); applied via line search.
             {
                 let vdir = unit(sub(ctr_m, f.p[i]));
                 let t = dot(vdir, f.nrm[i]).clamp(0.0, 1.0);
                 for ch in 0..3 {
                     let pred = f.c[i][ch] + f.spec[i][ch] * t;
                     let err = gt[px][ch] - pred;
-                    f.c[i][ch] += 0.15 * err;
-                    f.spec[i][ch] = (f.spec[i][ch] + 0.15 * err * t).clamp(-255.0, 255.0);
+                    dc_sum[i][ch] += err;
+                    ds_sum[i][ch] += err * t;
                 }
             }
             // Depth term as PGA meet: viewing ray (line through camera
@@ -541,15 +549,36 @@ fn evolve_round(
             wsum[i] += 1.0;
         }
     }
+    let mut dp = vec![[0.0f32; 3]; n];
+    let mut dc = vec![[0.0f32; 3]; n];
+    let mut ds = vec![[0.0f32; 3]; n];
     for i in 0..n {
         if wsum[i] > 0.0 {
-            f.p[i] = add(f.p[i], scale(moves[i], step / wsum[i]));
+            dp[i] = scale(moves[i], 1.0 / wsum[i]);
+            dc[i] = scale(dc_sum[i], 0.3 / wsum[i]);
+            ds[i] = scale(ds_sum[i], 0.3 / wsum[i]);
         }
     }
     if smooth > 0.0 {
-        laplacian_smooth(&mut f.p, &f.nrm, smooth);
+        let mut smoothed = f.p.clone();
+        laplacian_smooth(&mut smoothed, &f.nrm, 1.0);
+        for i in 0..n {
+            dp[i] = add(dp[i], scale(sub(smoothed[i], f.p[i]), smooth));
+        }
     }
-    Ok(())
+    Ok((dp, dc, ds))
+}
+
+fn apply_direction(f: &Field, dp: &[V3], dc: &[V3], ds: &[V3], alpha: f32) -> Field {
+    let mut g = f.clone();
+    for i in 0..f.p.len() {
+        g.p[i] = add(f.p[i], scale(dp[i], alpha));
+        for ch in 0..3 {
+            g.c[i][ch] = (f.c[i][ch] + alpha * dc[i][ch]).clamp(0.0, 255.0);
+            g.spec[i][ch] = (f.spec[i][ch] + alpha * ds[i][ch]).clamp(-255.0, 255.0);
+        }
+    }
+    g
 }
 
 fn meet_ray_plane(center: V3, p: V3, nrm: V3, target: V3) -> V3 {
@@ -1194,19 +1223,55 @@ fn run() -> Result<(), String> {
     }
     let mut f = load_field(&work.join("field_in.bin"))?;
     println!("dzog-solve: {} surfels, fit {} hold {}", f.p.len(), ev.fit.len(), ev.hold.len());
-    let (mae0, cov0) = holdout_score(&work, &ev, &f)?;
+    // Energy-as-loss: acceptance on FIT-view projection energy only
+    // (backtracking line search along the whole-field direction);
+    // holdout proxy is monitoring, never selection. Every accepted
+    // iterate is a valid field written atomically (anytime).
+    let _ = offset;
+    let (mae0, cov0) = score_cams(&work, &ev, &f, &ev.hold, false)?;
     println!("round 0: holdout splat MAE [proxy] {:.2} cov {:.3}", mae0, cov0);
+    let mut cur_e = score_cams(&work, &ev, &f, &ev.fit, true)?.0;
+    let mut rejects = 0usize;
     for r in 1..=rounds {
         let t0 = std::time::Instant::now();
-        let step = 0.7f32 * 0.65f32.powi((offset + r - 1) as i32);
-        evolve_round(&work, &ev, &mut f, step, smooth)?;
-        let (mae, cov) = holdout_score(&work, &ev, &f)?;
-        save_field(&work.join("field_out.bin"), &f)?;
-        println!(
-            "round {}: holdout splat MAE [proxy] {:.2} cov {:.3} ({:.1}s, step {:.3})",
-            r, mae, cov,
-            t0.elapsed().as_secs_f32(), step
-        );
+        let (dp, dc, ds) = compute_direction(&work, &ev, &f, smooth)?;
+        let mut accepted: Option<(Field, f32, f32)> = None;
+        for alpha in [1.0f32, 0.5, 0.25, 0.125] {
+            let cand = apply_direction(&f, &dp, &dc, &ds, alpha);
+            let e = score_cams(&work, &ev, &cand, &ev.fit, true)?.0;
+            if e < cur_e {
+                accepted = Some((cand, e, alpha));
+                break;
+            }
+        }
+        let (mae, cov) = match accepted {
+            Some((cand, e, alpha)) => {
+                f = cand;
+                cur_e = e;
+                rejects = 0;
+                save_field(&work.join("field_out.bin"), &f)?;
+                let h = score_cams(&work, &ev, &f, &ev.hold, false)?;
+                println!(
+                    "round {}: holdout MAE [proxy] {:.2} cov {:.3} | fit E {:.2} alpha {:.3} ({:.1}s)",
+                    r, h.0, h.1, cur_e, alpha,
+                    t0.elapsed().as_secs_f32()
+                );
+                h
+            }
+            None => {
+                rejects += 1;
+                println!(
+                    "round {}: no improving step (fit E {:.2}) reject {}/2 ({:.1}s)",
+                    r, cur_e, rejects,
+                    t0.elapsed().as_secs_f32()
+                );
+                if rejects >= 2 {
+                    break;
+                }
+                continue;
+            }
+        };
+        let _ = (mae, cov);
     }
     if emit {
         let out = emit_section(&work, &ev, &f, radius, gain, quad_lin)?;
