@@ -573,3 +573,9 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   are observational; no connected 20-view graph exists on these clips, so
   native evidence export correctly refuses. The remaining path is a capture
   with continuous texture across the gaps.
+- **Projection-to-projection gate (2026-12-09):** appearance acceptance now
+  compares projection variants and the registered-pose source; the blit is
+  retired as control (different pipeline, 11.4 path difference). Under it:
+  base bench 50.43 / overall 35.97; corroboration 51.45 / 35.77 (wash, kept
+  off); miss-search no effect at a registered pose. Projection-to-projection
+  differences 0.9-2.0 counts.
