@@ -1,74 +1,71 @@
 #!/usr/bin/env python3
-"""Rewrite an OBSV appearance section's camera poses into the bundle world.
+"""Rewrite a bundle's observed-view poses from the geometry convention.
 
-The bundle stores observed-view *positions* in bundle world but the original
-capture yaw/pitch/roll, so the reprojection mixes two gauges: positions and
-orientations disagree. The renderer's pose_of is the one frame; this writes
-each view's yaw/pitch/roll through it, leaving position, fov, size and pixels
-untouched.
+The seed writes each observed view's yaw/pitch from one rotor form; when the
+evidence stores the other form, the appearance views face the wrong way and
+the field's radiance is sampled from the wrong pixels (measured: native field
+54 MAE, geometry-consistent; seed appearance yaw -1.64 vs geometry +1.68).
 
-usage: rewrite_appearance_poses.py <workdir> <bundle.rheob> <out_section.bin>
+This rewrites only the pose fields of `evidence/appearance` (positions, yaw,
+pitch; fov/roll kept), computes them as:
+    world   = scale * (rotation @ evidence - origin)
+    forward = rotation @ (R^T e_z)          (world->camera rotor)
+    yaw = atan2(f.x, f.z), pitch = asin(f.y)
+
+usage: rewrite_appearance_poses.py <bundle.rheob> <uprighted_evidence.json> <out.rheob>
 """
-import json, struct, subprocess, sys, tempfile
+import json, struct, sys, subprocess
 from pathlib import Path
 import numpy as np
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rheo_measure as M
 
-WORK = Path(sys.argv[1]); BUNDLE = Path(sys.argv[2]); OUT = Path(sys.argv[3])
-tmp = Path(tempfile.mkdtemp(prefix="obs_"))
-subprocess.run([str(ROOT / "target/fast/rheo"), "bundle", "unpack", str(BUNDLE), str(tmp)],
-               check=True, capture_output=True)
-raw = (tmp / "sections" / "evidence__appearance.bin").read_bytes()
-
-ev = json.load(open(WORK / "evidence.json"))
-scene = M.bundle_scene(BUNDLE, Path(tempfile.mkdtemp(prefix="obs_scene_")))
+BUNDLE = Path(sys.argv[1]); EV = Path(sys.argv[2]); OUT = Path(sys.argv[3])
+scene = M.bundle_scene(BUNDLE, Path("/tmp/opencode/appearance_frame"))
 frame = M.Frame.of(scene)
-cams = M.cameras(ev, frame, "all")
+ev = json.load(open(EV))
+by = {c["name"]: c for c in ev["cameras"]}
 
-def parse(buf):
-    assert buf[:4] == b"OBSV"
-    count = struct.unpack("<I", buf[4:8])[0]
-    off = 8
-    out = []
-    for _ in range(count):
-        pos = struct.unpack("<3f", buf[off:off + 12])
-        yaw, pitch, fov, roll = struct.unpack("<4f", buf[off + 12:off + 28])
-        nl = struct.unpack("<I", buf[off + 28:off + 32])[0]
-        name = buf[off + 32:off + 32 + nl].decode("utf-8", "replace")
-        w, h, ln = struct.unpack("<3I", buf[off + 32 + nl:off + 32 + nl + 12])
-        png = buf[off + 32 + nl + 12:off + 32 + nl + 12 + ln]
-        out.append(dict(pos=pos, yaw=yaw, pitch=pitch, fov=fov, roll=roll,
-                        name=name, w=w, h=h, png=png))
-        off += 32 + nl + 12 + ln
-    return out
+def qmat(q):
+    w, x, y, z = q
+    return np.array([
+        [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
+        [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
+        [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)],
+    ])
 
-views = parse(raw)
-print(f"views {len(views)}")
-changed = 0
-for v in views:
-    cam = cams.get(v["name"])
-    if cam is None:
-        continue
-    pose = M.pose_of(cam, v["fov"])
-    v["pos"] = tuple(pose["position"])
-    v["yaw"] = float(pose["yaw"])
-    v["pitch"] = float(pose["pitch"])
-    v["roll"] = float(pose["roll"])
-    changed += 1
-print(f"rewritten {changed}")
-
-with open(OUT, "wb") as fh:
-    fh.write(b"OBSV")
-    fh.write(struct.pack("<I", len(views)))
-    for v in views:
-        b = v["name"].encode()
-        fh.write(struct.pack("<3f", *v["pos"]))
-        fh.write(struct.pack("<4f", v["yaw"], v["pitch"], v["fov"], v["roll"]))
-        fh.write(struct.pack("<I", len(b)))
-        fh.write(b)
-        fh.write(struct.pack("<III", v["w"], v["h"], len(v["png"])))
-        fh.write(v["png"])
-print(f"wrote {OUT}: {OUT.stat().st_size} bytes")
+unpacked = Path("/tmp/opencode/appearance_rewrite")
+subprocess.run([str(Path(__file__).resolve().parent.parent / "target/fast/rheo"),
+                "bundle", "unpack", str(BUNDLE), str(unpacked)], check=True,
+               capture_output=True)
+section = unpacked / "sections" / "evidence__appearance.bin"
+raw = bytearray(section.read_bytes())
+assert raw[:4] == b"OBSV"
+count = struct.unpack_from("<I", raw, 4)[0]
+off = 8
+rewritten = 0
+for _ in range(count):
+    name_len = struct.unpack_from("<I", raw, off + 28)[0]
+    name = raw[off + 32:off + 32 + name_len].decode()
+    w, h, length = struct.unpack_from("<3I", raw, off + 32 + name_len)
+    png_at = off + 32 + name_len + 12
+    cam = by.get(name)
+    if cam is not None:
+        c = np.array(cam["center"], float)
+        world = frame.scale * (frame.rotation @ c - frame.origin)
+        R = qmat(cam["quaternion"])
+        fwd = frame.rotation @ (R.T @ np.array([0.0, 0.0, 1.0]))
+        fwd /= max(np.linalg.norm(fwd), 1e-9)
+        yaw = float(np.arctan2(fwd[0], fwd[2]))
+        pitch = float(np.arcsin(np.clip(fwd[1], -1.0, 1.0)))
+        fov, roll = struct.unpack_from("<2f", raw, off + 20)
+        struct.pack_into("<3f", raw, off, *world)
+        struct.pack_into("<4f", raw, off + 12, yaw, pitch, fov, roll)
+        rewritten += 1
+    off = png_at + length
+section.write_bytes(bytes(raw))
+print(f"rewrote {rewritten}/{count} observed poses from the geometry convention")
+subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "pack_section.py"),
+                str(section), "evidence/appearance", str(BUNDLE), str(OUT)], check=True)
+print(f"wrote {OUT}")
