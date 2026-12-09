@@ -295,13 +295,10 @@ fn main() -> Result<(), String> {
             matches: usize,
             cheirality: f64,
         }
-        let mut estimates: Vec<Option<Est>> = Vec::new();
-        for index in 0..count - 1 {
+        // One estimator for any view pair (consecutive or skip-2).
+        let estimate = |a: usize, b: usize| -> Option<Est> {
             let (w, h) = frame_size;
-            let correspondences = flow_correspondences_ncc(&frames[index].1, &frames[index + 1].1, w, h);
-            let correspondences_len = correspondences.len();
-            // Same stratified sampling as the chain: the motor is a relation
-            // over the whole field, not over its most textured patch.
+            let correspondences = flow_correspondences_ncc(&frames[a].1, &frames[b].1, w, h);
             let cells_x = 12usize;
             let cells_y = 8usize;
             let per_cell = (max_points / (cells_x * cells_y)).max(8);
@@ -318,7 +315,6 @@ fn main() -> Result<(), String> {
             }
             scored.sort_by(|x, y| y.1.total_cmp(&x.1));
             scored.truncate(max_points);
-            let scored_len = scored.len();
             let pa: Vec<[f64; 2]> = scored
                 .iter()
                 .map(|(c, _)| [((c.from[0] as f64) - cx) / fx, ((c.from[1] as f64) - cy) / fy])
@@ -328,22 +324,30 @@ fn main() -> Result<(), String> {
                 .map(|(c, _)| [((c.to[0] as f64) - cx) / fx, ((c.to[1] as f64) - cy) / fy])
                 .collect();
             let result = ransac(&pa, &pb, threshold, 400);
-            let est = if result.count >= 8 {
-                decompose(result.essential, &pa, &pb).map(|(r, t)| {
-                    let (ia, ib): (Vec<[f64; 2]>, Vec<[f64; 2]>) = (0..pa.len())
-                        .filter(|&k| result.inliers[k])
-                        .map(|k| (pa[k], pb[k]))
-                        .unzip();
-                    let cheirality = rheo_solver::motor::cheirality_fraction(r, t, &ia, &ib);
-                    Est { r, inliers: result.count, matches: pa.len(), cheirality }
-                })
-            } else {
-                None
-            };
-            if std::env::var("RHEO_CERTIFY_DEBUG").is_ok() {
-                eprintln!("  pair {index}: ncc {}, scored {}, est {}", correspondences_len, scored_len, estimates.last().map(|e| e.is_some()).unwrap_or(false));
+            if result.count < 8 {
+                return None;
             }
-            estimates.push(est);
+            decompose(result.essential, &pa, &pb).map(|(r, t)| {
+                let (ia, ib): (Vec<[f64; 2]>, Vec<[f64; 2]>) = (0..pa.len())
+                    .filter(|&k| result.inliers[k])
+                    .map(|k| (pa[k], pb[k]))
+                    .unzip();
+                let cheirality = rheo_solver::motor::cheirality_fraction(r, t, &ia, &ib);
+                Est {
+                    r,
+                    inliers: result.count,
+                    matches: pa.len(),
+                    cheirality,
+                }
+            })
+        };
+        let mut estimates: Vec<Option<Est>> = Vec::new();
+        for index in 0..count - 1 {
+            estimates.push(estimate(index, index + 1));
+        }
+        let mut skip2: Vec<Option<Est>> = Vec::new();
+        for index in 0..count.saturating_sub(2) {
+            skip2.push(estimate(index, index + 2));
         }
         let strong: Vec<bool> = estimates
             .iter()
@@ -353,71 +357,115 @@ fn main() -> Result<(), String> {
                     .unwrap_or(false)
             })
             .collect();
-        let mut certified = strong.clone();
-        let mut newly = 0usize;
-        for index in 0..estimates.len() {
-            if certified[index] {
+        // Joint 3-view rotor: a weak pair i is replaced by R_{i-1->i+1} *
+        // R_{i-1->i}^T when the leading pair and the skip-2 pair are both
+        // strong. The middle pair's own (bad) estimate is discarded, so it
+        // cannot poison the chain step.
+        // A weak pair starts with no rotation; only a strong pair keeps its
+        // own, or a joint 3-view solve supplies one. (Seeding weak pairs with
+        // their own estimate made every run look contiguous.)
+        let mut corrected: Vec<Option<Mat3>> = estimates
+            .iter()
+            .enumerate()
+            .map(|(index, e)| {
+                if strong[index] {
+                    e.as_ref().map(|est| est.r)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let mut jointly = 0usize;
+        for index in 1..estimates.len() {
+            if strong[index] {
                 continue;
             }
-            let Some(est) = estimates[index].as_ref() else { continue };
-            let left = index.checked_sub(1).map(|k| (certified[k], estimates[k].as_ref())).unwrap_or((false, None));
-            let right = if index + 1 < estimates.len() {
-                (certified[index + 1], estimates[index + 1].as_ref())
-            } else {
-                (false, None)
-            };
-            let agree = |other: &Option<&Est>| {
-                other
-                    .as_ref()
-                    .map(|o| rotation_error(est.r, o.r) <= 5.0)
-                    .unwrap_or(false)
-            };
-            if left.0 && right.0 && agree(&left.1) && agree(&right.1) {
-                certified[index] = true;
-                newly += 1;
-            }
-        }
-        // Longest certified run.
-        let mut best = (0usize, 0usize);
-        let mut start = 0usize;
-        for index in 0..=certified.len() {
-            let on = index < certified.len() && certified[index];
-            if on && (index == 0 || !certified[index - 1]) {
-                start = index;
-            }
-            if !on && index > 0 && certified[index - 1] {
-                let len = index - start;
-                if len > best.0 {
-                    best = (len, start);
+            let lead_strong = strong[index - 1] || corrected[index - 1].is_some();
+            let lead = estimates[index - 1].as_ref();
+            let jump = skip2.get(index - 1).and_then(|e| e.as_ref());
+            if lead_strong && let (Some(lead), Some(jump)) = (lead, jump) {
+                if gate.admit(jump.inliers, jump.matches) && jump.cheirality >= 0.60 {
+                    let r = compose(jump.r, transpose(lead.r));
+                    corrected[index] = Some(r);
+                    jointly += 1;
                 }
             }
         }
-        println!(
-            "certify: {} pairs, {} strong, {} newly certified, longest run {} pairs ({} views) at pair {}",
-            estimates.len(),
-            strong.iter().filter(|s| **s).count(),
-            newly,
-            best.0,
-            best.0 + 1,
-            best.1
-        );
-        let mut acc = identity();
-        for index in best.1..best.1 + best.0 {
-            if let Some(est) = estimates[index].as_ref() {
-                acc = compose(est.r, acc);
-                println!(
-                    "  {}->{}: inliers {}/{} (cheirality {:.2}), step {:.2} deg, total {:.2} deg{}",
-                    cameras[index].0,
-                    cameras[index + 1].0,
-                    est.inliers,
-                    est.matches,
-                    est.cheirality,
-                    rotation_angle(est.r),
-                    rotation_angle(acc),
-                    if strong[index] { "" } else { " [certified]" }
-                );
+        // Longest run of corrected (admitted or jointly solved) pairs.
+        let mut best_run = (0usize, 0usize);
+        let mut run_start = 0usize;
+        for index in 0..=corrected.len() {
+            let on = index < corrected.len() && corrected[index].is_some();
+            if on && (index == 0 || corrected[index - 1].is_none()) {
+                run_start = index;
+            }
+            if !on && index > 0 && corrected[index - 1].is_some() {
+                let len = index - run_start;
+                if len > best_run.0 {
+                    best_run = (len, run_start);
+                }
             }
         }
+        // Span is not correctness: a long run can drift. Gate it by a direct
+        // estimate between the run's endpoints (a closure edge), oracle-free.
+        let run_start = best_run.1;
+        let run_end = best_run.1 + best_run.0;
+        if best_run.0 >= 2 {
+            let closure = estimate(run_start, run_end);
+            let mut acc = identity();
+            for index in run_start..run_end {
+                if let Some(r) = corrected[index] {
+                    acc = compose(r, acc);
+                }
+            }
+            match closure {
+                Some(c) => {
+                    let residual = rotation_error(acc, c.r);
+                    println!(
+                        "joint-3view closure: {residual:.2} deg over {} views (gate 8 deg) -> {}",
+                        run_end - run_start + 1,
+                        if residual <= 8.0 { "ACCEPT" } else { "REFUSE" }
+                    );
+                }
+                None => println!("joint-3view closure: no estimate (REFUSE)"),
+            }
+        }
+        println!(
+            "joint-3view: {} pairs, {} strong, {} jointly solved, longest run {} pairs ({} views) at pair {}",
+            estimates.len(),
+            strong.iter().filter(|s| **s).count(),
+            jointly,
+            best_run.0,
+            best_run.0 + 1,
+            best_run.1
+        );
+        // Composition over the run, scored against the oracle when present.
+        let mut acc = identity();
+        let mut oracle_acc = identity();
+        let mut worst = 0.0f64;
+        for index in best_run.1..best_run.1 + best_run.0 {
+            if let Some(r) = corrected[index] {
+                acc = compose(r, acc);
+                let ra = cameras_list[index].1.rotation;
+                let rb = cameras_list[index + 1].1.rotation;
+                let r_or = compose(rb, transpose(ra));
+                oracle_acc = compose(r_or, oracle_acc);
+                if !no_oracle {
+                    let err = rotation_error(acc, oracle_acc);
+                    worst = worst.max(err);
+                    println!(
+                        "  {}->{}: step {:.2} deg, cumulative {:.2} deg vs oracle {:.2} deg{}",
+                        cameras_list[index].0,
+                        cameras_list[index + 1].0,
+                        rotation_angle(r),
+                        rotation_angle(acc),
+                        err,
+                        if strong[index] { "" } else { " [joint]" }
+                    );
+                }
+            }
+        }
+
         return Ok(());
     }
 

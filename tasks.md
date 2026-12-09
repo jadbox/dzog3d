@@ -513,3 +513,10 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   certified where neighbours were not both strong. Drift improved (Q2 13.04 ->
   9.65 deg; film-run 1.78 deg over 9 views). 20-view gap still open: pair
   estimates are bimodal.
+- **Joint 3-view rotor + closure gate (2026-12-09):** weak pair := strong
+  lead x strong skip-2 composition, with a seeding bug fixed (weak pairs were
+  pre-seeded, faking contiguity). Q2: 12 strong, 0 jointly solved, 10-view run,
+  closure 8.37 deg -> REFUSE. Film-run: 6-view run, closure 7.03 deg ->
+  ACCEPT (too short). Weak pairs are clustered, so composition-based joint
+  correction cannot fire; the next step would be true joint estimation of all
+  three rotors.
