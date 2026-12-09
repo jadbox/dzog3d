@@ -102,6 +102,11 @@ fn parse(args: &[String]) -> Result<PlayOptions, String> {
                 index += 1;
                 continue;
             }
+            ("--walk", _) => {
+                options.walk = true;
+                index += 1;
+                continue;
+            }
             ("--extent", _) => {
                 options.extent = true;
                 index += 1;

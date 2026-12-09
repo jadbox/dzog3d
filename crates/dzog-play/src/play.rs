@@ -97,6 +97,10 @@ pub struct PlayOptions {
     /// Print the seed's playable extent and stop: the gate that decides whether
     /// P2 can be asked of this scene at all.
     pub extent: bool,
+    /// Walk the field's own support (B1): the same occupancy the density march
+    /// reads becomes the standing surface. The tour is the gate that look and
+    /// touch are one surface.
+    pub walk: bool,
     pub weapon: usize,
     pub no_armor: bool,
     pub palette: Option<PathBuf>,
@@ -147,6 +151,7 @@ impl Default for PlayOptions {
             first_person: false,
             mission: false,
             extent: false,
+            walk: false,
             weapon: 0,
             no_armor: false,
             palette: None,
@@ -6062,6 +6067,252 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         }
         None => None,
     };
+    // Stage B1: the field's own support is the standing surface. The poses are
+    // computed once from the same occupancy the density march reads, then the
+    // normal record loop renders them (one surface, one hit).
+    let mut walk_poses: Vec<rheo_dzog_render::room::RoomCamera> = Vec::new();
+    let mut walk_roll = 0.0f32;
+    if options.walk {
+        match density_grid.as_ref() {
+            Some((cells, lo, dims, voxel, gain)) => {
+                let cell = std::env::var("RHEO_WALK_CELL")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0.5);
+                walk_roll = std::env::var("RHEO_WALK_ROLL")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0.0);
+                // The floor is the dominant horizontal plane the field
+                // observed below the eye. Both up-hypotheses are voted; the
+                // observer's own height picks between them (a floor below the
+                // camera, never a ceiling above it).
+                let cam = authored.camera.position;
+                // The capture measures its own floor: the bottom-centre dense
+                // depth of a recorded view is a floor point. This settles the
+                // world's up and the capture's eye height together, with no
+                // convention assumed (the two bundles differ).
+                let mut floor_override: Option<(f32, f32)> = None;
+                let mut eye = 1.6f32;
+                if let Some(v) = observed_views
+                    .iter()
+                    .find(|v| v.depth_width > 0 && v.depth_height > 0)
+                {
+                    let fwd = [
+                        v.yaw.sin() * v.pitch.cos(),
+                        v.pitch.sin(),
+                        v.yaw.cos() * v.pitch.cos(),
+                    ];
+                    let right = [v.yaw.cos(), 0.0, -v.yaw.sin()];
+                    let up = [
+                        fwd[1] * right[2] - fwd[2] * right[1],
+                        fwd[2] * right[0] - fwd[0] * right[2],
+                        fwd[0] * right[1] - fwd[1] * right[0],
+                    ];
+                    let aspect = v.width as f32 / v.height.max(1) as f32;
+                    let tan = (0.5 * v.fov_deg.to_radians()).tan();
+                    let mut ys: Vec<f32> = Vec::new();
+                    for iv in 0..8 {
+                        for iu in 0..5 {
+                            let u = 0.40 + 0.05 * iu as f32;
+                            let vv = 0.80 + 0.02 * iv as f32;
+                            let x = ((u * v.depth_width as f32) as usize).min(v.depth_width - 1);
+                            let y = ((vv * v.depth_height as f32) as usize).min(v.depth_height - 1);
+                            let d = v.depth[y * v.depth_width + x];
+                            if !(d.is_finite() && d > 0.2 && d < 80.0) {
+                                continue;
+                            }
+                            let ray = [
+                                fwd[0] + right[0] * (2.0 * u - 1.0) * tan * aspect
+                                    + up[0] * (1.0 - 2.0 * vv) * tan,
+                                fwd[1] + right[1] * (2.0 * u - 1.0) * tan * aspect
+                                    + up[1] * (1.0 - 2.0 * vv) * tan,
+                                fwd[2] + right[2] * (2.0 * u - 1.0) * tan * aspect
+                                    + up[2] * (1.0 - 2.0 * vv) * tan,
+                            ];
+                            let denom = ray[0] * fwd[0] + ray[1] * fwd[1] + ray[2] * fwd[2];
+                            if denom <= 1.0e-4 {
+                                continue;
+                            }
+                            let t = d / denom;
+                            ys.push(v.position[1] + ray[1] * t);
+                        }
+                    }
+                    if !ys.is_empty() {
+                        ys.sort_by(f32::total_cmp);
+                        let floor_y = ys[ys.len() / 2];
+                        let down = if floor_y >= v.position[1] { 1.0 } else { -1.0 };
+                        let measured = (floor_y - v.position[1]).abs();
+                        if (0.3..=2.6).contains(&measured) {
+                            floor_override = Some((floor_y, down));
+                            eye = std::env::var("RHEO_WALK_EYE")
+                                .ok()
+                                .and_then(|x| x.parse().ok())
+                                .unwrap_or(measured);
+                            eprintln!(
+                                "walk: floor from {} depth: y {floor_y:.2}, down {down:+.0}, eye {eye:.2} m",
+                                v.name
+                            );
+                        }
+                    }
+                }
+                if std::env::var("RHEO_WALK_DEBUG").is_ok() {
+                    let mut hs: Vec<(f32, f32)> = authored
+                        .panels
+                        .iter()
+                        .filter(|p| (p.max[1] - p.min[1]) < 0.3)
+                        .map(|p| {
+                            (
+                                (p.max[0] - p.min[0]) * (p.max[2] - p.min[2]),
+                                0.5 * (p.min[1] + p.max[1]),
+                            )
+                        })
+                        .collect();
+                    hs.sort_by(|a, b| b.0.total_cmp(&a.0));
+                    eprintln!("walk: camera Y {:.2} room {:?}..{:?}", cam[1], authored.room_min, authored.room_max);
+                    for (area, y) in hs.iter().take(6) {
+                        eprintln!("walk: seed panel area {area:.1} y {y:.2}");
+                    }
+                }
+                let envelope: Vec<[f32; 3]> =
+                    observed_views.iter().map(|v| v.position).collect();
+                // The seed proposes floor planes; the field chooses which one
+                // it actually observed as a walkable surface. A ledge and the
+                // ground are both horizontal panels; only the field's coverage
+                // says which one carries a body.
+                let mut candidates: Vec<(f32, f32)> = Vec::new();
+                if let Some((y, _)) = floor_override {
+                    candidates.push((y, 1.0e6));
+                }
+                for panel in &authored.panels {
+                    if (panel.max[1] - panel.min[1]) >= 0.3 {
+                        continue;
+                    }
+                    let area = (panel.max[0] - panel.min[0]) * (panel.max[2] - panel.min[2]);
+                    if area < 1.0 {
+                        continue;
+                    }
+                    let y = 0.5 * (panel.min[1] + panel.max[1]);
+                    let dy = (y - cam[1]).abs();
+                    if (0.3..=2.3).contains(&dy) {
+                        if let Some(existing) =
+                            candidates.iter_mut().find(|(c, _)| (*c - y).abs() < 0.15)
+                        {
+                            existing.1 = existing.1.max(area);
+                        } else {
+                            candidates.push((y, area));
+                        }
+                    }
+                }
+                candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let mut best: Option<(f32, crate::nav::FieldSupport, f32, f32)> = None;
+                for (y, area) in &candidates {
+                    let down = if *y >= cam[1] { 1.0 } else { -1.0 };
+                    let support = crate::nav::field_support(
+                        cells, *dims, *lo, *voxel, *gain, cam[1], cell, Some((*y, down)),
+                    );
+                    let ground_n = support.ground.iter().filter(|g| g.is_some()).count();
+                    let score = area * ground_n as f32;
+                    eprintln!(
+                        "walk: candidate floor {y:.2} down {down:+.0} seed area {area:.0} field ground {ground_n} score {score:.0}"
+                    );
+                    if best.as_ref().map_or(true, |(b, _, _, _)| score > *b) {
+                        best = Some((score, support, *y, down));
+                    }
+                }
+                let (mut support, floor_y, down_y) = match best {
+                    Some((_, support, y, down)) => (support, y, down),
+                    None => {
+                        eprintln!("walk: no candidate floor");
+                        (crate::nav::field_support(
+                            cells, *dims, *lo, *voxel, *gain, cam[1], cell, None,
+                        ), 0.0, 1.0)
+                    }
+                };
+                if envelope.len() >= 2 {
+                    support.fill_floor(floor_y, &envelope, 5.0);
+                    support.restrict_to_path(&envelope, 5.0);
+                }
+                support.floor_y = floor_y;
+                support.down_y = down_y;
+                eprintln!(
+                    "walk: dims {:?} lo {:?} voxel {:.3} gain {:.2} cell {:.2} floor {:.2} down {:+.0}",
+                    dims, lo, voxel, gain, cell, support.floor_y, support.down_y
+                );
+                if std::env::var("RHEO_WALK_DEBUG").is_ok() {
+                    let hs: Vec<f32> = support.ground.iter().flatten().copied().collect();
+                    if let (Some(lo_y), Some(hi_y)) = (
+                        hs.iter().copied().reduce(f32::min),
+                        hs.iter().copied().reduce(f32::max),
+                    ) {
+                        eprintln!("walk map: ground Y {lo_y:.2}..{hi_y:.2}");
+                    }
+                    for iz in 0..support.height {
+                        let row: String = (0..support.width)
+                            .map(|ix| {
+                                let i = iz * support.width + ix;
+                                match support.ground[i] {
+                                    None => '.',
+                                    Some(_) if support.walkable[i] => '#',
+                                    Some(_) => '+',
+                                }
+                            })
+                            .collect();
+                        eprintln!("walk map {row}");
+                    }
+                }
+                match crate::nav::field_walk(&support, authored.camera.position) {
+                    Some(walk) => {
+                        let n = walk.path.len();
+                        for i in 0..n {
+                            let p = walk.path[i];
+                            let q = walk.path[(i + 1).min(n - 1)];
+                            let yaw = (q[0] - p[0]).atan2(q[2] - p[2]);
+                            let yaw = if i + 1 < n {
+                                yaw
+                            } else {
+                                walk_poses.last().map_or(yaw, |c: &rheo_dzog_render::room::RoomCamera| c.yaw)
+                            };
+                            // Eye is above the floor along the up direction
+                            // (down_y = +1 means the floor is at larger Y).
+                            let eye_y = p[1] - support.down_y * eye;
+                            walk_poses.push(rheo_dzog_render::room::RoomCamera {
+                                position: [p[0], eye_y, p[2]],
+                                yaw,
+                                pitch: 0.0,
+                                fov_deg: 62.0,
+                            });
+                        }
+                        eprintln!(
+                            "walk: support {} cells, walkable {}, path {:.1} m, max step {:.2} m, min clearance {:.2} m, apertures {}, reached {}",
+                            walk.support_cells, walk.walkable_cells, walk.length_m,
+                            walk.max_step, walk.min_clearance, walk.apertures, walk.reached
+                        );
+                        if let Ok(path) = std::env::var("RHEO_WALK_POSES") {
+                            let values: Vec<serde_json::Value> = walk_poses
+                                .iter()
+                                .map(|c| {
+                                    serde_json::json!({
+                                        "position": c.position,
+                                        "yaw": c.yaw,
+                                        "pitch": c.pitch,
+                                        "roll": walk_roll,
+                                        "fov_deg": c.fov_deg
+                                    })
+                                })
+                                .collect();
+                            let _ = std::fs::write(
+                                path,
+                                serde_json::to_string_pretty(&values).unwrap_or_default(),
+                            );
+                        }
+                    }
+                    None => eprintln!("walk: no walkable support found"),
+                }
+            }
+            None => eprintln!("walk: needs a density grid section"),
+        }
+    }
     if density_carrier.is_some() {
         eprintln!("density carrier: perspective march active (RHEO_DENSITY_FILE)");
     }
@@ -6223,7 +6474,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     // A pose may carry its own exposure: the camera's exposure is part of the
     // observation (a capture's auto-exposure), not the scene's light. The
     // evaluation fits it per pose; the player leaves it to the seed by default.
-    let (still_poses, still_exposures, still_rolls): (Vec<rheo_dzog_render::room::RoomCamera>, Vec<Option<f32>>, Vec<f32>) = options
+    let (mut still_poses, mut still_exposures, mut still_rolls): (Vec<rheo_dzog_render::room::RoomCamera>, Vec<Option<f32>>, Vec<f32>) = options
         .poses
         .as_ref()
         .map(|path| {
@@ -6254,6 +6505,11 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             (poses, exposures, rolls)
         })
         .unwrap_or_default();
+    if !walk_poses.is_empty() {
+        still_rolls = vec![walk_roll; walk_poses.len()];
+        still_exposures = vec![None; walk_poses.len()];
+        still_poses = walk_poses;
+    }
     let mut actor = options.session.then(|| SessionActor::spawn(authored));
     // A body the world names an item is a support to take, at its own position.
     let supports: Vec<[f32; 3]> = bodies

@@ -792,8 +792,649 @@ pub fn plan(
     path
 }
 
+/// The walking support read from the *field itself*: the same occupancy
+/// cells the density march samples. This is the one-support law for look and
+/// touch — a second panel set would put the body on a different surface than
+/// the eye (ledger 9.39 measured exactly that split).
+///
+/// Reconstruction worlds are Y-down: the floor is the first occupied cell
+/// scanning from +Y (the world's bottom) toward -Y (up), and the standing
+/// surface is that cell's top (the smaller-Y face). A column is walkable when
+/// it has body-height headroom above the surface and its height does not jump
+/// more than one step from its neighbours.
+#[derive(Clone, Debug)]
+pub struct FieldSupport {
+    pub min_x: f32,
+    pub min_z: f32,
+    pub cell: f32,
+    pub width: usize,
+    pub height: usize,
+    /// Standing surface height (world Y) per cell; `None` = no floor.
+    pub ground: Vec<Option<f32>>,
+    /// Eroded by one cell so a body of `radius` fits.
+    pub walkable: Vec<bool>,
+    /// The voted floor plane and the direction that reads as down (+1 = +Y).
+    pub floor_y: f32,
+    pub down_y: f32,
+}
+
+impl FieldSupport {
+    pub fn at(&self, ix: usize, iz: usize) -> Option<f32> {
+        self.ground[iz * self.width + ix]
+    }
+
+    pub fn walkable_at(&self, x: f32, z: f32) -> bool {
+        let ix = ((x - self.min_x) / self.cell).floor();
+        let iz = ((z - self.min_z) / self.cell).floor();
+        if ix < 0.0 || iz < 0.0 || ix >= self.width as f32 || iz >= self.height as f32 {
+            return false;
+        }
+        self.walkable[iz as usize * self.width + ix as usize]
+    }
+
+    /// Walk only where the capture walked (plus a margin): the grid's
+    /// bounding box includes reconstruction tails, and a path into them is
+    /// free space with no observed world in it.
+    pub fn restrict_to_path(&mut self, cameras: &[[f32; 3]], radius: f32) {
+        if cameras.is_empty() {
+            return;
+        }
+        let r2 = radius * radius;
+        for iz in 0..self.height {
+            for ix in 0..self.width {
+                let index = iz * self.width + ix;
+                if !self.walkable[index] {
+                    continue;
+                }
+                let x = self.min_x + (ix as f32 + 0.5) * self.cell;
+                let z = self.min_z + (iz as f32 + 0.5) * self.cell;
+                let near = cameras.iter().any(|c| {
+                    (x - c[0]).powi(2) + (z - c[2]).powi(2) <= r2
+                });
+                if !near {
+                    self.walkable[index] = false;
+                }
+            }
+        }
+    }
+
+    /// A floor is a continuous relation, not a sample: where the field has a
+    /// hole, the plane still carries the body inside the observed envelope.
+    /// Cells keep their headroom verdict (a wall is not filled).
+    pub fn fill_floor(&mut self, floor_y: f32, cameras: &[[f32; 3]], radius: f32) {
+        if cameras.is_empty() {
+            return;
+        }
+        let r2 = radius * radius;
+        for iz in 0..self.height {
+            for ix in 0..self.width {
+                let x = self.min_x + (ix as f32 + 0.5) * self.cell;
+                let z = self.min_z + (iz as f32 + 0.5) * self.cell;
+                let near = cameras
+                    .iter()
+                    .any(|c| (x - c[0]).powi(2) + (z - c[2]).powi(2) <= r2);
+                if near {
+                    let index = iz * self.width + ix;
+                    if self.ground[index].is_none() {
+                        self.ground[index] = Some(floor_y);
+                    }
+                }
+            }
+        }
+        self.floor_y = floor_y;
+        self.recompute_walkable();
+    }
+
+    fn recompute_walkable(&mut self) {
+        let (w, h) = (self.width, self.height);
+        let mut walkable = vec![false; w * h];
+        for iz in 0..h {
+            for ix in 0..w {
+                if self.ground[iz * w + ix].is_none() {
+                    continue;
+                }
+                let mut ok = true;
+                for (dx, dz) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
+                    let nx = ix as i32 + dx;
+                    let nz = iz as i32 + dz;
+                    if nx < 0
+                        || nz < 0
+                        || nx >= w as i32
+                        || nz >= h as i32
+                        || self.ground[nz as usize * w + nx as usize].is_none()
+                    {
+                        ok = false;
+                        break;
+                    }
+                }
+                walkable[iz * w + ix] = ok;
+            }
+        }
+        let solid = walkable.clone();
+        for iz in 0..h {
+            for ix in 0..w {
+                if !solid[iz * w + ix] {
+                    continue;
+                }
+                for (dx, dz) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
+                    let nx = ix as i32 + dx;
+                    let nz = iz as i32 + dz;
+                    if nx < 0
+                        || nz < 0
+                        || nx >= w as i32
+                        || nz >= h as i32
+                        || !solid[nz as usize * w + nx as usize]
+                    {
+                        walkable[iz * w + ix] = false;
+                        break;
+                    }
+                }
+            }
+        }
+        self.walkable = walkable;
+    }
+
+    pub fn extent(&self) -> ([f32; 3], [f32; 3]) {
+        (
+            [self.min_x, 0.0, self.min_z],
+            [
+                self.min_x + self.width as f32 * self.cell,
+                0.0,
+                self.min_z + self.height as f32 * self.cell,
+            ],
+        )
+    }
+}
+
+/// Build the walking support from a DDENS cell array (`x`-fastest, then `y`,
+/// then `z`; each cell is `[r,g,b,mu]` with `occ = mu * voxel`).
+pub fn field_support(
+    cells: &[f32],
+    dims: [u32; 3],
+    lo: [f32; 3],
+    voxel: f32,
+    gain: f32,
+    observer_y: f32,
+    cell: f32,
+    floor_override: Option<(f32, f32)>,
+) -> FieldSupport {
+    let (nx, ny, nz) = (dims[0] as usize, dims[1] as usize, dims[2] as usize);
+    let thresh = if gain < 0.0 { -gain } else { 0.5 };
+    let width = ((nx as f32 * voxel) / cell).floor() as usize + 1;
+    let height = ((nz as f32 * voxel) / cell).floor() as usize + 1;
+    let occ = |ix: usize, iy: usize, iz: usize| -> f32 {
+        cells[((iz * ny + iy) * nx + ix) * 4 + 3] * voxel
+    };
+    let foot = (cell / voxel).round().max(1.0) as i32;
+    let stride = (foot / 4).max(1) as i32;
+    // One candidate set per support cell: the faces of every occupied run in
+    // the footprint's column. The floor is then a *vote* for the dominant
+    // horizontal plane below the observer, not a scan from an arbitrary end
+    // (a sparse field's first blob is as often a wall or a ceiling).
+    let mut candidates: Vec<Vec<f32>> = vec![Vec::new(); width * height];
+    for iz in 0..height {
+        let z = lo[2] + (iz as f32 + 0.5) * cell;
+        let gz = ((z - lo[2]) / voxel).floor() as i32;
+        for ix in 0..width {
+            let x = lo[0] + (ix as f32 + 0.5) * cell;
+            let gx = ((x - lo[0]) / voxel).floor() as i32;
+            if gx < 0 || gz < 0 || gx >= nx as i32 || gz >= nz as i32 {
+                continue;
+            }
+            let mut profile = vec![0.0f32; ny];
+            for dy in -foot / 2..=foot / 2 {
+                for dx in -foot / 2..=foot / 2 {
+                    let sx = gx + dx;
+                    let sz = gz + dy;
+                    if sx < 0 || sx >= nx as i32 || sz < 0 || sz >= nz as i32 {
+                        continue;
+                    }
+                    for y in (0..ny).step_by(stride as usize) {
+                        let v = occ(sx as usize, y, sz as usize);
+                        if v > profile[y] {
+                            profile[y] = v;
+                        }
+                    }
+                }
+            }
+            let mut iy = 0;
+            while iy < ny {
+                if profile[iy] <= thresh {
+                    iy += 1;
+                    continue;
+                }
+                let start = iy;
+                let mut end = iy;
+                let mut gap = 0;
+                while iy < ny {
+                    if profile[iy] > thresh {
+                        end = iy;
+                        gap = 0;
+                    } else if gap < 2 {
+                        gap += 1;
+                    } else {
+                        break;
+                    }
+                    iy += 1;
+                }
+                // Both faces of the run are candidate planes; the vote decides
+                // which side is the floor.
+                candidates[iz * width + ix].push(lo[1] + start as f32 * voxel);
+                candidates[iz * width + ix].push(lo[1] + (end + 1) as f32 * voxel);
+            }
+        }
+    }
+    let mut best: Option<(f32, FieldSupport)> = None;
+    let hypotheses: Vec<f32> = match floor_override {
+        Some((_, down)) => vec![down],
+        None => vec![1.0, -1.0],
+    };
+    for down in hypotheses {
+        // Nearest substantial plane below the eye. A lower level or a pit is
+        // not the floor the observer stands on; the ceiling is above, so it is
+        // outside the depth band. Coverage is per cell, so a run's two faces
+        // cannot double-count one observation.
+        let mut bins: std::collections::BTreeMap<i32, usize> = std::collections::BTreeMap::new();
+        let bin = |h: f32| (h * 4.0).round() as i32;
+        let mut with_candidate = 0usize;
+        for list in &candidates {
+            if list.is_empty() {
+                continue;
+            }
+            with_candidate += 1;
+            let mut seen: Vec<i32> = Vec::new();
+            for &h in list {
+                let depth = (h - observer_y) * down;
+                if (0.35..=2.2).contains(&depth) {
+                    let b = bin(h);
+                    if !seen.contains(&b) {
+                        seen.push(b);
+                    }
+                }
+            }
+            for b in seen {
+                *bins.entry(b).or_default() += 1;
+            }
+        }
+        if bins.is_empty() && floor_override.is_none() {
+            continue;
+        }
+        let need = (with_candidate / 8).max(12);
+        // Smallest depth first: the nearest plane the observer can stand on.
+        let mut ordered: Vec<(f32, i32, usize)> = bins
+            .iter()
+            .map(|(&b, &c)| ((b as f32 / 4.0 - observer_y) * down, b, c))
+            .collect();
+        ordered.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mode = if let Some((fy, _)) = floor_override {
+            fy
+        } else {
+            let Some((_, peak, _)) = ordered.iter().copied().find(|(_, _, c)| *c >= need)
+            else {
+                continue;
+            };
+            peak as f32 / 4.0
+        };
+        let mut ground = vec![None; width * height];
+        let head_start = (0.25 / voxel).ceil() as i32;
+        let head_end = (BODY_HEIGHT / voxel).ceil() as i32;
+        let mode_iy = ((mode - lo[1]) / voxel).round() as i32;
+        for iz in 0..height {
+            let z = lo[2] + (iz as f32 + 0.5) * cell;
+            let gz = ((z - lo[2]) / voxel).floor() as i32;
+            for ix in 0..width {
+                let index = iz * width + ix;
+                if candidates[index].is_empty() {
+                    continue;
+                }
+                let nearest = candidates[index]
+                    .iter()
+                    .map(|h| (*h - mode).abs())
+                    .fold(f32::INFINITY, f32::min);
+                if nearest > 0.35 {
+                    continue;
+                }
+                let x = lo[0] + (ix as f32 + 0.5) * cell;
+                let gx = ((x - lo[0]) / voxel).floor() as i32;
+                if gx < 0 || gx >= nx as i32 {
+                    continue;
+                }
+                let mut occupied = 0;
+                let mut samples = 0;
+                for dy in -foot / 2..=foot / 2 {
+                    for dx in -foot / 2..=foot / 2 {
+                        let sx = gx + dx;
+                        let sz = gz + dy;
+                        if sx < 0 || sx >= nx as i32 || sz < 0 || sz >= nz as i32 {
+                            continue;
+                        }
+                        for k in (head_start..=head_end).step_by(stride as usize) {
+                            // Headroom is toward the up side: opposite the
+                            // direction that reads as down.
+                            let iy = mode_iy - (down * k as f32) as i32;
+                            if iy < 0 || iy >= ny as i32 {
+                                continue;
+                            }
+                            samples += 1;
+                            if occ(sx as usize, iy as usize, sz as usize) > thresh {
+                                occupied += 1;
+                            }
+                        }
+                    }
+                }
+                if samples > 0 && occupied * 5 > samples {
+                    continue;
+                }
+                ground[index] = Some(mode);
+            }
+        }
+        let mut walkable = vec![false; width * height];
+        for iz in 0..height {
+            for ix in 0..width {
+                if ground[iz * width + ix].is_none() {
+                    continue;
+                }
+                let mut ok = true;
+                for (dx, dz) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
+                    let nx2 = ix as i32 + dx;
+                    let nz2 = iz as i32 + dz;
+                    if nx2 < 0
+                        || nz2 < 0
+                        || nx2 >= width as i32
+                        || nz2 >= height as i32
+                        || ground[nz2 as usize * width + nx2 as usize].is_none()
+                    {
+                        ok = false;
+                        break;
+                    }
+                }
+                walkable[iz * width + ix] = ok;
+            }
+        }
+        let solid = walkable.clone();
+        for iz in 0..height {
+            for ix in 0..width {
+                if !solid[iz * width + ix] {
+                    continue;
+                }
+                for (dx, dz) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
+                    let nx2 = ix as i32 + dx;
+                    let nz2 = iz as i32 + dz;
+                    if nx2 < 0
+                        || nz2 < 0
+                        || nx2 >= width as i32
+                        || nz2 >= height as i32
+                        || !solid[nz2 as usize * width + nx2 as usize]
+                    {
+                        walkable[iz * width + ix] = false;
+                        break;
+                    }
+                }
+            }
+        }
+        let walk_n = walkable.iter().filter(|w| **w).count();
+        let score = walk_n as f32;
+        let support = FieldSupport {
+            min_x: lo[0],
+            min_z: lo[2],
+            cell,
+            width,
+            height,
+            ground,
+            walkable,
+            floor_y: mode,
+            down_y: down,
+        };
+        if best.as_ref().map_or(true, |(s, _)| score > *s) {
+            best = Some((score, support));
+        }
+    }
+    best.map(|(_, s)| s).unwrap_or(FieldSupport {
+        min_x: lo[0],
+        min_z: lo[2],
+        cell,
+        width,
+        height,
+        ground: vec![None; width * height],
+        walkable: vec![false; width * height],
+        floor_y: 0.0,
+        down_y: 1.0,
+    })
+}
+
+/// One kinematic body path over a `FieldSupport`: nearest walkable cell to the
+/// seed, BFS to the farthest reachable cell, then back. Cells are 4-connected
+/// when the rise is within `STEP_HEIGHT`; the gate reports the measured
+/// clearance, the largest step and the narrow passages (apertures).
+pub struct FieldWalk {
+    /// Ground points (x, standing surface, z), start → goal → start.
+    pub path: Vec<[f32; 3]>,
+    pub length_m: f32,
+    pub max_step: f32,
+    pub min_clearance: f32,
+    pub apertures: u32,
+    pub reached: bool,
+    pub support_cells: usize,
+    pub walkable_cells: usize,
+}
+
+pub fn field_walk(support: &FieldSupport, seed: [f32; 3]) -> Option<FieldWalk> {
+    let (w, h) = (support.width, support.height);
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let nearest = |x: f32, z: f32| -> Option<usize> {
+        let sx = ((x - support.min_x) / support.cell).round().clamp(0.0, (w - 1) as f32) as i32;
+        let sz = ((z - support.min_z) / support.cell).round().clamp(0.0, (h - 1) as f32) as i32;
+        let mut best: Option<(usize, i32)> = None;
+        for r in 0..(w.max(h) as i32) {
+            for dz in -r..=r {
+                for dx in -r..=r {
+                    if dx.abs() != r && dz.abs() != r {
+                        continue;
+                    }
+                    let ix = sx + dx;
+                    let iz = sz + dz;
+                    if ix < 0 || iz < 0 || ix >= w as i32 || iz >= h as i32 {
+                        continue;
+                    }
+                    let index = iz as usize * w + ix as usize;
+                    if support.walkable[index] {
+                        let d = dx * dx + dz * dz;
+                        if best.map_or(true, |(_, bd)| d < bd) {
+                            best = Some((index, d));
+                        }
+                    }
+                }
+            }
+            if best.is_some() {
+                break;
+            }
+        }
+        best.map(|(i, _)| i)
+    };
+    let start = nearest(seed[0], seed[2])?;
+    // BFS over walkable cells with a step limit.
+    let n = w * h;
+    let mut dist = vec![u32::MAX; n];
+    let mut prev = vec![usize::MAX; n];
+    let mut queue = std::collections::VecDeque::new();
+    dist[start] = 0;
+    queue.push_back(start);
+    while let Some(cur) = queue.pop_front() {
+        let ix = (cur % w) as i32;
+        let iz = (cur / w) as i32;
+        let cy = support.ground[cur].unwrap_or(0.0);
+        for (dx, dz) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
+            let nx = ix + dx;
+            let nz = iz + dz;
+            if nx < 0 || nz < 0 || nx >= w as i32 || nz >= h as i32 {
+                continue;
+            }
+            let next = nz as usize * w + nx as usize;
+            if !support.walkable[next] {
+                continue;
+            }
+            let ny = support.ground[next].unwrap_or(0.0);
+            if (ny - cy).abs() > STEP_HEIGHT {
+                continue;
+            }
+            if dist[next] == u32::MAX {
+                dist[next] = dist[cur] + 1;
+                prev[next] = cur;
+                queue.push_back(next);
+            }
+        }
+    }
+    // Clearance to the nearest non-walkable cell (multi-source BFS).
+    let mut clear = vec![u32::MAX; n];
+    let mut q = std::collections::VecDeque::new();
+    for i in 0..n {
+        if !support.walkable[i] {
+            clear[i] = 0;
+            q.push_back(i);
+        }
+    }
+    while let Some(cur) = q.pop_front() {
+        let ix = (cur % w) as i32;
+        let iz = (cur / w) as i32;
+        for (dx, dz) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
+            let nx = ix + dx;
+            let nz = iz + dz;
+            if nx < 0 || nz < 0 || nx >= w as i32 || nz >= h as i32 {
+                continue;
+            }
+            let next = nz as usize * w + nx as usize;
+            if clear[next] == u32::MAX {
+                clear[next] = clear[cur] + 1;
+                q.push_back(next);
+            }
+        }
+    }
+    // The goal is the farthest cell with room for a body: an envelope edge is
+    // "walkable" but the tour would stare into the last wall.
+    let goal = (0..n)
+        .filter(|&i| dist[i] != u32::MAX && clear[i] >= 2)
+        .max_by_key(|&i| dist[i])
+        .or_else(|| {
+            (0..n)
+                .filter(|&i| dist[i] != u32::MAX)
+                .max_by_key(|&i| dist[i])
+        })?;
+    let mut path = Vec::new();
+    let mut cur = goal;
+    while cur != usize::MAX {
+        let ix = cur % w;
+        let iz = cur / w;
+        if let Some(y) = support.ground[cur] {
+            path.push([
+                support.min_x + (ix as f32 + 0.5) * support.cell,
+                y,
+                support.min_z + (iz as f32 + 0.5) * support.cell,
+            ]);
+        }
+        cur = prev[cur];
+    }
+    path.reverse();
+    let outbound = path.len();
+    // Return leg: the same cells in reverse (a closed tour).
+    for i in (0..outbound.saturating_sub(1)).rev() {
+        path.push(path[i]);
+    }
+    let mut max_step: f32 = 0.0;
+    let mut min_clear = f32::INFINITY;
+    let mut apertures = 0u32;
+    let mut in_narrow = false;
+    for (i, point) in path.iter().enumerate() {
+        let ix = ((point[0] - support.min_x) / support.cell)
+            .floor()
+            .clamp(0.0, (w - 1) as f32) as usize;
+        let iz = ((point[2] - support.min_z) / support.cell)
+            .floor()
+            .clamp(0.0, (h - 1) as f32) as usize;
+        let c = clear[iz * w + ix] as f32 * support.cell;
+        if c > 0.0 && c < min_clear {
+            min_clear = c;
+        }
+        let narrow = c <= 1.0;
+        if narrow && !in_narrow {
+            apertures += 1;
+        }
+        in_narrow = narrow;
+        if i > 0 && i < outbound {
+            max_step = max_step.max((point[1] - path[i - 1][1]).abs());
+        }
+    }
+    if !min_clear.is_finite() {
+        min_clear = 0.0;
+    }
+    let mut length = 0.0;
+    for pair in path.windows(2) {
+        length += (pair[0][0] - pair[1][0]).hypot(pair[0][2] - pair[1][2]);
+    }
+    let support_cells = support.ground.iter().filter(|g| g.is_some()).count();
+    let walkable_cells = support.walkable.iter().filter(|w| **w).count();
+    Some(FieldWalk {
+        path,
+        length_m: length,
+        max_step,
+        min_clearance: min_clear,
+        apertures,
+        reached: dist[goal] != u32::MAX && goal != start,
+        support_cells,
+        walkable_cells,
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// The support is the field's own occupancy at the measured floor plane,
+    /// not a second panel set. A wall column is rejected by headroom; the
+    /// floor cells survive and erode by the body radius.
+    #[test]
+    fn field_support_reads_the_floor_plane_and_rejects_walls() {
+        let (nx, ny, nz) = (8usize, 10usize, 8usize);
+        let mut cells = vec![0.0f32; nx * ny * nz * 4];
+        let set = |cells: &mut [f32], ix: usize, iy: usize, iz: usize, mu: f32| {
+            cells[((iz * ny + iy) * nx + ix) * 4 + 3] = mu;
+        };
+        for iz in 0..nz {
+            for ix in 0..nx {
+                // Y-down: the floor is the run at iy = 5 (world Y 5.0).
+                set(&mut cells, ix, 5, iz, 1.0);
+                set(&mut cells, ix, 6, iz, 1.0);
+            }
+        }
+        for iy in 0..ny {
+            // A wall column: solid at every height, x = 4.
+            set(&mut cells, 4, iy, 4, 1.0);
+        }
+        let support = field_support(
+            &cells,
+            [nx as u32, ny as u32, nz as u32],
+            [0.0, 0.0, 0.0],
+            1.0,
+            -0.5,
+            1.0,
+            1.0,
+            Some((5.0, 1.0)),
+        );
+        assert_eq!(support.floor_y, 5.0);
+        assert_eq!(support.down_y, 1.0);
+        let wall = 4 * support.width + 4;
+        assert!(support.ground[wall].is_none(), "wall column is not floor");
+        assert!(
+            support.walkable.iter().any(|w| *w),
+            "open floor cells are walkable"
+        );
+        assert!(
+            !support.walkable[wall],
+            "the wall is not walkable"
+        );
+    }
+
     use super::*;
     use rheo_dzog_render::room::{Panel, PanelKind};
 

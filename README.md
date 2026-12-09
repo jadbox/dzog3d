@@ -146,6 +146,21 @@ cargo run -p dzog-play --profile fast --bin rheo-play -- \
   --bundle out/filmrun.lvl --play --frames 120 --record-video out/filmrun_walk.mp4
 ```
 
+The field's own support is also the walking surface (`--walk`): the seed's
+horizontal planes propose floor heights, the density section chooses the one
+it observed, and the plane is filled across the recorded camera envelope. A
+kinematic body tours it and the gate line reports path length, clearance,
+apertures and return:
+
+```bash
+cargo run -p dzog-play --profile fast --bin rheo-play -- \
+  --bundle out/filmrun.lvl --play --walk --frames 240
+```
+
+The champion recipe travels with the bundle: `scripts/recipe_provenance.py
+record` writes the stage commands, environment and per-stage SHA-256 beside
+the packed file; `rebuild --check` replays it and compares the digest.
+
 Requirements: `ffmpeg` + `colmap` on PATH (SfM). The optional dense path
 uses DepthPro2 (`~/.venvs/depthpro/bin/python`, torch CUDA; research-only
 weights — scaffolding for the field, not a shipped dependency). The
