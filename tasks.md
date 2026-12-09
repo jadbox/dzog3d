@@ -488,3 +488,9 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   (41.14 -> 41.15) - both seeds converge to the same surface because the
   witness depth ramp (480-wide) is the limiter, not the seed side. Opt-in
   (`RHEO_SCAN_SEED=1`). Next bench lever: 960-wide depth in the bundle.
+- **COLMAP retirement plan + first stage (2026-12-09):**
+  `docs/brainstorming/2026-12-09-retire-colmap.md`. Stage 1 exporter
+  (`motor_chain --write-evidence`) landed and correctly refuses partial chains;
+  Q2's native chain fragments (33 segments / 40 views, depth gauge p50 92.7x),
+  so no native evidence yet. Falsified: 960-wide depth for the bench (no gain).
+  New tool: `rheo bundle set` (single-section replace, 2.2 s).

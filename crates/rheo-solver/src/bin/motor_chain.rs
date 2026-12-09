@@ -106,6 +106,7 @@ fn main() -> Result<(), String> {
     let mut calibrate = false;
     let mut no_oracle = false;
     let mut hfov_deg = 90.0f64;
+    let mut write_evidence: Option<String> = None;
     let mut close_loop = false;
     let mut closure_factor = 4usize;
     let mut depth_dir: Option<PathBuf> = None;
@@ -121,6 +122,7 @@ fn main() -> Result<(), String> {
             "--calibrate" => calibrate = true,
             "--no-oracle" => no_oracle = true,
             "--hfov" => hfov_deg = args.next().ok_or("--hfov DEG")?.parse().map_err(|e| format!("{e}"))?,
+            "--write-evidence" => write_evidence = Some(args.next().ok_or("--write-evidence PATH")?),
             "--depth-dir" => depth_dir = Some(PathBuf::from(args.next().ok_or("--depth-dir DIR")?)),
             "--close" => close_loop = true,
             "--closure-factor" => closure_factor = args.next().ok_or("--closure-factor N")?.parse().map_err(|e| format!("{e}"))?,
@@ -251,6 +253,20 @@ fn main() -> Result<(), String> {
         fx
     );
 
+    // Build the frame list first: the evidence export needs the camera names.
+    let cameras_list: Vec<(String, Oracle)> = cameras
+        .iter()
+        .map(|(name, oracle)| {
+            (
+                name.clone(),
+                Oracle { rotation: oracle.rotation, center: oracle.center },
+            )
+        })
+        .collect();
+    let full_width = image::image_dimensions(work.join("frames").join(&cameras[0].0))
+        .map(|(w, _)| w as f64)
+        .unwrap_or(width as f64);
+    let scale_used = width as f64 / full_width.max(1.0);
     let mut frames: Vec<(String, Vec<u8>)> = Vec::new();
     let mut frame_size = (0usize, 0usize);
     for (name, _) in &cameras[..count] {
@@ -281,6 +297,7 @@ fn main() -> Result<(), String> {
     let mut depth_cache: Vec<Option<Depth>> = (0..count).map(|_| None).collect();
     let mut t_cum = [0.0f64; 3];
     let mut est_abs: Vec<Mat3> = vec![identity()];
+    let mut est_t: Vec<[f64; 3]> = vec![[0.0; 3]];
     let mut oracle_abs: Vec<Mat3> = vec![identity()];
     let mut scale_ratios: Vec<f64> = Vec::new();
     let mut position_errors: Vec<f64> = Vec::new();
@@ -378,6 +395,7 @@ fn main() -> Result<(), String> {
             let (r, _, step, base) = estimate.as_ref().unwrap();
             est_cum = compose(*r, est_cum);
             est_abs.push(est_cum);
+            est_t.push(t_cum);
             segment.views += 1;
             segment.cumulative_error_deg = rotation_error(est_cum, oracle_cum);
             admitted += 1;
@@ -674,6 +692,93 @@ fn main() -> Result<(), String> {
             "calibrated metric gauge: {calibrated:.3} (depth gauge {depth_gauge:.3} / robust centre {median:.3}, core {}) -> metric_gauge.json",
             core.len()
         );
+    }
+    if let Some(path) = write_evidence.as_ref() {
+        if segments.len() != 1 {
+            eprintln!(
+                "write-evidence: chain has {} segments; refusing to export a partial world (pick a contiguous span)",
+                segments.len()
+            );
+        } else {
+            // Evidence from the native chain: world = the first camera's frame.
+            // R_cum maps world -> camera_i; centre = -R_cum^T t_cum.
+            let quaternion = |m: Mat3| -> [f64; 4] {
+                let trace = m[0][0] + m[1][1] + m[2][2];
+                if trace > 0.0 {
+                    let s = (trace + 1.0).sqrt() * 2.0;
+                    [
+                        0.25 * s,
+                        (m[2][1] - m[1][2]) / s,
+                        (m[0][2] - m[2][0]) / s,
+                        (m[1][0] - m[0][1]) / s,
+                    ]
+                } else if m[0][0] > m[1][1] && m[0][0] > m[2][2] {
+                    let s = (1.0 + m[0][0] - m[1][1] - m[2][2]).sqrt() * 2.0;
+                    [
+                        (m[2][1] - m[1][2]) / s,
+                        0.25 * s,
+                        (m[0][1] + m[1][0]) / s,
+                        (m[0][2] + m[2][0]) / s,
+                    ]
+                } else if m[1][1] > m[2][2] {
+                    let s = (1.0 + m[1][1] - m[0][0] - m[2][2]).sqrt() * 2.0;
+                    [
+                        (m[0][2] - m[2][0]) / s,
+                        (m[0][1] + m[1][0]) / s,
+                        0.25 * s,
+                        (m[1][2] + m[2][1]) / s,
+                    ]
+                } else {
+                    let s = (1.0 + m[2][2] - m[0][0] - m[1][1]).sqrt() * 2.0;
+                    [
+                        (m[1][0] - m[0][1]) / s,
+                        (m[0][2] + m[2][0]) / s,
+                        (m[1][2] + m[2][1]) / s,
+                        0.25 * s,
+                    ]
+                }
+            };
+            let mut cameras = Vec::new();
+            for (index, (name, _)) in cameras_list.iter().enumerate().take(est_abs.len()) {
+                let r = est_abs[index];
+                let rt = transpose(r);
+                let t = est_t[index];
+                let centre = {
+                    let c = mul_vec(rt, t);
+                    [-c[0], -c[1], -c[2]]
+                };
+                cameras.push(serde_json::json!({
+                    "name": name,
+                    "split": "fit",
+                    "center": centre,
+                    "quaternion": quaternion(r),
+                    "covariance": null,
+                    "provenance": if index == 0 { "observed" } else { "observed" },
+                }));
+            }
+            let evidence = serde_json::json!({
+                "intrinsics": {
+                    "width": (frame_size.0 as f64 / scale_used),
+                    "height": (frame_size.1 as f64 / scale_used),
+                    "fx": fx / scale_used,
+                    "fy": fy / scale_used,
+                    "cx": cx / scale_used,
+                    "cy": cy / scale_used,
+                },
+                "gauge": { "scale_m_per_unit": 1.0, "camera_height_m": 1.6 },
+                "cameras": cameras,
+                "points": [],
+                "solver": { "name": "rheo-solver", "mode": "groupoid-chain", "oracle": !no_oracle },
+            });
+            std::fs::write(path, serde_json::to_string_pretty(&evidence).map_err(|e| format!("{e}"))?)
+                .map_err(|e| format!("{path}: {e}"))?;
+            println!(
+                "wrote evidence {path} ({} cameras, intrinsics {:.1}x{:.1}, world = first camera)",
+                evidence["cameras"].as_array().map(|a| a.len()).unwrap_or(0),
+                evidence["intrinsics"]["width"].as_f64().unwrap_or(0.0),
+                evidence["intrinsics"]["height"].as_f64().unwrap_or(0.0)
+            );
+        }
     }
     if !position_errors.is_empty() {
         let rms = (position_errors.iter().map(|e| e * e).sum::<f64>() / position_errors.len() as f64).sqrt();

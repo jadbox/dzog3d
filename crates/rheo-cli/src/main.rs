@@ -6525,8 +6525,11 @@ fn bundle(args: &[String]) -> Result<(), String> {
         }
         [verb, path] if verb == "inspect" => inspect(&read(path)?),
         [verb, path, dir] if verb == "unpack" => unpack(&read(path)?, Path::new(dir)),
+        [verb, path, name, role, file, out] if verb == "set" => {
+            bundle_set(&read(path)?, name, role, &read(file)?, Path::new(out))
+        }
         [verb, rest @ ..] if verb == "pack" => pack(rest),
-        _ => Err("usage: rheo bundle <manifest|inspect|unpack|pack> ...".into()),
+        _ => Err("usage: rheo bundle <manifest|inspect|unpack|pack|set> ...".into()),
     }
 }
 
@@ -6663,6 +6666,49 @@ fn pack(args: &[String]) -> Result<(), String> {
         out.display(),
         bytes.len(),
         sections.len()
+    );
+    Ok(())
+}
+
+
+/// `rheo bundle set <bundle> <section> <role> <file> <out>`
+///
+/// Replace one section and repack. The experiment loop dominated by whole
+/// bundle unpack/repack (232 MB plus a 1.1 GB density section) becomes one
+/// section write; every other section is copied untouched.
+fn bundle_set(bytes: &[u8], name: &str, role: &str, replacement: &[u8], out: &Path) -> Result<(), String> {
+    let manifest = read_manifest(bytes)?;
+    let entries = manifest["sections"]
+        .as_array()
+        .ok_or("manifest has no sections")?;
+    let mut payloads: Vec<(String, String, Vec<u8>)> = Vec::with_capacity(entries.len());
+    let mut found = false;
+    for entry in entries {
+        let section_name = entry["name"].as_str().ok_or("section name")?.to_string();
+        let section_role = entry["role"].as_str().unwrap_or("inferred").to_string();
+        let payload = if section_name == name {
+            found = true;
+            replacement.to_vec()
+        } else {
+            read_section(bytes, &section_name)?
+        };
+        payloads.push((section_name, section_role, payload));
+    }
+    if !found {
+        payloads.push((name.to_string(), role.to_string(), replacement.to_vec()));
+    }
+    let sections: Vec<BundleSection<'_>> = payloads
+        .iter()
+        .map(|(name, role, bytes)| BundleSection { name, role, bytes })
+        .collect();
+    let packed = write_bundle(manifest, &sections)?;
+    std::fs::write(out, &packed).map_err(|e| e.to_string())?;
+    println!(
+        "wrote {} ({} bytes, {} sections; replaced {})",
+        out.display(),
+        packed.len(),
+        sections.len(),
+        name
     );
     Ok(())
 }
