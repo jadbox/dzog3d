@@ -3859,6 +3859,14 @@ the density's own face. At 640x360 the one-view pass measured
 loop, not raw compute (the offscreen target is one extra full-frame render).
 Both stills agree, including the density's voxel-colour fallback.
 
+**Density misses are searched, not surrendered.** Where the march crosses
+nothing (65504), the ray is searched against the nearest view's depth field:
+a geometric scan for the first sign change of `t_q - t`, bisected, then seeded
+into the same inverse warp. At film-run view 0001 coverage rises **92.6% ->
+99.2%** and MAE falls **12.86 -> 11.49** (p90 36 -> 32); at novel pose 34 the
+exact-background fraction falls **2.2% -> 0.43%**. The CPU law is proven; the
+GPU pass still seeds only from the crossing (port pending).
+
 **Scored at an observed pose** (the identity blit removed, so only the
 projection law runs): coverage **70.7%**, field-vs-source MAE **19.87** (p90
 57.0) at the measured gauge; forcing gauge 1.0 drops coverage to **1.4%** and

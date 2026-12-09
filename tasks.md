@@ -473,3 +473,8 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   witness failures 0.58%, extra-witness fills 1.07%. Next: depth-field ray
   search for density misses; edge-aware seeding at discontinuities (bench slat
   tearing is the visible case; the bench's flat tan is the source's).
+- **Density-miss ray search (2026-12-09):** CPU inverse warp searches the
+  nearest depth field along miss rays (scan + bisection): coverage 92.6% ->
+  99.2%, MAE 12.86 -> 11.49 at view 0001; pose-34 background 2.2% -> 0.43%.
+  GPU port pending. OverWatch2.mp4 scan NEGATIVE (median 0.0 px/s; spikes are
+  round-end cuts, out/828): Overwatch still needs a walking capture.

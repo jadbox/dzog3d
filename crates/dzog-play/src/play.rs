@@ -2188,6 +2188,7 @@ pub(crate) fn project_field_observed(
     let mut filled = 0usize;
     let mut inverse_filled = 0usize;
     let mut finite_hits = 0usize;
+    let mut miss_filled = 0usize;
     let mut in_bounds = 0usize;
     let mut depth_ok = 0usize;
     let mut err_sum = 0.0f32;
@@ -2199,18 +2200,118 @@ pub(crate) fn project_field_observed(
         let gy = (1.0 - 2.0 * (y as f32 + 0.5) / height as f32) * tan_half;
         let row = y * width;
         for x in 0..width {
-            let t = hits[row + x];
-            // 65504 is Rgba16Float's max normal and the march's miss marker.
-            if !(t.is_finite() && t > 0.0 && t < 65000.0) {
-                continue;
-            }
-            finite_hits += 1;
+            let mut t = hits[row + x];
             let gx = (2.0 * (x as f32 + 0.5) / width as f32 - 1.0) * tan_half * aspect;
             let dir = unit([
                 forward[0] + gx * right[0] + gy * up[0],
                 forward[1] + gx * right[1] + gy * up[1],
                 forward[2] + gx * right[2] + gy * up[2],
             ]);
+            // 65504 is Rgba16Float's max normal and the march's miss marker.
+            // A miss is a threshold shadow, not empty space: search the
+            // nearest view's depth field along this ray for its first
+            // crossing (residual sign change), then let the inverse warp seed
+            // from it. Gated by RHEO_FIELD_NOMISS for the A/B control.
+            if !(t.is_finite() && t > 0.0 && t < 65000.0) {
+                if std::env::var("RHEO_FIELD_NOMISS").is_ok() || frames.is_empty() {
+                    continue;
+                }
+                let frame = &frames[0];
+                let view = &views[frame.index];
+                let (dw, dh) = (view.depth_width, view.depth_height);
+                let residual = |tt: f32| -> Option<f32> {
+                    let point = [
+                        camera.position[0] + dir[0] * tt,
+                        camera.position[1] + dir[1] * tt,
+                        camera.position[2] + dir[2] * tt,
+                    ];
+                    let off = [
+                        point[0] - view.position[0],
+                        point[1] - view.position[1],
+                        point[2] - view.position[2],
+                    ];
+                    let zc = dot(off, frame.forward);
+                    if zc <= 0.05 {
+                        return None;
+                    }
+                    let su = frame.cx + frame.focal * dot(off, frame.right) / zc;
+                    let sv = frame.cy - frame.focal * dot(off, frame.up) / zc;
+                    if su < 1.0
+                        || sv < 1.0
+                        || su >= view.width as f32 - 2.0
+                        || sv >= view.height as f32 - 2.0
+                    {
+                        return None;
+                    }
+                    let dx = (su / view.width as f32 * dw as f32 - 0.5)
+                        .clamp(0.0, dw as f32 - 1.001);
+                    let dy = (sv / view.height as f32 * dh as f32 - 0.5)
+                        .clamp(0.0, dh as f32 - 1.001);
+                    let d = sample_depth_field(view, dx, dy)?;
+                    let world = d * gauge;
+                    let px = (su - frame.cx) / frame.focal;
+                    let py = -(sv - frame.cy) / frame.focal;
+                    let q = [
+                        view.position[0]
+                            + world
+                                * (frame.right[0] * px + frame.up[0] * py + frame.forward[0]),
+                        view.position[1]
+                            + world
+                                * (frame.right[1] * px + frame.up[1] * py + frame.forward[1]),
+                        view.position[2]
+                            + world
+                                * (frame.right[2] * px + frame.up[2] * py + frame.forward[2]),
+                    ];
+                    Some(
+                        dot(
+                            [
+                                q[0] - camera.position[0],
+                                q[1] - camera.position[1],
+                                q[2] - camera.position[2],
+                            ],
+                            dir,
+                        ) - tt,
+                    )
+                };
+                let mut found_t: Option<f32> = None;
+                let mut prev: Option<(f32, f32)> = None;
+                let mut tt = 0.4f32;
+                for _ in 0..56 {
+                    match residual(tt) {
+                        Some(f) => {
+                            if let Some((pt, pf)) = prev {
+                                if pf > 0.0 && f <= 0.0 {
+                                    let (mut lo, mut hi) = (pt, tt);
+                                    for _ in 0..8 {
+                                        let mid = 0.5 * (lo + hi);
+                                        match residual(mid) {
+                                            Some(mf) if mf > 0.0 => lo = mid,
+                                            Some(_) => hi = mid,
+                                            None => break,
+                                        }
+                                    }
+                                    found_t = Some(0.5 * (lo + hi));
+                                    break;
+                                }
+                            }
+                            prev = Some((tt, f));
+                        }
+                        None => prev = None,
+                    }
+                    tt *= 1.14;
+                    if tt > 400.0 {
+                        break;
+                    }
+                }
+                match found_t {
+                    Some(ft) => {
+                        t = ft;
+                        miss_filled += 1;
+                    }
+                    None => continue,
+                }
+            }
+            finite_hits += 1;
             let point = [
                 camera.position[0] + dir[0] * t,
                 camera.position[1] + dir[1] * t,
@@ -2396,9 +2497,10 @@ pub(crate) fn project_field_observed(
     }
     if std::env::var("RHEO_WARP_DEBUG").is_ok() {
         eprintln!(
-            "field appearance stats (gauge {:.3}): inverse {:.3}, hits {:.3}, in-bounds {:.3}, depth-ok {:.3}, err mean {:.3} (n {})",
+            "field appearance stats (gauge {:.3}): inverse {:.3}, miss-filled {:.3}, hits {:.3}, in-bounds {:.3}, depth-ok {:.3}, err mean {:.3} (n {})",
             gauge,
             inverse_filled as f32 / (width * height).max(1) as f32,
+            miss_filled as f32 / (width * height).max(1) as f32,
             finite_hits as f32 / (width * height).max(1) as f32,
             in_bounds as f32 / (width * height).max(1) as f32,
             depth_ok as f32 / (width * height).max(1) as f32,
