@@ -653,3 +653,10 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   retracted. The bundle still fails the 1 cm gate, and yaw+pi restores a
   coherent scene, so the fault is the bundle's pose frame (upright quaternion
   composition / seed appearance forward), not the evidence.
+- **Native field, geometry poses (2026-12-09):** COLMAP and native camera
+  paths agree at scale 1.24, 0.23 m RMS. Carrying the tuned evolved field into
+  the native frame and posing from the geometry convention makes the field
+  continuous (54.3 -> 54.1 at +1 cm, delta 0.2; seed poses were blur -> 89).
+  Faithfulness 54: the appearance views still carry the seed's orientation.
+  Conjugating the evidence quaternions is a no-op (same cache digest), so the
+  fault is the seed's align/forward, not the exporter.
