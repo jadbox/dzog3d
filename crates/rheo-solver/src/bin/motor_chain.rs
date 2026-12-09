@@ -384,6 +384,42 @@ fn main() -> Result<(), String> {
                     .unwrap_or(false)
             })
             .collect();
+        // Independent closure: every skip-2 edge closes a triangle with its
+        // two consecutive edges. The cycle residual is a chain-of-edges test -
+        // it never uses a direct 0->N estimate, so it can certify a component
+        // whose endpoints do not see each other.
+        {
+            let mut residuals: Vec<f64> = Vec::new();
+            for index in 0..estimates.len().saturating_sub(1) {
+                let a = estimates[index].as_ref();
+                let b = estimates.get(index + 1).and_then(|e| e.as_ref());
+                let c = skip2.get(index).and_then(|e| e.as_ref());
+                if let (Some(a), Some(b), Some(c)) = (a, b, c) {
+                    if gate.admit(a.inliers, a.matches)
+                        && gate.admit(b.inliers, b.matches)
+                        && gate.admit(c.inliers, c.matches)
+                    {
+                        let composed = compose(b.r, a.r);
+                        residuals.push(rotation_error(composed, c.r));
+                    }
+                }
+            }
+            if residuals.len() >= 3 {
+                residuals.sort_by(f64::total_cmp);
+                let at = |q: f64| residuals[((residuals.len() - 1) as f64 * q) as usize];
+                let (median, p90) = (at(0.5), at(0.9));
+                println!(
+                    "cycle certification: {} triangles, median {:.2} deg, p90 {:.2} deg -> {}",
+                    residuals.len(),
+                    median,
+                    p90,
+                    if p90 <= 3.0 { "CERTIFIED" } else { "REFUSED (p90 > 3 deg)" }
+                );
+            } else {
+                println!("cycle certification: fewer than 3 closed triangles (cannot certify)");
+            }
+        }
+
         // True joint estimation: rotation averaging over every supported
         // edge (consecutive + skip-2), instead of composing a chain and
         // patching weak links. Absolute rotors R_i (world -> camera_i) are

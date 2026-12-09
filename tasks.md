@@ -611,3 +611,8 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   `raptor.mp4`: 39/40 connected support (169 edges) after relaxing the
   averaging gate to the largest component, but no direct endpoint estimate, so
   it remains uncertified.
+- **Cycle certification (2026-12-09):** independent closure from skip-2
+  triangles. film-run **20/20 connected, p90 1.03 deg -> CERTIFIED** at
+  480-wide; raptor.mp4 19/20, p90 0.10. The streaming chain still fragments
+  (3 segments) so `--write-evidence` refuses; exporting the averaged component
+  (rotors + depth translations) is the next build.
