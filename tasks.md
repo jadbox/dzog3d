@@ -586,3 +586,9 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
 - **Triage scratch on disk (2026-12-09):** the first all-sources batch filled
   `/tmp` (32 GB tmpfs) and failed silently. Workdirs now live under
   `RHEO_SCRATCH` and are removed per clip; 26 GB of stale tmp cleaned.
+- **Corpus triage (2026-12-09):** all 47 sources judged. INGEST 3
+  (film-run 24 views; raptor_320x240 24; raptor_full 22), FRAGMENTED 14,
+  STATIONARY 28 (including both Overwatch clips, Pac-Man, Blake, UT99, Doom,
+  Diablo2, Q2 captures). The only new ingestable world is Raptor, a 2D
+  scroller needing a flat-plane profile. Table:
+  `docs/ledgers/capture_triage_2026-12-09.md`, summary `out/840`.
