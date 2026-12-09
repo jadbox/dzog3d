@@ -87,6 +87,18 @@ motor; a variation D produces but B cannot walk is invention.
 
 ## Open work
 
+- [ ] **10.19 B2 — the observation operator (next).** A novel pose must unfold
+  observed radiance: carry measured depth (or a surfel radiance warp) in the
+  bundle and fit a per-surface material/light law from the views that observe
+  it. Gate: novel-view MAE against source frames the fit never used, inside and
+  just outside the capture envelope. Falsifier: the law does not beat
+  nearest-view reprojection. This is the measured gap B1 exposed
+  (`2026-12-09-data-and-the-motor-of-the-world.md`).
+- [ ] **10.20 B3 — the action groupoid, minimal.** From support, apertures
+  and the player's observed actions, infer the lawful action set
+  (move/look/open). Gate: from a held-out state, compose an action and predict
+  the next observation; beat a no-change control. First "understanding the
+  operation" gate; every motor labelled `Inferred`/`Predicted`.
 - [ ] **10.14 One support for look and touch (B).** See the plan table. First
   slice B1 is the kinematic path; the dynamic body and collision on the same
   support follow.
