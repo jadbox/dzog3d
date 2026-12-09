@@ -374,7 +374,8 @@ fn score_cams(
             .collect();
         let mut img = vec![[0.0f32; 3]; ev.w * ev.h];
         let mut covered = vec![false; ev.w * ev.h];
-        for (hi, &(_, u, v, i)) in hits.iter().enumerate() {
+        let mut zbuf = vec![8.0f32; ev.w * ev.h];
+        for (hi, &(z, u, v, i)) in hits.iter().enumerate() {
             for dy in -2i64..=2 {
                 for dx in -2i64..=2 {
                     let (uu, vv) = (u as i64 + dx, v as i64 + dy);
@@ -384,20 +385,32 @@ fn score_cams(
                     let k = vv as usize * ev.w + uu as usize;
                     img[k] = hit_cols[hi];
                     covered[k] = true;
+                    zbuf[k] = z;
                 }
             }
         }
-        let (mut se, mut cnt) = (0.0f64, 0u64);
+        // Fit energy (full_frame): depth-weighted MAE — near-field
+        // pixels dominate the march gate (river murk lives at grazing
+        // near-bank angles where splat proxy is indifferent). Weight
+        // w(z) = 1/(1+z/2); uncovered depth prior z=8 (w=0.2).
+        let (mut se, mut cnt, mut wsum) = (0.0f64, 0u64, 0.0f64);
         for k in 0..covered.len() {
             if covered[k] || full_frame {
+                let w = if full_frame {
+                    1.0 / (1.0 + zbuf[k] as f64 / 2.0)
+                } else {
+                    1.0
+                };
                 for ch in 0..3 {
-                    se += (img[k][ch] - gt[k][ch]).abs() as f64;
+                    se += w * (img[k][ch] - gt[k][ch]).abs() as f64;
                 }
+                wsum += w;
                 cnt += 1;
             }
         }
         if cnt > 100 {
-            maes.push((se / (cnt as f64 * 3.0)) as f32);
+            let denom = if full_frame { wsum } else { cnt as f64 };
+            maes.push((se / (denom * 3.0)) as f32);
             covs.push(
                 covered.iter().filter(|&&c| c).count() as f32 / (ev.w * ev.h) as f32,
             );
