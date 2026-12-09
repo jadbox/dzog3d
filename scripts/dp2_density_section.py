@@ -33,8 +33,9 @@ eu = P / SCALE
 world = frame.scale * ((frame.rotation @ eu.T).T - frame.origin)
 VOX = VOX_M * frame.scale / SCALE  # world units per meter
 lin = np.power(np.clip(C, 0.0, 1.0), 2.2)
-lo = np.percentile(world, 2.0, axis=0) - 0.4
-hi = np.percentile(world, 98.0, axis=0) + 0.4
+_pct = float(__import__('os').environ.get("DENSITY_PCT", "2.0"))
+lo = np.percentile(world, _pct, axis=0) - 0.4
+hi = np.percentile(world, 100.0 - _pct, axis=0) + 0.4
 dims = np.maximum(1, np.ceil((hi - lo) / VOX).astype(int))
 print(f"grid dims {dims} voxel {VOX} lo {lo.round(1)} surfels {len(P)}")
 n = int(dims[0] * dims[1] * dims[2])
