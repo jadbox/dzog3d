@@ -539,3 +539,7 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   edges (26 total, component 11/20), film-run 7 (29 total, component 14/20,
   was 13). They add support but do not bridge the 6-view gap; no connected
   20-view graph, so native evidence still refuses.
+- **Invariant descriptor FALSIFIED (2026-12-09):** 3-octave + orientation +
+  rotated grid reduced Q2 support (edges 26 -> 18, component 11 -> 9,
+  long edges 5 -> 1). Upright descriptors restored; the invariant matcher is
+  in git history and recorded. Invariance costs keypoints on thin texture.
