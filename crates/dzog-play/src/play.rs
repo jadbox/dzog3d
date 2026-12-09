@@ -2018,6 +2018,10 @@ pub(crate) fn project_field_observed(
         .and_then(|v| v.parse().ok())
         .unwrap_or(1.0_f32)
         .clamp(0.25, 16.0);
+    // Synthesis mode: even pixels the single-view inverse path filled also
+    // gather every depth-warped view that vouches, so the result is a blend
+    // rather than one witness's warp.
+    let synth = std::env::var("RHEO_FIELD_SYNTH").is_ok();
     let cross = |a: [f32; 3], b: [f32; 3]| {
         [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
     };
@@ -2747,7 +2751,7 @@ pub(crate) fn project_field_observed(
             }
             // (B) Fallback: the density crossing, textured by the nearest
             // views where their depth vouches for it.
-            if weight_sum == 0.0 {
+            if weight_sum == 0.0 || synth {
                 pixels_fallback += 1;
             // Coverage-aware warp fallback: remember the nearest in-bounds
             // projection even when its depth disagrees. If no view vouches by

@@ -703,3 +703,8 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   pose (1 cm 15.8, 10 cm 36.5). Dense coverage does not cure free-roam: the
   appearance still selects-and-warps rather than synthesising a blend. Next
   structural lever: multi-view depth-warped synthesis with disocclusion.
+- **Multi-view blend tested (2026-12-09):** `RHEO_FIELD_SYNTH` adds every
+  vouching depth-warped view to the pixel. Midpoints 33.2 MAE / NCC 0.62 vs
+  single-witness 30.7 / 0.65: naive averaging ghosts. The single witness stays
+  best; true synthesis needs per-view forward warping, hole filling and a
+  consistency vote, not a weighted average.
