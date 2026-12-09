@@ -27,63 +27,51 @@ the solver is the breath between them — one loop, not three systems.
 - **Plateau:** ~25 consecutive carrier/statistic variants measured neutral or
   negative. The remaining loss is capture- and support-side, not solver-side.
 
-## The plan — procedural motors and the interactive solve
+## The plan — the revised route (2026-12-09, Data and the motor of the world)
 
-Sources: [`2026-12-09-intelligence-and-the-order-of-orders.md`](docs/brainstorming/2026-12-09-intelligence-and-the-order-of-orders.md)
-(the route) and [`2026-12-09-procedural-motors-and-the-interactive-solve.md`](docs/brainstorming/2026-12-09-procedural-motors-and-the-interactive-solve.md)
-(the mechanism). One sentence: **a world is a motor, not a mesh; the video is
-one point of its orbit.**
+Sources: [`2026-12-09-intelligence-and-the-order-of-orders.md`](docs/brainstorming/2026-12-09-intelligence-and-the-order-of-orders.md),
+[`2026-12-09-procedural-motors-and-the-interactive-solve.md`](docs/brainstorming/2026-12-09-procedural-motors-and-the-interactive-solve.md),
+[`2026-12-09-data-and-the-motor-of-the-world.md`](docs/brainstorming/2026-12-09-data-and-the-motor-of-the-world.md).
+One sentence: **a video is a path through the world's groupoid of lawful
+actions; the world is the motors that generate the groupoid.** A density fit
+memorizes one path; it cannot be looked through from another, and it cannot be
+played from another state.
 
-| Stage | Change | Gate | Falsifier | Cost |
-|---|---|---|---|---|
-| **A** | Recipe provenance: champion as a rebuildable artifact (fuse, anchor, density, builder env, digest). | One command rebuilds byte-identically. | Any drift from the packed champion. | 0.5 d |
-| **B** | One support for look and touch: collision/nav from the same occupancy the density march reads; scaffold labelled fallback. | A body traverses film-run and Q2, contacts ground, passes the observed aperture, returns; visual and collision surfaces agree. | The body only walks when it walks the scaffold. | 1–2 d |
-| **C** | Close the loop: `dzog-solve` scores fit cameras through the renderer at the fast tier; step = motor/field move; anytime emit. | Energy decreases monotonically; every iterate renders and walks; determinism at fixed seed. | The in-loop potential does not track the holdout gate. | 1 wk |
-| **D** | Motor inference: canonical frame + variation law per family from the relation signature; sample variations. | Variations pass support/relation/novelty gates; the sample passes too. | Variations indistinguishable from the sample (too tight) or violating the signature (too loose). | 1–2 wk |
-| **E** | Interactive + play-driven refine: user constraints as potentials; bot coverage as a sampling weight. | Steering one region does not disturb the rest beyond tolerance; play-driven refine improves held-out coverage. | Refinement buys nothing on held-out views. | 1–2 wk |
+| Stage | Change | Gate | Status |
+|---|---|---|---|
+| **A** | Recipe provenance: champion as a rebuildable artifact. | One command rebuilds byte-identically. | **DONE (record).** Tool found a replay bug (interpreter), fixed. |
+| **B1** | One support for look and touch: collision/nav from the same occupancy the density march reads. | Body traverses, contacts, passes an aperture, returns; surfaces agree. | **PASS on film-run** (1429 cells, 462 walkable, 28–47 m, 0.50 m clearance, 4 apertures; rays 3% inside). Q2 datum mismatch recorded. |
+| **B2** | **Observation operator**: a novel pose unfolds observed radiance (measured depth/warp + per-surface material/light law). | Novel-view MAE against source frames the fit never saw, inside and just outside the envelope; beats nearest-view reprojection. | **STARTED, NEGATIVE so far.** `scripts/dense_section.py` packs DP2 depths; exact OBSV pose MAE **6.4** (appearance works), holdout gate **33.89** (neutral), free-walk MAE **69** (worse). Depth alone is not the operator. |
+| **B3** | **Action groupoid, minimal**: infer the lawful action set (move/look/open) from support, apertures, observed actions. | From a held-out state, compose an action and predict the next observation; beat no-change. | Not started. First "understands the operation" gate. |
+| **D** | **Motor inference**: output an explicit program (PGA motors, planes, apertures, material classes, process laws, variation laws) with provenance; the field is its projection. | Compression (few motors, many views) + held-out re-unfolding; each motor pays rent by ablation. | Not started; the centre of gravity after B2/B3. |
+| **E** | Counterfactual and interactive: interventions unfold through the motors; user constraints as potentials. | Predictions beat no-change; every unobserved consequence labelled `Predicted`. | Not started. |
 
-A–C are the product path. D–E are the "infinite variations" and the
-intelligence face. A world A–C produce but D cannot vary is a copy, not a
-motor; a variation D produces but B cannot walk is invention.
+**Measure of progress** (a vector, never a still): compression, re-unfolding,
+composition, counterfactual accuracy, provenance honesty. B1 is the first
+honest data point: the support composes, the appearance does not.
 
-### First slice (this round) — measured
+### Measured so far
 
-1. **A — DONE (record).** `scripts/recipe_provenance.py record` writes the
-   recipe, commands, env and per-stage digests beside a packed bundle;
-   `rebuild --check` replays the chain and compares the packed digest.
-   Q2 recipe recorded (`q2_sfm/recipe.json`): fuse 4/0.04, anchor 1.05827,
-   density 0.15 m / gain −0.5 / PCT 1.0 / fit-all. Replay found and fixed a
-   real bug in the tool (script stages invoked without an interpreter).
-2. **B1 — DONE on film-run (kinematic path over the field support).**
-   `rheo-play --walk` builds the support from the density section: the seed's
-   horizontal panels propose floor planes, the field's coverage chooses one
-   (score = seed area × field ground cells), the plane is filled across the
-   observed camera envelope (5 m) and eroded by the body radius. Gate line:
-   **support 1429 cells, walkable 462, path 47.0 m, max step 0.00 m, min
-   clearance 0.50 m, apertures 3, reached true.** Scientific ray check
-   through the density: **3% of walk eye points inside geometry, 4% near,
-   median first-hit 5.71 m**, walk poses within 1.8 m of recorded views.
-   Floor voted at **2.99** (seed 2.90–3.00). Screenshots `out/700–702`.
-3. **B1 — Q2 runs but its datum is wrong.** The Q2 walk now builds a 7.0 m
-   support (40 walkable, 1 aperture) after fixing the eye-side sign
-   (`down_y = −1` puts the eye above the floor; it was below). The scientific
-   ray check then reports **60% of eye points inside the density**: the seed's
-   base plane (0.03) and the density floor (~1.0/2.0) disagree by ~1 m. That
-   is a Q2 bundle datum bug (the v2 product field was built against a
-   different gauge than the seed), not a walk bug. Recorded as the next
-   convention fix; film-run is unaffected. River remains capture-blocked.
-4. **B1 visual limit — measured negative.** The support gate is real, but
-   the walk *frames* are not source-faithful: nearest-source MAE 56–68 even
-   with capture-follow, and the goal-directed tour shows roof/grazing
-   stretches. Cause: the film-run bundle carries no measured depth
-   (`evidence/dense` is empty), so novel poses have no observed-radiance
-   reprojection; the density alone is a reconstruction surface, not a
-   view-synthesis carrier. The champion render at a gate pose remains the
-   visual evidence (out/703, 33.55). Recorded; not dressed up.
-5. **Next:** carry measured depth (or a surfel radiance warp) in the bundle
-   so a walk pose renders observed radiance; then the walk becomes a
-   view-synthesis test, and the support gate can be judged beside it. After
-   that: dynamic body/collision, Q2 datum fix, stage C.
+1. **A — done.** `scripts/recipe_provenance.py record/rebuild/check`; Q2
+   recipe recorded; replay bug fixed.
+2. **B1 film-run — pass.** Floor chosen by seed-area × field coverage (2.99,
+   seed 2.90–3.00), filled across the observed camera envelope, eroded by the
+   body radius. Gate: 1429 support cells, 462 walkable, 28–47 m, 0.50 m
+   clearance, 4 apertures, reached. Ray check: 3% inside, 4% near, median
+   first-hit 5.71 m.
+3. **B1 Q2 — datum mismatch.** Seed base 0.03 vs density floor ~1.0/2.0;
+   60% of eye points inside after the eye-side fix. A bundle datum bug, not a
+   walk bug. Next: derive the density in the seed's own gauge and verify.
+4. **B1 visuals — negative.** Walk frames 56–68 MAE against nearest source
+   even with capture-follow; the density is a reconstruction surface, not a
+   view-synthesis carrier. The champion render at a holdout pose remains the
+   visual evidence (`out/703`, 33.55).
+5. **B2 first slice — measured negative (honest).** `evidence/dense` now
+   packs 48 DP2 depth maps (`dense_section.py`, 480×270, world-per-metre
+   1.0146). Exact observed pose MAE **6.4** (the appearance blit is real);
+   holdout gate **33.89** vs champion 33.55 (neutral); free-walk MAE **69**
+   (worse). Verdict: measured depth is necessary but not sufficient; the
+   operator needs a material/light model, not more reprojection.
 
 ## Open work
 
