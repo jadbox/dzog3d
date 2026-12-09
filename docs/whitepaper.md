@@ -3762,6 +3762,30 @@ seed must be recorded with `RHEO_WARMUP=0` and few frames. An earlier reading
 called the resulting off-centre framing a seed or UV fault; it was 0.9 rad of
 warm-up yaw.
 
+#### 6b.8 The reconstruction renders its field, not a mesh of it (2026-12-08)
+
+Video-to-world bundles now carry the evolved surfel field itself as a
+world-space density grid (`evidence/density`, DDENS2: per-cell linearized
+color + coverage density μ = (1−e^(−count/cref))/voxel, cref ∝ voxel²).
+`rheo-play` marches it perspectively (trilinear samples, front-to-back
+compositing or first-crossing surface-cast on occ) — the renderer is the
+observer projection of the one support, and every carrier boundary after
+the field (TSDF mesh, surfel quads) measured as a loss: film-run full-tier
+holdout MAE by carrier — panels 72.21, TSDF mesh 69.53→61.87 (mesh-opt),
+quads 62.45 (fast), density surface-cast **39.35** (packed-verified).
+River honest density 72.08; coarse saturated grid 67.12 is a median
+artifact, recorded as such. Two conventions are load-bearing and were
+measured the hard way: reconstruction worlds are **Y-down** (evidence
+frame), so the march's image-up is −`RoomCamera.up()` while the mesh
+path's PGA motor basis is already correct — one convention per path,
+never shared by assumption; and display encode is sRGB^1/2.2, pinned by
+constant-color probe. Capture observability is now a dzog-gen gate
+(depth-agreement relIQR: warn >0.35, refuse >1.5) — a trajectory that
+cannot support a field fails at capture, as provenance, not at the gate.
+The density march is a record-path integration, not yet the RoomRenderer
+product path; making it one surface with the observed-triangle trace
+(one hit law for mesh and density) is the recorded next step.
+
 ---
 
 ## One surface, and a join is a relation of identity
