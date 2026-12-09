@@ -612,11 +612,27 @@ fn depth_agreement(evidence: &Evidence, work: &Path) -> Result<(), String> {
                 continue;
             }
         };
-        let rotor = quat_to_rotor(cam.quaternion);
+        // Explicit quaternion rotation (world->camera), NOT the PGA
+        // embedding above: dzog-gen's point_mv embedding is
+        // D-conjugated (z-sign flipped, see dzog_solve's pinned test),
+        // which mirrors projections. The calibrated metric (Python
+        // quat_R) uses the plain matrix.
+        let q = cam.quaternion;
+        let qn = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt().max(1.0e-12);
+        let (w_, x_, y_, z_) = (q[0] / qn, q[1] / qn, q[2] / qn, q[3] / qn);
+        let rot = [
+            [1.0 - 2.0 * (y_ * y_ + z_ * z_), 2.0 * (x_ * y_ - z_ * w_), 2.0 * (x_ * z_ + y_ * w_)],
+            [2.0 * (x_ * y_ + z_ * w_), 1.0 - 2.0 * (x_ * x_ + z_ * z_), 2.0 * (y_ * z_ - x_ * w_)],
+            [2.0 * (x_ * z_ - y_ * w_), 2.0 * (y_ * z_ + x_ * w_), 1.0 - 2.0 * (x_ * x_ + y_ * y_)],
+        ];
         for &point_index in &observed[camera_index] {
             let point = &evidence.points[point_index];
             let rel = sub3(point.xyz, cam.center);
-            let pc = mv_point(&rotor.sandwich(&point_mv(rel)));
+            let pc = [
+                rot[0][0] * rel[0] + rot[0][1] * rel[1] + rot[0][2] * rel[2],
+                rot[1][0] * rel[0] + rot[1][1] * rel[1] + rot[1][2] * rel[2],
+                rot[2][0] * rel[0] + rot[2][1] * rel[1] + rot[2][2] * rel[2],
+            ];
             if !(pc[2].is_finite() && pc[2] > 1.0e-9) {
                 continue;
             }
