@@ -21,7 +21,7 @@ struct Params {
     cam_up: vec4<f32>,    // xyz image-up, w = tan_half_fov
     cam_fwd: vec4<f32>,   // xyz forward, w unused
     dims: vec4<f32>,      // x = scene w, y = scene h
-    count: vec4<f32>,     // x = number of witnesses
+    count: vec4<f32>,     // x = number of witnesses, y = debug marker
     views: Views,
 };
 
@@ -109,6 +109,7 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     var best_t = 1.0e9;
     var best_colour = vec3<f32>(0.0);
     var found = false;
+    var nearest_landed = false;
     for (var k = 0u; k < 3u; k++) {
         if (f32(k) >= params.count.x) {
             break;
@@ -165,6 +166,9 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         if (!landed) {
             continue;
         }
+        if (k == 0u) {
+            nearest_landed = true;
+        }
         let rx = su - params.views.right[k].w;
         let ry = sv - params.views.up[k].w;
         let rs = sin(params.views.fwd[k].w);
@@ -188,6 +192,18 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
                 best_colour = mix(best_colour, colour, 0.5);
             }
         }
+    }
+    if (params.count.y > 0.5) {
+        // Debug: green = the nearest witness could not see the surface and an
+        // extra witness supplied it (a filled disocclusion); red = no witness;
+        // the scene otherwise.
+        if (!found) {
+            return vec4<f32>(1.0, 0.0, 1.0, 1.0);
+        }
+        if (!nearest_landed) {
+            return vec4<f32>(0.0, 1.0, 0.0, 1.0);
+        }
+        return scene;
     }
     if (!found) {
         return scene;

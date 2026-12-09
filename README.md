@@ -161,6 +161,10 @@ The champion recipe travels with the bundle: `scripts/recipe_provenance.py
 record` writes the stage commands, environment and per-stage SHA-256 beside
 the packed file; `rebuild --check` replays it and compares the digest.
 
+**Generator CLI, the control file for no-recompile experiments, environment
+reference, and screenshot/MP4 recipes:**
+[`crates/dzog-play/README.md`](crates/dzog-play/README.md).
+
 Requirements: `ffmpeg` + `colmap` on PATH (SfM). The optional dense path
 uses DepthPro2 (`~/.venvs/depthpro/bin/python`, torch CUDA; research-only
 weights — scaffolding for the field, not a shipped dependency). The

@@ -924,7 +924,12 @@ impl WindowState {
                 put(2, [up[0], up[1], up[2], tan_half]);
                 put(3, [forward[0], forward[1], forward[2], 0.0]);
                 put(4, [width as f32, height as f32, 0.0, 0.0]);
-                put(5, [indices.len() as f32, 0.0, 0.0, 0.0]);
+                put(5, [
+                    indices.len() as f32,
+                    if std::env::var("RHEO_GPU_DEBUG").is_ok() { 1.0 } else { 0.0 },
+                    0.0,
+                    0.0,
+                ]);
                 let cross = |a: [f32; 3], b: [f32; 3]| {
                     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
                 };
