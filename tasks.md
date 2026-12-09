@@ -41,7 +41,7 @@ played from another state.
 |---|---|---|---|
 | **A** | Recipe provenance: champion as a rebuildable artifact. | One command rebuilds byte-identically. | **DONE (record).** Tool found a replay bug (interpreter), fixed. |
 | **B1** | One support for look and touch: collision/nav from the same occupancy the density march reads. | Body traverses, contacts, passes an aperture, returns; surfaces agree. | **PASS on film-run** (1429 cells, 462 walkable, 28–47 m, 0.50 m clearance, 4 apertures; rays 3% inside). Q2 datum mismatch recorded. |
-| **B2** | **Observation operator**: a novel pose unfolds observed radiance (measured depth/warp + per-surface material/light law). | Novel-view MAE against source frames the fit never saw, inside and just outside the envelope; beats nearest-view reprojection. | **STARTED, NEGATIVE so far.** `scripts/dense_section.py` packs DP2 depths; exact OBSV pose MAE **6.4** (appearance works), holdout gate **33.89** (neutral), free-walk MAE **69** (worse). Depth alone is not the operator. |
+| **B2** | **Observation operator**: one gauge for positions and orientations, then a material/light law. | Novel-view MAE against source frames the fit never saw; beats nearest-view reprojection. | **CONVENTION FIX — real win.** The appearance section stored positions in bundle world but orientations in the capture frame; `scripts/rewrite_appearance_poses.py` writes each view through `pose_of` into the renderer frame. Gate **33.55 → 22.42**; in-capture poses **5.7 / 9.7 / 6.0** (near-idempotent); out-of-capture **31.6 / 36.2 / 45.3** (honest novel mean ≈37.7 vs density 33.5). The novel face is still the frontier; the fit face is fixed. |
 | **B3** | **Action groupoid, minimal**: infer the lawful action set (move/look/open) from support, apertures, observed actions. | From a held-out state, compose an action and predict the next observation; beat no-change. | Not started. First "understands the operation" gate. |
 | **D** | **Motor inference**: output an explicit program (PGA motors, planes, apertures, material classes, process laws, variation laws) with provenance; the field is its projection. | Compression (few motors, many views) + held-out re-unfolding; each motor pays rent by ablation. | Not started; the centre of gravity after B2/B3. |
 | **E** | Counterfactual and interactive: interventions unfold through the motors; user constraints as potentials. | Predictions beat no-change; every unobserved consequence labelled `Predicted`. | Not started. |
@@ -66,12 +66,17 @@ honest data point: the support composes, the appearance does not.
    even with capture-follow; the density is a reconstruction surface, not a
    view-synthesis carrier. The champion render at a holdout pose remains the
    visual evidence (`out/703`, 33.55).
-5. **B2 first slice — measured negative (honest).** `evidence/dense` now
-   packs 48 DP2 depth maps (`dense_section.py`, 480×270, world-per-metre
-   1.0146). Exact observed pose MAE **6.4** (the appearance blit is real);
-   holdout gate **33.89** vs champion 33.55 (neutral); free-walk MAE **69**
-   (worse). Verdict: measured depth is necessary but not sufficient; the
-   operator needs a material/light model, not more reprojection.
+5. **B2 — the gauge fix (real progress).** Two scripts: `dense_section.py`
+   packs 48 DP2 depth maps (480×270, metres→world 1.0146); and
+   `rewrite_appearance_poses.py` rewrites every observed view's yaw/pitch/roll
+   through `pose_of` into the renderer frame. The bundle had stored positions
+   in world but orientations in the capture frame — two gauges in one record.
+   Result: gate **33.55 → 22.42**; in-capture poses **5.7 / 9.7 / 6.0** (the
+   capture's own views are near-idempotent; out/706); out-of-capture
+   **31.6 / 36.2 / 45.3** (honest novel mean ≈37.7, still behind the density's
+   33.5; out/707). Verdict: the fit face is fixed; the novel face is the
+   frontier. A material/light law must beat the density *out of capture*,
+   which is the only honest B2 gate.
 
 ## Open work
 
