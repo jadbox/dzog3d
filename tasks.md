@@ -72,9 +72,18 @@ motor; a variation D produces but B cannot walk is invention.
    is a Q2 bundle datum bug (the v2 product field was built against a
    different gauge than the seed), not a walk bug. Recorded as the next
    convention fix; film-run is unaffected. River remains capture-blocked.
-4. **Next:** dynamic body/collision on the same support (replace the
-   kinematic path), then the Q2 datum fix; then stage C (renderer-in-loop
-   potential).
+4. **B1 visual limit — measured negative.** The support gate is real, but
+   the walk *frames* are not source-faithful: nearest-source MAE 56–68 even
+   with capture-follow, and the goal-directed tour shows roof/grazing
+   stretches. Cause: the film-run bundle carries no measured depth
+   (`evidence/dense` is empty), so novel poses have no observed-radiance
+   reprojection; the density alone is a reconstruction surface, not a
+   view-synthesis carrier. The champion render at a gate pose remains the
+   visual evidence (out/703, 33.55). Recorded; not dressed up.
+5. **Next:** carry measured depth (or a surfel radiance warp) in the bundle
+   so a walk pose renders observed radiance; then the walk becomes a
+   view-synthesis test, and the support gate can be judged beside it. After
+   that: dynamic body/collision, Q2 datum fix, stage C.
 
 ## Open work
 

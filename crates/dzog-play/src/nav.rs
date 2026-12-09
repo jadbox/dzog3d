@@ -1218,7 +1218,7 @@ pub struct FieldWalk {
     pub walkable_cells: usize,
 }
 
-pub fn field_walk(support: &FieldSupport, seed: [f32; 3]) -> Option<FieldWalk> {
+pub fn field_walk(support: &FieldSupport, seed: [f32; 3], goal: [f32; 3]) -> Option<FieldWalk> {
     let (w, h) = (support.width, support.height);
     if w == 0 || h == 0 {
         return None;
@@ -1311,11 +1311,17 @@ pub fn field_walk(support: &FieldSupport, seed: [f32; 3]) -> Option<FieldWalk> {
             }
         }
     }
-    // The goal is the farthest cell with room for a body: an envelope edge is
-    // "walkable" but the tour would stare into the last wall.
-    let goal = (0..n)
-        .filter(|&i| dist[i] != u32::MAX && clear[i] >= 2)
-        .max_by_key(|&i| dist[i])
+    // The goal is the capture's own end point when it is reachable; a tour
+    // should follow the recorded traversal, not wander to the envelope edge
+    // and stare into the last hedge. Farthest-with-clearance remains the
+    // fallback when the named goal is outside the support.
+    let named = nearest(goal[0], goal[2]).filter(|i| dist[*i] != u32::MAX);
+    let goal = named
+        .or_else(|| {
+            (0..n)
+                .filter(|&i| dist[i] != u32::MAX && clear[i] >= 2)
+                .max_by_key(|&i| dist[i])
+        })
         .or_else(|| {
             (0..n)
                 .filter(|&i| dist[i] != u32::MAX)

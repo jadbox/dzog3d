@@ -6071,6 +6071,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     // computed once from the same occupancy the density march reads, then the
     // normal record loop renders them (one surface, one hit).
     let mut walk_poses: Vec<rheo_dzog_render::room::RoomCamera> = Vec::new();
+    let mut walk_rolls: Vec<f32> = Vec::new();
     let mut walk_roll = 0.0f32;
     if options.walk {
         match density_grid.as_ref() {
@@ -6261,7 +6262,11 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                         eprintln!("walk map {row}");
                     }
                 }
-                match crate::nav::field_walk(&support, authored.camera.position) {
+                let (walk_start, walk_goal) = match (observed_views.first(), observed_views.last()) {
+                    (Some(a), Some(b)) => (a.position, b.position),
+                    _ => (authored.camera.position, authored.camera.position),
+                };
+                match crate::nav::field_walk(&support, walk_start, walk_goal) {
                     Some(walk) => {
                         let n = walk.path.len();
                         for i in 0..n {
@@ -6276,12 +6281,34 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                             // Eye is above the floor along the up direction
                             // (down_y = +1 means the floor is at larger Y).
                             let eye_y = p[1] - support.down_y * eye;
+                            // Capture-follow: the recorded viewpoint at the
+                            // nearest view carries the tour, so the observed
+                            // radiance reprojection has a source pose to
+                            // unfold. Free-look is the interactive step.
+                            let capture = if std::env::var("RHEO_WALK_CAPTURE").is_ok() {
+                                observed_views
+                                    .iter()
+                                    .min_by(|a, b| {
+                                        (a.position[0] - p[0]).hypot(a.position[2] - p[2])
+                                            .total_cmp(&(b.position[0] - p[0]).hypot(b.position[2] - p[2]))
+                                    })
+                            } else {
+                                None
+                            };
+                            let (pos_y, cam_yaw, cam_pitch, cam_roll, cam_fov) = match capture {
+                                // The bundle's observed pitch/roll are the
+                                // capture convention; the render path is
+                                // Y-down, so the gate's pose_of negates both.
+                                Some(v) => (v.position[1], v.yaw, -v.pitch, -v.roll, v.fov_deg),
+                                None => (eye_y, yaw, 0.0, walk_roll, 62.0),
+                            };
                             walk_poses.push(rheo_dzog_render::room::RoomCamera {
-                                position: [p[0], eye_y, p[2]],
-                                yaw,
-                                pitch: 0.0,
-                                fov_deg: 62.0,
+                                position: [p[0], pos_y, p[2]],
+                                yaw: cam_yaw,
+                                pitch: cam_pitch,
+                                fov_deg: cam_fov,
                             });
+                            walk_rolls.push(cam_roll);
                         }
                         eprintln!(
                             "walk: support {} cells, walkable {}, path {:.1} m, max step {:.2} m, min clearance {:.2} m, apertures {}, reached {}",
@@ -6506,7 +6533,11 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         })
         .unwrap_or_default();
     if !walk_poses.is_empty() {
-        still_rolls = vec![walk_roll; walk_poses.len()];
+        still_rolls = if walk_rolls.len() == walk_poses.len() {
+            walk_rolls
+        } else {
+            vec![walk_roll; walk_poses.len()]
+        };
         still_exposures = vec![None; walk_poses.len()];
         still_poses = walk_poses;
     }
