@@ -488,15 +488,19 @@ fn apply3(r: &[[f32; 3]; 3], p: [f32; 3]) -> [f32; 3] {
         r[2][0] * p[0] + r[2][1] * p[1] + r[2][2] * p[2],
     ]
 }
-/// PGA point embedding: e0 - x e023 + y e013 + z e012. Signs pinned by
-/// the unit tests below (rotor z +90° must map x→y, y→−x, z→z) — the
-/// convention is measured, not assumed.
+/// PGA point embedding: e0 - x e023 + y e013 - z e012. The z sign
+/// is flipped vs the original embedding: with +z the rotor sandwich
+/// action is D·R·D (D=diag(1,1,-1)), invisible under z-rotations
+/// (all the old tests pinned) but wrong for general axes — upright
+/// rotated points by D·R·D while camera quaternions updated by R,
+/// distorting regenerated evidence (measured relIQR 1.21 vs 0.17).
+/// Pinned externally by `quat_rotor_matches_quat_rotation` below.
 fn point_mv(p: [f32; 3]) -> Pga3 {
     let mut blades = [0.0f32; rheo_algebra::pga::PGA_BLADES];
     blades[rheo_algebra::pga::P_E0] = 1.0;
     blades[rheo_algebra::pga::P_E023] = -p[0];
     blades[rheo_algebra::pga::P_E013] = p[1];
-    blades[rheo_algebra::pga::P_E012] = p[2];
+    blades[rheo_algebra::pga::P_E012] = -p[2];
     Pga3 { blades }
 }
 
@@ -509,7 +513,7 @@ fn mv_point(m: &Pga3) -> [f32; 3] {
     [
         -m.blades[P_E023] / w,
         m.blades[P_E013] / w,
-        m.blades[P_E012] / w,
+        -m.blades[P_E012] / w,
     ]
 }
 
@@ -840,6 +844,36 @@ fn _path_unused(p: &Path) -> bool {
 #[cfg(test)]
 mod motor_tests {
     use super::*;
+
+    #[test]
+    fn quat_rotor_matches_quat_rotation() {
+        // External convention pin (rheo_measure.quat_rotation): the
+        // rotor sandwich action must equal the standard quaternion
+        // rotation matrix for a general-axis quat — the old embedding
+        // failed this (D-conjugated) while passing z-only tests.
+        let q = [0.5f32, 0.5, 0.5, 0.5];
+        let (w_, x_, y_, z_) = (q[0], q[1], q[2], q[3]);
+        let expect = [
+            [1.0 - 2.0 * (y_ * y_ + z_ * z_), 2.0 * (x_ * y_ - z_ * w_), 2.0 * (x_ * z_ + y_ * w_)],
+            [2.0 * (x_ * y_ + z_ * w_), 1.0 - 2.0 * (x_ * x_ + z_ * z_), 2.0 * (y_ * z_ - x_ * w_)],
+            [2.0 * (x_ * z_ - y_ * w_), 2.0 * (y_ * z_ + x_ * w_), 1.0 - 2.0 * (x_ * x_ + y_ * y_)],
+        ];
+        let r = quat_to_rotor(q);
+        for (col, e) in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+            .iter()
+            .enumerate()
+        {
+            let got = mv_point(&r.sandwich(&point_mv(*e)));
+            for row in 0..3 {
+                assert!(
+                    (got[row] - expect[row][col]).abs() < 1e-5,
+                    "col {col} row {row}: {} vs {}",
+                    got[row],
+                    expect[row][col]
+                );
+            }
+        }
+    }
 
     #[test]
     fn rotor_z90_maps_x_to_y() {
