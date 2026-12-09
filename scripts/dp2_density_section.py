@@ -36,6 +36,20 @@ lin = np.power(np.clip(C, 0.0, 1.0), 2.2)
 _pct = float(__import__('os').environ.get("DENSITY_PCT", "2.0"))
 lo = np.percentile(world, _pct, axis=0) - 0.4
 hi = np.percentile(world, 100.0 - _pct, axis=0) + 0.4
+# Optional asymmetric box extension (world units, comma triples),
+# quantized to whole voxels so existing cell alignment is preserved:
+# widening the percentile globally imports tail strays that pollute
+# marches elsewhere (Q2 measured, ledger 9.40); extending one face
+# toward unobserved-by-bounds geometry does not.
+def _ext(name):
+    raw = __import__('os').environ.get(name, "")
+    if not raw:
+        return np.zeros(3)
+    v = np.array([float(t) for t in raw.split(",")], float)
+    assert v.shape == (3,), name
+    return np.ceil(np.maximum(v, 0.0) / VOX) * VOX
+lo = lo - _ext("DENSITY_LO_EXT")
+hi = hi + _ext("DENSITY_HI_EXT")
 dims = np.maximum(1, np.ceil((hi - lo) / VOX).astype(int))
 print(f"grid dims {dims} voxel {VOX} lo {lo.round(1)} surfels {len(P)}")
 n = int(dims[0] * dims[1] * dims[2])

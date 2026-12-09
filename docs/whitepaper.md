@@ -3783,6 +3783,10 @@ never shared by assumption; and display encode is sRGB^1/2.2, pinned by
 constant-color probe. Capture observability is now a dzog-gen gate
 (depth-agreement relIQR: warn >0.35, refuse >1.5) — a trajectory that
 cannot support a field fails at capture, as provenance, not at the gate.
+Fit/holdout assignment alternates frames in name order (interleaved):
+a contiguous half-split makes the path tail pure extrapolation and
+manufactured a coverage hole on Q2 (121 MAE at the hole pose; 21.4
+after interleaving, ledger 9.40).
 The density march runs inside `RoomRenderer` (own tiny composite
 module — `textureLoad` in the giant room shader explodes NVIDIA JIT,
 measured) and is the default density path. One hit law for mesh and

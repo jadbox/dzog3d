@@ -26,8 +26,8 @@ pub use colmap::{Camera, ColmapImage, ColmapModel};
 
 /// Convert a COLMAP sparse model directory into typed evidence.
 ///
-/// The first half of the registered images is the fit set; the second half is
-/// holdout. The caller supplies the metric gauge (COLMAP has no metric scale).
+/// Registered images alternate fit/holdout in name order. The caller
+/// supplies the metric gauge (COLMAP has no metric scale).
 pub fn evidence_from_model(
     model_dir: &Path,
     gauge: Gauge,
@@ -43,7 +43,13 @@ pub fn evidence_from_model(
     // frame name before splitting, or the holdout becomes an arbitrary subset.
     let mut images = model.images.clone();
     images.sort_by(|a, b| a.name.cmp(&b.name));
-    let split_at = frames / 2;
+    // Interleaved split: a contiguous first-half/second-half split makes
+    // the whole second half of a path trajectory pure extrapolation (the
+    // field never observes geometry only late frames see — measured as a
+    // coverage hole on Q2, ledger 9.40). Alternating frames keeps every
+    // observed surface within one frame of a fit view; the holdout still
+    // measures interpolation honesty at excluded poses.
+    let fit_count = frames.div_ceil(2);
     let camera = model.single_camera()?;
     // The engine's one projection is a pinhole. A model that carries lens
     // distortion states a different camera; its observations will reproject
@@ -62,8 +68,8 @@ pub fn evidence_from_model(
     let mut evidence = Evidence::new(
         source,
         format!(
-            "{frames} COLMAP frames; fit {split_at}, holdout {}",
-            frames - split_at
+            "{frames} COLMAP frames; fit {fit_count}, holdout {}",
+            frames - fit_count
         ),
         gauge,
     );
@@ -99,7 +105,7 @@ pub fn evidence_from_model(
         }
         evidence.cameras.push(CameraPose {
             name: image.name.clone(),
-            split: if index < split_at {
+            split: if index % 2 == 0 {
                 Split::Fit
             } else {
                 Split::Holdout
