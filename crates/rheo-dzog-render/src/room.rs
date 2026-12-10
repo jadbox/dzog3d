@@ -3458,8 +3458,15 @@ pub struct RenderReport {
     pub shadow_lights: usize,
     pub gi_dropped_bricks: usize,
     pub materials_dropped: usize,
-    /// Dynamic mesh pieces (one per connected component).
+    /// Dynamic mesh pieces (one per connected component). Includes the
+    /// GPU-cloth pieces, which have no CPU `mesh.pieces` entry.
     pub dynamic_mesh_pieces: usize,
+    /// How many of `dynamic_mesh_pieces` are GPU-cloth pieces (rim/free
+    /// links). The audit subtracts these to compare against the frame's CPU
+    /// section: while the cloth was live the two could never agree, and the
+    /// audit reported "report dynamic mesh differs from the frame section"
+    /// on every cloth shot.
+    pub gpu_cloth_pieces: usize,
     /// Resident material records in the pool, and cumulative LRU evictions.
     pub materials_resident: usize,
     pub materials_evicted: u64,
@@ -4172,12 +4179,32 @@ pub fn audit_frame(
                 mesh.provenance
             ));
         }
-        if report.dynamic_mesh_triangles != dynamic_mesh
+        // The report counts the GPU-cloth triangles (rim/free links) as part
+        // of the dynamic section; the frame's CPU pieces do not contain them.
+        // Comparing the two raw totals failed on every cloth shot.
+        let gpu_cloth_tris = frame
+            .gpu_cloth
+            .as_ref()
+            .map_or(0, |g| (g.held_indices.len() + g.free_indices.len()) / 3);
+        let expected_tris = dynamic_mesh + gpu_cloth_tris;
+        if report.dynamic_mesh_triangles != expected_tris
             || report.dynamic_mesh_generation != mesh.generation
             || report.dynamic_mesh_provenance != mesh.provenance
-            || report.dynamic_mesh_pieces != mesh.pieces.len()
+            || report.dynamic_mesh_pieces.saturating_sub(report.gpu_cloth_pieces)
+                != mesh.pieces.len()
         {
-            issues.push("report dynamic mesh differs from the frame section".into());
+            issues.push(format!(
+                "report dynamic mesh differs from the frame section: report tris {} gen {} prov {:?} pieces {}+{} vs frame tris {} gen {} prov {:?} pieces {}",
+                report.dynamic_mesh_triangles,
+                report.dynamic_mesh_generation,
+                report.dynamic_mesh_provenance,
+                report.dynamic_mesh_pieces,
+                report.gpu_cloth_pieces,
+                dynamic_mesh,
+                mesh.generation,
+                mesh.provenance,
+                mesh.pieces.len(),
+            ));
         }
     } else if report.dynamic_mesh_triangles != 0 {
         issues.push("report has a dynamic mesh the frame does not".into());
@@ -4598,6 +4625,7 @@ pub struct RoomRenderer {
     gi_albedo_uploaded: Vec<u8>,
     dynamic_mesh_generation: u64,
     dynamic_mesh_triangles: usize,
+    dynamic_gpu_cloth_pieces: usize,
     dynamic_mesh_roots: Vec<u32>,
     dynamic_mesh_pieces: usize,
     observed_emitters: Vec<RoomLight>,
@@ -8841,6 +8869,7 @@ impl RoomRenderer {
             observed_lightmap_count: 0,
             dynamic_mesh_generation: 0,
             dynamic_mesh_triangles: 0,
+            dynamic_gpu_cloth_pieces: 0,
             dynamic_mesh_roots: Vec::new(),
             dynamic_mesh_pieces: 0,
             observed_emitters: Vec::new(),
@@ -10243,6 +10272,22 @@ impl RoomRenderer {
                 mix(u64::from(dynamic.frame));
             }
         }
+        // Geometry is never frozen by a camera-only key: a cloth whose piece
+        // count changes between steps must reach the refit. Without this the
+        // static guard early-returned and the renderer kept an older dynamic
+        // section than the frame carried (audit: 5418 tris reported against a
+        // 1564-tri frame, same generation) - the glitch seen when the fabric
+        // target is shot.
+        if let Some(mesh) = frame.and_then(|frame| frame.dynamic_mesh.as_ref()) {
+            mix(mesh.generation);
+            mix(mesh.pieces.len() as u64);
+            mix(mesh.pieces.iter().map(|piece| piece.triangles.len() as u64).sum::<u64>());
+        }
+        if let Some(cloth) = frame.and_then(|frame| frame.gpu_cloth.as_ref()) {
+            mix(cloth.generation);
+            mix(cloth.held_indices.len() as u64);
+            mix(cloth.free_indices.len() as u64);
+        }
         hash
     }
 
@@ -10333,6 +10378,28 @@ impl RoomRenderer {
         if let Some(mesh) = dynamic_mesh {
             let total: usize =
                 mesh.pieces.iter().map(|piece| piece.triangles.len()).sum::<usize>() + gpu_tris;
+            // The report describes *this* frame's section. These counts used
+            // to be assigned only inside the generation guard below, so a
+            // cloth whose vertex count changed between steps kept a stale
+            // total (audit: report 5418 tris vs frame 1564, same generation)
+            // - the same inconsistency the eye reads as a glitch when the
+            // fabric target is shot.
+            let cpu_pieces = mesh.pieces.len();
+            let gpu_pieces = gpu_cloth.map_or(0, |g| {
+                (g.held_indices.len() > 0) as usize
+                    + (g.free_indices.len() > 0) as usize
+                    + (g.rim_held_links.len() > 0) as usize
+                    + (g.rim_free_links.len() > 0) as usize
+            });
+            self.dynamic_mesh_triangles = total;
+            self.dynamic_gpu_cloth_pieces = gpu_pieces;
+            self.dynamic_mesh_pieces = cpu_pieces + gpu_pieces;
+            if std::env::var_os("DZOG_DYN_DEBUG").is_some() {
+                eprintln!(
+                    "dyn update: total {total} cpu {cpu_pieces} gpu {gpu_pieces} gen {} static_run {}",
+                    mesh.generation, self.static_run
+                );
+            }
             if total > MAX_DYNAMIC_TRIS {
                 return Err(format!(
                     "dynamic mesh triangles {total} exceed {MAX_DYNAMIC_TRIS}"
@@ -10806,15 +10873,7 @@ impl RoomRenderer {
                     }
                     self.dynamic_piece_refits += piece_refits;
                     self.dynamic_piece_reused += piece_reused;
-                    self.dynamic_mesh_triangles = total;
                     self.dynamic_mesh_roots = roots;
-                    self.dynamic_mesh_pieces = mesh.pieces.len()
-                        + gpu_cloth.map_or(0, |g| {
-                            (g.held_indices.len() > 0) as usize
-                                + (g.free_indices.len() > 0) as usize
-                                + (g.rim_held_links.len() > 0) as usize
-                                + (g.rim_free_links.len() > 0) as usize
-                        });
                 } else {
                     self.dynamic_mesh_triangles = 0;
                     self.dynamic_mesh_roots.clear();
@@ -14288,6 +14347,7 @@ impl RoomRenderer {
             gi_dropped_bricks: self.gi_brick_stats.dropped_bricks,
             materials_dropped: self.materials_dropped,
             dynamic_mesh_pieces: self.dynamic_mesh_pieces,
+            gpu_cloth_pieces: self.dynamic_gpu_cloth_pieces,
             materials_resident: self.materials_resident,
             materials_evicted: self.materials_evicted,
             textures_active: self.textures_active,

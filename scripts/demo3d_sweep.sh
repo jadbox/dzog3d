@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# demo3d probe sweep: every headless mode must exit 0 and print a verdict.
+# Any non-zero exit, timeout, panic or "error" in the tail fails the sweep.
+#
+# usage: scripts/demo3d_sweep.sh [binary] [timeout-seconds]
+set -u
+BIN=${1:-./target/fast/demo3d}
+LIMIT=${2:-300}
+LOG=/tmp/opencode/demo3d_sweep.log
+: > "$LOG"
+fail=0
+pass=0
+
+MODES=(
+  --fixture --bench --budget --audit --qa-fabric
+  --cloth --glass --glass-parity --soliton --swarm --escorts
+  --wall --wood --banner --breach --cannon --cannon-brick
+  --wind --gust --water-close --waterfall
+  --density --emitters --holon --living --moment
+  --color-bleed --corner --debris --support --partition
+  --two-sided --thin-wall --thin-wall-gi --burn --wear --material
+  --charts --display --legible --horizon --realism --outdoor
+)
+
+for mode in "${MODES[@]}"; do
+  start=$(date +%s)
+  tmp=$(mktemp)
+  timeout "$LIMIT" "$BIN" "$mode" > "$tmp" 2>&1
+  code=$?
+  if [ "$code" -eq 0 ] && ! grep -qiE "panic|exited with|error:" "$tmp"; then
+    verdict=$(tail -n 1 "$tmp" | cut -c1-150)
+    pass=$((pass + 1))
+    printf 'ok    %-16s %3ss  %s\n' "$mode" "$(( $(date +%s) - start ))" "$verdict" | tee -a "$LOG"
+  else
+    verdict=$(grep -iE "panic|exited with|error:" "$tmp" | head -n 1 | cut -c1-200)
+    [ -z "$verdict" ] && verdict=$(tail -n 1 "$tmp" | cut -c1-200)
+    fail=$((fail + 1))
+    printf 'FAIL  %-16s exit %s  %s\n' "$mode" "$code" "$verdict" | tee -a "$LOG"
+  fi
+  rm -f "$tmp"
+done
+
+echo
+echo "sweep: $pass passed, $fail failed (log $LOG)"
+[ "$fail" -eq 0 ]
