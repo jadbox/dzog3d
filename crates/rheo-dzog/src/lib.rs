@@ -59,6 +59,7 @@ pub mod teacher;
 pub mod topology;
 pub mod transition;
 pub mod volumetric;
+mod fnv;
 
 pub use audio::{
     AudioStream, FieldProbe, MaterialVoice, ProbeInput, SAMPLE_RATE, Spectrum, spectrum,

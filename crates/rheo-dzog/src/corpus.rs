@@ -9,6 +9,7 @@
 //! always fails. At least one supported field-on form_gain win is required.
 
 use serde::{Deserialize, Serialize};
+use crate::fnv::fnv_u64;
 
 pub const CORPUS_SCHEMA: &str = "rheo.corpus/1";
 
@@ -110,12 +111,6 @@ impl CorpusReport {
     }
 }
 
-fn fnv_u64(hash: &mut u64, value: u64) {
-    for byte in value.to_le_bytes() {
-        *hash ^= u64::from(byte);
-        *hash = hash.wrapping_mul(0x100_0000_01b3);
-    }
-}
 
 fn reason_index(reason: VerdictReason) -> u64 {
     match reason {
