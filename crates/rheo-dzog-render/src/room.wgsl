@@ -407,6 +407,52 @@ struct HolonPlaneGpu {
 @group(0) @binding(38) var observed_lightmaps: texture_2d_array<f32>;
 @group(0) @binding(39) var caustic_chart: texture_2d_array<f32>;
 
+/// Witness-warp appearance for the fused mesh carrier: the surface point
+/// from the BVH hit is projected into the nearest recorded views; the
+/// first whose measured depth agrees supplies the colour. Baked per-tri
+/// albedo is the fallback (labelled inference stays a fallback, never a
+/// per-frame lottery). Slots: 15 vec4 (5 per view) + control
+/// (count, gauge world/metre, enabled, pad).
+struct WitParams {
+    slots: array<vec4<f32>, 15>,
+    control: vec4<f32>,
+}
+@group(0) @binding(60) var wit_color: texture_2d_array<f32>;
+@group(0) @binding(61) var wit_depth: texture_2d_array<f32>;
+@group(0) @binding(62) var<uniform> wit: WitParams;
+
+fn witness_color(p: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
+    let count = u32(wit.control.x);
+    let gauge = wit.control.y;
+    for (var s = 0u; s < 3u; s++) {
+        if (s >= count) { break; }
+        let b = s * 5u;
+        let pos = wit.slots[b].xyz;
+        let layer = i32(wit.slots[b].w);
+        let focal = wit.slots[b + 1u].w;
+        let cx = wit.slots[b + 2u].w;
+        let cy = wit.slots[b + 3u].w;
+        let off = p - pos;
+        let zc = dot(off, wit.slots[b + 3u].xyz);
+        if (zc <= 0.05) { continue; }
+        let u = cx + focal * dot(off, wit.slots[b + 1u].xyz) / zc;
+        let v = cy - focal * dot(off, wit.slots[b + 2u].xyz) / zc;
+        let src = wit.slots[b + 4u].xy;
+        let dep_size = wit.slots[b + 4u].zw;
+        if (u < 0.0 || v < 0.0 || u >= src.x || v >= src.y) { continue; }
+        let uv01 = vec2<f32>(u / src.x, v / src.y);
+        let dc = vec2<i32>(uv01 * dep_size);
+        let d = textureLoad(wit_depth, dc, layer, 0).x;
+        if (d <= 0.0 || d > 1.0e5) { continue; }
+        let dw = d * gauge;
+        if (abs(dw - zc) < 0.4 * gauge + 0.45 * zc) {
+            let cc = vec2<i32>(uv01 * vec2<f32>(960.0, 540.0));
+            return textureLoad(wit_color, cc, layer, 0).rgb;
+        }
+    }
+    return fallback;
+}
+
 @group(0) @binding(40) var<uniform> caustics: array<Caustic, 8>;
 @group(0) @binding(41) var<storage, read> page_bvh: PageBvh;
 
@@ -1288,6 +1334,9 @@ fn trace_observed(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
                 top = top + 2u;
             }
         }
+    }
+    if (hit.valid && wit.control.z > 0.5) {
+        hit.color = witness_color(hit.p, hit.color);
     }
     return hit;
 }
@@ -6445,6 +6494,9 @@ fn primary_ray(frag: vec4<f32>) -> PrimaryRay {
     var hit = empty_hit(1.0e4);
     if (id != 0u) {
         observed_intersect(&hit, observed_tris[id - 1u], ro, dir);
+        if (hit.valid && wit.control.z > 0.5) {
+            hit.color = witness_color(hit.p, hit.color);
+        }
     }
     if (!hit.valid) {
         hit = trace_primary(ro, dir);

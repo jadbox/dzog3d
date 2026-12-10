@@ -327,6 +327,8 @@ struct WindowState {
     /// carries one. This is also the GPU warp's depth gauge: witness depth
     /// is in evidence metres, hit distances are in world units.
     frame_scale: Option<f32>,
+    /// Mesh carrier present: witness-warp appearance is wired per frame.
+    witness_mesh: bool,
     interactables: Vec<Interactable>,
     interactions: u32,
     bot: Option<SessionBot>,
@@ -503,6 +505,7 @@ impl WindowState {
         // once, as the breakout reference path does.
         let level_frame = complex.prepare(authored.camera.position);
         scene.observed = Some(complex.observed_geometry_pages(&level_frame));
+        let has_mesh = mesh_geometry.is_some();
         if let Some(mesh) = mesh_geometry {
             scene.observed = Some(mesh);
         }
@@ -556,6 +559,10 @@ impl WindowState {
             None
         };
         let observed = crate::play::load_observed_field(&options.bundle);
+        // Witness-warp appearance on the mesh carrier (see play.rs).
+        if has_mesh && std::env::var_os("RHEO_NO_WITNESS_WARP").is_none() {
+            crate::play::upload_witness_views(&mut renderer, &queue, &observed.views);
+        }
         // Spawn at the first observed view, in its own convention. The
         // authored seed camera sits at eye height in the room frame and
         // looks out of the density grid (measured: uniform grey at spawn
@@ -599,6 +606,7 @@ impl WindowState {
                 .unwrap_or(2.0),
             density_grid,
             frame_scale: crate::play::bundle_frame_scale(&options.bundle),
+            witness_mesh: has_mesh && std::env::var_os("RHEO_NO_WITNESS_WARP").is_none(),
             interactables: if options.mission {
                 Interactable::spawn_mission(
                     authored,
@@ -988,6 +996,11 @@ impl WindowState {
                 }
             }
             self.complex.set_dynamic(&mut level_frame, &dynamic);
+        }
+        if self.witness_mesh {
+            let slots = crate::play::witness_slots(&self.observed.views, self.scene.camera.position);
+            let gauge = self.frame_scale.unwrap_or(1.0);
+            self.renderer.set_witness_slots(&self.queue, &slots, gauge);
         }
         self.renderer
             .update_with_frame(&self.queue, &self.scene, &level_frame.field)?;
@@ -1644,6 +1657,14 @@ impl WindowState {
             .unwrap_or(0.8f32);
         self.support = crate::play::build_support_for_bundle(path, walk_cell);
         self.observed = crate::play::load_observed_field(path);
+        self.witness_mesh = has_mesh && std::env::var_os("RHEO_NO_WITNESS_WARP").is_none();
+        if self.witness_mesh {
+            crate::play::upload_witness_views(
+                &mut self.renderer,
+                &self.queue,
+                &self.observed.views,
+            );
+        }
         if !has_mesh {
             set_bundle_density(&mut self.renderer, &self.device, &self.queue, path);
         }

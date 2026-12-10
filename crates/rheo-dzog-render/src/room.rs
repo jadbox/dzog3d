@@ -86,7 +86,38 @@ pub const MAX_MATERIAL_INDICES: usize = 4096;
 pub const OBSERVED_ATLAS_SIZE: usize = OBSERVED_TEXTURE_SIZE * OBSERVED_ATLAS_TILES;
 // 176 B/triangle with three f32 corner normals; the device storage-binding
 // limit is 128 MiB, so 762k is the ceiling. Keep headroom above 500k.
-pub const MAX_OBSERVED_TRIS: usize = 700_000;
+/// Observed-triangle budget: a stride-2 fused surface of the film-run
+/// capture is 1.25M tris; 700k forced over-cap meshes into silent
+/// fallback (complex pages churn = visible snap). 1.4M fits stride-2.
+pub const MAX_OBSERVED_TRIS: usize = 1_400_000;
+/// Witness-warp view-array sizes (room.wgsl `witness_color`): views are
+/// resampled host-side to these dims; uv01 mapping stays exact.
+pub const WITNESS_LAYERS: u32 = 32;
+pub const WITNESS_COLOR_W: u32 = 960;
+pub const WITNESS_COLOR_H: u32 = 540;
+pub const WITNESS_DEPTH_W: u32 = 480;
+pub const WITNESS_DEPTH_H: u32 = 270;
+
+/// One recorded view resampled to the witness-array dims (metres depth).
+pub struct WitnessUpload {
+    pub color_rgba: Vec<u8>,
+    pub depth: Vec<f32>,
+}
+
+/// One witness slot: a recorded view's pose in renderer basis form.
+/// `layer` indexes the uploaded arrays; `src_size` is the source image
+/// size the focal/cx/cy were measured in.
+pub struct WitnessSlot {
+    pub layer: usize,
+    pub position: [f32; 3],
+    pub right: [f32; 3],
+    pub up: [f32; 3],
+    pub fwd: [f32; 3],
+    pub focal: f32,
+    pub cx: f32,
+    pub cy: f32,
+    pub src_size: [f32; 2],
+}
 pub const MAX_OBSERVED_NODES: usize = 2_097_152;
 /// A dynamic section refits a fixed range at the top of the observed buffers.
 /// The section's page root is a shallow median-split tree over that range; the
@@ -4589,6 +4620,11 @@ pub struct RoomRenderer {
     observed_node_cap: usize,
     observed_page_roots: wgpu::Buffer,
     observed_textures: wgpu::Texture,
+    /// Witness-warp view arrays (fixed 32 layers, written in place so the
+    /// main bind group never needs rebuilding) + slot params uniform.
+    wit_color_tex: wgpu::Texture,
+    wit_depth_tex: wgpu::Texture,
+    wit_params: wgpu::Buffer,
     material_tiles: wgpu::Buffer,
     synthetic_materials: wgpu::Buffer,
     observed_texture_hash: u64,
@@ -5357,6 +5393,32 @@ impl RoomRenderer {
                         multisampled: false,
                     },
                 ),
+                // Witness-warp appearance for the mesh carrier (room.wgsl
+                // `witness_color`): colour/depth view arrays + slot params.
+                entry(
+                    60,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                ),
+                entry(
+                    61,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                ),
+                entry(
+                    62,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
             ],
         });
         let extra_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -5808,6 +5870,36 @@ impl RoomRenderer {
                         sample_type: wgpu::TextureSampleType::Float { filterable: true },
                         view_dimension: wgpu::TextureViewDimension::D3,
                         multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 60,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 61,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 62,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
                     },
                     count: None,
                 },
@@ -7703,6 +7795,34 @@ impl RoomRenderer {
             mapped_at_creation: false,
         });
         let holons = HolonTable::new(&device, &queue);
+        // Witness-warp arrays: fixed layers, uploaded in place by
+        // `upload_witness_views` (no bind-group rebuild ever).
+        let wit_color_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog witness colour"),
+            size: wgpu::Extent3d { width: WITNESS_COLOR_W, height: WITNESS_COLOR_H, depth_or_array_layers: WITNESS_LAYERS },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let wit_depth_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog witness depth"),
+            size: wgpu::Extent3d { width: WITNESS_DEPTH_W, height: WITNESS_DEPTH_H, depth_or_array_layers: WITNESS_LAYERS },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let wit_params = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog witness params"),
+            size: 256,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("dzog room bind"),
             layout: &layout,
@@ -7854,6 +7974,28 @@ impl RoomRenderer {
                 wgpu::BindGroupEntry {
                     binding: 59,
                     resource: wgpu::BindingResource::TextureView(&gi_coarse_moment_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 60,
+                    resource: wgpu::BindingResource::TextureView(&wit_color_tex.create_view(
+                        &wgpu::TextureViewDescriptor {
+                            dimension: Some(wgpu::TextureViewDimension::D2Array),
+                            ..wgpu::TextureViewDescriptor::default()
+                        },
+                    )),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 61,
+                    resource: wgpu::BindingResource::TextureView(&wit_depth_tex.create_view(
+                        &wgpu::TextureViewDescriptor {
+                            dimension: Some(wgpu::TextureViewDimension::D2Array),
+                            ..wgpu::TextureViewDescriptor::default()
+                        },
+                    )),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 62,
+                    resource: wit_params.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 36,
@@ -8446,6 +8588,28 @@ impl RoomRenderer {
                     binding: 58,
                     resource: wgpu::BindingResource::TextureView(&gi_albedo_view),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 60,
+                    resource: wgpu::BindingResource::TextureView(&wit_color_tex.create_view(
+                        &wgpu::TextureViewDescriptor {
+                            dimension: Some(wgpu::TextureViewDimension::D2Array),
+                            ..wgpu::TextureViewDescriptor::default()
+                        },
+                    )),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 61,
+                    resource: wgpu::BindingResource::TextureView(&wit_depth_tex.create_view(
+                        &wgpu::TextureViewDescriptor {
+                            dimension: Some(wgpu::TextureViewDimension::D2Array),
+                            ..wgpu::TextureViewDescriptor::default()
+                        },
+                    )),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 62,
+                    resource: wit_params.as_entire_binding(),
+                },
             ],
         });
         let gi_cascade_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -8690,6 +8854,9 @@ impl RoomRenderer {
             observed_node_cap: MAX_OBSERVED_NODES,
             observed_page_roots,
             observed_textures,
+            wit_color_tex,
+            wit_depth_tex,
+            wit_params,
             material_tiles,
             synthetic_materials,
             observed_texture_hash: 0,
@@ -9287,6 +9454,92 @@ impl RoomRenderer {
             );
         }
         Some((*width, *height, hits))
+    }
+
+    /// Upload witness views into the fixed arrays (layer = index, max
+    /// WITNESS_LAYERS). Colour is resampled host-side to
+    /// WITNESS_COLOR_W×H, depth to WITNESS_DEPTH_W×H (metres).
+    pub fn upload_witness_views(&mut self, queue: &wgpu::Queue, views: &[WitnessUpload]) {
+        let color_bytes = (WITNESS_COLOR_W * WITNESS_COLOR_H * 4) as usize;
+        let depth_floats = (WITNESS_DEPTH_W * WITNESS_DEPTH_H) as usize;
+        for (i, v) in views.iter().take(WITNESS_LAYERS as usize).enumerate() {
+            if v.color_rgba.len() >= color_bytes {
+                queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &self.wit_color_tex,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d { x: 0, y: 0, z: i as u32 },
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    &v.color_rgba[..color_bytes],
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(WITNESS_COLOR_W * 4),
+                        rows_per_image: Some(WITNESS_COLOR_H),
+                    },
+                    wgpu::Extent3d {
+                        width: WITNESS_COLOR_W,
+                        height: WITNESS_COLOR_H,
+                        depth_or_array_layers: 1,
+                    },
+                );
+            }
+            if v.depth.len() >= depth_floats {
+                queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &self.wit_depth_tex,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d { x: 0, y: 0, z: i as u32 },
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    bytemuck::cast_slice(&v.depth[..depth_floats]),
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(WITNESS_DEPTH_W * 4),
+                        rows_per_image: Some(WITNESS_DEPTH_H),
+                    },
+                    wgpu::Extent3d {
+                        width: WITNESS_DEPTH_W,
+                        height: WITNESS_DEPTH_H,
+                        depth_or_array_layers: 1,
+                    },
+                );
+            }
+        }
+    }
+
+    /// Per-frame witness slots (nearest first, ≤3) + depth gauge
+    /// (world units per evidence metre). Empty slice disables the warp.
+    pub fn set_witness_slots(&self, queue: &wgpu::Queue, slots: &[WitnessSlot], gauge: f32) {
+        let mut words = [0.0f32; 64];
+        for (s, slot) in slots.iter().take(3).enumerate() {
+            let b = s * 20;
+            words[b] = slot.position[0];
+            words[b + 1] = slot.position[1];
+            words[b + 2] = slot.position[2];
+            words[b + 3] = slot.layer as f32;
+            words[b + 4] = slot.right[0];
+            words[b + 5] = slot.right[1];
+            words[b + 6] = slot.right[2];
+            words[b + 7] = slot.focal;
+            words[b + 8] = slot.up[0];
+            words[b + 9] = slot.up[1];
+            words[b + 10] = slot.up[2];
+            words[b + 11] = slot.cx;
+            words[b + 12] = slot.fwd[0];
+            words[b + 13] = slot.fwd[1];
+            words[b + 14] = slot.fwd[2];
+            words[b + 15] = slot.cy;
+            words[b + 16] = slot.src_size[0];
+            words[b + 17] = slot.src_size[1];
+            words[b + 18] = WITNESS_DEPTH_W as f32;
+            words[b + 19] = WITNESS_DEPTH_H as f32;
+        }
+        words[60] = slots.len().min(3) as f32;
+        words[61] = gauge;
+        words[62] = if slots.is_empty() { 0.0 } else { 1.0 };
+        words[63] = 0.0;
+        queue.write_buffer(&self.wit_params, 0, bytemuck::cast_slice(&words));
     }
 
     pub fn set_density_grid(

@@ -7129,11 +7129,14 @@ pub(crate) fn load_mesh_geometry(bundle: &Path) -> Option<rheo_dzog_render::room
         Ok(path) => std::fs::read(&path).ok()?,
         Err(_) => read_section(&bytes, "evidence/mesh").ok()?,
     };
-    if raw.len() < 10 || (&raw[0..6] != b"DMESH1" && &raw[0..6] != b"DMESH2") {
+    if raw.len() < 10 || (&raw[0..6] != b"DMESH1" && &raw[0..6] != b"DMESH2" && &raw[0..6] != b"DMESH3") {
         return None;
     }
     if &raw[0..6] == b"DMESH2" {
         return load_mesh_geometry_v2(&raw);
+    }
+    if &raw[0..6] == b"DMESH3" {
+        return load_mesh_geometry_v3(&raw);
     }
     let count = u32::from_le_bytes([raw[6], raw[7], raw[8], raw[9]]) as usize;
     // Optional normal-keyed radiance atlas (128x128 RGBA8) between the
@@ -7462,6 +7465,305 @@ fn load_mesh_geometry_v2(
         material_textures: std::sync::Arc::new(Vec::new()),
         synthetic: std::sync::Arc::new(Vec::new()),
     })
+}
+
+/// DMESH3 loader: shared vertices (pos + rgb + normal, 9 f32 each) and
+/// u32 triangle indices. Per-vertex normals ride as corner normals so the
+/// observed shading interpolates them (flat facets shimmered at every
+/// camera step; measured median step delta 7.9 MAE at 4 cm steps).
+/// Per-triangle albedo is the mean of its vertex colours (the observed
+/// pass has no per-vertex colour channel).
+fn load_mesh_geometry_v3(
+    raw: &[u8],
+) -> Option<rheo_dzog_render::room::ObservedGeometry> {
+    use rheo_dzog_render::room::{ObservedGeometry, ObservedNode, ObservedTriangle};
+    if raw.len() < 14 {
+        eprintln!("mesh v3: truncated header");
+        return None;
+    }
+    let vcount = u32::from_le_bytes([raw[6], raw[7], raw[8], raw[9]]) as usize;
+    let tcount = u32::from_le_bytes([raw[10], raw[11], raw[12], raw[13]]) as usize;
+    let vbytes = vcount * 36;
+    let ibytes = tcount * 12;
+    if raw.len() < 14 + vbytes + ibytes {
+        eprintln!("mesh v3: truncated ({} bytes needed, {} present)", 14 + vbytes + ibytes, raw.len());
+        return None;
+    }
+    let fv = |o: usize, k: usize| {
+        f32::from_le_bytes([raw[o + 4 * k], raw[o + 4 * k + 1], raw[o + 4 * k + 2], raw[o + 4 * k + 3]])
+    };
+    let fu = |o: usize, k: usize| {
+        u32::from_le_bytes([raw[o + 4 * k], raw[o + 4 * k + 1], raw[o + 4 * k + 2], raw[o + 4 * k + 3]]) as usize
+    };
+    let mut verts: Vec<([f32; 3], [f32; 3], [f32; 3])> = Vec::with_capacity(vcount);
+    for i in 0..vcount {
+        let o = 14 + i * 36;
+        verts.push((
+            [fv(o, 0), fv(o, 1), fv(o, 2)],
+            [fv(o, 3), fv(o, 4), fv(o, 5)],
+            [fv(o, 6), fv(o, 7), fv(o, 8)],
+        ));
+    }
+    let ibase = 14 + vbytes;
+    let mut tris: Vec<ObservedTriangle> = Vec::with_capacity(tcount);
+    for i in 0..tcount {
+        let o = ibase + i * 12;
+        let (ia, ib, ic) = (fu(o, 0), fu(o, 1), fu(o, 2));
+        if ia >= vcount || ib >= vcount || ic >= vcount {
+            continue;
+        }
+        let (p0, c0, n0) = verts[ia];
+        let (p1, c1, n1) = verts[ib];
+        let (p2, c2, n2) = verts[ic];
+        let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+        let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
+        let n = [
+            e1[1] * e2[2] - e1[2] * e2[1],
+            e1[2] * e2[0] - e1[0] * e2[2],
+            e1[0] * e2[1] - e1[1] * e2[0],
+        ];
+        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1.0e-12);
+        tris.push(ObservedTriangle {
+            p0: [p0[0], p0[1], p0[2], 0.0],
+            p1: [p1[0], p1[1], p1[2], 0.0],
+            p2: [p2[0], p2[1], p2[2], -1.0],
+            normal: [n[0] / len, n[1] / len, n[2] / len, -1.0],
+            albedo: [
+                (c0[0] + c1[0] + c2[0]) / 3.0,
+                (c0[1] + c1[1] + c2[1]) / 3.0,
+                (c0[2] + c1[2] + c2[2]) / 3.0,
+                0.0,
+            ],
+            uv0: {
+                let az = (n[2] / len).atan2(n[0] / len) / (2.0 * std::f32::consts::PI) + 0.5;
+                let el = (n[1] / len).clamp(-1.0, 1.0).asin() / std::f32::consts::PI + 0.5;
+                [az, el, 0.0, 0.0]
+            },
+            uv1: [0.0; 4],
+            uv2: [0.0; 4],
+            corner_normals: [
+                [n0[0], n0[1], n0[2], 1.0],
+                [n1[0], n1[1], n1[2], 1.0],
+                [n2[0], n2[1], n2[2], 1.0],
+            ],
+        });
+    }
+    // Median-split BVH (same builder shape as DMESH1/DMESH2).
+    fn bounds(t: &ObservedTriangle) -> ([f32; 3], [f32; 3]) {
+        let mut lo = [f32::INFINITY; 3];
+        let mut hi = [f32::NEG_INFINITY; 3];
+        for p in [t.p0, t.p1, t.p2] {
+            for a in 0..3 {
+                lo[a] = lo[a].min(p[a]);
+                hi[a] = hi[a].max(p[a]);
+            }
+        }
+        (lo, hi)
+    }
+    let mut order: Vec<u32> = (0..tris.len() as u32).collect();
+    let mut nodes: Vec<ObservedNode> = Vec::new();
+    // Centroids once: the split comparator runs O(n) times per level.
+    let cents: Vec<[f32; 3]> = tris
+        .iter()
+        .map(|t| [
+            (t.p0[0] + t.p1[0] + t.p2[0]) / 3.0,
+            (t.p0[1] + t.p1[1] + t.p2[1]) / 3.0,
+            (t.p0[2] + t.p1[2] + t.p2[2]) / 3.0,
+        ])
+        .collect();
+    fn build(
+        tris: &[ObservedTriangle],
+        cents: &[[f32; 3]],
+        order: &mut [u32],
+        nodes: &mut Vec<ObservedNode>,
+        depth: u32,
+    ) -> u32 {
+        let index = nodes.len() as u32;
+        nodes.push(ObservedNode { min: [0.0; 4], max: [0.0; 4], first: 0, right: 0, count: 0, pad: 0 });
+        let mut lo = [f32::INFINITY; 3];
+        let mut hi = [f32::NEG_INFINITY; 3];
+        let mut clo = [f32::INFINITY; 3];
+        let mut chi = [f32::NEG_INFINITY; 3];
+        for &ti in order.iter() {
+            let (a, b) = bounds(&tris[ti as usize]);
+            for ax in 0..3 {
+                lo[ax] = lo[ax].min(a[ax]);
+                hi[ax] = hi[ax].max(b[ax]);
+                let c = cents[ti as usize][ax];
+                clo[ax] = clo[ax].min(c);
+                chi[ax] = chi[ax].max(c);
+            }
+        }
+        nodes[index as usize].min = [lo[0], lo[1], lo[2], 0.0];
+        nodes[index as usize].max = [hi[0], hi[1], hi[2], 0.0];
+        if order.len() <= 8 || depth >= 24 {
+            nodes[index as usize].count = order.len() as u32;
+            return index;
+        }
+        let axis = (0..3).max_by(|&a, &b| (chi[a] - clo[a]).total_cmp(&(chi[b] - clo[b]))).unwrap_or(0);
+        let mid = order.len() / 2;
+        order.select_nth_unstable_by(mid, |&x, &y| {
+            cents[x as usize][axis].total_cmp(&cents[y as usize][axis])
+        });
+        let (left, right) = order.split_at_mut(mid);
+        let l = build(tris, cents, left, nodes, depth + 1);
+        let r = build(tris, cents, right, nodes, depth + 1);
+        nodes[index as usize].first = l;
+        nodes[index as usize].right = r;
+        index
+    }
+    let root = build(&tris, &cents, &mut order, &mut nodes, 0);
+    let ordered: Vec<ObservedTriangle> = order.iter().map(|&i| tris[i as usize]).collect();
+    fn patch(nodes: &mut [ObservedNode], index: u32, offset: &mut u32) {
+        if nodes[index as usize].count > 0 {
+            nodes[index as usize].first = *offset;
+            *offset += nodes[index as usize].count;
+            return;
+        }
+        let (l, r) = (nodes[index as usize].first, nodes[index as usize].right);
+        patch(nodes, l, offset);
+        patch(nodes, r, offset);
+    }
+    let mut off = 0u32;
+    patch(&mut nodes, root, &mut off);
+    eprintln!("mesh carrier v3: {} tris, {} nodes", ordered.len(), nodes.len());
+    Some(ObservedGeometry {
+        triangles: std::sync::Arc::new(ordered),
+        vertex_indices: std::sync::Arc::new(Vec::new()),
+        nodes: std::sync::Arc::new(nodes),
+        lightmaps: std::sync::Arc::new(Vec::new()),
+        caustic: std::sync::Arc::new(Vec::new()),
+        page_roots: Vec::new(),
+        page_tri_base: Vec::new(),
+        page_tri_count: Vec::new(),
+        page_resident: Vec::new(),
+        base_page: false,
+        generation: 0,
+        geometry_generation: 1,
+        textures: std::sync::Arc::new(Vec::new()),
+        texture_hash: 0,
+        material_textures: std::sync::Arc::new(Vec::new()),
+        synthetic: std::sync::Arc::new(Vec::new()),
+    })
+}
+
+/// Upload the bundle's depth-carrying views into the renderer's witness
+/// arrays (colour resampled to the fixed dims, depth nearest-resampled).
+/// Layer order is bundle order over depth-carrying views, capped at the
+/// array size — `witness_slots` recomputes the same ranks per frame.
+pub fn upload_witness_views(
+    renderer: &mut rheo_dzog_render::room::RoomRenderer,
+    queue: &wgpu::Queue,
+    views: &[ObservedView],
+) {
+    use rheo_dzog_render::room::{
+        WitnessUpload, WITNESS_COLOR_H, WITNESS_COLOR_W, WITNESS_DEPTH_H, WITNESS_DEPTH_W,
+        WITNESS_LAYERS,
+    };
+    let mut uploads = Vec::new();
+    for view in views {
+        if uploads.len() >= WITNESS_LAYERS as usize {
+            break;
+        }
+        if view.depth_width == 0
+            || view.depth.len() != view.depth_width * view.depth_height
+            || view.width == 0
+            || view.rgba.len() != view.width * view.height * 4
+        {
+            continue;
+        }
+        let img = image::RgbaImage::from_raw(
+            view.width as u32,
+            view.height as u32,
+            view.rgba.clone(),
+        );
+        let Some(img) = img else { continue };
+        let resized = image::imageops::resize(
+            &img,
+            WITNESS_COLOR_W,
+            WITNESS_COLOR_H,
+            image::imageops::FilterType::Triangle,
+        );
+        let mut depth = vec![0.0f32; (WITNESS_DEPTH_W * WITNESS_DEPTH_H) as usize];
+        for dy in 0..WITNESS_DEPTH_H as usize {
+            let sy = (dy * view.depth_height / WITNESS_DEPTH_H as usize)
+                .min(view.depth_height - 1);
+            for dx in 0..WITNESS_DEPTH_W as usize {
+                let sx = (dx * view.depth_width / WITNESS_DEPTH_W as usize)
+                    .min(view.depth_width - 1);
+                depth[dy * WITNESS_DEPTH_W as usize + dx] =
+                    view.depth[sy * view.depth_width + sx];
+            }
+        }
+        uploads.push(WitnessUpload {
+            color_rgba: resized.into_raw(),
+            depth,
+        });
+    }
+    eprintln!("witness warp: {} views uploaded", uploads.len());
+    renderer.upload_witness_views(queue, &uploads);
+}
+
+/// Nearest depth-carrying views to `camera`, as renderer witness slots
+/// (≤3, nearest first). Same basis law as the CPU warp.
+pub fn witness_slots(
+    views: &[ObservedView],
+    camera: [f32; 3],
+) -> Vec<rheo_dzog_render::room::WitnessSlot> {
+    use rheo_dzog_render::room::WitnessSlot;
+    let mut ranked: Vec<(f32, usize, usize)> = Vec::new();
+    let mut layer = 0usize;
+    for (index, view) in views.iter().enumerate() {
+        if view.depth_width == 0 || view.depth.len() != view.depth_width * view.depth_height {
+            continue;
+        }
+        let d = [
+            view.position[0] - camera[0],
+            view.position[1] - camera[1],
+            view.position[2] - camera[2],
+        ];
+        ranked.push((d[0] * d[0] + d[1] * d[1] + d[2] * d[2], index, layer));
+        layer += 1;
+    }
+    ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
+    ranked.truncate(3);
+    ranked
+        .iter()
+        .map(|&(_, index, layer)| {
+            let view = &views[index];
+            let (sy, cy) = view.yaw.sin_cos();
+            let (sp, cp) = view.pitch.sin_cos();
+            let fwd = [sy * cp, sp, cy * cp];
+            let right0 = [cy, 0.0, -sy];
+            let up0 = [
+                fwd[1] * right0[2] - fwd[2] * right0[1],
+                fwd[2] * right0[0] - fwd[0] * right0[2],
+                fwd[0] * right0[1] - fwd[1] * right0[0],
+            ];
+            let (sr, cr) = view.roll.sin_cos();
+            let right = [
+                right0[0] * cr + up0[0] * sr,
+                right0[1] * cr + up0[1] * sr,
+                right0[2] * cr + up0[2] * sr,
+            ];
+            let up = [
+                -right0[0] * sr + up0[0] * cr,
+                -right0[1] * sr + up0[1] * cr,
+                -right0[2] * sr + up0[2] * cr,
+            ];
+            WitnessSlot {
+                layer,
+                position: view.position,
+                right,
+                up,
+                fwd,
+                focal: (view.height as f32 * 0.5) / (0.5 * view.fov_deg.to_radians()).tan(),
+                cx: view.width as f32 * 0.5,
+                cy: view.height as f32 * 0.5,
+                src_size: [view.width as f32, view.height as f32],
+            }
+        })
+        .collect()
 }
 
 fn clone_mesh_geometry(
@@ -8016,6 +8318,14 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         env_dims("RHEO_DIMS_local", LOCAL_DIMS),
     )?;
     renderer.set_gi_period(gi_period);
+    // Witness-warp appearance on the mesh carrier: upload once; slots are
+    // re-selected per frame below. Gated to the mesh carrier so authored
+    // scenes and the density path render bit-identically.
+    let witness_warp = mesh_geometry.is_some()
+        && std::env::var_os("RHEO_NO_WITNESS_WARP").is_none();
+    if witness_warp {
+        upload_witness_views(&mut renderer, &queue, &observed_field.views);
+    }
     if let Some((cells, lo, dims, voxel, gain)) = density_grid {
         renderer.set_density_grid(&device, &queue, cells, lo, dims, voxel, gain);
         eprintln!("density carrier: in-renderer march active");
@@ -8715,6 +9025,11 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             None => complex.observed_geometry_pages(&level_frame),
         };
         scene.observed = Some(observed);
+        if witness_warp {
+            let slots = witness_slots(&observed_field.views, scene.camera.position);
+            let gauge = bundle_frame_scale(&options.bundle).unwrap_or(1.0);
+            renderer.set_witness_slots(&queue, &slots, gauge);
+        }
         scene.field_charts = complex.field_charts.clone();
         scene.panels.clear();
         scene.spheres.clear();
