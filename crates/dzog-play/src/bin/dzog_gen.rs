@@ -40,7 +40,7 @@ fn real_main() -> Result<(), String> {
     let mut mask_bottom = 0.0f32;
     let mut hfov = 90.0f64;
     let mut fps = 6.0f64;
-    let mut solver = String::from("colmap");
+    let mut solver = String::from("native");
     let mut evidence_in: Option<PathBuf> = None;
     let mut i = 0;
     while i < args.len() {
@@ -104,9 +104,6 @@ fn real_main() -> Result<(), String> {
     if !native && solver != "colmap" {
         return Err(format!("--solver {solver}: expected colmap or native"));
     }
-    if native && evidence_in.is_none() {
-        return Err("--solver native requires --evidence PATH".into());
-    }
     let video = video.ok_or("usage: dzog-gen <video.mp4> <out.lvl> [--work DIR] [--start S] [--duration S] [--width PX] [--hfov DEG] [--dense] [--mask-bottom FRAC]")?;
     let out = out.ok_or("usage: dzog-gen <video.mp4> <out.lvl> [--work DIR] [--start S] [--duration S] [--width PX] [--hfov DEG] [--dense] [--mask-bottom FRAC]")?;
     let stem = video
@@ -118,6 +115,76 @@ fn real_main() -> Result<(), String> {
         std::env::temp_dir().join(format!("dzog_gen_{stem}"))
     });
     std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
+
+    // Native front-end: a bare video becomes evidence without COLMAP.
+    // frames -> DepthPro2 metric depth -> the cycle-certified groupoid chain.
+    let mut evidence_in = evidence_in;
+    if native && evidence_in.is_none() {
+        let stage = std::time::Instant::now();
+        let repo = repo_root()?;
+        let frames = work.join("frames");
+        std::fs::create_dir_all(&frames).map_err(|e| format!("{}: {e}", frames.display()))?;
+        let have_frames = std::fs::read_dir(&frames)
+            .map(|mut it| it.any(|e| e.is_ok()))
+            .unwrap_or(false);
+        if !have_frames {
+            let height = (width * 9 / 16).max(2);
+            let status = Command::new("ffmpeg")
+                .args([
+                    "-hide_banner", "-loglevel", "error", "-y",
+                    "-ss", &start.to_string(), "-t", &duration.to_string(),
+                    "-i", &video.to_string_lossy(),
+                    "-vf", &format!("fps={fps},scale={width}:{height}"),
+                    "-start_number", "1",
+                    &frames.join("%04d.jpg").to_string_lossy(),
+                ])
+                .status()
+                .map_err(|e| format!("ffmpeg frames: {e}"))?;
+            if !status.success() {
+                return Err(format!("ffmpeg frame extraction failed: {status}"));
+            }
+        }
+        let depth_python = std::env::var("DZOG_GEN_PYTHON").unwrap_or_else(|_| {
+            std::env::var("HOME")
+                .map(|h| format!("{h}/.venvs/depthpro/bin/python"))
+                .unwrap_or_else(|_| "python3".into())
+        });
+        run_logged(
+            &depth_python,
+            &[
+                repo.join("scripts/dp2_depth_dir.py").to_string_lossy().into_owned(),
+                frames.to_string_lossy().into_owned(),
+                work.join("dp2_depth").to_string_lossy().into_owned(),
+            ],
+            &repo,
+        )?;
+        let chain = std::env::current_exe()
+            .map_err(|e| e.to_string())?
+            .parent()
+            .map(|p| p.join("motor_chain"))
+            .ok_or("dzog-gen: no motor_chain beside the binary")?;
+        let evidence_path = work.join("evidence_native.json");
+        run_logged(
+            &chain.to_string_lossy(),
+            &[
+                work.to_string_lossy().into_owned(),
+                "--no-oracle".into(),
+                "--width".into(),
+                "480".into(),
+                "--hfov".into(),
+                hfov.to_string(),
+                "--certify".into(),
+                "--write-evidence".into(),
+                evidence_path.to_string_lossy().into_owned(),
+            ],
+            &repo,
+        )?;
+        eprintln!(
+            "dzog-gen: native front-end ({:.1}s)",
+            stage.elapsed().as_secs_f64()
+        );
+        evidence_in = Some(evidence_path);
+    }
 
     // 1) Sparse SfM in-process (ffmpeg extract + COLMAP PINHOLE + BA):
     //    poses and tracks are the Observed scaffold everything else reads.
@@ -422,57 +489,34 @@ fn real_main() -> Result<(), String> {
             ],
             &repo,
         )?;
-        // The evolved field is only usable when its own solve is available to
-        // map it: the field lives in the COLMAP evidence frame.
-        let oracle = work.join("evidence_oracle.json");
-        let field = work.join("field_state.npz");
-        let carried = work.join("native_work");
-        if oracle.exists() && field.exists() {
-            run_logged(
-                &python,
-                &[
-                    repo.join("scripts/field_to_native_frame.py").to_string_lossy().into_owned(),
-                    work.to_string_lossy().into_owned(),
-                    oracle.to_string_lossy().into_owned(),
-                    uprighted.to_string_lossy().into_owned(),
-                    carried.to_string_lossy().into_owned(),
-                ],
-                &repo,
-            )?;
-            run_logged(
-                &python,
-                &[
-                    repo.join("scripts/dp2_density_section.py").to_string_lossy().into_owned(),
-                    carried.to_string_lossy().into_owned(),
-                    out.to_string_lossy().into_owned(),
-                    "--voxel".into(),
-                    "0.119".into(),
-                    "--scale".into(),
-                    "1.0".into(),
-                    "--gain".into(),
-                    "-0.35".into(),
-                ],
-                &repo,
-            )?;
-            run_logged(
-                &python,
-                &[
-                    repo.join("scripts/pack_section.py").to_string_lossy().into_owned(),
-                    carried.join("density_section.bin").to_string_lossy().into_owned(),
-                    "evidence/density".into(),
-                    out.to_string_lossy().into_owned(),
-                    out.to_string_lossy().into_owned(),
-                ],
-                &repo,
-            )?;
-            eprintln!("dzog-gen: native field carried into the evidence frame");
-        } else {
-            eprintln!(
-                "dzog-gen: native field carry skipped ({} / {} missing)",
-                oracle.display(),
-                field.display()
-            );
-        }
+        // The density is built directly from the native depth fields: no
+        // evolved field, no COLMAP frame, no similarity carry.
+        let density = work.join("density_section.bin");
+        run_logged(
+            &python,
+            &[
+                repo.join("scripts/native_density_section.py").to_string_lossy().into_owned(),
+                work.to_string_lossy().into_owned(),
+                out.to_string_lossy().into_owned(),
+                "--voxel".into(),
+                "0.119".into(),
+                "--stride".into(),
+                "4".into(),
+            ],
+            &repo,
+        )?;
+        run_logged(
+            &python,
+            &[
+                repo.join("scripts/pack_section.py").to_string_lossy().into_owned(),
+                density.to_string_lossy().into_owned(),
+                "evidence/density".into(),
+                out.to_string_lossy().into_owned(),
+                out.to_string_lossy().into_owned(),
+            ],
+            &repo,
+        )?;
+        eprintln!("dzog-gen: native field built from the measured depth");
         eprintln!(
             "dzog-gen: native post-assembly ({:.1}s)",
             stage.elapsed().as_secs_f64()

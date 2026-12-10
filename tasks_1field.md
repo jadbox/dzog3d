@@ -115,3 +115,9 @@ branches on geometry, appearance relation and provenance — never on source typ
   the plane case is cheap by construction.
 - **Naming discipline.** "Sprite", "layer", "profile" are banned in engine code;
   they are explicate names for a static solution and a mode of one field.
+- **T9 — delete the legacy path.** Remove `dzog-gen --solver colmap` and the
+  `sfm_run` branch; move `quaternion_rotation` out of `rheo-ingest/colmap.rs`
+  where lighting/tsdf still need it; delete `rheo-ingest/{sfm,colmap}.rs`, the
+  `rheo ingest evidence` model verb and the CLI sfm command; drop the last
+  scripts (`reconstruct_video.sh`, `evidence_colmap.py`, done). Q2 RTX becomes
+  a historical artefact (observational; not rebuildable).

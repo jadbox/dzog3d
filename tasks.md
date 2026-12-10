@@ -772,3 +772,9 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   field player at MAE 0.0 / NCC 1.000; a +0.5 unit camera move shifts it exactly
   50 px (MAE 0.73), +0.2 y exactly 20 px (MAE 0.64). The plane is the rank-1
   solution. Evidence out/901-903; plan tasks_1field.md.
+- **Native front-end, COLMAP out of the default (2026-12-09):** `dzog-gen`
+  defaults to `--solver native`; a bare video runs frames -> DepthPro2 ->
+  cycle-certified chain -> evidence -> direct density, one command, 45 s.
+  Film-run 6 s window: 20 views, oracle false; field 8.6 at 8 poses, 11.5 at
+  +1 cm (better than the carried-field 15.8/14.2). Deleted the carry and
+  colmap-only scripts. Remaining: T9, deleting the legacy COLMAP ingest code.
