@@ -173,6 +173,8 @@ fn real_main() -> Result<(), String> {
                 "--no-oracle".into(),
                 "--width".into(),
                 "480".into(),
+                "--chain".into(),
+                std::env::var("DZOG_CHAIN").unwrap_or_else(|_| "20".into()),
                 "--hfov".into(),
                 hfov.to_string(),
                 "--certify".into(),
