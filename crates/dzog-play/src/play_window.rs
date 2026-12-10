@@ -326,6 +326,11 @@ struct WindowState {
     frame_index: u32,
     record_limit: u32,
     finished: bool,
+    /// Control protocol (headless parity): a JSON file named by RHEO_CONTROL
+    /// carries {pose, shot, quit}; read only when it changes.
+    control_path: Option<String>,
+    control_last: String,
+    pend_shot: Option<String>,
     readback: wgpu::Buffer,
     padded: u32,
     _instance: wgpu::Instance,
@@ -574,6 +579,9 @@ impl WindowState {
                 120
             },
             finished: false,
+            control_path: std::env::var("RHEO_CONTROL").ok(),
+            control_last: String::new(),
+            pend_shot: None,
             readback,
             padded,
             _instance: instance,
@@ -674,6 +682,35 @@ impl WindowState {
                 _ => {}
             }
             self.update_title();
+        }
+        // Control protocol: pose/shot/quit from RHEO_CONTROL (same file the
+        // headless record loop reads). Applies before the movement step so a
+        // shot names the camera of the frame it captures.
+        if let Some(path) = self.control_path.as_deref() {
+            if let Ok(text) = std::fs::read_to_string(path) {
+                if text != self.control_last {
+                    self.control_last = text.clone();
+                    if let Ok(command) = serde_json::from_str::<serde_json::Value>(&text) {
+                        if let Some(pose) = command.get("pose") {
+                            self.scene.camera.position = [
+                                pose["position"][0].as_f64().unwrap_or(0.0) as f32,
+                                pose["position"][1].as_f64().unwrap_or(0.0) as f32,
+                                pose["position"][2].as_f64().unwrap_or(0.0) as f32,
+                            ];
+                            self.scene.camera.yaw = pose["yaw"].as_f64().unwrap_or(0.0) as f32;
+                            self.scene.camera.pitch = pose["pitch"].as_f64().unwrap_or(0.0) as f32;
+                            self.scene.camera.fov_deg =
+                                pose["fov_deg"].as_f64().unwrap_or(60.0) as f32;
+                        }
+                        if let Some(shot) = command.get("shot").and_then(|v| v.as_str()) {
+                            self.pend_shot = Some(shot.to_string());
+                        }
+                        if command.get("quit").and_then(|v| v.as_bool()).unwrap_or(false) {
+                            self.finished = true;
+                        }
+                    }
+                }
+            }
         }
         let dt = 1.0 / 60.0;
         if self.playing {
@@ -1356,7 +1393,79 @@ impl WindowState {
                 }
             }
         }
+        // Shot capture must precede present (present consumes the frame):
+        // copy the surface into the readback now, present next.
+        if self.pend_shot.is_some() {
+            let mut encoder = self
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("rheo-play window shot copy"),
+                });
+            encoder.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &frame.texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &self.readback,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(self.padded),
+                        rows_per_image: Some(self.config.height),
+                    },
+                },
+                wgpu::Extent3d {
+                    width: self.config.width,
+                    height: self.config.height,
+                    depth_or_array_layers: 1,
+                },
+            );
+            self.queue.submit(Some(encoder.finish()));
+        }
         self.queue.present(frame);
+        // Shot: save the surface of the frame just presented. The readback for
+        // this frame is done in the record block above; here we always read
+        // back afresh when a shot is pending so it works with or without a
+        // record session.
+        if let Some(shot) = self.pend_shot.take() {
+            let slice = self.readback.slice(..);
+            let (sender, receiver) = std::sync::mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |result| {
+                let _ = sender.send(result);
+            });
+            self.device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .map_err(|error| format!("GPU poll: {error}"))?;
+            if receiver.recv().is_ok() {
+                let mapped = slice.get_mapped_range().map_err(|error| format!("map: {error}"))?;
+                let row = self.config.width as usize * 4;
+                let mut rgba = Vec::with_capacity(row * self.config.height as usize);
+                for y in 0..self.config.height as usize {
+                    let start = y * self.padded as usize;
+                    rgba.extend_from_slice(&mapped[start..start + row]);
+                }
+                drop(mapped);
+                self.readback.unmap();
+                if matches!(
+                    self.config.format,
+                    wgpu::TextureFormat::Bgra8UnormSrgb | wgpu::TextureFormat::Bgra8Unorm
+                ) {
+                    for pixel in rgba.chunks_exact_mut(4) {
+                        pixel.swap(0, 2);
+                    }
+                }
+                image::save_buffer(
+                    &shot,
+                    &rgba,
+                    self.config.width.max(1),
+                    self.config.height.max(1),
+                    image::ColorType::Rgba8,
+                )
+                .map_err(|error| format!("{shot}: {error}"))?;
+            }
+        }
         Ok(())
     }
 
