@@ -748,3 +748,9 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   (10% occupancy) gives the 2 cm holdout 28.4, still worse than the 26.9
   baseline. The 2 cm floor (~27) is the architecture and measurement, not a
   field knob. The depth/field/appearance axis is exhausted.
+- **Diablo isometric plane world (2026-12-09):** both clips have zero camera
+  shift. `iso_world.py` builds the background plate by temporal median (10.2%
+  entity pixels), rectifies by the 2:1 isometric inverse to a top-down plane,
+  and pans a virtual camera over the observed patch. Plane bundle out/898
+  (960x461), window shot out/899, artefacts out/896. A plane world, not a 3D
+  reconstruction; the stationary player survives the median.

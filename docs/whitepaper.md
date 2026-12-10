@@ -4089,3 +4089,27 @@ cameras agree: tail holdout **86–140 MAE** (mean 103); evenly spaced interior
 holdout **79–92** (mean 84). Until the co-registration is fixed, the honest
 statement is that the native world's geometry is unproven, and only its support
 graph and rotors are measured.
+
+#### 6b.12 An isometric camera is a plane field (2026-12-09)
+
+An isometric game never moves its camera; the world scrolls under a fixed
+observer. SfM is therefore the wrong instrument (no parallax) and reports the
+capture as stationary or fragmented — correctly, for a 3D reconstruction, but
+irrelevantly for a plane. The plane law applies unchanged:
+
+> **The ground is what every observation agrees on; the actors are the
+> residual.** The per-pixel temporal median is the background plate; the median
+> absolute deviation is the entity layer (measured on the Diablo II desert
+> clip: 10.2% of pixels move by more than 20 grey levels).
+
+The isometric motor is an affine, not a perspective: for a 2:1 projection,
+`u = cx + (X − Y)`, `v = cy + 0.5 (X + Y)`. Inverting it rectifies the patch to
+a top-down plane; free-roam is a virtual camera translating over that plane,
+and the observed patch is its entire extent. A *persistent* actor that never
+moves through the clip is not separable from the world by temporal statistics,
+and the plate keeps it — the honest limit of a median, stated rather than
+masked.
+
+A fixed-camera source therefore yields a plane world, not a 3D one: one
+observed patch, playable by translation, with the actors' ghosts where they
+lingered.
