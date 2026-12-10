@@ -178,3 +178,17 @@ the solver is the breath between them — one loop, not three systems.
   876x471 now progresses cleanly down the corridor and stops at the surveyed
   end instead of melting through the bench (out/931 -> out/934). Physical
   hand-play judgement remains the user's.
+- **Mesh carrier + witness warp (2026-12-10):** the density-march/GPU-warp
+  window path fits observed views and melts off-path (clean at spawn,
+  melted by x=1.0u), and its witness-cell switches pop (fine-step temporal:
+  density max/median delta 96x). The window now prefers a fused mesh
+  (`evidence/mesh`, DMESH3: marching-tets surface of the density field,
+  gradient normals, witness-baked vertex colour) shaded live by the
+  witness law on the exact surface point (room.wgsl `witness_color`,
+  depth-agreement, baked albedo fallback). Over-cap meshes (>700k tris)
+  silently fell back to churning complex pages (the visible snap);
+  MAX_OBSERVED_TRIS raised to 1.4M so the stride-2 surface (1.25M tris)
+  renders. Mesh temporal: max/median 3.9x (parallax only), static delta
+  0.000. Bundle out/953; walk MP4 out/959. Remaining: close-range facet
+  size + field holes at grazing range; density-grid collision is sparse
+  where the splat is thin (mesh collision is the next lever).
