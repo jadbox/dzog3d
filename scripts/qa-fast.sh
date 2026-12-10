@@ -6,8 +6,17 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-echo "== build =="
-cargo build -q -p dzog-play --profile fast --bin demo3d --bin rheo-breakout
+if [ "${1:-}" = "--shader-dev" ]; then
+  # Shader-only iteration: no rebuild. The binaries embed room.wgsl, but
+  # shader_text() reads RHEO_SHADER_DIR at runtime, so a WGSL edit costs a
+  # restart (~4 s) instead of a rebuild + relink. Quality is identical: the
+  # same source reaches the same driver cache.
+  export RHEO_SHADER_DIR="crates/rheo-dzog-render/src"
+  echo "== shader-dev (no rebuild) =="
+else
+  echo "== build =="
+  cargo build -q -p dzog-play --profile fast --bin demo3d --bin rheo-breakout
+fi
 # Warm the driver's shader cache before any gate: the first RoomRenderer in a
 # fresh process pays the 19-pipeline JIT (~66 s measured cold, ~2 s warm).
 
