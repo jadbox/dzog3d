@@ -2602,7 +2602,6 @@ dependencies = [
  "rheo-dzog-render",
  "rheo-evidence",
  "rheo-geometry",
- "rheo-ingest",
  "rheo-relations",
  "serde",
  "serde_json",

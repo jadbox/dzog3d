@@ -33,7 +33,6 @@ rheo-bundle = { path = "../rheo-bundle" }
 rheo-algebra.workspace = true
 rheo-evidence = { path = "../rheo-evidence" }
 rheo-geometry = { path = "../rheo-geometry" }
-rheo-ingest = { path = "../rheo-ingest" }
 rheo-relations = { path = "../rheo-relations" }
 serde.workspace = true
 ab_glyph = "0.2"

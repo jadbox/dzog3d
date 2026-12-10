@@ -791,3 +791,8 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   SfM branch, SparseOptions and the HUD-mask extraction are deleted (99 tests
   pass). The legacy rheo-ingest/CLI deletion is being applied by a delegated
   sweep.
+- **T9 B/C (2026-12-09):** COLMAP deleted from the code: `rot.rs` extracted;
+  `colmap/sfm/dense/tsdf.rs` gone; ingest verbs and
+  `evaluate active-views-occluded` removed; `rheo-ingest` dep dropped from
+  dzog-play. `grep colmap crates` empty; 12 + 19 + 3 + 99 tests pass;
+  +12/-2626.

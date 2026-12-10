@@ -90,9 +90,6 @@ fn evaluate(args: &[String]) -> Result<(), String> {
         [verb, rest @ ..] if verb == "mover" => evaluate_mover(rest),
         [verb, rest @ ..] if verb == "active-views" => evaluate_active_views(rest),
         [verb, rest @ ..] if verb == "active-views-real" => evaluate_active_views_real(rest),
-        [verb, rest @ ..] if verb == "active-views-occluded" => {
-            evaluate_active_views_occluded(rest)
-        }
         [verb, rest @ ..] if verb == "relation-control" => evaluate_relation_control(rest),
         [verb, rest @ ..] if verb == "surface-material" => evaluate_surface_material(rest),
         [verb, rest @ ..] if verb == "sfm-health" => evaluate_sfm_health(rest),
@@ -1205,78 +1202,6 @@ fn evaluate_relation_control(args: &[String]) -> Result<(), String> {
         None if control.ratio >= 4.0 => println!("PASS: ratio >= 4"),
         None => println!("FAIL: ratio < 4"),
     }
-    Ok(())
-}
-
-fn evaluate_active_views_occluded(args: &[String]) -> Result<(), String> {
-    let mut path = None;
-    let mut tsdf_path = None;
-    let mut count = 5usize;
-    let mut margin = 0.5f32;
-    let mut tsdf_scale = 1.0f32;
-    let mut index = 0;
-    while index < args.len() {
-        match (args[index].as_str(), args.get(index + 1).cloned()) {
-            ("--evidence", Some(value)) => path = Some(PathBuf::from(value)),
-            ("--tsdf", Some(value)) => tsdf_path = Some(PathBuf::from(value)),
-            ("--count", Some(value)) => {
-                count = value.parse().map_err(|_| "--count must be an integer")?
-            }
-            ("--margin", Some(value)) => {
-                margin = value.parse().map_err(|_| "--margin must be a number")?
-            }
-            ("--tsdf-scale", Some(value)) => {
-                tsdf_scale = value.parse().map_err(|_| "--tsdf-scale must be a number")?
-            }
-            (key, _) => return Err(format!("unknown active-views-occluded option {key}")),
-        }
-        index += 2;
-    }
-    let path = path.ok_or("evaluate active-views-occluded needs --evidence")?;
-    let tsdf_path = tsdf_path.ok_or("evaluate active-views-occluded needs --tsdf")?;
-    let text =
-        std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let evidence = rheo_evidence::Evidence::from_json(&text)?;
-    let candidates: Vec<rheo_evidence::CameraPose> = evidence
-        .cameras
-        .iter()
-        .filter(|camera| camera.split == rheo_evidence::Split::Holdout)
-        .cloned()
-        .collect();
-    let grid = rheo_ingest::tsdf::read_tsdf(&tsdf_path)?;
-    let masks =
-        rheo_ingest::tsdf::occlusion_masks(&grid, &evidence, &candidates, margin, tsdf_scale)?;
-    let visible: usize = masks.iter().map(Vec::len).sum();
-    let ratio = visible as f64 / (masks.len().max(1) * evidence.points.len()) as f64;
-    let selection =
-        rheo_metrics::select_active_views_masked(&evidence, &candidates, &masks, count)?;
-    println!(
-        "occlusion: {}^3, voxel {:.3} m, visible fraction {:.3}, margin {:.2} m",
-        grid.resolution, grid.voxel, ratio, margin
-    );
-    println!(
-        "active {} coverage {:.3}, weight {:.1}; uniform {} coverage {:.3}, weight {:.1}; gain {:.3}",
-        count,
-        selection.active_coverage,
-        selection.active_weight,
-        count,
-        selection.uniform_coverage,
-        selection.uniform_weight,
-        selection.coverage_gain
-    );
-    println!(
-        "active {:?}; uniform {:?}; shuffled coverage {:?}",
-        selection.active, selection.uniform, selection.shuffled_coverage
-    );
-    let passed = selection.coverage_gain >= 0.10;
-    println!(
-        "{}",
-        if passed {
-            "PASS: occlusion-aware active coverage gain >= 0.10"
-        } else {
-            "FAIL: occlusion-aware active coverage gain < 0.10"
-        }
-    );
     Ok(())
 }
 
@@ -3013,7 +2938,7 @@ fn evaluate_floor_cue(args: &[String]) -> Result<(), String> {
     let sign = if flip_up { -1.0 } else { 1.0 };
     let up = [-sign * down[0], -sign * down[1], -sign * down[2]];
     let q = camera.quaternion;
-    let rotation = rheo_ingest::colmap::quaternion_rotation([
+    let rotation = rheo_ingest::rot::quaternion_rotation([
         q[0] as f64, q[1] as f64, q[2] as f64, q[3] as f64,
     ])
     .map(|row| row.map(|value| value as f32));
@@ -3988,15 +3913,10 @@ fn ingest_hud_mask(args: &[String]) -> Result<(), String> {
 
 fn ingest(args: &[String]) -> Result<(), String> {
     match args {
-        [verb, rest @ ..] if verb == "evidence" => ingest_evidence(rest),
-        [verb, rest @ ..] if verb == "sfm" => ingest_sfm(rest),
         [verb, rest @ ..] if verb == "hud-mask" => ingest_hud_mask(rest),
         [verb, rest @ ..] if verb == "panel" => ingest_panel(rest),
-        [verb, rest @ ..] if verb == "dense" => ingest_dense(rest),
-        [verb, rest @ ..] if verb == "tsdf" => ingest_tsdf(rest),
-        [verb, rest @ ..] if verb == "tsdf-points" => ingest_tsdf_points(rest),
         [verb, rest @ ..] if verb == "report" => ingest_report(rest),
-        _ => Err("usage: rheo ingest evidence --model <dir> --out <json> --scale <m/unit> --camera-height <m> --source <label> | rheo ingest panel --frames <dir> --out <json> [--tiles CxR]".into()),
+        _ => Err("usage: rheo ingest panel --frames <dir> --out <json> [--tiles CxR] | rheo ingest hud-mask --frames <dir> --out <dir>".into()),
     }
 }
 
@@ -4019,299 +3939,6 @@ fn ingest_report(args: &[String]) -> Result<(), String> {
         println!("{stage:10} {count:4} runs {seconds:9.2} s  ({:.2} s/run)", seconds / *count as f64);
     }
     println!("{:10} {:4} runs {total:9.2} s", "TOTAL", totals.iter().map(|t| t.1).sum::<usize>());
-    Ok(())
-}
-
-fn ingest_tsdf_points(args: &[String]) -> Result<(), String> {
-    let mut tsdf = None;
-    let mut evidence = None;
-    let mut out = None;
-    let mut max_points = 50_000usize;
-    let mut index = 0;
-    while index < args.len() {
-        match (args[index].as_str(), args.get(index + 1).cloned()) {
-            ("--tsdf", Some(value)) => tsdf = Some(PathBuf::from(value)),
-            ("--evidence", Some(value)) => evidence = Some(PathBuf::from(value)),
-            ("--out", Some(value)) => out = Some(PathBuf::from(value)),
-            ("--max-points", Some(value)) => {
-                max_points = value
-                    .parse()
-                    .map_err(|_| "--max-points must be an integer")?
-            }
-            (key, _) => return Err(format!("unknown tsdf-points option {key}")),
-        }
-        index += 2;
-    }
-    let tsdf = tsdf.ok_or("tsdf-points needs --tsdf")?;
-    let evidence = evidence.ok_or("tsdf-points needs --evidence")?;
-    let out = out.ok_or("tsdf-points needs --out")?;
-    let text = std::fs::read_to_string(&evidence)
-        .map_err(|error| format!("{}: {error}", evidence.display()))?;
-    let evidence = rheo_evidence::Evidence::from_json(&text)?;
-    let combined = rheo_ingest::tsdf::evidence_with_tsdf(&tsdf, &evidence, max_points)?;
-    std::fs::write(&out, combined.to_json()?)
-        .map_err(|error| format!("{}: {error}", out.display()))?;
-    println!(
-        "wrote {} ({} points, {} inferred TSDF)",
-        out.display(),
-        combined.points.len(),
-        combined.points.len() - evidence.points.len()
-    );
-    Ok(())
-}
-
-fn ingest_tsdf(args: &[String]) -> Result<(), String> {
-    let mut options = rheo_ingest::tsdf::TsdfOptions::default();
-    let mut index = 0;
-    while index < args.len() {
-        let value = args.get(index + 1).cloned();
-        match (args[index].as_str(), value) {
-            ("--dense", Some(value)) => options.dense = PathBuf::from(value),
-            ("--out", Some(value)) => options.out = PathBuf::from(value),
-            ("--resolution", Some(value)) => {
-                options.resolution = value
-                    .parse()
-                    .map_err(|_| "--resolution must be an integer")?
-            }
-            ("--max-frames", Some(value)) => {
-                options.max_frames = value
-                    .parse()
-                    .map_err(|_| "--max-frames must be an integer")?
-            }
-            ("--margin", Some(value)) => {
-                options.margin_m = value.parse().map_err(|_| "--margin must be a number")?
-            }
-            ("--mask", Some(value)) => options.mask = Some(PathBuf::from(value)),
-            (key, _) => return Err(format!("unknown ingest tsdf option {key}")),
-        }
-        index += 2;
-    }
-    let started = std::time::Instant::now();
-    let result = rheo_ingest::tsdf::run(&options);
-    rheo_ingest::stage::record(
-        "tsdf",
-        started.elapsed().as_secs_f64(),
-        match &result {
-            Ok(stats) => serde_json::json!({
-                "frames": stats.frames,
-                "voxels": stats.observed_voxels,
-                "resolution": stats.resolution,
-            }),
-            Err(_) => serde_json::json!({"failed": true}),
-        },
-    );
-    let stats = result?;
-    println!(
-        "tsdf: {} frames, {} voxels observed at {}, voxel {:.3} m -> {}",
-        stats.frames,
-        stats.observed_voxels,
-        stats.resolution,
-        stats.voxel_size,
-        options.out.display()
-    );
-    Ok(())
-}
-
-fn ingest_dense(args: &[String]) -> Result<(), String> {
-    let mut options = rheo_ingest::dense::DenseOptions::default();
-    let mut out = None;
-    let mut index = 0;
-    while index < args.len() {
-        let value = args.get(index + 1).cloned();
-        match (args[index].as_str(), value) {
-            ("--images", Some(value)) => options.images = PathBuf::from(value),
-            ("--model", Some(value)) => options.model = PathBuf::from(value),
-            ("--dense", Some(value)) => options.dense = PathBuf::from(value),
-            ("--out", Some(value)) => out = Some(PathBuf::from(value)),
-            ("--iterations", Some(value)) => {
-                options.iterations = value
-                    .parse()
-                    .map_err(|_| "--iterations must be an integer")?
-            }
-            ("--keyframe-parallax", Some(value)) => {
-                options.keyframe_parallax = value
-                    .parse()
-                    .map_err(|_| "--keyframe-parallax must be a number")?
-            }
-            ("--max-image-size", Some(value)) => {
-                options.max_image_size = value
-                    .parse()
-                    .map_err(|_| "--max-image-size must be an integer")?
-            }
-            ("--gpu", Some(value)) => {
-                options.gpu = value.parse().map_err(|_| "--gpu must be an integer")?
-            }
-            (key, _) => return Err(format!("unknown ingest dense option {key}")),
-        }
-        index += 2;
-    }
-    let out = out.ok_or("ingest dense needs --out")?;
-    // Record the stage whether it succeeds or fails: a failed stage's time is
-    // still a measurement, and an unrecorded failure looks like a hang.
-    let started = std::time::Instant::now();
-    let result = rheo_ingest::dense::run(&options);
-    rheo_ingest::stage::record(
-        "dense",
-        started.elapsed().as_secs_f64(),
-        match &result {
-            Ok(stats) => stats.as_json(),
-            Err(_) => serde_json::json!({"failed": true}),
-        },
-    );
-    let stats = result?;
-    std::fs::write(
-        &out,
-        serde_json::to_vec_pretty(&stats.as_json()).map_err(|error| error.to_string())?,
-    )
-    .map_err(|error| format!("{}: {error}", out.display()))?;
-    println!(
-        "dense: {} images, {} depth maps, {}x{}, gpu {} -> {}",
-        stats.images,
-        stats.depth_maps,
-        stats.width,
-        stats.height,
-        stats.gpu,
-        out.display()
-    );
-    Ok(())
-}
-
-fn ingest_sfm(args: &[String]) -> Result<(), String> {
-    let mut options = rheo_ingest::sfm::SparseOptions::default();
-    let mut out = None;
-    let mut source = None;
-    let mut index = 0;
-    while index < args.len() {
-        let value = args.get(index + 1).cloned();
-        match (args[index].as_str(), value) {
-            ("--video", Some(value)) => options.video = Some(PathBuf::from(value)),
-            ("--images", Some(value)) => options.images = Some(PathBuf::from(value)),
-            ("--work", Some(value)) => options.work = PathBuf::from(value),
-            ("--out", Some(value)) => out = Some(PathBuf::from(value)),
-            ("--source", Some(value)) => source = Some(value),
-            ("--start", Some(value)) => {
-                options.start = value.parse().map_err(|_| "--start must be a number")?
-            }
-            ("--duration", Some(value)) => {
-                options.duration = value.parse().map_err(|_| "--duration must be a number")?
-            }
-            ("--fps", Some(value)) => {
-                options.fps = value.parse().map_err(|_| "--fps must be a number")?
-            }
-            ("--width", Some(value)) => {
-                options.width = value.parse().map_err(|_| "--width must be an integer")?
-            }
-            ("--hfov", Some(value)) => {
-                options.hfov = value.parse().map_err(|_| "--hfov must be a number")?
-            }
-            ("--threads", Some(value)) => {
-                options.threads = value.parse().map_err(|_| "--threads must be an integer")?
-            }
-            ("--features", Some(value)) => {
-                options.features = value.parse().map_err(|_| "--features must be an integer")?
-            }
-            ("--overlap", Some(value)) => {
-                options.overlap = value.parse().map_err(|_| "--overlap must be an integer")?
-            }
-            ("--matching", Some(value)) => options.matching = value,
-            ("--mask-hud", Some(value)) => options.mask_path = Some(PathBuf::from(value)),
-            ("--scale", Some(value)) => {
-                options.gauge.scale_m_per_unit =
-                    value.parse().map_err(|_| "--scale must be a number")?
-            }
-            ("--camera-height", Some(value)) => {
-                options.gauge.camera_height_m = value
-                    .parse()
-                    .map_err(|_| "--camera-height must be a number")?
-            }
-            (key, _) => return Err(format!("unknown ingest sfm option {key}")),
-        }
-        index += 2;
-    }
-    let out = out.ok_or("ingest sfm needs --out")?;
-    let label = source.unwrap_or_else(|| {
-        options
-            .video
-            .as_ref()
-            .or(options.images.as_ref())
-            .map(|path| path.display().to_string())
-            .unwrap_or_else(|| "source".into())
-    });
-    let started = std::time::Instant::now();
-    let result = rheo_ingest::sfm::run(&options, label);
-    rheo_ingest::stage::record(
-        "sfm",
-        started.elapsed().as_secs_f64(),
-        match &result {
-            Ok(stats) => serde_json::json!({
-                "frames": stats.frames,
-                "registered": stats.registered,
-                "points": stats.evidence.points.len(),
-            }),
-            Err(_) => serde_json::json!({"failed": true}),
-        },
-    );
-    let stats = result?;
-    std::fs::write(&out, stats.evidence.to_json()?)
-        .map_err(|error| format!("{}: {error}", out.display()))?;
-    println!(
-        "wrote {} ({} frames, {} registered, {} cameras, {} points)",
-        out.display(),
-        stats.frames,
-        stats.registered,
-        stats.evidence.cameras.len(),
-        stats.evidence.points.len()
-    );
-    Ok(())
-}
-
-fn ingest_evidence(args: &[String]) -> Result<(), String> {
-    let mut model = None;
-    let mut fit_model = None;
-    let mut out = None;
-    let mut scale = 1.0f32;
-    let mut camera_height = 1.6f32;
-    let mut source = String::from("source");
-    let mut index = 0;
-    while index < args.len() {
-        let value = args.get(index + 1).cloned();
-        match (args[index].as_str(), value) {
-            ("--model", Some(value)) => model = Some(PathBuf::from(value)),
-            ("--fit-model", Some(value)) => fit_model = Some(PathBuf::from(value)),
-            ("--out", Some(value)) => out = Some(PathBuf::from(value)),
-            ("--scale", Some(value)) => {
-                scale = value.parse().map_err(|_| "--scale must be a number")?
-            }
-            ("--camera-height", Some(value)) => {
-                camera_height = value
-                    .parse()
-                    .map_err(|_| "--camera-height must be a number")?
-            }
-            ("--source", Some(value)) => source = value,
-            (key, _) => return Err(format!("unknown ingest option {key}")),
-        }
-        index += 2;
-    }
-    let model = model.ok_or("ingest evidence needs --model")?;
-    let out = out.ok_or("ingest evidence needs --out")?;
-    let gauge = rheo_evidence::Gauge {
-        scale_m_per_unit: scale,
-        camera_height_m: camera_height,
-    };
-    let evidence = match fit_model {
-        Some(fit_model) => {
-            rheo_ingest::evidence_from_registration(&fit_model, &model, gauge, source)?
-        }
-        None => rheo_ingest::evidence_from_model(&model, gauge, source)?,
-    };
-    std::fs::write(&out, evidence.to_json()?)
-        .map_err(|error| format!("{}: {error}", out.display()))?;
-    println!(
-        "wrote {} ({} cameras, {} points)",
-        out.display(),
-        evidence.cameras.len(),
-        evidence.points.len()
-    );
     Ok(())
 }
 
@@ -7307,7 +6934,7 @@ fn lift_actors(
                 1.0,
             ];
             let q = camera.quaternion;
-            let rotation = rheo_ingest::colmap::quaternion_rotation([
+            let rotation = rheo_ingest::rot::quaternion_rotation([
                 q[0] as f64, q[1] as f64, q[2] as f64, q[3] as f64,
             ])
             .map(|row| row.map(|value| value as f32));
@@ -8462,11 +8089,6 @@ fn usage() {
          rheo bundle inspect <file.rheob>\n  \
          rheo bundle unpack <file.rheob> <dir>\n  \
          rheo bundle pack --manifest <json> --out <file.rheob> [--seed] --section <name>=<role>=<path> ...\n  \
-         rheo ingest evidence --model <colmap-model> --out <evidence.json> [--fit-model <fit>] [--scale 0.8369]\n  \
-         rheo ingest sfm --video <mp4> --work <dir> --out <evidence.json> [--images <dir>] [--start 2] [--duration 16]\n  \
-         rheo ingest dense --images <dir> --model <model> --dense <dir> --out <dense.json> [--gpu 0]\n  \
-         rheo ingest tsdf --dense <dir> --out <tsdf.bin> [--resolution 384] [--margin 0.5]\n  \
-         rheo ingest tsdf-points --tsdf <tsdf.bin> --evidence <json> --out <json> [--max-points 60000]\n  \
          rheo evaluate reprojection --evidence <json> [--split fit|holdout]\n  \
          rheo evaluate calibration --evidence <json>\n  \
          rheo evaluate scale --evidence <json> [--primitives <json> --plane 1] [--camera-height 1.6]\n  \
@@ -8487,7 +8109,7 @@ fn usage() {
          rheo evaluate apertures --evidence <json> --primitives <json> \\n       [--bin 0.25] [--min-points 3] [--min-aperture 1.0] [--out <json>]\n  \
          rheo evaluate regions --evidence <json> --primitives <json> \\n       [--voxel 0.25] [--support 0.08] [--margin 8] [--out <json>]\n  \
          rheo evaluate tracks --frames <dir> [--fps 10] [--flow] [--inject none|pan|patch] [--out <json>]\n  \
-         rheo evaluate active-views --evidence <json> [--count 5] [--out <json>]\n  rheo evaluate active-views-real --evidence <json> [--count 5] [--directions 8] [--radius 8] [--range 12]\n  rheo evaluate active-views-occluded --evidence <json> --tsdf <bin> [--count 5] [--margin 0.5] [--tsdf-scale 1]\n  \
+         rheo evaluate active-views --evidence <json> [--count 5] [--out <json>]\n  rheo evaluate active-views-real --evidence <json> [--count 5] [--directions 8] [--radius 8] [--range 12]\n  \
          rheo evaluate active-views --synthetic\n  \
          rheo evaluate relation-control --evidence <json> [--tolerance 0.05] [--normal-cos 0] [--shuffles 5]\n  \
          rheo evaluate surface-material --image <png> [--px-per-m 64] [--region left-wall|right-wall|floor|all]\n  \

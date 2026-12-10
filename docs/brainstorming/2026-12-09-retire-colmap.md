@@ -26,7 +26,7 @@ of poses and a point cloud that the depth fields can replace.
 1. **`motor_chain --write-evidence`** (this step): export the chained cameras
    (quaternion, centre, intrinsics, gauge) as an `evidence.json` with
    provenance `observed` for chained poses and `inferred` for interpolated or
-   re-seeded segments. Gate: schema parses in `rheo ingest evidence`; camera
+   re-seeded segments. Gate: evidence loads in the native path (`Evidence::from_json`); camera
    count ≥ COLMAP's on Q2/film-run; pose agreement vs the oracle on spans where
    both exist (rotation ≤ 2°, position ≤ 2% of path).
 2. **Depth-back-projected points**: generate the evidence `points` section from

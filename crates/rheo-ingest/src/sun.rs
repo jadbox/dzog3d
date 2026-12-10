@@ -20,7 +20,7 @@
 
 use std::path::Path;
 
-use crate::colmap::quaternion_rotation;
+use crate::rot::quaternion_rotation;
 use rheo_evidence::{Evidence, Split};
 
 /// Sun direction recovered from the observed sky, in evidence coordinates.

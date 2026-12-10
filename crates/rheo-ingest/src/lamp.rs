@@ -76,7 +76,7 @@ pub fn infer(
         let image = image.to_rgb8();
         let (width, height) = image.dimensions();
         let q = camera.quaternion;
-        let rotation = crate::colmap::quaternion_rotation([
+        let rotation = crate::rot::quaternion_rotation([
             q[0] as f64,
             q[1] as f64,
             q[2] as f64,
