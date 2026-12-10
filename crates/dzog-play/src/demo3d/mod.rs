@@ -2606,13 +2606,46 @@ fn run_swarm() -> Result<(), String> {
         SCATTER_DIMS,
         LOCAL_SCATTER_DIMS,
     )?;
+    // A reel is the same law at 1080p: the agents move, the field does not.
+    let reel_frames = std::env::var("DEMO3D_SWARM_REEL")
+        .ok()
+        .and_then(|value| value.parse::<u32>().ok());
+    let frames = reel_frames.unwrap_or(24);
+    let (rw, rh) = if reel_frames.is_some() {
+        (1920u32, 1080u32)
+    } else {
+        (960u32, 540u32)
+    };
+    let dir = "/tmp/opencode/swarm_reel";
+    if reel_frames.is_some() {
+        let _ = std::fs::remove_dir_all(dir);
+        std::fs::create_dir_all(dir).map_err(|error| format!("swarm reel dir: {error}"))?;
+    }
+    let mut reel_ms = Vec::with_capacity(frames as usize);
     let mut last_rgba = Vec::new();
-    for _ in 0..24 {
+    for step in 0..frames {
         swarm.settle(160);
         scene.set_swarm_agents(&swarm.agents, origin, Some(([6.0, 6.0], 1.5)));
         let (room, frame) = scene.prepare_room()?;
         renderer.update_with_frame(&queue, &room, &frame.field)?;
-        last_rgba = render_image(&device, &queue, &mut renderer, &room, 960, 540)?;
+        let started = Instant::now();
+        last_rgba = render_image(&device, &queue, &mut renderer, &room, rw, rh)?;
+        reel_ms.push(started.elapsed().as_secs_f64() * 1000.0);
+        if reel_frames.is_some() {
+            image::save_buffer(
+                format!("{dir}/frame_{step:04}.png"),
+                &last_rgba,
+                rw,
+                rh,
+                image::ColorType::Rgba8,
+            )
+            .map_err(|error| format!("swarm reel png: {error}"))?;
+        }
+    }
+    if reel_frames.is_some() {
+        reel_ms.sort_by(f64::total_cmp);
+        let reel_p95 = reel_ms[((reel_ms.len() - 1) as f64 * 0.95).round() as usize];
+        println!("demo3d swarm reel: {frames} frames at {rw}x{rh} p95 {reel_p95:.2} ms in {dir}");
     }
     let report = swarm.formation();
     if report.settled_fraction < 0.9 || report.assignment_rms >= 0.35 || report.intrusions > 0 {
@@ -2625,8 +2658,8 @@ fn run_swarm() -> Result<(), String> {
     image::save_buffer(
         "out/613_swarm_formation.png",
         &last_rgba,
-        960,
-        540,
+        rw,
+        rh,
         image::ColorType::Rgba8,
     )
     .map_err(|error| format!("png: {error}"))?;

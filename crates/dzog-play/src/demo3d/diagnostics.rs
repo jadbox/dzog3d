@@ -3122,6 +3122,54 @@ pub fn run_outdoor() -> Result<(), String> {
         .zip(closed_rgba.as_chunks::<4>().0.iter())
         .filter(|(left, right)| (0..3).any(|channel| left[channel].abs_diff(right[channel]) > 6))
         .count();
+    // Aperture hero: hold the shut door, cut the panel, let the field re-solve.
+    // The stills are an A/B; this is the relation the viewer can watch.
+    if let Some(frames) = std::env::var("DEMO3D_APERTURE_REEL")
+        .ok()
+        .and_then(|value| value.parse::<u32>().ok())
+    {
+        let dir = "/tmp/opencode/aperture_reel";
+        let _ = std::fs::remove_dir_all(dir);
+        std::fs::create_dir_all(dir).map_err(|error| format!("aperture reel dir: {error}"))?;
+        let (rw, rh) = (1920u32, 1080u32);
+        let cut_frame = frames / 4;
+        let mut reel_room = closed_room.clone();
+        reel_room.options.exposure = 0.4;
+        let mut reel_frame = closed_frame.field.clone();
+        let mut reel_ms = Vec::with_capacity(frames as usize);
+        for step in 0..frames {
+            if step == cut_frame {
+                scene.toggle_outdoor();
+                let (open_room, open_frame) = scene.prepare_room()?;
+                reel_room = open_room;
+                reel_room.options.exposure = 0.4;
+                reel_frame = open_frame.field;
+            }
+            let t = step as f32 / (frames.max(2) - 1) as f32;
+            // A slow push-in keeps the frame alive; the cut is the event.
+            reel_room.camera.position = [6.0, 1.7, 22.8 + t * 0.10];
+            reel_room.camera.yaw = 0.0;
+            reel_room.camera.pitch = 0.0;
+            reel_room.camera.fov_deg = 74.0;
+            renderer.update_with_frame(&queue, &reel_room, &reel_frame)?;
+            let started = Instant::now();
+            let rgba = render_image(&device, &queue, &mut renderer, &reel_room, rw, rh)?;
+            reel_ms.push(started.elapsed().as_secs_f64() * 1000.0);
+            image::save_buffer(
+                format!("{dir}/frame_{step:04}.png"),
+                &rgba,
+                rw,
+                rh,
+                image::ColorType::Rgba8,
+            )
+            .map_err(|error| format!("aperture reel png: {error}"))?;
+        }
+        reel_ms.sort_by(f64::total_cmp);
+        let reel_p95 = reel_ms[((reel_ms.len() - 1) as f64 * 0.95).round() as usize];
+        println!(
+            "demo3d aperture reel: {frames} frames at {rw}x{rh} cut {cut_frame} p95 {reel_p95:.2} ms in {dir}"
+        );
+    }
     renderer.update(&queue, &room)?;
     let bench = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("demo3d outdoor bench"),
