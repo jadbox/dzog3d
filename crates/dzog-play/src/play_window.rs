@@ -308,6 +308,11 @@ struct WindowState {
     observed_gpu: Option<ObservedGpu>,
     gpu_observed_frames: u32,
     started: std::time::Instant,
+    last_frame: std::time::Instant,
+    walk_speed: f32,
+    /// Manifold clamp radius (world units): free movement may not leave this
+    /// distance from the nearest observed view. 0 disables (authored scenes).
+    manifold_radius: f32,
     interactables: Vec<Interactable>,
     interactions: u32,
     bot: Option<SessionBot>,
@@ -499,6 +504,29 @@ impl WindowState {
             None
         };
         let observed = crate::play::load_observed_field(&options.bundle);
+        // Manifold clamp: median consecutive-view spacing x2. A reconstruction
+        // camera that leaves the observed neighbourhood flies into geometry
+        // no view vouches for and the density surface melts at grazing range
+        // (measured on out/874: straight WASD walk deviates from the turning
+        // path and clips the bench). Authored scenes have no observed views.
+        let manifold_radius = {
+            let mut steps: Vec<f32> = observed
+                .views
+                .windows(2)
+                .map(|w| {
+                    let a = w[0].position;
+                    let b = w[1].position;
+                    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+                })
+                .filter(|v| *v > 0.0)
+                .collect();
+            if steps.len() >= 2 {
+                steps.sort_by(f32::total_cmp);
+                2.0 * steps[steps.len() / 2]
+            } else {
+                0.0
+            }
+        };
         // Spawn where the footage begins. A reconstruction bundle's authored
         // camera is the seed's room-frame eye pose (y = eye height), which is
         // not a pose in the evidence world: at spawn it looks out of the
@@ -541,6 +569,11 @@ impl WindowState {
             observed_gpu: None,
             gpu_observed_frames: 0,
             started: std::time::Instant::now(),
+            last_frame: std::time::Instant::now(),
+            walk_speed: crate::play::bundle_frame_scale(&options.bundle)
+                .map(|scale| 1.4 * scale)
+                .unwrap_or(2.0),
+            manifold_radius,
             interactables: if options.mission {
                 Interactable::spawn_mission(
                     authored,
@@ -727,7 +760,19 @@ impl WindowState {
                 }
             }
         }
-        let dt = 1.0 / 60.0;
+        // Real frame dt (clamped): movement was a hard-coded 1/60 per frame,
+        // so at high fps the camera flew (2 world-units/s at 60 fps is
+        // 8.3 m/s in a reconstruction bundle - straight into the far wall,
+        // where the density surface melts at grazing range).
+        let dt = self
+            .last_frame
+            .elapsed()
+            .as_secs_f32()
+            .clamp(0.001, 0.05);
+        self.last_frame = std::time::Instant::now();
+        // Walking speed in world units/s (1.4 m/s through the bundle's frame
+        // scale, cached at creation; authored scenes keep 2 units/s).
+        let walk_speed = self.walk_speed;
         // NOTE: `playing` must never move the camera. It used to auto-yaw
         // 0.25 rad/s, so a click (which toggled it) set the view spinning on
         // its own - reported from the window. The camera moves only from
@@ -774,7 +819,7 @@ impl WindowState {
             self.scene.camera.yaw.cos(),
         ];
         let right = [forward[2], 0.0, -forward[0]];
-        let speed = 2.0 * dt;
+        let speed = walk_speed * dt;
         if let Some(gamepad) = self.gamepad.as_mut() {
             while let Some(event) = gamepad.next_event() {
                 match event.event {
@@ -851,6 +896,48 @@ impl WindowState {
                 self.scene.room_max,
                 0.3,
             );
+            if self.manifold_radius > 0.0
+                && (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]) > 0.0
+            {
+                let pos = self.scene.camera.position;
+                let mut nearest: Option<[f32; 3]> = None;
+                let mut best = f32::INFINITY;
+                for view in &self.observed.views {
+                    let d2 = (view.position[0] - pos[0]).powi(2)
+                        + (view.position[1] - pos[1]).powi(2)
+                        + (view.position[2] - pos[2]).powi(2);
+                    if d2 < best {
+                        best = d2;
+                        nearest = Some(view.position);
+                    }
+                }
+                if let (Some(c), dist) = (nearest, best.sqrt()) {
+                    if dist > self.manifold_radius && dist > 1.0e-6 {
+                        // Slide along the manifold boundary instead of
+                        // pulling back to a fixed point: keep the tangential
+                        // part of this frame's movement so a straight walk
+                        // along a curving path follows the tube of observed
+                        // views instead of deadlocking at its wall.
+                        let radial = [
+                            (pos[0] - c[0]) / dist,
+                            (pos[1] - c[1]) / dist,
+                            (pos[2] - c[2]) / dist,
+                        ];
+                        let outward = delta[0] * radial[0]
+                            + delta[1] * radial[1]
+                            + delta[2] * radial[2];
+                        let pull = self.manifold_radius / dist;
+                        self.scene.camera.position = [
+                            c[0] + (pos[0] - c[0]) * pull
+                                + (delta[0] - radial[0] * outward),
+                            c[1] + (pos[1] - c[1]) * pull
+                                + (delta[1] - radial[1] * outward),
+                            c[2] + (pos[2] - c[2]) * pull
+                                + (delta[2] - radial[2] * outward),
+                        ];
+                    }
+                }
+            }
             self.scene.camera.yaw +=
                 (f32::from(self.keys.yaw_right) - f32::from(self.keys.yaw_left)) * 1.2 * dt;
         }
@@ -1446,6 +1533,17 @@ impl WindowState {
         // back afresh when a shot is pending so it works with or without a
         // record session.
         if let Some(shot) = self.pend_shot.take() {
+            if std::env::var("RHEO_WARP_DEBUG").is_ok() {
+                eprintln!(
+                    "shot {} camera pos {:?} yaw {:.3} pitch {:.3} keys fwd {} yawr {}",
+                    shot,
+                    self.scene.camera.position,
+                    self.scene.camera.yaw,
+                    self.scene.camera.pitch,
+                    self.keys.forward,
+                    self.keys.yaw_right
+                );
+            }
             let slice = self.readback.slice(..);
             let (sender, receiver) = std::sync::mpsc::channel();
             slice.map_async(wgpu::MapMode::Read, move |result| {

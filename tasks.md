@@ -172,3 +172,9 @@ the solver is the breath between them — one loop, not three systems.
   (~42 cm) 22.5, 5-view gap (~63 cm) 29.4, tail beyond the fit span 45-52.5.
   Film-run warped excitation boxes: wall correctly low, pillar/bench edges
   false-entity from warp disagreement - not validated. Evidence out/927.
+- **Window walk containment (2026-12-10):** real clamped dt, walk speed
+  1.4 m/s through the bundle frame scale, and a manifold clamp (2x median
+  view spacing, tangential slide) for free movement. Scripted-W walk at
+  876x471 now progresses cleanly down the corridor and stops at the surveyed
+  end instead of melting through the bench (out/931 -> out/934). Physical
+  hand-play judgement remains the user's.
