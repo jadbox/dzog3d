@@ -6,6 +6,41 @@
 > new acceptance rows go in that ledger, not here. Design truth stays in
 > [`docs/whitepaper.md`](docs/whitepaper.md).
 
+## Priority — Perfect next steps (2026-12-09)
+
+The renderer's nature is settled: one field, observations as constraints,
+frames as unfoldings, provenance as the only seen/inferred distinction. What
+remains is to make that visible and quantitative, not to add features.
+
+All gates are in **metres** (`geometry_poses --shift-m`); a one-world-unit
+shift is 4.17 m in the native bundle.
+
+**P0 — the continuous walk (acceptance artefact).**
+1. **Dense-witness radius.** The 30 fps / 80-view film-run build is measured:
+   midpoints between ~7.9 cm views **16.4 mean / 12.5 median** (inside the 20
+   bar), 3-view gap 41.6. The single holdout reads 33.5, which is *inconsistent*
+   with the midpoints and is under diagnosis (frame/pose alignment or a bad
+   chain segment) — resolve before quoting the radius.
+2. **Continuous walk MP4** through the dense field: 10–20 cm of travel, frame
+   jitter measured, no jumps. The first honest free-roam clip.
+3. **Hand-play** (user-only): walk `out/874_filmrun_native_clean.rheob` in the
+   window; the interactive gate is the last unverified row.
+
+**P1 — the field's signature.**
+4. **Excitation channel in the player**: entities as `∂ₜF` (moving residual)
+   vs animated world texture (torch) by motion class — dynamics without a layer
+   system; demo on film-run (people) and Diablo (monsters).
+5. **Provenance view**: tint observed / inferred / hypothesised cells; the
+   honesty made visible.
+6. **One binary, three projections**: film-run (volume), Raptor (plane),
+   Diablo (isometric plane) through the same window and schema.
+
+**P2 — witness quality.**
+7. Depth accuracy remains the large-offset limiter; document the measured
+   radius rather than chasing operators (all compositor/depth variants are
+   exhausted).
+8. Q2 stays the honest refusal; no new probes outside `sources/`.
+
 ## Mission
 
 Turn a gameplay video into a **playable world**: a field that renders the
