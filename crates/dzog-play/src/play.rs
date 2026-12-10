@@ -2716,60 +2716,122 @@ pub(crate) fn project_field_observed(
                     let bot = at(x0, y0 + 1) * (1.0 - fx) + at(x0 + 1, y0 + 1) * fx;
                     acc[channel] = top * (1.0 - fy) + bot * fy;
                 }
-                // No-warp cross-fade at the witness switch: the second-nearest
-                // view samples the *same surface point* (no depth test, no
-                // displacement), and the two are weighted by distance to that
-                // point. At 1 cm their images agree, so this is a cross-fade,
-                // not a ghost; it removes the selection jump without inventing
-                // geometry. RHEO_FADE is the control gate.
+                // Boundary interpolation with a sub-voxel surface: fit the
+                // local density surface (a plane through the hit and its four
+                // neighbours), intersect the ray with it, then sample both
+                // adjacent views at that refined point and blend by distance
+                // *only* near the Voronoi boundary. The plane averages the
+                // voxel quantisation, so the two projections agree and the
+                // boundary stops popping without ghosting the cell interior.
                 if std::env::var("RHEO_FADE").is_ok() && frames.len() > 1 && !synth {
+                    let t_at = |xx: isize, yy: isize| -> Option<f32> {
+                        if xx < 0 || yy < 0 || xx >= width as isize || yy >= height as isize {
+                            return None;
+                        }
+                        let t = hits[yy as usize * width + xx as usize];
+                        (t.is_finite() && t > 0.0 && t < 65000.0).then_some(t)
+                    };
+                    let p_of = |t: f32| {
+                        [
+                            camera.position[0] + dir[0] * t,
+                            camera.position[1] + dir[1] * t,
+                            camera.position[2] + dir[2] * t,
+                        ]
+                    };
+                    let mut refined = point;
+                    if let (Some(txm), Some(txp), Some(tym), Some(typ)) = (
+                        t_at(x as isize - 1, y as isize),
+                        t_at(x as isize + 1, y as isize),
+                        t_at(x as isize, y as isize - 1),
+                        t_at(x as isize, y as isize + 1),
+                    ) {
+                        let gx = [
+                            p_of(txp)[0] - p_of(txm)[0],
+                            p_of(txp)[1] - p_of(txm)[1],
+                            p_of(txp)[2] - p_of(txm)[2],
+                        ];
+                        let gy = [
+                            p_of(typ)[0] - p_of(tym)[0],
+                            p_of(typ)[1] - p_of(tym)[1],
+                            p_of(typ)[2] - p_of(tym)[2],
+                        ];
+                        let n = unit(cross(gx, gy));
+                        let denom = dot(n, dir);
+                        if denom.abs() > 0.15 {
+                            let t2 = dot(
+                                [
+                                    point[0] - camera.position[0],
+                                    point[1] - camera.position[1],
+                                    point[2] - camera.position[2],
+                                ],
+                                n,
+                            ) / denom;
+                            if t2 > 0.1 && t2 < 65000.0 {
+                                refined = p_of(t2);
+                            }
+                        }
+                    }
+                    let d0 = ((refined[0] - view.position[0]).powi(2)
+                        + (refined[1] - view.position[1]).powi(2)
+                        + (refined[2] - view.position[2]).powi(2))
+                    .sqrt();
                     let other = &frames[1];
                     let ov = &views[other.index];
-                    let off = [
-                        point[0] - ov.position[0],
-                        point[1] - ov.position[1],
-                        point[2] - ov.position[2],
-                    ];
-                    let zc = dot(off, other.forward);
-                    if zc > 0.1 {
-                        let su2 = other.cx + other.focal * dot(off, other.right) / zc;
-                        let sv2 = other.cy - other.focal * dot(off, other.up) / zc;
-                        if su2 >= 1.0
-                            && sv2 >= 1.0
-                            && su2 < ov.width as f32 - 2.0
-                            && sv2 < ov.height as f32 - 2.0
-                        {
-                            let (ru, rv) = if ov.roll.abs() < 1.0e-6 {
-                                (su2, sv2)
+                    let d1 = ((refined[0] - ov.position[0]).powi(2)
+                        + (refined[1] - ov.position[1]).powi(2)
+                        + (refined[2] - ov.position[2]).powi(2))
+                    .sqrt();
+                    if (d0 - d1).abs() <= 0.30 * d0.max(d1) {
+                        let mut blended = [0.0f32; 3];
+                        let mut taps = 0.0f32;
+                        for (fi, frame_ref) in frames.iter().take(2).enumerate() {
+                            let v2 = &views[frame_ref.index];
+                            let ox = [
+                                refined[0] - v2.position[0],
+                                refined[1] - v2.position[1],
+                                refined[2] - v2.position[2],
+                            ];
+                            let z2 = dot(ox, frame_ref.forward);
+                            if z2 <= 0.1 {
+                                continue;
+                            }
+                            let su3 = frame_ref.cx + frame_ref.focal * dot(ox, frame_ref.right) / z2;
+                            let sv3 = frame_ref.cy - frame_ref.focal * dot(ox, frame_ref.up) / z2;
+                            if su3 < 1.0
+                                || sv3 < 1.0
+                                || su3 >= v2.width as f32 - 2.0
+                                || sv3 >= v2.height as f32 - 2.0
+                            {
+                                continue;
+                            }
+                            let (ru, rv) = if v2.roll.abs() < 1.0e-6 {
+                                (su3, sv3)
                             } else {
-                                let (rs, rc) = ov.roll.sin_cos();
-                                let rx = su2 - other.cx;
-                                let ry = sv2 - other.cy;
-                                (other.cx + rc * rx - rs * ry, other.cy + rs * rx + rc * ry)
+                                let (rs, rc) = v2.roll.sin_cos();
+                                let rx = su3 - frame_ref.cx;
+                                let ry = sv3 - frame_ref.cy;
+                                (frame_ref.cx + rc * rx - rs * ry, frame_ref.cy + rs * rx + rc * ry)
                             };
-                            let u2 = (ru - 0.5).clamp(0.0, ov.width as f32 - 1.001);
-                            let v2 = (rv - 0.5).clamp(0.0, ov.height as f32 - 1.001);
-                            let x2 = u2.floor() as usize;
-                            let y2 = v2.floor() as usize;
-                            let fx2 = u2 - x2 as f32;
-                            let fy2 = v2 - y2 as f32;
-                            let d0 = ((point[0] - view.position[0]).powi(2)
-                                + (point[1] - view.position[1]).powi(2)
-                                + (point[2] - view.position[2]).powi(2))
-                            .sqrt();
-                            let d1 = ((point[0] - ov.position[0]).powi(2)
-                                + (point[1] - ov.position[1]).powi(2)
-                                + (point[2] - ov.position[2]).powi(2))
-                            .sqrt();
-                            let w0 = d1 / (d0 + d1).max(1.0e-6);
-                            for channel in 0..3 {
+                            let u3 = (ru - 0.5).clamp(0.0, v2.width as f32 - 1.001);
+                            let v3 = (rv - 0.5).clamp(0.0, v2.height as f32 - 1.001);
+                            let x3 = u3.floor() as usize;
+                            let y3 = v3.floor() as usize;
+                            let fx3 = u3 - x3 as f32;
+                            let fy3 = v3 - y3 as f32;
+                            let weight = if fi == 0 { d1 } else { d0 };
+                            for c in 0..3 {
                                 let at = |px: usize, py: usize| {
-                                    ov.rgba[(py * ov.width + px) * 4 + channel] as f32
+                                    v2.rgba[(py * v2.width + px) * 4 + c] as f32
                                 };
-                                let top = at(x2, y2) * (1.0 - fx2) + at(x2 + 1, y2) * fx2;
-                                let bot = at(x2, y2 + 1) * (1.0 - fx2) + at(x2 + 1, y2 + 1) * fx2;
-                                let c1 = top * (1.0 - fy2) + bot * fy2;
-                                acc[channel] = acc[channel] * w0 + c1 * (1.0 - w0);
+                                let top = at(x3, y3) * (1.0 - fx3) + at(x3 + 1, y3) * fx3;
+                                let bot = at(x3, y3 + 1) * (1.0 - fx3) + at(x3 + 1, y3 + 1) * fx3;
+                                blended[c] += (top * (1.0 - fy3) + bot * fy3) * weight;
+                            }
+                            taps += weight;
+                        }
+                        if taps > 1.0e-6 {
+                            for c in 0..3 {
+                                acc[c] = blended[c] / taps;
                             }
                         }
                     }

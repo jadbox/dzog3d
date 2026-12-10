@@ -28,9 +28,10 @@ shift is 4.17 m in the native bundle.
    jitter measured, no jumps. The first honest free-roam clip.
    *Diagnosed: the world's appearance is a nearest-view mosaic. A 0.5 cm push is
    24 frames of sub-grey change and one 37-level pop where the Voronoi cell
-   changes (~5-10 cm); a cross-fade ghosts (MAE 24.0 -> 29.5). out/909 is the
-   honest cell-boundary demo, not a corrupted clip. Across-cell free-roam needs
-   synthesis or ~1 cm spacing, both negative so far.*
+   changes (~5-10 cm). Local-plane boundary interpolation improves the 21 cm
+   holdout (23.1 -> 22.1, NCC 0.86) but worsens the walk (MAE 24.0 -> 40.8):
+   the interpolated surface is worse than the selected witness between views.
+   out/909 is the honest cell-boundary demo, not a corrupted clip.*
 3. **Hand-play** (user-only): walk `out/874_filmrun_native_clean.rheob` in the
    window; the interactive gate is the last unverified row.
 
