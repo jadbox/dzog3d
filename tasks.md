@@ -192,3 +192,14 @@ the solver is the breath between them — one loop, not three systems.
   0.000. Bundle out/953; walk MP4 out/959. Remaining: close-range facet
   size + field holes at grazing range; density-grid collision is sparse
   where the splat is thin (mesh collision is the next lever).
+- **Direction reset (2026-12-10):** team-meeting record
+  `docs/brainstorming/2026-12-10-coherent-worlds-direction.md`. Order:
+  (0) verify horizontal mesh collision (written, uncommitted in
+  `play_window.rs`; re-verification died mid-run) + user hand-play
+  out/963; (1) TSDF-fused surface A/B vs density-iso at wk3 (sign/
+  contact law, loser recorded); (2) Unknown-honest horizon labelling;
+  (3) Diablo counterfactual rollout vs no-change control — the
+  settling falsifier for the process layer; (4) synthetic moving-camera
+  excitation validity; (5) second 3D capture (blocked on user).
+  Surface polish and warp variants are demoted; losers recorded in the
+  brainstorming note.
