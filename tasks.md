@@ -43,8 +43,9 @@ shift is 4.17 m in the native bundle.
    system; demo on film-run (people) and Diablo (monsters).
 5. **Provenance view**: tint observed / inferred / hypothesised cells; the
    honesty made visible.
-6. **One binary, three projections**: film-run (volume), Raptor (plane),
-   Diablo (isometric plane) through the same window and schema.
+6. **One binary, three projections** — DONE 2026-12-09: `rheo-play --window`
+   driven by RHEO_CONTROL on film-run volume, Diablo and Raptor one-sheet
+   standalones (out/915/916); six shots, exits 0, sheet out/914.
 
 **P2 — witness quality.**
 7. Depth accuracy remains the large-offset limiter; document the measured
