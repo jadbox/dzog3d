@@ -482,7 +482,14 @@ impl WindowState {
             SCATTER_DIMS,
             LOCAL_DIMS,
         )?;
-        set_bundle_density(&mut renderer, &device, &queue, &options.bundle);
+        // A fused mesh section (`evidence/mesh`) is world geometry: coherent
+        // from any angle. When present it replaces both the density march
+        // and the GPU witness warp, which fit observed views and melt off
+        // them (measured: window W-walk clean at spawn, melted by x=1.0).
+        let mesh_geometry = crate::play::load_mesh_geometry(&options.bundle);
+        if mesh_geometry.is_none() {
+            set_bundle_density(&mut renderer, &device, &queue, &options.bundle);
+        }
         let overlay = Overlay::new(&device, format);
         let mut complex = FieldComplex::from_scene_sections(authored, 16.0, 24, GI_DIMS)?;
         complex.update(authored.camera.position, authored.camera.forward(), 64.0);
@@ -496,6 +503,9 @@ impl WindowState {
         // once, as the breakout reference path does.
         let level_frame = complex.prepare(authored.camera.position);
         scene.observed = Some(complex.observed_geometry_pages(&level_frame));
+        if let Some(mesh) = mesh_geometry {
+            scene.observed = Some(mesh);
+        }
         scene.field_charts = complex.field_charts.clone();
         let padded = (config.width * 4).div_ceil(256) * 256;
         let readback = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1615,6 +1625,11 @@ impl WindowState {
         complex.flush();
         let level_frame = complex.prepare(scene.camera.position);
         scene.observed = Some(complex.observed_geometry_pages(&level_frame));
+        let mesh_geometry = crate::play::load_mesh_geometry(path);
+        let has_mesh = mesh_geometry.is_some();
+        if let Some(mesh) = mesh_geometry {
+            scene.observed = Some(mesh);
+        }
         scene.field_charts = complex.field_charts.clone();
         scene.panels.clear();
         scene.spheres.clear();
@@ -1629,7 +1644,9 @@ impl WindowState {
             .unwrap_or(0.8f32);
         self.support = crate::play::build_support_for_bundle(path, walk_cell);
         self.observed = crate::play::load_observed_field(path);
-        set_bundle_density(&mut self.renderer, &self.device, &self.queue, path);
+        if !has_mesh {
+            set_bundle_density(&mut self.renderer, &self.device, &self.queue, path);
+        }
         self.actor = if self.session {
             match self.support.as_ref() {
                 Some((field_support, _)) => Some(SessionActor::spawn_on_support(

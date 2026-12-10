@@ -7120,7 +7120,7 @@ pub(crate) fn swept_move(
 /// meters. Loaded as ObservedGeometry directly (normal.w = -1 keeps
 /// tex/synth invalid, so appearance is the triangle's own albedo —
 /// the field unfolds through the existing BVH trace, no new organ).
-fn load_mesh_geometry(bundle: &Path) -> Option<rheo_dzog_render::room::ObservedGeometry> {
+pub(crate) fn load_mesh_geometry(bundle: &Path) -> Option<rheo_dzog_render::room::ObservedGeometry> {
     use rheo_dzog_render::room::{ObservedGeometry, ObservedNode, ObservedTriangle};
     let bytes = std::fs::read(bundle).ok()?;
     // Solver override: score a freshly evolved mesh section without
@@ -7561,14 +7561,21 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         bg: [f32; 3],
     }
     let mut density_grid: Option<(Vec<f32>, [f32; 3], [u32; 3], f32, f32)> = None;
-    let density_carrier: Option<DensityCarrier> = match std::env::var("RHEO_DENSITY_FILE").ok().or_else(|| {
+    // RHEO_NO_DENSITY: score the mesh carrier (evidence/mesh) headless
+    // without the density march shadowing it.
+    let density_source = if std::env::var_os("RHEO_NO_DENSITY").is_some() {
+        None
+    } else {
+        std::env::var("RHEO_DENSITY_FILE").ok().or_else(|| {
         // Bundle-carried grid: `evidence/density` section when present.
         let bytes = std::fs::read(&options.bundle).ok()?;
         let raw = read_section(&bytes, "evidence/density").ok()?;
         let tmp = std::env::temp_dir().join("rheo_density_bundle.bin");
         std::fs::write(&tmp, &raw).ok()?;
         Some(tmp.to_string_lossy().into_owned())
-    }) {
+        })
+    };
+    let density_carrier: Option<DensityCarrier> = match density_source {
         Some(path) => {
             let raw = std::fs::read(&path).map_err(|e| format!("density {path}: {e}"))?;
             if raw.len() < 34 || (&raw[..6] != b"DDENS1" && &raw[..6] != b"DDENS2") {
