@@ -194,9 +194,11 @@ the solver is the breath between them — one loop, not three systems.
   where the splat is thin (mesh collision is the next lever).
 - **Direction reset (2026-12-10):** team-meeting record
   `docs/brainstorming/2026-12-10-coherent-worlds-direction.md`. Order:
-  (0) verify horizontal mesh collision (written, uncommitted in
-  `play_window.rs`; re-verification died mid-run) + user hand-play
-  out/963; (1) TSDF-fused surface A/B vs density-iso at wk3 (sign/
+  (0) horizontal mesh collision VERIFIED 2026-12-10 (keyboard-free
+  W+strafe on out/963: wedges at radius 0.123 exact tri distance, eye
+  height constant, exterior headless renders out/965; G-buffer tearing
+  at steep pitch is a separate recorded artifact) + user hand-play
+  out/963 still pending; (1) TSDF-fused surface A/B vs density-iso at wk3 (sign/
   contact law, loser recorded); (2) Unknown-honest horizon labelling;
   (3) Diablo counterfactual rollout vs no-change control — the
   settling falsifier for the process layer; (4) synthetic moving-camera
