@@ -25,6 +25,9 @@ H = arg("--height", 360, int)
 REPO = Path(__file__).resolve().parent.parent
 PLAY = REPO / "target/fast/rheo-play"
 UNPACK = Path("/tmp/opencode/verify_unpack")
+# A stale unpack dir keeps sections from the previous bundle: always start clean.
+import shutil
+shutil.rmtree(UNPACK, ignore_errors=True)
 
 fails = []
 def check(ok, label, detail=""):
