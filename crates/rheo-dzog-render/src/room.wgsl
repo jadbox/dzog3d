@@ -421,9 +421,28 @@ struct WitParams {
 @group(0) @binding(61) var wit_depth: texture_2d_array<f32>;
 @group(0) @binding(62) var<uniform> wit: WitParams;
 
+/// Provenance tint: keep the surface's luminance, replace its chroma with
+/// the class. Same law and colours as the CPU warp's `prov_map` (play.rs):
+/// green = a measured depth vouched for this point, yellow = seen but not
+/// vouched, red = no view could speak for it. The class is a statement
+/// about evidence, so it is a colour, not a brightness.
+fn prov_tint(c: vec3<f32>, tint: vec3<f32>) -> vec3<f32> {
+    let lum = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+    return vec3<f32>(lum) * tint;
+}
+
 fn witness_color(p: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
     let count = u32(wit.control.x);
     let gauge = wit.control.y;
+    let prov = wit.control.w > 0.5;
+    var in_frame = false;
+    // The nearest view that can project this point is the fallback. Baked
+    // per-vertex colour is a 4 cm lattice: at a novel pose it reads blocky
+    // (measured midpoint MAE 47 vs 65 for the older surface, and 79 at
+    // +21 cm). A per-pixel nearest-view sample is the CPU law and strictly
+    // sharper; the depth test still decides which view is *trusted*.
+    var nearest_col = vec3<f32>(0.0);
+    var have_nearest = false;
     for (var s = 0u; s < 3u; s++) {
         if (s >= count) { break; }
         let b = s * 5u;
@@ -440,15 +459,33 @@ fn witness_color(p: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
         let src = wit.slots[b + 4u].xy;
         let dep_size = wit.slots[b + 4u].zw;
         if (u < 0.0 || v < 0.0 || u >= src.x || v >= src.y) { continue; }
+        in_frame = true;
         let uv01 = vec2<f32>(u / src.x, v / src.y);
+        let cc = vec2<i32>(uv01 * vec2<f32>(960.0, 540.0));
+        let col = textureLoad(wit_color, cc, layer, 0).rgb;
+        if (!have_nearest) {
+            nearest_col = col;
+            have_nearest = true;
+        }
         let dc = vec2<i32>(uv01 * dep_size);
         let d = textureLoad(wit_depth, dc, layer, 0).x;
         if (d <= 0.0 || d > 1.0e5) { continue; }
         let dw = d * gauge;
         if (abs(dw - zc) < 0.4 * gauge + 0.45 * zc) {
-            let cc = vec2<i32>(uv01 * vec2<f32>(960.0, 540.0));
-            return textureLoad(wit_color, cc, layer, 0).rgb;
+            if (prov) {
+                return prov_tint(col, vec3<f32>(0.25, 1.0, 0.45));
+            }
+            return col;
         }
+    }
+    if (prov) {
+        if (have_nearest) {
+            return prov_tint(nearest_col, vec3<f32>(1.0, 0.85, 0.15));
+        }
+        return prov_tint(fallback, vec3<f32>(1.0, 0.32, 0.28));
+    }
+    if (have_nearest) {
+        return nearest_col;
     }
     return fallback;
 }
@@ -1336,7 +1373,14 @@ fn trace_observed(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
         }
     }
     if (hit.valid && wit.control.z > 0.5) {
+        // A fused-surface hit carries observed radiance, not reflectance:
+        // the photo already holds the light it saw. The page sentinel tells
+        // `surface_split_mode` to pass the base through unlit, exactly as a
+        // resident observed page does. Without this the field re-lights the
+        // footage and the world renders dark (measured: render mean 92 vs
+        // source 137 at an observed pose).
         hit.color = witness_color(hit.p, hit.color);
+        hit.page = 0xFFFFFFFEu;
     }
     return hit;
 }
@@ -3499,6 +3543,9 @@ fn shade(
     sheen_weight: f32,
     sheen_tangent: vec3<f32>,
     observed_light: bool,
+    // The carrier is video-derived radiance (a fused surface), not a page
+    // with a lightmap: no field light is added on top of the footage.
+    video_radiance: bool,
     // A secondary ray pays no shadow rays: the same law, one mode. A separate
     // cheap law drifted from this one (it dropped albedo on transmitted light).
     cast_shadows: bool,
@@ -3517,6 +3564,13 @@ fn shade(
         // are field-dynamic light on that base (the same addition the
         // terrain path makes), so they join as the field term, never by
         // rewriting the observed colour.
+        // A video-derived surface has no dynamic light in its evidence: the
+        // footage already holds every photon it saw, so the field term is
+        // zero. Adding a caustic here brightened the world ~8% over the
+        // source (render mean 149 vs 137 at an observed pose).
+        if (video_radiance) {
+            return Shade(albedo, vec3<f32>(0.0));
+        }
         return Shade(albedo, albedo * receiver_caustic(p));
     }
     var base = camera.ambient.rgb;
@@ -4676,7 +4730,9 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
 
         }
     } else if (hit.kind == 9u) {
-        light = observed_lightmap(hit);
+        // A fused-surface hit's colour is already radiance: its light is
+        // 1.0, not a lightmap lookup (the sentinel page has no lightmap).
+        light = select(observed_lightmap(hit), vec3<f32>(1.0), hit.page == 0xFFFFFFFEu);
         let synth_slot = material_slot(hit.synth);
         // Appearance is a field sample or a fitted form, never both: a
         // resident observed sample outranks the form, because the footage
@@ -4711,7 +4767,7 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
         let level_mat = synth_materials[level_slot];
         let level_metal = clamp(level_mat.medium.w, 0.0, 1.0);
         albedo = material_micro(hit.p, select(0u, 2u, level_metal > 0.6), albedo);
-        observed_light = appearance.a > 0.5;
+        observed_light = appearance.a > 0.5 || hit.page == 0xFFFFFFFEu;
         if (hit.water > 0.5) {
             albedo = mix(albedo, vec3<f32>(0.03, 0.10, 0.14), 0.55);
         }
@@ -4836,6 +4892,7 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
             sheen_weight,
             sheen_tangent,
             observed_light,
+            hit.page == 0xFFFFFFFEu,
             !cheap,
             hit.tex_uv,
         );
@@ -6496,6 +6553,7 @@ fn primary_ray(frag: vec4<f32>) -> PrimaryRay {
         observed_intersect(&hit, observed_tris[id - 1u], ro, dir);
         if (hit.valid && wit.control.z > 0.5) {
             hit.color = witness_color(hit.p, hit.color);
+            hit.page = 0xFFFFFFFEu;
         }
     }
     if (!hit.valid) {

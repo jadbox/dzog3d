@@ -9025,10 +9025,16 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             None => complex.observed_geometry_pages(&level_frame),
         };
         scene.observed = Some(observed);
-        if witness_warp {
-            let slots = witness_slots(&observed_field.views, scene.camera.position);
+        if mesh_geometry.is_some() {
+            // The carrier is always radiance; the warp only adds per-pixel
+            // witness selection on top (RHEO_NO_WITNESS_WARP empties slots).
+            let slots = if witness_warp {
+                witness_slots(&observed_field.views, scene.camera.position)
+            } else {
+                Vec::new()
+            };
             let gauge = bundle_frame_scale(&options.bundle).unwrap_or(1.0);
-            renderer.set_witness_slots(&queue, &slots, gauge);
+            renderer.set_witness_slots(&queue, &slots, gauge, true);
         }
         scene.field_charts = complex.field_charts.clone();
         scene.panels.clear();
@@ -9450,7 +9456,16 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         let observed = observed_views
             .iter()
             .find(|view| view.matches(&scene.camera));
-        if observed.is_none() && !observed_views.is_empty() && !field_textured {
+        // A/B control for the mesh carrier: the surfel/panel reprojector is
+        // the legacy appearance path and it paints over whatever the renderer
+        // resolved. Measured: two different meshes (TSDF 481k tris, density
+        // 1.3M) produced identical frames because this step overwrote them.
+        // Set RHEO_NO_REPROJECT=1 to score the renderer's own surface.
+        if observed.is_none()
+            && !observed_views.is_empty()
+            && !field_textured
+            && std::env::var_os("RHEO_NO_REPROJECT").is_none()
+        {
             reproject_observed(
                 &mut rgba,
                 options.width as usize,
@@ -9487,7 +9502,15 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 );
             }
         }
-        if observed.is_none() && density_carrier.is_none() && !renderer.density_active() {
+        // The observer's face is a screen-fixed inference, not world content.
+        // RHEO_NO_OVERLAY is the documented A/B control: a measurement of the
+        // world must not include a bar the footage never showed (measured:
+        // the synthetic bar alone cost 118 MAE over the bottom 10% of frame).
+        if observed.is_none()
+            && density_carrier.is_none()
+            && !renderer.density_active()
+            && std::env::var_os("RHEO_NO_OVERLAY").is_none()
+        {
             let hud = crate::overlay::rasterize_status(&status);
             let hud_y = options.height.saturating_sub(300);
             crate::overlay::composite(&mut rgba, options.width, options.height, &hud, 8, hud_y);

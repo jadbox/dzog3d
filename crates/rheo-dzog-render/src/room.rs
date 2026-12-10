@@ -95,7 +95,11 @@ pub const MAX_OBSERVED_TRIS: usize = 1_400_000;
 pub const WITNESS_LAYERS: u32 = 32;
 pub const WITNESS_COLOR_W: u32 = 960;
 pub const WITNESS_COLOR_H: u32 = 540;
-pub const WITNESS_DEPTH_W: u32 = 480;
+/// Depth row width must keep `W * 4` a multiple of wgpu's 256-byte copy
+/// alignment: 480*4 = 1920 is not, and the upload failed silently (the live
+/// warp never fired — 0.2% agreement at an observed pose where it should be
+/// ~99%). 512*4 = 2048 = 8*256.
+pub const WITNESS_DEPTH_W: u32 = 512;
 pub const WITNESS_DEPTH_H: u32 = 270;
 
 /// One recorded view resampled to the witness-array dims (metres depth).
@@ -9509,8 +9513,16 @@ impl RoomRenderer {
     }
 
     /// Per-frame witness slots (nearest first, ≤3) + depth gauge
-    /// (world units per evidence metre). Empty slice disables the warp.
-    pub fn set_witness_slots(&self, queue: &wgpu::Queue, slots: &[WitnessSlot], gauge: f32) {
+    /// (world units per evidence metre). Empty slice disables the warp
+    /// colour; `radiance` still declares the carrier's hits as observed
+    /// radiance so the field never re-lights the footage.
+    pub fn set_witness_slots(
+        &self,
+        queue: &wgpu::Queue,
+        slots: &[WitnessSlot],
+        gauge: f32,
+        radiance: bool,
+    ) {
         let mut words = [0.0f32; 64];
         for (s, slot) in slots.iter().take(3).enumerate() {
             let b = s * 20;
@@ -9537,8 +9549,8 @@ impl RoomRenderer {
         }
         words[60] = slots.len().min(3) as f32;
         words[61] = gauge;
-        words[62] = if slots.is_empty() { 0.0 } else { 1.0 };
-        words[63] = 0.0;
+        words[62] = if radiance { 1.0 } else { 0.0 };
+        words[63] = if std::env::var_os("RHEO_PROVENANCE_VIEW").is_some() { 1.0 } else { 0.0 };
         queue.write_buffer(&self.wit_params, 0, bytemuck::cast_slice(&words));
     }
 
