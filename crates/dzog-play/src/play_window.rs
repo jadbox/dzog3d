@@ -10,7 +10,7 @@ use rheo_dzog_render::level::FieldComplex;
 use rheo_dzog_render::room::{RoomRenderer, RoomScene};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent};
+use winit::event::{DeviceEvent, DeviceId, ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
@@ -200,6 +200,12 @@ impl ApplicationHandler for App {
                     }
                     PhysicalKey::Code(KeyCode::KeyF) if pressed => {
                         state.scene.camera = state.authored.camera.clone();
+                        if let Some(first) = state.observed.views.first() {
+                            state.scene.camera.position = first.position;
+                            state.scene.camera.yaw = first.yaw;
+                            state.scene.camera.pitch = first.pitch;
+                            state.scene.camera.fov_deg = first.fov_deg;
+                        }
                         if state.session {
                             state.actor = Some(SessionActor::spawn(&state.authored));
                             state.interactables = Interactable::spawn_all(&state.authored);
@@ -222,14 +228,6 @@ impl ApplicationHandler for App {
                     }
                     _ => {}
                 }
-            }
-            WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                button: MouseButton::Left,
-                ..
-            } => {
-                state.playing = !state.playing;
-                state.update_title();
             }
             WindowEvent::Focused(false) => state.keys = Keys::default(),
             _ => {}
@@ -501,6 +499,23 @@ impl WindowState {
             None
         };
         let observed = crate::play::load_observed_field(&options.bundle);
+        // Spawn where the footage begins. A reconstruction bundle's authored
+        // camera is the seed's room-frame eye pose (y = eye height), which is
+        // not a pose in the evidence world: at spawn it looks out of the
+        // density grid and renders uniform grey (measured on out/874 at
+        // 876x471 and 640x360, headless and window alike). The first observed
+        // view is a pose the field was actually constrained from.
+        if let Some(first) = observed.views.first() {
+            // Spawn at the first observed view, in its own convention: the
+            // window renderer and the headless projector share the basis
+            // (measured: the geometry pose renders the corridor correctly
+            // headless at every size; the authored seed camera instead sits
+            // at eye height in the room frame and looks out of the grid).
+            scene.camera.position = first.position;
+            scene.camera.yaw = first.yaw;
+            scene.camera.pitch = first.pitch;
+            scene.camera.fov_deg = first.fov_deg;
+        }
         let state = Self {
             window,
             surface,
@@ -713,9 +728,10 @@ impl WindowState {
             }
         }
         let dt = 1.0 / 60.0;
-        if self.playing {
-            self.scene.camera.yaw += 0.25 * dt;
-        }
+        // NOTE: `playing` must never move the camera. It used to auto-yaw
+        // 0.25 rad/s, so a click (which toggled it) set the view spinning on
+        // its own - reported from the window. The camera moves only from
+        // keys, gamepad, scripted Keys, or a control pose.
         if std::env::var("RHEOPLAY_AUTOWALK").is_ok() {
             self.keys.forward = true;
             self.scene.camera.yaw += 0.0008;
