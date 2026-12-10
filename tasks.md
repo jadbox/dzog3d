@@ -805,3 +805,7 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   views; hatching removed) scores 23.9-30.1 at the 2 cm holdout vs 23.1 for
   single-witness selection. The 2 cm floor is depth accuracy (3.5-10 cm error
   against a ~10 px parallax), not the compositor. Evidence out/908.
+- **Matrix closed at 2 cm (2026-12-09):** calibrated and MVS-refined depth with
+  the confident synthesis score 27.9-30.1, worse than raw-depth synthesis 23.9
+  and selection 23.1. No operator/depth combination reaches 20 at 2 cm. The
+  whitepaper now states the field's measured interpolation radius.

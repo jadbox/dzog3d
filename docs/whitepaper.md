@@ -4079,6 +4079,17 @@ actor that never moves survives the median — the honest limit of a temporal
 statistic. Raptor: scroll **4.92 px/frame**, world **348×2033 px**, coverage
 **93.9 %**, **34 observations/pixel**, residual **6.21 grey levels**.
 
+**Measured radius (2026-12-09).** The native film-run field is an *interpolator*
+with a measured radius: 1 cm **8.6 / 11.5** MAE, 2 cm holdout **23.1**, 10 cm
+four-frame gap **30.6**, midpoints **29.2**, tail 0.1-0.4 m **46-70**. No
+compositor (average 33.2, vote 38.4, forward warp 38.7, confident synthesis
+23.9) and no depth variant (per-view calibration 27.7, MVS 28.3, full-res 30.7,
+finer voxels 29.5, and their combinations with synthesis 27.9-30.1) beats
+single-witness selection at 2 cm. A 2 cm move shifts near surfaces by ~10 px
+while the depth carries 3.5-10 cm of error; composition lands the wrong pixel
+and selection is more stable. The 20 MAE bar at 2 cm therefore marks the edge of
+what this capture and this depth model support, not a missing operator.
+
 **Correction (same day): the registered-pose number was the identity control.**
 The player blits the source frame when a pose matches an observed view
 (`ObservedView::blit`), so an observed-pose MAE near 3 measures the resample,
