@@ -38,9 +38,11 @@ shift is 4.17 m in the native bundle.
    +5 cm and +10 cm shots written, exit 0 (out/913).
 
 **P1 — the field's signature.**
-4. **Excitation channel in the player**: entities as `∂ₜF` (moving residual)
-   vs animated world texture (torch) by motion class — dynamics without a layer
-   system; demo on film-run (people) and Diablo (monsters).
+4. **Excitation channel in the player** — prototype measured, not validated:
+   `RHEO_EXCITATION_VIEW` tints cross-view luminance/chromaticity variance
+   (magenta/cyan, p90-normalised). On film-run it lights edges and texture
+   (depth/parallax disagreement), not entities; the separable temporal
+   residual remains build-time (Diablo MAD, 10.2%). Sheet out/918.
 5. **Provenance view** — DONE 2026-12-09 (headless/record path; window
    CPU-warp inherits it, GPU path untinted): `RHEO_PROVENANCE_VIEW` tints by
    depth-vouching - observed poses 99.9% observed, midpoint 94.0/3.6/2.4,

@@ -2001,6 +2001,11 @@ pub(crate) fn project_field_observed(
     // law already computes; no second pass over the scene.
     let prov_view = std::env::var("RHEO_PROVENANCE_VIEW").is_ok();
     let mut prov_map: Vec<u8> = if prov_view { vec![0u8; width * height] } else { Vec::new() };
+    // Excitation view: cross-view temporal variance at the surface point.
+    // Luminance variance = flicker (animated texture); chromaticity variance
+    // = a different surface stood there in another view (a moving entity).
+    let excite = std::env::var("RHEO_EXCITATION_VIEW").is_ok();
+    let mut exc_map: Vec<[f32; 2]> = if excite { vec![[0.0f32; 2]; width * height] } else { Vec::new() };
     let cross = |a: [f32; 3], b: [f32; 3]| {
         [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
     };
@@ -2859,7 +2864,7 @@ pub(crate) fn project_field_observed(
             // (B) Fallback: the density crossing, textured by the nearest
             // views where their depth vouches for it.
             let mut votes: Vec<(f32, [f32; 3])> = Vec::new();
-            if weight_sum == 0.0 || synth {
+            if weight_sum == 0.0 || synth || excite {
                 pixels_fallback += 1;
             // Coverage-aware warp fallback: remember the nearest in-bounds
             // projection even when its depth disagrees. If no view vouches by
@@ -2979,7 +2984,7 @@ pub(crate) fn project_field_observed(
                     cand[channel] = top * (1.0 - fy) + bot * fy;
                     acc[channel] += cand[channel] * weight;
                 }
-                if synth {
+                if synth || excite {
                     // Consistency vote: keep the candidate's own projected
                     // range, so the vote can prefer agreement in depth, not
                     // just colour.
@@ -3017,6 +3022,26 @@ pub(crate) fn project_field_observed(
                 let (_, colour) = votes[votes.len() / 2];
                 acc = colour;
                 weight_sum = 1.0;
+            }
+            if excite && votes.len() >= 2 {
+                let n = votes.len() as f32;
+                let mut mean = [0.0f32; 3];
+                for (_, c) in &votes { for ch in 0..3 { mean[ch] += c[ch]; } }
+                for ch in 0..3 { mean[ch] /= n; }
+                let lum_mean = 0.2126 * mean[0] + 0.7152 * mean[1] + 0.0722 * mean[2];
+                let sum_mean = mean[0] + mean[1] + mean[2] + 1.0e-6;
+                let mut var_lum = 0.0f32;
+                let mut var_chr = 0.0f32;
+                for (_, c) in &votes {
+                    let lum = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+                    var_lum += (lum - lum_mean) * (lum - lum_mean);
+                    let sum = c[0] + c[1] + c[2] + 1.0e-6;
+                    for ch in 0..3 {
+                        let d = c[ch] / sum - mean[ch] / sum_mean;
+                        var_chr += d * d;
+                    }
+                }
+                exc_map[row + x] = [(var_lum / n).sqrt(), (var_chr / n).sqrt()];
             }
             }
             if weight_sum > 0.0 {
@@ -3060,6 +3085,41 @@ pub(crate) fn project_field_observed(
             rgba[i + 1] = (lum * tint[1]).round().clamp(0.0, 255.0) as u8;
             rgba[i + 2] = (lum * tint[2]).round().clamp(0.0, 255.0) as u8;
             rgba[i + 3] = 255;
+        }
+    }
+    if excite && !exc_map.is_empty() {
+        // Scale-invariant thresholds: the p90 of each score over this frame.
+        let mut lums: Vec<f32> = exc_map.iter().map(|v| v[0]).collect();
+        let mut chrs: Vec<f32> = exc_map.iter().map(|v| v[1]).collect();
+        lums.sort_by(f32::total_cmp);
+        chrs.sort_by(f32::total_cmp);
+        let at = |v: &[f32], q: f32| v.get(((v.len() - 1) as f32 * q) as usize).copied().unwrap_or(0.0);
+        let (lp90, cp90) = (at(&lums, 0.9).max(1.0e-6), at(&chrs, 0.9).max(1.0e-6));
+        if std::env::var("RHEO_WARP_DEBUG").is_ok() {
+            eprintln!(
+                "excitation: lum p50 {:.2} p90 {:.2}; chroma p50 {:.4} p90 {:.4}",
+                at(&lums, 0.5), lp90, at(&chrs, 0.5), cp90
+            );
+        }
+        for k in 0..width * height {
+            let i = k * 4;
+            let lum = 0.2126 * rgba[i] as f32 + 0.7152 * rgba[i + 1] as f32 + 0.0722 * rgba[i + 2] as f32;
+            let flicker = (exc_map[k][0] / lp90).clamp(0.0, 1.0);
+            let motion = (exc_map[k][1] / cp90).clamp(0.0, 1.0);
+            let (alpha, tint) = if motion >= flicker {
+                (motion * 0.85, [1.0f32, 0.3, 1.0])
+            } else {
+                (flicker * 0.85, [0.25f32, 0.9, 1.0])
+            };
+            if alpha > 0.02 {
+                for ch in 0..3 {
+                    let tinted = lum * tint[ch] * 1.4;
+                    rgba[i + ch] = (rgba[i + ch] as f32 * (1.0 - alpha) + tinted * alpha)
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
+                }
+                rgba[i + 3] = 255;
+            }
         }
     }
     if std::env::var("RHEO_WARP_DEBUG").is_ok() {
