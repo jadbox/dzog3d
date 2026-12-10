@@ -50,10 +50,14 @@ walkthrough shows one projection frozen; an intervention shows the unity.
    out/992, MP4 out/993, tool `scripts/intervention_sequence.py`. The light is
    additive (a radiance proxy); the reflectance channel (P0.0b) makes it
    physical.
-2. **A body in the observed world.** A field capsule enters, collides with the
-   contact surface, and casts its own shadow; its light is the same record.
-   Gate: no pass-through, a moving contact shadow, and the body labelled
-   `predicted` in provenance.
+2. **A body in the observed world — blocked, precisely located.** A field
+   capsule pushed into the dynamic section changes no pixel in any path
+   (observed mesh, plain mesh, density: diff 0.0). The break is renderer-side:
+   the dynamic capsule never reaches the section table, so neither the body nor
+   its capsule shadow exists. Caller-side attempts were reverted. Next attempt
+   instruments the renderer (dynamic generation, capsule count, BVH refit
+   trigger), not the caller. Gate unchanged: a moving contact shadow on
+   observed geometry, body labelled `predicted`.
 3. **The consequence sheet.** Observed pose | world at that pose | the same
    frame with the intervention | provenance. One image that says: the corridor
    is footage, the light and body are the field, and the engine knows which is
