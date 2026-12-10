@@ -155,3 +155,8 @@ the solver is the breath between them — one loop, not three systems.
   Flat leaf panels vs full leaf-scale surface; discrete section presence
   vs per-section activity in the level set. Reconstruction-side
   resolution, recorded so the gaps stay named.
+- **Exclude-view holdout instrument (2026-12-09):** `RHEO_EXCLUDE_VIEW=name`
+  excludes one view from witnessing at render time. Native check 22.9 vs
+  rebuild 23.1. Product (96 views) holdout at 0049: 23.0 (fade off), 36.2
+  (fade on) - the radius is set by the ~20 cm spacing, not view count.
+  Evidence out/925. Hand-play remains the user's gate.
