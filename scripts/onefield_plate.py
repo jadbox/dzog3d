@@ -70,11 +70,36 @@ SCRATCH.mkdir(parents=True, exist_ok=True)
 for tag, blob in (("density", density), ("appearance", app), ("dense", dense)):
     (SCRATCH / f"{tag}.bin").write_bytes(bytes(blob))
 
+# A minimal scene: the sheet's own camera and an empty room. The host supplies
+# only the bundle envelope (manifest/provenance); every geometry section is
+# replaced, so no host world leaks into the plane.
+import json
+scene = {
+    "schema": "ecrs/procedural/1",
+    "name": PLATE.stem,
+    "fidelity": "inspired",
+    "camera": {"position": [0.0, 0.0, 0.0], "yaw": 0.0, "pitch": 0.0, "fov_deg": float(fov)},
+    "room": {"min": [-world_w, -world_h, -1.0], "max": [world_w, world_h, DEPTH + 1.0]},
+    "frame_origin": [0.0, 0.0, 0.0],
+    "frame_rotation": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+    "frame_scale": 1.0,
+    "options": {"exposure": 1.0, "fxaa": True, "gi_albedo": 0.55, "volumetric": False},
+    "lights": [], "panels": [], "actors": [], "capsules": [], "spheres": [],
+    "apertures": [], "shell": [], "points": [], "roof": None, "sky": None,
+    "occupancy": None, "observed": None, "overlay": None,
+    "light_color": [1.0, 1.0, 1.0],
+    "light_color_provenance": "observed-chroma",
+    "style_provenance": "inferred",
+}
+(SCRATCH / "scene.json").write_text(json.dumps(scene))
+
 base = HOST
-for tag in ("density", "appearance", "dense"):
+for tag, name in (("scene", "scene"), ("density", "evidence/density"),
+                  ("appearance", "evidence/appearance"), ("dense", "evidence/dense")):
     out = SCRATCH / f"stage_{tag}.rheob"
+    path = SCRATCH / (f"{tag}.json" if tag == "scene" else f"{tag}.bin")
     subprocess.run([sys.executable, str(ROOT / "scripts/pack_section.py"),
-                    str(SCRATCH / f"{tag}.bin"), f"evidence/{tag}", str(base), str(out)],
+                    str(path), name, str(base), str(out)],
                    check=True, capture_output=True)
     base = out
 subprocess.run(["cp", str(base), str(OUT)], check=True)

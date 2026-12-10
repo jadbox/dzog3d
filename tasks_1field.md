@@ -93,7 +93,9 @@ branches on geometry, appearance relation and provenance — never on source typ
   the count of constraining observations; the renderer must be able to show it.
 - **T6 — one clock.** Stream observations into `F` incrementally (advection +
   relaxation) instead of rebuilding; measure rebuild vs incremental on film-run.
-- **T7 — delete the profile paths.** Remove `plane/mosaic`, `scene/plane`,
+- **T7 — delete the profile paths.** DONE: one-sheet compiler writes a minimal
+  scene; plane player/window/bundle schema/branches deleted; Diablo and Raptor
+  render at NCC 1.000 through the field path. Remove `plane/mosaic`, `scene/plane`,
   `rheo-plane`, `plane_window`, the plane branch; then delete any remaining
   source-type branch. Gate: all three worlds still render.
 - **T8 — hyper-evolution gate.** The constraint compiler and the propagator must

@@ -7,7 +7,6 @@ pub mod learn;
 pub mod nav;
 pub mod overlay;
 pub mod play;
-pub mod plane_window;
 pub mod play_window;
 pub mod synth;
 pub mod profile;

@@ -796,3 +796,8 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   `evaluate active-views-occluded` removed; `rheo-ingest` dep dropped from
   dzog-play. `grep colmap crates` empty; 12 + 19 + 3 + 99 tests pass;
   +12/-2626.
+- **T7 done (2026-12-09):** plane profile deleted (rheo-plane, plane_window,
+  plane/mosaic + scene/plane, the play.rs branches, build_plane_bundle). The
+  one-sheet compiler writes a minimal scene; Diablo 960x461 and Raptor
+  348x2033 both render at MAE 0.0 / NCC 1.000 through the ordinary field
+  player, and the pan is the exact projection shift. Evidence out/905-907.

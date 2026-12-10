@@ -4059,20 +4059,25 @@ volume would be invented. The field law is the same one the 3D path obeys:
 > the last *N* observations keeps memory flat for long clips, and the median of
 > that ring is the local field.
 
-Free-roam is then camera translation, not reprojection: novel positions are
-bilinear samples of the plane, clamped to the observed extent. Unobserved
-margins stay black — the field's silence is shown, not filled. The bundle
-carries `plane/mosaic` (the accumulated plane) and `scene/plane` (extent and
-motor), so the main player and a dedicated window both read one world through
-the ordinary pose interface.
+**A plane is not a profile; it is the rank-1 solution of one field.** The plate
+and its camera are one observation `(K, I)`; the density carries a single
+occupied sheet at the solution depth; the appearance section carries that one
+observation; the dense section its constant depth. The **ordinary field player**
+then marches the sheet and samples the plate — no plane player, no
+`plane/mosaic`, no `scene/plane`. Measured on the Diablo plate (960×461): the
+exact pose renders at **MAE 0.0 / NCC 1.000**, and a camera translation of
+`fx/d · s` shifts the image by exactly `s` pixels (+0.5 unit → 50 px, overlap
+MAE 0.73; +0.2 unit → 20 px, MAE 0.64). Raptor's 348×2033 mosaic renders at
+**NCC 1.000** the same way. The translation is the projection of a camera over
+a sheet, not a screen-space crop, and the sheet's observed extent is the whole
+world that may be claimed.
 
-Measured on Raptor (the only ingestable 2D source in the corpus, 24-view native
-span): scroll **4.92 px/frame**, world **348×2033 px**, coverage **93.9%**,
-**34 observations/pixel**, residual **6.21 grey levels**. The window samples the
-same plane as headless play: its shot and the mosaic crop agree at **0.999**
-per-channel correlation with identical channel means. A shot is rendered into
-an offscreen target of the same format, so an occluded window still produces
-the same pixels the interactive path draws.
+The plate itself is measured by agreement: a bounded ring of observed frames and
+a per-pixel median; the median absolute deviation is the entity layer (Diablo
+desert: **10.2 %** of pixels move by more than 20 grey levels), and a persistent
+actor that never moves survives the median — the honest limit of a temporal
+statistic. Raptor: scroll **4.92 px/frame**, world **348×2033 px**, coverage
+**93.9 %**, **34 observations/pixel**, residual **6.21 grey levels**.
 
 **Correction (same day): the registered-pose number was the identity control.**
 The player blits the source frame when a pose matches an observed view

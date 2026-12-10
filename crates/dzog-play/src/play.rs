@@ -179,35 +179,6 @@ pub fn run(options: &PlayOptions) -> Result<(), String> {
     if options.bundle.as_os_str().is_empty() {
         return Err("play: --bundle is required".into());
     }
-    // A 2D plane bundle is a world too: the plane plus its motor, free-roamed
-    // by camera translation. It bypasses the 3D seed/scene path entirely, so
-    // --poses / --record-video are the same interface as for a 3D bundle.
-    if let Some((mosaic, world_w, world_h)) = plane_world(&options.bundle) {
-        if !options.play {
-            println!(
-                "plane world: {}x{} (use --play --poses ... --record/--record-video)",
-                world_w, world_h
-            );
-            return Ok(());
-        }
-        if options.window {
-            // The plane window is the same camera-translation motor, presented
-            // interactively: one texture, one camera, keys move the observer.
-            return crate::plane_window::run(options, &mosaic, world_w, world_h);
-        }
-        let record_dir = options.record.clone().or_else(|| {
-            options.record_video.as_ref().map(|video| {
-                let mut dir = video.clone().into_os_string();
-                dir.push(".frames");
-                PathBuf::from(dir)
-            })
-        });
-        let dir_ref = record_dir.as_deref();
-        if let Some(dir) = dir_ref {
-            std::fs::create_dir_all(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
-        }
-        return record_plane(options, dir_ref, &mosaic, world_w, world_h);
-    }
     set_actor_plan(options.plan.as_deref());
     let (manifest, scene, derived, bodies) = load_scene(&options.bundle)?;
     if !options.play {
@@ -7767,14 +7738,6 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     if let Some(dir) = record_dir.as_ref() {
         std::fs::create_dir_all(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
     }
-    // 2D plane worlds: a scroller is a camera over a plane. The bundle carries
-    // the reconstructed plane (median of every observed frame) and the camera
-    // motor; the player free-roams it by translation. --poses is the same
-    // camera path interface as the 3D path, so the caller cannot tell them
-    // apart.
-    if let Some((mosaic, width, height)) = plane_world(&options.bundle) {
-        return record_plane(options, record_dir.as_deref(), &mosaic, width, height);
-    }
     let facets = load_facets(&options.bundle);
     // The level's explicate mesh is static geometry. A body is not: it moves, it
     // is a field, and baking it into the level pages drew it from a coarse
@@ -8954,112 +8917,6 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     Ok(())
 }
 
-
-/// Load a 2D plane world from a bundle (`plane/mosaic` PNG + `scene/plane`).
-pub(crate) fn plane_world(bundle: &Path) -> Option<(image::RgbaImage, u32, u32)> {
-    let bytes = std::fs::read(bundle).ok()?;
-    let png = read_section(&bytes, "plane/mosaic").ok()?;
-    let mosaic = image::load_from_memory(&png).ok()?.to_rgba8();
-    let (w, h) = (mosaic.width(), mosaic.height());
-    Some((mosaic, w, h))
-}
-
-/// Render a 2D plane world: camera translation over the observed plane.
-fn record_plane(
-    options: &PlayOptions,
-    record_dir: Option<&Path>,
-    mosaic: &image::RgbaImage,
-    world_w: u32,
-    world_h: u32,
-) -> Result<(), String> {
-    let (ww, wh) = (world_w as f32, world_h as f32);
-    let width = options.width as usize;
-    let height = options.height as usize;
-    if width as f32 > ww || height as f32 > wh {
-        return Err(format!(
-            "plane world {}x{} is smaller than the requested {}x{} (use a smaller --width/--height)",
-            world_w, world_h, width, height
-        ));
-    }
-    // Camera path: --poses entries accept {"position":[x,y]} or [x,y]; the
-    // default is a vertical roam down the world.
-    let mut path: Vec<(f32, f32)> = Vec::new();
-    if let Some(pose_path) = options.poses.as_ref() {
-        let text = std::fs::read_to_string(pose_path).map_err(|e| format!("{e}"))?;
-        let value: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{e}"))?;
-        for pose in value.as_array().ok_or("poses must be an array")? {
-            let (x, y) = if let Some(position) = pose.get("position").and_then(|p| p.as_array()) {
-                (position.first().and_then(|v| v.as_f64()), position.get(1).and_then(|v| v.as_f64()))
-            } else if let Some(pair) = pose.as_array() {
-                (pair.first().and_then(|v| v.as_f64()), pair.get(1).and_then(|v| v.as_f64()))
-            } else {
-                (None, None)
-            };
-            if let (Some(x), Some(y)) = (x, y) {
-                path.push((x as f32, y as f32));
-            }
-        }
-    }
-    if path.is_empty() {
-        let cx = ww * 0.5;
-        let steps = options.frames.max(2) as usize;
-        for k in 0..steps {
-            let t = k as f32 / (steps - 1) as f32;
-            path.push((cx, height as f32 * 0.5 + t * (wh - height as f32)));
-        }
-    }
-    let half_w = width as f32 * 0.5;
-    let half_h = height as f32 * 0.5;
-    let at = |x: u32, y: u32| {
-        mosaic
-            .get_pixel(x.min(mosaic.width() - 1), y.min(mosaic.height() - 1))
-            .0
-    };
-    let mut rgba = vec![0u8; width * height * 4];
-    for (index, (cx, cy)) in path.iter().enumerate() {
-        let cx = cx.clamp(half_w, ww - half_w);
-        let cy = cy.clamp(half_h, wh - half_h);
-        for y in 0..height {
-            let wy = cy + y as f32 - half_h;
-            for x in 0..width {
-                let wx = cx + x as f32 - half_w;
-                let px = wx.clamp(0.0, ww - 1.001);
-                let py = wy.clamp(0.0, wh - 1.001);
-                let x0 = px.floor() as u32;
-                let y0 = py.floor() as u32;
-                let fx = px - x0 as f32;
-                let fy = py - y0 as f32;
-                let a = at(x0, y0);
-                let b = at(x0 + 1, y0);
-                let c = at(x0, y0 + 1);
-                let d = at(x0 + 1, y0 + 1);
-                let target = (y * width + x) * 4;
-                for k in 0..4 {
-                    let top = a[k] as f32 * (1.0 - fx) + b[k] as f32 * fx;
-                    let bot = c[k] as f32 * (1.0 - fx) + d[k] as f32 * fx;
-                    rgba[target + k] = (top * (1.0 - fy) + bot * fy).round().clamp(0.0, 255.0) as u8;
-                }
-                rgba[target + 3] = 255;
-            }
-        }
-        if let Some(dir) = record_dir {
-            let path = dir.join(format!("frame_{index:04}.png"));
-            image::save_buffer(&path, &rgba, width as u32, height as u32, image::ColorType::Rgba8)
-                .map_err(|error| format!("{}: {error}", path.display()))?;
-        }
-    }
-    if let (Some(dir), Some(video)) = (record_dir, options.record_video.as_ref()) {
-        encode_video(dir, video, options.fps)?;
-        if std::env::var("RHEO_KEEP_FRAMES").is_err() {
-            let _ = std::fs::remove_dir_all(dir);
-        }
-    }
-    println!(
-        "rheo-play: plane world {}x{}, {} camera positions rendered ({}x{})",
-        world_w, world_h, path.len(), width, height
-    );
-    Ok(())
-}
 
 pub(crate) fn encode_video(dir: &Path, video: &Path, fps: f32) -> Result<(), String> {
     if let Some(parent) = video.parent() {
