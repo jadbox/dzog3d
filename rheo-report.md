@@ -130,3 +130,45 @@ covering tests, and a recorded loser in `law-pack.txt` is refused by name.
 Caution: the 76 peephole rewrites save little per site (the memchr run
 measured −9 lines over 24 sites). The 95 law-witnessed rewrites are the class
 worth applying; no rewrite is certified on this codebase today.
+
+## Applied in a worktree (measured)
+
+Snapshot `31c1a03` in `/mnt/storage/opencode/tmp/dzog3d-apply`; each crate pass
+is gated by its own suite, and the duplicate landing is gated by `rheo-dzog`.
+
+```
+rheo-dzog   simplify … and overwrite
+  24 rewrites · 15 files · +25 / -53   net -28
+  0 no-test · 2 refused · 7 test-reverted
+  cargo test -p rheo-dzog   311 + 11 + 1 + 1 passed, 0 failed  (EXIT=0)
+
+dzog-play   simplify … and overwrite
+  60 rewrites · 16 files · +89 / -270  net -181
+  2 no-test · 5 refused · 1 failed
+  cargo test -p dzog-play   99 + 5 + 2 passed, 0 failed  (EXIT=0)
+```
+
+No test names the rewritten functions: every accepted rewrite is
+**law-witnessed** (the splice is the law's own statement) and the crate suite
+is the oracle. The line laws here are de-bindings and small fusions; nothing is
+certified, and the duplicate quotient did not move (9 groups / 13 redundant
+before and after).
+
+### The duplicate landing (the census's own finding)
+
+The four `fnv_u64` copies and two `fnv_f32` copies now live once, in
+`crates/rheo-dzog/src/fnv.rs` (`pub(crate)`, the same FNV-1a bytes):
+
+```
++5 / -32 in the four files, plus a 17-line module   net -10
+cargo test -p rheo-dzog   311 + 11 + 1 + 1 passed   (EXIT=0)
+report duplicates         9 groups / 13 redundant  ->  7 groups / 9 redundant
+report fusion sites       1  ->  0
+```
+
+Worktree total: **35 tracked files, +119 / -353 (net -234)** plus the new
+17-line module.
+
+Still open from the inventory below: the `rom.rs` mode repeats (5 cross-owner
+groups, a trait/free-function decision), `brick`/`brick3::wake`, the `colmap`
+`write_*` family, and the cross-repo `stmt` copy.
