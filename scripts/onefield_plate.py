@@ -69,6 +69,13 @@ dense += depth_map.astype("<f4").tobytes()
 SCRATCH.mkdir(parents=True, exist_ok=True)
 for tag, blob in (("density", density), ("appearance", app), ("dense", dense)):
     (SCRATCH / f"{tag}.bin").write_bytes(bytes(blob))
+# Build-time excitation: the temporal-residual (MAD) image authored with the
+# plate, packed as its own section so the player can show moving entities as
+# modes of the field rather than recomputing disagreement.
+EXCITATION = Path(sys.argv[sys.argv.index("--excitation") + 1]) if "--excitation" in sys.argv else None
+if EXCITATION is not None:
+    (SCRATCH / "excitation.bin").write_bytes(EXCITATION.read_bytes())
+    print(f"excitation section from {EXCITATION}")
 
 # A minimal scene: the sheet's own camera and an empty room. The host supplies
 # only the bundle envelope (manifest/provenance); every geometry section is
@@ -94,8 +101,11 @@ scene = {
 (SCRATCH / "scene.json").write_text(json.dumps(scene))
 
 base = HOST
-for tag, name in (("scene", "scene"), ("density", "evidence/density"),
-                  ("appearance", "evidence/appearance"), ("dense", "evidence/dense")):
+sections = [("scene", "scene"), ("density", "evidence/density"),
+            ("appearance", "evidence/appearance"), ("dense", "evidence/dense")]
+if EXCITATION is not None:
+    sections.append(("excitation", "evidence/excitation"))
+for tag, name in sections:
     out = SCRATCH / f"stage_{tag}.rheob"
     path = SCRATCH / (f"{tag}.json" if tag == "scene" else f"{tag}.bin")
     subprocess.run([sys.executable, str(ROOT / "scripts/pack_section.py"),

@@ -38,11 +38,13 @@ shift is 4.17 m in the native bundle.
    +5 cm and +10 cm shots written, exit 0 (out/913).
 
 **P1 — the field's signature.**
-4. **Excitation channel in the player** — prototype measured, not validated:
-   `RHEO_EXCITATION_VIEW` tints cross-view luminance/chromaticity variance
-   (magenta/cyan, p90-normalised). On film-run it lights edges and texture
-   (depth/parallax disagreement), not entities; the separable temporal
-   residual remains build-time (Diablo MAD, 10.2%). Sheet out/918.
+4. **Excitation channel** — build-time section DONE 2026-12-09:
+   `evidence/excitation` (seed schema) authored by `onefield_plate.py
+   --excitation` from the temporal MAD; player loads it onto the first view
+   and tints by strength under `RHEO_EXCITATION_VIEW` (corr 0.94 with the
+   authored residual on Diablo, out/919/920). The player-side cross-view
+   variance prototype (out/918) measures disagreement, not entities, and
+   remains as the fallback when no section exists. Ladder unchanged.
 5. **Provenance view** — DONE 2026-12-09 (headless/record path; window
    CPU-warp inherits it, GPU path untinted): `RHEO_PROVENANCE_VIEW` tints by
    depth-vouching - observed poses 99.9% observed, midpoint 94.0/3.6/2.4,

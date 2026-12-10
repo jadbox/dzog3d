@@ -28,7 +28,7 @@ pub mod seed {
     /// Accepted fidelity profiles. There is no exact-replay profile.
     pub const FIDELITIES: [&str; 2] = ["inspired", "constrained"];
     /// Sections the seed writer may emit.
-    pub const ALLOWED: [&str; 17] = [
+    pub const ALLOWED: [&str; 18] = [
         "relations",
         "family",
         "constraints",
@@ -44,6 +44,7 @@ pub mod seed {
         "evidence/dense",
         "evidence/mesh",
         "evidence/density",
+        "evidence/excitation",
         "field_texture",
         "field_materials",
     ];

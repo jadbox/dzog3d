@@ -585,6 +585,12 @@ pub struct ObservedView {
     pub depth_width: usize,
     pub depth_height: usize,
     pub depth: Vec<f32>,
+    /// Build-time temporal excitation (grayscale, aligned to this view's
+    /// image): how much this surface moved while observed. Empty unless the
+    /// bundle carries an `evidence/excitation` section for this view.
+    pub excitation: Vec<u8>,
+    pub excitation_width: usize,
+    pub excitation_height: usize,
 }
 
 impl ObservedView {
@@ -732,6 +738,9 @@ fn parse_observed_views(bytes: &[u8]) -> Option<Vec<ObservedView>> {
             depth_width: 0,
             depth_height: 0,
             depth: Vec::new(),
+            excitation: Vec::new(),
+            excitation_width: 0,
+            excitation_height: 0,
         });
     }
     Some(views)
@@ -968,6 +977,19 @@ pub fn load_observed_field(path: &Path) -> ObservedField {
                 view.depth_width = depth_width;
                 view.depth_height = depth_height;
                 view.depth = depth;
+            }
+        }
+    }
+    // Build-time excitation (temporal residual aligned to the first view):
+    // a rank-1 source's moving entities, authored when the plate was built.
+    if let Ok(section) = read_section(&bytes, "evidence/excitation") {
+        if let Ok(img) = image::load_from_memory(&section) {
+            let luma = img.to_luma8();
+            let (ew, eh) = (luma.width() as usize, luma.height() as usize);
+            if let Some(view) = views.first_mut() {
+                view.excitation = luma.into_raw();
+                view.excitation_width = ew;
+                view.excitation_height = eh;
             }
         }
     }
@@ -2006,6 +2028,20 @@ pub(crate) fn project_field_observed(
     // = a different surface stood there in another view (a moving entity).
     let excite = std::env::var("RHEO_EXCITATION_VIEW").is_ok();
     let mut exc_map: Vec<[f32; 2]> = if excite { vec![[0.0f32; 2]; width * height] } else { Vec::new() };
+    let mut exc_sec: Vec<f32> = if excite { vec![0.0f32; width * height] } else { Vec::new() };
+    let exc_owner: Option<usize> = if excite {
+        views.iter().position(|v| !v.excitation.is_empty())
+    } else {
+        None
+    };
+    if excite && std::env::var("RHEO_WARP_DEBUG").is_ok() {
+        eprintln!(
+            "excitation: owner {:?} views {} exc lens {:?}",
+            exc_owner,
+            views.len(),
+            views.iter().map(|v| v.excitation.len()).collect::<Vec<_>>()
+        );
+    }
     let cross = |a: [f32; 3], b: [f32; 3]| {
         [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
     };
@@ -2349,6 +2385,39 @@ pub(crate) fn project_field_observed(
                 camera.position[1] + dir[1] * t,
                 camera.position[2] + dir[2] * t,
             ];
+            if excite {
+                if let Some(oi) = exc_owner {
+                    if let Some(of) = frames.iter().find(|f| f.index == oi) {
+                        let ov = &views[oi];
+                        let off = [
+                            point[0] - ov.position[0],
+                            point[1] - ov.position[1],
+                            point[2] - ov.position[2],
+                        ];
+                        let zc = dot(off, of.forward);
+                        if zc > 0.05 {
+                            let su = of.cx + of.focal * dot(off, of.right) / zc;
+                            let sv = of.cy - of.focal * dot(off, of.up) / zc;
+                            if su >= 0.0 && sv >= 0.0 && su < ov.width as f32 && sv < ov.height as f32 {
+                                let eu = su * ov.excitation_width as f32 / ov.width as f32 - 0.5;
+                                let ev = sv * ov.excitation_height as f32 / ov.height as f32 - 0.5;
+                                let x0 = eu.floor().max(0.0) as usize;
+                                let y0 = ev.floor().max(0.0) as usize;
+                                let fx2 = (eu - x0 as f32).clamp(0.0, 1.0);
+                                let fy2 = (ev - y0 as f32).clamp(0.0, 1.0);
+                                let ew = ov.excitation_width;
+                                let eh = ov.excitation_height;
+                                let at = |px: usize, py: usize| {
+                                    ov.excitation[py.min(eh - 1) * ew + px.min(ew - 1)] as f32
+                                };
+                                let top = at(x0, y0) * (1.0 - fx2) + at(x0 + 1, y0) * fx2;
+                                let bot = at(x0, y0 + 1) * (1.0 - fx2) + at(x0 + 1, y0 + 1) * fx2;
+                                exc_sec[row + x] = (top * (1.0 - fy2) + bot * fy2) / 255.0;
+                            }
+                        }
+                    }
+                }
+            }
             let mut weight_sum = 0.0f32;
             let mut agree = 0u32;
             let mut acc = [0.0f32; 3];
@@ -3101,11 +3170,20 @@ pub(crate) fn project_field_observed(
                 at(&lums, 0.5), lp90, at(&chrs, 0.5), cp90
             );
         }
+        let sampled = exc_sec.iter().filter(|v| **v > 0.0).count();
+        if std::env::var("RHEO_WARP_DEBUG").is_ok() {
+            eprintln!("excitation: sampled {} pixels from the section", sampled);
+        }
         for k in 0..width * height {
             let i = k * 4;
             let lum = 0.2126 * rgba[i] as f32 + 0.7152 * rgba[i + 1] as f32 + 0.0722 * rgba[i + 2] as f32;
             let flicker = (exc_map[k][0] / lp90).clamp(0.0, 1.0);
             let motion = (exc_map[k][1] / cp90).clamp(0.0, 1.0);
+            let (flicker, motion) = if exc_sec[k] > 0.0 {
+                (0.0, exc_sec[k].clamp(0.0, 1.0))
+            } else {
+                (flicker, motion)
+            };
             let (alpha, tint) = if motion >= flicker {
                 (motion * 0.85, [1.0f32, 0.3, 1.0])
             } else {
@@ -9682,6 +9760,9 @@ mod tests {
             depth_width: 64,
             depth_height: 36,
             depth: vec![4.0; 64 * 36],
+            excitation: Vec::new(),
+            excitation_width: 0,
+            excitation_height: 0,
         };
         let camera = rheo_dzog_render::room::RoomCamera {
             position: [0.0, 0.0, 0.0],
