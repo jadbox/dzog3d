@@ -4620,6 +4620,10 @@ pub struct RoomRenderer {
     observed_stale: bool,
     observed_overflow: bool,
     observed_bvh_invalid: bool,
+    /// Video-derived radiance is display-referred already: the display pass
+    /// must not re-grade it (exposure + filmic curve brightened observed
+    /// pixels ~8% and clipped highlights to white).
+    display_identity: bool,
     observed_tri_cap: usize,
     observed_node_cap: usize,
     observed_page_roots: wgpu::Buffer,
@@ -8854,6 +8858,7 @@ impl RoomRenderer {
             observed_stale: false,
             observed_overflow: false,
             observed_bvh_invalid: false,
+            display_identity: false,
             observed_tri_cap: MAX_OBSERVED_TRIS,
             observed_node_cap: MAX_OBSERVED_NODES,
             observed_page_roots,
@@ -9552,6 +9557,12 @@ impl RoomRenderer {
         words[62] = if radiance { 1.0 } else { 0.0 };
         words[63] = if std::env::var_os("RHEO_PROVENANCE_VIEW").is_some() { 1.0 } else { 0.0 };
         queue.write_buffer(&self.wit_params, 0, bytemuck::cast_slice(&words));
+    }
+
+    /// Present observed radiance as-is: skip exposure, glare and the filmic
+    /// curve for this frame (the footage is already display-referred).
+    pub fn set_display_identity(&mut self, identity: bool) {
+        self.display_identity = identity;
     }
 
     pub fn set_density_grid(
@@ -14097,7 +14108,7 @@ impl RoomRenderer {
                     1.0f32.to_le_bytes(),
                     0.0f32.to_le_bytes(),
                     scene.options.display_gain.max(0.0).to_le_bytes(),
-                    0.0f32.to_le_bytes(),
+                    if self.display_identity { 1.0f32 } else { 0.0f32 }.to_le_bytes(),
                     0.0f32.to_le_bytes(),
                     0.0f32.to_le_bytes(),
                 ]
@@ -14938,7 +14949,7 @@ impl RoomRenderer {
                     fxaa_flag.to_le_bytes(),
                     bloom_strength.to_le_bytes(),
                     scene.options.display_gain.max(0.0).to_le_bytes(),
-                    0.0f32.to_le_bytes(),
+                    if self.display_identity { 1.0f32 } else { 0.0f32 }.to_le_bytes(),
                     0.0f32.to_le_bytes(),
                     0.0f32.to_le_bytes(),
                 ]

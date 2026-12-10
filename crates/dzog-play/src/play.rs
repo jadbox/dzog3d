@@ -8323,6 +8323,11 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     // scenes and the density path render bit-identically.
     let witness_warp = mesh_geometry.is_some()
         && std::env::var_os("RHEO_NO_WITNESS_WARP").is_none();
+    // A video-derived world is display-referred: its radiance already holds
+    // the exposure and grade it was captured with. Present it as-is.
+    if mesh_geometry.is_some() {
+        renderer.set_display_identity(true);
+    }
     if witness_warp {
         upload_witness_views(&mut renderer, &queue, &observed_field.views);
     }

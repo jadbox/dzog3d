@@ -671,6 +671,9 @@ impl WindowState {
         let level_frame = complex.prepare(authored.camera.position);
         scene.observed = Some(complex.observed_geometry_pages(&level_frame));
         let has_mesh = mesh_geometry.is_some();
+        if has_mesh {
+            renderer.set_display_identity(true);
+        }
         let mesh_collider = mesh_geometry.as_ref().map(MeshCollider::build);
         if let Some(mesh) = mesh_geometry {
             scene.observed = Some(mesh);
@@ -1814,6 +1817,7 @@ impl WindowState {
         scene.observed = Some(complex.observed_geometry_pages(&level_frame));
         let mesh_geometry = crate::play::load_mesh_geometry(path);
         let has_mesh = mesh_geometry.is_some();
+        self.renderer.set_display_identity(has_mesh);
         let mesh_collider = mesh_geometry.as_ref().map(MeshCollider::build);
         if let Some(mesh) = mesh_geometry {
             scene.observed = Some(mesh);

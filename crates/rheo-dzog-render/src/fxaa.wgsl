@@ -42,6 +42,14 @@ fn srgb_decode(c: vec3<f32>) -> vec3<f32> {
 }
 
 fn display(rgb: vec3<f32>, glow: vec3<f32>) -> vec4<f32> {
+    // A video-derived world's radiance is display-referred: the footage is
+    // already exposed and graded. Passing it through the filmic curve is the
+    // same category error as re-lighting it (measured: highlights clipped to
+    // white, midpoint MAE 46.8 against 3.0 for the projector). Identity is
+    // declared per frame by the carrier, not guessed here.
+    if (res.gain.y > 0.5) {
+        return vec4<f32>(clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+    }
     // The target is sRGB, so the hardware encodes what this returns. To scale the
     // *encoded* image -- the only place a gain leaves the contrast ratio alone --
     // encode here, scale, and decode; the hardware's encode then returns exactly
