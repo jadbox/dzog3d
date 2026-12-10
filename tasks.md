@@ -164,3 +164,7 @@ the solver is the breath between them — one loop, not three systems.
   (`RHEO_INVERSE_VIEWS`, default 1). Native ladder: true 1 cm 3.5, 2 cm 3.5,
   21 cm holdout 18.7 (below the 20 bar), walk MAE 24.0 -> 9.5. Product neutral
   (23.9 vs 23.0). Density gain -0.55/-0.2 neutral (18.6/18.7). Evidence out/926.
+- **Appearance sweep at 21 cm (2026-12-09):** with inverse=1 default, no lever
+  beats base 18.7 beyond noise: views 1/6 = 19.2/19.1, slack x4 = 18.6, fade
+  22.7, corroboration 21.6, edge guard 25.2, scan-seed 18.7 identical. The
+  appearance path is at its measured optimum for this capture.
