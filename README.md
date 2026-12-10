@@ -1,5 +1,7 @@
 # Dzog3d
 
+Dzog is a single-field renderer: every observed view enfolds its radiance and occupancy into one support, and every frame is that field unfolded along the observer's rays — geometry and light are two faces of the same field, and provenance alone separates what was seen from what was inferred.
+
 A GPU **field–region renderer**: light and matter are projections of one
 field living on one set of regions, not two systems glued together. Rust +
 wgpu/WGSL. Branch `v3`; design truth is [`docs/whitepaper.md`](./docs/whitepaper.md),
