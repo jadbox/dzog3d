@@ -463,24 +463,31 @@ pub fn run_material() -> Result<(), String> {
     // Cloth: two incidences, one field each, only the form's anisotropy
     // changes. The head-on pose is the control; the grazing pose is where a
     // strand lobe should read.
+    // The cloth's triangles live in the frame's dynamic mesh, so its material
+    // comes from the *frame's* synthetic section, not the observed scene's.
+    // Mutating room.observed.synthetic changed nothing (measured 0.000 delta):
+    // the rendered cloth never read that table.
     let sheen_pair = |target: &mut rheo_dzog_render::room::RoomRenderer,
                       room: &mut rheo_dzog_render::room::RoomScene,
-                      frame: &rheo_dzog_render::level::LevelFrame,
+                      frame: &mut rheo_dzog_render::level::LevelFrame,
                       name: &str|
      -> Result<(f64, usize), String> {
-        let observed = room
-            .observed
-            .as_mut()
-            .ok_or_else(|| "cloth observed section missing".to_string())?;
-        let slot = observed
-            .synthetic
+        let slot = frame
+            .field
+            .materials
             .iter()
             .position(|material| material.form[0] == 2.0)
             .ok_or_else(|| "cloth weave slot missing".to_string())?;
-        std::sync::Arc::make_mut(&mut observed.synthetic)[slot].form[3] = 0.0;
+        if std::env::var_os("DZOG_PHASE").is_some() {
+            eprintln!(
+                "material: cloth slot {slot} of {}, form {:?}",
+                frame.field.materials.len(),
+                frame.field.materials[slot].form
+            );
+        }
+        frame.field.materials[slot].form[3] = 0.0;
         let off = render(target, room, frame, &format!("{name}_off"))?;
-        let observed = room.observed.as_mut().expect("observed section");
-        std::sync::Arc::make_mut(&mut observed.synthetic)[slot].form[3] = 0.65;
+        frame.field.materials[slot].form[3] = 0.65;
         let on = render(target, room, frame, &format!("{name}_on"))?;
         let mut delta = 0.0f64;
         let mut count = 0usize;
@@ -495,14 +502,14 @@ pub fn run_material() -> Result<(), String> {
     };
     scene.camera.position = [2.75, 2.7, 17.2];
     scene.aim([2.75, 2.7, 19.2]);
-    let (mut head_room, head_frame) = scene.prepare_room()?;
+    let (mut head_room, mut head_frame) = scene.prepare_room()?;
     let (head_delta, head_px) =
-        sheen_pair(&mut renderer, &mut head_room, &head_frame, "cloth_head")?;
+        sheen_pair(&mut renderer, &mut head_room, &mut head_frame, "cloth_head")?;
     scene.camera.position = [4.6, 2.6, 16.6];
     scene.aim([2.2, 2.6, 19.0]);
-    let (mut graze_room, graze_frame) = scene.prepare_room()?;
+    let (mut graze_room, mut graze_frame) = scene.prepare_room()?;
     let (graze_delta, graze_px) =
-        sheen_pair(&mut renderer, &mut graze_room, &graze_frame, "cloth_graze")?;
+        sheen_pair(&mut renderer, &mut graze_room, &mut graze_frame, "cloth_graze")?;
     println!(
         "demo3d material cloth: head-on delta {head_delta:.3} ({head_px} px), grazing delta {graze_delta:.3} ({graze_px} px)"
     );
@@ -529,21 +536,20 @@ pub fn run_material() -> Result<(), String> {
     });
     glass_scene.camera.position = [0.0, 1.7, 15.5];
     glass_scene.aim([0.0, 1.8, 18.8]);
-    let (mut glass_room, glass_frame) = glass_scene.prepare_room()?;
-    let observed = glass_room
-        .observed
-        .as_mut()
-        .ok_or_else(|| "glass observed section missing".to_string())?;
-    let glass_slot = observed
-        .synthetic
+    // The sphere is scene geometry: prepare_room moves it into the level's
+    // transmissive section, so the *scene* is the authority for its material.
+    // Mutating the synthetic table left dispersion at zero (51 px, peak 4).
+    let sphere = glass_scene
+        .spheres
         .iter()
-        .rposition(|material| material.transmission > 0.99 && (material.base[0] - 0.9).abs() < 0.01)
-        .ok_or_else(|| "probe glass slot missing".to_string())?;
-    std::sync::Arc::make_mut(&mut observed.synthetic)[glass_slot].dispersion = 0.0;
-    let glass_off = render(&mut renderer, &glass_room, &glass_frame, "glass_0.00")?;
-    let observed = glass_room.observed.as_mut().expect("observed section");
-    std::sync::Arc::make_mut(&mut observed.synthetic)[glass_slot].dispersion = 0.04;
-    let glass_on = render(&mut renderer, &glass_room, &glass_frame, "glass_0.04")?;
+        .rposition(|sphere| sphere.material.transmission > 0.99)
+        .ok_or_else(|| "probe glass sphere missing".to_string())?;
+    glass_scene.spheres[sphere].material.dispersion = 0.0;
+    let (mut glass_room_off, glass_frame_off) = glass_scene.prepare_room()?;
+    let glass_off = render(&mut renderer, &mut glass_room_off, &glass_frame_off, "glass_0.00")?;
+    glass_scene.spheres[sphere].material.dispersion = 0.04;
+    let (mut glass_room_on, glass_frame_on) = glass_scene.prepare_room()?;
+    let glass_on = render(&mut renderer, &mut glass_room_on, &glass_frame_on, "glass_0.04")?;
     let mut dispersion_px = 0usize;
     let mut dispersion_peak = 0i32;
     let mut dispersion_sum = 0i64;
