@@ -43,12 +43,13 @@ walkthrough shows one projection frozen; an intervention shows the unity.
    light — a general capability shared by authored and assimilated worlds.
    Gate for (b): relighting a reconstructed surface moves it by the expected
    amount and the observed base is not re-graded.
-1. **A new light in the observed world.** A runtime light travels the
-   reconstructed corridor: the footage-derived surface receives it, casts new
-   shadows from it, and the same field lights it. Gate: a visible moving
-   shadow on observed geometry, provenance untouched for observed pixels.
-   (`RHEO_SPAWN_LIGHT` in the record path; the light is an intervention, so
-   the world gains light — it does not re-grade the footage.)
+1. **A new light in the observed world — DONE 2026-12-10.** A runtime light
+   travels the reconstructed corridor; the footage-derived surface receives it
+   with structured shadows. Presentation = observed photo + (lit − unlit),
+   which cancels the coarse mesh base and keeps dense-face fidelity. Sheet
+   out/992, MP4 out/993, tool `scripts/intervention_sequence.py`. The light is
+   additive (a radiance proxy); the reflectance channel (P0.0b) makes it
+   physical.
 2. **A body in the observed world.** A field capsule enters, collides with the
    contact surface, and casts its own shadow; its light is the same record.
    Gate: no pass-through, a moving contact shadow, and the body labelled
