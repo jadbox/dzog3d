@@ -801,3 +801,7 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   one-sheet compiler writes a minimal scene; Diablo 960x461 and Raptor
   348x2033 both render at MAE 0.0 / NCC 1.000 through the ordinary field
   player, and the pan is the exact projection shift. Evidence out/905-907.
+- **2 cm compositor sweep (2026-12-09):** confident forward warp (>=K agreeing
+  views; hatching removed) scores 23.9-30.1 at the 2 cm holdout vs 23.1 for
+  single-witness selection. The 2 cm floor is depth accuracy (3.5-10 cm error
+  against a ~10 px parallax), not the compositor. Evidence out/908.

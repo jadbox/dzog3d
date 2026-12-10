@@ -132,9 +132,18 @@ pub(crate) fn forward_synthesize(
         }
     }
 
+    // Confidence: a pixel is synthesised only where at least two views put the
+    // same surface within tolerance. Everything else keeps the field's single
+    // witness - composition where the observations are constrained, selection
+    // where they are not. This removes the z-buffer hatch (one view fighting
+    // another) and never invents a colour the field did not have.
+    let min_views: u16 = std::env::var("RHEO_SYNTH_MIN_VIEWS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(2);
     let mut filled = 0usize;
     for k in 0..n {
-        if cnt[k] > 0 {
+        if cnt[k] >= min_views {
             let c = cnt[k] as f32;
             rgba[k * 4] = (acc[k][0] / c).round().clamp(0.0, 255.0) as u8;
             rgba[k * 4 + 1] = (acc[k][1] / c).round().clamp(0.0, 255.0) as u8;
@@ -143,40 +152,7 @@ pub(crate) fn forward_synthesize(
             filled += 1;
         }
     }
-    // Hole fill: dilate filled colour into the empty pixels, three passes.
-    for _ in 0..3 {
-        let snapshot = rgba.to_vec();
-        let filled_mask: Vec<bool> = (0..n).map(|k| cnt[k] > 0).collect();
-        let mut changed = 0usize;
-        for y in 1..height - 1 {
-            for x in 1..width - 1 {
-                let k = y * width + x;
-                if filled_mask[k] {
-                    continue;
-                }
-                let mut sum = [0.0f32; 3];
-                let mut m = 0.0f32;
-                for (ox, oy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
-                    let kk = (y as i32 + oy) as usize * width + (x as i32 + ox) as usize;
-                    if filled_mask[kk] {
-                        sum[0] += snapshot[kk * 4] as f32;
-                        sum[1] += snapshot[kk * 4 + 1] as f32;
-                        sum[2] += snapshot[kk * 4 + 2] as f32;
-                        m += 1.0;
-                    }
-                }
-                if m > 0.0 {
-                    rgba[k * 4] = (sum[0] / m).round() as u8;
-                    rgba[k * 4 + 1] = (sum[1] / m).round() as u8;
-                    rgba[k * 4 + 2] = (sum[2] / m).round() as u8;
-                    rgba[k * 4 + 3] = 255;
-                    changed += 1;
-                }
-            }
-        }
-        if changed == 0 {
-            break;
-        }
-    }
+    // No dilation: an empty pixel is not synthesised, and the field already
+    // rendered it.
     filled as f32 / n.max(1) as f32
 }
