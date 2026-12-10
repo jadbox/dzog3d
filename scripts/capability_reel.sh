@@ -37,20 +37,26 @@ ffmpeg -y -v error -framerate 24 -i /tmp/opencode/cloth_close/frame_%04d.png \
   -vf "scale=1920:1080,$(caption cloth 'cloth: one capture/fracture law (hole 0.151 m, 9 failed links)')" \
   -c:v libsvtav1 -preset 6 -crf 26 -pix_fmt yuv420p -an "$TMP/3_cloth.mp4"
 
-# 4) provenance: green = the field contributed, amber = stale, slate = base.
+# 4) light through glass: the same field refracted and focused. The orbit is
+# the probe camera (`DEMO3D_GLASS_REEL=96 --glass`); 1080p offline p95 41.6 ms.
+ffmpeg -y -v error -framerate 24 -i /tmp/opencode/glass_reel/frame_%04d.png \
+  -vf "$(caption glass 'light through glass: one field, refracted and focused (caustic 319-711 px A/B, glass probe 1080p offline)')" \
+  -c:v libsvtav1 -preset 6 -crf 26 -pix_fmt yuv420p -an "$TMP/4_glass.mp4"
+
+# 5) provenance: green = the field contributed, amber = stale, slate = base.
 # The channel is read every frame while the observer pans (DEMO3D_PROVENANCE_REEL=1
 # writes /tmp/opencode/prov_reel); this is a live read, not a one-shot painting.
 ffmpeg -y -v error -stream_loop 1 -framerate 24 -i /tmp/opencode/prov_reel/overlay_%04d.png -t 4 \
   -vf "scale=1920:1080,$(caption prov 'provenance in motion: green = field contributed (88 percent), amber = stale (12 percent), mismatch 0')" \
-  -c:v libsvtav1 -preset 6 -crf 26 -pix_fmt yuv420p -an "$TMP/4_prov.mp4"
+  -c:v libsvtav1 -preset 6 -crf 26 -pix_fmt yuv420p -an "$TMP/5_prov.mp4"
 
-# 5) the whole frame, with the budget it was rendered in.
+# 6) the whole frame, with the budget it was rendered in.
 ffmpeg -y -v error -loop 1 -i out/demo3d_bot.png -t 4 \
   -vf "scale=1920:1080,$(caption scene '1080p p95 15.1 ms - shadow 21405 px, caustic 4591 px, 17 GI bounces')" \
-  -c:v libsvtav1 -preset 6 -crf 26 -pix_fmt yuv420p -an "$TMP/5_scene.mp4"
+  -c:v libsvtav1 -preset 6 -crf 26 -pix_fmt yuv420p -an "$TMP/6_scene.mp4"
 
 printf "file '%s'\n" "$TMP/1_film.mp4" "$TMP/2a.mp4" "$TMP/2b.mp4" \
-  "$TMP/3_cloth.mp4" "$TMP/4_prov.mp4" "$TMP/5_scene.mp4" > "$TMP/list.txt"
+  "$TMP/3_cloth.mp4" "$TMP/4_glass.mp4" "$TMP/5_prov.mp4" "$TMP/6_scene.mp4" > "$TMP/list.txt"
 ffmpeg -y -v error -f concat -safe 0 -i "$TMP/list.txt" \
   -f lavfi -i anullsrc=channel_layout=stereo:sample_rate=44100 \
   -c:v libsvtav1 -preset 6 -crf 26 -pix_fmt yuv420p \

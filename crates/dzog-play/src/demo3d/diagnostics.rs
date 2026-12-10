@@ -28,6 +28,10 @@ pub fn run_glass() -> Result<(), String> {
     // three-quarter view from +x sees both the lens and the light it focuses.
     scene.camera.position = [2.6, 2.6, 12.2];
     scene.aim([-2.0, 0.9, 15.6]);
+    if std::env::var_os("DEMO3D_GLASS_CLOSE").is_some() {
+        scene.camera.position = [0.4, 1.5, 14.7];
+        scene.aim([-1.9, 0.25, 15.5]);
+    }
     let phase = std::time::Instant::now();
     let (device, queue) = headless_device()?;
     if std::env::var_os("DZOG_PHASE").is_some() {
@@ -107,6 +111,55 @@ pub fn run_glass() -> Result<(), String> {
         "demo3d glass: p95 {p95:.2} ms A/B mean |d| {mean:.2} over {} px caustic {caustic_px} px chroma {caustic_chroma} png out/demo3d_glass.png",
         width * height
     );
+    // Hero reel: orbit the glass ball so its refracted chart and the caustic it
+    // focuses are one continuous move. The field is static; only the observer
+    // changes, so this is the same frame seen from many lawful views.
+    if let Some(frames) = std::env::var("DEMO3D_GLASS_REEL")
+        .ok()
+        .and_then(|value| value.parse::<u32>().ok())
+    {
+        let dir = "/tmp/opencode/glass_reel";
+        let _ = std::fs::remove_dir_all(dir);
+        std::fs::create_dir_all(dir).map_err(|error| format!("glass reel dir: {error}"))?;
+        let (rw, rh) = (1920u32, 1080u32);
+        let mut reel_room = room.clone();
+        let mut reel_ms = Vec::with_capacity(frames as usize);
+        for step in 0..frames {
+            let t = step as f32 / (frames.max(2) - 1) as f32;
+            let theta = -0.55 + t * 0.40;
+            let radius = 2.6;
+            reel_room.camera.position = [
+                -2.2 + radius * theta.sin(),
+                2.2,
+                17.4 - radius * theta.cos(),
+            ];
+            let target = [-2.2, 2.1, 17.4];
+            let dx = target[0] - reel_room.camera.position[0];
+            let dy = target[1] - reel_room.camera.position[1];
+            let dz = target[2] - reel_room.camera.position[2];
+            let length = (dx * dx + dy * dy + dz * dz).sqrt().max(1.0e-6);
+            reel_room.camera.yaw = dx.atan2(dz);
+            reel_room.camera.pitch = (dy / length).asin();
+            reel_room.camera.fov_deg = 55.0;
+            renderer.update_with_frame(&queue, &reel_room, &frame.field)?;
+            let started = Instant::now();
+            let rgba = render_image(&device, &queue, &mut renderer, &reel_room, rw, rh)?;
+            reel_ms.push(started.elapsed().as_secs_f64() * 1000.0);
+            image::save_buffer(
+                format!("{dir}/frame_{step:04}.png"),
+                &rgba,
+                rw,
+                rh,
+                image::ColorType::Rgba8,
+            )
+            .map_err(|error| format!("glass reel png: {error}"))?;
+        }
+        reel_ms.sort_by(f64::total_cmp);
+        let reel_p95 = reel_ms[((reel_ms.len() - 1) as f64 * 0.95).round() as usize];
+        println!(
+            "demo3d glass reel: {frames} frames at {rw}x{rh} p95 {reel_p95:.2} ms in {dir}"
+        );
+    }
     Ok(())
 }
 
