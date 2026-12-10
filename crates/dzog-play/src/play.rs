@@ -2273,6 +2273,17 @@ pub(crate) fn project_field_observed(
         gauge = 1.0;
     }
     let inverse_views = std::env::var("RHEO_FIELD_NOINVERSE").is_err();
+    // Only the nearest view inverse-warps by default: a second view landing
+    // closer along the ray with a wrong depth steals the pixel (measured on
+    // the native bundle: 21 cm holdout 22.9 -> 18.7, true 2 cm 6.7 -> 3.5
+    // with take=1; the 96-view product is neutral, 23.0 -> 23.9). When the
+    // nearest view does not land, the depth-vouched fallback still gathers
+    // the other views, so coverage is preserved.
+    let inverse_take: usize = std::env::var("RHEO_INVERSE_VIEWS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1)
+        .clamp(0, 6);
     let mut filled = 0usize;
     let mut inverse_filled = 0usize;
     let mut finite_hits = 0usize;
@@ -2461,7 +2472,7 @@ pub(crate) fn project_field_observed(
             // gap, no dot, and no grazing-angle voxel aliasing. The nearest
             // converged surface wins outright (visibility, no blending).
             let mut nearest_t = f32::INFINITY;
-            for frame in frames.iter().take(if inverse_views { 2 } else { 0 }) {
+            for frame in frames.iter().take(if inverse_views { inverse_take } else { 0 }) {
                 let view = &views[frame.index];
                 let (dw, dh) = (view.depth_width, view.depth_height);
                 // First crossing of this view's depth field along the ray
