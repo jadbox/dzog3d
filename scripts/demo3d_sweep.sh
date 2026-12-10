@@ -6,8 +6,9 @@
 set -u
 BIN=${1:-./target/fast/demo3d}
 LIMIT=${2:-300}
-LOG=/tmp/opencode/demo3d_sweep.log
+LOG=${DEMO3D_SWEEP_LOG:-/tmp/opencode/demo3d_sweep.log}
 : > "$LOG"
+exec > >(tee -a "$LOG") 2>&1
 fail=0
 pass=0
 
@@ -30,12 +31,12 @@ for mode in "${MODES[@]}"; do
   if [ "$code" -eq 0 ] && ! grep -qiE "panic|exited with|error:" "$tmp"; then
     verdict=$(tail -n 1 "$tmp" | cut -c1-150)
     pass=$((pass + 1))
-    printf 'ok    %-16s %3ss  %s\n' "$mode" "$(( $(date +%s) - start ))" "$verdict" | tee -a "$LOG"
+    printf 'ok    %-16s %3ss  %s\n' "$mode" "$(( $(date +%s) - start ))" "$verdict"
   else
     verdict=$(grep -iE "panic|exited with|error:" "$tmp" | head -n 1 | cut -c1-200)
     [ -z "$verdict" ] && verdict=$(tail -n 1 "$tmp" | cut -c1-200)
     fail=$((fail + 1))
-    printf 'FAIL  %-16s exit %s  %s\n' "$mode" "$code" "$verdict" | tee -a "$LOG"
+    printf 'FAIL  %-16s exit %s  %s\n' "$mode" "$code" "$verdict"
   fi
   rm -f "$tmp"
 done
