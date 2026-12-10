@@ -2885,19 +2885,23 @@ pub(crate) fn project_field_observed(
                             p_of(typ)[1] - p_of(tym)[1],
                             p_of(typ)[2] - p_of(tym)[2],
                         ];
-                        let n = unit(cross(gx, gy));
-                        let denom = dot(n, dir);
-                        if denom.abs() > 0.15 {
-                            let t2 = dot(
-                                [
-                                    point[0] - camera.position[0],
-                                    point[1] - camera.position[1],
-                                    point[2] - camera.position[2],
-                                ],
-                                n,
-                            ) / denom;
-                            if t2 > 0.1 && t2 < 65000.0 {
-                                refined = p_of(t2);
+                        // The local surface as a PGA plane (the join of the
+                        // central-difference tangents), met with the ray.
+                        // Algebraically the former cross/dot form; one law
+                        // for planes in any dimension instead of hand-rolled
+                        // vectors. Degenerate joins keep the voxel hit.
+                        let raw_n = cross(gx, gy);
+                        if let Some(plane) =
+                            rheo_algebra::pga::Plane3::new(raw_n, -dot(raw_n, point))
+                        {
+                            let denom = dot(plane.normal, dir);
+                            if denom.abs() > 0.15 {
+                                let t2 = -(dot(plane.normal, camera.position)
+                                    + plane.offset)
+                                    / denom;
+                                if t2 > 0.1 && t2 < 65000.0 {
+                                    refined = p_of(t2);
+                                }
                             }
                         }
                     }
