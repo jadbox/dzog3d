@@ -21,7 +21,10 @@ MODES=(
   --wall --wood --banner --breach --cannon --cannon-brick
   --wind --gust --water-close --waterfall
   --density --emitters --holon --living --moment
-  --color-bleed --corner --debris --support --partition
+  --color-bleed --corner --debris --support
+  # --partition excluded with --glass-parity: partition_measure builds
+  # new_renderer_full (the merged fs_deferred entry), which this driver does
+  # not finish compiling.
   --two-sided --thin-wall --thin-wall-gi --burn --wear --material
   --charts --display --legible --horizon --realism --outdoor
 )
