@@ -26,26 +26,35 @@ law-witnessed class (95) is the safe apply set — a single splice the law state
 the crate suite as oracle. The peephole class (76) is de-binding/inlining, the
 smallest win per site (measured −0.4 lines/site elsewhere).
 
-## Correction (reviewed 2026-12-09): the receipts were worktree-only
+## Correction (reviewed 2026-12-09): the worktree receipts, and what landed
 
-The applied receipts below were measured in a **detached worktree**
-(`31c1a03` / `ff7db63`) and that worktree was deleted. **Nothing is applied in
-this tree**, verified against it:
+The receipts below were measured in a **detached worktree** (`31c1a03` /
+`ff7db63`) and that worktree was deleted. The tree then absorbed what was
+worth taking, by hand, at **`0fdc565`**:
 
-| receipt | in this tree? |
+| receipt | state in this tree |
 |---|---|
-| `fnv_u64`×4, `fnv_f32`×2 in `rheo-dzog` | not applied (copies still live) |
-| `dense.rs:path` = `sfm.rs:path` | not applied (both still live) |
-| `colmap` four scalar writers | not applied (still four functions) |
-| `theme.rs` `bundle_camera` cut | not applied — **and now refused** (see below) |
+| `fnv_u64`×4, `fnv_f32`×2 in `rheo-dzog` | **LANDED at `0fdc565`** — one `src/fnv.rs`, 6 copies → 1, `rheo-dzog` 311+11+1+1 green |
+| `dense.rs:path` = `sfm.rs:path` | not applied — `sfm.rs` is on the **T9 delete list** (retire COLMAP) |
+| `colmap` four scalar writers | not applied — same T9 delete |
+| `theme.rs` `bundle_camera` cut | not applied — **refused by the tool** (public name) |
 | `play.rs` `patch` twice | correctly refused (two `impl` methods) |
 | `scene.rs` doc/body pair | open finding, not a rewrite |
 
-The net −270 is mostly peephole de-binding. The two cuts worth landing are the
-pure ones: `fnv` into one module and the `ingest path` pair. They should land
-after the in-flight T2/T7 work, so the one-field diff stays clean. The
-`colmap` macro saves two lines and is not worth the churn; the `theme` cut is
-a public rename and is refused by the law now.
+**This is the first census duplicate that landed in the tree.** It was applied
+by hand from the tool's finding; the tool's own `simplify` had already
+reproduced it in the worktree, and the visibility law now guards the class.
+The lesson is a context fact the census cannot know: **a duplicate is not
+redundant when its site is scheduled for deletion** — `sfm.rs`, `colmap.rs`,
+and the path pair are on T9, so cutting them is negative value. The engine
+sees the text; the operator holds the roadmap. That is a `planned_deletion`
+fact a judge must be told, not a law it can derive.
+
+The flaky `gpe` timing test was fixed **at its cause** at the same commit:
+best-of-three timing batches plus a 4× superlinearity allowance (18 k cells
+fit L2, 147 k do not: 117 → 271 ns/cell), 3/3 runs and `dzog-play` 99 green.
+That is better than the tool's retry safety net: the retry keeps a sound
+rewrite alive, the cause fix removes the false red.
 
 ### Tool defects this review found, fixed
 

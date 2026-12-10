@@ -179,6 +179,14 @@ fn real_main() -> Result<(), String> {
             ],
             &repo,
         )?;
+        if !evidence_path.exists() {
+            return Err(format!(
+                "native solver refused this capture: no certified evidence was exported \
+                 (largest connected component and cycle certification are in the log above). \
+                 A fragmented or rotation-only clip is not a world; move the camera with \
+                 overlap, or take a contiguous span."
+            ));
+        }
         eprintln!(
             "dzog-gen: native front-end ({:.1}s)",
             stage.elapsed().as_secs_f64()

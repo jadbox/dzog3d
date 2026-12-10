@@ -782,3 +782,8 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   23.1, 10 cm gap 30.6, midpoints 29.2 — better than the archive (26.9/36.5) on
   every rung, with one law, no oracle, no branch. The 2 cm bar (20) is not met.
   Evidence out/904.
+- **One-field T3 (2026-12-09):** the native front-end on `quake_fly_seg`
+  refuses: 10/20 connected, cycles p90 3.93 deg, closure 8.18 deg; no evidence
+  exported. Q2 is not a world from this footage. The failure now reports the
+  refusal, not a missing file. The three-source matrix is complete: Diablo
+  rank-1 plane, film-run rank-n ladder, Q2 refused.

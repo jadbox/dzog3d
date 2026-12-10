@@ -84,6 +84,8 @@ branches on geometry, appearance relation and provenance — never on source typ
 - **T3 — partial rank (Q2 RTX).** Same solver on the fragmented capture. Gate:
   it fills only where constraints agree and leaves the rest `hypothesised`;
   agreement with its own evidence consistency (16 %) is stated, not hidden.
+  **Result: refused — largest component 10/20, cycles p90 3.93 deg, closure
+  8.18 deg. No evidence, no world. The refusal is the correct behaviour.**
 - **T4 — excitation channel.** From `∂_t F`, mark moving entities vs animated
   texture by motion class; require the entity to occlude through the march and
   to carry an `inferred` stand-off on rank-1 sources.
