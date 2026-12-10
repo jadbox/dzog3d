@@ -119,7 +119,9 @@ branches on geometry, appearance relation and provenance — never on source typ
   the plane case is cheap by construction.
 - **Naming discipline.** "Sprite", "layer", "profile" are banned in engine code;
   they are explicate names for a static solution and a mode of one field.
-- **T9 — delete the legacy path.** Remove `dzog-gen --solver colmap` and the
+- **T9 — delete the legacy path.** Stage A landed (`dzog-gen` native-only,
+  non-native `--solver` refused). Stages B/C (rheo-ingest rot extraction,
+  deletion of sfm/colmap/dense/tsdf and the CLI verbs) are in flight. Remove `dzog-gen --solver colmap` and the
   `sfm_run` branch; move `quaternion_rotation` out of `rheo-ingest/colmap.rs`
   where lighting/tsdf still need it; delete `rheo-ingest/{sfm,colmap}.rs`, the
   `rheo ingest evidence` model verb and the CLI sfm command; drop the last

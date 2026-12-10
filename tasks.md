@@ -787,3 +787,7 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   exported. Q2 is not a world from this footage. The failure now reports the
   refusal, not a missing file. The three-source matrix is complete: Diablo
   rank-1 plane, film-run rank-n ladder, Q2 refused.
+- **T9 stage A (2026-12-09):** dzog-gen is native-only; `--solver colmap`, the
+  SfM branch, SparseOptions and the HUD-mask extraction are deleted (99 tests
+  pass). The legacy rheo-ingest/CLI deletion is being applied by a delegated
+  sweep.
