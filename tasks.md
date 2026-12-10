@@ -47,8 +47,10 @@ shift is 4.17 m in the native bundle.
    monsters entity-dominant, lightning/player flicker-dominant in the player
    tint (out/921, bundle out/922); background wash is the flow noise floor.
    Player-side cross-view variance (out/918) remains the fallback. Ladder
-   unchanged (2 cm 6.7, 21 cm 23.1). Film-run classification needs the warped
-   stack — not done.
+   unchanged (2 cm 6.7, 21 cm 23.1). Film-run warped-stack classification
+   authored 2026-12-09 (`excitation_warped.py`, EXC1 multi-view section,
+   out/923/924): displays correctly but scores are warp-disagreement dominated
+   — validity not established.
 5. **Provenance view** — DONE 2026-12-09 (headless/record path; window
    CPU-warp inherits it, GPU path untinted): `RHEO_PROVENANCE_VIEW` tints by
    depth-vouching - observed poses 99.9% observed, midpoint 94.0/3.6/2.4,

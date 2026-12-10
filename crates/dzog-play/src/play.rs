@@ -980,17 +980,39 @@ pub fn load_observed_field(path: &Path) -> ObservedField {
             }
         }
     }
-    // Build-time excitation (temporal residual aligned to the first view):
-    // a rank-1 source's moving entities, authored when the plate was built.
+    // Build-time excitation (temporal residual authored per view when the
+    // field was built): either a single PNG aligned to the first view
+    // (rank-1 sources) or an EXC1 container of per-view PNGs keyed by name.
     if let Ok(section) = read_section(&bytes, "evidence/excitation") {
-        if let Ok(img) = image::load_from_memory(&section) {
-            let rgb = img.to_rgb8();
-            let (ew, eh) = (rgb.width() as usize, rgb.height() as usize);
-            if let Some(view) = views.first_mut() {
+        let attach = |view: &mut ObservedView, png: &[u8]| {
+            if let Ok(img) = image::load_from_memory(png) {
+                let rgb = img.to_rgb8();
+                view.excitation_width = rgb.width() as usize;
+                view.excitation_height = rgb.height() as usize;
                 view.excitation = rgb.into_raw();
-                view.excitation_width = ew;
-                view.excitation_height = eh;
             }
+        };
+        if section.len() >= 4 && &section[..4] == b"EXC1" {
+            let mut off = 8usize;
+            let count = u32::from_le_bytes(section[4..8].try_into().unwrap_or([0; 4])) as usize;
+            for _ in 0..count {
+                if off + 4 > section.len() { break; }
+                let nl = u32::from_le_bytes(section[off..off + 4].try_into().unwrap()) as usize;
+                off += 4;
+                if off + nl + 4 > section.len() { break; }
+                let name = String::from_utf8_lossy(&section[off..off + nl]).into_owned();
+                off += nl;
+                let pl = u32::from_le_bytes(section[off..off + 4].try_into().unwrap()) as usize;
+                off += 4;
+                if off + pl > section.len() { break; }
+                let png = &section[off..off + pl];
+                off += pl;
+                if let Some(view) = views.iter_mut().find(|v| v.name == name) {
+                    attach(view, png);
+                }
+            }
+        } else if let Some(view) = views.first_mut() {
+            attach(view, &section);
         }
     }
     let panels = read_section(&bytes, "scene")
@@ -2386,7 +2408,12 @@ pub(crate) fn project_field_observed(
                 camera.position[2] + dir[2] * t,
             ];
             if excite {
-                if let Some(oi) = exc_owner {
+                let oi = frames
+                    .first()
+                    .map(|f| f.index)
+                    .filter(|&i| !views[i].excitation.is_empty())
+                    .or(exc_owner);
+                if let Some(oi) = oi {
                     if let Some(of) = frames.iter().find(|f| f.index == oi) {
                         let ov = &views[oi];
                         let off = [
