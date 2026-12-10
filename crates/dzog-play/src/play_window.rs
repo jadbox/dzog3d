@@ -425,6 +425,19 @@ impl MeshCollider {
                 [t.p1[0], t.p1[1], t.p1[2]],
                 [t.p2[0], t.p2[1], t.p2[2]],
             ];
+            // A zero-area triangle makes the closest-point law divide by
+            // zero; the pipeline's contact surface can contain a few. Skip
+            // them: they enclose no volume to collide with.
+            let e1 = [tri[1][0] - tri[0][0], tri[1][1] - tri[0][1], tri[1][2] - tri[0][2]];
+            let e2 = [tri[2][0] - tri[0][0], tri[2][1] - tri[0][1], tri[2][2] - tri[0][2]];
+            let cr = [
+                e1[1] * e2[2] - e1[2] * e2[1],
+                e1[2] * e2[0] - e1[0] * e2[2],
+                e1[0] * e2[1] - e1[1] * e2[0],
+            ];
+            if cr[0] * cr[0] + cr[1] * cr[1] + cr[2] * cr[2] < 1.0e-14 {
+                continue;
+            }
             let lo = [
                 tri.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min),
                 tri.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min),
@@ -1142,7 +1155,13 @@ impl WindowState {
                 // Radius from measured clearance: observed cameras pass
                 // 0.185u from the surface; 0.25 wedged the camera off its
                 // own path. 0.12 still forbids interior views.
+                let before = self.scene.camera.position;
                 collider.push_out(&mut self.scene.camera.position, 0.12);
+                // A collision step may never publish a broken camera: a NaN
+                // here used to end the session ("camera is invalid").
+                if !self.scene.camera.position.iter().all(|v| v.is_finite()) {
+                    self.scene.camera.position = before;
+                }
             }
             self.scene.camera.yaw +=
                 (f32::from(self.keys.yaw_right) - f32::from(self.keys.yaw_left)) * 1.2 * dt;
