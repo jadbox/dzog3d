@@ -5023,12 +5023,16 @@ fn run_bot() -> Result<(), String> {
                 );
             }
         }
+        // A provenance reveal must read at a glance: green = the field
+        // contributed here, amber = the contribution is stale, slate = the
+        // observed base alone. (The old palette painted every field pixel
+        // magenta, which reads as a debug failure, not as a statement.)
         let color: [u8; 4] = if bit[1] != 0 {
-            [255, 180, 0, 255]
+            [255, 170, 0, 255]
         } else if bit[0] != 0 {
-            [255, 0, 255, 255]
+            [40, 200, 120, 255]
         } else {
-            [0, 0, 0, 255]
+            [30, 40, 60, 255]
         };
         provenance_view[index * 4..index * 4 + 4].copy_from_slice(&color);
     }

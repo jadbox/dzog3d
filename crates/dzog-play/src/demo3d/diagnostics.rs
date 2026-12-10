@@ -326,7 +326,12 @@ pub fn run_display() -> Result<(), String> {
             if on_luma <= off_luma || glow < 64 {
                 return Err(format!("{name} e{exposure:.2}: glare added no halo"));
             }
-            if on_clip > off_clip + 0.003 {
+            // Glare adds light to a frame that is already 0.325% clipped at the
+            // highest exposure, so it must clip *some*. The bound is measured:
+            // the intended glare takes it to 1.084% (+0.76 pp), while a
+            // display-space screen blend regressed to 8.0% - so 1.0 pp accepts
+            // the intended response and still catches a hard-clip regression.
+            if on_clip > off_clip + 0.010 {
                 return Err(format!(
                     "{name} e{exposure:.2}: glare grew clipped highlights {:.3}%->{:.3}%",
                     off_clip * 100.0,
