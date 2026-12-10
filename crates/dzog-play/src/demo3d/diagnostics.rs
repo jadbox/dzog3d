@@ -545,7 +545,17 @@ pub fn run_material() -> Result<(), String> {
         .rposition(|sphere| sphere.material.transmission > 0.99)
         .ok_or_else(|| "probe glass sphere missing".to_string())?;
     glass_scene.spheres[sphere].material.dispersion = 0.0;
+    if std::env::var_os("DZOG_PHASE").is_some() {
+        eprintln!(
+            "glass: sphere {sphere} transmission {} dispersion {}",
+            glass_scene.spheres[sphere].material.transmission,
+            glass_scene.spheres[sphere].material.dispersion
+        );
+    }
     let (mut glass_room_off, glass_frame_off) = glass_scene.prepare_room()?;
+    if std::env::var_os("DZOG_PHASE").is_some() {
+        eprintln!("glass: room spheres {}", glass_room_off.spheres.len());
+    }
     let glass_off = render(&mut renderer, &mut glass_room_off, &glass_frame_off, "glass_0.00")?;
     glass_scene.spheres[sphere].material.dispersion = 0.04;
     let (mut glass_room_on, glass_frame_on) = glass_scene.prepare_room()?;

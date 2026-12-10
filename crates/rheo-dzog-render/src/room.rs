@@ -15179,11 +15179,19 @@ impl RoomRenderer {
                 .concat(),
             );
             if self.deferred && !self.debug_gbuffer {
-                let need_secondary = self.has_secondary_materials
-                    || (scene.options.observed_glass
-                        && scene.spheres.iter().any(|s| s.material.transmission > 0.0))
-                    || (scene.options.metal_reflections
-                        && scene.spheres.iter().any(|s| s.material.metallic > 0.0));
+                // `DZOG_NO_SECONDARY=1` skips the secondary pass entirely. It
+                // is the probe-iteration switch: the secondary entry over the
+                // 198 KB shader is the compile hotspot (measured 160 ms for the
+                // deferred pipeline against 300 s+ for a variant that adds live
+                // code to the secondary), and most probes do not read metal
+                // reflections. Quality caveat: a probe run with this set does
+                // not see secondary reflections; the product never sets it.
+                let need_secondary = std::env::var_os("DZOG_NO_SECONDARY").is_none()
+                    && (self.has_secondary_materials
+                        || (scene.options.observed_glass
+                            && scene.spheres.iter().any(|s| s.material.transmission > 0.0))
+                        || (scene.options.metal_reflections
+                            && scene.spheres.iter().any(|s| s.material.metallic > 0.0)));
                 if need_secondary && self.mask_pipeline.is_none() {
                     self.mask_pipeline = Some(timed_render(
                         &device,
