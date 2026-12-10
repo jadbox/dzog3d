@@ -26,6 +26,42 @@ law-witnessed class (95) is the safe apply set — a single splice the law state
 the crate suite as oracle. The peephole class (76) is de-binding/inlining, the
 smallest win per site (measured −0.4 lines/site elsewhere).
 
+## Correction (reviewed 2026-12-09): the receipts were worktree-only
+
+The applied receipts below were measured in a **detached worktree**
+(`31c1a03` / `ff7db63`) and that worktree was deleted. **Nothing is applied in
+this tree**, verified against it:
+
+| receipt | in this tree? |
+|---|---|
+| `fnv_u64`×4, `fnv_f32`×2 in `rheo-dzog` | not applied (copies still live) |
+| `dense.rs:path` = `sfm.rs:path` | not applied (both still live) |
+| `colmap` four scalar writers | not applied (still four functions) |
+| `theme.rs` `bundle_camera` cut | not applied — **and now refused** (see below) |
+| `play.rs` `patch` twice | correctly refused (two `impl` methods) |
+| `scene.rs` doc/body pair | open finding, not a rewrite |
+
+The net −270 is mostly peephole de-binding. The two cuts worth landing are the
+pure ones: `fnv` into one module and the `ingest path` pair. They should land
+after the in-flight T2/T7 work, so the one-field diff stays clean. The
+`colmap` macro saves two lines and is not worth the churn; the `theme` cut is
+a public rename and is refused by the law now.
+
+### Tool defects this review found, fixed
+
+1. **A public name is API, not a copy.** `identical_pairs` now refuses a pair
+   when either declaration is a bare `pub` (external); `pub(crate)`/`pub(super)`
+   remain crate-internal. The `theme.rs` cut (−4 lines, renames
+   `bundle_camera` in `main.rs` and the tests) can no longer be proposed. Test:
+   `a_public_name_is_api_and_is_not_renamed`.
+2. **A flaky test no longer cancels a sound rewrite.** The write gate names the
+   failing tests from the run and re-runs each **alone** once; only a failure
+   that reproduces reverts, and the flake is printed
+   (`rheo: N failing test(s) passed alone on retry (flaky): …`). Tests:
+   a fail-once fixture keeps the write (the test runs exactly twice), an
+   always-fail fixture still reverts. The `gpe` timing assertion (137.9 ns/cell
+   alone, 550 under load) is exactly the class this handles.
+
 ## New: `simplify` now executes a duplicate cut
 
 `identical_pairs` + `dedupe_identical_file` cut a **free function in one file
@@ -37,9 +73,10 @@ test restores every file. On this snapshot it finds **1 pair in 198 files**:
 rheo-cli/src/theme.rs: bundle_camera -> parse_camera_public
 ```
 
-Running `simplify crates/rheo-cli/src/theme.rs and overwrite` performs it:
-`identical pair cut (bundle_camera -> parse_camera_public)`, **+7/−11**, suite
-green, duplicates 7 groups/9 → 6 groups/8.
+**Refused now (visibility law).** Both are `pub fn`, and the cut renames a
+public function used by `main.rs` and three tests for −4 lines: a contract
+change, not a duplicate. `identical_pairs` skips an external `pub` declaration;
+the census still reports the group with its reason.
 
 Most other duplicate groups are *semantic*, not textual: `colmap write_*`
 differ only in the parameter type, `brick::wake`/`brick3::wake` are methods on
@@ -47,7 +84,7 @@ different types, `play.rs::patch` is two `impl` methods, and the `rom.rs` mode
 repeats need a trait or a shared function the engine will not invent silently.
 Those stay a **report** with reasons, not an automatic cut.
 
-## Applied receipts — `path` pair by the tool (snapshot `ff7db63`)
+## Worktree receipt (NOT in this tree) — `path` pair by the tool (`ff7db63`)
 
 `rheo-ingest` carried one private `path` body in `dense.rs` and `sfm.rs`; the
 cross-file law cut it:
@@ -62,7 +99,7 @@ The `_unused`/`_path_type` pair is refused: both bodies are empty (`{}`) and the
 names differ across files — not a duplicate operation, and a cross-file rename
 is outside the guarded cut.
 
-## Applied receipts — typed-delegate collapse by the tool (snapshot `ff7db63`)
+## Worktree receipt (NOT in this tree) — typed-delegate collapse (`ff7db63`)
 
 `colmap.rs`'s four scalar writers (`write_u64`, `write_i32`, `write_i64`,
 `write_f64`) are one operation differing only in the parameter type. The tool
@@ -86,7 +123,7 @@ delegate to a payload, and the balanced/rational bodies read different fields.
 A shared body would need a trait with per-type accessors, which is a design
 decision, not a mechanical cut.
 
-## Applied receipts — cross-file dedupe by the tool (snapshot `ff7db63`)
+## Worktree receipt (NOT in this tree) — cross-file dedupe (`ff7db63`)
 
 `simplify` now cuts the `fnv` class without a script. The crate scan groups free
 functions by normalized signature and body, cuts the same-name copies across
@@ -111,7 +148,7 @@ units); a name with any other definition is refused so a rename or import
 cannot collide; the sweep is scoped to the groups that contain the file being
 simplified.
 
-## Applied receipts (snapshot `31c1a03`, all suites green)
+## Worktree receipt (NOT in this tree) — snapshot `31c1a03`, suites green
 
 ```
 rheo-dzog    24 rewrites · 15 files · +25/-53   net -28   suite 311+11+1+1

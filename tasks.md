@@ -778,3 +778,7 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   Film-run 6 s window: 20 views, oracle false; field 8.6 at 8 poses, 11.5 at
   +1 cm (better than the carried-field 15.8/14.2). Deleted the carry and
   colmap-only scripts. Remaining: T9, deleting the legacy COLMAP ingest code.
+- **One-field T2 (2026-12-09):** native build ladder 1 cm 8.6/11.5, 2 cm holdout
+  23.1, 10 cm gap 30.6, midpoints 29.2 — better than the archive (26.9/36.5) on
+  every rung, with one law, no oracle, no branch. The 2 cm bar (20) is not met.
+  Evidence out/904.
