@@ -26,6 +26,10 @@ shift is 4.17 m in the native bundle.
    (scored against a neighbour); only held-out poses are acceptance numbers.
 2. **Continuous walk MP4** through the dense field: 10–20 cm of travel, frame
    jitter measured, no jumps. The first honest free-roam clip.
+   *Recorded (out/909, 1.4 s): 1 cm steps over 0.63 m; median frame delta 0.42,
+   mean 4.37, max 36.9 at four witness switches; synth at 1 cm is worse
+   (mean 18.5). The seam is the selection boundary; no tested operator removes
+   it — document, do not chase.*
 3. **Hand-play** (user-only): walk `out/874_filmrun_native_clean.rheob` in the
    window; the interactive gate is the last unverified row.
 
