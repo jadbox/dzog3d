@@ -759,3 +759,11 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   relief. The model works but yields no volume: a fixed orthographic camera
   has no parallax, so depth is a plane, not a measurement of relief.
   out/900, `scripts/iso_depth_probe.py`.
+- **Uniformity direction (2026-12-09):** no profiles/authors. One field, one
+  propagator, one energy: observations are constraints of different rank;
+  a plane is the minimal-curvature solution of a rank-1 constraint set; layers
+  are temporal residuals (excitations). Plan: (1) author the Diablo plane as a
+  one-sheet field *through the existing field path* and require NCC >= 0.99
+  vs the mosaic; (2) if it passes, delete plane/mosaic, scene/plane,
+  rheo-plane, plane_window and the plane branch; (3) then the relaxation
+  solver. Note: docs/brainstorming/2026-12-09-one-field-one-propagator.md.

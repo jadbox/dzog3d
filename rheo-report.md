@@ -1,92 +1,116 @@
 # rheo report — dzog3d
 
-Snapshot: `fb77f4b` (detached worktree `/mnt/storage/opencode/tmp/dzog3d-report`, read-only; the tree may move under a live run, so every number below is from that immovable copy).
-Tool: `rheo` at `rheo-llm` HEAD, `RHEO_LEXICONS=training/lexicons`.
+Regenerated 2026-12-09 from snapshot **`ff7db63`** in a detached worktree
+(`/mnt/storage/opencode/tmp/dzog3d-report2`), read-only. The tree moves under a
+live run, so every number below is from that immovable copy.
+Tool: `rheo-llm` HEAD `6aacd5fe`, `RHEO_LEXICONS=training/lexicons`.
 
 ## Headline
 
 ```
-simplify (preview over the whole snapshot)
-  171 rewrites proposed · 2272 unchanged · 0 no-test · 12 refused · 1 failed
+simplify (preview, whole snapshot)
+  171 rewrites proposed · 2274 unchanged · 0 no-test · 12 refused · 1 failed
     0 certified · 95 law-witnessed · 76 peephole
-  61 files · 171 diff hunks · 5597 insertions / 5867 deletions  (net -270 lines)
+  61 files · 171 hunks · 5621 insertions / 5891 deletions   net -270 lines
+
+report (census)
+  1735 accepted bodies · 5 operations (0.28%) · 1 fusion site
+  contracts proven 0 · pairs 1 · refused 0
+  duplicates 9 groups / 13 redundant · 5 cross-owner · 1 cross-repo
+  prose 18 docs · 479 quantities · 7 findings · 0 contradictions
 ```
 
-No rewrite is *certified* on this codebase: the sole certificate law
-(`sort_by_key(…).first()` → `min_by_key`) has no production site here. The
-law-witnessed class (95) is the real offer: each is a single splice a line law
-states exactly, with the crate suite as the oracle. The peephole class (76) is
-de-binding/inlining and is the smallest win per site.
+No rewrite is *certified* here: the sole certificate law
+(`sort_by_key(…).first()` → `min_by_key`) has no production site. The
+law-witnessed class (95) is the safe apply set — a single splice the law states,
+the crate suite as oracle. The peephole class (76) is de-binding/inlining, the
+smallest win per site (measured −0.4 lines/site elsewhere).
 
-## Largest proposal sets
+## New: `simplify` now executes a duplicate cut
 
-| file | proposals | class |
-|---|---:|---|
-| `dzog-play/src/play.rs` | 13 | 9 law-witnessed, 4 peephole |
-| `dzog-play/src/unfold.rs` | 8 | 5 law-witnessed, 3 peephole |
-| `dzog-play/src/bin/dzog_solve.rs` | 7 | 6 law-witnessed, 1 peephole |
-| `dzog-play/src/sculpt.rs` | 7 | 5 law-witnessed, 2 peephole |
-| `rheo-dzog/src/brick_gpu.rs` | 7 | 3 law-witnessed, 4 peephole |
-| `dzog-play/src/nav.rs` | 4 | 3 law-witnessed, 1 peephole |
-| `rheo-cli/src/main.rs`, `rheo-cli/src/scene.rs` | 4 each | 2 law-witnessed, 2 peephole |
-| `dzog-play/src/body.rs`, `demo3d/diagnostics.rs`, `holon_tree.rs` | 3 each | 0/3 law-witnessed |
-
-The remaining 49 files carry 1–3 proposals each. The full diff is reproducible
-with the command below; it is not pasted here (171 hunks).
-
-## Named refusals (12) — each is a real body, not a parser miss
+`identical_pairs` + `dedupe_identical_file` cut a **free function in one file
+with an identical signature (name excluded) and body**, rename its call sites
+**crate-wide**, and gate the multi-file write by `cargo test`; a new failing
+test restores every file. On this snapshot it finds **1 pair in 198 files**:
 
 ```
-world_y                 the signature needs a name, two parameters, and a return
-train_and_record        `seed ^ 0x5d_e3_9a_71` is not an expression
-field_support           the rewrite would borrow a temporary (`depth`)
-record                  the rewrite would borrow a temporary (`dy`)
-build_support_for_bundle `match env_floor { … }` is not an expression
-hex                     the signature returns `String`, not a collection/Option/Result<Vec<_>>
-evaluate_holo_split     a closure-typed body is not a name+parameters+return
-sse                     the signature returns `f32`, not `i64`
-with_connectivity       the rewrite would borrow a temporary (`cache`)
-set_lights              the rewrite would drop a comment
-load_pak                the rewrite would borrow a temporary (`entry`)
-relation_counts         the body is a sentence, not code
+rheo-cli/src/theme.rs: bundle_camera -> parse_camera_public
 ```
 
-One file failed outright (the total reports `1 failed`; the run does not name
-it). Re-run that crate alone to see it.
+Running `simplify crates/rheo-cli/src/theme.rs and overwrite` performs it:
+`identical pair cut (bundle_camera -> parse_camera_public)`, **+7/−11**, suite
+green, duplicates 7 groups/9 → 6 groups/8.
+
+Most other duplicate groups are *semantic*, not textual: `colmap write_*`
+differ only in the parameter type, `brick::wake`/`brick3::wake` are methods on
+different types, `play.rs::patch` is two `impl` methods, and the `rom.rs` mode
+repeats need a trait or a shared function the engine will not invent silently.
+Those stay a **report** with reasons, not an automatic cut.
+
+## Applied receipts — cross-file dedupe by the tool (snapshot `ff7db63`)
+
+`simplify` now cuts the `fnv` class without a script. The crate scan groups free
+functions by normalized signature and body, cuts the same-name copies across
+modules, makes the kept body `pub(crate)`, and inserts `crate::<module>::name`
+**only in the files whose copy was removed**:
+
+```
+simplify crates/rheo-dzog/src/corpus.rs and overwrite
+  identical pair cut (fnv_u64, fnv_u64, fnv_u64 -> fnv_u64)
+simplify crates/rheo-dzog/src/multi_view.rs and overwrite
+  identical pair cut (fnv_f32 -> fnv_f32)
+
++6 / -23  (net -17) across 4 files
+report duplicates  9 groups / 13 redundant  ->  7 groups / 9
+cargo test -p rheo-dzog   310 passed, 1 failed
+  the failure is the timing assertion gpe::tests::field_step_cost_scales_to_1p5m_cells
+  (550 ns/cell under build load; alone it reads 137.9 ns/cell and passes)
+```
+
+Guards: examples, tests, and benches are out of scope (separate compilation
+units); a name with any other definition is refused so a rename or import
+cannot collide; the sweep is scoped to the groups that contain the file being
+simplified.
+
+## Applied receipts (snapshot `31c1a03`, all suites green)
+
+```
+rheo-dzog    24 rewrites · 15 files · +25/-53   net -28   suite 311+11+1+1
+dzog-play    60 rewrites · 16 files · +89/-270  net -181  suite 99+5+2
+fnv dedupe   6 copies -> 1 module               net -10   duplicates 9/13 -> 7/9
+theme cut    bundle_camera removed by simplify  net -4    duplicates 7/9 -> 6/8
+worktree total  35 files, +119/-353 (net -234) + the 17-line module + the cut
+```
+
+Every accepted rewrite is **law-witnessed**; no test names those functions.
+The duplicate moves were: `fnv` by hand from the census, `theme.rs` by the tool.
 
 ## Duplicate groups (the real structural finding)
 
-`report` finds **9 duplicate groups, 13 redundant bodies**, plus **5
-cross-owner groups** and **1 cross-repo copy**:
-
-- `rheo-dzog`: `fnv_u64` appears in `corpus.rs`, `multi_view.rs`, `rom.rs`,
-  `teacher.rs` (4 copies); `fnv_f32` in `multi_view.rs` and `teacher.rs`.
-  One `fnv` module in the crate removes six bodies.
+- `rheo-dzog`: `fnv_u64` in `corpus`, `multi_view`, `rom`, `teacher` (4 copies)
+  and `fnv_f32` ×2 — **landed** as one `src/fnv.rs`.
 - `rheo-dzog`: `rom.rs` repeats `approx_bytes`, `check_budget`,
   `relative_error`, `evaluate` across `BalancedMode`/`RationalKrylovMode`/
-  `RomMode` and their certificates — candidates for a trait default or a
-  shared function parameterized by the mode.
-- `rheo-dzog`: `brick.rs:wake` and `brick3.rs:wake` are one operation.
-- `rheo-ingest`: `colmap.rs` repeats `write_f64`/`write_i32`/`write_i64`/
-  `write_u64`; `dense.rs:path` and `sfm.rs:path` are one function.
-- `dzog-play`: `play.rs` defines `patch` twice identically; `rheo_plane.rs`
-  `_unused` and `play_window.rs` `_path_type` are one body.
-- `rheo-cli`: `theme.rs` `bundle_camera` and `parse_camera_public` are one.
-- `rheo-dzog-render`: `bvh_refit.rs:storage_entry` and `topology.rs:entry`
-  are one body.
-- Cross-repo: a `stmt.let` sequence is copied between `rheo-dzog-render` and
-  `rheo-solver` — a fold candidate only if a shared home exists (recorded as
-  an accepted refusal in `tasks.md` P7.1).
+  `RomMode` (5 cross-owner groups) — needs a trait/shared-function design.
+- `rheo-dzog`: `brick.rs:wake` / `brick3.rs:wake` — methods on different types.
+- `rheo-ingest`: `colmap.rs` `write_f64`/`write_i32`/`write_i64`/`write_u64`
+  (identical bodies, different parameter types); `dense.rs:path` /
+  `sfm.rs:path`.
+- `dzog-play`: `play.rs` defines `patch` twice; `_unused`/`_path_type` pair
+  across two files (cross-module rename).
+- `rheo-cli`: `theme.rs` pair — **cut by the tool**.
+- `rheo-dzog-render`: `bvh_refit.rs:storage_entry` / `topology.rs:entry`.
+- Cross-repo: a `stmt.let` sequence copied between `rheo-dzog-render` and
+  `rheo-solver` (accepted refusal, tasks.md P7.1).
 
 ## Contract and prose findings
 
 - **One doc/body contract pair**: `dzog-play/src/demo3d/scene.rs:2266` (doc)
-  vs `:2278` (body), law `guard`. `maybe_rebase_to_camera` documents "rebase by
-  exactly that drift"; the body's guard is the page-key subtraction. Review the
-  wording — the checker cannot prove the doc's guard equals the body's.
-- **Prose**: 17 docs, 472 quantities, **6 findings, 0 contradictions** —
-  `docs/whitepaper.md` (1) and five `tasks_backup_*`/`tasks_archive_*` files
-  (1 each). These are ambiguous quantity statements, not contradictions.
+  vs `:2278` (body), law `guard` — `maybe_rebase_to_camera`; the checker cannot
+  prove the doc's guard equals the body's.
+- **Prose**: 7 quantity findings — `docs/whitepaper.md`, `tasks.md`, and five
+  `tasks_backup_*`/`tasks_archive_*` files — all ambiguous quantities,
+  **0 contradictions**.
 
 ## Guide vs code
 
@@ -94,81 +118,29 @@ cross-owner groups** and **1 cross-repo copy**:
 172 guide anchors · 0 checked operations · 23 named-non-operations · 115 declared-with-no-body
 ```
 
-The guide names functions the reader quotes (not operations), and 115 declared
-names have no body at all. The next documentation win is mapping the 23 named
-non-operations to their bodies' contracts.
-
 ## How to run it (one command)
 
 ```bash
-# preview (writes nothing) — compaction and healing in one pass
-rheo ask "simplify ."
-
-# apply: backup, then the covering tests; a red test restores the file
-rheo ask "simplify . and overwrite"
-# or per crate, so the oracle is bounded to the crate suite
-rheo ask "simplify crates/rheo-dzog and overwrite"
+rheo ask "simplify ."                  # preview: unified diff, writes nothing
+rheo ask "simplify . and overwrite"    # compaction + healing, then the tests
+rheo ask "simplify crates/rheo-dzog and overwrite"   # bounded oracle
 ```
 
-`ask "simplify ."` is `simplify .` when the working directory holds a manifest
-or a code file. The preview is a unified diff; `and overwrite`, `--write`,
-`--yes`, `and save` apply. Every applied rewrite is backed up and gated by the
-covering tests, and a recorded loser in `law-pack.txt` is refused by name.
+`and overwrite` backs up, applies, runs the **covering** tests, and restores on
+red; a recorded loser (`law-pack.txt`) is refused by name. The identical-pair
+cut runs first on Rust writes. `optimize` is the same pass with write default.
 
 ## Recommended order
 
-1. `simplify crates/rheo-dzog and overwrite` — 12 proposals plus the `fnv`
-   duplicates in one crate; run the crate suite.
-2. `simplify crates/dzog-play and overwrite` — 60+ proposals; the covering
-   tests are the gate.
-3. Deduplicate the `fnv` family and the `rom.rs` mode repeats by hand (the
-   tool reports them; a shared body needs a naming decision).
-4. Review the `scene.rs` contract pair and the six prose quantity findings.
-5. Re-run `rheo ask "report ./crates"` after each landing; the duplicate count
-   is the ratchet.
+1. `simplify crates/rheo-cli and overwrite` — the tool cuts `theme.rs` and
+   applies the crate's line laws; the `rheo-cli` suite is the gate.
+2. `simplify crates/rheo-dzog and overwrite` — 12 proposals; then the `fnv`
+   landing if it is not already in your tree.
+3. `simplify crates/dzog-play and overwrite` — the 60 proposals.
+4. Deduplicate `rom.rs` (a trait/shared function), `colmap write_*` (a generic
+   or a `write_bytes` delegate), and `brick`/`brick3::wake` by design.
+5. Review the `scene.rs` contract pair and the seven prose quantity findings.
 
-Caution: the 76 peephole rewrites save little per site (the memchr run
-measured −9 lines over 24 sites). The 95 law-witnessed rewrites are the class
-worth applying; no rewrite is certified on this codebase today.
-
-## Applied in a worktree (measured)
-
-Snapshot `31c1a03` in `/mnt/storage/opencode/tmp/dzog3d-apply`; each crate pass
-is gated by its own suite, and the duplicate landing is gated by `rheo-dzog`.
-
-```
-rheo-dzog   simplify … and overwrite
-  24 rewrites · 15 files · +25 / -53   net -28
-  0 no-test · 2 refused · 7 test-reverted
-  cargo test -p rheo-dzog   311 + 11 + 1 + 1 passed, 0 failed  (EXIT=0)
-
-dzog-play   simplify … and overwrite
-  60 rewrites · 16 files · +89 / -270  net -181
-  2 no-test · 5 refused · 1 failed
-  cargo test -p dzog-play   99 + 5 + 2 passed, 0 failed  (EXIT=0)
-```
-
-No test names the rewritten functions: every accepted rewrite is
-**law-witnessed** (the splice is the law's own statement) and the crate suite
-is the oracle. The line laws here are de-bindings and small fusions; nothing is
-certified, and the duplicate quotient did not move (9 groups / 13 redundant
-before and after).
-
-### The duplicate landing (the census's own finding)
-
-The four `fnv_u64` copies and two `fnv_f32` copies now live once, in
-`crates/rheo-dzog/src/fnv.rs` (`pub(crate)`, the same FNV-1a bytes):
-
-```
-+5 / -32 in the four files, plus a 17-line module   net -10
-cargo test -p rheo-dzog   311 + 11 + 1 + 1 passed   (EXIT=0)
-report duplicates         9 groups / 13 redundant  ->  7 groups / 9 redundant
-report fusion sites       1  ->  0
-```
-
-Worktree total: **35 tracked files, +119 / -353 (net -234)** plus the new
-17-line module.
-
-Still open from the inventory below: the `rom.rs` mode repeats (5 cross-owner
-groups, a trait/free-function decision), `brick`/`brick3::wake`, the `colmap`
-`write_*` family, and the cross-repo `stmt` copy.
+Caution: the preview's 171 is a lower bound — the duplicate cut fires only on a
+write, and the law-witnessed class is the class worth applying. Nothing here is
+certified, and the peephole class saves little per site.
