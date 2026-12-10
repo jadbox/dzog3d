@@ -416,6 +416,9 @@ struct HolonPlaneGpu {
 struct WitParams {
     slots: array<vec4<f32>, 15>,
     control: vec4<f32>,
+    // x = intervention: the observed base is radiance, and lights introduced
+    // after observation are the field's contribution on top of it.
+    control2: vec4<f32>,
 }
 @group(0) @binding(60) var wit_color: texture_2d_array<f32>;
 @group(0) @binding(61) var wit_depth: texture_2d_array<f32>;
@@ -3569,9 +3572,16 @@ fn shade(
         // zero. Adding a caustic here brightened the world ~8% over the
         // source (render mean 149 vs 137 at an observed pose).
         if (video_radiance) {
-            return Shade(albedo, vec3<f32>(0.0));
+            if (wit.control2.x < 0.5) {
+                return Shade(albedo, vec3<f32>(0.0));
+            }
+            // Intervention: lights introduced after the observation are the
+            // field's contribution on the observed base. The lights that were
+            // present when the footage was taken live inside the radiance and
+            // are not in the transport list, so they cannot double-count.
+        } else {
+            return Shade(albedo, albedo * receiver_caustic(p));
         }
-        return Shade(albedo, albedo * receiver_caustic(p));
     }
     var base = camera.ambient.rgb;
     // The per-plane orthographic material bake: floor (0), wall (1), ceiling
@@ -3614,7 +3624,10 @@ fn shade(
         let grain = value_noise3(p * 22.0) - 0.5;
         albedo = clamp(albedo * (1.0 + camera.ambient.w * grain), vec3<f32>(0.02), vec3<f32>(1.5));
     }
-    var field = ambient_field(p, n, albedo);
+    // An intervention adds the introduced lights, not a second ambient: the
+    // observed radiance already holds the ambient it was captured with.
+    var field = select(ambient_field(p, n, albedo), vec3<f32>(0.0),
+                       video_radiance && wit.control2.x > 0.5);
     var specular = vec3<f32>(0.0);
     var specular_field = vec3<f32>(0.0);
     // Light that reaches the surface through the field (a transmitted lobe) is
@@ -3792,6 +3805,18 @@ fn shade(
     // A material-level self-ambient: undersides keep their colour without a
     // light-dependent fill that would flatten the GI bounce A/B.
     // A dielectric's specular lobe is the boundary's, not the albedo's.
+    if (video_radiance && wit.control2.x > 0.5) {
+        // Intervention composite: the observed radiance remains the base
+        // (this surface has no separate reflectance to re-light), and the
+        // introduced lights multiply it as the only reflectance proxy a
+        // video surface has. `field` here holds only the lights: the ambient
+        // was zeroed above, so nothing from the capture is applied twice.
+        // `base` is the light loop's irradiance and starts at the scene's
+        // self-ambient, which the radiance already contains: subtract it so
+        // only introduced light remains.
+        let introduced = max(base - camera.ambient.rgb, vec3<f32>(0.0));
+        return Shade(albedo + albedo * introduced, specular_field);
+    }
     return Shade(
         albedo * base + specular,
         albedo * field + specular_field + albedo * 0.02,
@@ -5429,7 +5454,11 @@ fn resolve_shade_out(
         field_color *= holon_gi_visibility(hit.p, hit.n);
     }
     let max_t = select(0.0, hit.t, hit.valid);
-    let gain = clamp(camera.field_params.x, 0.0, 1.0);
+    // The field term's gain is the atmospheric gain: no fog, no field light.
+    // An intervention's introduced lights are the field term on an observed
+    // base and must not be scaled by a fog that happens to be off.
+    let intervene = hit.valid && hit.page == 0xFFFFFFFEu && wit.control2.x > 0.5;
+    let gain = select(clamp(camera.field_params.x, 0.0, 1.0), 1.0, intervene);
     var fog = Atmosphere(vec3<f32>(0.0), 1.0);
     if (gain > 0.0) {
         fog = atmosphere(ro, dir, max_t, SCATTER_STEPS);

@@ -7832,7 +7832,7 @@ impl RoomRenderer {
         });
         let wit_params = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dzog witness params"),
-            size: 256,
+            size: 272,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -9534,7 +9534,7 @@ impl RoomRenderer {
         gauge: f32,
         radiance: bool,
     ) {
-        let mut words = [0.0f32; 64];
+        let mut words = [0.0f32; 68];
         for (s, slot) in slots.iter().take(3).enumerate() {
             let b = s * 20;
             words[b] = slot.position[0];
@@ -9562,6 +9562,9 @@ impl RoomRenderer {
         words[61] = gauge;
         words[62] = if radiance { 1.0 } else { 0.0 };
         words[63] = if std::env::var_os("RHEO_PROVENANCE_VIEW").is_some() { 1.0 } else { 0.0 };
+        // Intervention: observed radiance is the base, introduced lights are
+        // the field term (see room.wgsl `shade`).
+        words[64] = if std::env::var_os("RHEO_INTERVENE").is_some() { 1.0 } else { 0.0 };
         queue.write_buffer(&self.wit_params, 0, bytemuck::cast_slice(&words));
     }
 

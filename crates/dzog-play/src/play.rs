@@ -8912,6 +8912,41 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 scene.lights.push(projectile_light(bolt));
             }
         }
+        // Intervention: a light the footage never had, travelling through the
+        // observed world. The observed base is the radiance it was captured
+        // with; this adds a new source to the same field, so the surface the
+        // footage measured receives it and casts its shadow. Spec: six world
+        // coordinates (start xyz, end xyz), optional 7th = intensity.
+        if let Ok(spec) = std::env::var("RHEO_SPAWN_LIGHT") {
+            let v: Vec<f32> = spec
+                .split(',')
+                .filter_map(|x| x.trim().parse::<f32>().ok())
+                .collect();
+            if v.len() >= 6 {
+                let t = if total_frames > 1 {
+                    frame as f32 / (total_frames - 1) as f32
+                } else {
+                    0.0
+                };
+                let pos = [
+                    v[0] + (v[3] - v[0]) * t,
+                    v[1] + (v[4] - v[1]) * t,
+                    v[2] + (v[5] - v[2]) * t,
+                ];
+                // The capture's own illumination lives inside the observed
+                // radiance; transport must not add it again. Only introduced
+                // lights are in the list during an intervention.
+                scene.lights.clear();
+                scene.lights.push(rheo_dzog_render::room::RoomLight {
+                    position: pos,
+                    color: [1.0, 0.82, 0.55],
+                    intensity: v.get(6).copied().unwrap_or(4.0),
+                    radius: 0.06,
+                    shadows: true,
+                    ..Default::default()
+                });
+            }
+        }
         if let (Some(actor), Some(look)) = (actor.as_ref(), anchors.look_at) {
             let distance = (look[0] - actor.position[0]).hypot(look[2] - actor.position[2]);
             if distance < anchors.look_radius && anchors.look_weight > 0.0 {
