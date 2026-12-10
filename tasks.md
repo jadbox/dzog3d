@@ -754,3 +754,8 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   and pans a virtual camera over the observed patch. Plane bundle out/898
   (960x461), window shot out/899, artefacts out/896. A plane world, not a 3D
   reconstruction; the stationary player survives the median.
+- **Diablo depth probe (2026-12-09):** DepthPro2 on 8 frames returns a flat
+  ~20 m ground plane (median 20.08, MAD 0.22, 75% within 5%) with no entity
+  relief. The model works but yields no volume: a fixed orthographic camera
+  has no parallax, so depth is a plane, not a measurement of relief.
+  out/900, `scripts/iso_depth_probe.py`.
