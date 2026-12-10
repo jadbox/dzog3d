@@ -5460,7 +5460,10 @@ fn resolve_shade_out(
     let intervene = hit.valid && hit.page == 0xFFFFFFFEu && wit.control2.x > 0.5;
     let gain = select(clamp(camera.field_params.x, 0.0, 1.0), 1.0, intervene);
     var fog = Atmosphere(vec3<f32>(0.0), 1.0);
-    if (gain > 0.0) {
+    // An intervened video surface carries its own haze inside the observed
+    // radiance; adding the scene's atmosphere veils it (measured: a uniform
+    // white wash at every intensity, which was fog, not the introduced light).
+    if (gain > 0.0 && !intervene) {
         fog = atmosphere(ro, dir, max_t, SCATTER_STEPS);
     }
     // (base + field)*T + fog = base + [field*T + base*(T-1) + fog].

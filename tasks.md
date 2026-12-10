@@ -34,6 +34,14 @@ walkthrough shows one projection frozen; an intervention shows the unity.
 
 ## P0 — The flagship: intervene in an assimilated world
 
+0. **Reflectance before light (prerequisite, measured).** A video surface is
+   radiance, not reflectance; an introduced light only multiplies it (delta
+   0.08 at a light that should read ~0.5). Build `evidence/albedo` = radiance
+   / blur(radiance) per view, so a surface has a reflectance to light. This is
+   a general engine capability (authored and assimilated worlds share it), not
+   a demo hack. Gate: relighting a reconstructed surface with a known lamp
+   moves the surface by the expected amount, and the observed base is not
+   re-graded.
 1. **A new light in the observed world.** A runtime light travels the
    reconstructed corridor: the footage-derived surface receives it, casts new
    shadows from it, and the same field lights it. Gate: a visible moving
