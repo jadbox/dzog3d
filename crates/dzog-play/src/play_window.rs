@@ -323,6 +323,8 @@ struct WindowState {
     /// Free movement stops at occupied cells instead of flying through the
     /// geometry the field describes (the melt users saw walking forward).
     density_grid: Option<([usize; 3], [f32; 3], f32, Vec<f32>)>,
+    /// Fused-surface collision (exact triangles); None without a mesh.
+    mesh_collider: Option<MeshCollider>,
     /// Seed frame scale (world units per evidence metre), when the bundle
     /// carries one. This is also the GPU warp's depth gauge: witness depth
     /// is in evidence metres, hit distances are in world units.
@@ -399,6 +401,169 @@ fn set_bundle_density(
         .collect();
     renderer.set_density_grid(device, queue, cells, lo, dims, voxel, gain);
     eprintln!("window: density grid set ({dims:?}, voxel {voxel:.3}, gain {gain:.2})");
+}
+
+/// Mesh collision: uniform-grid hash over the fused surface triangles.
+/// The density grid is sparse where the splat is thin (camera clipped
+/// into pillars, out/958 frames 3-4); the mesh is the actual surface, so
+/// collision against it needs no threshold tuning.
+struct MeshCollider {
+    tris: Vec<[[f32; 3]; 3]>,
+    grid: std::collections::HashMap<(i32, i32, i32), Vec<u32>>,
+    cell: f32,
+}
+
+impl MeshCollider {
+    fn build(geo: &rheo_dzog_render::room::ObservedGeometry) -> Self {
+        let cell = 0.15f32;
+        let mut tris = Vec::with_capacity(geo.triangles.len());
+        let mut grid: std::collections::HashMap<(i32, i32, i32), Vec<u32>> =
+            std::collections::HashMap::new();
+        for (i, t) in geo.triangles.iter().enumerate() {
+            let tri = [
+                [t.p0[0], t.p0[1], t.p0[2]],
+                [t.p1[0], t.p1[1], t.p1[2]],
+                [t.p2[0], t.p2[1], t.p2[2]],
+            ];
+            let lo = [
+                tri.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min),
+                tri.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min),
+                tri.iter().map(|p| p[2]).fold(f32::INFINITY, f32::min),
+            ];
+            let hi = [
+                tri.iter().map(|p| p[0]).fold(f32::NEG_INFINITY, f32::max),
+                tri.iter().map(|p| p[1]).fold(f32::NEG_INFINITY, f32::max),
+                tri.iter().map(|p| p[2]).fold(f32::NEG_INFINITY, f32::max),
+            ];
+            let a = [
+                (lo[0] / cell).floor() as i32,
+                (lo[1] / cell).floor() as i32,
+                (lo[2] / cell).floor() as i32,
+            ];
+            let b = [
+                (hi[0] / cell).floor() as i32,
+                (hi[1] / cell).floor() as i32,
+                (hi[2] / cell).floor() as i32,
+            ];
+            for x in a[0]..=b[0] {
+                for y in a[1]..=b[1] {
+                    for z in a[2]..=b[2] {
+                        grid.entry((x, y, z)).or_default().push(i as u32);
+                    }
+                }
+            }
+            tris.push(tri);
+        }
+        Self { tris, grid, cell }
+    }
+
+    /// Push `pos` out of every triangle within `radius`, horizontally
+    /// only (two relaxation passes; closest-point-on-triangle, Ericson).
+    /// Eye height is the observed views' business (room clamp), not the
+    /// collider's: a spherical pushout fights floor/roof clearance in
+    /// covered walkways and drags the camera off its measured height.
+    fn push_out(&self, pos: &mut [f32; 3], radius: f32) {
+        for _ in 0..2 {
+            let lo = [
+                ((pos[0] - radius) / self.cell).floor() as i32,
+                ((pos[1] - radius) / self.cell).floor() as i32,
+                ((pos[2] - radius) / self.cell).floor() as i32,
+            ];
+            let hi = [
+                ((pos[0] + radius) / self.cell).floor() as i32,
+                ((pos[1] + radius) / self.cell).floor() as i32,
+                ((pos[2] + radius) / self.cell).floor() as i32,
+            ];
+            let mut best: Option<([f32; 3], f32)> = None;
+            for x in lo[0]..=hi[0] {
+                for y in lo[1]..=hi[1] {
+                    for z in lo[2]..=hi[2] {
+                        let Some(ids) = self.grid.get(&(x, y, z)) else { continue };
+                        for &id in ids {
+                            let tri = &self.tris[id as usize];
+                            let c = closest_point_on_triangle(*pos, tri[0], tri[1], tri[2]);
+                            let d3 = (pos[0] - c[0]).powi(2)
+                                + (pos[1] - c[1]).powi(2)
+                                + (pos[2] - c[2]).powi(2);
+                            if d3 >= radius * radius {
+                                continue;
+                            }
+                            let hd2 = (pos[0] - c[0]).powi(2) + (pos[2] - c[2]).powi(2);
+                            // Wall-like contact only: floor/roof triangles
+                            // sit above/below the eye (|dy| dominates) and
+                            // must not shove the camera sideways.
+                            let dy = (pos[1] - c[1]).abs();
+                            if dy * dy >= hd2 {
+                                continue;
+                            }
+                            if best.is_none_or(|(_, bd)| hd2 < bd) {
+                                best = Some((c, hd2));
+                            }
+                        }
+                    }
+                }
+            }
+            let Some((c, _)) = best else { return };
+            // Horizontal distance only: a triangle directly overhead or
+            // underfoot must not shove the eye off its measured height.
+            let dx = pos[0] - c[0];
+            let dz = pos[2] - c[2];
+            let d = (dx * dx + dz * dz).sqrt();
+            if d >= radius || d <= 1.0e-7 {
+                return;
+            }
+            let s = (radius - d) / d;
+            pos[0] += dx * s;
+            pos[2] += dz * s;
+        }
+    }
+}
+
+/// Closest point on triangle abc to p (Ericson, Real-Time Collision Detection 5.1.5).
+fn closest_point_on_triangle(p: [f32; 3], a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> [f32; 3] {
+    let sub = |u: [f32; 3], v: [f32; 3]| [u[0] - v[0], u[1] - v[1], u[2] - v[2]];
+    let add = |u: [f32; 3], v: [f32; 3]| [u[0] + v[0], u[1] + v[1], u[2] + v[2]];
+    let mul = |u: [f32; 3], s: f32| [u[0] * s, u[1] * s, u[2] * s];
+    let dot = |u: [f32; 3], v: [f32; 3]| u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+    let ab = sub(b, a);
+    let ac = sub(c, a);
+    let ap = sub(p, a);
+    let d1 = dot(ab, ap);
+    let d2 = dot(ac, ap);
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return a;
+    }
+    let bp = sub(p, b);
+    let d3 = dot(ab, bp);
+    let d4 = dot(ac, bp);
+    if d3 >= 0.0 && d4 <= d3 {
+        return b;
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        let v = d1 / (d1 - d3);
+        return add(a, mul(ab, v));
+    }
+    let cp = sub(p, c);
+    let d5 = dot(ab, cp);
+    let d6 = dot(ac, cp);
+    if d6 >= 0.0 && d5 <= d6 {
+        return c;
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        let w = d2 / (d2 - d6);
+        return add(a, mul(ac, w));
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        return add(b, mul(sub(c, b), w));
+    }
+    let denom = 1.0 / (va + vb + vc);
+    let v = vb * denom;
+    let w = va * denom;
+    add(a, add(mul(ab, v), mul(ac, w)))
 }
 
 /// CPU copy of the bundle's density grid (occupancy channel), for camera
@@ -506,6 +671,7 @@ impl WindowState {
         let level_frame = complex.prepare(authored.camera.position);
         scene.observed = Some(complex.observed_geometry_pages(&level_frame));
         let has_mesh = mesh_geometry.is_some();
+        let mesh_collider = mesh_geometry.as_ref().map(MeshCollider::build);
         if let Some(mesh) = mesh_geometry {
             scene.observed = Some(mesh);
         }
@@ -605,6 +771,7 @@ impl WindowState {
                 .map(|scale| 1.4 * scale)
                 .unwrap_or(2.0),
             density_grid,
+            mesh_collider,
             frame_scale: crate::play::bundle_frame_scale(&options.bundle),
             witness_mesh: has_mesh && std::env::var_os("RHEO_NO_WITNESS_WARP").is_none(),
             interactables: if options.mission {
@@ -966,6 +1133,13 @@ impl WindowState {
                     self.scene.room_min[axis] + 0.3,
                     self.scene.room_max[axis] - 0.3,
                 );
+            }
+            // Exact surface collision: never inside the fused mesh.
+            if let Some(collider) = self.mesh_collider.as_ref() {
+                // Radius from measured clearance: observed cameras pass
+                // 0.185u from the surface; 0.25 wedged the camera off its
+                // own path. 0.12 still forbids interior views.
+                collider.push_out(&mut self.scene.camera.position, 0.12);
             }
             self.scene.camera.yaw +=
                 (f32::from(self.keys.yaw_right) - f32::from(self.keys.yaw_left)) * 1.2 * dt;
@@ -1640,6 +1814,7 @@ impl WindowState {
         scene.observed = Some(complex.observed_geometry_pages(&level_frame));
         let mesh_geometry = crate::play::load_mesh_geometry(path);
         let has_mesh = mesh_geometry.is_some();
+        let mesh_collider = mesh_geometry.as_ref().map(MeshCollider::build);
         if let Some(mesh) = mesh_geometry {
             scene.observed = Some(mesh);
         }
@@ -1657,6 +1832,7 @@ impl WindowState {
             .unwrap_or(0.8f32);
         self.support = crate::play::build_support_for_bundle(path, walk_cell);
         self.observed = crate::play::load_observed_field(path);
+        self.mesh_collider = mesh_collider;
         self.witness_mesh = has_mesh && std::env::var_os("RHEO_NO_WITNESS_WARP").is_none();
         if self.witness_mesh {
             crate::play::upload_witness_views(
