@@ -1993,6 +1993,14 @@ pub(crate) fn project_field_observed(
     // gather every depth-warped view that vouches, so the result is a blend
     // rather than one witness's warp.
     let synth = std::env::var("RHEO_FIELD_SYNTH").is_ok();
+    // Provenance view: tint every pixel by how its radiance was earned -
+    // observed (a view's depth vouches for the surface point: inverse-warp
+    // landing or a depth-agreeing fallback sample), inferred (radiance
+    // borrowed by warp where depth disagrees), hypothesised (the field
+    // alone, no view vouches). Rendered from the same counts the appearance
+    // law already computes; no second pass over the scene.
+    let prov_view = std::env::var("RHEO_PROVENANCE_VIEW").is_ok();
+    let mut prov_map: Vec<u8> = if prov_view { vec![0u8; width * height] } else { Vec::new() };
     let cross = |a: [f32; 3], b: [f32; 3]| {
         [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
     };
@@ -2337,6 +2345,7 @@ pub(crate) fn project_field_observed(
                 camera.position[2] + dir[2] * t,
             ];
             let mut weight_sum = 0.0f32;
+            let mut agree = 0u32;
             let mut acc = [0.0f32; 3];
             // (A) Inverse warp on the observed depth fields. A depth map is a
             // field section, so solving the output ray against it (fixed
@@ -2844,6 +2853,7 @@ pub(crate) fn project_field_observed(
                     acc = [0.0; 3];
                 }
                 inverse_filled += 1;
+                agree += 1;
                 nearest_t = landed_t;
             }
             // (B) Fallback: the density crossing, textured by the nearest
@@ -2938,6 +2948,7 @@ pub(crate) fn project_field_observed(
                     continue;
                 }
                 depth_ok += 1;
+                agree += 1;
                 // The source image is rolled; the camera basis is unrolled.
                 let (u, v) = if view.roll.abs() < 1e-6 {
                     (su, sv)
@@ -3010,6 +3021,9 @@ pub(crate) fn project_field_observed(
             }
             if weight_sum > 0.0 {
                 pixels_covered += 1;
+                if prov_view {
+                    prov_map[row + x] = if agree >= 1 { 2 } else { 1 };
+                }
                 let target = (row + x) * 4;
                 for channel in 0..3 {
                     rgba[target + channel] =
@@ -3031,6 +3045,21 @@ pub(crate) fn project_field_observed(
                 }
                 filled += 1;
             }
+        }
+    }
+    if prov_view {
+        for k in 0..width * height {
+            let i = k * 4;
+            let lum = 0.2126 * rgba[i] as f32 + 0.7152 * rgba[i + 1] as f32 + 0.0722 * rgba[i + 2] as f32;
+            let tint = match prov_map[k] {
+                2 => [0.25f32, 1.0, 0.45],
+                1 => [1.0, 0.85, 0.15],
+                _ => [1.0, 0.32, 0.28],
+            };
+            rgba[i] = (lum * tint[0]).round().clamp(0.0, 255.0) as u8;
+            rgba[i + 1] = (lum * tint[1]).round().clamp(0.0, 255.0) as u8;
+            rgba[i + 2] = (lum * tint[2]).round().clamp(0.0, 255.0) as u8;
+            rgba[i + 3] = 255;
         }
     }
     if std::env::var("RHEO_WARP_DEBUG").is_ok() {

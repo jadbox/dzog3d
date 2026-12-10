@@ -41,8 +41,10 @@ shift is 4.17 m in the native bundle.
 4. **Excitation channel in the player**: entities as `∂ₜF` (moving residual)
    vs animated world texture (torch) by motion class — dynamics without a layer
    system; demo on film-run (people) and Diablo (monsters).
-5. **Provenance view**: tint observed / inferred / hypothesised cells; the
-   honesty made visible.
+5. **Provenance view** — DONE 2026-12-09 (headless/record path; window
+   CPU-warp inherits it, GPU path untinted): `RHEO_PROVENANCE_VIEW` tints by
+   depth-vouching - observed poses 99.9% observed, midpoint 94.0/3.6/2.4,
+   +50 cm novel 79.2/6.7/14.1 (out/917).
 6. **One binary, three projections** — DONE 2026-12-09: `rheo-play --window`
    driven by RHEO_CONTROL on film-run volume, Diablo and Raptor one-sheet
    standalones (out/915/916); six shots, exits 0, sheet out/914.
