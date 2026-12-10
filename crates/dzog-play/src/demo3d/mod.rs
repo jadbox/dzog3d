@@ -877,6 +877,13 @@ fn run_cloth(banner: bool, heavy: bool) -> Result<(), String> {
         scene.shoot_heavy();
     } else {
         scene.cloth_shot();
+        if std::env::var_os("DEMO3D_CLOTH_CLOSE").is_some() {
+            // Reel view: the arrow has already left the shot camera, so move
+            // only the observer. The banner then fills the frame instead of
+            // reading as a thin strip 8 m away.
+            scene.camera.position = [2.75, 2.7, 16.8];
+            scene.aim([2.75, 2.7, 19.2]);
+        }
     }
     let (device, queue) = headless_device()?;
     let mut renderer = new_renderer(

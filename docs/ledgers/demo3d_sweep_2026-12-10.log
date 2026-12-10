@@ -1,41 +1,41 @@
-ok    --audit            5s  audit detached bounds: [-4.0, 4.94, 14.0] .. [0.0, 4.94, 16.4]
-ok    --banner          13s  banner-filling p95 9.01 ms 1920x1080 (camera at the sheet)
-ok    --bench            9s  demo3d bench: streamed 1920x1080 output, internal 1920x1080 scale 1.000, 14.75 ms/frame (120 frames, scatter+fxaa) p95 16.43 ms gi bytes 954784
-ok    --breach           5s  demo3d breach: first (1, (10, 2), 3, 0) second (1, (10, 2), 3, 1) ceiling (1, 51) release y Some((0.20019996, 0.8210527))
-ok    --budget           7s  demo3d budget: deadline 16.70 ms, scale 1.000, internal 1440x900 output 2560x1600, p95 10.55 ms, changes 0, png out/demo3d_budget.png
-ok    --burn             4s  demo3d burn: f4.1 sources 6 strongest 8.54 lights 16 -> 22 shaft A/B 512438 px chroma 14.78 peak 140 render 12.90 ms 1280x720 png out/demo3d_burn.png
-ok    --cannon           5s  demo3d cannon: cloth failed 106 brick failed 23 hole faces 6 p95 16.78 ms 1280x720 png out/demo3d_cannon_close.png
-ok    --cannon-brick     5s  demo3d cannon brick: failed 23 intact 1784 fragments 4 hole faces 6 hits 1 cannon 0 flying false png out/demo3d_cannon_brick.png
-ok    --charts           5s  demo3d charts: medium on/off mean |d| 0.000 over 921600 px, 0 > 3; p95 17.16 / 14.69 ms at 1280x720 png out/demo3d_charts.png + out/demo3d_charts_no_m
-ok    --cloth           12s  cloth-filling p95 8.62 ms 1920x1080 (camera at the sheet)
+ok    --audit            6s  audit detached bounds: [-4.0, 4.94, 14.0] .. [0.0, 4.94, 16.4]
+ok    --banner          13s  banner-filling p95 13.13 ms 1920x1080 (camera at the sheet)
+ok    --bench            9s  demo3d bench: streamed 1920x1080 output, internal 1920x1080 scale 1.000, 14.76 ms/frame (120 frames, scatter+fxaa) p95 16.46 ms gi bytes 954784
+ok    --breach           6s  demo3d breach: first (1, (10, 2), 3, 0) second (1, (10, 2), 3, 1) ceiling (1, 51) release y Some((0.20019996, 0.8210527))
+ok    --budget           6s  demo3d budget: deadline 16.70 ms, scale 1.000, internal 1440x900 output 2560x1600, p95 10.51 ms, changes 0, png out/demo3d_budget.png
+ok    --burn             4s  demo3d burn: f4.1 sources 6 strongest 8.54 lights 16 -> 22 shaft A/B 512438 px chroma 14.78 peak 140 render 12.91 ms 1280x720 png out/demo3d_burn.png
+ok    --cannon           5s  demo3d cannon: cloth failed 106 brick failed 23 hole faces 6 p95 16.93 ms 1280x720 png out/demo3d_cannon_close.png
+ok    --cannon-brick     4s  demo3d cannon brick: failed 23 intact 1784 fragments 4 hole faces 6 hits 1 cannon 0 flying false png out/demo3d_cannon_brick.png
+ok    --charts           4s  demo3d charts: medium on/off mean |d| 0.000 over 921600 px, 0 > 3; p95 16.86 / 11.79 ms at 1280x720 png out/demo3d_charts.png + out/demo3d_charts_no_m
+ok    --cloth           13s  cloth-filling p95 12.05 ms 1920x1080 (camera at the sheet)
 ok    --color-bleed      1s  demo3d color-bleed: tint/0.6m [1.6, 2.14, 0.71, 0.57, 0.67, 0.64] peak 2.14 at slot 1 control 0.09 | gate tint true decay true control true png out/de
 ok    --corner           4s  demo3d corner: counts (0, 31) cell 0.2 planes 2+floor ao on bevel on png out/demo3d_corner.png
-ok    --debris           9s  demo3d debris: cut severed 546+192 released 4+8 | first falls 4 settled 4 floor_y 0.20 promoted 4 slots left 0 | second falls 4 settled 4 floor_y 0.20
+ok    --debris           8s  demo3d debris: cut severed 546+192 released 4+8 | first falls 4 settled 4 floor_y 0.20 promoted 4 slots left 0 | second falls 4 settled 4 floor_y 0.20
 ok    --density          5s  demo3d density: MEASURED in-renderer density shading vs triangle path mean abs diff 14.6 -> out/622_density_trace.png
-ok    --display          6s  demo3d display: 4 checks pass
-ok    --emitters        23s  demo3d emitters: 16 key + 200 field, key exact 1920x1080 p95 7.91 ms (update 0.07 + render 7.88) | gi 17 passes, 2x 17 passes | field 2x ratio 1.764 |
+ok    --display          7s  demo3d display: 4 checks pass
+ok    --emitters        23s  demo3d emitters: 16 key + 200 field, key exact 1920x1080 p95 9.86 ms (update 0.07 + render 9.84) | gi 17 passes, 2x 17 passes | field 2x ratio 1.764 |
 ok    --escorts          7s  demo3d escorts: PASS (formation rides the leader, flexes around the post) -> out/621_escorts.png
 ok    --fixture         17s  demo3d fixture: leave/return clean vs fresh control (0 px / 0 chroma); base delta 0 px / 0 chroma is the re-render floor
-ok    --glass            5s  demo3d glass: p95 30.54 ms A/B mean |d| 0.00 over 921600 px caustic 319 px chroma 254 png out/demo3d_glass.png
-ok    --gust            13s  demo3d gust: cloth |z| with 1.8896 without 0.0000 m, settled 0.6101 m, step 0.0103 -> 0.0005 m, p95 11.55 ms 960x720 png out/demo3d_gust.png
+ok    --glass            4s  demo3d glass: p95 29.81 ms A/B mean |d| 0.00 over 921600 px caustic 319 px chroma 254 png out/demo3d_glass.png
+ok    --gust            12s  demo3d gust: cloth |z| with 1.8896 without 0.0000 m, settled 0.6101 m, step 0.0103 -> 0.0005 m, p95 12.53 ms 960x720 png out/demo3d_gust.png
 ok    --holon            4s  demo3d holon: cell [2, 2, 29] counts (1, 1) wall 743062 px peak 155 cut 743067 px peak 155 restored_patch 0 global_restored 0 px peak 1 | gate wall tr
-ok    --horizon          8s  demo3d horizon: 4 km reference mean 0.6309 max 3 1080p p95 4.51 ms gi/terrain/page bytes 954784/2097152/2080 bricks 144/144 pages 0 resident 0 pending
-ok    --legible          4s  demo3d legible: per-pixel residual 24x10x30 cell 0.678 m, heat/wetness A/B 1666 px chroma 0.03 peak 81 render 13.31 ms 1920x1080 png out/demo3d_legibl
-ok    --living          11s  demo3d living: 240 frames 1280x720 fuel_cells 1564 ignite [11, 7, 23] section 2000001f00000000 burning_peak 29 wet_ignitions 0 extinguished_at Some(12
-ok    --material         7s  demo3d material: p95 10.23 ms 960x720
-ok    --moment           7s  demo3d moment: receiver tint off 4.87 on 8.89 delta 4.01 | floor off 0.14 on 0.34 delta 0.20 | gate directional true png out/demo3d_moment_on.png
-ok    --outdoor          8s  demo3d outdoor: streamed sky A/B 648179 px door A/B 921025 px support 6440/64/696 bricks 144/144 dropped 0 pages 8 resident 8 pending(Unknown) latency
+ok    --horizon          8s  demo3d horizon: 4 km reference mean 0.6309 max 3 1080p p95 5.53 ms gi/terrain/page bytes 954784/2097152/2080 bricks 144/144 pages 0 resident 0 pending
+ok    --legible          4s  demo3d legible: per-pixel residual 24x10x30 cell 0.678 m, heat/wetness A/B 1666 px chroma 0.03 peak 81 render 22.23 ms 1920x1080 png out/demo3d_legibl
+ok    --living           9s  demo3d living: 240 frames 1280x720 fuel_cells 1564 ignite [11, 7, 23] section 2000001f00000000 burning_peak 29 wet_ignitions 0 extinguished_at Some(12
+ok    --material         7s  demo3d material: p95 12.40 ms 960x720
+ok    --moment           5s  demo3d moment: receiver tint off 4.87 on 8.89 delta 4.01 | floor off 0.14 on 0.34 delta 0.20 | gate directional true png out/demo3d_moment_on.png
+ok    --outdoor          7s  demo3d outdoor: streamed sky A/B 648179 px door A/B 921025 px support 6440/64/696 bricks 144/144 dropped 0 pages 8 resident 8 pending(Unknown) latency
 ok    --qa-fabric       13s  demo3d qa fabric: cannon hits 1 hole 2.200 m failed 105 intact 3791 fragments 36 rim 106 pieces 1 triangles 3366 non-finite 0 escaped 0 png out/demo3d
 ok    --realism          5s  demo3d realism: ceiling png out/realism/ceiling.png
-ok    --soliton         18s  demo3d soliton: PASS (soliton survives flight; linear control disperses)
+ok    --soliton         17s  demo3d soliton: PASS (soliton survives flight; linear control disperses)
 ok    --support          6s  demo3d support: wall 40x24 anchors 40 material yield_strain 0.00600 fracture_energy 40000 | before parts 1 kappa 1.000 origin Observed | cut severed 1
-ok    --swarm            5s  demo3d swarm rendered: settled 1.000 rms 0.0433 intrusions 0 -> out/613_swarm_formation.png
+ok    --swarm            4s  demo3d swarm rendered: settled 1.000 rms 0.0433 intrusions 0 -> out/613_swarm_formation.png
 ok    --thin-wall        1s  demo3d thin-wall: gi false holon (1600, 3202) support obs 4608 holon 4608 (cut 0) receiver 341432 px | mean open 243.22 obs 25.21 holon 25.21 cut1 243
-ok    --thin-wall-gi     1s  demo3d thin-wall: gi true holon (1600, 3202) support obs 4608 holon 4608 (cut 0) receiver 341432 px | mean open 247.33 obs 25.21 holon 25.21 cut1 246.
+ok    --thin-wall-gi     2s  demo3d thin-wall: gi true holon (1600, 3202) support obs 4608 holon 4608 (cut 0) receiver 341432 px | mean open 247.33 obs 25.21 holon 25.21 cut1 246.
 ok    --two-sided        1s  demo3d two-sided: field left Some([10.6640625, 2.9023438, 2.9042969]) right Some([2.9042969, 3.0175781, 10.6640625]) | gate true | receiver left red 3
 ok    --wall             7s  demo3d wall: first (1, (23, 1784, 4, 6)) second (1, (23, 1784, 4, 6)) apertures 10 portals 3 A/B mean |d| 0.007 over 921600 px, 0 > 3 png out/demo3d_b
-ok    --water-close      6s  demo3d water close: p95 16.83 ms A/B mean |d| 18.01 over 691200 px caustic 109952 px chroma 58194 form 110278 px chroma 58523 normal 110278 px chroma 
-ok    --waterfall        6s  demo3d waterfall: out/demo3d_waterfall.png charts 2 p95 11.99 ms off 6.77 ms sim 4.657 ms/step A/B mean |d| 12.25 over 691200 px
-ok    --wear             4s  demo3d wear: p95 4.52 ms 960x720
-ok    --wind             8s  demo3d wind: still x -2.141, wind x -1.245, drift 0.896
-ok    --wood            11s  demo3d wood: clock 380 cannon hits 1 radius 0.200 tear 10 links 2 released, pieces 3 debris 10 (y 0.200..0.821) p95 18.54 ms 1920x1080 (room only 18.6
+ok    --water-close      6s  demo3d water close: p95 16.93 ms A/B mean |d| 18.01 over 691200 px caustic 109952 px chroma 58194 form 110278 px chroma 58523 normal 110278 px chroma 
+ok    --waterfall        6s  demo3d waterfall: out/demo3d_waterfall.png charts 2 p95 6.87 ms off 7.13 ms sim 4.508 ms/step A/B mean |d| 12.25 over 691200 px
+ok    --wear             4s  demo3d wear: p95 4.03 ms 960x720
+ok    --wind             7s  demo3d wind: still x -2.141, wind x -1.245, drift 0.896
+ok    --wood            11s  demo3d wood: clock 380 cannon hits 1 radius 0.200 tear 10 links 2 released, pieces 3 debris 10 (y 0.200..0.821) p95 18.39 ms 1920x1080 (room only 18.3

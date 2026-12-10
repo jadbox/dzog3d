@@ -2,6 +2,10 @@
 # Build the 1080p capability reel. Every caption carries the measured number
 # it claims; every panel is produced by a probe in this tree. Captions go
 # through textfile= so no shell/ffmpeg quoting can mangle them.
+#
+# Prerequisites (the probes, not this script, produce the frames):
+#   DEMO3D_CLOTH_CLOSE=1 DEMO3D_CLOTH_DIR=/tmp/opencode/cloth_close demo3d --cloth
+#   DEMO3D_PROVENANCE_REEL=1 demo3d --bot     # writes /tmp/opencode/prov_reel
 set -eu
 cd "$(dirname "$0")/.."
 TMP=/tmp/opencode/reel
@@ -27,8 +31,9 @@ ffmpeg -y -v error -loop 1 -i out/demo3d_outdoor_closed.png -t 2.5 \
   -vf "scale=1920:1080,$(caption door_shut 'aperture closed: 260789 px change on the same frame')" \
   -c:v libsvtav1 -preset 6 -crf 26 -pix_fmt yuv420p -an "$TMP/2b.mp4"
 
-# 3) cloth: one capture/fracture law tears the fabric target.
-ffmpeg -y -v error -framerate 24 -i /tmp/opencode/cloth_tear/frame_%04d.png \
+# 3) cloth: one capture/fracture law tears the fabric target. The close
+# camera (DEMO3D_CLOTH_CLOSE=1) puts the sheet in frame; the shot is unchanged.
+ffmpeg -y -v error -framerate 24 -i /tmp/opencode/cloth_close/frame_%04d.png \
   -vf "scale=1920:1080,$(caption cloth 'cloth: one capture/fracture law (hole 0.151 m, 9 failed links)')" \
   -c:v libsvtav1 -preset 6 -crf 26 -pix_fmt yuv420p -an "$TMP/3_cloth.mp4"
 
