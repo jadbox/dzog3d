@@ -205,3 +205,18 @@ the solver is the breath between them — one loop, not three systems.
   excitation validity; (5) second 3D capture (blocked on user).
   Surface polish and warp variants are demoted; losers recorded in the
   brainstorming note.
+- **Mesh appearance gate (2026-12-10):** four defects found by measurement —
+  headless record painted the legacy reprojector over the mesh
+  (`RHEO_NO_REPROJECT` control added); the witness depth row was not
+  256-byte aligned so the live warp had silently never run (0.2% → 73.7%
+  agreement at an observed pose); mesh hits were re-lit as reflectance
+  (now declared radiance, field term zero: observed-pose MAE 61 → 18.7,
+  NCC 0.93); the synthetic HUD ignored `RHEO_NO_OVERLAY` (bottom-band
+  MAE 118 → 16). The native density grid also clipped the observer
+  envelope (lo x 0.414 with the first camera at x 0) — `bundle_density.py`
+  unions contacts with the camera envelope; `tsdf_mesh.py` fuses contacts
+  into a signed-distance surface (98.1% vouched vs 66%). Bundle out/976,
+  window walk out/977, progress sheet out/978. Open: the display pass's
+  filmic curve still brightens observed radiance ~8% (render mean 149 vs
+  137), and contact coverage limits novel poses (midpoint 46.7, +21 cm
+  82.0) — the next levers, not geometry.
