@@ -229,3 +229,24 @@ cut runs first on Rust writes. `optimize` is the same pass with write default.
 Caution: the preview's 171 is a lower bound — the duplicate cut fires only on a
 write, and the law-witnessed class is the class worth applying. Nothing here is
 certified, and the peephole class saves little per site.
+
+## Applied receipt — provenance count fusion (worktree, 2026-12-09)
+
+In worktree `/mnt/storage/opencode/tmp/dzog3d-fold` (from `f312d73`, uncommitted —
+inspect it there; the main tree is untouched):
+
+`run_bot`'s two filtered counts over `base_bits` were extracted to a pure helper
+`provenance_totals(bits: &[[u8; 4]]) -> (usize, usize)` with naming test
+`provenance_totals_counts_field_and_stale`, then the count-fusion law's emitted
+one-loop form was spliced in (2 passes → 1). Evidence on the worktree:
+`cargo test -p dzog-play --lib` — **100 passed, 0 failed**; the doubled-counter
+mutant (`stale += 2`) fails the naming test. Diff: `mod.rs` +28/−2 (helper, call
+site, test). This is the first generated realization applied to a production
+feature (the demo3d provenance guard) with its covering suite green. Landing is
+the tree owner's call; the patch is left in the worktree, not the main tree.
+Patch verified 2026-12-09: `git apply --check` against main HEAD `f312d73` is clean
+(the worktree base). Landing is one command (`git apply` the worktree diff) and the
+owner's call; the suite evidence above was taken on identical code.
+Re-verified 2026-12-09: the patch still `git apply --check`s clean against current
+main HEAD `99eff4e`. Landing remains the owner's call — no commit has been made to
+this tree by the rheo session.

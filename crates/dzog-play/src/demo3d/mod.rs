@@ -4829,6 +4829,18 @@ fn run_split() -> Result<(), String> {
 
 
 
+/// The provenance-channel totals: pixels carrying the field bit, and pixels
+/// carrying the stale bit. One pass, both totals.
+fn provenance_totals(bits: &[[u8; 4]]) -> (usize, usize) {
+    let mut field = 0usize;
+    let mut stale = 0usize;
+    for bit in bits.iter() {
+        if bit[0] != 0 { field += 1; }
+        if bit[1] != 0 { stale += 1; }
+    }
+    (field, stale)
+}
+
 fn run_bot() -> Result<(), String> {
     let mut scene = Scene::new()?;
     let initial_lights: Vec<f32> = scene
@@ -4956,8 +4968,7 @@ fn run_bot() -> Result<(), String> {
     )?;
     let base_bits = read_provenance(&device, &queue, &renderer, width, height)?;
     if base_bits.iter().any(|bit| bit[0] != 0 || bit[1] != 0) {
-        let field = base_bits.iter().filter(|bit| bit[0] != 0).count();
-        let stale = base_bits.iter().filter(|bit| bit[1] != 0).count();
+        let (field, stale) = provenance_totals(&base_bits);
         return Err(format!(
             "zero-contribution frame tainted the provenance channel: field {field} stale {stale}"
         ));
@@ -5525,5 +5536,20 @@ mod observer_ledger_tests {
         assert_eq!(ledger.outcome(2, &[10]).expect("world A"), Origin::Observed);
         assert_eq!(ledger.outcome(2, &[11]).expect("world B"), Origin::Observed);
         assert_eq!(ledger.schema, "rheo.event/1");
+    }
+}
+
+#[cfg(test)]
+mod provenance_totals_tests {
+    use super::provenance_totals;
+
+    #[test]
+    fn provenance_totals_counts_field_and_stale() {
+        assert_eq!(
+            provenance_totals(&[[1, 0, 0, 0], [0, 2, 0, 0], [3, 4, 0, 0], [0, 0, 9, 9]]),
+            (2, 2)
+        );
+        assert_eq!(provenance_totals(&[]), (0, 0));
+        assert_eq!(provenance_totals(&[[0, 0, 0, 0]]), (0, 0));
     }
 }
