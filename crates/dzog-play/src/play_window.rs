@@ -630,7 +630,11 @@ impl WindowState {
         .map_err(|error| format!("no GPU adapter: {error}"))?;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("rheo-play window"),
-            required_features: wgpu::Features::empty(),
+            required_features: if adapter.features().contains(wgpu::Features::PIPELINE_CACHE) {
+                wgpu::Features::PIPELINE_CACHE
+            } else {
+                wgpu::Features::empty()
+            },
             required_limits: adapter.limits(),
             experimental_features: wgpu::ExperimentalFeatures::disabled(),
             memory_hints: wgpu::MemoryHints::Performance,

@@ -186,7 +186,11 @@ impl WindowState {
         .map_err(|error| format!("no GPU adapter: {error}"))?;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("demo3d window"),
-            required_features: wgpu::Features::empty(),
+            required_features: if adapter.features().contains(wgpu::Features::PIPELINE_CACHE) {
+                wgpu::Features::PIPELINE_CACHE
+            } else {
+                wgpu::Features::empty()
+            },
             // Match headless: the one field binds every support its sections
             // read at once. The downlevel default caps sampled textures and
             // storage buffers below what the unified field needs.

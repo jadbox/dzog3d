@@ -35,6 +35,67 @@ pub const GI_CASCADE_SHADER: &str = include_str!("gi_cascade.wgsl");
 /// on disk so a shader edit costs a restart, not a rebuild of this crate and of
 /// every binary that embeds it. Without the variable the embedded source is the
 /// truth.
+/// Content-addressed driver pipeline cache. The key is a hash of the shader
+/// source that produced the pipelines, so a WGSL edit always misses and a
+/// repeated probe always hits. A driver that cannot cache (non-Vulkan) simply
+/// returns a fresh in-memory cache: correctness is unchanged, only speed.
+fn pipeline_cache_for(device: &wgpu::Device, source: &str) -> (wgpu::PipelineCache, u64) {
+    let mut hash = 1469598103934665603u64;
+    for byte in source.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(1099511628211);
+    }
+    let path = pipeline_cache_path(hash);
+    let data = std::fs::read(&path).ok();
+    // SAFETY: the cache data is only ever the driver's own opaque blob,
+    // produced by this same function and keyed by the shader source. wgpu
+    // marks the call unsafe because a corrupt blob is the caller's problem;
+    // a failed load falls back to a fresh cache (`fallback: true`).
+    let cache = unsafe {
+        device.create_pipeline_cache(&wgpu::PipelineCacheDescriptor {
+            label: Some("dzog pipeline cache"),
+            data: data.as_deref(),
+            fallback: true,
+        })
+    };
+    if std::env::var_os("DZOG_PIPELINE_CACHE_LOG").is_some() {
+        eprintln!(
+            "pipeline cache {hash:016x}: {} bytes {}",
+            data.as_ref().map_or(0, |d| d.len()),
+            path.display()
+        );
+    }
+    (cache, hash)
+}
+
+fn pipeline_cache_path(hash: u64) -> std::path::PathBuf {
+    let base = std::env::var_os("XDG_CACHE_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".cache")))
+        .unwrap_or_else(std::env::temp_dir);
+    base.join("dzog").join(format!("pipelines_{hash:016x}.bin"))
+}
+
+/// Persist the cache after the pipelines were created. Write to a temporary
+/// name and rename, so a killed process can never leave a truncated cache.
+fn save_pipeline_cache(cache: &wgpu::PipelineCache, hash: u64) {
+    let Some(data) = cache.get_data() else {
+        return;
+    };
+    // The key must be the *runtime* source hash that loaded the cache. Hashing
+    // the embedded SHADER here instead poisoned the cache: a probe's pipelines
+    // were saved under the clean shader's key and reused by the next clean run,
+    // which made every subsequent probe appear to have no effect.
+    let path = pipeline_cache_path(hash);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let tmp = path.with_extension("tmp");
+    if std::fs::write(&tmp, &data).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+    }
+}
+
 fn shader_text(file: &str, embedded: &'static str) -> std::borrow::Cow<'static, str> {
     let Some(dir) = std::env::var_os("RHEO_SHADER_DIR") else {
         return std::borrow::Cow::Borrowed(embedded);
@@ -4524,6 +4585,9 @@ pub struct RoomRenderer {
     residual_params: wgpu::Buffer,
     light_params: wgpu::Buffer,
     residual_hash: u64,
+    /// The content-addressed pipeline cache this renderer was built with.
+    /// Held so the driver's cache object outlives the pipelines it served.
+    pipeline_cache: wgpu::PipelineCache,
     gbuffer_depth_view: Option<wgpu::TextureView>,
     /// The observed pass's depth attachment: the rasterizer's per-pixel hit
     /// for the fused surface. Read back so appearance can be sampled at the
@@ -5029,6 +5093,13 @@ impl RoomRenderer {
             return Err("local scatter dims must be in 1..=64".into());
         }
         let shader = shader_text("room.wgsl", SHADER);
+        // Pipeline cache, keyed by the shader source itself. Every probe in a
+        // fresh process pays the driver's full pipeline compile (measured 15 s
+        // for a 9-frame probe, 120 s+ when the driver takes a bad path). The
+        // cache is Vulkan-backed and content-addressed: a WGSL edit changes
+        // the key, so a stale cache can never mask a shader change. Quality is
+        // untouched: the same source compiles to the same pipelines.
+        let (pipeline_cache, pipeline_cache_hash) = pipeline_cache_for(&device, shader.as_ref());
         let visibility_source = visibility_shader_source(shader.as_ref());
         if std::env::var("DZOG_PIPELINE_TIME").is_ok() {
             eprintln!("visibility shader {} bytes", visibility_source.len());
@@ -5592,7 +5663,7 @@ impl RoomRenderer {
                 module: &shadow_module,
                 entry_point: Some("shadow_field"),
                 compilation_options: Default::default(),
-                cache: None,
+                cache: Some(&pipeline_cache),
             },
         );
         let field_gi_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -6085,7 +6156,7 @@ impl RoomRenderer {
                 compilation_options: Default::default(),
             }),
             multiview_mask: None,
-            cache: None,
+            cache: Some(&pipeline_cache),
         });
         let field_gi_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -6154,7 +6225,7 @@ impl RoomRenderer {
                         ],
                     }),
                     multiview_mask: None,
-                    cache: None,
+                    cache: Some(&pipeline_cache),
                 },
             ))
         } else {
@@ -6194,7 +6265,7 @@ impl RoomRenderer {
                         ],
                     }),
                     multiview_mask: None,
-                    cache: None,
+                    cache: Some(&pipeline_cache),
                 },
             ))
         } else {
@@ -6234,7 +6305,7 @@ impl RoomRenderer {
                         ],
                     }),
                     multiview_mask: None,
-                    cache: None,
+                    cache: Some(&pipeline_cache),
                 },
             ))
         } else {
@@ -6273,7 +6344,7 @@ impl RoomRenderer {
                         })],
                     }),
                     multiview_mask: None,
-                    cache: None,
+                    cache: Some(&pipeline_cache),
                 },
             ))
         } else {
@@ -6311,7 +6382,7 @@ impl RoomRenderer {
                     })],
                 }),
                 multiview_mask: None,
-                cache: None,
+                cache: Some(&pipeline_cache),
             },
         );
 
@@ -6347,7 +6418,7 @@ impl RoomRenderer {
                     })],
                 }),
                 multiview_mask: None,
-                cache: None,
+                cache: Some(&pipeline_cache),
             },
         );
         let sphere_depth_pipeline = timed_render(
@@ -6375,7 +6446,7 @@ impl RoomRenderer {
                     })],
                 }),
                 multiview_mask: None,
-                cache: None,
+                cache: Some(&pipeline_cache),
             },
         );
 
@@ -6414,7 +6485,7 @@ impl RoomRenderer {
                         ],
                     }),
                     multiview_mask: None,
-                    cache: None,
+                    cache: Some(&pipeline_cache),
                 },
             ))
         };
@@ -6457,7 +6528,7 @@ impl RoomRenderer {
                     ],
                 }),
                 multiview_mask: None,
-                cache: None,
+                cache: Some(&pipeline_cache),
             },
         );
 
@@ -6469,7 +6540,7 @@ impl RoomRenderer {
                 module: &transport_module,
                 entry_point: Some("scatter_update"),
                 compilation_options: Default::default(),
-                cache: None,
+                cache: Some(&pipeline_cache),
             },
         );
         let local_pipeline = timed_compute(
@@ -6480,7 +6551,7 @@ impl RoomRenderer {
                 module: &transport_module,
                 entry_point: Some("scatter_update_local"),
                 compilation_options: Default::default(),
-                cache: None,
+                cache: Some(&pipeline_cache),
             },
         );
         let field_pipeline = timed_compute(
@@ -6491,7 +6562,7 @@ impl RoomRenderer {
                 module: &transport_module,
                 entry_point: Some("field_update"),
                 compilation_options: Default::default(),
-                cache: None,
+                cache: Some(&pipeline_cache),
             },
         );
         let field_gi_direct_pipeline = timed_compute(
@@ -6502,7 +6573,7 @@ impl RoomRenderer {
                 module: &transport_module,
                 entry_point: Some("field_gi_direct"),
                 compilation_options: Default::default(),
-                cache: None,
+                cache: Some(&pipeline_cache),
             },
         );
         let field_gi_cascade_pipeline = timed_compute(
@@ -6513,7 +6584,7 @@ impl RoomRenderer {
                 module: &transport_module,
                 entry_point: Some("field_gi_cascade"),
                 compilation_options: Default::default(),
-                cache: None,
+                cache: Some(&pipeline_cache),
             },
         );
         // One GI update entry point per renderer mode; the unused dense/sparse
@@ -6534,7 +6605,7 @@ impl RoomRenderer {
                     "gi_update"
                 }),
                 compilation_options: Default::default(),
-                cache: None,
+                cache: Some(&pipeline_cache),
             },
         );
         let gi_sparse_update_pipeline = gi_pipeline.clone();
@@ -6777,7 +6848,7 @@ impl RoomRenderer {
                     "gi_cascade"
                 }),
                 compilation_options: Default::default(),
-                cache: None,
+                cache: Some(&pipeline_cache),
             },
         );
         let gi_sparse_cascade_pipeline = gi_cascade_pipeline.clone();
@@ -6857,7 +6928,7 @@ impl RoomRenderer {
                     })],
                 }),
                 multiview_mask: None,
-                cache: None,
+                cache: Some(&pipeline_cache),
             },
         );
         let fxaa_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -6942,7 +7013,7 @@ impl RoomRenderer {
                     })],
                 }),
                 multiview_mask: None,
-                cache: None,
+                cache: Some(&pipeline_cache),
             },
         );
         let bloom_blur_pipeline = timed_render(
@@ -6970,7 +7041,7 @@ impl RoomRenderer {
                     })],
                 }),
                 multiview_mask: None,
-                cache: None,
+                cache: Some(&pipeline_cache),
             },
         );
         let bloom_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -7076,7 +7147,7 @@ impl RoomRenderer {
                     })],
                 }),
                 multiview_mask: None,
-                cache: None,
+                cache: Some(&pipeline_cache),
             },
         );
         let taa_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -7161,7 +7232,7 @@ impl RoomRenderer {
                     })],
                 }),
                 multiview_mask: None,
-                cache: None,
+                cache: Some(&pipeline_cache),
             },
         );
         let ldr_fxaa_uniform = device.create_buffer(&wgpu::BufferDescriptor {
@@ -8250,7 +8321,7 @@ impl RoomRenderer {
                 module: &transport_module,
                 entry_point: Some("gi_coarse_update"),
                 compilation_options: Default::default(),
-                cache: None,
+                cache: Some(&pipeline_cache),
             },
         );
         let gi_coarse_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -8379,7 +8450,7 @@ impl RoomRenderer {
                 module: &transport_module,
                 entry_point: Some("gi_coarse_cascade"),
                 compilation_options: Default::default(),
-                cache: None,
+                cache: Some(&pipeline_cache),
             },
         );
         let gi_coarse_cascade_bind_a = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -8476,7 +8547,7 @@ impl RoomRenderer {
                 module: &transport_module,
                 entry_point: Some("gi_coarse_moment"),
                 compilation_options: Default::default(),
-                cache: None,
+                cache: Some(&pipeline_cache),
             },
         );
         let gi_coarse_moment_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -8763,7 +8834,9 @@ impl RoomRenderer {
                 },
             ],
         });
+        save_pipeline_cache(&pipeline_cache, pipeline_cache_hash);
         let mut renderer = Self {
+            pipeline_cache,
             pipeline,
             base_pipeline,
             trace_pipeline,
@@ -13326,7 +13399,7 @@ impl RoomRenderer {
                         })],
                     }),
                     multiview_mask: None,
-                    cache: None,
+                    cache: Some(&self.pipeline_cache),
                 },
             );
             self.billboard_pipeline = Some(pipeline);
@@ -15139,7 +15212,7 @@ impl RoomRenderer {
                                 targets: &[],
                             }),
                             multiview_mask: None,
-                            cache: None,
+                            cache: Some(&self.pipeline_cache),
                         },
                     ));
                 }
@@ -15206,7 +15279,7 @@ impl RoomRenderer {
                                 ],
                             }),
                             multiview_mask: None,
-                            cache: None,
+                            cache: Some(&self.pipeline_cache),
                         },
                     ));
                 }
@@ -17892,7 +17965,7 @@ mod shadow_slot_tests {
                     module: &module,
                     entry_point: Some("shadow_field"),
                     compilation_options: Default::default(),
-                    cache: None,
+                    cache: Some(&pipeline_cache),
                 });
                 let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("shadow probe bind"),

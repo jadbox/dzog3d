@@ -20,11 +20,16 @@ pub fn headless_device() -> Result<(wgpu::Device, wgpu::Queue), String> {
     // separate GPU frame cost from CPU poll latency with these.
     let stamp_features =
         wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
-    let features = if adapter.features().contains(stamp_features) {
+    let mut features = if adapter.features().contains(stamp_features) {
         stamp_features
     } else {
         wgpu::Features::empty()
     };
+    // The renderer's content-addressed pipeline cache needs this; without it
+    // the driver recompiles every pipeline in every process (15 s per probe).
+    if adapter.features().contains(wgpu::Features::PIPELINE_CACHE) {
+        features |= wgpu::Features::PIPELINE_CACHE;
+    }
     pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("dzog headless"),
         required_features: features,

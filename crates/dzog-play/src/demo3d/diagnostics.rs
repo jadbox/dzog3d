@@ -19,8 +19,15 @@ use crate::render::{
 
 pub fn run_glass() -> Result<(), String> {
     let mut scene = Scene::new()?;
-    scene.camera.position = [3.2, 3.2, 16.8];
-    scene.aim([1.3, 1.70, 18.9]);
+    // The caustic chart's receiver patch sits at z ~ 13.3..15.1 (the charts
+    // report it). The old camera stood at z 16.8 looking toward z 18.9, so the
+    // patch was *behind* it and the caustic A/B could only ever read 0.00 over
+    // 921600 px. Look at the receiver.
+    // Frame the glass ball *and* its caustic: the sphere sits at
+    // (-2.2, 2.7, 17.4) and the chart's receiver patch at z ~ 13.3..15.1, so a
+    // three-quarter view from +x sees both the lens and the light it focuses.
+    scene.camera.position = [2.6, 2.6, 12.2];
+    scene.aim([-2.0, 0.9, 15.6]);
     let (device, queue) = headless_device()?;
     let mut renderer = new_renderer(
         &device,
@@ -2560,9 +2567,11 @@ pub fn run_corner() -> Result<(), String> {
     use rheo_dzog::provenance::Origin;
 
     let mut scene = Scene::new()?;
+    if std::env::var_os("DZOG_PHASE").is_some() { eprintln!("corner: scene"); }
     scene.camera.position = [1.6, 1.5, 1.6];
     scene.aim([-1.9, 0.35, -1.9]);
     let (room, frame) = scene.prepare_room()?;
+    if std::env::var_os("DZOG_PHASE").is_some() { eprintln!("corner: prepared"); }
     let (device, queue) = headless_device()?;
     let (width, height) = (1280u32, 720u32);
     let mut renderer = new_renderer(
@@ -2573,7 +2582,9 @@ pub fn run_corner() -> Result<(), String> {
         SCATTER_DIMS,
         LOCAL_SCATTER_DIMS,
     )?;
+    if std::env::var_os("DZOG_PHASE").is_some() { eprintln!("corner: renderer"); }
     renderer.update_with_frame(&queue, &room, &frame.field)?;
+    if std::env::var_os("DZOG_PHASE").is_some() { eprintln!("corner: updated"); }
 
     // The far corner column: the two room walls meet at x = z = room_min.
     let cell = 0.2f32;
@@ -2589,8 +2600,11 @@ pub fn run_corner() -> Result<(), String> {
     for y in 0..dims[1] {
         complex.insert([0, y as i32, 0], if y == 0 { base_region } else { region })?;
     }
+    if std::env::var_os("DZOG_PHASE").is_some() { eprintln!("corner: pack"); }
     let counts = renderer.upload_holons_ao_only(&queue, &complex.pack(), false)?;
+    if std::env::var_os("DZOG_PHASE").is_some() { eprintln!("corner: uploaded"); }
     renderer.update_with_frame(&queue, &room, &frame.field)?;
+    if std::env::var_os("DZOG_PHASE").is_some() { eprintln!("corner: updated2"); }
     for _ in 0..8 {
         let _ = render_image(&device, &queue, &mut renderer, &room, width, height)?;
     }
@@ -3282,7 +3296,9 @@ pub fn run_thin_wall(gi: bool) -> Result<(), String> {
                 page_snapshot: None,
             };
             let mut complex = FieldComplex::from_scene_sections(&authored, 16.0, 24, wall_dims)?;
-            complex.update(camera.position, camera.forward(), 64.0);
+            if std::env::var_os("DZOG_PHASE").is_some() { eprintln!("moment: complex update"); }
+    complex.update(camera.position, camera.forward(), 64.0);
+    if std::env::var_os("DZOG_PHASE").is_some() { eprintln!("moment: prepare"); }
             complex.flush();
             let mut level_frame = complex.prepare(camera.position);
             level_frame
@@ -4871,6 +4887,7 @@ pub fn run_moment() -> Result<(), String> {
     complex.update(camera.position, camera.forward(), 64.0);
     complex.flush();
     let mut frame: LevelFrame = complex.prepare(camera.position);
+    if std::env::var_os("DZOG_PHASE").is_some() { eprintln!("moment: frame ready"); }
     frame.field.set_lights(&authored.lights, camera.position);
     frame.field.support_section = None;
     let observed = complex.observed_geometry_pages(&frame);
@@ -4925,7 +4942,9 @@ pub fn run_moment() -> Result<(), String> {
         }
         Ok(rgba)
     };
+    if std::env::var_os("DZOG_PHASE").is_some() { eprintln!("moment: renderer ready, off pass"); }
     let off = render(&mut renderer, false)?;
+    if std::env::var_os("DZOG_PHASE").is_some() { eprintln!("moment: off done, on pass"); }
 
     let on = render(&mut renderer, true)?;
     std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
