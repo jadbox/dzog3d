@@ -57,10 +57,13 @@ only where an observation makes it); the third is temporal coherence (one clock)
 | planar scroller | one `K_v` per frame, translating | the plane, recovered by the scroll kernel |
 
 A plane is not a profile. It is **the regularised solution of a rank-1
-observation set.** The layer stack is not a profile either: sprites are the
-temporal residual `|∂_t F|` above a scale-invariant threshold, i.e. regions the
-static minimiser refuses to absorb. They are **excitations of the same field**,
-not a second representation.
+observation set.** Nor is there a "sprite" representation. A monster, a torch, a
+projectile — these are **localised, persistent, self-maintaining excitations of
+the same field** (the de Broglie double solution: matter as a soliton, a verb
+rather than a noun). The field is one; "ground" and "entity" are explicate names
+for a static solution and a time-dependent mode of that one solution. The
+threshold is scale-invariant and lives in the field's own variance, not in a
+type tag.
 
 This is the deeper uniformity: the difference between a 2D and a 3D world is not
 a branch in the engine. It is the **rank of the observation operator** — a
@@ -103,8 +106,9 @@ One relaxation, with no source-type branch, must deliver both:
 
 1. the Diablo plane through the field path, matching the existing mosaic pan at
    **NCC ≥ 0.99**;
-2. the film-run field with its gates unchanged (**1 cm 15.8, 2 cm 26.9**), plus
-   the residual channel marking the moving monsters on Diablo.
+2. the film-run field with its gates unchanged (**1 cm 15.8, 2 cm 26.9**), and
+   the same solver marking the moving monsters on Diablo as excitations of the
+   one field (not as a composited layer).
 
 If one solver cannot do both, the unification is wrong and the profiles must
 stay. If it can, the profiles were the Cartesian residue.

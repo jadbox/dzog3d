@@ -47,6 +47,30 @@ different types, `play.rs::patch` is two `impl` methods, and the `rom.rs` mode
 repeats need a trait or a shared function the engine will not invent silently.
 Those stay a **report** with reasons, not an automatic cut.
 
+## Applied receipts — typed-delegate collapse by the tool (snapshot `ff7db63`)
+
+`colmap.rs`'s four scalar writers (`write_u64`, `write_i32`, `write_i64`,
+`write_f64`) are one operation differing only in the parameter type. The tool
+now emits one macro:
+
+```
+simplify crates/rheo-ingest/src/colmap.rs and overwrite
+  scalar writers collapsed (write_u64, write_i32, write_i64, write_f64)
+
++11 / -13  (net -2)
+cargo test -p rheo-ingest   26 passed, 0 failed  (EXIT=0)
+report duplicates           9 groups / 13  ->  8 groups / 10
+```
+
+`brick::wake` / `brick3::wake` stay refused: methods on different types whose
+bodies call `self.activate` — a type-parameterized method the engine will not
+invent. The `rom.rs` mode repeats are refused for the same reason: the bodies
+are not copies. `RomMode::approx_bytes` carries a `dual` field
+(`(self.basis.len() + self.dual.len()) * …`), the packed/regenerate variants
+delegate to a payload, and the balanced/rational bodies read different fields.
+A shared body would need a trait with per-type accessors, which is a design
+decision, not a mechanical cut.
+
 ## Applied receipts — cross-file dedupe by the tool (snapshot `ff7db63`)
 
 `simplify` now cuts the `fnv` class without a script. The crate scan groups free

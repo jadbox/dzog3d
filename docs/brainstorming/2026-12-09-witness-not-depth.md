@@ -1,5 +1,12 @@
 # Brainstorming: the witness, not the depth model (2026-12-09)
 
+> **Superseded in part (same day).** The "layer profile" proposed below is
+> replaced by the formulation in
+> [`2026-12-09-one-field-one-propagator.md`](./2026-12-09-one-field-one-propagator.md):
+> there are no profiles or layers, only one field whose rank-1 solution is a
+> plane and whose time-dependent modes are the entities. The witness analysis
+> (parallax vs order) survives as the *rank* of the observation operator.
+
 **Decision on the table.** Do we restrict the engine to real-life footage, or do
 we invest in a stronger monocular depth model (a "better DepthPro2") so that any
 3-D-ish or 2.5-D game can be assessed as a field?
