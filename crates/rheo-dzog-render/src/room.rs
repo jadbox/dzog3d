@@ -17965,7 +17965,7 @@ mod shadow_slot_tests {
                     module: &module,
                     entry_point: Some("shadow_field"),
                     compilation_options: Default::default(),
-                    cache: Some(&pipeline_cache),
+                    cache: None,
                 });
                 let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("shadow probe bind"),
