@@ -17,18 +17,22 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
 HOST = Path(sys.argv[1]); PLATE = Path(sys.argv[2]); OUT = Path(sys.argv[3])
-DEPTH = float(sys.argv[sys.argv.index("--depth") + 1]) if "--depth" in sys.argv else 500.0
+DEPTH = float(sys.argv[sys.argv.index("--depth") + 1]) if "--depth" in sys.argv else 5.0
+FOV = float(sys.argv[sys.argv.index("--fov") + 1]) if "--fov" in sys.argv else 49.5
 SCRATCH = Path("/mnt/storage/opencode/tmp/onefield")
 
 plate = Image.open(PLATE).convert("RGB")
 w, h = plate.size
-# Focal in pixels = depth in world units: one world unit per plate pixel, so the
-# sheet maps 1:1 at its own depth and a camera translation is a pixel shift.
-fx = DEPTH
-fov = 2.0 * np.degrees(np.arctan((h * 0.5) / fx))
-lo = np.array([-w * 0.5, -h * 0.5, DEPTH - 1.0], np.float32)
+# The plate's vertical fov fixes the focal in pixels; the sheet's world size is
+# chosen so its projection at DEPTH fills that fov exactly. A camera shift of
+# DEPTH/fx world units is then one plate pixel, i.e. a pure translation.
+fov = FOV
+fx = (h * 0.5) / np.tan(np.radians(fov * 0.5))
+world_w = w * DEPTH / fx
+world_h = h * DEPTH / fx
+vox = DEPTH / fx
+lo = np.array([-world_w * 0.5, -world_h * 0.5, DEPTH - vox], np.float32)
 dims = [w, h, 3]
-vox = 1.0
 
 # --- density: a single occupied sheet at z = DEPTH -------------------------
 cells = np.zeros((dims[0] * dims[1] * dims[2], 4), np.float32)
@@ -74,5 +78,5 @@ for tag in ("density", "appearance", "dense"):
                    check=True, capture_output=True)
     base = out
 subprocess.run(["cp", str(base), str(OUT)], check=True)
-print(f"one-sheet field {w}x{h} at z={DEPTH}, fov {fov:.2f} deg -> {OUT}")
+print(f"one-sheet field {w}x{h} at z={DEPTH}, world {world_w:.2f}x{world_h:.2f}, vox {vox:.4f}, fov {fov:.2f} deg -> {OUT}")
 print(f"render pose: position [0,0,0] yaw 0 pitch 0 fov_deg {fov:.4f}")

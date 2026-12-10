@@ -767,3 +767,8 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   vs the mosaic; (2) if it passes, delete plane/mosaic, scene/plane,
   rheo-plane, plane_window and the plane branch; (3) then the relaxation
   solver. Note: docs/brainstorming/2026-12-09-one-field-one-propagator.md.
+- **One-field T1 PASS (2026-12-09):** the Diablo plate compiled as a one-sheet
+  field (density + one observation + constant depth) renders through the normal
+  field player at MAE 0.0 / NCC 1.000; a +0.5 unit camera move shifts it exactly
+  50 px (MAE 0.73), +0.2 y exactly 20 px (MAE 0.64). The plane is the rank-1
+  solution. Evidence out/901-903; plan tasks_1field.md.

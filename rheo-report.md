@@ -47,6 +47,21 @@ different types, `play.rs::patch` is two `impl` methods, and the `rom.rs` mode
 repeats need a trait or a shared function the engine will not invent silently.
 Those stay a **report** with reasons, not an automatic cut.
 
+## Applied receipts — `path` pair by the tool (snapshot `ff7db63`)
+
+`rheo-ingest` carried one private `path` body in `dense.rs` and `sfm.rs`; the
+cross-file law cut it:
+
+```
+simplify crates/rheo-ingest/src/dense.rs and overwrite
+  identical pair cut (path -> path)
++2 / -4   ·   cargo test -p rheo-ingest 26 passed · duplicates 9/13 -> 8/12
+```
+
+The `_unused`/`_path_type` pair is refused: both bodies are empty (`{}`) and the
+names differ across files — not a duplicate operation, and a cross-file rename
+is outside the guarded cut.
+
 ## Applied receipts — typed-delegate collapse by the tool (snapshot `ff7db63`)
 
 `colmap.rs`'s four scalar writers (`write_u64`, `write_i32`, `write_i64`,
