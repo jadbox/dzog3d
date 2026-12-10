@@ -6736,3 +6736,4 @@ fn vs_sphere_gbuffer(@builtin(vertex_index) index: u32) -> SphereVaryings {
         sphere_index,
     );
 }
+// loop timing
