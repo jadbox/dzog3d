@@ -2088,12 +2088,14 @@ pub(crate) fn project_field_observed(
     // Holdout instrument: exclude one named view from witnessing (its depth
     // and radiance cannot be borrowed), so a pose it took becomes a true
     // held-out test without rebuilding the bundle.
-    let exclude_view = std::env::var("RHEO_EXCLUDE_VIEW").ok();
+    let exclude_view: Vec<String> = std::env::var("RHEO_EXCLUDE_VIEW")
+        .map(|v| v.split(',').map(|x| x.trim().to_string()).collect())
+        .unwrap_or_default();
     let mut frames: Vec<ViewFrame> = views
         .iter()
         .enumerate()
         .filter(|(_, view)| {
-            exclude_view.as_deref() != Some(view.name.as_str())
+            !exclude_view.iter().any(|x| x == &view.name)
                 && view.depth_width > 0
                 && view.depth_height > 0
                 && view.depth.len() == view.depth_width * view.depth_height

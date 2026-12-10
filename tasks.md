@@ -168,3 +168,7 @@ the solver is the breath between them — one loop, not three systems.
   beats base 18.7 beyond noise: views 1/6 = 19.2/19.1, slack x4 = 18.6, fade
   22.7, corroboration 21.6, edge guard 25.2, scan-seed 18.7 identical. The
   appearance path is at its measured optimum for this capture.
+- **Ladder beyond one spacing (2026-12-09):** with inverse=1, 3-view gap
+  (~42 cm) 22.5, 5-view gap (~63 cm) 29.4, tail beyond the fit span 45-52.5.
+  Film-run warped excitation boxes: wall correctly low, pillar/bench edges
+  false-entity from warp disagreement - not validated. Evidence out/927.
