@@ -3484,6 +3484,19 @@ fn composite_overlay(frame: &mut [u8], width: usize, height: usize, overlay: &Pl
     }
 }
 
+/// The bundle's seed frame scale (world units per evidence metre), read from
+/// the scene section. `None` for authored scenes, whose units are metres.
+pub fn bundle_frame_scale(path: &Path) -> Option<f32> {
+    let bytes = std::fs::read(path).ok()?;
+    let scene = read_section(&bytes, "scene").ok()?;
+    let value: serde_json::Value = serde_json::from_slice(&scene).ok()?;
+    value
+        .get("frame_scale")
+        .and_then(|v| v.as_f64())
+        .map(|v| v as f32)
+        .filter(|v| *v > 0.0)
+}
+
 pub fn load_scene(path: &Path) -> Result<(serde_json::Value, Option<RoomScene>, bool, Vec<BodyTrack>), String> {
     let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
     let manifest = read_manifest(&bytes)?;

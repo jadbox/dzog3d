@@ -10,7 +10,7 @@ use rheo_dzog_render::level::FieldComplex;
 use rheo_dzog_render::room::{RoomRenderer, RoomScene};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{DeviceEvent, DeviceId, ElementState, WindowEvent};
+use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
@@ -229,7 +229,13 @@ impl ApplicationHandler for App {
                     _ => {}
                 }
             }
-            WindowEvent::Focused(false) => state.keys = Keys::default(),
+            WindowEvent::MouseInput { state: btn_state, .. } => {
+                state.mouse_look = btn_state == ElementState::Pressed;
+            }
+            WindowEvent::Focused(false) => {
+                state.keys = Keys::default();
+                state.mouse_look = false;
+            }
             _ => {}
         }
     }
@@ -244,6 +250,9 @@ impl ApplicationHandler for App {
             return;
         };
         if let DeviceEvent::MouseMotion { delta } = event {
+            if !state.mouse_look {
+                return;
+            }
             if state.session {
                 state.mouse_turn += delta.0 as f32 * 0.0025;
             } else {
@@ -310,9 +319,14 @@ struct WindowState {
     started: std::time::Instant,
     last_frame: std::time::Instant,
     walk_speed: f32,
-    /// Manifold clamp radius (world units): free movement may not leave this
-    /// distance from the nearest observed view. 0 disables (authored scenes).
-    manifold_radius: f32,
+    /// CPU copy of the density grid for camera collision: (dims, lo, voxel, occ).
+    /// Free movement stops at occupied cells instead of flying through the
+    /// geometry the field describes (the melt users saw walking forward).
+    density_grid: Option<([usize; 3], [f32; 3], f32, Vec<f32>)>,
+    /// Seed frame scale (world units per evidence metre), when the bundle
+    /// carries one. This is also the GPU warp's depth gauge: witness depth
+    /// is in evidence metres, hit distances are in world units.
+    frame_scale: Option<f32>,
     interactables: Vec<Interactable>,
     interactions: u32,
     bot: Option<SessionBot>,
@@ -320,6 +334,10 @@ struct WindowState {
     gamepad: Option<gilrs::Gilrs>,
     pad: Control,
     mouse_turn: f32,
+    /// Mouse-look is drag-look only: held while a button is down. Ungated
+    /// motion turned the camera whenever the cursor crossed the window
+    /// (reported as the view spinning on its own).
+    mouse_look: bool,
     session: bool,
     first_person: bool,
     playing: bool,
@@ -379,6 +397,30 @@ fn set_bundle_density(
         .collect();
     renderer.set_density_grid(device, queue, cells, lo, dims, voxel, gain);
     eprintln!("window: density grid set ({dims:?}, voxel {voxel:.3}, gain {gain:.2})");
+}
+
+/// CPU copy of the bundle's density grid (occupancy channel), for camera
+/// collision. Outside the grid is free (void), never occupied.
+fn load_density_grid(bundle: &Path) -> Option<([usize; 3], [f32; 3], f32, Vec<f32>)> {
+    let bytes = std::fs::read(bundle).ok()?;
+    let raw = rheo_bundle::read_section(&bytes, "evidence/density").ok()?;
+    if raw.len() < 38 || &raw[..6] != b"DDENS2" {
+        return None;
+    }
+    let u32at = |o: usize| u32::from_le_bytes([raw[o], raw[o + 1], raw[o + 2], raw[o + 3]]);
+    let f32at = |o: usize| f32::from_le_bytes([raw[o], raw[o + 1], raw[o + 2], raw[o + 3]]);
+    let dims = [u32at(6) as usize, u32at(10) as usize, u32at(14) as usize];
+    let lo = [f32at(18), f32at(22), f32at(26)];
+    let voxel = f32at(30);
+    let n = dims[0] * dims[1] * dims[2];
+    if raw.len() < 38 + n * 16 || voxel <= 0.0 {
+        return None;
+    }
+    let mut occ = Vec::with_capacity(n);
+    for i in 0..n {
+        occ.push(f32at(38 + i * 16 + 12));
+    }
+    Some((dims, lo, voxel, occ))
 }
 
 impl WindowState {
@@ -504,46 +546,18 @@ impl WindowState {
             None
         };
         let observed = crate::play::load_observed_field(&options.bundle);
-        // Manifold clamp: median consecutive-view spacing x2. A reconstruction
-        // camera that leaves the observed neighbourhood flies into geometry
-        // no view vouches for and the density surface melts at grazing range
-        // (measured on out/874: straight WASD walk deviates from the turning
-        // path and clips the bench). Authored scenes have no observed views.
-        let manifold_radius = {
-            let mut steps: Vec<f32> = observed
-                .views
-                .windows(2)
-                .map(|w| {
-                    let a = w[0].position;
-                    let b = w[1].position;
-                    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
-                })
-                .filter(|v| *v > 0.0)
-                .collect();
-            if steps.len() >= 2 {
-                steps.sort_by(f32::total_cmp);
-                2.0 * steps[steps.len() / 2]
-            } else {
-                0.0
-            }
-        };
-        // Spawn where the footage begins. A reconstruction bundle's authored
-        // camera is the seed's room-frame eye pose (y = eye height), which is
-        // not a pose in the evidence world: at spawn it looks out of the
-        // density grid and renders uniform grey (measured on out/874 at
-        // 876x471 and 640x360, headless and window alike). The first observed
-        // view is a pose the field was actually constrained from.
+        // Spawn at the first observed view, in its own convention. The
+        // authored seed camera sits at eye height in the room frame and
+        // looks out of the density grid (measured: uniform grey at spawn
+        // headless and window alike, at 876x471 and 640x360).
+        let mut scene = scene;
         if let Some(first) = observed.views.first() {
-            // Spawn at the first observed view, in its own convention: the
-            // window renderer and the headless projector share the basis
-            // (measured: the geometry pose renders the corridor correctly
-            // headless at every size; the authored seed camera instead sits
-            // at eye height in the room frame and looks out of the grid).
             scene.camera.position = first.position;
             scene.camera.yaw = first.yaw;
             scene.camera.pitch = first.pitch;
             scene.camera.fov_deg = first.fov_deg;
         }
+        let density_grid = load_density_grid(&options.bundle);
         let state = Self {
             window,
             surface,
@@ -573,7 +587,8 @@ impl WindowState {
             walk_speed: crate::play::bundle_frame_scale(&options.bundle)
                 .map(|scale| 1.4 * scale)
                 .unwrap_or(2.0),
-            manifold_radius,
+            density_grid,
+            frame_scale: crate::play::bundle_frame_scale(&options.bundle),
             interactables: if options.mission {
                 Interactable::spawn_mission(
                     authored,
@@ -608,6 +623,7 @@ impl WindowState {
             gamepad: gilrs::Gilrs::new().ok(),
             pad: Control::default(),
             mouse_turn: 0.0,
+            mouse_look: false,
             session: options.session,
             first_person: options.first_person,
             playing: false,
@@ -634,6 +650,16 @@ impl WindowState {
             padded,
             _instance: instance,
         };
+        if std::env::var("RHEO_WARP_DEBUG").is_ok() {
+            eprintln!(
+                "window spawn: camera pos {:?} yaw {:.3} pitch {:.3} fov {:.2} actor {}",
+                state.scene.camera.position,
+                state.scene.camera.yaw,
+                state.scene.camera.pitch,
+                state.scene.camera.fov_deg,
+                state.actor.is_some()
+            );
+        }
         state.update_title();
         Ok(state)
     }
@@ -683,6 +709,23 @@ impl WindowState {
             self.frame_index = 0;
         }
         self.update_title();
+    }
+
+    fn density_occupied(&self, pos: [f32; 3]) -> bool {
+        let Some((dims, lo, voxel, occ)) = self.density_grid.as_ref() else {
+            return false;
+        };
+        let idx = [
+            ((pos[0] - lo[0]) / voxel).floor() as i64,
+            ((pos[1] - lo[1]) / voxel).floor() as i64,
+            ((pos[2] - lo[2]) / voxel).floor() as i64,
+        ];
+        if idx.iter().zip(dims.iter()).any(|(i, d)| *i < 0 || *i >= *d as i64) {
+            return false;
+        }
+        let k = idx[0] as usize
+            + dims[0] * (idx[1] as usize + dims[1] * idx[2] as usize);
+        occ[k] > 8.0
     }
 
     fn render(&mut self) -> Result<(), String> {
@@ -889,54 +932,22 @@ impl WindowState {
             for axis in 0..3 {
                 delta[axis] = (forward[axis] * move_forward + right[axis] * move_right) * speed;
             }
-            swept_move(
-                &mut self.scene.camera.position,
-                delta,
-                self.scene.room_min,
-                self.scene.room_max,
-                0.3,
-            );
-            if self.manifold_radius > 0.0
-                && (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]) > 0.0
-            {
-                let pos = self.scene.camera.position;
-                let mut nearest: Option<[f32; 3]> = None;
-                let mut best = f32::INFINITY;
-                for view in &self.observed.views {
-                    let d2 = (view.position[0] - pos[0]).powi(2)
-                        + (view.position[1] - pos[1]).powi(2)
-                        + (view.position[2] - pos[2]).powi(2);
-                    if d2 < best {
-                        best = d2;
-                        nearest = Some(view.position);
-                    }
+            // Density collision, axis-separated: a step into an occupied
+            // cell is refused on that axis only, so the camera slides along
+            // walls instead of flying through them (the melt users saw
+            // walking forward). Outside the grid is free void.
+            for axis in 0..3 {
+                let mut trial = self.scene.camera.position;
+                trial[axis] += delta[axis];
+                if !self.density_occupied(trial) {
+                    self.scene.camera.position = trial;
                 }
-                if let (Some(c), dist) = (nearest, best.sqrt()) {
-                    if dist > self.manifold_radius && dist > 1.0e-6 {
-                        // Slide along the manifold boundary instead of
-                        // pulling back to a fixed point: keep the tangential
-                        // part of this frame's movement so a straight walk
-                        // along a curving path follows the tube of observed
-                        // views instead of deadlocking at its wall.
-                        let radial = [
-                            (pos[0] - c[0]) / dist,
-                            (pos[1] - c[1]) / dist,
-                            (pos[2] - c[2]) / dist,
-                        ];
-                        let outward = delta[0] * radial[0]
-                            + delta[1] * radial[1]
-                            + delta[2] * radial[2];
-                        let pull = self.manifold_radius / dist;
-                        self.scene.camera.position = [
-                            c[0] + (pos[0] - c[0]) * pull
-                                + (delta[0] - radial[0] * outward),
-                            c[1] + (pos[1] - c[1]) * pull
-                                + (delta[1] - radial[1] * outward),
-                            c[2] + (pos[2] - c[2]) * pull
-                                + (delta[2] - radial[2] * outward),
-                        ];
-                    }
-                }
+            }
+            for axis in 0..3 {
+                self.scene.camera.position[axis] = self.scene.camera.position[axis].clamp(
+                    self.scene.room_min[axis] + 0.3,
+                    self.scene.room_max[axis] - 0.3,
+                );
             }
             self.scene.camera.yaw +=
                 (f32::from(self.keys.yaw_right) - f32::from(self.keys.yaw_left)) * 1.2 * dt;
@@ -1074,9 +1085,17 @@ impl WindowState {
                 let forward = cam.forward();
                 let tan_half = (0.5 * cam.fov_deg.to_radians()).tan();
                 let aspect = width as f32 / height as f32;
+                // Depth gauge: witness metres -> world units. The headless
+                // projector measures this from the field (mode bin); the
+                // window used to default to 1.0, which for a bundle whose
+                // world unit is 4.17 m means witnesses never agree at novel
+                // poses and the frame falls back to raw voxel surface -
+                // the melted walk. The bundle's own frame scale is that
+                // gauge by construction (world = frame_scale * evidence).
                 let gauge: f32 = std::env::var("RHEO_FIELD_GAUGE")
                     .ok()
                     .and_then(|value| value.parse().ok())
+                    .or(self.frame_scale)
                     .unwrap_or(1.0);
                 let mut params = [0.0f32; 84];
                 let mut put = |slot: usize, value: [f32; 4]| {
@@ -1535,13 +1554,16 @@ impl WindowState {
         if let Some(shot) = self.pend_shot.take() {
             if std::env::var("RHEO_WARP_DEBUG").is_ok() {
                 eprintln!(
-                    "shot {} camera pos {:?} yaw {:.3} pitch {:.3} keys fwd {} yawr {}",
+                    "shot {} camera pos {:?} yaw {:.3} pitch {:.3} keys fwd {} yawr {} actor {} session {}",
+
                     shot,
                     self.scene.camera.position,
                     self.scene.camera.yaw,
                     self.scene.camera.pitch,
                     self.keys.forward,
-                    self.keys.yaw_right
+                    self.keys.yaw_right,
+                    self.actor.is_some(),
+                    self.session
                 );
             }
             let slice = self.readback.slice(..);
