@@ -809,3 +809,7 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   the confident synthesis score 27.9-30.1, worse than raw-depth synthesis 23.9
   and selection 23.1. No operator/depth combination reaches 20 at 2 cm. The
   whitepaper now states the field's measured interpolation radius.
+- **demo3d after T7 (2026-12-09):** `--fixture` exit 0; 1280x720 p95 6.27 ms,
+  delta 0.44, noise 3.00; parity/base/stream/leave-return 0 px, chroma 0.
+  The tech demo is deterministic and unaffected by the plane-profile deletion
+  or the COLMAP purge. out/demo3d_fixture.png.
