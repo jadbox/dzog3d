@@ -58,10 +58,10 @@ walkthrough shows one projection frozen; an intervention shows the unity.
    instruments the renderer (dynamic generation, capsule count, BVH refit
    trigger), not the caller. Gate unchanged: a moving contact shadow on
    observed geometry, body labelled `predicted`.
-3. **The consequence sheet.** Observed pose | world at that pose | the same
-   frame with the intervention | provenance. One image that says: the corridor
-   is footage, the light and body are the field, and the engine knows which is
-   which.
+3. **The consequence sheet — DONE 2026-12-10.** source | world at that pose
+   (MAE 3.81) | world + introduced light | provenance (99.6% measured). Sheet
+   out/995, tool `scripts/consequence_sheet.py` (the same command works for any
+   bundle and pose). The body panel waits on P0.2's renderer fix.
 4. **MP4** of the intervention, `out/` with the next index.
 
 ## P1 — One aperture, four consequences (authored)
