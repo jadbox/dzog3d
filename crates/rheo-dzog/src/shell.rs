@@ -855,6 +855,11 @@ impl Shell {
         }
         // The same record the solver reads: a component with a clamped
         // sample is held by the scene, a component without one is torn free.
+        // The same record the solver reads: a component with a clamped
+        // sample is held by the scene, a component without one is torn free.
+        // The cut-rim band is emitted only for a link whose bodies are still
+        // one component (see `rim_tris_keyed_with`); a band across a separated
+        // cut stretched into a fan of slivers (the cannonball tear).
         for row in 0..self.rows - 1 {
             for column in 0..self.cols - 1 {
                 let a = row * self.cols + column;
@@ -1036,7 +1041,10 @@ impl Shell {
                 continue;
             }
             let label = connectivity.labels[link.a];
-            if label == usize::MAX {
+            if label == usize::MAX || label != connectivity.labels[link.b] {
+                // A link whose two bodies have separated is an open cut, not a
+                // thickness band. Spanning the gap with a rim quad stretched it
+                // into a fan of slivers when the ball dragged the flap away.
                 continue;
             }
             let key = connectivity.components[label]
@@ -2018,6 +2026,24 @@ mod tests {
             "the slab's ranges cover its emitted tessellation"
         );
         assert!(published <= 8192);
+    }
+
+    #[test]
+    fn a_separated_cut_is_an_open_edge_with_no_spanning_rim() {
+        let mut shell = Shell::hanging_rect(cloth(), [12, 10], [2.0, 1.6]);
+        let cols = shell.cols;
+        for link in &mut shell.links {
+            let (low, high) = (link.a.min(link.b), link.a.max(link.b));
+            if low / cols < 5 && high / cols >= 5 {
+                link.failed = true;
+            }
+        }
+        assert_eq!(shell.components().len(), 2, "the cut separates the sheet");
+        let rims = shell.rim_tris_keyed(shell.rest_normal(), shell.thickness);
+        assert!(
+            rims.is_empty(),
+            "a cut whose bodies have separated is an open edge, not a band across the gap"
+        );
     }
 
     #[test]

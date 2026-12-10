@@ -875,6 +875,10 @@ fn run_cloth(banner: bool, heavy: bool) -> Result<(), String> {
         scene.camera.position = [1.4, 2.1, 10.5];
         scene.aim([3.4, 2.2, 19.2]);
         scene.shoot_heavy();
+        if std::env::var_os("DEMO3D_CLOTH_CLOSE").is_some() {
+            scene.camera.position = [2.75, 2.7, 16.8];
+            scene.aim([2.75, 2.7, 19.2]);
+        }
     } else {
         scene.cloth_shot();
         if std::env::var_os("DEMO3D_CLOTH_CLOSE").is_some() {

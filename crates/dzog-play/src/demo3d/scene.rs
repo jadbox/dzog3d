@@ -1554,7 +1554,9 @@ impl Scene {
                     continue;
                 }
                 let label = connectivity.labels[link.a];
-                if label == usize::MAX {
+                if label == usize::MAX || label != connectivity.labels[link.b] {
+                    // The same open-cut rule as `rim_tris_keyed_with`: a band
+                    // across separated bodies stretches into slivers.
                     continue;
                 }
                 let key = connectivity.components[label]

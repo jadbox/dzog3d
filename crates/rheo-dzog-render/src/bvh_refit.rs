@@ -881,7 +881,12 @@ mod tests {
         let cols = shell.cols;
         for link in &mut shell.links {
             let (low, high) = (link.a.min(link.b), link.a.max(link.b));
-            if low / cols < 4 && high / cols >= 4 {
+            let column = low % cols;
+            // A slit, not a full cut: columns 1..8 cross the middle row, the
+            // edge columns stay intact, so the two sides remain one component
+            // and the cut keeps a rim. A fully separated cut is an open edge
+            // (rim 0).
+            if column >= 1 && column <= 8 && low / cols < 4 && high / cols >= 4 {
                 link.failed = true;
             }
         }
@@ -900,7 +905,7 @@ mod tests {
                 continue;
             }
             let label = connectivity.labels[link.a];
-            if label == usize::MAX {
+            if label == usize::MAX || label != connectivity.labels[link.b] {
                 continue;
             }
             let key = connectivity.components[label].iter().copied().min().unwrap();
