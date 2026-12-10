@@ -40,13 +40,15 @@ shift is 4.17 m in the native bundle.
    of playability is the user's.
 
 **P1 — the field's signature.**
-4. **Excitation channel** — build-time section DONE 2026-12-09:
-   `evidence/excitation` (seed schema) authored by `onefield_plate.py
-   --excitation` from the temporal MAD; player loads it onto the first view
-   and tints by strength under `RHEO_EXCITATION_VIEW` (corr 0.94 with the
-   authored residual on Diablo, out/919/920). The player-side cross-view
-   variance prototype (out/918) measures disagreement, not entities, and
-   remains as the fallback when no section exists. Ladder unchanged.
+4. **Excitation channel** — build-time section + motion classification
+   2026-12-09: `evidence/excitation` (seed schema) authored by
+   `onefield_plate.py --excitation`; classification by `excitation_classify.py`
+   (temporal MAD + chroma/lum variance + block LK signed flow): Diablo
+   monsters entity-dominant, lightning/player flicker-dominant in the player
+   tint (out/921, bundle out/922); background wash is the flow noise floor.
+   Player-side cross-view variance (out/918) remains the fallback. Ladder
+   unchanged (2 cm 6.7, 21 cm 23.1). Film-run classification needs the warped
+   stack — not done.
 5. **Provenance view** — DONE 2026-12-09 (headless/record path; window
    CPU-warp inherits it, GPU path untinted): `RHEO_PROVENANCE_VIEW` tints by
    depth-vouching - observed poses 99.9% observed, midpoint 94.0/3.6/2.4,

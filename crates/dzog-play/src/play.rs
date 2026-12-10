@@ -984,10 +984,10 @@ pub fn load_observed_field(path: &Path) -> ObservedField {
     // a rank-1 source's moving entities, authored when the plate was built.
     if let Ok(section) = read_section(&bytes, "evidence/excitation") {
         if let Ok(img) = image::load_from_memory(&section) {
-            let luma = img.to_luma8();
-            let (ew, eh) = (luma.width() as usize, luma.height() as usize);
+            let rgb = img.to_rgb8();
+            let (ew, eh) = (rgb.width() as usize, rgb.height() as usize);
             if let Some(view) = views.first_mut() {
-                view.excitation = luma.into_raw();
+                view.excitation = rgb.into_raw();
                 view.excitation_width = ew;
                 view.excitation_height = eh;
             }
@@ -2028,7 +2028,7 @@ pub(crate) fn project_field_observed(
     // = a different surface stood there in another view (a moving entity).
     let excite = std::env::var("RHEO_EXCITATION_VIEW").is_ok();
     let mut exc_map: Vec<[f32; 2]> = if excite { vec![[0.0f32; 2]; width * height] } else { Vec::new() };
-    let mut exc_sec: Vec<f32> = if excite { vec![0.0f32; width * height] } else { Vec::new() };
+    let mut exc_sec: Vec<[f32; 3]> = if excite { vec![[0.0f32; 3]; width * height] } else { Vec::new() };
     let exc_owner: Option<usize> = if excite {
         views.iter().position(|v| !v.excitation.is_empty())
     } else {
@@ -2407,12 +2407,14 @@ pub(crate) fn project_field_observed(
                                 let fy2 = (ev - y0 as f32).clamp(0.0, 1.0);
                                 let ew = ov.excitation_width;
                                 let eh = ov.excitation_height;
-                                let at = |px: usize, py: usize| {
-                                    ov.excitation[py.min(eh - 1) * ew + px.min(ew - 1)] as f32
+                                let at = |px: usize, py: usize, ch: usize| {
+                                    ov.excitation[(py.min(eh - 1) * ew + px.min(ew - 1)) * 3 + ch] as f32
                                 };
-                                let top = at(x0, y0) * (1.0 - fx2) + at(x0 + 1, y0) * fx2;
-                                let bot = at(x0, y0 + 1) * (1.0 - fx2) + at(x0 + 1, y0 + 1) * fx2;
-                                exc_sec[row + x] = (top * (1.0 - fy2) + bot * fy2) / 255.0;
+                                for ch in 0..3 {
+                                    let top = at(x0, y0, ch) * (1.0 - fx2) + at(x0 + 1, y0, ch) * fx2;
+                                    let bot = at(x0, y0 + 1, ch) * (1.0 - fx2) + at(x0 + 1, y0 + 1, ch) * fx2;
+                                    exc_sec[row + x][ch] = (top * (1.0 - fy2) + bot * fy2) / 255.0;
+                                }
                             }
                         }
                     }
@@ -3170,7 +3172,7 @@ pub(crate) fn project_field_observed(
                 at(&lums, 0.5), lp90, at(&chrs, 0.5), cp90
             );
         }
-        let sampled = exc_sec.iter().filter(|v| **v > 0.0).count();
+        let sampled = exc_sec.iter().filter(|v| v[0] > 0.0 || v[1] > 0.0).count();
         if std::env::var("RHEO_WARP_DEBUG").is_ok() {
             eprintln!("excitation: sampled {} pixels from the section", sampled);
         }
@@ -3179,8 +3181,8 @@ pub(crate) fn project_field_observed(
             let lum = 0.2126 * rgba[i] as f32 + 0.7152 * rgba[i + 1] as f32 + 0.0722 * rgba[i + 2] as f32;
             let flicker = (exc_map[k][0] / lp90).clamp(0.0, 1.0);
             let motion = (exc_map[k][1] / cp90).clamp(0.0, 1.0);
-            let (flicker, motion) = if exc_sec[k] > 0.0 {
-                (0.0, exc_sec[k].clamp(0.0, 1.0))
+            let (flicker, motion) = if exc_sec[k][0] > 0.0 || exc_sec[k][1] > 0.0 {
+                (exc_sec[k][1].clamp(0.0, 1.0), exc_sec[k][0].clamp(0.0, 1.0))
             } else {
                 (flicker, motion)
             };
