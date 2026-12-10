@@ -131,3 +131,8 @@ branches on geometry, appearance relation and provenance — never on source typ
   `rheo ingest evidence` model verb and the CLI sfm command; drop the last
   scripts (`reconstruct_video.sh`, `evidence_colmap.py`, done). Q2 RTX becomes
   a historical artefact (observational; not rebuildable).
+- **Density sweep (2026-12-09):** 30 fps/80 views -> own-pose 17.2, 4.3 cm
+  holdout 33.5; 12 fps/60 -> own-pose 32.6, holdout 40.2; 20 views/6 fps
+  remains best (6.5-8.6, 21 cm holdout 23.1). More views at small baselines
+  weaken the chain and accumulate per-view depth drift. Midpoint scores are
+  optimistic (scored against a neighbour); only held-out poses are acceptance.
