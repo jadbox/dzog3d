@@ -2716,6 +2716,64 @@ pub(crate) fn project_field_observed(
                     let bot = at(x0, y0 + 1) * (1.0 - fx) + at(x0 + 1, y0 + 1) * fx;
                     acc[channel] = top * (1.0 - fy) + bot * fy;
                 }
+                // No-warp cross-fade at the witness switch: the second-nearest
+                // view samples the *same surface point* (no depth test, no
+                // displacement), and the two are weighted by distance to that
+                // point. At 1 cm their images agree, so this is a cross-fade,
+                // not a ghost; it removes the selection jump without inventing
+                // geometry. RHEO_FADE is the control gate.
+                if std::env::var("RHEO_FADE").is_ok() && frames.len() > 1 && !synth {
+                    let other = &frames[1];
+                    let ov = &views[other.index];
+                    let off = [
+                        point[0] - ov.position[0],
+                        point[1] - ov.position[1],
+                        point[2] - ov.position[2],
+                    ];
+                    let zc = dot(off, other.forward);
+                    if zc > 0.1 {
+                        let su2 = other.cx + other.focal * dot(off, other.right) / zc;
+                        let sv2 = other.cy - other.focal * dot(off, other.up) / zc;
+                        if su2 >= 1.0
+                            && sv2 >= 1.0
+                            && su2 < ov.width as f32 - 2.0
+                            && sv2 < ov.height as f32 - 2.0
+                        {
+                            let (ru, rv) = if ov.roll.abs() < 1.0e-6 {
+                                (su2, sv2)
+                            } else {
+                                let (rs, rc) = ov.roll.sin_cos();
+                                let rx = su2 - other.cx;
+                                let ry = sv2 - other.cy;
+                                (other.cx + rc * rx - rs * ry, other.cy + rs * rx + rc * ry)
+                            };
+                            let u2 = (ru - 0.5).clamp(0.0, ov.width as f32 - 1.001);
+                            let v2 = (rv - 0.5).clamp(0.0, ov.height as f32 - 1.001);
+                            let x2 = u2.floor() as usize;
+                            let y2 = v2.floor() as usize;
+                            let fx2 = u2 - x2 as f32;
+                            let fy2 = v2 - y2 as f32;
+                            let d0 = ((point[0] - view.position[0]).powi(2)
+                                + (point[1] - view.position[1]).powi(2)
+                                + (point[2] - view.position[2]).powi(2))
+                            .sqrt();
+                            let d1 = ((point[0] - ov.position[0]).powi(2)
+                                + (point[1] - ov.position[1]).powi(2)
+                                + (point[2] - ov.position[2]).powi(2))
+                            .sqrt();
+                            let w0 = d1 / (d0 + d1).max(1.0e-6);
+                            for channel in 0..3 {
+                                let at = |px: usize, py: usize| {
+                                    ov.rgba[(py * ov.width + px) * 4 + channel] as f32
+                                };
+                                let top = at(x2, y2) * (1.0 - fx2) + at(x2 + 1, y2) * fx2;
+                                let bot = at(x2, y2 + 1) * (1.0 - fx2) + at(x2 + 1, y2 + 1) * fx2;
+                                let c1 = top * (1.0 - fy2) + bot * fy2;
+                                acc[channel] = acc[channel] * w0 + c1 * (1.0 - w0);
+                            }
+                        }
+                    }
+                }
                 weight_sum = 1.0;
                 if synth {
                     // Synthesis owns the pixel: the inverse fill is only a
