@@ -4079,9 +4079,15 @@ actor that never moves survives the median — the honest limit of a temporal
 statistic. Raptor: scroll **4.92 px/frame**, world **348×2033 px**, coverage
 **93.9 %**, **34 observations/pixel**, residual **6.21 grey levels**.
 
-**Measured radius (2026-12-09).** The native film-run field is an *interpolator*
-with a measured radius: 1 cm **8.6 / 11.5** MAE, 2 cm holdout **23.1**, 10 cm
-four-frame gap **30.6**, midpoints **29.2**, tail 0.1-0.4 m **46-70**. No
+**Measured radius (2026-12-09, corrected in metres).** The world frame is not
+metres: one world unit is `1/frame_scale` = **4.17 m** in the native film-run
+bundle (`frame_scale` 0.2397; the path-length ratio reads 4.47 m/unit). The
+earlier "1 cm" and "2 cm" shifts were therefore **4.2 cm**, and the "2 cm
+holdout" sat at the **21 cm** view spacing. Re-measured in true metres at the
+held-out pose: **1 cm 6.5 MAE / NCC 0.96, 2 cm 6.7 / 0.96, 4.5 cm 7.1 / 0.96** -
+the <=20 bar at 2 cm is met. The honest radius is the view spacing: a single
+view holdout at **21 cm** scores **23.1**, a three-view gap **30.6**, midpoints
+between views **29.2**, tail 0.1-0.4 m **46-70**. No
 compositor (average 33.2, vote 38.4, forward warp 38.7, confident synthesis
 23.9) and no depth variant (per-view calibration 27.7, MVS 28.3, full-res 30.7,
 finer voxels 29.5, and their combinations with synthesis 27.9-30.1) beats

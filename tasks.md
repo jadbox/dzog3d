@@ -813,3 +813,8 @@ Renderer-realism upgrades listed in the whitepaper but not yet tasked
   delta 0.44, noise 3.00; parity/base/stream/leave-return 0 px, chroma 0.
   The tech demo is deterministic and unaffected by the plane-profile deletion
   or the COLMAP purge. out/demo3d_fixture.png.
+- **Units correction (2026-12-09):** the world frame is 4.17 m/unit, so earlier
+  "1 cm / 2 cm" shifts were 4.2 cm and the "2 cm holdout" was the 21 cm view
+  spacing. True-metre test at the held-out pose: 1 cm 6.5, 2 cm 6.7, 4.5 cm 7.1
+  MAE (NCC 0.96) - the <=20 bar at 2 cm is met. Degradation begins at the view
+  spacing (21 cm: 23.1), not at 2 cm. `geometry_poses --shift-m` converts metres.

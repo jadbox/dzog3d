@@ -19,6 +19,9 @@ import rheo_measure as M
 BUNDLE = Path(sys.argv[1]); EV = Path(sys.argv[2]); OUT = Path(sys.argv[3])
 COUNT = int(sys.argv[sys.argv.index("--count") + 1]) if "--count" in sys.argv else 8
 SHIFT = float(sys.argv[sys.argv.index("--shift") + 1]) if "--shift" in sys.argv else 0.0
+# `--shift-m` takes metres and converts through the bundle's own frame scale,
+# so a test labelled 2 cm is actually 2 cm.
+SHIFT_M = float(sys.argv[sys.argv.index("--shift-m") + 1]) if "--shift-m" in sys.argv else 0.0
 
 frame = M.Frame.of(M.bundle_scene(BUNDLE, Path("/tmp/opencode/geometry_frame")))
 ev = json.load(open(EV))
@@ -38,7 +41,7 @@ if ev.get("intrinsics"):
 poses = []
 for cam in ev["cameras"][:COUNT]:
     world = frame.scale * (frame.rotation @ np.array(cam["center"], float) - frame.origin)
-    world[0] += SHIFT
+    world[0] += SHIFT + SHIFT_M * frame.scale
     forward = frame.rotation @ (qmat(cam["quaternion"]).T @ np.array([0.0, 0.0, 1.0]))
     forward /= max(np.linalg.norm(forward), 1e-9)
     poses.append({
@@ -48,4 +51,4 @@ for cam in ev["cameras"][:COUNT]:
         "fov_deg": fov,
     })
 OUT.write_text(json.dumps(poses, indent=1))
-print(f"wrote {OUT}: {len(poses)} geometry poses, shift {SHIFT} m")
+print(f"wrote {OUT}: {len(poses)} geometry poses, shift {SHIFT} units + {SHIFT_M} m")
