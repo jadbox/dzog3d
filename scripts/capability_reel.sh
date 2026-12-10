@@ -33,8 +33,10 @@ ffmpeg -y -v error -framerate 24 -i /tmp/opencode/cloth_tear/frame_%04d.png \
   -c:v libsvtav1 -preset 6 -crf 26 -pix_fmt yuv420p -an "$TMP/3_cloth.mp4"
 
 # 4) provenance: green = the field contributed, amber = stale, slate = base.
-ffmpeg -y -v error -loop 1 -i out/demo3d_provenance.png -t 4 \
-  -vf "scale=1920:1080,$(caption prov 'provenance: 88 percent field, 12 percent stale, mismatch 0')" \
+# The channel is read every frame while the observer pans (DEMO3D_PROVENANCE_REEL=1
+# writes /tmp/opencode/prov_reel); this is a live read, not a one-shot painting.
+ffmpeg -y -v error -stream_loop 1 -framerate 24 -i /tmp/opencode/prov_reel/overlay_%04d.png -t 4 \
+  -vf "scale=1920:1080,$(caption prov 'provenance in motion: green = field contributed (88 percent), amber = stale (12 percent), mismatch 0')" \
   -c:v libsvtav1 -preset 6 -crf 26 -pix_fmt yuv420p -an "$TMP/4_prov.mp4"
 
 # 5) the whole frame, with the budget it was rendered in.

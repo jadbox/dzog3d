@@ -5052,6 +5052,63 @@ fn run_bot() -> Result<(), String> {
         image::ColorType::Rgba8,
     )
     .map_err(|error| format!("png: {error}"))?;
+    // Provenance in motion: pan the observer over the live field and read the
+    // channel every frame. The still proves the class map; the pan proves it is
+    // a per-frame read of the one channel, not a one-shot painting.
+    if std::env::var_os("DEMO3D_PROVENANCE_REEL").is_some() {
+        let dir = std::path::Path::new("/tmp/opencode/prov_reel");
+        std::fs::create_dir_all(dir).map_err(|error| format!("prov reel dir: {error}"))?;
+        provenance_room.options.field_gain = room.options.field_gain;
+        let base_yaw = provenance_room.camera.yaw;
+        let steps = 48usize;
+        let mut last = (0usize, 0usize);
+        for step in 0..steps {
+            let phase = step as f32 / (steps - 1) as f32 - 0.5;
+            provenance_room.camera.yaw = base_yaw + phase * 0.30;
+            renderer.update_with_frame(&queue, &provenance_room, &frame.field)?;
+            let shade = render_image(&device, &queue, &mut renderer, &provenance_room, width, height)?;
+            let bits = read_provenance(&device, &queue, &renderer, width, height)?;
+            let mut view = vec![0u8; (width * height * 4) as usize];
+            let mut overlay = shade.clone();
+            let mut field = 0usize;
+            let mut stale = 0usize;
+            for (index, bit) in bits.iter().enumerate() {
+                // Class map: green = field contributed, amber = stale, slate =
+                // base only. The overlay keeps the scene legible: amber at
+                // 55 percent, green at 12 percent, base untouched.
+                let (color, alpha) = if bit[1] != 0 {
+                    stale += 1;
+                    ([255, 170, 0, 255], 0.55f32)
+                } else if bit[0] != 0 {
+                    field += 1;
+                    ([40, 200, 120, 255], 0.12f32)
+                } else {
+                    ([30, 40, 60, 255], 0.0f32)
+                };
+                view[index * 4..index * 4 + 4].copy_from_slice(&color);
+                if alpha > 0.0 {
+                    for channel in 0..3 {
+                        let base = shade[index * 4 + channel] as f32;
+                        let tint = color[channel] as f32;
+                        overlay[index * 4 + channel] = (base * (1.0 - alpha) + tint * alpha) as u8;
+                    }
+                }
+            }
+            last = (field, stale);
+            for (prefix, pixels) in [("frame", &view), ("overlay", &overlay)] {
+                let path = dir.join(format!("{prefix}_{step:04}.png"));
+                image::save_buffer(&path, pixels, width, height, image::ColorType::Rgba8)
+                    .map_err(|error| format!("prov reel png: {error}"))?;
+            }
+        }
+        provenance_room.camera.yaw = base_yaw;
+        println!(
+            "demo3d provenance reel: {steps} frames, last field {} stale {} of {}",
+            last.0,
+            last.1,
+            width * height
+        );
+    }
     if provenance_mismatch > 8 {
         // A fractional GI contribution can set the field bit while the 8-bit
         // output still rounds to the same texel. That is presentation
