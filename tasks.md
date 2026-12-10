@@ -33,9 +33,11 @@ shift is 4.17 m in the native bundle.
    the interpolated surface is worse than the selected witness between views.
    out/909 is the honest cell-boundary demo, not a corrupted clip.*
 3. **Hand-play** (user-only): walk `out/874_filmrun_native_clean.rheob` in the
-   window; the interactive gate is the last unverified row. The window now
-   reads `RHEO_CONTROL` (pose/shot/quit) like the headless path — centre,
-   +5 cm and +10 cm shots written, exit 0 (out/913).
+   window; the interactive gate is the last unverified row. Verified around
+   it: `RHEO_CONTROL` pose/shot/quit in the window (out/913) and the Keys code
+   path via scripted yaw (delta 25.26, out/920). Physical OS keys remain
+   unverified (compositor has no virtual-keyboard protocol); the judgement
+   of playability is the user's.
 
 **P1 — the field's signature.**
 4. **Excitation channel** — build-time section DONE 2026-12-09:
