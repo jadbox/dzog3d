@@ -26,11 +26,11 @@ shift is 4.17 m in the native bundle.
    (scored against a neighbour); only held-out poses are acceptance numbers.
 2. **Continuous walk MP4** through the dense field: 10–20 cm of travel, frame
    jitter measured, no jumps. The first honest free-roam clip.
-   *Recorded (out/909, 1.4 s): 1 cm steps over 0.63 m; median frame delta 0.42,
-   mean 4.37, max 36.9 at four witness switches; synth at 1 cm is worse
-   (mean 18.5) and a no-warp cross-fade (`RHEO_FADE`) lifts the mean to 10.9
-   and MAE 24.0 -> 29.5 while only cutting the max to 29.7. The seam is not a
-   pure witness switch; document, do not chase.*
+   *Diagnosed: the world's appearance is a nearest-view mosaic. A 0.5 cm push is
+   24 frames of sub-grey change and one 37-level pop where the Voronoi cell
+   changes (~5-10 cm); a cross-fade ghosts (MAE 24.0 -> 29.5). out/909 is the
+   honest cell-boundary demo, not a corrupted clip. Across-cell free-roam needs
+   synthesis or ~1 cm spacing, both negative so far.*
 3. **Hand-play** (user-only): walk `out/874_filmrun_native_clean.rheob` in the
    window; the interactive gate is the last unverified row.
 
