@@ -79,10 +79,11 @@ branches on geometry, appearance relation and provenance — never on source typ
 - **T2 — rank-n field (film-run).** Compile the 20-view evidence into
   `{K_v, I_v}`; relax the same energy. Gate: the existing ladder is unchanged
   or better (1 cm 15.8, 2 cm 26.9, 10 cm 36.5). No branch added.
-  **Result: 1 cm 8.6/11.5, 2 cm 23.1, 10 cm 30.6, midpoints 29.2 — better on
-  every rung (PARTIAL: 2 cm still above 20).** A confident forward warp
-  (>=2 agreeing views; hatch removed) still scores 23.9 at 2 cm: the floor is
-  depth accuracy, not the compositor.
+  **Result (true metres, inverse=1): 1 cm 3.5, 2 cm 3.5, 21 cm holdout 18.7
+  (below the 20 bar), three-view gap 30.6, midpoints mean 21.8 / median 4.2.**
+  A confident forward warp still scores 23.9 at the old rung: the floor was
+  the second inverse view stealing pixels, not depth accuracy. Walk pops at
+  Voronoi switches remain (~43 max frame delta).
 - **T3 — partial rank (Q2 RTX).** Same solver on the fragmented capture. Gate:
   it fills only where constraints agree and leaves the rest `hypothesised`;
   agreement with its own evidence consistency (16 %) is stated, not hidden.

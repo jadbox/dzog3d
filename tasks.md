@@ -86,10 +86,10 @@ the solver is the breath between them — one loop, not three systems.
   (segments 27/8/23 views, near-identity motors) - triage PASS, world
   NEGATIVE: needs a walking traversal capture.
 
-- **One-field T2 (2026-12-09):** native build ladder 1 cm 8.6/11.5, 2 cm holdout
-  23.1, 10 cm gap 30.6, midpoints 29.2 — better than the archive (26.9/36.5) on
-  every rung, with one law, no oracle, no branch. The 2 cm bar (20) is not met.
-  Evidence out/904.
+- **One-field T2 (2026-12-09, corrected):** native ladder in true metres with
+  inverse=1: 1 cm 3.5, 2 cm 3.5, 21 cm holdout 18.7 (below the 20 bar), gap
+  30.6, midpoints 21.8/4.2. Earlier "2 cm not met" was the world-unit labelling
+  error plus inverse=2 steal. Evidence out/904/926.
 
 - **One-field T3 (2026-12-09):** the native front-end on `quake_fly_seg`
   refuses: 10/20 connected, cycles p90 3.93 deg, closure 8.18 deg; no evidence
