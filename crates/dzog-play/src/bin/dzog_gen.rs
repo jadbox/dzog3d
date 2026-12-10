@@ -432,6 +432,36 @@ fn real_main() -> Result<(), String> {
             ],
             &repo,
         )?;
+        // The contact surface is the near face of the same support: a
+        // signed-distance fusion of the measured depth contacts, coherent
+        // from any angle and collidable. Appearance is sampled from the
+        // dense face at this surface's hit, so the two faces are one world.
+        if std::env::var_os("DZOG_NO_MESH").is_none() {
+            let mesh = work.join("mesh_section.bin");
+            run_logged(
+                &python,
+                &[
+                    repo.join("scripts/tsdf_mesh.py").to_string_lossy().into_owned(),
+                    out.to_string_lossy().into_owned(),
+                    mesh.to_string_lossy().into_owned(),
+                    "--smooth".into(),
+                    "1".into(),
+                ],
+                &repo,
+            )?;
+            run_logged(
+                &python,
+                &[
+                    repo.join("scripts/pack_section.py").to_string_lossy().into_owned(),
+                    mesh.to_string_lossy().into_owned(),
+                    "evidence/mesh".into(),
+                    out.to_string_lossy().into_owned(),
+                    out.to_string_lossy().into_owned(),
+                ],
+                &repo,
+            )?;
+            eprintln!("dzog-gen: contact surface built from the measured contacts");
+        }
         eprintln!("dzog-gen: native field built from the measured depth");
         eprintln!(
             "dzog-gen: native post-assembly ({:.1}s)",

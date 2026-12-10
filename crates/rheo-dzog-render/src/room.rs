@@ -4498,6 +4498,11 @@ pub struct RoomRenderer {
     light_params: wgpu::Buffer,
     residual_hash: u64,
     gbuffer_depth_view: Option<wgpu::TextureView>,
+    /// The observed pass's depth attachment: the rasterizer's per-pixel hit
+    /// for the fused surface. Read back so appearance can be sampled at the
+    /// same hit the geometry resolved (the dense face's law), instead of at
+    /// a 12 cm-quantized vertex colour.
+    gbuffer_depth: Option<wgpu::Texture>,
     gbuffer_size: (u32, u32),
     base_only: bool,
     trace_only: bool,
@@ -8755,6 +8760,7 @@ impl RoomRenderer {
             light_params,
             residual_hash: 0,
             gbuffer_depth_view: None,
+            gbuffer_depth: None,
             gbuffer_size: (0, 0),
             base_only: false,
             trace_only: false,
@@ -9557,6 +9563,84 @@ impl RoomRenderer {
         words[62] = if radiance { 1.0 } else { 0.0 };
         words[63] = if std::env::var_os("RHEO_PROVENANCE_VIEW").is_some() { 1.0 } else { 0.0 };
         queue.write_buffer(&self.wit_params, 0, bytemuck::cast_slice(&words));
+    }
+
+    /// The observed pass's per-pixel hit distance (world units along the
+    /// view ray), read back from the rasterizer's depth attachment. 65504 is
+    /// the miss marker, the same convention as `density_hits`. This is the
+    /// near face's answer to "where did the ray stop"; appearance samples
+    /// the dense face at that point.
+    pub fn observed_hits(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Option<(u32, u32, Vec<f32>)> {
+        let depth = self.gbuffer_depth.as_ref()?;
+        let (width, height) = self.gbuffer_size;
+        if width == 0 || height == 0 {
+            return None;
+        }
+        let unpadded = width * 4;
+        let padded = unpadded.div_ceil(256) * 256;
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog observed depth readback"),
+            size: u64::from(padded * height),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("dzog observed depth copy"),
+        });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: depth,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::DepthOnly,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &staging,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        );
+        queue.submit(Some(encoder.finish()));
+        let slice = staging.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        device.poll(wgpu::PollType::wait_indefinitely()).ok()?;
+        rx.recv().ok()?.ok()?;
+        let mapped = slice.get_mapped_range().ok()?;
+        // Depth32Float from the pass's own projection: near 0.05, far 100.
+        let (near, far) = (0.05f32, 100.0f32);
+        let mut hits = Vec::with_capacity((width * height) as usize);
+        for row in 0..height as usize {
+            let base = row * padded as usize;
+            for col in 0..width as usize {
+                let d = f32::from_le_bytes([
+                    mapped[base + col * 4],
+                    mapped[base + col * 4 + 1],
+                    mapped[base + col * 4 + 2],
+                    mapped[base + col * 4 + 3],
+                ]);
+                // depth == 0 (or >= 1) is a cleared pixel: no surface.
+                let view_z = if d > 0.0 && d < 1.0 {
+                    2.0 * near * far / ((far + near) - d * (far - near))
+                } else {
+                    f32::INFINITY
+                };
+                hits.push(view_z);
+            }
+        }
+        drop(mapped);
+        staging.unmap();
+        Some((width, height, hits))
     }
 
     /// Present observed radiance as-is: skip exposure, glare and the filmic
@@ -12823,7 +12907,9 @@ impl RoomRenderer {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Depth32Float,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
         let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
@@ -12853,6 +12939,7 @@ impl RoomRenderer {
         });
         self.gbuffer_views = vec![view];
         self.gbuffer_depth_view = Some(depth_view);
+        self.gbuffer_depth = Some(depth);
         self.gbuffer_bind = Some(bind);
         self.gbuffer_size = (width, height);
         Ok(())

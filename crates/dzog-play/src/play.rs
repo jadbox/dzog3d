@@ -9229,21 +9229,48 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         // views. This is the appearance law (surface from the field, light from
         // the source views), not a point splat. RHEO_WARP_SPLAT=1 restores the
         // old carrier for A/B measurement only.
-        if renderer.density_active()
-            && !observed_views.is_empty()
-            && std::env::var("RHEO_WARP_SPLAT").is_err()
-        {
-            if let Some((hit_w, hit_h, raw_hits)) = renderer.density_hits(&device, &queue) {
+        // Appearance belongs to the dense face. The near face (the fused
+        // surface) answers "where did the ray stop" — its rasterized depth is
+        // that answer — and the projector law samples the per-pixel depth
+        // fields there, with its miss search. Shading the mesh's own
+        // 12 cm-quantized colour instead measured 43.9 MAE at a midpoint
+        // against 3.0 for this law (out/979), and six field ablations left
+        // 43.90 unchanged, so the gap was the surface's quantization, not a
+        // pass. RHEO_NO_DENSE_APPEARANCE restores the mesh shading for A/B.
+        let dense_hits = if std::env::var_os("RHEO_NO_DENSE_APPEARANCE").is_some() {
+            None
+        } else if renderer.density_active() {
+            renderer.density_hits(&device, &queue)
+        } else if mesh_geometry.is_some() {
+            renderer.observed_hits(&device, &queue)
+        } else {
+            None
+        };
+        let hits_from_mesh = !renderer.density_active() && mesh_geometry.is_some();
+        if !observed_views.is_empty() && std::env::var("RHEO_WARP_SPLAT").is_err() {
+            if let Some((hit_w, hit_h, raw_hits)) = dense_hits {
                 let centre = (ssaa / 2) as usize;
+                let cam = &scene.camera;
+                let tan_half = (0.5 * cam.fov_deg.to_radians()).tan();
+                let aspect = options.width as f32 / options.height.max(1) as f32;
                 let mut hits = Vec::with_capacity((options.width * options.height) as usize);
                 for y in 0..options.height as usize {
                     let row = (y * ssaa as usize + centre).min(hit_h as usize - 1);
+                    let gy = (1.0 - 2.0 * (y as f32 + 0.5) / options.height as f32) * tan_half;
                     for x in 0..options.width as usize {
                         let column = (x * ssaa as usize + centre).min(hit_w as usize - 1);
-                        hits.push(raw_hits[row * hit_w as usize + column]);
+                        let mut t = raw_hits[row * hit_w as usize + column];
+                        if hits_from_mesh && t.is_finite() {
+                            // The depth attachment stores view-space z; the
+                            // projector wants distance along the unit ray.
+                            let gx = (2.0 * (x as f32 + 0.5) / options.width as f32 - 1.0)
+                                * tan_half
+                                * aspect;
+                            t *= (1.0 + gx * gx + gy * gy).sqrt();
+                        }
+                        hits.push(t);
                     }
                 }
-                let cam = &scene.camera;
                 let covered = project_field_observed(
                     &mut rgba,
                     options.width as usize,
