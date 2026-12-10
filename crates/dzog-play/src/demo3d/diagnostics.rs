@@ -4919,7 +4919,7 @@ pub fn run_moment() -> Result<(), String> {
     let mut renderer = if std::env::var("SPARSE").is_ok() {
         new_renderer(&device, &queue, wall_dims, [8, 8, 8], [8, 8, 8], [8, 8, 8])?
     } else {
-        rheo_dzog_render::room::RoomRenderer::new(
+        rheo_dzog_render::room::RoomRenderer::new_reference(
             &device,
             &queue,
             wgpu::TextureFormat::Rgba8UnormSrgb,
@@ -5397,7 +5397,7 @@ pub fn run_color_bleed() -> Result<(), String> {
         };
 
     let (device, queue) = headless_device()?;
-    let mut renderer = rheo_dzog_render::room::RoomRenderer::new(
+    let mut renderer = rheo_dzog_render::room::RoomRenderer::new_reference(
         &device,
         &queue,
         wgpu::TextureFormat::Rgba8UnormSrgb,
@@ -5622,7 +5622,7 @@ pub fn run_two_sided() -> Result<(), String> {
     room.capsules.clear();
 
     let (device, queue) = headless_device()?;
-    let mut renderer = rheo_dzog_render::room::RoomRenderer::new(
+    let mut renderer = rheo_dzog_render::room::RoomRenderer::new_reference(
         &device,
         &queue,
         wgpu::TextureFormat::Rgba8UnormSrgb,
