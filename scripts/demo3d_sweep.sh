@@ -48,9 +48,10 @@ export BIN LIMIT LOG
 
 # Timing-sensitive probes run alone: their gates read a p95 or a settle time,
 # and a concurrent probe on the same GPU inflates both (measured at jobs=3:
-# fixture p95 6.27 -> 10.47 ms, debris did not settle). Correctness probes are
-# independent processes and parallelise cleanly.
-SERIAL=(--fixture --bench --budget --wear --debris --support)
+# fixture p95 6.27 -> 10.47 ms, debris did not settle; material p95 11.56 ->
+# 17.50 ms). Correctness probes are independent processes and parallelise
+# cleanly.
+SERIAL=(--fixture --bench --budget --wear --debris --support --material)
 PARALLEL=()
 for mode in "${MODES[@]}"; do
   skip=0

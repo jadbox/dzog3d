@@ -555,10 +555,39 @@ pub fn run_material() -> Result<(), String> {
     let (mut glass_room_off, glass_frame_off) = glass_scene.prepare_room()?;
     if std::env::var_os("DZOG_PHASE").is_some() {
         eprintln!("glass: room spheres {}", glass_room_off.spheres.len());
+        if let Some(observed) = glass_room_off.observed.as_ref() {
+            for (index, material) in observed.synthetic.iter().enumerate() {
+                if material.transmission > 0.9 {
+                    eprintln!(
+                        "glass: synthetic {index} kind {} base {:?} ior {:.3} dispersion {:.4} rough {:.3}",
+                        material.kind, material.base, material.ior, material.dispersion, material.roughness
+                    );
+                }
+            }
+        }
     }
     let glass_off = render(&mut renderer, &mut glass_room_off, &glass_frame_off, "glass_0.00")?;
     glass_scene.spheres[sphere].material.dispersion = 0.04;
-    let (mut glass_room_on, glass_frame_on) = glass_scene.prepare_room()?;
+    let (mut glass_room_on, mut glass_frame_on) = glass_scene.prepare_room()?;
+    // The frame's material section is the authority the renderer uploads on
+    // every update (same lesson as the cloth). The scene's sphere is projected
+    // into it at prepare time; mutate the projected record directly so the
+    // measurement names the table it drives.
+    let frame_glass = glass_frame_on
+        .field
+        .materials
+        .iter()
+        .position(|material| {
+            material.kind == 5 && (material.base[0] - 0.9).abs() < 0.01 && (material.ior - 1.5).abs() < 0.01
+        })
+        .ok_or_else(|| "frame glass slot missing".to_string())?;
+    if std::env::var_os("DZOG_PHASE").is_some() {
+        eprintln!(
+            "glass: frame slot {frame_glass} dispersion before {:.4}",
+            glass_frame_on.field.materials[frame_glass].dispersion
+        );
+    }
+    glass_frame_on.field.materials[frame_glass].dispersion = 0.04;
     let glass_on = render(&mut renderer, &mut glass_room_on, &glass_frame_on, "glass_0.04")?;
     let mut dispersion_px = 0usize;
     let mut dispersion_peak = 0i32;
@@ -1887,7 +1916,7 @@ pub fn run_holon() -> Result<(), String> {
     let target = [-6.0, 1.8, 19.96];
     scene.camera.position = [-6.0, 1.6, 15.5];
     scene.aim(target);
-    let (room, frame) = scene.prepare_room()?;
+    let (mut room, frame) = scene.prepare_room()?;
     let (device, queue) = headless_device()?;
     let (width, height) = (1280u32, 720u32);
     let mut renderer = new_renderer(
@@ -1920,15 +1949,40 @@ pub fn run_holon() -> Result<(), String> {
     let wall = HolonPlane::new([0.0, 0.0, 1.0], 0.0, 1.0, 0.0).ok_or("holon wall plane")?;
     let wall_region = HolonRegion::from_planes(&[wall], 0, Origin::Observed)?;
     complex.insert([at[0] as i32, at[1] as i32, at[2] as i32], wall_region)?;
+    // Two paths, in this order, because they own different fields:
+    //   update_with_frame publishes the pack's *tables* (and zeroes the direct
+    //   DDA count - the observed BVH is the direct authority), which is what
+    //   re-solves GI; upload_holons then restores the direct count so the
+    //   boundary blocks a ray. Doing only the second restored GI never; doing
+    //   only the first blocked nothing (measured 0 px).
+    room.options.holon_pack = Some(std::sync::Arc::new(complex.pack()));
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
     let counts = renderer.upload_holons(&queue, &complex.pack())?;
-    let wall_image = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    let mut wall_image = Vec::new();
+    for _ in 0..8 {
+        wall_image = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    }
 
-    let cut = HolonPlane::new([0.0, 0.0, 1.0], 0.0, 1.0, 1.0).ok_or("holon cut plane")?;
-    let cut_region = HolonRegion::from_planes(&[cut], 0, Origin::Observed)?;
-    complex.insert([at[0] as i32, at[1] as i32, at[2] as i32], cut_region)?;
-    let _ = renderer.upload_holons(&queue, &complex.pack())?;
-    // Exactly one submitted frame after the cut: no extra warm-up.
-    let cut_image = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    // A cut *removes* the region. Replacing it with a transparent plane kept
+    // the region in the pack (count 1) and changed only 1641 px: the support
+    // projection and the sealed GI projection key on the region's presence,
+    // not on one plane's transmission. Clearing the cell is the cut the shell
+    // path already uses (`clear_shell_component`).
+    let mut cut_complex = HolonComplex::new(HolonSupport::new(dims, min, cell)?);
+    if std::env::var_os("DZOG_PHASE").is_some() {
+        let pack = cut_complex.pack();
+        eprintln!(
+            "holon cut: regions {} planes {}",
+            pack.region_count, pack.plane_count
+        );
+    }
+    room.options.holon_pack = Some(std::sync::Arc::new(cut_complex.pack()));
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    let _ = renderer.upload_holons(&queue, &cut_complex.pack())?;
+    let mut cut_image = Vec::new();
+    for _ in 0..8 {
+        cut_image = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    }
 
     let difference = |a: &[u8], b: &[u8]| -> (usize, u8) {
         let mut count = 0usize;
