@@ -4995,7 +4995,11 @@ pub fn run_moment() -> Result<(), String> {
 
 pub fn run_film() -> Result<(), String> {
     let mut scene = Scene::new()?;
-    scene.bot_shoot()?;
+    // The reel fires on camera: a heavy soliton at t=0.6 s, arrows at 1.6 s,
+    // while the camera is still in the range. Matter from the field is the
+    // claim, so the film must show it happen, not arrive after it happened.
+    let mut fired_heavy = false;
+    let mut fired_arrows = false;
     let (device, queue) = headless_device()?;
     let mut renderer = new_renderer(
         &device,
@@ -5005,23 +5009,46 @@ pub fn run_film() -> Result<(), String> {
         SCATTER_DIMS,
         LOCAL_SCATTER_DIMS,
     )?;
-    let width = 1280u32;
-    let height = 720u32;
+    // The reel renders at the resolution the engine claims (1080p); it used
+    // to compose at 720p while the report said 1080p.
+    let width = 1920u32;
+    let height = 1080u32;
     let dir = "/tmp/opencode/demo3d_outdoor_frames";
     let _ = std::fs::remove_dir_all(dir);
     std::fs::create_dir_all(dir).map_err(|error| format!("frames dir: {error}"))?;
     let frames = 288u32;
     let mut near_frames = 0u32;
     for index in 0..frames {
-        let t = index as f32 / (frames - 1) as f32 * 12.0;
+        let t = index as f32 / (frames - 1) as f32 * 13.0;
+        if !fired_heavy && t >= 0.6 {
+            scene.shoot_heavy();
+            fired_heavy = true;
+        }
+        if !fired_arrows && t >= 1.6 {
+            scene.shoot();
+            fired_arrows = true;
+        }
+        // One fixed clock (1/120 s): a 24 fps film advances five sub-steps.
+        for _ in 0..5 {
+            scene.step(1.0 / 120.0)?;
+        }
         let position = film_camera(t);
         if position[2] <= 280.0 {
             near_frames += 1;
         }
+        // At altitude a level camera shows only the horizon: the film's last
+        // third was a flat green band (frames 192-287). Look at the terrain as
+        // the camera climbs, so the flyover shows the height form it is
+        // travelling over. In the room the camera stays level.
+        let pitch = if position[2] < 30.0 {
+            0.01
+        } else {
+            -(position[1] / 55.0).atan()
+        };
         scene.camera = RoomCamera {
             position,
             yaw: 0.0,
-            pitch: 0.01,
+            pitch,
             fov_deg: 74.0,
         };
         let (room, frame) = scene.prepare_room()?;
@@ -5717,13 +5744,19 @@ fn whole_mae(pixels: &[u8], reference: &[u8]) -> (f64, usize) {
 }
 
 fn film_camera(t: f32) -> [f32; 3] {
+    // A loop, not a departure: the range, out through the doorway, a climb
+    // over the terrain the portal opens onto, then back through the same
+    // aperture. The old path flew to 4 km and spent its last third on a
+    // featureless horizon (frames 192-287 were a flat green band).
     let keys = [
         (0.0f32, [0.0f32, 1.7, 2.0]),
         (2.0, [6.2, 1.7, 14.0]),
-        (3.5, [6.0, 1.7, 22.8]),
-        (5.0, [6.0, 6.0, 60.0]),
-        (8.0, [6.0, 25.0, 1000.0]),
-        (12.0, [6.0, 40.0, 3900.0]),
+        (3.2, [6.0, 1.7, 22.8]),
+        (5.0, [6.0, 5.0, 46.0]),
+        (7.5, [6.0, 9.0, 70.0]),
+        (9.5, [6.0, 4.0, 40.0]),
+        (11.0, [6.0, 1.7, 20.0]),
+        (13.0, [2.0, 1.7, 4.0]),
     ];
     for pair in keys.windows(2) {
         let (t0, p0) = pair[0];

@@ -349,7 +349,13 @@ fn read_rgba8uint(
     width: u32,
     height: u32,
 ) -> Result<Vec<[u8; 4]>, String> {
-    let padded = (width * 4).div_ceil(256) * 256;
+    // The provenance target is Rgba32Uint: four u32 per pixel, 16 bytes.
+    // Reading it as 4 bytes per pixel made the row smaller than the texture's
+    // own row and wgpu rejected the copy ("bytes per row is less than ..."),
+    // which killed `demo3d --film` at the first provenance read.
+    const PROV_BYTES_PER_PIXEL: u32 = 16;
+    let row_bytes = width * PROV_BYTES_PER_PIXEL;
+    let padded = row_bytes.div_ceil(256) * 256;
     let readback = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some(label),
         size: u64::from(padded * height),
@@ -392,11 +398,12 @@ fn read_rgba8uint(
     let mut bits = Vec::with_capacity((width * height) as usize);
     for row in 0..height as usize {
         let start = row * padded as usize;
-        for pixel in mapped[start..start + (width * 4) as usize]
-            .as_chunks::<4>()
-            .0
-        {
-            bits.push([pixel[0], pixel[1], pixel[2], pixel[3]]);
+        for pixel in mapped[start..start + row_bytes as usize].as_chunks::<16>().0 {
+            // Each channel is a small integer; the low byte carries it.
+            let at = |o: usize| {
+                u32::from_le_bytes([pixel[o], pixel[o + 1], pixel[o + 2], pixel[o + 3]]) as u8
+            };
+            bits.push([at(0), at(4), at(8), at(12)]);
         }
     }
     drop(mapped);
