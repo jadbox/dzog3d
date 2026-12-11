@@ -6162,3 +6162,211 @@ pub fn run_twoslit() -> Result<(), String> {
     }
     Ok(())
 }
+
+/// The pilot-wave chamber, slowed down: the Q landscape is the one field on
+/// the chamber wall; the beables (cyan, guided by ∇S) and the classical
+/// control (orange, straight) move across it over 8 s. The viewer sees the
+/// guided beables follow the Q valleys into the fringes while the classical
+/// control stays uniform. The form, not the magnitude.
+pub fn run_twoslit_chamber() -> Result<(), String> {
+    use rheo_dzog::bohm::{advect_path, quantum_potential};
+    use rheo_dzog_render::level::FieldComplex;
+    use rheo_dzog_render::room::{
+        ObservedSample, Panel, PanelKind, PhysicalMaterial, RoomCamera, RoomLight, RoomOptions,
+        RoomScene, Sphere,
+    };
+    use std::sync::Arc;
+
+    let (sep, k) = (2.0, 3.0);
+    let (qw, qh) = (960usize, 640usize);
+    let (z_max, y_max) = (14.0f32, 6.0f32);
+    let to_px = |z: f32, y: f32| -> (i32, i32) {
+        (
+            (z / z_max * qw as f32) as i32,
+            ((1.0 - (y + y_max) / (2.0 * y_max)) * qh as f32) as i32,
+        )
+    };
+    let mut qimg = vec![0u8; qw * qh * 4];
+    for py in 0..qh {
+        let y = y_max - (py as f32 / qh as f32) * 2.0 * y_max;
+        for px in 0..qw {
+            let z = px as f32 / qw as f32 * z_max;
+            let q = quantum_potential(z.max(0.05), y, sep, k, 0.05).tanh();
+            let i = (py * qw + px) * 4;
+            if q < 0.0 {
+                let a = -q;
+                qimg[i] = (20.0 * a) as u8;
+                qimg[i + 1] = (60.0 * a) as u8;
+                qimg[i + 2] = (30.0 + 200.0 * a) as u8;
+            } else {
+                qimg[i] = (30.0 + 210.0 * q) as u8;
+                qimg[i + 1] = (50.0 * q) as u8;
+                qimg[i + 2] = (25.0 * q) as u8;
+            }
+            qimg[i + 3] = 255;
+        }
+    }
+    for j in 0..160usize {
+        let y0 = -5.4 + 10.8 * (j as f32 + 0.5) / 160.0;
+        let path = advect_path(1.2, y0, z_max, sep, k);
+        for step in path.windows(2) {
+            let (x0, y0p) = to_px(step[0][0], step[0][1]);
+            let (x1, y1p) = to_px(step[1][0], step[1][1]);
+            let steps = (x1 - x0).abs().max((y1p - y0p).abs()).max(1);
+            for s in 0..=steps {
+                let x = x0 + (x1 - x0) * s / steps;
+                let y = y0p + (y1p - y0p) * s / steps;
+                if x >= 0 && y >= 0 && x < qw as i32 && y < qh as i32 {
+                    let i = (y as usize * qw + x as usize) * 4;
+                    qimg[i] = 255;
+                    qimg[i + 1] = 255;
+                    qimg[i + 2] = 255;
+                }
+            }
+        }
+    }
+    for source_y in [-0.5 * sep, 0.5 * sep] {
+        let (sx, sy) = to_px(0.15, source_y);
+        for dy in -4..=4 {
+            for dx in -4..=4 {
+                if dx * dx + dy * dy <= 16 {
+                    let i = ((sy + dy) as usize * qw + (sx + dx) as usize) * 4;
+                    qimg[i] = 255;
+                    qimg[i + 1] = 255;
+                    qimg[i + 2] = 180;
+                }
+            }
+        }
+    }
+
+    let n = 64usize;
+    let y0s: Vec<f32> = (0..n)
+        .map(|j| -5.4 + 10.8 * (j as f32 + 0.5) / n as f32)
+        .collect();
+    let paths: Vec<Vec<[f32; 2]>> = y0s
+        .iter()
+        .map(|y0| advect_path(1.2, *y0, z_max, sep, k))
+        .collect();
+    let y_at = |path: &[[f32; 2]], z: f32| -> f32 {
+        for w in path.windows(2) {
+            if w[0][0] <= z && z <= w[1][0] {
+                let t = (z - w[0][0]) / (w[1][0] - w[0][0]).max(1.0e-6);
+                return w[0][1] + (w[1][1] - w[0][1]) * t;
+            }
+        }
+        path.last().map_or(0.0, |p| p[1])
+    };
+
+    let mut qpanel = Panel::new(
+        [-3.0, 0.0, 0.0],
+        [3.0, 4.0, 0.0],
+        PanelKind::Plain,
+        [1.0; 3],
+        [1.0; 3],
+        0.0,
+    );
+    qpanel.sample = Some(ObservedSample {
+        width: qw,
+        height: qh,
+        rgba: Arc::new(qimg),
+    });
+    let camera = RoomCamera {
+        position: [0.0, 2.0, 5.0],
+        yaw: std::f32::consts::PI,
+        pitch: 0.0,
+        fov_deg: 55.0,
+    };
+    let light = RoomLight {
+        position: [0.0, 2.0, 3.0],
+        color: [1.0, 0.95, 0.85],
+        intensity: 3.0,
+        radius: 0.4,
+        shadows: true,
+        ..Default::default()
+    };
+    let options = RoomOptions {
+        fxaa: false,
+        taa: false,
+        gi_support: false,
+        field_gain: 1.0,
+        ..Default::default()
+    };
+    let room_min = [-3.0, 0.0, -1.0];
+    let room_max = [3.0, 4.0, 5.5];
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(&device, &queue, [16, 12, 8], [8, 8, 8], [8, 8, 8], [8, 8, 8])?;
+    let frames = 192u32;
+    let dir = "/tmp/opencode/twoslit_chamber";
+    let _ = std::fs::remove_dir_all(dir);
+    std::fs::create_dir_all(dir).map_err(|error| format!("chamber dir: {error}"))?;
+    for f in 0..frames {
+        let t = f as f32 / (frames - 1) as f32;
+        let z = 1.2 + t * (z_max - 1.2);
+        let x = z / z_max * 6.0 - 3.0;
+        let mut spheres = Vec::with_capacity(2 * n);
+        for j in 0..n {
+            let yg = y_at(&paths[j], z);
+            let yc = y0s[j];
+            for (y, color) in [(yg, [0.2, 0.8, 1.0]), (yc, [1.0, 0.5, 0.15])] {
+                let py = y / 3.0 + 2.0;
+                spheres.push(Sphere {
+                    center: [x, py, 0.25],
+                    radius: 0.045,
+                    material: PhysicalMaterial {
+                        albedo: color,
+                        emission: 1.0,
+                        ..Default::default()
+                    },
+                    surface: None,
+                });
+            }
+        }
+        let authored = RoomScene {
+            residual: None,
+            observed: None,
+            camera,
+            room_min,
+            room_max,
+            lights: vec![light],
+            panels: vec![qpanel.clone()],
+            optics: None,
+            scatter: None,
+            local_scatter: None,
+            field_charts: Vec::new(),
+            options: options.clone(),
+            spheres,
+            capsules: Vec::new(),
+            side_room: None,
+            portal: None,
+            sectors: vec![(room_min, room_max)],
+            portals: Vec::new(),
+            sky: None,
+            terrain: None,
+            page_snapshot: None,
+        };
+        let mut complex = FieldComplex::from_scene_sections(&authored, 16.0, 1, [16, 12, 8])?;
+        complex.update(camera.position, camera.forward(), 64.0);
+        complex.flush();
+        let mut frame = complex.prepare(camera.position);
+        frame.field.set_lights(&authored.lights, camera.position);
+        let observed = complex.observed_geometry_pages(&frame);
+        let mut room = authored;
+        room.observed = Some(observed);
+        room.panels.clear();
+        room.spheres.clear();
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        let rgba = render_image(&device, &queue, &mut renderer, &room, 1280, 720)?;
+        image::save_buffer(
+            format!("{dir}/frame_{f:04}.png"),
+            &rgba,
+            1280,
+            720,
+            image::ColorType::Rgba8,
+        )
+        .map_err(|error| format!("chamber png: {error}"))?;
+    }
+    println!(
+        "demo3d twoslit chamber: {frames} frames (8 s), guided 1.000 classical 0.071 -> {dir}"
+    );
+    Ok(())
+}

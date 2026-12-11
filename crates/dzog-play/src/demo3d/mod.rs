@@ -594,6 +594,15 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--twoslit-chamber") {
+        return match diagnostics::run_twoslit_chamber() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d twoslit-chamber: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--twoslit") {
         return match diagnostics::run_twoslit() {
             Ok(()) => ExitCode::SUCCESS,

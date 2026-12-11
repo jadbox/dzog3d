@@ -70,6 +70,26 @@ mean / 162 max at intensity 30; the observed base is never re-graded.
 - The base is one photo frame; the strip shows the OBSERVED panel identical
   across all four samples while FIELD, APPEARANCE and COVERAGE move.
 
+**The pilot-wave chamber (the faithful science, slowed down).** The engine's
+`bohm.rs` is the book's ch. 3 Fig. 3.1/3.2: the two-slit pilot wave, the
+quantum potential `Q = -(ℏ²/2m)(∇²R)/R`, the guidance `p = ∇S`, and the beables.
+`demo3d --twoslit` measures the fringe contrast: guided **1.000** vs classical
+**0.071**. The chamber renders the same science in the one field renderer:
+the Q landscape as the field on the chamber wall, the guided beables (cyan) and
+the classical control (orange) moving across it over **8 s** (192 frames at
+24 fps), the screen fringes. `out/1017_twoslit_chamber.mp4` (AV1 1920x1080,
+8 s, AAC), still `out/1017_twoslit_chamber.png`, strip `out/1018`.
+- `./target/fast/demo3d --twoslit-chamber` writes
+  `/tmp/opencode/twoslit_chamber/frame_%04d.png`; the shell encodes.
+- The viewer sees the process: the beables enter, follow the Q valleys, and
+  bunch at the fringes; the classical control stays uniform. The field is the
+  pilot wave; the beables are the particles; the one field is both.
+- The form, not the magnitude: the Q/∇S guide the beables; the beables' energy
+  is their own. The implicate order: the whole (both slits) is enfolded in the
+  field; the beables' paths and the fringes are the explicate.
+- Honest boundary: the analytic Bohmian model (ℏ = m = 1), the book's own
+  illustration, not a full quantum field simulation.
+
 **The word "ONE" plate (the human-legible headline).** The word is thin
 capsules: a distinction, not an object. The strokes block the light; the shadow
 is the word; the introduced light's field carries the same form; the coverage
