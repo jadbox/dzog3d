@@ -366,6 +366,9 @@ pub struct FieldProjections {
     /// The one velocity field. Empty is still air; every shell projection
     /// samples it through `Shell::step_with_flow`.
     pub flow: VelocityField,
+    /// The one pilot phase field, when the scene supplies it. Projectile
+    /// guidance is read from this section on every clock tick.
+    pub pilot: Option<crate::pilot::TwoSlitPilot>,
     pub projections: Vec<Projection>,
     /// Solver cost history for the shell projections: sweeps per step and the
     /// residual left. Diagnostics are not state; they never feed the solve.
@@ -423,9 +426,17 @@ impl FieldProjections {
             clock,
             gravity,
             flow: VelocityField::default(),
+            pilot: None,
             projections: Vec::new(),
             solver: SolverStats::default(),
         }
+    }
+
+    /// Install the one pilot phase field for the projectile projections. The
+    /// field carries form only; each projectile keeps its own velocity/energy.
+    pub fn set_pilot(&mut self, pilot: Option<crate::pilot::TwoSlitPilot>) -> &mut Self {
+        self.pilot = pilot;
+        self
     }
 
     /// Install the one velocity field every shell samples. Empty clears it.
@@ -465,6 +476,13 @@ impl FieldProjections {
         let support = &self.support;
         let gravity = self.gravity;
         let flow = &self.flow;
+        if let Some(pilot) = self.pilot {
+            for projection in &mut self.projections {
+                if let Projection::Projectile(section) = projection {
+                    crate::pilot::guide_projectile(section, &pilot)?;
+                }
+            }
+        }
         for projection in &mut self.projections {
             match projection {
                 Projection::Bulk { bodies, grid } => {
@@ -820,6 +838,24 @@ mod tests {
         let index = (6 * 32 + 5) * 32 + 4;
         assert!(support.cells[index].is_aperture());
         assert!((support.cells[index].transmission() - 0.5).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn a_projectile_reads_the_projection_sets_pilot_field() {
+        use crate::pilot::{PilotField, TwoSlitPilot};
+        let mut projections = all_three();
+        let pilot = TwoSlitPilot::default();
+        projections.set_pilot(Some(pilot));
+        let before = match &projections.projections[2] {
+            Projection::Projectile(section) => section.position,
+            _ => panic!("third projection is not the projectile"),
+        };
+        projections.step().expect("pilot step");
+        let after = match &projections.projections[2] {
+            Projection::Projectile(section) => section.guidance,
+            _ => panic!("third projection is not the projectile"),
+        };
+        assert_eq!(after, pilot.guidance(before));
     }
 
     fn projectile() -> crate::projectile::ProjectileSection {
