@@ -38,6 +38,7 @@ W = arg("--width", 960, int)
 H = arg("--height", 540, int)
 GAIN = arg("--gain", 2.0, float)
 SMOOTH = arg("--smooth", 3, int)
+TIMEOUT = arg("--timeout", 600.0, float)
 THRESHOLD = arg("--threshold", 2.0, float)
 REPO = Path(__file__).resolve().parent.parent
 PLAY = str(REPO / "target/fast/rheo-play")
@@ -56,13 +57,16 @@ def run(tag, extra, frames=None):
     env = dict(os.environ)
     env["RHEO_NO_OVERLAY"] = "1"
     env.update(extra)
-    r = subprocess.run(
-        [PLAY, "--bundle", BUNDLE, "--play", "--poses", hold,
-         "--frames", str(frames if frames is not None else FRAMES),
-         "--width", str(W), "--height", str(H),
-         "--record", str(d)],
-        env=env, capture_output=True, text=True,
-    )
+    try:
+        r = subprocess.run(
+            [PLAY, "--bundle", BUNDLE, "--play", "--poses", hold,
+             "--frames", str(frames if frames is not None else FRAMES),
+             "--width", str(W), "--height", str(H),
+             "--record", str(d)],
+            env=env, capture_output=True, text=True, timeout=TIMEOUT,
+        )
+    except subprocess.TimeoutExpired:
+        raise SystemExit(f"{tag}: timeout after {TIMEOUT:.0f}s")
     if r.returncode != 0:
         raise SystemExit(f"{tag}: {r.stderr[-500:]}")
     return d

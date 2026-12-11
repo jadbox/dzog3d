@@ -35,9 +35,13 @@ def run(tag, extra):
     d = Path(f"/tmp/opencode/intervention_{tag}")
     subprocess.run(["rm", "-rf", d]); d.mkdir(parents=True)
     env = dict(os.environ); env["RHEO_NO_OVERLAY"] = "1"; env.update(extra)
-    r = subprocess.run([PLAY, "--bundle", BUNDLE, "--play", "--poses", hold,
-                        "--frames", str(FRAMES), "--width", str(W), "--height", str(H),
-                        "--record", str(d)], env=env, capture_output=True, text=True)
+    try:
+        r = subprocess.run([PLAY, "--bundle", BUNDLE, "--play", "--poses", hold,
+                            "--frames", str(FRAMES), "--width", str(W), "--height", str(H),
+                            "--record", str(d)], env=env, capture_output=True, text=True,
+                           timeout=600.0)
+    except subprocess.TimeoutExpired:
+        raise SystemExit(f"{tag}: timeout after 600s")
     if r.returncode != 0:
         raise SystemExit(f"{tag}: {r.stderr[-400:]}")
     return d
