@@ -1,38 +1,55 @@
 #!/usr/bin/env bash
-# The plate demo: one observed frame as observed + field = appearance.
+# The plate demo: one frame as `base + field = appearance`.
 #
-# This is the renderer's true join: the dense-face footage is the observed base
-# (never re-graded), an introduced light the footage never had is the field, and
-# the plate shows base | field | join | coverage. The law is the measured
-# intervention (`out/992`, `out/993`).
+# Two modes, same composition:
+#   ./scripts/plate.sh                 observed footage + introduced light
+#                                      (out/1006_plate.mp4; the captured proof)
+#   CONTROLLED=1 ./scripts/plate.sh    controlled neutral room + introduced light
+#                                      (out/1008_plate_controlled.mp4; the clean
+#                                       teaching plate; the base is a rendered
+#                                       frame, not captured footage)
 #
-# usage: scripts/plate.sh
-# env:   FRAMES=96 WIDTH=960 HEIGHT=540 BUNDLE=... POSE=...
-#        LIGHT=x0,y0,z0,x1,y1,z1 INTENSITY=30 GAIN=2 THRESHOLD=16 SMOOTH=3
-#        OUTDIR=/tmp/opencode/plate MP4=out/1006_plate.mp4
+# env: FRAMES=96 WIDTH=960 HEIGHT=540 BUNDLE=... POSE=...
+#      LIGHT=x0,y0,z0,x1,y1,z1 INTENSITY=30 GAIN=2 THRESHOLD=16 SMOOTH=3
+#      OUTDIR=/tmp/opencode/plate MP4=...
 set -eu
 cd "$(dirname "$0")/.."
 
-BIN=./target/fast/rheo-play
-if [ ! -x "$BIN" ]; then
-  cargo build --profile fast -p dzog-play --bin rheo-play
+FRAMES=${FRAMES:-96}
+OUTDIR=${OUTDIR:-}
+GAIN=${GAIN:-}
+SMOOTH=${SMOOTH:-3}
+
+if [ "${CONTROLLED:-0}" = "1" ]; then
+  GAIN=${GAIN:-2.0}
+  OUTDIR=${OUTDIR:-/tmp/opencode/plate_controlled_out}
+  cargo build --profile fast -p dzog-play --bin demo3d
+  DEMO3D_PLATE_FRAMES="$FRAMES" ./target/fast/demo3d --plate-controlled
+  python3 scripts/plate_compose.py /tmp/opencode/plate_controlled "$FRAMES" "$OUTDIR" \
+    --gain "$GAIN" --threshold "${THRESHOLD:-8}" --smooth "$SMOOTH"
+  MP4=${MP4:-out/1008_plate_controlled.mp4}
+  FPS=${FPS:-24}
+else
+  GAIN=${GAIN:-2.0}
+  OUTDIR=${OUTDIR:-/tmp/opencode/plate}
+  BIN=./target/fast/rheo-play
+  if [ ! -x "$BIN" ]; then
+    cargo build --profile fast -p dzog-play --bin rheo-play
+  fi
+  BUNDLE=${BUNDLE:-out/984_pipeline_hfov96.rheob}
+  POSE=${POSE:-out/984_intervention_pose.json}
+  WIDTH=${WIDTH:-960}
+  HEIGHT=${HEIGHT:-540}
+  python3 scripts/plate.py "$BUNDLE" "$POSE" "$FRAMES" "$OUTDIR" \
+    --light "${LIGHT:-0,0.12,-0.12,0,0.12,-0.95}" \
+    --intensity "${INTENSITY:-30}" \
+    --width "$WIDTH" --height "$HEIGHT" \
+    --gain "$GAIN" --threshold "${THRESHOLD:-16}" --smooth "$SMOOTH"
+  MP4=${MP4:-out/1006_plate.mp4}
+  FPS=${FPS:-12}
 fi
 
-BUNDLE=${BUNDLE:-out/984_pipeline_hfov96.rheob}
-POSE=${POSE:-out/984_intervention_pose.json}
-FRAMES=${FRAMES:-96}
-WIDTH=${WIDTH:-960}
-HEIGHT=${HEIGHT:-540}
-OUTDIR=${OUTDIR:-/tmp/opencode/plate}
-MP4=${MP4:-out/1006_plate.mp4}
-
-python3 scripts/plate.py "$BUNDLE" "$POSE" "$FRAMES" "$OUTDIR" \
-  --light "${LIGHT:-0,0.12,-0.12,0,0.12,-0.95}" \
-  --intensity "${INTENSITY:-30}" \
-  --width "$WIDTH" --height "$HEIGHT" \
-  --gain "${GAIN:-2.0}" --threshold "${THRESHOLD:-16}" --smooth "${SMOOTH:-3}"
-
-ffmpeg -y -v error -framerate 24 -i "$OUTDIR/frame_%04d.png" \
+ffmpeg -y -v error -framerate "$FPS" -i "$OUTDIR/frame_%04d.png" \
   -f lavfi -i anullsrc=channel_layout=stereo:sample_rate=44100 \
   -c:v libsvtav1 -preset 6 -crf 26 -pix_fmt yuv420p \
   -c:a aac -b:a 128k -shortest "$MP4"

@@ -70,6 +70,27 @@ mean / 162 max at intensity 30; the observed base is never re-graded.
 - The base is one photo frame; the strip shows the OBSERVED panel identical
   across all four samples while FIELD, APPEARANCE and COVERAGE move.
 
+**Controlled teaching plate (the best scene).** The park walkthrough is a good
+captured proof and a poor demo: cluttered, 12 cm mesh, fragmented footprint. The
+teaching plate is a controlled experiment: a neutral box room (back wall, floor,
+sides, ceiling), one box occluder, a warm capture spotlight, a cool introduced
+spotlight, and a fixed camera. The base is rendered once under the capture spot;
+the introduced spot moves; the box's shadow is the field's form.
+- `CONTROLLED=1 ./scripts/plate.sh` -> `out/1008_plate_controlled.mp4`
+  (AV1 1920x1080, 4 s, AAC silent), still `out/1008_plate_controlled.png`
+  (frame 49), strip `out/1009_plate_controlled_strip.png`.
+- Scene: camera `[0.0, 1.5, 2.0]`, yaw π, pitch −0.1024, fov 55; capture spot
+  `[-1.4, 2.3, 0.8]` (warm, 16), introduced spot `[0.8..1.2, 2.3, 0.8]` (cool,
+  14); 96 frames at 24 fps, 960x540 panels; 3 px smooth, gain 2, threshold 8.
+- Measured: field mean **24.89** (18.88–26.35), max **199**, coverage **23.5%**
+  (16.9–28.6). The base panel is one rendered frame and is identical across the
+  0/32/64/95 strip while FIELD, APPEARANCE and COVERAGE move.
+- Honest label: `BASE - a fixed rendered frame (not captured)`. This plate
+  demonstrates the join law cleanly; the observed corridor plate `out/1006` is
+  the captured-radiance proof.
+- The synthetic `demo3d --plate-check` remains the falsifier: base delta 114 at
+  356,144 px, exit 1. Do not ship a still-base synthetic plate.
+
 **Caveats, stated on the plate.** The field pass is the 12 cm field surface
 (soft and blocky in places); the composite is the footage plus an additive
 light proxy, not a true reflectance. The reflectance channel is the open

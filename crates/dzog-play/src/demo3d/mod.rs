@@ -39,7 +39,7 @@ Usage: demo3d [FLAG]...
 
 No flag opens the windowed demo.
 
-Visual:  --film, --outdoor, --horizon, --plate-check, --look [--performance] [--native],
+Visual:  --film, --outdoor, --horizon, --plate-check, --plate-controlled, --look [--performance] [--native],
          --charts, --display, --taa, --material, --wear, --realism, --cannon-brick, --living, --legible
 Physics: --wood, --cloth [--heavy], --banner, --cannon, --wall, --breach,
          --wind, --gust, --water-close, --waterfall, --soliton, --swarm, --rebase,
@@ -83,6 +83,15 @@ pub fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d film: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--plate-controlled") {
+        return match run_plate_controlled() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d plate-controlled: {error}");
                 ExitCode::from(1)
             }
         };
@@ -4962,6 +4971,273 @@ fn run_plate() -> Result<(), String> {
         ));
     }
     println!("demo3d plate base: PASS (the observed base does not move; observed never upgrades)");
+    Ok(())
+}
+
+/// The controlled plate: a neutral room, one textured wall, one occluder,
+/// one fixed camera. The base is rendered once under a static capture light;
+/// an introduced light then moves across the room. The base is fixed (it is a
+/// rendered frame, not captured footage); the field is the introduced light.
+/// This is the clean teaching image of the join; the observed corridor plate
+/// remains the captured-radiance proof.
+fn run_plate_controlled() -> Result<(), String> {
+    use rheo_dzog_render::level::FieldComplex;
+    use rheo_dzog_render::room::{
+        Capsule, Panel, PanelKind, RoomCamera, RoomLight, RoomOptions, RoomScene,
+    };
+
+    let width = 960u32;
+    let height = 540u32;
+    let frames = std::env::var("DEMO3D_PLATE_FRAMES")
+        .ok()
+        .and_then(|value| value.parse::<u32>().ok())
+        .unwrap_or(96);
+    let dir = "/tmp/opencode/plate_controlled";
+    let _ = std::fs::remove_dir_all(dir);
+    for sub in ["photo", "unlit", "lit"] {
+        std::fs::create_dir_all(format!("{dir}/{sub}"))
+            .map_err(|error| format!("plate-controlled dir: {error}"))?;
+    }
+
+    let room_min = [-2.5, 0.0, -2.0];
+    let room_max = [2.5, 3.0, 2.5];
+    let camera = RoomCamera {
+        position: [0.0, 1.5, 2.0],
+        yaw: std::f32::consts::PI,
+        pitch: -0.1024,
+        fov_deg: 55.0,
+    };
+    let capture = RoomLight {
+        position: [-1.4, 2.3, 0.8],
+        color: [1.0, 0.86, 0.70],
+        intensity: 16.0,
+        radius: 0.12,
+        direction: [0.143, -0.538, -0.824],
+        outer_cos: 18.0f32.to_radians().cos(),
+        inner_cos: 9.0f32.to_radians().cos(),
+        shadows: true,
+        ..Default::default()
+    };
+    let neutral = [0.82, 0.80, 0.76];
+    let mut wall = Panel::new(
+        [-2.5, 0.0, -1.99],
+        [2.5, 3.0, -1.99],
+        PanelKind::Plain,
+        neutral,
+        neutral,
+        0.0,
+    );
+    wall.material.roughness = 0.9;
+    let mut floor = Panel::new(
+        [-2.5, 0.01, -2.0],
+        [2.5, 0.02, 2.5],
+        PanelKind::Plain,
+        [0.74, 0.72, 0.68],
+        [0.74, 0.72, 0.68],
+        0.0,
+    );
+    floor.material.roughness = 1.0;
+    let mut left = Panel::new(
+        [-2.49, 0.0, -2.0],
+        [-2.48, 3.0, 2.5],
+        PanelKind::Plain,
+        neutral,
+        neutral,
+        0.0,
+    );
+    left.material.roughness = 0.9;
+    let mut right = Panel::new(
+        [2.48, 0.0, -2.0],
+        [2.49, 3.0, 2.5],
+        PanelKind::Plain,
+        neutral,
+        neutral,
+        0.0,
+    );
+    right.material.roughness = 0.9;
+    let mut ceiling = Panel::new(
+        [-2.5, 2.98, -2.0],
+        [2.5, 2.99, 2.5],
+        PanelKind::Plain,
+        neutral,
+        neutral,
+        0.0,
+    );
+    ceiling.material.roughness = 1.0;
+    let box_color = [0.42, 0.40, 0.38];
+    let mut box_front = Panel::new(
+        [-0.9, 0.0, -0.5],
+        [-0.3, 1.2, -0.5],
+        PanelKind::Plain,
+        box_color,
+        box_color,
+        0.0,
+    );
+    box_front.material.roughness = 0.9;
+    let mut box_back = Panel::new(
+        [-0.9, 0.0, -1.1],
+        [-0.3, 1.2, -1.1],
+        PanelKind::Plain,
+        box_color,
+        box_color,
+        0.0,
+    );
+    box_back.material.roughness = 0.9;
+    let mut box_left = Panel::new(
+        [-0.9, 0.0, -1.1],
+        [-0.9, 1.2, -0.5],
+        PanelKind::Plain,
+        box_color,
+        box_color,
+        0.0,
+    );
+    box_left.material.roughness = 0.9;
+    let mut box_right = Panel::new(
+        [-0.3, 0.0, -1.1],
+        [-0.3, 1.2, -0.5],
+        PanelKind::Plain,
+        box_color,
+        box_color,
+        0.0,
+    );
+    box_right.material.roughness = 0.9;
+    let mut box_top = Panel::new(
+        [-0.9, 1.2, -1.1],
+        [-0.3, 1.2, -0.5],
+        PanelKind::Plain,
+        box_color,
+        box_color,
+        0.0,
+    );
+    box_top.material.roughness = 0.9;
+    let options = RoomOptions {
+        fxaa: false,
+        taa: false,
+        gi_support: true,
+        gi_albedo: 0.6,
+        gi_threshold: 0.02,
+        field_gain: 1.0,
+        ..RoomOptions::default()
+    };
+    let authored = RoomScene {
+        residual: None,
+        observed: None,
+        camera,
+        room_min,
+        room_max,
+        lights: vec![capture],
+        panels: vec![
+            floor, wall, left, right, ceiling, box_front, box_back, box_left, box_right,
+            box_top,
+        ],
+        optics: None,
+        scatter: None,
+        local_scatter: None,
+        field_charts: Vec::new(),
+        options: options.clone(),
+        spheres: Vec::new(),
+        capsules: Vec::new(),
+        side_room: None,
+        portal: None,
+        sectors: vec![(room_min, room_max)],
+        portals: Vec::new(),
+        sky: None,
+        terrain: None,
+        page_snapshot: None,
+    };
+    let gi_dims = [24usize, 10, 30];
+    let mut complex = FieldComplex::from_scene_sections(&authored, 16.0, 24, gi_dims)?;
+    complex.update(camera.position, camera.forward(), 64.0);
+    complex.flush();
+    let mut frame = complex.prepare(camera.position);
+    frame.field.set_lights(&authored.lights, camera.position);
+    frame.field.support_section = None;
+    let observed = complex.observed_geometry_pages(&frame);
+    let mut room = authored;
+    room.observed = Some(observed);
+    room.field_charts = complex.field_charts.clone();
+    room.panels.clear();
+    room.capsules.clear();
+
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(&device, &queue, gi_dims, [8, 8, 8], [8, 8, 8], [8, 8, 8])?;
+
+    // Base: the static capture light, rendered once. This frame is the fixed
+    // authority the plate never re-grades.
+    room.lights = vec![capture];
+    frame.field.set_lights(&room.lights, room.camera.position);
+    for _ in 0..8 {
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    }
+    let base = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    image::save_buffer(
+        format!("{dir}/photo/frame_0000.png"),
+        &base,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("plate-controlled base png: {error}"))?;
+
+    // Unlit: no lights. Static; one frame serves every delta.
+    room.lights = Vec::new();
+    frame.field.set_lights(&room.lights, room.camera.position);
+    for _ in 0..4 {
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    }
+    let unlit = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    image::save_buffer(
+        format!("{dir}/unlit/frame_0000.png"),
+        &unlit,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("plate-controlled unlit png: {error}"))?;
+
+    // The introduced light sweeps in front of the capsule; its shadow crosses
+    // the wall. Only this light is in transport; the capture light lives in
+    // the base frame.
+    let mut samples = Vec::with_capacity(frames as usize);
+    for step in 0..frames {
+        let t = if frames > 1 {
+            step as f32 / (frames - 1) as f32
+        } else {
+            0.0
+        };
+        let intro = RoomLight {
+            position: [0.8 + 0.4 * t, 2.3, 0.8],
+            color: [0.70, 0.82, 1.0],
+            intensity: 14.0,
+            radius: 0.12,
+            direction: [-0.0725, -0.543, -0.833],
+            outer_cos: 18.0f32.to_radians().cos(),
+            inner_cos: 9.0f32.to_radians().cos(),
+            shadows: true,
+            ..Default::default()
+        };
+        room.lights = vec![intro];
+        frame.field.set_lights(&room.lights, room.camera.position);
+        let started = Instant::now();
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        let lit = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        samples.push(started.elapsed().as_secs_f64() * 1000.0);
+        image::save_buffer(
+            format!("{dir}/lit/frame_{step:04}.png"),
+            &lit,
+            width,
+            height,
+            image::ColorType::Rgba8,
+        )
+        .map_err(|error| format!("plate-controlled lit png: {error}"))?;
+    }
+    samples.sort_by(f64::total_cmp);
+    let p95 = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];
+    println!(
+        "demo3d plate-controlled: {frames} frames {width}x{height} p95 {p95:.2} ms in {dir}"
+    );
     Ok(())
 }
 
