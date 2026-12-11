@@ -2102,6 +2102,107 @@ pub fn run_holon() -> Result<(), String> {
 /// divides the structural graph; the component that no longer reaches the
 /// floor loses its load path, drops `kappa` to zero, is labelled `Inferred`
 /// debris, and falls by the same gravity law the wood uses.
+/// P0.1 pre-space parity: the support derived from the one region/contact
+/// complex (the HolonPack) vs the authored support. The gate is 0 differing
+/// cells and 0 px. A non-zero result names exactly the distinctions the
+/// complex does not yet carry (room boundary, terrain, ...).
+pub fn run_prespace() -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    let (mut room, mut frame) = scene.prepare_room()?;
+    let dims = GI_DIMS;
+    let cells = dims[0] * dims[1] * dims[2];
+    let authored_support = frame.field.support.clone();
+    let authored_aperture = frame.field.aperture.clone();
+    if authored_support.len() != cells {
+        return Err(format!(
+            "authored support {} vs grid {cells}",
+            authored_support.len()
+        ));
+    }
+    let pack = scene
+        .holon_pack
+        .clone()
+        .ok_or_else(|| "the scene has no holon pack".to_string())?;
+    let mut derived_support = vec![1u8; cells];
+    let mut derived_aperture = vec![1.0f32; cells];
+    let touched = pack.project_support(
+        dims,
+        room.room_min,
+        room.room_max,
+        &mut derived_support,
+        &mut derived_aperture,
+    )?;
+    let (mut differing, mut authored_blocked, mut derived_blocked, mut differing_blocked) =
+        (0usize, 0usize, 0usize, 0usize);
+    for index in 0..cells {
+        if derived_support[index] != authored_support[index] {
+            differing += 1;
+        }
+        if authored_support[index] == 0 {
+            authored_blocked += 1;
+        }
+        if derived_support[index] == 0 {
+            derived_blocked += 1;
+        }
+        if (derived_support[index] == 0) != (authored_support[index] == 0) {
+            differing_blocked += 1;
+        }
+    }
+    let (device, queue) = headless_device()?;
+    let (width, height) = (1280u32, 720u32);
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let render = |renderer: &mut rheo_dzog_render::room::RoomRenderer,
+                  frame: &mut rheo_dzog_render::level::LevelFrame,
+                  support: &[u8],
+                  aperture: &[f32]|
+     -> Result<Vec<u8>, String> {
+        frame.field.support = support.to_vec();
+        frame.field.aperture = aperture.to_vec();
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        for _ in 0..8 {
+            render_image(&device, &queue, renderer, &room, width, height)?;
+        }
+        render_image(&device, &queue, renderer, &room, width, height)
+    };
+    let authored = render(&mut renderer, &mut frame, &authored_support, &authored_aperture)?;
+    let derived = render(&mut renderer, &mut frame, &derived_support, &derived_aperture)?;
+    let (px, chroma) = optical_difference(&authored, &derived);
+    std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+    image::save_buffer(
+        "out/demo3d_prespace_authored.png",
+        &authored,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    image::save_buffer(
+        "out/demo3d_prespace_derived.png",
+        &derived,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    println!(
+        "demo3d prespace: cells {cells} differing {differing} blocked-diff {differing_blocked} authored blocked {authored_blocked} derived blocked {derived_blocked} touched {touched} render diff {px} px chroma {chroma}"
+    );
+    if differing != 0 || px != 0 {
+        return Err(format!(
+            "pre-space does not yet reproduce the authored support: {differing} cells, {px} px"
+        ));
+    }
+    println!("demo3d prespace: PASS (the complex reproduces the authored support)");
+    Ok(())
+}
+
 pub fn run_support() -> Result<(), String> {
     use rheo_dzog::provenance::Origin;
     let mut scene = Scene::new()?;

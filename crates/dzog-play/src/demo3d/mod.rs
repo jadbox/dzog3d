@@ -549,6 +549,15 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--prespace") {
+        return match diagnostics::run_prespace() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d prespace: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--support") {
         return match diagnostics::run_support() {
             Ok(()) => ExitCode::SUCCESS,

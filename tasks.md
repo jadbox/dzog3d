@@ -55,6 +55,11 @@ Each principle has a gate. Do them in order; do not skip a gate.
   - Gate: the derived support vs the authored support renders **0 px**; a cut
     changes the complex first; the `--support` / `--debris` / `--holon` probes
     pass.
+  - **Measured (2026-12-11): `--prespace` PASS.** 7200 cells, **0 differing**,
+    **949 blocked** authored = derived, **0 px**, chroma 0. The complex already
+    reproduces the authored support for the demo scene. Next: make the derived
+    support the default in `update_with_frame`, then extend the parity to the
+    outdoor/terrain scene.
 - [ ] **P0.2 Unfold/enfold explicit.** Introduce the one frame operator from the
   enfolded record: observed pages + provenance + active set + clock → the
   explicit frame → the record. The one clock is the unfold/enfold cadence.
