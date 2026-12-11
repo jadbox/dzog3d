@@ -11412,28 +11412,53 @@ impl RoomRenderer {
                 self.gi_dims,
             );
         }
-        let (mut support_bytes, support_counts, mut support_aperture) = if let Some(frame) = frame {
-            (
-                frame.support.clone(),
-                frame.support_counts,
-                frame.aperture.clone(),
-            )
-        } else {
-            let (cells, counts, aperture) = build_gi_support(SupportSpec {
-                room_min: scene.room_min,
-                room_max: scene.room_max,
-                sectors: &scene.sectors,
-                portals: &scene.portals,
-                side_room: scene.side_room,
-                legacy_portal: scene.portal,
-                dims: self.gi_dims,
-                enabled: scene.options.gi_support,
-                aperture: scene.options.gi_aperture,
-                apertures: &scene.options.apertures,
-                fractional_apertures: &scene.options.fractional_apertures,
-            });
-            (cells, counts, aperture)
-        };
+        // P0.1: the region/contact complex is the support authority. If the
+        // scene publishes a HolonPack, the support is its projection on an
+        // all-free grid; the authored frame support is the control/fallback.
+        // `--prespace` is the parity gate.
+        let (mut support_bytes, support_counts, mut support_aperture) =
+            if let Some(pack) = scene.options.holon_pack.as_ref() {
+                let cells = self.gi_dims[0] * self.gi_dims[1] * self.gi_dims[2];
+                let mut support = vec![1u8; cells];
+                let mut aperture = vec![1.0f32; cells];
+                pack.project_support(
+                    self.gi_dims,
+                    scene.room_min,
+                    scene.room_max,
+                    &mut support,
+                    &mut aperture,
+                )?;
+                let mut counts = [0usize; 3];
+                for value in &support {
+                    match *value {
+                        0 => counts[2] += 1,
+                        2 => counts[1] += 1,
+                        _ => counts[0] += 1,
+                    }
+                }
+                (support, counts, aperture)
+            } else if let Some(frame) = frame {
+                (
+                    frame.support.clone(),
+                    frame.support_counts,
+                    frame.aperture.clone(),
+                )
+            } else {
+                let (cells, counts, aperture) = build_gi_support(SupportSpec {
+                    room_min: scene.room_min,
+                    room_max: scene.room_max,
+                    sectors: &scene.sectors,
+                    portals: &scene.portals,
+                    side_room: scene.side_room,
+                    legacy_portal: scene.portal,
+                    dims: self.gi_dims,
+                    enabled: scene.options.gi_support,
+                    aperture: scene.options.gi_aperture,
+                    apertures: &scene.options.apertures,
+                    fractional_apertures: &scene.options.fractional_apertures,
+                });
+                (cells, counts, aperture)
+            };
         // An observed frame carries no aperture plane; its binary support is
         // the whole record. Normalize once so the projection has both faces.
         if support_aperture.len() != support_bytes.len() {

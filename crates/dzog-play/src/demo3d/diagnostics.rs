@@ -2112,13 +2112,22 @@ pub fn run_prespace() -> Result<(), String> {
     let dims = GI_DIMS;
     let cells = dims[0] * dims[1] * dims[2];
     let authored_support = frame.field.support.clone();
-    let authored_aperture = frame.field.aperture.clone();
     if authored_support.len() != cells {
         return Err(format!(
             "authored support {} vs grid {cells}",
             authored_support.len()
         ));
     }
+    // An observed frame may carry no aperture plane; the renderer normalizes
+    // it to the binary support. Mirror that here so the comparison is lawful.
+    let authored_aperture: Vec<f32> = if frame.field.aperture.len() == cells {
+        frame.field.aperture.clone()
+    } else {
+        authored_support
+            .iter()
+            .map(|value| if *value == 0 { 0.0 } else { 1.0 })
+            .collect()
+    };
     let pack = scene
         .holon_pack
         .clone()
@@ -2134,6 +2143,8 @@ pub fn run_prespace() -> Result<(), String> {
     )?;
     let (mut differing, mut authored_blocked, mut derived_blocked, mut differing_blocked) =
         (0usize, 0usize, 0usize, 0usize);
+    let mut aperture_differing = 0usize;
+    let mut aperture_max_delta = 0.0f32;
     for index in 0..cells {
         if derived_support[index] != authored_support[index] {
             differing += 1;
@@ -2147,9 +2158,16 @@ pub fn run_prespace() -> Result<(), String> {
         if (derived_support[index] == 0) != (authored_support[index] == 0) {
             differing_blocked += 1;
         }
+        let aperture_delta = (derived_aperture[index] - authored_aperture[index]).abs();
+        if aperture_delta > 1.0e-4 {
+            aperture_differing += 1;
+            aperture_max_delta = aperture_max_delta.max(aperture_delta);
+        }
     }
     let (device, queue) = headless_device()?;
     let (width, height) = (1280u32, 720u32);
+    // Two fresh renderers: temporal history must not leak from the authored
+    // pass into the derived pass, or the parity reads a hysteresis residual.
     let mut renderer = new_renderer(
         &device,
         &queue,
@@ -2158,22 +2176,67 @@ pub fn run_prespace() -> Result<(), String> {
         SCATTER_DIMS,
         LOCAL_SCATTER_DIMS,
     )?;
+    let mut derived_renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    // Authored: no scene pack, so the frame's authored support is used.
+    // Derived: the scene pack, so update_with_frame projects it.
+    let mut authored_room = room.clone();
+    authored_room.options.holon_pack = None;
+    let derived_room = room.clone();
     let render = |renderer: &mut rheo_dzog_render::room::RoomRenderer,
+                  scene: &rheo_dzog_render::room::RoomScene,
                   frame: &mut rheo_dzog_render::level::LevelFrame,
                   support: &[u8],
                   aperture: &[f32]|
      -> Result<Vec<u8>, String> {
         frame.field.support = support.to_vec();
         frame.field.aperture = aperture.to_vec();
-        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        renderer.update_with_frame(&queue, scene, &frame.field)?;
         for _ in 0..8 {
-            render_image(&device, &queue, renderer, &room, width, height)?;
+            render_image(&device, &queue, renderer, scene, width, height)?;
         }
-        render_image(&device, &queue, renderer, &room, width, height)
+        render_image(&device, &queue, renderer, scene, width, height)
     };
-    let authored = render(&mut renderer, &mut frame, &authored_support, &authored_aperture)?;
-    let derived = render(&mut renderer, &mut frame, &derived_support, &derived_aperture)?;
+    let authored = render(
+        &mut renderer,
+        &authored_room,
+        &mut frame,
+        &authored_support,
+        &authored_aperture,
+    )?;
+    let derived = render(
+        &mut derived_renderer,
+        &derived_room,
+        &mut frame,
+        &derived_support,
+        &derived_aperture,
+    )?;
     let (px, chroma) = optical_difference(&authored, &derived);
+    let (mut pixels_any, mut pixels_gt1, mut max_delta) = (0usize, 0usize, 0i32);
+    for (left, right) in authored
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(derived.as_chunks::<4>().0.iter())
+    {
+        let delta = (0..3)
+            .map(|channel| (i32::from(left[channel]) - i32::from(right[channel])).abs())
+            .max()
+            .unwrap_or(0);
+        if delta > 0 {
+            pixels_any += 1;
+        }
+        if delta > 1 {
+            pixels_gt1 += 1;
+        }
+        max_delta = max_delta.max(delta);
+    }
     std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
     image::save_buffer(
         "out/demo3d_prespace_authored.png",
@@ -2192,14 +2255,14 @@ pub fn run_prespace() -> Result<(), String> {
     )
     .map_err(|error| format!("png: {error}"))?;
     println!(
-        "demo3d prespace: cells {cells} differing {differing} blocked-diff {differing_blocked} authored blocked {authored_blocked} derived blocked {derived_blocked} touched {touched} render diff {px} px chroma {chroma}"
+        "demo3d prespace: cells {cells} differing {differing} blocked-diff {differing_blocked} authored blocked {authored_blocked} derived blocked {derived_blocked} touched {touched} | aperture differing {aperture_differing} max {aperture_max_delta:.6} | render diff {px} px chroma {chroma} | exact any {pixels_any} gt1 {pixels_gt1} max {max_delta}"
     );
-    if differing != 0 || px != 0 {
+    if differing != 0 || aperture_differing != 0 || pixels_any != 0 {
         return Err(format!(
-            "pre-space does not yet reproduce the authored support: {differing} cells, {px} px"
+            "pre-space does not yet reproduce the authored support: {differing} cells, {aperture_differing} aperture cells, {pixels_any} exact pixels"
         ));
     }
-    println!("demo3d prespace: PASS (the complex reproduces the authored support)");
+    println!("demo3d prespace: PASS (the complex reproduces the authored support bit-exactly)");
     Ok(())
 }
 

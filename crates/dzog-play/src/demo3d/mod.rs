@@ -5705,7 +5705,9 @@ fn run_bot() -> Result<(), String> {
 
     let mut no_support = room.clone();
     no_support.options.gi_support = false;
-    // The support sampling lives in the frame, so the control clears it there.
+    // The control reads the authored frame support; clearing the pack is what
+    // selects that path now that the complex is the default authority.
+    no_support.options.holon_pack = None;
     let mut no_support_frame = frame.field.clone();
     no_support_frame.support.fill(1);
     renderer.update_with_frame(&queue, &no_support, &no_support_frame)?;

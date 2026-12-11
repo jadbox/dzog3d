@@ -33,7 +33,11 @@ in a demo a person can follow without the quantum apparatus.
 - **Plates**: the captured observed plate `out/1006`; the controlled join
   `out/1008`; the glass one-form `out/1014`; the word ONE `out/1016`; the
   capability reel `out/1004`, sheet `out/1003`, film `out/294`.
-- **Measured**: sweep **41/0** in ~2:17; suites **100 / 312 / 205**; fixture
+- **Pre-space primary (P0.1)**: the demo renderer now derives its coarse support
+  from the region/contact complex by default; `--prespace` is **bit-exact**
+  (7200 cells, 0 aperture cells, 0 / 921,600 pixels). The authored support is
+  the control/fallback.
+- **Measured**: sweep **42/0**; suites **100 / 312 / 205**; fixture
   parity **0 px**; caustic A/B **319–711 px**; door A/B **921025 px**; swarm
   settled **1.000**, rms **0.0433**, intrusions **0**.
 - **Engine repairs**: the pipeline cache key; the cloth cut rim; the material
@@ -45,21 +49,26 @@ in a demo a person can follow without the quantum apparatus.
 
 Each principle has a gate. Do them in order; do not skip a gate.
 
-- [ ] **P0.1 Pre-space primary.** Make the region/contact/aperture complex
-  (`HolonComplex` / Field–Region Complex) the primary state; derive the support
-  and cells from it in the renderer. The renderer's `base_support` /
-  `project_holon_support` must read the complex, not an authored support first.
-  - Files: `crates/rheo-dzog/src/holon.rs`, `crates/rheo-dzog-render/src/room.rs`
-    (`project_holon_support`, `base_support`, `upload_gi_support`),
-    `crates/rheo-dzog-render/src/field_scene.rs`.
-  - Gate: the derived support vs the authored support renders **0 px**; a cut
-    changes the complex first; the `--support` / `--debris` / `--holon` probes
-    pass.
-  - **Measured (2026-12-11): `--prespace` PASS.** 7200 cells, **0 differing**,
-    **949 blocked** authored = derived, **0 px**, chroma 0. The complex already
-    reproduces the authored support for the demo scene. Next: make the derived
-    support the default in `update_with_frame`, then extend the parity to the
-    outdoor/terrain scene.
+- [x] **P0.1 Pre-space primary.** The region/contact/aperture complex
+  (`HolonComplex` / Field–Region Complex) is the primary state; the renderer
+  derives the coarse support from it. `RoomRenderer::update_with_frame` reads
+  the scene's `HolonPack` and projects it on an all-free grid; the authored
+  frame support is the control/fallback (no pack, or a probe that clears it).
+  - Files: `crates/rheo-dzog-render/src/room.rs` (`update_with_frame`),
+    `crates/dzog-play/src/demo3d/diagnostics.rs` (`run_prespace`),
+    `crates/rheo-dzog/src/holon.rs`.
+  - Gate: the derived support vs the authored support renders **bit-exactly**
+    (0 of 921,600 pixels, 0 aperture cells); a cut changes the complex first; the
+    `--support` / `--debris` / `--holon` probes pass.
+  - **Measured (2026-12-11): PASS.** `--prespace`: 7200 cells, **0 differing**,
+    949 blocked both, **0 aperture cells**, **0 / 921,600 pixels**, max channel
+    delta **0**. The earlier 2-LSB residual was **temporal history** leaking
+    between the two passes, not aperture: two fresh renderers give exact parity.
+    `--support` (cut/release/collapse), `--debris` (8 settled, slots reused),
+    `--holon` (wall/cut/restore) pass. Fixture parity **0 px**; sweep **42/0**;
+    suites **100 / 312 / 205**. `--prespace` is now in the sweep.
+  - Remaining: extend the parity to the outdoor/terrain scene and to the
+    observed-bundle path; then P0.2.
 - [ ] **P0.2 Unfold/enfold explicit.** Introduce the one frame operator from the
   enfolded record: observed pages + provenance + active set + clock → the
   explicit frame → the record. The one clock is the unfold/enfold cadence.
@@ -119,7 +128,7 @@ Each principle has a gate. Do them in order; do not skip a gate.
 ## P2 — Maintenance
 
 - [ ] `DEMO3D_SWEEP_JOBS=3 ./scripts/demo3d_sweep.sh ./target/fast/demo3d 180`
-  after every merge; record **41/0**.
+  after every merge; record **42/0** (includes `--prespace`).
 - [ ] Suites `dzog-play` / `rheo-dzog` / `rheo-dzog-render`; record
   **100 / 312 / 205**; fixture parity **0 px**.
 - [ ] One ledger row per elevation/demo stage with the measured number and the

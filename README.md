@@ -79,11 +79,12 @@ pass, a separate cache, or a separate renderer.
   the implicate order, not the implicate itself. The implicate is the
   undivided whole; the field's phase/`Q` is the subtle representation; the
   caustic, refraction, and geometry are explicate projections. The elevation:
-  the pre-space (regions/contact/apertures) primary; an explicit unfold/enfold;
-  the pilot wave (`∇S`/`Q`) guiding matter as well as light; provenance as the
-  enfolded record; the whole's consistency as an invariant. The demo shows the
-  relationship — whole → subtle form → explicate forms — and is honest that a
-  visible form is already explicate.
+  the pre-space (regions/contact/apertures) primary — now the demo renderer's
+  support authority, bit-exact against the authored support (0 / 921,600 px);
+  an explicit unfold/enfold; the pilot wave (`∇S`/`Q`) guiding matter as well as
+  light; provenance as the enfolded record; the whole's consistency as an
+  invariant. The demo shows the relationship — whole → subtle form → explicate
+  forms — and is honest that a visible form is already explicate.
 - **Measured, not asserted.** GPU-timestamp bench at native 1080p measures
   p95 ≈ 12.2–13.8 ms ≤ 16.7 ms on the reference scene. Every v3 phase
   (P0–P7, [`plan.md`](./plan.md)) carries a falsifier and a ledger row in
