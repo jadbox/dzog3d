@@ -47,7 +47,7 @@ Physics: --wood, --cloth [--heavy], --banner, --cannon, --wall, --breach,
 Field:   --fixture [--cut] [--fixture-reset], --emitters, --moment,
          --color-bleed, --corner[-gate], --thin-wall[-gi], --two-sided,
          --support, --debris, --holon, --partition, --sequence, --arrows,
-         --prespace[-outdoor], --enfold, --load, --stress N
+         --prespace[-outdoor], --enfold, --contacts, --load, --stress N
 QA:      --bench, --budget, --profile, --audit, --qa-fabric, --e1
 
 -h, --help  print this help and exit"
@@ -554,6 +554,15 @@ pub fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d debris: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--contacts") {
+        return match diagnostics::run_contacts() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d contacts: {error}");
                 ExitCode::from(1)
             }
         };

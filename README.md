@@ -87,7 +87,8 @@ pass, a separate cache, or a separate renderer.
   capsules, projectiles, bulk/cloth and the swarm (`--pilot-body` 1.000 vs 0.000);
   provenance as the enfolded record — a sparse per-region record (origin,
   generation, age) that unfolds into the per-pixel channel (`--bot` mismatch 0);
-  the whole's consistency as an invariant. The demo shows the relationship — whole → subtle form →
+  the whole's consistency as an invariant — contacts derived from the one
+  complex, one clock cadence (`--contacts` 24273 contacts, 64 blocked). The demo shows the relationship — whole → subtle form →
   explicate forms — and is honest that a visible form is already explicate.
 - **Measured, not asserted.** GPU-timestamp bench at native 1080p measures
   p95 ≈ 12.2–13.8 ms ≤ 16.7 ms on the reference scene. Every v3 phase

@@ -165,6 +165,21 @@ impl HolonRegion {
     }
 }
 
+/// One contact between two adjacent regions. This is the explicit relation
+/// the coarse plane sets already carry: the shared face axis, the attenuation
+/// across it, and whether either side is a boundary. It is derived from the
+/// one complex, never stored as a second graph.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HolonContact {
+    pub a: [i32; 3],
+    pub b: [i32; 3],
+    pub axis: usize,
+    /// Minimum transmission of the two regions across the shared face.
+    pub transmission: f32,
+    /// True when either region carries a boundary distinction.
+    pub boundary: bool,
+}
+
 /// The support the complex samples. A two-dimensional world is the `d_z = 0`
 /// section of the same support, not a second grid.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -400,6 +415,56 @@ impl HolonComplex {
             }
         }
         Ok(added)
+    }
+
+    /// Every face-adjacent pair in the complex. Contacts are the derived
+    /// relation between regions; the complex remains the only authority.
+    pub fn contacts(&self) -> Vec<HolonContact> {
+        let mut contacts = Vec::new();
+        for (&a, region_a) in &self.regions {
+            for axis in 0..3 {
+                let mut b = a;
+                b[axis] += 1;
+                let Some(region_b) = self.regions.get(&b) else {
+                    continue;
+                };
+                let mut direction = [0.0f32; 3];
+                direction[axis] = 1.0;
+                let mut back = [0.0f32; 3];
+                back[axis] = -1.0;
+                let transmission = region_a
+                    .transmission_along(direction)
+                    .min(region_b.transmission_along(back));
+                contacts.push(HolonContact {
+                    a,
+                    b,
+                    axis,
+                    transmission,
+                    boundary: region_a.is_boundary() || region_b.is_boundary(),
+                });
+            }
+        }
+        contacts
+    }
+
+    /// One contact between face-adjacent regions, in either order.
+    pub fn contact_between(&self, a: [i32; 3], b: [i32; 3]) -> Option<HolonContact> {
+        let delta = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let axis = (0..3).find(|axis| delta[*axis].abs() == 1 && delta.iter().filter(|value| **value != 0).count() == 1)?;
+        let forward = self.regions.get(&a)?;
+        let backward = self.regions.get(&b)?;
+        let mut direction = [0.0f32; 3];
+        direction[axis] = delta[axis] as f32;
+        let transmission = forward
+            .transmission_along(direction)
+            .min(backward.transmission_along([-direction[0], -direction[1], -direction[2]]));
+        Some(HolonContact {
+            a,
+            b,
+            axis,
+            transmission,
+            boundary: forward.is_boundary() || backward.is_boundary(),
+        })
     }
 
     pub fn get(&self, cell: [i32; 3]) -> Option<&HolonRegion> {
@@ -1100,5 +1165,33 @@ mod tests {
         assert!(decay.value > spring.stretch, "the two laws must differ");
         assert_eq!(decay.provenance(), Origin::Inferred);
         assert_eq!(spring.provenance(), Origin::Observed);
+    }
+
+    #[test]
+    fn contacts_are_face_adjacent_and_symmetric() {
+        let mut complex = HolonComplex::new(HolonSupport::new([4, 1, 1], [0.0; 3], 1.0).unwrap());
+        complex
+            .insert([0, 0, 0], HolonRegion::free_space(0, Origin::Observed))
+            .unwrap();
+        let wall = HolonPlane::new([1.0, 0.0, 0.0], 0.0, 1.0, 0.0).unwrap();
+        complex
+            .insert(
+                [1, 0, 0],
+                HolonRegion::from_planes(&[wall], 1, Origin::Observed).unwrap(),
+            )
+            .unwrap();
+        let contacts = complex.contacts();
+        assert_eq!(contacts.len(), 1, "one shared face");
+        assert_eq!(contacts[0].transmission, 0.0, "the wall blocks the contact");
+        assert!(contacts[0].boundary);
+        let reverse = complex.contact_between([1, 0, 0], [0, 0, 0]).unwrap();
+        assert_eq!(reverse.transmission, contacts[0].transmission);
+        assert_eq!(reverse.axis, 0);
+        assert!(
+            complex
+                .insert([9, 0, 0], HolonRegion::free_space(0, Origin::Observed))
+                .is_err(),
+            "a local edit outside the one support must be rejected"
+        );
     }
 }

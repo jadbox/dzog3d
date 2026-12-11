@@ -883,6 +883,7 @@ impl Scene {
         // in its rest configuration, as the observed scene shows it.
         for _ in 0..240 {
             projections.step()?;
+            complex.advance(projections.clock.dt);
         }
         let scatter = ParticipatingMedium {
             density: SCATTER_DENSITY,
@@ -1846,6 +1847,9 @@ impl Scene {
             return Err("the scene advances on one fixed clock".into());
         }
         self.time += dt;
+        if let Some(holons) = &mut self.holons {
+            holons.advance(dt);
+        }
         self.projections.flow = self.flow.clone();
         if let Some(water) = &mut self.water {
             water.fall.step_in_field(

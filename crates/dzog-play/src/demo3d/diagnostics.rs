@@ -2110,6 +2110,111 @@ pub fn run_holon() -> Result<(), String> {
 /// frame enfolds back to the same clock, pages, active set, support, and
 /// provenance. Observation sections are absent from the structural record and
 /// are labelled as such, not defaulted.
+/// P0.5 first gate: the contact relation is derived from the one complex, is
+/// symmetric, and a local edit outside the one support is rejected. The
+/// contact graph is not a second store; it is read from the regions.
+pub fn run_contacts() -> Result<(), String> {
+    use rheo_dzog::holon::{HolonComplex, HolonPlane, HolonRegion};
+    use rheo_dzog::provenance::Origin;
+
+    let mut scene = Scene::new()?;
+    let contacts = scene
+        .holons
+        .as_ref()
+        .ok_or_else(|| "the scene has no holon complex".to_string())?
+        .contacts();
+    let mut blocked = 0usize;
+    let mut partial = 0usize;
+    let mut boundary = 0usize;
+    let (dims, support_clock) = scene
+        .holons
+        .as_ref()
+        .map(|holons| (holons.support.dims, holons.clock))
+        .ok_or_else(|| "the scene has no holon complex".to_string())?;
+    for contact in &contacts {
+        for cell in [contact.a, contact.b] {
+            if (0..3).any(|axis| cell[axis] < 0 || cell[axis] as usize >= dims[axis]) {
+                return Err(format!("contact cell {cell:?} is outside the one support"));
+            }
+        }
+        let reverse = scene
+            .holons
+            .as_ref()
+            .ok_or_else(|| "the scene has no holon complex".to_string())?
+            .contact_between(contact.b, contact.a)
+            .ok_or_else(|| format!("contact {:?}->{:?} is not symmetric", contact.a, contact.b))?;
+        if (reverse.transmission - contact.transmission).abs() > 1.0e-6
+            || reverse.axis != contact.axis
+        {
+            return Err(format!(
+                "contact {:?}->{:?} changes when reversed",
+                contact.a, contact.b
+            ));
+        }
+        if contact.transmission <= 1.0e-4 {
+            blocked += 1;
+        } else if contact.transmission < 1.0 - 1.0e-4 {
+            partial += 1;
+        }
+        if contact.boundary {
+            boundary += 1;
+        }
+    }
+
+    // A local edit that breaks the one support must fail. The complex is
+    // cloned so the probe never mutates the scene.
+    let mut broken = scene
+        .holons
+        .as_ref()
+        .ok_or_else(|| "the scene has no holon complex".to_string())?
+        .clone();
+    if broken
+        .insert([-1, 0, 0], HolonRegion::free_space(0, Origin::Inferred))
+        .is_ok()
+    {
+        return Err("a cell outside the support was accepted".into());
+    }
+    let plane = HolonPlane::new([1.0, 0.0, 0.0], 0.0, 1.0, 0.0).ok_or("plane")?;
+    if HolonRegion::from_planes(&[plane, plane, plane, plane, plane], 0, Origin::Observed).is_ok()
+    {
+        return Err("a region with more than four planes was accepted".into());
+    }
+    let _ = HolonComplex::new(broken.support);
+
+    // One cadence: the complex clock and the projection clock must advance by
+    // the same tick, even though their absolute origins differ after warm-up.
+    let before_projection = scene.projections.clock.step;
+    let dt = scene.projections.clock.dt;
+    scene.step(dt)?;
+    let after_support = scene
+        .holons
+        .as_ref()
+        .ok_or_else(|| "the scene lost its holon complex".to_string())?
+        .clock;
+    let after_projection = scene.projections.clock.step;
+    if after_support != support_clock.wrapping_add(1)
+        || after_projection != before_projection.wrapping_add(1)
+    {
+        return Err(format!(
+            "the one clock diverged: holon {support_clock}->{after_support}, projection {before_projection}->{after_projection}"
+        ));
+    }
+
+    println!(
+        "demo3d contacts: {} contacts blocked {} partial {} boundary {} | symmetric | breaking edit rejected | clock holon {}->{} projection {}->{}",
+        contacts.len(),
+        blocked,
+        partial,
+        boundary,
+        support_clock,
+        after_support,
+        before_projection,
+        after_projection
+    );
+    println!("demo3d contacts: PASS (contact relation derived from the one complex)");
+    Ok(())
+}
+
 pub fn run_enfold() -> Result<(), String> {
     let mut scene = Scene::new()?;
     let (_room, level) = scene.prepare_room()?;
