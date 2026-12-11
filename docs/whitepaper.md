@@ -1643,9 +1643,11 @@ public cut begins with `out/1022_field_window.mp4`: a fine grid is the only
 visible thing; the glass form bends it, and removing the form leaves the grid
 straight. This is active information in the book's sense — a weak form
 in-forms a much larger field — without a quantum word on screen.
-`out/1023_implicate.mp4` (35 s) joins the field window, the matter/light
-plate and a minimal pilot act, and ends on the honest boundary: *The whole is
-inferred, not shown.* The viewer sees the chain; the implicate is the whole, inferred, not a
+`out/1025_implicate.mp4` (39 s) joins the field window, **light in flight**
+(a pulse through the demo3d room, revealed in time-of-flight order) and the
+matter/light plate, and ends on the honest boundary: *The whole is inferred,
+not shown.* The pilot-inclusive 35 s cut remains for the measured
+**1.000 / 0.071**. The viewer sees the chain; the implicate is the whole, inferred, not a
 visible object.
 
 ---

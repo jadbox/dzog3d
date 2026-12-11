@@ -20,6 +20,133 @@ use crate::render::{
 /// P1.2 first still: a dark glass sphere against a bright ring target. The
 /// object is a silhouette; the refracted rings, the rim and the transmitted
 /// light are the only bright forms. No brick, no key-light wash.
+/// P1.5 first probe: light in flight. A point source sends a pulse through the
+/// room; each visible surface answers when the wavefront reaches its depth.
+/// The steady frame is the same field after the pulse has crossed the room.
+pub fn run_light_flight() -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    scene.camera.position = [2.6, 2.6, 12.2];
+    scene.aim([-2.0, 1.2, 16.5]);
+    let (mut room, frame) = scene.prepare_room()?;
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let (width, height) = (1280u32, 720u32);
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    for _ in 0..8 {
+        let _ = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    }
+    let steady = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    let (dw, dh, hits) = renderer
+        .observed_hits(&device, &queue)
+        .ok_or_else(|| "the observed depth readback is unavailable".to_string())?;
+    if dw != width || dh != height {
+        return Err(format!("depth {dw}x{dh} does not match {width}x{height}"));
+    }
+    let camera = room.camera;
+    let forward = camera.forward();
+    let right = camera.right();
+    let up = camera.up();
+    let tan = (camera.fov_deg.to_radians() * 0.5).tan();
+    let aspect = width as f32 / height as f32;
+    let source = [-2.0, 3.0, 14.0];
+    let mut distances = vec![f32::NAN; hits.len()];
+    let mut max_distance = 0.0f32;
+    for py in 0..height as usize {
+        for px in 0..width as usize {
+            let index = py * width as usize + px;
+            let view_z = hits[index];
+            if !view_z.is_finite() {
+                continue;
+            }
+            let sx = (2.0 * (px as f32 + 0.5) / width as f32 - 1.0) * aspect * tan;
+            let sy = (1.0 - 2.0 * (py as f32 + 0.5) / height as f32) * tan;
+            let dir = [
+                forward[0] + right[0] * sx + up[0] * sy,
+                forward[1] + right[1] * sx + up[1] * sy,
+                forward[2] + right[2] * sx + up[2] * sy,
+            ];
+            let length = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
+            let dir = [dir[0] / length, dir[1] / length, dir[2] / length];
+            let along = dir[0] * forward[0] + dir[1] * forward[1] + dir[2] * forward[2];
+            let ray = view_z / along.max(1.0e-4);
+            let hit = [
+                camera.position[0] + dir[0] * ray,
+                camera.position[1] + dir[1] * ray,
+                camera.position[2] + dir[2] * ray,
+            ];
+            let d = [
+                hit[0] - source[0],
+                hit[1] - source[1],
+                hit[2] - source[2],
+            ];
+            let distance = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            distances[index] = distance;
+            max_distance = max_distance.max(distance);
+        }
+    }
+    // A still at 35% of the crossing: the wavefront is a shell, the room is
+    // dark behind it. The wave speed is chosen so the room crosses in 12 s.
+    let t = 0.35f32;
+    let wave = t * (max_distance + 2.0);
+    let width_m = 1.25f32;
+    let mut out = steady.clone();
+    for index in 0..width as usize * height as usize {
+        let pulse = if distances[index].is_finite() {
+            let phase = (distances[index] - wave) / width_m;
+            (-phase * phase).exp()
+        } else {
+            0.0
+        };
+        let base = 0.035 + 0.965 * pulse;
+        for channel in 0..3 {
+            out[index * 4 + channel] =
+                (steady[index * 4 + channel] as f32 * base).min(255.0) as u8;
+        }
+        // A cool rim on the wavefront itself, independent of the steady image.
+        let glow = (pulse * 70.0) as u8;
+        out[index * 4] = out[index * 4].saturating_add(glow / 3);
+        out[index * 4 + 1] = out[index * 4 + 1].saturating_add(glow / 2);
+        out[index * 4 + 2] = out[index * 4 + 2].saturating_add(glow);
+    }
+    std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+    image::save_buffer(
+        "out/1024_light_flight.png",
+        &out,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    image::save_buffer(
+        "out/1024_light_flight_steady.png",
+        &steady,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    // The distance field is the source for the 12 s cut: it is the time of
+    // flight from the pulse source to each visible surface.
+    let mut distance_bytes = Vec::with_capacity(distances.len() * 4);
+    for distance in &distances {
+        distance_bytes.extend_from_slice(&distance.to_le_bytes());
+    }
+    std::fs::write("out/1024_light_flight_distance.bin", distance_bytes)
+        .map_err(|error| format!("distance: {error}"))?;
+    println!(
+        "demo3d light flight: t {t:.2} wave {wave:.2} max {max_distance:.2} source {:?} -> out/1024_light_flight.png",
+        source
+    );
+    Ok(())
+}
+
 pub fn run_glass_dark() -> Result<(), String> {
     run_glass_dark_mode(false, false)
 }

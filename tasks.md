@@ -244,27 +244,32 @@ Each principle has a gate. Do them in order; do not skip a gate.
     composes the 1920×1080 plate.
   - This is the P1 chain in one image: the whole is inferred; the subtle form
     is the field; the explicate faces are the silhouette and the rings.
-- [x] **P1.4 The public cut.** `out/1023_implicate.mp4`: **35.0 s, 1920×1080,
+- [x] **P1.4 The public cut.** `out/1025_implicate.mp4`: **39.0 s, 1920×1080,
   24 fps, AV1 yuv420p + AAC**, four acts:
   1. **Field window** (14 s): the grid is the only visible thing; the glass form
      bends it; remove the form and the grid is straight. *You do not see the
      ball. You see how it bends the field.* / *Active information: a weak form
      in-forms a much larger field.*
-  2. **Matter/light** (8 s): the dark silhouette is the distinction; the same
+  2. **Light in flight** (12 s): a point source sends a pulse through the demo3d
+     room; surfaces answer as the wavefront reaches their depth, and the steady
+     render is the seen reality. *At light speed, each surface answers when the
+     field reaches it.*
+  3. **Matter/light** (8 s): the dark silhouette is the distinction; the same
      ring field is its flux. *One form, two faces.*
-  3. **Pilot** (8 s): one hero path and the growing screen bars; *the screen
-     shows the distribution, not one path*; measured **1.000 / 0.071**.
   4. **End card** (5 s): *The whole is inferred, not shown. One field. One
      clock. Many faces.*
-  - Components: `out/1022_field_window.mp4`, `out/1021_matter_light.png`,
-    `out/1023_pilot_act.mp4`; assembled by `scripts/implicate_cut.py`.
+  - Components: `out/1022_field_window.mp4`, `out/1024_light_flight.mp4`,
+    `out/1021_matter_light.png`; assembled by `scripts/implicate_cut.py`.
+  - The earlier 35 s `out/1023_implicate.mp4` remains as the pilot-inclusive
+    cut; the specialist `out/1019_twoslit_story.mp4` holds the measured
+    **1.000 / 0.071**.
 
 ## P2 — Maintenance
 
 - [ ] `DEMO3D_SWEEP_JOBS=3 ./scripts/demo3d_sweep.sh ./target/fast/demo3d 180`
-  after every merge; record **50/0** (includes `--prespace`, `--prespace-outdoor`,
+  after every merge; record **51/0** (includes `--prespace`, `--prespace-outdoor`,
   `--enfold`, `--contacts`, `--pilot-body`, `--twoslit-story`, `--glass-dark`,
-  `--matter-light`, `--field-window`).
+  `--matter-light`, `--field-window`, `--light-flight`).
 - [ ] Suites `dzog-play` / `rheo-dzog` / `rheo-dzog-render`; record
   **100 / 319 / 210**; fixture parity **0 px**. Warm times: **~8 / 9 / 4.6 s**.
   Target a module (e.g. `cargo test --profile fast -p rheo-dzog --lib bohm::`)
@@ -297,8 +302,9 @@ Each principle has a gate. Do them in order; do not skip a gate.
 6. **P0.4 is done** for the current-generation record: per-region origin,
    generation, last_used, age; per-pixel projection; `--bot` mismatch 0.
 7. **The P0 and P1 ladders are done.** The public cut is
-   `out/1023_implicate.mp4` (35 s); the field-window act is
-   `out/1022_field_window.mp4`; the matter/light plate is
+   `out/1025_implicate.mp4` (39 s); the field-window act is
+   `out/1022_field_window.mp4`; light in flight is
+   `out/1024_light_flight.mp4`; the matter/light plate is
    `out/1021_matter_light.png`; the pilot story is
    `out/1019_twoslit_story.mp4`. Next: P2 maintenance and a critical visual
    review of the public cut.

@@ -6,10 +6,10 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "out/1023_implicate.mp4"
+OUT = ROOT / "out/1025_implicate.mp4"
 TMP = Path("/tmp/opencode/implicate_cut")
 FIELD = ROOT / "out/1022_field_window.mp4"
-PILOT = ROOT / "out/1023_pilot_act.mp4"
+LIGHT = ROOT / "out/1024_light_flight.mp4"
 MATTER = ROOT / "out/1021_matter_light.png"
 SANS = "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"
 SANSB = "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"
@@ -54,7 +54,7 @@ def main() -> None:
     segment(MATTER, 8.0, matter_seg)
     segment(end, 5.0, end_seg)
     listing = TMP / "list.txt"
-    listing.write_text("".join(f"file '{p}'\n" for p in [FIELD, matter_seg, PILOT, end_seg]))
+    listing.write_text("".join(f"file '{p}'\n" for p in [FIELD, LIGHT, matter_seg, end_seg]))
     cmd = [
         "ffmpeg", "-y", "-v", "error",
         "-f", "concat", "-safe", "0", "-i", str(listing),
