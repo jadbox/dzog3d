@@ -45,8 +45,9 @@ def main() -> None:
     ) / 255.0
 
     yy, xx = np.mgrid[0:H, 0:W]
-    # The source projects to this point from the light-flight camera.
-    sx, sy = 639.0 * W / 1920.0, 297.0 * H / 1080.0
+    # The real lamp bulb that emits the pulse, projected from the light-flight
+    # camera. It is not a persistent marker; only a brief flash at ignition.
+    sx, sy = 837.0, 348.0
     r2 = (xx - sx) ** 2 + (yy - sy) ** 2
     core = np.exp(-r2 / (2.0 * 10.0 * 10.0))
     halo = np.exp(-r2 / (2.0 * 48.0 * 48.0))
@@ -99,11 +100,12 @@ def main() -> None:
         out[..., 0] += glow / 3.0
         out[..., 1] += glow / 2.0
         out[..., 2] += glow
-        # The source is a warm point, brightest as the pulse is born.
-        source = 0.55 + 0.45 * np.exp(-((seconds - 3.0) / 1.1) ** 2)
-        out[..., 0] += core * source * 230.0 + halo * source * 50.0
-        out[..., 1] += core * source * 185.0 + halo * source * 35.0
-        out[..., 2] += core * source * 120.0 + halo * source * 18.0
+        # The lamp flashes as the pulse is born, then the steady bulb remains
+        # part of the lit room. There is no floating marker.
+        flash = 1.5 * np.exp(-((seconds - 3.0) / 0.8) ** 2)
+        out[..., 0] += core * flash * 230.0 + halo * flash * 50.0
+        out[..., 1] += core * flash * 185.0 + halo * flash * 35.0
+        out[..., 2] += core * flash * 120.0 + halo * flash * 18.0
         out = np.clip(out, 0, 255)
         proc.stdin.write(out.astype(np.uint8).tobytes())
     proc.stdin.close()

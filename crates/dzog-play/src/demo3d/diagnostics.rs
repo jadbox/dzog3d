@@ -55,7 +55,9 @@ pub fn run_light_flight() -> Result<(), String> {
     let up = camera.up();
     let tan = (camera.fov_deg.to_radians() * 0.5).tan();
     let aspect = width as f32 / height as f32;
-    let source = [-2.0, 3.0, 14.0];
+    // The source is a real lamp in the room, not an arbitrary marker: the
+    // pulse starts at the bulb the viewer can see.
+    let source = scene.lamps[0].light.position;
     let mut distances = vec![f32::NAN; hits.len()];
     let mut max_distance = 0.0f32;
     for py in 0..height as usize {
