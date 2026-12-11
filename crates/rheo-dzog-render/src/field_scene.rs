@@ -543,11 +543,22 @@ pub struct DynamicSection {
     pub frame: u32,
 }
 
+/// The one clock's stamp on a frame: the simulation step and its duration.
+/// `None` is a labelled absence where a caller has no clock (observed bundles,
+/// isolated examples); the cadence never invents a step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FrameMoment {
+    pub step: u64,
+    pub dt: f32,
+}
+
 /// One prepared frame: one support, one active set, one chart set, and one
 /// page/provenance projection.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PreparedFrame {
     pub frame: crate::pages::FieldFrame,
+    /// The one clock's stamp for this unfolding, when the caller supplies it.
+    pub moment: Option<FrameMoment>,
     pub support: Vec<u8>,
     pub support_counts: [usize; 3],
     /// The one fine support section, when the caller published it. Optics and
@@ -605,6 +616,8 @@ pub struct PreparedFrame {
 pub struct EnfoldedFrame {
     /// The one clock: the production frame the page keys are expressed in.
     pub clock: crate::pages::FieldFrame,
+    /// The clock cadence for this unfolding, when supplied.
+    pub moment: Option<FrameMoment>,
     pub support: Vec<u8>,
     pub support_counts: [usize; 3],
     pub aperture: Vec<f32>,
@@ -612,6 +625,9 @@ pub struct EnfoldedFrame {
     pub brick_stats: crate::room::GiBrickStats,
     pub active: ActiveSet,
     pub probes: Option<ProbeSection>,
+    /// Per-region provenance: the page key and its evidence rank. `None` is an
+    /// unknown page, a labelled absence, not an inferred value.
+    pub provenance: Vec<([i32; 3], Option<SectionProvenance>)>,
     pub resident_pages: usize,
     pub pending_pages: usize,
     pub stale_pages: usize,
@@ -624,6 +640,7 @@ impl EnfoldedFrame {
     pub fn unfold(&self) -> PreparedFrame {
         PreparedFrame {
             frame: self.clock.clone(),
+            moment: self.moment,
             support: self.support.clone(),
             support_counts: self.support_counts,
             support_section: None,
@@ -658,6 +675,7 @@ impl PreparedFrame {
     pub fn enfold(&self) -> EnfoldedFrame {
         EnfoldedFrame {
             clock: self.frame.clone(),
+            moment: self.moment,
             support: self.support.clone(),
             support_counts: self.support_counts,
             aperture: self.aperture.clone(),
@@ -665,10 +683,32 @@ impl PreparedFrame {
             brick_stats: self.brick_stats,
             active: self.active.clone(),
             probes: self.probes.clone(),
+            provenance: EnfoldedFrame::provenance_for(&self.page_snapshot),
             resident_pages: self.resident_pages,
             pending_pages: self.pending_pages,
             stale_pages: self.stale_pages,
         }
+    }
+}
+
+impl EnfoldedFrame {
+    /// The page set's per-region provenance. A resident page is observed
+    /// evidence; a stale page is labelled stale; an unknown page is absent.
+    pub fn provenance_for(
+        snapshot: &PageSnapshot,
+    ) -> Vec<([i32; 3], Option<SectionProvenance>)> {
+        snapshot
+            .pages
+            .iter()
+            .map(|(key, state, _)| {
+                let provenance = match state {
+                    crate::room::PageState::Resident => Some(SectionProvenance::Observed),
+                    crate::room::PageState::Stale => Some(SectionProvenance::Stale),
+                    crate::room::PageState::Unknown => None,
+                };
+                (*key, provenance)
+            })
+            .collect()
     }
 }
 
@@ -694,6 +734,10 @@ mod enfold_tests {
         };
         let record = EnfoldedFrame {
             clock: clock.clone(),
+            moment: Some(FrameMoment {
+                step: 7,
+                dt: 1.0 / 120.0,
+            }),
             support: vec![1, 0, 2, 1],
             support_counts: [2, 1, 2],
             aperture: vec![1.0, 0.0, 0.5, 1.0],
@@ -705,18 +749,75 @@ mod enfold_tests {
                 bricks: Vec::new(),
                 provenance: SectionProvenance::Inferred,
             }),
+            provenance: EnfoldedFrame::provenance_for(&PageSnapshot::default()),
             resident_pages: 1,
             pending_pages: 0,
             stale_pages: 0,
         };
         let frame = record.unfold();
         assert_eq!(frame.frame, record.clock);
+        assert_eq!(frame.moment, record.moment);
         assert_eq!(frame.active, record.active);
         assert_eq!(frame.enfold(), record);
         assert!(frame.medium.is_none());
         assert!(frame.dynamic.is_none());
         assert!(frame.shadow.is_none());
         assert!(!frame.lights_active);
+    }
+
+    #[test]
+    fn an_absent_clock_and_sections_stay_labelled_absent() {
+        let record = EnfoldedFrame {
+            clock: crate::pages::FieldFrame::default(),
+            moment: None,
+            support: vec![1],
+            support_counts: [1, 0, 0],
+            aperture: vec![1.0],
+            page_snapshot: PageSnapshot::default(),
+            brick_stats: crate::room::GiBrickStats::default(),
+            active: ActiveSet {
+                generation: 0,
+                frame_epoch: 0,
+                pages: Vec::new(),
+                bricks: Vec::new(),
+                charts: Vec::new(),
+                strata: Vec::new(),
+                lights: Vec::new(),
+                optics: Vec::new(),
+                materials: Vec::new(),
+                dynamic: Vec::new(),
+                shadow: false,
+            },
+            probes: None,
+            provenance: Vec::new(),
+            resident_pages: 0,
+            pending_pages: 0,
+            stale_pages: 0,
+        };
+        let frame = record.unfold();
+        assert!(frame.moment.is_none(), "an absent clock must stay absent");
+        assert!(frame.medium.is_none());
+        assert!(frame.dynamic.is_none());
+        assert!(frame.shadow.is_none());
+        assert!(!frame.lights_active);
+        assert_eq!(frame.enfold(), record);
+    }
+
+    #[test]
+    fn page_provenance_maps_resident_to_observed_and_unknown_to_absence() {
+        let snapshot = PageSnapshot {
+            page_size: 1.0,
+            frame: crate::pages::FieldFrame::default(),
+            pages: vec![
+                ([0, 0, 0], crate::room::PageState::Resident, crate::pages::PageLod::Near),
+                ([1, 0, 0], crate::room::PageState::Stale, crate::pages::PageLod::Mid),
+                ([2, 0, 0], crate::room::PageState::Unknown, crate::pages::PageLod::Far),
+            ],
+        };
+        let provenance = EnfoldedFrame::provenance_for(&snapshot);
+        assert_eq!(provenance[0].1, Some(SectionProvenance::Observed));
+        assert_eq!(provenance[1].1, Some(SectionProvenance::Stale));
+        assert_eq!(provenance[2].1, None);
     }
 }
 
@@ -1153,6 +1254,7 @@ impl FieldScene {
             room.room_max,
             charts,
             room.camera.position,
+            None,
         );
         frame.set_lights(&room.lights, room.camera.position);
         if let Some(optics) = &room.optics {
@@ -1187,6 +1289,7 @@ impl FieldScene {
             room_max,
             charts,
             [0.0; 3],
+            None,
         )
     }
 
@@ -1203,6 +1306,7 @@ impl FieldScene {
         table: Vec<[u32; 3]>,
         stats: GiBrickStats,
         view: [f32; 3],
+        moment: Option<FrameMoment>,
     ) -> PreparedFrame {
         self.frame_from_table(
             support,
@@ -1215,6 +1319,7 @@ impl FieldScene {
             table,
             stats,
             view,
+            moment,
         )
     }
 
@@ -1228,6 +1333,7 @@ impl FieldScene {
         room_max: [f32; 3],
         charts: Vec<usize>,
         view: [f32; 3],
+        moment: Option<FrameMoment>,
     ) -> PreparedFrame {
         let (table, stats) = build_gi_brick_table(&support, gi_dims);
         self.frame_from_table(
@@ -1241,6 +1347,7 @@ impl FieldScene {
             table,
             stats,
             view,
+            moment,
         )
     }
 
@@ -1256,6 +1363,7 @@ impl FieldScene {
         table: Vec<[u32; 3]>,
         mut brick_stats: GiBrickStats,
         view: [f32; 3],
+        moment: Option<FrameMoment>,
     ) -> PreparedFrame {
         let snapshot = self.page_snapshot();
         let candidate_bricks = table.len();
@@ -1313,8 +1421,10 @@ impl FieldScene {
             bricks: bricks.clone(),
             provenance: SectionProvenance::Inferred,
         };
+        let provenance = EnfoldedFrame::provenance_for(&snapshot);
         EnfoldedFrame {
             clock: self.pages.field_frame(),
+            moment,
             support,
             support_counts,
             aperture,
@@ -1322,6 +1432,7 @@ impl FieldScene {
             brick_stats,
             active,
             probes: Some(probes),
+            provenance,
             resident_pages: self.pages.resident().len(),
             pending_pages: self.pages.pending_count(),
             stale_pages: stale_pages.max(self.pages.stale().len()),

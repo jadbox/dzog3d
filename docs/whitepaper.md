@@ -1508,10 +1508,12 @@ identical). Observed bundles publish no pack, so their frame support is used
 exactly; a unit test pins that fallback. The structural frame now also has an
 explicit record: `EnfoldedFrame` owns the clock, support, aperture, pages,
 brick stats, active set, probes, and page counts; `unfold` produces the
-structural frame and `enfold` returns the record. The remaining gap is the
-*movement*: the unfold/enfold cadence is not yet the one clock, the pilot wave
-guides the two-slit beables but not the engine's matter, and provenance is a
-label rather than the enfolded record.
+structural frame and `enfold` returns the record. The record is stamped by the
+demo's `SimClock` (`prepare_at`: step **240**, dt **1/120**) and carries
+per-region provenance: resident pages are observed, stale pages are labelled
+stale, unknown pages are an absence. The remaining gap is the *movement*: the
+pilot wave guides the two-slit beables but not the engine's matter, and the
+provenance channel is not yet the full enfolded history.
 
 **The five elevation principles.**
 
@@ -1543,28 +1545,33 @@ label rather than the enfolded record.
    derived. The nonlocal whole is the primary constraint, not an emergent
    accident.
 
-**The unfold/enfold record, first increment.** `EnfoldedFrame` is the
-structural state of one moment: the one clock (`FieldFrame`), the support and
-aperture, the observed page snapshot, the brick statistics, the active set,
-the probe section, and the page counts. `EnfoldedFrame::unfold` materializes
-the structural frame; `PreparedFrame::enfold` returns the record.
-`FieldScene::frame_from_table` builds the record and unfolds it, so the frame
-is a view of the record rather than the record being a copy of the frame.
-Observation sections (lights, medium, materials, dynamic, shadow, meshes)
-attach to the unfolded frame and are deliberately absent from the structural
-record; their absence is a labelled `None`, not a default. `--enfold` measures
-the round-trip: clock epoch, support, aperture, pages, brick stats, probes,
-page counts and the structural active set all match. This is the operator, not
-yet the cadence: the clock's step does not drive unfold/enfold, and provenance
-is not yet carried per region.
+**The unfold/enfold record.** `EnfoldedFrame` is the structural state of one
+moment: the one clock (`FieldFrame`), its cadence (`FrameMoment`: step and
+dt), the support and aperture, the observed page snapshot, the per-region
+provenance, the brick statistics, the active set, the probe section, and the
+page counts. `EnfoldedFrame::unfold` materializes the structural frame;
+`PreparedFrame::enfold` returns the record. `FieldScene::frame_from_table`
+builds the record and unfolds it, so the frame is a view of the record rather
+than the record being a copy of the frame. `FieldComplex::prepare_at` stamps
+the record from the demo's `SimClock`; an observed-bundle caller without a
+clock passes `None`, which is a labelled absence. Per-region provenance maps
+resident pages to `Observed`, stale pages to `Stale`, and unknown pages to
+`None` (absent), never to an inferred value. Observation sections (lights,
+medium, materials, dynamic, shadow, meshes) attach to the unfolded frame and
+are deliberately absent from the structural record; their absence is a
+labelled `None`, not a default. `--enfold` measures the round-trip: clock
+epoch, step/dt, support, aperture, pages, provenance, brick stats, probes,
+page counts and the structural active set all match. The record is structural;
+a full observation-section round-trip is not claimed.
 
 **Falsifiers.** Each principle carries a gate. (1) The support renders
 bit-exactly when derived from the complex vs the authored support (**0** of
 921,600 pixels differ, 0 aperture cells; temporal history isolated per pass); a
 cut changes the complex first. (2) The structural frame round-trips through
-`EnfoldedFrame` with the same clock, pages, active set, support and probes
-(`--enfold` PASS); the full section round-trip and the clock cadence remain
-open. (3)
+`EnfoldedFrame` with the same clock, step/dt, pages, per-region provenance,
+active set, support and probes (`--enfold` PASS: step 240, dt 1/120,
+observed/stale/absent 4/4/0); an absent clock or section stays a labelled
+`None`, and a full observation-section round-trip is not claimed. (3)
 The two-slit guided/classical contrast (1.000/0.071), the ×2 amplitude invariance
 (no path change), and a body guided by `∇S` under the same law. (4)
 Zero-contribution frames stay `Observed`; the mismatch is 0. (5) The contact

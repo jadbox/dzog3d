@@ -81,8 +81,9 @@ pass, a separate cache, or a separate renderer.
   caustic, refraction, and geometry are explicate projections. The elevation:
   the pre-space (regions/contact/apertures) primary — now the demo renderer's
   support authority, bit-exact indoors and outdoors (0 / 921,600 px); an
-  explicit `EnfoldedFrame` record whose unfold/enfold round-trips the clock,
-  pages, active set and support; the pilot wave (`∇S`/`Q`) guiding matter as
+  explicit `EnfoldedFrame` record whose unfold/enfold round-trips the clock
+  (step/dt), pages, per-region provenance, active set and support; the pilot
+  wave (`∇S`/`Q`) guiding matter as
   well as light; provenance as the enfolded record; the whole's consistency as
   an invariant. The demo shows the relationship — whole → subtle form →
   explicate forms — and is honest that a visible form is already explicate.

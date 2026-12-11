@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 
 use crate::bvh::Bvh;
 use crate::caustic::RefractiveChart;
-use crate::field_scene::{EnfoldedFrame, FieldScene, PreparedFrame};
+use crate::field_scene::{EnfoldedFrame, FieldScene, FrameMoment, PreparedFrame};
 use crate::pages::PageLod;
 use crate::q2::{LevelMaterial, LevelTriangle, Q2Level};
 use crate::room::RoomScene;
@@ -1412,6 +1412,13 @@ impl FieldComplex {
     }
 
     pub fn prepare(&self, camera: [f32; 3]) -> LevelFrame {
+        self.prepare_at(camera, None)
+    }
+
+    /// Unfold one frame stamped by the one clock. `moment` is `None` where the
+    /// caller has no clock; the record then labels the cadence absent rather
+    /// than inventing a step.
+    pub fn prepare_at(&self, camera: [f32; 3], moment: Option<FrameMoment>) -> LevelFrame {
         let mut field = self.scene.prepare_observed_frozen(
             self.support.clone(),
             self.support_counts,
@@ -1422,6 +1429,7 @@ impl FieldComplex {
             self.brick_table.clone(),
             self.brick_stats,
             camera,
+            moment,
         );
         // The structural record is the source; the frame below is its unfolding.
         let record = field.enfold();

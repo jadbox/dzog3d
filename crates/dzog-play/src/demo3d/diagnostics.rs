@@ -2120,6 +2120,21 @@ pub fn run_enfold() -> Result<(), String> {
     if record.clock != field.frame {
         mismatches.push("clock");
     }
+    if record.moment != field.moment {
+        mismatches.push("moment");
+    }
+    let expected_step = scene.projections.clock.step;
+    if record
+        .moment
+        .is_none_or(|moment| moment.step != expected_step || moment.dt != scene.projections.clock.dt)
+    {
+        mismatches.push("clock_cadence");
+    }
+    if record.provenance != rheo_dzog_render::field_scene::EnfoldedFrame::provenance_for(
+        &field.page_snapshot,
+    ) {
+        mismatches.push("provenance");
+    }
     if record.support != field.support {
         mismatches.push("support");
     }
@@ -2169,13 +2184,41 @@ pub fn run_enfold() -> Result<(), String> {
             mismatches.push(name);
         }
     }
+    let observed_regions = record
+        .provenance
+        .iter()
+        .filter(|(_, provenance)| {
+            *provenance == Some(rheo_dzog_render::field_scene::SectionProvenance::Observed)
+        })
+        .count();
+    let stale_regions = record
+        .provenance
+        .iter()
+        .filter(|(_, provenance)| {
+            *provenance == Some(rheo_dzog_render::field_scene::SectionProvenance::Stale)
+        })
+        .count();
+    let absent_regions = record
+        .provenance
+        .iter()
+        .filter(|(_, provenance)| provenance.is_none())
+        .count();
+    let (moment_step, moment_dt) = record
+        .moment
+        .map(|moment| (moment.step, moment.dt))
+        .unwrap_or((u64::MAX, f32::NAN));
     println!(
-        "demo3d enfold: clock epoch {} pages {} active pages {} bricks {} support open/partial/blocked {:?} | absent medium,dynamic,shadow,lights,materials | mismatch {:?}",
+        "demo3d enfold: clock epoch {} step {} dt {:.6} pages {} active pages {} bricks {} support open/partial/blocked {:?} | provenance observed/stale/absent {}/{}/{} | absent medium,dynamic,shadow,lights,materials | mismatch {:?}",
         record.clock.epoch,
+        moment_step,
+        moment_dt,
         record.page_snapshot.pages.len(),
         record.active.pages.len(),
         record.active.bricks.len(),
         record.support_counts,
+        observed_regions,
+        stale_regions,
+        absent_regions,
         mismatches
     );
     if !mismatches.is_empty() {

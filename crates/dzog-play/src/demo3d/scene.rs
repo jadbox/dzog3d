@@ -2455,7 +2455,13 @@ impl Scene {
             complex.scene.pages.mark_stale(key);
             self.stale_door = false;
         }
-        let mut level_frame = complex.prepare(self.camera.position);
+        // The one clock stamps the unfolding. `prepare_at` carries the same
+        // step/dt the projections advance with; no second frame counter.
+        let moment = rheo_dzog_render::field_scene::FrameMoment {
+            step: self.projections.clock.step,
+            dt: self.projections.clock.dt,
+        };
+        let mut level_frame = complex.prepare_at(self.camera.position, Some(moment));
         level_frame.field.gpu_cloth = gpu_cloth;
         level_frame
             .field
