@@ -6589,7 +6589,7 @@ pub fn run_twoslit() -> Result<(), String> {
         }
     }
     // Trajectories (white, 1px polylines between RK2 points).
-    let n = 160usize;
+    let n = 240usize;
     let mut guided_ys = Vec::with_capacity(n);
     let mut classical_ys = Vec::with_capacity(n);
     for j in 0..n {
@@ -6656,6 +6656,378 @@ pub fn run_twoslit() -> Result<(), String> {
 /// control (orange, straight) move across it over 8 s. The viewer sees the
 /// guided beables follow the Q valleys into the fringes while the classical
 /// control stays uniform. The form, not the magnitude.
+fn draw_disc(
+    rgba: &mut [u8],
+    width: usize,
+    height: usize,
+    cx: i32,
+    cy: i32,
+    radius: i32,
+    color: [u8; 4],
+) {
+    let r2 = radius * radius;
+    for dy in -radius..=radius {
+        for dx in -radius..=radius {
+            if dx * dx + dy * dy > r2 {
+                continue;
+            }
+            let x = cx + dx;
+            let y = cy + dy;
+            if x < 0 || y < 0 || x >= width as i32 || y >= height as i32 {
+                continue;
+            }
+            let i = (y as usize * width + x as usize) * 4;
+            rgba[i..i + 4].copy_from_slice(&color);
+        }
+    }
+}
+
+fn draw_polyline(
+    rgba: &mut [u8],
+    width: usize,
+    height: usize,
+    path: &[[f32; 2]],
+    z_limit: f32,
+    z_max: f32,
+    y_max: f32,
+    color: [u8; 4],
+    radius: i32,
+) {
+    let to_px = |z: f32, y: f32| -> (i32, i32) {
+        (
+            (z / z_max * width as f32) as i32,
+            ((1.0 - (y + y_max) / (2.0 * y_max)) * height as f32) as i32,
+        )
+    };
+    for segment in path.windows(2) {
+        if segment[0][0] > z_limit {
+            break;
+        }
+        let (x0, y0) = to_px(segment[0][0], segment[0][1]);
+        let (x1, y1) = to_px(segment[1][0], segment[1][1]);
+        let steps = (x1 - x0).abs().max((y1 - y0).abs()).max(1);
+        for step in 0..=steps {
+            let x = x0 + (x1 - x0) * step / steps;
+            let y = y0 + (y1 - y0) * step / steps;
+            draw_disc(rgba, width, height, x, y, radius, color);
+        }
+    }
+}
+
+/// P1.1 first still: the pilot-wave story as one hero beable, a soft Q field,
+/// the slit line, the screen fringes, and one faint classical control. The
+/// captions are composed after the render so the engine image stays evidence.
+pub fn run_twoslit_story() -> Result<(), String> {
+    use rheo_dzog::bohm::{advect_path, fringe_contrast, quantum_potential};
+    use rheo_dzog_render::level::FieldComplex;
+    use rheo_dzog_render::room::{
+        ObservedSample, Panel, PanelKind, PhysicalMaterial, RoomCamera, RoomLight, RoomOptions,
+        RoomScene, Sphere,
+    };
+    use std::sync::Arc;
+
+    let (sep, k) = (2.0, 3.0);
+    let (qw, qh) = (1024usize, 576usize);
+    let (z_max, y_max) = (14.0f32, 6.0f32);
+    let to_px = |z: f32, y: f32| -> (i32, i32) {
+        (
+            (z / z_max * qw as f32) as i32,
+            ((1.0 - (y + y_max) / (2.0 * y_max)) * qh as f32) as i32,
+        )
+    };
+
+    let n = 160usize;
+    let y0s: Vec<f32> = (0..n)
+        .map(|j| -5.4 + 10.8 * (j as f32 + 0.5) / n as f32)
+        .collect();
+    let paths: Vec<Vec<[f32; 2]>> = y0s
+        .iter()
+        .map(|y0| advect_path(1.2, *y0, z_max, sep, k))
+        .collect();
+    let finals: Vec<f32> = paths
+        .iter()
+        .map(|path| path.last().map_or(0.0, |p| p[1]))
+        .collect();
+
+    // A soft Q field: deep blue where Q is negative, warm grey where positive.
+    let mut qimg = vec![0u8; qw * qh * 4];
+    for py in 0..qh {
+        let y = y_max - (py as f32 / qh as f32) * 2.0 * y_max;
+        for px in 0..qw {
+            let z = px as f32 / qw as f32 * z_max;
+            let q = quantum_potential(z.max(0.05), y, sep, k, 0.05).tanh();
+            let a = q.abs();
+            let color = if q < 0.0 {
+                [
+                    (3.0 + 10.0 * a) as u8,
+                    (6.0 + 28.0 * a) as u8,
+                    (14.0 + 72.0 * a) as u8,
+                ]
+            } else {
+                [
+                    (12.0 + 40.0 * a) as u8,
+                    (11.0 + 30.0 * a) as u8,
+                    (18.0 + 16.0 * a) as u8,
+                ]
+            };
+            let i = (py * qw + px) * 4;
+            qimg[i..i + 4].copy_from_slice(&[color[0], color[1], color[2], 255]);
+        }
+    }
+    // The distribution: every guided path in a faint cyan, every classical
+    // path in a faint amber. The hero below is one member of the same set.
+    for path in paths.iter().step_by(15) {
+        draw_polyline(
+            &mut qimg,
+            qw,
+            qh,
+            path,
+            z_max,
+            z_max,
+            y_max,
+            [8, 26, 34, 255],
+            0,
+        );
+    }
+    for y0 in y0s.iter().step_by(30) {
+        let straight = [[1.2, *y0], [z_max, *y0]];
+        draw_polyline(
+            &mut qimg,
+            qw,
+            qh,
+            &straight,
+            z_max,
+            z_max,
+            y_max,
+            [32, 20, 9, 255],
+            0,
+        );
+    }
+
+    // The screen: a fringe histogram at the right edge, one bar per y bin.
+    let bins = 96usize;
+    let mut counts = vec![0.0f32; bins];
+    for y in &finals {
+        if *y >= -y_max && *y < y_max {
+            let index = (((*y + y_max) / (2.0 * y_max)) * bins as f32) as usize;
+            counts[index.min(bins - 1)] += 1.0;
+        }
+    }
+    let max_count = counts.iter().copied().fold(1.0f32, f32::max);
+    for (bin, count) in counts.iter().enumerate() {
+        if *count <= 0.0 {
+            continue;
+        }
+        let py = ((1.0 - (bin as f32 + 0.5) / bins as f32) * qh as f32) as i32;
+        let length = (count / max_count * 70.0) as i32;
+        for dx in 0..length {
+            let x = qw as i32 - 1 - dx;
+            if x < 0 || py < 0 || py >= qh as i32 {
+                continue;
+            }
+            let i = (py as usize * qw + x as usize) * 4;
+            qimg[i..i + 4].copy_from_slice(&[80, 230, 255, 255]);
+        }
+    }
+    // Two slit apertures on the left: a thin bright pair, not a second room.
+    for source_y in [-0.5 * sep, 0.5 * sep] {
+        let (sx, sy) = to_px(0.12, source_y);
+        for dy in -5..=5 {
+            for dx in -1..=1 {
+                let x = sx + dx;
+                let y = sy + dy;
+                if x < 0 || y < 0 || x >= qw as i32 || y >= qh as i32 {
+                    continue;
+                }
+                let i = (y as usize * qw + x as usize) * 4;
+                qimg[i..i + 4].copy_from_slice(&[235, 250, 255, 255]);
+            }
+        }
+    }
+
+    // Pick one hero ending near a bright fringe, and its straight control.
+    let mut hero = 0usize;
+    let mut best = f32::INFINITY;
+    for (index, y) in finals.iter().enumerate() {
+        // Prefer a path ending on a bright fringe and one that does not jump
+        // across a node near the slits; the story needs a readable hero line.
+        let max_step = paths[index]
+            .windows(2)
+            .map(|window| (window[1][1] - window[0][1]).abs())
+            .fold(0.0f32, f32::max);
+        let score = (y - 2.5).abs() + 6.0 * max_step;
+        if score < best {
+            best = score;
+            hero = index;
+        }
+    }
+    let hero_path = &paths[hero];
+    let classical_y = y0s[hero];
+    let guided_contrast = fringe_contrast(&finals, (-5.4, 5.4), 48);
+    let classical_contrast = fringe_contrast(&y0s, (-5.4, 5.4), 48);
+    // The base plate is the field, the faint bundle, the slits and the
+    // screen. The hero path is written as data so the still and the 20 s cut
+    // animate the same points; the plate itself stays a clean source.
+    let mut path_csv = String::new();
+    for point in hero_path {
+        path_csv.push_str(&format!("{:.6},{:.6}\n", point[0], point[1]));
+    }
+    std::fs::write("out/1019_twoslit_story_path.csv", path_csv)
+        .map_err(|error| format!("story path: {error}"))?;
+    std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+    image::save_buffer(
+        "out/1019_twoslit_story_plate.png",
+        &qimg,
+        qw as u32,
+        qh as u32,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("story plate: {error}"))?;
+    let mut qpanel = Panel::new(
+        [-3.0, 0.3125, 0.0],
+        [3.0, 3.6875, 0.0],
+        PanelKind::Plain,
+        [1.0; 3],
+        [1.0; 3],
+        0.0,
+    );
+    qpanel.sample = Some(ObservedSample {
+        width: qw,
+        height: qh,
+        rgba: Arc::new(qimg),
+    });
+    let camera = RoomCamera {
+        position: [0.0, 2.0, 4.0],
+        yaw: std::f32::consts::PI,
+        pitch: 0.0,
+        fov_deg: 45.8,
+    };
+    let light = RoomLight {
+        position: [0.0, 2.5, 3.0],
+        color: [0.55, 0.7, 1.0],
+        intensity: 0.7,
+        radius: 0.3,
+        shadows: false,
+        ..Default::default()
+    };
+    let options = RoomOptions {
+        fxaa: true,
+        taa: false,
+        gi_support: false,
+        field_gain: 1.0,
+        exposure: 0.85,
+        ..Default::default()
+    };
+    let room_min = [-3.0, 0.0, -1.0];
+    let room_max = [3.0, 4.0, 5.5];
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        [16, 12, 8],
+        [8, 8, 8],
+        [8, 8, 8],
+        [8, 8, 8],
+    )?;
+    let frames = std::env::var("DEMO3D_STORY_FRAMES")
+        .ok()
+        .and_then(|value| value.parse::<u32>().ok())
+        .unwrap_or(1);
+    let width = 1920u32;
+    let height = 1080u32;
+    let dir = "/tmp/opencode/twoslit_story";
+    if frames > 1 {
+        let _ = std::fs::remove_dir_all(dir);
+        std::fs::create_dir_all(dir).map_err(|error| format!("story dir: {error}"))?;
+    }
+    let mut last_rgba = Vec::new();
+    for f in 0..frames {
+        let t = if frames <= 1 {
+            0.82
+        } else {
+            0.82 * f as f32 / (frames - 1) as f32
+        };
+        let z = 1.2 + t * (z_max - 1.2);
+        let yg = hero_path
+            .iter()
+            .find(|point| point[0] >= z)
+            .map_or(hero_path.last().copied().unwrap_or([z, 0.0]), |p| *p);
+        let spheres = vec![Sphere {
+            center: [
+                z / z_max * 6.0 - 3.0,
+                2.0 + yg[1] / 6.0 * 1.6875,
+                0.2,
+            ],
+            radius: 0.055,
+            material: PhysicalMaterial {
+                albedo: [0.85, 0.98, 1.0],
+                emission: 9.0,
+                ..Default::default()
+            },
+            surface: None,
+        }];
+        let authored = RoomScene {
+            residual: None,
+            observed: None,
+            camera,
+            room_min,
+            room_max,
+            lights: vec![light],
+            panels: vec![qpanel.clone()],
+            optics: None,
+            scatter: None,
+            local_scatter: None,
+            field_charts: Vec::new(),
+            options: options.clone(),
+            spheres,
+            capsules: Vec::new(),
+            side_room: None,
+            portal: None,
+            sectors: vec![(room_min, room_max)],
+            portals: Vec::new(),
+            sky: None,
+            terrain: None,
+            page_snapshot: None,
+        };
+        let mut complex = FieldComplex::from_scene_sections(&authored, 16.0, 1, [16, 12, 8])?;
+        complex.update(camera.position, camera.forward(), 64.0);
+        complex.flush();
+        let mut frame = complex.prepare(camera.position);
+        frame.field.set_lights(&authored.lights, camera.position);
+        let observed = complex.observed_geometry_pages(&frame);
+        let mut room = authored;
+        room.observed = Some(observed);
+        room.panels.clear();
+        room.spheres.clear();
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        last_rgba = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        if frames > 1 {
+            image::save_buffer(
+                format!("{dir}/frame_{f:04}.png"),
+                &last_rgba,
+                width,
+                height,
+                image::ColorType::Rgba8,
+            )
+            .map_err(|error| format!("story png: {error}"))?;
+        }
+    }
+    std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+    image::save_buffer(
+        "out/1019_twoslit_story_camera.png",
+        &last_rgba,
+        width,
+        height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("story still: {error}"))?;
+    println!(
+        "demo3d twoslit story: hero {hero} final y {:.2} guided {:.3} classical {:.3} frames {frames} -> out/1019_twoslit_story_camera.png",
+        finals[hero], guided_contrast, classical_contrast
+    );
+    Ok(())
+}
+
 pub fn run_twoslit_chamber() -> Result<(), String> {
     use rheo_dzog::bohm::{advect_path, quantum_potential};
     use rheo_dzog_render::level::FieldComplex;

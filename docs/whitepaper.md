@@ -1631,10 +1631,11 @@ representation faithful — not the implicate itself.
 
 **The demo.** Make the relationship visible: the whole (the pre-space/complex)
 → the subtle form (the field's phase/`Q`) → the explicate forms (the caustic,
-the refraction, the particle paths). The pilot-wave chamber shows the `Q` field
-and the beables; the dark-room glass makes the field the figure (dark object,
-bright field); the one-field plate shows matter as the distinction and light as
-the flux. The viewer sees the chain; the implicate is the whole, inferred, not a
+the refraction, the particle paths). `out/1019_twoslit_story.mp4` is the first
+public cut: a dark Q plate, one hero guided path, the two slits, the screen
+fringe bars, the classical control and staged captions, with the measured
+**1.000 / 0.071** contrast. The dark-room glass and the matter/light plate
+remain. The viewer sees the chain; the implicate is the whole, inferred, not a
 visible object.
 
 ---

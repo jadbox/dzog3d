@@ -209,14 +209,21 @@ Each principle has a gate. Do them in order; do not skip a gate.
 
 ## P1 — The relationship demo (the visible chain)
 
-- [ ] **P1.1 The pilot-wave story.** The current `out/1017` is the raw proof;
+- [x] **P1.1 The pilot-wave story.** `out/1019_twoslit_story.mp4`: 20 s,
+  1920×1080, 24 fps, AV1 yuv420p + AAC; 480 frames. The story is a dark Q
+  plate with one hero path, a faint guided bundle, the two slits, the screen
+  fringe bars, a classical dashed control, and staged captions. Still
+  `out/1019_twoslit_story.png`; raw plate `_plate.png`; camera still
+  `_camera.png`. Measured **1.000 / 0.071**.
+  - The old `out/1017` raw chamber remains the proof; the new cut is the
+    public relationship story.
   make the story: one **hero beable** with a thick glowing trail, a **dark
   neutral chamber** (no brick), a **soft Q field** (dimmed, a few streamlines),
   **two slits**, a **screen** with accumulating fringe bars, the **classical
   control** (uniform band), and **plain staged captions** over ~20 s.
   - Chain labels: the whole (the field) → the subtle form (Q/∇S) → the explicate
     (the paths and fringes).
-  - Target: `out/1019_twoslit_story.mp4` (AV1 1920×1080, 24 fps, AAC).
+  - Rendered by `--twoslit-story` + `scripts/twoslit_story.py`.
 - [ ] **P1.2 The dark-room glass.** Invert the light: the glass is a dark
   silhouette; the caustic, refraction, shadow and Q/phase are the only bright
   forms. Show the **field-only** plate (the object removed, the field kept).
@@ -236,8 +243,8 @@ Each principle has a gate. Do them in order; do not skip a gate.
 ## P2 — Maintenance
 
 - [ ] `DEMO3D_SWEEP_JOBS=3 ./scripts/demo3d_sweep.sh ./target/fast/demo3d 180`
-  after every merge; record **46/0** (includes `--prespace`, `--prespace-outdoor`,
-  `--enfold`, `--contacts`, `--pilot-body`).
+  after every merge; record **47/0** (includes `--prespace`, `--prespace-outdoor`,
+  `--enfold`, `--contacts`, `--pilot-body`, `--twoslit-story`).
 - [ ] Suites `dzog-play` / `rheo-dzog` / `rheo-dzog-render`; record
   **100 / 319 / 210**; fixture parity **0 px**. Warm times: **~8 / 9 / 4.6 s**.
   Target a module (e.g. `cargo test --profile fast -p rheo-dzog --lib bohm::`)
@@ -269,8 +276,9 @@ Each principle has a gate. Do them in order; do not skip a gate.
    projectiles, bulk, cloth and the swarm; internal velocity is preserved.
 6. **P0.4 is done** for the current-generation record: per-region origin,
    generation, last_used, age; per-pixel projection; `--bot` mismatch 0.
-7. **P0.5 is done.** The P0 ladder closes; next is **P1** (the relationship
-   demo) and the public cut.
+7. **P0.5 is done; P1.1 is done.** The pilot-wave story is
+   `out/1019_twoslit_story.mp4`. Next is **P1.2** (the dark-room glass) and the
+   public cut.
 8. The demo P1.1 (the pilot-wave story) can proceed in parallel;
    it uses the existing `bohm.rs` and `--twoslit-chamber`.
 9. The honest boundary: the implicate is not a visible form; the demo shows the
