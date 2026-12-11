@@ -1636,8 +1636,10 @@ public cut: a dark Q plate, one hero guided path, the two slits, the screen
 fringe bars, the classical control and staged captions, with the measured
 **1.000 / 0.071** contrast. `out/1020_glass_dark.png` is the second cut: the
 same ring field with the dark glass form and with the form removed, so the
-bending is the figure and the straight field is the control. The matter/light
-plate remains. The viewer sees the chain; the implicate is the whole, inferred, not a
+bending is the figure and the straight field is the control.
+`out/1021_matter_light.png` is the third cut: matter as the dark silhouette
+that occludes the rings, light as the same ring field with no object. The
+public cut remains. The viewer sees the chain; the implicate is the whole, inferred, not a
 visible object.
 
 ---

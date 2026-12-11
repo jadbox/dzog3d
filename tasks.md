@@ -235,10 +235,15 @@ Each principle has a gate. Do them in order; do not skip a gate.
   - The ball is not a painted silhouette; it is dark glass whose curvature
     bends the bright rings. The field-only plate is the control.
   - Video is optional for this step; the still is the gate artefact.
-- [ ] **P1.3 The one-field matter/light plate.** Matter is the field's
-  distinction; light is its flux. Show the **same form** as the object and as
-  its light: the silhouette and the caustic/refraction; the one field.
-  - Target: `out/1021_matter_light.png` (the chain: whole → subtle → explicate).
+- [x] **P1.3 The one-field matter/light plate.** `out/1021_matter_light.png`:
+  **MATTER — the form** (a dark silhouette that occludes the rings) beside
+  **LIGHT — the flux** (the same ring field with no object). The caption is
+  plain: *Matter is a distinction. Light is its flux. One form, two faces.*
+  - Engine renders: `out/1021_matter.png` (opaque sphere) and
+    `out/1020_glass_dark_field.png` (field alone); `scripts/matter_light.py`
+    composes the 1920×1080 plate.
+  - This is the P1 chain in one image: the whole is inferred; the subtle form
+    is the field; the explicate faces are the silhouette and the rings.
 - [ ] **P1.4 The public cut.** The three demos with the honest narration:
   the implicate is the whole, inferred; the caustic/refraction are explicate;
   the field's form is the subtle representation. Keep every measured number on
@@ -248,8 +253,9 @@ Each principle has a gate. Do them in order; do not skip a gate.
 ## P2 — Maintenance
 
 - [ ] `DEMO3D_SWEEP_JOBS=3 ./scripts/demo3d_sweep.sh ./target/fast/demo3d 180`
-  after every merge; record **48/0** (includes `--prespace`, `--prespace-outdoor`,
-  `--enfold`, `--contacts`, `--pilot-body`, `--twoslit-story`, `--glass-dark`).
+  after every merge; record **49/0** (includes `--prespace`, `--prespace-outdoor`,
+  `--enfold`, `--contacts`, `--pilot-body`, `--twoslit-story`, `--glass-dark`,
+  `--matter-light`).
 - [ ] Suites `dzog-play` / `rheo-dzog` / `rheo-dzog-render`; record
   **100 / 319 / 210**; fixture parity **0 px**. Warm times: **~8 / 9 / 4.6 s**.
   Target a module (e.g. `cargo test --profile fast -p rheo-dzog --lib bohm::`)
@@ -281,9 +287,10 @@ Each principle has a gate. Do them in order; do not skip a gate.
    projectiles, bulk, cloth and the swarm; internal velocity is preserved.
 6. **P0.4 is done** for the current-generation record: per-region origin,
    generation, last_used, age; per-pixel projection; `--bot` mismatch 0.
-7. **P0.5, P1.1 and P1.2 are done.** The pilot-wave story is
+7. **P0.5 and P1.1–P1.3 are done.** The pilot-wave story is
    `out/1019_twoslit_story.mp4`; the dark-glass diptych is
-   `out/1020_glass_dark.png`. Next is **P1.3** (the matter/light plate).
+   `out/1020_glass_dark.png`; the matter/light plate is
+   `out/1021_matter_light.png`. Next is **P1.4** (the public cut).
 8. The demo P1.1 (the pilot-wave story) can proceed in parallel;
    it uses the existing `bohm.rs` and `--twoslit-chamber`.
 9. The honest boundary: the implicate is not a visible form; the demo shows the

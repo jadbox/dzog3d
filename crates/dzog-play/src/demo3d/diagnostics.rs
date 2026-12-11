@@ -21,6 +21,14 @@ use crate::render::{
 /// object is a silhouette; the refracted rings, the rim and the transmitted
 /// light are the only bright forms. No brick, no key-light wash.
 pub fn run_glass_dark() -> Result<(), String> {
+    run_glass_dark_mode(false)
+}
+
+pub fn run_matter_light() -> Result<(), String> {
+    run_glass_dark_mode(true)
+}
+
+fn run_glass_dark_mode(opaque: bool) -> Result<(), String> {
     use rheo_dzog_render::level::FieldComplex;
     use rheo_dzog_render::room::{
         ObservedSample, Panel, PanelKind, PhysicalMaterial, RoomCamera, RoomLight, RoomOptions,
@@ -68,19 +76,27 @@ pub fn run_glass_dark() -> Result<(), String> {
         [0.018; 3],
         0.0,
     );
+    let (albedo, transmission, ior, roughness, absorption, optical_density) = if opaque {
+        // MATTER: the form as a distinction. The ball is a dark silhouette; the
+        // rings behind it are occluded, not bent.
+        ([0.002; 3], 0.0, 1.0, 0.35, [0.0; 3], 0.0)
+    } else {
+        // LIGHT: the same form as a lens. The rings bend through it.
+        ([0.006; 3], 0.98, 1.50, 0.02, [0.15; 3], 0.15)
+    };
     let glass = Sphere {
         center: [0.0, 3.0, 3.2],
         radius: 1.15,
         material: PhysicalMaterial {
-            albedo: [0.006; 3],
+            albedo,
             emission: 0.0,
-            transmission: 0.98,
-            ior: 1.50,
+            transmission,
+            ior,
             metallic: 0.0,
-            roughness: 0.02,
-            absorption: [0.15, 0.15, 0.15],
+            roughness,
+            absorption,
             density: 1.0,
-            optical_density: 0.15,
+            optical_density,
             ..Default::default()
         },
         surface: None,
@@ -172,14 +188,13 @@ pub fn run_glass_dark() -> Result<(), String> {
     }
     let rgba = render_image(&device, &queue, &mut renderer, &room, 1280, 720)?;
     std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
-    image::save_buffer(
-        "out/1020_glass_dark_with.png",
-        &rgba,
-        1280,
-        720,
-        image::ColorType::Rgba8,
-    )
-    .map_err(|error| format!("png: {error}"))?;
+    let with_path = if opaque {
+        "out/1021_matter.png"
+    } else {
+        "out/1020_glass_dark_with.png"
+    };
+    image::save_buffer(with_path, &rgba, 1280, 720, image::ColorType::Rgba8)
+        .map_err(|error| format!("png: {error}"))?;
     // The field alone: rebuild the page set without the glass, keep the room,
     // target and light. The observed mesh is the ball's visible body, so this
     // is a real object removal, not a sphere-list clear.
@@ -207,7 +222,8 @@ pub fn run_glass_dark() -> Result<(), String> {
     )
     .map_err(|error| format!("png: {error}"))?;
     println!(
-        "demo3d glass dark: with form and field alone -> out/1020_glass_dark_with.png / _field.png"
+        "demo3d glass dark: mode {} -> {with_path} / out/1020_glass_dark_field.png",
+        if opaque { "matter" } else { "lens" }
     );
     Ok(())
 }
