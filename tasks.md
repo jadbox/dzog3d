@@ -244,18 +244,24 @@ Each principle has a gate. Do them in order; do not skip a gate.
     composes the 1920×1080 plate.
   - This is the P1 chain in one image: the whole is inferred; the subtle form
     is the field; the explicate faces are the silhouette and the rings.
-- [ ] **P1.4 The public cut.** The three demos with the honest narration:
-  the implicate is the whole, inferred; the caustic/refraction are explicate;
-  the field's form is the subtle representation. Keep every measured number on
-  the captions.
-  - Target: `out/1022_implicate.mp4` (AV1 1920×1080, AAC).
+- [ ] **P1.4 The public cut (started).** The three demos with the honest
+  narration: the implicate is the whole, inferred; the caustic/refraction are
+  explicate; the field's form is the subtle representation. The **field-window
+  act** is the new visual language: `out/1022_field_window.mp4` (14 s, AV1
+  1920×1080, AAC) and `out/1022_field_window.png`. A fine grid is the only
+  visible thing; the glass form bends it, and removing the form leaves the
+  grid straight. Captions: *You do not see the ball. You see how it bends the
+  field.* / *Active information: a weak form in-forms a much larger field.*
+  - Remaining: assemble the field-window act with the matter/light plate and a
+    short pilot-wave act into `out/1023_implicate.mp4`; keep the measured
+    **1.000 / 0.071** on the pilot caption.
 
 ## P2 — Maintenance
 
 - [ ] `DEMO3D_SWEEP_JOBS=3 ./scripts/demo3d_sweep.sh ./target/fast/demo3d 180`
-  after every merge; record **49/0** (includes `--prespace`, `--prespace-outdoor`,
+  after every merge; record **50/0** (includes `--prespace`, `--prespace-outdoor`,
   `--enfold`, `--contacts`, `--pilot-body`, `--twoslit-story`, `--glass-dark`,
-  `--matter-light`).
+  `--matter-light`, `--field-window`).
 - [ ] Suites `dzog-play` / `rheo-dzog` / `rheo-dzog-render`; record
   **100 / 319 / 210**; fixture parity **0 px**. Warm times: **~8 / 9 / 4.6 s**.
   Target a module (e.g. `cargo test --profile fast -p rheo-dzog --lib bohm::`)
@@ -290,7 +296,9 @@ Each principle has a gate. Do them in order; do not skip a gate.
 7. **P0.5 and P1.1–P1.3 are done.** The pilot-wave story is
    `out/1019_twoslit_story.mp4`; the dark-glass diptych is
    `out/1020_glass_dark.png`; the matter/light plate is
-   `out/1021_matter_light.png`. Next is **P1.4** (the public cut).
+   `out/1021_matter_light.png`; the field-window act is
+   `out/1022_field_window.mp4`. Next is **P1.4** (the public cut) using the
+   field window as act one.
 8. The demo P1.1 (the pilot-wave story) can proceed in parallel;
    it uses the existing `bohm.rs` and `--twoslit-chamber`.
 9. The honest boundary: the implicate is not a visible form; the demo shows the

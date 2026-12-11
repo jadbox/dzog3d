@@ -1639,7 +1639,10 @@ same ring field with the dark glass form and with the form removed, so the
 bending is the figure and the straight field is the control.
 `out/1021_matter_light.png` is the third cut: matter as the dark silhouette
 that occludes the rings, light as the same ring field with no object. The
-public cut remains. The viewer sees the chain; the implicate is the whole, inferred, not a
+public cut begins with `out/1022_field_window.mp4`: a fine grid is the only
+visible thing; the glass form bends it, and removing the form leaves the grid
+straight. This is active information in the book's sense — a weak form
+in-forms a much larger field — without a quantum word on screen. The viewer sees the chain; the implicate is the whole, inferred, not a
 visible object.
 
 ---

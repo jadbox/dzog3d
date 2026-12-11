@@ -41,7 +41,7 @@ No flag opens the windowed demo.
 
 Visual:  --film, --outdoor, --horizon, --plate-check, --plate-controlled, --look [--performance] [--native],
          --charts, --display, --taa, --material, --wear, --realism, --cannon-brick, --living, --legible,
-         --twoslit-story, --glass-dark, --matter-light
+         --twoslit-story, --glass-dark, --matter-light, --field-window
 Physics: --wood, --cloth [--heavy], --banner, --cannon, --wall, --breach,
          --wind, --gust, --water-close, --waterfall, --soliton, --swarm, --pilot-body, --rebase,
          --glass-parity, --escorts, --density
@@ -636,6 +636,15 @@ pub fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d material: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--field-window") {
+        return match diagnostics::run_field_window() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d field-window: {error}");
                 ExitCode::from(1)
             }
         };

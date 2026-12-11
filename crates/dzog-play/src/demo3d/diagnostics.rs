@@ -21,14 +21,21 @@ use crate::render::{
 /// object is a silhouette; the refracted rings, the rim and the transmitted
 /// light are the only bright forms. No brick, no key-light wash.
 pub fn run_glass_dark() -> Result<(), String> {
-    run_glass_dark_mode(false)
+    run_glass_dark_mode(false, false)
 }
 
 pub fn run_matter_light() -> Result<(), String> {
-    run_glass_dark_mode(true)
+    run_glass_dark_mode(true, false)
 }
 
-fn run_glass_dark_mode(opaque: bool) -> Result<(), String> {
+/// P1.4 first visual: the form is not an object; it is a bending of the field.
+/// A fine grid behind the glass is the only thing seen; the ball is invisible
+/// except for its effect. The field-only control is the same grid, straight.
+pub fn run_field_window() -> Result<(), String> {
+    run_glass_dark_mode(false, true)
+}
+
+fn run_glass_dark_mode(opaque: bool, grid_target: bool) -> Result<(), String> {
     use rheo_dzog_render::level::FieldComplex;
     use rheo_dzog_render::room::{
         ObservedSample, Panel, PanelKind, PhysicalMaterial, RoomCamera, RoomLight, RoomOptions,
@@ -41,17 +48,33 @@ fn run_glass_dark_mode(opaque: bool) -> Result<(), String> {
     let mut target = vec![0u8; tw * th * 4];
     for py in 0..th {
         for px in 0..tw {
-            let dx = px as f32 / tw as f32 - 0.5;
-            let dy = py as f32 / th as f32 - 0.5;
-            let radius = (dx * dx + dy * dy).sqrt();
-            let ring = ((radius * 34.0).sin() * 0.5 + 0.5).powf(1.8);
             let i = (py * tw + px) * 4;
-            let color = [
-                (18.0 + 210.0 * ring) as u8,
-                (30.0 + 190.0 * ring) as u8,
-                (40.0 + 180.0 * ring) as u8,
-                255,
-            ];
+            let color = if grid_target {
+                // A fine window grid: the ball has no paint; it is visible only
+                // as the bending of the lines behind it.
+                let line = px % 32 < 2 || py % 32 < 2;
+                let major = px % 128 < 2 || py % 128 < 2;
+                if line {
+                    if major {
+                        [150, 235, 255, 255]
+                    } else {
+                        [55, 130, 150, 255]
+                    }
+                } else {
+                    [5, 8, 12, 255]
+                }
+            } else {
+                let dx = px as f32 / tw as f32 - 0.5;
+                let dy = py as f32 / th as f32 - 0.5;
+                let radius = (dx * dx + dy * dy).sqrt();
+                let ring = ((radius * 34.0).sin() * 0.5 + 0.5).powf(1.8);
+                [
+                    (18.0 + 210.0 * ring) as u8,
+                    (30.0 + 190.0 * ring) as u8,
+                    (40.0 + 180.0 * ring) as u8,
+                    255,
+                ]
+            };
             target[i..i + 4].copy_from_slice(&color);
         }
     }
@@ -188,7 +211,9 @@ fn run_glass_dark_mode(opaque: bool) -> Result<(), String> {
     }
     let rgba = render_image(&device, &queue, &mut renderer, &room, 1280, 720)?;
     std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
-    let with_path = if opaque {
+    let with_path = if grid_target {
+        "out/1022_field_window_with.png"
+    } else if opaque {
         "out/1021_matter.png"
     } else {
         "out/1020_glass_dark_with.png"
@@ -213,17 +238,22 @@ fn run_glass_dark_mode(opaque: bool) -> Result<(), String> {
         let _ = render_image(&device, &queue, &mut renderer, &field_only, 1280, 720)?;
     }
     let straight = render_image(&device, &queue, &mut renderer, &field_only, 1280, 720)?;
-    image::save_buffer(
-        "out/1020_glass_dark_field.png",
-        &straight,
-        1280,
-        720,
-        image::ColorType::Rgba8,
-    )
-    .map_err(|error| format!("png: {error}"))?;
+    let field_path = if grid_target {
+        "out/1022_field_window_field.png"
+    } else {
+        "out/1020_glass_dark_field.png"
+    };
+    image::save_buffer(field_path, &straight, 1280, 720, image::ColorType::Rgba8)
+        .map_err(|error| format!("png: {error}"))?;
     println!(
-        "demo3d glass dark: mode {} -> {with_path} / out/1020_glass_dark_field.png",
-        if opaque { "matter" } else { "lens" }
+        "demo3d glass dark: mode {} -> {with_path} / {field_path}",
+        if grid_target {
+            "window"
+        } else if opaque {
+            "matter"
+        } else {
+            "lens"
+        }
     );
     Ok(())
 }
