@@ -1699,14 +1699,18 @@ moves 1039's visual grammar to the two-slit pilot-wave chamber, where the
 one-slit/two-slit form changes the field and the guided paths globally.
 
 The two-slit chamber demo starts at `./twodemo.sh`
-(`scripts/twoslit_dust_demo.py`): a side-view chamber, a continuous 3D dust
-density built from the Bohmian paths, ray-marched with a slab profile, and a
-screen carrying the two-slit intensity fringes. `out/1042_twoslit_dust.mp4` is
-12 s, 1280x720, no text. This is a Python volumetric prototype, not the engine
-density march: in volumetric mode the renderer's density pass replaces the
-scene with its own carrier, so it cannot composite dust over room geometry.
-That is a measured design constraint for the engine port, not a permanent
-limitation of the field.
+(`scripts/twoslit_dust_demo.py`): a side-view chamber, a continuous 3D medium
+whose density is the two-slit wave intensity, ray-marched with a slab profile,
+and a screen carrying the same intensity as warm fringes.
+`out/1042_twoslit_dust.mp4` is 12 s, 1280x720, no text. The medium is smooth
+interference bands, not a trajectory plaid; the thick slit wall and the screen
+make the experiment legible. `./twodemo.sh --one-slit` renders
+`out/1043_twoslit_one_slit.mp4`: one slit, one broad screen lobe, no fringes.
+The pair is the form's effect visible without labels. This is a Python
+volumetric prototype, not the engine density march: in volumetric mode the
+renderer's density pass replaces the scene with its own carrier, so it cannot
+composite over room geometry. That is a measured design constraint for the
+engine port, not a permanent limitation of the field.
 
 ---
 

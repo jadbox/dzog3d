@@ -312,15 +312,16 @@ Each principle has a gate. Do them in order; do not skip a gate.
     book's actual active-information experiment. The A/B is one slit vs two:
     the phase field and the guided paths change globally, and the fringes
     appear/disappear.
-  - **New demo started:** `./twodemo.sh` runs the two-slit chamber with a
-    volumetric guided-dust medium. `scripts/twoslit_dust_demo.py` renders a
-    side-view chamber (slit wall left, screen right), builds a continuous 3D
-    dust density from the Bohmian paths, ray-marches it with a slab profile,
-    and reveals the two-slit intensity fringes on the screen.
-    `out/1042_twoslit_dust.mp4` is 12 s, 1280x720, no text. First run; the next
-    iteration is stream/fringe legibility. The engine density march cannot
-    composite over the room in volumetric mode (it substitutes its own
-    carrier), so the prototype uses a Python volumetric render.
+  - **Demo sharpened:** `./twodemo.sh` runs the two-slit chamber with a smooth
+    volumetric field medium. The medium is the two-slit wave intensity, so the
+    chamber shows smooth interference bands instead of a trajectory plaid. A
+    thick slit wall on the left has two clear apertures; the screen on the
+    right carries the warm intensity fringes. `out/1042_twoslit_dust.mp4` is
+    12 s, 1280x720, no text. `./twodemo.sh --one-slit` renders
+    `out/1043_twoslit_one_slit.mp4`: a single broad screen lobe, no fringes.
+    The A/B is the form's effect, visible without labels. The medium is a real
+    3D volumetric field (ray-marched slab); the engine density pass still
+    cannot composite over room geometry, so the prototype is Python.
 
 ## P2 — Maintenance
 
