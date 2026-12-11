@@ -4994,7 +4994,7 @@ fn run_plate_controlled() -> Result<(), String> {
         .unwrap_or(96);
     let dir = "/tmp/opencode/plate_controlled";
     let _ = std::fs::remove_dir_all(dir);
-    for sub in ["photo", "unlit", "lit"] {
+    for sub in ["photo", "unlit", "lit", "lit4"] {
         std::fs::create_dir_all(format!("{dir}/{sub}"))
             .map_err(|error| format!("plate-controlled dir: {error}"))?;
     }
@@ -5013,7 +5013,7 @@ fn run_plate_controlled() -> Result<(), String> {
     let capture = RoomLight {
         position: [0.0, 2.6, 1.5],
         color: [1.0, 0.88, 0.74],
-        intensity: 9.0,
+        intensity: 27.0,
         radius: 0.6,
         shadows: true,
         ..Default::default()
@@ -5117,6 +5117,7 @@ fn run_plate_controlled() -> Result<(), String> {
         gi_albedo: 0.6,
         gi_threshold: 0.02,
         field_gain: 1.0,
+        exposure: 0.3,
         ..RoomOptions::default()
     };
     let authored = RoomScene {
@@ -5210,7 +5211,7 @@ fn run_plate_controlled() -> Result<(), String> {
         let intro = RoomLight {
             position: [0.9 + 0.4 * t, 1.9, 0.6],
             color: [0.70, 0.82, 1.0],
-            intensity: 18.0,
+            intensity: 6.0,
             radius: 0.04,
             direction: [-0.478, -0.414, -0.764],
             outer_cos: 25.0f32.to_radians().cos(),
@@ -5232,6 +5233,26 @@ fn run_plate_controlled() -> Result<(), String> {
             image::ColorType::Rgba8,
         )
         .map_err(|error| format!("plate-controlled lit png: {error}"))?;
+
+        // Active information: the same form, four times the energy. The box
+        // emits nothing; only its form shapes the light. The bright field is
+        // for the public cut's "4x the light, the same shadow" test.
+        let intro4 = RoomLight {
+            intensity: intro.intensity * 4.0,
+            ..intro
+        };
+        room.lights = vec![intro4];
+        frame.field.set_lights(&room.lights, room.camera.position);
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        let lit4 = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        image::save_buffer(
+            format!("{dir}/lit4/frame_{step:04}.png"),
+            &lit4,
+            width,
+            height,
+            image::ColorType::Rgba8,
+        )
+        .map_err(|error| format!("plate-controlled lit4 png: {error}"))?;
     }
     samples.sort_by(f64::total_cmp);
     let p95 = samples[((samples.len() - 1) as f64 * 0.95).round() as usize];

@@ -70,34 +70,40 @@ mean / 162 max at intensity 30; the observed base is never re-graded.
 - The base is one photo frame; the strip shows the OBSERVED panel identical
   across all four samples while FIELD, APPEARANCE and COVERAGE move.
 
-**Controlled teaching plate (the best scene, and its public cut).** The park
-walkthrough is a good captured proof and a poor demo. The teaching scene is a
-controlled experiment: a neutral box room, one box occluder, a **soft warm base
-fill**, a **sharp cool introduced spot**, and a fixed camera. The base is
-rendered once; the introduced spot moves; its box shadow is crisp and is the
-star. The base is a rendered frame, not captured footage.
+**Controlled plate: active information (the best scene, and its public cut).**
+The teaching scene is a neutral box room, one box occluder (a low-energy form
+that emits nothing), a **soft warm base fill**, a **sharp cool introduced spot**,
+and a fixed camera. The base is rendered once; the introduced light is rendered
+at **1x and 4x** source energy. The box's form shapes the light; the magnitude
+changes; the form does not.
 
 - **Public cut** (the human version): `CONTROLLED=1 PUBLIC=1 ./scripts/plate.sh`
   -> `out/1010_plate_public.mp4` (AV1 1920x1080, 4 s, AAC), strip
-  `out/1011_plate_public_strip.png`. A whole-frame A/B crossfade: the fixed base
-  room -> the engine's room (base + a light that was never there) -> back. Plain
-  captions: "a fixed base room", "a light that was never in the base", "the
-  box's new shadow is computed", "the base never changes". The sharp new shadow
-  is the event; the base is labeled fixed, not captured.
-- **Proof plate**: `CONTROLLED=1 ./scripts/plate.sh` ->
-  `out/1008_plate_controlled.mp4` (AV1 1920x1080, 4 s, AAC), still
-  `out/1008_plate_controlled.png` (frame 49), strip
-  `out/1009_plate_controlled_strip.png`: BASE | FIELD / APPEARANCE | COVERAGE.
+  `out/1011_plate_public_strip.png`. A ramp: fixed base room -> 1x (the box's
+  form shapes the light) -> 4x (the same shadow) -> base. Plain captions: "a
+  fixed base room - no new light", "the box emits nothing - its form shapes the
+  light", "four times the light - the same shadow", "the form is causal; the
+  magnitude is not", "the base never changes - only the field does".
+- **Form proof**: `CONTROLLED=1 FORM=1 ./scripts/plate.sh` ->
+  `out/1012_plate_form.mp4` (AV1 1920x1080, 4 s, AAC), still
+  `out/1012_plate_form.png` (frame 49), strip `out/1013_plate_form_strip.png`.
+  APPEARANCE 1x | APPEARANCE 4x / FIELD normalized 1x | FIELD normalized 4x.
+  Measured: source **4.00x**; image peak **x1.34** (tone-mapped); normalized
+  field mean |diff| **0.0195** (the same form).
+- **Join proof**: `CONTROLLED=1 ./scripts/plate.sh` ->
+  `out/1008_plate_controlled.mp4` (BASE | FIELD | APPEARANCE | COVERAGE), field
+  mean **15.45** (7.51-16.89), still `out/1008_plate_controlled.png`, strip
+  `out/1009`.
 - Scene: camera `[0.0, 1.5, 2.0]`, yaw π, pitch −0.1024, fov 55; soft warm base
-  fill `[0, 2.6, 1.5]` (radius 0.6, intensity 9); sharp cool spot
-  `[0.9..1.3, 1.9, 0.6]` (radius 0.04, cone 25/12°, intensity 18); 96 frames at
-  24 fps, 960x540 panels; 3 px smooth, gain 2, threshold 8.
-- Measured: field mean **30.31** (24.86–31.48), max **206–212**, coverage
-  **27.2%** (24.8–28.4). The base panel is one fixed frame and is identical
-  across the 0/32/64/95 strip while FIELD, APPEARANCE and COVERAGE move.
-- Honest labels: proof `BASE - a fixed rendered frame (not captured)`; public
-  `THE BASE ROOM (fixed)`. The observed corridor plate `out/1006` is the
-  captured-radiance proof.
+  fill `[0, 2.6, 1.5]` (intensity 27, radius 0.6); sharp cool spot
+  `[0.9..1.3, 1.9, 0.6]` (radius 0.04, cone 25/12°, 1x intensity 6, 4x 24);
+  exposure 0.3; 96 frames at 24 fps, 960x540 panels.
+- **The mapping**: the box is the low-energy form; the light is the larger
+  process; the shadow is the form made visible; 4x the light's energy leaves the
+  normalized form the same. Form is causal; magnitude is not. This is active
+  information and the geometry/light duality in one plate.
+- Honest label: the base is a fixed rendered frame, not captured; the observed
+  corridor plate `out/1006` is the captured-radiance proof.
 - The synthetic `demo3d --plate-check` falsifier: 114 at 356,144 px, exit 1.
 
 **Caveats, stated on the plate.** The field pass is the 12 cm field surface
