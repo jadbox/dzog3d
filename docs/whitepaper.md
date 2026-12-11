@@ -1685,7 +1685,11 @@ interferogram visualization of the rendered room, not a literal Fourier
 reconstruction of a 3D field. `out/1039_guided_flow_wave.mp4` (30 s) keeps the
 `1031` pulse as the base and shows the arrival-gradient flow only ahead of the
 front, so the light radiates and the flow leads it. Neither replaces the
-public cut yet.
+public cut yet. `1038` is cut: the inline hologram only blurs and sharpens,
+without the plate, the illumination, or the whole-in-each-part. `1039` is
+kept. The next step replaces its screen-space flow with a real 3D medium and
+a phase-form counterfactual: the same pulse and medium with and without the
+glass form, so the form's guidance is causal rather than a reversible effect.
 
 ---
 

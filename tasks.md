@@ -296,6 +296,12 @@ Each principle has a gate. Do them in order; do not skip a gate.
     as the base and shows the arrival-gradient flow only ahead of the front,
     so the light radiates outward and the flow leads it. Both are candidates;
     the public cut remains `1031`.
+  - **Decision:** `1038` is cut. The inline hologram only blurs and sharpens;
+    it does not show the plate, the illumination, or the whole in each part in
+    one view. `1039` is kept as the visual base. Next: replace the screen-space
+    flow with a real 3D medium (volumetric dust/fog) and add a phase-form
+    counterfactual — the same pulse and medium with and without the glass form
+    — so the viewer sees the form directing the flow, not a reversal.
 
 ## P2 — Maintenance
 
