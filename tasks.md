@@ -280,6 +280,14 @@ Each principle has a gate. Do them in order; do not skip a gate.
     never a hole. The 28 s three-act `1028`, the depth-edge `1029` and the
     captioned `1025` remain as experiments for review. The specialist
     `out/1019_twoslit_story.mp4` holds the measured **1.000 / 0.071**.
+  - **Unfoldment comparison:** `out/1036_hologram_room.mp4` (**24 s**) is the
+    stronger candidate. The room's Fourier plate is shown beside the
+    reconstruction; a window shrinks to 4.5% of the frame and still
+    reconstructs the whole room, blurred but recognizable. This is scalar
+    Fourier optics — the book's holographic illustration, not the quantum
+    implicate order. `out/1037_guided_flow.mp4` (**8 s**) is the negative
+    control: a phase-shifted LIC of the arrival gradient reads as screen-space
+    moiré, not guidance. The public cut stays `1031` until a visual decision.
 
 ## P2 — Maintenance
 

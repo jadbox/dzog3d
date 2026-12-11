@@ -1667,6 +1667,15 @@ first-arrival approximation, not a Maxwell solve: it has no reflection,
 caustic focus, or diffraction. It is an illustration of the phase relation,
 not the implicate order itself.
 
+A companion experiment tests the book's holographic illustration:
+`out/1036_hologram_room.mp4` (24 s) shows the room's Fourier plate beside its
+reconstruction; a window shrunk to 4.5% of the frame still reconstructs the
+whole room, blurred but recognizable. This is scalar Fourier optics, not the
+quantum implicate order and not the engine's 3D light field. A guided-flow
+control `out/1037_guided_flow.mp4` (8 s) draws the arrival gradient as a
+moving screen-space LIC; it reads as moiré, not as guidance. The public cut
+remains `1031`.
+
 ---
 
 ## 4. Carmack × Hiley Critique: Hard Objections & Engineering Resolutions
