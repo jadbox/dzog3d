@@ -70,6 +70,27 @@ mean / 162 max at intensity 30; the observed base is never re-graded.
 - The base is one photo frame; the strip shows the OBSERVED panel identical
   across all four samples while FIELD, APPEARANCE and COVERAGE move.
 
+**The word "ONE" plate (the human-legible headline).** The word is thin
+capsules: a distinction, not an object. The strokes block the light; the shadow
+is the word; the introduced light's field carries the same form; the coverage
+marks where the field landed. The same word appears as **form, shadow, field,
+coverage**: one field, many faces. The form is the information; the light's
+energy is the magnitude. The viewer reads "ONE" and the engine's motto.
+- `python3 scripts/plate_word.py /tmp/opencode/plate_controlled 3 out/1016_word_one.png`
+  -> `out/1016_word_one.png` (1920x1080): THE FORM | THE SHADOW / THE FIELD |
+  THE COVERAGE. The word reversed to read O-N-E on screen (the camera looks
+  down -z, so the screen mirrors world x).
+- Measured: the word is legible in all four faces; the field is the introduced
+  light, the word is its shadow hole; the coverage is the same footprint.
+- The reading: the word is a relation of strokes and gaps, not a Cartesian
+  object; the shadow is the form's explicate face; the field carries the same
+  form; the one support. The implicate order: the word enfolded; the light
+  unfolds it. The form is the active information; the light's energy is the
+  magnitude.
+- Disk note: the machine filled (home 92%); `cargo clean` + sccache removal
+  freed 20 G. The demo3d/rheo-play binaries must be rebuilt before the 96-frame
+  public cut; the still renders from the existing 4-frame controlled passes.
+
 **One-form glass plate (the headline reading of active information).** A
 transparent glass sphere is a low-energy form with no pigment: pure curvature.
 It in-forms the same light into three different faces: it bends the chart

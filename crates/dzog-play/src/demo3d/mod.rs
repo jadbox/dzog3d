@@ -5064,52 +5064,36 @@ fn run_plate_controlled() -> Result<(), String> {
         0.0,
     );
     ceiling.material.roughness = 1.0;
-    let box_color = [0.42, 0.40, 0.38];
-    let mut box_front = Panel::new(
-        [-0.9, 0.0, -0.5],
-        [-0.3, 1.2, -0.5],
-        PanelKind::Plain,
-        box_color,
-        box_color,
-        0.0,
-    );
-    box_front.material.roughness = 0.9;
-    let mut box_back = Panel::new(
-        [-0.9, 0.0, -1.1],
-        [-0.3, 1.2, -1.1],
-        PanelKind::Plain,
-        box_color,
-        box_color,
-        0.0,
-    );
-    box_back.material.roughness = 0.9;
-    let mut box_left = Panel::new(
-        [-0.9, 0.0, -1.1],
-        [-0.9, 1.2, -0.5],
-        PanelKind::Plain,
-        box_color,
-        box_color,
-        0.0,
-    );
-    box_left.material.roughness = 0.9;
-    let mut box_right = Panel::new(
-        [-0.3, 0.0, -1.1],
-        [-0.3, 1.2, -0.5],
-        PanelKind::Plain,
-        box_color,
-        box_color,
-        0.0,
-    );
-    box_right.material.roughness = 0.9;
-    let mut box_top = Panel::new(
-        [-0.9, 1.2, -1.1],
-        [-0.3, 1.2, -0.5],
-        PanelKind::Plain,
-        box_color,
-        box_color,
-        0.0,
-    );
-    box_top.material.roughness = 0.9;
+    // The word "ONE" as thin capsules: a distinction, not an object. The
+    // strokes block the light; the shadow is the word.
+    let z = -0.8;
+    let mut word: Vec<Capsule> = Vec::new();
+    let stroke = |a: [f32; 3], b: [f32; 3]| {
+        Capsule::new(a, b, 0.035, [0.36, 0.34, 0.32], 0.0)
+    };
+    let o = [-1.1, 1.0, z];
+    let o_r = 0.22;
+    for k in 0..12 {
+        let a0 = std::f32::consts::TAU * k as f32 / 12.0;
+        let a1 = std::f32::consts::TAU * (k + 1) as f32 / 12.0;
+        word.push(stroke(
+            [o[0] + o_r * a0.cos(), o[1] + o_r * a0.sin(), z],
+            [o[0] + o_r * a1.cos(), o[1] + o_r * a1.sin(), z],
+        ));
+    }
+    word.push(stroke([-0.55, 0.5, z], [-0.55, 1.5, z]));
+    word.push(stroke([-0.05, 0.5, z], [-0.05, 1.5, z]));
+    word.push(stroke([-0.55, 1.5, z], [-0.05, 0.5, z]));
+    word.push(stroke([0.45, 0.5, z], [0.45, 1.5, z]));
+    word.push(stroke([0.45, 0.5, z], [0.95, 0.5, z]));
+    word.push(stroke([0.45, 1.0, z], [0.95, 1.0, z]));
+    word.push(stroke([0.45, 1.5, z], [0.95, 1.5, z]));
+    // The camera looks down -z, so the screen mirrors world x. Reverse the
+    // word once so it reads O-N-E on screen, not E-N-O.
+    for capsule in &mut word {
+        capsule.a[0] = -capsule.a[0];
+        capsule.b[0] = -capsule.b[0];
+    }
     let options = RoomOptions {
         fxaa: false,
         taa: false,
@@ -5127,17 +5111,14 @@ fn run_plate_controlled() -> Result<(), String> {
         room_min,
         room_max,
         lights: vec![capture],
-        panels: vec![
-            floor, wall, left, right, ceiling, box_front, box_back, box_left, box_right,
-            box_top,
-        ],
+        panels: vec![floor, wall, left, right, ceiling],
         optics: None,
         scatter: None,
         local_scatter: None,
         field_charts: Vec::new(),
         options: options.clone(),
         spheres: Vec::new(),
-        capsules: Vec::new(),
+        capsules: word,
         side_room: None,
         portal: None,
         sectors: vec![(room_min, room_max)],
@@ -5209,13 +5190,13 @@ fn run_plate_controlled() -> Result<(), String> {
             0.0
         };
         let intro = RoomLight {
-            position: [0.9 + 0.4 * t, 1.9, 0.6],
+            position: [-0.2 + 0.4 * t, 2.2, 0.8],
             color: [0.70, 0.82, 1.0],
-            intensity: 6.0,
+            intensity: 8.0,
             radius: 0.04,
-            direction: [-0.478, -0.414, -0.764],
-            outer_cos: 25.0f32.to_radians().cos(),
-            inner_cos: 12.0f32.to_radians().cos(),
+            direction: [0.0, -0.52, -0.854],
+            outer_cos: 40.0f32.to_radians().cos(),
+            inner_cos: 22.0f32.to_radians().cos(),
             shadows: true,
             ..Default::default()
         };
