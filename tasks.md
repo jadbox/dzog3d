@@ -106,8 +106,8 @@ Each principle has a gate. Do them in order; do not skip a gate.
     copies it exactly and the pack path takes precedence. `rheo-play` smoke:
     `out/915_diablo_onefield_standalone.rheob`, frame 0 at 320×180, exit 0.
   - `--support` (cut/release/collapse), `--debris` (8 settled, slots reused),
-    `--holon` (wall/cut/restore) pass. Fixture parity **0 px**; sweep **44/0**;
-    suites **100 / 312 / 208**.
+    `--holon` (wall/cut/restore) pass. Fixture parity **0 px**; sweep **46/0**;
+    suites **100 / 319 / 210**.
   - Remaining: stamp the terrain heightfield into the complex so the terrain
     boundary is also a region projection; run one full observed-bundle smoke.
 - [x] **P0.2 Unfold/enfold explicit.** The structural record is explicit:
@@ -133,7 +133,7 @@ Each principle has a gate. Do them in order; do not skip a gate.
     (`an_absent_clock_and_sections_stay_labelled_absent`).
   - Scope: the record is structural; observation sections attach to the
     unfolded frame. A full section round-trip is intentionally not claimed.
-  - Fixture parity **0 px**; sweep **44/0**; suites **100 / 312 / 210**.
+  - Fixture parity **0 px**; sweep **46/0**; suites **100 / 319 / 210**.
 - [x] **P0.3 Pilot wave for matter.** The field's phase/`Q`/`∇S` guides
   matter, not only the two-slit module. One **3D** `PilotField` trait serves the
   two-slit body, the guided capsule row, the swarm carrier, the projectile
@@ -161,8 +161,8 @@ Each principle has a gate. Do them in order; do not skip a gate.
     clock tick.
   - `--twoslit` guided/classical **1.000/0.071**; `--swarm` settled **1.000**,
     rms **0.0433**, intrusions **0**; the ×2 amplitude path is unchanged
-    (`doubling_the_amplitude_leaves_the_guided_path_unchanged`). Sweep **45/0**;
-    suites **100 / 316 / 210**; fixture **0 px**.
+    (`doubling_the_amplitude_leaves_the_guided_path_unchanged`). Sweep **46/0**;
+    suites **100 / 319 / 210**; fixture **0 px**.
   - Bulk/cloth gate: `pilot_advects_bulk_and_cloth_as_common_mode_guidance` —
     a guided bulk body and shell move by exactly `∇S(centre)*dt` against the
     control, while their internal velocity/relative motion is unchanged.
@@ -188,7 +188,7 @@ Each principle has a gate. Do them in order; do not skip a gate.
   - Scope: the record carries the current generation and age; a full historical
     decay/relation store (parent chains, residual age at return) is the next
     provenance refinement, not a second channel.
-  - Fixture **0 px**; sweep **45/0**; suites **100 / 317 / 210**.
+  - Fixture **0 px**; sweep **46/0**; suites **100 / 319 / 210**.
 - [x] **P0.5 Whole consistency invariant.** The contact algebra, one support,
   one provenance, one clock enforce the whole; the local forms are derived; a
   local edit that breaks the whole is rejected.
