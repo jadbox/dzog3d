@@ -22,12 +22,21 @@ SMOOTH=${SMOOTH:-3}
 
 if [ "${CONTROLLED:-0}" = "1" ]; then
   GAIN=${GAIN:-2.0}
-  OUTDIR=${OUTDIR:-/tmp/opencode/plate_controlled_out}
+  if [ "${PUBLIC:-0}" = "1" ]; then
+    OUTDIR=${OUTDIR:-/tmp/opencode/plate_public_out}
+  else
+    OUTDIR=${OUTDIR:-/tmp/opencode/plate_controlled_out}
+  fi
   cargo build --profile fast -p dzog-play --bin demo3d
   DEMO3D_PLATE_FRAMES="$FRAMES" ./target/fast/demo3d --plate-controlled
-  python3 scripts/plate_compose.py /tmp/opencode/plate_controlled "$FRAMES" "$OUTDIR" \
-    --gain "$GAIN" --threshold "${THRESHOLD:-8}" --smooth "$SMOOTH"
-  MP4=${MP4:-out/1008_plate_controlled.mp4}
+  if [ "${PUBLIC:-0}" = "1" ]; then
+    python3 scripts/plate_public.py /tmp/opencode/plate_controlled "$FRAMES" "$OUTDIR"
+    MP4=${MP4:-out/1010_plate_public.mp4}
+  else
+    python3 scripts/plate_compose.py /tmp/opencode/plate_controlled "$FRAMES" "$OUTDIR" \
+      --gain "$GAIN" --threshold "${THRESHOLD:-8}" --smooth "$SMOOTH"
+    MP4=${MP4:-out/1008_plate_controlled.mp4}
+  fi
   FPS=${FPS:-24}
 else
   GAIN=${GAIN:-2.0}

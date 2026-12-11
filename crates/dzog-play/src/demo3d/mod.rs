@@ -5007,14 +5007,14 @@ fn run_plate_controlled() -> Result<(), String> {
         pitch: -0.1024,
         fov_deg: 55.0,
     };
+    // The capture is a soft, even warm fill: the base room is a normal room,
+    // and its box shadow is soft. The introduced light is a sharp cool spot:
+    // its box shadow is the star the public cut points at.
     let capture = RoomLight {
-        position: [-1.4, 2.3, 0.8],
-        color: [1.0, 0.86, 0.70],
-        intensity: 16.0,
-        radius: 0.12,
-        direction: [0.143, -0.538, -0.824],
-        outer_cos: 18.0f32.to_radians().cos(),
-        inner_cos: 9.0f32.to_radians().cos(),
+        position: [0.0, 2.6, 1.5],
+        color: [1.0, 0.88, 0.74],
+        intensity: 9.0,
+        radius: 0.6,
         shadows: true,
         ..Default::default()
     };
@@ -5208,13 +5208,13 @@ fn run_plate_controlled() -> Result<(), String> {
             0.0
         };
         let intro = RoomLight {
-            position: [0.8 + 0.4 * t, 2.3, 0.8],
+            position: [0.9 + 0.4 * t, 1.9, 0.6],
             color: [0.70, 0.82, 1.0],
-            intensity: 14.0,
-            radius: 0.12,
-            direction: [-0.0725, -0.543, -0.833],
-            outer_cos: 18.0f32.to_radians().cos(),
-            inner_cos: 9.0f32.to_radians().cos(),
+            intensity: 18.0,
+            radius: 0.04,
+            direction: [-0.478, -0.414, -0.764],
+            outer_cos: 25.0f32.to_radians().cos(),
+            inner_cos: 12.0f32.to_radians().cos(),
             shadows: true,
             ..Default::default()
         };

@@ -70,34 +70,43 @@ mean / 162 max at intensity 30; the observed base is never re-graded.
 - The base is one photo frame; the strip shows the OBSERVED panel identical
   across all four samples while FIELD, APPEARANCE and COVERAGE move.
 
-**Controlled teaching plate (the best scene).** The park walkthrough is a good
-captured proof and a poor demo: cluttered, 12 cm mesh, fragmented footprint. The
-teaching plate is a controlled experiment: a neutral box room (back wall, floor,
-sides, ceiling), one box occluder, a warm capture spotlight, a cool introduced
-spotlight, and a fixed camera. The base is rendered once under the capture spot;
-the introduced spot moves; the box's shadow is the field's form.
-- `CONTROLLED=1 ./scripts/plate.sh` -> `out/1008_plate_controlled.mp4`
-  (AV1 1920x1080, 4 s, AAC silent), still `out/1008_plate_controlled.png`
-  (frame 49), strip `out/1009_plate_controlled_strip.png`.
-- Scene: camera `[0.0, 1.5, 2.0]`, yaw π, pitch −0.1024, fov 55; capture spot
-  `[-1.4, 2.3, 0.8]` (warm, 16), introduced spot `[0.8..1.2, 2.3, 0.8]` (cool,
-  14); 96 frames at 24 fps, 960x540 panels; 3 px smooth, gain 2, threshold 8.
-- Measured: field mean **24.89** (18.88–26.35), max **199**, coverage **23.5%**
-  (16.9–28.6). The base panel is one rendered frame and is identical across the
-  0/32/64/95 strip while FIELD, APPEARANCE and COVERAGE move.
-- Honest label: `BASE - a fixed rendered frame (not captured)`. This plate
-  demonstrates the join law cleanly; the observed corridor plate `out/1006` is
-  the captured-radiance proof.
-- The synthetic `demo3d --plate-check` remains the falsifier: base delta 114 at
-  356,144 px, exit 1. Do not ship a still-base synthetic plate.
+**Controlled teaching plate (the best scene, and its public cut).** The park
+walkthrough is a good captured proof and a poor demo. The teaching scene is a
+controlled experiment: a neutral box room, one box occluder, a **soft warm base
+fill**, a **sharp cool introduced spot**, and a fixed camera. The base is
+rendered once; the introduced spot moves; its box shadow is crisp and is the
+star. The base is a rendered frame, not captured footage.
+
+- **Public cut** (the human version): `CONTROLLED=1 PUBLIC=1 ./scripts/plate.sh`
+  -> `out/1010_plate_public.mp4` (AV1 1920x1080, 4 s, AAC), strip
+  `out/1011_plate_public_strip.png`. A whole-frame A/B crossfade: the fixed base
+  room -> the engine's room (base + a light that was never there) -> back. Plain
+  captions: "a fixed base room", "a light that was never in the base", "the
+  box's new shadow is computed", "the base never changes". The sharp new shadow
+  is the event; the base is labeled fixed, not captured.
+- **Proof plate**: `CONTROLLED=1 ./scripts/plate.sh` ->
+  `out/1008_plate_controlled.mp4` (AV1 1920x1080, 4 s, AAC), still
+  `out/1008_plate_controlled.png` (frame 49), strip
+  `out/1009_plate_controlled_strip.png`: BASE | FIELD / APPEARANCE | COVERAGE.
+- Scene: camera `[0.0, 1.5, 2.0]`, yaw π, pitch −0.1024, fov 55; soft warm base
+  fill `[0, 2.6, 1.5]` (radius 0.6, intensity 9); sharp cool spot
+  `[0.9..1.3, 1.9, 0.6]` (radius 0.04, cone 25/12°, intensity 18); 96 frames at
+  24 fps, 960x540 panels; 3 px smooth, gain 2, threshold 8.
+- Measured: field mean **30.31** (24.86–31.48), max **206–212**, coverage
+  **27.2%** (24.8–28.4). The base panel is one fixed frame and is identical
+  across the 0/32/64/95 strip while FIELD, APPEARANCE and COVERAGE move.
+- Honest labels: proof `BASE - a fixed rendered frame (not captured)`; public
+  `THE BASE ROOM (fixed)`. The observed corridor plate `out/1006` is the
+  captured-radiance proof.
+- The synthetic `demo3d --plate-check` falsifier: 114 at 356,144 px, exit 1.
 
 **Caveats, stated on the plate.** The field pass is the 12 cm field surface
 (soft and blocky in places); the composite is the footage plus an additive
 light proxy, not a true reflectance. The reflectance channel is the open
 physics item.
 
-**Next:** the public cut (this plate as the proof, `out/993` motion as the
-hero) and the aperture companion plate.
+**Next:** pair the public cut `out/1010` with the observed plate `out/1006` in
+the public reel; then the aperture companion plate.
 
 ## P1 — Companion plate and public cut
 
