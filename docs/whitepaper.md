@@ -1511,9 +1511,10 @@ brick stats, active set, probes, and page counts; `unfold` produces the
 structural frame and `enfold` returns the record. The record is stamped by the
 demo's `SimClock` (`prepare_at`: step **240**, dt **1/120**) and carries
 per-region provenance: resident pages are observed, stale pages are labelled
-stale, unknown pages are an absence. The remaining gap is the *movement*: the
-pilot wave guides the two-slit beables but not the engine's matter, and the
-provenance channel is not yet the full enfolded history.
+stale, unknown pages are an absence. The remaining gap is the *movement*: one
+`PilotField` law now guides the two-slit body, the capsule row, and the swarm,
+but the engine's 3D bulk, cloth, and projectiles still carry their own solvers;
+the provenance channel is not yet the full enfolded history.
 
 **The five elevation principles.**
 
