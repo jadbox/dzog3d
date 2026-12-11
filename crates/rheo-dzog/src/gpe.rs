@@ -852,14 +852,15 @@ mod tests {
         // binds. g=4 sat. 0.25 overbinds: sigma 0.23 < dx, a sub-cell spike
         // that holds shape but will not translate under boost (measured
         // velocity ~0). g=2 sat. 0.5 targets sigma ~1 physical unit.
-        let mut config = GpeConfig::new([64, 24, 24], [0.5, 0.5, 0.5], 0.02, 2.0).unwrap();
+        let mut config = GpeConfig::new([48, 16, 16], [0.5, 0.5, 0.5], 0.02, 2.0).unwrap();
         config.sigma = 0.5;
         let mut soliton = GpeField::new(config).unwrap();
         // Centres and sigma are physical units (coords * dx): the packet sits
-        // at the box centre [16, 6, 6] of the [32, 12, 12] physical extent.
-        // (Centring at [16, 12, 12] put it on the y/z boundary — measured
-        // width ~3.5 from the split packet, not from the physics.)
-        soliton.gaussian([16.0, 6.0, 6.0], 2.0, 0.5);
+        // at the box centre [12, 4, 4] of the [24, 8, 8] physical extent. The
+        // domain is smaller than the 64x24x24 calibration but still >7 sigma
+        // across and >3.2 units of travel at the measured velocity, so the
+        // local 3D soliton invariant is unchanged.
+        soliton.gaussian([12.0, 4.0, 4.0], 2.0, 0.5);
         GpeIntegrator::new(soliton.len())
             .relax_normalized(&mut soliton, 20.0, 2500)
             .unwrap();
