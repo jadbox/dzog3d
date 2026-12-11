@@ -1690,6 +1690,13 @@ without the plate, the illumination, or the whole-in-each-part. `1039` is
 kept. The next step replaces its screen-space flow with a real 3D medium and
 a phase-form counterfactual: the same pulse and medium with and without the
 glass form, so the form's guidance is causal rather than a reversible effect.
+That test is negative: the with/without-glass 3D fields differ at the
+wavefront by 0.04% of pixels, because the glass only delays a local region.
+A volumetric medium makes the light physical but cannot make the form-
+dependence visible. The room's first-arrival field is a light-time phase, not
+a quantum phase; it is the wrong field for active information. The next cut
+moves 1039's visual grammar to the two-slit pilot-wave chamber, where the
+one-slit/two-slit form changes the field and the guided paths globally.
 
 ---
 

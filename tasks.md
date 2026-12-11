@@ -302,6 +302,16 @@ Each principle has a gate. Do them in order; do not skip a gate.
     flow with a real 3D medium (volumetric dust/fog) and add a phase-form
     counterfactual — the same pulse and medium with and without the glass form
     — so the viewer sees the form directing the flow, not a reversal.
+  - **Real-medium test (negative):** the with/without-glass 3D arrival fields
+    differ at the wavefront by **0.04%** of pixels. The glass delays a small
+    local region; it does not globally guide the field. A real dust volume
+    makes the light physical, but it cannot make that form-dependence visible.
+    The room's light-time field is the wrong field for active information.
+  - **Next:** move 1039's visual grammar — radiating field, volumetric dust,
+    cinematic motion, no text — to the **two-slit pilot-wave chamber**, the
+    book's actual active-information experiment. The A/B is one slit vs two:
+    the phase field and the guided paths change globally, and the fringes
+    appear/disappear.
 
 ## P2 — Maintenance
 
