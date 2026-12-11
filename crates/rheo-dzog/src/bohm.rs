@@ -52,8 +52,8 @@ pub fn two_slit_psi(z: f32, y: f32, separation: f32, k: f32) -> Psi {
 /// differences of R. Form-only: scaling ψ leaves Q unchanged.
 pub fn quantum_potential(z: f32, y: f32, separation: f32, k: f32, h: f32) -> f32 {
     let lap = |dz: f32, dy: f32| two_slit_psi(z + dz, y + dy, separation, k).amplitude();
-    let laplacian = (lap(h, 0.0) + lap(-h, 0.0) + lap(0.0, h) + lap(0.0, -h) - 4.0 * lap(0.0, 0.0))
-        / (h * h);
+    let laplacian =
+        (lap(h, 0.0) + lap(-h, 0.0) + lap(0.0, h) + lap(0.0, -h) - 4.0 * lap(0.0, 0.0)) / (h * h);
     let r = lap(0.0, 0.0).max(1.0e-12);
     -0.5 * laplacian / r
 }
@@ -62,6 +62,14 @@ pub fn quantum_potential(z: f32, y: f32, separation: f32, k: f32, h: f32) -> f32
 /// Phase differences are wrapped to (-π, π] before dividing — the
 /// gradient of a circular quantity, not of its lift.
 pub fn guidance(z: f32, y: f32, separation: f32, k: f32, h: f32) -> [f32; 2] {
+    guidance_scaled(z, y, separation, k, h, 1.0)
+}
+
+/// Guidance with an explicit amplitude scale. Phase is invariant under a
+/// positive scale, so `scale = 2` must leave every path unchanged; the
+/// parameter makes that degree-0 law executable rather than asserted.
+pub fn guidance_scaled(z: f32, y: f32, separation: f32, k: f32, h: f32, scale: f32) -> [f32; 2] {
+    let phase = |z: f32, y: f32| two_slit_psi(z, y, separation, k).scale(scale).phase();
     let wrap = |mut d: f32| {
         while d > std::f32::consts::PI {
             d -= 2.0 * std::f32::consts::TAU;
@@ -71,14 +79,8 @@ pub fn guidance(z: f32, y: f32, separation: f32, k: f32, h: f32) -> [f32; 2] {
         }
         d
     };
-    let dz = wrap(
-        two_slit_psi(z + h, y, separation, k).phase()
-            - two_slit_psi(z - h, y, separation, k).phase(),
-    ) / (2.0 * h);
-    let dy = wrap(
-        two_slit_psi(z, y + h, separation, k).phase()
-            - two_slit_psi(z, y - h, separation, k).phase(),
-    ) / (2.0 * h);
+    let dz = wrap(phase(z + h, y) - phase(z - h, y)) / (2.0 * h);
+    let dy = wrap(phase(z, y + h) - phase(z, y - h)) / (2.0 * h);
     [dz, dy]
 }
 

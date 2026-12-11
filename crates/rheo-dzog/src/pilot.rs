@@ -1,0 +1,154 @@
+//! One guidance law for matter: the field carries form, the body carries its
+//! own energy. A body's velocity is `∇S` (m = 1); a shared phase field is the
+//! only steering input. The two-slit pilot and the swarm carrier both implement
+//! `PilotField`, so formation and fringe bunching are the same law at different
+//! scales, not two steering systems.
+
+use crate::bohm;
+
+/// A shared phase field that guides matter by `∇S`. Coordinates are `[z, y]`
+/// in the two-slit frame, matching `bohm::guidance`.
+pub trait PilotField {
+    fn guidance(&self, position: [f32; 2]) -> [f32; 2];
+}
+
+/// One guided body. Its path is recorded; its mass and energy are its own. The
+/// field never transfers energy, it only carries the guidance.
+#[derive(Clone, Debug)]
+pub struct GuidedBody {
+    pub position: [f32; 2],
+    pub velocity: [f32; 2],
+    pub path: Vec<[f32; 2]>,
+}
+
+impl GuidedBody {
+    pub fn new(position: [f32; 2]) -> Self {
+        Self {
+            position,
+            velocity: [0.0; 2],
+            path: vec![position],
+        }
+    }
+
+    /// RK2 advection under `∇S` until the body reaches `stop_z`. The velocity
+    /// is the guidance velocity; the body's energy is `½ m |v|²`.
+    pub fn advect_to<F: PilotField + ?Sized>(
+        &mut self,
+        field: &F,
+        stop_z: f32,
+        dt: f32,
+        max_steps: usize,
+    ) {
+        for _ in 0..max_steps {
+            if self.position[0] >= stop_z {
+                break;
+            }
+            let first = field.guidance(self.position);
+            if !first.iter().all(|value| value.is_finite()) {
+                break;
+            }
+            let mid = [
+                self.position[0] + 0.5 * dt * first[0],
+                self.position[1] + 0.5 * dt * first[1],
+            ];
+            let second = field.guidance(mid);
+            if !second.iter().all(|value| value.is_finite()) {
+                break;
+            }
+            self.velocity = second;
+            self.position[0] += dt * second[0];
+            self.position[1] += dt * second[1];
+            self.path.push(self.position);
+        }
+    }
+}
+
+/// The two-slit pilot as a `PilotField`. `amplitude` is carried explicitly to
+/// exercise the degree-0 law: scaling ψ leaves every phase, hence every path,
+/// unchanged.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TwoSlitPilot {
+    pub separation: f32,
+    pub k: f32,
+    pub h: f32,
+    pub amplitude: f32,
+}
+
+impl Default for TwoSlitPilot {
+    fn default() -> Self {
+        Self {
+            separation: 2.0,
+            k: 3.0,
+            h: 0.02,
+            amplitude: 1.0,
+        }
+    }
+}
+
+impl PilotField for TwoSlitPilot {
+    fn guidance(&self, position: [f32; 2]) -> [f32; 2] {
+        bohm::guidance_scaled(
+            position[0],
+            position[1],
+            self.separation,
+            self.k,
+            self.h,
+            self.amplitude,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_body_guided_by_phase_bunches_into_fringes() {
+        let field = TwoSlitPilot::default();
+        let n = 240;
+        let mut guided = Vec::with_capacity(n);
+        let mut classical = Vec::with_capacity(n);
+        for i in 0..n {
+            let y0 = -5.4 + 10.8 * (i as f32 + 0.5) / n as f32;
+            let mut body = GuidedBody::new([0.3, y0]);
+            body.advect_to(&field, 14.0, 0.02, 4000);
+            guided.push(body.position[1]);
+            classical.push(y0);
+        }
+        let range = (-5.4, 5.4);
+        let guided_contrast = bohm::fringe_contrast(&guided, range, 48);
+        let classical_contrast = bohm::fringe_contrast(&classical, range, 48);
+        println!(
+            "pilot body: guided contrast {guided_contrast:.3} classical {classical_contrast:.3}"
+        );
+        assert!(
+            guided_contrast > 0.45,
+            "guided body did not bunch: {guided_contrast:.3}"
+        );
+        assert!(
+            guided_contrast > classical_contrast + 0.25,
+            "guided {guided_contrast:.3} not above classical {classical_contrast:.3}"
+        );
+    }
+
+    #[test]
+    fn doubling_the_amplitude_leaves_the_guided_path_unchanged() {
+        let first = TwoSlitPilot::default();
+        let second = TwoSlitPilot {
+            amplitude: 2.0,
+            ..first
+        };
+        let start = [0.3, 0.7];
+        let mut a = GuidedBody::new(start);
+        let mut b = GuidedBody::new(start);
+        a.advect_to(&first, 14.0, 0.02, 4000);
+        b.advect_to(&second, 14.0, 0.02, 4000);
+        assert_eq!(a.path.len(), b.path.len(), "path length changed");
+        for (left, right) in a.path.iter().zip(&b.path) {
+            assert!(
+                (left[0] - right[0]).abs() < 1.0e-5 && (left[1] - right[1]).abs() < 1.0e-5,
+                "amplitude changed the path: {left:?} vs {right:?}"
+            );
+        }
+    }
+}

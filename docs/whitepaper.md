@@ -1534,7 +1534,14 @@ provenance channel is not yet the full enfolded history.
    matter as well as light: bodies, capsules, cloth and beables ride the phase
    gradient; the field carries form only, and the bodies book their own power.
    The `Madelung`/GPE/`bohm.rs` law is the engine's guidance, not a probe beside
-   it.
+   it. **First increment:** one `PilotField` trait exposes `∇S`; `GuidedBody`
+   RK2-advects under it, `TwoSlitPilot` executes the degree-0 amplitude law,
+   and `SwarmField` implements the same trait. The two-slit body row, the
+   guided capsule row, and the swarm carrier are therefore the same law at
+   different scales. `--pilot-body` measures 240 capsules guided to the screen:
+   fringe contrast **1.000** vs classical **0.000**. The remaining matter
+   loop is 3D: bulk, cloth, and projectiles still carry their own solvers and
+   are not yet advected through the field's phase.
 4. **Provenance as the enfolded record.** The provenance channel carries the
    whole's history and relations per region/pixel. The render is the unfolding;
    "observed never upgrades" is the implicate's discipline. A zero-contribution
@@ -1572,8 +1579,10 @@ cut changes the complex first. (2) The structural frame round-trips through
 active set, support and probes (`--enfold` PASS: step 240, dt 1/120,
 observed/stale/absent 4/4/0); an absent clock or section stays a labelled
 `None`, and a full observation-section round-trip is not claimed. (3)
-The two-slit guided/classical contrast (1.000/0.071), the ×2 amplitude invariance
-(no path change), and a body guided by `∇S` under the same law. (4)
+The two-slit guided/classical contrast (**1.000/0.071**), the ×2 amplitude
+invariance (no path change), and a body guided by `∇S` under the same law
+(`--pilot-body`: 240 capsules, guided **1.000** vs classical **0.000**;
+`--swarm`: settled **1.000**, rms **0.0433**, intrusions **0**). (4)
 Zero-contribution frames stay `Observed`; the mismatch is 0. (5) The contact
 algebra's relations are the same at every scale; a local edit that breaks the
 whole is rejected.

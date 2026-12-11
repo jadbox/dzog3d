@@ -6,6 +6,8 @@
 //! reshaping those valleys. Falsifier #15: if formation needed pairwise
 //! rules, there would be no pool — only parts.
 
+use rheo_dzog::pilot::PilotField;
+
 /// The one shared field every agent reads.
 #[derive(Clone, Debug)]
 pub struct SwarmField {
@@ -113,6 +115,13 @@ impl SwarmField {
     }
 }
 
+impl PilotField for SwarmField {
+    fn guidance(&self, position: [f32; 2]) -> [f32; 2] {
+        let gradient = self.gradient(position);
+        [-gradient[0], -gradient[1]]
+    }
+}
+
 /// Formation quality after settling, measured against the carrier lattice.
 #[derive(Clone, Debug)]
 pub struct FormationReport {
@@ -177,9 +186,11 @@ impl Swarm {
     /// One descent step for every agent. This is the entire steering law.
     pub fn step(&mut self) {
         for agent in &mut self.agents {
-            let g = self.field.gradient(*agent);
-            agent[0] -= self.alpha * g[0];
-            agent[1] -= self.alpha * g[1];
+            // The same PilotField guidance the body and two-slit paths use;
+            // the carrier is a phase field, α is its descent step.
+            let v = self.field.guidance(*agent);
+            agent[0] += self.alpha * v[0];
+            agent[1] += self.alpha * v[1];
             agent[0] = agent[0].clamp(0.0, self.field.extent[0]);
             agent[1] = agent[1].clamp(0.0, self.field.extent[1]);
         }

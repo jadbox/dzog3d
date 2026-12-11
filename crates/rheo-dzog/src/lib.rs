@@ -42,6 +42,7 @@ pub mod holon;
 pub mod material;
 pub mod multi_view;
 pub mod optics;
+pub mod pilot;
 pub mod portal;
 pub mod projectile;
 pub mod projection;
@@ -108,6 +109,7 @@ pub use gpe::{GpeConfig, GpeField, GpeIntegrator};
 pub use gpe_gpu::GpeGpu;
 pub use multi_view::{BodySample, BodyView, MultiView, MultiViewSnapshot, SharedRules};
 pub use optics::OpticalField;
+pub use pilot::{GuidedBody, PilotField, TwoSlitPilot};
 pub use portal::{
     PortalResponse, PortalState, ReverbMode, RoomResponse, SectorReverb, TwoRoomTransport,
     measure_rt60,

@@ -2440,6 +2440,11 @@ pub fn run_support() -> Result<(), String> {
     let mut render = |scene: &mut Scene, path: &str| -> Result<f64, String> {
         let (room, frame) = scene.prepare_room()?;
         renderer.update_with_frame(&queue, &room, &frame.field)?;
+        // Steady-state p95: the first frames after a clock/thermal ramp are
+        // not product frames and must not be priced as the 95th percentile.
+        for _ in 0..8 {
+            let _ = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        }
         let mut samples = Vec::with_capacity(24);
         let mut rgba = Vec::new();
         for _ in 0..64 {
@@ -2857,6 +2862,11 @@ pub fn run_debris() -> Result<(), String> {
     let mut render = |scene: &mut Scene, path: &str| -> Result<f64, String> {
         let (room, frame) = scene.prepare_room()?;
         renderer.update_with_frame(&queue, &room, &frame.field)?;
+        // Steady-state p95: the first frames after a clock/thermal ramp are
+        // not product frames and must not be priced as the 95th percentile.
+        for _ in 0..8 {
+            let _ = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        }
         let mut samples = Vec::with_capacity(24);
         let mut rgba = Vec::new();
         for _ in 0..64 {

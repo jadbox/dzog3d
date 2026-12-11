@@ -42,7 +42,7 @@ No flag opens the windowed demo.
 Visual:  --film, --outdoor, --horizon, --plate-check, --plate-controlled, --look [--performance] [--native],
          --charts, --display, --taa, --material, --wear, --realism, --cannon-brick, --living, --legible
 Physics: --wood, --cloth [--heavy], --banner, --cannon, --wall, --breach,
-         --wind, --gust, --water-close, --waterfall, --soliton, --swarm, --rebase,
+         --wind, --gust, --water-close, --waterfall, --soliton, --swarm, --pilot-body, --rebase,
          --glass-parity, --escorts, --density
 Field:   --fixture [--cut] [--fixture-reset], --emitters, --moment,
          --color-bleed, --corner[-gate], --thin-wall[-gi], --two-sided,
@@ -293,6 +293,15 @@ pub fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d color-bleed: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--pilot-body") {
+        return match run_pilot_body() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d pilot-body: {error}");
                 ExitCode::from(1)
             }
         };
@@ -2604,6 +2613,71 @@ pub(super) fn project_pixel(
 /// carrier's nodal valleys; the obstacle case adds the barrier to the same
 /// shared field. Falsifier #15: formation must pass with per-agent steering
 /// code absent (the swarm update reads only the field).
+/// P0.3 first body gate: the two-slit pilot field guides capsules, not just
+/// beables. The body's velocity is `∇S`; the field carries form only. The still
+/// shows the guided row at the screen; the classical control is the same row
+/// without guidance.
+fn run_pilot_body() -> Result<(), String> {
+    use rheo_dzog::bohm;
+    use rheo_dzog::pilot::{GuidedBody, TwoSlitPilot};
+
+    let field = TwoSlitPilot::default();
+    let n = 240usize;
+    let mut agents = Vec::with_capacity(n);
+    let mut classical = Vec::with_capacity(n);
+    for i in 0..n {
+        let y0 = -5.4 + 10.8 * (i as f32 + 0.5) / n as f32;
+        let mut body = GuidedBody::new([0.3, y0]);
+        body.advect_to(&field, 14.0, 0.02, 4000);
+        agents.push([body.position[1], body.position[0]]);
+        classical.push(y0);
+    }
+    let guided: Vec<f32> = agents.iter().map(|agent| agent[0]).collect();
+    let range = (-5.4, 5.4);
+    let guided_contrast = bohm::fringe_contrast(&guided, range, 48);
+    let classical_contrast = bohm::fringe_contrast(&classical, range, 48);
+
+    let mut scene = Scene::new()?;
+    scene.camera.position = [0.0, 1.7, 8.0];
+    scene.camera.yaw = 0.0;
+    scene.camera.pitch = -0.02;
+    scene.set_swarm_agents(&agents, [0.0, 0.0, 0.0], None);
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let (room, frame) = scene.prepare_room()?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    for _ in 0..4 {
+        let _ = render_image(&device, &queue, &mut renderer, &room, 960, 540)?;
+    }
+    let rgba = render_image(&device, &queue, &mut renderer, &room, 960, 540)?;
+    std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+    image::save_buffer(
+        "out/1023_pilot_body.png",
+        &rgba,
+        960,
+        540,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    println!(
+        "demo3d pilot-body: guided contrast {guided_contrast:.3} classical {classical_contrast:.3} bodies {n} screen z 14.0 png out/1023_pilot_body.png"
+    );
+    if guided_contrast <= 0.45 || guided_contrast <= classical_contrast + 0.25 {
+        return Err(format!(
+            "the guided bodies did not bunch: guided {guided_contrast:.3} classical {classical_contrast:.3}"
+        ));
+    }
+    println!("demo3d pilot-body: PASS (∇S guides the capsules; the classical row stays uniform)");
+    Ok(())
+}
+
 fn run_swarm() -> Result<(), String> {
     use crate::swarm::{Swarm, SwarmField};
 

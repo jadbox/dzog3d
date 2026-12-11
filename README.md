@@ -83,9 +83,9 @@ pass, a separate cache, or a separate renderer.
   support authority, bit-exact indoors and outdoors (0 / 921,600 px); an
   explicit `EnfoldedFrame` record whose unfold/enfold round-trips the clock
   (step/dt), pages, per-region provenance, active set and support; the pilot
-  wave (`∇S`/`Q`) guiding matter as
-  well as light; provenance as the enfolded record; the whole's consistency as
-  an invariant. The demo shows the relationship — whole → subtle form →
+  wave (`∇S`/`Q`) guiding matter as well as light — one `PilotField` law for
+  capsules and the swarm (`--pilot-body` 1.000 vs 0.000); provenance as the
+  enfolded record; the whole's consistency as an invariant. The demo shows the relationship — whole → subtle form →
   explicate forms — and is honest that a visible form is already explicate.
 - **Measured, not asserted.** GPU-timestamp bench at native 1080p measures
   p95 ≈ 12.2–13.8 ms ≤ 16.7 ms on the reference scene. Every v3 phase
