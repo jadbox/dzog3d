@@ -18,7 +18,7 @@ LOG=${DEMO3D_SWEEP_LOG:-/tmp/opencode/demo3d_sweep.log}
 
 MODES=(
   --fixture --bench --budget --audit --qa-fabric
-  --cloth --glass --soliton --swarm --pilot-body --twoslit-story --escorts
+  --cloth --glass --glass-dark --soliton --swarm --pilot-body --twoslit-story --escorts
   --wall --wood --banner --breach --cannon --cannon-brick
   --wind --gust --water-close --waterfall
   --density --emitters --holon --living --moment

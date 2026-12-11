@@ -17,6 +17,201 @@ use crate::render::{
     render_frame, render_image,
 };
 
+/// P1.2 first still: a dark glass sphere against a bright ring target. The
+/// object is a silhouette; the refracted rings, the rim and the transmitted
+/// light are the only bright forms. No brick, no key-light wash.
+pub fn run_glass_dark() -> Result<(), String> {
+    use rheo_dzog_render::level::FieldComplex;
+    use rheo_dzog_render::room::{
+        ObservedSample, Panel, PanelKind, PhysicalMaterial, RoomCamera, RoomLight, RoomOptions,
+        RoomScene, Sphere,
+    };
+    use std::sync::Arc;
+
+    // A bright ring target behind the dark glass.
+    let (tw, th) = (768usize, 768usize);
+    let mut target = vec![0u8; tw * th * 4];
+    for py in 0..th {
+        for px in 0..tw {
+            let dx = px as f32 / tw as f32 - 0.5;
+            let dy = py as f32 / th as f32 - 0.5;
+            let radius = (dx * dx + dy * dy).sqrt();
+            let ring = ((radius * 34.0).sin() * 0.5 + 0.5).powf(1.8);
+            let i = (py * tw + px) * 4;
+            let color = [
+                (18.0 + 210.0 * ring) as u8,
+                (30.0 + 190.0 * ring) as u8,
+                (40.0 + 180.0 * ring) as u8,
+                255,
+            ];
+            target[i..i + 4].copy_from_slice(&color);
+        }
+    }
+    let mut target_panel = Panel::new(
+        [-4.0, 0.0, 6.5],
+        [4.0, 6.0, 6.5],
+        PanelKind::Plain,
+        [1.0; 3],
+        [1.0; 3],
+        0.0,
+    );
+    target_panel.sample = Some(ObservedSample {
+        width: tw,
+        height: th,
+        rgba: Arc::new(target),
+    });
+    let floor = Panel::new(
+        [-4.0, 0.0, -1.0],
+        [4.0, 0.0, 6.5],
+        PanelKind::Plain,
+        [0.018; 3],
+        [0.018; 3],
+        0.0,
+    );
+    let glass = Sphere {
+        center: [0.0, 3.0, 3.2],
+        radius: 1.15,
+        material: PhysicalMaterial {
+            albedo: [0.006; 3],
+            emission: 0.0,
+            transmission: 0.98,
+            ior: 1.50,
+            metallic: 0.0,
+            roughness: 0.02,
+            absorption: [0.15, 0.15, 0.15],
+            density: 1.0,
+            optical_density: 0.15,
+            ..Default::default()
+        },
+        surface: None,
+    };
+    let backlight = RoomLight {
+        position: [1.6, 5.0, 5.4],
+        color: [0.7, 0.9, 1.0],
+        intensity: 55.0,
+        radius: 0.35,
+        shadows: true,
+        ..Default::default()
+    };
+    let rim = RoomLight {
+        position: [-2.6, 3.4, 0.5],
+        color: [0.35, 0.6, 1.0],
+        intensity: 6.0,
+        radius: 0.25,
+        shadows: false,
+        ..Default::default()
+    };
+    let camera = RoomCamera {
+        position: [0.0, 3.0, -3.4],
+        yaw: 0.0,
+        pitch: 0.0,
+        fov_deg: 50.0,
+    };
+    let options = RoomOptions {
+        fxaa: true,
+        taa: false,
+        gi_support: false,
+        caustics: false,
+        field_gain: 1.0,
+        exposure: 0.75,
+        ambient: [0.0; 3],
+        ..Default::default()
+    };
+    let room_min = [-4.0, 0.0, -4.0];
+    let room_max = [4.0, 6.0, 7.0];
+    let authored = RoomScene {
+        residual: None,
+        observed: None,
+        camera,
+        room_min,
+        room_max,
+        lights: vec![backlight, rim],
+        panels: vec![floor, target_panel],
+        optics: None,
+        scatter: None,
+        local_scatter: None,
+        field_charts: Vec::new(),
+        options,
+        spheres: vec![glass],
+        capsules: Vec::new(),
+        side_room: None,
+        portal: None,
+        sectors: vec![(room_min, room_max)],
+        portals: Vec::new(),
+        sky: None,
+        terrain: None,
+        page_snapshot: None,
+    };
+    // The field alone is built from a complex with no glass: removing the
+    // analytic sphere from the render scene is not enough, because its observed
+    // mesh is already a page. This is the same room and light without the form.
+    let mut field_authored = authored.clone();
+    field_authored.spheres.clear();
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        [16, 12, 8],
+        [8, 8, 8],
+        [8, 8, 8],
+        [8, 8, 8],
+    )?;
+    let mut complex = FieldComplex::from_scene_sections(&authored, 16.0, 4, [16, 12, 8])?;
+    complex.update(camera.position, camera.forward(), 64.0);
+    complex.flush();
+    let mut frame = complex.prepare(camera.position);
+    frame.field.set_lights(&authored.lights, camera.position);
+    let observed = complex.observed_geometry_pages(&frame);
+    let mut room = authored;
+    room.observed = Some(observed);
+    room.panels.clear();
+    room.spheres.clear();
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    for _ in 0..8 {
+        let _ = render_image(&device, &queue, &mut renderer, &room, 1280, 720)?;
+    }
+    let rgba = render_image(&device, &queue, &mut renderer, &room, 1280, 720)?;
+    std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
+    image::save_buffer(
+        "out/1020_glass_dark_with.png",
+        &rgba,
+        1280,
+        720,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    // The field alone: rebuild the page set without the glass, keep the room,
+    // target and light. The observed mesh is the ball's visible body, so this
+    // is a real object removal, not a sphere-list clear.
+    let mut field_complex = FieldComplex::from_scene_sections(&field_authored, 16.0, 4, [16, 12, 8])?;
+    field_complex.update(camera.position, camera.forward(), 64.0);
+    field_complex.flush();
+    let mut field_frame = field_complex.prepare(camera.position);
+    field_frame.field.set_lights(&field_authored.lights, camera.position);
+    let field_observed = field_complex.observed_geometry_pages(&field_frame);
+    let mut field_only = field_authored;
+    field_only.observed = Some(field_observed);
+    field_only.panels.clear();
+    field_only.spheres.clear();
+    renderer.update_with_frame(&queue, &field_only, &field_frame.field)?;
+    for _ in 0..4 {
+        let _ = render_image(&device, &queue, &mut renderer, &field_only, 1280, 720)?;
+    }
+    let straight = render_image(&device, &queue, &mut renderer, &field_only, 1280, 720)?;
+    image::save_buffer(
+        "out/1020_glass_dark_field.png",
+        &straight,
+        1280,
+        720,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|error| format!("png: {error}"))?;
+    println!(
+        "demo3d glass dark: with form and field alone -> out/1020_glass_dark_with.png / _field.png"
+    );
+    Ok(())
+}
+
 pub fn run_glass() -> Result<(), String> {
     let mut scene = Scene::new()?;
     // The caustic chart's receiver patch sits at z ~ 13.3..15.1 (the charts

@@ -1634,8 +1634,10 @@ representation faithful — not the implicate itself.
 the refraction, the particle paths). `out/1019_twoslit_story.mp4` is the first
 public cut: a dark Q plate, one hero guided path, the two slits, the screen
 fringe bars, the classical control and staged captions, with the measured
-**1.000 / 0.071** contrast. The dark-room glass and the matter/light plate
-remain. The viewer sees the chain; the implicate is the whole, inferred, not a
+**1.000 / 0.071** contrast. `out/1020_glass_dark.png` is the second cut: the
+same ring field with the dark glass form and with the form removed, so the
+bending is the figure and the straight field is the control. The matter/light
+plate remains. The viewer sees the chain; the implicate is the whole, inferred, not a
 visible object.
 
 ---

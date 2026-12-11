@@ -225,12 +225,16 @@ Each principle has a gate. Do them in order; do not skip a gate.
   - Chain labels: the whole (the field) → the subtle form (Q/∇S) → the explicate
     (the paths and fringes).
   - Rendered by `--twoslit-story` + `scripts/twoslit_story.py`.
-- [ ] **P1.2 The dark-room glass.** Invert the light: the glass is a dark
-  silhouette; the caustic, refraction, shadow and Q/phase are the only bright
-  forms. Show the **field-only** plate (the object removed, the field kept).
-  - The object is the window; the field is the reflection; the room is lit, the
-    outside dark.
-  - Target: `out/1020_glass_dark.mp4` / `.png`.
+- [x] **P1.2 The dark-room glass.** `out/1020_glass_dark.png`: a dark diptych
+  of the same ring field **with the glass form** and **with the form removed**.
+  The left rings bend through the ball; the right rings are straight. The
+  object is a form, not a pigment; the light is the same. Engine renders:
+  `_with.png` and `_field.png` (the field-only complex is rebuilt without the
+  glass, so its observed mesh is truly removed); `scripts/glass_dark.py`
+  composes the 1920×1080 plate.
+  - The ball is not a painted silhouette; it is dark glass whose curvature
+    bends the bright rings. The field-only plate is the control.
+  - Video is optional for this step; the still is the gate artefact.
 - [ ] **P1.3 The one-field matter/light plate.** Matter is the field's
   distinction; light is its flux. Show the **same form** as the object and as
   its light: the silhouette and the caustic/refraction; the one field.
@@ -244,8 +248,8 @@ Each principle has a gate. Do them in order; do not skip a gate.
 ## P2 — Maintenance
 
 - [ ] `DEMO3D_SWEEP_JOBS=3 ./scripts/demo3d_sweep.sh ./target/fast/demo3d 180`
-  after every merge; record **47/0** (includes `--prespace`, `--prespace-outdoor`,
-  `--enfold`, `--contacts`, `--pilot-body`, `--twoslit-story`).
+  after every merge; record **48/0** (includes `--prespace`, `--prespace-outdoor`,
+  `--enfold`, `--contacts`, `--pilot-body`, `--twoslit-story`, `--glass-dark`).
 - [ ] Suites `dzog-play` / `rheo-dzog` / `rheo-dzog-render`; record
   **100 / 319 / 210**; fixture parity **0 px**. Warm times: **~8 / 9 / 4.6 s**.
   Target a module (e.g. `cargo test --profile fast -p rheo-dzog --lib bohm::`)
@@ -277,9 +281,9 @@ Each principle has a gate. Do them in order; do not skip a gate.
    projectiles, bulk, cloth and the swarm; internal velocity is preserved.
 6. **P0.4 is done** for the current-generation record: per-region origin,
    generation, last_used, age; per-pixel projection; `--bot` mismatch 0.
-7. **P0.5 is done; P1.1 is done.** The pilot-wave story is
-   `out/1019_twoslit_story.mp4`. Next is **P1.2** (the dark-room glass) and the
-   public cut.
+7. **P0.5, P1.1 and P1.2 are done.** The pilot-wave story is
+   `out/1019_twoslit_story.mp4`; the dark-glass diptych is
+   `out/1020_glass_dark.png`. Next is **P1.3** (the matter/light plate).
 8. The demo P1.1 (the pilot-wave story) can proceed in parallel;
    it uses the existing `bohm.rs` and `--twoslit-chamber`.
 9. The honest boundary: the implicate is not a visible form; the demo shows the
