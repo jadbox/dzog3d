@@ -75,6 +75,15 @@ pass, a separate cache, or a separate renderer.
   Cl(3,0,1) is uploaded per frame and consumed in-shader at every basis
   site; topology derivation is a single cached read keyed by the
   failed-link set.
+- **The implicate order, honestly.** The one field is a *representation* of
+  the implicate order, not the implicate itself. The implicate is the
+  undivided whole; the field's phase/`Q` is the subtle representation; the
+  caustic, refraction, and geometry are explicate projections. The elevation:
+  the pre-space (regions/contact/apertures) primary; an explicit unfold/enfold;
+  the pilot wave (`∇S`/`Q`) guiding matter as well as light; provenance as the
+  enfolded record; the whole's consistency as an invariant. The demo shows the
+  relationship — whole → subtle form → explicate forms — and is honest that a
+  visible form is already explicate.
 - **Measured, not asserted.** GPU-timestamp bench at native 1080p measures
   p95 ≈ 12.2–13.8 ms ≤ 16.7 ms on the reference scene. Every v3 phase
   (P0–P7, [`plan.md`](./plan.md)) carries a falsifier and a ledger row in

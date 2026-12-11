@@ -1479,6 +1479,82 @@ scene needs one.
 - **One simulation `ActiveSet`** per world replica covers the union of all observers; per-view frustum/importance culling restricts only **render residency**.
 - Client prediction runs as a `Predicted` counterfactual branch reconciled against server authority via `SectionProvenance::join` (which never upgrades a prediction to `Observed`).
 
+### 3.6 The Implicate Order as the Primary Constraint
+
+Bohm & Hiley's implicate order is not a second field. It is the undivided whole
+— the holomovement — in which every part enfolds the whole. The explicate order
+is the relatively stable, divided order of forms in space and time. The book's
+wavefunction, `Q`, `∇S`, the hologram and the ink drop are *representations* of
+the implicate order; they are not the implicate itself. The caustic, the
+refraction, the shadow and the particle path are explicate: divided, visible
+forms. **The implicate has no division.**
+
+The engine's one field is a classical *representation* of that order. Its chain
+is:
+
+> **implicate whole** (undivided) → **subtle representation** (the field's form:
+> ψ, `Q`, `∇S`, the region/contact complex) → **explicate forms** (geometry,
+> particle paths, light, caustics, refraction, shadows).
+
+The renderer can show the *relationship*; it cannot show the implicate itself as
+an image. A visible form is already explicate. The current one field is faithful
+to the *order* of the whole (one support, one active set, one provenance, one
+clock) and to the pilot-wave law (`bohm.rs`: guided fringe contrast **1.000** vs
+classical **0.071**), but it does not yet make the implicate order's movement
+explicit: the support/cells are still primary in the renderer, the unfold/enfold
+is not an operator, the pilot wave guides the two-slit beables but not the
+engine's matter, and the provenance is a label rather than the enfolded record.
+
+**The five elevation principles.**
+
+1. **Pre-space primary.** The primary state is the region/contact/aperture
+   complex (`HolonComplex` / Field–Region Complex); the support and cells are
+   derived samplings. The renderer's field, light, and geometry are projections
+   of the complex. A cut, a breach, or a tear is a relation in the pre-space,
+   not a voxel edit.
+2. **Unfold/enfold explicit.** The one generative pair (commutator /
+   anticommutator) is the frame operator. The enfolded state is the observed
+   pages + provenance + active set; the frame is its unfolding; the one clock is
+   the unfold/enfold cadence. The past is enfolded in the record; the frame is
+   the explicate present.
+3. **Pilot wave for matter.** The field's form (`Q`, `∇S`, the phase) guides
+   matter as well as light: bodies, capsules, cloth and beables ride the phase
+   gradient; the field carries form only, and the bodies book their own power.
+   The `Madelung`/GPE/`bohm.rs` law is the engine's guidance, not a probe beside
+   it.
+4. **Provenance as the enfolded record.** The provenance channel carries the
+   whole's history and relations per region/pixel. The render is the unfolding;
+   "observed never upgrades" is the implicate's discipline. A zero-contribution
+   pixel stays `Observed`; an inference is labelled; the record is the enfolded
+   past.
+5. **Whole consistency as an invariant.** The contact algebra, the one support,
+   the one provenance and the one clock enforce the whole; the local forms are
+   derived. The nonlocal whole is the primary constraint, not an emergent
+   accident.
+
+**Falsifiers.** Each principle carries a gate. (1) The support renders
+identically when derived from the complex vs the authored support (0 px); a cut
+changes the complex first. (2) The frame round-trips through the enfolded record
+with the same provenance and clock; a missing record is a labelled absence. (3)
+The two-slit guided/classical contrast (1.000/0.071), the ×2 amplitude invariance
+(no path change), and a body guided by `∇S` under the same law. (4)
+Zero-contribution frames stay `Observed`; the mismatch is 0. (5) The contact
+algebra's relations are the same at every scale; a local edit that breaks the
+whole is rejected.
+
+**Honest boundary.** This is a classical field/region system using the
+Bohm–Hiley formalism; it is not a quantum simulation. The implicate order is
+ontological; the engine is a representation. The elevation makes the
+representation faithful — not the implicate itself.
+
+**The demo.** Make the relationship visible: the whole (the pre-space/complex)
+→ the subtle form (the field's phase/`Q`) → the explicate forms (the caustic,
+the refraction, the particle paths). The pilot-wave chamber shows the `Q` field
+and the beables; the dark-room glass makes the field the figure (dark object,
+bright field); the one-field plate shows matter as the distinction and light as
+the flux. The viewer sees the chain; the implicate is the whole, inferred, not a
+visible object.
+
 ---
 
 ## 4. Carmack × Hiley Critique: Hard Objections & Engineering Resolutions
