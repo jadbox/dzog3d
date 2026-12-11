@@ -111,9 +111,16 @@ fn headless_device() -> Result<(wgpu::Device, wgpu::Queue), String> {
         apply_limit_buckets: false,
     }))
     .map_err(|error| format!("no GPU adapter: {error}"))?;
+    // The room renderer's content-addressed pipeline cache needs this; without
+    // it every pipeline is recompiled in every process.
+    let features = if adapter.features().contains(wgpu::Features::PIPELINE_CACHE) {
+        wgpu::Features::PIPELINE_CACHE
+    } else {
+        wgpu::Features::empty()
+    };
     pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("rheo-breakout"),
-        required_features: wgpu::Features::empty(),
+        required_features: features,
         // The room renderer needs 17 sampled textures in one stage; the
         // default limits expose 16. Ask for what the adapter actually reports.
         required_limits: adapter.limits(),
