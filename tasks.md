@@ -288,6 +288,14 @@ Each principle has a gate. Do them in order; do not skip a gate.
     implicate order. `out/1037_guided_flow.mp4` (**8 s**) is the negative
     control: a phase-shifted LIC of the arrival gradient reads as screen-space
     moiré, not guidance. The public cut stays `1031` until a visual decision.
+  - **Single-view revision:** `out/1038_hologram_inline.mp4` (**24 s**) merges
+    the hologram into one frame: the Fourier reconstruction is seen through a
+    depth-locked interferogram. The fringes strengthen as the aperture closes
+    and fade as the world sharpens; the room and the interference share every
+    pixel. `out/1039_guided_flow_wave.mp4` (**30 s**) uses the real `1031` pulse
+    as the base and shows the arrival-gradient flow only ahead of the front,
+    so the light radiates outward and the flow leads it. Both are candidates;
+    the public cut remains `1031`.
 
 ## P2 — Maintenance
 

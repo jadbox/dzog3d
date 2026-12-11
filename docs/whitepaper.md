@@ -1676,6 +1676,17 @@ control `out/1037_guided_flow.mp4` (8 s) draws the arrival gradient as a
 moving screen-space LIC; it reads as moiré, not as guidance. The public cut
 remains `1031`.
 
+The split comparison was revised to a single view.
+`out/1038_hologram_inline.mp4` (24 s) reconstructs the room through a
+shrinking Fourier aperture and phase-locks fine fringes to the room's depth;
+the world and the interference share every pixel. The fringes strengthen as
+the aperture closes and fade as the world sharpens. It is a holographic
+interferogram visualization of the rendered room, not a literal Fourier
+reconstruction of a 3D field. `out/1039_guided_flow_wave.mp4` (30 s) keeps the
+`1031` pulse as the base and shows the arrival-gradient flow only ahead of the
+front, so the light radiates and the flow leads it. Neither replaces the
+public cut yet.
+
 ---
 
 ## 4. Carmack × Hiley Critique: Hard Objections & Engineering Resolutions
