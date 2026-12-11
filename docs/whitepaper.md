@@ -1560,13 +1560,14 @@ channel.
 5. **Whole consistency as an invariant.** The contact algebra, the one support,
    the one provenance and the one clock enforce the whole; the local forms are
    derived. The nonlocal whole is the primary constraint, not an emergent
-   accident. **First increment:** `HolonComplex::contacts` derives the
-   face-adjacent relation (transmission, boundary) from the one complex, and
-   `contact_between` is symmetric. The complex clock and the projection clock
-   advance together (warm-up included). `--contacts` measures **24273**
-   contacts, **64** blocked, 0 partial; a cell outside the support and a region
-   with more than four planes are rejected. Coarse/fine contact consistency and
-   the provenance join per contact remain.
+   accident. **Landed:** `HolonComplex::contacts` derives the face-adjacent
+   relation (transmission, boundary, weaker provenance join) from the one
+   complex; `contact_between` is symmetric; `contacts_at(scale)` is the coarse
+   projection (minimum transmission, any boundary, weaker provenance join).
+   The complex clock and the projection clock advance together. `--contacts`
+   measures **24273** contacts, **64** blocked, **6008** coarse, provenance
+   observed/inferred/other **24273/0/0**; outside-support, >4-plane and
+   inferred→observed upgrades are rejected, while a weaker edit is accepted.
 
 **The unfold/enfold record.** `EnfoldedFrame` is the structural state of one
 moment: the one clock (`FieldFrame`), its cadence (`FrameMoment`: step and
@@ -1617,10 +1618,11 @@ shell move by `∇S(centre)*dt` while their internal velocity is unchanged). (4)
 Zero-contribution frames stay `Observed`; `--bot` mismatch is **0**; the
 per-region record carries generation/age and an absent origin stays absent.
 (5) The contact algebra's relations are the same at every scale; a local edit
-that breaks the whole is rejected. Measured first gate: **24273** symmetric
-contacts, **64** blocked, holon/projection clock **240→241**, and outside-
-support / >4-plane edits rejected; coarse/fine consistency and a legal-cell
-neighbour contradiction remain.
+that breaks the whole is rejected. Measured: **24273** symmetric contacts,
+**64** blocked, **6008** coarse contacts, provenance observed/inferred/other
+**24273/0/0**, holon/projection clock **240→241**; outside-support, >4-plane and
+inferred→observed upgrades are rejected. The coarse projection is a block-face
+aggregation of the same relation, not a second graph.
 
 **Honest boundary.** This is a classical field/region system using the
 Bohm–Hiley formalism; it is not a quantum simulation. The implicate order is

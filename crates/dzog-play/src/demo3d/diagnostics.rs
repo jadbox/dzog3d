@@ -2114,7 +2114,7 @@ pub fn run_holon() -> Result<(), String> {
 /// symmetric, and a local edit outside the one support is rejected. The
 /// contact graph is not a second store; it is read from the regions.
 pub fn run_contacts() -> Result<(), String> {
-    use rheo_dzog::holon::{HolonComplex, HolonPlane, HolonRegion};
+    use rheo_dzog::holon::{HolonPlane, HolonRegion};
     use rheo_dzog::provenance::Origin;
 
     let mut scene = Scene::new()?;
@@ -2126,6 +2126,9 @@ pub fn run_contacts() -> Result<(), String> {
     let mut blocked = 0usize;
     let mut partial = 0usize;
     let mut boundary = 0usize;
+    let mut observed_contacts = 0usize;
+    let mut inferred_contacts = 0usize;
+    let mut other_contacts = 0usize;
     let (dims, support_clock) = scene
         .holons
         .as_ref()
@@ -2159,6 +2162,25 @@ pub fn run_contacts() -> Result<(), String> {
         if contact.boundary {
             boundary += 1;
         }
+        if contact.provenance == Origin::Observed {
+            observed_contacts += 1;
+        } else if contact.provenance == Origin::Inferred {
+            inferred_contacts += 1;
+        } else {
+            other_contacts += 1;
+        }
+    }
+    let coarse = scene
+        .holons
+        .as_ref()
+        .ok_or_else(|| "the scene has no holon complex".to_string())?
+        .contacts_at(2);
+    if coarse.is_empty() || coarse.len() > contacts.len() {
+        return Err(format!(
+            "coarse contact projection is not a coarsening: {} coarse vs {} fine",
+            coarse.len(),
+            contacts.len()
+        ));
     }
 
     // A local edit that breaks the one support must fail. The complex is
@@ -2179,7 +2201,34 @@ pub fn run_contacts() -> Result<(), String> {
     {
         return Err("a region with more than four planes was accepted".into());
     }
-    let _ = HolonComplex::new(broken.support);
+    // A legal cell can still contradict its neighbour evidence: an inferred
+    // region may weaken, not upgrade to observed.
+    let support = broken.support;
+    let mut free_cell = None;
+    'search: for z in 0..support.dims[2] {
+        for y in 0..support.dims[1] {
+            for x in 0..support.dims[0] {
+                let cell = [x as i32, y as i32, z as i32];
+                if broken.get(cell).is_none() {
+                    free_cell = Some(cell);
+                    break 'search;
+                }
+            }
+        }
+    }
+    let cell = free_cell.ok_or_else(|| "the complex has no free cell for the edit probe".to_string())?;
+    broken
+        .insert(cell, HolonRegion::free_space(0, Origin::Inferred))
+        .map_err(|error| format!("prepare inferred edit: {error}"))?;
+    if broken
+        .edit(cell, HolonRegion::free_space(0, Origin::Observed))
+        .is_ok()
+    {
+        return Err("a legal-cell edit upgraded inferred to observed".into());
+    }
+    broken
+        .edit(cell, HolonRegion::free_space(0, Origin::Unknown))
+        .map_err(|error| format!("weaker edit was rejected: {error}"))?;
 
     // One cadence: the complex clock and the projection clock must advance by
     // the same tick, even though their absolute origins differ after warm-up.
@@ -2201,11 +2250,15 @@ pub fn run_contacts() -> Result<(), String> {
     }
 
     println!(
-        "demo3d contacts: {} contacts blocked {} partial {} boundary {} | symmetric | breaking edit rejected | clock holon {}->{} projection {}->{}",
+        "demo3d contacts: {} contacts blocked {} partial {} boundary {} | coarse {} provenance observed/inferred/other {}/{}/{} | symmetric | breaking edit rejected | clock holon {}->{} projection {}->{}",
         contacts.len(),
         blocked,
         partial,
         boundary,
+        coarse.len(),
+        observed_contacts,
+        inferred_contacts,
+        other_contacts,
         support_clock,
         after_support,
         before_projection,

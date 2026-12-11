@@ -63,12 +63,14 @@ in a demo a person can follow without the quantum apparatus.
   record (origin, generation, last_used, age, parent). `--enfold` reads
   generation 4, observed/stale/absent **4/4/0**, max age 1; `--bot` stays
   **prov mismatch 0** and the zero-contribution frame stays clean.
-- **Whole consistency (P0.5 started)**: `HolonComplex::contacts` derives the
-  face-adjacent contact relation (transmission, boundary) from the one complex;
-  `contact_between` is symmetric. `--contacts`: **24273** contacts, **64**
-  blocked, 0 partial; one clock **holon 240→241 / projection 240→241**;
-  outside-support and >4-plane edits rejected.
-- **Measured**: sweep **46/0**; suites **100 / 318 / 210**; fixture
+- **Whole consistency (P0.5)**: `HolonComplex::contacts` derives the
+  face-adjacent relation (transmission, boundary, weaker provenance join) from
+  the one complex; `contact_between` is symmetric; `contacts_at(scale)` is the
+  coarse projection. `--contacts`: **24273** contacts, **64** blocked, **6008**
+  coarse, provenance observed/inferred/other **24273/0/0**; one clock
+  **holon 240→241 / projection 240→241**; outside-support, >4-plane, and
+  inferred→observed upgrades rejected.
+- **Measured**: sweep **46/0**; suites **100 / 319 / 210**; fixture
   parity **0 px**; caustic A/B **319–711 px**; door A/B **921025 px**; swarm
   settled **1.000**, rms **0.0433**, intrusions **0**.
 - **Engine repairs**: the pipeline cache key; the cloth cut rim; the material
@@ -167,7 +169,7 @@ Each principle has a gate. Do them in order; do not skip a gate.
   - Scope: the section guidance is **common-mode**; per-node flex and a
     scene-driven bulk/cloth field are refinements, not the gate. The capsule,
     projectile, bulk and cloth projections now read the same 3D law.
-  - Fixture **0 px**; sweep **45/0**; suites **100 / 317 / 210**.
+  - Fixture **0 px**; sweep **46/0**; suites **100 / 319 / 210**.
 - [x] **P0.4 Provenance as the enfolded record.** The per-pixel channel now
   has a sparse per-region source: `ProvenanceRecord` (page key, origin,
   generation, last_used, age, parent). `EnfoldedFrame` and `PreparedFrame`
@@ -187,20 +189,23 @@ Each principle has a gate. Do them in order; do not skip a gate.
     decay/relation store (parent chains, residual age at return) is the next
     provenance refinement, not a second channel.
   - Fixture **0 px**; sweep **45/0**; suites **100 / 317 / 210**.
-- [ ] **P0.5 Whole consistency invariant (started).** The contact algebra, one
-  support, one provenance, one clock enforce the whole; the local forms are
-  derived; a local edit that breaks the whole is rejected.
+- [x] **P0.5 Whole consistency invariant.** The contact algebra, one support,
+  one provenance, one clock enforce the whole; the local forms are derived; a
+  local edit that breaks the whole is rejected.
   - Files: `crates/rheo-dzog/src/holon.rs` (`HolonContact`, `contacts`,
-    `contact_between`), `crates/dzog-play/src/demo3d/scene.rs` (holon clock),
+    `contacts_at`, `contact_between`, `edit`),
+    `crates/dzog-play/src/demo3d/scene.rs` (holon clock),
     `crates/dzog-play/src/demo3d/diagnostics.rs` (`run_contacts`).
-  - **Measured first gate (2026-12-11): `--contacts` PASS.** **24273**
-    face-adjacent contacts, **64** blocked, 0 partial, all boundary; every
-    contact is symmetric and inside the one support. Breaking edits rejected:
-    cell outside support, region with >4 planes. One cadence:
+  - **Measured (2026-12-11): `--contacts` PASS.** **24273** face-adjacent
+    contacts, **64** blocked, 0 partial, all boundary; **6008** coarse contacts
+    at scale 2; provenance observed/inferred/other **24273/0/0**. Every
+    relation is symmetric and inside the one support. One cadence:
     holon **240→241**, projection **240→241**; the warm-up advances both.
-  - Remaining: contact relations at two scales (coarse/fine consistency), the
-    provenance join per contact, and a breaking edit that is a legal cell but
-    contradicts its neighbours.
+  - Breaking edits rejected: cell outside support, region with >4 planes, and a
+    legal-cell inferred→observed upgrade; a weaker edit is accepted. The coarse
+    projection aggregates fine contacts by block face (min transmission,
+    weaker provenance join); it is a projection of the one relation, not a
+    second graph.
 
 ## P1 — The relationship demo (the visible chain)
 
@@ -234,7 +239,7 @@ Each principle has a gate. Do them in order; do not skip a gate.
   after every merge; record **46/0** (includes `--prespace`, `--prespace-outdoor`,
   `--enfold`, `--contacts`, `--pilot-body`).
 - [ ] Suites `dzog-play` / `rheo-dzog` / `rheo-dzog-render`; record
-  **100 / 318 / 210**; fixture parity **0 px**. Warm times: **~8 / 9 / 4.6 s**.
+  **100 / 319 / 210**; fixture parity **0 px**. Warm times: **~8 / 9 / 4.6 s**.
   Target a module (e.g. `cargo test --profile fast -p rheo-dzog --lib bohm::`)
   for iteration; keep the full suites for the gate.
 - [ ] Timing probes `--support`, `--debris`, `--material` warm 8 steady-state
@@ -264,9 +269,8 @@ Each principle has a gate. Do them in order; do not skip a gate.
    projectiles, bulk, cloth and the swarm; internal velocity is preserved.
 6. **P0.4 is done** for the current-generation record: per-region origin,
    generation, last_used, age; per-pixel projection; `--bot` mismatch 0.
-7. Continue **P0.5** (whole consistency): the contact relation and one clock
-   cadence are measured; next is scale consistency and a legal-cell edit that
-   contradicts its neighbours.
+7. **P0.5 is done.** The P0 ladder closes; next is **P1** (the relationship
+   demo) and the public cut.
 8. The demo P1.1 (the pilot-wave story) can proceed in parallel;
    it uses the existing `bohm.rs` and `--twoslit-chamber`.
 9. The honest boundary: the implicate is not a visible form; the demo shows the

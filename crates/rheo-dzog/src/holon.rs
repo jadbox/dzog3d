@@ -178,6 +178,8 @@ pub struct HolonContact {
     pub transmission: f32,
     /// True when either region carries a boundary distinction.
     pub boundary: bool,
+    /// The weaker evidence of the two regions; never upgrades.
+    pub provenance: Origin,
 }
 
 /// The support the complex samples. A two-dimensional world is the `d_z = 0`
@@ -441,6 +443,7 @@ impl HolonComplex {
                     axis,
                     transmission,
                     boundary: region_a.is_boundary() || region_b.is_boundary(),
+                    provenance: region_a.provenance.join(region_b.provenance),
                 });
             }
         }
@@ -464,7 +467,60 @@ impl HolonComplex {
             axis,
             transmission,
             boundary: forward.is_boundary() || backward.is_boundary(),
+            provenance: forward.provenance.join(backward.provenance),
         })
+    }
+
+    /// The same contact relation at a coarser block scale. Fine contacts are
+    /// aggregated by `floor(cell / scale)`: transmission is the minimum over
+    /// the shared block face, boundary is any, provenance is the weaker join.
+    /// This is a projection of the one relation, not a second contact graph.
+    pub fn contacts_at(&self, scale: usize) -> Vec<HolonContact> {
+        if scale <= 1 {
+            return self.contacts();
+        }
+        let block = |cell: [i32; 3]| -> [i32; 3] {
+            cell.map(|value| value.div_euclid(scale as i32))
+        };
+        let mut coarse: BTreeMap<([i32; 3], [i32; 3], usize), HolonContact> = BTreeMap::new();
+        for contact in self.contacts() {
+            let a = block(contact.a);
+            let b = block(contact.b);
+            if a == b {
+                continue;
+            }
+            coarse
+                .entry((a, b, contact.axis))
+                .and_modify(|existing| {
+                    existing.transmission = existing.transmission.min(contact.transmission);
+                    existing.boundary |= contact.boundary;
+                    existing.provenance = existing.provenance.join(contact.provenance);
+                })
+                .or_insert(HolonContact {
+                    a,
+                    b,
+                    axis: contact.axis,
+                    transmission: contact.transmission,
+                    boundary: contact.boundary,
+                    provenance: contact.provenance,
+                });
+        }
+        coarse.into_values().collect()
+    }
+
+    /// A local edit at a legal cell. An edit may weaken evidence (a region
+    /// becomes stale/inferred) but may not upgrade it: observed never upgrades.
+    pub fn edit(&mut self, cell: [i32; 3], region: HolonRegion) -> Result<usize, String> {
+        if let Some(existing) = self.regions.get(&cell)
+            && region.provenance.rank() < existing.provenance.rank()
+        {
+            return Err(format!(
+                "local edit at {cell:?} upgrades {} to {}",
+                existing.provenance.label(),
+                region.provenance.label()
+            ));
+        }
+        self.insert(cell, region)
     }
 
     pub fn get(&self, cell: [i32; 3]) -> Option<&HolonRegion> {
@@ -1177,21 +1233,48 @@ mod tests {
         complex
             .insert(
                 [1, 0, 0],
-                HolonRegion::from_planes(&[wall], 1, Origin::Observed).unwrap(),
+                HolonRegion::from_planes(&[wall], 1, Origin::Inferred).unwrap(),
             )
             .unwrap();
+        complex
+            .insert([2, 0, 0], HolonRegion::free_space(0, Origin::Observed))
+            .unwrap();
         let contacts = complex.contacts();
-        assert_eq!(contacts.len(), 1, "one shared face");
+        assert_eq!(contacts.len(), 2, "two shared faces");
         assert_eq!(contacts[0].transmission, 0.0, "the wall blocks the contact");
         assert!(contacts[0].boundary);
+        assert_eq!(
+            contacts[0].provenance,
+            Origin::Inferred,
+            "the contact keeps the weaker evidence"
+        );
         let reverse = complex.contact_between([1, 0, 0], [0, 0, 0]).unwrap();
         assert_eq!(reverse.transmission, contacts[0].transmission);
         assert_eq!(reverse.axis, 0);
+        let coarse = complex.contacts_at(2);
+        assert_eq!(coarse.len(), 1, "one coarse block face");
+        assert_eq!(coarse[0].transmission, 0.0);
+        assert_eq!(coarse[0].provenance, Origin::Inferred);
         assert!(
             complex
                 .insert([9, 0, 0], HolonRegion::free_space(0, Origin::Observed))
                 .is_err(),
             "a local edit outside the one support must be rejected"
+        );
+        complex
+            .edit([3, 0, 0], HolonRegion::free_space(0, Origin::Inferred))
+            .unwrap();
+        assert!(
+            complex
+                .edit([3, 0, 0], HolonRegion::free_space(0, Origin::Observed))
+                .is_err(),
+            "a local edit may not upgrade inferred to observed"
+        );
+        assert!(
+            complex
+                .edit([3, 0, 0], HolonRegion::free_space(0, Origin::Unknown))
+                .is_ok(),
+            "a weaker local edit is lawful"
         );
     }
 }

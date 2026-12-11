@@ -35,6 +35,32 @@ impl Origin {
         )
     }
 
+    /// Evidence rank: 0 is strongest. The join keeps the weaker evidence, so a
+    /// contact between observed and inferred material is labelled inferred.
+    pub const fn rank(self) -> u8 {
+        match self {
+            Self::Observed => 0,
+            Self::Mirrored => 1,
+            Self::Relit => 2,
+            Self::Hybrid => 3,
+            Self::Inferred => 4,
+            Self::Hypothesized => 5,
+            Self::Imported => 6,
+            Self::NewInstance => 7,
+            Self::Unsupported => 8,
+            Self::Unknown => 9,
+        }
+    }
+
+    /// The weaker of two evidence labels. Never upgrades.
+    pub const fn join(self, other: Self) -> Self {
+        if self.rank() >= other.rank() {
+            self
+        } else {
+            other
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Observed => "observed",
@@ -91,6 +117,14 @@ pub fn authority_for(origin: Origin, role: Role) -> Authority {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn provenance_join_never_upgrades() {
+        assert_eq!(Origin::Observed.join(Origin::Inferred), Origin::Inferred);
+        assert_eq!(Origin::Inferred.join(Origin::Observed), Origin::Inferred);
+        assert_eq!(Origin::Observed.join(Origin::Observed), Origin::Observed);
+        assert_eq!(Origin::Unknown.join(Origin::Observed), Origin::Unknown);
+    }
 
     #[test]
     fn observed_is_always_kinematic() {
