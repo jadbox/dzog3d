@@ -218,8 +218,9 @@ Each principle has a gate. Do them in order; do not skip a gate.
 4. **P0.2 is done** for the structural record: the SimClock stamps the
    unfold, per-region provenance is carried, and absent clocks/sections are
    labelled.
-5. Continue **P0.3** (pilot wave for matter): the shared `PilotField` guides
-   capsules and the swarm; extend it to 3D bulk, cloth and projectiles.
+5. Continue **P0.3** (pilot wave for matter): the shared 3D `PilotField` guides
+   capsules, projectiles and the swarm; drive projectile guidance from a scene
+   field, then guide the engine's bulk and cloth.
 6. Then **P0.4** (provenance record) and **P0.5** (whole consistency).
 7. The demo P1.1 (the pilot-wave story) can proceed in parallel;
    it uses the existing `bohm.rs` and `--twoslit-chamber`.
