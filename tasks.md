@@ -260,20 +260,18 @@ Each principle has a gate. Do them in order; do not skip a gate.
      clock. Many faces.*
   - Components: `out/1022_field_window.mp4`, `out/1024_light_flight.mp4`,
     `out/1021_matter_light.png`; assembled by `scripts/implicate_cut.py`.
-  - **Pure visual cut:** `out/1028_implicate_visual.mp4` (**28 s, no text**) is
-    the public cut: field-window loop → glass/opaque loop → light in flight.
-    Remove the text and the end card; the change is the demonstration. The
-    captioned `out/1025_implicate.mp4` remains for review, and the earlier 35 s
-    `out/1023_implicate.mp4` remains pilot-inclusive. The specialist
+  - **Public cut:** `out/1029_light_forms.mp4` (**24 s, no text**). Human
+    review killed the field-window and glass/opaque loops: the first read as a
+    crystal ball appearing/disappearing, the second as a meaningless black
+    hole. The public cut is now the demo3d slow lighting alone:
+    - a warm source point appears in a dark room;
+    - the room's **latent depth contours** are visible in cool blue;
+    - the pulse expands; each contour is filled with lit colour;
+    - the steady room holds, then the light withdraws and the contours remain.
+    The source is a visual marker; the contours are the engine's own depth
+    edges. No captions, no end card. The 28 s three-act `1028` and the
+    captioned `1025` remain as experiments for review. The specialist
     `out/1019_twoslit_story.mp4` holds the measured **1.000 / 0.071**.
-  - The light-in-flight act now shows the **latent depth contours** of the room
-    in cool blue before the pulse arrives; as the wavefront reaches each
-    surface, the contour gives way to the lit colour. This is the closest
-    honest visual to "the forms light will interact with": the forms are read
-    from the engine's depth, not invented.
-  - The visual cut needs no reading: the glass form bends the grid, disappears
-    and the grid straightens; the same form turns glass→opaque and the rings
-    become a silhouette; the room's latent contours are filled by light.
 
 ## P2 — Maintenance
 
@@ -313,10 +311,11 @@ Each principle has a gate. Do them in order; do not skip a gate.
 6. **P0.4 is done** for the current-generation record: per-region origin,
    generation, last_used, age; per-pixel projection; `--bot` mismatch 0.
 7. **The P0 and P1 ladders are done.** The public cut is
-   `out/1028_implicate_visual.mp4` (28 s, no text): field-window loop,
-   glass/opaque loop, light in flight. The captioned `out/1025_implicate.mp4`
-   is the review cut; the specialist pilot story is `out/1019_twoslit_story.mp4`.
-   Next: P2 maintenance and a one-person visual review of the no-text cut.
+   `out/1029_light_forms.mp4` (24 s, no text): the demo3d room's latent
+   contours, the source point, the pulse, the steady room, the return to
+   contour. The captioned `out/1025` and three-act `1028` are review
+   experiments; the specialist pilot story is `out/1019_twoslit_story.mp4`.
+   Next: P2 maintenance and a one-person visual review of `1029`.
 8. The demo P1.1 (the pilot-wave story) can proceed in parallel;
    it uses the existing `bohm.rs` and `--twoslit-chamber`.
 9. The honest boundary: the implicate is not a visible form; the demo shows the

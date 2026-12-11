@@ -1646,12 +1646,13 @@ in-forms a much larger field — without a quantum word on screen.
 `out/1025_implicate.mp4` (39 s) joins the field window, **light in flight**
 (a pulse through the demo3d room, revealed in time-of-flight order) and the
 matter/light plate, and ends on the honest boundary: *The whole is inferred,
-not shown.* The public cut is the no-text `out/1028_implicate_visual.mp4`
-(28 s): field-window loop → glass/opaque loop → light in flight. The
-light-in-flight act draws the room's **latent depth contours** in cool blue
-before the pulse arrives; the wavefront fills each contour with the lit
-colour. The text is not the demonstration; the changes are. The
-pilot-inclusive 35 s cut remains for the measured **1.000 / 0.071**. The viewer sees the chain; the implicate is the whole, inferred, not a
+not shown.* The public cut is the no-text `out/1029_light_forms.mp4` (24 s): one
+demo3d room, one warm source point, the room's **latent depth contours** in
+cool blue, the pulse filling each contour with lit colour, the steady room,
+and the return to contour. The text is not the demonstration; the change is.
+The three-act `out/1028` and captioned `out/1025` remain as review
+experiments; the pilot-inclusive 35 s cut remains for the measured
+**1.000 / 0.071**. The viewer sees the chain; the implicate is the whole, inferred, not a
 visible object.
 
 ---
