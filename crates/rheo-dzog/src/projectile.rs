@@ -465,7 +465,13 @@ mod tests {
                 material: MaterialSection::default(),
             },
         );
-        section.set_guidance([0.0, 0.5, 0.25]).unwrap();
+        struct Fixed([f32; 3]);
+        impl crate::pilot::PilotField for Fixed {
+            fn guidance(&self, _position: [f32; 3]) -> [f32; 3] {
+                self.0
+            }
+        }
+        crate::pilot::guide_projectile(&mut section, &Fixed([0.0, 0.5, 0.25])).unwrap();
         let support = crate::projection::FieldSupport::new([8, 8, 8], [0.0; 3], 1.0).unwrap();
         let before = section.position;
         section.step(0.1, &support).unwrap();
