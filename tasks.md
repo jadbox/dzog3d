@@ -260,19 +260,21 @@ Each principle has a gate. Do them in order; do not skip a gate.
      clock. Many faces.*
   - Components: `out/1022_field_window.mp4`, `out/1024_light_flight.mp4`,
     `out/1021_matter_light.png`; assembled by `scripts/implicate_cut.py`.
-  - **Public cut:** `out/1029_light_forms.mp4` (**24 s, no text**). Human
+  - **Public cut:** `out/1029_light_forms.mp4` (**30 s, no text**). Human
     review killed the field-window and glass/opaque loops: the first read as a
     crystal ball appearing/disappearing, the second as a meaningless black
     hole. The public cut is now the demo3d slow lighting alone:
-    - one of the room's lamp bulbs flashes in a dark room;
+    - the left lamp bulb flashes in a dark room;
     - the room's **latent depth contours** are visible in cool blue;
     - the pulse expands; each contour is filled with lit colour;
     - the steady room holds, then the light withdraws and the contours remain.
-    The source is the real lamp bulb at `[-6.8, 2.88, 18.6]`, not a floating
-    marker; the pulse starts there. The contours are the engine's own depth
-    edges. No captions, no end card. The 28 s three-act `1028` and the
-    captioned `1025` remain as experiments for review. The specialist
-    `out/1019_twoslit_story.mp4` holds the measured **1.000 / 0.071**.
+    The source is the real left lamp bulb at `[-6.8, 2.88, 12.0]`, not a
+    floating marker; the pulse starts there. The front is sharp: a surface does
+    not glow before the wave reaches its distance. The contours are the
+    engine's own depth edges. No captions, no end card. The 28 s three-act
+    `1028` and the captioned `1025` remain as experiments for review. The
+    specialist `out/1019_twoslit_story.mp4` holds the measured
+    **1.000 / 0.071**.
 
 ## P2 — Maintenance
 
@@ -312,7 +314,7 @@ Each principle has a gate. Do them in order; do not skip a gate.
 6. **P0.4 is done** for the current-generation record: per-region origin,
    generation, last_used, age; per-pixel projection; `--bot` mismatch 0.
 7. **The P0 and P1 ladders are done.** The public cut is
-   `out/1029_light_forms.mp4` (24 s, no text): the demo3d room's latent
+   `out/1029_light_forms.mp4` (30 s, no text): the demo3d room's latent
    contours, the source point, the pulse, the steady room, the return to
    contour. The captioned `out/1025` and three-act `1028` are review
    experiments; the specialist pilot story is `out/1019_twoslit_story.mp4`.

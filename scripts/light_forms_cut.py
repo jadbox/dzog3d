@@ -18,7 +18,7 @@ DEPTH = ROOT / "out/1024_light_flight_depth.bin"
 OUT = ROOT / "out/1029_light_forms.mp4"
 W, H = 1920, 1080
 FPS = 24
-SECONDS = 24
+SECONDS = 30
 
 
 def main() -> None:
@@ -47,7 +47,7 @@ def main() -> None:
     yy, xx = np.mgrid[0:H, 0:W]
     # The real lamp bulb that emits the pulse, projected from the light-flight
     # camera. It is not a persistent marker; only a brief flash at ignition.
-    sx, sy = 837.0, 348.0
+    sx, sy = 182.0, 335.0
     r2 = (xx - sx) ** 2 + (yy - sy) ** 2
     core = np.exp(-r2 / (2.0 * 10.0 * 10.0))
     halo = np.exp(-r2 / (2.0 * 48.0 * 48.0))
@@ -64,18 +64,18 @@ def main() -> None:
     assert proc.stdin is not None
     for index in range(frames):
         seconds = index / FPS
-        # 0-3 ghost, 3-13 pulse, 13-18 steady, 18-21 return, 21-24 ghost.
-        if seconds < 3.0:
+        # 0-4 ghost, 4-18 pulse, 18-24 steady, 24-27 return, 27-30 ghost.
+        if seconds < 4.0:
             reveal = 0.0
             shell_t = 0.0
-        elif seconds < 13.0:
-            reveal = (seconds - 3.0) / 10.0
-            shell_t = reveal
         elif seconds < 18.0:
+            reveal = (seconds - 4.0) / 14.0
+            shell_t = reveal
+        elif seconds < 24.0:
             reveal = 1.0
             shell_t = 1.0
-        elif seconds < 21.0:
-            k = (seconds - 18.0) / 3.0
+        elif seconds < 27.0:
+            k = (seconds - 24.0) / 3.0
             reveal = 1.0 - k
             shell_t = -1.0
         else:
@@ -84,15 +84,17 @@ def main() -> None:
 
         if shell_t >= 0.0:
             wave = shell_t * (max_d + 2.0)
-            shell = np.exp(-((dist - wave) / 0.75) ** 2)
+            shell = np.exp(-((dist - wave) / 0.45) ** 2)
         else:
             shell = np.zeros_like(dist)
-        arrival = np.clip(reveal, 0.0, 1.0)
+        # A sharper, later front: a surface must not glow globally before the
+        # wave reaches it. The only pre-arrival light is the lamp flash.
+        arrival = np.clip((reveal * (max_d + 2.0) - dist) / 0.35 + 0.5, 0.0, 1.0)
         arrival = arrival * arrival * (3.0 - 2.0 * arrival)
         ghost = edge * np.clip(1.0 - 0.88 * arrival, 0.0, 1.0)
         ghost = ghost + edge * (0.55 * shell)
-        out = base * (0.025 + 0.975 * arrival[..., None])
-        out += base * (0.30 * shell[..., None])
+        out = base * (arrival[..., None])
+        out += base * (0.35 * shell[..., None])
         out[..., 0] += ghost * 36.0
         out[..., 1] += ghost * 82.0
         out[..., 2] += ghost * 118.0
@@ -102,7 +104,7 @@ def main() -> None:
         out[..., 2] += glow
         # The lamp flashes as the pulse is born, then the steady bulb remains
         # part of the lit room. There is no floating marker.
-        flash = 1.5 * np.exp(-((seconds - 3.0) / 0.8) ** 2)
+        flash = 1.8 * np.exp(-((seconds - 4.0) / 0.7) ** 2)
         out[..., 0] += core * flash * 230.0 + halo * flash * 50.0
         out[..., 1] += core * flash * 185.0 + halo * flash * 35.0
         out[..., 2] += core * flash * 120.0 + halo * flash * 18.0
