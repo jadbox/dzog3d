@@ -39,7 +39,7 @@ Usage: demo3d [FLAG]...
 
 No flag opens the windowed demo.
 
-Visual:  --film, --outdoor, --horizon, --look [--performance] [--native],
+Visual:  --film, --outdoor, --horizon, --plate, --look [--performance] [--native],
          --charts, --display, --taa, --material, --wear, --realism, --cannon-brick, --living, --legible
 Physics: --wood, --cloth [--heavy], --banner, --cannon, --wall, --breach,
          --wind, --gust, --water-close, --waterfall, --soliton, --swarm, --rebase,
@@ -83,6 +83,15 @@ pub fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d film: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--plate") {
+        return match run_plate() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d plate: {error}");
                 ExitCode::from(1)
             }
         };
@@ -4883,6 +4892,77 @@ fn provenance_totals(bits: &[[u8; 4]]) -> (usize, usize) {
         if bit[1] != 0 { stale += 1; }
     }
     (field, stale)
+}
+
+/// The plate demo: one frame as `observed + field = appearance`, with the
+/// provenance channel beside it. P0.1 is the decisive preflight: the observed
+/// base must not move when a lamp moves. If it does, the join claim is false
+/// for this event and the plate must use a purer field change.
+fn run_plate() -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    scene.camera.position = [0.0, 1.7, 2.0];
+    scene.camera.yaw = 0.0;
+    scene.camera.pitch = -0.05;
+    scene.camera.fov_deg = 60.0;
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let (width, height) = (960u32, 540u32);
+    // The 24-intensity spot near the charts moves the strongest shadow.
+    let lamp = 6usize;
+    let start = scene.lamps[lamp].light.position;
+    let (room, frame) = scene.prepare_room()?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    for _ in 0..8 {
+        render_image(&device, &queue, &mut renderer, &room, width, height)?;
+    }
+    let mut base_room = room.clone();
+    base_room.options.field_gain = 0.0;
+    renderer.update_with_frame(&queue, &base_room, &frame.field)?;
+    for _ in 0..4 {
+        render_image(&device, &queue, &mut renderer, &base_room, width, height)?;
+    }
+    let base_a = render_image(&device, &queue, &mut renderer, &base_room, width, height)?;
+
+    scene.lamps[lamp].light.position[0] = start[0] + 0.4;
+    let (room_moved, frame_moved) = scene.prepare_room()?;
+    let mut base_moved = room_moved.clone();
+    base_moved.options.field_gain = 0.0;
+    renderer.update_with_frame(&queue, &base_moved, &frame_moved.field)?;
+    for _ in 0..4 {
+        render_image(&device, &queue, &mut renderer, &base_moved, width, height)?;
+    }
+    let base_b = render_image(&device, &queue, &mut renderer, &base_moved, width, height)?;
+
+    let mut peak = 0u8;
+    let mut changed = 0usize;
+    for (left, right) in base_a.chunks_exact(4).zip(base_b.chunks_exact(4)) {
+        let delta = (0..3)
+            .map(|channel| left[channel].abs_diff(right[channel]))
+            .max()
+            .unwrap_or(0);
+        peak = peak.max(delta);
+        if delta > 0 {
+            changed += 1;
+        }
+    }
+    println!(
+        "demo3d plate base: max delta {peak} changed {changed} px (lamp {start:?} -> {:?})",
+        scene.lamps[lamp].light.position
+    );
+    if peak > 0 {
+        return Err(format!(
+            "the base moved under the lamp: max delta {peak} at {changed} px; the plate needs a pure field event"
+        ));
+    }
+    println!("demo3d plate base: PASS (the observed base does not move; observed never upgrades)");
+    Ok(())
 }
 
 fn run_bot() -> Result<(), String> {

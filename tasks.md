@@ -42,74 +42,39 @@ appearance is their sum, and the image says which is which.*
 - **Gates**: sweep **41/0** in ~2:17, suites **100 / 312 / 205**, fixture
   parity **0 px**, p95 **6.5 ms** at 1280×720.
 
-## P0 — The plate demo (proof of the philosophy)
+## P0 — The plate demo (built on the observed path)
 
-**Claim on the plate:** `L_appearance = L_observed + L_field`; the observed base
-never upgrades; provenance separates seen from inferred.
+**P0.1 synthetic preflight FAILED (measured).** `demo3d --plate` moves the
+24-intensity spot 0.4 m and renders `field_gain = 0` twice: base max delta
+**114** at **356,144 px**. The direct lamp is in the synthetic base, so a
+"still base" plate on demo3d is false. The `--plate` mode stays as a falsifier.
 
-**Layout** (1920×1080, four 960×540 panels, same camera/field/clock):
+**The true join is the observed path.** A dense-face footage frame is the base;
+an introduced light the footage never had is the field; the composite is the
+join. The law is the measured intervention (`out/992`, `out/993`): delta 5.65
+mean / 162 max at intensity 30; the observed base is never re-graded.
 
-```
-+--------------------------+--------------------------+
-| OBSERVED  (A)            | FIELD  (B)               |
-| field_gain = 0           | A_full - A_base          |
-| the authority            | the inferred light       |
-+--------------------------+--------------------------+
-| APPEARANCE  (A + B)      | PROVENANCE               |
-| the join                 | seen / inferred / stale  |
-+--------------------------+--------------------------+
-```
+**Built (2026-12-10).** `scripts/plate.sh` -> `scripts/plate.py` ->
+`out/1006_plate.mp4` (AV1 1920x1080, 2 s, AAC silent), still
+`out/1006_plate.png`, strip `out/1007_plate_strip.png`.
+- Three `rheo-play` passes (photo, unlit, lit) on
+  `out/984_pipeline_hfov96.rheob` at the held pose
+  `out/984_intervention_pose.json`.
+- Light `0,0.12,-0.12 -> 0,0.12,-0.95`, intensity 30, 24 frames at 960x540 per
+  panel (the plate is 1920x1080).
+- Panels: OBSERVED (photo) | FIELD (lit-unlit, x2 warm) / APPEARANCE
+  (photo+field) | COVERAGE (delta > 16).
+- Measured: field mean **6.05** (min 5.90 max 6.18), max **133**, coverage
+  **21.6%**. The base is one photo frame, so it is invariant by construction.
+- Caption carries the numbers: "a light the footage never had · base not
+  re-graded · field mean 6.04 max 133 · coverage 21.6%".
 
-Caption bar: `one field · A + B = C · observed never upgrades · mismatch 0 ·
-1080p p95 15.1 ms`. Panel B is signed, not a brightness copy: negative (shadow)
-cool, zero black, positive (GI/caustic) warm.
+**Caveats, stated on the plate.** The field panel is the 12 cm field surface
+(blocky); the composite is the footage plus an additive light proxy, not a true
+reflectance. The reflectance channel is the open physics item.
 
-**Event:** a wall lamp swings 0.4 m over 4 s, then settles. The camera is fixed
-(observer idempotent); only the field moves. This is active information: the
-lamp's form directs the room's light. Scene: the demo3d range, camera
-`[0.0, 1.7, 2.0]`, yaw 0, pitch −0.05, fov 60; lamp near the charts so the
-caustic and shadows cross the frame.
-
-### Checklist
-
-- [ ] **P0.1 Base invariance (decisive, do this first).** Render the base
-  (`options.field_gain = 0`) twice with the lamp at its two end positions, same
-  camera and field, and print the max 8-bit delta. **Pass:** 0 (or a stated
-  bound). **If > 0:** stop; the direct lamp is in the base, the join claim is
-  false for this event, and the plate must use a purer field event (GI/caustic
-  only) or label the base delta as a measured inference.
-  - New `crates/dzog-play/src/demo3d/plate.rs`; `--plate` dispatch in `mod.rs`
-    next to `--bot`; reuse `read_provenance` / `provenance_totals`.
-  - Evidence: `/tmp/opencode/plate/numbers.csv` row `base_delta`.
-  - Command: `cargo build --profile fast -p dzog-play --bin demo3d` then
-    `./target/fast/demo3d --plate`.
-- [ ] **P0.2 Implement the plate.**
-  - Per frame: set `scene.lamps[i].light.position` (public), `prepare_room`,
-    `renderer.update_with_frame`, render **full** at 960×540 with provenance,
-    read the Rgba32Uint bits, set `field_gain = 0`, render **base** at the same
-    camera/field, restore.
-  - Panels: `full`, `base`, signed `full - base` (clamp/tone-map, print peak),
-    provenance class map. Provenance readback is 16 B/px; 960×540 = 2 MB/frame.
-  - Compose 2×2 into 1920×1080; save `/tmp/opencode/plate/frame_%04d.png`;
-    write `numbers.csv` (frame, lamp_x, field_px, stale_px, mismatch,
-    field_peak, base_delta).
-  - 144 frames at 24 fps = 6 s: 1 s settle, 4 s swing, 1 s settle.
-- [ ] **P0.3 Labels and encode.**
-  - ffmpeg `drawtext` for the four panel labels and the caption bar (static;
-    final measured numbers on the bar).
-  - `-c:v libsvtav1 -preset 6 -crf 26 -pix_fmt yuv420p` + silent AAC;
-    `out/1006_plate.mp4`; verify with `ffprobe` (AV1 1920×1080, duration).
-- [ ] **P0.4 Gates.**
-  - Provenance mismatch **0** (hard).
-  - Base invariance (from P0.1).
-  - Field share > 0 (field px / stale px printed), field peak at the
-    shadow/caustic, not noise.
-  - Product p95 at 1080p measured once on the same scene; the plate's four
-    960×540 panels are not a 1080p claim.
-- [ ] **P0.5 Visual review.**
-  - The base panel is still across the whole loop; B and C move; D updates.
-  - A first-time viewer can explain the plate after one loop.
-  - Save a still `out/1006_plate.png` and a 2-frame strip for review.
+**Next:** the public cut (this plate as the proof, `out/993` motion as the
+hero) and the aperture companion plate.
 
 ## P1 — Companion plate and public cut
 
@@ -143,10 +108,14 @@ caustic and shadows cross the frame.
 
 ## Resume here (after a power loss)
 
-1. Build: `cargo build --profile fast -p dzog-play --bin demo3d`.
-2. Run P0.1: the base-invariance preflight. Read `numbers.csv` / stdout
-   `base_delta`.
-3. If **0** (or accepted bound): implement P0.2, then P0.3, P0.4, P0.5.
-4. If **> 0**: switch the plate event to a pure field change and record the
-   measured base delta; do not fake the join.
-5. After the plate: P1.1 aperture plate, P1.2 public cut.
+The plate is **built**: `out/1006_plate.mp4` (1920x1080, 2 s), still
+`out/1006_plate.png`, strip `out/1007_plate_strip.png`.
+
+1. Re-run the plate: `FRAMES=24 WIDTH=960 HEIGHT=540 THRESHOLD=16 ./scripts/plate.sh`
+   (builds `rheo-play` if missing; ~64 s). Read `numbers.csv` in
+   `/tmp/opencode/plate/`.
+2. The synthetic `demo3d --plate` is a **falsifier**, not the demo: it fails
+   P0.1 by design (base delta 114). Do not ship a still-base synthetic plate.
+3. Next work: P1.1 aperture companion, P1.2 public cut. The hero motion is
+   `out/993_intervention_travel.mp4`; the plate is the proof.
+4. Gates after any change: sweep **41/0**, suites **100 / 312 / 205**.
