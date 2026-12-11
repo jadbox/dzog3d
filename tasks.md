@@ -244,17 +244,20 @@ Each principle has a gate. Do them in order; do not skip a gate.
     composes the 1920×1080 plate.
   - This is the P1 chain in one image: the whole is inferred; the subtle form
     is the field; the explicate faces are the silhouette and the rings.
-- [ ] **P1.4 The public cut (started).** The three demos with the honest
-  narration: the implicate is the whole, inferred; the caustic/refraction are
-  explicate; the field's form is the subtle representation. The **field-window
-  act** is the new visual language: `out/1022_field_window.mp4` (14 s, AV1
-  1920×1080, AAC) and `out/1022_field_window.png`. A fine grid is the only
-  visible thing; the glass form bends it, and removing the form leaves the
-  grid straight. Captions: *You do not see the ball. You see how it bends the
-  field.* / *Active information: a weak form in-forms a much larger field.*
-  - Remaining: assemble the field-window act with the matter/light plate and a
-    short pilot-wave act into `out/1023_implicate.mp4`; keep the measured
-    **1.000 / 0.071** on the pilot caption.
+- [x] **P1.4 The public cut.** `out/1023_implicate.mp4`: **35.0 s, 1920×1080,
+  24 fps, AV1 yuv420p + AAC**, four acts:
+  1. **Field window** (14 s): the grid is the only visible thing; the glass form
+     bends it; remove the form and the grid is straight. *You do not see the
+     ball. You see how it bends the field.* / *Active information: a weak form
+     in-forms a much larger field.*
+  2. **Matter/light** (8 s): the dark silhouette is the distinction; the same
+     ring field is its flux. *One form, two faces.*
+  3. **Pilot** (8 s): one hero path and the growing screen bars; *the screen
+     shows the distribution, not one path*; measured **1.000 / 0.071**.
+  4. **End card** (5 s): *The whole is inferred, not shown. One field. One
+     clock. Many faces.*
+  - Components: `out/1022_field_window.mp4`, `out/1021_matter_light.png`,
+    `out/1023_pilot_act.mp4`; assembled by `scripts/implicate_cut.py`.
 
 ## P2 — Maintenance
 
@@ -293,12 +296,12 @@ Each principle has a gate. Do them in order; do not skip a gate.
    projectiles, bulk, cloth and the swarm; internal velocity is preserved.
 6. **P0.4 is done** for the current-generation record: per-region origin,
    generation, last_used, age; per-pixel projection; `--bot` mismatch 0.
-7. **P0.5 and P1.1–P1.3 are done.** The pilot-wave story is
-   `out/1019_twoslit_story.mp4`; the dark-glass diptych is
-   `out/1020_glass_dark.png`; the matter/light plate is
-   `out/1021_matter_light.png`; the field-window act is
-   `out/1022_field_window.mp4`. Next is **P1.4** (the public cut) using the
-   field window as act one.
+7. **The P0 and P1 ladders are done.** The public cut is
+   `out/1023_implicate.mp4` (35 s); the field-window act is
+   `out/1022_field_window.mp4`; the matter/light plate is
+   `out/1021_matter_light.png`; the pilot story is
+   `out/1019_twoslit_story.mp4`. Next: P2 maintenance and a critical visual
+   review of the public cut.
 8. The demo P1.1 (the pilot-wave story) can proceed in parallel;
    it uses the existing `bohm.rs` and `--twoslit-chamber`.
 9. The honest boundary: the implicate is not a visible form; the demo shows the

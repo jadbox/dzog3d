@@ -1642,7 +1642,10 @@ that occludes the rings, light as the same ring field with no object. The
 public cut begins with `out/1022_field_window.mp4`: a fine grid is the only
 visible thing; the glass form bends it, and removing the form leaves the grid
 straight. This is active information in the book's sense — a weak form
-in-forms a much larger field — without a quantum word on screen. The viewer sees the chain; the implicate is the whole, inferred, not a
+in-forms a much larger field — without a quantum word on screen.
+`out/1023_implicate.mp4` (35 s) joins the field window, the matter/light
+plate and a minimal pilot act, and ends on the honest boundary: *The whole is
+inferred, not shown.* The viewer sees the chain; the implicate is the whole, inferred, not a
 visible object.
 
 ---

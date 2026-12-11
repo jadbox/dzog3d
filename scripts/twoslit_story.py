@@ -130,6 +130,7 @@ def compose(
     finals_file: Path,
     t: float,
     caption: str | None = None,
+    minimal: bool = False,
 ) -> Image.Image:
     base = Image.open(plate).convert("RGB")
     if base.size != (PW, PH):
@@ -155,12 +156,17 @@ def compose(
     cyan = (110, 225, 255, 255)
     orange = (255, 170, 90, 255)
 
-    d.text((84, 54), "THE UNDIVIDED FIELD", font=f_kick, fill=(120, 190, 220, 255))
-    d.text((80, 86), "One whole. One subtle form. Many paths.", font=f_title, fill=white)
-    d.text((84, 156), "A two-slit pilot wave, unfolded as a guided body and a screen fringe.", font=f_sub, fill=dim)
-    if caption:
-        d.line([(84, 202), (108, 202)], fill=(70, 170, 200, 255), width=2)
-        d.text((120, 190), caption, font=ImageFont.truetype(SANS, 22), fill=(165, 220, 240, 255))
+    if minimal:
+        d.text((84, 54), "THE SUBTLE FORM GUIDES A PATH", font=f_kick, fill=(120, 190, 220, 255))
+        d.text((84, 86), "The screen shows the distribution, not one path.", font=ImageFont.truetype(SANSB, 34), fill=white)
+        d.text((84, 138), "guided 1.000   ·   classical 0.071", font=ImageFont.truetype(MONO, 22), fill=(165, 220, 240, 255))
+    else:
+        d.text((84, 54), "THE UNDIVIDED FIELD", font=f_kick, fill=(120, 190, 220, 255))
+        d.text((80, 86), "One whole. One subtle form. Many paths.", font=f_title, fill=white)
+        d.text((84, 156), "A two-slit pilot wave, unfolded as a guided body and a screen fringe.", font=f_sub, fill=dim)
+        if caption:
+            d.line([(84, 202), (108, 202)], fill=(70, 170, 200, 255), width=2)
+            d.text((120, 190), caption, font=ImageFont.truetype(SANS, 22), fill=(165, 220, 240, 255))
 
     d.text((112, 540 + 44), "two slits", font=f_label, fill=cyan)
     d.line([(100, 540 + 30), (150, 540 + 30)], fill=(70, 170, 200, 255), width=2)
@@ -168,13 +174,14 @@ def compose(
     d.text((1920 - 300, 116), "fringes", font=f_label, fill=(90, 200, 225, 255))
     d.line([(1920 - 190, 150), (1920 - 190, 1080 - 190)], fill=(40, 95, 115, 255), width=1)
 
-    x0, y0 = 84, 1080 - 190
-    d.rectangle([x0 - 18, y0 - 18, x0 + 520, y0 + 116], fill=(7, 12, 18, 255), outline=(38, 70, 88, 255), width=1)
-    d.text((x0, y0), "guided fringe contrast", font=f_small, fill=dim)
-    d.text((x0 + 360, y0 - 4), "1.000", font=f_num, fill=cyan)
-    d.text((x0, y0 + 40), "classical control", font=f_small, fill=dim)
-    d.text((x0 + 360, y0 + 36), "0.071", font=f_num, fill=orange)
-    d.text((x0, y0 + 82), "Q = −(ℏ²/2m)(∇²R)/R      p = ∇S", font=ImageFont.truetype(MONO, 19), fill=(130, 155, 175, 255))
+    if not minimal:
+        x0, y0 = 84, 1080 - 190
+        d.rectangle([x0 - 18, y0 - 18, x0 + 520, y0 + 116], fill=(7, 12, 18, 255), outline=(38, 70, 88, 255), width=1)
+        d.text((x0, y0), "guided fringe contrast", font=f_small, fill=dim)
+        d.text((x0 + 360, y0 - 4), "1.000", font=f_num, fill=cyan)
+        d.text((x0, y0 + 40), "classical control", font=f_small, fill=dim)
+        d.text((x0 + 360, y0 + 36), "0.071", font=f_num, fill=orange)
+        d.text((x0, y0 + 82), "Q = −(ℏ²/2m)(∇²R)/R      p = ∇S", font=ImageFont.truetype(MONO, 19), fill=(130, 155, 175, 255))
     d.text((1920 - 330, 1080 - 58), "dzog · one field, one clock", font=f_small, fill=(90, 105, 125, 255))
     return img
 
@@ -186,6 +193,7 @@ def render_video(
     out: Path,
     frames: int,
     fps: int,
+    minimal: bool = False,
 ) -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     cmd = [
@@ -200,7 +208,14 @@ def render_video(
     for index in range(frames):
         # 80% of the cut is the flight; the last 20% holds the screen.
         t = min(1.0, index / (frames * 0.8))
-        img = compose(plate, path_file, finals_file, t, caption_at(index / fps))
+        img = compose(
+            plate,
+            path_file,
+            finals_file,
+            t,
+            caption_at(index / fps),
+            minimal=minimal,
+        )
         proc.stdin.write(img.tobytes())
     proc.stdin.close()
     code = proc.wait()
@@ -216,6 +231,7 @@ def main() -> None:
     ap.add_argument("--finals", type=Path, default=FINALS)
     ap.add_argument("--out", type=Path, default=None)
     ap.add_argument("--video", action="store_true")
+    ap.add_argument("--minimal", action="store_true")
     ap.add_argument("--frames", type=int, default=480)
     ap.add_argument("--fps", type=int, default=24)
     ap.add_argument("--t", type=float, default=0.92)
@@ -228,6 +244,7 @@ def main() -> None:
             args.out or VIDEO,
             args.frames,
             args.fps,
+            args.minimal,
         )
     else:
         img = compose(
@@ -236,6 +253,7 @@ def main() -> None:
             args.finals,
             args.t,
             caption_at(args.t * 20.0),
+            minimal=args.minimal,
         )
         out = args.out or STILL
         out.parent.mkdir(parents=True, exist_ok=True)
