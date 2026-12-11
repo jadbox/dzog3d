@@ -70,7 +70,28 @@ mean / 162 max at intensity 30; the observed base is never re-graded.
 - The base is one photo frame; the strip shows the OBSERVED panel identical
   across all four samples while FIELD, APPEARANCE and COVERAGE move.
 
-**Controlled plate: active information (the best scene, and its public cut).**
+**One-form glass plate (the headline reading of active information).** A
+transparent glass sphere is a low-energy form with no pigment: pure curvature.
+It in-forms the same light into three different faces: it bends the chart
+(refraction), focuses the pool (caustic), and filters the spectrum (green
+absorption). The form is the cause; the light's energy is the magnitude. One
+field, many faces: the sphere, the chart, the light and the caustic are one
+support, and the form is the active information.
+- `python3 scripts/plate_oneform.py out/1014_plate_oneform.png` ->
+  `out/1014_plate_oneform.png` (1920x1080): THE FORM | IT BENDS THE CHART /
+  IT FOCUSES THE LIGHT | IT FILTERS THE SPECTRUM.
+- Numbers: the caustic pool **1433 px** close view (A/B 319-711 px); the
+  refraction is the chart through the sphere; the filter is the green absorption.
+- The book reading: the radio wave's form in-forms the plug's energy; the
+  quantum field carries information about the slits; the particle is guided by
+  the form; the quantum potential depends on the form (curvature), not the
+  amplitude; the whole is enfolded (implicate order). The sphere is the
+  classical optics analogue: a passive form directs a larger light process.
+- The box/magnitude plate below is the supporting *invariance* test, not the
+  headline; a brighter light keeping the same shadow is trivial. The non-trivial
+  claim is the one transparent form shaping three different light processes.
+
+**Supporting invariance: the box at 1x and 4x (the form/magnitude test).**
 The teaching scene is a neutral box room, one box occluder (a low-energy form
 that emits nothing), a **soft warm base fill**, a **sharp cool introduced spot**,
 and a fixed camera. The base is rendered once; the introduced light is rendered
