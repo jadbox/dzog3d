@@ -140,6 +140,12 @@ pub fn run_light_flight() -> Result<(), String> {
     }
     std::fs::write("out/1024_light_flight_distance.bin", distance_bytes)
         .map_err(|error| format!("distance: {error}"))?;
+    let mut depth_bytes = Vec::with_capacity(hits.len() * 4);
+    for depth in &hits {
+        depth_bytes.extend_from_slice(&depth.to_le_bytes());
+    }
+    std::fs::write("out/1024_light_flight_depth.bin", depth_bytes)
+        .map_err(|error| format!("depth: {error}"))?;
     println!(
         "demo3d light flight: t {t:.2} wave {wave:.2} max {max_distance:.2} source {:?} -> out/1024_light_flight.png",
         source
