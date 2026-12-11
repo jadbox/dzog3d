@@ -15,7 +15,8 @@ term.
 
 usage: plate.py <bundle> <pose.json> <frames> <outdir>
        [--light x0,y0,z0,x1,y1,z1] [--intensity I]
-       [--width 960] [--height 540] [--gain 2.0] [--threshold 2.0]
+       [--width 960] [--height 540] [--gain 2.0] [--threshold 16]
+       [--smooth 3]
 """
 import csv
 import json
@@ -25,7 +26,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 BUNDLE, POSE, FRAMES, OUT = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
 def arg(flag, default, cast=str):
@@ -36,6 +37,7 @@ INTENSITY = arg("--intensity", 30.0, float)
 W = arg("--width", 960, int)
 H = arg("--height", 540, int)
 GAIN = arg("--gain", 2.0, float)
+SMOOTH = arg("--smooth", 3, int)
 THRESHOLD = arg("--threshold", 2.0, float)
 REPO = Path(__file__).resolve().parent.parent
 PLAY = str(REPO / "target/fast/rheo-play")
@@ -107,15 +109,34 @@ for i in range(FRAMES):
         Image.open(lit_d / f"frame_{i:04d}.png").convert("RGB"), np.float32
     )
     delta = np.clip(lit - unlit, 0.0, 255.0)
-    field = np.clip(delta * GAIN, 0.0, 255.0)
     composite = np.clip(photo + delta, 0.0, 255.0)
-    mask = delta.max(axis=2) > THRESHOLD
 
-    # Field panel: a warm light palette, not a brightness copy.
+    # The field pass is the 12 cm field surface. A labelled 3 px smooth keeps
+    # the light's form readable; the raw delta mean/max below stay unblurred.
+    raw = delta.max(axis=2)
+    if SMOOTH > 0:
+        soft = np.asarray(
+            Image.fromarray(np.clip(raw, 0, 255).astype(np.uint8)).filter(
+                ImageFilter.GaussianBlur(SMOOTH)
+            ),
+            np.float32,
+        )
+    else:
+        soft = raw
+    field = np.clip(soft * GAIN, 0.0, 255.0)
+    mask = soft > THRESHOLD
+    if SMOOTH > 0:
+        mask = np.asarray(
+            Image.fromarray((mask * 255).astype(np.uint8)).filter(
+                ImageFilter.MedianFilter(3)
+            )
+        ) > 127
+
+    # Field panel: warm light, not a brightness copy.
     b = np.zeros_like(delta)
-    b[..., 0] = field.max(axis=2)
-    b[..., 1] = field.max(axis=2) * 0.55
-    b[..., 2] = field.max(axis=2) * 0.12
+    b[..., 0] = field
+    b[..., 1] = field * 0.55
+    b[..., 2] = field * 0.12
 
     # Coverage panel: green where the introduced light landed, slate on the
     # observed base. This is the measured field footprint, not a guessed mask.
@@ -132,11 +153,11 @@ for i in range(FRAMES):
     image = Image.fromarray(plate, "RGB")
     draw = ImageDraw.Draw(image)
     label(draw, 8, 8, "OBSERVED - the footage (the base)")
-    label(draw, W + 8, 8, f"FIELD - the introduced light (x{GAIN:g})")
+    label(draw, W + 8, 8, f"FIELD - the introduced light (x{GAIN:g}, {SMOOTH}px smooth)")
     label(draw, 8, H + 8, "APPEARANCE - observed + field")
     label(draw, W + 8, H + 8, "COVERAGE - where the field landed")
     caption = (
-        f"a light the footage never had  ·  base not re-graded  ·  "
+        f"a light the footage never had  ·  base: one photo frame (invariant)  ·  "
         f"field mean {delta.mean():.2f} max {delta.max():.0f}  ·  "
         f"coverage {mask.mean() * 100.0:.1f}%  ·  frame {i + 1}/{FRAMES}"
     )

@@ -39,7 +39,7 @@ Usage: demo3d [FLAG]...
 
 No flag opens the windowed demo.
 
-Visual:  --film, --outdoor, --horizon, --plate, --look [--performance] [--native],
+Visual:  --film, --outdoor, --horizon, --plate-check, --look [--performance] [--native],
          --charts, --display, --taa, --material, --wear, --realism, --cannon-brick, --living, --legible
 Physics: --wood, --cloth [--heavy], --banner, --cannon, --wall, --breach,
          --wind, --gust, --water-close, --waterfall, --soliton, --swarm, --rebase,
@@ -87,11 +87,11 @@ pub fn main() -> ExitCode {
             }
         };
     }
-    if args.iter().any(|arg| arg == "--plate") {
+    if args.iter().any(|arg| arg == "--plate-check") {
         return match run_plate() {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
-                eprintln!("demo3d plate: {error}");
+                eprintln!("demo3d plate-check: {error}");
                 ExitCode::from(1)
             }
         };

@@ -44,10 +44,10 @@ appearance is their sum, and the image says which is which.*
 
 ## P0 — The plate demo (built on the observed path)
 
-**P0.1 synthetic preflight FAILED (measured).** `demo3d --plate` moves the
+**P0.1 synthetic preflight FAILED (measured).** `demo3d --plate-check` moves the
 24-intensity spot 0.4 m and renders `field_gain = 0` twice: base max delta
-**114** at **356,144 px**. The direct lamp is in the synthetic base, so a
-"still base" plate on demo3d is false. The `--plate` mode stays as a falsifier.
+**114** at **356,144 px**, exit **1**. The direct lamp is in the synthetic base,
+so a "still base" plate on demo3d is false. The mode is a falsifier, not the demo.
 
 **The true join is the observed path.** A dense-face footage frame is the base;
 an introduced light the footage never had is the field; the composite is the
@@ -55,23 +55,25 @@ join. The law is the measured intervention (`out/992`, `out/993`): delta 5.65
 mean / 162 max at intensity 30; the observed base is never re-graded.
 
 **Built (2026-12-10).** `scripts/plate.sh` -> `scripts/plate.py` ->
-`out/1006_plate.mp4` (AV1 1920x1080, 2 s, AAC silent), still
+`out/1006_plate.mp4` (AV1 1920x1080, **4 s**, AAC silent), still
 `out/1006_plate.png`, strip `out/1007_plate_strip.png`.
 - Three `rheo-play` passes (photo, unlit, lit) on
   `out/984_pipeline_hfov96.rheob` at the held pose
   `out/984_intervention_pose.json`.
-- Light `0,0.12,-0.12 -> 0,0.12,-0.95`, intensity 30, 24 frames at 960x540 per
-  panel (the plate is 1920x1080).
-- Panels: OBSERVED (photo) | FIELD (lit-unlit, x2 warm) / APPEARANCE
-  (photo+field) | COVERAGE (delta > 16).
-- Measured: field mean **6.05** (min 5.90 max 6.18), max **133**, coverage
-  **21.6%**. The base is one photo frame, so it is invariant by construction.
-- Caption carries the numbers: "a light the footage never had · base not
-  re-graded · field mean 6.04 max 133 · coverage 21.6%".
+- Light `0,0.12,-0.12 -> 0,0.12,-0.95`, intensity 30, **96 frames at 24 fps**;
+  panels 960x540, plate 1920x1080.
+- Panels: OBSERVED (photo) | FIELD (lit-unlit, x2, 3 px smooth) / APPEARANCE
+  (photo+field) | COVERAGE (smoothed delta > 16).
+- Measured: field mean **5.79** (min 5.22 max 6.18), max **181**, coverage
+  **20.0%** (18.2-21.2). The field panel is smoothed for legibility; the raw
+  delta numbers are in the caption and `numbers.csv`.
+- The base is one photo frame; the strip shows the OBSERVED panel identical
+  across all four samples while FIELD, APPEARANCE and COVERAGE move.
 
-**Caveats, stated on the plate.** The field panel is the 12 cm field surface
-(blocky); the composite is the footage plus an additive light proxy, not a true
-reflectance. The reflectance channel is the open physics item.
+**Caveats, stated on the plate.** The field pass is the 12 cm field surface
+(soft and blocky in places); the composite is the footage plus an additive
+light proxy, not a true reflectance. The reflectance channel is the open
+physics item.
 
 **Next:** the public cut (this plate as the proof, `out/993` motion as the
 hero) and the aperture companion plate.
@@ -111,11 +113,11 @@ hero) and the aperture companion plate.
 The plate is **built**: `out/1006_plate.mp4` (1920x1080, 2 s), still
 `out/1006_plate.png`, strip `out/1007_plate_strip.png`.
 
-1. Re-run the plate: `FRAMES=24 WIDTH=960 HEIGHT=540 THRESHOLD=16 ./scripts/plate.sh`
-   (builds `rheo-play` if missing; ~64 s). Read `numbers.csv` in
+1. Re-run the plate: `./scripts/plate.sh` (defaults 96 frames at 24 fps,
+   960x540 panels; builds `rheo-play` if missing; ~90 s). Read `numbers.csv` in
    `/tmp/opencode/plate/`.
-2. The synthetic `demo3d --plate` is a **falsifier**, not the demo: it fails
-   P0.1 by design (base delta 114). Do not ship a still-base synthetic plate.
+2. The synthetic `demo3d --plate-check` is a **falsifier**, not the demo: it
+   exits 1 at base delta 114. Do not ship a still-base synthetic plate.
 3. Next work: P1.1 aperture companion, P1.2 public cut. The hero motion is
    `out/993_intervention_travel.mp4`; the plate is the proof.
 4. Gates after any change: sweep **41/0**, suites **100 / 312 / 205**.
