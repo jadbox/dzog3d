@@ -552,6 +552,26 @@ pub struct FrameMoment {
     pub dt: f32,
 }
 
+/// One sparse per-region provenance record. It is the enfolded source for the
+/// per-pixel provenance projection: where the region came from, which page
+/// generation produced it, how recently it was used, and its parent relation
+/// when one is known. No per-pixel history is stored.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProvenanceRecord {
+    pub key: [i32; 3],
+    /// `None` is an unknown region, a labelled absence.
+    pub origin: Option<SectionProvenance>,
+    /// The page-table generation that produced this record.
+    pub generation: u64,
+    /// The last generation that used the page; `0` when no table entry exists.
+    pub last_used: u64,
+    /// `generation - last_used` for known regions; `None` for an absence.
+    pub age: Option<u64>,
+    /// The region this record unfolds from, when known. `None` is not yet
+    /// populated; it is not an inferred parent.
+    pub parent: Option<[i32; 3]>,
+}
+
 /// One prepared frame: one support, one active set, one chart set, and one
 /// page/provenance projection.
 #[derive(Clone, Debug, PartialEq)]
@@ -559,6 +579,8 @@ pub struct PreparedFrame {
     pub frame: crate::pages::FieldFrame,
     /// The one clock's stamp for this unfolding, when the caller supplies it.
     pub moment: Option<FrameMoment>,
+    /// The sparse per-region provenance record this frame unfolds from.
+    pub records: Vec<ProvenanceRecord>,
     pub support: Vec<u8>,
     pub support_counts: [usize; 3],
     /// The one fine support section, when the caller published it. Optics and
@@ -625,9 +647,8 @@ pub struct EnfoldedFrame {
     pub brick_stats: crate::room::GiBrickStats,
     pub active: ActiveSet,
     pub probes: Option<ProbeSection>,
-    /// Per-region provenance: the page key and its evidence rank. `None` is an
-    /// unknown page, a labelled absence, not an inferred value.
-    pub provenance: Vec<([i32; 3], Option<SectionProvenance>)>,
+    /// Sparse per-region provenance. The per-pixel channel is its unfolding.
+    pub records: Vec<ProvenanceRecord>,
     pub resident_pages: usize,
     pub pending_pages: usize,
     pub stale_pages: usize,
@@ -641,6 +662,7 @@ impl EnfoldedFrame {
         PreparedFrame {
             frame: self.clock.clone(),
             moment: self.moment,
+            records: self.records.clone(),
             support: self.support.clone(),
             support_counts: self.support_counts,
             support_section: None,
@@ -683,7 +705,7 @@ impl PreparedFrame {
             brick_stats: self.brick_stats,
             active: self.active.clone(),
             probes: self.probes.clone(),
-            provenance: EnfoldedFrame::provenance_for(&self.page_snapshot),
+            records: self.records.clone(),
             resident_pages: self.resident_pages,
             pending_pages: self.pending_pages,
             stale_pages: self.stale_pages,
@@ -692,24 +714,40 @@ impl PreparedFrame {
 }
 
 impl EnfoldedFrame {
-    /// The page set's per-region provenance. A resident page is observed
-    /// evidence; a stale page is labelled stale; an unknown page is absent.
-    pub fn provenance_for(
-        snapshot: &PageSnapshot,
-    ) -> Vec<([i32; 3], Option<SectionProvenance>)> {
-        snapshot
-            .pages
+    /// The per-pixel channel's sparse source: page key and evidence rank.
+    pub fn provenance(&self) -> Vec<([i32; 3], Option<SectionProvenance>)> {
+        self.records
             .iter()
-            .map(|(key, state, _)| {
-                let provenance = match state {
-                    crate::room::PageState::Resident => Some(SectionProvenance::Observed),
-                    crate::room::PageState::Stale => Some(SectionProvenance::Stale),
-                    crate::room::PageState::Unknown => None,
-                };
-                (*key, provenance)
-            })
+            .map(|record| (record.key, record.origin))
             .collect()
     }
+}
+
+fn provenance_records(
+    snapshot: &PageSnapshot,
+    generation: u64,
+    last_used: impl Fn([i32; 3]) -> Option<u64>,
+) -> Vec<ProvenanceRecord> {
+    snapshot
+        .pages
+        .iter()
+        .map(|(key, state, _)| {
+            let origin = match state {
+                crate::room::PageState::Resident => Some(SectionProvenance::Observed),
+                crate::room::PageState::Stale => Some(SectionProvenance::Stale),
+                crate::room::PageState::Unknown => None,
+            };
+            let used = last_used(*key).unwrap_or(0);
+            ProvenanceRecord {
+                key: *key,
+                origin,
+                generation,
+                last_used: used,
+                age: origin.map(|_| generation.saturating_sub(used)),
+                parent: None,
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -749,7 +787,7 @@ mod enfold_tests {
                 bricks: Vec::new(),
                 provenance: SectionProvenance::Inferred,
             }),
-            provenance: EnfoldedFrame::provenance_for(&PageSnapshot::default()),
+            records: Vec::new(),
             resident_pages: 1,
             pending_pages: 0,
             stale_pages: 0,
@@ -789,7 +827,7 @@ mod enfold_tests {
                 shadow: false,
             },
             probes: None,
-            provenance: Vec::new(),
+            records: Vec::new(),
             resident_pages: 0,
             pending_pages: 0,
             stale_pages: 0,
@@ -814,10 +852,17 @@ mod enfold_tests {
                 ([2, 0, 0], crate::room::PageState::Unknown, crate::pages::PageLod::Far),
             ],
         };
-        let provenance = EnfoldedFrame::provenance_for(&snapshot);
-        assert_eq!(provenance[0].1, Some(SectionProvenance::Observed));
-        assert_eq!(provenance[1].1, Some(SectionProvenance::Stale));
-        assert_eq!(provenance[2].1, None);
+        let records = provenance_records(&snapshot, 12, |key| match key {
+            [0, 0, 0] => Some(12),
+            [1, 0, 0] => Some(7),
+            _ => None,
+        });
+        assert_eq!(records[0].origin, Some(SectionProvenance::Observed));
+        assert_eq!(records[0].age, Some(0));
+        assert_eq!(records[1].origin, Some(SectionProvenance::Stale));
+        assert_eq!(records[1].age, Some(5));
+        assert_eq!(records[2].origin, None);
+        assert_eq!(records[2].age, None);
     }
 }
 
@@ -1421,7 +1466,9 @@ impl FieldScene {
             bricks: bricks.clone(),
             provenance: SectionProvenance::Inferred,
         };
-        let provenance = EnfoldedFrame::provenance_for(&snapshot);
+        let records = provenance_records(&snapshot, self.pages.frame(), |key| {
+            self.pages.last_used(key)
+        });
         EnfoldedFrame {
             clock: self.pages.field_frame(),
             moment,
@@ -1432,7 +1479,7 @@ impl FieldScene {
             brick_stats,
             active,
             probes: Some(probes),
-            provenance,
+            records,
             resident_pages: self.pages.resident().len(),
             pending_pages: self.pages.pending_count(),
             stale_pages: stale_pages.max(self.pages.stale().len()),

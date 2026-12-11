@@ -486,6 +486,11 @@ impl FieldPageTable {
         }
     }
 
+    /// The last generation that used this page, when it is still in the table.
+    pub fn last_used(&self, key: [i32; 3]) -> Option<u64> {
+        self.pages.get(&key).map(|page| page.last_used)
+    }
+
     /// Mark the pages touched by a door/destruction change. Only those pages
     /// are rebuilt; the rest of the resident set keeps its evidence.
     pub fn mark_stale(&mut self, key: [i32; 3]) {

@@ -1514,8 +1514,10 @@ per-region provenance: resident pages are observed, stale pages are labelled
 stale, unknown pages are an absence. The remaining gap is the *movement*: one
 3D `PilotField` law now guides the two-slit body, the capsule row, the swarm,
 the projectile section, and the common-mode drift of bulk and cloth; per-node
-flex under the field is the remaining refinement, and the provenance channel is
-not yet the full enfolded history.
+flex under the field is the remaining refinement. Provenance now has a sparse
+per-region record (origin, generation, last-used, age); parent chains and
+residual decay history are the remaining provenance refinement, not a second
+channel.
 
 **The five elevation principles.**
 
@@ -1579,6 +1581,18 @@ epoch, step/dt, support, aperture, pages, provenance, brick stats, probes,
 page counts and the structural active set all match. The record is structural;
 a full observation-section round-trip is not claimed.
 
+**The provenance record.** The per-pixel channel is a projection, not the
+source. `ProvenanceRecord` is the sparse per-region record:
+`key`, `origin` (`Observed`/`Stale`/absent), `generation`, `last_used`, `age`,
+and `parent`. `EnfoldedFrame` and `PreparedFrame` carry the records; resident
+pages map to `Observed` with age 0, stale pages carry their age, unknown pages
+are an absent origin. `parent` is `None` today, a labelled absence, not an
+invented relation. `--enfold` reads generation 4, observed/stale/absent
+**4/4/0** and max age 1; `--bot` keeps **prov mismatch 0** and the
+zero-contribution frame clean with **921600** field-provenance pixels and
+**108784** stale pixels. The record is current-generation; parent chains and
+residual decay on return are the next refinement.
+
 **Falsifiers.** Each principle carries a gate. (1) The support renders
 bit-exactly when derived from the complex vs the authored support (**0** of
 921,600 pixels differ, 0 aperture cells; temporal history isolated per pass); a
@@ -1594,9 +1608,10 @@ invariance (no path change), and a body guided by `∇S` under the same law
 guidance moves exactly `guidance*dt` while its own velocity is untouched, the
 projection set stamps `∇S(position)` each tick, and a guided bulk body and
 shell move by `∇S(centre)*dt` while their internal velocity is unchanged). (4)
-Zero-contribution frames stay `Observed`; the mismatch is 0. (5) The contact
-algebra's relations are the same at every scale; a local edit that breaks the
-whole is rejected.
+Zero-contribution frames stay `Observed`; `--bot` mismatch is **0**; the
+per-region record carries generation/age and an absent origin stays absent.
+(5) The contact algebra's relations are the same at every scale; a local edit
+that breaks the whole is rejected.
 
 **Honest boundary.** This is a classical field/region system using the
 Bohm–Hiley formalism; it is not a quantum simulation. The implicate order is

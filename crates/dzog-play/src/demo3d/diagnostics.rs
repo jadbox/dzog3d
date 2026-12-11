@@ -2130,10 +2130,8 @@ pub fn run_enfold() -> Result<(), String> {
     {
         mismatches.push("clock_cadence");
     }
-    if record.provenance != rheo_dzog_render::field_scene::EnfoldedFrame::provenance_for(
-        &field.page_snapshot,
-    ) {
-        mismatches.push("provenance");
+    if record.records != field.records {
+        mismatches.push("records");
     }
     if record.support != field.support {
         mismatches.push("support");
@@ -2185,30 +2183,37 @@ pub fn run_enfold() -> Result<(), String> {
         }
     }
     let observed_regions = record
-        .provenance
+        .records
         .iter()
-        .filter(|(_, provenance)| {
-            *provenance == Some(rheo_dzog_render::field_scene::SectionProvenance::Observed)
+        .filter(|record| {
+            record.origin == Some(rheo_dzog_render::field_scene::SectionProvenance::Observed)
         })
         .count();
     let stale_regions = record
-        .provenance
+        .records
         .iter()
-        .filter(|(_, provenance)| {
-            *provenance == Some(rheo_dzog_render::field_scene::SectionProvenance::Stale)
+        .filter(|record| {
+            record.origin == Some(rheo_dzog_render::field_scene::SectionProvenance::Stale)
         })
         .count();
     let absent_regions = record
-        .provenance
+        .records
         .iter()
-        .filter(|(_, provenance)| provenance.is_none())
+        .filter(|record| record.origin.is_none())
         .count();
+    let record_generation = record.records.first().map_or(0, |record| record.generation);
+    let max_age = record
+        .records
+        .iter()
+        .filter_map(|record| record.age)
+        .max()
+        .unwrap_or(0);
     let (moment_step, moment_dt) = record
         .moment
         .map(|moment| (moment.step, moment.dt))
         .unwrap_or((u64::MAX, f32::NAN));
     println!(
-        "demo3d enfold: clock epoch {} step {} dt {:.6} pages {} active pages {} bricks {} support open/partial/blocked {:?} | provenance observed/stale/absent {}/{}/{} | absent medium,dynamic,shadow,lights,materials | mismatch {:?}",
+        "demo3d enfold: clock epoch {} step {} dt {:.6} pages {} active pages {} bricks {} support open/partial/blocked {:?} | records generation {} observed/stale/absent {}/{}/{} max age {} | absent medium,dynamic,shadow,lights,materials | mismatch {:?}",
         record.clock.epoch,
         moment_step,
         moment_dt,
@@ -2216,9 +2221,11 @@ pub fn run_enfold() -> Result<(), String> {
         record.active.pages.len(),
         record.active.bricks.len(),
         record.support_counts,
+        record_generation,
         observed_regions,
         stale_regions,
         absent_regions,
+        max_age,
         mismatches
     );
     if !mismatches.is_empty() {

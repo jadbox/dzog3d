@@ -59,6 +59,10 @@ in a demo a person can follow without the quantum apparatus.
   with the same resolution, dt, 800-step propagation and the same measured
   invariant (widths 0.632→0.634, linear 6.90/2.24, velocity 0.182, norm drift
   -9.7e-6). The test went 19.7 s → 7.0 s; the `rheo-dzog` suite 17.2 s → 9.5 s.
+- **Provenance record (P0.4)**: `ProvenanceRecord` is a sparse per-page
+  record (origin, generation, last_used, age, parent). `--enfold` reads
+  generation 4, observed/stale/absent **4/4/0**, max age 1; `--bot` stays
+  **prov mismatch 0** and the zero-contribution frame stays clean.
 - **Measured**: sweep **45/0**; suites **100 / 317 / 210**; fixture
   parity **0 px**; caustic A/B **319–711 px**; door A/B **921025 px**; swarm
   settled **1.000**, rms **0.0433**, intrusions **0**.
@@ -159,12 +163,25 @@ Each principle has a gate. Do them in order; do not skip a gate.
     scene-driven bulk/cloth field are refinements, not the gate. The capsule,
     projectile, bulk and cloth projections now read the same 3D law.
   - Fixture **0 px**; sweep **45/0**; suites **100 / 317 / 210**.
-- [ ] **P0.4 Provenance as the enfolded record.** The provenance channel carries
-  the whole's history/relations per region/pixel; the observed never upgrades;
-  an inference is labelled; a zero-contribution pixel stays `Observed`.
-  - Files: `crates/rheo-dzog/src/provenance.rs`, `room.rs`, `field_scene.rs`.
-  - Gate: mismatch **0**; the zero-contribution frame; `--bot` provenance; the
-    record per region (not only per pixel).
+- [x] **P0.4 Provenance as the enfolded record.** The per-pixel channel now
+  has a sparse per-region source: `ProvenanceRecord` (page key, origin,
+  generation, last_used, age, parent). `EnfoldedFrame` and `PreparedFrame`
+  carry the records; the per-pixel bits are their unfolding. `parent` is `None`
+  today (labelled absence), not an invented relation.
+  - Files: `crates/rheo-dzog-render/src/field_scene.rs`
+    (`ProvenanceRecord`, `provenance_records`),
+    `crates/rheo-dzog-render/src/pages.rs` (`last_used`),
+    `crates/dzog-play/src/demo3d/diagnostics.rs` (`run_enfold`).
+  - **Measured (2026-12-11): PASS.** `--enfold`: records generation **4**,
+    observed/stale/absent **4/4/0**, max age **1**, structural round-trip.
+    `--bot`: **prov mismatch 0**, zero-contribution frame clean, field
+    provenance **921600 px**, stale **108784 px**. Unit test
+    `page_provenance_maps_resident_to_observed_and_unknown_to_absence` pins
+    resident age 0, stale age 5, unknown age absent.
+  - Scope: the record carries the current generation and age; a full historical
+    decay/relation store (parent chains, residual age at return) is the next
+    provenance refinement, not a second channel.
+  - Fixture **0 px**; sweep **45/0**; suites **100 / 317 / 210**.
 - [ ] **P0.5 Whole consistency invariant.** The contact algebra, one support,
   one provenance, one clock enforce the whole; the local forms are derived; a
   local edit that breaks the whole is rejected.
@@ -232,9 +249,11 @@ Each principle has a gate. Do them in order; do not skip a gate.
    labelled.
 5. **P0.3 is done** for the common-mode law: 3D `PilotField` guides capsules,
    projectiles, bulk, cloth and the swarm; internal velocity is preserved.
-6. Start **P0.4** (provenance as the enfolded record): per-region history,
-   zero-contribution frames, observed-never-upgrades, `--bot` mismatch 0.
-7. Then **P0.5** (whole consistency) and the P1 relationship demo.
+6. **P0.4 is done** for the current-generation record: per-region origin,
+   generation, last_used, age; per-pixel projection; `--bot` mismatch 0.
+7. Start **P0.5** (whole consistency): contact algebra, one support, one
+   provenance, one clock at every scale; reject a local edit that breaks the
+   whole. Then the P1 relationship demo.
 8. The demo P1.1 (the pilot-wave story) can proceed in parallel;
    it uses the existing `bohm.rs` and `--twoslit-chamber`.
 9. The honest boundary: the implicate is not a visible form; the demo shows the
