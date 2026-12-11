@@ -9731,9 +9731,16 @@ fn headless_device() -> Result<(wgpu::Device, wgpu::Queue), String> {
         apply_limit_buckets: false,
     }))
     .map_err(|error| format!("no GPU adapter: {error}"))?;
+    // The room renderer's content-addressed pipeline cache needs this; without
+    // it every pipeline is recompiled in every process.
+    let features = if adapter.features().contains(wgpu::Features::PIPELINE_CACHE) {
+        wgpu::Features::PIPELINE_CACHE
+    } else {
+        wgpu::Features::empty()
+    };
     pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("rheo-play"),
-        required_features: wgpu::Features::empty(),
+        required_features: features,
         required_limits: adapter.limits(),
         experimental_features: wgpu::ExperimentalFeatures::disabled(),
         memory_hints: wgpu::MemoryHints::Performance,
