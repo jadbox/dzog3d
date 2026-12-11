@@ -84,7 +84,8 @@ pass, a separate cache, or a separate renderer.
   explicit `EnfoldedFrame` record whose unfold/enfold round-trips the clock
   (step/dt), pages, per-region provenance, active set and support; the pilot
   wave (`∇S`/`Q`) guiding matter as well as light — one 3D `PilotField` law for
-  capsules, projectiles and the swarm (`--pilot-body` 1.000 vs 0.000); provenance as the
+  capsules, projectiles, bulk/cloth and the swarm (`--pilot-body` 1.000 vs 0.000);
+  provenance as the
   enfolded record; the whole's consistency as an invariant. The demo shows the relationship — whole → subtle form →
   explicate forms — and is honest that a visible form is already explicate.
 - **Measured, not asserted.** GPU-timestamp bench at native 1080p measures

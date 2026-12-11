@@ -469,20 +469,115 @@ impl FieldProjections {
         self
     }
 
-    /// One clock tick for every projection. The same support and gravity are
-    /// supplied to each; no projection advances on its own.
-    pub fn step(&mut self) -> Result<(), String> {
-        let dt = self.clock.advance();
+    /// Apply the one pilot field as common-mode guidance. Bulk bodies and
+    /// shells are translated by `∇S` at their section centre; internal
+    /// positions/previous move together, so the solver sees the same internal
+    /// velocity and the body's energy is not rewritten. Projectiles read the
+    /// field at their own position. A section whose target centre is blocked
+    /// is left to its own support boundary.
+    fn apply_pilot(&mut self, dt: f32) -> Result<(), String> {
+        use crate::pilot::PilotField;
+        let Some(pilot) = self.pilot else {
+            return Ok(());
+        };
         let support = &self.support;
-        let gravity = self.gravity;
-        let flow = &self.flow;
-        if let Some(pilot) = self.pilot {
-            for projection in &mut self.projections {
-                if let Projection::Projectile(section) = projection {
+        let cell_of = |point: [f32; 3]| -> [i32; 3] {
+            [
+                ((point[0] - support.origin[0]) / support.cell).floor() as i32,
+                ((point[1] - support.origin[1]) / support.cell).floor() as i32,
+                ((point[2] - support.origin[2]) / support.cell).floor() as i32,
+            ]
+        };
+        for projection in &mut self.projections {
+            match projection {
+                Projection::Bulk { bodies, .. } => {
+                    for body in bodies {
+                        let count = body.particles.len();
+                        if count == 0 {
+                            continue;
+                        }
+                        let mut center = [0.0f32; 3];
+                        for particle in &body.particles {
+                            for axis in 0..3 {
+                                center[axis] += particle.position[axis];
+                            }
+                        }
+                        for axis in 0..3 {
+                            center[axis] /= count as f32;
+                        }
+                        let guidance = pilot.guidance(center);
+                        if !guidance.iter().all(|value| value.is_finite()) {
+                            return Err("pilot guidance is not finite".into());
+                        }
+                        let target = [
+                            center[0] + guidance[0] * dt,
+                            center[1] + guidance[1] * dt,
+                            center[2] + guidance[2] * dt,
+                        ];
+                        if support.blocked(cell_of(target)) {
+                            continue;
+                        }
+                        for particle in &mut body.particles {
+                            for axis in 0..3 {
+                                particle.position[axis] += guidance[axis] * dt;
+                            }
+                        }
+                    }
+                }
+                Projection::Shell(shell) => {
+                    let free: Vec<usize> = (0..shell.positions.len())
+                        .filter(|index| !shell.clamped[*index])
+                        .collect();
+                    if free.is_empty() {
+                        continue;
+                    }
+                    let mut center = [0.0f32; 3];
+                    for &index in &free {
+                        for axis in 0..3 {
+                            center[axis] += shell.positions[index][axis];
+                        }
+                    }
+                    for axis in 0..3 {
+                        center[axis] /= free.len() as f32;
+                    }
+                    let guidance = pilot.guidance(center);
+                    if !guidance.iter().all(|value| value.is_finite()) {
+                        return Err("pilot guidance is not finite".into());
+                    }
+                    let target = [
+                        center[0] + guidance[0] * dt,
+                        center[1] + guidance[1] * dt,
+                        center[2] + guidance[2] * dt,
+                    ];
+                    if support.blocked(cell_of(target)) {
+                        continue;
+                    }
+                    for &index in &free {
+                        for axis in 0..3 {
+                            // positions and previous move together: the solver
+                            // sees the same internal velocity; the field has
+                            // supplied displacement, not energy.
+                            shell.positions[index][axis] += guidance[axis] * dt;
+                            shell.previous[index][axis] += guidance[axis] * dt;
+                        }
+                    }
+                }
+                Projection::Projectile(section) => {
                     crate::pilot::guide_projectile(section, &pilot)?;
                 }
             }
         }
+        Ok(())
+    }
+
+    /// One clock tick for every projection. The same support and gravity are
+    /// supplied to each; no projection advances on its own.
+    pub fn step(&mut self) -> Result<(), String> {
+        let dt = self.clock.advance();
+        self.apply_pilot(dt)?;
+        let support = &self.support;
+        let gravity = self.gravity;
+        let flow = &self.flow;
         for projection in &mut self.projections {
             match projection {
                 Projection::Bulk { bodies, grid } => {
@@ -856,6 +951,109 @@ mod tests {
             _ => panic!("third projection is not the projectile"),
         };
         assert_eq!(after, pilot.guidance(before));
+    }
+
+    #[test]
+    fn pilot_advects_bulk_and_cloth_as_common_mode_guidance() {
+        use crate::pilot::{PilotField, TwoSlitPilot};
+        let pilot = TwoSlitPilot::default();
+        let mut control = all_three();
+        let mut guided = all_three();
+        guided.set_pilot(Some(pilot));
+        let dt = control.clock.dt;
+
+        let bulk_center = match &control.projections[0] {
+            Projection::Bulk { bodies, .. } => {
+                let mut center = [0.0f32; 3];
+                let count = bodies.iter().map(|body| body.particles.len()).sum::<usize>();
+                for body in bodies {
+                    for particle in &body.particles {
+                        for axis in 0..3 {
+                            center[axis] += particle.position[axis];
+                        }
+                    }
+                }
+                for axis in 0..3 {
+                    center[axis] /= count.max(1) as f32;
+                }
+                center
+            }
+            _ => panic!("first projection is not bulk"),
+        };
+        let (shell_center, free) = match &control.projections[1] {
+            Projection::Shell(shell) => {
+                let free: Vec<usize> = (0..shell.positions.len())
+                    .filter(|index| !shell.clamped[*index])
+                    .collect();
+                let mut center = [0.0f32; 3];
+                for &index in &free {
+                    for axis in 0..3 {
+                        center[axis] += shell.positions[index][axis];
+                    }
+                }
+                for axis in 0..3 {
+                    center[axis] /= free.len().max(1) as f32;
+                }
+                (center, free)
+            }
+            _ => panic!("second projection is not a shell"),
+        };
+        let bulk_guidance = pilot.guidance(bulk_center);
+        let shell_guidance = pilot.guidance(shell_center);
+
+        control.step().expect("control step");
+        guided.step().expect("guided step");
+
+        match (&control.projections[0], &guided.projections[0]) {
+            (Projection::Bulk { bodies: c, .. }, Projection::Bulk { bodies: g, .. }) => {
+                for (control_body, guided_body) in c.iter().zip(g) {
+                    for (control, guided) in
+                        control_body.particles.iter().zip(&guided_body.particles)
+                    {
+                        for axis in 0..3 {
+                            assert!(
+                                (guided.position[axis]
+                                    - control.position[axis]
+                                    - bulk_guidance[axis] * dt)
+                                    .abs()
+                                    < 1.0e-4,
+                                "bulk axis {axis} did not follow the common-mode guidance"
+                            );
+                            assert!(
+                                (guided.velocity[axis] - control.velocity[axis]).abs() < 1.0e-4,
+                                "bulk axis {axis} internal velocity changed"
+                            );
+                        }
+                    }
+                }
+            }
+            _ => panic!("bulk projections changed shape"),
+        }
+
+        match (&control.projections[1], &guided.projections[1]) {
+            (Projection::Shell(c), Projection::Shell(g)) => {
+                for &index in &free {
+                    for axis in 0..3 {
+                        assert!(
+                            (g.positions[index][axis]
+                                - c.positions[index][axis]
+                                - shell_guidance[axis] * dt)
+                                .abs()
+                                < 1.0e-3,
+                            "cloth axis {axis} did not follow the common-mode guidance"
+                        );
+                        assert!(
+                            ((g.positions[index][axis] - g.previous[index][axis])
+                                - (c.positions[index][axis] - c.previous[index][axis]))
+                                .abs()
+                                < 1.0e-3,
+                            "cloth axis {axis} internal velocity changed"
+                        );
+                    }
+                }
+            }
+            _ => panic!("shell projections changed shape"),
+        }
     }
 
     fn projectile() -> crate::projectile::ProjectileSection {

@@ -1513,8 +1513,9 @@ demo's `SimClock` (`prepare_at`: step **240**, dt **1/120**) and carries
 per-region provenance: resident pages are observed, stale pages are labelled
 stale, unknown pages are an absence. The remaining gap is the *movement*: one
 3D `PilotField` law now guides the two-slit body, the capsule row, the swarm,
-and the projectile section, but the engine's bulk and cloth still carry their
-own solvers; the provenance channel is not yet the full enfolded history.
+the projectile section, and the common-mode drift of bulk and cloth; per-node
+flex under the field is the remaining refinement, and the provenance channel is
+not yet the full enfolded history.
 
 **The five elevation principles.**
 
@@ -1541,11 +1542,14 @@ own solvers; the provenance channel is not yet the full enfolded history.
    carriers are fixed-axis projections of the one 3D field, not a second body
    type. `ProjectileSection` carries a guidance velocity alongside its own
    velocity, and `FieldProjections` carries the optional pilot field, stamping
-   every projectile's guidance each clock tick. A projectile's energy remains
-   its own while the field supplies direction. `--pilot-body` measures 240
-   capsules guided to the screen: fringe contrast **1.000** vs classical
-   **0.000**. The remaining matter loop is the engine's bulk and cloth, which
-   still carry their own solvers.
+   every projectile's guidance each clock tick. Bulk bodies and shells are
+   translated by `∇S` at their section centre, with positions and previous
+   moving together so their internal velocity is unchanged. A projectile's
+   energy remains its own while the field supplies direction. `--pilot-body`
+   measures 240 capsules guided to the screen: fringe contrast **1.000** vs
+   classical **0.000**. The matter loop now covers capsules, projectiles, bulk,
+   cloth and the swarm; per-node flex under the field is the remaining
+   refinement.
 4. **Provenance as the enfolded record.** The provenance channel carries the
    whole's history and relations per region/pixel. The render is the unfolding;
    "observed never upgrades" is the implicate's discipline. A zero-contribution
@@ -1587,8 +1591,9 @@ The two-slit guided/classical contrast (**1.000/0.071**), the ×2 amplitude
 invariance (no path change), and a body guided by `∇S` under the same law
 (`--pilot-body`: 240 capsules, guided **1.000** vs classical **0.000**;
 `--swarm`: settled **1.000**, rms **0.0433**, intrusions **0**; projectile
-guidance moves exactly `guidance*dt` while its own velocity is untouched, and
-the projection set stamps `∇S(position)` each tick). (4)
+guidance moves exactly `guidance*dt` while its own velocity is untouched, the
+projection set stamps `∇S(position)` each tick, and a guided bulk body and
+shell move by `∇S(centre)*dt` while their internal velocity is unchanged). (4)
 Zero-contribution frames stay `Observed`; the mismatch is 0. (5) The contact
 algebra's relations are the same at every scale; a local edit that breaks the
 whole is rejected.

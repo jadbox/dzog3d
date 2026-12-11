@@ -49,8 +49,9 @@ in a demo a person can follow without the quantum apparatus.
   projectile section. `GuidedBody` RK2-advects in 3D; `TwoSlitPilot` and
   `SwarmField` are 2D carriers embedded as fixed-axis projections;
   `ProjectileSection` carries a guidance velocity alongside its own velocity.
-  `FieldProjections` carries an optional `TwoSlitPilot` and stamps every
-  projectile's guidance each clock tick. `--pilot-body`: guided contrast
+  `FieldProjections` carries an optional `TwoSlitPilot`, stamps every
+  projectile's guidance each clock tick, and applies common-mode `∇S`
+  translation to bulk bodies and shells. `--pilot-body`: guided contrast
   **1.000** vs classical **0.000**, 240 capsules, `out/1023_pilot_body.png`.
   `--twoslit` **1.000/0.071**; `--swarm` settled **1.000**, rms **0.0433**,
   intrusions **0**; ×2 amplitude path unchanged (test).
@@ -58,7 +59,7 @@ in a demo a person can follow without the quantum apparatus.
   with the same resolution, dt, 800-step propagation and the same measured
   invariant (widths 0.632→0.634, linear 6.90/2.24, velocity 0.182, norm drift
   -9.7e-6). The test went 19.7 s → 7.0 s; the `rheo-dzog` suite 17.2 s → 9.5 s.
-- **Measured**: sweep **45/0**; suites **100 / 316 / 210**; fixture
+- **Measured**: sweep **45/0**; suites **100 / 317 / 210**; fixture
   parity **0 px**; caustic A/B **319–711 px**; door A/B **921025 px**; swarm
   settled **1.000**, rms **0.0433**, intrusions **0**.
 - **Engine repairs**: the pipeline cache key; the cloth cut rim; the material
@@ -122,12 +123,15 @@ Each principle has a gate. Do them in order; do not skip a gate.
   - Scope: the record is structural; observation sections attach to the
     unfolded frame. A full section round-trip is intentionally not claimed.
   - Fixture parity **0 px**; sweep **44/0**; suites **100 / 312 / 210**.
-- [ ] **P0.3 Pilot wave for matter (started).** The field's phase/`Q`/`∇S`
-  guides matter, not only the two-slit module. One **3D** `PilotField` trait
-  serves the two-slit body, the guided capsule row, the swarm carrier, and the
-  projectile section: `GuidedBody` RK2-advects in 3D; `TwoSlitPilot` and
-  `SwarmField` are 2D carriers embedded as fixed-axis projections;
-  `ProjectileSection` carries a guidance velocity alongside its own velocity.
+- [x] **P0.3 Pilot wave for matter.** The field's phase/`Q`/`∇S` guides
+  matter, not only the two-slit module. One **3D** `PilotField` trait serves the
+  two-slit body, the guided capsule row, the swarm carrier, the projectile
+  section, bulk bodies, and shells: `GuidedBody` RK2-advects in 3D;
+  `TwoSlitPilot` and `SwarmField` are 2D carriers embedded as fixed-axis
+  projections; `ProjectileSection` carries a guidance velocity alongside its
+  own velocity; `FieldProjections::apply_pilot` translates bulk/shell sections
+  by `∇S` at their centre, moving positions and previous together so internal
+  velocity is unchanged.
   - Files: `crates/rheo-dzog/src/pilot.rs` (`PilotField`, `GuidedBody`,
     `TwoSlitPilot`, `guide_projectile`), `crates/rheo-dzog/src/bohm.rs`
     (`guidance_scaled`), `crates/rheo-dzog/src/projectile.rs` (guidance field),
@@ -148,9 +152,13 @@ Each principle has a gate. Do them in order; do not skip a gate.
     rms **0.0433**, intrusions **0**; the ×2 amplitude path is unchanged
     (`doubling_the_amplitude_leaves_the_guided_path_unchanged`). Sweep **45/0**;
     suites **100 / 316 / 210**; fixture **0 px**.
-  - Remaining: guide the engine's bulk and cloth through the same phase. The
-    capsule row and projectile are the first matter projections, not the whole
-    matter loop.
+  - Bulk/cloth gate: `pilot_advects_bulk_and_cloth_as_common_mode_guidance` —
+    a guided bulk body and shell move by exactly `∇S(centre)*dt` against the
+    control, while their internal velocity/relative motion is unchanged.
+  - Scope: the section guidance is **common-mode**; per-node flex and a
+    scene-driven bulk/cloth field are refinements, not the gate. The capsule,
+    projectile, bulk and cloth projections now read the same 3D law.
+  - Fixture **0 px**; sweep **45/0**; suites **100 / 317 / 210**.
 - [ ] **P0.4 Provenance as the enfolded record.** The provenance channel carries
   the whole's history/relations per region/pixel; the observed never upgrades;
   an inference is labelled; a zero-contribution pixel stays `Observed`.
@@ -196,7 +204,7 @@ Each principle has a gate. Do them in order; do not skip a gate.
   after every merge; record **45/0** (includes `--prespace`, `--prespace-outdoor`,
   `--enfold`, `--pilot-body`).
 - [ ] Suites `dzog-play` / `rheo-dzog` / `rheo-dzog-render`; record
-  **100 / 316 / 210**; fixture parity **0 px**. Warm times: **~8 / 9 / 4.6 s**.
+  **100 / 317 / 210**; fixture parity **0 px**. Warm times: **~8 / 9 / 4.6 s**.
   Target a module (e.g. `cargo test --profile fast -p rheo-dzog --lib bohm::`)
   for iteration; keep the full suites for the gate.
 - [ ] Timing probes `--support`, `--debris`, `--material` warm 8 steady-state
@@ -222,11 +230,12 @@ Each principle has a gate. Do them in order; do not skip a gate.
 4. **P0.2 is done** for the structural record: the SimClock stamps the
    unfold, per-region provenance is carried, and absent clocks/sections are
    labelled.
-5. Continue **P0.3** (pilot wave for matter): the shared 3D `PilotField` guides
-   capsules, projectiles and the swarm; the projection set now stamps projectile
-   guidance each tick. Next: guide the engine's bulk and cloth.
-6. Then **P0.4** (provenance record) and **P0.5** (whole consistency).
-7. The demo P1.1 (the pilot-wave story) can proceed in parallel;
+5. **P0.3 is done** for the common-mode law: 3D `PilotField` guides capsules,
+   projectiles, bulk, cloth and the swarm; internal velocity is preserved.
+6. Start **P0.4** (provenance as the enfolded record): per-region history,
+   zero-contribution frames, observed-never-upgrades, `--bot` mismatch 0.
+7. Then **P0.5** (whole consistency) and the P1 relationship demo.
+8. The demo P1.1 (the pilot-wave story) can proceed in parallel;
    it uses the existing `bohm.rs` and `--twoslit-chamber`.
-8. The honest boundary: the implicate is not a visible form; the demo shows the
+9. The honest boundary: the implicate is not a visible form; the demo shows the
    relationship, not the implicate itself.
