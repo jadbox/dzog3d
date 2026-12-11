@@ -15,6 +15,7 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = Path(__file__).resolve().parent.parent
 PLATE = ROOT / "out/1019_twoslit_story_plate.png"
 PATH = ROOT / "out/1019_twoslit_story_path.csv"
+FINALS = ROOT / "out/1019_twoslit_story_finals.csv"
 STILL = ROOT / "out/1019_twoslit_story.png"
 VIDEO = ROOT / "out/1019_twoslit_story.mp4"
 SANS = "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"
@@ -35,6 +36,33 @@ def load_path(path: Path) -> list[tuple[float, float]]:
     if len(points) < 2:
         raise SystemExit(f"{path}: path needs at least two points")
     return points
+
+
+def load_finals(path: Path) -> list[float]:
+    return [float(line) for line in path.read_text().splitlines() if line.strip()]
+
+
+def draw_screen(img: Image.Image, finals: list[float], t: float) -> Image.Image:
+    """The screen's fringe bars grow with the flight; the distribution, not a
+    second path, is what the screen records."""
+    d = ImageDraw.Draw(img, "RGBA")
+    bins = 96
+    counts = [0.0] * bins
+    for y in finals:
+        if -Y_MAX <= y < Y_MAX:
+            index = int(((y + Y_MAX) / (2.0 * Y_MAX)) * bins)
+            counts[min(index, bins - 1)] += 1.0
+    peak = max(counts) or 1.0
+    for index, count in enumerate(counts):
+        if count <= 0.0:
+            continue
+        py = int((1.0 - (index + 0.5) / bins) * PH)
+        length = int((count / peak) * 70.0 * max(0.0, min(1.0, t)))
+        for dx in range(length):
+            x = PW - 1 - dx
+            if 0 <= x < PW and 0 <= py < PH:
+                d.point((x, py), fill=(80, 230, 255, 255))
+    return img
 
 
 def plate_xy(z: float, y: float) -> tuple[float, float]:
@@ -96,10 +124,17 @@ def caption_at(seconds: float) -> str:
     return "The caustic is explicate. The whole is inferred."
 
 
-def compose(plate: Path, path_file: Path, t: float, caption: str | None = None) -> Image.Image:
+def compose(
+    plate: Path,
+    path_file: Path,
+    finals_file: Path,
+    t: float,
+    caption: str | None = None,
+) -> Image.Image:
     base = Image.open(plate).convert("RGB")
     if base.size != (PW, PH):
         base = base.resize((PW, PH), Image.LANCZOS)
+    base = draw_screen(base, load_finals(finals_file), t)
     path = load_path(path_file)
     base = draw_hero(base, path, t)
     img = base.resize((W, H), Image.LANCZOS)
@@ -144,7 +179,14 @@ def compose(plate: Path, path_file: Path, t: float, caption: str | None = None) 
     return img
 
 
-def render_video(plate: Path, path_file: Path, out: Path, frames: int, fps: int) -> None:
+def render_video(
+    plate: Path,
+    path_file: Path,
+    finals_file: Path,
+    out: Path,
+    frames: int,
+    fps: int,
+) -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     cmd = [
         "ffmpeg", "-y", "-v", "error",
@@ -158,7 +200,7 @@ def render_video(plate: Path, path_file: Path, out: Path, frames: int, fps: int)
     for index in range(frames):
         # 80% of the cut is the flight; the last 20% holds the screen.
         t = min(1.0, index / (frames * 0.8))
-        img = compose(plate, path_file, t, caption_at(index / fps))
+        img = compose(plate, path_file, finals_file, t, caption_at(index / fps))
         proc.stdin.write(img.tobytes())
     proc.stdin.close()
     code = proc.wait()
@@ -171,16 +213,30 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--plate", type=Path, default=PLATE)
     ap.add_argument("--path", type=Path, default=PATH)
+    ap.add_argument("--finals", type=Path, default=FINALS)
     ap.add_argument("--out", type=Path, default=None)
     ap.add_argument("--video", action="store_true")
     ap.add_argument("--frames", type=int, default=480)
     ap.add_argument("--fps", type=int, default=24)
-    ap.add_argument("--t", type=float, default=0.82)
+    ap.add_argument("--t", type=float, default=0.92)
     args = ap.parse_args()
     if args.video:
-        render_video(args.plate, args.path, args.out or VIDEO, args.frames, args.fps)
+        render_video(
+            args.plate,
+            args.path,
+            args.finals,
+            args.out or VIDEO,
+            args.frames,
+            args.fps,
+        )
     else:
-        img = compose(args.plate, args.path, args.t, caption_at(args.t * 20.0))
+        img = compose(
+            args.plate,
+            args.path,
+            args.finals,
+            args.t,
+            caption_at(args.t * 20.0),
+        )
         out = args.out or STILL
         out.parent.mkdir(parents=True, exist_ok=True)
         img.save(out)

@@ -6589,7 +6589,7 @@ pub fn run_twoslit() -> Result<(), String> {
         }
     }
     // Trajectories (white, 1px polylines between RK2 points).
-    let n = 240usize;
+    let n = 160usize;
     let mut guided_ys = Vec::with_capacity(n);
     let mut classical_ys = Vec::with_capacity(n);
     for j in 0..n {
@@ -6804,31 +6804,6 @@ pub fn run_twoslit_story() -> Result<(), String> {
         );
     }
 
-    // The screen: a fringe histogram at the right edge, one bar per y bin.
-    let bins = 96usize;
-    let mut counts = vec![0.0f32; bins];
-    for y in &finals {
-        if *y >= -y_max && *y < y_max {
-            let index = (((*y + y_max) / (2.0 * y_max)) * bins as f32) as usize;
-            counts[index.min(bins - 1)] += 1.0;
-        }
-    }
-    let max_count = counts.iter().copied().fold(1.0f32, f32::max);
-    for (bin, count) in counts.iter().enumerate() {
-        if *count <= 0.0 {
-            continue;
-        }
-        let py = ((1.0 - (bin as f32 + 0.5) / bins as f32) * qh as f32) as i32;
-        let length = (count / max_count * 70.0) as i32;
-        for dx in 0..length {
-            let x = qw as i32 - 1 - dx;
-            if x < 0 || py < 0 || py >= qh as i32 {
-                continue;
-            }
-            let i = (py as usize * qw + x as usize) * 4;
-            qimg[i..i + 4].copy_from_slice(&[80, 230, 255, 255]);
-        }
-    }
     // Two slit apertures on the left: a thin bright pair, not a second room.
     for source_y in [-0.5 * sep, 0.5 * sep] {
         let (sx, sy) = to_px(0.12, source_y);
@@ -6874,6 +6849,12 @@ pub fn run_twoslit_story() -> Result<(), String> {
     }
     std::fs::write("out/1019_twoslit_story_path.csv", path_csv)
         .map_err(|error| format!("story path: {error}"))?;
+    let mut finals_csv = String::new();
+    for y in &finals {
+        finals_csv.push_str(&format!("{:.6}\n", y));
+    }
+    std::fs::write("out/1019_twoslit_story_finals.csv", finals_csv)
+        .map_err(|error| format!("story finals: {error}"))?;
     std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
     image::save_buffer(
         "out/1019_twoslit_story_plate.png",

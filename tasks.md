@@ -212,7 +212,8 @@ Each principle has a gate. Do them in order; do not skip a gate.
 - [x] **P1.1 The pilot-wave story.** `out/1019_twoslit_story.mp4`: 20 s,
   1920×1080, 24 fps, AV1 yuv420p + AAC; 480 frames. The story is a dark Q
   plate with one hero path, a faint guided bundle, the two slits, the screen
-  fringe bars, a classical dashed control, and staged captions. Still
+  fringe bars (growing with the flight), a classical dashed control, and
+  staged captions. Still
   `out/1019_twoslit_story.png`; raw plate `_plate.png`; camera still
   `_camera.png`. Measured **1.000 / 0.071**.
   - The old `out/1017` raw chamber remains the proof; the new cut is the
