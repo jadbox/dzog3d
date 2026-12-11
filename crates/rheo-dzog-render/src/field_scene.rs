@@ -596,6 +596,130 @@ pub struct PreparedFrame {
     pub aperture: Vec<f32>,
 }
 
+/// The enfolded structural state of one frame: observed pages, provenance,
+/// active set, support, and the one clock. The explicate frame is its
+/// unfolding; observation sections (lights, medium, materials, dynamic,
+/// shadow, meshes) attach to the unfolded frame and are not part of the
+/// structural record.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EnfoldedFrame {
+    /// The one clock: the production frame the page keys are expressed in.
+    pub clock: crate::pages::FieldFrame,
+    pub support: Vec<u8>,
+    pub support_counts: [usize; 3],
+    pub aperture: Vec<f32>,
+    pub page_snapshot: PageSnapshot,
+    pub brick_stats: crate::room::GiBrickStats,
+    pub active: ActiveSet,
+    pub probes: Option<ProbeSection>,
+    pub resident_pages: usize,
+    pub pending_pages: usize,
+    pub stale_pages: usize,
+}
+
+impl EnfoldedFrame {
+    /// Unfold the structural record into the explicate frame. A section the
+    /// record does not carry is absent (`None`), not defaulted to authored
+    /// data. Attach lights/medium/materials/dynamic after this step.
+    pub fn unfold(&self) -> PreparedFrame {
+        PreparedFrame {
+            frame: self.clock.clone(),
+            support: self.support.clone(),
+            support_counts: self.support_counts,
+            support_section: None,
+            active: self.active.clone(),
+            brick_stats: self.brick_stats,
+            page_snapshot: self.page_snapshot.clone(),
+            resident_pages: self.resident_pages,
+            pending_pages: self.pending_pages,
+            stale_pages: self.stale_pages,
+            probes: self.probes.clone(),
+            lights: Vec::new(),
+            light_provenance: Vec::new(),
+            source_order: Vec::new(),
+            stale_lights: 0,
+            lights_active: false,
+            medium: None,
+            materials: Vec::new(),
+            materials_active: false,
+            dynamic: None,
+            shadow: None,
+            dynamic_mesh: None,
+            gpu_cloth: None,
+            aperture: self.aperture.clone(),
+        }
+    }
+}
+
+impl PreparedFrame {
+    /// Enfold the frame's structural state. This is the inverse of
+    /// `EnfoldedFrame::unfold` for every section the record owns; attached
+    /// observation sections are deliberately not copied.
+    pub fn enfold(&self) -> EnfoldedFrame {
+        EnfoldedFrame {
+            clock: self.frame.clone(),
+            support: self.support.clone(),
+            support_counts: self.support_counts,
+            aperture: self.aperture.clone(),
+            page_snapshot: self.page_snapshot.clone(),
+            brick_stats: self.brick_stats,
+            active: self.active.clone(),
+            probes: self.probes.clone(),
+            resident_pages: self.resident_pages,
+            pending_pages: self.pending_pages,
+            stale_pages: self.stale_pages,
+        }
+    }
+}
+
+#[cfg(test)]
+mod enfold_tests {
+    use super::*;
+
+    #[test]
+    fn unfold_enfold_round_trips_clock_provenance_and_active_set() {
+        let clock = crate::pages::FieldFrame::default();
+        let active = ActiveSet {
+            generation: 7,
+            frame_epoch: clock.epoch,
+            pages: Vec::new(),
+            bricks: Vec::new(),
+            charts: Vec::new(),
+            strata: vec![FieldStratum::Support, FieldStratum::Gi],
+            lights: Vec::new(),
+            optics: Vec::new(),
+            materials: Vec::new(),
+            dynamic: Vec::new(),
+            shadow: false,
+        };
+        let record = EnfoldedFrame {
+            clock: clock.clone(),
+            support: vec![1, 0, 2, 1],
+            support_counts: [2, 1, 2],
+            aperture: vec![1.0, 0.0, 0.5, 1.0],
+            page_snapshot: PageSnapshot::default(),
+            brick_stats: crate::room::GiBrickStats::default(),
+            active,
+            probes: Some(ProbeSection {
+                pages: vec![[0, 0, 0]],
+                bricks: Vec::new(),
+                provenance: SectionProvenance::Inferred,
+            }),
+            resident_pages: 1,
+            pending_pages: 0,
+            stale_pages: 0,
+        };
+        let frame = record.unfold();
+        assert_eq!(frame.frame, record.clock);
+        assert_eq!(frame.active, record.active);
+        assert_eq!(frame.enfold(), record);
+        assert!(frame.medium.is_none());
+        assert!(frame.dynamic.is_none());
+        assert!(frame.shadow.is_none());
+        assert!(!frame.lights_active);
+    }
+}
+
 /// The light-probe section: the active brick cluster of the one field with the
 /// page keys that carry it. Probes are a projection of the active set, not a
 /// second residency manager.
@@ -1189,32 +1313,20 @@ impl FieldScene {
             bricks: bricks.clone(),
             provenance: SectionProvenance::Inferred,
         };
-        PreparedFrame {
-            frame: self.pages.field_frame(),
+        EnfoldedFrame {
+            clock: self.pages.field_frame(),
             support,
             support_counts,
-            support_section: None,
-            active,
-            brick_stats,
+            aperture,
             page_snapshot: snapshot,
+            brick_stats,
+            active,
+            probes: Some(probes),
             resident_pages: self.pages.resident().len(),
             pending_pages: self.pages.pending_count(),
             stale_pages: stale_pages.max(self.pages.stale().len()),
-            probes: Some(probes),
-            lights: Vec::new(),
-            light_provenance: Vec::new(),
-            source_order: Vec::new(),
-            stale_lights: 0,
-            lights_active: false,
-            medium: None,
-            materials: Vec::new(),
-            materials_active: false,
-            dynamic: None,
-            shadow: None,
-            dynamic_mesh: None,
-            gpu_cloth: None,
-            aperture,
         }
+        .unfold()
     }
 }
 

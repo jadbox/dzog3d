@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 
 use crate::bvh::Bvh;
 use crate::caustic::RefractiveChart;
-use crate::field_scene::{FieldScene, PreparedFrame};
+use crate::field_scene::{EnfoldedFrame, FieldScene, PreparedFrame};
 use crate::pages::PageLod;
 use crate::q2::{LevelMaterial, LevelTriangle, Q2Level};
 use crate::room::RoomScene;
@@ -175,6 +175,9 @@ pub const BASE_PAGE_KEY: [i32; 3] = [i32::MAX, i32::MAX, i32::MAX];
 #[derive(Clone, Debug)]
 pub struct LevelFrame {
     pub field: PreparedFrame,
+    /// The structural record the field was unfolded from. Optional observation
+    /// sections attach to `field` after this record is enfolded.
+    pub record: EnfoldedFrame,
     pub active_triangles: Vec<u32>,
     pub resident_lightmap_pages: Vec<u32>,
     pub resident_bytes: usize,
@@ -1420,6 +1423,8 @@ impl FieldComplex {
             self.brick_stats,
             camera,
         );
+        // The structural record is the source; the frame below is its unfolding.
+        let record = field.enfold();
         field.support_section = self.one_support.clone();
         field.set_materials(self.synthetic_materials.clone());
         field.active.shadow = true;
@@ -1483,8 +1488,11 @@ impl FieldComplex {
             )
         };
         let _ = camera;
+        // `record` is the structural source captured before observation
+        // sections attach; sections extend the frame's active set afterwards.
         LevelFrame {
             field,
+            record,
             active_triangles,
             resident_lightmap_pages,
             resident_bytes,

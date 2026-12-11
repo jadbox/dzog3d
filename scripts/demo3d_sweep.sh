@@ -22,7 +22,7 @@ MODES=(
   --wall --wood --banner --breach --cannon --cannon-brick
   --wind --gust --water-close --waterfall
   --density --emitters --holon --living --moment
-  --color-bleed --corner --debris --support --prespace
+  --color-bleed --corner --debris --support --prespace --prespace-outdoor --enfold
   --two-sided --thin-wall --thin-wall-gi --burn --wear --material
   --charts --display --legible --horizon --realism --outdoor
 )

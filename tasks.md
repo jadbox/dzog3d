@@ -33,15 +33,26 @@ in a demo a person can follow without the quantum apparatus.
 - **Plates**: the captured observed plate `out/1006`; the controlled join
   `out/1008`; the glass one-form `out/1014`; the word ONE `out/1016`; the
   capability reel `out/1004`, sheet `out/1003`, film `out/294`.
-- **Pre-space primary (P0.1)**: the demo renderer now derives its coarse support
-  from the region/contact complex by default; `--prespace` is **bit-exact**
-  (7200 cells, 0 aperture cells, 0 / 921,600 pixels). The authored support is
-  the control/fallback.
-- **Measured**: sweep **42/0**; suites **100 / 312 / 205**; fixture
+- **Pre-space primary (P0.1)**: the demo renderer derives its coarse support
+  from the region/contact complex by default. `--prespace` and
+  `--prespace-outdoor` are **bit-exact** (7200 cells, 0 aperture cells,
+  0 / 921,600 pixels). Observed bundles publish no pack, so their frame support
+  is used exactly; `support_authority_tests` pins that fallback.
+- **Unfold/enfold (P0.2 started)**: `EnfoldedFrame` owns the clock, support,
+  aperture, pages, brick stats, active set, probes, and page counts.
+  `PreparedFrame::enfold` / `EnfoldedFrame::unfold` are the explicit pair;
+  `LevelFrame.record` carries the structural record; `--enfold` round-trips
+  (8 pages, 8 active pages, 99 bricks, clock epoch 0).
+- **Test iteration**: the 3D GPE soliton gate moved from 64×24×24 to 48×16×16
+  with the same resolution, dt, 800-step propagation and the same measured
+  invariant (widths 0.632→0.634, linear 6.90/2.24, velocity 0.182, norm drift
+  -9.7e-6). The test went 19.7 s → 7.0 s; the `rheo-dzog` suite 17.2 s → 9.5 s.
+- **Measured**: sweep **44/0**; suites **100 / 312 / 208**; fixture
   parity **0 px**; caustic A/B **319–711 px**; door A/B **921025 px**; swarm
   settled **1.000**, rms **0.0433**, intrusions **0**.
 - **Engine repairs**: the pipeline cache key; the cloth cut rim; the material
-  frame table; the holon cut removal; the provenance palette.
+  frame table; the holon cut removal; the provenance palette; the breakout and
+  `rheo-play` devices now enable `PIPELINE_CACHE`.
 - **Honest boundary**: the engine is a classical field/region system; the
   implicate order is ontological; the caustic/refraction are explicate.
 
@@ -64,19 +75,38 @@ Each principle has a gate. Do them in order; do not skip a gate.
     949 blocked both, **0 aperture cells**, **0 / 921,600 pixels**, max channel
     delta **0**. The earlier 2-LSB residual was **temporal history** leaking
     between the two passes, not aperture: two fresh renderers give exact parity.
-    `--support` (cut/release/collapse), `--debris` (8 settled, slots reused),
-    `--holon` (wall/cut/restore) pass. Fixture parity **0 px**; sweep **42/0**;
-    suites **100 / 312 / 205**. `--prespace` is now in the sweep.
-  - Remaining: extend the parity to the outdoor/terrain scene and to the
-    observed-bundle path; then P0.2.
-- [ ] **P0.2 Unfold/enfold explicit.** Introduce the one frame operator from the
-  enfolded record: observed pages + provenance + active set + clock → the
-  explicit frame → the record. The one clock is the unfold/enfold cadence.
-  - Files: `crates/rheo-dzog-render/src/field_scene.rs` (`PreparedFrame`,
-    sections, `set_dynamic_mesh`), `room.rs` (`update_with_frame`),
-    `crates/rheo-dzog/src/provenance.rs` / `event.rs`.
-  - Gate: the frame → record → frame round-trips with the same provenance and
-    clock; a missing record is a labelled absence; the fixture parity stays 0 px.
+    `--prespace-outdoor`: the same **7200 cells, 0 differing, 0 aperture cells,
+    0 / 921,600 pixels**. The terrain heightfield is its own boundary section,
+    not a blocked-cell table; the parity covers the support grid GI/physics
+    consume. Observed bundles publish no `HolonPack`, so the observed frame
+    support is the authority; `support_authority_tests` proves the no-pack path
+    copies it exactly and the pack path takes precedence. `rheo-play` smoke:
+    `out/915_diablo_onefield_standalone.rheob`, frame 0 at 320×180, exit 0.
+  - `--support` (cut/release/collapse), `--debris` (8 settled, slots reused),
+    `--holon` (wall/cut/restore) pass. Fixture parity **0 px**; sweep **44/0**;
+    suites **100 / 312 / 208**.
+  - Remaining: stamp the terrain heightfield into the complex so the terrain
+    boundary is also a region projection; run one full observed-bundle smoke.
+- [ ] **P0.2 Unfold/enfold explicit (started).** The structural record is now
+  explicit: `EnfoldedFrame` owns the clock, support, aperture, page snapshot,
+  brick stats, active set, probes, and page counts. `EnfoldedFrame::unfold`
+  produces the structural frame; `PreparedFrame::enfold` is its inverse;
+  `FieldScene::frame_from_table` builds the record and unfolds it.
+  `LevelFrame.record` carries the record beside the frame.
+  - Files: `crates/rheo-dzog-render/src/field_scene.rs` (`EnfoldedFrame`,
+    `PreparedFrame::enfold`, `EnfoldedFrame::unfold`),
+    `crates/rheo-dzog-render/src/level.rs` (`LevelFrame.record`),
+    `crates/dzog-play/src/demo3d/diagnostics.rs` (`run_enfold`).
+  - **Measured first gate (2026-12-11): `--enfold` PASS.** Clock epoch 0,
+    8 page records, 8 active pages, 99 active bricks; record → frame → record
+    matches on clock, support, aperture, pages, brick stats, probes, page
+    counts, and the structural active set. Observation sections (medium,
+    dynamic, shadow, lights, materials) are absent from the structural record
+    and labelled as such, not defaulted.
+  - Remaining: make the one clock's cadence the unfold/enfold step (not only a
+    snapshot); carry provenance per region as the record; add the full
+    frame/sections round-trip or a labelled missing-record case; keep fixture
+    parity 0 px.
 - [ ] **P0.3 Pilot wave for matter.** The field's phase/`Q`/`∇S` guides the
   engine's matter (bodies, capsules, cloth, beables), not only the two-slit
   module. The `Madelung`/GPE/`bohm.rs` law becomes the guidance.
@@ -128,9 +158,12 @@ Each principle has a gate. Do them in order; do not skip a gate.
 ## P2 — Maintenance
 
 - [ ] `DEMO3D_SWEEP_JOBS=3 ./scripts/demo3d_sweep.sh ./target/fast/demo3d 180`
-  after every merge; record **42/0** (includes `--prespace`).
+  after every merge; record **44/0** (includes `--prespace`, `--prespace-outdoor`,
+  `--enfold`).
 - [ ] Suites `dzog-play` / `rheo-dzog` / `rheo-dzog-render`; record
-  **100 / 312 / 205**; fixture parity **0 px**.
+  **100 / 312 / 208**; fixture parity **0 px**. Warm times: **7.5 / 9.5 /
+  4.7 s**. Target a module (e.g. `cargo test --profile fast -p rheo-dzog --lib
+  bohm::`) for iteration; keep the full suites for the gate.
 - [ ] One ledger row per elevation/demo stage with the measured number and the
   artifact. Prune `/mnt/storage/opencode` and `/tmp/opencode`; keep the tree
   under 10 GB.
@@ -146,9 +179,12 @@ Each principle has a gate. Do them in order; do not skip a gate.
 
 1. Build: `cargo build --profile fast -p dzog-play --bin demo3d`.
 2. Read `docs/whitepaper.md` §3.6 and this file.
-3. Start **P0.1** (pre-space primary); the gate is 0 px derived-vs-authored.
-4. Then **P0.3** (pilot wave for matter) and **P0.4** (provenance record).
-5. The demo P1.1 (the pilot-wave story) can proceed in parallel with P0.1;
+3. **P0.1 is done** for the support grid (room and outdoor bit-exact); the
+   terrain heightfield into the complex is the remaining edge.
+4. Continue **P0.2**: make the clock cadence the unfold/enfold step, carry
+   provenance per region, and add the full section/missing-record gate.
+5. Then **P0.3** (pilot wave for matter) and **P0.4** (provenance record).
+6. The demo P1.1 (the pilot-wave story) can proceed in parallel;
    it uses the existing `bohm.rs` and `--twoslit-chamber`.
-6. The honest boundary: the implicate is not a visible form; the demo shows the
+7. The honest boundary: the implicate is not a visible form; the demo shows the
    relationship, not the implicate itself.

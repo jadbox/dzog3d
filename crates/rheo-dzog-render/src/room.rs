@@ -4930,6 +4930,88 @@ fn taa_camera_key(scene: &RoomScene, width: u32, height: u32) -> u64 {
     hash
 }
 
+/// Resolve the coarse support's authority. A published `HolonPack` wins; an
+/// observed frame (no pack) is used exactly as published; neither means the
+/// scene's authored support builder. The renderer's base support is always one
+/// of these projections, never a second edit path.
+fn select_support_authority(
+    pack: Option<&rheo_dzog::holon::HolonPack>,
+    dims: [usize; 3],
+    room_min: [f32; 3],
+    room_max: [f32; 3],
+    frame: Option<(&[u8], [usize; 3], &[f32])>,
+) -> Result<Option<(Vec<u8>, [usize; 3], Vec<f32>)>, String> {
+    if let Some(pack) = pack {
+        let cells = dims[0] * dims[1] * dims[2];
+        let mut support = vec![1u8; cells];
+        let mut aperture = vec![1.0f32; cells];
+        pack.project_support(dims, room_min, room_max, &mut support, &mut aperture)?;
+        let mut counts = [0usize; 3];
+        for value in &support {
+            match *value {
+                0 => counts[2] += 1,
+                2 => counts[1] += 1,
+                _ => counts[0] += 1,
+            }
+        }
+        return Ok(Some((support, counts, aperture)));
+    }
+    Ok(frame.map(|(support, counts, aperture)| {
+        (support.to_vec(), counts, aperture.to_vec())
+    }))
+}
+
+#[cfg(test)]
+mod support_authority_tests {
+    use super::select_support_authority;
+    use rheo_dzog::holon::{HolonComplex, HolonPlane, HolonRegion, HolonSupport};
+    use rheo_dzog::provenance::Origin;
+
+    #[test]
+    fn observed_frame_support_is_used_exactly_without_a_pack() {
+        let support = vec![1u8, 0, 2, 1];
+        let aperture = vec![1.0f32, 0.0, 0.5, 1.0];
+        let selected_support = select_support_authority(
+            None,
+            [2, 1, 2],
+            [0.0; 3],
+            [2.0, 1.0, 2.0],
+            Some((&support, [2, 1, 2], &aperture)),
+        )
+        .expect("selection")
+        .expect("frame authority");
+        assert_eq!(selected_support.0, support);
+        assert_eq!(selected_support.1, [2, 1, 2]);
+        assert_eq!(selected_support.2, aperture);
+    }
+
+    #[test]
+    fn the_pack_takes_precedence_over_the_frame() {
+        let mut complex =
+            HolonComplex::new(HolonSupport::new([2, 1, 2], [0.0; 3], 0.5).expect("support"));
+        let plane = HolonPlane::new([0.0, 1.0, 0.0], 0.0, 1.0, 0.0).expect("plane");
+        let region = HolonRegion::from_planes(&[plane], 0, Origin::Observed).expect("region");
+        complex.insert([0, 0, 0], region).expect("insert");
+        let pack = complex.pack();
+        let frame_support = vec![1u8; 8];
+        let frame_aperture = vec![1.0f32; 8];
+        let selected_support = select_support_authority(
+            Some(&pack),
+            [2, 1, 2],
+            [0.0; 3],
+            [2.0, 1.0, 2.0],
+            Some((&frame_support, [2, 1, 2], &frame_aperture)),
+        )
+        .expect("selection")
+        .expect("pack authority");
+        assert_eq!(
+            selected_support.0[0], 0,
+            "the pack's blocked cell must survive"
+        );
+        assert!(selected_support.1[2] > 0, "the blocked count must be derived");
+    }
+}
+
 impl RoomRenderer {
     pub fn new(
         device: &wgpu::Device,
@@ -11414,35 +11496,24 @@ impl RoomRenderer {
         }
         // P0.1: the region/contact complex is the support authority. If the
         // scene publishes a HolonPack, the support is its projection on an
-        // all-free grid; the authored frame support is the control/fallback.
-        // `--prespace` is the parity gate.
-        let (mut support_bytes, support_counts, mut support_aperture) =
-            if let Some(pack) = scene.options.holon_pack.as_ref() {
-                let cells = self.gi_dims[0] * self.gi_dims[1] * self.gi_dims[2];
-                let mut support = vec![1u8; cells];
-                let mut aperture = vec![1.0f32; cells];
-                pack.project_support(
-                    self.gi_dims,
-                    scene.room_min,
-                    scene.room_max,
-                    &mut support,
-                    &mut aperture,
-                )?;
-                let mut counts = [0usize; 3];
-                for value in &support {
-                    match *value {
-                        0 => counts[2] += 1,
-                        2 => counts[1] += 1,
-                        _ => counts[0] += 1,
-                    }
-                }
-                (support, counts, aperture)
-            } else if let Some(frame) = frame {
+        // all-free grid; an observed frame (no pack) is used exactly; the
+        // authored builder is the final fallback. `--prespace` is the gate.
+        let selected_support = select_support_authority(
+            scene.options.holon_pack.as_deref(),
+            self.gi_dims,
+            scene.room_min,
+            scene.room_max,
+            frame.map(|frame| {
                 (
-                    frame.support.clone(),
+                    frame.support.as_slice(),
                     frame.support_counts,
-                    frame.aperture.clone(),
+                    frame.aperture.as_slice(),
                 )
+            }),
+        )?;
+        let (mut support_bytes, support_counts, mut support_aperture) =
+            if let Some(selected) = selected_support {
+                selected
             } else {
                 let (cells, counts, aperture) = build_gi_support(SupportSpec {
                     room_min: scene.room_min,

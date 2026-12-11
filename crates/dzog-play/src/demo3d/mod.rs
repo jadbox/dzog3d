@@ -47,7 +47,7 @@ Physics: --wood, --cloth [--heavy], --banner, --cannon, --wall, --breach,
 Field:   --fixture [--cut] [--fixture-reset], --emitters, --moment,
          --color-bleed, --corner[-gate], --thin-wall[-gi], --two-sided,
          --support, --debris, --holon, --partition, --sequence, --arrows,
-         --load, --stress N
+         --prespace[-outdoor], --enfold, --load, --stress N
 QA:      --bench, --budget, --profile, --audit, --qa-fabric, --e1
 
 -h, --help  print this help and exit"
@@ -549,11 +549,29 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--enfold") {
+        return match diagnostics::run_enfold() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d enfold: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--prespace") {
         return match diagnostics::run_prespace() {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d prespace: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--prespace-outdoor") {
+        return match diagnostics::run_prespace_outdoor() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d prespace-outdoor: {error}");
                 ExitCode::from(1)
             }
         };

@@ -2106,8 +2106,124 @@ pub fn run_holon() -> Result<(), String> {
 /// complex (the HolonPack) vs the authored support. The gate is 0 differing
 /// cells and 0 px. A non-zero result names exactly the distinctions the
 /// complex does not yet carry (room boundary, terrain, ...).
-pub fn run_prespace() -> Result<(), String> {
+/// P0.2 first gate: the structural record unfolds into the frame, and the
+/// frame enfolds back to the same clock, pages, active set, support, and
+/// provenance. Observation sections are absent from the structural record and
+/// are labelled as such, not defaulted.
+pub fn run_enfold() -> Result<(), String> {
     let mut scene = Scene::new()?;
+    let (_room, level) = scene.prepare_room()?;
+    let record = &level.record;
+    let field = &level.field;
+    let unfolded = record.unfold();
+    let mut mismatches: Vec<&'static str> = Vec::new();
+    if record.clock != field.frame {
+        mismatches.push("clock");
+    }
+    if record.support != field.support {
+        mismatches.push("support");
+    }
+    if record.support_counts != field.support_counts {
+        mismatches.push("support_counts");
+    }
+    if record.aperture != field.aperture {
+        mismatches.push("aperture");
+    }
+    if record.page_snapshot != field.page_snapshot {
+        mismatches.push("page_snapshot");
+    }
+    if record.brick_stats != field.brick_stats {
+        mismatches.push("brick_stats");
+    }
+    if record.probes != field.probes {
+        mismatches.push("probes");
+    }
+    if record.resident_pages != field.resident_pages
+        || record.pending_pages != field.pending_pages
+        || record.stale_pages != field.stale_pages
+    {
+        mismatches.push("page_counts");
+    }
+    if record.active.pages != field.active.pages
+        || record.active.bricks != field.active.bricks
+        || record.active.charts != field.active.charts
+        || record.active.strata != field.active.strata
+    {
+        mismatches.push("active_set");
+    }
+    if record.active.frame_epoch != record.clock.epoch {
+        mismatches.push("clock_epoch");
+    }
+    if unfolded.enfold() != *record {
+        mismatches.push("round_trip");
+    }
+    let absent = [
+        ("medium", unfolded.medium.is_none()),
+        ("dynamic", unfolded.dynamic.is_none()),
+        ("shadow", unfolded.shadow.is_none()),
+        ("lights", !unfolded.lights_active && unfolded.lights.is_empty()),
+        ("materials", !unfolded.materials_active && unfolded.materials.is_empty()),
+    ];
+    for (name, is_absent) in absent {
+        if !is_absent {
+            mismatches.push(name);
+        }
+    }
+    println!(
+        "demo3d enfold: clock epoch {} pages {} active pages {} bricks {} support open/partial/blocked {:?} | absent medium,dynamic,shadow,lights,materials | mismatch {:?}",
+        record.clock.epoch,
+        record.page_snapshot.pages.len(),
+        record.active.pages.len(),
+        record.active.bricks.len(),
+        record.support_counts,
+        mismatches
+    );
+    if !mismatches.is_empty() {
+        return Err(format!(
+            "the structural record does not round-trip or carries an attached section: {mismatches:?}"
+        ));
+    }
+    println!("demo3d enfold: PASS (record -> frame -> record, same clock/pages/active set)");
+    Ok(())
+}
+
+pub fn run_prespace() -> Result<(), String> {
+    prespace_parity(
+        Scene::new()?,
+        "room",
+        "out/demo3d_prespace_authored.png",
+        "out/demo3d_prespace_derived.png",
+    )
+}
+
+/// The same parity on the outdoor/terrace view: the door portal, side room,
+/// and terrain-adjacent support are the likely distinctions the pack must
+/// carry. The terrain is its own section; only the support grid is compared.
+pub fn run_prespace_outdoor() -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    scene.camera = RoomCamera {
+        position: [6.0, 1.7, 22.8],
+        yaw: 0.0,
+        pitch: 0.0,
+        fov_deg: 74.0,
+    };
+    for _ in 0..4 {
+        scene.update_pages();
+    }
+    prespace_parity(
+        scene,
+        "outdoor",
+        "out/demo3d_prespace_outdoor_authored.png",
+        "out/demo3d_prespace_outdoor_derived.png",
+    )
+}
+
+fn prespace_parity(
+    mut scene: Scene,
+    label: &str,
+    authored_png: &str,
+    derived_png: &str,
+) -> Result<(), String> {
     let (mut room, mut frame) = scene.prepare_room()?;
     let dims = GI_DIMS;
     let cells = dims[0] * dims[1] * dims[2];
@@ -2238,31 +2354,21 @@ pub fn run_prespace() -> Result<(), String> {
         max_delta = max_delta.max(delta);
     }
     std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
-    image::save_buffer(
-        "out/demo3d_prespace_authored.png",
-        &authored,
-        width,
-        height,
-        image::ColorType::Rgba8,
-    )
-    .map_err(|error| format!("png: {error}"))?;
-    image::save_buffer(
-        "out/demo3d_prespace_derived.png",
-        &derived,
-        width,
-        height,
-        image::ColorType::Rgba8,
-    )
-    .map_err(|error| format!("png: {error}"))?;
+    image::save_buffer(authored_png, &authored, width, height, image::ColorType::Rgba8)
+        .map_err(|error| format!("png: {error}"))?;
+    image::save_buffer(derived_png, &derived, width, height, image::ColorType::Rgba8)
+        .map_err(|error| format!("png: {error}"))?;
     println!(
-        "demo3d prespace: cells {cells} differing {differing} blocked-diff {differing_blocked} authored blocked {authored_blocked} derived blocked {derived_blocked} touched {touched} | aperture differing {aperture_differing} max {aperture_max_delta:.6} | render diff {px} px chroma {chroma} | exact any {pixels_any} gt1 {pixels_gt1} max {max_delta}"
+        "demo3d prespace {label}: cells {cells} differing {differing} blocked-diff {differing_blocked} authored blocked {authored_blocked} derived blocked {derived_blocked} touched {touched} | aperture differing {aperture_differing} max {aperture_max_delta:.6} | render diff {px} px chroma {chroma} | exact any {pixels_any} gt1 {pixels_gt1} max {max_delta}"
     );
     if differing != 0 || aperture_differing != 0 || pixels_any != 0 {
         return Err(format!(
-            "pre-space does not yet reproduce the authored support: {differing} cells, {aperture_differing} aperture cells, {pixels_any} exact pixels"
+            "pre-space {label} does not yet reproduce the authored support: {differing} cells, {aperture_differing} aperture cells, {pixels_any} exact pixels"
         ));
     }
-    println!("demo3d prespace: PASS (the complex reproduces the authored support bit-exactly)");
+    println!(
+        "demo3d prespace {label}: PASS (the complex reproduces the authored support bit-exactly)"
+    );
     Ok(())
 }
 
