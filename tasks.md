@@ -260,21 +260,26 @@ Each principle has a gate. Do them in order; do not skip a gate.
      clock. Many faces.*
   - Components: `out/1022_field_window.mp4`, `out/1024_light_flight.mp4`,
     `out/1021_matter_light.png`; assembled by `scripts/implicate_cut.py`.
-  - **Public cut:** `out/1029_light_forms.mp4` (**30 s, no text**). Human
+  - **Public cut:** `out/1031_light_tof.mp4` (**30 s, no text**). Human
     review killed the field-window and glass/opaque loops: the first read as a
     crystal ball appearing/disappearing, the second as a meaningless black
-    hole. The public cut is now the demo3d slow lighting alone:
+    hole. The public cut is the demo3d slow lighting alone:
     - the left lamp bulb flashes in a dark room;
-    - the room's **latent depth contours** are visible in cool blue;
-    - the pulse expands; each contour is filled with lit colour;
-    - the steady room holds, then the light withdraws and the contours remain.
-    The source is the real left lamp bulb at `[-6.8, 2.88, 12.0]`, not a
-    floating marker; the pulse starts there. The front is sharp: a surface does
-    not glow before the wave reaches its distance. The contours are the
-    engine's own depth edges. No captions, no end card. The 28 s three-act
-    `1028` and the captioned `1025` remain as experiments for review. The
-    specialist `out/1019_twoslit_story.mp4` holds the measured
-    **1.000 / 0.071**.
+    - the room's **first-arrival field** is visible as cool blue phase
+      contours, not depth edges;
+    - the pulse expands; each visible surface answers only when the front
+      reaches its own arrival time;
+    - the glass sphere is a volume whose internal phase lags by the optical
+      path through its thickness;
+    - the steady room holds, then the same wave runs back to the lamp and the
+      room enfolds.
+    The source is the real left lamp bulb at `[-6.8, 2.88, 12.0]`. The field is
+    an eikonal solve on a 0.08 m grid over the authored room: free space at one
+    metre per metre, dielectric cells at `n = 1.42`, opaque panels and capsules
+    excluded. A surface inside a thick boundary falls back to the direct chord,
+    never a hole. The 28 s three-act `1028`, the depth-edge `1029` and the
+    captioned `1025` remain as experiments for review. The specialist
+    `out/1019_twoslit_story.mp4` holds the measured **1.000 / 0.071**.
 
 ## P2 — Maintenance
 
@@ -314,11 +319,13 @@ Each principle has a gate. Do them in order; do not skip a gate.
 6. **P0.4 is done** for the current-generation record: per-region origin,
    generation, last_used, age; per-pixel projection; `--bot` mismatch 0.
 7. **The P0 and P1 ladders are done.** The public cut is
-   `out/1029_light_forms.mp4` (30 s, no text): the demo3d room's latent
-   contours, the source point, the pulse, the steady room, the return to
-   contour. The captioned `out/1025` and three-act `1028` are review
-   experiments; the specialist pilot story is `out/1019_twoslit_story.mp4`.
-   Next: P2 maintenance and a one-person visual review of `1029`.
+   `out/1031_light_tof.mp4` (30 s, no text): the demo3d room's first-arrival
+   phase contours, the lamp flash, the pulse crossing each surface in causal
+   order, the glass volume lagging, the steady room, and the same wave running
+   back to the lamp. The captioned `1025`, three-act `1028`, and depth-edge
+   `1029` are review experiments; the specialist pilot story is
+   `out/1019_twoslit_story.mp4`. Next: P2 maintenance and a one-person visual
+   review of `1031`.
 8. The demo P1.1 (the pilot-wave story) can proceed in parallel;
    it uses the existing `bohm.rs` and `--twoslit-chamber`.
 9. The honest boundary: the implicate is not a visible form; the demo shows the

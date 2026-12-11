@@ -9,6 +9,7 @@
 //! Pass partition: `-- --partition`.
 
 mod diagnostics;
+mod light_tof;
 mod scene;
 mod window;
 

@@ -21,12 +21,18 @@ use crate::render::{
 /// object is a silhouette; the refracted rings, the rim and the transmitted
 /// light are the only bright forms. No brick, no key-light wash.
 /// P1.5 first probe: light in flight. A point source sends a pulse through the
-/// room; each visible surface answers when the wavefront reaches its depth.
-/// The steady frame is the same field after the pulse has crossed the room.
+/// room; each visible surface answers when the first-arrival field reaches it.
+/// Free space, glass slowness, and opaque bodies all live in that one field:
+/// a form can delay, bend, or shadow the front. The steady frame is the same
+/// field after the pulse has crossed the room.
 pub fn run_light_flight() -> Result<(), String> {
     let mut scene = Scene::new()?;
     scene.camera.position = [2.6, 2.6, 12.2];
     scene.aim([-2.0, 1.2, 16.5]);
+    // The rendered room hands its spheres and capsules to the observed
+    // pages; keep the authored room for the support field, which still needs
+    // every body as geometry.
+    let authored = scene.room_scene();
     let (mut room, frame) = scene.prepare_room()?;
     let (device, queue) = headless_device()?;
     let mut renderer = new_renderer(
@@ -57,9 +63,14 @@ pub fn run_light_flight() -> Result<(), String> {
     let aspect = width as f32 / height as f32;
     // The source is a real lamp in the room, not an arbitrary marker: the
     // pulse starts at the bulb the viewer can see.
+    // The left lamp at [-6.8, 2.88, 12.0]: the bulb the viewer can see.
     let source = scene.lamps[2].light.position;
-    let mut distances = vec![f32::NAN; hits.len()];
-    let mut max_distance = 0.0f32;
+    // One scalar arrival field on the support: free space, glass slowness,
+    // and opaque bodies. The wave is no longer a camera-depth ramp.
+    let tof = super::light_tof::solve(&authored, source, 0.08);
+    let mut arrivals = vec![f32::NAN; hits.len()];
+    let mut euclidean = vec![f32::NAN; hits.len()];
+    let mut glass = vec![0.0f32; hits.len()];
     for py in 0..height as usize {
         for px in 0..width as usize {
             let index = py * width as usize + px;
@@ -88,11 +99,23 @@ pub fn run_light_flight() -> Result<(), String> {
                 hit[1] - source[1],
                 hit[2] - source[2],
             ];
-            let distance = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-            distances[index] = distance;
-            max_distance = max_distance.max(distance);
+            let direct = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            euclidean[index] = direct;
+            // A surface inside a thick body can have no free cell nearby; the
+            // direct chord is the safe fallback, never a black hole.
+            let arrival = tof.sample(hit);
+            arrivals[index] = if arrival.is_finite() { arrival } else { direct };
+            glass[index] = super::light_tof::glass_thickness(&authored, camera.position, dir, ray);
         }
     }
+    // The cut's clock is the visible arrival range, not the volume's far
+    // pockets beyond the side room.
+    let max_distance = arrivals
+        .iter()
+        .copied()
+        .filter(|arrival| arrival.is_finite())
+        .fold(0.0, f32::max)
+        .max(1.0);
     // A still at 35% of the crossing: the wavefront is a shell, the room is
     // dark behind it. The wave speed is chosen so the room crosses in 12 s.
     let t = 0.35f32;
@@ -100,8 +123,8 @@ pub fn run_light_flight() -> Result<(), String> {
     let width_m = 1.25f32;
     let mut out = steady.clone();
     for index in 0..width as usize * height as usize {
-        let pulse = if distances[index].is_finite() {
-            let phase = (distances[index] - wave) / width_m;
+        let pulse = if arrivals[index].is_finite() {
+            let phase = (arrivals[index] - wave) / width_m;
             (-phase * phase).exp()
         } else {
             0.0
@@ -134,10 +157,23 @@ pub fn run_light_flight() -> Result<(), String> {
         image::ColorType::Rgba8,
     )
     .map_err(|error| format!("png: {error}"))?;
-    // The distance field is the source for the 12 s cut: it is the time of
-    // flight from the pulse source to each visible surface.
-    let mut distance_bytes = Vec::with_capacity(distances.len() * 4);
-    for distance in &distances {
+    // The arrival field is the source for the public cut: the optical time
+    // from the pulse source to each visible surface, with occlusion and glass
+    // slowness. The Euclidean chord remains for the older captioned cut.
+    let mut tof_bytes = Vec::with_capacity(arrivals.len() * 4);
+    for arrival in &arrivals {
+        tof_bytes.extend_from_slice(&arrival.to_le_bytes());
+    }
+    std::fs::write("out/1024_light_flight_tof.bin", tof_bytes)
+        .map_err(|error| format!("tof: {error}"))?;
+    let mut glass_bytes = Vec::with_capacity(glass.len() * 4);
+    for thickness in &glass {
+        glass_bytes.extend_from_slice(&thickness.to_le_bytes());
+    }
+    std::fs::write("out/1024_light_flight_glass.bin", glass_bytes)
+        .map_err(|error| format!("glass: {error}"))?;
+    let mut distance_bytes = Vec::with_capacity(euclidean.len() * 4);
+    for distance in &euclidean {
         distance_bytes.extend_from_slice(&distance.to_le_bytes());
     }
     std::fs::write("out/1024_light_flight_distance.bin", distance_bytes)

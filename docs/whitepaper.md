@@ -1646,14 +1646,26 @@ in-forms a much larger field — without a quantum word on screen.
 `out/1025_implicate.mp4` (39 s) joins the field window, **light in flight**
 (a pulse through the demo3d room, revealed in time-of-flight order) and the
 matter/light plate, and ends on the honest boundary: *The whole is inferred,
-not shown.* The public cut is the no-text `out/1029_light_forms.mp4` (30 s): one
-demo3d room, the left lamp bulb flashing, the room's **latent depth contours**
-in cool blue, a sharp pulse front filling each contour only when it reaches
-it, the steady room, and the return to contour. The text is not the demonstration; the change is.
-The three-act `out/1028` and captioned `out/1025` remain as review
-experiments; the pilot-inclusive 35 s cut remains for the measured
-**1.000 / 0.071**. The viewer sees the chain; the implicate is the whole, inferred, not a
-visible object.
+not shown.*
+
+The public cut is the no-text `out/1031_light_tof.mp4` (30 s). It is one
+first-arrival field on the demo3d room support: an eikonal solve where free
+space advances at one metre per metre, dielectric cells at their index
+(`n = 1.42` for the glass sphere), and opaque panels and capsules are not
+paths. The field's iso-contours are drawn as latent blue phase lines; the
+glass volume's internal phase lags by the optical path through its thickness.
+The left lamp flashes; each visible surface answers only when the front
+reaches its own arrival time; the front wraps around bodies. The steady room
+holds, then the same wave runs back to the lamp: the room enfolds. No captions,
+no end card. The text is not the demonstration; the change is.
+
+The depth-edge `out/1029`, the three-act `out/1028`, and the captioned
+`out/1025` remain as experiments; the pilot-inclusive 35 s cut remains for the
+measured **1.000 / 0.071**. The viewer sees the chain; the implicate is the
+whole, inferred, not a visible object. The arrival field is a scalar
+first-arrival approximation, not a Maxwell solve: it has no reflection,
+caustic focus, or diffraction. It is an illustration of the phase relation,
+not the implicate order itself.
 
 ---
 
