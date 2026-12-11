@@ -44,18 +44,20 @@ in a demo a person can follow without the quantum apparatus.
   dt 0.008333**; `PreparedFrame::enfold` / `EnfoldedFrame::unfold` round-trip;
   `LevelFrame.record` carries the record. `--enfold`: 8 pages, 8 active pages,
   99 bricks, provenance observed/stale/absent **4/4/0**.
-- **Pilot guidance (P0.3 started)**: one `PilotField` law (`∇S`) now serves the
-  two-slit body, the guided capsule row, and the swarm carrier. `GuidedBody`
-  RK2-advects under the field; `TwoSlitPilot` carries an explicit amplitude;
-  `SwarmField` implements the same trait. `--pilot-body`: guided contrast
-  **1.000** vs classical **0.000**, 240 capsules, `out/1023_pilot_body.png`.
-  `--twoslit` **1.000/0.071**; `--swarm` settled **1.000**, rms **0.0433**,
-  intrusions **0**; ×2 amplitude path unchanged (test).
+- **Pilot guidance (P0.3 started)**: one **3D** `PilotField` law (`∇S`) serves
+  the two-slit body, the guided capsule row, the swarm carrier, and the
+  projectile section. `GuidedBody` RK2-advects in 3D; `TwoSlitPilot` and
+  `SwarmField` are 2D carriers embedded as fixed-axis projections;
+  `ProjectileSection` carries a guidance velocity alongside its own velocity.
+  `--pilot-body`: guided contrast **1.000** vs classical **0.000**, 240
+  capsules, `out/1023_pilot_body.png`. `--twoslit` **1.000/0.071**; `--swarm`
+  settled **1.000**, rms **0.0433**, intrusions **0**; ×2 amplitude path
+  unchanged (test).
 - **Test iteration**: the 3D GPE soliton gate moved from 64×24×24 to 48×16×16
   with the same resolution, dt, 800-step propagation and the same measured
   invariant (widths 0.632→0.634, linear 6.90/2.24, velocity 0.182, norm drift
   -9.7e-6). The test went 19.7 s → 7.0 s; the `rheo-dzog` suite 17.2 s → 9.5 s.
-- **Measured**: sweep **45/0**; suites **100 / 314 / 210**; fixture
+- **Measured**: sweep **45/0**; suites **100 / 315 / 210**; fixture
   parity **0 px**; caustic A/B **319–711 px**; door A/B **921025 px**; swarm
   settled **1.000**, rms **0.0433**, intrusions **0**.
 - **Engine repairs**: the pipeline cache key; the cloth cut rim; the material
@@ -120,26 +122,31 @@ Each principle has a gate. Do them in order; do not skip a gate.
     unfolded frame. A full section round-trip is intentionally not claimed.
   - Fixture parity **0 px**; sweep **44/0**; suites **100 / 312 / 210**.
 - [ ] **P0.3 Pilot wave for matter (started).** The field's phase/`Q`/`∇S`
-  guides matter, not only the two-slit module. One `PilotField` trait now serves
-  the two-slit body, the guided capsule row, and the swarm carrier:
-  `GuidedBody` RK2-advects under `∇S`; `TwoSlitPilot` carries an explicit
-  amplitude to execute the degree-0 law; `SwarmField` implements the same trait
-  and `Swarm::step` calls it.
+  guides matter, not only the two-slit module. One **3D** `PilotField` trait
+  serves the two-slit body, the guided capsule row, the swarm carrier, and the
+  projectile section: `GuidedBody` RK2-advects in 3D; `TwoSlitPilot` and
+  `SwarmField` are 2D carriers embedded as fixed-axis projections;
+  `ProjectileSection` carries a guidance velocity alongside its own velocity.
   - Files: `crates/rheo-dzog/src/pilot.rs` (`PilotField`, `GuidedBody`,
-    `TwoSlitPilot`), `crates/rheo-dzog/src/bohm.rs`
-    (`guidance_scaled`), `crates/dzog-play/src/swarm.rs`,
-    `crates/dzog-play/src/demo3d/mod.rs` (`run_pilot_body`).
+    `TwoSlitPilot`, `guide_projectile`), `crates/rheo-dzog/src/bohm.rs`
+    (`guidance_scaled`), `crates/rheo-dzog/src/projectile.rs` (guidance field),
+    `crates/dzog-play/src/swarm.rs`, `crates/dzog-play/src/demo3d/mod.rs`
+    (`run_pilot_body`).
   - **Measured first gate (2026-12-11): `--pilot-body` PASS.** 240 capsules
     guided from the slits to the screen: guided fringe contrast **1.000** vs
     classical **0.000**; `out/1023_pilot_body.png` (960×540). The guided row is
     visibly bunched; the classical row is uniform.
+  - Projectile gate: `guidance_moves_the_projectile_without_changing_its_own_velocity`
+    — guidance moves y/z by exactly `guidance*dt`, x is unchanged at zero own
+    velocity, and the projectile's own `velocity` is untouched; non-finite
+    guidance is rejected.
   - `--twoslit` guided/classical **1.000/0.071**; `--swarm` settled **1.000**,
     rms **0.0433**, intrusions **0**; the ×2 amplitude path is unchanged
     (`doubling_the_amplitude_leaves_the_guided_path_unchanged`). Sweep **45/0**;
-    suites **100 / 314 / 210**; fixture **0 px**.
-  - Remaining: extend `PilotField` to 3D and guide the engine's bulk, cloth,
-    and projectiles through the same phase; the capsule row is a first matter
-    projection, not the whole matter loop.
+    suites **100 / 315 / 210**; fixture **0 px**.
+  - Remaining: drive the projectile guidance from a scene field, and guide the
+    engine's bulk and cloth through the same phase. The capsule row and
+    projectile are the first matter projections, not the whole matter loop.
 - [ ] **P0.4 Provenance as the enfolded record.** The provenance channel carries
   the whole's history/relations per region/pixel; the observed never upgrades;
   an inference is labelled; a zero-contribution pixel stays `Observed`.
@@ -185,7 +192,7 @@ Each principle has a gate. Do them in order; do not skip a gate.
   after every merge; record **45/0** (includes `--prespace`, `--prespace-outdoor`,
   `--enfold`, `--pilot-body`).
 - [ ] Suites `dzog-play` / `rheo-dzog` / `rheo-dzog-render`; record
-  **100 / 314 / 210**; fixture parity **0 px**. Warm times: **~8 / 9 / 4.6 s**.
+  **100 / 315 / 210**; fixture parity **0 px**. Warm times: **~8 / 9 / 4.6 s**.
   Target a module (e.g. `cargo test --profile fast -p rheo-dzog --lib bohm::`)
   for iteration; keep the full suites for the gate.
 - [ ] Timing probes `--support`, `--debris`, `--material` warm 8 steady-state

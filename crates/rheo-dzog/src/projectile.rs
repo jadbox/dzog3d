@@ -153,6 +153,9 @@ pub struct ProjectileSection {
     pub mode: CoherentMode,
     pub position: [f32; 3],
     pub velocity: [f32; 3],
+    /// The shared phase field's guidance velocity at this position. The
+    /// section's own velocity is its energy; guidance is the field's form.
+    pub guidance: [f32; 3],
     /// Slab thickness of the 2D axial mode in world units.
     pub thickness: f32,
     /// Transverse cross-section in world units: the contact and presentation
@@ -185,6 +188,7 @@ impl ProjectileSection {
             mode,
             position,
             velocity: [velocity, 0.0, 0.0],
+            guidance: [0.0; 3],
             thickness,
             cross_section: 0.0,
             length_scale,
@@ -199,6 +203,16 @@ impl ProjectileSection {
         // may state its transverse shape independently of its mass.
         section.cross_section = section.rigid_radius();
         section
+    }
+
+    /// Attach the shared phase field's guidance velocity. A non-finite field
+    /// is rejected; the projectile never silently invents a direction.
+    pub fn set_guidance(&mut self, guidance: [f32; 3]) -> Result<(), String> {
+        if !guidance.iter().all(|value| value.is_finite()) {
+            return Err("projectile guidance must be finite".into());
+        }
+        self.guidance = guidance;
+        Ok(())
     }
 
     /// State the section's transverse cross-section (contact and
@@ -252,7 +266,9 @@ impl ProjectileSection {
         if self.embedded {
             return Ok(());
         }
-        self.position[0] += self.velocity[0] * clock_dt;
+        for axis in 0..3 {
+            self.position[axis] += (self.velocity[axis] + self.guidance[axis]) * clock_dt;
+        }
         let cell = [
             ((self.position[0] - support.origin[0]) / support.cell).floor() as i32,
             ((self.position[1] - support.origin[1]) / support.cell).floor() as i32,
@@ -419,6 +435,48 @@ mod tests {
             restitution: 0.2,
             ..MaterialSection::default()
         }
+    }
+
+    #[test]
+    fn guidance_moves_the_projectile_without_changing_its_own_velocity() {
+        let mode = CoherentMode::relaxed(
+            [16, 16, 1],
+            [0.1, 0.1, 0.1],
+            1.0e-3,
+            1.0,
+            1.0,
+            [0.8, 0.8, 0.0],
+            0.2,
+            0.5,
+            0.2,
+            200,
+        )
+        .unwrap();
+        let mut section = ProjectileSection::new(
+            MaterialSection::default(),
+            mode,
+            [0.2, 0.2, 0.2],
+            0.0,
+            0.01,
+            ContactTarget {
+                mass: 1.0,
+                position: [1.0e6, 0.0, 0.0],
+                velocity: [0.0; 3],
+                material: MaterialSection::default(),
+            },
+        );
+        section.set_guidance([0.0, 0.5, 0.25]).unwrap();
+        let support = crate::projection::FieldSupport::new([8, 8, 8], [0.0; 3], 1.0).unwrap();
+        let before = section.position;
+        section.step(0.1, &support).unwrap();
+        assert!((section.position[0] - before[0]).abs() < 1.0e-6);
+        assert!((section.position[1] - before[1] - 0.05).abs() < 1.0e-6);
+        assert!((section.position[2] - before[2] - 0.025).abs() < 1.0e-6);
+        assert_eq!(
+            section.velocity, [0.0; 3],
+            "guidance is not the body's velocity"
+        );
+        assert!(section.set_guidance([f32::NAN, 0.0, 0.0]).is_err());
     }
 
     #[test]

@@ -2627,9 +2627,9 @@ fn run_pilot_body() -> Result<(), String> {
     let mut classical = Vec::with_capacity(n);
     for i in 0..n {
         let y0 = -5.4 + 10.8 * (i as f32 + 0.5) / n as f32;
-        let mut body = GuidedBody::new([0.3, y0]);
+        let mut body = GuidedBody::new([0.0, y0, 0.3]);
         body.advect_to(&field, 14.0, 0.02, 4000);
-        agents.push([body.position[1], body.position[0]]);
+        agents.push([body.position[1], body.position[2]]);
         classical.push(y0);
     }
     let guided: Vec<f32> = agents.iter().map(|agent| agent[0]).collect();

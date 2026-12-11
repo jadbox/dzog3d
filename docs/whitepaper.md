@@ -1512,9 +1512,9 @@ structural frame and `enfold` returns the record. The record is stamped by the
 demo's `SimClock` (`prepare_at`: step **240**, dt **1/120**) and carries
 per-region provenance: resident pages are observed, stale pages are labelled
 stale, unknown pages are an absence. The remaining gap is the *movement*: one
-`PilotField` law now guides the two-slit body, the capsule row, and the swarm,
-but the engine's 3D bulk, cloth, and projectiles still carry their own solvers;
-the provenance channel is not yet the full enfolded history.
+3D `PilotField` law now guides the two-slit body, the capsule row, the swarm,
+and the projectile section, but the engine's bulk and cloth still carry their
+own solvers; the provenance channel is not yet the full enfolded history.
 
 **The five elevation principles.**
 
@@ -1535,14 +1535,16 @@ the provenance channel is not yet the full enfolded history.
    matter as well as light: bodies, capsules, cloth and beables ride the phase
    gradient; the field carries form only, and the bodies book their own power.
    The `Madelung`/GPE/`bohm.rs` law is the engine's guidance, not a probe beside
-   it. **First increment:** one `PilotField` trait exposes `∇S`; `GuidedBody`
-   RK2-advects under it, `TwoSlitPilot` executes the degree-0 amplitude law,
-   and `SwarmField` implements the same trait. The two-slit body row, the
-   guided capsule row, and the swarm carrier are therefore the same law at
-   different scales. `--pilot-body` measures 240 capsules guided to the screen:
-   fringe contrast **1.000** vs classical **0.000**. The remaining matter
-   loop is 3D: bulk, cloth, and projectiles still carry their own solvers and
-   are not yet advected through the field's phase.
+   it. **First increment:** one **3D** `PilotField` trait exposes `∇S`;
+   `GuidedBody` RK2-advects in 3D, `TwoSlitPilot` executes the degree-0
+   amplitude law, and `SwarmField` implements the same trait. The two 2D
+   carriers are fixed-axis projections of the one 3D field, not a second body
+   type. `ProjectileSection` carries a guidance velocity alongside its own
+   velocity, so a projectile's energy remains its own while the field supplies
+   direction. `--pilot-body` measures 240 capsules guided to the screen: fringe
+   contrast **1.000** vs classical **0.000**. The remaining matter loop is the
+   engine's bulk and cloth, which still carry their own solvers, and driving the
+   projectile guidance from a scene field.
 4. **Provenance as the enfolded record.** The provenance channel carries the
    whole's history and relations per region/pixel. The render is the unfolding;
    "observed never upgrades" is the implicate's discipline. A zero-contribution
@@ -1583,7 +1585,8 @@ observed/stale/absent 4/4/0); an absent clock or section stays a labelled
 The two-slit guided/classical contrast (**1.000/0.071**), the ×2 amplitude
 invariance (no path change), and a body guided by `∇S` under the same law
 (`--pilot-body`: 240 capsules, guided **1.000** vs classical **0.000**;
-`--swarm`: settled **1.000**, rms **0.0433**, intrusions **0**). (4)
+`--swarm`: settled **1.000**, rms **0.0433**, intrusions **0**; projectile
+guidance moves exactly `guidance*dt` while its own velocity is untouched). (4)
 Zero-contribution frames stay `Observed`; the mismatch is 0. (5) The contact
 algebra's relations are the same at every scale; a local edit that breaks the
 whole is rejected.

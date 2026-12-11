@@ -116,9 +116,10 @@ impl SwarmField {
 }
 
 impl PilotField for SwarmField {
-    fn guidance(&self, position: [f32; 2]) -> [f32; 2] {
-        let gradient = self.gradient(position);
-        [-gradient[0], -gradient[1]]
+    fn guidance(&self, position: [f32; 3]) -> [f32; 3] {
+        // The carrier lives on the x/z plane; y is the invariant normal.
+        let gradient = self.gradient([position[0], position[2]]);
+        [-gradient[0], 0.0, -gradient[1]]
     }
 }
 
@@ -187,10 +188,11 @@ impl Swarm {
     pub fn step(&mut self) {
         for agent in &mut self.agents {
             // The same PilotField guidance the body and two-slit paths use;
-            // the carrier is a phase field, α is its descent step.
-            let v = self.field.guidance(*agent);
+            // the carrier is a phase field, α is its descent step. y is the
+            // invariant normal of the 2D carrier plane.
+            let v = self.field.guidance([agent[0], 0.0, agent[1]]);
             agent[0] += self.alpha * v[0];
-            agent[1] += self.alpha * v[1];
+            agent[1] += self.alpha * v[2];
             agent[0] = agent[0].clamp(0.0, self.field.extent[0]);
             agent[1] = agent[1].clamp(0.0, self.field.extent[1]);
         }
