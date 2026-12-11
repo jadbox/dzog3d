@@ -1698,6 +1698,16 @@ a quantum phase; it is the wrong field for active information. The next cut
 moves 1039's visual grammar to the two-slit pilot-wave chamber, where the
 one-slit/two-slit form changes the field and the guided paths globally.
 
+The two-slit chamber demo starts at `./twodemo.sh`
+(`scripts/twoslit_dust_demo.py`): a side-view chamber, a continuous 3D dust
+density built from the Bohmian paths, ray-marched with a slab profile, and a
+screen carrying the two-slit intensity fringes. `out/1042_twoslit_dust.mp4` is
+12 s, 1280x720, no text. This is a Python volumetric prototype, not the engine
+density march: in volumetric mode the renderer's density pass replaces the
+scene with its own carrier, so it cannot composite dust over room geometry.
+That is a measured design constraint for the engine port, not a permanent
+limitation of the field.
+
 ---
 
 ## 4. Carmack × Hiley Critique: Hard Objections & Engineering Resolutions
