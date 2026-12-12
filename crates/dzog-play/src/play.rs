@@ -192,6 +192,14 @@ impl ClothSpec {
                 scale: 12.0,
                 anisotropy: 0.7,
             },
+            stiffness: 30.0,
+            damage: rheo_dzog::material::MaterialDamage {
+                shear: 10.0,
+                yield_strain: 0.004,
+                hardening: 0.0,
+                fracture_energy: 0.08,
+                ..Default::default()
+            },
             ..Default::default()
         };
         let extent = [self.max[0] - self.min[0], self.max[1] - self.min[1]];
@@ -226,7 +234,8 @@ fn cloth_mesh(
     material_index: usize,
     albedo: [f32; 3],
 ) -> (Vec<rheo_dzog_render::room::ObservedTriangle>, [f32; 3], [f32; 3]) {
-    let faces = shell.surface_tris();
+    let mut faces = shell.surface_tris();
+    faces.extend(shell.fragment_tris());
     let mut triangles = Vec::with_capacity(faces.len());
     let mut min = [f32::INFINITY; 3];
     let mut max = [f32::NEG_INFINITY; 3];

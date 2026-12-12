@@ -188,34 +188,36 @@ the mesh over scene panels.
   radiance by the material's own form (`1 + 0.16 * strain * form`), alongside
   the emissive band. `out/1066_one_wave_strain.mp4`; amplitude A/B re-run
   after the shader change: **120/120 pixel-identical, max 0.0**.
-- [~] Material projections: **water, cloth, wood, dust, swarm and an analytic
-  glass caustic are real projections now.** Water: transmissive orb through
-  the glass path (reflection/refraction + pulse normal). Cloth: `Shell::slab`
-  10x12 dynamic mesh, top row clamped, stepped under gravity; pulse strain
-  deforms it. Wood: segmented beam on two stone supports, bent by the same
-  strain. Dust: `pulse_air` integrates the pulse band along primary/sky rays,
-  modulated by procedural motes. Swarm: 48 tiny emissive capsules on the
-  pulse's nodal ring. Glass/caustic: `pulse_caustic` draws a ring on horizontal
-  surfaces under any transmissive sphere, radius from the sphere boundary and
-  intensity from the pulse band at the lens. All read one `pulse_response`;
-  amplitude A/B **120/120 pixel-identical**. Latest final:
-  `out/1094_one_wave_caustic.mp4` (35 s, 720p, 24 fps, AV1/AAC). The caustic
-  is an analytic ring, not a traced `RefractiveChart`; the cloth is not a full
-  silk tear model and the wood is a beam not a splintering section.
-- [x] Final `out/1094_one_wave_caustic.mp4`: **35.0 s**, 720p, 24 fps,
+- [~] Material projections: **water, silk tear, wood, dust, swarm and an
+  analytic glass caustic are real projections now.** Water: transmissive orb
+  through the glass path (reflection/refraction + pulse normal). Silk:
+  `Shell::slab` 10x12 dynamic mesh, top row clamped, stepped under gravity;
+  pulse strain drives the Shell damage law and failed links publish intact +
+  fragment triangles as the dynamic mesh, so the sheet visibly tears. Wood:
+  segmented beam on two stone supports, bent by the same strain. Dust:
+  `pulse_air` integrates the pulse band along primary/sky rays, modulated by
+  procedural motes. Swarm: 48 tiny emissive capsules on the pulse's nodal ring.
+  Glass/caustic: `pulse_caustic` draws a ring on horizontal surfaces under any
+  transmissive sphere, radius from the sphere boundary and intensity from the
+  pulse band at the lens. All read one `pulse_response`; amplitude A/B
+  **120/120 pixel-identical** (silk tear A/B **240/240**). Latest final:
+  `out/1095_one_wave_silk.mp4` (35 s, 720p, 24 fps, AV1/AAC). The caustic is
+  an analytic ring, not a traced `RefractiveChart`; the wood is a beam not a
+  splintering section.
+- [x] Final `out/1095_one_wave_silk.mp4`: **35.0 s**, 720p, 24 fps,
   AV1/AAC, no text. Built from `out/1087_one_wave_swarm.rheob` — Rust scene,
-  HOLN pack, water orb, dynamic cloth shell, wood beam, volumetric dust,
-  swarm ring, analytic caustic and pulse. 840-frame cloth → gate → orbit →
-  pull-back. Amplitude A/B on the matter scene (1087 vs 1089):
-  **120/120 pixel-identical, max 0.0**.
-  `out/1093_one_wave_swarm.mp4` is the pre-caustic cut;
-  `out/1092_one_wave_air.mp4` the pre-swarm cut;
-  `out/1091_one_wave_matter.mp4` the pre-dust cut;
+  HOLN pack, water orb, silk tear, wood beam, volumetric dust, swarm ring,
+  analytic caustic and pulse. 840-frame silk → gate → orbit → pull-back.
+  Amplitude A/B on the matter scene (1087 vs 1089): **120/120
+  pixel-identical**; silk tear A/B **240/240**, max 0.0.
+  `out/1094_one_wave_caustic.mp4` is the pre-tear cut;
+  `out/1093_one_wave_swarm.mp4` pre-caustic;
+  `out/1092_one_wave_air.mp4` pre-swarm;
   `out/1090_one_wave_cloth.mp4` cloth+water;
   `out/1088_one_wave_water.mp4` water-only;
-  `out/1084_one_wave_rust.mp4` the pre-water Rust cut;
-  `out/1080_one_wave_final.mp4` the Python-scene comparison.
-  Cloth tear and wood splintering remain open.
+  `out/1084_one_wave_rust.mp4` pre-water;
+  `out/1080_one_wave_final.mp4` Python-scene comparison.
+  Wood splintering remains open.
 
 ## Maintenance
 

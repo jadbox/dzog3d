@@ -4629,3 +4629,13 @@ projection of the one sample, not a traced `RefractiveChart`; a full chart
 remains the physically complete path. The caustic amplitude A/B is
 **120/120 pixel-identical**; `out/1094_one_wave_caustic.mp4` is the 35 s cut
 with all projections. Cloth tear and wood splintering remain open.
+
+**Silk tear (2026-12-12).** The cloth is now a damage-bearing Shell section. Its
+material has a low yield strain and fracture energy, so the pulse strain drives
+the Shell's own `UniaxialState` links to failure. Failed links split the
+connectivity; the dynamic mesh publishes both the intact surface and the free
+fragment triangles, so the sheet visibly tears and sheds shards. The tear is
+driven by the same `pulse_response` strain as the water, wood, dust, swarm and
+caustic; no per-material timer and no scripted tear frame. Silk tear amplitude
+A/B is **240/240 pixel-identical**; `out/1095_one_wave_silk.mp4` is the 35 s
+cut. A full anisotropic silk/sheen model and wood splintering remain open.
