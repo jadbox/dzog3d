@@ -1716,6 +1716,17 @@ renderer's density pass replaces the scene with its own carrier, so it cannot
 composite over room geometry. That is a measured design constraint for the
 engine port, not a permanent limitation of the field.
 
+The room's whole-field version is `out/1046_implicate_ambient.mp4` (30 s):
+1039 with a 10% ambient whole-room base. The room is present before the pulse,
+the wave unfolds it, and the return leaves the whole. This is the book's
+light-field analogy: the order of the whole room is enfolded in each region,
+and the pulse is the explication. The two-scale cut
+`out/1045_implicate_two_scale.mp4` (36 s) joins the ambient room intro, the
+two-slit toggle, and the room return. The room carries the whole-field
+unfoldment; the chamber carries the form and the which-path measurement. The
+implicate order itself remains inferred; these are lawful visualizations, not
+a quantum simulation.
+
 ---
 
 ## 4. Carmack × Hiley Critique: Hard Objections & Engineering Resolutions

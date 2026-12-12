@@ -323,6 +323,16 @@ Each principle has a gate. Do them in order; do not skip a gate.
     for comparison. The medium is a real 3D volumetric field (ray-marched
     slab); the engine density pass still cannot composite over room geometry,
     so the prototype is Python.
+  - **Whole-field room:** `out/1046_implicate_ambient.mp4` (**30 s**) is 1039
+    with a 10% ambient whole-room base. The room is present as a whole before
+    the pulse; the wave unfolds it; the return leaves the whole. This is the
+    book's light-field analogy made visible: the order of the whole room is
+    enfolded in each region, and the pulse explicates it.
+  - **Two-scale cut:** `out/1045_implicate_two_scale.mp4` (**36 s**) joins the
+    ambient room intro, the `1044` two-slit toggle, and the room return. The
+    room carries the whole-field unfoldment; the chamber carries the form and
+    the which-path measurement. `scripts/implicate_two_scale_cut.py` rebuilds
+    it.
 
 ## P2 — Maintenance
 
