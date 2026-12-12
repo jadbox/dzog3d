@@ -134,6 +134,18 @@ fn main() -> Result<(), String> {
         "absorption": [0.35, 0.15, 0.08],
     }]);
     scene["panels"] = json!(panels);
+    // A dynamic silk lattice on the garden side of the gate. The player reads
+    // this record and sets the frame's dynamic capsule section; the threads
+    // are displaced by the same pulse strain, not by a static panel.
+    scene["cloth"] = json!({
+        "min": [-3.60, params.floor + 0.25, -14.85],
+        "max": [-2.60, params.floor + 2.60, -14.85],
+        "columns": 10,
+        "rows": 12,
+        "radius": 0.012,
+        "color": [0.72, 0.67, 0.58],
+        "amplitude": 0.65,
+    });
     let options = scene["options"].as_object_mut().ok_or("template has no options")?;
     for (key, value) in [
         ("scene_base", json!(true)),

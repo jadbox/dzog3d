@@ -4575,3 +4575,16 @@ lighting the orb and the reflection changing; the amplitude A/B is
 **120/120 pixel-identical**. `out/1088_one_wave_water.mp4` is the 35 s
 courtyard cut. A pool needs a level material table or a dedicated water
 section; the orb is a real boundary, not a flat painted panel.
+
+**Cloth shell (2026-12-12).** Silk is a dynamic shell, not a panel. The player
+reads a cloth record from the scene, builds a `Shell::slab` grid (10x12,
+clamped top row) at the gate, and steps it under gravity with the one
+`Shell::step_in_field` solver. The pulse strain at each vertex displaces the
+sheet; the solver resolves the links, so the sheet billows and creases instead
+of translating. The intact surface is published as the frame's dynamic mesh
+(`ObservedTriangle` per face, one synthetic weave material), not a static
+panel. The same pulse sample drives the water orb and the cloth; the amplitude
+A/B is **120/120 pixel-identical**. `out/1090_one_wave_cloth.mp4` is the 35 s
+cut: cloth at the gate, then the court orbit with the water orb. The cloth is
+a first dynamic shell; a full silk tear/sheen model, glass/caustic, wood, swarm
+and dust remain open.

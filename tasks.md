@@ -188,24 +188,26 @@ the mesh over scene panels.
   radiance by the material's own form (`1 + 0.16 * strain * form`), alongside
   the emissive band. `out/1066_one_wave_strain.mp4`; amplitude A/B re-run
   after the shader change: **120/120 pixel-identical, max 0.0**.
-- [~] Material projections: cloth/silk, glass/caustic, wood, water, swarm,
-  dust. **Water is now a real boundary:** a transmissive orb on a stone
-  pedestal in the Rust courtyard, rendered through the glass path with
-  reflection/refraction, and its normal is bent by the same `pulse_response`
-  strain. The close-up shows the front lighting the orb and the reflection
-  changing; amplitude A/B **120/120 pixel-identical**. The updated final is
-  `out/1088_one_wave_water.mp4` (35 s, 720p, 24 fps, AV1/AAC). The flat water
-  panel path did not reach the panel material (`hit.synth` invalid for the
-  static level panel) and was removed; a real pool needs the level material
-  table or a dedicated water section. Cloth/silk, glass/caustic, wood, swarm
-  and dust remain open; static cloth and capsule dust stay rejected.
-- [x] Final `out/1088_one_wave_water.mp4`: **35.0 s**, 720p, 24 fps, AV1/AAC,
-  no text. Built from `out/1087_one_wave_water_orb.rheob` — the Rust-generated
-  visible scene, the HOLN pack, the water orb and the pulse. 840-frame gate →
-  orbit → pull-back. Amplitude A/B on the water scene (1087 vs 1089):
-  **120/120 pixel-identical, max 0.0**. `out/1084_one_wave_rust.mp4` is the
-  pre-water Rust cut; `out/1080_one_wave_final.mp4` is the Python-scene
-  comparison. Cloth/glass/wood/swarm/dust remain open.
+- [~] Material projections: **water and cloth are real boundaries now.**
+  Water: a transmissive orb on a stone pedestal through the glass path
+  (reflection/refraction + pulse normal). Cloth: a `Shell::slab` 10x12 dynamic
+  mesh, top row clamped, stepped under gravity; the pulse strain displaces its
+  vertices and the mesh deforms/creases. Both read the same `pulse_response`;
+  amplitude A/B **120/120 pixel-identical**. Latest final:
+  `out/1090_one_wave_cloth.mp4` (35 s, 720p, 24 fps, AV1/AAC). The flat water
+  panel path and the capsule thread lattice are rejected; a real pool still
+  needs the level material table or a dedicated water section. Glass/caustic,
+  wood, swarm and dust remain open; the cloth is a first dynamic shell, not a
+  full silk tear model.
+- [x] Final `out/1090_one_wave_cloth.mp4`: **35.0 s**, 720p, 24 fps, AV1/AAC,
+  no text. Built from `out/1087_one_wave_cloth.rheob` — the Rust-generated
+  visible scene, the HOLN pack, the water orb, the dynamic cloth shell and the
+  pulse. 840-frame cloth → gate → orbit → pull-back. Amplitude A/B on the
+  cloth scene (1087 vs 1089): **120/120 pixel-identical, max 0.0**.
+  `out/1088_one_wave_water.mp4` is the water-only cut;
+  `out/1084_one_wave_rust.mp4` the pre-water Rust cut;
+  `out/1080_one_wave_final.mp4` the Python-scene comparison. Glass/caustic,
+  wood, swarm and dust remain open.
 
 ## Maintenance
 

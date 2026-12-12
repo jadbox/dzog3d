@@ -163,6 +163,143 @@ impl PulseSpec {
     }
 }
 
+/// A dynamic silk lattice: vertical and horizontal capsules whose control
+/// points are displaced by the same `PulseSample` strain. This is geometry,
+/// not a static panel; the renderer's dynamic capsule section carries it.
+#[derive(Clone, Copy, Debug)]
+pub struct ClothSpec {
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+    pub columns: u32,
+    pub rows: u32,
+    pub radius: f32,
+    pub color: [f32; 3],
+    pub amplitude: f32,
+}
+
+impl ClothSpec {
+    fn shell(&self) -> rheo_dzog::shell::Shell {
+        let material = rheo_dzog::material::MaterialSection {
+            albedo: self.color,
+            roughness: 0.60,
+            accent: [0.45, 0.40, 0.33],
+            form: rheo_dzog::material::MaterialForm {
+                kind: rheo_dzog::material::MaterialForm::WEAVE,
+                depth: 0.020,
+                scale: 12.0,
+                anisotropy: 0.7,
+            },
+            ..Default::default()
+        };
+        let extent = [self.max[0] - self.min[0], self.max[1] - self.min[1]];
+        let mut shell = rheo_dzog::shell::Shell::slab(
+            material,
+            [self.columns as usize, self.rows as usize],
+            extent,
+            0.01,
+        );
+        for (index, point) in shell.positions.iter_mut().enumerate() {
+            let column = index % self.columns as usize;
+            let row = index / self.columns as usize;
+            point[0] = self.min[0] + column as f32 * extent[0] / (self.columns - 1).max(1) as f32;
+            point[1] = self.min[1] + row as f32 * extent[1] / (self.rows - 1).max(1) as f32;
+            point[2] = self.min[2];
+        }
+        shell.rest = shell.positions.clone();
+        shell.previous = shell.positions.clone();
+        for row in 0..self.rows as usize {
+            if row + 1 == self.rows as usize {
+                for column in 0..self.columns as usize {
+                    shell.clamped[row * self.columns as usize + column] = true;
+                }
+            }
+        }
+        shell
+    }
+}
+
+fn cloth_mesh(
+    shell: &rheo_dzog::shell::Shell,
+    material_index: usize,
+    albedo: [f32; 3],
+) -> (Vec<rheo_dzog_render::room::ObservedTriangle>, [f32; 3], [f32; 3]) {
+    let faces = shell.surface_tris();
+    let mut triangles = Vec::with_capacity(faces.len());
+    let mut min = [f32::INFINITY; 3];
+    let mut max = [f32::NEG_INFINITY; 3];
+    for [a, b, c] in faces {
+        for point in [a, b, c] {
+            for axis in 0..3 {
+                min[axis] = min[axis].min(point[axis]);
+                max[axis] = max[axis].max(point[axis]);
+            }
+        }
+        let e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        let n = [
+            e1[1] * e2[2] - e1[2] * e2[1],
+            e1[2] * e2[0] - e1[0] * e2[2],
+            e1[0] * e2[1] - e1[1] * e2[0],
+        ];
+        let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1.0e-9);
+        triangles.push(rheo_dzog_render::room::ObservedTriangle {
+            p0: [a[0], a[1], a[2], 0.0],
+            p1: [b[0], b[1], b[2], 0.0],
+            p2: [c[0], c[1], c[2], -1.0],
+            normal: [
+                n[0] / length,
+                n[1] / length,
+                n[2] / length,
+                -2.0 - material_index as f32,
+            ],
+            albedo: [albedo[0], albedo[1], albedo[2], 0.0],
+            uv0: [0.0, 0.0, a[0], a[1]],
+            uv1: [0.0, 0.0, b[0], b[1]],
+            uv2: [0.0, 0.0, c[0], c[1]],
+            corner_normals: [[0.0; 4]; 3],
+        });
+    }
+    (triangles, min, max)
+}
+
+#[derive(Deserialize)]
+struct ClothJson {
+    min: [f32; 3],
+    max: [f32; 3],
+    #[serde(default = "cloth_columns")]
+    columns: u32,
+    #[serde(default = "cloth_rows")]
+    rows: u32,
+    #[serde(default = "cloth_radius")]
+    radius: f32,
+    #[serde(default = "cloth_color")]
+    color: [f32; 3],
+    #[serde(default = "cloth_amplitude")]
+    amplitude: f32,
+}
+
+fn cloth_columns() -> u32 { 12 }
+fn cloth_rows() -> u32 { 10 }
+fn cloth_radius() -> f32 { 0.012 }
+fn cloth_color() -> [f32; 3] { [0.62, 0.57, 0.49] }
+fn cloth_amplitude() -> f32 { 0.18 }
+
+fn load_cloth_spec(path: &Path) -> Option<ClothSpec> {
+    let bytes = std::fs::read(path).ok()?;
+    let section = read_section(&bytes, "scene").ok()?;
+    let json: serde_json::Value = serde_json::from_slice(&section).ok()?;
+    let cloth: ClothJson = serde_json::from_value(json.get("cloth")?.clone()).ok()?;
+    Some(ClothSpec {
+        min: cloth.min,
+        max: cloth.max,
+        columns: cloth.columns,
+        rows: cloth.rows,
+        radius: cloth.radius,
+        color: cloth.color,
+        amplitude: cloth.amplitude,
+    })
+}
+
 impl Default for PlayOptions {
     fn default() -> Self {
         Self {
@@ -8101,6 +8238,7 @@ fn apply_holon_support(
 fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> Result<(), String> {
     let scene_base = authored.options.scene_base;
     let pulse_spec = load_pulse_spec(&options.bundle);
+    let cloth_spec = load_cloth_spec(&options.bundle);
     let startup = std::time::Instant::now();
     let timing = std::env::var("RHEO_STARTUP_TIMING").is_ok();
     let style = load_style(&options.bundle)?;
@@ -8848,6 +8986,21 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         24,
         GI_DIMS,
     )?;
+    let cloth_material = cloth_spec.as_ref().map(|cloth| {
+        let material = rheo_dzog::material::MaterialSection {
+            albedo: cloth.color,
+            roughness: 0.9,
+            form: rheo_dzog::material::MaterialForm {
+                kind: rheo_dzog::material::MaterialForm::WEAVE,
+                depth: 0.008,
+                scale: 8.0,
+                anisotropy: 0.5,
+            },
+            ..Default::default()
+        };
+        complex.push_synthetic_material(rheo_dzog_render::level::SyntheticMaterial::from_section(&material))
+    });
+    let mut cloth_shell = cloth_spec.as_ref().map(|cloth| cloth.shell());
     let base_yaw = authored.camera.yaw;
     let still_pose = options.pose.as_ref().map(|path| {
         let text = std::fs::read_to_string(path).expect("pose json");
@@ -9450,6 +9603,35 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 scene.camera.position,
             );
             complex.set_dynamic(&mut level_frame, &faced);
+        }
+        if let (Some(shell), Some(index), Some(cloth)) =
+            (cloth_shell.as_mut(), cloth_material, cloth_spec.as_ref())
+        {
+            let time = frame.saturating_sub(warmup) as f32 / options.fps.max(1.0);
+            let dt = 1.0 / options.fps.max(1.0);
+            if let Some(p) = pulse_spec.as_ref() {
+                let field = rheo_dzog::FieldPulse::new(p.origin, p.speed, p.width).with_form(p.form);
+                let local = (time - p.start).max(0.0);
+                for (point, previous) in shell.positions.iter_mut().zip(shell.previous.iter_mut()) {
+                    let strain = field.sample(*point, local).strain;
+                    let ripple = (point[0] * 4.0 + point[1] * 3.0 + time * 2.0).sin();
+                    let offset = cloth.amplitude * (strain + 0.18 * ripple);
+                    point[2] += offset;
+                    previous[2] += offset;
+                }
+            }
+            shell.step_in_field(
+                1.0 / options.fps.max(1.0),
+                [0.0, -9.81, 0.0],
+                &rheo_dzog::flow::VelocityField::default(),
+                None,
+            );
+            let (triangles, min, max) = cloth_mesh(shell, index, cloth.color);
+            if !triangles.is_empty() {
+                level_frame
+                    .field
+                    .set_dynamic_mesh(triangles, min, max, shell.content_generation())?;
+            }
         }
         let observed = match &mesh_geometry {
             Some(mesh) => clone_mesh_geometry(mesh),
