@@ -312,16 +312,17 @@ Each principle has a gate. Do them in order; do not skip a gate.
     book's actual active-information experiment. The A/B is one slit vs two:
     the phase field and the guided paths change globally, and the fringes
     appear/disappear.
-  - **Demo sharpened:** `./twodemo.sh` runs the two-slit chamber with a smooth
-    volumetric field medium. The medium is the two-slit wave intensity, so the
-    chamber shows smooth interference bands instead of a trajectory plaid. A
-    thick slit wall on the left has two clear apertures; the screen on the
-    right carries the warm intensity fringes. `out/1042_twoslit_dust.mp4` is
-    12 s, 1280x720, no text. `./twodemo.sh --one-slit` renders
-    `out/1043_twoslit_one_slit.mp4`: a single broad screen lobe, no fringes.
-    The A/B is the form's effect, visible without labels. The medium is a real
-    3D volumetric field (ray-marched slab); the engine density pass still
-    cannot composite over room geometry, so the prototype is Python.
+  - **Demo combined:** `./twodemo.sh` renders
+    `out/1044_twoslit_toggle.mp4` (**18 s**): two slits → one slit → two slits
+    with a which-path detector. The wall aperture closes/opens correctly in
+    each state; the one-slit wall really has one aperture. The detector rings
+    appear at both slits; the screen goes from fringes to a single lobe to an
+    incoherent, particle-like distribution with individual gold tracks through
+    one slit or the other. The smooth wave-intensity medium and warm screen
+    keep the field legible. The earlier `1042`/`1043` single-state cuts remain
+    for comparison. The medium is a real 3D volumetric field (ray-marched
+    slab); the engine density pass still cannot composite over room geometry,
+    so the prototype is Python.
 
 ## P2 — Maintenance
 

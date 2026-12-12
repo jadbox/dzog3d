@@ -1702,11 +1702,15 @@ The two-slit chamber demo starts at `./twodemo.sh`
 (`scripts/twoslit_dust_demo.py`): a side-view chamber, a continuous 3D medium
 whose density is the two-slit wave intensity, ray-marched with a slab profile,
 and a screen carrying the same intensity as warm fringes.
-`out/1042_twoslit_dust.mp4` is 12 s, 1280x720, no text. The medium is smooth
-interference bands, not a trajectory plaid; the thick slit wall and the screen
-make the experiment legible. `./twodemo.sh --one-slit` renders
-`out/1043_twoslit_one_slit.mp4`: one slit, one broad screen lobe, no fringes.
-The pair is the form's effect visible without labels. This is a Python
+`out/1044_twoslit_toggle.mp4` is 18 s, 1280x720, no text. The medium is
+smooth interference bands, not a trajectory plaid; the thick slit wall and the
+screen make the experiment legible. The timeline toggles two slits → one slit
+→ two slits with a which-path detector. The one-slit wall really has one
+aperture. In the which-path state the detector rings appear, the coherent
+cross term is removed, and individual gold tracks pass through one slit or the
+other; the screen loses its fringes. That is the form's effect visible without
+labels, and the measurement case is explicit. The earlier `1042`/`1043`
+single-state cuts remain for comparison. This is a Python
 volumetric prototype, not the engine density march: in volumetric mode the
 renderer's density pass replaces the scene with its own carrier, so it cannot
 composite over room geometry. That is a measured design constraint for the
