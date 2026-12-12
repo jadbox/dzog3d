@@ -158,6 +158,7 @@ impl PulseSpec {
             width: self.width,
             intensity: self.intensity,
             color: self.color,
+            form: self.form,
         })
     }
 }

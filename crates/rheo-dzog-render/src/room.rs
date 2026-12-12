@@ -2119,6 +2119,9 @@ pub struct PulseFrame {
     pub width: f32,
     pub intensity: f32,
     pub color: [f32; 3],
+    /// Dimensionless material form; scales the strain projection, never the
+    /// arrival or the front.
+    pub form: f32,
 }
 
 /// The plane an axis-aligned aperture lies on.
@@ -14011,7 +14014,7 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                 );
                 write_vec4(
                     &mut bytes[928..944],
-                    [pulse.color[0], pulse.color[1], pulse.color[2], 1.0],
+                    [pulse.color[0], pulse.color[1], pulse.color[2], pulse.form],
                 );
             }
             None => {

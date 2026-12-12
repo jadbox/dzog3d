@@ -177,8 +177,14 @@ the mesh over scene panels.
 - [x] **Emissive front projection:** renderer pulse uniform + WGSL shell on
   every surface; `out/1058_one_wave_front.mp4` (10 s, 720p, orbit) shows the
   front crossing tree, hedge, floor, and pavilion edge from one clock.
-- [~] Material projections: cloth/silk, glass/caustic, wood, water, swarm,
-  dust. Only the shared emissive front and light term are wired.
+- [x] **Strain projection:** the signed front derivative scales boundary
+  radiance by the material's own form (`1 + 0.16 * strain * form`), alongside
+  the emissive band. `out/1066_one_wave_strain.mp4`; amplitude A/B re-run
+  after the shader change: **120/120 pixel-identical, max 0.0**.
+- [ ] Material projections: cloth/silk, glass/caustic, wood, water, swarm,
+  dust. Capsule dust props were rejected: they read as floating rocks and
+  cost 6 min for 240 frames at 720p; dust must be volumetric/shader-level, not
+  a capsule prop.
 - [ ] Final `out/1050_one_wave.mp4` in the courtyard; separate artifact; do not
   block P0–P5 on it.
 

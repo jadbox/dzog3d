@@ -63,14 +63,18 @@ struct Camera {
 /// One field excitation: the emissive front every projection reads. The radius
 /// is computed on the one clock by the player; the shader only measures the
 /// distance to that front. `pulse.rs` is the canonical sample law.
-fn pulse_emission(p: vec3<f32>) -> vec3<f32> {
+fn pulse_response(p: vec3<f32>) -> vec4<f32> {
     if (camera.pulse_params.z < 0.5) {
-        return vec3<f32>(0.0);
+        return vec4<f32>(0.0);
     }
     let distance = length(p - camera.pulse.xyz);
     let phase = (distance - camera.pulse.w) / max(camera.pulse_params.x, 1.0e-3);
     let band = exp(-phase * phase);
-    return camera.pulse_color.rgb * (band * camera.pulse_params.y);
+    // The strain is the front's derivative: a crest ahead of the arrival and
+    // a trough behind it. It is one sample, shared by every material; the
+    // material's own form scales the response.
+    let strain = sin(phase * 6.2831853) * exp(-phase * phase * 0.5);
+    return vec4<f32>(band, strain, phase, camera.pulse_color.a);
 }
 
 /// Rotor sandwich on a Euclidean vector from the uploaded blades:
@@ -5506,7 +5510,9 @@ fn resolve_shade_out(
     // observed base. The same band reads on wood, cloth, glass, water and dust
     // because it is one relation, not a per-material timer.
     if (hit.valid) {
-        full += pulse_emission(hit.p);
+        let pulse = pulse_response(hit.p);
+        full += camera.pulse_color.rgb * (pulse.x * camera.pulse_params.y);
+        full *= 1.0 + 0.16 * pulse.y * pulse.w;
     }
     let color = full * camera.up_pad.w;
     var page_state = select(3u, page_state_at(hit.p), hit.valid);

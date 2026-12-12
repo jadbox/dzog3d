@@ -4492,3 +4492,26 @@ masked.
 A fixed-camera source therefore yields a plane world, not a 3D one: one
 observed patch, playable by translation, with the actors' ghosts where they
 lingered.
+
+#### 6b.13 One pulse, many projections (2026-12-12)
+
+The courtyard demo adds one canonical excitation, not a per-material effect
+system. `rheo_dzog::pulse::FieldPulse` is a scalar radial relation with an
+origin, speed, width and form; `PulseSample` carries the signed front, phase,
+arrival, strain and illumination at a point and the one clock. Amplitude is
+normalized by construction (`sample` does not read it), so doubling the source
+changes no sample. The two public bundles at amplitude 1 and 2 render
+**120/120 pixel-identical frames, max diff 0.0**.
+
+The renderer carries the same front as one uniform: `radius` is computed on the
+CPU from the canonical `FieldPulse::radius(time)`, the WGSL shell adds the
+emissive band, and the signed phase derivative scales boundary radiance by the
+material's own form (`1 + 0.16 * strain * form`). Every surface reads one
+`pulse_response`; there is no per-material timer. `out/1058_one_wave_front.mp4`
+and `out/1066_one_wave_strain.mp4` show the front crossing tree, hedge, floor
+and pavilion edge under a free camera orbit.
+
+Cloth, glass/caustic, water, swarm and dust projections remain open. A capsule
+dust layer was rejected: it reads as floating rocks and cost **6 min** for 240
+frames at 720p. Dust is a volumetric/shader projection, not geometry placed in
+the scene.
