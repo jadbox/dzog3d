@@ -23,6 +23,8 @@ TOF = ROOT / "out/1024_light_flight_tof.bin"
 GLASS = ROOT / "out/1024_light_flight_glass.bin"
 DEPTH = ROOT / "out/1024_light_flight_depth.bin"
 OUT = ROOT / "out/1031_light_tof.mp4"
+OUT_AMBIENT = ROOT / "out/1046_implicate_ambient.mp4"
+AMBIENT_MODE = "--ambient" in sys.argv
 W, H = 1920, 1080
 FPS = 24
 SECONDS = 30
@@ -175,7 +177,8 @@ def frame_at(seconds, inputs):
     latent = 0.60 * edge + 0.34 * contour + 0.22 * glass_latent
     latent = latent * np.clip(1.0 - 0.90 * arrival, 0.0, 1.0)
     latent = latent + 0.40 * contour * shell
-    out = base * arrival[..., None]
+    ambient = 0.10 if AMBIENT_MODE else 0.0
+    out = base * (ambient + (1.0 - ambient) * arrival[..., None])
     out += base * (0.10 * shell[..., None])
     glow = latent[..., None] * np.array([28.0, 68.0, 100.0])
     out += glow
@@ -216,12 +219,13 @@ def main() -> None:
         print(f"wrote {path} at {seconds:.2f}s")
         return
     frames = FPS * SECONDS
+    out_path = OUT_AMBIENT if AMBIENT_MODE else OUT
     cmd = [
         "ffmpeg", "-y", "-v", "error",
         "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
         "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
         "-shortest", "-c:v", "libsvtav1", "-preset", "8", "-crf", "32",
-        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", str(OUT),
+        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", str(out_path),
     ]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
     assert proc.stdin is not None
@@ -230,7 +234,7 @@ def main() -> None:
     proc.stdin.close()
     if proc.wait() != 0:
         raise SystemExit("ffmpeg failed")
-    print(f"wrote {OUT} ({SECONDS}s, {FPS} fps, no text)")
+    print(f"wrote {out_path} ({SECONDS}s, {FPS} fps, no text)")
 
 
 if __name__ == "__main__":
