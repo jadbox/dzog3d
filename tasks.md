@@ -181,10 +181,14 @@ the mesh over scene panels.
   radiance by the material's own form (`1 + 0.16 * strain * form`), alongside
   the emissive band. `out/1066_one_wave_strain.mp4`; amplitude A/B re-run
   after the shader change: **120/120 pixel-identical, max 0.0**.
-- [ ] Material projections: cloth/silk, glass/caustic, wood, water, swarm,
-  dust. Capsule dust props were rejected: they read as floating rocks and
-  cost 6 min for 240 frames at 720p; dust must be volumetric/shader-level, not
-  a capsule prop.
+- [~] Material projections: cloth/silk, glass/caustic, wood, water, swarm,
+  dust. The cloth weave and water ripple are wired as `MaterialForm::WEAVE` /
+  `MaterialForm::WATER` relief on the same pulse sample, but the static-panel
+  test is rejected: the pool reads as a black hole, the cloth as a gray slab,
+  and neither carries the material response the shot needs. A real reflection/
+  refraction water path and a dynamic cloth shell are required, not static
+  panels. Capsule dust props were also rejected: floating rocks, 6 min/240
+  frames at cold shader compile; dust must be volumetric/shader-level.
 - [ ] Final `out/1050_one_wave.mp4` in the courtyard; separate artifact; do not
   block P0–P5 on it.
 

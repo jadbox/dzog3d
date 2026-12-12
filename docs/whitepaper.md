@@ -4515,3 +4515,15 @@ Cloth, glass/caustic, water, swarm and dust projections remain open. A capsule
 dust layer was rejected: it reads as floating rocks and cost **6 min** for 240
 frames at 720p. Dust is a volumetric/shader projection, not geometry placed in
 the scene.
+
+**Cloth/water static-panel test (2026-12-12, rejected).** `MaterialForm::WEAVE`
+carries the pulse strain on the thread trains, and `MaterialForm::WATER` turns
+the pulse phase into a radial height. Both read the canonical `pulse_response`,
+so amplitude invariance still holds. But a static panel is not a material
+projection: the close-up water renders as a black hole because the pool has no
+reflection/refraction path of its own, and the cloth renders as a gray slab
+because the weave is below the pixel footprint. The forms are correct; the
+visible integration is not. The public One Wave shot will not use static
+cloth/water panels. It needs a real water boundary (reflection/refraction and
+the pulse-driven normal) and a dynamic cloth shell, or the projection is just a
+painted rectangle.

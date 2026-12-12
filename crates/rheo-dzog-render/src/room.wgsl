@@ -4580,9 +4580,20 @@ fn material_form_height(form: vec4<f32>, uv: vec2<f32>, p: vec3<f32>, n: vec3<f3
         return rings * rings;
     }
     if (kind == 2u) {
-        // Cloth weave: two crossing thread trains.
+        // Cloth weave: two crossing thread trains. The pulse's signed strain
+        // rides on the same thread trains, so the cloth answers the front as
+        // relief, not as a per-material timer.
         let weave = sin(uv.x * scale * 6.2831853) * sin(uv.y * scale * 6.2831853);
-        return 0.5 + 0.5 * weave;
+        let pulse = pulse_response(p);
+        return 0.5 + 0.5 * weave + 0.10 * pulse.y * pulse.w;
+    }
+    if (kind == 10u) {
+        // Standing water: the front's phase is the ripple's source. The radial
+        // term is the pool's own form; the envelope is the arrival.
+        let pulse = pulse_response(p);
+        let radial = sin(pulse.z * 6.2831853 + dot(p.xz, vec2<f32>(8.0, 5.0)));
+        let envelope = exp(-pulse.z * pulse.z * 0.35);
+        return 0.5 + 0.5 * radial * envelope;
     }
     if (kind == 3u || kind == 4u) {
         // Brick chamfer/mortar and tile grout are the same world-space form.
