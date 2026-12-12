@@ -5033,8 +5033,12 @@ fn material_micro(p: vec3<f32>, family: u32, base: vec3<f32>) -> vec3<f32> {
         let drape = sin(p.y * 27.0 + p.z * 8.0) * sin(p.x * 23.0 + p.z * 6.0);
         shade = 1.0 + 0.15 * resolved * (warp + weft) + 0.18 * drape;
     } else if (family == 2u) {
-        let brush = value_noise2(vec2<f32>(p.x * 40.0, p.z * 700.0));
-        shade = 1.0 + 0.07 * (brush - 0.5);
+        // Rough dielectrics: bark, leaves, weathered timber. Vertical ridges
+        // carry wood grain; a second octave carries the clump of foliage. Both
+        // are 3-D, so a cylinder and a sphere read the same law.
+        let ridge = value_noise3(p * vec3<f32>(65.0, 18.0, 65.0));
+        let clump = value_noise3(p * 95.0);
+        shade = 1.0 + 0.12 * (ridge - 0.5) + 0.10 * (clump - 0.5);
     } else {
         let grain = value_noise2(p.xz * 320.0 + p.y * 120.0);
         shade = 1.0 + 0.10 * resolved * (grain - 0.5);

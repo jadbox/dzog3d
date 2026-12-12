@@ -4653,10 +4653,36 @@ remain open.
 **P4 render-scale closure (2026-12-12).** The 1080p interactive p95 was
 18.44 ms at full scale, 16.89 ms in the current scene. `--render-scale 0.9`
 renders 1728×972 internally and bilinearly resolves to a 1920×1080 output;
-the stable scene measures **render+readback p95 14.63 ms**, under the 16.7 ms
-interactive target. The 1.0 control is 16.89 ms. The dynamic One Wave scene is
+the stable scene measures **render+readback p95 14.76 ms** after the material
+micro pass, under the 16.7 ms interactive target. The 1.0 control is 16.89 ms. The dynamic One Wave scene is
 28.49 ms at 0.9 because the cloth/wood/dust simulation is CPU work; that scene
 is the offline clip, not the interactive path. The recorded-frame p95 remains
 159.77 ms because PNG save and the CPU resolve are included; the render-only
 budget is the one the P4 gate names. The render-scale pass is a presentation
 knob, not a second renderer.
+
+**Support sweep and the P5 revision (2026-12-12).** A shell sample is a point on
+the one support, not a private collision world. `Shell::resolve_support` marches
+the frame's segment at a quarter cell, finds the first blocked sample, and
+pushes it out through the face the cell index crossed. The entry face is read
+from the cell change, not the nearest face: on a wide floor a near-side sample
+would otherwise exit sideways and stay below the ground. The physics support is
+the Holon pack at its native 0.25 m cell, with the measured ground layer added
+because a horizontal floor plane falls between cell centres and can project to
+no blocked cell. A shell that is already inside a cell leaves by its nearest
+face. This is the same support the walker, projectiles and GI read; the silk
+24×28 grid and the wood plank both step on it.
+
+The pulse is applied only when `time >= start`; the ripple is multiplied by the
+front band. A ripple outside the band displaced a resting sheet at t=0 and tore
+it before the wave arrived. Silk fracture energy is 5.0e3 rather than 0.08: the
+old value fragmented the sheet under gravity. The sheet now flexes against the
+wall and floor instead of passing through them. Swarm motes are clamped to the
+inner hedge faces, so the ring cannot leave the court.
+
+The pavilion's visible detail is form, not a texture image: lap siding with
+shadow gaps, concrete control joints, five-slat bench tops, iron post bands,
+hedge clump rows, a four-clump tree crown with radial sphere surface detail, and
+3-D bark/leaf micro-relief. The final revision cut is
+`out/1101_one_wave_detail.mp4` (35 s, 720p, 24 fps, AV1/AAC); frame audit PASS,
+pack walk 44.0 m, clearance 0.25 m. The human retell remains the P5 gate.

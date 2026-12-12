@@ -63,15 +63,23 @@ impl PavilionParams {
 }
 
 fn material(albedo: [f32; 3], roughness: f32, form: u32) -> BlueprintMaterial {
+    // Relief depth and feature scale are the material's own form, not a
+    // renderer setting: wood grain is finer and deeper than troweled stone.
+    let (depth, scale, anisotropy) = match form {
+        rheo_dzog::material::MaterialForm::WOOD => (0.055, 3.0, 0.75),
+        rheo_dzog::material::MaterialForm::WEAVE => (0.030, 5.0, 0.50),
+        rheo_dzog::material::MaterialForm::CONCRETE => (0.070, 2.0, 0.20),
+        _ => (0.030, 1.0, 0.30),
+    };
     BlueprintMaterial {
         albedo,
         roughness,
         emission: 0.0,
         form: rheo_dzog::material::MaterialForm {
             kind: form,
-            depth: 0.03,
-            scale: 1.0,
-            anisotropy: 0.3,
+            depth,
+            scale,
+            anisotropy,
         },
     }
 }
@@ -91,9 +99,10 @@ pub fn pavilion_family(params: &PavilionParams) -> Result<BlueprintProjection, S
     let stone = material([0.26, 0.25, 0.23], 0.9, 6);
     let wood = material([0.24, 0.16, 0.10], 0.85, 1);
     let siding = material([0.30, 0.26, 0.22], 0.9, 1);
-    let leaf = material([0.07, 0.14, 0.06], 0.95, 2);
+    let leaf = material([0.07, 0.14, 0.06], 0.95, 0);
     let pave = material([0.30, 0.28, 0.25], 0.9, 6);
     let lamp = material([0.10, 0.08, 0.06], 0.8, 0);
+    let iron = material([0.055, 0.050, 0.045], 0.45, 0);
 
     // One ground plane is the support relation; the court and pavilion share it.
     blueprint.push(inferred(
@@ -106,6 +115,34 @@ pub fn pavilion_family(params: &PavilionParams) -> Result<BlueprintProjection, S
         0,
         stone,
     ));
+    // Concrete control joints are the slab's own boundaries: thin ground
+    // strips, not a texture. They keep the support free, so the walk is
+    // unchanged.
+    let joint = material([0.10, 0.10, 0.09], 0.95, 6);
+    for x in [-2.8, -1.4, 0.0, 1.4, 2.8] {
+        blueprint.push(inferred(
+            HolonForm::Ground {
+                min: [x - 0.012, params.court[1]],
+                max: [x + 0.012, params.court[3]],
+                y: params.floor + 0.004,
+                thickness: 0.002,
+            },
+            0,
+            joint,
+        ));
+    }
+    for z in [-21.0, -19.5, -18.0, -16.5] {
+        blueprint.push(inferred(
+            HolonForm::Ground {
+                min: [params.court[0], z - 0.012],
+                max: [params.court[2], z + 0.012],
+                y: params.floor + 0.004,
+                thickness: 0.002,
+            },
+            0,
+            joint,
+        ));
+    }
     // House wall and roof are solid sections of the same fit.
     blueprint.push(inferred(
         HolonForm::Box {
@@ -123,6 +160,33 @@ pub fn pavilion_family(params: &PavilionParams) -> Result<BlueprintProjection, S
         2,
         wood,
     ));
+    // Lap siding is the wall's own grain at architectural scale: a run of
+    // overlapping boards, not a texture image. The lower edge of each board
+    // stands proud, so the sun draws the same shadow line the film carries.
+    let lap_pitch = 0.18;
+    let laps = ((params.roof_y - params.floor) / lap_pitch).floor() as usize;
+    for lap in 0..laps {
+        let y = params.floor + lap as f32 * lap_pitch;
+        // Alternate boards carry the paint's own slight tone change; the
+        // shadow gap does the rest.
+        let tone = if lap % 2 == 0 { 1.0 } else { 0.92 };
+        let board = BlueprintMaterial {
+            albedo: [
+                siding.albedo[0] * tone,
+                siding.albedo[1] * tone,
+                siding.albedo[2] * tone,
+            ],
+            ..siding
+        };
+        blueprint.push(inferred(
+            HolonForm::Box {
+                min: [params.wall_x - 0.030, y, params.court[3]],
+                max: [params.wall_x, y + lap_pitch * 0.84, params.room_max[2]],
+            },
+            4,
+            board,
+        ));
+    }
 
     // The bay is one motor; the posts are its orbit, not a list of positions.
     let bay = Pga3::translator([0.0, 0.0, -params.bay])
@@ -154,6 +218,24 @@ pub fn pavilion_family(params: &PavilionParams) -> Result<BlueprintProjection, S
                 3,
                 wood,
             ));
+            // Two iron bands bind each post, as the film's posts are bound.
+            // The band is the same line at a larger radius, not a second prop.
+            for band_y in [params.floor + 0.42, params.roof_y - 0.55] {
+                let band_a = line.closest_point([row, band_y, z]);
+                let band_b = line.closest_point([row, band_y + 0.045, z]);
+                blueprint.push(inferred(
+                    HolonForm::Capsule {
+                        a: band_a,
+                        b: band_b,
+                        radius: params.post_radius + 0.006,
+                        radius_b: params.post_radius + 0.006,
+                        blend: 0.0,
+                        relief: 0.0,
+                    },
+                    9,
+                    iron,
+                ));
+            }
         }
         // Cross beam at this bay.
         blueprint.push(inferred(
@@ -244,10 +326,23 @@ pub fn pavilion_family(params: &PavilionParams) -> Result<BlueprintProjection, S
         pave,
     ));
     for z0 in [-4.2, -8.2, -12.2] {
+        // Five slats with shadow gaps: a bench top is a set of boards, not a
+        // single plank.
+        for slat in 0..5 {
+            let x0 = params.wall_x - 0.95 + slat as f32 * 0.164;
+            blueprint.push(inferred(
+                HolonForm::Box {
+                    min: [x0, params.floor + 0.42, z0 - 0.55],
+                    max: [x0 + 0.144, params.floor + 0.48, z0 + 0.55],
+                },
+                3,
+                wood,
+            ));
+        }
         blueprint.push(inferred(
             HolonForm::Box {
-                min: [params.wall_x - 0.95, params.floor + 0.42, z0 - 0.55],
-                max: [params.wall_x - 0.15, params.floor + 0.48, z0 + 0.55],
+                min: [params.wall_x - 0.90, params.floor + 0.35, z0 - 0.50],
+                max: [params.wall_x - 0.20, params.floor + 0.41, z0 + 0.50],
             },
             3,
             wood,
@@ -273,17 +368,17 @@ pub fn pavilion_family(params: &PavilionParams) -> Result<BlueprintProjection, S
     blueprint.push(inferred(
         HolonForm::Tree {
             base: [0.35, params.floor, -18.9],
-            height: [4.6, 5.4],
-            radius: [0.18, 0.24],
+            height: [5.0, 5.8],
+            radius: [0.20, 0.26],
             depth: 2,
             seed: 17,
-            lean: 0.12,
-            foliage: [1.0, 1.4],
-            clumps: 1,
+            lean: 0.14,
+            foliage: [0.45, 0.80],
+            clumps: 4,
             foliage_material: leaf,
             foliage_material_id: 5,
             blend: 0.0,
-            relief: 0.02,
+            relief: 0.035,
         },
         3,
         wood,
@@ -385,6 +480,21 @@ pub fn pavilion_family(params: &PavilionParams) -> Result<BlueprintProjection, S
         material([0.82, 0.87, 1.0], 0.5, 0),
     ));
 
+    // The court is under an overcast sky, not a point sun: one broad fill
+    // from above makes the silk folds and bark grain read without flattening
+    // the pavilion's own lantern pool.
+    blueprint.push(inferred(
+        HolonForm::Light {
+            position: [0.0, params.roof_y + 1.0, -18.5],
+            color: [0.72, 0.80, 0.95],
+            intensity: 2.4,
+            radius: 7.0,
+            shadows: false,
+        },
+        8,
+        material([0.72, 0.80, 0.95], 0.5, 0),
+    ));
+
     // Court boundary: four low hedges with a gate the colonnade opens through.
     let hedge_height = params.floor + 1.55;
     for (min, max) in [
@@ -395,6 +505,44 @@ pub fn pavilion_family(params: &PavilionParams) -> Result<BlueprintProjection, S
         ([1.55, params.floor, params.court[3] - 0.28], [params.court[2], hedge_height, params.court[3]]),
     ] {
         blueprint.push(inferred(HolonForm::Box { min, max }, 5, leaf));
+    }
+    // The hedge is a clipped volume, but its top edge is a leaf boundary: a
+    // run of clumps breaks the straight box line into a living silhouette.
+    let mut clump = 0u32;
+    let mut hedge_clump = |center: [f32; 3], blueprint: &mut HolonBlueprint, clump: &mut u32| {
+        let phase = *clump as f32 * 1.7;
+        let radius = 0.30 + 0.10 * (phase.sin() * 0.5 + 0.5);
+        let tint = 0.80 + 0.30 * (phase.cos() * 0.5 + 0.5);
+        let leaf_tint = BlueprintMaterial {
+            albedo: [leaf.albedo[0] * tint, leaf.albedo[1] * tint, leaf.albedo[2] * tint],
+            ..leaf
+        };
+        blueprint.push(inferred(
+            HolonForm::Sphere { center, radius },
+            5,
+            leaf_tint,
+        ));
+        *clump += 1;
+    };
+    let hedge_top = hedge_height - 0.10;
+    let hedge_shoulder = params.floor + 1.05;
+    let mut z = params.court[1] + 0.5;
+    while z < params.court[3] - 0.5 {
+        for y in [hedge_shoulder, hedge_top] {
+            hedge_clump([params.court[0] + 0.42, y, z], &mut blueprint, &mut clump);
+            hedge_clump([params.court[2] - 0.42, y, z], &mut blueprint, &mut clump);
+        }
+        z += 0.85;
+    }
+    let mut x = params.court[0] + 0.5;
+    while x < params.court[2] - 0.5 {
+        for y in [hedge_shoulder, hedge_top] {
+            hedge_clump([x, y, params.court[1] + 0.42], &mut blueprint, &mut clump);
+            if x < -1.55 || x > 1.55 {
+                hedge_clump([x, y, params.court[3] - 0.36], &mut blueprint, &mut clump);
+            }
+        }
+        x += 0.85;
     }
 
     blueprint.project()

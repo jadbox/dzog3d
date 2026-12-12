@@ -51,25 +51,41 @@ fn main() -> Result<(), String> {
             "a": capsule.a,
             "b": capsule.b,
             "radius": capsule.radius,
+            "radius_b": capsule.radius_b,
+            "blend": capsule.blend,
+            "relief": capsule.relief,
             "color": capsule.material.albedo,
             "emission": capsule.material.emission,
+            "metallic": capsule.material.metallic,
+            "roughness": capsule.material.roughness,
+            "form": capsule.material.form.kind,
+            "form_scale": capsule.material.form.scale,
+            "form_depth": capsule.material.form.depth,
+            "form_anisotropy": capsule.material.form.anisotropy,
         }));
     }
-    // The scene record has no sphere primitive; a sphere is a zero-length
-    // capsule, the same boundary with a radial end.
-    for sphere in &projection.spheres {
-        // The scene record has no sphere; a near-zero capsule carries the same
-        // radial boundary without a degenerate a == b segment.
-        let down = [sphere.center[0], sphere.center[1] - 0.01, sphere.center[2]];
-        let up = [sphere.center[0], sphere.center[1] + 0.01, sphere.center[2]];
-        capsules.push(json!({
-            "a": down,
-            "b": up,
-            "radius": sphere.radius,
-            "color": sphere.material.albedo,
-            "emission": sphere.material.emission,
-        }));
-    }
+    // A sphere is a sphere: the analytic boundary is smoother than a
+    // near-zero capsule and carries the same region. The scene's sphere list
+    // is the one place the radial boundary lives.
+    let mut sphere_records: Vec<_> = projection
+        .spheres
+        .iter()
+        .map(|sphere| {
+            json!({
+                "center": sphere.center,
+                "radius": sphere.radius,
+                "albedo": sphere.material.albedo,
+                "emission": sphere.material.emission,
+                "roughness": sphere.material.roughness,
+                "metallic": sphere.material.metallic,
+                // A leaf clump is a radial boundary with a clumped surface,
+                // not a billiard ball: the same sphere field, one octave up.
+                "surface_amplitude": 0.075,
+                "surface_frequency": 21.0,
+                "surface_phase": sphere.center[0] + sphere.center[2],
+            })
+        })
+        .collect();
     let mut panels: Vec<_> = projection
         .panels
         .iter()
@@ -140,7 +156,7 @@ fn main() -> Result<(), String> {
         "color": [0.20, 0.19, 0.17],
         "emission": 0.0,
     }));
-    scene["spheres"] = json!([{
+    sphere_records.push(json!({
         "center": [-2.4, params.floor + 1.10, -20.2],
         "radius": 0.65,
         "albedo": [0.05, 0.12, 0.14],
@@ -150,7 +166,8 @@ fn main() -> Result<(), String> {
         "ior": 1.333,
         "density": 1.5,
         "absorption": [0.35, 0.15, 0.08],
-    }]);
+    }));
+    scene["spheres"] = json!(sphere_records);
     // A wood beam across two stone supports; the player bends its segments
     // with the same pulse strain. This is dynamic wood, not a static panel.
     for x in [-3.8, -2.1] {
@@ -180,6 +197,14 @@ fn main() -> Result<(), String> {
         "size": 0.018,
         "color": [0.75, 0.95, 0.55],
         "emission": 1.2,
+        // Inside the hedge faces: the ring is confined to the court, never
+        // through the exterior wall.
+        "bounds": [
+            params.court[0] + 0.34,
+            params.court[1] + 0.34,
+            params.court[2] - 0.34,
+            params.court[3] - 0.34,
+        ],
     });
     scene["panels"] = json!(panels);
     // The courtyard sky is the film-run fit carried in Rust, not the Python
@@ -205,8 +230,8 @@ fn main() -> Result<(), String> {
     scene["cloth"] = json!({
         "min": [-3.60, params.floor + 0.25, -14.85],
         "max": [-2.60, params.floor + 2.60, -14.85],
-        "columns": 10,
-        "rows": 12,
+        "columns": 24,
+        "rows": 28,
         "radius": 0.012,
         "color": [0.72, 0.67, 0.58],
         "amplitude": 0.65,

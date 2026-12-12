@@ -309,6 +309,16 @@ impl HolonBlueprint {
                         0.0,
                     );
                     panel.material.form = part.material.form;
+                    // The form's appearance pattern is its own projection:
+                    // wood draws boards, stone draws plain until its relief
+                    // carries the surface. Cloth keeps its weave.
+                    panel.material.pattern = match part.material.form.kind {
+                        rheo_dzog::material::MaterialForm::WOOD => 0,
+                        rheo_dzog::material::MaterialForm::WEAVE => 1,
+                        rheo_dzog::material::MaterialForm::BRICK => 3,
+                        rheo_dzog::material::MaterialForm::TILE => 4,
+                        _ => 2,
+                    };
                     panels.push(panel);
                     self.insert_box_regions(
                         dims,
@@ -816,7 +826,7 @@ impl HolonBlueprint {
                     tip[2] + rng.range(-0.8, 0.8) * foliage[1],
                 ];
                 let clump_radius = rng.range(foliage[0], foliage[1]);
-                let tint = 0.85 + rng.next() * 0.30;
+                let tint = 0.68 + rng.next() * 0.58;
                 let clump_material = BlueprintMaterial {
                     albedo: [
                         foliage_material.albedo[0] * tint,

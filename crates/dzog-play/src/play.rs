@@ -196,12 +196,16 @@ impl ClothSpec {
                 scale: 12.0,
                 anisotropy: 0.7,
             },
-            stiffness: 30.0,
+            stiffness: 45.0,
+            damping: 0.10,
             damage: rheo_dzog::material::MaterialDamage {
-                shear: 10.0,
-                yield_strain: 0.004,
+                // Silk is strong in tension: it flexes and recovers long
+                // before it tears. A 0.4% yield made every collision event a
+                // fragmentation event.
+                shear: 18.0,
+                yield_strain: 0.020,
                 hardening: 0.0,
-                fracture_energy: 0.08,
+                fracture_energy: 5.0e3,
                 ..Default::default()
             },
             ..Default::default()
@@ -238,14 +242,18 @@ fn step_shell(
     amplitude: f32,
     time: f32,
     pulse: Option<&PulseSpec>,
+    support: Option<&rheo_dzog::projection::FieldSupport>,
 ) {
-    if let Some(p) = pulse {
+    if let Some(p) = pulse.filter(|p| time >= p.start) {
         let field = rheo_dzog::FieldPulse::new(p.origin, p.speed, p.width).with_form(p.form);
-        let local = (time - p.start).max(0.0);
+        let local = time - p.start;
         for (point, previous) in shell.positions.iter_mut().zip(shell.previous.iter_mut()) {
-            let strain = field.sample(*point, local).strain;
+            let sample = field.sample(*point, local);
+            // The ripple is a modulation of the front, not a second world
+            // clock: without the band it displaces the whole scene at t=0 and
+            // tears a resting sheet before the wave has arrived.
             let ripple = (point[0] * 4.0 + point[1] * 3.0 + time * 2.0).sin();
-            let offset = amplitude * (strain + 0.18 * ripple);
+            let offset = amplitude * (sample.strain + 0.18 * ripple * sample.band);
             point[2] += offset;
             previous[2] += offset;
         }
@@ -254,10 +262,9 @@ fn step_shell(
         1.0 / 24.0,
         [0.0, -9.81, 0.0],
         &rheo_dzog::flow::VelocityField::default(),
-        None,
+        support,
     );
 }
-
 fn cloth_mesh(
     shell: &rheo_dzog::shell::Shell,
     material_index: usize,
@@ -300,6 +307,9 @@ fn cloth_mesh(
             corner_normals: [[0.0; 4]; 3],
         });
     }
+    // A sheet shades as one skin: weld shared corners and average face normals,
+    // so folds read as curvature, not a grid of flat quads.
+    rheo_dzog_render::room::smooth_observed_normals(&mut triangles);
     (triangles, min, max)
 }
 
@@ -331,9 +341,11 @@ impl WoodSpec {
             stiffness: 200.0,
             damage: rheo_dzog::material::MaterialDamage {
                 shear: 30.0,
-                yield_strain: 0.006,
+                yield_strain: 0.010,
                 hardening: 0.0,
-                fracture_energy: 0.06,
+                // Self-weight is below the splinter threshold; the pulse is
+                // above it. The old 0.06 broke the plank during warm-up.
+                fracture_energy: 5.0,
                 ..Default::default()
             },
             ..Default::default()
@@ -373,6 +385,9 @@ pub struct SwarmSpec {
     pub size: f32,
     pub color: [f32; 3],
     pub emission: f32,
+    /// Court bounds `[min_x, min_z, max_x, max_z]`; the nodal ring is confined
+    /// to the room, never outside its walls.
+    pub bounds: [f32; 4],
 }
 
 impl SwarmSpec {
@@ -383,13 +398,19 @@ impl SwarmSpec {
             rheo_dzog::FieldPulse::new(p.origin, p.speed, p.width).with_form(p.form).radius(local)
         });
         let ring = radius.min(self.radius).max(0.35);
+        let rx = (self.bounds[2] - self.center[0])
+            .min(self.center[0] - self.bounds[0])
+            .max(0.35);
+        let rz = (self.bounds[3] - self.center[2])
+            .min(self.center[2] - self.bounds[1])
+            .max(0.35);
         let mut out = Vec::with_capacity(count as usize);
         for i in 0..count {
             let angle = i as f32 / count as f32 * std::f32::consts::TAU + time * 0.5;
             let node = 0.5 + 0.5 * (angle * 3.0 + time * 1.7).sin();
             let y = self.center[1] + 0.30 * (angle * 3.0 + time * 1.7).sin();
-            let x = self.center[0] + ring * angle.cos();
-            let z = self.center[2] + ring * angle.sin();
+            let x = self.center[0] + ring.min(rx) * angle.cos();
+            let z = self.center[2] + ring.min(rz) * angle.sin();
             let mut capsule = rheo_dzog_render::room::Capsule::new(
                 [x, y, z],
                 [x, y + 0.01, z],
@@ -417,6 +438,8 @@ struct SwarmJson {
     color: [f32; 3],
     #[serde(default = "swarm_emission")]
     emission: f32,
+    #[serde(default = "swarm_bounds")]
+    bounds: [f32; 4],
 }
 
 fn swarm_count() -> u32 { 48 }
@@ -424,6 +447,7 @@ fn swarm_radius() -> f32 { 4.0 }
 fn swarm_size() -> f32 { 0.018 }
 fn swarm_color() -> [f32; 3] { [0.75, 0.95, 0.55] }
 fn swarm_emission() -> f32 { 1.2 }
+fn swarm_bounds() -> [f32; 4] { [-4.06, -22.06, 3.66, -15.54] }
 
 fn load_swarm_spec(path: &Path) -> Option<SwarmSpec> {
     let bytes = std::fs::read(path).ok()?;
@@ -437,6 +461,7 @@ fn load_swarm_spec(path: &Path) -> Option<SwarmSpec> {
         size: swarm.size,
         color: swarm.color,
         emission: swarm.emission,
+        bounds: swarm.bounds,
     })
 }
 
@@ -4255,7 +4280,19 @@ struct SphereJson {
     density: f32,
     #[serde(default)]
     absorption: [f32; 3],
+    /// Radial boundary detail: amplitude, frequency, phase. Zero amplitude
+    /// keeps the exact sphere the optical path expects.
+    #[serde(default)]
+    surface_amplitude: f32,
+    #[serde(default)]
+    surface_frequency: f32,
+    #[serde(default)]
+    surface_phase: f32,
+    #[serde(default = "default_surface_axis")]
+    surface_axis: [f32; 3],
 }
+
+fn default_surface_axis() -> [f32; 3] { [0.0, 1.0, 0.0] }
 
 fn default_roughness() -> f32 { 0.2 }
 fn default_ior() -> f32 { 1.333 }
@@ -4502,10 +4539,33 @@ struct CapsuleJson {
     a: [f32; 3],
     b: [f32; 3],
     radius: f32,
+    /// Distal radius. `0` or absent keeps a uniform capsule.
+    #[serde(default)]
+    radius_b: f32,
+    /// Smooth-union radius; 0 is a rigid analytic boundary.
+    #[serde(default)]
+    blend: f32,
+    /// Holographic surface relief in metres.
+    #[serde(default)]
+    relief: f32,
     #[serde(default = "grey")]
     color: [f32; 3],
     #[serde(default)]
     emission: f32,
+    #[serde(default)]
+    metallic: f32,
+    #[serde(default)]
+    roughness: Option<f32>,
+    /// Analytic micro-form: 0 none, 1 wood, 2 weave, 3 brick, 4 tile,
+    /// 5 corrugated, 6 concrete.
+    #[serde(default)]
+    form: u32,
+    #[serde(default)]
+    form_scale: f32,
+    #[serde(default)]
+    form_depth: f32,
+    #[serde(default)]
+    form_anisotropy: f32,
     /// The discovered body this capsule represents, when it is one. The
     /// player animates it from the actor's world track; a prop has none.
     #[serde(default)]
@@ -5217,7 +5277,14 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
                     absorption: sphere.absorption,
                     ..Default::default()
                 },
-                surface: None,
+                surface: (sphere.surface_amplitude.abs() > 1.0e-6).then_some(
+                    rheo_dzog::optics::SurfaceDetail {
+                        axis: sphere.surface_axis,
+                        amplitude: sphere.surface_amplitude.clamp(-0.4, 0.4),
+                        frequency: sphere.surface_frequency.max(0.0),
+                        phase: sphere.surface_phase,
+                    },
+                ),
             })
             .collect(),
         capsules: json
@@ -5225,13 +5292,31 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
             .iter()
             .filter(|capsule| !capsule.body.is_some_and(|id| unfolded.contains(&id)))
             .map(|capsule| {
-                rheo_dzog_render::room::Capsule::new(
+                let mut body = rheo_dzog_render::room::Capsule::new(
                     capsule.a,
                     capsule.b,
                     capsule.radius,
                     capsule.color,
                     capsule.emission,
-                )
+                );
+                body.radius_b = if capsule.radius_b > 0.0 {
+                    capsule.radius_b
+                } else {
+                    capsule.radius
+                };
+                body.blend = capsule.blend;
+                body.relief = capsule.relief;
+                body.material.metallic = capsule.metallic;
+                if let Some(roughness) = capsule.roughness {
+                    body.material.roughness = roughness;
+                }
+                body.material.form = rheo_dzog::material::MaterialForm {
+                    kind: capsule.form,
+                    depth: capsule.form_depth,
+                    scale: capsule.form_scale,
+                    anisotropy: capsule.form_anisotropy,
+                };
+                body
             })
             .collect(),
         side_room: None,
@@ -8456,6 +8541,82 @@ fn apply_holon_support(
     Ok(())
 }
 
+
+/// The visible ground is the largest horizontal panel: the support relation
+/// the whole court stands on. Its top face is the floor datum physics uses.
+fn ground_plane_y(scene: &RoomScene) -> Option<f32> {
+    scene
+        .panels
+        .iter()
+        .filter(|panel| panel.max[1] - panel.min[1] <= 0.12)
+        .max_by(|left, right| {
+            let area = |panel: &rheo_dzog_render::room::Panel| {
+                (panel.max[0] - panel.min[0]) * (panel.max[2] - panel.min[2])
+            };
+            area(left).total_cmp(&area(right))
+        })
+        .map(|panel| panel.max[1])
+}
+
+/// The same pack projection physics reads: one 3-D occupancy support for the
+/// shells, at the pack's native cell. A sheet sample that enters a blocked
+/// cell leaves through the face it entered, so cloth cannot pass a wall.
+fn holon_field_support(
+    pack: &rheo_dzog::holon::HolonPack,
+    floor_y: f32,
+) -> Result<rheo_dzog::projection::FieldSupport, String> {
+    let dims = [
+        pack.dims[0] as usize,
+        pack.dims[1] as usize,
+        pack.dims[2] as usize,
+    ];
+    let mut support = rheo_dzog::projection::FieldSupport::new(
+        dims,
+        pack.support_origin,
+        pack.support_cell,
+    )?;
+    let cells = dims[0] * dims[1] * dims[2];
+    let mut open = vec![1u8; cells];
+    let mut aperture = vec![1.0f32; cells];
+    let max = [
+        pack.support_origin[0] + dims[0] as f32 * pack.support_cell,
+        pack.support_origin[1] + dims[1] as f32 * pack.support_cell,
+        pack.support_origin[2] + dims[2] as f32 * pack.support_cell,
+    ];
+    pack.project_support(dims, pack.support_origin, max, &mut open, &mut aperture)?;
+    for (index, cell) in support.cells.iter_mut().enumerate() {
+        *cell = rheo_dzog::projection::Occupancy::from_projection(open[index], aperture[index]);
+    }
+    // The fitted complex is surfaces, not a solid: a horizontal floor plane
+    // falls between cell centres and can project to no blocked cell. The
+    // ground is a support relation, so block the layer at and below the
+    // measured floor across the whole support. Debris then rests instead of
+    // falling out of the world.
+    let ground_cells = ((floor_y + 0.05 - pack.support_origin[1]) / pack.support_cell)
+        .floor()
+        .max(0.0) as usize;
+    for iy in 0..ground_cells.min(dims[1]) {
+        for iz in 0..dims[2] {
+            for ix in 0..dims[0] {
+                support.set_blocked([ix, iy, iz], true);
+            }
+        }
+    }
+    if std::env::var_os("RHEO_MATTER_TRACE").is_some() {
+        for iy in 0..dims[1] {
+            let blocked = (0..dims[2])
+                .flat_map(|iz| (0..dims[0]).map(move |ix| (ix, iz)))
+                .filter(|(ix, iz)| support.cells[(iz * dims[1] + iy) * dims[0] + ix].byte() == 0)
+                .count();
+            eprintln!(
+                "shell support y {iy} world {:.2} blocked {blocked}",
+                pack.support_origin[1] + iy as f32 * pack.support_cell
+            );
+        }
+    }
+    Ok(support)
+}
+
 fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> Result<(), String> {
     let scene_base = authored.options.scene_base;
     let pulse_spec = load_pulse_spec(&options.bundle);
@@ -9240,6 +9401,17 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         complex.push_synthetic_material(rheo_dzog_render::level::SyntheticMaterial::from_section(&material))
     });
     let mut wood_shell = wood_spec.as_ref().map(|wood| wood.shell());
+    let shell_support = authored
+        .options
+        .holon_pack
+        .as_deref()
+        .map(|pack| {
+            holon_field_support(
+                pack,
+                ground_plane_y(&authored).unwrap_or(authored.room_min[1]),
+            )
+        })
+        .transpose()?;
     let base_yaw = authored.camera.yaw;
     let still_pose = options.pose.as_ref().map(|path| {
         let text = std::fs::read_to_string(path).expect("pose json");
@@ -9851,26 +10023,59 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         if let (Some(shell), Some(index), Some(cloth)) =
             (cloth_shell.as_mut(), cloth_material, cloth_spec.as_ref())
         {
-            step_shell(shell, cloth.amplitude, time, pulse_spec.as_ref());
+            let cloth_support = if std::env::var_os("RHEO_NO_CLOTH_SUPPORT").is_some() {
+                None
+            } else {
+                shell_support.as_ref()
+            };
+            step_shell(
+                shell,
+                cloth.amplitude,
+                time,
+                pulse_spec.as_ref(),
+                cloth_support,
+            );
             let (triangles, min, max) = cloth_mesh(shell, index, cloth.color);
+            let shell_tris = triangles.len();
             matter_triangles.extend(triangles);
             for axis in 0..3 {
                 matter_min[axis] = matter_min[axis].min(min[axis]);
                 matter_max[axis] = matter_max[axis].max(max[axis]);
             }
             matter_generation ^= shell.content_generation();
+            if std::env::var_os("RHEO_MATTER_TRACE").is_some() && frame % 6 == 0 {
+                eprintln!("cloth frame {frame} t {time:.2} tris {shell_tris} min {:?} max {:?}", min, max);
+            }
         }
         if let (Some(shell), Some(index), Some(wood)) =
             (wood_shell.as_mut(), wood_material, wood_spec.as_ref())
         {
-            step_shell(shell, wood.amplitude, time, pulse_spec.as_ref());
+            step_shell(
+                shell,
+                wood.amplitude,
+                time,
+                pulse_spec.as_ref(),
+                shell_support.as_ref(),
+            );
             let (triangles, min, max) = cloth_mesh(shell, index, wood.color);
+            let shell_tris = triangles.len();
             matter_triangles.extend(triangles);
             for axis in 0..3 {
                 matter_min[axis] = matter_min[axis].min(min[axis]);
                 matter_max[axis] = matter_max[axis].max(max[axis]);
             }
             matter_generation = matter_generation.rotate_left(1) ^ shell.content_generation();
+            if std::env::var_os("RHEO_MATTER_TRACE").is_some() && frame % 6 == 0 {
+                eprintln!("wood frame {frame} t {time:.2} tris {shell_tris} min {:?} max {:?}", min, max);
+            }
+        }
+        if std::env::var_os("RHEO_MATTER_TRACE").is_some() && frame % 6 == 0 {
+            eprintln!(
+                "matter frame {frame} t {time:.2} tris {} min {:?} max {:?}",
+                matter_triangles.len(),
+                matter_min,
+                matter_max
+            );
         }
         if !matter_triangles.is_empty() {
             level_frame

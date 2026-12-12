@@ -160,8 +160,9 @@ the mesh over scene panels.
 - [x] Render-only cost measured separately from PNG/IO:
   **1080p p95 18.44 ms** at full scale; **16.89 ms** in the current scene.
   The 1080p interactive target is closed with `--render-scale 0.9`:
-  **render+readback p95 14.63 ms** at 1920×1080 output (1728×972 internal,
-  bilinear resolve); control at 1.0 is 16.89 ms. Total recorded-frame p95 is
+  **render+readback p95 14.76 ms** at 1920×1080 output (1728×972 internal,
+  bilinear resolve; re-measured after the material micro pass); control at
+  1.0 is 16.89 ms. Total recorded-frame p95 is
   159.77 ms, dominated by PNG save + the CPU resolve; the 24 fps render budget
   (41.7 ms) is met. The dynamic One Wave scene at 0.9 is 28.49 ms because of
   the cloth/wood/dust CPU work; that is the offline clip, not the interactive
@@ -177,7 +178,10 @@ the mesh over scene panels.
   orbits the court, returns through the pavilion, ends facing the courtyard.
   Rendered with `--ssaa 2` from the stable form-geometry bundle.
 - [ ] A viewer can retell the transition without provenance overlays (human
-  check; not measured).
+  check; not measured). The P5 revision cut is
+  `out/1101_one_wave_detail.mp4`: cloth collision and smooth shading, swarm
+  confined to the hedge court, lap siding, floor joints, slatted benches,
+  hedge and tree clumps, and material micro-relief.
 
 ## P6 — One Wave
 
@@ -194,22 +198,20 @@ the mesh over scene panels.
   radiance by the material's own form (`1 + 0.16 * strain * form`), alongside
   the emissive band. `out/1066_one_wave_strain.mp4`; amplitude A/B re-run
   after the shader change: **120/120 pixel-identical, max 0.0**.
-- [~] Material projections: **water, silk tear, wood, dust, swarm and an
-  analytic glass caustic are real projections now.** Water: transmissive orb
-  through the glass path (reflection/refraction + pulse normal). Silk:
-  `Shell::slab` 10x12 dynamic mesh, top row clamped, stepped under gravity;
-  pulse strain drives the Shell damage law and failed links publish intact +
-  fragment triangles as the dynamic mesh, so the sheet visibly tears. Wood:
-  segmented beam on two stone supports, bent by the same strain. Dust:
-  `pulse_air` integrates the pulse band along primary/sky rays, modulated by
-  procedural motes. Swarm: 48 tiny emissive capsules on the pulse's nodal ring.
-  Glass/caustic: `pulse_caustic` draws a ring on horizontal surfaces under any
-  transmissive sphere, radius from the sphere boundary and intensity from the
-  pulse band at the lens. All read one `pulse_response`; amplitude A/B
-  **120/120 pixel-identical** (silk tear **240/240**, wood/silk **300/300**).
-  Latest final: `out/1096_one_wave_wood.mp4` (35 s, 720p, 24 fps, AV1/AAC).
-  The caustic is an analytic ring, not a traced `RefractiveChart`. Wood is now
-  a Splintering `Shell` plank, not a bending beam.
+- [~] Material projections: **water, silk, wood, dust, swarm and an analytic
+  glass caustic are real projections now.** Water: transmissive orb through the
+  glass path (reflection/refraction + pulse normal). Silk: `Shell::slab` 24x28
+  dynamic mesh, top row clamped, smooth welded corner normals, stepped under
+  gravity with the pack's one support; the sheet flexes and cannot pass the
+  courtyard wall or floor. Wood: 16x8 `Shell` plank on two supports, flexed by
+  the same strain. Dust: `pulse_air` integrates the pulse band along primary/sky
+  rays, modulated by procedural motes. Swarm: 48 tiny emissive capsules on the
+  pulse's nodal ring, clamped to the inner hedge faces. Glass/caustic:
+  `pulse_caustic` draws a ring on horizontal surfaces under any transmissive
+  sphere, radius from the sphere boundary and intensity from the pulse band at
+  the lens. All read one `pulse_response`.
+  Latest revision final: `out/1101_one_wave_detail.mp4` (35 s, 720p, 24 fps,
+  AV1/AAC). The caustic is an analytic ring, not a traced `RefractiveChart`.
 - [x] Final `out/1097_one_wave_rustsky.mp4`: **35.0 s**, 720p, 24 fps,
   AV1/AAC, no text. Built from `out/1087_one_wave_rustsky.rheob` — Rust scene
   with its own sky/occupancy, HOLN pack, water orb, silk tear, splintering wood
@@ -224,6 +226,16 @@ the mesh over scene panels.
   `out/1088_one_wave_water.mp4` water-only;
   `out/1084_one_wave_rust.mp4` pre-water;
   `out/1080_one_wave_final.mp4` Python-scene comparison.
+- [x] P5 visual revision: cloth uses the pack support (swept cell march, ground
+  layer, entry-face projection); 24x28 grid with smoothed corner normals;
+  pulse starts at `start` and the ripple is banded, so a resting sheet is not
+  displaced before the front arrives; silk fracture energy is 5.0e3, so it
+  flexes instead of fragmenting. Swarm bounds are the inner hedge faces. Scene
+  detail: 4 clumps per tree tip with sphere surface relief, hedge clump rows,
+  lap siding with shadow gaps, concrete control joints, five-slat benches,
+  iron post bands, and 3-D bark/leaf micro-relief. Frame audit **PASS**; walk
+  **44.0 m, 8177 regions, 2711 cells, 1306 walkable, 11 apertures, clearance
+  0.25 m**; suites **105 / 326 / 217** plus **27** shell tests.
 
 ## Maintenance
 

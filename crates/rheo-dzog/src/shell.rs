@@ -493,67 +493,85 @@ impl Shell {
                 continue;
             }
             let point = self.positions[index];
-            let cell = [
-                ((point[0] - support.origin[0]) / support.cell).floor() as i32,
-                ((point[1] - support.origin[1]) / support.cell).floor() as i32,
-                ((point[2] - support.origin[2]) / support.cell).floor() as i32,
-            ];
-            if cell.iter().any(|value| *value < 0)
-                || cell[0] as usize >= support.dims[0]
-                || cell[1] as usize >= support.dims[1]
-                || cell[2] as usize >= support.dims[2]
-            {
-                continue;
-            }
-            if !support.blocked(cell) {
-                continue;
-            }
-            let min = [
-                support.origin[0] + cell[0] as f32 * support.cell,
-                support.origin[1] + cell[1] as f32 * support.cell,
-                support.origin[2] + cell[2] as f32 * support.cell,
-            ];
-            let t = [
-                (point[0] - min[0]) / support.cell,
-                (point[1] - min[1]) / support.cell,
-                (point[2] - min[2]) / support.cell,
-            ];
-            // Leave through the face the sample entered: the motion's own
-            // axis. Nearest-face projection lets a fast sample tunnel past the
-            // entry face and exit the far side.
             let previous = self.previous[index];
-            let velocity = [
+            let travel = [
                 point[0] - previous[0],
                 point[1] - previous[1],
                 point[2] - previous[2],
             ];
-            let axis = (0..3)
-                .max_by(|left, right| velocity[*left].abs().total_cmp(&velocity[*right].abs()))
-                .unwrap_or(1);
-            let skin = support.cell * 1.0e-3;
-            let mut pushed = point;
-            if velocity[axis].abs() > 1.0e-9 {
-                pushed[axis] = if velocity[axis] < 0.0 {
+            let distance = travel
+                .iter()
+                .fold(0.0f32, |worst, axis| worst.max(axis.abs()));
+            // A fast sample can cross a whole cell between frames. March the
+            // segment at a quarter cell and stop at the first blocked sample,
+            // so the boundary is seen even when the endpoint is already
+            // outside the support.
+            let steps = ((distance / (support.cell * 0.24)).ceil() as usize).clamp(1, 128);
+            let cell_of = |point: [f32; 3]| {
+                [
+                    ((point[0] - support.origin[0]) / support.cell).floor() as i32,
+                    ((point[1] - support.origin[1]) / support.cell).floor() as i32,
+                    ((point[2] - support.origin[2]) / support.cell).floor() as i32,
+                ]
+            };
+            let mut last_cell = cell_of(previous);
+            for step in 1..=steps {
+                let fraction = step as f32 / steps as f32;
+                let probe = [
+                    previous[0] + travel[0] * fraction,
+                    previous[1] + travel[1] * fraction,
+                    previous[2] + travel[2] * fraction,
+                ];
+                let cell = cell_of(probe);
+                let inside = !cell.iter().any(|value| *value < 0)
+                    && (cell[0] as usize) < support.dims[0]
+                    && (cell[1] as usize) < support.dims[1]
+                    && (cell[2] as usize) < support.dims[2];
+                if !inside || !support.blocked(cell) {
+                    last_cell = cell;
+                    continue;
+                }
+                let min = [
+                    support.origin[0] + cell[0] as f32 * support.cell,
+                    support.origin[1] + cell[1] as f32 * support.cell,
+                    support.origin[2] + cell[2] as f32 * support.cell,
+                ];
+                // The face is the one the segment crossed, read from the cell
+                // index change since the last free probe. Nearest-face
+                // projection fails on a wide floor: a sample near the cell's
+                // side exits sideways and stays below the ground. The crossed
+                // face is exact and independent of the cell's aspect.
+                let mut axis = 1;
+                let mut entered = 0i32;
+                let mut best = 0i32;
+                for candidate in 0..3 {
+                    let delta = cell[candidate] - last_cell[candidate];
+                    if delta != 0 && delta.abs() >= best {
+                        best = delta.abs();
+                        axis = candidate;
+                        entered = delta;
+                    }
+                }
+                let skin = support.cell * 1.0e-3;
+                let mut pushed = probe;
+                pushed[axis] = if entered < 0 {
                     min[axis] + support.cell + skin
-                } else {
+                } else if entered > 0 {
                     min[axis] - skin
-                };
-            } else {
-                let faces = [t[0], 1.0 - t[0], t[1], 1.0 - t[1], t[2], 1.0 - t[2]];
-                let (face, _) = faces
-                    .iter()
-                    .enumerate()
-                    .min_by(|left, right| left.1.total_cmp(right.1))
-                    .expect("six faces");
-                let fallback = face / 2;
-                pushed[fallback] = if face % 2 == 0 {
-                    min[fallback] - skin
                 } else {
-                    min[fallback] + support.cell + skin
+                    // The previous probe was already inside: leave by the
+                    // nearest face.
+                    let t = (probe[axis] - min[axis]) / support.cell;
+                    if t < 0.5 {
+                        min[axis] - skin
+                    } else {
+                        min[axis] + support.cell + skin
+                    }
                 };
+                self.positions[index] = pushed;
+                self.previous[index] = pushed;
+                break;
             }
-            self.positions[index] = pushed;
-            self.previous[index] = pushed;
         }
     }
 
@@ -1659,6 +1677,56 @@ mod tests {
                 ..Default::default()
             },
             ..MaterialSection::default()
+        }
+    }
+
+    #[test]
+    fn fast_fall_rests_on_the_support_floor() {
+        let mut support = crate::projection::FieldSupport::new([8, 8, 8], [0.0; 3], 0.25)
+            .expect("support");
+        for x in 0..8 {
+            for z in 0..8 {
+                support.set_blocked([x, 0, z], true);
+            }
+        }
+        let mut shell = Shell::slab(cloth(), [2, 2], [0.1, 0.1], 0.01);
+        for point in &mut shell.positions {
+            *point = [0.5, 0.10, 0.5];
+        }
+        for point in &mut shell.previous {
+            *point = [0.5, 0.30, 0.5];
+        }
+        shell.resolve_support(&support);
+        for point in &shell.positions {
+            assert!(
+                point[1] >= 0.25 - 1.0e-4,
+                "sample tunneled through the floor to {point:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn wall_entry_leaves_through_the_near_face() {
+        let mut support = crate::projection::FieldSupport::new([8, 8, 8], [0.0; 3], 0.25)
+            .expect("support");
+        for y in 0..8 {
+            for z in 0..8 {
+                support.set_blocked([2, y, z], true);
+            }
+        }
+        let mut shell = Shell::slab(cloth(), [2, 2], [0.1, 0.1], 0.01);
+        for point in &mut shell.positions {
+            *point = [0.62, 0.5, 0.5];
+        }
+        for point in &mut shell.previous {
+            *point = [0.46, 0.5, 0.5];
+        }
+        shell.resolve_support(&support);
+        for point in &shell.positions {
+            assert!(
+                point[0] <= 0.5,
+                "sample crossed the wall instead of stopping at {point:?}"
+            );
         }
     }
 
