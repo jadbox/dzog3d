@@ -894,6 +894,71 @@ impl FieldSupport {
         self.recompute_walkable();
     }
 
+    /// Grow the 2-D support grid to cover a scene/extension rectangle,
+    /// preserving the existing cell alignment. The observed density and the
+    /// inferred scene share one grid; expansion is not a second support.
+    pub fn expand_to(&mut self, min_x: f32, max_x: f32, min_z: f32, max_z: f32) {
+        let cell = self.cell.max(1.0e-4);
+        let left = (((self.min_x - min_x) / cell).ceil()).max(0.0) as usize;
+        let right = (((max_x - (self.min_x + self.width as f32 * cell)) / cell).ceil()).max(0.0)
+            as usize;
+        let top = (((self.min_z - min_z) / cell).ceil()).max(0.0) as usize;
+        let bottom = (((max_z - (self.min_z + self.height as f32 * cell)) / cell).ceil()).max(0.0)
+            as usize;
+        if left + right + top + bottom == 0 {
+            return;
+        }
+        let width = self.width + left + right;
+        let height = self.height + top + bottom;
+        let mut ground = vec![None; width * height];
+        let mut blocked = vec![false; width * height];
+        for iz in 0..self.height {
+            for ix in 0..self.width {
+                let source = iz * self.width + ix;
+                let target = (iz + top) * width + ix + left;
+                ground[target] = self.ground[source];
+                blocked[target] = self.blocked[source];
+            }
+        }
+        self.min_x -= left as f32 * cell;
+        self.min_z -= top as f32 * cell;
+        self.width = width;
+        self.height = height;
+        self.ground = ground;
+        self.blocked = blocked;
+        self.recompute_walkable();
+    }
+
+    /// Add a measured/generated floor rectangle to the one support. Cells keep
+    /// their headroom verdict (a wall is not filled); the rectangle is a scene
+    /// projection, not a second world. Used to union the seed's floor with the
+    /// density support so a walker can leave the observed strip.
+    pub fn add_floor_rect(
+        &mut self,
+        min_x: f32,
+        max_x: f32,
+        min_z: f32,
+        max_z: f32,
+        floor_y: f32,
+    ) {
+        for iz in 0..self.height {
+            for ix in 0..self.width {
+                let x = self.min_x + (ix as f32 + 0.5) * self.cell;
+                let z = self.min_z + (iz as f32 + 0.5) * self.cell;
+                if x < min_x || x > max_x || z < min_z || z > max_z {
+                    continue;
+                }
+                // A scene floor rectangle is an explicit surface, not a
+                // density sample: empty cells are floor, not obstacles. The
+                // extension's walls are added separately as blockers.
+                let index = iz * self.width + ix;
+                self.ground[index] = Some(floor_y);
+            }
+        }
+        self.floor_y = floor_y;
+        self.recompute_walkable();
+    }
+
     fn recompute_walkable(&mut self) {
         let (w, h) = (self.width, self.height);
         let mut walkable = vec![false; w * h];
@@ -1402,6 +1467,30 @@ pub fn field_walk(support: &FieldSupport, seed: [f32; 3], goal: [f32; 3]) -> Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_floor_rect_expands_the_one_support() {
+        let mut support = FieldSupport {
+            min_x: 0.0,
+            min_z: 0.0,
+            cell: 1.0,
+            width: 2,
+            height: 2,
+            ground: vec![None; 4],
+            walkable: vec![false; 4],
+            blocked: vec![false; 4],
+            floor_y: 0.0,
+            down_y: -1.0,
+            spawn: [0.0; 3],
+            spawn_yaw: 0.0,
+            capture: Vec::new(),
+        };
+        support.expand_to(-2.0, 4.0, -2.0, 4.0);
+        assert_eq!((support.width, support.height), (6, 6));
+        support.add_floor_rect(-2.0, 4.0, -2.0, 4.0, 0.0);
+        assert!(support.walkable.iter().any(|walkable| *walkable));
+        assert_eq!(support.floor_y, 0.0);
+    }
 
     /// The support is the field's own occupancy at the measured floor plane,
     /// not a second panel set. A wall column is rejected by headroom; the

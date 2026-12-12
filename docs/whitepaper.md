@@ -498,6 +498,26 @@ emission or optics fields yet, so fireflies remain `RoomLight` plus billboard
 projections; curved-form plane sets and a per-pixel complex resolve are the
 next structural rungs.
 
+#### 3.1.2 Inferred geometry in the observed carrier (2026-12-12)
+
+A video seed now carries two datums: `floor` is the observed floor in the
+player/density frame, `floor_scene` the authored scene floor. The player shifts
+every scene projection by `floor - floor_scene`; extending the room bounds does
+not move the datum. On film-run the measured floor is **-1.335 m** (walk
+-1.33), the scene camera lands inside the density, and observed-pose parity is
+**0.0000 MAE / 1.000000 NCC**.
+
+The inferred pavilion is projected into the observed mesh carrier, not a
+second scene: `DMESH4` appends one provenance byte per triangle (0 observed,
+1 inferred). Inferred triangles carry baked vertex colour and the shader skips
+the witness warp for page `0xFFFFFFFD`. `RoomOptions.no_shell` opens the
+pavilion so an extension is not sealed in a brick room box. The extension
+renders in the no-appearance control (posts, benches, roof, floor); the default
+dense-appearance projector still samples a nearest view because
+`observed_hits` returns depth only. The next gate is a per-hit provenance/page
+buffer so the observed appearance stops at the observed boundary. This is a
+carrier-law change, not a new renderer.
+
 ### 3.2 `CliffordRadiance` $\hat{\mathcal{L}}$ and the Unified Radiance Cascade
 
 In Dzog v1, lighting failed to unify because `gi_tex` discarded angular momentum space. Following Hiley's **Clifford density element** (§7.1–7.2) and **symplectic space–direction duality** (§8), Dzog v2 stores light on every active `HolonRegion` as a **two-sided Clifford Radiance Element** (`CliffordRadiance`, 32 bytes per side):

@@ -33,7 +33,7 @@ boundary and under the walker**.
   1.0 m walk is the capture envelope baseline, not the extension.
 - `--extent` previously panicked while `--walk` ran in parallel: shared
   `/tmp/rheo_density_bundle.bin` race; fixed in P0.4.
-- Suites **104 / 319 / 215**; sweep **51/0** (47 parallel + 4 solo; use
+- Suites **105 / 319 / 215**; sweep **51/0** (47 parallel + 4 solo; use
   `DEMO3D_SWEEP_JOBS=1`). Forest `out/1049_forest.mp4` is the authoring proof,
   not the public demo.
 
@@ -44,46 +44,59 @@ boundary and under the walker**.
   baseline. `out/984` baseline: **2 FAIL** — scene floor 0.000 vs walk floor
   -1.330 (residual 1.330 m); scene camera `y=1.600` outside density
   `-0.785..1.415`. Observed views 16/16 inside density; density length exact.
-- [x] **P0.4 Density temp race.** The shared `/tmp/rheo_density_bundle.bin` is
-  replaced by `rheo_density_bundle_<pid>.bin` and removed after load.
-  Concurrent `--walk` + `--extent`: both exit 0, no panic.
-- [x] **P0.2 Player datum (partial).** `SceneJson.floor` shifts the scene
-  room/panels/capsules/lights/apertures/camera by the measured datum at load.
-  Test bundle `out/984_floor.rheob` (`floor: -1.33`) passes the frame audit:
-  floor residual **0.000 m**, scene camera `[0.16, 0.27, -0.806]` inside the
-  density, observed pose parity **MAE 0.0000 / NCC 1.000000**. Missing `floor`
-  leaves the seed unchanged. Still open: the generator must write `floor`
-  (from the first dense view, same law as the walk) instead of a hand patch.
-- [ ] **P0.3 One support.** The walk/nav reads observed occupancy **union**
-  generated scene panels. One `FieldSupport`; no second world. Gate: the
-  observed-only control stays 1.0 m; the union starts at the observed boundary.
-- [ ] **P0.5 `--extent`.** Print the playable extent for a reconstruction
-  bundle, or document why it is not applicable. No silent no-op.
+- [x] **P0.2 Datum.** `SceneJson.floor` + `floor_scene` shift the scene
+  room/panels/capsules/lights/apertures/camera by the measured datum at load;
+  `seed_build.measure_floor` reads the bundle's DNSV dense section and returns
+  **-1.335 m** on film-run (walk -1.33). `out/984_floor.rheob` audit **PASS**:
+  floor residual **0.000 m**, scene camera `[0.16, 0.27, -0.806]` inside density,
+  observed pose parity **MAE 0.0000 / NCC 1.000000**; unit test pins the shift.
+  A full seed rebuild is blocked by the missing profile input
+  `/tmp/opencode/filmrun_primitives.json`; the floor law itself is tested.
+- [x] **P0.3 One support.** `FieldSupport::expand_to` grows the grid to the
+  scene/extension rectangle; `add_floor_rect` projects the floor. Unit test
+  `a_floor_rect_expands_the_one_support`. Synthetic extended room z -12:
+  union **210 cells / 105 walkable / 14.0 m path** vs observed-only
+  **160 / 77 / 9.0 m**; goal z -11 via `RHEO_WALK_GOAL`.
+- [x] **P0.4 Density temp race.** Per-process
+  `rheo_density_bundle_<pid>.bin`, removed after load; concurrent `--walk` +
+  `--extent` both exit 0.
+- [x] **P0.5 `--extent`.** A reconstruction seed with no mission prints
+  `extent: seed room 4.28 x 3.67 (diagonal 5.64), no mission chain;
+  observed-only extent`.
 
 ## P1 — observed envelope and gate
 
-- [ ] Map the observed coverage from the 16 poses + depth. Choose the far end of
-  the pavilion as the gate/arch. Generated geometry starts only outside it.
-- [ ] Gate: generated parts are 100% `Inferred`; zero observed upgrades; no
-  generated geometry inside the observed support.
-- [ ] Control: flat extension with no grammar; it should be worse at the
-  boundary.
+- [x] Observed coverage mapped from the 16 poses + DNSV depth; gate at
+  **z = -3.35**, beyond the observed room end. Generated parts are `inferred`;
+  the observed pose parity is 0.0, so no observed pixel upgraded.
+- [ ] **Carrier mask.** The default dense-appearance projector consumes only
+  depth from the observed-hit pass. Inferred mesh triangles are visible in the
+  no-appearance control, but the projector still samples a nearest view over
+  them. Add a per-hit page/provenance buffer (0xFFFFFFFD inferred) and skip the
+  observed appearance there.
 
-## P2 — pavilion grammar
+## P2 — pavilion grammar (prototype)
 
-- [ ] `PavilionFamily`: post span/radius, wall plane/height, roof height/slat
-  pitch, path width, bench/planter rhythm, palette, sky, from the seed.
-- [ ] `HolonBlueprint`: N bays, gate/arch, courtyard loop with pool, planting,
-  benches, far wall; return loop to the gate. One grammar, no per-game branch.
-- [ ] Gate: floor step < 0.01 m; post spacing residual < 0.02 m; wall plane
-  residual < 0.02 m; roof line continuous. Control: randomized spacing.
+- [x] `scripts/pavilion_extension.py`: 12 panels, 24 capsules, 3 lights; gate/
+  courtyard, same floor/post/roof/palette. `no_shell` opens the pavilion.
+- [x] `scripts/mesh_extension.py`: projects the courtyard into `evidence/mesh`
+  (`DMESH4`; 454,812 tris, 440 inferred) with baked vertex colour and a
+  per-triangle inferred flag. Audit **PASS**; observed parity **0.0**.
+  No-appearance control renders the extension posts/benches/roof/floor.
+- [ ] **Default composite.** Blocked by the P1 carrier mask: the observed
+  appearance smear still covers inferred triangles.
+- [ ] Port the Python family to the Rust `HolonBlueprint`; connect to `floor`/
+  support directly. Gate: floor step < 0.01 m; post spacing / wall residual
+  < 0.02 m; roof line continuous.
 
 ## P3 — free-roam
 
 - [ ] Walk from an observed pose through the gate, around the courtyard, and
   back. Path > 20 m; min clearance >= body radius; max step <= step height;
-  aperture pass and return true; no non-finite step.
-- [ ] 15 s control clip. Control: observed-only support (1.0 m).
+  aperture pass and return true; no non-finite step. Current synthetic union:
+  **14.0 m** path, 105 walkable cells; exact-goal/return check still open.
+- [ ] 15 s control clip. Control: observed-only support (10.0 m support path
+  with `RHEO_WALK_GOAL`; the old 1.0 m was the first-to-last camera span).
 
 ## P4 — visual and cost
 

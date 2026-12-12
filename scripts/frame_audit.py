@@ -166,10 +166,11 @@ def main():
     print(f"  scene room: {room.get('min')} .. {room.get('max')}")
     print(f"  scene camera: {camera.get('position')} fov {camera.get('fov_deg')}")
     datum = scene.get("floor")
-    scene_floor = float(datum) if datum is not None else float(room["min"][1])
+    authored_floor = float(scene.get("floor_scene", room["min"][1]))
+    scene_floor = float(datum) if datum is not None else authored_floor
     scene_camera = list(camera.get("position", [0.0, 0.0, 0.0]))
     if datum is not None:
-        shift = scene_floor - float(room["min"][1])
+        shift = scene_floor - authored_floor
         scene_camera[1] += shift
         print(f"  scene datum: floor {scene_floor:.3f} (shift {shift:+.3f} m)")
     print(f"  observed views: {len(views)}")

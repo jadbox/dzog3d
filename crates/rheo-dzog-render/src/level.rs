@@ -865,6 +865,7 @@ impl FieldComplex {
             room_max[1] - room_min[1],
             room_max[2] - room_min[2],
         ];
+        if !scene.options.no_shell {
         for axis in 0..3 {
             if size[axis] < 1.0e-5 {
                 continue;
@@ -960,6 +961,7 @@ impl FieldComplex {
             }
         }
 
+        }
         primitive.set(primitive.get() + 1);
         // One bound for the scene, read off the panels that were observed. With
         // none, nothing is compressed: the rule has no evidence to calibrate.

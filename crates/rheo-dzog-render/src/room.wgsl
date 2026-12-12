@@ -1375,7 +1375,9 @@ fn trace_observed(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
             }
         }
     }
-    if (hit.valid && wit.control.z > 0.5) {
+    // Inferred mesh triangles (page 0xFFFFFFFD) carry baked colour, not an
+    // observed witness. The witness warp must not paint over them.
+    if (hit.valid && wit.control.z > 0.5 && hit.page != 0xFFFFFFFDu) {
         // A fused-surface hit carries observed radiance, not reflectance:
         // the photo already holds the light it saw. The page sentinel tells
         // `surface_split_mode` to pass the base through unlit, exactly as a

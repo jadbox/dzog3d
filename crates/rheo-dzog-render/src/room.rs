@@ -1605,6 +1605,10 @@ pub struct RoomOptions {
     /// certified room scenes leave it off; the waterfall opts in. One page,
     /// not a second renderer.
     pub outdoor_page: bool,
+    /// An open pavilion/courtyard: do not emit the closed room shell. The
+    /// scene's panels and the sky carry the boundary; an extension must not be
+    /// sealed inside a second brick box.
+    pub no_shell: bool,
     /// Field-chart cascade depth. `0` uses the global cascade; the waterfall
     /// caps it at 2 for the 16^3 page chart. A scene quality/perf choice.
     pub chart_bounces: u32,
@@ -1695,6 +1699,7 @@ impl Default for RoomOptions {
             gi_support: true,
             gi_aperture: true,
             outdoor_page: false,
+            no_shell: false,
             chart_bounces: 0,
             chart_gi_page_only: false,
             apertures: Vec::new(),

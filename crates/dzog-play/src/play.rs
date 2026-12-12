@@ -3817,6 +3817,10 @@ struct SceneJson {
     /// field stays authoritative. A missing datum keeps the seed as authored.
     #[serde(default)]
     floor: Option<f32>,
+    /// The authored scene floor the datum is relative to. Extending the room
+    /// bounds must not move this; a missing value falls back to room.min.y.
+    #[serde(default)]
+    floor_scene: Option<f32>,
     #[serde(default)]
     lights: Vec<LightJson>,
     #[serde(default)]
@@ -4064,6 +4068,7 @@ struct SceneOptionsJson {
     /// term. `gi_albedo` is only the non-resident-brick fallback colour.
     field_gain: Option<f32>,
     volumetric: Option<bool>,
+    no_shell: Option<bool>,
     fxaa: Option<bool>,
     exposure: Option<f32>,
     display_gain: Option<f32>,
@@ -4510,8 +4515,9 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
     // The observed/density frame measured the floor; the seed scene may have
     // been authored with its own floor datum. One datum, applied to every
     // scene projection; the observed field is untouched.
-    let datum = json.floor.unwrap_or(json.room.min[1]);
-    let shift = datum - json.room.min[1];
+    let authored_floor = json.floor_scene.unwrap_or(json.room.min[1]);
+    let datum = json.floor.unwrap_or(authored_floor);
+    let shift = datum - authored_floor;
     if shift.abs() > 1.0e-6 {
         json.room.min[1] += shift;
         json.room.max[1] += shift;
@@ -4653,6 +4659,7 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
         field_charts: Vec::new(),
         options: RoomOptions {
             fxaa: json.options.fxaa.unwrap_or(true),
+            no_shell: json.options.no_shell.unwrap_or(false),
             gi_albedo: json.options.gi_albedo.unwrap_or(0.7),
             ambient: json.options.ambient.unwrap_or([0.025, 0.025, 0.03]),
             grain: json.options.grain.unwrap_or(0.0),
@@ -7169,7 +7176,7 @@ pub(crate) fn load_mesh_geometry(bundle: &Path) -> Option<rheo_dzog_render::room
     if &raw[0..6] == b"DMESH2" {
         return load_mesh_geometry_v2(&raw);
     }
-    if &raw[0..6] == b"DMESH3" {
+    if &raw[0..6] == b"DMESH3" || &raw[0..6] == b"DMESH4" {
         return load_mesh_geometry_v3(&raw);
     }
     let count = u32::from_le_bytes([raw[6], raw[7], raw[8], raw[9]]) as usize;
@@ -7519,8 +7526,17 @@ fn load_mesh_geometry_v3(
     let tcount = u32::from_le_bytes([raw[10], raw[11], raw[12], raw[13]]) as usize;
     let vbytes = vcount * 36;
     let ibytes = tcount * 12;
-    if raw.len() < 14 + vbytes + ibytes {
-        eprintln!("mesh v3: truncated ({} bytes needed, {} present)", 14 + vbytes + ibytes, raw.len());
+    let flag_bytes = if raw[0..6] == *b"DMESH4" { tcount } else { 0 };
+    let inferred = |i: usize| -> bool {
+        flag_bytes > 0
+            && raw
+                .get(14 + vbytes + ibytes + i)
+                .copied()
+                .unwrap_or(0)
+                != 0
+    };
+    if raw.len() < 14 + vbytes + ibytes + flag_bytes {
+        eprintln!("mesh v3: truncated ({} bytes needed, {} present)", 14 + vbytes + ibytes + flag_bytes, raw.len());
         return None;
     }
     let fv = |o: usize, k: usize| {
@@ -7560,7 +7576,7 @@ fn load_mesh_geometry_v3(
         tris.push(ObservedTriangle {
             p0: [p0[0], p0[1], p0[2], 0.0],
             p1: [p1[0], p1[1], p1[2], 0.0],
-            p2: [p2[0], p2[1], p2[2], -1.0],
+            p2: [p2[0], p2[1], p2[2], if inferred(i) { -3.0 } else { -1.0 }],
             normal: [n[0] / len, n[1] / len, n[2] / len, -1.0],
             albedo: [
                 (c0[0] + c1[0] + c2[0]) / 3.0,
@@ -7867,7 +7883,11 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             eprintln!("surfel dump: {error}");
         }
     }
-    let mesh_geometry = load_mesh_geometry(&options.bundle);
+    let mesh_geometry = if std::env::var_os("RHEO_NO_MESH").is_some() {
+        None
+    } else {
+        load_mesh_geometry(&options.bundle)
+    };
     let observed_views = &observed_field.views;
     let anchors = load_mission(&options.bundle)?;
     if timing {
@@ -8207,9 +8227,24 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                         ), 0.0, 1.0)
                     }
                 };
+                support.expand_to(
+                    authored.room_min[0],
+                    authored.room_max[0],
+                    authored.room_min[2],
+                    authored.room_max[2],
+                );
                 if envelope.len() >= 2 {
                     support.fill_floor(floor_y, &envelope, 5.0);
                     support.restrict_to_path(&envelope, 5.0);
+                    if std::env::var_os("RHEO_NO_SCENE_SUPPORT").is_none() {
+                        support.add_floor_rect(
+                            authored.room_min[0],
+                            authored.room_max[0],
+                            authored.room_min[2],
+                            authored.room_max[2],
+                            floor_y,
+                        );
+                    }
                 }
                 support.floor_y = floor_y;
                 support.down_y = down_y;
@@ -8256,6 +8291,20 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                     (Some(a), Some(b)) => (a.position, b.position),
                     _ => (authored.camera.position, authored.camera.position),
                 };
+                // Diagnostic extension goal: x,z or x,y,z. The observed walk
+                // is first-to-last camera; this asks for a point beyond it.
+                let goal_override = std::env::var("RHEO_WALK_GOAL").ok().and_then(|value| {
+                    let p: Vec<f32> = value
+                        .split(',')
+                        .filter_map(|v| v.trim().parse().ok())
+                        .collect();
+                    match p.len() {
+                        2 => Some([p[0], 0.0, p[1]]),
+                        3.. => Some([p[0], p[1], p[2]]),
+                        _ => None,
+                    }
+                });
+                let walk_goal = goal_override.unwrap_or(walk_goal);
                 match crate::nav::field_walk(&support, walk_start, walk_goal) {
                     Some(walk) => {
                         let n = walk.path.len();
@@ -9711,6 +9760,14 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     if options.extent {
         if let Some(actor) = actor.as_ref() {
             report_extent(&authored, actor.distance);
+        } else {
+            let dx = authored.room_max[0] - authored.room_min[0];
+            let dz = authored.room_max[2] - authored.room_min[2];
+            println!(
+                "extent: seed room {dx:.2} x {dz:.2} (diagonal {:.2}), no mission chain; \
+                 observed-only extent",
+                (dx * dx + dz * dz).sqrt()
+            );
         }
     }
     if let (Some(dir), Some(video)) = (record_dir.as_ref(), options.record_video.as_ref()) {
@@ -10222,8 +10279,43 @@ pub fn build_support_for_bundle(
     let mut support = crate::nav::field_support(
         &cells, dims, lo, voxel, gain, observer, cell, Some(floor),
     );
+    if let Ok(scene_bytes) = read_section(&bytes, "scene") {
+        if let Ok(scene) = serde_json::from_slice::<serde_json::Value>(&scene_bytes) {
+            let axis = |value: &serde_json::Value, key: &str, i: usize| {
+                value[key][i].as_f64().map(|v| v as f32)
+            };
+            if let (Some(min_x), Some(max_x), Some(min_z), Some(max_z)) = (
+                axis(&scene["room"], "min", 0),
+                axis(&scene["room"], "max", 0),
+                axis(&scene["room"], "min", 2),
+                axis(&scene["room"], "max", 2),
+            ) {
+                support.expand_to(min_x, max_x, min_z, max_z);
+            }
+        }
+    }
     support.fill_floor(floor.0, &envelope, 5.0);
     support.restrict_to_path(&envelope, 5.0);
+    // The seed's own floor is part of the one support. The density fills the
+    // observed strip; the scene floor carries the rest of the authored room.
+    // RHEO_NO_SCENE_SUPPORT restores the observed-only control.
+    if std::env::var_os("RHEO_NO_SCENE_SUPPORT").is_none() {
+        if let Ok(scene_bytes) = read_section(&bytes, "scene") {
+            if let Ok(scene) = serde_json::from_slice::<serde_json::Value>(&scene_bytes) {
+                let axis = |value: &serde_json::Value, key: &str, i: usize| {
+                    value[key][i].as_f64().map(|v| v as f32)
+                };
+                if let (Some(min_x), Some(max_x), Some(min_z), Some(max_z)) = (
+                    axis(&scene["room"], "min", 0),
+                    axis(&scene["room"], "max", 0),
+                    axis(&scene["room"], "min", 2),
+                    axis(&scene["room"], "max", 2),
+                ) {
+                    support.add_floor_rect(min_x, max_x, min_z, max_z, floor.0);
+                }
+            }
+        }
+    }
     if let Some(first) = envelope.first() {
         support.spawn = *first;
         support.spawn_yaw = first_yaw;

@@ -378,6 +378,75 @@ def read_dense_depth(path: Path) -> np.ndarray:
     return np.frombuffer(raw[position:position + width * height * 4], dtype=np.float32).reshape(height, width)
 
 
+def read_dense_section(path: Path) -> dict:
+    """Read the bundle's DNSV depth maps: name -> (width, height, float32 array)."""
+    import struct
+    raw = path.read_bytes()
+    if raw[:4] != b"DNSV" or len(raw) < 8:
+        return {}
+    count = struct.unpack_from("<I", raw, 4)[0]
+    offset = 8
+    views = {}
+    for _ in range(count):
+        name_len = struct.unpack_from("<I", raw, offset)[0]
+        offset += 4
+        name = raw[offset:offset + name_len].decode()
+        offset += name_len
+        width, height = struct.unpack_from("<2I", raw, offset)
+        offset += 8
+        depth = np.frombuffer(raw[offset:offset + width * height * 4], dtype=np.float32)
+        offset += width * height * 4
+        views[name] = (width, height, depth.reshape(height, width))
+    return views
+
+
+def measure_floor(scene: dict, evidence: dict, dense_section: Path) -> float | None:
+    """The observed floor datum in the seed's own frame.
+
+    Same law as the headless walk: the first dense view's bottom-centre depth
+    samples are intersected with the camera rays, and the median height is the
+    floor. The scene seed and the observed field must agree on this datum.
+    """
+    depths = read_dense_section(dense_section)
+    if not depths:
+        return None
+    frame = M.Frame.of(scene)
+    fov = float(scene["camera"]["fov_deg"])
+    cameras = M.cameras(evidence, frame, "fit")
+    for name, camera in cameras.items():
+        if name not in depths:
+            continue
+        pose = M.pose_of(camera, fov)
+        width, height, depth = depths[name]
+        yaw, pitch = float(pose["yaw"]), float(pose["pitch"])
+        fwd = np.array([np.sin(yaw) * np.cos(pitch), np.sin(pitch), np.cos(yaw) * np.cos(pitch)])
+        right = np.array([np.cos(yaw), 0.0, -np.sin(yaw)])
+        up = np.cross(fwd, right)
+        aspect = 1920.0 / 1080.0
+        tan = np.tan(np.radians(fov) * 0.5)
+        ys = []
+        for iv in range(8):
+            for iu in range(5):
+                u = 0.40 + 0.05 * iu
+                v = 0.80 + 0.02 * iv
+                x = min(int(u * width), width - 1)
+                y = min(int(v * height), height - 1)
+                d = float(depth[y, x])
+                if not (np.isfinite(d) and 0.2 < d < 80.0):
+                    continue
+                ray = fwd + right * (2.0 * u - 1.0) * tan * aspect + up * (1.0 - 2.0 * v) * tan
+                denom = float(ray @ fwd)
+                if denom <= 1.0e-4:
+                    continue
+                ys.append(float(pose["position"][1]) + float(ray[1]) * (d / denom))
+        if ys:
+            floor_y = float(np.median(ys))
+            measured = abs(floor_y - float(pose["position"][1]))
+            if 0.3 <= measured <= 2.6:
+                return floor_y
+    return None
+
+
 def write_observed_depth(scene: dict, evidence: dict, dense: Path, out: Path, stride: int = 4) -> int:
     """Carry the measured per-view PatchMatch depth (`DNSV`): name, grid, float32.
 
@@ -570,6 +639,12 @@ def build(profile_path: Path, out: Path, skip_pages=False, skip_exposure=False) 
     unpacked = work / "final"
     scene = M.bundle_scene(current, unpacked)
     apply_body_reflectance(scene)
+    dense_section = unpacked / "sections/evidence__dense.bin"
+    if dense_section.exists():
+        floor_y = measure_floor(scene, evidence, dense_section)
+        if floor_y is not None:
+            scene["floor"] = float(floor_y)
+            print(f"seed_build: floor datum {floor_y:.3f} m")
     scene["occupancy"] = build_occupancy(scene, evidence)
     (unpacked / "sections/scene.bin").write_text(json.dumps(scene))
     problems = validate(scene)
@@ -598,6 +673,7 @@ def build(profile_path: Path, out: Path, skip_pages=False, skip_exposure=False) 
             "sky_present": "sky" in scene,
             "sky_radiance_scale": scene.get("sky", {}).get("radiance_scale"),
             "kinds": [p.get("form") for p in scene["panels"]],
+            "floor": scene.get("floor"),
             "layers": [bool(p.get("sample")) for p in scene["panels"]],
         },
     }
