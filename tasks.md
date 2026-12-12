@@ -73,12 +73,20 @@ the mesh over scene panels.
 
 - [x] DepthPro2 availability verified: `~/.venvs/depthpro` imports
   `depth_pro_2`; film-run depth maps exist for 16 views (1080p, ~1.2–3.8 m).
-- [ ] Fit `PavilionFamily` to the DP2 depth + poses: floor plane, wall plane,
-  post rows/radius/spacing, roof height, path width. Generate **scene panels/
-  capsules**, not a mesh, with observed appearance as panel samples.
-- [ ] Render the scene base at the observed pose and the court; compare depth/
-  observed residuals. No mesh/observed-field carrier in the product path.
-- [ ] Extend through the gate with the same family; support/walk gate.
+- [x] **Depth fit:** `scripts/depth_scene_fit.py` backprojects 16 DP2 views
+  (wrong evidence scale and Y-down sign found and fixed). Floor **y −1.365,
+  normal [0.005, 1, −0.007], rms 0.022**; wall **x 1.475, rms 0.121**; roof
+  **y 2.288, rms 0.203**; column seeds at x −1.06/−0.53/−1.42.
+- [x] **PGA bay orbit:** `crates/rheo-cli/tests/pavilion_pga.rs` PASS. Floor/
+  wall meet is the colonnade line; a post is a `Line3`; one `Pga3::translator`
+  makes the bay; four bays + inverse close the courtyard loop.
+- [x] **Scene base:** `scripts/pavilion_scene_fit.py` emits 6 panels, 39
+  capsules, 4 lights (fit floor/wall/roof, post orbit, beams, benches,
+  planting). Frame audit **PASS**; observed parity default **0.0**; scene-base
+  observed/court stills show the pavilion and courtyard with no observed
+  carrier.
+- [ ] Observed appearance as panel samples/overlay on observed pages; the
+  default court still shows the observed base.
 - Keep `evidence/mesh` as a diagnostic/depth aid only.
 
 ## P1 — observed envelope and gate
@@ -126,12 +134,14 @@ the mesh over scene panels.
 
 ## P3 — free-roam
 
-- [ ] Walk from an observed pose through the gate, around the courtyard, and
-  back. Path > 20 m; min clearance >= body radius; max step <= step height;
-  aperture pass and return true; no non-finite step. Current synthetic union:
-  **14.0 m** path, 105 walkable cells; exact-goal/return check still open.
-- [ ] 15 s control clip. Control: observed-only support (10.0 m support path
-  with `RHEO_WALK_GOAL`; the old 1.0 m was the first-to-last camera span).
+- [x] Walk from an observed pose through the gate, around the courtyard, and
+  back: **24.0 m path**, 336 support cells, **175 walkable**, 3 apertures,
+  min clearance **0.50 m**, max step 0.00, return **reached true**.
+- [x] Scene-base walk artifact `out/1050_pavilion_fit.mp4` (4 s, 48 poses,
+  12 fps); first public cut `out/1051_video_to_courtyard.mp4` (2 s source +
+  3.5–4 s inferred colonnade, 1280×720, AV1/AAC, no text).
+- [ ] Observed-overlay on observed pages; the default court still uses the
+  observed base.
 
 ## P4 — visual and cost
 

@@ -533,7 +533,18 @@ observed field, density, and appearance off, the court is empty sky/ground;
 scene panels/capsules are the visible base. DepthPro2 metric depth (16 film-run
 views, 1080p, 1.2–3.8 m) is the constraint for fitting the pavilion family to
 scene sections, with the observed appearance carried as panel/field samples.
-The mesh carrier remains a diagnostic. The observed-appearance CPU projector is the
+The mesh carrier remains a diagnostic. The depth-first fit now closes the
+loop: `scripts/depth_scene_fit.py` backprojects the 16 DepthPro2 views (the
+evidence scale and Y-down sign were measured and corrected), giving floor
+**y −1.365, rms 0.022**, wall **x 1.475, rms 0.121**, roof **y 2.288, rms
+0.203**, and column seeds. `pavilion_pga.rs` proves the bay is a `Pga3` motor
+orbit: the floor/wall meet is the colonnade line, a post is a `Line3`, one
+translator makes the next bay, and four bays plus the inverse close the loop.
+`pavilion_scene_fit.py` emits the scene base (6 panels, 39 capsules, 4 lights);
+the frame audit passes, observed parity remains 0.0, and the scene-only
+observed/court stills show the pavilion and courtyard. The P3 walk is **24.0 m**
+(336 cells, 175 walkable, 3 apertures, clearance 0.50, return true). The
+observed-appearance CPU projector is the
 per-pixel sink (1280x720 ~112 s, 640x360 ~35 s; 98% CPU, GPU idle); the next
 performance gate is a parallel/GPU projector or a spatial gate that runs only
 on observed pixels.
