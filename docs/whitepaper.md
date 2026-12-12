@@ -4609,3 +4609,13 @@ no particle objects and has no per-mote timer; the amplitude A/B is
 **120/120 pixel-identical**. `out/1092_one_wave_air.mp4` is the 35 s
 cloth + water + wood + dust cut. The dust is a haze, not an organized swarm;
 glass/caustic and swarm remain open.
+
+**Swarm (2026-12-12).** The swarm is the front's nodal ring, not an agent
+simulation. The scene carries a center, count, maximum radius, size, color and
+emission. Each frame places `count` tiny emissive capsules at angle
+`2πi/count + t·0.5`, with radius `min(FieldPulse::radius(t), max)`, and a small
+vertical node wave; emission follows the node phase. The ring radius is the one
+clock's front radius, so the swarm expands and contracts with the same event
+as the water, cloth, wood and dust. Amplitude A/B is **120/120
+pixel-identical**. `out/1093_one_wave_swarm.mp4` is the 35 s cut with all five
+matter projections. Glass/caustic remains open.

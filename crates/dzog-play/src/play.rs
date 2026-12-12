@@ -321,6 +321,85 @@ impl WoodSpec {
     }
 }
 
+/// A pulse-driven swarm: motes organize on the front's nodal ring. The ring
+/// radius is the canonical `FieldPulse::radius`; no agent steers another.
+#[derive(Clone, Copy, Debug)]
+pub struct SwarmSpec {
+    pub center: [f32; 3],
+    pub count: u32,
+    pub radius: f32,
+    pub size: f32,
+    pub color: [f32; 3],
+    pub emission: f32,
+}
+
+impl SwarmSpec {
+    fn capsules(&self, time: f32, pulse: Option<&PulseSpec>) -> Vec<rheo_dzog_render::room::Capsule> {
+        let count = self.count.clamp(1, 128);
+        let (radius, local) = pulse.map_or((time * 0.3, time), |p| {
+            let local = (time - p.start).max(0.0);
+            let field = rheo_dzog::FieldPulse::new(p.origin, p.speed, p.width).with_form(p.form);
+            (field.radius(local), local)
+        });
+        let ring = radius.min(self.radius).max(0.35);
+        let mut out = Vec::with_capacity(count as usize);
+        for i in 0..count {
+            let angle = i as f32 / count as f32 * std::f32::consts::TAU + time * 0.5;
+            let node = 0.5 + 0.5 * (angle * 3.0 + time * 1.7).sin();
+            let y = self.center[1] + 0.30 * (angle * 3.0 + time * 1.7).sin();
+            let x = self.center[0] + ring * angle.cos();
+            let z = self.center[2] + ring * angle.sin();
+            let mut capsule = rheo_dzog_render::room::Capsule::new(
+                [x, y, z],
+                [x, y + 0.01, z],
+                self.size,
+                self.color,
+                self.emission * (0.55 + 0.45 * node),
+            );
+            capsule.material.roughness = 0.4;
+            out.push(capsule);
+        }
+        let _ = local;
+        out
+    }
+}
+
+#[derive(Deserialize)]
+struct SwarmJson {
+    center: [f32; 3],
+    #[serde(default = "swarm_count")]
+    count: u32,
+    #[serde(default = "swarm_radius")]
+    radius: f32,
+    #[serde(default = "swarm_size")]
+    size: f32,
+    #[serde(default = "swarm_color")]
+    color: [f32; 3],
+    #[serde(default = "swarm_emission")]
+    emission: f32,
+}
+
+fn swarm_count() -> u32 { 48 }
+fn swarm_radius() -> f32 { 4.0 }
+fn swarm_size() -> f32 { 0.018 }
+fn swarm_color() -> [f32; 3] { [0.75, 0.95, 0.55] }
+fn swarm_emission() -> f32 { 1.2 }
+
+fn load_swarm_spec(path: &Path) -> Option<SwarmSpec> {
+    let bytes = std::fs::read(path).ok()?;
+    let section = read_section(&bytes, "scene").ok()?;
+    let json: serde_json::Value = serde_json::from_slice(&section).ok()?;
+    let swarm: SwarmJson = serde_json::from_value(json.get("swarm")?.clone()).ok()?;
+    Some(SwarmSpec {
+        center: swarm.center,
+        count: swarm.count,
+        radius: swarm.radius,
+        size: swarm.size,
+        color: swarm.color,
+        emission: swarm.emission,
+    })
+}
+
 #[derive(Deserialize)]
 struct WoodJson {
     a: [f32; 3],
@@ -8337,6 +8416,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     let pulse_spec = load_pulse_spec(&options.bundle);
     let cloth_spec = load_cloth_spec(&options.bundle);
     let wood_spec = load_wood_spec(&options.bundle);
+    let swarm_spec = load_swarm_spec(&options.bundle);
     let startup = std::time::Instant::now();
     let timing = std::env::var("RHEO_STARTUP_TIMING").is_ok();
     let style = load_style(&options.bundle)?;
@@ -9731,11 +9811,22 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                     .set_dynamic_mesh(triangles, min, max, shell.content_generation())?;
             }
         }
-        if let Some(wood) = wood_spec.as_ref() {
+        if wood_spec.is_some() || swarm_spec.is_some() {
             let time = frame.saturating_sub(warmup) as f32 / options.fps.max(1.0);
-            let capsules = wood.capsules(time, pulse_spec.as_ref());
-            if !capsules.is_empty() {
-                complex.set_dynamic(&mut level_frame, &capsules);
+            let mut matter = level_frame
+                .field
+                .dynamic
+                .as_ref()
+                .map(|section| section.capsules.clone())
+                .unwrap_or_default();
+            if let Some(wood) = wood_spec.as_ref() {
+                matter.extend(wood.capsules(time, pulse_spec.as_ref()));
+            }
+            if let Some(swarm) = swarm_spec.as_ref() {
+                matter.extend(swarm.capsules(time, pulse_spec.as_ref()));
+            }
+            if !matter.is_empty() {
+                complex.set_dynamic(&mut level_frame, &matter);
             }
         }
         let observed = match &mesh_geometry {

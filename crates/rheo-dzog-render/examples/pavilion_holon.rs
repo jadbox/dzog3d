@@ -152,6 +152,16 @@ fn main() -> Result<(), String> {
         "color": [0.30, 0.20, 0.12],
         "amplitude": 0.30,
     });
+    // A swarm is the same front's nodal ring: motes organize on the pulse
+    // radius, no agent steers another.
+    scene["swarm"] = json!({
+        "center": [0.35, params.floor + 1.20, -18.9],
+        "count": 48,
+        "radius": 4.0,
+        "size": 0.018,
+        "color": [0.75, 0.95, 0.55],
+        "emission": 1.2,
+    });
     scene["panels"] = json!(panels);
     // A dynamic silk lattice on the garden side of the gate. The player reads
     // this record and sets the frame's dynamic capsule section; the threads
