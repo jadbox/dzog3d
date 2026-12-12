@@ -84,6 +84,29 @@ fn pulse_air(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> vec3<f32> {
     return camera.pulse_color.rgb * (sum * camera.pulse_params.y * gain);
 }
 
+/// A transmissive sphere focuses the pulse onto a caustic ring on the floor.
+/// The ring radius is the sphere's own boundary radius; its intensity is the
+/// pulse band at the lens. It is a projection of the one front, not a second
+/// light rig.
+fn pulse_caustic(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    if (camera.pulse_params.z < 0.5 || abs(n.y) < 0.5) {
+        return vec3<f32>(0.0);
+    }
+    let count = min(u32(camera.misc.w), 8u);
+    var sum = 0.0;
+    for (var i = 0u; i < count; i = i + 1u) {
+        let sphere = spheres[i];
+        if (sphere.medium.x <= 0.1) {
+            continue;
+        }
+        let distance = length(p.xz - sphere.center_radius.xz);
+        let radius = max(sphere.center_radius.w, 0.05);
+        let ring = exp(-pow((distance - radius * 0.55) / max(radius * 0.22, 0.01), 2.0));
+        sum += ring * pulse_response(sphere.center_radius.xyz).x;
+    }
+    return camera.pulse_color.rgb * (sum * camera.pulse_params.y * 0.9);
+}
+
 fn pulse_response(p: vec3<f32>) -> vec4<f32> {
     if (camera.pulse_params.z < 0.5) {
         return vec4<f32>(0.0);
@@ -5551,6 +5574,7 @@ fn resolve_shade_out(
         full += camera.pulse_color.rgb * (pulse.x * camera.pulse_params.y);
         full *= 1.0 + 0.16 * pulse.y * pulse.w;
         full += pulse_air(ro, dir, hit.t);
+        full += pulse_caustic(hit.p, hit.n);
     }
     let color = full * camera.up_pad.w;
     var page_state = select(3u, page_state_at(hit.p), hit.valid);

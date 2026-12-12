@@ -4619,3 +4619,13 @@ clock's front radius, so the swarm expands and contracts with the same event
 as the water, cloth, wood and dust. Amplitude A/B is **120/120
 pixel-identical**. `out/1093_one_wave_swarm.mp4` is the 35 s cut with all five
 matter projections. Glass/caustic remains open.
+
+**Glass caustic (2026-12-12).** `pulse_caustic` projects a transmissive sphere's
+pulse focus onto horizontal surfaces. For each sphere with transmission, the
+ring radius is `0.55 × sphere.radius`, its width `0.22 × sphere.radius`, and its
+intensity is the pulse band sampled at the sphere center. The water orb is the
+lens; the ring appears under it as the front reaches it. This is an analytic
+projection of the one sample, not a traced `RefractiveChart`; a full chart
+remains the physically complete path. The caustic amplitude A/B is
+**120/120 pixel-identical**; `out/1094_one_wave_caustic.mp4` is the 35 s cut
+with all projections. Cloth tear and wood splintering remain open.
