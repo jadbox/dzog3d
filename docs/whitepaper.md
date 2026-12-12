@@ -4653,8 +4653,9 @@ remain open.
 **P4 render-scale closure (2026-12-12).** The 1080p interactive p95 was
 18.44 ms at full scale, 16.89 ms in the current scene. `--render-scale 0.9`
 renders 1728×972 internally and bilinearly resolves to a 1920×1080 output;
-the stable scene measures **render+readback p95 14.76 ms** after the material
-micro pass, under the 16.7 ms interactive target. The 1.0 control is 16.89 ms. The dynamic One Wave scene is
+the stable scene measures **render+readback p95 14.57 ms** after the material
+micro and sphere-window passes, under the 16.7 ms interactive target. The 1.0
+control is 16.89 ms. The dynamic One Wave scene is
 28.49 ms at 0.9 because the cloth/wood/dust simulation is CPU work; that scene
 is the offline clip, not the interactive path. The recorded-frame p95 remains
 159.77 ms because PNG save and the CPU resolve are included; the render-only

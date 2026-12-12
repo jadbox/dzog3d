@@ -160,9 +160,9 @@ the mesh over scene panels.
 - [x] Render-only cost measured separately from PNG/IO:
   **1080p p95 18.44 ms** at full scale; **16.89 ms** in the current scene.
   The 1080p interactive target is closed with `--render-scale 0.9`:
-  **render+readback p95 14.76 ms** at 1920×1080 output (1728×972 internal,
-  bilinear resolve; re-measured after the material micro pass); control at
-  1.0 is 16.89 ms. Total recorded-frame p95 is
+  **render+readback p95 14.57 ms** at 1920×1080 output (1728×972 internal,
+  bilinear resolve; re-measured after the material micro and sphere-window
+  passes); control at 1.0 is 16.89 ms. Total recorded-frame p95 is
   159.77 ms, dominated by PNG save + the CPU resolve; the 24 fps render budget
   (41.7 ms) is met. The dynamic One Wave scene at 0.9 is 28.49 ms because of
   the cloth/wood/dust CPU work; that is the offline clip, not the interactive
