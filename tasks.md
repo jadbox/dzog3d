@@ -141,6 +141,10 @@ boundary and under the walker**.
   **104 / 319 / 215**; fixture parity **0 px**.
 - [ ] Prune `/mnt/storage/opencode`; keep under 10 GB. Failed windows whose
   verdict is recorded are unneeded.
+- [ ] **Warm cache after a WGSL edit.** `scripts/warm_bundle.sh
+  out/1050_pavilion.rheob out/1050_pavilion_mesh.rheob` once, then iterate in
+  one `RHEO_CONTROL` player. The 100% CPU / 0% GPU first run is NVIDIA JIT,
+  not scene cost; do not time it. Check `DZOG_PIPELINE_CACHE_LOG=1` for a hit.
 
 ## Resume here
 
