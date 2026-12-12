@@ -519,11 +519,15 @@ non-finite so `project_field_observed` skips it. The mask alone does not make
 the inferred mesh the visible carrier: the default player still draws observed
 surfels/dense appearance outside the observed field, so the court pose reads
 as observed dots/smear. A second mask reads the base provenance target's page
-state and skips observed appearance on base/outside (3/4); observed parity
-stays **0.0**, but the court is unchanged because page state is not a carrier
-id. The next gate is a dedicated carrier/id target or a holon-native inferred
-carrier: one hit records scene panel / observed mesh / density and shades the
-closest with its provenance. This is a carrier-law change, not a new renderer.
+state and skips observed appearance on base/outside (3/4); a third writes an
+explicit carrier id in provenance.w (1 observed, 2 scene, 4 inferred). Both
+keep observed parity **0.0**, but the court is unchanged because the base
+render is still the observed field: scene panels never become the base. The
+next gate is a base carrier switch/two-target split or a holon-native inferred
+carrier, not another post-mask. The observed-appearance CPU projector is the
+per-pixel sink (1280x720 ~112 s, 640x360 ~35 s; 98% CPU, GPU idle); the next
+performance gate is a parallel/GPU projector or a spatial gate that runs only
+on observed pixels.
 
 ### 3.2 `CliffordRadiance` $\hat{\mathcal{L}}$ and the Unified Radiance Cascade
 

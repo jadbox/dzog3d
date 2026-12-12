@@ -5516,12 +5516,25 @@ fn resolve_shade_out(
         page_state,
         camera.field_params.z > 0.5,
     );
+    // Carrier id in provenance.w when no density grid is active:
+    // 0 background, 1 observed mesh/page, 2 scene/field, 4 inferred mesh.
+    // The player masks observed appearance on carrier != 1; page state alone
+    // cannot tell a scene panel from an observed page (2026-12-12).
+    var carrier = 2u;
+    if (hit.page == 0xFFFFFFFDu) {
+        carrier = 4u;
+    } else if (hit.page != 0xFFFFFFFFu) {
+        carrier = 1u;
+    }
+    if (!hit.valid) {
+        carrier = 0u;
+    }
     // Density composite depth channel: when a density grid is active
     // (motor_params.y), provenance.w carries hit.t*1000 (clamped) so
     // the composite pass can depth-order density vs traced hits.
     // Provenance for density bundles is thereby approximate (w only).
     let prov2 = select(
-        prov,
+        vec4<u32>(prov.x, prov.y, prov.z, carrier),
         vec4<u32>(
             prov.x, prov.y, prov.z,
             u32(clamp(max_t * 1000.0, 0.0, 4294967295.0)),

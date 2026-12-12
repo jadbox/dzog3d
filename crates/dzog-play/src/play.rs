@@ -9412,9 +9412,10 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                             if let Some(prov) = &prov_mask {
                                 let at = row * render_w as usize + column;
                                 if let Some(bits) = prov.get(at) {
-                                    // 3 = base scene, 4 = outside the field:
-                                    // neither is an observed page.
-                                    if bits[2] >= 3 {
+                                    // Carrier id in w: 1 observed, 2 scene,
+                                    // 4 inferred, 0 background. Observed
+                                    // appearance belongs only on carrier 1.
+                                    if bits[3] != 1 {
                                         t = f32::NAN;
                                     }
                                 }

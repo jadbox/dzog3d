@@ -75,11 +75,17 @@ boundary and under the walker**.
   `project_field_observed` skips it. `DMESH4` flags and the witness skip are in.
   **Still blocked:** the default player draws observed surfels/dense appearance
   outside the observed field; the mesh mask alone does not make the inferred
-  mesh the visible carrier. A second attempt (`RHEO_PROV_MASK`) skips observed
-  appearance on base/outside page states from the base provenance target; it
-  keeps observed parity **0.0** but the court is unchanged, because page state
-  is not a carrier id. Need a dedicated carrier/id target or a holon-native
-  inferred carrier (one hit: scene panel / observed mesh / density).
+  mesh the visible carrier. Page state (`RHEO_PROV_MASK`) and an explicit
+  carrier id in provenance.w (**1** observed, **2** scene, **4** inferred) both
+  keep observed parity **0.0** but leave the court unchanged: the base render
+  is still the observed field, so scene panels never become the base. Need a
+  base carrier switch/two-target split, not a post-mask.
+- **Performance (measured):** the observed-appearance CPU projector is the
+  per-pixel sink: 1280x720 court **~112 s CPU**, 640x360 **~35 s** (98% CPU,
+  GPU idle; scales with pixels, not JIT). The 7 min first run was cold JIT plus
+  this projector. Iterate with `RHEO_NO_DENSE_APPEARANCE=1` and 640x360; the
+  next performance gate is a parallel/GPU projector or a spatial gate that
+  runs only on observed pixels. `scripts/warm_bundle.sh` warms the JIT cache.
 
 ## P2 — pavilion grammar (prototype)
 
