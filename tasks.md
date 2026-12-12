@@ -64,6 +64,23 @@ boundary and under the walker**.
   `extent: seed room 4.28 x 3.67 (diagonal 5.64), no mission chain;
   observed-only extent`.
 
+## Pivot (2026-12-12): depth-first scene carrier
+
+The observed mesh (`evidence/mesh`) is a depth/appearance proxy, not the
+visible base: with the observed field/density/appearance off, the court is
+empty sky/ground. Scene panels/capsules are the visible base. Stop composing
+the mesh over scene panels.
+
+- [x] DepthPro2 availability verified: `~/.venvs/depthpro` imports
+  `depth_pro_2`; film-run depth maps exist for 16 views (1080p, ~1.2–3.8 m).
+- [ ] Fit `PavilionFamily` to the DP2 depth + poses: floor plane, wall plane,
+  post rows/radius/spacing, roof height, path width. Generate **scene panels/
+  capsules**, not a mesh, with observed appearance as panel samples.
+- [ ] Render the scene base at the observed pose and the court; compare depth/
+  observed residuals. No mesh/observed-field carrier in the product path.
+- [ ] Extend through the gate with the same family; support/walk gate.
+- Keep `evidence/mesh` as a diagnostic/depth aid only.
+
 ## P1 — observed envelope and gate
 
 - [x] Observed coverage mapped from the 16 poses + DNSV depth; gate at
