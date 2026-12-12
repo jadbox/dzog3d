@@ -238,6 +238,45 @@ the mesh over scene panels.
   0.25 m**; suites **105 / 328 / 217** (the shell tests include the two
   support-sweep cases).
 
+## P7 — one field, grown by observation
+
+The fitted pavilion is a one-shot hand interpretation; it is the ceiling the P5
+cut hit. The next demo is grown from the source, not authored beside it.
+
+- [x] **Observed-page opening.** At the exact OBSV pose `0001.jpg` the player
+  renders the film frame itself (the registered page), not the fitted panels.
+  This is the provenance threshold the demo should start on.
+- [x] **Heat seed extractor.** `scripts/heat_seeds.py` reads an unpacked
+  bundle's OBSV/DNSV sections, computes edge + saturation + foliage-green heat,
+  back-projects each hot pixel through the observed yaw/pitch/fov pose, and
+  clusters on a 0.15 m voxel grid. On `984_pipeline_hfov96` it produced
+  **17,451 clusters** across 16 views, with position, camera-facing normal,
+  observed colour, heat, source view and support count.
+- [x] **Growth form.** `HolonForm::Vine` is a recursive motor growth: a supplied
+  base/direction, curl, branching depth, leaf clumps along the stem and at the
+  tips. It is the same law as the tree; a vine, root, creeper or hanging tendril
+  is a seed and a direction, not a new object type.
+- [x] **Dense field prototype.** 278 spheres / 470 capsules: a field-body tree
+  (`blend` + gyroid bark relief), branch-grown leaf clumps, a small-clump hedge,
+  grass at the hedge feet, pale flower heads, leaf litter, a pavilion fill, and
+  the sphere window raised to 512. Sphere/cloth/capsule caps hold.
+- [ ] **Couple the seed cloud to growth.** The prototype scene is still
+  hand-seeded; the 17k heat clusters are not consumed yet. Register the cloud to
+  the one support and spawn stems/clumps from its high-heat cores.
+- [ ] **Iterative analysis-by-synthesis.** At each observed PGA pose, render the
+  field, project its edge/coverage heat, compare with the source heat, and grow
+  at the largest residual. Stop on a coverage/edge gate or a seed budget. This
+  is the loop the current one-shot fit lacks.
+- [ ] **Observed → field cut.** Hold the registered observed page, cross the
+  gate, and reveal the heat-grown court. The fitted pavilion surfaces need the
+  observed/field material projection; the first field prototype still reads as
+  a stylized garden.
+- [ ] **Gate.** Source-pose parity unchanged; heat coverage/edge correlation
+  measured; walk **44.0 m** and frame audit PASS; suites green.
+
+The 1101 cut remains the last public artifact; 1102 is the field prototype,
+not a public cut.
+
 ## Maintenance
 
 - [ ] `DEMO3D_SWEEP_JOBS=1 ./scripts/demo3d_sweep.sh ./target/fast/demo3d 240`

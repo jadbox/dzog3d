@@ -4688,3 +4688,27 @@ hedge clump rows, a four-clump tree crown with radial sphere surface detail, and
 `out/1101_one_wave_detail.mp4` (35 s, 720p, 24 fps, AV1/AAC); frame audit PASS,
 pack walk 44.0 m, clearance 0.25 m; suites 105 / 328 / 217. The human retell
 remains the P5 gate.
+
+**One field, grown by observation (P7, 2026-12-12).** The fitted pavilion is a
+one-shot explication: panels and capsules placed once, then shaded. It cannot
+reach the source's visual density. The next law is analysis-by-synthesis over
+the one field. Each observed view contributes a heat map (edge, saturation,
+foliage green) and a PGA camera pose. The heat is back-projected through the
+view's depth to a 3-D seed density; the seed density is the implicate field.
+A growth law unfolds a seed into a stem, branches and leaf clumps; the same law
+covers a vine, a root, a creeper and a canopy. The observed pages stay exact;
+the seed cloud and every grown part are `Inferred`.
+
+The loop is: render the field from each observed pose, project its edge and
+coverage heat, compare with the source heat, and grow at the largest residual.
+Stop on a coverage/edge gate or a seed budget. This is a fixed point between
+the field and its observed projections, not a hand fit. The first components
+are in place: `scripts/heat_seeds.py` produced 17,451 0.15 m clusters from 16
+views of `984_pipeline_hfov96`; `HolonForm::Vine` is the recursive growth form;
+the scene prototype has a field-body tree with gyroid bark, branch-grown leaf
+clumps, a small-clump hedge, grass, flowers and litter; the sphere window is
+512. The seed cloud is not yet consumed by the scene, and the prototype still
+reads as a stylized garden. The observed-page opening at OBSV `0001.jpg` is
+exact and is the threshold the public cut should start on. The fitted scene
+remains the base until the growth loop is measured; this is a labelled
+experiment, not a replacement of the P5 artifact.

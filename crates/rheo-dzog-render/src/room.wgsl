@@ -331,10 +331,10 @@ struct Hit {
 @group(0) @binding(6) var observed_textures: texture_2d<f32>;
 @group(0) @binding(7) var samp: sampler;
 @group(0) @binding(8) var optics_tex: texture_3d<f32>;
-// The buffer is MAX_SPHERES = 128 records; the shader window must match it.
+// The buffer is MAX_SPHERES = 512 records; the shader window must match it.
 // A 32-record window silently dropped the tree and hedge clumps beyond the
 // first page even though the host validated them.
-@group(0) @binding(9) var<uniform> spheres: array<Sphere, 128>;
+@group(0) @binding(9) var<uniform> spheres: array<Sphere, 512>;
 @group(0) @binding(10) var scatter_tex: texture_3d<f32>;
 @group(0) @binding(11) var scatter_storage: texture_storage_3d<rgba8unorm, write>;
 @group(0) @binding(12) var local_storage: texture_storage_3d<rgba8unorm, write>;

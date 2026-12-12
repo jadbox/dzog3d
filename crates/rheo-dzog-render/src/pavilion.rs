@@ -100,6 +100,8 @@ pub fn pavilion_family(params: &PavilionParams) -> Result<BlueprintProjection, S
     let wood = material([0.24, 0.16, 0.10], 0.85, 1);
     let siding = material([0.30, 0.26, 0.22], 0.9, 1);
     let leaf = material([0.07, 0.14, 0.06], 0.95, 0);
+    let vine_leaf = material([0.10, 0.20, 0.06], 0.95, 0);
+    let litter = material([0.30, 0.18, 0.08], 0.90, 0);
     let pave = material([0.30, 0.28, 0.25], 0.9, 6);
     let lamp = material([0.10, 0.08, 0.06], 0.8, 0);
     let iron = material([0.055, 0.050, 0.045], 0.45, 0);
@@ -368,21 +370,112 @@ pub fn pavilion_family(params: &PavilionParams) -> Result<BlueprintProjection, S
     blueprint.push(inferred(
         HolonForm::Tree {
             base: [0.35, params.floor, -18.9],
-            height: [5.0, 5.8],
-            radius: [0.20, 0.26],
-            depth: 2,
+            height: [5.8, 6.3],
+            radius: [0.26, 0.32],
+            depth: 3,
             seed: 17,
             lean: 0.14,
-            foliage: [0.45, 0.80],
+            foliage: [0.22, 0.42],
             clumps: 4,
             foliage_material: leaf,
             foliage_material_id: 5,
-            blend: 0.0,
-            relief: 0.035,
+            blend: 0.06,
+            relief: 0.040,
         },
         3,
         wood,
     ));
+    // A second tree in the court corner: the film's trees continue beyond the
+    // fitted hedge. Its crown is a field of clumps, not a billboard.
+    blueprint.push(inferred(
+        HolonForm::Tree {
+            base: [3.15, params.floor, -21.0],
+            height: [5.2, 5.8],
+            radius: [0.20, 0.26],
+            depth: 2,
+            seed: 29,
+            lean: 0.18,
+            foliage: [0.25, 0.45],
+            clumps: 3,
+            foliage_material: leaf,
+            foliage_material_id: 5,
+            blend: 0.05,
+            relief: 0.030,
+        },
+        3,
+        wood,
+    ));
+    // Ferns and grass at the hedge feet. Grass is a free support patch: it
+    // fills the ground plane without closing the walkable cells.
+    for (index, (cx, cz)) in [
+        (-3.85, -16.6),
+        (-3.85, -20.2),
+        (3.45, -16.6),
+        (3.45, -20.2),
+        (-2.2, -21.6),
+        (1.6, -21.6),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        blueprint.push(inferred(
+            HolonForm::Grass {
+                min: [cx - 0.55, cz - 0.55],
+                max: [cx + 0.55, cz + 0.55],
+                y: params.floor,
+                count: 60,
+                seed: 101 + index as u64,
+                height: [0.22, 0.62],
+                radius: [0.008, 0.016],
+                tip: 0.15,
+                lean: 0.24,
+                color: [0.06, 0.15, 0.04],
+                color_jitter: [0.04, 0.08, 0.01],
+            },
+            11,
+            vine_leaf,
+        ));
+    }
+    // Fallen leaves: thin ground cards on the slab, free support.
+    for index in 0..24 {
+        let t = index as f32;
+        let x = -3.2 + 6.4 * ((t * 0.618).fract());
+        let z = -21.8 + 6.4 * ((t * 0.414 + 0.2).fract());
+        let y = params.floor + 0.004;
+        let tint = 0.55 + 0.35 * ((t * 1.7).sin() * 0.5 + 0.5);
+        let color = [
+            litter.albedo[0] * tint,
+            litter.albedo[1] * tint,
+            litter.albedo[2] * tint,
+        ];
+        blueprint.push(inferred(
+            HolonForm::Ground {
+                min: [x - 0.030, z - 0.050],
+                max: [x + 0.030, z + 0.050],
+                y,
+                thickness: 0.002,
+            },
+            12,
+            BlueprintMaterial {
+                albedo: color,
+                ..litter
+            },
+        ));
+    }
+    // Broad fill under the pavilion roof: the film's roof is lit by the open
+    // sides, not by the court's distant fill.
+    blueprint.push(inferred(
+        HolonForm::Light {
+            position: [0.0, 1.55, -7.5],
+            color: [0.75, 0.82, 0.95],
+            intensity: 1.2,
+            radius: 8.0,
+            shadows: false,
+        },
+        8,
+        material([0.75, 0.82, 0.95], 0.5, 0),
+    ));
+
     // Warm lamps under the roof and at the court corners.
     for z0 in [-3.0, -7.0, -11.0] {
         blueprint.push(inferred(
@@ -511,7 +604,7 @@ pub fn pavilion_family(params: &PavilionParams) -> Result<BlueprintProjection, S
     let mut clump = 0u32;
     let mut hedge_clump = |center: [f32; 3], blueprint: &mut HolonBlueprint, clump: &mut u32| {
         let phase = *clump as f32 * 1.7;
-        let radius = 0.30 + 0.10 * (phase.sin() * 0.5 + 0.5);
+        let radius = 0.13 + 0.07 * (phase.sin() * 0.5 + 0.5);
         let tint = 0.80 + 0.30 * (phase.cos() * 0.5 + 0.5);
         let leaf_tint = BlueprintMaterial {
             albedo: [leaf.albedo[0] * tint, leaf.albedo[1] * tint, leaf.albedo[2] * tint],
@@ -526,23 +619,49 @@ pub fn pavilion_family(params: &PavilionParams) -> Result<BlueprintProjection, S
     };
     let hedge_top = hedge_height - 0.10;
     let hedge_shoulder = params.floor + 1.05;
+    let hedge_mid = params.floor + 0.80;
     let mut z = params.court[1] + 0.5;
     while z < params.court[3] - 0.5 {
-        for y in [hedge_shoulder, hedge_top] {
+        for y in [hedge_mid, hedge_shoulder, hedge_top] {
             hedge_clump([params.court[0] + 0.42, y, z], &mut blueprint, &mut clump);
             hedge_clump([params.court[2] - 0.42, y, z], &mut blueprint, &mut clump);
         }
-        z += 0.85;
+        z += 0.40;
     }
     let mut x = params.court[0] + 0.5;
     while x < params.court[2] - 0.5 {
-        for y in [hedge_shoulder, hedge_top] {
+        for y in [hedge_mid, hedge_shoulder, hedge_top] {
             hedge_clump([x, y, params.court[1] + 0.42], &mut blueprint, &mut clump);
             if x < -1.55 || x > 1.55 {
                 hedge_clump([x, y, params.court[3] - 0.36], &mut blueprint, &mut clump);
             }
         }
-        x += 0.85;
+        x += 0.40;
+    }
+
+    // A few flower heads on the hedge: a field-grown hedge is not one green.
+    let flowers = material([0.72, 0.32, 0.18], 0.85, 0);
+    for index in 0..24u32 {
+        let t = index as f32;
+        let side = if index % 2 == 0 { params.court[0] + 0.40 } else { params.court[2] - 0.40 };
+        let z = params.court[1] + 1.2 + 5.6 * ((t * 0.618).fract());
+        let y = hedge_height - 0.02 + 0.14 * ((t * 1.3).sin() * 0.5 + 0.5);
+        let radius = 0.014 + 0.010 * ((t * 2.1).sin() * 0.5 + 0.5);
+        blueprint.push(inferred(
+            HolonForm::Sphere {
+                center: [side, y, z],
+                radius,
+            },
+            13,
+            BlueprintMaterial {
+                albedo: [
+                    0.72 + 0.18 * ((t * 0.7).sin() * 0.5 + 0.5),
+                    0.62 + 0.18 * ((t * 1.1).cos() * 0.5 + 0.5),
+                    0.48,
+                ],
+                ..flowers
+            },
+        ));
     }
 
     blueprint.project()

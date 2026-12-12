@@ -87,6 +87,24 @@ pub enum HolonForm {
         /// Bark relief in metres.
         relief: f32,
     },
+    /// A climbing vine: one motor-grown filament, branching tendrils and leaf
+    /// clumps. The same growth law as a tree, seeded on a surface and given a
+    /// direction instead of a vertical trunk.
+    Vine {
+        base: [f32; 3],
+        direction: [f32; 3],
+        length: f32,
+        radius: f32,
+        depth: u32,
+        seed: u64,
+        /// Lateral bend per segment, in metres per metre of growth.
+        curl: f32,
+        foliage: [f32; 2],
+        clumps: u32,
+        foliage_material: BlueprintMaterial,
+        foliage_material_id: u32,
+        relief: f32,
+    },
     /// A grass patch: one distribution, many blades.
     Grass {
         min: [f32; 2],
@@ -434,6 +452,48 @@ impl HolonBlueprint {
                         crown_radius,
                     )?;
                 }
+                HolonForm::Vine {
+                    base,
+                    direction,
+                    length,
+                    radius,
+                    depth,
+                    seed,
+                    curl,
+                    foliage,
+                    clumps,
+                    foliage_material,
+                    foliage_material_id,
+                    relief,
+                } => {
+                    let mut rng = Rng::new(seed);
+                    let foliage_style = RegionStyle {
+                        material_id: foliage_material_id,
+                        provenance: part.provenance,
+                        distinction: [0.65, 0.65, 0.0, 1.0],
+                        memory_slot: 0,
+                    };
+                    self.grow_vine(
+                        dims,
+                        &mut complex,
+                        &mut capsules,
+                        &mut spheres,
+                        RegionStyle::of(part),
+                        part.material,
+                        foliage_style,
+                        foliage_material,
+                        base,
+                        direction,
+                        length,
+                        radius,
+                        depth,
+                        &mut rng,
+                        curl,
+                        foliage,
+                        clumps,
+                        relief,
+                    )?;
+                }
                 HolonForm::Grass {
                     min,
                     max,
@@ -747,6 +807,178 @@ impl HolonBlueprint {
     /// other tip spawns two or three children. One tree part becomes a
     /// skeleton of capsules and a cloud of small spheres, not one trunk and
     /// three blobs.
+    #[allow(clippy::too_many_arguments)]
+    fn grow_vine(
+        &self,
+        dims: [usize; 3],
+        complex: &mut HolonComplex,
+        capsules: &mut Vec<Capsule>,
+        spheres: &mut Vec<Sphere>,
+        wood_style: RegionStyle,
+        wood_material: BlueprintMaterial,
+        foliage_style: RegionStyle,
+        foliage_material: BlueprintMaterial,
+        base: [f32; 3],
+        direction: [f32; 3],
+        length: f32,
+        radius: f32,
+        depth: u32,
+        rng: &mut Rng,
+        curl: f32,
+        foliage: [f32; 2],
+        clumps: u32,
+        relief: f32,
+    ) -> Result<(), String> {
+        let direction = normalize(direction);
+        let (u, v) = orthonormal(direction);
+        let azimuth = rng.range(0.0, std::f32::consts::TAU);
+        let side = [
+            u[0] * azimuth.cos() + v[0] * azimuth.sin(),
+            u[1] * azimuth.cos() + v[1] * azimuth.sin(),
+            u[2] * azimuth.cos() + v[2] * azimuth.sin(),
+        ];
+        let bend = rng.range(-curl, curl) * length;
+        let mid = [
+            base[0] + direction[0] * length * 0.5 + side[0] * bend,
+            base[1] + direction[1] * length * 0.5 + side[1] * bend,
+            base[2] + direction[2] * length * 0.5 + side[2] * bend,
+        ];
+        let tip = [
+            base[0] + direction[0] * length + side[0] * bend * 0.5,
+            base[1] + direction[1] * length + side[1] * bend * 0.5,
+            base[2] + direction[2] * length + side[2] * bend * 0.5,
+        ];
+        for (a, b, r1, r2) in [
+            (base, mid, radius, radius * 0.80),
+            (mid, tip, radius * 0.80, radius * 0.55),
+        ] {
+            let leaf = capsules.len() as u32;
+            capsules.push(capsule(a, b, r1, r2, wood_material, 0.0, relief));
+            self.insert_capsule_regions(dims, complex, wood_style, leaf, a, b)?;
+        }
+        // Cover the stem as it grows: a vine reads as foliage, not wire.
+        for (at, scale) in [(mid, 0.85), (tip, 0.70)] {
+            let center = [
+                at[0] + rng.range(-0.25, 0.25) * foliage[1],
+                at[1] + rng.range(-0.15, 0.25) * foliage[1],
+                at[2] + rng.range(-0.25, 0.25) * foliage[1],
+            ];
+            let clump_radius = foliage[0] * scale + rng.next() * foliage[1] * 0.25;
+            let tint = 0.68 + rng.next() * 0.58;
+            let clump_material = BlueprintMaterial {
+                albedo: [
+                    foliage_material.albedo[0] * tint,
+                    foliage_material.albedo[1] * tint,
+                    foliage_material.albedo[2] * tint,
+                ],
+                ..foliage_material
+            };
+            let leaf = spheres.len() as u32;
+            spheres.push(sphere(center, clump_radius, clump_material)?);
+            self.insert_sphere_regions(
+                dims,
+                complex,
+                foliage_style,
+                leaf,
+                center,
+                clump_radius,
+            )?;
+        }
+        // Leaves grow along the branch, not only at its end: the crown is a
+        // volume, not a handful of baubles on the tips.
+        let along = [
+            tip[0] + rng.range(-0.35, 0.35) * foliage[1],
+            tip[1] + rng.range(-0.15, 0.30) * foliage[1],
+            tip[2] + rng.range(-0.35, 0.35) * foliage[1],
+        ];
+        let along_radius = foliage[0] * 0.85 + rng.next() * foliage[1] * 0.25;
+        let along_tint = 0.68 + rng.next() * 0.58;
+        let along_material = BlueprintMaterial {
+            albedo: [
+                foliage_material.albedo[0] * along_tint,
+                foliage_material.albedo[1] * along_tint,
+                foliage_material.albedo[2] * along_tint,
+            ],
+            ..foliage_material
+        };
+        let along_leaf = spheres.len() as u32;
+        spheres.push(sphere(along, along_radius, along_material)?);
+        self.insert_sphere_regions(
+            dims,
+            complex,
+            foliage_style,
+            along_leaf,
+            along,
+            along_radius,
+        )?;
+        if depth == 0 {
+            for _ in 0..clumps.max(1) {
+                let center = [
+                    tip[0] + rng.range(-0.7, 0.7) * foliage[1],
+                    tip[1] + rng.range(-0.2, 0.5) * foliage[1],
+                    tip[2] + rng.range(-0.7, 0.7) * foliage[1],
+                ];
+                let clump_radius = rng.range(foliage[0], foliage[1]);
+                let tint = 0.68 + rng.next() * 0.58;
+                let clump_material = BlueprintMaterial {
+                    albedo: [
+                        foliage_material.albedo[0] * tint,
+                        foliage_material.albedo[1] * tint,
+                        foliage_material.albedo[2] * tint,
+                    ],
+                    ..foliage_material
+                };
+                let leaf = spheres.len() as u32;
+                spheres.push(sphere(center, clump_radius, clump_material)?);
+                self.insert_sphere_regions(
+                    dims,
+                    complex,
+                    foliage_style,
+                    leaf,
+                    center,
+                    clump_radius,
+                )?;
+            }
+            return Ok(());
+        }
+        let children = 1 + (rng.next() * 2.0) as u32;
+        for _ in 0..children {
+            let azimuth = rng.range(0.0, std::f32::consts::TAU);
+            let angle = rng.range(0.25, 0.80);
+            let lateral = [
+                u[0] * azimuth.cos() + v[0] * azimuth.sin(),
+                u[1] * azimuth.cos() + v[1] * azimuth.sin(),
+                u[2] * azimuth.cos() + v[2] * azimuth.sin(),
+            ];
+            let child = normalize([
+                direction[0] + lateral[0] * angle,
+                direction[1] + lateral[1] * angle + 0.06,
+                direction[2] + lateral[2] * angle,
+            ]);
+            self.grow_vine(
+                dims,
+                complex,
+                capsules,
+                spheres,
+                wood_style,
+                wood_material,
+                foliage_style,
+                foliage_material,
+                tip,
+                child,
+                length * 0.62,
+                radius * 0.65,
+                depth - 1,
+                rng,
+                curl,
+                foliage,
+                clumps,
+                relief,
+            )?;
+        }
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn grow_tree(
         &self,
