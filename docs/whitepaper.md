@@ -527,7 +527,13 @@ next gate is a base carrier switch/two-target split or a holon-native inferred
 carrier, not another post-mask. A `RHEO_BASE_SCENE` flag beyond the density far
 end sets `scene.observed=None`, but the renderer retains its observed
 field/page state; the court still shows observed dots. The scene base needs a
-second renderer/target, not a scene flag. The observed-appearance CPU projector is the
+second renderer/target, not a scene flag. A depth-first test showed
+`evidence/mesh` is a depth/appearance proxy, not the visible base: with the
+observed field, density, and appearance off, the court is empty sky/ground;
+scene panels/capsules are the visible base. DepthPro2 metric depth (16 film-run
+views, 1080p, 1.2–3.8 m) is the constraint for fitting the pavilion family to
+scene sections, with the observed appearance carried as panel/field samples.
+The mesh carrier remains a diagnostic. The observed-appearance CPU projector is the
 per-pixel sink (1280x720 ~112 s, 640x360 ~35 s; 98% CPU, GPU idle); the next
 performance gate is a parallel/GPU projector or a spatial gate that runs only
 on observed pixels.
