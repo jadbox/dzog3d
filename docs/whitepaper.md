@@ -524,7 +524,10 @@ explicit carrier id in provenance.w (1 observed, 2 scene, 4 inferred). Both
 keep observed parity **0.0**, but the court is unchanged because the base
 render is still the observed field: scene panels never become the base. The
 next gate is a base carrier switch/two-target split or a holon-native inferred
-carrier, not another post-mask. The observed-appearance CPU projector is the
+carrier, not another post-mask. A `RHEO_BASE_SCENE` flag beyond the density far
+end sets `scene.observed=None`, but the renderer retains its observed
+field/page state; the court still shows observed dots. The scene base needs a
+second renderer/target, not a scene flag. The observed-appearance CPU projector is the
 per-pixel sink (1280x720 ~112 s, 640x360 ~35 s; 98% CPU, GPU idle); the next
 performance gate is a parallel/GPU projector or a spatial gate that runs only
 on observed pixels.

@@ -8047,6 +8047,25 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     // Stage B1: the field's own support is the standing surface. The poses are
     // computed once from the same occupancy the density march reads, then the
     // normal record loop renders them (one surface, one hit).
+    // The observed density's far end is the camera-envelope threshold for
+    // the first base carrier switch: inside it the observed carrier is the
+    // base; beyond it the scene/field panels are the base. Per-pixel resolve
+    // is the next gate.
+    let observed_far_z = std::fs::read(&options.bundle)
+        .ok()
+        .and_then(|bytes| read_section(&bytes, "evidence/density").ok())
+        .and_then(|raw| {
+            (raw.len() >= 30).then(|| {
+                f32::from_le_bytes([raw[26], raw[27], raw[28], raw[29]])
+            })
+        })
+        .unwrap_or_else(|| {
+            observed_views
+                .iter()
+                .map(|v| v.position[2])
+                .fold(f32::INFINITY, f32::min)
+                - 5.0
+        });
     let mut walk_poses: Vec<rheo_dzog_render::room::RoomCamera> = Vec::new();
     let mut walk_rolls: Vec<f32> = Vec::new();
     let mut walk_roll = 0.0f32;
@@ -9155,7 +9174,9 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             Some(mesh) => clone_mesh_geometry(mesh),
             None => complex.observed_geometry_pages(&level_frame),
         };
-        scene.observed = Some(observed);
+        let base_scene = std::env::var_os("RHEO_BASE_SCENE").is_some()
+            && scene.camera.position[2] < observed_far_z - 0.05;
+        scene.observed = if base_scene { None } else { Some(observed) };
         if mesh_geometry.is_some() {
             // The carrier is always radiance; the warp only adds per-pixel
             // witness selection on top (RHEO_NO_WITNESS_WARP empties slots).
@@ -9373,7 +9394,9 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         // against 3.0 for this law (out/979), and six field ablations left
         // 43.90 unchanged, so the gap was the surface's quantization, not a
         // pass. RHEO_NO_DENSE_APPEARANCE restores the mesh shading for A/B.
-        let (dense_hits, hit_ids) = if std::env::var_os("RHEO_NO_DENSE_APPEARANCE").is_some() {
+        let (dense_hits, hit_ids) = if base_scene
+            || std::env::var_os("RHEO_NO_DENSE_APPEARANCE").is_some()
+        {
             (None, None)
         } else if renderer.density_active() {
             (renderer.density_hits(&device, &queue), None)
