@@ -188,29 +188,30 @@ the mesh over scene panels.
   radiance by the material's own form (`1 + 0.16 * strain * form`), alongside
   the emissive band. `out/1066_one_wave_strain.mp4`; amplitude A/B re-run
   after the shader change: **120/120 pixel-identical, max 0.0**.
-- [~] Material projections: **water, cloth and wood are real boundaries now.**
-  Water: a transmissive orb on a stone pedestal through the glass path
-  (reflection/refraction + pulse normal). Cloth: a `Shell::slab` 10x12 dynamic
-  mesh, top row clamped, stepped under gravity; the pulse strain displaces its
-  vertices and the mesh deforms/creases. Wood: a segmented beam on two stone
-  supports, each segment's midpoint bent by the same pulse strain; the beam
-  is dynamic geometry, not a static panel. All read the same `pulse_response`;
-  amplitude A/B **120/120 pixel-identical**. Latest final:
-  `out/1091_one_wave_matter.mp4` (35 s, 720p, 24 fps, AV1/AAC). The flat water
-  panel path and the capsule thread lattice are rejected; a real pool still
-  needs the level material table or a dedicated water section. Glass/caustic,
-  swarm and dust remain open; the cloth is a first dynamic shell, not a full
-  silk tear model, and the wood is a beam, not a splintering section.
-- [x] Final `out/1091_one_wave_matter.mp4`: **35.0 s**, 720p, 24 fps, AV1/AAC,
-  no text. Built from `out/1087_one_wave_matter.rheob` — the Rust-generated
-  visible scene, HOLN pack, water orb, dynamic cloth shell, wood beam and
-  pulse. 840-frame cloth → gate → orbit → pull-back. Amplitude A/B on the
-  matter scene (1087 vs 1089): **120/120 pixel-identical, max 0.0**.
-  `out/1090_one_wave_cloth.mp4` is the cloth+water cut;
-  `out/1088_one_wave_water.mp4` the water-only cut;
+- [~] Material projections: **water, cloth, wood and volumetric dust are
+  real projections now.** Water: transmissive orb through the glass path
+  (reflection/refraction + pulse normal). Cloth: `Shell::slab` 10x12 dynamic
+  mesh, top row clamped, stepped under gravity; pulse strain deforms it. Wood:
+  segmented beam on two stone supports, bent by the same strain. Dust:
+  `pulse_air` integrates the pulse band along the primary and sky rays,
+  modulated by procedural motes; it is visible as a soft volumetric haze and
+  writes no particle objects. All read one `pulse_response`; amplitude A/B
+  **120/120 pixel-identical**. Latest final:
+  `out/1092_one_wave_air.mp4` (35 s, 720p, 24 fps, AV1/AAC). Flat water
+  panels and the capsule thread lattice are rejected. Glass/caustic and swarm
+  remain open; the cloth is not a full silk tear model, the wood is a beam not
+  a splintering section, and the dust is haze, not organized motes.
+- [x] Final `out/1092_one_wave_air.mp4`: **35.0 s**, 720p, 24 fps, AV1/AAC,
+  no text. Built from `out/1087_one_wave_matter.rheob` — Rust scene, HOLN
+  pack, water orb, dynamic cloth shell, wood beam, volumetric dust and pulse.
+  840-frame cloth → gate → orbit → pull-back. Amplitude A/B on the matter
+  scene (1087 vs 1089): **120/120 pixel-identical, max 0.0**.
+  `out/1091_one_wave_matter.mp4` is the pre-dust cut;
+  `out/1090_one_wave_cloth.mp4` is cloth+water;
+  `out/1088_one_wave_water.mp4` is water-only;
   `out/1084_one_wave_rust.mp4` the pre-water Rust cut;
-  `out/1080_one_wave_final.mp4` the Python-scene comparison. Glass/caustic,
-  swarm and dust remain open.
+  `out/1080_one_wave_final.mp4` the Python-scene comparison.
+  Glass/caustic and swarm remain open.
 
 ## Maintenance
 

@@ -2122,6 +2122,8 @@ pub struct PulseFrame {
     /// Dimensionless material form; scales the strain projection, never the
     /// arrival or the front.
     pub form: f32,
+    /// Volumetric dust/air gain, carried in `pulse_params.w`.
+    pub air: f32,
 }
 
 /// The plane an axis-aligned aperture lies on.
@@ -14010,7 +14012,7 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                 );
                 write_vec4(
                     &mut bytes[912..928],
-                    [pulse.width, pulse.intensity, 1.0, 0.0],
+                    [pulse.width, pulse.intensity, 1.0, pulse.air],
                 );
                 write_vec4(
                     &mut bytes[928..944],

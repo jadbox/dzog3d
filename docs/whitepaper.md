@@ -4599,3 +4599,13 @@ water and cloth. The matter amplitude A/B is **120/120 pixel-identical**;
 `out/1091_one_wave_matter.mp4` is the 35 s cloth + water orb + wood beam cut.
 Glass/caustic, swarm and dust remain open; the wood beam is a bending beam,
 not a full splintering section.
+
+**Volumetric dust (2026-12-12).** The pulse is also integrated in air:
+`pulse_air` marches the primary ray twelve steps, samples the same pulse band
+at each point, and multiplies it by a procedural `value_noise3` mote field.
+The term is added to surface hits and to sky misses, so the front is visible as
+a soft warm haze around the court rather than only as a surface ring. It writes
+no particle objects and has no per-mote timer; the amplitude A/B is
+**120/120 pixel-identical**. `out/1092_one_wave_air.mp4` is the 35 s
+cloth + water + wood + dust cut. The dust is a haze, not an organized swarm;
+glass/caustic and swarm remain open.

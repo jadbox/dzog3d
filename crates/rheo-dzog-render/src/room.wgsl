@@ -63,6 +63,27 @@ struct Camera {
 /// One field excitation: the emissive front every projection reads. The radius
 /// is computed on the one clock by the player; the shader only measures the
 /// distance to that front. `pulse.rs` is the canonical sample law.
+/// One volumetric dust/mist projection of the same front. The ray samples the
+/// pulse band in air, modulated by a procedural mote field; no particle object
+/// exists and no timer is per-mote.
+fn pulse_air(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> vec3<f32> {
+    let gain = camera.pulse_params.w;
+    if (camera.pulse_params.z < 0.5 || gain <= 0.0 || tmax <= 0.0) {
+        return vec3<f32>(0.0);
+    }
+    let steps = 12u;
+    let far = min(tmax, 14.0);
+    let ds = far / f32(steps);
+    var sum = 0.0;
+    for (var i = 0u; i < steps; i = i + 1u) {
+        let p = ro + rd * ((f32(i) + 0.5) * ds);
+        let band = pulse_response(p).x;
+        let mote = 0.5 + 0.5 * value_noise3(p * 2.5 + camera.pulse.w * 0.3);
+        sum += band * mote * ds;
+    }
+    return camera.pulse_color.rgb * (sum * camera.pulse_params.y * gain);
+}
+
 fn pulse_response(p: vec3<f32>) -> vec4<f32> {
     if (camera.pulse_params.z < 0.5) {
         return vec4<f32>(0.0);
@@ -5425,7 +5446,7 @@ fn shade_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
     }
 
     if (!hit.valid && !glass_valid) {
-        return sky_miss_out(dir);
+        return sky_miss_out(ro, dir);
     }
 
     var base_color = vec3<f32>(0.0);
@@ -5529,6 +5550,7 @@ fn resolve_shade_out(
         let pulse = pulse_response(hit.p);
         full += camera.pulse_color.rgb * (pulse.x * camera.pulse_params.y);
         full *= 1.0 + 0.16 * pulse.y * pulse.w;
+        full += pulse_air(ro, dir, hit.t);
     }
     let color = full * camera.up_pad.w;
     var page_state = select(3u, page_state_at(hit.p), hit.valid);
@@ -5593,13 +5615,14 @@ fn resolve_shade_out(
     return FsOut(vec4<f32>(color, 1.0), prov2);
 }
 
-fn sky_miss_out(dir: vec3<f32>) -> FsOut {
+fn sky_miss_out(ro: vec3<f32>, dir: vec3<f32>) -> FsOut {
     // Density depth channel: sky = infinite hit distance (see shade_hit).
     let dw = select(0u, 4294967295u, camera.motor_params.y > 0.5);
+    let air = pulse_air(ro, dir, 14.0);
     if (camera.sky_sun.w > 0.5 && camera.field_params.x > 0.0) {
         let sky = sky_color(dir);
         return FsOut(
-            vec4<f32>(sky * camera.up_pad.w, 1.0),
+            vec4<f32>((sky * camera.up_pad.w) + air, 1.0),
             vec4<u32>(
                 1u,
                 0u,
@@ -5609,7 +5632,7 @@ fn sky_miss_out(dir: vec3<f32>) -> FsOut {
         );
     }
     return FsOut(
-        vec4<f32>(0.01, 0.01, 0.015, 1.0),
+        vec4<f32>(0.01, 0.01, 0.015, 1.0) + vec4<f32>(air, 0.0),
         vec4<u32>(
             0u,
             0u,
@@ -5628,7 +5651,7 @@ fn sky_miss_out(dir: vec3<f32>) -> FsOut {
 fn fs_deferred_secondary(@builtin(position) frag: vec4<f32>) -> FsOut {
     let ray = primary_ray(frag);
     if (!ray.hit.valid) {
-        return sky_miss_out(ray.direction);
+        return sky_miss_out(ray.origin, ray.direction);
     }
     let hit = ray.hit;
     let split = surface_split(hit, ray.direction);
@@ -5681,7 +5704,7 @@ fn shade_primary_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
         hit.n = holon_bevel_normal(hit.p, hit.n);
     }
     if (!hit.valid) {
-        return sky_miss_out(dir);
+        return sky_miss_out(ro, dir);
     }
     let split = surface_split(hit, dir);
     return resolve_shade_out(ro, dir, hit, split.base, split.field);
@@ -6282,10 +6305,11 @@ fn fs_base(@builtin(position) frag: vec4<f32>) -> FsOut {
     }
 
     if (!hit.valid && !glass_valid) {
+        let air = pulse_air(ray.origin, ray.direction, 14.0);
         if (camera.sky_sun.w > 0.5 && camera.field_params.x > 0.0) {
             let sky = sky_color(dir);
             return FsOut(
-                vec4<f32>(sky * camera.up_pad.w, 1.0),
+                vec4<f32>((sky * camera.up_pad.w) + air, 1.0),
                 vec4<u32>(
                     1u,
                     0u,
@@ -6295,7 +6319,7 @@ fn fs_base(@builtin(position) frag: vec4<f32>) -> FsOut {
             );
         }
         return FsOut(
-            vec4<f32>(0.01, 0.01, 0.015, 1.0),
+            vec4<f32>(0.01, 0.01, 0.015, 1.0) + vec4<f32>(air, 1.0),
             vec4<u32>(
                 0u,
                 0u,

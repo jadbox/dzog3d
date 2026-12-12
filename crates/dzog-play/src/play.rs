@@ -139,6 +139,8 @@ pub struct PulseSpec {
     pub start: f32,
     pub end: f32,
     pub form: f32,
+    /// Volumetric dust/air gain for the same front.
+    pub air: f32,
     /// Source magnitude. Normalized out of every projection: the response is
     /// form, not force. Carried so the scientist cut can print the
     /// counterfactual; `frame` never reads it as a gain.
@@ -159,6 +161,7 @@ impl PulseSpec {
             intensity: self.intensity,
             color: self.color,
             form: self.form,
+            air: self.air,
         })
     }
 }
@@ -3776,6 +3779,7 @@ fn load_pulse_spec(path: &Path) -> Option<PulseSpec> {
         end: pulse.end,
         form: pulse.form,
         amplitude: pulse.amplitude,
+        air: pulse.air,
     })
 }
 
@@ -4530,6 +4534,8 @@ struct PulseJson {
     form: f32,
     #[serde(default = "pulse_amplitude")]
     amplitude: f32,
+    #[serde(default = "pulse_air_gain")]
+    air: f32,
 }
 
 fn pulse_speed() -> f32 { 2.0 }
@@ -4539,6 +4545,7 @@ fn pulse_color() -> [f32; 3] { [1.0, 0.62, 0.30] }
 fn pulse_end() -> f32 { 24.0 }
 fn pulse_form() -> f32 { 0.6 }
 fn pulse_amplitude() -> f32 { 1.0 }
+fn pulse_air_gain() -> f32 { 0.25 }
 
 /// An observed page recorded **once** in the scene and referenced by name from any
 /// panel that wears it. Inline per-panel samples duplicate the bitmap once per panel
