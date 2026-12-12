@@ -5304,6 +5304,11 @@ fn glass_shade_for_hit(hit: Hit, dir: vec3<f32>) -> GlassShade {
             if (dot(dir, normal) > 0.0) {
                 normal = -normal;
             }
+            // The pulse's strain bends the water boundary as it passes. This
+            // is the same sample every material reads, not a water timer.
+            let pulse = pulse_response(p_entry);
+            normal = normalize(normal + vec3<f32>(pulse.y, 0.0, pulse.y * 0.65)
+                * (0.07 * pulse.w * camera.pulse_params.y));
             normal = rough_normal(p_entry, sphere.absorption.w, normal, 1.0);
             let ior = max(sphere.medium.y, 1.0);
             let dispersion = max(sphere.surface_axis.w, 0.0);

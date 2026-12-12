@@ -52,7 +52,7 @@ fn main() -> Result<(), String> {
             "emission": sphere.material.emission,
         }));
     }
-    let panels: Vec<_> = projection
+    let mut panels: Vec<_> = projection
         .panels
         .iter()
         .map(|panel| {
@@ -107,9 +107,33 @@ fn main() -> Result<(), String> {
     // The Rust family is an open pavilion; the seed's apertures are its old
     // shell faces and would reject the new room.
     scene["apertures"] = json!([]);
-    scene["panels"] = json!(panels);
     scene["capsules"] = json!(capsules);
     scene["lights"] = json!(lights);
+    // A real flat water boundary: a thin transmissive panel. The shader path
+    // refracts through the slab, reflects the boundary and absorbs over the
+    // water depth; the pulse bends its normal through the same sample.
+    // A real water boundary: a transmissive water orb on a stone pedestal.
+    // The glass path gives reflection/refraction; the pulse bends its normal
+    // through the same pulse_response sample.
+    capsules.push(json!({
+        "a": [-2.4, params.floor, -20.2],
+        "b": [-2.4, params.floor + 0.45, -20.2],
+        "radius": 0.35,
+        "color": [0.20, 0.19, 0.17],
+        "emission": 0.0,
+    }));
+    scene["spheres"] = json!([{
+        "center": [-2.4, params.floor + 1.10, -20.2],
+        "radius": 0.65,
+        "albedo": [0.05, 0.12, 0.14],
+        "roughness": 0.02,
+        "metallic": 0.0,
+        "transmission": 1.0,
+        "ior": 1.333,
+        "density": 1.5,
+        "absorption": [0.35, 0.15, 0.08],
+    }]);
+    scene["panels"] = json!(panels);
     let options = scene["options"].as_object_mut().ok_or("template has no options")?;
     for (key, value) in [
         ("scene_base", json!(true)),

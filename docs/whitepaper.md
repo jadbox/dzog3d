@@ -4562,3 +4562,16 @@ support is now read at the pack's own resolution.
 with the pack; the amplitude A/B is 120/120 pixel-identical. The scene still
 inherits sky and occupancy from the Python template, and the cloth/water/
 material projections remain open.
+
+**Water boundary (2026-12-12).** A flat transmissive panel did not reach the
+water law: static level panels carry a material index in `hit.tex`, not a
+`hit.synth` slot, so the panel's transmission never selected the boundary
+path. The panel test is removed. The Rust courtyard now uses a transmissive
+water **orb** on a stone pedestal, which the glass path already owns:
+reflection/refraction through a real sphere, absorption over the chord, and a
+normal bent by the same `pulse_response` strain
+(`normal + strain * form * pulse_intensity`). The close-up shows the front
+lighting the orb and the reflection changing; the amplitude A/B is
+**120/120 pixel-identical**. `out/1088_one_wave_water.mp4` is the 35 s
+courtyard cut. A pool needs a level material table or a dedicated water
+section; the orb is a real boundary, not a flat painted panel.

@@ -3879,6 +3879,34 @@ fn summarize(value: &serde_json::Value) -> String {
 }
 
 #[derive(Deserialize)]
+struct SphereJson {
+    center: [f32; 3],
+    radius: f32,
+    #[serde(default = "white")]
+    albedo: [f32; 3],
+    #[serde(default)]
+    emission: f32,
+    #[serde(default = "default_roughness")]
+    roughness: f32,
+    #[serde(default)]
+    metallic: f32,
+    #[serde(default)]
+    transmission: f32,
+    #[serde(default = "default_ior")]
+    ior: f32,
+    #[serde(default)]
+    dispersion: f32,
+    #[serde(default = "default_density")]
+    density: f32,
+    #[serde(default)]
+    absorption: [f32; 3],
+}
+
+fn default_roughness() -> f32 { 0.2 }
+fn default_ior() -> f32 { 1.333 }
+fn default_density() -> f32 { 1.0 }
+
+#[derive(Deserialize)]
 struct SceneJson {
     room: RoomBox,
     camera: CameraJson,
@@ -3904,6 +3932,8 @@ struct SceneJson {
     /// actors use; no prop type is named.
     #[serde(default)]
     capsules: Vec<CapsuleJson>,
+    #[serde(default)]
+    spheres: Vec<SphereJson>,
     #[serde(default)]
     options: SceneOptionsJson,
     /// The environment boundary for an open seed. A closed room omits it; the
@@ -4228,6 +4258,16 @@ struct PanelJson {
     metallic: f32,
     #[serde(default)]
     roughness: Option<f32>,
+    #[serde(default)]
+    transmission: f32,
+    #[serde(default = "default_ior")]
+    ior: f32,
+    #[serde(default)]
+    dispersion: f32,
+    #[serde(default = "default_density")]
+    density: f32,
+    #[serde(default)]
+    absorption: [f32; 3],
     /// Observed appearance: the footage's own RGBA8 pixels for this panel.
     /// Absent keeps appearance as a fitted form.
     #[serde(default)]
@@ -4357,6 +4397,11 @@ fn panel_from_json(panel: &PanelJson, pages: &[PageJson]) -> Panel {
         authored.material.pattern = rheo_dzog_render::material::MaterialForm::BRICK;
     }
     authored.material.metallic = panel.metallic;
+    authored.material.transmission = panel.transmission;
+    authored.material.ior = panel.ior;
+    authored.material.dispersion = panel.dispersion;
+    authored.material.density = panel.density;
+    authored.material.absorption = panel.absorption;
     authored.material.evidence = f32::from(panel.style_provenance.as_deref() == Some("observed"));
     // A page is looked up by name when the reference is a string, or read inline
     // when it is an object. One record, many wearers.
@@ -4721,6 +4766,11 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
                 form_anisotropy: 0.0,
                 metallic: 0.0,
                 roughness: None,
+                transmission: 0.0,
+                ior: default_ior(),
+                dispersion: 0.0,
+                density: default_density(),
+                absorption: [0.0; 3],
                 style_provenance: None,
                 sample: None,
             }, &json.pages));
@@ -4791,7 +4841,27 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
                 .map(|grid| Occupancy { cell: grid.cell, words: grid.words }),
             ..RoomOptions::default()
         },
-        spheres: Vec::new(),
+        spheres: json
+            .spheres
+            .iter()
+            .map(|sphere| rheo_dzog_render::room::Sphere {
+                center: sphere.center,
+                radius: sphere.radius,
+                material: rheo_dzog::material::MaterialSection {
+                    albedo: sphere.albedo,
+                    emission: sphere.emission,
+                    roughness: sphere.roughness,
+                    metallic: sphere.metallic,
+                    transmission: sphere.transmission,
+                    ior: sphere.ior,
+                    dispersion: sphere.dispersion,
+                    density: sphere.density,
+                    absorption: sphere.absorption,
+                    ..Default::default()
+                },
+                surface: None,
+            })
+            .collect(),
         capsules: json
             .capsules
             .iter()

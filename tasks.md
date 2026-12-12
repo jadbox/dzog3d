@@ -189,20 +189,23 @@ the mesh over scene panels.
   the emissive band. `out/1066_one_wave_strain.mp4`; amplitude A/B re-run
   after the shader change: **120/120 pixel-identical, max 0.0**.
 - [~] Material projections: cloth/silk, glass/caustic, wood, water, swarm,
-  dust. The cloth weave and water ripple are wired as `MaterialForm::WEAVE` /
-  `MaterialForm::WATER` relief on the same pulse sample, but the static-panel
-  test is rejected: the pool reads as a black hole, the cloth as a gray slab,
-  and neither carries the material response the shot needs. A real reflection/
-  refraction water path and a dynamic cloth shell are required, not static
-  panels. Capsule dust props were also rejected: floating rocks, 6 min/240
-  frames at cold shader compile; dust must be volumetric/shader-level.
-- [x] Final `out/1084_one_wave_rust.mp4`: **35.0 s**, 720p, 24 fps, AV1/AAC,
-  no text. Built from `out/1083_one_wave_rust.rheob` — the **Rust-generated
-  visible scene** plus the HOLN pack and pulse. 840-frame gate → orbit →
-  pull-back. Amplitude A/B on the Rust scene (1083 vs 1085): **120/120
-  pixel-identical, max 0.0**. This is the front+strain cut; material
-  projections remain open. The earlier `out/1080_one_wave_final.mp4` is the
-  Python-scene comparison.
+  dust. **Water is now a real boundary:** a transmissive orb on a stone
+  pedestal in the Rust courtyard, rendered through the glass path with
+  reflection/refraction, and its normal is bent by the same `pulse_response`
+  strain. The close-up shows the front lighting the orb and the reflection
+  changing; amplitude A/B **120/120 pixel-identical**. The updated final is
+  `out/1088_one_wave_water.mp4` (35 s, 720p, 24 fps, AV1/AAC). The flat water
+  panel path did not reach the panel material (`hit.synth` invalid for the
+  static level panel) and was removed; a real pool needs the level material
+  table or a dedicated water section. Cloth/silk, glass/caustic, wood, swarm
+  and dust remain open; static cloth and capsule dust stay rejected.
+- [x] Final `out/1088_one_wave_water.mp4`: **35.0 s**, 720p, 24 fps, AV1/AAC,
+  no text. Built from `out/1087_one_wave_water_orb.rheob` — the Rust-generated
+  visible scene, the HOLN pack, the water orb and the pulse. 840-frame gate →
+  orbit → pull-back. Amplitude A/B on the water scene (1087 vs 1089):
+  **120/120 pixel-identical, max 0.0**. `out/1084_one_wave_rust.mp4` is the
+  pre-water Rust cut; `out/1080_one_wave_final.mp4` is the Python-scene
+  comparison. Cloth/glass/wood/swarm/dust remain open.
 
 ## Maintenance
 
