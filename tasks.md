@@ -75,10 +75,11 @@ boundary and under the walker**.
   `project_field_observed` skips it. `DMESH4` flags and the witness skip are in.
   **Still blocked:** the default player draws observed surfels/dense appearance
   outside the observed field; the mesh mask alone does not make the inferred
-  mesh the visible carrier. The scene-only/no-carrier control shows the
-  pavilion; the default court pose is still observed dots/smear. Need a
-  holon-native inferred carrier or a two-layer target split (observed base
-  inside observed pages; inferred mesh/field beyond).
+  mesh the visible carrier. A second attempt (`RHEO_PROV_MASK`) skips observed
+  appearance on base/outside page states from the base provenance target; it
+  keeps observed parity **0.0** but the court is unchanged, because page state
+  is not a carrier id. Need a dedicated carrier/id target or a holon-native
+  inferred carrier (one hit: scene panel / observed mesh / density).
 
 ## P2 — pavilion grammar (prototype)
 

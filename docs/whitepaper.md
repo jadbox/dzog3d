@@ -518,9 +518,12 @@ The gbuffer visibility id is now read back with depth
 non-finite so `project_field_observed` skips it. The mask alone does not make
 the inferred mesh the visible carrier: the default player still draws observed
 surfels/dense appearance outside the observed field, so the court pose reads
-as observed dots/smear. The next gate is a holon-native inferred carrier or a
-two-layer target split (observed base only inside observed pages; inferred
-mesh/field beyond). This is a carrier-law change, not a new renderer.
+as observed dots/smear. A second mask reads the base provenance target's page
+state and skips observed appearance on base/outside (3/4); observed parity
+stays **0.0**, but the court is unchanged because page state is not a carrier
+id. The next gate is a dedicated carrier/id target or a holon-native inferred
+carrier: one hit records scene panel / observed mesh / density and shades the
+closest with its provenance. This is a carrier-law change, not a new renderer.
 
 ### 3.2 `CliffordRadiance` $\hat{\mathcal{L}}$ and the Unified Radiance Cascade
 

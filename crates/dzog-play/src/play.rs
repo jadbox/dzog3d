@@ -9210,6 +9210,16 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         eprintln!("startup: first render at {:.2} s", startup.elapsed().as_secs_f32());
     }
     let report = renderer.render(&device, &queue, &view, render_w, render_h, &scene)?;
+    // One-hit provenance lens: the base field already resolved the closest
+    // hit's page state. Product pixels with base/outside (3/4) are not
+    // observed pages; the appearance projector must leave them to the base
+    // scene. Diagnostic for now; a warm-session gate decides whether it
+    // becomes the product path.
+    let prov_mask = if std::env::var_os("RHEO_PROV_MASK").is_some() {
+        crate::render::read_provenance(&device, &queue, &renderer, render_w, render_h).ok()
+    } else {
+        None
+    };
         // Field-surface appearance: the density march is the geometry (one
         // surface crossing per ray); the footage is its radiance. Set when the
         // observed views have textured the field's own face this frame.
@@ -9399,6 +9409,16 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                             // DMESH4 inferred triangles (page -3) are not
                             // observed; a non-finite hit makes the appearance
                             // projector leave the mesh/field shading intact.
+                            if let Some(prov) = &prov_mask {
+                                let at = row * render_w as usize + column;
+                                if let Some(bits) = prov.get(at) {
+                                    // 3 = base scene, 4 = outside the field:
+                                    // neither is an observed page.
+                                    if bits[2] >= 3 {
+                                        t = f32::NAN;
+                                    }
+                                }
+                            }
                             if let (Some(ids), Some(mesh)) = (&hit_ids, &mesh_geometry) {
                                 let id = ids[row * hit_w as usize + column] as usize;
                                 // id 0 is a scene/background hit, not an
