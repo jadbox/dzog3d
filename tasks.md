@@ -235,7 +235,8 @@ the mesh over scene panels.
   lap siding with shadow gaps, concrete control joints, five-slat benches,
   iron post bands, and 3-D bark/leaf micro-relief. Frame audit **PASS**; walk
   **44.0 m, 8177 regions, 2711 cells, 1306 walkable, 11 apertures, clearance
-  0.25 m**; suites **105 / 326 / 217** plus **27** shell tests.
+  0.25 m**; suites **105 / 328 / 217** (the shell tests include the two
+  support-sweep cases).
 
 ## Maintenance
 

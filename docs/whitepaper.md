@@ -4686,4 +4686,5 @@ shadow gaps, concrete control joints, five-slat bench tops, iron post bands,
 hedge clump rows, a four-clump tree crown with radial sphere surface detail, and
 3-D bark/leaf micro-relief. The final revision cut is
 `out/1101_one_wave_detail.mp4` (35 s, 720p, 24 fps, AV1/AAC); frame audit PASS,
-pack walk 44.0 m, clearance 0.25 m. The human retell remains the P5 gate.
+pack walk 44.0 m, clearance 0.25 m; suites 105 / 328 / 217. The human retell
+remains the P5 gate.
