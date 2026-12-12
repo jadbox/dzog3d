@@ -126,8 +126,11 @@ the mesh over scene panels.
   `bundle set` builds `out/1082_pavilion_rust.rheob`. The pack is now the walk
   authority: **44.0 m**, 2739 support cells, **1321 walkable**, 11 apertures,
   clearance 0.25, reached true. Frame audit **PASS**, observed parity **0.0**.
-  The scene inherits sky/occupancy from the template; the pack is read at its
-  native 0.25 m cell. Remaining: material projections and the human retell.
+  The scene now writes its own **sky** (film-run fit: elevation 38°, azimuth
+  287°, sun color/intensity) and **occupancy** from the Holon pack's support
+  at 0.25 m (1760 words, dims [34,18,92]). It no longer inherits sky/occupancy
+  from the Python template; style/frame/light-color records still come from
+  the template. The pack is read at its native 0.25 m cell.
 
 ## P3 — free-roam
 
@@ -204,13 +207,13 @@ the mesh over scene panels.
   Latest final: `out/1096_one_wave_wood.mp4` (35 s, 720p, 24 fps, AV1/AAC).
   The caustic is an analytic ring, not a traced `RefractiveChart`. Wood is now
   a Splintering `Shell` plank, not a bending beam.
-- [x] Final `out/1096_one_wave_wood.mp4`: **35.0 s**, 720p, 24 fps,
-  AV1/AAC, no text. Built from `out/1087_one_wave_wood.rheob` — Rust scene,
-  HOLN pack, water orb, silk tear, splintering wood plank, volumetric dust,
-  swarm ring, analytic caustic and pulse. 840-frame silk → gate → orbit →
-  pull-back. Amplitude A/B on the matter scene (1087 vs 1089): **120/120**;
-  silk tear **240/240**; wood/silk **300/300**, max 0.0.
-  `out/1095_one_wave_silk.mp4` is the pre-wood-break cut;
+- [x] Final `out/1097_one_wave_rustsky.mp4`: **35.0 s**, 720p, 24 fps,
+  AV1/AAC, no text. Built from `out/1087_one_wave_rustsky.rheob` — Rust scene
+  with its own sky/occupancy, HOLN pack, water orb, silk tear, splintering wood
+  plank, dust, swarm, caustic and pulse. 840-frame silk → gate → orbit →
+  pull-back. Rust sky/occupancy A/B **300/300 pixel-identical**, max 0.0.
+  `out/1096_one_wave_wood.mp4` is the pre-Rust-sky cut;
+  `out/1095_one_wave_silk.mp4` pre-wood-break;
   `out/1094_one_wave_caustic.mp4` pre-tear;
   `out/1093_one_wave_swarm.mp4` pre-caustic;
   `out/1092_one_wave_air.mp4` pre-swarm;

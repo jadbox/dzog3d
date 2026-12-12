@@ -26,6 +26,24 @@ fn main() -> Result<(), String> {
     let pack = projection.complex.pack();
     std::fs::write(&path, pack.to_bytes())
         .map_err(|error| format!("{}: {error}", path.display()))?;
+    // Occupancy is the pack's own support projection, not the Python template's
+    // baked grid. One bit per 0.25 m cell, x-fastest.
+    let dims = [pack.dims[0] as usize, pack.dims[1] as usize, pack.dims[2] as usize];
+    let cells = dims[0] * dims[1] * dims[2];
+    let mut open = vec![1u8; cells];
+    let mut aperture = vec![1.0f32; cells];
+    let max = [
+        pack.support_origin[0] + dims[0] as f32 * pack.support_cell,
+        pack.support_origin[1] + dims[1] as f32 * pack.support_cell,
+        pack.support_origin[2] + dims[2] as f32 * pack.support_cell,
+    ];
+    pack.project_support(dims, pack.support_origin, max, &mut open, &mut aperture)?;
+    let mut words = vec![0u32; cells.div_ceil(32)];
+    for (index, code) in open.iter().enumerate() {
+        if *code == 0 {
+            words[index / 32] |= 1u32 << (index % 32);
+        }
+    }
 
     let mut capsules = Vec::new();
     for capsule in &projection.capsules {
@@ -164,6 +182,23 @@ fn main() -> Result<(), String> {
         "emission": 1.2,
     });
     scene["panels"] = json!(panels);
+    // The courtyard sky is the film-run fit carried in Rust, not the Python
+    // template's record. The sun direction is the measured elevation 38 deg,
+    // azimuth 287 deg; the rest is the observed sky fit.
+    scene["sky"] = json!({
+        "sun_direction": [0.23039181530475616, 0.6156615018844604, -0.7535785436630249],
+        "sun_color": [1.0, 0.86, 0.62],
+        "sun_intensity": 2.4,
+        "haze": 0.004,
+        "provenance": "inferred-sky",
+    });
+    scene["occupancy"] = json!({
+        "cell": pack.support_cell,
+        "dims": dims,
+        "words": words,
+        "provenance": "inferred-from-depth",
+        "support": "holon-pack",
+    });
     // A dynamic silk lattice on the garden side of the gate. The player reads
     // this record and sets the frame's dynamic capsule section; the threads
     // are displaced by the same pulse strain, not by a static panel.

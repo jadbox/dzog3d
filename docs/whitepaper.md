@@ -4638,3 +4638,14 @@ driven by the same `pulse_response` strain as the water, wood, dust, swarm and
 caustic; no per-material timer and no scripted tear frame. Silk tear amplitude
 A/B is **240/240 pixel-identical**; `out/1095_one_wave_silk.mp4` is the 35 s
 cut. A full anisotropic silk/sheen model remains open; the wood plank splinters through the same Shell damage law.
+
+**Rust sky and occupancy (2026-12-12).** The pavilion exporter now writes the
+scene's own sky and occupancy instead of inheriting them from the Python
+template. The sky is the film-run fit carried in Rust: elevation 38°, azimuth
+287°, sun color `[1.0, 0.86, 0.62]`, intensity 2.4, haze 0.004. The occupancy
+is `HolonPack::project_support` at the pack's native 0.25 m cell: 1760 words,
+dims `[34, 18, 92]`, marking the blocked support cells the sky emitter
+marches. Style, frame and light-colour records still come from the template.
+Rust sky/occupancy amplitude A/B is **300/300 pixel-identical**;
+`out/1097_one_wave_rustsky.mp4` is the 35 s cut. P4 cost and the human retell
+remain open.
