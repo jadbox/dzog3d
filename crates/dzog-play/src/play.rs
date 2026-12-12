@@ -127,6 +127,41 @@ pub struct PlayOptions {
     pub export_plan: Option<PathBuf>,
 }
 
+/// One excitation read from the scene record. The radius is the canonical
+/// `rheo_dzog::pulse::FieldPulse::radius` value on the delivered-frame clock.
+#[derive(Clone, Copy, Debug)]
+pub struct PulseSpec {
+    pub origin: [f32; 3],
+    pub speed: f32,
+    pub width: f32,
+    pub intensity: f32,
+    pub color: [f32; 3],
+    pub start: f32,
+    pub end: f32,
+    pub form: f32,
+    /// Source magnitude. Normalized out of every projection: the response is
+    /// form, not force. Carried so the scientist cut can print the
+    /// counterfactual; `frame` never reads it as a gain.
+    pub amplitude: f32,
+}
+
+impl PulseSpec {
+    fn frame(&self, time: f32) -> Option<rheo_dzog_render::room::PulseFrame> {
+        if time < self.start || time > self.end {
+            return None;
+        }
+        let pulse = rheo_dzog::FieldPulse::new(self.origin, self.speed, self.width)
+            .with_form(self.form);
+        Some(rheo_dzog_render::room::PulseFrame {
+            origin: self.origin,
+            radius: pulse.radius(time - self.start),
+            width: self.width,
+            intensity: self.intensity,
+            color: self.color,
+        })
+    }
+}
+
 impl Default for PlayOptions {
     fn default() -> Self {
         Self {
@@ -3497,6 +3532,25 @@ pub fn bundle_frame_scale(path: &Path) -> Option<f32> {
         .filter(|v| *v > 0.0)
 }
 
+/// Read the scene's one excitation without re-parsing the whole scene.
+fn load_pulse_spec(path: &Path) -> Option<PulseSpec> {
+    let bytes = std::fs::read(path).ok()?;
+    let section = read_section(&bytes, "scene").ok()?;
+    let json: serde_json::Value = serde_json::from_slice(&section).ok()?;
+    let pulse: PulseJson = serde_json::from_value(json.get("pulse")?.clone()).ok()?;
+    Some(PulseSpec {
+        origin: pulse.origin,
+        speed: pulse.speed,
+        width: pulse.width,
+        intensity: pulse.intensity,
+        color: pulse.color,
+        start: pulse.start,
+        end: pulse.end,
+        form: pulse.form,
+        amplitude: pulse.amplitude,
+    })
+}
+
 pub fn load_scene(path: &Path) -> Result<(serde_json::Value, Option<RoomScene>, bool, Vec<BodyTrack>), String> {
     let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
     let manifest = read_manifest(&bytes)?;
@@ -4069,6 +4123,7 @@ struct SceneOptionsJson {
     field_gain: Option<f32>,
     volumetric: Option<bool>,
     no_shell: Option<bool>,
+    scene_base: Option<bool>,
     fxaa: Option<bool>,
     exposure: Option<f32>,
     display_gain: Option<f32>,
@@ -4076,6 +4131,12 @@ struct SceneOptionsJson {
     bloom_strength: Option<f32>,
     dither: Option<f32>,
     shadow_light_budget: Option<u32>,
+    textures: Option<bool>,
+    surface_relief: Option<bool>,
+    surface_relief_gain: Option<f32>,
+    caustics: Option<bool>,
+    metal_reflections: Option<bool>,
+    taa: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -4165,6 +4226,36 @@ struct SampleJson {
     height: usize,
     rgba: Vec<u8>,
 }
+
+/// One field excitation in the scene record: a source, one clock, one front.
+#[derive(Deserialize)]
+struct PulseJson {
+    origin: [f32; 3],
+    #[serde(default = "pulse_speed")]
+    speed: f32,
+    #[serde(default = "pulse_width")]
+    width: f32,
+    #[serde(default = "pulse_intensity")]
+    intensity: f32,
+    #[serde(default = "pulse_color")]
+    color: [f32; 3],
+    #[serde(default)]
+    start: f32,
+    #[serde(default = "pulse_end")]
+    end: f32,
+    #[serde(default = "pulse_form")]
+    form: f32,
+    #[serde(default = "pulse_amplitude")]
+    amplitude: f32,
+}
+
+fn pulse_speed() -> f32 { 2.0 }
+fn pulse_width() -> f32 { 0.35 }
+fn pulse_intensity() -> f32 { 1.5 }
+fn pulse_color() -> [f32; 3] { [1.0, 0.62, 0.30] }
+fn pulse_end() -> f32 { 24.0 }
+fn pulse_form() -> f32 { 0.6 }
+fn pulse_amplitude() -> f32 { 1.0 }
 
 /// An observed page recorded **once** in the scene and referenced by name from any
 /// panel that wears it. Inline per-panel samples duplicate the bitmap once per panel
@@ -4660,6 +4751,7 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
         options: RoomOptions {
             fxaa: json.options.fxaa.unwrap_or(true),
             no_shell: json.options.no_shell.unwrap_or(false),
+            scene_base: json.options.scene_base.unwrap_or(false),
             gi_albedo: json.options.gi_albedo.unwrap_or(0.7),
             ambient: json.options.ambient.unwrap_or([0.025, 0.025, 0.03]),
             grain: json.options.grain.unwrap_or(0.0),
@@ -4672,6 +4764,12 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
             bloom_strength: json.options.bloom_strength.unwrap_or(0.35),
             dither: json.options.dither.unwrap_or(1.0),
             shadow_light_budget: json.options.shadow_light_budget.unwrap_or(4),
+            textures: json.options.textures.unwrap_or(true),
+            surface_relief: json.options.surface_relief.unwrap_or(true),
+            surface_relief_gain: json.options.surface_relief_gain.unwrap_or(1.0),
+            caustics: json.options.caustics.unwrap_or(true),
+            metal_reflections: json.options.metal_reflections.unwrap_or(true),
+            taa: json.options.taa.unwrap_or(false),
             occupancy: json
                 .occupancy
                 .map(|grid| Occupancy { cell: grid.cell, words: grid.words }),
@@ -7841,6 +7939,8 @@ fn clone_mesh_geometry(
 }
 
 fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> Result<(), String> {
+    let scene_base = authored.options.scene_base;
+    let pulse_spec = load_pulse_spec(&options.bundle);
     let startup = std::time::Instant::now();
     let timing = std::env::var("RHEO_STARTUP_TIMING").is_ok();
     let style = load_style(&options.bundle)?;
@@ -7866,6 +7966,10 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     if timing {
         eprintln!("startup: bundle sections + surfels read at {:.2} s", startup.elapsed().as_secs_f32());
     }
+    // Views are needed even on the scene base: they are the camera envelope
+    // that builds walk support, and the registered pose still blits its own
+    // frame (the identity control). Only the reprojection *appearance* is
+    // disabled, below.
     let observed_field = if std::env::var("RHEO_NO_OBSERVED_FIELD").is_ok() {
         ObservedField {
             views: Vec::new(),
@@ -7883,7 +7987,9 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             eprintln!("surfel dump: {error}");
         }
     }
-    let mesh_geometry = if std::env::var_os("RHEO_NO_MESH").is_some() {
+    let mesh_geometry = if authored.options.scene_base
+        || std::env::var_os("RHEO_NO_MESH").is_some()
+    {
         None
     } else {
         load_mesh_geometry(&options.bundle)
@@ -8442,8 +8548,10 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         upload_witness_views(&mut renderer, &queue, &observed_field.views);
     }
     if let Some((cells, lo, dims, voxel, gain)) = density_grid {
-        renderer.set_density_grid(&device, &queue, cells, lo, dims, voxel, gain);
-        eprintln!("density carrier: in-renderer march active");
+        if !scene_base {
+            renderer.set_density_grid(&device, &queue, cells, lo, dims, voxel, gain);
+            eprintln!("density carrier: in-renderer march active");
+        }
     }
     // The observed material atlas, carried onto the generated surfaces.
     if let Some((texture, thresholds)) = load_field_texture(&options.bundle) {
@@ -8743,6 +8851,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         .transpose()?;
     let timing = std::env::var("RHEOPLAY_TIMING").is_ok();
     let mut frame_times = Vec::new();
+    let mut render_times = Vec::new();
     let props = authored.capsules.clone();
     // Pre-roll: the field starts cold, so the first second of a clip is its
     // convergence, not the scene. Step and render it before recording so the
@@ -9174,9 +9283,13 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             Some(mesh) => clone_mesh_geometry(mesh),
             None => complex.observed_geometry_pages(&level_frame),
         };
-        let base_scene = std::env::var_os("RHEO_BASE_SCENE").is_some()
-            && scene.camera.position[2] < observed_far_z - 0.05;
-        scene.observed = if base_scene { None } else { Some(observed) };
+        let base_scene = scene_base
+            || (std::env::var_os("RHEO_BASE_SCENE").is_some()
+                && scene.camera.position[2] < observed_far_z - 0.05);
+        // The base scene's panels/capsules are the complex pages; only the
+        // observed mesh/field/density are disabled. Removing `observed`
+        // removes the fitted pavilion itself (the room shell remains).
+        scene.observed = Some(observed);
         if mesh_geometry.is_some() {
             // The carrier is always radiance; the warp only adds per-pixel
             // witness selection on top (RHEO_NO_WITNESS_WARP empties slots).
@@ -9230,6 +9343,11 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         if timing && frame == warmup {
         eprintln!("startup: first render at {:.2} s", startup.elapsed().as_secs_f32());
     }
+    if let Some(spec) = pulse_spec {
+        let time = frame.saturating_sub(warmup) as f32 / options.fps.max(1.0);
+        renderer.set_pulse(spec.frame(time));
+    }
+    let render_start = std::time::Instant::now();
     let report = renderer.render(&device, &queue, &view, render_w, render_h, &scene)?;
     // One-hit provenance lens: the base field already resolved the closest
     // hit's page state. Product pixels with base/outside (3/4) are not
@@ -9346,6 +9464,9 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             .recv()
             .map_err(|error| format!("map channel: {error}"))?
             .map_err(|error| format!("map: {error}"))?;
+        if frame >= warmup {
+            render_times.push(render_start.elapsed().as_secs_f32() * 1000.0);
+        }
         let mapped = slice
             .get_mapped_range()
             .map_err(|error| format!("map range: {error}"))?;
@@ -9685,6 +9806,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         // 1.3M) produced identical frames because this step overwrote them.
         // Set RHEO_NO_REPROJECT=1 to score the renderer's own surface.
         if observed.is_none()
+            && !base_scene
             && !observed_views.is_empty()
             && !field_textured
             && std::env::var_os("RHEO_NO_REPROJECT").is_none()
@@ -9795,6 +9917,18 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             p95,
             frame_times[frame_times.len() - 1]
         );
+        if !render_times.is_empty() {
+            render_times.sort_by(f32::total_cmp);
+            let r50 = render_times[render_times.len() / 2];
+            let r95 = render_times[(render_times.len() * 95 / 100).min(render_times.len() - 1)];
+            println!(
+                "timing: render+readback frames {}, median {:.2} ms, p95 {:.2} ms, max {:.2} ms",
+                render_times.len(),
+                r50,
+                r95,
+                render_times[render_times.len() - 1]
+            );
+        }
     }
     println!("field: gi_updates {} (settled)", renderer.gi_updates());
     if let Some(actor) = actor.as_ref() {

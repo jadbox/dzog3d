@@ -1609,6 +1609,10 @@ pub struct RoomOptions {
     /// scene's panels and the sky carry the boundary; an extension must not be
     /// sealed inside a second brick box.
     pub no_shell: bool,
+    /// The fitted scene is the base: a depth-first seed renders its panels/
+    /// capsules, not the observed mesh/density carrier. Observed appearance is
+    /// carried as panel/field samples.
+    pub scene_base: bool,
     /// Field-chart cascade depth. `0` uses the global cascade; the waterfall
     /// caps it at 2 for the 16^3 page chart. A scene quality/perf choice.
     pub chart_bounces: u32,
@@ -1700,6 +1704,7 @@ impl Default for RoomOptions {
             gi_aperture: true,
             outdoor_page: false,
             no_shell: false,
+            scene_base: false,
             chart_bounces: 0,
             chart_gi_page_only: false,
             apertures: Vec::new(),
@@ -2102,6 +2107,18 @@ impl RoomCamera {
             forward[0] * right[1] - forward[1] * right[0],
         ]
     }
+}
+
+/// One frame of the field excitation on the renderer's one clock. The radius
+/// is the canonical `rheo_dzog::pulse::FieldPulse::radius(time)` value, so the
+/// shader has no second clock.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PulseFrame {
+    pub origin: [f32; 3],
+    pub radius: f32,
+    pub width: f32,
+    pub intensity: f32,
+    pub color: [f32; 3],
 }
 
 /// The plane an axis-aligned aperture lies on.
@@ -4730,6 +4747,9 @@ pub struct RoomRenderer {
     /// must not re-grade it (exposure + filmic curve brightened observed
     /// pixels ~8% and clipped highlights to white).
     display_identity: bool,
+    /// One field excitation for this frame; `None` is no pulse (the resting
+    /// scene). The field is renderer state, not a scene branch.
+    pulse: Option<PulseFrame>,
     observed_tri_cap: usize,
     observed_node_cap: usize,
     observed_page_roots: wgpu::Buffer,
@@ -7340,7 +7360,7 @@ impl RoomRenderer {
         });
         let camera = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dzog room camera"),
-            size: 896,
+            size: 944,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -9059,6 +9079,7 @@ impl RoomRenderer {
             observed_overflow: false,
             observed_bvh_invalid: false,
             display_identity: false,
+            pulse: None,
             observed_tri_cap: MAX_OBSERVED_TRIS,
             observed_node_cap: MAX_OBSERVED_NODES,
             observed_page_roots,
@@ -9904,6 +9925,11 @@ impl RoomRenderer {
         self.display_identity = identity;
     }
 
+    /// Set the frame's one excitation. `None` rests the field.
+    pub fn set_pulse(&mut self, pulse: Option<PulseFrame>) {
+        self.pulse = pulse;
+    }
+
     pub fn set_density_grid(
         &mut self,
         device: &wgpu::Device,
@@ -10174,29 +10200,49 @@ impl RoomRenderer {
             }
         }
         for (tile, texture) in dirty {
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &self.observed_textures,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d {
-                        x: (tile % tiles) * size,
-                        y: (tile / tiles) * size,
-                        z: 0,
+            let mut level_w = size as usize;
+            let mut current = observed.textures[texture].rgba.clone();
+            for level in 0..8u32 {
+                let lw = level_w.max(1) as u32;
+                let lh = lw;
+                let row_bytes = (lw * 4) as usize;
+                let padded = row_bytes.div_ceil(256) * 256;
+                let mut upload = vec![0u8; padded * lh as usize];
+                for y in 0..lh as usize {
+                    let src = y * row_bytes;
+                    let dst = y * padded;
+                    upload[dst..dst + row_bytes]
+                        .copy_from_slice(&current[src..src + row_bytes]);
+                }
+                queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &self.observed_textures,
+                        mip_level: level,
+                        origin: wgpu::Origin3d {
+                            x: (tile % tiles) * lw,
+                            y: (tile / tiles) * lh,
+                            z: 0,
+                        },
+                        aspect: wgpu::TextureAspect::All,
                     },
-                    aspect: wgpu::TextureAspect::All,
-                },
-                &observed.textures[texture].rgba,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(size * 4),
-                    rows_per_image: Some(size),
-                },
-                wgpu::Extent3d {
-                    width: size,
-                    height: size,
-                    depth_or_array_layers: 1,
-                },
-            );
+                    &upload,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(padded as u32),
+                        rows_per_image: Some(lh),
+                    },
+                    wgpu::Extent3d {
+                        width: lw,
+                        height: lh,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                if lw == 1 {
+                    break;
+                }
+                current = Self::downsample_rgba(&current, level_w, level_w);
+                level_w /= 2;
+            }
             self.textures_uploaded += 1;
         }
         self.textures_active = self
@@ -10215,6 +10261,30 @@ impl RoomRenderer {
         // the tile relation for the packer.
         self.material_tile_base = map;
     }
+
+/// Box-downsample one RGBA8 level. The material atlas stores each tile's mip
+/// chain so minification reads a filtered level, not level 0.
+fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
+    let nw = (width / 2).max(1);
+    let nh = (height / 2).max(1);
+    let mut next = vec![0u8; nw * nh * 4];
+    for y in 0..nh {
+        for x in 0..nw {
+            for channel in 0..4 {
+                let mut sum = 0u32;
+                for dy in 0..2 {
+                    for dx in 0..2 {
+                        let sx = (x * 2 + dx).min(width - 1);
+                        let sy = (y * 2 + dy).min(height - 1);
+                        sum += src[(sy * width + sx) * 4 + channel] as u32;
+                    }
+                }
+                next[(y * nw + x) * 4 + channel] = (sum / 4) as u8;
+            }
+        }
+    }
+    next
+}
 
     /// Upload the GI support mask and aperture as one relation. The scene's
     /// coarse support and the holon projection share this one path; a cut is a
@@ -13634,7 +13704,7 @@ impl RoomRenderer {
         } else {
             [0.0, 0.0]
         };
-        let mut bytes = [0u8; 896];
+        let mut bytes = [0u8; 944];
         write_vec4(
             &mut bytes[0..16],
             [
@@ -13929,6 +13999,27 @@ impl RoomRenderer {
                 0.0,
             ],
         );
+        match self.pulse {
+            Some(pulse) => {
+                write_vec4(
+                    &mut bytes[896..912],
+                    [pulse.origin[0], pulse.origin[1], pulse.origin[2], pulse.radius],
+                );
+                write_vec4(
+                    &mut bytes[912..928],
+                    [pulse.width, pulse.intensity, 1.0, 0.0],
+                );
+                write_vec4(
+                    &mut bytes[928..944],
+                    [pulse.color[0], pulse.color[1], pulse.color[2], 1.0],
+                );
+            }
+            None => {
+                write_vec4(&mut bytes[896..912], [0.0, 0.0, 0.0, 0.0]);
+                write_vec4(&mut bytes[912..928], [1.0, 0.0, 0.0, 0.0]);
+                write_vec4(&mut bytes[928..944], [0.0, 0.0, 0.0, 1.0]);
+            }
+        }
         let (local_min, local_max, local_dims) = match &scene.local_scatter {
             Some(local) => (
                 local.min,

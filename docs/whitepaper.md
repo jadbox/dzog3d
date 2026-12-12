@@ -532,7 +532,8 @@ second renderer/target, not a scene flag. A depth-first test showed
 observed field, density, and appearance off, the court is empty sky/ground;
 scene panels/capsules are the visible base. DepthPro2 metric depth (16 film-run
 views, 1080p, 1.2–3.8 m) is the constraint for fitting the pavilion family to
-scene sections, with the observed appearance carried as panel/field samples.
+scene sections. Observed appearance stays on the registered-pose page; a novel
+pose is the fitted form, never an observed page promoted to inference.
 The mesh carrier remains a diagnostic. The depth-first fit now closes the
 loop: `scripts/depth_scene_fit.py` backprojects the 16 DepthPro2 views (the
 evidence scale and Y-down sign were measured and corrected), giving floor
@@ -540,14 +541,28 @@ evidence scale and Y-down sign were measured and corrected), giving floor
 0.203**, and column seeds. `pavilion_pga.rs` proves the bay is a `Pga3` motor
 orbit: the floor/wall meet is the colonnade line, a post is a `Line3`, one
 translator makes the next bay, and four bays plus the inverse close the loop.
-`pavilion_scene_fit.py` emits the scene base (6 panels, 39 capsules, 4 lights);
+`pavilion_scene_fit.py` emits the scene base (15 panels, 85 capsules, 9 lights);
 the frame audit passes, observed parity remains 0.0, and the scene-only
-observed/court stills show the pavilion and courtyard. The P3 walk is **24.0 m**
-(336 cells, 175 walkable, 3 apertures, clearance 0.50, return true). The
-observed-appearance CPU projector is the
-per-pixel sink (1280x720 ~112 s, 640x360 ~35 s; 98% CPU, GPU idle); the next
-performance gate is a parallel/GPU projector or a spatial gate that runs only
-on observed pixels.
+observed/court stills show the pavilion and courtyard. The P3 walk is **36.0 m**
+(809 cells, 567 walkable, 2 apertures, clearance 0.50, return true). The
+observed-appearance CPU projector is the per-pixel sink (1280x720 ~112 s,
+640x360 ~35 s; 98% CPU, GPU idle); on the scene base it is disabled at novel
+poses, so the fitted surface is the visible carrier.
+
+The material atlas is an observed appearance, not a fitted form. Sampling it at
+level 0 on inferred panels made the wall and floor shimmer under camera motion;
+the atlas now uploads a per-tile mip chain and the shader takes an analytic LOD,
+but the measured residual is magnification of the atlas content, not
+minification. Inferred panels therefore carry **form geometry** (siding laps,
+battens, path curbs) and the observed atlas is off. A 1 mm camera orbit over 30
+frames reduced the >16 temporal range from **5872** to **3422** pixels and
+removed the broad wall/floor bands; the residue is thin edges on siding and
+posts. Ten consecutive wall frames show smooth lines.
+
+Frame cost is measured as render + copy + readback, separate from PNG/IO:
+**720p p95 10.82 ms**, **1080p p95 18.44 ms**. The recorded-frame p95 is
+49.47 / 113.82 ms, dominated by PNG save. The 24 fps output budget is met at
+1080p; the 16.7 ms interactive target is 1.7 ms over at 1080p.
 
 ### 3.2 `CliffordRadiance` $\hat{\mathcal{L}}$ and the Unified Radiance Cascade
 

@@ -55,7 +55,23 @@ struct Camera {
     motor2: vec4<f32>,        // blades 8-11 (e12, e13, e23, e012)
     motor3: vec4<f32>,        // blades 12-15 (e013, e023, e123, e0123)
     motor_params: vec4<f32>,  // x: 1 = primary rays from the motor, 0 = baked basis
+    pulse: vec4<f32>,         // xyz origin, w front radius
+    pulse_params: vec4<f32>,  // width, intensity, enabled, reserved
+    pulse_color: vec4<f32>,   // rgb
 };
+
+/// One field excitation: the emissive front every projection reads. The radius
+/// is computed on the one clock by the player; the shader only measures the
+/// distance to that front. `pulse.rs` is the canonical sample law.
+fn pulse_emission(p: vec3<f32>) -> vec3<f32> {
+    if (camera.pulse_params.z < 0.5) {
+        return vec3<f32>(0.0);
+    }
+    let distance = length(p - camera.pulse.xyz);
+    let phase = (distance - camera.pulse.w) / max(camera.pulse_params.x, 1.0e-3);
+    let band = exp(-phase * phase);
+    return camera.pulse_color.rgb * (band * camera.pulse_params.y);
+}
 
 /// Rotor sandwich on a Euclidean vector from the uploaded blades:
 /// `R v R~ = (2c²−1)v − 2c(b×v) + 2(b·v)b`, `b = (E23, −E13, E12)`.
@@ -3500,7 +3516,12 @@ fn appearance_albedo(
         let tile = vec2<f32>(f32(atlas_tile % 16u), f32(atlas_tile / 16u));
         let inset = (fract(tex_uv) * 126.0 + 1.0) / 128.0;
         let atlas_uv = (tile + inset) / 16.0;
-        let sampled = textureSampleLevel(observed_textures, samp, atlas_uv, 0.0);
+        // Analytic LOD: the atlas now carries a mip chain, so minification is
+        // filtered instead of aliasing the full-resolution page. A tangent
+        // footprint of one texel is level 0; 128 texels is level 7.
+        let texel_foot = max(fwidth(tex_uv.x), fwidth(tex_uv.y)) * 128.0;
+        let lod = clamp(log2(max(texel_foot, 1.0)), 0.0, 6.0);
+        let sampled = textureSampleLevel(observed_textures, samp, atlas_uv, lod);
         var page = sampled.rgb;
         // The page is a multi-view average and therefore smooth; the fitted form
         // still knows where the sharp edges are, so its *deviation* from the
@@ -5480,6 +5501,12 @@ fn resolve_shade_out(
     if (hit.valid && hit.kind == 8u && camera.sky_sun.w > 0.5 && gain > 0.0) {
         let haze = clamp(1.0 - exp(-hit.t * camera.sky_horizon.w), 0.0, 0.85);
         full = mix(full, camera.sky_horizon.rgb, haze);
+    }
+    // The pulse is a field term: it changes the inferred radiance, never the
+    // observed base. The same band reads on wood, cloth, glass, water and dust
+    // because it is one relation, not a per-material timer.
+    if (hit.valid) {
+        full += pulse_emission(hit.p);
     }
     let color = full * camera.up_pad.w;
     var page_state = select(3u, page_state_at(hit.p), hit.valid);

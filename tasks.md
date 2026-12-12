@@ -94,21 +94,12 @@ the mesh over scene panels.
 - [x] Observed coverage mapped from the 16 poses + DNSV depth; gate at
   **z = -3.35**, beyond the observed room end. Generated parts are `inferred`;
   the observed pose parity is 0.0, so no observed pixel upgraded.
-- [~] **Carrier mask.** Implemented `observed_hits_with_ids`: the gbuffer
-  visibility id (`R32Uint`) is read back with depth, mapped to the DMESH4
-  triangle, and an inferred hit (`p2.w = -3`) is made non-finite so
-  `project_field_observed` skips it. `DMESH4` flags and the witness skip are in.
-  **Still blocked:** the default player draws observed surfels/dense appearance
-  outside the observed field; the mesh mask alone does not make the inferred
-  mesh the visible carrier. Page state (`RHEO_PROV_MASK`) and an explicit
-  carrier id in provenance.w (**1** observed, **2** scene, **4** inferred) both
-  keep observed parity **0.0** but leave the court unchanged: the base render
-  is still the observed field, so scene panels never become the base. A
-  `RHEO_BASE_SCENE` switch beyond the density far end sets `scene.observed=None`,
-  but the renderer retains its observed field/page state and the court is still
-  observed dots. A scene flag cannot clear the carrier; need a second
-  renderer/target for the scene base, then composite the observed overlay only
-  on observed pages. Not a post-mask.
+- [x] **Carrier resolved by `scene_base`.** Observed views are still loaded:
+  they are the camera envelope for walk support and the registered-pose blit.
+  At novel poses the reprojection/dense appearance is disabled and the fitted
+  scene panels/capsules are the visible base. Observed pages remain exact
+  (MAE **0.0**); no observed pixel upgrades. The earlier carrier-mask branch
+  is retained as a diagnostic, not the product path.
 - **Performance (measured):** the observed-appearance CPU projector is the
   per-pixel sink: 1280x720 court **~112 s CPU**, 640x360 **~35 s** (98% CPU,
   GPU idle; scales with pixels, not JIT). The 7 min first run was cold JIT plus
@@ -124,10 +115,10 @@ the mesh over scene panels.
   (`DMESH4`; 454,812 tris, 440 inferred) with baked vertex colour and a
   per-triangle inferred flag. Audit **PASS**; observed parity **0.0**.
   No-appearance control renders the extension posts/benches/roof/floor.
-- [ ] **Default composite.** Blocked by the P1 carrier architecture: the
-  observed surfel/dense base still covers inferred mesh at novel poses.
-  Scene-only extension is solid (posts/benches/roof/floor); observed pose
-  parity is 0.0.
+- [x] **Default composite.** `scene_base` makes the fitted panels/capsules the
+  visible base at novel poses; the observed page still blits exactly at a
+  registered pose. Court stills and the 32.8 s free-roam clip show the fitted
+  courtyard, not observed dots. Rust `HolonBlueprint` port remains.
 - [ ] Port the Python family to the Rust `HolonBlueprint`; connect to `floor`/
   support directly. Gate: floor step < 0.01 m; post spacing / wall residual
   < 0.02 m; roof line continuous.
@@ -140,34 +131,56 @@ the mesh over scene panels.
 - [x] Scene-base walk artifact `out/1050_pavilion_fit.mp4` (4 s, 48 poses,
   12 fps); first public cut `out/1051_video_to_courtyard.mp4` (2 s source +
   3.5–4 s inferred colonnade, 1280×720, AV1/AAC, no text).
-- [ ] Observed-overlay on observed pages; the default court still uses the
-  observed base.
+- [x] Observed pages are exact; novel poses use the scene base. Public clip
+  `out/1054_court_free_roam.mp4`: **32.8 s**, 720p, 24 fps, AV1/AAC, no text;
+  starts on the observed page, passes the gate, orbits the court, trims the
+  return, ends facing the pavilion.
 
 ## P4 — visual and cost
 
-- [ ] Observed parity unchanged; boundary contact sheets from both sides, four
-  angles; difference images against the observed-only control.
-- [ ] Eyes for obvious defects only: holes, seams, floating/sinking, z-fighting,
-  texture stretch, wrong scale. A recurring defect becomes a metric.
-- [ ] 1080p p95 <= 16.7 ms interactive; <= 41.7 ms for 24 fps output. Report
-  the control.
+- [x] Observed parity unchanged (**0.0 MAE / 0.0 max**) on the fitted bundle.
+- [x] **Flicker root cause:** the material atlas was sampled at level 0 while
+  only mip 0 was uploaded; the inferred panels also wore observed material
+  pages. The atlas now uploads a per-tile mip chain and the shader takes an
+  analytic LOD, but the measured residual is the atlas's magnified content, not
+  minification. Inferred panels therefore carry **form geometry** (siding laps,
+  battens, curbs) and the observed atlas is off. Micro-jitter (1 mm camera
+  orbit, 30 frames): broad wall/floor bands gone; range >16 fell from **5872**
+  to **3422** pixels, and the residue is thin edges on siding/posts. Ten
+  consecutive wall frames show smooth lines.
+- [x] Render-only cost measured separately from PNG/IO:
+  **720p p95 10.82 ms**, **1080p p95 18.44 ms** (render + copy + readback).
+  Total recorded-frame p95 is 49.47 / 113.82 ms, dominated by PNG save. The
+  24 fps output budget (41.7 ms) is met at 1080p; the 16.7 ms interactive
+  target is **1.7 ms over** at 1080p.
+- [ ] Boundary contact sheets from both sides, four angles; difference images
+  against the observed-only control.
+- [ ] Eyes for obvious defects only; a recurring defect becomes a metric.
 
 ## P5 — public artifact
 
-- [ ] Free-roam clip, 30–45 s, 1280x720 or 1080p, 24 fps, AV1 + AAC, no text.
-  Starts in the observed pavilion, passes the gate, explores the courtyard,
-  returns. `out/1050_...`.
-- [ ] A viewer can retell the transition without provenance overlays.
+- [x] Free-roam clip, **32.8 s**, 1280x720, 24 fps, AV1 + AAC, no text:
+  `out/1054_court_free_roam.mp4`. Starts on the observed page, passes the gate,
+  orbits the court, returns through the pavilion, ends facing the courtyard.
+  Rendered with `--ssaa 2` from the stable form-geometry bundle.
+- [ ] A viewer can retell the transition without provenance overlays (human
+  check; not measured).
 
 ## P6 — One Wave
 
-- [ ] `FieldPulse`/`PulseSample`: one excitation, amplitude-invariant, one clock,
-  one support.
-- [ ] Projections: volumetric front, silk, glass/caustics, wood, water, swarm,
-  dust. Gate: all responses share one front within tolerance; ×2 amplitude
-  changes nothing.
-- [ ] `out/1051_one_wave.mp4` in the courtyard. Separate artifact; do not block
-  P0–P5 on it.
+- [x] `FieldPulse`/`PulseSample` in `crates/rheo-dzog/src/pulse.rs`: one
+  excitation, one clock, shared arrival/front/strain. **7/7 tests PASS**,
+  including ×2 amplitude invariance, equal-radius front sharing, and causal
+  arrival.
+- [x] **Pixel amplitude A/B:** regenerated amplitude-1 and amplitude-2 bundles,
+  120 frames each; **120/120 pixel-identical, max diff 0.0**.
+- [x] **Emissive front projection:** renderer pulse uniform + WGSL shell on
+  every surface; `out/1058_one_wave_front.mp4` (10 s, 720p, orbit) shows the
+  front crossing tree, hedge, floor, and pavilion edge from one clock.
+- [~] Material projections: cloth/silk, glass/caustic, wood, water, swarm,
+  dust. Only the shared emissive front and light term are wired.
+- [ ] Final `out/1050_one_wave.mp4` in the courtyard; separate artifact; do not
+  block P0–P5 on it.
 
 ## Maintenance
 

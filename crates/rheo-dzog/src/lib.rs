@@ -47,6 +47,7 @@ pub mod portal;
 pub mod projectile;
 pub mod projection;
 pub mod provenance;
+pub mod pulse;
 pub mod radiance;
 pub mod ref_kernel;
 pub mod residual;
@@ -119,6 +120,7 @@ pub use projection::{
     FieldProjections, FieldSupport, Projection, ProjectionKind, ProjectionReport, SimClock,
 };
 pub use provenance::{Authority, Origin, Role, authority_for};
+pub use pulse::{FieldPulse, PulseSample};
 pub use radiance::{CliffordRadiance, RadianceError};
 /// The one frame type every projection, section, and renderer share.
 pub use rheo_algebra::{FieldFrame, Pga3};
