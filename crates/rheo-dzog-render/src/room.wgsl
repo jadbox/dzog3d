@@ -6305,7 +6305,7 @@ fn fs_base(@builtin(position) frag: vec4<f32>) -> FsOut {
     }
 
     if (!hit.valid && !glass_valid) {
-        let air = pulse_air(ray.origin, ray.direction, 14.0);
+        let air = pulse_air(ro, dir, 14.0);
         if (camera.sky_sun.w > 0.5 && camera.field_params.x > 0.0) {
             let sky = sky_color(dir);
             return FsOut(
