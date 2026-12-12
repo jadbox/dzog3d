@@ -1727,6 +1727,16 @@ unfoldment; the chamber carries the form and the which-path measurement. The
 implicate order itself remains inferred; these are lawful visualizations, not
 a quantum simulation.
 
+The level-first cut is `out/1048_level_unfold.mp4` (24 s). The level's visible
+depth contours are warped by a smooth field; the warp settles and the
+contours become the room's geometry — walls, floor, spheres, table; the
+colors fill in; then 1046's light arrives. The contour field is a
+representation of the level's depth order, not a quantum simulation: the
+level's form is enfolded in the field, and the explicate geometry emerges as
+the field settles. This answers the "just a light turning on" reading by
+making the level itself the subject of the unfoldment; the light is the final
+act, not the whole story.
+
 ---
 
 ## 4. Carmack × Hiley Critique: Hard Objections & Engineering Resolutions
