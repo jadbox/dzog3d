@@ -119,15 +119,15 @@ the mesh over scene panels.
   visible base at novel poses; the observed page still blits exactly at a
   registered pose. Court stills and the 32.8 s free-roam clip show the fitted
   courtyard, not observed dots. Rust `HolonBlueprint` port remains.
-- [~] Port the Python family to the Rust `HolonBlueprint`: `pavilion.rs`
+- [x] Port the Python family to the Rust `HolonBlueprint`: `pavilion.rs`
   builds Ground/Box/Capsule parts with `Pga3` bay translators, `Line3` posts and
-  `Plane3` siding offsets. **2/2 tests PASS**; pack **5852 regions, 5852
-  planes, dims [34,18,92], 880704 bytes**. `pavilion_holon` writes HOLN;
-  `play.rs` reads the `holon` section and sets `RoomOptions.holon_pack`; the
-  renderer's `select_support_authority` uses it. The visible scene bundle is
-  still the Python fit; the walk support still derives from the density grid.
-  Remaining: generate the visible panels from the Rust projection and make the
-  pack the walk authority too.
+  `Plane3` siding offsets. **2/2 tests PASS**. `pavilion_holon` writes the HOLN
+  pack and a scene JSON (panels/capsules/lights) from the same projection;
+  `bundle set` builds `out/1082_pavilion_rust.rheob`. The pack is now the walk
+  authority: **44.0 m**, 2739 support cells, **1321 walkable**, 11 apertures,
+  clearance 0.25, reached true. Frame audit **PASS**, observed parity **0.0**.
+  The scene inherits sky/occupancy from the template; the pack is read at its
+  native 0.25 m cell. Remaining: material projections and the human retell.
 
 ## P3 — free-roam
 
@@ -196,11 +196,13 @@ the mesh over scene panels.
   refraction water path and a dynamic cloth shell are required, not static
   panels. Capsule dust props were also rejected: floating rocks, 6 min/240
   frames at cold shader compile; dust must be volumetric/shader-level.
-- [x] Final `out/1080_one_wave_final.mp4`: **35.0 s**, 720p, 24 fps, AV1/AAC,
-  no text. Built from `out/1079_one_wave_holon.rheob` (pulse + HOLN pack),
-  840-frame gate → orbit → pull-back. Amplitude A/B on the final Holon bundle
-  (1079 vs 1081): **120/120 pixel-identical, max 0.0**. This is the
-  front+strain cut; material projections remain open.
+- [x] Final `out/1084_one_wave_rust.mp4`: **35.0 s**, 720p, 24 fps, AV1/AAC,
+  no text. Built from `out/1083_one_wave_rust.rheob` — the **Rust-generated
+  visible scene** plus the HOLN pack and pulse. 840-frame gate → orbit →
+  pull-back. Amplitude A/B on the Rust scene (1083 vs 1085): **120/120
+  pixel-identical, max 0.0**. This is the front+strain cut; material
+  projections remain open. The earlier `out/1080_one_wave_final.mp4` is the
+  Python-scene comparison.
 
 ## Maintenance
 

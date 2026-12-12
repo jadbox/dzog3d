@@ -959,7 +959,7 @@ impl FieldSupport {
         self.recompute_walkable();
     }
 
-    fn recompute_walkable(&mut self) {
+    pub fn recompute_walkable(&mut self) {
         let (w, h) = (self.width, self.height);
         let mut walkable = vec![false; w * h];
         for iz in 0..h {

@@ -3937,12 +3937,14 @@ pub fn run_forest() -> Result<(), String> {
         albedo: [0.16, 0.12, 0.08],
         roughness: 0.92,
         emission: 0.0,
-    };
+                form: rheo_dzog::material::MaterialForm::default(),
+            };
     let foliage = BlueprintMaterial {
         albedo: [0.06, 0.20, 0.09],
         roughness: 0.92,
         emission: 0.0,
-    };
+                form: rheo_dzog::material::MaterialForm::default(),
+            };
     blueprint.push(HolonPart::new(
         HolonForm::Ground {
             min: [-50.0, 0.0],
@@ -3955,7 +3957,8 @@ pub fn run_forest() -> Result<(), String> {
             albedo: [0.012, 0.030, 0.010],
             roughness: 0.96,
             emission: 0.0,
-        },
+                form: rheo_dzog::material::MaterialForm::default(),
+            },
     ));
 
     // Trees: one recursive holon part per tree. The part expands into a
@@ -4022,7 +4025,8 @@ pub fn run_forest() -> Result<(), String> {
             albedo: [0.09, 0.18, 0.05],
             roughness: 0.9,
             emission: 0.0,
-        },
+                form: rheo_dzog::material::MaterialForm::default(),
+            },
     ));
 
     // Fireflies: one swarm distribution. The first 14 bodies are real
@@ -4047,7 +4051,8 @@ pub fn run_forest() -> Result<(), String> {
             albedo: [0.65, 1.0, 0.35],
             roughness: 0.5,
             emission: 1.0,
-        },
+                form: rheo_dzog::material::MaterialForm::default(),
+            },
     ));
 
     // A few rocks break the flat clearing without spending the capsule table.
@@ -4067,6 +4072,7 @@ pub fn run_forest() -> Result<(), String> {
                 albedo: [0.075, 0.072, 0.068],
                 roughness: 0.96,
                 emission: 0.0,
+                form: rheo_dzog::material::MaterialForm::default(),
             },
         ));
     }
@@ -4084,7 +4090,8 @@ pub fn run_forest() -> Result<(), String> {
             albedo: [0.0; 3],
             roughness: 1.0,
             emission: 1.0,
-        },
+                form: rheo_dzog::material::MaterialForm::default(),
+            },
     ));
 
     let BlueprintProjection {

@@ -16,4 +16,5 @@ wgpu.workspace = true
 [dev-dependencies]
 libc = "0.2"
 image.workspace = true
+serde_json.workspace = true
 naga = { version = "30", features = ["wgsl-in"] }

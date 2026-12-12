@@ -32,6 +32,16 @@ pub struct PavilionParams {
 }
 
 impl PavilionParams {
+    /// Move the family to the render datum. The raw fit floor is -1.365; the
+    /// observed/walk datum is -1.33, so the public bundle uses +0.035.
+    pub fn shifted_y(mut self, shift: f32) -> Self {
+        self.floor += shift;
+        self.roof_y += shift;
+        self.room_min[1] += shift;
+        self.room_max[1] += shift;
+        self
+    }
+
     /// The 2026-12-12 film-run fit.
     pub fn fitted() -> Self {
         Self {
@@ -52,11 +62,17 @@ impl PavilionParams {
     }
 }
 
-fn material(albedo: [f32; 3], roughness: f32) -> BlueprintMaterial {
+fn material(albedo: [f32; 3], roughness: f32, form: u32) -> BlueprintMaterial {
     BlueprintMaterial {
         albedo,
         roughness,
         emission: 0.0,
+        form: rheo_dzog::material::MaterialForm {
+            kind: form,
+            depth: 0.03,
+            scale: 1.0,
+            anisotropy: 0.3,
+        },
     }
 }
 
@@ -72,16 +88,18 @@ pub fn pavilion_family(params: &PavilionParams) -> Result<BlueprintProjection, S
         return Err("pavilion room bounds are invalid".into());
     }
     let mut blueprint = HolonBlueprint::new(params.room_min, params.room_max, 0.25)?;
-    let stone = material([0.26, 0.25, 0.23], 0.9);
-    let wood = material([0.24, 0.16, 0.10], 0.85);
-    let siding = material([0.30, 0.26, 0.22], 0.9);
-    let leaf = material([0.07, 0.14, 0.06], 0.95);
+    let stone = material([0.26, 0.25, 0.23], 0.9, 6);
+    let wood = material([0.24, 0.16, 0.10], 0.85, 1);
+    let siding = material([0.30, 0.26, 0.22], 0.9, 1);
+    let leaf = material([0.07, 0.14, 0.06], 0.95, 2);
+    let pave = material([0.30, 0.28, 0.25], 0.9, 6);
+    let lamp = material([0.10, 0.08, 0.06], 0.8, 0);
 
     // One ground plane is the support relation; the court and pavilion share it.
     blueprint.push(inferred(
         HolonForm::Ground {
-            min: [params.court[0], params.court[1]],
-            max: [params.court[2], params.court[3]],
+            min: [params.room_min[0], params.room_min[2]],
+            max: [params.room_max[0], params.room_max[2]],
             y: params.floor,
             thickness: 0.06,
         },
@@ -175,18 +193,20 @@ pub fn pavilion_family(params: &PavilionParams) -> Result<BlueprintProjection, S
         let _ = bay_index;
     }
 
-    // Siding laps are wall-plane offsets: one similar difference per lap.
+    // Siding laps: one wall-plane offset sets the inner face, then the laps
+    // are a vertical lattice of similar differences. The plane is not moved
+    // outward per lap; that grew the family out of the room.
+    let face = wall_plane.translated(-0.02);
+    let face_x = -face.offset;
     for lap in 0..params.siding_count {
-        let plane = wall_plane.translated(0.03 + lap as f32 * params.siding_pitch);
-        let x = -plane.offset;
         let y = params.floor + 0.12 + lap as f32 * params.siding_pitch;
         if y >= params.roof_y - 0.05 {
             break;
         }
         blueprint.push(inferred(
             HolonForm::Box {
-                min: [x - 0.012, y, params.court[3]],
-                max: [x, y + 0.024, params.room_max[2]],
+                min: [face_x - 0.012, y, params.court[3]],
+                max: [face_x, y + 0.024, params.room_max[2]],
             },
             4,
             siding,
@@ -208,6 +228,162 @@ pub fn pavilion_family(params: &PavilionParams) -> Result<BlueprintProjection, S
             wood,
         ));
     }
+
+    // Path inlay, benches and the court tree are the same family, not a second
+    // prop list. The tree is a Holon form; the benches are sections.
+    // The path is a support surface, not a wall: the Ground form keeps its
+    // complex cells free for the walker.
+    blueprint.push(inferred(
+        HolonForm::Ground {
+            min: [-0.95, params.court[1] + 0.3],
+            max: [0.95, -15.1],
+            y: params.floor + 0.045,
+            thickness: 0.025,
+        },
+        0,
+        pave,
+    ));
+    for z0 in [-4.2, -8.2, -12.2] {
+        blueprint.push(inferred(
+            HolonForm::Box {
+                min: [params.wall_x - 0.95, params.floor + 0.42, z0 - 0.55],
+                max: [params.wall_x - 0.15, params.floor + 0.48, z0 + 0.55],
+            },
+            3,
+            wood,
+        ));
+        for dx in [-0.75, -0.35] {
+            for dz in [-0.4, 0.4] {
+                let x = params.wall_x + dx;
+                blueprint.push(inferred(
+                    HolonForm::Capsule {
+                        a: [x, params.floor, z0 + dz],
+                        b: [x, params.floor + 0.42, z0 + dz],
+                        radius: 0.035,
+                        radius_b: 0.035,
+                        blend: 0.0,
+                        relief: 0.0,
+                    },
+                    3,
+                    wood,
+                ));
+            }
+        }
+    }
+    blueprint.push(inferred(
+        HolonForm::Tree {
+            base: [0.35, params.floor, -18.9],
+            height: [4.6, 5.4],
+            radius: [0.18, 0.24],
+            depth: 2,
+            seed: 17,
+            lean: 0.12,
+            foliage: [1.0, 1.4],
+            clumps: 1,
+            foliage_material: leaf,
+            foliage_material_id: 5,
+            blend: 0.0,
+            relief: 0.02,
+        },
+        3,
+        wood,
+    ));
+    // Warm lamps under the roof and at the court corners.
+    for z0 in [-3.0, -7.0, -11.0] {
+        blueprint.push(inferred(
+            HolonForm::Light {
+                position: [0.0, params.roof_y - 0.30, z0],
+                color: [1.0, 0.82, 0.58],
+                intensity: 3.0,
+                radius: 0.20,
+                shadows: false,
+            },
+            7,
+            material([1.0, 0.82, 0.58], 0.5, 0),
+        ));
+    }
+
+    for (cx, cz) in [(-2.2, -18.9), (3.0, -18.9)] {
+        blueprint.push(inferred(
+            HolonForm::Box {
+                min: [cx - 0.28, params.floor + 0.42, cz - 0.6],
+                max: [cx + 0.28, params.floor + 0.48, cz + 0.6],
+            },
+            3,
+            wood,
+        ));
+        for dx in [-0.2, 0.2] {
+            for dz in [-0.4, 0.4] {
+                blueprint.push(inferred(
+                    HolonForm::Capsule {
+                        a: [cx + dx, params.floor, cz + dz],
+                        b: [cx + dx, params.floor + 0.42, cz + dz],
+                        radius: 0.035,
+                        radius_b: 0.035,
+                        blend: 0.0,
+                        relief: 0.0,
+                    },
+                    3,
+                    wood,
+                ));
+            }
+        }
+    }
+    // Four court lanterns and one broad pavilion fill; the court is a place,
+    // not a silhouette.
+    for (x, z0) in [
+        (params.court[0] + 0.55, params.court[3] - 0.55),
+        (params.court[2] - 0.55, params.court[3] - 0.55),
+        (params.court[0] + 0.55, params.court[1] + 0.55),
+        (params.court[2] - 0.55, params.court[1] + 0.55),
+    ] {
+        blueprint.push(inferred(
+            HolonForm::Capsule {
+                a: [x, params.floor, z0],
+                b: [x, params.floor + 1.65, z0],
+                radius: 0.055,
+                radius_b: 0.055,
+                blend: 0.0,
+                relief: 0.0,
+            },
+            7,
+            lamp,
+        ));
+        blueprint.push(inferred(
+            HolonForm::Capsule {
+                a: [x - 0.12, params.floor + 1.65, z0],
+                b: [x + 0.12, params.floor + 1.65, z0],
+                radius: 0.10,
+                radius_b: 0.10,
+                blend: 0.0,
+                relief: 0.0,
+            },
+            7,
+            material([1.0, 0.86, 0.62], 0.5, 0),
+        ));
+        blueprint.push(inferred(
+            HolonForm::Light {
+                position: [x, params.floor + 1.55, z0],
+                color: [1.0, 0.82, 0.58],
+                intensity: 2.2,
+                radius: 0.16,
+                shadows: false,
+            },
+            7,
+            material([1.0, 0.82, 0.58], 0.5, 0),
+        ));
+    }
+    blueprint.push(inferred(
+        HolonForm::Light {
+            position: [0.6, params.roof_y - 0.55, -7.5],
+            color: [0.82, 0.87, 1.0],
+            intensity: 1.6,
+            radius: 3.0,
+            shadows: false,
+        },
+        7,
+        material([0.82, 0.87, 1.0], 0.5, 0),
+    ));
 
     // Court boundary: four low hedges with a gate the colonnade opens through.
     let hedge_height = params.floor + 1.55;

@@ -7954,6 +7954,80 @@ fn clone_mesh_geometry(
     }
 }
 
+/// Make the uploaded Holon pack the walk's floor/obstacle authority.
+///
+/// The pack is a 3-D region complex; the walk is a 2-D support. Project the
+/// pack onto its own grid, then read the floor layer and the first 0.75 m above
+/// it. A blocked cell there is an obstacle; a free floor cell is standing
+/// support. The density grid is no longer the authority when a pack is present.
+fn apply_holon_support(
+    pack: &rheo_dzog::holon::HolonPack,
+    support: &mut crate::nav::FieldSupport,
+    floor_y: f32,
+) -> Result<(), String> {
+    let dims = [
+        pack.dims[0] as usize,
+        pack.dims[1] as usize,
+        pack.dims[2] as usize,
+    ];
+    if dims.contains(&0) {
+        return Ok(());
+    }
+    let cells = dims[0] * dims[1] * dims[2];
+    let mut open = vec![1u8; cells];
+    let mut aperture = vec![1.0f32; cells];
+    let max = [
+        pack.support_origin[0] + dims[0] as f32 * pack.support_cell,
+        pack.support_origin[1] + dims[1] as f32 * pack.support_cell,
+        pack.support_origin[2] + dims[2] as f32 * pack.support_cell,
+    ];
+    pack.project_support(dims, pack.support_origin, max, &mut open, &mut aperture)?;
+    let iy0 = ((floor_y - pack.support_origin[1]) / pack.support_cell).floor() as i32;
+    let iy1 = iy0 + 3;
+    // Walk at the pack's own resolution. A 0.5 m walk grid over a 0.25 m
+    // complex merged the post/bench cells into the path and eroded the
+    // corridor away; the one support is read at its native cell.
+    let width = dims[0];
+    let height = dims[2];
+    let mut next = crate::nav::FieldSupport {
+        min_x: pack.support_origin[0],
+        min_z: pack.support_origin[2],
+        cell: pack.support_cell,
+        width,
+        height,
+        ground: vec![None; width * height],
+        walkable: vec![false; width * height],
+        blocked: vec![false; width * height],
+        floor_y,
+        down_y: support.down_y,
+        spawn: support.spawn,
+        spawn_yaw: support.spawn_yaw,
+        capture: support.capture.clone(),
+    };
+    for iz in 0..height {
+        for ix in 0..width {
+            let index = iz * width + ix;
+            let mut blocked = false;
+            for py in iy0..=iy1 {
+                if py < 0 || py >= dims[1] as i32 {
+                    continue;
+                }
+                let at = (iz * dims[1] + py as usize) * dims[0] + ix;
+                if open[at] == 0 {
+                    blocked = true;
+                }
+            }
+            next.blocked[index] = blocked;
+            if !blocked {
+                next.ground[index] = Some(floor_y);
+            }
+        }
+    }
+    next.recompute_walkable();
+    *support = next;
+    Ok(())
+}
+
 fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> Result<(), String> {
     let scene_base = authored.options.scene_base;
     let pulse_spec = load_pulse_spec(&options.bundle);
@@ -8386,6 +8460,18 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                             floor_y,
                         );
                     }
+                }
+                if let Some(pack) = authored.options.holon_pack.as_deref() {
+                    apply_holon_support(pack, &mut support, floor_y)?;
+                    // The pack is the floor/obstacle authority; the observed
+                    // envelope still supplies the entry apron where the camera
+                    // stood. It fills holes, never displaces a blocked cell.
+                    support.fill_floor(floor_y, &envelope, 5.0);
+                    support.recompute_walkable();
+                    eprintln!(
+                        "walk: support authority is the Holon pack ({} regions)",
+                        pack.region_count
+                    );
                 }
                 support.floor_y = floor_y;
                 support.down_y = down_y;

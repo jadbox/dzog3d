@@ -4546,3 +4546,19 @@ The visible scene bundle is still the Python fit, and the walk support still
 derives from the density grid. Those are the two remaining steps for the
 one-support claim: project the visible panels from the Rust family, and make
 the pack the walk's floor authority.
+
+**Visible scene port (2026-12-12).** `pavilion_holon` now writes both the HOLN
+pack and a scene record from the same Rust projection. `out/1082_pavilion_rust.rheob`
+carries 24 panels, 62 capsules, 5 spheres, 8 lights and 7728 regions; the frame
+audit is **PASS**, observed parity **0.0**. The pack is the walk authority at
+its native 0.25 m cell: **44.0 m**, 2739 support cells, **1321 walkable**, 11
+apertures, clearance 0.25, reached true. A floor is a support, not a wall: the
+`Ground` plane carries transmission 1, and a path is a `Ground`, so the walker
+is not blocked by the surface it stands on. A 0.5 m walk grid over the 0.25 m
+complex merged post/bench cells into the corridor and eroded the path; the one
+support is now read at the pack's own resolution.
+
+`out/1084_one_wave_rust.mp4` is the 35 s front+strain cut of that Rust scene
+with the pack; the amplitude A/B is 120/120 pixel-identical. The scene still
+inherits sky and occupancy from the Python template, and the cloth/water/
+material projections remain open.

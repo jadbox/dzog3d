@@ -23,6 +23,9 @@ pub struct BlueprintMaterial {
     pub albedo: [f32; 3],
     pub roughness: f32,
     pub emission: f32,
+    /// The analytic micro-form the material projects; identity is the form,
+    /// never a branch on the object.
+    pub form: rheo_dzog::material::MaterialForm,
 }
 
 impl Default for BlueprintMaterial {
@@ -31,6 +34,7 @@ impl Default for BlueprintMaterial {
             albedo: [0.5, 0.5, 0.5],
             roughness: 0.8,
             emission: 0.0,
+            form: rheo_dzog::material::MaterialForm::default(),
         }
     }
 }
@@ -253,16 +257,21 @@ impl HolonBlueprint {
                     thickness,
                 } => {
                     let thickness = thickness.max(1.0e-4);
-                    panels.push(Panel::new(
+                    let mut panel = Panel::new(
                         [min[0], y - thickness, min[1]],
                         [max[0], y, max[1]],
                         PanelKind::Plain,
                         part.material.albedo,
                         part.material.albedo,
                         0.0,
-                    ));
+                    );
+                    panel.material.form = part.material.form;
+                    panels.push(panel);
                     let style = RegionStyle::of(part);
-                    let plane = HolonPlane::new([0.0, 1.0, 0.0], -y, 1.0, 0.0)
+                    // A floor is a support, not a blocking wall. Transmission
+                    // 1 keeps the support cell free for walkers and GI while
+                    // the region still carries the plane distinction.
+                    let plane = HolonPlane::new([0.0, 1.0, 0.0], -y, 1.0, 1.0)
                         .ok_or("holon blueprint ground plane is invalid")?;
                     let cell_y = ((y - self.min[1]) / self.support_cell).floor() as i32;
                     let x0 = (((min[0] - self.min[0]) / self.support_cell).floor() as i32)
@@ -291,14 +300,16 @@ impl HolonBlueprint {
                         return Err("holon blueprint box is degenerate".into());
                     }
                     let leaf = panels.len() as u32;
-                    panels.push(Panel::new(
+                    let mut panel = Panel::new(
                         min,
                         max,
                         PanelKind::Plain,
                         part.material.albedo,
                         part.material.albedo,
                         0.0,
-                    ));
+                    );
+                    panel.material.form = part.material.form;
+                    panels.push(panel);
                     self.insert_box_regions(
                         dims,
                         &mut complex,
@@ -450,7 +461,8 @@ impl HolonBlueprint {
                                 albedo: tint,
                                 roughness: part.material.roughness,
                                 emission: part.material.emission,
-                            },
+                form: rheo_dzog::material::MaterialForm::default(),
+            },
                             0.0,
                             0.0,
                         ));
@@ -813,7 +825,8 @@ impl HolonBlueprint {
                     ],
                     roughness: foliage_material.roughness,
                     emission: foliage_material.emission,
-                };
+                form: rheo_dzog::material::MaterialForm::default(),
+            };
                 let leaf = spheres.len() as u32;
                 spheres.push(sphere(center, clump_radius, clump_material)?);
                 self.insert_sphere_regions(
@@ -980,6 +993,7 @@ fn capsule(
     capsule.relief = relief.max(0.0);
     capsule.material.roughness = material.roughness;
     capsule.material.emission = material.emission;
+    capsule.material.form = material.form;
     capsule
 }
 
@@ -1038,20 +1052,23 @@ mod tests {
                 albedo: [0.02, 0.04, 0.02],
                 roughness: 0.95,
                 emission: 0.0,
+                form: rheo_dzog::material::MaterialForm::default(),
             },
         )
     }
 
     #[test]
-    fn ground_projects_a_panel_and_blocks_its_cell() {
+    fn ground_projects_a_panel_and_keeps_its_cell_free() {
         let mut blueprint = HolonBlueprint::new([-4.0, -2.0, -4.0], [4.0, 2.0, 4.0], 1.0).unwrap();
         blueprint.push(ground());
         let projection = blueprint.project().unwrap();
         assert_eq!(projection.panels.len(), 1);
         assert!(projection.complex.len() > 0);
-        assert!(projection.support.blocked([4, 1, 4]));
+        // A floor is a support, not a wall: the ground region stays in the
+        // complex but its plane transmission is open.
+        assert!(!projection.support.blocked([4, 1, 4]));
         assert!(!projection.support.blocked([4, 3, 4]));
-        assert_eq!(projection.stats.support_blocked, 8 * 8);
+        assert_eq!(projection.stats.support_blocked, 0);
     }
 
     #[test]
@@ -1101,7 +1118,8 @@ mod tests {
                     albedo: [0.05, 0.16, 0.07],
                     roughness: 0.9,
                     emission: 0.0,
-                },
+                form: rheo_dzog::material::MaterialForm::default(),
+            },
                 foliage_material_id: 2,
                 blend: 0.02,
                 relief: 0.008,
@@ -1111,6 +1129,7 @@ mod tests {
                 albedo: [0.10, 0.07, 0.04],
                 roughness: 0.9,
                 emission: 0.0,
+                form: rheo_dzog::material::MaterialForm::default(),
             },
         ));
         let first = blueprint.project().unwrap();

@@ -1,24 +1,134 @@
-//! Write the fitted pavilion family as a HOLN bundle section.
+//! Write the fitted pavilion family as a HOLN pack and a scene record.
 //!
-//! usage: cargo run --profile fast -p rheo-dzog-render --example pavilion_holon -- out/pavilion.holn
+//! usage: cargo run --profile fast -p rheo-dzog-render --example pavilion_holon -- out/pavilion.holn [out/pavilion_scene.json]
 
 use std::path::PathBuf;
 
 use rheo_dzog_render::pavilion::{PavilionParams, pavilion_family};
+use serde_json::json;
 
 fn main() -> Result<(), String> {
-    let path = std::env::args()
-        .nth(1)
+    let mut args = std::env::args().skip(1);
+    let path = args
+        .next()
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("out/pavilion.holn"));
-    let projection = pavilion_family(&PavilionParams::fitted())?;
+    let scene_path = args
+        .next()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("out/pavilion_scene.json"));
+    let template_path = args
+        .next()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("out/pavilion_template.json"));
+    let params = PavilionParams::fitted().shifted_y(0.035);
+    let projection = pavilion_family(&params)?;
     let pack = projection.complex.pack();
     std::fs::write(&path, pack.to_bytes())
         .map_err(|error| format!("{}: {error}", path.display()))?;
+
+    let mut capsules = Vec::new();
+    for capsule in &projection.capsules {
+        capsules.push(json!({
+            "a": capsule.a,
+            "b": capsule.b,
+            "radius": capsule.radius,
+            "color": capsule.material.albedo,
+            "emission": capsule.material.emission,
+        }));
+    }
+    // The scene record has no sphere primitive; a sphere is a zero-length
+    // capsule, the same boundary with a radial end.
+    for sphere in &projection.spheres {
+        // The scene record has no sphere; a near-zero capsule carries the same
+        // radial boundary without a degenerate a == b segment.
+        let down = [sphere.center[0], sphere.center[1] - 0.01, sphere.center[2]];
+        let up = [sphere.center[0], sphere.center[1] + 0.01, sphere.center[2]];
+        capsules.push(json!({
+            "a": down,
+            "b": up,
+            "radius": sphere.radius,
+            "color": sphere.material.albedo,
+            "emission": sphere.material.emission,
+        }));
+    }
+    let panels: Vec<_> = projection
+        .panels
+        .iter()
+        .map(|panel| {
+            json!({
+                "min": panel.min,
+                "max": panel.max,
+                "albedo": panel.material.albedo,
+                "accent": panel.material.accent,
+                "emission": panel.material.emission,
+                "pattern": panel.material.pattern,
+                "form": panel.material.form.kind,
+                "form_scale": panel.material.form.scale,
+                "form_depth": panel.material.form.depth,
+                "form_anisotropy": panel.material.form.anisotropy,
+                "metallic": panel.material.metallic,
+                "roughness": panel.material.roughness,
+                "style_provenance": "inferred-material",
+            })
+        })
+        .collect();
+    let lights: Vec<_> = projection
+        .lights
+        .iter()
+        .map(|light| {
+            json!({
+                "position": light.position,
+                "color": light.color,
+                "intensity": light.intensity,
+                "radius": light.radius,
+            })
+        })
+        .collect();
+    // The template is the fitted scene's non-geometry record: sky, occupancy,
+    // light colour and provenance survive the geometry port. Only the family
+    // fields are replaced.
+    let mut scene: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(&template_path)
+            .map_err(|error| format!("{}: {error}", template_path.display()))?,
+    )
+    .map_err(|error| format!("{}: {error}", template_path.display()))?;
+    scene["room"] = json!({"min": params.room_min, "max": params.room_max});
+    scene["floor"] = json!(params.floor);
+    scene["floor_scene"] = json!(params.floor);
+    // The template camera is in the pre-datum frame; use the observed pose,
+    // which is already in the render frame and inside the density.
+    scene["camera"] = json!({
+        "position": [0.0, 0.3935125, 0.0],
+        "yaw": 2.9820857,
+        "pitch": -0.0156969,
+        "fov_deg": 64.168556,
+    });
+    // The Rust family is an open pavilion; the seed's apertures are its old
+    // shell faces and would reject the new room.
+    scene["apertures"] = json!([]);
+    scene["panels"] = json!(panels);
+    scene["capsules"] = json!(capsules);
+    scene["lights"] = json!(lights);
+    let options = scene["options"].as_object_mut().ok_or("template has no options")?;
+    for (key, value) in [
+        ("scene_base", json!(true)),
+        ("no_shell", json!(true)),
+        ("textures", json!(false)),
+        ("exposure", json!(0.65)),
+        ("volumetric", json!(false)),
+        ("gi_albedo", json!(0.55)),
+    ] {
+        options.insert(key.to_string(), value);
+    }
+    std::fs::write(&scene_path, serde_json::to_vec_pretty(&scene).unwrap())
+        .map_err(|error| format!("{}: {error}", scene_path.display()))?;
     println!(
-        "pavilion.holn: {} panels, {} capsules, {} regions, {} planes, dims {:?}, {} bytes",
+        "pavilion: {} panels, {} capsules, {} spheres, {} lights, {} regions, {} planes, dims {:?}, {} bytes",
         projection.stats.panels,
         projection.stats.capsules,
+        projection.stats.spheres,
+        projection.stats.lights,
         projection.stats.regions,
         pack.plane_count,
         pack.dims,
