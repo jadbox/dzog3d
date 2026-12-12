@@ -200,24 +200,24 @@ the mesh over scene panels.
   Glass/caustic: `pulse_caustic` draws a ring on horizontal surfaces under any
   transmissive sphere, radius from the sphere boundary and intensity from the
   pulse band at the lens. All read one `pulse_response`; amplitude A/B
-  **120/120 pixel-identical** (silk tear A/B **240/240**). Latest final:
-  `out/1095_one_wave_silk.mp4` (35 s, 720p, 24 fps, AV1/AAC). The caustic is
-  an analytic ring, not a traced `RefractiveChart`; the wood is a beam not a
-  splintering section.
-- [x] Final `out/1095_one_wave_silk.mp4`: **35.0 s**, 720p, 24 fps,
-  AV1/AAC, no text. Built from `out/1087_one_wave_swarm.rheob` — Rust scene,
-  HOLN pack, water orb, silk tear, wood beam, volumetric dust, swarm ring,
-  analytic caustic and pulse. 840-frame silk → gate → orbit → pull-back.
-  Amplitude A/B on the matter scene (1087 vs 1089): **120/120
-  pixel-identical**; silk tear A/B **240/240**, max 0.0.
-  `out/1094_one_wave_caustic.mp4` is the pre-tear cut;
+  **120/120 pixel-identical** (silk tear **240/240**, wood/silk **300/300**).
+  Latest final: `out/1096_one_wave_wood.mp4` (35 s, 720p, 24 fps, AV1/AAC).
+  The caustic is an analytic ring, not a traced `RefractiveChart`. Wood is now
+  a Splintering `Shell` plank, not a bending beam.
+- [x] Final `out/1096_one_wave_wood.mp4`: **35.0 s**, 720p, 24 fps,
+  AV1/AAC, no text. Built from `out/1087_one_wave_wood.rheob` — Rust scene,
+  HOLN pack, water orb, silk tear, splintering wood plank, volumetric dust,
+  swarm ring, analytic caustic and pulse. 840-frame silk → gate → orbit →
+  pull-back. Amplitude A/B on the matter scene (1087 vs 1089): **120/120**;
+  silk tear **240/240**; wood/silk **300/300**, max 0.0.
+  `out/1095_one_wave_silk.mp4` is the pre-wood-break cut;
+  `out/1094_one_wave_caustic.mp4` pre-tear;
   `out/1093_one_wave_swarm.mp4` pre-caustic;
   `out/1092_one_wave_air.mp4` pre-swarm;
   `out/1090_one_wave_cloth.mp4` cloth+water;
   `out/1088_one_wave_water.mp4` water-only;
   `out/1084_one_wave_rust.mp4` pre-water;
   `out/1080_one_wave_final.mp4` Python-scene comparison.
-  Wood splintering remains open.
 
 ## Maintenance
 

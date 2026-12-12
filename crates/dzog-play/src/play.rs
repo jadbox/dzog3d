@@ -229,6 +229,31 @@ impl ClothSpec {
     }
 }
 
+fn step_shell(
+    shell: &mut rheo_dzog::shell::Shell,
+    amplitude: f32,
+    time: f32,
+    pulse: Option<&PulseSpec>,
+) {
+    if let Some(p) = pulse {
+        let field = rheo_dzog::FieldPulse::new(p.origin, p.speed, p.width).with_form(p.form);
+        let local = (time - p.start).max(0.0);
+        for (point, previous) in shell.positions.iter_mut().zip(shell.previous.iter_mut()) {
+            let strain = field.sample(*point, local).strain;
+            let ripple = (point[0] * 4.0 + point[1] * 3.0 + time * 2.0).sin();
+            let offset = amplitude * (strain + 0.18 * ripple);
+            point[2] += offset;
+            previous[2] += offset;
+        }
+    }
+    shell.step_in_field(
+        1.0 / 24.0,
+        [0.0, -9.81, 0.0],
+        &rheo_dzog::flow::VelocityField::default(),
+        None,
+    );
+}
+
 fn cloth_mesh(
     shell: &rheo_dzog::shell::Shell,
     material_index: usize,
@@ -274,59 +299,63 @@ fn cloth_mesh(
     (triangles, min, max)
 }
 
-/// A pulse-driven wood beam: segmented capsules whose midpoints bend with the
-/// same strain sample. The beam is dynamic geometry, not a static panel.
+/// A pulse-driven wood plank: a Shell section with wood stiffness and a low
+/// fracture energy. The pulse strain drives link failure; fragments publish as
+/// dynamic mesh triangles.
 #[derive(Clone, Copy, Debug)]
 pub struct WoodSpec {
-    pub a: [f32; 3],
-    pub b: [f32; 3],
-    pub segments: u32,
-    pub radius: f32,
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+    pub columns: u32,
+    pub rows: u32,
+    pub thickness: f32,
     pub color: [f32; 3],
     pub amplitude: f32,
 }
 
 impl WoodSpec {
-    fn capsules(&self, time: f32, pulse: Option<&PulseSpec>) -> Vec<rheo_dzog_render::room::Capsule> {
-        let segments = self.segments.max(1);
-        let field = pulse.map(|p| {
-            (
-                rheo_dzog::FieldPulse::new(p.origin, p.speed, p.width).with_form(p.form),
-                (time - p.start).max(0.0),
-            )
-        });
-        let mut out = Vec::with_capacity(segments as usize);
-        for i in 0..segments {
-            let s0 = i as f32 / segments as f32;
-            let s1 = (i + 1) as f32 / segments as f32;
-            let mut p0 = [
-                self.a[0] + (self.b[0] - self.a[0]) * s0,
-                self.a[1] + (self.b[1] - self.a[1]) * s0,
-                self.a[2] + (self.b[2] - self.a[2]) * s0,
-            ];
-            let mut p1 = [
-                self.a[0] + (self.b[0] - self.a[0]) * s1,
-                self.a[1] + (self.b[1] - self.a[1]) * s1,
-                self.a[2] + (self.b[2] - self.a[2]) * s1,
-            ];
-            let mid = 0.5 * (s0 + s1);
-            let strain = field.map_or(0.0, |(field, local)| {
-                0.5 * (field.sample(p0, local).strain + field.sample(p1, local).strain)
-            });
-            let bend = self.amplitude * strain * (mid * std::f32::consts::PI).sin();
-            p0[2] += bend;
-            p1[2] += bend;
-            let mut capsule = rheo_dzog_render::room::Capsule::new(p0, p1, self.radius, self.color, 0.0);
-            capsule.material.form = rheo_dzog::material::MaterialForm {
+    fn shell(&self) -> rheo_dzog::shell::Shell {
+        let material = rheo_dzog::material::MaterialSection {
+            albedo: self.color,
+            roughness: 0.8,
+            form: rheo_dzog::material::MaterialForm {
                 kind: rheo_dzog::material::MaterialForm::WOOD,
-                depth: 0.01,
+                depth: 0.012,
                 scale: 6.0,
                 anisotropy: 0.8,
-            };
-            capsule.material.roughness = 0.8;
-            out.push(capsule);
+            },
+            stiffness: 200.0,
+            damage: rheo_dzog::material::MaterialDamage {
+                shear: 30.0,
+                yield_strain: 0.006,
+                hardening: 0.0,
+                fracture_energy: 0.06,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let extent = [self.max[0] - self.min[0], self.max[1] - self.min[1]];
+        let mut shell = rheo_dzog::shell::Shell::slab(
+            material,
+            [self.columns as usize, self.rows as usize],
+            extent,
+            self.thickness.max(0.005),
+        );
+        for (index, point) in shell.positions.iter_mut().enumerate() {
+            let column = index % self.columns as usize;
+            let row = index / self.columns as usize;
+            point[0] = self.min[0] + column as f32 * extent[0] / (self.columns - 1).max(1) as f32;
+            point[1] = self.min[1] + row as f32 * extent[1] / (self.rows - 1).max(1) as f32;
+            point[2] = self.min[2];
         }
-        out
+        shell.rest = shell.positions.clone();
+        shell.previous = shell.positions.clone();
+        for row in 0..self.rows as usize {
+            for column in [0usize, self.columns as usize - 1] {
+                shell.clamped[row * self.columns as usize + column] = true;
+            }
+        }
+        shell
     }
 }
 
@@ -345,10 +374,9 @@ pub struct SwarmSpec {
 impl SwarmSpec {
     fn capsules(&self, time: f32, pulse: Option<&PulseSpec>) -> Vec<rheo_dzog_render::room::Capsule> {
         let count = self.count.clamp(1, 128);
-        let (radius, local) = pulse.map_or((time * 0.3, time), |p| {
+        let radius = pulse.map_or(time * 0.3, |p| {
             let local = (time - p.start).max(0.0);
-            let field = rheo_dzog::FieldPulse::new(p.origin, p.speed, p.width).with_form(p.form);
-            (field.radius(local), local)
+            rheo_dzog::FieldPulse::new(p.origin, p.speed, p.width).with_form(p.form).radius(local)
         });
         let ring = radius.min(self.radius).max(0.35);
         let mut out = Vec::with_capacity(count as usize);
@@ -368,7 +396,6 @@ impl SwarmSpec {
             capsule.material.roughness = 0.4;
             out.push(capsule);
         }
-        let _ = local;
         out
     }
 }
@@ -411,22 +438,25 @@ fn load_swarm_spec(path: &Path) -> Option<SwarmSpec> {
 
 #[derive(Deserialize)]
 struct WoodJson {
-    a: [f32; 3],
-    b: [f32; 3],
-    #[serde(default = "wood_segments")]
-    segments: u32,
-    #[serde(default = "wood_radius")]
-    radius: f32,
+    min: [f32; 3],
+    max: [f32; 3],
+    #[serde(default = "wood_columns")]
+    columns: u32,
+    #[serde(default = "wood_rows")]
+    rows: u32,
+    #[serde(default = "wood_thickness")]
+    thickness: f32,
     #[serde(default = "wood_color")]
     color: [f32; 3],
     #[serde(default = "wood_amplitude")]
     amplitude: f32,
 }
 
-fn wood_segments() -> u32 { 8 }
-fn wood_radius() -> f32 { 0.06 }
+fn wood_columns() -> u32 { 16 }
+fn wood_rows() -> u32 { 4 }
+fn wood_thickness() -> f32 { 0.03 }
 fn wood_color() -> [f32; 3] { [0.30, 0.20, 0.12] }
-fn wood_amplitude() -> f32 { 0.30 }
+fn wood_amplitude() -> f32 { 0.45 }
 
 fn load_wood_spec(path: &Path) -> Option<WoodSpec> {
     let bytes = std::fs::read(path).ok()?;
@@ -434,10 +464,11 @@ fn load_wood_spec(path: &Path) -> Option<WoodSpec> {
     let json: serde_json::Value = serde_json::from_slice(&section).ok()?;
     let wood: WoodJson = serde_json::from_value(json.get("wood")?.clone()).ok()?;
     Some(WoodSpec {
-        a: wood.a,
-        b: wood.b,
-        segments: wood.segments,
-        radius: wood.radius,
+        min: wood.min,
+        max: wood.max,
+        columns: wood.columns,
+        rows: wood.rows,
+        thickness: wood.thickness,
         color: wood.color,
         amplitude: wood.amplitude,
     })
@@ -9188,6 +9219,21 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         complex.push_synthetic_material(rheo_dzog_render::level::SyntheticMaterial::from_section(&material))
     });
     let mut cloth_shell = cloth_spec.as_ref().map(|cloth| cloth.shell());
+    let wood_material = wood_spec.as_ref().map(|wood| {
+        let material = rheo_dzog::material::MaterialSection {
+            albedo: wood.color,
+            roughness: 0.8,
+            form: rheo_dzog::material::MaterialForm {
+                kind: rheo_dzog::material::MaterialForm::WOOD,
+                depth: 0.012,
+                scale: 6.0,
+                anisotropy: 0.8,
+            },
+            ..Default::default()
+        };
+        complex.push_synthetic_material(rheo_dzog_render::level::SyntheticMaterial::from_section(&material))
+    });
+    let mut wood_shell = wood_spec.as_ref().map(|wood| wood.shell());
     let base_yaw = authored.camera.yaw;
     let still_pose = options.pose.as_ref().map(|path| {
         let text = std::fs::read_to_string(path).expect("pose json");
@@ -9791,49 +9837,48 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             );
             complex.set_dynamic(&mut level_frame, &faced);
         }
+        let time = frame.saturating_sub(warmup) as f32 / options.fps.max(1.0);
+        let mut matter_triangles = Vec::new();
+        let mut matter_min = [f32::INFINITY; 3];
+        let mut matter_max = [f32::NEG_INFINITY; 3];
+        let mut matter_generation = 0u64;
         if let (Some(shell), Some(index), Some(cloth)) =
             (cloth_shell.as_mut(), cloth_material, cloth_spec.as_ref())
         {
-            let time = frame.saturating_sub(warmup) as f32 / options.fps.max(1.0);
-            let dt = 1.0 / options.fps.max(1.0);
-            if let Some(p) = pulse_spec.as_ref() {
-                let field = rheo_dzog::FieldPulse::new(p.origin, p.speed, p.width).with_form(p.form);
-                let local = (time - p.start).max(0.0);
-                for (point, previous) in shell.positions.iter_mut().zip(shell.previous.iter_mut()) {
-                    let strain = field.sample(*point, local).strain;
-                    let ripple = (point[0] * 4.0 + point[1] * 3.0 + time * 2.0).sin();
-                    let offset = cloth.amplitude * (strain + 0.18 * ripple);
-                    point[2] += offset;
-                    previous[2] += offset;
-                }
-            }
-            shell.step_in_field(
-                1.0 / options.fps.max(1.0),
-                [0.0, -9.81, 0.0],
-                &rheo_dzog::flow::VelocityField::default(),
-                None,
-            );
+            step_shell(shell, cloth.amplitude, time, pulse_spec.as_ref());
             let (triangles, min, max) = cloth_mesh(shell, index, cloth.color);
-            if !triangles.is_empty() {
-                level_frame
-                    .field
-                    .set_dynamic_mesh(triangles, min, max, shell.content_generation())?;
+            matter_triangles.extend(triangles);
+            for axis in 0..3 {
+                matter_min[axis] = matter_min[axis].min(min[axis]);
+                matter_max[axis] = matter_max[axis].max(max[axis]);
             }
+            matter_generation ^= shell.content_generation();
         }
-        if wood_spec.is_some() || swarm_spec.is_some() {
-            let time = frame.saturating_sub(warmup) as f32 / options.fps.max(1.0);
+        if let (Some(shell), Some(index), Some(wood)) =
+            (wood_shell.as_mut(), wood_material, wood_spec.as_ref())
+        {
+            step_shell(shell, wood.amplitude, time, pulse_spec.as_ref());
+            let (triangles, min, max) = cloth_mesh(shell, index, wood.color);
+            matter_triangles.extend(triangles);
+            for axis in 0..3 {
+                matter_min[axis] = matter_min[axis].min(min[axis]);
+                matter_max[axis] = matter_max[axis].max(max[axis]);
+            }
+            matter_generation = matter_generation.rotate_left(1) ^ shell.content_generation();
+        }
+        if !matter_triangles.is_empty() {
+            level_frame
+                .field
+                .set_dynamic_mesh(matter_triangles, matter_min, matter_max, matter_generation)?;
+        }
+        if let Some(swarm) = swarm_spec.as_ref() {
             let mut matter = level_frame
                 .field
                 .dynamic
                 .as_ref()
                 .map(|section| section.capsules.clone())
                 .unwrap_or_default();
-            if let Some(wood) = wood_spec.as_ref() {
-                matter.extend(wood.capsules(time, pulse_spec.as_ref()));
-            }
-            if let Some(swarm) = swarm_spec.as_ref() {
-                matter.extend(swarm.capsules(time, pulse_spec.as_ref()));
-            }
+            matter.extend(swarm.capsules(time, pulse_spec.as_ref()));
             if !matter.is_empty() {
                 complex.set_dynamic(&mut level_frame, &matter);
             }

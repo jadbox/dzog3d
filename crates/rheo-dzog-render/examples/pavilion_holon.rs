@@ -145,12 +145,13 @@ fn main() -> Result<(), String> {
         }));
     }
     scene["wood"] = json!({
-        "a": [-3.8, params.floor + 0.55, -17.8],
-        "b": [-2.1, params.floor + 0.55, -17.8],
-        "segments": 8,
-        "radius": 0.06,
+        "min": [-3.8, params.floor + 0.10, -17.8],
+        "max": [-2.1, params.floor + 1.10, -17.8],
+        "columns": 16,
+        "rows": 8,
+        "thickness": 0.03,
         "color": [0.30, 0.20, 0.12],
-        "amplitude": 0.30,
+        "amplitude": 0.45,
     });
     // A swarm is the same front's nodal ring: motes organize on the pulse
     // radius, no agent steers another.

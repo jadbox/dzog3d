@@ -4589,16 +4589,15 @@ cut: cloth at the gate, then the court orbit with the water orb. The cloth is
 a first dynamic shell; a full silk tear/sheen model, glass/caustic, wood, swarm
 and dust remain open.
 
-**Wood beam (2026-12-12).** Wood is a dynamic beam, not a painted box. The
-player reads a beam record (`a`, `b`, segments, radius, amplitude) and emits
-one capsule per segment; each segment's midpoint is offset along the beam
-normal by `amplitude * sample.strain * sin(pi * s)`. The two ends stay on the
-stone supports, so the beam visibly bends as the same pulse front passes. This
-is geometry, not a panel, and it shares the one `pulse_response` clock with
-water and cloth. The matter amplitude A/B is **120/120 pixel-identical**;
-`out/1091_one_wave_matter.mp4` is the 35 s cloth + water orb + wood beam cut.
-Glass/caustic, swarm and dust remain open; the wood beam is a bending beam,
-not a full splintering section.
+**Wood beam → splintering plank (2026-12-12).** The first wood projection was
+eight capsule segments bending with the pulse. It is now a `Shell` plank
+(16×8) with wood stiffness, yield strain 0.006 and fracture energy 0.06,
+clamped at both ends on the stone supports. The pulse strain drives the same
+`UniaxialState` link failure as the silk; failed links split connectivity and
+the dynamic mesh publishes intact and fragment triangles, so the plank
+splinters and sheds shards. Wood/silk amplitude A/B is **300/300
+pixel-identical**; `out/1096_one_wave_wood.mp4` is the 35 s cut with the
+splintering plank. This is a splintering section, not merely a bending beam.
 
 **Volumetric dust (2026-12-12).** The pulse is also integrated in air:
 `pulse_air` marches the primary ray twelve steps, samples the same pulse band
@@ -4638,4 +4637,4 @@ fragment triangles, so the sheet visibly tears and sheds shards. The tear is
 driven by the same `pulse_response` strain as the water, wood, dust, swarm and
 caustic; no per-material timer and no scripted tear frame. Silk tear amplitude
 A/B is **240/240 pixel-identical**; `out/1095_one_wave_silk.mp4` is the 35 s
-cut. A full anisotropic silk/sheen model and wood splintering remain open.
+cut. A full anisotropic silk/sheen model remains open; the wood plank splinters through the same Shell damage law.
