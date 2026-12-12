@@ -108,8 +108,15 @@ WALL = (0.34, 0.33, 0.30)
 LEAF = (0.10, 0.22, 0.09)
 
 BAY = 2.5
-GATE_Z = room_min[2] - 0.08
-COURT_Z = room_min[2] - 9.0
+# The observed density's far end, not the scene room end: the gate belongs at
+# the surface the capture actually reached. The room seed is smaller than the
+# observed shell; placing the gate at room.min.z puts the courtyard behind the
+# photogrammetric surface.
+density = (WORK / "sections/evidence__density.bin").read_bytes()
+dims_d = struct.unpack_from("<3I", density, 6)
+lo_d = struct.unpack_from("<3f", density, 18)
+GATE_Z = lo_d[2] - 0.10
+COURT_Z = GATE_Z - 9.0
 PATH_MIN_X = room_min[0] + 0.15
 PATH_MAX_X = room_max[0] - 0.15
 POST_L = PATH_MIN_X + 0.20

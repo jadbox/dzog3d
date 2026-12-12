@@ -41,8 +41,12 @@ for panel in scene.get("panels", []):
 # Measured-ish pavilion parameters from the seed family. These stay explicit
 # so the Rust Holon form can take them as a seed vector later.
 BAY = 2.5
-GATE_Z = room_min[2] - 0.08
-COURT_Z = room_min[2] - 9.0
+# Gate at the observed density far end, not the smaller scene room end.
+density = (WORK / "sections/evidence__density.bin").read_bytes()
+dims_d = struct.unpack_from("<3I", density, 6)
+lo_d = struct.unpack_from("<3f", density, 18)
+GATE_Z = lo_d[2] - 0.10
+COURT_Z = GATE_Z - 9.0
 PATH_MIN_X = room_min[0] + 0.15
 PATH_MAX_X = room_max[0] - 0.15
 POST_L = PATH_MIN_X + 0.20

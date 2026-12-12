@@ -69,11 +69,16 @@ boundary and under the walker**.
 - [x] Observed coverage mapped from the 16 poses + DNSV depth; gate at
   **z = -3.35**, beyond the observed room end. Generated parts are `inferred`;
   the observed pose parity is 0.0, so no observed pixel upgraded.
-- [ ] **Carrier mask.** The default dense-appearance projector consumes only
-  depth from the observed-hit pass. Inferred mesh triangles are visible in the
-  no-appearance control, but the projector still samples a nearest view over
-  them. Add a per-hit page/provenance buffer (0xFFFFFFFD inferred) and skip the
-  observed appearance there.
+- [~] **Carrier mask.** Implemented `observed_hits_with_ids`: the gbuffer
+  visibility id (`R32Uint`) is read back with depth, mapped to the DMESH4
+  triangle, and an inferred hit (`p2.w = -3`) is made non-finite so
+  `project_field_observed` skips it. `DMESH4` flags and the witness skip are in.
+  **Still blocked:** the default player draws observed surfels/dense appearance
+  outside the observed field; the mesh mask alone does not make the inferred
+  mesh the visible carrier. The scene-only/no-carrier control shows the
+  pavilion; the default court pose is still observed dots/smear. Need a
+  holon-native inferred carrier or a two-layer target split (observed base
+  inside observed pages; inferred mesh/field beyond).
 
 ## P2 — pavilion grammar (prototype)
 
@@ -83,8 +88,10 @@ boundary and under the walker**.
   (`DMESH4`; 454,812 tris, 440 inferred) with baked vertex colour and a
   per-triangle inferred flag. Audit **PASS**; observed parity **0.0**.
   No-appearance control renders the extension posts/benches/roof/floor.
-- [ ] **Default composite.** Blocked by the P1 carrier mask: the observed
-  appearance smear still covers inferred triangles.
+- [ ] **Default composite.** Blocked by the P1 carrier architecture: the
+  observed surfel/dense base still covers inferred mesh at novel poses.
+  Scene-only extension is solid (posts/benches/roof/floor); observed pose
+  parity is 0.0.
 - [ ] Port the Python family to the Rust `HolonBlueprint`; connect to `floor`/
   support directly. Gate: floor step < 0.01 m; post spacing / wall residual
   < 0.02 m; roof line continuous.

@@ -9363,14 +9363,17 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         // against 3.0 for this law (out/979), and six field ablations left
         // 43.90 unchanged, so the gap was the surface's quantization, not a
         // pass. RHEO_NO_DENSE_APPEARANCE restores the mesh shading for A/B.
-        let dense_hits = if std::env::var_os("RHEO_NO_DENSE_APPEARANCE").is_some() {
-            None
+        let (dense_hits, hit_ids) = if std::env::var_os("RHEO_NO_DENSE_APPEARANCE").is_some() {
+            (None, None)
         } else if renderer.density_active() {
-            renderer.density_hits(&device, &queue)
+            (renderer.density_hits(&device, &queue), None)
         } else if mesh_geometry.is_some() {
-            renderer.observed_hits(&device, &queue)
+            match renderer.observed_hits_with_ids(&device, &queue) {
+                Some((width, height, depth, ids)) => (Some((width, height, depth)), Some(ids)),
+                None => (None, None),
+            }
         } else {
-            None
+            (None, None)
         };
         let hits_from_mesh = !renderer.density_active() && mesh_geometry.is_some();
         if !observed_views.is_empty() && std::env::var("RHEO_WARP_SPLAT").is_err() {
@@ -9393,6 +9396,19 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                                 * tan_half
                                 * aspect;
                             t *= (1.0 + gx * gx + gy * gy).sqrt();
+                            // DMESH4 inferred triangles (page -3) are not
+                            // observed; a non-finite hit makes the appearance
+                            // projector leave the mesh/field shading intact.
+                            if let (Some(ids), Some(mesh)) = (&hit_ids, &mesh_geometry) {
+                                let id = ids[row * hit_w as usize + column] as usize;
+                                if id > 0 {
+                                    if let Some(tri) = mesh.triangles.get(id - 1) {
+                                        if tri.p2[3] < -2.5 {
+                                            t = f32::NAN;
+                                        }
+                                    }
+                                }
+                            }
                         }
                         hits.push(t);
                     }

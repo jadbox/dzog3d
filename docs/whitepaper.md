@@ -512,11 +512,15 @@ second scene: `DMESH4` appends one provenance byte per triangle (0 observed,
 1 inferred). Inferred triangles carry baked vertex colour and the shader skips
 the witness warp for page `0xFFFFFFFD`. `RoomOptions.no_shell` opens the
 pavilion so an extension is not sealed in a brick room box. The extension
-renders in the no-appearance control (posts, benches, roof, floor); the default
-dense-appearance projector still samples a nearest view because
-`observed_hits` returns depth only. The next gate is a per-hit provenance/page
-buffer so the observed appearance stops at the observed boundary. This is a
-carrier-law change, not a new renderer.
+renders in the no-appearance/scene-only control (posts, benches, roof, floor).
+The gbuffer visibility id is now read back with depth
+(`observed_hits_with_ids`) and an inferred DMESH4 hit (`p2.w = -3`) is made
+non-finite so `project_field_observed` skips it. The mask alone does not make
+the inferred mesh the visible carrier: the default player still draws observed
+surfels/dense appearance outside the observed field, so the court pose reads
+as observed dots/smear. The next gate is a holon-native inferred carrier or a
+two-layer target split (observed base only inside observed pages; inferred
+mesh/field beyond). This is a carrier-law change, not a new renderer.
 
 ### 3.2 `CliffordRadiance` $\hat{\mathcal{L}}$ and the Unified Radiance Cascade
 

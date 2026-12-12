@@ -4599,6 +4599,10 @@ pub struct RoomRenderer {
     /// same hit the geometry resolved (the dense face's law), instead of at
     /// a 12 cm-quantized vertex colour.
     gbuffer_depth: Option<wgpu::Texture>,
+    /// The observed pass's per-pixel triangle id (`R32Uint`). Read back with
+    /// the depth so a caller can skip observed appearance on inferred
+    /// triangles (DMESH4 provenance) without a second visibility pass.
+    gbuffer_visibility: Option<wgpu::Texture>,
     gbuffer_size: (u32, u32),
     base_only: bool,
     trace_only: bool,
@@ -8949,6 +8953,7 @@ impl RoomRenderer {
             residual_hash: 0,
             gbuffer_depth_view: None,
             gbuffer_depth: None,
+            gbuffer_visibility: None,
             gbuffer_size: (0, 0),
             base_only: false,
             trace_only: false,
@@ -9767,7 +9772,20 @@ impl RoomRenderer {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
     ) -> Option<(u32, u32, Vec<f32>)> {
+        self.observed_hits_with_ids(device, queue)
+            .map(|(width, height, hits, _)| (width, height, hits))
+    }
+
+    /// Depth plus the per-pixel observed triangle id. The id is `tri_index+1`
+    /// (0 = no observed surface); a caller maps it to its own triangle table
+    /// to skip observed appearance on inferred triangles.
+    pub fn observed_hits_with_ids(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Option<(u32, u32, Vec<f32>, Vec<u32>)> {
         let depth = self.gbuffer_depth.as_ref()?;
+        let visibility = self.gbuffer_visibility.as_ref()?;
         let (width, height) = self.gbuffer_size;
         if width == 0 || height == 0 {
             return None;
@@ -9780,8 +9798,14 @@ impl RoomRenderer {
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
+        let staging_ids = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog observed id readback"),
+            size: u64::from(padded * height),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("dzog observed depth copy"),
+            label: Some("dzog observed depth/id copy"),
         });
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
@@ -9800,15 +9824,39 @@ impl RoomRenderer {
             },
             wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
         );
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: visibility,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &staging_ids,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        );
         queue.submit(Some(encoder.finish()));
         let slice = staging.slice(..);
+        let slice_ids = staging_ids.slice(..);
         let (tx, rx) = std::sync::mpsc::channel();
         slice.map_async(wgpu::MapMode::Read, move |r| {
             let _ = tx.send(r);
         });
+        let (tx_ids, rx_ids) = std::sync::mpsc::channel();
+        slice_ids.map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx_ids.send(r);
+        });
         device.poll(wgpu::PollType::wait_indefinitely()).ok()?;
         rx.recv().ok()?.ok()?;
+        rx_ids.recv().ok()?.ok()?;
         let mapped = slice.get_mapped_range().ok()?;
+        let mapped_ids = slice_ids.get_mapped_range().ok()?;
         // Depth32Float from the pass's own projection: near 0.05, far 100.
         let (near, far) = (0.05f32, 100.0f32);
         let mut hits = Vec::with_capacity((width * height) as usize);
@@ -9830,9 +9878,24 @@ impl RoomRenderer {
                 hits.push(view_z);
             }
         }
+        let mut ids = Vec::with_capacity((width * height) as usize);
+        for row in 0..height as usize {
+            let base = row * padded as usize;
+            for col in 0..width as usize {
+                let at = base + col * 4;
+                ids.push(u32::from_le_bytes([
+                    mapped_ids[at],
+                    mapped_ids[at + 1],
+                    mapped_ids[at + 2],
+                    mapped_ids[at + 3],
+                ]));
+            }
+        }
         drop(mapped);
+        drop(mapped_ids);
         staging.unmap();
-        Some((width, height, hits))
+        staging_ids.unmap();
+        Some((width, height, hits, ids))
     }
 
     /// Present observed radiance as-is: skip exposure, glare and the filmic
@@ -13161,7 +13224,9 @@ impl RoomRenderer {
             dimension: wgpu::TextureDimension::D2,
             // One triangle id per pixel, not a 64-byte packed cell.
             format: wgpu::TextureFormat::R32Uint,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
         let view = visibility.create_view(&wgpu::TextureViewDescriptor::default());
@@ -13176,6 +13241,7 @@ impl RoomRenderer {
         self.gbuffer_views = vec![view];
         self.gbuffer_depth_view = Some(depth_view);
         self.gbuffer_depth = Some(depth);
+        self.gbuffer_visibility = Some(visibility);
         self.gbuffer_bind = Some(bind);
         self.gbuffer_size = (width, height);
         Ok(())
