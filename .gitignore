@@ -34,6 +34,8 @@ screenshots/
 *.safetensors
 *_ignore/
 *_tmp/
+# Rheo proposal backups and heal receipts
+.rheo/
 
 # Environment & editor files
 .DS_Store

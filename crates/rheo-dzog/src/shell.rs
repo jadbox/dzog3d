@@ -487,6 +487,9 @@ impl Shell {
         report
     }
 
+    /// Project free samples out of the one support. The segment is marched at
+    /// a quarter cell and the crossed cell face is the exit, so a fast sample
+    /// cannot tunnel through a wall or floor.
     fn resolve_support(&mut self, support: &crate::projection::FieldSupport) {
         for index in 0..self.positions.len() {
             if self.clamped[index] {
