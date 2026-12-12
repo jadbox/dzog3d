@@ -131,6 +131,9 @@ cargo run -p dzog-play --profile fast --bin demo3d -- --bot      # gameplay bot 
 cargo run -p dzog-play --profile fast --bin demo3d -- --swarm    # shared-phase formation, rendered
 cargo run -p dzog-play --profile fast --bin demo3d -- --fixture  # frozen parity fixture
 
+# Procedural night forest from a holon blueprint (renders out/1049_forest.mp4)
+./forest.sh
+
 # Breakout: Bevy window over the same field renderer
 cargo run -p dzog-play --profile fast --bin rheo-breakout
 ```

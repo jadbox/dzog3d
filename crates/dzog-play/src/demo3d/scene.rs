@@ -3964,6 +3964,10 @@ fn outdoor_sky() -> Sky {
 /// step between two.
 const TERRACE_LEVEL: f32 = -0.2;
 
+pub fn outdoor_height_at(x: f32, z: f32) -> f32 {
+    terrain_height_at(x, z)
+}
+
 fn terrain_height_at(x: f32, z: f32) -> f32 {
     let d = z - 24.0;
     // The rise starts at the door and grows with distance. Below the door the

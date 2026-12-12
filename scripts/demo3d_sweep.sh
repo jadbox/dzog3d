@@ -5,10 +5,12 @@
 # usage: scripts/demo3d_sweep.sh [binary] [timeout-seconds]
 # env:   DEMO3D_SWEEP_JOBS=N   run N probes at once (default 1)
 #
-# Parallelism is safe for the probes: each is its own process and its own
-# device. The two merged-entry probes are excluded because this driver does
-# not finish compiling `fs_deferred` (900 s produced no output); the pipeline
-# cache cannot help a first compile.
+# Parallelism is not reliable for the GPU-heavy probes on this NVIDIA driver:
+# jobs=3 deadlocked --audit, --cloth, --legible and --horizon at 0% GPU after a
+# shader edit (2026-12-12); each passes solo in 5-12 s. Keep JOBS=1 for the
+# gate. The two merged-entry probes are excluded because this driver does not
+# finish compiling `fs_deferred` (900 s produced no output); the pipeline cache
+# cannot help a first compile.
 set -u
 BIN=${1:-./target/fast/demo3d}
 LIMIT=${2:-180}

@@ -464,6 +464,40 @@ struct HolonRegion {
 - **Light bulb / torch / burning cell:** Simply a `HolonRegion` with `emission.rgb > 0`! **There is no separate `Light` registry and no `MAX_LIGHTS` cap.**
 - **Doorway / Portal:** Simply a `HolonRegion` whose `alpha` smoothly transitions $1 \to 0$ (and `T_AB` $0 \to 1$) as the door opens! No separate `portals` AABB array, no `room_id` branch!
 
+#### 3.1.1 The holon blueprint (2026-12-12)
+
+A level generator emits a **holon blueprint**, not a mesh: a sparse list of
+parts, each a nominal form (`ground`, `capsule`, `sphere`, `grass patch`,
+`firefly swarm`, `light`) with one two-sided distinction, one material, one
+provenance, and one memory slot. One projection pass produces exact leaves for
+visibility, one `HolonRegion` per occupied support cell, the packed complex,
+and the coarse GI support. A scatter is one part and many leaves — a grass
+patch or a firefly swarm — so authoring stays compact while the leaf table
+stays bounded.
+
+The forest is the first shot (`rheo-dzog-render/src/blueprint.rs`,
+`run_forest`): **24 parts → 3,205 regions → 945 capsules, 89 spheres, 15
+lights, 300 fireflies**; **353,392 B** packed complex; **3,031** blocked
+support cells. `out/1049_forest.mp4` is **8 s, 1280×720, 24 fps, no text**;
+**p50 20.44 ms / p95 23.14 ms**. The holon support and the triangle
+voxelization render identically at this scale (`DEMO3D_FOREST_SUPPORT=scene`
+A/B), so the GI support is now a projection of the complex, not a second
+voxel authority.
+
+The tree is one `HolonForm::Tree` part: a curved trunk, two branch levels, a
+crown clump, and leaf clumps at the tips. The projector expands it into tapered
+capsules with a small smooth-union blend and bark relief, plus small foliage
+spheres. That removed the flat "trunk + two branches + three blobs" look
+without changing the renderer. The leaf vocabulary is still capsules and
+spheres, so the result is stylized; richer leaf cards, bark micro-form, and a
+terrain ground part are the next geometry rungs, not a claim already earned.
+
+The claim earned is narrow: one blueprint drove leaves, regions, support, and
+emitters, and the measured frame cost did not regress. The complex has no
+emission or optics fields yet, so fireflies remain `RoomLight` plus billboard
+projections; curved-form plane sets and a per-pixel complex resolve are the
+next structural rungs.
+
 ### 3.2 `CliffordRadiance` $\hat{\mathcal{L}}$ and the Unified Radiance Cascade
 
 In Dzog v1, lighting failed to unify because `gi_tex` discarded angular momentum space. Following Hiley's **Clifford density element** (§7.1–7.2) and **symplectic space–direction duality** (§8), Dzog v2 stores light on every active `HolonRegion` as a **two-sided Clifford Radiance Element** (`CliffordRadiance`, 32 bytes per side):
@@ -1727,15 +1761,14 @@ unfoldment; the chamber carries the form and the which-path measurement. The
 implicate order itself remains inferred; these are lawful visualizations, not
 a quantum simulation.
 
-The level-first cut is `out/1048_level_unfold.mp4` (24 s). The level's visible
-depth contours are warped by a smooth field; the warp settles and the
-contours become the room's geometry — walls, floor, spheres, table; the
-colors fill in; then 1046's light arrives. The contour field is a
-representation of the level's depth order, not a quantum simulation: the
-level's form is enfolded in the field, and the explicate geometry emerges as
-the field settles. This answers the "just a light turning on" reading by
-making the level itself the subject of the unfoldment; the light is the final
-act, not the whole story.
+The level-first cut `out/1048_level_unfold.mp4` was **cut**: the warped depth
+contours read as a compositor veneer, not the level's own implicate order. The
+level-first direction is now the procedural forest, `out/1049_forest.mp4`
+(8 s): a night clearing authored as a `HolonBlueprint` of 24 parts and
+projected into 3,205 regions, 945 grass/trunk capsules, 89 foliage/rock
+spheres, 15 lights, and 300 fireflies. It is the blueprint's first visual
+proof, not a finished photoreal scene; the measured frame cost and the
+region/support projection are recorded in §3.1.1.
 
 ---
 

@@ -3880,6 +3880,428 @@ pub fn run_profile() -> Result<(), String> {
     Ok(())
 }
 
+
+/// demo-forest: a procedural night clearing with grass, trees, and fireflies.
+/// The level is a custom outdoor RoomScene: terrain and a night sky from the
+/// one outdoor section, tree foliage as observed spheres, trunks and grass as
+/// static capsules, and fireflies as both point lights and glow billboards.
+/// No textures; every placement is deterministic.
+pub fn run_forest() -> Result<(), String> {
+    use rheo_dzog_render::level::FieldComplex;
+    use rheo_dzog::volumetric::ParticipatingMedium;
+    use rheo_dzog_render::blueprint::{
+        BlueprintMaterial, BlueprintProjection, HolonBlueprint, HolonForm, HolonPart,
+    };
+    use rheo_dzog_render::room::{BillboardSprite, RoomCamera, RoomOptions, RoomScene, Sky};
+
+    let mut scene = Scene::new()?;
+    let height = |x: f32, z: f32| scene_mod::outdoor_height_at(x, z);
+    let mut terrain = scene.terrain.clone();
+    terrain.far.albedo = [0.018, 0.040, 0.016];
+    terrain.far.roughness = 0.96;
+    // A fine near layer over the clearing: the stock 1.56 m near terrain
+    // reveals its bilinear cells under a close firefly source.
+    let near_min = [-50.0f32, -4.0, 0.0];
+    let near_max = [50.0f32, 30.0, 100.0];
+    let near_dims = [256usize, 256usize];
+    let mut heights = vec![0.0f32; near_dims[0] * near_dims[1]];
+    for j in 0..near_dims[1] {
+        let z = near_min[2] + (j as f32 / (near_dims[1] - 1) as f32) * (near_max[2] - near_min[2]);
+        for i in 0..near_dims[0] {
+            let x = near_min[0] + (i as f32 / (near_dims[0] - 1) as f32) * (near_max[0] - near_min[0]);
+            heights[j * near_dims[0] + i] = height(x, z);
+        }
+    }
+    terrain.near = Some(rheo_dzog_render::room::TerrainLayer {
+        min: near_min,
+        max: near_max,
+        dims: near_dims,
+        heights,
+        albedo: [0.022, 0.048, 0.018],
+        roughness: 0.96,
+    });
+    let mut state = 0x51ed_2a17_3c9bu64;
+    fn next(state: &mut u64) -> f32 {
+        *state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        ((*state >> 33) as f32) / ((1u64 << 31) as f32)
+    }
+    fn range(state: &mut u64, lo: f32, hi: f32) -> f32 {
+        lo + (hi - lo) * next(state)
+    }
+
+    let rooms = ([-50.0, -2.0, 0.0], [50.0, 30.0, 100.0]);
+    let mut blueprint = HolonBlueprint::new(rooms.0, rooms.1, 2.0)?;
+    let wood = BlueprintMaterial {
+        albedo: [0.16, 0.12, 0.08],
+        roughness: 0.92,
+        emission: 0.0,
+    };
+    let foliage = BlueprintMaterial {
+        albedo: [0.06, 0.20, 0.09],
+        roughness: 0.92,
+        emission: 0.0,
+    };
+    blueprint.push(HolonPart::new(
+        HolonForm::Ground {
+            min: [-50.0, 0.0],
+            max: [50.0, 100.0],
+            y: -0.19,
+            thickness: 0.05,
+        },
+        0,
+        BlueprintMaterial {
+            albedo: [0.012, 0.030, 0.010],
+            roughness: 0.96,
+            emission: 0.0,
+        },
+    ));
+
+    // Trees: one recursive holon part per tree. The part expands into a
+    // branching skeleton and many small foliage clumps; no per-branch
+    // authoring reaches the blueprint.
+    for index in 0..14 {
+        // Alternate the bank so the clearing keeps an open centre and both
+        // sides of the frame carry trees.
+        let x = if index % 2 == 0 {
+            range(&mut state, -22.0, -7.0)
+        } else {
+            range(&mut state, 7.0, 24.0)
+        };
+        let z = range(&mut state, 26.0, 62.0);
+        if (x - 5.65).abs() < 4.0 && (z - 31.0).abs() < 5.0 {
+            continue;
+        }
+        // Keep the camera's grass corridor clear of trunks.
+        if (0.5..5.5).contains(&x) && (18.0..31.0).contains(&z) {
+            continue;
+        }
+        let ground = -0.19;
+        let trunk_h = range(&mut state, 6.0, 10.0);
+        let lean = range(&mut state, 0.15, 0.4);
+        let tree_seed = (next(&mut state) * 4_294_967_295.0) as u64;
+        blueprint.push(HolonPart::new(
+            HolonForm::Tree {
+                base: [x, ground - 0.2, z],
+                height: [trunk_h, trunk_h * 1.08],
+                radius: [0.20, 0.30],
+                depth: 2,
+                seed: tree_seed,
+                lean,
+                foliage: [0.90, 1.60],
+                clumps: 1,
+                foliage_material: foliage,
+                foliage_material_id: 2,
+                blend: 0.04,
+                relief: 0.008,
+            },
+            1,
+            wood,
+        ));
+    }
+
+    // Grass: one patch, one distribution, many blades. The blade count stays
+    // bounded by the static capsule table.
+    blueprint.push(HolonPart::new(
+        HolonForm::Grass {
+            min: [-6.0, 16.0],
+            max: [6.0, 28.0],
+            y: -0.19,
+            count: 820,
+            seed: 0x9e37_79b9_7f4a_7c15,
+            height: [0.32, 0.62],
+            radius: [0.009, 0.015],
+            tip: 0.15,
+            lean: 0.12,
+            color: [0.08, 0.16, 0.045],
+            color_jitter: [0.05, 0.08, 0.0],
+        },
+        3,
+        BlueprintMaterial {
+            albedo: [0.09, 0.18, 0.05],
+            roughness: 0.9,
+            emission: 0.0,
+        },
+    ));
+
+    // Fireflies: one swarm distribution. The first 14 bodies are real
+    // sources; every body gets a billboard at render time.
+    let firefly_seed = std::env::var("DEMO3D_FOREST_FIREFLY_SEED")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(21);
+    blueprint.push(HolonPart::new(
+        HolonForm::Fireflies {
+            min: [-10.0, 0.5, 20.0],
+            max: [10.0, 3.3, 48.0],
+            count: 300,
+            seed: firefly_seed,
+            color: [0.65, 1.0, 0.35],
+            intensity: [1.2, 3.0],
+            radius: 0.05,
+            lights: 14,
+        },
+        4,
+        BlueprintMaterial {
+            albedo: [0.65, 1.0, 0.35],
+            roughness: 0.5,
+            emission: 1.0,
+        },
+    ));
+
+    // A few rocks break the flat clearing without spending the capsule table.
+    for _ in 0..8 {
+        let x = range(&mut state, -9.0, 9.0);
+        let z = range(&mut state, 14.0, 30.0);
+        if (x - 3.6).abs() < 2.0 && (z - 18.5).abs() < 2.0 {
+            continue;
+        }
+        blueprint.push(HolonPart::new(
+            HolonForm::Sphere {
+                center: [x, -0.10, z],
+                radius: range(&mut state, 0.20, 0.48),
+            },
+            6,
+            BlueprintMaterial {
+                albedo: [0.075, 0.072, 0.068],
+                roughness: 0.96,
+                emission: 0.0,
+            },
+        ));
+    }
+
+    blueprint.push(HolonPart::new(
+        HolonForm::Light {
+            position: [-18.0, 24.0, 8.0],
+            color: [0.35, 0.5, 1.0],
+            intensity: 0.25,
+            radius: 0.4,
+            shadows: false,
+        },
+        5,
+        BlueprintMaterial {
+            albedo: [0.0; 3],
+            roughness: 1.0,
+            emission: 1.0,
+        },
+    ));
+
+    let BlueprintProjection {
+        capsules,
+        spheres,
+        panels,
+        lights,
+        fireflies,
+        firefly_lights,
+        complex: holon,
+        support,
+        stats,
+    } = blueprint.project()?;
+
+    let camera = RoomCamera {
+        position: [3.6, 1.46, 18.5],
+        yaw: 0.0,
+        pitch: -0.03,
+        fov_deg: 72.0,
+    };
+    let authored = RoomScene {
+        residual: None,
+        observed: None,
+        camera,
+        room_min: rooms.0,
+        room_max: rooms.1,
+        lights,
+        // The dark clearing is a blueprint ground part, projected into the
+        // one panel and the complex's bottom cells.
+        panels,
+        optics: None,
+        scatter: Some(ParticipatingMedium {
+            density: 0.0018,
+            albedo: [0.62, 0.78, 0.52],
+        }),
+        local_scatter: None,
+        field_charts: Vec::new(),
+        options: RoomOptions {
+            caustics: false,
+            volumetric: true,
+            outdoor_page: true,
+            sky_emitter: true,
+            gi_support: true,
+            chart_gi: true,
+            shadow_light_budget: 1,
+            terrain_dust: false,
+            exposure: 0.54,
+            ambient: [0.004, 0.006, 0.008],
+            ..Default::default()
+        },
+        spheres,
+        capsules,
+        side_room: None,
+        portal: None,
+        sectors: vec![rooms],
+        portals: Vec::new(),
+        sky: Some(Sky {
+            sun_direction: [0.2, 0.35, 0.9],
+            sun_color: [0.5, 0.65, 1.0],
+            sun_intensity: 0.12,
+            horizon_color: [0.02, 0.035, 0.06],
+            zenith_color: [0.005, 0.01, 0.03],
+            ground_color: [0.01, 0.02, 0.012],
+            haze: 0.003,
+            radiance_scale: 1.0,
+        }),
+        terrain: Some(terrain),
+        page_snapshot: None,
+    };
+    let holon_support = std::env::var("DEMO3D_FOREST_SUPPORT").ok().as_deref() != Some("scene");
+    let mut complex = FieldComplex::from_scene_sections_with_support(
+        &authored,
+        32.0,
+        1,
+        GI_DIMS,
+        holon_support.then_some(&support),
+    )?;
+    complex.update(camera.position, camera.forward(), 64.0);
+    complex.flush();
+    let mut frame = complex.prepare(camera.position);
+    frame.field.set_lights(&authored.lights, camera.position);
+    let observed = complex.observed_geometry_pages(&frame);
+    let mut room = authored;
+    room.observed = Some(observed);
+    room.panels.clear();
+    room.spheres.clear();
+
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        [8, 8, 8],
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+
+    // One 16x16 glow texture, reused by every firefly billboard.
+    let (gw, gh) = (16usize, 16usize);
+    let mut glow = vec![0u8; gw * gh * 4];
+    for py in 0..gh {
+        for px in 0..gw {
+            let dx = (px as f32 + 0.5) / gw as f32 * 2.0 - 1.0;
+            let dy = (py as f32 + 0.5) / gh as f32 * 2.0 - 1.0;
+            let r2 = dx * dx + dy * dy;
+            let alpha = (-r2 * 5.0).exp();
+            let i = (py * gw + px) * 4;
+            glow[i] = (220.0 * alpha) as u8;
+            glow[i + 1] = (255.0 * alpha) as u8;
+            glow[i + 2] = (150.0 * alpha) as u8;
+            glow[i + 3] = (255.0 * alpha) as u8;
+        }
+    }
+    let frames = std::env::var("DEMO3D_FOREST_FRAMES")
+        .ok()
+        .and_then(|value| value.parse::<u32>().ok())
+        .unwrap_or(1);
+    let width = 1280u32;
+    let height_px = 720u32;
+    let dir = "/tmp/opencode/forest";
+    let _ = std::fs::remove_dir_all(dir);
+    std::fs::create_dir_all(dir).map_err(|error| format!("forest dir: {error}"))?;
+    std::fs::create_dir_all("out").map_err(|error| format!("out: {error}"))?;
+    renderer.set_gi_period(8);
+    let mut frame_times = Vec::with_capacity(frames as usize);
+    for f in 0..frames {
+        let frame_start = Instant::now();
+        let t = if frames > 1 {
+            f as f32 / (frames - 1) as f32
+        } else {
+            0.0
+        };
+        let camera = RoomCamera {
+            position: [3.6 - 0.4 * t, 1.46, 18.5 + 2.5 * t],
+            yaw: 0.03 * t,
+            pitch: -0.02,
+            fov_deg: 72.0,
+        };
+        for (index, firefly) in fireflies.iter().take(firefly_lights).enumerate() {
+            let clock = t * 6.0 * firefly.speed + firefly.phase;
+            room.lights[index].position = [
+                firefly.base[0] + 1.1 * clock.sin(),
+                firefly.base[1] + 0.35 * (clock * 1.3 + 0.7).sin(),
+                firefly.base[2] + 1.1 * (clock * 0.9 + 1.4).cos(),
+            ];
+        }
+        complex.update(camera.position, camera.forward(), 64.0);
+        complex.flush();
+        let mut frame = complex.prepare(camera.position);
+        frame.field.set_lights(&room.lights, camera.position);
+        let observed = complex.observed_geometry_pages(&frame);
+        room.observed = Some(observed);
+        room.camera = camera;
+
+        let mut sprites = Vec::with_capacity(fireflies.len());
+        for (index, firefly) in fireflies.iter().enumerate() {
+            let clock = t * 6.0 * firefly.speed + firefly.phase;
+            let position = [
+                firefly.base[0] + 1.1 * clock.sin(),
+                firefly.base[1] + 0.35 * (clock * 1.3 + 0.7).sin(),
+                firefly.base[2] + 1.1 * (clock * 0.9 + 1.4).cos(),
+            ];
+            let scale = 0.10 + 0.12 * (index as f32 * 0.618).fract();
+            sprites.push(BillboardSprite {
+                position,
+                up: [0.0, 1.0, 0.0],
+                width: scale,
+                height: scale,
+                width_px: gw,
+                height_px: gh,
+                rgba: glow.clone(),
+            });
+        }
+        renderer.set_billboards(&device, &queue, &sprites);
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        let rgba = render_image(&device, &queue, &mut renderer, &room, width, height_px)?;
+        frame_times.push(frame_start.elapsed().as_secs_f64() * 1000.0);
+        if f == 0 {
+            image::save_buffer(
+                "out/1049_forest.png",
+                &rgba,
+                width,
+                height_px,
+                image::ColorType::Rgba8,
+            )
+            .map_err(|error| format!("png: {error}"))?;
+        }
+        image::save_buffer(
+            format!("{dir}/frame_{f:04}.png"),
+            &rgba,
+            width,
+            height_px,
+            image::ColorType::Rgba8,
+        )
+        .map_err(|error| format!("forest png: {error}"))?;
+    }
+    frame_times.sort_by(f64::total_cmp);
+    let p50 = frame_times.get(frame_times.len() / 2).copied().unwrap_or(0.0);
+    let p95 = frame_times
+        .get(((frame_times.len() as f64 - 1.0) * 0.95).round() as usize)
+        .copied()
+        .unwrap_or(0.0);
+    println!(
+        "demo-forest: {frames} frames, {} parts -> {} regions, {} capsules, {} spheres, {} lights, {} fireflies, {} blocked cells, {} B complex, p50 {p50:.2} ms p95 {p95:.2} ms -> {dir}",
+        stats.parts,
+        holon.len(),
+        room.capsules.len(),
+        stats.spheres,
+        room.lights.len(),
+        fireflies.len(),
+        stats.support_blocked,
+        stats.complex_bytes
+    );
+    Ok(())
+}
+
 pub fn run_outdoor() -> Result<(), String> {
     let mut scene = Scene::new()?;
     scene.bot_shoot()?;

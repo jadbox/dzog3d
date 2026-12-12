@@ -107,6 +107,15 @@ pub fn main() -> ExitCode {
             }
         };
     }
+    if args.iter().any(|arg| arg == "--forest") {
+        return match diagnostics::run_forest() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d forest: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.iter().any(|arg| arg == "--outdoor") {
         return match diagnostics::run_outdoor() {
             Ok(()) => ExitCode::SUCCESS,

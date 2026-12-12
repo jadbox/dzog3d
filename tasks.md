@@ -333,21 +333,37 @@ Each principle has a gate. Do them in order; do not skip a gate.
     room carries the whole-field unfoldment; the chamber carries the form and
     the which-path measurement. `scripts/implicate_two_scale_cut.py` rebuilds
     it.
-  - **Level-first cut:** `out/1048_level_unfold.mp4` (**24 s**). The level's
-    visible depth contours are warped by a smooth field; the warp settles and
-    the contours become the room's geometry — walls, floor, spheres, table;
-    the colors fill in; then `1046`'s light arrives. This is the level itself
-    unfolding, not a light ramp. The contour field is a representation of the
-    level's depth order, not a quantum simulation.
+  - **Level-first contour cut (rejected):** `out/1048_level_unfold.mp4` is cut.
+    The warped depth contours read as a filler veneer, not the level's own
+    implicate order. The level-first direction moved to the forest blueprint.
+  - **Holon-blueprint forest:** `out/1049_forest.mp4` (**8 s, 1280×720,
+    24 fps, no text**). `run_forest` authors a `HolonBlueprint`: 24 parts
+    (ground, a 14-slot recursive tree bank, one grass patch, one firefly
+    swarm, eight rocks, one sky light) project into 3,205 `HolonRegion`s, 945 capsules, 89
+    spheres, 15 lights, 300 fireflies, and a 353,392 B packed complex. A tree
+    is one `HolonForm::Tree` part with a curved trunk, two branch levels, a
+    crown clump, and leaf clumps at the tips; the projector expands it into
+    tapered capsules with a smooth-union blend and bark relief. The complex
+    projects 3,031 blocked cells into the GI support; the A/B against the
+    triangle voxelization is visually identical at this scale. p50 **20.44
+    ms**, p95 **23.14 ms**. The leaf vocabulary is still capsules and spheres;
+    leaf cards, bark micro-form, and a terrain ground part are the next
+    geometry rungs. The structural next step remains a curved-form plane set
+    and a per-pixel complex resolve; today the complex is consumed through its
+    coarse support, while fireflies remain `RoomLight` + billboard
+    projections.
 
 ## P2 — Maintenance
 
-- [ ] `DEMO3D_SWEEP_JOBS=3 ./scripts/demo3d_sweep.sh ./target/fast/demo3d 180`
+- [ ] `DEMO3D_SWEEP_JOBS=1 ./scripts/demo3d_sweep.sh ./target/fast/demo3d 240`
   after every merge; record **51/0** (includes `--prespace`, `--prespace-outdoor`,
   `--enfold`, `--contacts`, `--pilot-body`, `--twoslit-story`, `--glass-dark`,
-  `--matter-light`, `--field-window`, `--light-flight`).
+  `--matter-light`, `--field-window`, `--light-flight`). `JOBS=3` is not safe on
+  this NVIDIA driver after a shader edit: `--audit`, `--cloth`, `--legible`,
+  and `--horizon` deadlocked at 0% GPU; each passes solo in 5–12 s. The 51/0
+  gate is 47 parallel passes plus those four solo passes on the same binary.
 - [ ] Suites `dzog-play` / `rheo-dzog` / `rheo-dzog-render`; record
-  **100 / 319 / 210**; fixture parity **0 px**. Warm times: **~8 / 9 / 4.6 s**.
+  **103 / 319 / 215**; fixture parity **0 px**. Warm times: **~8 / 9 / 4.5 s**.
   Target a module (e.g. `cargo test --profile fast -p rheo-dzog --lib bohm::`)
   for iteration; keep the full suites for the gate.
 - [ ] Timing probes `--support`, `--debris`, `--material` warm 8 steady-state

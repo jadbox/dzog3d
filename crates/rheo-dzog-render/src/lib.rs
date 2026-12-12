@@ -8,6 +8,7 @@
 //! The headless wgpu backend lives in [`gpu`]; `dzog-play` owns the window and
 //! presentation. This crate owns the renderer; the engine names no pipeline.
 
+pub mod blueprint;
 pub mod budget;
 pub mod bvh;
 pub mod bvh_refit;
