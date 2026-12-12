@@ -9,6 +9,7 @@ usage: scripts/pavilion_extension.py <seed.rheob> <out.rheob>
 """
 import json
 import shutil
+import struct
 import subprocess
 import sys
 from pathlib import Path

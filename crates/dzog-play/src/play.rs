@@ -9401,11 +9401,16 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                             // projector leave the mesh/field shading intact.
                             if let (Some(ids), Some(mesh)) = (&hit_ids, &mesh_geometry) {
                                 let id = ids[row * hit_w as usize + column] as usize;
-                                if id > 0 {
-                                    if let Some(tri) = mesh.triangles.get(id - 1) {
-                                        if tri.p2[3] < -2.5 {
-                                            t = f32::NAN;
-                                        }
+                                // id 0 is a scene/background hit, not an
+                                // observed mesh surface. Inferred DMESH4
+                                // triangles are page -3. Neither may take
+                                // observed radiance; the base scene/field
+                                // layer stays.
+                                if id == 0 {
+                                    t = f32::NAN;
+                                } else if let Some(tri) = mesh.triangles.get(id - 1) {
+                                    if tri.p2[3] < -2.5 {
+                                        t = f32::NAN;
                                     }
                                 }
                             }
