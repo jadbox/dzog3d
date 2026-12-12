@@ -4707,8 +4707,13 @@ are in place: `scripts/heat_seeds.py` produced 17,451 0.15 m clusters from 16
 views of `984_pipeline_hfov96`; `HolonForm::Vine` is the recursive growth form;
 the scene prototype has a field-body tree with gyroid bark, branch-grown leaf
 clumps, a small-clump hedge, grass, flowers and litter; the sphere window is
-512. The seed cloud is not yet consumed by the scene, and the prototype still
-reads as a stylized garden. The observed-page opening at OBSV `0001.jpg` is
-exact and is the threshold the public cut should start on. The fitted scene
-remains the base until the growth loop is measured; this is a labelled
-experiment, not a replacement of the P5 artifact.
+512. The first coupling is in: `scripts/register_heat_seeds.py` projects the cloud
+onto the fitted panels/capsules and drops what does not land on the one support
+(120 of the top 4,000 clusters within 0.30 m, median snap 0.181 m);
+`pavilion_family_seeded` unfolds the top 12 as small vines in the pack, with
+the observed pixel colour and heat-scaled length. The full 17k cloud and the
+residual loop are next; the 12-vine scene is a diagnostic, not the finished
+field. The observed-page opening at OBSV `0001.jpg` is exact and is the
+threshold the public cut should start on. The fitted scene remains the base
+until the growth loop is measured; this is a labelled experiment, not a
+replacement of the P5 artifact.

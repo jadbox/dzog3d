@@ -3,10 +3,16 @@
 **Before starting work, read every file below in full. Not a skim, not a grep,
 not "the relevant sections". The whitepaper should be fully read.**
 
+- [`../The_Undivided_universe.md`](../The_Undivided_universe.md) — **the theory
+  source: holomovement, implicate/explicate order, enfoldment/unfoldment,
+  pre-space, contact matrices, the algebra of transformations. Read it before
+  proposing a field/growth law.**
+- [`docs/whitepaper.md`](./docs/whitepaper.md) — **the authoritative engine
+  projection of that theory; if code and whitepaper disagree, fix the
+  whitepaper first.**
 - [`tasks.md`](./tasks.md) — **the construction ladder and current status; must be
   read entirely before any work.**
 - [`README.md`](./README.md)
-- [`docs/whitepaper.md`](./docs/whitepaper.md)
 - [`docs/brainstorming.md`](./docs/brainstorming.md)
 - [`docs/testingtips.md`](../implicatemodel/docs/testingtips.md) — **read before writing, running, or judging any test.** Metrics certify a reconstruction, not a scene
 - [`skills.md`](./skills.md) — second-opinion and search tools; read before asking Gemini, Neon, or Perplexity
@@ -29,7 +35,9 @@ robust. Our graphics engine must be magical and do things unimaginable compared
 to Old Cartesian graphics engines of the past.
 
 All renderer systems should be in harmony, working together under a unified
-dynamic field. Read @docs/brainstorming.md and
+dynamic field. Read @../The_Undivided_universe.md and @docs/whitepaper.md
+together — the book is the law, the whitepaper is its engine projection — then
+@docs/brainstorming.md and
 @docs/brainstorming/2026-11-16-hiley-fieldchart-groupoid-review.md. Stay true
 to our magical dzog render.
 </TIP>

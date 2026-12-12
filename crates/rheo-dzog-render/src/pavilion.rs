@@ -90,8 +90,38 @@ fn inferred(form: HolonForm, material_id: u32, mat: BlueprintMaterial) -> HolonP
     part
 }
 
+/// One registered heat seed: a point on the one support, its surface normal,
+/// the observed colour and the heat that selected it.
+#[derive(Clone, Copy, Debug)]
+pub struct HeatSeed {
+    pub p: [f32; 3],
+    pub n: [f32; 3],
+    pub color: [f32; 3],
+    pub heat: f32,
+}
+
+fn normalize3(v: [f32; 3]) -> [f32; 3] {
+    let length = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    if length <= 1.0e-6 {
+        [0.0, 1.0, 0.0]
+    } else {
+        [v[0] / length, v[1] / length, v[2] / length]
+    }
+}
+
 /// Project the fitted family into the one complex, support and visible leaves.
 pub fn pavilion_family(params: &PavilionParams) -> Result<BlueprintProjection, String> {
+    pavilion_family_seeded(params, &[])
+}
+
+/// The fitted family plus growth at registered observed-heat seeds. Each seed
+/// unfolds along the support it landed on: upward from a floor, outward from a
+/// wall, downward from a ceiling/beam underside. The seed is inferred; the
+/// observed page remains the observed authority.
+pub fn pavilion_family_seeded(
+    params: &PavilionParams,
+    seeds: &[HeatSeed],
+) -> Result<BlueprintProjection, String> {
     if (0..3).any(|axis| params.room_max[axis] <= params.room_min[axis]) {
         return Err("pavilion room bounds are invalid".into());
     }
@@ -664,6 +694,63 @@ pub fn pavilion_family(params: &PavilionParams) -> Result<BlueprintProjection, S
         ));
     }
 
+    // Observed heat -> growth. The top seeds are the strongest observed edges
+    // on the fitted support; each unfolds a small vine, with its leaf colour
+    // taken from the observed pixel and its scale from the heat.
+    for (index, seed) in seeds.iter().take(12).enumerate() {
+        let heat = seed.heat.clamp(0.0, 1.0);
+        let n = normalize3(seed.n);
+        let up = [0.0, 1.0, 0.0];
+        let ten = up[0] * n[0] + up[1] * n[1] + up[2] * n[2];
+        let tangent = normalize3([up[0] - n[0] * ten, up[1] - n[1] * ten, up[2] - n[2] * ten]);
+        let direction = if n[1] < -0.55 {
+            [0.0, -1.0, 0.0]
+        } else if n[1] > 0.55 {
+            [0.0, 1.0, 0.0]
+        } else {
+            tangent
+        };
+        let base = [
+            seed.p[0] + n[0] * 0.02,
+            seed.p[1] + n[1] * 0.02,
+            seed.p[2] + n[2] * 0.02,
+        ];
+        let c = seed.color;
+        let leaf = BlueprintMaterial {
+            albedo: [
+                c[0] * c[0] * 0.9 + 0.01,
+                c[1] * c[1] * 1.05 + 0.02,
+                c[2] * c[2] * 0.7,
+            ],
+            roughness: 0.95,
+            emission: 0.0,
+            form: rheo_dzog::material::MaterialForm {
+                kind: 0,
+                depth: 0.020,
+                scale: 5.0,
+                anisotropy: 0.5,
+            },
+        };
+        blueprint.push(inferred(
+            HolonForm::Vine {
+                base,
+                direction,
+                length: 0.45 + 0.55 * heat,
+                radius: 0.008,
+                depth: 1,
+                seed: 900 + index as u64,
+                curl: 0.30,
+                foliage: [0.030 + 0.020 * heat, 0.060 + 0.030 * heat],
+                clumps: 1,
+                foliage_material: leaf,
+                foliage_material_id: 11,
+                relief: 0.004,
+            },
+            11,
+            wood,
+        ));
+    }
+
     blueprint.project()
 }
 
@@ -693,6 +780,31 @@ mod tests {
                 .expect("pack round trip")
                 .region_count,
             pack.region_count
+        );
+    }
+
+    #[test]
+    fn a_registered_heat_seed_unfolds_growth_on_the_support() {
+        let params = PavilionParams::fitted().shifted_y(0.035);
+        let fitted = pavilion_family(&params).expect("fitted pavilion");
+        let seed = HeatSeed {
+            p: [0.35, params.floor, -18.0],
+            n: [0.0, 1.0, 0.0],
+            color: [0.18, 0.38, 0.10],
+            heat: 0.9,
+        };
+        let grown = pavilion_family_seeded(&params, &[seed]).expect("seeded pavilion");
+        assert!(
+            grown.stats.capsules > fitted.stats.capsules,
+            "a seed must add a stem: {} -> {}",
+            fitted.stats.capsules,
+            grown.stats.capsules
+        );
+        assert!(
+            grown.stats.spheres > fitted.stats.spheres,
+            "a seed must add leaf clumps: {} -> {}",
+            fitted.stats.spheres,
+            grown.stats.spheres
         );
     }
 

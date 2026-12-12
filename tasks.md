@@ -256,13 +256,17 @@ cut hit. The next demo is grown from the source, not authored beside it.
   base/direction, curl, branching depth, leaf clumps along the stem and at the
   tips. It is the same law as the tree; a vine, root, creeper or hanging tendril
   is a seed and a direction, not a new object type.
-- [x] **Dense field prototype.** 278 spheres / 470 capsules: a field-body tree
+- [x] **Dense field prototype.** 379 spheres / 526 capsules with the 12
+  heat-seeded vines: a field-body tree
   (`blend` + gyroid bark relief), branch-grown leaf clumps, a small-clump hedge,
   grass at the hedge feet, pale flower heads, leaf litter, a pavilion fill, and
   the sphere window raised to 512. Sphere/cloth/capsule caps hold.
-- [ ] **Couple the seed cloud to growth.** The prototype scene is still
-  hand-seeded; the 17k heat clusters are not consumed yet. Register the cloud to
-  the one support and spawn stems/clumps from its high-heat cores.
+- [~] **Couple the seed cloud to growth.** `scripts/register_heat_seeds.py`
+  projects the cloud to the fitted panels/capsules: **120 clusters** from the
+  top 4,000 heat seeds land within 0.30 m (median snap **0.181 m**); the rest
+  are dropped, not guessed. `pavilion_family_seeded` unfolds the top **12** as
+  small vines in the pack (stem + leaf clumps, observed colour, heat-scaled
+  length). Full 17k consumption and the residual loop remain.
 - [ ] **Iterative analysis-by-synthesis.** At each observed PGA pose, render the
   field, project its edge/coverage heat, compare with the source heat, and grow
   at the largest residual. Stop on a coverage/edge gate or a seed budget. This
@@ -273,6 +277,48 @@ cut hit. The next demo is grown from the source, not authored beside it.
   a stylized garden.
 - [ ] **Gate.** Source-pose parity unchanged; heat coverage/edge correlation
   measured; walk **44.0 m** and frame audit PASS; suites green.
+
+### Recommendations (ordered)
+
+The book's law is the guide: the heat map is an explicate projection; the
+back-projected cluster density is the implicate field; growth is its
+unfoldment; each OBSV pose is an observer; the fit is the fixed point between
+the field and its projections. No particle identity, no object type, no
+per-object art. The current prototype fails the visual bar because the inferred
+half is still hand-seeded.
+
+1. **Open on the observed page, then cut.** Hold OBSV `0001.jpg` for 2–3 s,
+   then a 1 s provenance dissolve into the inferred field; no text. Gate: the
+   registered observed frame matches the source at the measured MAE.
+2. **Make the heat cloud the only seed source.** Register the 17,451 clusters
+   to the one support (nearest surface within 0.4 m), keep the high-heat cores,
+   and spawn every stem/clump from a seed. Keep only support/threshold geometry
+   hand-authored. Gate: every grown part names its seed and source view; seed
+   count and coverage are logged.
+3. **Run the iterative fit at the OBSV PGA poses.** Render the field, project
+   edge/coverage heat, compare with the source heat, grow at the largest
+   residual, repeat. Stop on a coverage/edge gate or seed budget. Gate:
+   coverage/edge correlation improves over three iterations; source-pose parity
+   is unchanged.
+4. **Grow the court as one field.** One growth law for canopy, understory,
+   vines, roots and moss; field-body `blend`/relief for bark and weathered
+   timber; leaf clumps along branches; the hedge is a clump field, not a box.
+   Gate: the court's heat residual falls; no per-object art is added.
+5. **Match the threshold materials.** The fitted pavilion's timber, siding,
+   concrete and roof must carry the observed colour/relief so the observed page
+   and the inferred pavilion do not hard-cut. Gate: side-by-side OBSV `0001.jpg`
+   and the inferred pavilion at the same pose has no obvious material/scale
+   mismatch (human review).
+6. **Use the PGA camera path.** Observed act: the OBSV poses. Field act: a PGA
+   motor orbit. One clock, no hand-authored spline. Gate: the observed pose is
+   exact and the path is a motor interpolation.
+7. **Budget the field.** Sphere 512, capsule 1024, panel 1024; expand the pack's
+   Y extent if the canopy exceeds 2.9 m; measure P4 p95 and the frame audit.
+8. **Gate the new cut.** Source-pose parity; heat coverage/edge; walk 44.0 m;
+   frame audit PASS; suites 105 / 328 / 218; P4 p95 ≤ 16.7 ms; AV1/AAC.
+9. **Keep the public cut honest.** 1101/1102 are prototypes. Do not publish a
+   cut whose inferred half still reads as a stylized garden. The observed page
+   is the reference, not a free pass.
 
 The 1101 cut remains the last public artifact; 1102 is the field prototype,
 not a public cut.

@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use rheo_dzog_render::pavilion::{PavilionParams, pavilion_family};
+use rheo_dzog_render::pavilion::{HeatSeed, PavilionParams, pavilion_family_seeded};
 use serde_json::json;
 
 fn main() -> Result<(), String> {
@@ -22,7 +22,37 @@ fn main() -> Result<(), String> {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("out/pavilion_template.json"));
     let params = PavilionParams::fitted().shifted_y(0.035);
-    let projection = pavilion_family(&params)?;
+    // Growth seeds are the registered observed-heat clusters. Missing seeds
+    // keep the fitted family; present seeds unfold the field-grown layer.
+    let seeds: Vec<HeatSeed> = std::fs::read_to_string("out/pavilion_growth_seeds.json")
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|value| value.get("seeds").and_then(|s| s.as_array()).cloned())
+        .map(|values| {
+            values
+                .iter()
+                .filter_map(|value| {
+                    let p = value.get("p")?.as_array()?;
+                    let n = value.get("n")?.as_array()?;
+                    let color = value.get("color")?.as_array()?;
+                    let at = |v: &[serde_json::Value]| -> Option<[f32; 3]> {
+                        Some([
+                            v[0].as_f64()? as f32,
+                            v[1].as_f64()? as f32,
+                            v[2].as_f64()? as f32,
+                        ])
+                    };
+                    Some(HeatSeed {
+                        p: at(p)?,
+                        n: at(n)?,
+                        color: at(color)?,
+                        heat: value.get("heat")?.as_f64()? as f32,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let projection = pavilion_family_seeded(&params, &seeds)?;
     let pack = projection.complex.pack();
     std::fs::write(&path, pack.to_bytes())
         .map_err(|error| format!("{}: {error}", path.display()))?;
