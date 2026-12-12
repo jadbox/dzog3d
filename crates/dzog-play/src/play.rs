@@ -3812,6 +3812,11 @@ fn summarize(value: &serde_json::Value) -> String {
 struct SceneJson {
     room: RoomBox,
     camera: CameraJson,
+    /// Measured floor datum in the observed/density frame. When present, the
+    /// seed's scene geometry is shifted so its floor lands here; the observed
+    /// field stays authoritative. A missing datum keeps the seed as authored.
+    #[serde(default)]
+    floor: Option<f32>,
     #[serde(default)]
     lights: Vec<LightJson>,
     #[serde(default)]
@@ -4500,8 +4505,37 @@ fn actor_bodies(
 
 /// Parse the bundle `scene` section into the renderer's scene.
 pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
-    let json: SceneJson =
+    let mut json: SceneJson =
         serde_json::from_slice(bytes).map_err(|error| format!("scene: {error}"))?;
+    // The observed/density frame measured the floor; the seed scene may have
+    // been authored with its own floor datum. One datum, applied to every
+    // scene projection; the observed field is untouched.
+    let datum = json.floor.unwrap_or(json.room.min[1]);
+    let shift = datum - json.room.min[1];
+    if shift.abs() > 1.0e-6 {
+        json.room.min[1] += shift;
+        json.room.max[1] += shift;
+        json.camera.position[1] += shift;
+        for panel in &mut json.panels {
+            panel.min[1] += shift;
+            panel.max[1] += shift;
+        }
+        for capsule in &mut json.capsules {
+            capsule.a[1] += shift;
+            capsule.b[1] += shift;
+        }
+        for light in &mut json.lights {
+            light.position[1] += shift;
+        }
+        for aperture in &mut json.apertures {
+            aperture.min[1] += shift;
+            aperture.max[1] += shift;
+        }
+        for terrace in &mut json.terraces {
+            terrace.from += shift;
+            terrace.to += shift;
+        }
+    }
     let mut panels: Vec<Panel> = json
         .panels
         .iter()
@@ -7865,16 +7899,21 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     let mut density_grid: Option<(Vec<f32>, [f32; 3], [u32; 3], f32, f32)> = None;
     // RHEO_NO_DENSITY: score the mesh carrier (evidence/mesh) headless
     // without the density march shadowing it.
+    let mut bundle_density_temp: Option<PathBuf> = None;
     let density_source = if std::env::var_os("RHEO_NO_DENSITY").is_some() {
         None
     } else {
         std::env::var("RHEO_DENSITY_FILE").ok().or_else(|| {
-        // Bundle-carried grid: `evidence/density` section when present.
-        let bytes = std::fs::read(&options.bundle).ok()?;
-        let raw = read_section(&bytes, "evidence/density").ok()?;
-        let tmp = std::env::temp_dir().join("rheo_density_bundle.bin");
-        std::fs::write(&tmp, &raw).ok()?;
-        Some(tmp.to_string_lossy().into_owned())
+            // Bundle-carried grid: `evidence/density` section when present.
+            // The temp path is per-process; a shared name raced two players
+            // and one read a half-written grid (2026-12-12).
+            let bytes = std::fs::read(&options.bundle).ok()?;
+            let raw = read_section(&bytes, "evidence/density").ok()?;
+            let tmp = std::env::temp_dir()
+                .join(format!("rheo_density_bundle_{}.bin", std::process::id()));
+            std::fs::write(&tmp, &raw).ok()?;
+            bundle_density_temp = Some(tmp.clone());
+            Some(tmp.to_string_lossy().into_owned())
         })
     };
     let density_carrier: Option<DensityCarrier> = match density_source {
@@ -7895,6 +7934,9 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             } else {
                 (34usize, None)
             };
+    if let Some(path) = bundle_density_temp.take() {
+        let _ = std::fs::remove_file(path);
+    }
             let all_f32: Vec<f32> = {
                 let n = (dims[0] * dims[1] * dims[2]) as usize;
                 raw[data_off..data_off + n * 16]
@@ -10347,6 +10389,31 @@ mod tests {
     #[test]
     fn a_relation_graph_without_ground_is_rejected() {
         assert!(scene_from_relations(&relation_graph(4.0, 5.0, false), None).is_err());
+    }
+
+    #[test]
+    fn a_scene_floor_datum_shifts_every_scene_projection() {
+        // The observed field measured the floor lower than the authored seed;
+        // one datum moves the room, camera and panels, not the observed field.
+        let json = serde_json::json!({
+            "room": {"min": [-2.0, -2.0, -2.0], "max": [2.0, 2.0, 2.0]},
+            "camera": {"position": [0.0, 0.5, 0.0], "yaw": 0.0, "pitch": 0.0, "fov_deg": 60.0},
+            "floor": -3.0,
+            "panels": [
+                {"min": [-2.0, -2.0, -2.0], "max": [2.0, -1.9, 2.0]}
+            ]
+        });
+        let scene = parse_scene(&serde_json::to_vec(&json).unwrap()).expect("scene");
+        assert!((scene.room_min[1] + 3.0).abs() < 1.0e-5, "{:?}", scene.room_min);
+        assert!((scene.camera.position[1] + 0.5).abs() < 1.0e-5);
+        assert!((scene.panels[0].min[1] + 3.0).abs() < 1.0e-5);
+
+        // Without a datum the seed is unchanged.
+        let mut plain = json.clone();
+        plain.as_object_mut().unwrap().remove("floor");
+        let scene = parse_scene(&serde_json::to_vec(&plain).unwrap()).expect("scene");
+        assert!((scene.room_min[1] + 2.0).abs() < 1.0e-5);
+        assert!((scene.camera.position[1] - 0.5).abs() < 1.0e-5);
     }
 
     #[test]
