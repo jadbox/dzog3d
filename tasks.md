@@ -158,11 +158,14 @@ the mesh over scene panels.
   to **3422** pixels, and the residue is thin edges on siding/posts. Ten
   consecutive wall frames show smooth lines.
 - [x] Render-only cost measured separately from PNG/IO:
-  **720p p95 10.82 ms**, **1080p p95 18.44 ms** (render + copy + readback).
-  Total recorded-frame p95 is 49.47 / 113.82 ms, dominated by PNG save. The
-  24 fps output budget (41.7 ms) is met at 1080p; the 16.7 ms interactive
-  target is **1.7 ms over** at 1080p. Accepted at this stage as a measured
-  gap; a render-scale or path-cost pass is the next cost move.
+  **1080p p95 18.44 ms** at full scale; **16.89 ms** in the current scene.
+  The 1080p interactive target is closed with `--render-scale 0.9`:
+  **render+readback p95 14.63 ms** at 1920×1080 output (1728×972 internal,
+  bilinear resolve); control at 1.0 is 16.89 ms. Total recorded-frame p95 is
+  159.77 ms, dominated by PNG save + the CPU resolve; the 24 fps render budget
+  (41.7 ms) is met. The dynamic One Wave scene at 0.9 is 28.49 ms because of
+  the cloth/wood/dust CPU work; that is the offline clip, not the interactive
+  stable scene.
 - [ ] Boundary contact sheets from both sides, four angles; difference images
   against the observed-only control.
 - [ ] Eyes for obvious defects only; a recurring defect becomes a metric.

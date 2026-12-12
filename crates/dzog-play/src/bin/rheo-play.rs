@@ -62,6 +62,11 @@ fn parse(args: &[String]) -> Result<PlayOptions, String> {
                     .map_err(|_| "--ssaa must be an integer")?
                     .clamp(1, 4)
             }
+            ("--render-scale", Some(value)) => {
+                options.render_scale = value.parse::<f32>()
+                    .map_err(|_| "--render-scale must be a number")?
+                    .clamp(0.25, 1.0)
+            }
             ("--fps", Some(value)) => {
                 options.fps = value.parse().map_err(|_| "--fps must be a number")?
             }
@@ -130,6 +135,11 @@ fn parse(args: &[String]) -> Result<PlayOptions, String> {
             }
             ("--ssaa", Some(value)) => {
                 options.ssaa = value.parse().map_err(|_| "--ssaa must be an integer")?;
+                index += 2;
+                continue;
+            }
+            ("--render-scale", Some(value)) => {
+                options.render_scale = value.parse().map_err(|_| "--render-scale must be a number")?;
                 index += 2;
                 continue;
             }

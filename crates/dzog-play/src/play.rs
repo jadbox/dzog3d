@@ -104,6 +104,10 @@ pub struct PlayOptions {
     pub weapon: usize,
     pub no_armor: bool,
     pub palette: Option<PathBuf>,
+    /// Internal render scale before the final recorded size. `1.0` renders at
+    /// the full output resolution; `0.9` renders 90% and bilinearly resolves
+    /// to the output. A presentation/cost knob, not a second renderer.
+    pub render_scale: f32,
     /// Supersample factor for the recorded image: render at `ssaa x` and box
     /// filter down. This is the one measured remedy for edge aliasing; `1`
     /// keeps the native cost.
@@ -540,6 +544,7 @@ impl Default for PlayOptions {
             weapon: 0,
             no_armor: false,
             palette: None,
+            render_scale: 1.0,
             ssaa: 1,
             temporal: 0.0,
             temporal_clamp: true,
@@ -9112,8 +9117,9 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         renderer.set_shadow_field(false);
     }
     let ssaa = options.ssaa.max(1);
-    let render_w = options.width * ssaa;
-    let render_h = options.height * ssaa;
+    let render_scale = options.render_scale.clamp(0.25, 1.0);
+    let render_w = ((options.width as f32 * ssaa as f32 * render_scale).round() as u32).max(1);
+    let render_h = ((options.height as f32 * ssaa as f32 * render_scale).round() as u32).max(1);
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("rheo-play output"),
         size: wgpu::Extent3d {
@@ -10077,7 +10083,33 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         // Box filter the supersampled image down to the recorded size. The HUD
         // and the palette quantiser run after this, so text stays crisp.
         let mut rgba = Vec::with_capacity((options.width * options.height * 4) as usize);
-        if ssaa == 1 {
+        let resampled = render_w != options.width * ssaa || render_h != options.height * ssaa;
+        if resampled {
+            // Internal render scale: bilinear resolve to the recorded size.
+            // This is presentation, not a second geometry pass.
+            for y in 0..options.height {
+                let fy = ((y as f32 + 0.5) * render_h as f32 / options.height as f32 - 0.5)
+                    .clamp(0.0, (render_h - 1) as f32);
+                let y0 = fy.floor() as usize;
+                let y1 = (y0 + 1).min(render_h as usize - 1);
+                let ty = fy - y0 as f32;
+                for x in 0..options.width {
+                    let fx = ((x as f32 + 0.5) * render_w as f32 / options.width as f32 - 0.5)
+                        .clamp(0.0, (render_w - 1) as f32);
+                    let x0 = fx.floor() as usize;
+                    let x1 = (x0 + 1).min(render_w as usize - 1);
+                    let tx = fx - x0 as f32;
+                    let at = |px: usize, py: usize, c: usize| {
+                        mapped[py * padded as usize + px * 4 + c] as f32
+                    };
+                    for c in 0..4 {
+                        let top = at(x0, y0, c) * (1.0 - tx) + at(x1, y0, c) * tx;
+                        let bottom = at(x0, y1, c) * (1.0 - tx) + at(x1, y1, c) * tx;
+                        rgba.push((top * (1.0 - ty) + bottom * ty).round().clamp(0.0, 255.0) as u8);
+                    }
+                }
+            }
+        } else if ssaa == 1 {
             for row in 0..options.height {
                 let start = (row * padded) as usize;
                 rgba.extend_from_slice(&mapped[start..start + (options.width * 4) as usize]);
