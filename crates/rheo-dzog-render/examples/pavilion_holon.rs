@@ -133,6 +133,25 @@ fn main() -> Result<(), String> {
         "density": 1.5,
         "absorption": [0.35, 0.15, 0.08],
     }]);
+    // A wood beam across two stone supports; the player bends its segments
+    // with the same pulse strain. This is dynamic wood, not a static panel.
+    for x in [-3.8, -2.1] {
+        capsules.push(json!({
+            "a": [x, params.floor, -17.8],
+            "b": [x, params.floor + 0.55, -17.8],
+            "radius": 0.14,
+            "color": [0.20, 0.19, 0.17],
+            "emission": 0.0,
+        }));
+    }
+    scene["wood"] = json!({
+        "a": [-3.8, params.floor + 0.55, -17.8],
+        "b": [-2.1, params.floor + 0.55, -17.8],
+        "segments": 8,
+        "radius": 0.06,
+        "color": [0.30, 0.20, 0.12],
+        "amplitude": 0.30,
+    });
     scene["panels"] = json!(panels);
     // A dynamic silk lattice on the garden side of the gate. The player reads
     // this record and sets the frame's dynamic capsule section; the threads

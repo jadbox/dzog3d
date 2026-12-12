@@ -4588,3 +4588,14 @@ A/B is **120/120 pixel-identical**. `out/1090_one_wave_cloth.mp4` is the 35 s
 cut: cloth at the gate, then the court orbit with the water orb. The cloth is
 a first dynamic shell; a full silk tear/sheen model, glass/caustic, wood, swarm
 and dust remain open.
+
+**Wood beam (2026-12-12).** Wood is a dynamic beam, not a painted box. The
+player reads a beam record (`a`, `b`, segments, radius, amplitude) and emits
+one capsule per segment; each segment's midpoint is offset along the beam
+normal by `amplitude * sample.strain * sin(pi * s)`. The two ends stay on the
+stone supports, so the beam visibly bends as the same pulse front passes. This
+is geometry, not a panel, and it shares the one `pulse_response` clock with
+water and cloth. The matter amplitude A/B is **120/120 pixel-identical**;
+`out/1091_one_wave_matter.mp4` is the 35 s cloth + water orb + wood beam cut.
+Glass/caustic, swarm and dust remain open; the wood beam is a bending beam,
+not a full splintering section.

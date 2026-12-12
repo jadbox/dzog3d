@@ -262,6 +262,96 @@ fn cloth_mesh(
     (triangles, min, max)
 }
 
+/// A pulse-driven wood beam: segmented capsules whose midpoints bend with the
+/// same strain sample. The beam is dynamic geometry, not a static panel.
+#[derive(Clone, Copy, Debug)]
+pub struct WoodSpec {
+    pub a: [f32; 3],
+    pub b: [f32; 3],
+    pub segments: u32,
+    pub radius: f32,
+    pub color: [f32; 3],
+    pub amplitude: f32,
+}
+
+impl WoodSpec {
+    fn capsules(&self, time: f32, pulse: Option<&PulseSpec>) -> Vec<rheo_dzog_render::room::Capsule> {
+        let segments = self.segments.max(1);
+        let field = pulse.map(|p| {
+            (
+                rheo_dzog::FieldPulse::new(p.origin, p.speed, p.width).with_form(p.form),
+                (time - p.start).max(0.0),
+            )
+        });
+        let mut out = Vec::with_capacity(segments as usize);
+        for i in 0..segments {
+            let s0 = i as f32 / segments as f32;
+            let s1 = (i + 1) as f32 / segments as f32;
+            let mut p0 = [
+                self.a[0] + (self.b[0] - self.a[0]) * s0,
+                self.a[1] + (self.b[1] - self.a[1]) * s0,
+                self.a[2] + (self.b[2] - self.a[2]) * s0,
+            ];
+            let mut p1 = [
+                self.a[0] + (self.b[0] - self.a[0]) * s1,
+                self.a[1] + (self.b[1] - self.a[1]) * s1,
+                self.a[2] + (self.b[2] - self.a[2]) * s1,
+            ];
+            let mid = 0.5 * (s0 + s1);
+            let strain = field.map_or(0.0, |(field, local)| {
+                0.5 * (field.sample(p0, local).strain + field.sample(p1, local).strain)
+            });
+            let bend = self.amplitude * strain * (mid * std::f32::consts::PI).sin();
+            p0[2] += bend;
+            p1[2] += bend;
+            let mut capsule = rheo_dzog_render::room::Capsule::new(p0, p1, self.radius, self.color, 0.0);
+            capsule.material.form = rheo_dzog::material::MaterialForm {
+                kind: rheo_dzog::material::MaterialForm::WOOD,
+                depth: 0.01,
+                scale: 6.0,
+                anisotropy: 0.8,
+            };
+            capsule.material.roughness = 0.8;
+            out.push(capsule);
+        }
+        out
+    }
+}
+
+#[derive(Deserialize)]
+struct WoodJson {
+    a: [f32; 3],
+    b: [f32; 3],
+    #[serde(default = "wood_segments")]
+    segments: u32,
+    #[serde(default = "wood_radius")]
+    radius: f32,
+    #[serde(default = "wood_color")]
+    color: [f32; 3],
+    #[serde(default = "wood_amplitude")]
+    amplitude: f32,
+}
+
+fn wood_segments() -> u32 { 8 }
+fn wood_radius() -> f32 { 0.06 }
+fn wood_color() -> [f32; 3] { [0.30, 0.20, 0.12] }
+fn wood_amplitude() -> f32 { 0.30 }
+
+fn load_wood_spec(path: &Path) -> Option<WoodSpec> {
+    let bytes = std::fs::read(path).ok()?;
+    let section = read_section(&bytes, "scene").ok()?;
+    let json: serde_json::Value = serde_json::from_slice(&section).ok()?;
+    let wood: WoodJson = serde_json::from_value(json.get("wood")?.clone()).ok()?;
+    Some(WoodSpec {
+        a: wood.a,
+        b: wood.b,
+        segments: wood.segments,
+        radius: wood.radius,
+        color: wood.color,
+        amplitude: wood.amplitude,
+    })
+}
+
 #[derive(Deserialize)]
 struct ClothJson {
     min: [f32; 3],
@@ -8239,6 +8329,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     let scene_base = authored.options.scene_base;
     let pulse_spec = load_pulse_spec(&options.bundle);
     let cloth_spec = load_cloth_spec(&options.bundle);
+    let wood_spec = load_wood_spec(&options.bundle);
     let startup = std::time::Instant::now();
     let timing = std::env::var("RHEO_STARTUP_TIMING").is_ok();
     let style = load_style(&options.bundle)?;
@@ -9631,6 +9722,13 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 level_frame
                     .field
                     .set_dynamic_mesh(triangles, min, max, shell.content_generation())?;
+            }
+        }
+        if let Some(wood) = wood_spec.as_ref() {
+            let time = frame.saturating_sub(warmup) as f32 / options.fps.max(1.0);
+            let capsules = wood.capsules(time, pulse_spec.as_ref());
+            if !capsules.is_empty() {
+                complex.set_dynamic(&mut level_frame, &capsules);
             }
         }
         let observed = match &mesh_geometry {
