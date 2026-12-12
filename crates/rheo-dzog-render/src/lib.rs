@@ -9,6 +9,7 @@
 //! presentation. This crate owns the renderer; the engine names no pipeline.
 
 pub mod blueprint;
+pub mod pavilion;
 pub mod budget;
 pub mod bvh;
 pub mod bvh_refit;

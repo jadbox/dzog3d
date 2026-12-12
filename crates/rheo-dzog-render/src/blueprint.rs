@@ -46,6 +46,10 @@ pub enum HolonForm {
         y: f32,
         thickness: f32,
     },
+    /// A solid axis-aligned section: wall, roof, siding lap, hedge or bench.
+    /// The visible panel is the leaf; the complex gets one opaque plane per
+    /// cell so the same volume is the support boundary.
+    Box { min: [f32; 3], max: [f32; 3] },
     /// A solid tapered capsule.
     Capsule {
         a: [f32; 3],
@@ -281,6 +285,28 @@ impl HolonBlueprint {
                             )?;
                         }
                     }
+                }
+                HolonForm::Box { min, max } => {
+                    if (0..3).any(|axis| !(max[axis] > min[axis])) {
+                        return Err("holon blueprint box is degenerate".into());
+                    }
+                    let leaf = panels.len() as u32;
+                    panels.push(Panel::new(
+                        min,
+                        max,
+                        PanelKind::Plain,
+                        part.material.albedo,
+                        part.material.albedo,
+                        0.0,
+                    ));
+                    self.insert_box_regions(
+                        dims,
+                        &mut complex,
+                        RegionStyle::of(part),
+                        leaf,
+                        min,
+                        max,
+                    )?;
                 }
                 HolonForm::Capsule {
                     a,
@@ -565,6 +591,48 @@ impl HolonBlueprint {
             self.min[1] + (cell[1] as f32 + 0.5) * self.support_cell,
             self.min[2] + (cell[2] as f32 + 0.5) * self.support_cell,
         ]
+    }
+
+    fn insert_box_regions(
+        &self,
+        dims: [usize; 3],
+        complex: &mut HolonComplex,
+        style: RegionStyle,
+        leaf: u32,
+        min: [f32; 3],
+        max: [f32; 3],
+    ) -> Result<(), String> {
+        let cell = self.support_cell.max(1.0e-4);
+        let extents = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
+        let axis = (0..3)
+            .min_by(|a, b| extents[*a].total_cmp(&extents[*b]))
+            .unwrap_or(0);
+        let mut normal = [0.0; 3];
+        normal[axis] = 1.0;
+        let center = 0.5 * (min[axis] + max[axis]);
+        let plane = HolonPlane::new(normal, -center, 1.0, 0.0)
+            .ok_or("holon blueprint box plane is invalid")?;
+        let mut low = [0i32; 3];
+        let mut high = [0i32; 3];
+        for axis in 0..3 {
+            let lo = (((min[axis] - self.min[axis]) / cell).floor() as i32)
+                .clamp(0, dims[axis] as i32 - 1);
+            let hi = ((((max[axis] - self.min[axis]) / cell).ceil() as i32) - 1)
+                .clamp(0, dims[axis] as i32 - 1);
+            if hi < lo {
+                return Ok(());
+            }
+            low[axis] = lo;
+            high[axis] = hi;
+        }
+        for z in low[2]..=high[2] {
+            for y in low[1]..=high[1] {
+                for x in low[0]..=high[0] {
+                    insert_boundary(complex, dims, [x, y, z], &[plane], style, leaf)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     fn insert_capsule_regions(

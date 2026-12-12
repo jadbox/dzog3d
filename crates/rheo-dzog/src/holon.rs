@@ -758,6 +758,108 @@ impl HolonPack {
         }
         Ok(touched)
     }
+
+    /// Serialize the pack for a bundle section. One header, then the four
+    /// tables; the format is transport, not a second structure.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(
+            64 + self.cells.len()
+                + self.headers.len()
+                + self.planes.len()
+                + self.index.len() * 4,
+        );
+        out.extend_from_slice(b"HOLN");
+        out.extend_from_slice(&1u32.to_le_bytes());
+        for value in self.dims {
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+        for value in self.support_origin {
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+        out.extend_from_slice(&self.support_cell.to_le_bytes());
+        out.extend_from_slice(&self.region_count.to_le_bytes());
+        out.extend_from_slice(&self.plane_count.to_le_bytes());
+        for len in [self.cells.len(), self.headers.len(), self.planes.len(), self.index.len()] {
+            out.extend_from_slice(&(len as u32).to_le_bytes());
+        }
+        // 60 bytes used; four reserved keep the header one aligned cache line.
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&self.cells);
+        out.extend_from_slice(&self.headers);
+        out.extend_from_slice(&self.planes);
+        for value in &self.index {
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+        out
+    }
+
+    /// Read a pack written by [`HolonPack::to_bytes`]. Rejects truncation and
+    /// any table whose length disagrees with the region/dimension counts.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        if bytes.len() < 64 || &bytes[0..4] != b"HOLN" {
+            return Err("holon pack: missing HOLN header".into());
+        }
+        let at = |offset: usize| -> u32 {
+            u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+        };
+        let version = at(4);
+        if version != 1 {
+            return Err(format!("holon pack: unsupported version {version}"));
+        }
+        let dims = [at(8), at(12), at(16)];
+        if dims.contains(&0) {
+            return Err("holon pack: zero dimension".into());
+        }
+        let support_origin = [
+            f32::from_le_bytes(bytes[20..24].try_into().unwrap()),
+            f32::from_le_bytes(bytes[24..28].try_into().unwrap()),
+            f32::from_le_bytes(bytes[28..32].try_into().unwrap()),
+        ];
+        let support_cell = f32::from_le_bytes(bytes[32..36].try_into().unwrap());
+        let region_count = at(36);
+        let plane_count = at(40);
+        let cells_len = at(44) as usize;
+        let headers_len = at(48) as usize;
+        let planes_len = at(52) as usize;
+        let index_len = at(56) as usize;
+        let expected_cells = region_count as usize * HOLON_CELL_BYTES;
+        let expected_headers = region_count as usize * HOLON_HEADER_BYTES;
+        let expected_planes = plane_count as usize * HOLON_PLANE_BYTES;
+        let expected_index = dims[0] as usize * dims[1] as usize * dims[2] as usize;
+        if cells_len != expected_cells
+            || headers_len != expected_headers
+            || planes_len != expected_planes
+            || index_len != expected_index
+        {
+            return Err("holon pack: table lengths disagree with counts".into());
+        }
+        let total = 64 + cells_len + headers_len + planes_len + index_len * 4;
+        if bytes.len() < total {
+            return Err("holon pack: truncated tables".into());
+        }
+        let cells = bytes[64..64 + cells_len].to_vec();
+        let mut offset = 64 + cells_len;
+        let headers = bytes[offset..offset + headers_len].to_vec();
+        offset += headers_len;
+        let planes = bytes[offset..offset + planes_len].to_vec();
+        offset += planes_len;
+        let mut index = Vec::with_capacity(index_len);
+        for i in 0..index_len {
+            let start = offset + i * 4;
+            index.push(u32::from_le_bytes(bytes[start..start + 4].try_into().unwrap()));
+        }
+        Ok(Self {
+            cells,
+            headers,
+            planes,
+            index,
+            dims,
+            support_origin,
+            support_cell,
+            region_count,
+            plane_count,
+        })
+    }
 }
 
 /// The conservative provenance join for a parent aggregate: an observed child
@@ -1053,6 +1155,28 @@ mod tests {
         let index = (0 * 8 + 5) * 8 + 0;
         assert_eq!(cells[index], 2);
         assert!((aperture[index] - 0.4).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn a_pack_round_trips_through_the_bundle_bytes() {
+        let support = HolonSupport::new([8, 8, 8], [0.0; 3], 0.5).expect("support");
+        let mut complex = HolonComplex::new(support);
+        let plane = HolonPlane::new([0.0, 1.0, 0.0], 0.0, 1.0, 0.0).expect("plane");
+        let region = HolonRegion::from_planes(&[plane], 3, Origin::Inferred).expect("region");
+        complex.insert([1, 2, 3], region).expect("insert");
+        let pack = complex.pack();
+        let bytes = pack.to_bytes();
+        let read = HolonPack::from_bytes(&bytes).expect("round trip");
+        assert_eq!(read.dims, pack.dims);
+        assert_eq!(read.support_origin, pack.support_origin);
+        assert_eq!(read.support_cell, pack.support_cell);
+        assert_eq!(read.region_count, pack.region_count);
+        assert_eq!(read.plane_count, pack.plane_count);
+        assert_eq!(read.cells, pack.cells);
+        assert_eq!(read.headers, pack.headers);
+        assert_eq!(read.planes, pack.planes);
+        assert_eq!(read.index, pack.index);
+        assert!(HolonPack::from_bytes(&bytes[..bytes.len() - 1]).is_err());
     }
 
     #[test]

@@ -124,6 +124,7 @@ pub use pulse::{FieldPulse, PulseSample};
 pub use radiance::{CliffordRadiance, RadianceError};
 /// The one frame type every projection, section, and renderer share.
 pub use rheo_algebra::{FieldFrame, Pga3};
+pub use rheo_algebra::pga::{Line3, Plane3};
 pub use rom::{
     AssemblyCertificate, BalancedCertificate, BalancedMode, BalancedPack, BalancedRom,
     BalancedTraining, BundleBudget, BundleLoad, CoefficientDomain, FrequencyOutcome, PodRom,

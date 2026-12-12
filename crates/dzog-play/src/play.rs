@@ -3562,7 +3562,7 @@ pub fn load_scene(path: &Path) -> Result<(serde_json::Value, Option<RoomScene>, 
         Some(bytes) => parse_bodies(bytes)?,
         None => Vec::new(),
     };
-    let scene = match &scene_json {
+    let mut scene = match &scene_json {
         Some(bytes) => Some(parse_scene(bytes)?),
         None => {
             let relations = read_section(&bytes, "relations")?;
@@ -3570,6 +3570,21 @@ pub fn load_scene(path: &Path) -> Result<(serde_json::Value, Option<RoomScene>, 
             scene_from_relations(&relations, poses.as_deref()).ok()
         }
     };
+    // The region/contact complex is the support authority. A bundle may carry
+    // one HOLN section; the renderer then projects support, GI and shadows from
+    // the same complex the visible panels were projected from.
+    if let (Some(pack_bytes), Some(scene)) = (read_section(&bytes, "holon").ok(), scene.as_mut()) {
+        match rheo_dzog::holon::HolonPack::from_bytes(&pack_bytes) {
+            Ok(pack) => {
+                eprintln!(
+                    "holon: {} regions, {} planes, dims {:?}",
+                    pack.region_count, pack.plane_count, pack.dims
+                );
+                scene.options.holon_pack = Some(std::sync::Arc::new(pack));
+            }
+            Err(error) => eprintln!("holon section: {error}"),
+        }
+    }
     Ok((manifest, scene, derived, bodies))
 }
 

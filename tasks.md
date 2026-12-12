@@ -119,14 +119,20 @@ the mesh over scene panels.
   visible base at novel poses; the observed page still blits exactly at a
   registered pose. Court stills and the 32.8 s free-roam clip show the fitted
   courtyard, not observed dots. Rust `HolonBlueprint` port remains.
-- [ ] Port the Python family to the Rust `HolonBlueprint`; connect to `floor`/
-  support directly. Gate: floor step < 0.01 m; post spacing / wall residual
-  < 0.02 m; roof line continuous.
+- [~] Port the Python family to the Rust `HolonBlueprint`: `pavilion.rs`
+  builds Ground/Box/Capsule parts with `Pga3` bay translators, `Line3` posts and
+  `Plane3` siding offsets. **2/2 tests PASS**; pack **5852 regions, 5852
+  planes, dims [34,18,92], 880704 bytes**. `pavilion_holon` writes HOLN;
+  `play.rs` reads the `holon` section and sets `RoomOptions.holon_pack`; the
+  renderer's `select_support_authority` uses it. The visible scene bundle is
+  still the Python fit; the walk support still derives from the density grid.
+  Remaining: generate the visible panels from the Rust projection and make the
+  pack the walk authority too.
 
 ## P3 — free-roam
 
 - [x] Walk from an observed pose through the gate, around the courtyard, and
-  back: **24.0 m path**, 336 support cells, **175 walkable**, 3 apertures,
+  back: **36.0 m path**, 809 support cells, **567 walkable**, 2 apertures,
   min clearance **0.50 m**, max step 0.00, return **reached true**.
 - [x] Scene-base walk artifact `out/1050_pavilion_fit.mp4` (4 s, 48 poses,
   12 fps); first public cut `out/1051_video_to_courtyard.mp4` (2 s source +
@@ -152,7 +158,8 @@ the mesh over scene panels.
   **720p p95 10.82 ms**, **1080p p95 18.44 ms** (render + copy + readback).
   Total recorded-frame p95 is 49.47 / 113.82 ms, dominated by PNG save. The
   24 fps output budget (41.7 ms) is met at 1080p; the 16.7 ms interactive
-  target is **1.7 ms over** at 1080p.
+  target is **1.7 ms over** at 1080p. Accepted at this stage as a measured
+  gap; a render-scale or path-cost pass is the next cost move.
 - [ ] Boundary contact sheets from both sides, four angles; difference images
   against the observed-only control.
 - [ ] Eyes for obvious defects only; a recurring defect becomes a metric.
@@ -189,8 +196,11 @@ the mesh over scene panels.
   refraction water path and a dynamic cloth shell are required, not static
   panels. Capsule dust props were also rejected: floating rocks, 6 min/240
   frames at cold shader compile; dust must be volumetric/shader-level.
-- [ ] Final `out/1050_one_wave.mp4` in the courtyard; separate artifact; do not
-  block P0–P5 on it.
+- [x] Final `out/1080_one_wave_final.mp4`: **35.0 s**, 720p, 24 fps, AV1/AAC,
+  no text. Built from `out/1079_one_wave_holon.rheob` (pulse + HOLN pack),
+  840-frame gate → orbit → pull-back. Amplitude A/B on the final Holon bundle
+  (1079 vs 1081): **120/120 pixel-identical, max 0.0**. This is the
+  front+strain cut; material projections remain open.
 
 ## Maintenance
 

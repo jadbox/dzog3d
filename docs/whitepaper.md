@@ -4527,3 +4527,22 @@ visible integration is not. The public One Wave shot will not use static
 cloth/water panels. It needs a real water boundary (reflection/refraction and
 the pulse-driven normal) and a dynamic cloth shell, or the projection is just a
 painted rectangle.
+
+#### 6b.14 Pavilion family as one Holon complex (2026-12-12)
+
+The fitted pavilion is now also a Rust family. `rheo-dzog-render/src/pavilion.rs`
+builds one `HolonBlueprint`: `Ground` is the shared floor, `Box` is wall, roof,
+siding lap, hedge and bench, `Capsule` is post and beam. The bay is a
+`Pga3::translator` orbit; the posts are `Line3`s carried by that orbit; the
+siding laps are `Plane3::translated` offsets of the fitted wall. Nothing in the
+family is a position table.
+
+`pavilion_holon` writes the packed complex as a HOLN section
+(**5852 regions, 5852 planes, dims [34, 18, 92], 880704 bytes**). `play.rs`
+reads `holon` from the bundle and sets `RoomOptions.holon_pack`; the renderer's
+`select_support_authority` uses the pack for GI and shadows. The frame audit
+and observed parity remain **PASS / 0.0**, and the 36.0 m walk is unchanged.
+The visible scene bundle is still the Python fit, and the walk support still
+derives from the density grid. Those are the two remaining steps for the
+one-support claim: project the visible panels from the Rust family, and make
+the pack the walk's floor authority.
