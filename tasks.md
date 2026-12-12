@@ -333,6 +333,12 @@ Each principle has a gate. Do them in order; do not skip a gate.
     room carries the whole-field unfoldment; the chamber carries the form and
     the which-path measurement. `scripts/implicate_two_scale_cut.py` rebuilds
     it.
+  - **Level-first cut:** `out/1048_level_unfold.mp4` (**24 s**). The level's
+    visible depth contours are warped by a smooth field; the warp settles and
+    the contours become the room's geometry — walls, floor, spheres, table;
+    the colors fill in; then `1046`'s light arrives. This is the level itself
+    unfolding, not a light ramp. The contour field is a representation of the
+    level's depth order, not a quantum simulation.
 
 ## P2 — Maintenance
 
