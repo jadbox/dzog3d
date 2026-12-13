@@ -781,7 +781,7 @@ pub fn pavilion_family_seeded(
             wood,
         ));
     }
-    for seed in seeds.iter().filter(|seed| seed.free).take(72) {
+    for seed in seeds.iter().filter(|seed| seed.free).take(96) {
         let heat = seed.heat.clamp(0.0, 1.0);
         let radius = 0.10 + 0.10 * heat;
         // A free foliage clump is visible but its support cell stays free:
