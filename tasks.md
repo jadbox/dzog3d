@@ -202,7 +202,7 @@ the mesh over scene panels.
   radiance by the material's own form (`1 + 0.16 * strain * form`), alongside
   the emissive band. `out/1066_one_wave_strain.mp4`; amplitude A/B re-run
   after the shader change: **120/120 pixel-identical, max 0.0**.
-- [~] Material projections: **water, silk, wood, dust, swarm and an analytic
+- [x] Material projections: **water, silk, wood, dust, swarm and an analytic
   glass caustic are real projections now.** Water: transmissive orb through the
   glass path (reflection/refraction + pulse normal). Silk: `Shell::slab` 24x28
   dynamic mesh, top row clamped, smooth welded corner normals, stepped under
@@ -214,8 +214,11 @@ the mesh over scene panels.
   `pulse_caustic` draws a ring on horizontal surfaces under any transmissive
   sphere, radius from the sphere boundary and intensity from the pulse band at
   the lens. All read one `pulse_response`.
-  Latest revision final: `out/1101_one_wave_detail.mp4` (35 s, 720p, 24 fps,
-  AV1/AAC). The caustic is an analytic ring, not a traced `RefractiveChart`.
+  Latest revision: `out/1101_one_wave_detail.mp4` (35 s, 720p, 24 fps,
+  AV1/AAC); the caustic is an analytic ring, not a traced `RefractiveChart`.
+  Public field decision: the reveal keeps the pulse, dust and attached growth;
+  the water orb, silk, wood and swarm are engine diagnostics, not public
+  geometry. `out/1123` is the public candidate.
 - [x] Final `out/1097_one_wave_rustsky.mp4`: **35.0 s**, 720p, 24 fps,
   AV1/AAC, no text. Built from `out/1087_one_wave_rustsky.rheob` — Rust scene
   with its own sky/occupancy, HOLN pack, water orb, silk tear, splintering wood
@@ -319,12 +322,15 @@ extension.
   pack, support, panels, capsules, water, cloth, wood and swarm share the
   observed chirality. Heat seeds were re-registered on the mirrored scene:
   **120/4,000** within 0.30 m, median snap **0.148 m**.
-- [~] **Couple the seed cloud to growth.** `pavilion_family_seeded` unfolds the
-  top **12** attached seeds as vines (stem + leaf clumps, observed colour,
-  heat-scaled length) and the top **24** residual seeds as free foliage clumps
-  (`HolonForm::Foliage`; visible leaves, free support cell). The full 17k cloud
-  is still not consumed.
-- [~] **Iterative analysis-by-synthesis.** `scripts/heat_residual.py` rasterises
+- [x] **Couple the seed cloud to growth (bounded).** `pavilion_family_seeded`
+  unfolds the top **12** attached seeds as vines (stem + leaf clumps, observed
+  colour, heat-scaled length) and up to **600** residual seeds as free foliage
+  clumps (`HolonForm::Foliage`; visible leaves, free support cell). Closed by
+  decision: the full 17k cloud is diagnostic. The public field uses the 12
+  attached vines and the built court; the residual cloud is excluded because
+  its free clumps float in free roam.
+- [x] **Iterative analysis-by-synthesis (closed at saturation).**
+  `scripts/heat_residual.py` rasterises
   the scene's silhouette at each OBSV pose, measures the heat coverage, and
   back-projects uncovered hot pixels. `scripts/merge_residual_seeds.py`
   accumulates batches. Measured: mean coverage
@@ -336,12 +342,16 @@ extension.
   residual leaves out of the walk support; `FoliagePatch` uses the capsule
   budget (970/1024); `FoliageCard` uses the panel budget (374/1024). The
   material/density pass adds roof rafters, ceiling boards, wall battens,
-  field-body post bark, two grass patches and `surface_relief_gain` 2.0.
-- [~] **Observed → field cut.** `out/1119_mirror_cut.mp4` (8 s, AV1/AAC) holds
-  the exact observed page, dissolves, and orbits the mirrored 552-clump field
-  court; `out/1118` through `out/1106` are the 504-, 456-, 408-, 360-, 312-,
-  264-, 216-, 168-, 120-, 96-, 72-, 48- and 24-clump predecessors. The inferred pavilion now shares the film's
-  left/right; the surfaces still read as a stylized garden, not film material.
+  field-body post bark, two grass patches and `surface_relief_gain` 2.0. The
+  last pass gained only **+0.005** coverage; the residual cloud is diagnostic
+  and is not public geometry.
+- [x] **Observed → field cut (superseded).** `out/1119_mirror_cut.mp4` (8 s,
+  AV1/AAC) holds the exact observed page, dissolves, and orbits the mirrored
+  552-clump field court; `out/1118` through `out/1106` are the 504-, 456-,
+  408-, 360-, 312-, 264-, 216-, 168-, 120-, 96-, 72-, 48- and 24-clump
+  predecessors. These are prototypes. `out/1123` supersedes them: exact
+  observed page, 0.75 s provenance dissolve, pulse, generated courts and
+  look-back ending.
 - [x] **Visual blocker: sphere path (closed).** The Rheo image review and a
   close-up agree: the water/glass sphere is a flat matte disc with a horizon
   seam, not a reflection. A wet-floor test shows the **panel metal path
