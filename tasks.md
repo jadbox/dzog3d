@@ -190,26 +190,41 @@ Goal: observed page → no pulse → field-grown world.
   (1127) ghosted the lake into the pergola and was rejected. Do not publish
   1126/1127.
 
-## M5b — source-texture material pass (next)
+## M5b — source-texture material pass (in progress)
 
 The generated half must carry the film's material and landmarks, not just its
-layout. The shader already honors a page's observed-radiance face
-(`observed_light = appearance.a > 0.5`); the missing piece is a per-texel OBSV
-page with scene occlusion, not a one-colour mean.
+layout. The shader honors a page's observed-radiance face
+(`observed_light = appearance.a > 0.5`), but the room texture atlas was empty
+for fitted panels: with `textures` on and no panel page the ground sampled the
+empty tile and showed white seam grids.
 
-- [ ] **Per-texel OBSV pages.** Bake wall/pavilion pages from the 16 OBSV views
-  with panel occlusion; store radiance (alpha 255) and provenance. Gate: a
-  novel-pose corridor still shows the film's siding/timber, no white fill.
-- [ ] **Landmarks.** Add the lake/terrace, heavy log posts with iron bands,
-  string lights, the plaque/blue-sign shapes (no text), and the bench rhythm.
-  These are geometry/material from the observed p-sets, not a film-specific
-  branch.
-- [ ] **Foliage/lighting pass.** Replace blocky tree/hedge silhouettes with
-  field-grown clumps and contact shadows; the overcast film light, not flat
-  ambient.
-- [ ] **New cut.** Observed page → field → generated extension; gate parity,
-  walk, audit, suites; then the P5 retell.
+- [x] **Panel reflectance pages.** Every fitted panel now carries a 1x1 page of
+  its own albedo (alpha 0, `fitted-albedo-page`) and the generated scene turns
+  `textures` on. This removes the empty-atlas seams and activates the
+  structural light/shadow path: the canopy, posts and rails cast on the
+  terrace. General scene rule, no film branch.
+- [ ] **Per-texel OBSV pages — not shipped.** `observed_pages.py` has
+  `--texels`, occlusion, transfer, and blur/clamp; the first 16x16/32x32 page
+  bake still produced projection streaks, so the scene uses the 1x1 pages
+  above. The next attempt needs calibrated panel-local UVs, not a larger page.
+- [x] **Landmarks.** The generated courts are a lakeside loggia: water/quay/rail
+  on the open side, a far shore band, a glazed tan lodge wall with windows and
+  a cream door, a solar canopy with crossed diagonal trusses, a gate plaque,
+  a blue wayfinding panel, autumn shrub/grass, leaf litter, benches and string
+  beads. All are forms/materials from the observed p-sets.
+- [ ] **Foliage/lighting — partial.** Structural sun/shade now reads on the
+  terrace; the hedge/tree silhouettes are still low-poly and the water is a
+  flat boundary. Do not call this realistic yet.
+- [x] **New cut.** `out/1129_lit_loggia.mp4`: **30.04 s**, 1280x720, 24 fps,
+  AV1/AAC, film 0–10 s + generated 20 s, source ambience under the generated
+  half. Scene **635 panels / 889 capsules / 397 spheres**, 22,028 regions;
+  walk **63.5 m / 7,287 walkable**, clearance 0.25 m, audit **PASS**; suites
+  **105 / 328 / 225** + integration.
+- [ ] **P5 retell on 1129.** Pending. The Rheo video review of the cut still
+  says it does not read as the same place: the generated half loses texture,
+  lighting and geometry. Treat 1129 as a prototype until the retell.
 
+## Standing gates
 ## Standing gates
 
 - [x] Suites **105 / 328 / 225** + integration. The 1080p deferred timing

@@ -576,6 +576,9 @@ const DUST_GAIN: f32 = 0.35;
 /// normal; its low cells darken the crevice.
 const RELIEF_GAIN: f32 = 0.5;
 const CAVITY_GAIN: f32 = 0.12;
+// The form's height is a colour boundary too: grain and pores read as tone,
+// not only as a tilt. One law, every material.
+const RELIEF_TINT_GAIN: f32 = 0.28;
 
 /// Ambient occlusion is a *visibility*, not a tint. Applied to albedo at full
 /// strength it double-counts the field's own occlusion and reads as dirt in
@@ -4917,13 +4920,21 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
         let base_n = normal;
         let form_kind = u32(relief_form.x + 0.5);
         let uv_form = form_kind == 1u || form_kind == 2u;
+        // Capsules and field bodies carry no texture UV. Their form still
+        // needs a coordinate: one turn around the axis by height is the same
+        // grain the flat panels get from their page, not a second material.
+        let relief_uv = select(
+            vec2<f32>(atan2(hit.p.z, hit.p.x) * 0.15915494, hit.p.y * 0.55),
+            hit.tex_uv,
+            dot(hit.tex_uv, hit.tex_uv) > 1.0e-10,
+        );
         let world_form = form_kind == 5u || form_kind == 6u || form_kind == 7u || form_kind == 9u;
         var h0 = 0.0;
         var gradient = vec3<f32>(0.0);
         var cavity_detail = 1.0;
         if (uv_form) {
-            h0 = material_form_height(relief_form, hit.tex_uv, hit.p, base_n);
-            gradient = material_form_gradient(relief_form, hit.tex_uv, hit.p, base_n);
+            h0 = material_form_height(relief_form, relief_uv, hit.p, base_n);
+            gradient = material_form_gradient(relief_form, relief_uv, hit.p, base_n);
             let foot_m = max(fwidth(hit.p.x), max(fwidth(hit.p.y), fwidth(hit.p.z)));
             let detail = detail_fade(foot_m * 20.0);
             gradient = gradient * detail;
@@ -4961,6 +4972,7 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
         normal = normalize(base_n - tilt * RELIEF_GAIN * relief_gain * depth);
         let cavity = (1.0 - smoothstep(0.0, 0.55, h0)) * cavity_detail;
         albedo = albedo * soften_ao(1.0 - CAVITY_GAIN * relief_gain * cavity * depth);
+        albedo *= 1.0 + RELIEF_TINT_GAIN * (h0 - 0.5) * depth * cavity_detail;
     }
     // The form's anisotropy is the strand tangent's weight. The tangent is
     // the UV-u direction projected on the boundary, shared with the relief.

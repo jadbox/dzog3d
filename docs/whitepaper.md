@@ -4988,3 +4988,28 @@ The next pass is material, not presentation: per-texel OBSV pages with scene
 occlusion and the observed-radiance face (the shader already checks
 `appearance.a > 0.5`), plus lake/terrace/pillar/bench landmarks and a foliage/
 lighting pass. 1126/1127 are prototypes, not the public artifact.
+
+**Lakeside site relation and panel reflectance pages (2026-12-13).** The
+generated extension is one site relation, not a prop list: `water_side` opens
+the courts on one side, and the same relation yields the quay, rail, water,
+far bank, autumn garden, glazed lodge wall, gate plaque and wayfinding shape.
+The canopy is a solar-panel truss with crossed diagonals; the lodge wall is
+tan siding with a window band and a cream door.
+
+The room texture atlas was empty for fitted panels: `textures` on with no panel
+page sampled the empty tile and drew white seam grids. Every fitted panel now
+carries a one-texel albedo page (alpha 0, `fitted-albedo-page`), and the
+generated scene turns `textures` on. That removes the empty-tile seams and
+activates the structural light/shadow path: the canopy, posts and rail cast on
+the terrace. This is a general scene rule, not a film branch. It is not a
+substitute for true per-texel OBSV pages: the first 16x16/32x32 bake produced
+projection streaks and needs calibrated panel-local UVs before it ships.
+
+Measured lakeside scene: **635 panels / 889 capsules / 397 spheres**, 22,028
+regions; walk **63.5 m / 7,287 walkable**, clearance 0.25 m, audit **PASS**;
+suites **105 / 328 / 225** + integration. `out/1129_lit_loggia.mp4` is the
+current candidate: **30.04 s**, 1280x720, 24 fps, AV1/AAC, film 0–10 s then
+the generated loggia with the source ambience. The Rheo video review still
+finds the cut does not read as the same place: the generated half loses
+texture, lighting and geometry. 1129 is a prototype until the P5 retell and a
+real texture/lighting pass.

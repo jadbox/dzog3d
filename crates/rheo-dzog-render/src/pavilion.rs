@@ -13,6 +13,9 @@ use crate::blueprint::{
     BlueprintMaterial, BlueprintProjection, HolonBlueprint, HolonForm, HolonPart,
 };
 
+/// How far the generated site opens past the quay on the water side.
+const WATER_SPAN: f32 = 12.0;
+
 /// Fitted pavilion parameters. Values are metres in the render frame.
 #[derive(Clone, Copy, Debug)]
 pub struct PavilionParams {
@@ -44,6 +47,10 @@ pub struct PavilionParams {
     /// Normalized observed hedge p-sets `[u, v, heat, r, g, b]`.
     pub contact_p_sets: [[f32; 6]; 8],
     pub contact_p_set_count: u32,
+    /// The site's open side: 0 is the enclosed reference, +1 opens the
+    /// generated courts to water on +x, -1 on -x. The water, quay and far
+    /// shore are one site relation, not a prop list.
+    pub water_side: f32,
 }
 
 impl PavilionParams {
@@ -79,6 +86,7 @@ impl PavilionParams {
             contact_heat: 0.0,
             contact_p_sets: [[0.0; 6]; 8],
             contact_p_set_count: 0,
+            water_side: 0.0,
         }
     }
 
@@ -92,6 +100,13 @@ impl PavilionParams {
     /// Give the generated courts their tree and grass understory.
     pub fn detailed(mut self, detail: bool) -> Self {
         self.extension_detail = detail;
+        self
+    }
+
+    /// Open the generated courts to water on one side. The side is a site
+    /// relation: the quay, water and far shore are projections of it.
+    pub fn with_water(mut self, side: f32) -> Self {
+        self.water_side = side.signum();
         self
     }
 
@@ -175,9 +190,20 @@ fn mirrored_params(params: &PavilionParams) -> PavilionParams {
     p.wall_x = -p.wall_x;
     p.post_rows = [-p.post_rows[0], -p.post_rows[1]];
     p.court = [-p.court[2], p.court[1], -p.court[0], p.court[3]];
+    p.water_side = -p.water_side;
     // The generated courts extend the ground and pack behind the far gate.
     let court_depth = (p.court[3] - p.court[1]).max(0.0);
     p.room_min[2] -= court_depth * p.extension_courts as f32;
+    // The lake is a site beyond the far gate, not a second ground under the
+    // fitted pavilion. Open the pack on the water side and below the quay.
+    if p.water_side != 0.0 && p.extension_courts > 0 {
+        if p.water_side > 0.0 {
+            p.room_max[0] += WATER_SPAN;
+        } else {
+            p.room_min[0] -= WATER_SPAN;
+        }
+        p.room_min[1] -= 0.5;
+    }
     p
 }
 
@@ -240,12 +266,32 @@ fn push_court_extension(
     let thickness = 0.34;
     let hedge_height = params.floor + 1.55;
     let segment = 0.9;
+    // One site relation decides the open side. The hedge yields to the quay;
+    // the canopy covers the sheltered side; the shore keeps the view free.
+    let shore = params.water_side != 0.0;
+    let side = params.water_side;
+    let water_x = if side > 0.0 {
+        params.court[2]
+    } else {
+        params.court[0]
+    };
+    let on_water =
+        |center: f32| shore && (center - (water_x - side * thickness * 0.5)).abs() < 0.01;
+    let shelter_x = if side > 0.0 {
+        params.court[0]
+    } else {
+        params.court[2] - thickness
+    };
+    let glazed = shore && index == 0;
+    let siding = material([0.42, 0.39, 0.34], 0.90, 1);
+    let autumn = material([0.26, 0.09, 0.035], 0.92, 0);
+    let amber = material([0.34, 0.18, 0.050], 0.92, 0);
 
     // One side run is a contact-field shell: relaxed footprint, tapered
     // columns, crown clumps. The rest of the hedge stays a boxed run until the
     // form is proven.
     let contact_end = near_z;
-    if contact_hedge && index == 0 {
+    if contact_hedge && index == 0 && !glazed {
         blueprint.push(inferred(
             HolonForm::ContactHedge {
                 min: [params.court[0], far_z],
@@ -274,6 +320,12 @@ fn push_court_extension(
             if contact_hedge && index == 0 && x == params.court[0] && z0 < contact_end {
                 continue;
             }
+            if on_water(x + thickness * 0.5) {
+                continue;
+            }
+            if glazed && (x - shelter_x).abs() < 0.01 {
+                continue;
+            }
             blueprint.push(inferred(
                 HolonForm::Box {
                     min: [x, params.floor, z0],
@@ -290,7 +342,7 @@ fn push_court_extension(
         let radius = 0.11 + 0.05 * (z0 * 4.7 + index as f32).sin().abs();
         let contact_side =
             contact_hedge && index == 0 && z0 < contact_end && side == params.court[0];
-        if !contact_side {
+        if !contact_side && !on_water(side + thickness * 0.5) {
             blueprint.push(inferred(
                 HolonForm::Sphere {
                     center: [side + thickness * 0.5, top - 0.01, (z0 + z1) * 0.5],
@@ -304,27 +356,198 @@ fn push_court_extension(
         segment_index += 1;
     }
 
+    // The first court's shelter side is the lodge: a glazed band in a timber
+    // frame, the film's one built edge against the open shore.
+    if glazed {
+        let inward = if side > 0.0 { 1.0 } else { -1.0 };
+        let (g0, g1) = if inward > 0.0 {
+            (shelter_x, shelter_x + 0.14)
+        } else {
+            (shelter_x + thickness - 0.14, shelter_x + thickness)
+        };
+        blueprint.push(inferred(
+            HolonForm::Box {
+                min: [g0, params.floor, far_z],
+                max: [g1, params.floor + 0.32, near_z],
+            },
+            0,
+            pave,
+        ));
+        blueprint.push(inferred(
+            HolonForm::Box {
+                min: [g0 + 0.02 * inward, params.floor + 0.32, far_z],
+                max: [g1 - 0.02 * inward, params.roof_y - 0.18, near_z],
+            },
+            1,
+            siding,
+        ));
+        // The lodge wall is tan siding with a band of dark windows, not one
+        // black sheet. The window face sits on the walk side of the wall.
+        let face = if inward > 0.0 { g1 } else { g0 };
+        let (w0, w1) = if inward > 0.0 {
+            (face - 0.005, face + 0.010)
+        } else {
+            (face - 0.010, face + 0.005)
+        };
+        let glass = material([0.10, 0.14, 0.16], 0.18, 0);
+        let mut wz = far_z + 0.55;
+        while wz < near_z - 0.7 {
+            blueprint.push(inferred(
+                HolonForm::Box {
+                    min: [w0, params.floor + 1.00, wz],
+                    max: [w1, params.roof_y - 0.45, wz + 0.62],
+                },
+                17,
+                glass,
+            ));
+            wz += 1.15;
+        }
+        blueprint.push(inferred(
+            HolonForm::Box {
+                min: [g0, params.roof_y - 0.20, far_z],
+                max: [g1, params.roof_y, near_z],
+            },
+            3,
+            wood,
+        ));
+        let mut mz = far_z + 0.35;
+        while mz < near_z - 0.2 {
+            blueprint.push(inferred(
+                HolonForm::Box {
+                    min: [g0, params.floor + 0.32, mz],
+                    max: [g1, params.roof_y - 0.18, mz + 0.055],
+                },
+                3,
+                wood,
+            ));
+            mz += 1.15;
+        }
+        // The lodge corner is a garden, not a wall: a dense autumn shrub in
+        // front of the glazing, built from many small leaf boundaries. One
+        // hero plant reads at the cut; the rest of the court inherits the law.
+        let cx = shelter_x + 1.05;
+        let cz = near_z - 1.80;
+        for k in 0..16u32 {
+            let a = k as f32 * 2.39996;
+            let r = 0.52 * ((k as f32 + 0.5) / 16.0).sqrt();
+            let px = cx + r * a.cos() * 0.95;
+            let pz = cz + r * a.sin() * 0.95;
+            let py = params.floor + 0.78 + 0.32 * ((k as f32 * 0.37).sin() * 0.5 + 0.5);
+            blueprint.push(inferred(
+                HolonForm::Foliage {
+                    center: [px, py, pz],
+                    radius: 0.09 + 0.04 * ((k as f32 * 1.7).sin() * 0.5 + 0.5),
+                },
+                5,
+                if k % 3 == 0 { amber } else { autumn },
+            ));
+        }
+        blueprint.push(inferred(
+            HolonForm::Capsule {
+                a: [cx, params.floor, cz],
+                b: [cx, params.floor + 0.72, cz],
+                radius: 0.045,
+                radius_b: 0.035,
+                blend: 0.0,
+                relief: 0.01,
+            },
+            3,
+            wood,
+        ));
+        for k in 0..3u32 {
+            let t = k as f32;
+            blueprint.push(inferred(
+                HolonForm::Grass {
+                    min: [cx - 0.55 + t * 0.20, cz - 0.75 + t * 0.45],
+                    max: [cx + 0.25 + t * 0.20, cz - 0.15 + t * 0.45],
+                    y: params.floor,
+                    count: 24,
+                    seed: 1500 + k as u64,
+                    height: [0.28, 0.62],
+                    radius: [0.008, 0.013],
+                    tip: 0.20,
+                    lean: 0.26,
+                    color: [0.10, 0.18, 0.05],
+                    color_jitter: [0.06, 0.09, 0.02],
+                },
+                11,
+                leaf,
+            ));
+        }
+        // Lap siding above and below the window band, and a cream door with a
+        // white notice card: the film's one warm human-scale edge.
+        for ly in [0.42, 0.62, 1.96, 2.16] {
+            blueprint.push(inferred(
+                HolonForm::Box {
+                    min: [w0 - 0.004 * inward, params.floor + ly, far_z],
+                    max: [w0 + 0.004 * inward, params.floor + ly + 0.035, near_z],
+                },
+                4,
+                BlueprintMaterial {
+                    albedo: [
+                        siding.albedo[0] * 0.84,
+                        siding.albedo[1] * 0.84,
+                        siding.albedo[2] * 0.84,
+                    ],
+                    ..siding
+                },
+            ));
+        }
+        let door_z = near_z - 2.35;
+        blueprint.push(inferred(
+            HolonForm::Box {
+                min: [w0, params.floor, door_z],
+                max: [w1 + 0.015 * inward, params.floor + 1.98, door_z + 0.90],
+            },
+            3,
+            material([0.56, 0.51, 0.43], 0.85, 1),
+        ));
+        blueprint.push(inferred(
+            HolonForm::Box {
+                min: [w0 - 0.004 * inward, params.floor + 1.05, door_z + 0.12],
+                max: [w1 + 0.020 * inward, params.floor + 1.78, door_z + 0.74],
+            },
+            17,
+            material([0.10, 0.14, 0.16], 0.18, 0),
+        ));
+        blueprint.push(inferred(
+            HolonForm::Box {
+                min: [w0 - 0.008 * inward, params.floor + 1.40, door_z + 0.82],
+                max: [w1 + 0.022 * inward, params.floor + 1.62, door_z + 0.88],
+            },
+            3,
+            material([0.76, 0.75, 0.70], 0.90, 4),
+        ));
+    }
+
     // Far hedge. A gate ahead is a gap in this hedge, never a new boundary.
+    // A water site keeps the sheltered half and lets the lake close the far
+    // view, so the loggia ends on water instead of another green wall.
     let top = hedge_height + 0.06 * (far_z * 2.3 + index as f32).sin();
+    let shelter_side = |x: f32| !shore || if side > 0.0 { x < 0.0 } else { x > 0.0 };
     if gate_ahead {
-        blueprint.push(inferred(
-            HolonForm::Box {
-                min: [params.court[0], params.floor, far_z],
-                max: [-gate_half, top, far_z + thickness],
-            },
-            5,
-            leaf,
-        ));
-        blueprint.push(inferred(
-            HolonForm::Box {
-                min: [gate_half, params.floor, far_z],
-                max: [params.court[2], top, far_z + thickness],
-            },
-            5,
-            leaf,
-        ));
+        if shelter_side(-gate_half) {
+            blueprint.push(inferred(
+                HolonForm::Box {
+                    min: [params.court[0], params.floor, far_z],
+                    max: [-gate_half, top, far_z + thickness],
+                },
+                5,
+                leaf,
+            ));
+        }
+        if shelter_side(gate_half) {
+            blueprint.push(inferred(
+                HolonForm::Box {
+                    min: [gate_half, params.floor, far_z],
+                    max: [params.court[2], top, far_z + thickness],
+                },
+                5,
+                leaf,
+            ));
+        }
         push_gate_frame(blueprint, params, far_z + 0.17, gate_half, wood);
-    } else {
+    } else if !shore {
         blueprint.push(inferred(
             HolonForm::Box {
                 min: [params.court[0], params.floor, far_z],
@@ -338,7 +561,8 @@ fn push_court_extension(
     // aperture the gate frame holds open.
     let mut clump_x = params.court[0] + 0.45;
     while clump_x < params.court[2] - 0.3 {
-        if !gate_ahead || clump_x < -gate_half - 0.2 || clump_x > gate_half + 0.2 {
+        let in_aperture = gate_ahead && clump_x > -gate_half - 0.2 && clump_x < gate_half + 0.2;
+        if !in_aperture && shelter_side(clump_x) {
             let radius = 0.11 + 0.04 * (clump_x * 2.9 + index as f32).sin().abs();
             blueprint.push(inferred(
                 HolonForm::Sphere {
@@ -350,6 +574,325 @@ fn push_court_extension(
             ));
         }
         clump_x += 1.25;
+    }
+
+    // The shore is a place, not a backdrop. A stone quay, a rail the eye
+    // reads against the water, a solar canopy over the sheltered half and a
+    // strand of warm bulbs: one site relation, no film branch.
+    if shore {
+        let solar = material([0.022, 0.038, 0.060], 0.35, 0);
+        let autumn = material([0.26, 0.09, 0.035], 0.92, 0);
+        let warm = BlueprintMaterial {
+            emission: 1.6,
+            ..material([1.0, 0.72, 0.38], 0.5, 0)
+        };
+        let rail_x = water_x - side * 0.06;
+        blueprint.push(inferred(
+            HolonForm::Box {
+                min: [rail_x - 0.11, params.floor - 0.02, far_z],
+                max: [rail_x + 0.11, params.floor + 0.10, near_z],
+            },
+            0,
+            pave,
+        ));
+        blueprint.push(inferred(
+            HolonForm::Capsule {
+                a: [rail_x, params.floor + 0.62, near_z],
+                b: [rail_x, params.floor + 0.62, far_z],
+                radius: 0.045,
+                radius_b: 0.045,
+                blend: 0.0,
+                relief: 0.006,
+            },
+            3,
+            wood,
+        ));
+        let mut pz = far_z + 0.45;
+        while pz < near_z - 0.2 {
+            blueprint.push(inferred(
+                HolonForm::Capsule {
+                    a: [rail_x, params.floor + 0.10, pz],
+                    b: [rail_x, params.floor + 0.62, pz],
+                    radius: 0.035,
+                    radius_b: 0.035,
+                    blend: 0.0,
+                    relief: 0.004,
+                },
+                3,
+                wood,
+            ));
+            pz += 1.35;
+        }
+        if !gate_ahead {
+            let end_z = far_z + 0.14;
+            blueprint.push(inferred(
+                HolonForm::Capsule {
+                    a: [params.court[0] + 0.1, params.floor + 0.62, end_z],
+                    b: [params.court[2] - 0.1, params.floor + 0.62, end_z],
+                    radius: 0.045,
+                    radius_b: 0.045,
+                    blend: 0.0,
+                    relief: 0.006,
+                },
+                3,
+                wood,
+            ));
+            for x in [params.court[0] + 0.2, 0.0, params.court[2] - 0.2] {
+                blueprint.push(inferred(
+                    HolonForm::Capsule {
+                        a: [x, params.floor + 0.10, end_z],
+                        b: [x, params.floor + 0.62, end_z],
+                        radius: 0.035,
+                        radius_b: 0.035,
+                        blend: 0.0,
+                        relief: 0.004,
+                    },
+                    3,
+                    wood,
+                ));
+            }
+        }
+
+        // The canopy covers the sheltered half; the lake edge stays open.
+        let covered = water_x - side * 1.55;
+        let (rx0, rx1) = if side > 0.0 {
+            (params.court[0] + 0.15, covered)
+        } else {
+            (covered, params.court[2] - 0.15)
+        };
+        blueprint.push(inferred(
+            HolonForm::Box {
+                min: [covered - side * 0.06, params.roof_y - 0.02, far_z],
+                max: [covered + side * 0.02, params.roof_y + 0.12, near_z],
+            },
+            3,
+            wood,
+        ));
+        let mut rz = near_z - 0.9;
+        while rz > far_z + 0.3 {
+            blueprint.push(inferred(
+                HolonForm::Capsule {
+                    a: [rx0, params.roof_y - 0.03, rz],
+                    b: [rx1, params.roof_y - 0.03, rz],
+                    radius: 0.045,
+                    radius_b: 0.045,
+                    blend: 0.0,
+                    relief: 0.008,
+                },
+                3,
+                wood,
+            ));
+            rz -= params.bay * 0.5;
+        }
+        // The film's canopy is a truss, not a flat pergola: crossed diagonals
+        // under the panels carry the eye and the load to the posts.
+        let mut tz = far_z + 0.55;
+        while tz < near_z - 0.4 {
+            let z2 = (tz + params.bay * 0.5).min(near_z - 0.15);
+            blueprint.push(inferred(
+                HolonForm::Capsule {
+                    a: [rx0, params.roof_y - 0.34, tz],
+                    b: [rx1, params.roof_y - 0.07, z2],
+                    radius: 0.032,
+                    radius_b: 0.032,
+                    blend: 0.0,
+                    relief: 0.006,
+                },
+                3,
+                wood,
+            ));
+            blueprint.push(inferred(
+                HolonForm::Capsule {
+                    a: [rx1, params.roof_y - 0.34, tz],
+                    b: [rx0, params.roof_y - 0.07, z2],
+                    radius: 0.032,
+                    radius_b: 0.032,
+                    blend: 0.0,
+                    relief: 0.006,
+                },
+                3,
+                wood,
+            ));
+            tz += params.bay;
+        }
+        // Solar cells are the canopy's face: a grid with a shadow gap, not a
+        // painted texture. They are dark at grazing angles, which is why the
+        // film's roof reads as a low blue band from below.
+        let mut px = rx0 + 0.06;
+        while px < rx1 - 0.4 {
+            let pxe = (px + 1.05).min(rx1 - 0.04);
+            blueprint.push(inferred(
+                HolonForm::Capsule {
+                    a: [px, params.roof_y - 0.005, near_z - 0.2],
+                    b: [px, params.roof_y - 0.005, far_z + 0.2],
+                    radius: 0.030,
+                    radius_b: 0.030,
+                    blend: 0.0,
+                    relief: 0.0,
+                },
+                3,
+                wood,
+            ));
+            let mut pz = far_z + 0.15;
+            while pz < near_z - 0.2 {
+                let pze = (pz + 1.45).min(near_z - 0.08);
+                blueprint.push(inferred(
+                    HolonForm::Box {
+                        min: [px, params.roof_y + 0.02, pz],
+                        max: [pxe, params.roof_y + 0.06, pze],
+                    },
+                    14,
+                    solar,
+                ));
+                pz += 1.52;
+            }
+            px += 1.12;
+        }
+        // One strand, warm beads, under the open edge.
+        let light_x = covered - side * 0.20;
+        let mut lz = far_z + 0.6;
+        while lz < near_z - 0.3 {
+            blueprint.push(inferred(
+                HolonForm::Sphere {
+                    center: [light_x, params.roof_y - 0.16, lz],
+                    radius: 0.012,
+                },
+                15,
+                warm,
+            ));
+            lz += 1.20;
+        }
+
+        // Autumn on the sheltered bank: the film's shore is rust and amber
+        // beside the water, not one green. Free clumps keep the walk open.
+        if !glazed {
+            for k in 0..6 {
+                let t = k as f32;
+                let sz = far_z + 0.8 + t * 1.05;
+                let sx = params.court[0] + 0.42 + 0.10 * (t * 1.9).sin();
+                let sy = params.floor + 1.36 + 0.10 * (t * 2.7).cos().abs();
+                blueprint.push(inferred(
+                    HolonForm::Foliage {
+                        center: [sx, sy, sz],
+                        radius: 0.12 + 0.05 * (t * 1.3).sin().abs(),
+                    },
+                    5,
+                    if k % 2 == 0 { autumn } else { amber },
+                ));
+            }
+        }
+        for k in 0..14 {
+            let t = k as f32;
+            let lx = params.court[0] + 0.4 + 2.9 * ((t * 0.618).fract());
+            let lz = far_z + 0.5 + (near_z - far_z - 1.0) * ((t * 0.414).fract());
+            blueprint.push(inferred(
+                HolonForm::Ground {
+                    min: [lx, lz],
+                    max: [lx + 0.05, lz + 0.07],
+                    y: params.floor + 0.074,
+                    thickness: 0.002,
+                },
+                12,
+                if k % 3 == 0 { amber } else { autumn },
+            ));
+        }
+    }
+
+    // The terrace is pavers, not one poured sheet: the control joints are
+    // ground strips, so the support stays free and every court reads at the
+    // slab's own scale.
+    let joint = material([0.070, 0.070, 0.065], 0.95, 6);
+    let mut jz = far_z + 1.2;
+    while jz < near_z - 0.2 {
+        blueprint.push(inferred(
+            HolonForm::Ground {
+                min: [params.court[0], jz - 0.010],
+                max: [params.court[2], jz + 0.010],
+                y: params.floor + 0.006,
+                thickness: 0.002,
+            },
+            0,
+            joint,
+        ));
+        jz += 1.2;
+    }
+    let mut jx = params.court[0] + 1.2;
+    while jx < params.court[2] - 0.2 {
+        blueprint.push(inferred(
+            HolonForm::Ground {
+                min: [jx - 0.010, far_z],
+                max: [jx + 0.010, near_z],
+                y: params.floor + 0.006,
+                thickness: 0.002,
+            },
+            0,
+            joint,
+        ));
+        jx += 1.2;
+    }
+
+    // The gate carries a lintel plaque and a wayfinding panel: the film's
+    // entrance is a place you can name, not an unmarked hole in a hedge.
+    if index == 0 {
+        let sign_y = params.roof_y + 0.16;
+        blueprint.push(inferred(
+            HolonForm::Box {
+                min: [-1.75, sign_y - 0.12, near_z - 0.03],
+                max: [1.75, sign_y + 0.26, near_z + 0.10],
+            },
+            3,
+            wood,
+        ));
+        blueprint.push(inferred(
+            HolonForm::Box {
+                min: [-0.92, sign_y - 0.02, near_z - 0.05],
+                max: [0.92, sign_y + 0.19, near_z + 0.02],
+            },
+            3,
+            material([0.46, 0.43, 0.37], 0.9, 1),
+        ));
+        let sign_x = params.court[2] - 0.75;
+        blueprint.push(inferred(
+            HolonForm::Capsule {
+                a: [sign_x, params.floor, near_z - 0.18],
+                b: [sign_x, params.floor + 1.55, near_z - 0.18],
+                radius: 0.035,
+                radius_b: 0.035,
+                blend: 0.0,
+                relief: 0.0,
+            },
+            3,
+            wood,
+        ));
+        blueprint.push(inferred(
+            HolonForm::Box {
+                min: [sign_x - 0.16, params.floor + 1.30, near_z - 0.22],
+                max: [sign_x + 0.16, params.floor + 1.50, near_z - 0.19],
+            },
+            16,
+            material([0.04, 0.12, 0.38], 0.55, 4),
+        ));
+    }
+
+    // The terrace is a working surface, not a polygon: leaves collect along
+    // the walk and under the shrubs. Thin ground cards keep the support free.
+    for k in 0..48u32 {
+        let t = k as f32;
+        let lx = params.court[0]
+            + 0.30
+            + (params.court[2] - params.court[0] - 0.60) * ((t * 0.618).fract());
+        let lz = far_z + 0.30 + (near_z - far_z - 0.60) * ((t * 0.414 + 0.07).fract());
+        let radius = 0.035 + 0.028 * ((t * 1.7).sin() * 0.5 + 0.5);
+        blueprint.push(inferred(
+            HolonForm::Ground {
+                min: [lx - radius, lz - radius * 0.55],
+                max: [lx + radius, lz + radius * 0.55],
+                y: params.floor + 0.074,
+                thickness: 0.002,
+            },
+            12,
+            if k % 3 == 0 { amber } else { autumn },
+        ));
     }
 
     // The path is the same support inlay; the walk datum never steps.
@@ -371,20 +914,17 @@ fn push_court_extension(
     let phase = (index % 2) as f32 * params.bay * 0.5;
     let first_z = near_z - 1.0 - phase;
     let mut motor = Pga3::translator([0.0, 0.0, first_z]).ok_or("court post motor is invalid")?;
-    let base = Line3::through(
-        [params.post_rows[0], params.floor, 0.0],
-        [params.post_rows[0], params.roof_y + 0.02, 0.0],
-    )
-    .ok_or("court post line is invalid")?;
     let mut z = first_z;
     while z > far_z + 0.55 {
-        for (row_index, row) in params.post_rows.iter().enumerate() {
-            let post = if row_index == 0 {
-                base
-            } else {
-                Line3::through([*row, params.floor, 0.0], [*row, params.roof_y + 0.02, 0.0])
-                    .ok_or("court post line is invalid")?
-            };
+        for row in params.post_rows.iter() {
+            // A grown post leans a little off the motor's plumb line; the
+            // band and the base stay on the same carried line.
+            let lean = 0.035 * ((z * 1.7 + index as f32).sin());
+            let post = Line3::through(
+                [*row, params.floor, 0.0],
+                [*row + lean, params.roof_y + 0.02, 0.0],
+            )
+            .ok_or("court post line is invalid")?;
             let line = motor
                 .transform_line(&post)
                 .ok_or("court post orbit failed")?;
@@ -394,8 +934,8 @@ fn push_court_extension(
                 *row,
                 z,
                 params,
-                params.post_radius * 0.8,
-                false,
+                params.post_radius * 1.05,
+                true,
                 wood,
                 iron,
             );
@@ -458,7 +998,7 @@ fn push_court_extension(
 
     // A tree anchors each generated court; the same growth law grows its
     // crown. Grass at its feet is free support and does not close the walk.
-    if detail {
+    if detail && !shore {
         let tree_x = params.court[2] - 1.35;
         let tree_z = bz + 1.4;
         blueprint.push(inferred(
@@ -498,46 +1038,50 @@ fn push_court_extension(
         ));
     }
 
-    // Lanterns alternate sides with the module, so the repeated court still
-    // reads as a walk with a near and far edge.
-    let side =
-        params.court[0] + 0.55 + (params.court[2] - params.court[0] - 1.10) * (index % 2) as f32;
-    let lz = bz + 0.9;
-    blueprint.push(inferred(
-        HolonForm::Capsule {
-            a: [side, params.floor, lz],
-            b: [side, params.floor + 1.65, lz],
-            radius: 0.055,
-            radius_b: 0.055,
-            blend: 0.0,
-            relief: 0.0,
-        },
-        7,
-        lamp,
-    ));
-    blueprint.push(inferred(
-        HolonForm::Capsule {
-            a: [side - 0.12, params.floor + 1.65, lz],
-            b: [side + 0.12, params.floor + 1.65, lz],
-            radius: 0.10,
-            radius_b: 0.10,
-            blend: 0.0,
-            relief: 0.0,
-        },
-        7,
-        material([1.0, 0.86, 0.62], 0.5, 0),
-    ));
-    blueprint.push(inferred(
-        HolonForm::Light {
-            position: [side, params.floor + 1.55, lz],
-            color: [1.0, 0.82, 0.58],
-            intensity: 2.0,
-            radius: 0.16,
-            shadows: false,
-        },
-        7,
-        material([1.0, 0.82, 0.58], 0.5, 0),
-    ));
+    // A water site keeps the canopy bead strand instead of a mast on the quay.
+    if !shore {
+        // Lanterns alternate sides with the module, so the repeated court still
+        // reads as a walk with a near and far edge.
+        let side = params.court[0]
+            + 0.55
+            + (params.court[2] - params.court[0] - 1.10) * (index % 2) as f32;
+        let lz = bz + 0.9;
+        blueprint.push(inferred(
+            HolonForm::Capsule {
+                a: [side, params.floor, lz],
+                b: [side, params.floor + 1.65, lz],
+                radius: 0.055,
+                radius_b: 0.055,
+                blend: 0.0,
+                relief: 0.0,
+            },
+            7,
+            lamp,
+        ));
+        blueprint.push(inferred(
+            HolonForm::Capsule {
+                a: [side - 0.12, params.floor + 1.65, lz],
+                b: [side + 0.12, params.floor + 1.65, lz],
+                radius: 0.10,
+                radius_b: 0.10,
+                blend: 0.0,
+                relief: 0.0,
+            },
+            7,
+            material([1.0, 0.86, 0.62], 0.5, 0),
+        ));
+        blueprint.push(inferred(
+            HolonForm::Light {
+                position: [side, params.floor + 1.55, lz],
+                color: [1.0, 0.82, 0.58],
+                intensity: 2.0,
+                radius: 0.16,
+                shadows: false,
+            },
+            7,
+            material([1.0, 0.82, 0.58], 0.5, 0),
+        ));
+    }
     blueprint.push(inferred(
         HolonForm::Light {
             position: [0.0, params.roof_y + 0.7, bz],
@@ -619,26 +1163,74 @@ pub fn pavilion_family_seeded(
     }
     let mut blueprint = HolonBlueprint::new(params.room_min, params.room_max, 0.25)?;
     let stone = material([0.26, 0.25, 0.23], 0.9, 6);
-    let wood = material([0.24, 0.16, 0.10], 0.85, 1);
-    let siding = material([0.40, 0.36, 0.31], 0.9, 1);
+    let wood = material([0.30, 0.25, 0.20], 0.90, 1);
+    let siding = material([0.42, 0.39, 0.34], 0.9, 1);
     let leaf = material([0.07, 0.14, 0.06], 0.95, 0);
     let vine_leaf = material([0.10, 0.20, 0.06], 0.95, 0);
     let litter = material([0.30, 0.18, 0.08], 0.90, 0);
-    let pave = material([0.30, 0.28, 0.25], 0.9, 6);
+    let pave = material([0.35, 0.33, 0.29], 0.9, 6);
     let lamp = material([0.10, 0.08, 0.06], 0.8, 0);
     let iron = material([0.055, 0.050, 0.045], 0.45, 0);
+    // The site's own materials. Water is a calm, dark boundary that carries
+    // the sky at grazing angles; solar is the canopy's cell face; autumn is
+    // the observed shore's leaf palette, not one green.
+    let water_surface = material([0.13, 0.15, 0.16], 0.05, 0);
+    let amber = material([0.34, 0.18, 0.050], 0.92, 0);
 
     // One ground plane is the support relation; the court and pavilion share it.
+    // A water site adds one terrace patch behind the far gate: the fitted
+    // pavilion keeps its full ground, the shore opens on the water side.
+    let shore = params.water_side != 0.0 && params.extension_courts > 0;
+    let water_edge = if params.water_side > 0.0 {
+        params.court[2]
+    } else {
+        params.court[0]
+    };
+    // The fitted ground stops at the pavilion's outer wall; the water side is
+    // a different support relation, not more slab under the lake.
+    let pavilion_max_x = if shore && params.water_side > 0.0 {
+        params.court[2] + 0.4
+    } else {
+        params.room_max[0]
+    };
+    let (ground_min_x, ground_max_x) = if shore {
+        if params.water_side > 0.0 {
+            (params.room_min[0], params.court[2] + 0.4)
+        } else {
+            (params.court[0] - 0.4, params.room_max[0])
+        }
+    } else {
+        (params.room_min[0], params.room_max[0])
+    };
     blueprint.push(inferred(
         HolonForm::Ground {
-            min: [params.room_min[0], params.room_min[2]],
-            max: [params.room_max[0], params.room_max[2]],
+            min: [
+                ground_min_x,
+                if shore {
+                    params.court[1]
+                } else {
+                    params.room_min[2]
+                },
+            ],
+            max: [ground_max_x, params.room_max[2]],
             y: params.floor,
             thickness: 0.06,
         },
         0,
         stone,
     ));
+    if shore {
+        blueprint.push(inferred(
+            HolonForm::Ground {
+                min: [params.court[0], params.room_min[2]],
+                max: [params.court[2], params.court[1]],
+                y: params.floor,
+                thickness: 0.06,
+            },
+            0,
+            stone,
+        ));
+    }
     // Concrete control joints are the slab's own boundaries: thin ground
     // strips, not a texture. They keep the support free, so the walk is
     // unchanged.
@@ -671,10 +1263,10 @@ pub fn pavilion_family_seeded(
     // is continuous: bay-sized p-sets live in the material table, not as
     // visible box seams. Splitting the wall into boxes made the corridor
     // patchwork.
-    let left_inner = params.room_max[0] - 0.06;
+    let left_inner = pavilion_max_x - 0.06;
     for (min_x, max_x) in [
         (params.wall_x, params.wall_x + 0.06),
-        (left_inner, params.room_max[0]),
+        (left_inner, pavilion_max_x),
     ] {
         blueprint.push(inferred(
             HolonForm::Box {
@@ -696,7 +1288,7 @@ pub fn pavilion_family_seeded(
                 params.start_z - params.bay * (params.bays as f32 - 1.0) - 0.4,
             ],
             max: [
-                params.room_max[0] - 0.2,
+                pavilion_max_x - 0.2,
                 params.roof_y + 0.09,
                 params.room_max[2],
             ],
@@ -766,7 +1358,7 @@ pub fn pavilion_family_seeded(
         blueprint.push(inferred(
             HolonForm::Capsule {
                 a: [params.wall_x - 0.08, params.roof_y - 0.055, z],
-                b: [params.room_max[0] - 0.2, params.roof_y - 0.055, z],
+                b: [pavilion_max_x - 0.2, params.roof_y - 0.055, z],
                 radius: 0.035,
                 radius_b: 0.035,
                 blend: 0.01,
@@ -984,7 +1576,7 @@ pub fn pavilion_family_seeded(
         let t = index as f32;
         let x = -3.2 + 6.4 * ((t * 0.618).fract());
         let z = -21.8 + 6.4 * ((t * 0.414 + 0.2).fract());
-        let y = params.floor + 0.004;
+        let y = params.floor + 0.074;
         let tint = 0.55 + 0.35 * ((t * 1.7).sin() * 0.5 + 0.5);
         let color = [
             litter.albedo[0] * tint,
@@ -1296,6 +1888,79 @@ pub fn pavilion_family_seeded(
         ));
     }
 
+    // The site beyond the far gate: one water plane, one quay, one far shore.
+    // The lake is not a prop; it is the open side of the same site relation
+    // that removes the hedge and carries the canopy in each generated court.
+    if shore {
+        let side = params.water_side;
+        let (wx0, wx1) = if side > 0.0 {
+            (water_edge + 0.10, params.room_max[0] - 1.6)
+        } else {
+            (params.room_min[0] + 1.6, water_edge - 0.10)
+        };
+        let wz0 = params.room_min[2];
+        let wz1 = params.court[1] + 0.05;
+        blueprint.push(inferred(
+            HolonForm::Ground {
+                min: [wx0, wz0],
+                max: [wx1, wz1],
+                y: params.floor - 0.40,
+                thickness: 0.04,
+            },
+            12,
+            water_surface,
+        ));
+        // The far shore is a low bank, not a wall: a dark band and the tree
+        // line that the film sees across the water.
+        let bank = if side > 0.0 { wx1 - 1.2 } else { wx0 + 0.2 };
+        blueprint.push(inferred(
+            HolonForm::Box {
+                min: [bank, params.floor - 0.40, params.room_min[2]],
+                max: [bank + 1.8, params.floor + 0.18, wz1],
+            },
+            0,
+            pave,
+        ));
+        blueprint.push(inferred(
+            HolonForm::Box {
+                min: [bank + 0.10, params.floor + 0.14, params.room_min[2]],
+                max: [bank + 1.7, params.floor + 1.05, wz1],
+            },
+            5,
+            leaf,
+        ));
+        // A pale glare band near the far bank: the water's own sky reflection,
+        // not a second light. The band is geometry, so it parallaxes.
+        blueprint.push(inferred(
+            HolonForm::Ground {
+                min: [bank - 2.2, params.room_min[2]],
+                max: [bank - 0.25, wz1],
+                y: params.floor - 0.39,
+                thickness: 0.002,
+            },
+            12,
+            material([0.30, 0.33, 0.35], 0.10, 0),
+        ));
+        // Reeds at the quay: the water edge is a living boundary.
+        blueprint.push(inferred(
+            HolonForm::Grass {
+                min: [water_edge - side * 0.55, wz0 + 0.4],
+                max: [water_edge + side * 0.15, wz1 - 0.4],
+                y: params.floor - 0.02,
+                count: 64,
+                seed: 1200,
+                height: [0.35, 0.95],
+                radius: [0.008, 0.014],
+                tip: 0.30,
+                lean: 0.24,
+                color: [0.20, 0.20, 0.08],
+                color_jitter: [0.12, 0.10, 0.04],
+            },
+            11,
+            leaf,
+        ));
+    }
+
     // Generated courts beyond the fitted court. Module 0 is the observed
     // court; each later module repeats its relations on the same blueprint.
     let court_depth = params.court[3] - params.court[1];
@@ -1543,10 +2208,10 @@ mod tests {
             .capsules
             .iter()
             .filter(|capsule| {
-                (capsule.a[0] - capsule.b[0]).abs() < 1.0e-3
+                (capsule.a[0] - capsule.b[0]).abs() < 0.1
                     && (capsule.a[1] - params.floor).abs() < 0.02
                     && (capsule.b[1] - params.roof_y).abs() < 0.02
-                    && capsule.radius < params.post_radius * 0.9
+                    && (capsule.radius - params.post_radius * 1.05).abs() < 0.01
             })
             .map(|capsule| capsule.a[2])
             .collect();

@@ -202,5 +202,14 @@ gates the next edit.
 
 btw, You can proactively use the `subagent` tool to launch the `general` subagent (for editing) or 'scout' subagent (for read-only) whenever a task can be handed off or the 'plan' subagent to investigate secondary needs- but be sure to include necessary context and limits of what to touch. When it finishes, you can review the work and connect it with the active task. Delegate tasks in small chunks so that you don't give a subagents work that have overlapping files to modify, but be careful the subagent won't clobber your immediate work or testing. You have have more than one subagent going, but be careful for division of labor.
 
+## Rheo
+
+Rheo MCP can also write code (Rust, WGSL, etc.) and analyze images. Use it to
+work smarter: `rheo_ask` to explain or review code, `rheo_inspect_img` for
+stills, and `rheo_inspect_video` for motion, glitches, and temporal questions
+(slower, so spend it where it earns its cost). See `../rheo-lde/readme.md` for
+the MCP tool; put feedback in `../rheo-lde/feedback.md`.
+
+
 ## Visual Insection for debugging
 tip: if needed for debugging, note you are able to take a screenshot and read the img file to inspect it.

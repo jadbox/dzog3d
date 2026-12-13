@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use rheo_dzog_render::pavilion::{pavilion_family_seeded, pavilion_room, HeatSeed, PavilionParams};
+use rheo_dzog_render::pavilion::{HeatSeed, PavilionParams, pavilion_family_seeded, pavilion_room};
 use serde_json::json;
 
 fn main() -> Result<(), String> {
@@ -130,6 +130,7 @@ fn main() -> Result<(), String> {
     let params = PavilionParams::fitted()
         .shifted_y(0.035)
         .extended(courts)
+        .with_water(-1.0)
         .detailed(!residual)
         .with_contact_hedge(contact_heat)
         .with_contact_p_sets(contact_p_sets, contact_p_set_count);
@@ -209,6 +210,10 @@ fn main() -> Result<(), String> {
         .panels
         .iter()
         .map(|panel| {
+            // A fitted panel still names a reflectance page. One texel of its
+            // own albedo, alpha 0: the atlas has no empty-tile seams, and the
+            // structural light/shadow path reads the panel as a surface.
+            let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
             json!({
                 "min": panel.min,
                 "max": panel.max,
@@ -222,6 +227,17 @@ fn main() -> Result<(), String> {
                 "form_anisotropy": panel.material.form.anisotropy,
                 "metallic": panel.material.metallic,
                 "roughness": panel.material.roughness,
+                "sample": {
+                    "width": 1,
+                    "height": 1,
+                    "rgba": [
+                        channel(panel.material.albedo[0]),
+                        channel(panel.material.albedo[1]),
+                        channel(panel.material.albedo[2]),
+                        0
+                    ]
+                },
+                "sample_provenance": "fitted-albedo-page",
                 "style_provenance": "inferred-material",
             })
         })
@@ -255,6 +271,7 @@ fn main() -> Result<(), String> {
     if let Some(options) = scene.get_mut("options").and_then(|o| o.as_object_mut()) {
         options.insert("surface_relief".into(), json!(true));
         options.insert("surface_relief_gain".into(), json!(2.0));
+        options.insert("textures".into(), json!(true));
     }
     // The template camera is in the pre-datum frame; use the observed pose,
     // which is already in the render frame and inside the density.
