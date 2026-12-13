@@ -343,6 +343,11 @@ film frame (Thoreau sign, heavy logs, bench, path), not a reconstruction.
   28,420 regions; walk **77.5 / 9,307**, audit **PASS**. At 720p the bay still
   shows broad paving bands and low-poly furniture; the next bay pass is
   material/texture, not more props. 1142 is now stale.
+- [x] **Receiver-aware water caustic.** `caustic.rs` now places the receiver on
+  the first horizontal surface below the pool, not a fixed 64 m. The Q2 shore
+  level renders in 415 ms/p95 64.7 and the caustic lands on its bed. The visible
+  surface is still an opaque blue plane; a transmissive water material in the
+  level shader is the remaining boundary law.
 - [ ] Rheo image/video down (mmproj missing).
 
 ## Standing gates

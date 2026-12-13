@@ -12,7 +12,7 @@
 use rheo_dzog::form::{self, FormSample};
 use rheo_dzog::radiance::imaging_jacobian;
 
-use crate::material::{MaterialSection, water_section};
+use crate::material::{water_section, MaterialSection};
 use crate::q2::Q2Level;
 
 pub const CAUSTIC_DIMS: [usize; 2] = [64, 64];
@@ -227,11 +227,38 @@ impl RefractiveChart {
             }
         }
         let plane_y = max[1];
+        // The receiver is the first horizontal surface below the pool, not a
+        // fixed 64 m. A shallow lake's caustic belongs on its own bed.
+        let mut receiver_y = f32::NEG_INFINITY;
+        for triangle in &level.triangles {
+            let material = &level.materials[triangle.material as usize];
+            if material.watery || triangle.normal[1] <= 0.5 {
+                continue;
+            }
+            if triangle.p.iter().all(|p| p[1] < plane_y - 0.01)
+                && triangle.p.iter().any(|p| {
+                    p[0] >= min[0] - 0.2
+                        && p[0] <= max[0] + 0.2
+                        && p[2] >= min[2] - 0.2
+                        && p[2] <= max[2] + 0.2
+                })
+            {
+                let y = triangle
+                    .p
+                    .iter()
+                    .map(|p| p[1])
+                    .fold(f32::NEG_INFINITY, f32::max);
+                receiver_y = receiver_y.max(y);
+            }
+        }
+        if !receiver_y.is_finite() {
+            receiver_y = plane_y - 64.0;
+        }
         let mut chart = Self {
             min,
             max,
             plane_y,
-            receiver_y: plane_y - 64.0,
+            receiver_y,
             form_focus: true,
             normal_form: true,
             normal: [0.0, 1.0, 0.0],
@@ -1545,11 +1572,9 @@ mod tests {
                     .iter()
                     .filter(|c| c[0] + c[1] + c[2] > 1.0e-6)
                     .count(),
-                f.caustic.iter().copied().fold([0.0f32; 3], |a, b| [
-                    a[0].max(b[0]),
-                    a[1].max(b[1]),
-                    a[2].max(b[2]),
-                ]),
+                f.caustic.iter().copied().fold([0.0f32; 3], |a, b| {
+                    [a[0].max(b[0]), a[1].max(b[1]), a[2].max(b[2])]
+                }),
                 Some((f.min, f.max)),
             ),
             None => (0, [0.0; 3], None),
