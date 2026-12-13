@@ -4859,3 +4859,12 @@ two-bay pair still differs in colour and shadow depth because the receiver’s
 lighting and contact differ. The material p-set table must keep radiance and
 reflectance separate; copying a lit page would bake the source bay’s light
 into the receiver and call it material.
+
+**Coverage-gated page transfer (measured 2026-12-13).** A page whose source
+p-set is only 2% seen has a mean dominated by the 1.0 fill; transferring that
+mean makes the whole corridor white/zebra. The form-only corridor — lap
+geometry plus the fitted siding albedo — is the honest baseline. A page below
+a coverage threshold is not an observation: transfer form/albedo only. The
+SfM-evidence bake also marks the court path and floor unseen, so direct page
+coverage for the generated level needs a render-frame OBSV baker before it can
+scale.

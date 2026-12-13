@@ -69,8 +69,18 @@ per-object colours.
   flags a colour/shadow mismatch between transferred and source bays. Both
   pages are reflectance (alpha 0), so the mismatch is receiver lighting/contact,
   not a page claim. The p-set table must separate radiance from reflectance.
+- [x] **Full-corridor test.** Scaling the page transfer to all bays makes the
+  corridor white/zebra: the source bay is only **2% seen**, so its page mean is
+  dominated by the white fill. `out/qa_corridor_siding.png` compares the
+  form-only corridor (lap geometry + siding albedo) with the false page mean.
+- [x] **Coverage rule.** A page below a coverage threshold is not an
+  observation. Transfer form/albedo only; gate page transfer on source
+  coverage. The honest form-only corridor is the baseline.
 - [x] **Integration coverage.** `wall_bays >= 12` is asserted at the public API;
   the test was applied through `rheo_write`’s test-only coverage gate.
+- [ ] **OBSV page baker.** The SfM-evidence bake marks the court path and floor
+  unseen; only the first bay is marginally seen. A render-frame baker from the
+  16 OBSV pages is needed before direct page coverage can scale.
 - [ ] **Material p-set table.** Build one from observed panels: timber, siding,
   concrete, leaf, stone. The p-set is radiance **and form**, not a page alone.
 - [ ] Transfer one extension timber panel and one hedge p-set by material

@@ -83,6 +83,7 @@ def main() -> None:
     transfer_source = None
     if "--transfer" in sys.argv:
         transfer_source = int(sys.argv[sys.argv.index("--transfer") + 1])
+    transfer_mean = "--transfer-mean" in sys.argv
     # The face is a measurement of the surface, per panel: a reflectance panel
     # (A=0) is a detail whose light the renderer applies; every other page is
     # the observed radiance (A=1).
@@ -342,6 +343,18 @@ def main() -> None:
         page = source.get("sample")
         if page is None:
             raise SystemExit(f"transfer source panel {transfer_source} has no observed page")
+        if transfer_mean:
+            # Form lives in the geometry; a mean colour page lets the lap
+            # boards and shadow gaps carry the structure without double stripes.
+            rgba = np.asarray(page["rgba"], dtype=np.float32).reshape(
+                page["height"], page["width"], 4
+            )
+            mean = np.clip(rgba[..., :3].reshape(-1, 3).mean(axis=0), 0, 255)
+            page = {
+                "width": 1,
+                "height": 1,
+                "rgba": [int(round(v)) for v in mean] + [0],
+            }
         for index, entry in enumerate(scene["panels"]):
             if only is not None and index not in only:
                 continue
