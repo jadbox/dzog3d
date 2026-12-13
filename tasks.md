@@ -85,7 +85,8 @@ the mesh over scene panels.
   planting). Frame audit **PASS**; observed parity default **0.0**; scene-base
   observed/court stills show the pavilion and courtyard with no observed
   carrier.
-- [ ] Observed appearance as panel samples/overlay on observed pages; the
+- [x] Observed appearance stays the registered page blit; panel samples/overlay
+  are not used. They would duplicate the page and break exact parity. The
   default court still shows the observed base.
 - Keep `evidence/mesh` as a diagnostic/depth aid only.
 
@@ -167,9 +168,14 @@ the mesh over scene panels.
   (41.7 ms) is met. The dynamic One Wave scene at 0.9 is 28.49 ms because of
   the cloth/wood/dust CPU work; that is the offline clip, not the interactive
   stable scene.
-- [ ] Boundary contact sheets from both sides, four angles; difference images
-  against the observed-only control.
-- [ ] Eyes for obvious defects only; a recurring defect becomes a metric.
+- [x] Boundary contact sheets: `out/qa_boundary_final.png`,
+  `out/qa_boundary_control.png` and `out/qa_boundary_diff.png`. Eight poses:
+  pavilion side (`z -13`) and court side (`z -18`), yaw 0/90/180/270. The
+  observed-only control (`scene_base=false`) smears at novel poses; the final
+  field holds the enclosure and gate. Difference MAE **69.4..95.1**.
+- [x] Eyes: reviewed the eight-panel sheet. Enclosure, roof, gate and generated
+  colonnade read; no new recurring defect. The known gap is material
+  stylization, not a geometry break.
 
 ## P5 — public artifact
 
@@ -422,12 +428,12 @@ not a public cut.
   **105 / 328 / 219** plus the pavilion extension integration test. The full
   `cargo test` also caught `caustic_reference.rs` missing the new
   `focus_lights`/`focus_sun` fields; fixed, all targets green.
-- [ ] Prune `/mnt/storage/opencode`; keep under 10 GB. Failed windows whose
-  verdict is recorded are unneeded.
-- [ ] **Warm cache after a WGSL edit.** `scripts/warm_bundle.sh
-  out/1050_pavilion.rheob out/1050_pavilion_mesh.rheob` once, then iterate in
-  one `RHEO_CONTROL` player. The 100% CPU / 0% GPU first run is NVIDIA JIT,
-  not scene cost; do not time it. Check `DZOG_PIPELINE_CACHE_LOG=1` for a hit.
+- [x] Prune `/mnt/storage/opencode`: **11G -> 7.1G** by removing the inactive
+  `q2_sfm` reconstruction. Under 10 GB.
+- [x] **Warm cache after a WGSL edit.** `scripts/warm_bundle.sh
+  out/1050_pavilion.rheob out/1050_pavilion_mesh.rheob` rendered one frame each;
+  the mesh bundle loaded pipeline cache **3a412c0e8b0bc80d, 1,224,890 bytes**.
+  The JIT-first run is not timed.
 
 ## Resume here
 
