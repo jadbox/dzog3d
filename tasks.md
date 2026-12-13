@@ -421,9 +421,9 @@ not a public cut.
 
 ## Maintenance
 
-- [ ] `DEMO3D_SWEEP_JOBS=1 ./scripts/demo3d_sweep.sh ./target/fast/demo3d 240`
-  after every merge; record **51/0**. `JOBS=3` deadlocks GPU probes after a
-  shader edit.
+- [x] `DEMO3D_SWEEP_JOBS=1 ./scripts/demo3d_sweep.sh ./target/fast/demo3d 240`:
+  **51 passed, 0 failed**, log `/tmp/opencode/demo3d_sweep.log`, jobs 1.
+  `JOBS=3` deadlocks GPU probes after a shader edit.
 - [x] Suites `dzog-play` / `rheo-dzog` / `rheo-dzog-render`; record
   **105 / 328 / 219** plus the pavilion extension integration test. The full
   `cargo test` also caught `caustic_reference.rs` missing the new
