@@ -12097,58 +12097,7 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
         let mut sphere_bytes = vec![0u8; MAX_SPHERES * 96];
         for (index, sphere) in scene.spheres.iter().enumerate() {
             let offset = index * 96;
-            write_vec4(
-                &mut sphere_bytes[offset..offset + 16],
-                [
-                    sphere.center[0],
-                    sphere.center[1],
-                    sphere.center[2],
-                    sphere.radius,
-                ],
-            );
-            write_vec4(
-                &mut sphere_bytes[offset + 16..offset + 32],
-                [
-                    sphere.material.albedo[0],
-                    sphere.material.albedo[1],
-                    sphere.material.albedo[2],
-                    sphere.material.emission,
-                ],
-            );
-            write_vec4(
-                &mut sphere_bytes[offset + 32..offset + 48],
-                [
-                    sphere.material.transmission,
-                    sphere.material.ior,
-                    sphere.material.density,
-                    sphere.material.metallic,
-                ],
-            );
-            write_vec4(
-                &mut sphere_bytes[offset + 48..offset + 64],
-                [
-                    sphere.material.absorption[0],
-                    sphere.material.absorption[1],
-                    sphere.material.absorption[2],
-                    sphere.material.roughness,
-                ],
-            );
-            let (detail, axis, enabled) = match sphere.surface {
-                Some(detail) => (
-                    [detail.amplitude, detail.frequency, detail.phase],
-                    detail.axis,
-                    1.0,
-                ),
-                None => ([0.0; 3], [0.0; 3], 0.0),
-            };
-            write_vec4(
-                &mut sphere_bytes[offset + 64..offset + 80],
-                [detail[0], detail[1], detail[2], enabled],
-            );
-            write_vec4(
-                &mut sphere_bytes[offset + 80..offset + 96],
-                [axis[0], axis[1], axis[2], sphere.material.dispersion],
-            );
+            sphere_bytes[offset..offset + 96].copy_from_slice(&sphere_record(sphere));
         }
         queue.write_buffer(&self.spheres, 0, &sphere_bytes);
 
@@ -16193,6 +16142,64 @@ fn write_vec4(target: &mut [u8], values: [f32; 4]) {
     }
 }
 
+/// The one 96-byte sphere record: six `vec4<f32>` fields, in WGSL order.
+fn sphere_record(sphere: &Sphere) -> [u8; 96] {
+    let mut bytes = [0u8; 96];
+    write_vec4(
+        &mut bytes[0..16],
+        [
+            sphere.center[0],
+            sphere.center[1],
+            sphere.center[2],
+            sphere.radius,
+        ],
+    );
+    write_vec4(
+        &mut bytes[16..32],
+        [
+            sphere.material.albedo[0],
+            sphere.material.albedo[1],
+            sphere.material.albedo[2],
+            sphere.material.emission,
+        ],
+    );
+    write_vec4(
+        &mut bytes[32..48],
+        [
+            sphere.material.transmission,
+            sphere.material.ior,
+            sphere.material.density,
+            sphere.material.metallic,
+        ],
+    );
+    write_vec4(
+        &mut bytes[48..64],
+        [
+            sphere.material.absorption[0],
+            sphere.material.absorption[1],
+            sphere.material.absorption[2],
+            sphere.material.roughness,
+        ],
+    );
+    let (detail, axis, enabled) = match sphere.surface {
+        Some(detail) => (
+            [detail.amplitude, detail.frequency, detail.phase],
+            detail.axis,
+            1.0,
+        ),
+        None => ([0.0; 3], [0.0; 3], 0.0),
+    };
+    write_vec4(
+        &mut bytes[64..80],
+        [detail[0], detail[1], detail[2], enabled],
+    );
+    write_vec4(
+        &mut bytes[80..96],
+        [axis[0], axis[1], axis[2], sphere.material.dispersion],
+    );
+    bytes
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -16380,6 +16387,80 @@ mod tests {
             assert_eq!(*span, 128);
         }
         assert!(found, "FieldChart struct not found");
+    }
+
+    #[test]
+    fn sphere_gpu_layout_matches_the_host_record() {
+        let module = naga::front::wgsl::parse_str(include_str!("room.wgsl")).expect("wgsl");
+        let mut found = false;
+        for (_, ty) in module.types.iter() {
+            let naga::TypeInner::Struct { members, span } = &ty.inner else {
+                continue;
+            };
+            if members.first().and_then(|m| m.name.as_deref()) != Some("center_radius")
+                || members.len() != 6
+            {
+                continue;
+            }
+            found = true;
+            let offset = |name: &str| {
+                members
+                    .iter()
+                    .find(|member| member.name.as_deref() == Some(name))
+                    .map(|member| member.offset)
+                    .unwrap_or_else(|| panic!("missing {name}"))
+            };
+            assert_eq!(offset("center_radius"), 0);
+            assert_eq!(offset("albedo_emission"), 16);
+            assert_eq!(offset("medium"), 32);
+            assert_eq!(offset("absorption"), 48);
+            assert_eq!(offset("surface"), 64);
+            assert_eq!(offset("surface_axis"), 80);
+            assert_eq!(*span, 96);
+        }
+        assert!(found, "Sphere struct not found");
+        // The upload writes six vec4 records per sphere.
+        assert_eq!(MAX_SPHERES * 96, 49_152);
+    }
+
+    #[test]
+    fn sphere_record_packs_the_host_fields() {
+        let mut material = material(0.5);
+        material.albedo = [5.0, 6.0, 7.0];
+        material.emission = 8.0;
+        material.transmission = 9.0;
+        material.ior = 10.0;
+        material.density = 11.0;
+        material.metallic = 12.0;
+        material.absorption = [13.0, 14.0, 15.0];
+        material.roughness = 16.0;
+        material.dispersion = 17.0;
+        let sphere = Sphere {
+            center: [1.0, 2.0, 3.0],
+            radius: 4.0,
+            material,
+            surface: Some(SurfaceDetail {
+                axis: [18.0, 19.0, 20.0],
+                amplitude: 0.2,
+                frequency: 21.0,
+                phase: 22.0,
+            }),
+        };
+        let record = sphere_record(&sphere);
+        let read = |offset: usize| {
+            let mut values = [0.0; 4];
+            for (index, value) in values.iter_mut().enumerate() {
+                let at = offset + index * 4;
+                *value = f32::from_le_bytes(record[at..at + 4].try_into().unwrap());
+            }
+            values
+        };
+        assert_eq!(read(0), [1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(read(16), [5.0, 6.0, 7.0, 8.0]);
+        assert_eq!(read(32), [9.0, 10.0, 11.0, 12.0]);
+        assert_eq!(read(48), [13.0, 14.0, 15.0, 16.0]);
+        assert_eq!(read(64), [0.2, 21.0, 22.0, 1.0]);
+        assert_eq!(read(80), [18.0, 19.0, 20.0, 17.0]);
     }
 
     #[test]
