@@ -4853,3 +4853,9 @@ no siding form at all. Moving the laps/battens to the corridor face and
 transferring bay 22’s page to unseen bay 10 makes the unseen bay read as lap
 siding. M2 therefore transfers the page and the form together; neither the
 page nor the geometry alone is the material p-set.
+
+Both transferred and source pages are **reflectance** (`alpha 0`), yet the
+two-bay pair still differs in colour and shadow depth because the receiver’s
+lighting and contact differ. The material p-set table must keep radiance and
+reflectance separate; copying a lit page would bake the source bay’s light
+into the receiver and call it material.

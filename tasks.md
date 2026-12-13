@@ -65,6 +65,12 @@ per-object colours.
   were on the **exterior** face. Moving them to the corridor face plus the
   transferred page makes the unseen bay read as lap siding.
   `out/qa_wall_transfer.png`; walk **72.5 m / 1890 walkable**, audit **PASS**.
+- [x] **Pair review.** Rheo roles forwarded; the model sees the lap siding but
+  flags a colour/shadow mismatch between transferred and source bays. Both
+  pages are reflectance (alpha 0), so the mismatch is receiver lighting/contact,
+  not a page claim. The p-set table must separate radiance from reflectance.
+- [x] **Integration coverage.** `wall_bays >= 12` is asserted at the public API;
+  the test was applied through `rheo_write`’s test-only coverage gate.
 - [ ] **Material p-set table.** Build one from observed panels: timber, siding,
   concrete, leaf, stone. The p-set is radiance **and form**, not a page alone.
 - [ ] Transfer one extension timber panel and one hedge p-set by material
