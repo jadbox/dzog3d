@@ -2008,8 +2008,8 @@ pub fn pavilion_family_seeded(
             HolonForm::Ground {
                 min: [params.court[0], z_far],
                 max: [4.5, z_near],
-                y: params.floor,
-                thickness: 0.06,
+                y: params.floor + 0.012,
+                thickness: 0.02,
             },
             0,
             pave,
@@ -2113,6 +2113,20 @@ pub fn pavilion_family_seeded(
                     3,
                     wood,
                 ));
+                for band_y in [params.floor + 0.42, params.floor + 1.35] {
+                    blueprint.push(inferred(
+                        HolonForm::Capsule {
+                            a: [x, band_y, pz],
+                            b: [x, band_y + 0.045, pz],
+                            radius: 0.146,
+                            radius_b: 0.146,
+                            blend: 0.0,
+                            relief: 0.0,
+                        },
+                        9,
+                        iron,
+                    ));
+                }
             }
             pz -= 2.8;
         }
@@ -2130,7 +2144,13 @@ pub fn pavilion_family_seeded(
                 3,
                 wood,
             ));
-            for (dx, dz, dy) in [(0.7, 0.2, 1.6), (-0.6, 0.3, 1.2), (0.2, -0.7, 1.0)] {
+            for (dx, dz, dy) in [
+                (0.7, 0.2, 1.6),
+                (-0.6, 0.3, 1.2),
+                (0.2, -0.7, 1.0),
+                (0.9, -0.3, 1.8),
+                (-0.4, -0.5, 1.5),
+            ] {
                 blueprint.push(inferred(
                     HolonForm::Capsule {
                         a: [x + 0.1, params.floor + 1.4, z],
@@ -2144,6 +2164,50 @@ pub fn pavilion_family_seeded(
                     wood,
                 ));
             }
+        }
+        for ty in [params.floor + 0.90, params.floor + 1.50] {
+            blueprint.push(inferred(
+                HolonForm::Box {
+                    min: [-4.0, ty, z_far],
+                    max: [-3.90, ty + 0.05, z_near],
+                },
+                3,
+                siding,
+            ));
+        }
+        for (k, gz) in [z_near - 2.0, z_near - 6.5].into_iter().enumerate() {
+            blueprint.push(inferred(
+                HolonForm::Grass {
+                    min: [4.4, gz - 0.9],
+                    max: [5.9, gz + 0.9],
+                    y: params.floor - 0.20,
+                    count: 28,
+                    seed: 2400 + k as u64,
+                    height: [0.20, 0.55],
+                    radius: [0.007, 0.012],
+                    tip: 0.18,
+                    lean: 0.24,
+                    color: [0.10, 0.18, 0.05],
+                    color_jitter: [0.05, 0.08, 0.02],
+                },
+                11,
+                leaf,
+            ));
+        }
+        for k in 0..24u32 {
+            let t = k as f32;
+            let lx = params.court[0] + 0.5 + 3.2 * ((t * 0.618).fract());
+            let lz = z_far + 0.4 + (TERRACE_BAY_DEPTH - 0.8) * ((t * 0.414 + 0.1).fract());
+            blueprint.push(inferred(
+                HolonForm::Ground {
+                    min: [lx, lz],
+                    max: [lx + 0.05, lz + 0.07],
+                    y: params.floor + 0.035,
+                    thickness: 0.002,
+                },
+                12,
+                if k % 3 == 0 { amber } else { leaf },
+            ));
         }
     }
 

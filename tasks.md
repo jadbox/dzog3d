@@ -322,6 +322,11 @@ film frame (Thoreau sign, heavy logs, bench, path), not a reconstruction.
   0–24.7 s then the open bay 7 s; **31.64 s**, 720p, AV1/AAC, 49 MB, labels
   only. The cut lands on the open terrace layout (lake/grass left, lodge right).
   The bay is still low-poly. P5 retell pending on 1142.
+- [x] **Bay detail polish.** Grass tufts on the bank, 24 leaf cards, post iron
+  bands, glazing transoms, five bare-tree branches. Scene **676 / 996 / 397**,
+  28,420 regions; walk **77.5 / 9,307**, audit **PASS**. At 720p the bay still
+  shows broad paving bands and low-poly furniture; the next bay pass is
+  material/texture, not more props. 1142 is now stale.
 - [ ] Rheo image/video down (mmproj missing).
 
 ## Standing gates
