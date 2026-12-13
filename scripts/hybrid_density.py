@@ -68,9 +68,37 @@ ny2 = int(math.ceil((ymax - ymin) / vox))
 nz2 = nz
 new = np.zeros((nx2, ny2, nz2, 4), np.float32)
 new[:nx, :ny, :nz] = old
-# Clear the observed carrier just past the photoreal registered path; the
-# inferred extension owns x>=1.8 in the one support.
 clear_i = int(math.ceil((1.98 - lo[0]) / vox))
+# Inpaint the observed carrier's own holes in the seam band before clearing.
+# The film field is sparse at a novel pose; a hole is the field's continuity,
+# not an absence. Grow the nearest occupied surface into empty cells for up to
+# three cells, inside the pavilion's floor/ceiling band.
+band = np.zeros(nx2, bool)
+band[int(math.ceil((1.2 - lo[0]) / vox)):clear_i] = True
+y0 = int(math.ceil((0.0 - lo[1]) / vox))
+y1 = int(math.ceil((3.7 - lo[1]) / vox))
+band3 = band[:, None, None] & (np.arange(ny2)[None, :, None] >= y0) & (
+    np.arange(ny2)[None, :, None] < y1
+)
+for _ in range(3):
+    occ = new[..., 3] > 0
+    filled = np.zeros(new.shape[:3], bool)
+    acc = np.zeros(new.shape[:3] + (4,), np.float32)
+    cnt = np.zeros(new.shape[:3], np.float32)
+    for axis in range(3):
+        for shift in (-1, 1):
+            src = np.roll(new, shift, axis=axis)
+            src_occ = np.roll(occ, shift, axis=axis)
+            take = src_occ & band3
+            acc[take] += src[take]
+            cnt[take] += 1.0
+            filled |= take
+    fill = filled & ~occ & (cnt > 0)
+    new[fill] = acc[fill] / cnt[fill][..., None]
+    if not fill.any():
+        break
+# Clear the observed carrier at the inferred gate plane; the inferred extension
+# owns x>=1.98 in the one support.
 new[clear_i:, :, :, :] = 0.0
 print('new', new.shape, 'xmax', round(xmax,2), 'ymax', round(ymax,2))
 
@@ -133,16 +161,16 @@ for form in forms:
             mark((int(i),int(j),int(k)),rgb)
 print('stamped cells',hits)
 
-# Bake the inferred cells from the lit inferred loggia: four reference views
-# along the 1052 extension. The cell is a 3D point; sample the nearest view
-# that sees it, linearize, and use that radiance in the one support.
+# Bake the inferred cells from the lit inferred loggia: eight 1080p reference
+# views along the 1052 extension. The cell is a 3D point; average the two
+# nearest views that see it, linearize, and use that radiance in the one
+# support. Averaging two views removes the single-view melting edge.
 refs=[]
-for idx in range(4):
-    z0=[-22.4,-25.0,-28.0,-31.0][idx]
+for idx, z0 in enumerate([-22.4,-24.0,-26.0,-28.0,-30.0,-32.0,-34.0,-36.0]):
     im=np.asarray(Image.open(REFS / f'frame_{idx:04d}.png').convert('RGB'),float)/255.0
     lin=np.where(im<=0.04045, im/12.92, ((im+0.055)/1.055)**2.4)
     refs.append((np.array([0.0,0.39,z0]),lin))
-fov=64.0; W=1280; H=720
+fov=64.0; W=1920; H=1080
 fx=(H*0.5)/math.tan(math.radians(fov)*0.5); fy=fx
 baked=0
 for (i,j,k) in marked:
@@ -150,7 +178,7 @@ for (i,j,k) in marked:
     cx=lo[0]+(i+0.5)*vox; cy=lo[1]+(j+0.5)*vox; cz=lo[2]+(k+0.5)*vox
     # inverse 981 -> 1052: x'=z, y'=y-1.33, z'=-x-20.4
     p=np.array([cz, cy-1.33, -cx-20.4])
-    best=None; best_z=1e9
+    samples=[]
     for pos,img in refs:
         rel=p-pos
         z=-rel[2]
@@ -158,12 +186,30 @@ for (i,j,k) in marked:
         u=W*0.5 - fx*rel[0]/z
         v=H*0.5 + fy*rel[1]/z
         if not (0<=u<W-1 and 0<=v<H-1): continue
-        if z<best_z:
-            best_z=z; best=img[int(v),int(u)]
-    if best is not None:
-        new[i,j,k,:3]=best
+        samples.append((z, img[int(v),int(u)]))
+    if samples:
+        samples.sort(key=lambda item: item[0])
+        new[i,j,k,:3]=np.mean([c for _,c in samples[:2]],axis=0)
         baked+=1
 print('baked cells',baked,'of',len(marked))
+
+# Smooth the inferred radiance across the seam. A per-view bake changes tone
+# cell to cell; a local mean of occupied neighbours is the seam's continuity.
+xs = lo[0] + (np.arange(nx2) + 0.5) * vox
+seam_x = xs < 3.2
+for _ in range(2):
+    occ = new[..., 3] > 0
+    acc = np.zeros(new.shape[:3] + (3,), np.float32)
+    cnt = np.zeros(new.shape[:3], np.float32)
+    for axis in range(3):
+        for shift in (-1, 1):
+            src = np.roll(new[..., :3], shift, axis=axis)
+            src_occ = np.roll(occ, shift, axis=axis)
+            take = occ & src_occ
+            acc[take] += src[take]
+            cnt[take] += 1.0
+    m = (cnt > 0) & occ & seam_x[:, None, None]
+    new[m, :3] = (new[m, :3] + acc[m] / cnt[m][:, None]) * 0.5
 
 # Dilate rgb one cell into the empty shell so the trilinear crossing keeps colour.
 occ = new[...,3] > 0

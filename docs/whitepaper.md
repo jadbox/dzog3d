@@ -5073,3 +5073,19 @@ is continuous with no cut or empty gap (Rheo video); the first defect is cell
 melting and blocky texture. This is a diagnostic, not a public artifact: the
 next law is density seam inpainting/blending and higher-resolution radiance.
 `out/1133_exact_field.mp4` remains the observed-field cut.
+
+**Mesh carrier is the clean recorded path (2026-12-13).** The headless density
+carrier at the 3 s observed pose ghosted the beam text and bench legs: the
+density's two depth layers and the witness projection disagreed. The window
+path was clean because it uses the mesh carrier (314,842 tris) with the GPU
+witness mesh. `RHEO_NO_DENSITY=1` selects the same mesh carrier in the headless
+record; `out/1134_mesh_field.mp4` is the corrected cut. The density carrier is
+kept for the one-support diagnostic, not for the public observed segment.
+
+**Provenance is labelled in the review cut (2026-12-13).** The observed field
+is near-identical to the source at a registered pose, so an unlabelled cut
+cannot distinguish engine output from `film-run.mp4`. `out/1135_provenance_cut.mp4`
+marks the source film, the Dzog observed field, and the inferred extension,
+and inserts a same-pose A/B card at the handoff. The film is 0–2.07 s; the
+field is engine output at the registered 981 poses; the inferred loggia is
+generated, not observed.

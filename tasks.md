@@ -250,13 +250,20 @@ film frame (Thoreau sign, heavy logs, bench, path), not a reconstruction.
   registered frame, no stretched wall/bench. Use the depth-field ray search and
   the field's own voxel colour as the labelled fallback.
 - [x] **One-support hybrid — diagnostic.** `scripts/hybrid_density.py` parses
-  the observed DDENS2, extends the grid, clears the carrier past the photoreal
-  registered path, transforms/voxelizes the inferred forms (**29,490 cells**),
-  bakes **23,230** from four lit reference views, and writes one density
-  section. The rerun is **byte-identical**. A 2 s seam move is continuous with
-  no cut or empty gap (Rheo video); the first defect is cell melting/blocky
-  texture. The next law is density seam inpainting/blending and higher-res
-  radiance, not a second carrier.
+  the observed DDENS2, extends the grid, inpaints observed seam holes, clears
+  the carrier at the gate, transforms/voxelizes the inferred forms
+  (**29,490 cells**), bakes **23,230** from eight 1080p lit views (two-view
+  average), and smooths the seam radiance. The rerun is reproducible. A 2 s
+  seam move is continuous with no cut or empty gap (Rheo video); the first
+  defect is still cell melting/blocking. Diagnostic only.
+- [x] **Mesh carrier for the cut.** The headless density carrier ghosted the
+  beam text and bench legs at 3 s (1133). `RHEO_NO_DENSITY=1` selects the mesh
+  carrier + witness warp; the same pose is clean. `1134_mesh_field.mp4` is the
+  corrected cut.
+- [x] **Provenance-labelled review.** `out/1135_provenance_cut.mp4` labels the
+  source film, the observed field, and the inferred extension, with an A/B card
+  at the registered pose. This prevents confusing engine output with
+  `film-run.mp4`; the observed field is near-identical by design.
 - [ ] **Observed materials on inferred geometry — partial.** The panel page
   mapping is validated (2x2 quadrant lands upright; 1x1 pages + `textures`
   remove empty atlas seams). A 32x32 observed wall page transfers to the lodge
