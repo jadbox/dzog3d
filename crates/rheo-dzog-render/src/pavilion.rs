@@ -494,7 +494,7 @@ pub fn pavilion_family_seeded(
     let mut blueprint = HolonBlueprint::new(params.room_min, params.room_max, 0.25)?;
     let stone = material([0.26, 0.25, 0.23], 0.9, 6);
     let wood = material([0.24, 0.16, 0.10], 0.85, 1);
-    let siding = material([0.30, 0.26, 0.22], 0.9, 1);
+    let siding = material([0.38, 0.31, 0.24], 0.9, 1);
     let leaf = material([0.07, 0.14, 0.06], 0.95, 0);
     let vine_leaf = material([0.10, 0.20, 0.06], 0.95, 0);
     let litter = material([0.30, 0.18, 0.08], 0.90, 0);
@@ -613,8 +613,8 @@ pub fn pavilion_family_seeded(
             HolonForm::Box {
                 min: [params.wall_x + 0.060, y, params.court[3]],
                 max: [
-                    params.wall_x + 0.090,
-                    y + lap_pitch * 0.84,
+                    params.wall_x + 0.072,
+                    y + lap_pitch * 0.92,
                     params.room_max[2],
                 ],
             },
@@ -624,7 +624,7 @@ pub fn pavilion_family_seeded(
         blueprint.push(inferred(
             HolonForm::Box {
                 min: [left_inner - 0.030, y, params.court[3]],
-                max: [left_inner, y + lap_pitch * 0.84, params.room_max[2]],
+                max: [left_inner, y + lap_pitch * 0.92, params.room_max[2]],
             },
             4,
             board,
@@ -943,7 +943,7 @@ pub fn pavilion_family_seeded(
         HolonForm::Light {
             position: [0.0, 1.55, -7.5],
             color: [0.75, 0.82, 0.95],
-            intensity: 1.2,
+            intensity: 2.0,
             radius: 8.0,
             shadows: false,
         },

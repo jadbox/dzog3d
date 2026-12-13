@@ -4868,3 +4868,10 @@ a coverage threshold is not an observation: transfer form/albedo only. The
 SfM-evidence bake also marks the court path and floor unseen, so direct page
 coverage for the generated level needs a render-frame OBSV baker before it can
 scale.
+
+**Lap scale and fill (measured 2026-12-13).** Deep lap protrusion (0.03 m) on
+a dark, enclosed corridor produces a high-contrast zebra, not timber. At
+0.012 m protrusion, 0.92 of the pitch per board, a warmer siding albedo and a
+2.0 pavilion fill, the corridor reads as lit lap siding. The form and the
+light are one material: the lap pitch is not enough without the fill that
+matches the film’s open breezeway.

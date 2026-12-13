@@ -78,6 +78,10 @@ per-object colours.
   coverage. The honest form-only corridor is the baseline.
 - [x] **Integration coverage.** `wall_bays >= 12` is asserted at the public API;
   the test was applied through `rheo_write`’s test-only coverage gate.
+- [x] **Readability pass.** Rheo flagged flat banding. Lap protrusion
+  **0.03 -> 0.012**, board gap **0.84 -> 0.92** of pitch, siding albedo
+  **[0.30,0.26,0.22] -> [0.38,0.31,0.24]**, pavilion fill **1.2 -> 2.0**.
+  The corridor now reads as lit timber, not zebra. `out/qa_corridor_readability.png`.
 - [ ] **OBSV page baker.** The SfM-evidence bake marks the court path and floor
   unseen; only the first bay is marginally seen. A render-frame baker from the
   16 OBSV pages is needed before direct page coverage can scale.
