@@ -278,11 +278,15 @@ extension.
   wall; the other is the same wall relation mirrored, with its bench. Goal
   walk **72.5 m**, **1867 walkable**, 13 apertures, clearance 0.25; frame audit
   **PASS**; suites **105 / 328 / 219**.
-- [~] **Extension reveal.** Observed page + pulse, then one-way walk observed
+- [x] **Extension reveal.** Observed page + pulse, then one-way walk observed
   pavilion → gate → two generated courts, ending looking back down the
   generated colonnade. `walk_tour.py` finds the turnaround at the farthest
   point, not the first yaw jump, and a one-way tour turns back instead of into
-  the closed far hedge. Cut `out/1122_seed_extension_lookback.mp4` rendering.
+  the closed far hedge. `out/1122_seed_extension_lookback.mp4`: **31.75 s**,
+  1280x720, 24 fps, AV1/AAC, 762 frames, 5.5 MB; starts on the exact observed
+  page and ends on the generated colonnade. This is a reveal prototype, not a
+  P5 candidate: the inferred half is still stylized. The left-wall/gate
+  integration test passes.
 
 - [x] **Observed-page opening.** At the exact OBSV pose `0001.jpg` the player
   renders the film frame itself (the registered page), not the fitted panels.
