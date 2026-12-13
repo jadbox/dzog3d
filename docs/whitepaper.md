@@ -5166,3 +5166,12 @@ window, worse than the projected 4.65/1.58: the window's GPU witness depth pass
 is not invoked by the headless render. The port is an explicit witness
 render-pass call in `play.rs`, not a flag skip. `out/1140_source_inferred.mp4`
 remains the clean cut without the moving-field segment.
+
+**The headless witness pass is present; the depth surface is missing
+(2026-12-13).** `play.rs` uploads witness views at 9242 and sets witness slots
+at 10117 before `render` at 10166. Skipping the CPU projector
+(`RHEO_NO_DENSE_APPEARANCE=1`) leaves the witness-only render, which measured
+worse: max 15.65/mean 5.35 over 4–12 s against 4.65/1.58 projected. The witness
+pass colours the mesh; it does not replace the mesh geometry. The missing law
+is a true depth-surface geometry pass in `RoomRenderer`, not a missing upload,
+slot call, or projector skip.
