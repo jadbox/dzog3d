@@ -4977,3 +4977,14 @@ Scene: 413 panels / 875 capsules / 499 spheres; walk 72.5 m / 1905, audit
 PASS; suites 105/328/225. `out/1126_seed_extension_siding.mp4` is the M5
 candidate: 31.75 s, 720p, 24 fps, AV1/AAC, exact observed page, 0.75 s
 dissolve, no pulse. The P5 human retell is the only remaining gate.
+
+**P5 retell fail and rejected source crossfade (2026-12-13).** The viewer
+reports 1126 reads as an old game, only loosely like the film, and the place
+is not recognizable. The Rheo pair review names the missing film landmarks:
+heavy log pillars, the Thoreau beam, benches, the lake and signage; the
+inferred court also has flat foliage and lighting. A source-clip → generated
+crossfade (1127) ghosted the lake/building into the pergola and is rejected.
+The next pass is material, not presentation: per-texel OBSV pages with scene
+occlusion and the observed-radiance face (the shader already checks
+`appearance.a > 0.5`), plus lake/terrace/pillar/bench landmarks and a foliage/
+lighting pass. 1126/1127 are prototypes, not the public artifact.

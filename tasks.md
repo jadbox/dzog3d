@@ -183,8 +183,32 @@ Goal: observed page → no pulse → field-grown world.
   pulse, contact hedge + phase-shifted posts + periodic siding plane leaves.
   Walk **72.5 m / 1905**; audit **PASS**; suites **105 / 328 / 225** +
   integration.
-- [ ] **P5 human retell.** This is the only user-blocked gate. The candidate is
-  still a prototype until the retell is measured.
+- [ ] **P5 human retell — FAILED on 1126.** The viewer reports an old-game
+  look, only loose similarity, and no place recognition. Rheo confirms the
+  inferred court lacks the film's log pillars, Thoreau beam, benches, lake and
+  signage, with flat foliage/lighting. A source-clip → generated crossfade
+  (1127) ghosted the lake into the pergola and was rejected. Do not publish
+  1126/1127.
+
+## M5b — source-texture material pass (next)
+
+The generated half must carry the film's material and landmarks, not just its
+layout. The shader already honors a page's observed-radiance face
+(`observed_light = appearance.a > 0.5`); the missing piece is a per-texel OBSV
+page with scene occlusion, not a one-colour mean.
+
+- [ ] **Per-texel OBSV pages.** Bake wall/pavilion pages from the 16 OBSV views
+  with panel occlusion; store radiance (alpha 255) and provenance. Gate: a
+  novel-pose corridor still shows the film's siding/timber, no white fill.
+- [ ] **Landmarks.** Add the lake/terrace, heavy log posts with iron bands,
+  string lights, the plaque/blue-sign shapes (no text), and the bench rhythm.
+  These are geometry/material from the observed p-sets, not a film-specific
+  branch.
+- [ ] **Foliage/lighting pass.** Replace blocky tree/hedge silhouettes with
+  field-grown clumps and contact shadows; the overcast film light, not flat
+  ambient.
+- [ ] **New cut.** Observed page → field → generated extension; gate parity,
+  walk, audit, suites; then the P5 retell.
 
 ## Standing gates
 
