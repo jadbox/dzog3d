@@ -781,19 +781,46 @@ pub fn pavilion_family_seeded(
             wood,
         ));
     }
-    for seed in seeds.iter().filter(|seed| seed.free).take(96) {
+    for (index, seed) in seeds.iter().filter(|seed| seed.free).take(120).enumerate() {
         let heat = seed.heat.clamp(0.0, 1.0);
-        let radius = 0.10 + 0.10 * heat;
-        // A free foliage clump is visible but its support cell stays free:
-        // residual leaves on a hedge must not close the walk.
-        blueprint.push(inferred(
-            HolonForm::Foliage {
-                center: seed.p,
-                radius,
-            },
-            11,
-            leaf_material(seed),
-        ));
+        if index < 96 {
+            let radius = 0.10 + 0.10 * heat;
+            // A free foliage clump is visible but its support cell stays free:
+            // residual leaves on a hedge must not close the walk.
+            blueprint.push(inferred(
+                HolonForm::Foliage {
+                    center: seed.p,
+                    radius,
+                },
+                11,
+                leaf_material(seed),
+            ));
+        } else {
+            // Past the sphere window: a short thick capsule is the same leaf
+            // clump on the capsule budget. Its support cell is free too.
+            let length = 0.12 + 0.10 * heat;
+            let angle = seed.heat * std::f32::consts::TAU + seed.p[0] * 1.7 + seed.p[2] * 0.9;
+            let tangent = [angle.cos(), 0.0, angle.sin()];
+            let radius = 0.075 + 0.055 * heat;
+            blueprint.push(inferred(
+                HolonForm::FoliagePatch {
+                    a: [
+                        seed.p[0] - tangent[0] * length * 0.5,
+                        seed.p[1],
+                        seed.p[2] - tangent[2] * length * 0.5,
+                    ],
+                    b: [
+                        seed.p[0] + tangent[0] * length * 0.5,
+                        seed.p[1],
+                        seed.p[2] + tangent[2] * length * 0.5,
+                    ],
+                    radius,
+                    radius_b: radius * 0.85,
+                },
+                11,
+                leaf_material(seed),
+            ));
+        }
     }
 
     blueprint.project()

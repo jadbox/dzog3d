@@ -71,6 +71,15 @@ pub enum HolonForm {
     /// free, like grass. A hedge or bush already blocks the walk; a clump of
     /// leaves on it must not close the path.
     Foliage { center: [f32; 3], radius: f32 },
+    /// A free foliage patch: a short thick capsule (a leaf clump/ellipsoid)
+    /// with a free support cell. It uses the capsule budget instead of the
+    /// sphere window, so residual growth can continue past MAX_SPHERES.
+    FoliagePatch {
+        a: [f32; 3],
+        b: [f32; 3],
+        radius: f32,
+        radius_b: f32,
+    },
     /// A recursive tree: one part, a branching skeleton, many leaf clusters.
     Tree {
         base: [f32; 3],
@@ -393,6 +402,23 @@ impl HolonBlueprint {
                 HolonForm::Foliage { center, radius } => {
                     let leaf = spheres.len() as u32;
                     spheres.push(sphere(center, radius, part.material)?);
+                    if let Some(cell) = self.cell_of(dims, center) {
+                        insert_free(&mut complex, cell, RegionStyle::of(part), leaf)?;
+                    }
+                }
+                HolonForm::FoliagePatch {
+                    a,
+                    b,
+                    radius,
+                    radius_b,
+                } => {
+                    let leaf = capsules.len() as u32;
+                    capsules.push(capsule(a, b, radius, radius_b, part.material, 0.0, 0.004));
+                    let center = [
+                        (a[0] + b[0]) * 0.5,
+                        (a[1] + b[1]) * 0.5,
+                        (a[2] + b[2]) * 0.5,
+                    ];
                     if let Some(cell) = self.cell_of(dims, center) {
                         insert_free(&mut complex, cell, RegionStyle::of(part), leaf)?;
                     }
