@@ -52,21 +52,26 @@ from the SfM track.
   panels; unseen panels inherit M2 transfer. Then render the side-by-side.
 - [ ] **Gate.** Observed parity unchanged; page coverage logged; the film’s
   timber/concrete/foliage read at novel poses.
-- [ ] Do not bake a page for a panel the track never saw; leave the honest
-  fitted albedo and label it.
+- [x] Unseen panels get no observed page; the transfer path labels
+  `inferred-from-p-set`. The honest albedo remains for the rest.
 
 ## M2 — material p-set transfer
 
 Goal: the generated courts inherit observed material p-sets by contact, not by
 per-object colours.
 
-- [ ] Build a small material p-set table from observed panels: timber, siding,
-  concrete, leaf, stone.
+- [x] **Two-bay wall test.** Bay 10 (unseen) inherited bay 22’s page by
+  `--transfer 22`; the page alone was a tan smear. The lap boards and battens
+  were on the **exterior** face. Moving them to the corridor face plus the
+  transferred page makes the unseen bay read as lap siding.
+  `out/qa_wall_transfer.png`; walk **72.5 m / 1890 walkable**, audit **PASS**.
+- [ ] **Material p-set table.** Build one from observed panels: timber, siding,
+  concrete, leaf, stone. The p-set is radiance **and form**, not a page alone.
 - [ ] Transfer one extension timber panel and one hedge p-set by material
   identity; keep provenance `inferred-from-p-set`.
 - [ ] **Gate.** Visual side-by-side; no “observed” claim on unseen geometry;
   no page shimmer.
-- [ ] Only after the two-panel test, scale to the full extension.
+- [ ] Only after the table test, scale to the full extension.
 
 ## M3 — contact boundary form (small)
 

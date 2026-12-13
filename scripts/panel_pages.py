@@ -80,6 +80,9 @@ def main() -> None:
     only = None
     if "--panels" in sys.argv:
         only = {int(v) for v in sys.argv[sys.argv.index("--panels") + 1].split(",")}
+    transfer_source = None
+    if "--transfer" in sys.argv:
+        transfer_source = int(sys.argv[sys.argv.index("--transfer") + 1])
     # The face is a measurement of the surface, per panel: a reflectance panel
     # (A=0) is a detail whose light the renderer applies; every other page is
     # the observed radiance (A=1).
@@ -333,6 +336,21 @@ def main() -> None:
             print(f"  panel {index:2} {tu}x{tv}  unseen: no page")
             continue
         print(f"  panel {index:2} {tu}x{tv}  seen {seen:.2f}  albedo {np.round(albedo,3)}")
+
+    if transfer_source is not None:
+        source = scene["panels"][transfer_source]
+        page = source.get("sample")
+        if page is None:
+            raise SystemExit(f"transfer source panel {transfer_source} has no observed page")
+        for index, entry in enumerate(scene["panels"]):
+            if only is not None and index not in only:
+                continue
+            if "sample" in entry:
+                continue
+            entry["sample"] = page
+            entry["sample_provenance"] = "inferred-from-p-set"
+            entry["provenance"] = "inferred"
+            print(f"  panel {index:2} transfer <- {transfer_source}  (inferred-from-p-set)")
 
     scene_path.write_text(json.dumps(scene))
     manifest = work / "manifest.json"

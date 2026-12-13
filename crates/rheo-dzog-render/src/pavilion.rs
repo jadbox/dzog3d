@@ -606,18 +606,25 @@ pub fn pavilion_family_seeded(
             ],
             ..siding
         };
+        // The board must stand on the corridor face, not the exterior:
+        // the wall's interior face is wall_x + 0.06, and the left wall's is
+        // left_inner. The old offsets hid every lap behind the wall.
         blueprint.push(inferred(
             HolonForm::Box {
-                min: [params.wall_x - 0.030, y, params.court[3]],
-                max: [params.wall_x, y + lap_pitch * 0.84, params.room_max[2]],
+                min: [params.wall_x + 0.060, y, params.court[3]],
+                max: [
+                    params.wall_x + 0.090,
+                    y + lap_pitch * 0.84,
+                    params.room_max[2],
+                ],
             },
             4,
             board,
         ));
         blueprint.push(inferred(
             HolonForm::Box {
-                min: [left_inner, y, params.court[3]],
-                max: [left_inner + 0.030, y + lap_pitch * 0.84, params.room_max[2]],
+                min: [left_inner - 0.030, y, params.court[3]],
+                max: [left_inner, y + lap_pitch * 0.84, params.room_max[2]],
             },
             4,
             board,
@@ -666,8 +673,8 @@ pub fn pavilion_family_seeded(
         let z = params.start_z - 1.2 - index as f32 * 1.45;
         blueprint.push(inferred(
             HolonForm::Box {
-                min: [params.wall_x - 0.025, params.floor, z],
-                max: [params.wall_x, params.roof_y, z + 0.035],
+                min: [params.wall_x + 0.060, params.floor, z],
+                max: [params.wall_x + 0.085, params.roof_y, z + 0.035],
             },
             4,
             siding,
@@ -678,8 +685,6 @@ pub fn pavilion_family_seeded(
     let bay =
         Pga3::translator([0.0, 0.0, -params.bay]).ok_or("pavilion bay translator is invalid")?;
     let mut motor = Pga3::translator([0.0, 0.0, 0.0]).ok_or("pavilion identity is invalid")?;
-    let wall_plane =
-        Plane3::new([1.0, 0.0, 0.0], -params.wall_x).ok_or("pavilion wall plane is invalid")?;
     for bay_index in 0..params.bays {
         let z = params.start_z;
         for row in params.post_rows {
@@ -759,26 +764,6 @@ pub fn pavilion_family_seeded(
         ));
         motor = motor.geo_mul(&bay);
         let _ = bay_index;
-    }
-
-    // Siding laps: one wall-plane offset sets the inner face, then the laps
-    // are a vertical lattice of similar differences. The plane is not moved
-    // outward per lap; that grew the family out of the room.
-    let face = wall_plane.translated(-0.02);
-    let face_x = -face.offset;
-    for lap in 0..params.siding_count {
-        let y = params.floor + 0.12 + lap as f32 * params.siding_pitch;
-        if y >= params.roof_y - 0.05 {
-            break;
-        }
-        blueprint.push(inferred(
-            HolonForm::Box {
-                min: [face_x - 0.012, y, params.court[3]],
-                max: [face_x, y + 0.024, params.room_max[2]],
-            },
-            4,
-            siding,
-        ));
     }
 
     // Longitudinal beams tie the bays into one frame.

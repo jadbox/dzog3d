@@ -4845,3 +4845,11 @@ cover every wall bay directly. Direct observed pages therefore cover only the
 seen bays; unseen bays must inherit a material p-set from a seen region (M2),
 not a fabricated page. The page path is proven; the coverage law is the next
 constraint.
+
+**Material p-set is radiance and form (measured 2026-12-13).** A transferred
+observed page alone renders as a low-frequency tan smear. The lap boards and
+battens were placed on the wall’s **exterior** face, so the corridor wall had
+no siding form at all. Moving the laps/battens to the corridor face and
+transferring bay 22’s page to unseen bay 10 makes the unseen bay read as lap
+siding. M2 therefore transfers the page and the form together; neither the
+page nor the geometry alone is the material p-set.
