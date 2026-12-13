@@ -30,10 +30,15 @@ fn main() -> Result<(), String> {
     // geometry: its free clumps float where the back-projection landed. Keep
     // it out of the reveal unless the caller asks for the diagnostic scene.
     let residual = std::env::var("PAVILION_RESIDUAL").map_or(true, |value| value != "0");
+    let contact_heat = std::env::var("PAVILION_CONTACT_HEDGE")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0.0);
     let params = PavilionParams::fitted()
         .shifted_y(0.035)
         .extended(courts)
-        .detailed(!residual);
+        .detailed(!residual)
+        .with_contact_hedge(contact_heat);
     // Growth seeds are the registered observed-heat clusters. Missing seeds
     // keep the fitted family; present seeds unfold the field-grown layer.
     let load_seeds = |path: &str, free: bool| -> Vec<HeatSeed> {

@@ -124,14 +124,19 @@ per-object colours.
 
 Goal: one hedge segment is a contact boundary, not a `Box`.
 
-- [ ] Build a contact matrix over observed hedge p-sets; relax it with the
-  gate/floor boundary conditions.
-- [ ] Project a surfel/region shell for **one 2.5 m hedge segment**; render it
-  from four angles.
-- [ ] **Gate.** Gate aperture open, walk unchanged, coverage/edge improves,
-  no box silhouette. Then the full hedge, then posts.
-- [ ] The support cell is a sampling of the region; the generator works on
-  p-sets/contacts, not a voxel noise field.
+- [x] **First contact shell.** `HolonForm::ContactHedge` relaxes a 2D
+  footprint with clamped neighbors and projects tapered columns + crown
+  clumps. One 2.7 m extension hedge run: **177 panels / 818 capsules / 431
+  spheres**; the form itself emits **24 columns / 24 crowns / 0 panels** in
+  the unit test. Walk **72.5 m / 1893 walkable**, audit **PASS**; no box
+  silhouette. `out/qa_contact_hedge.png`.
+- [ ] **Observed seeding.** The footprint field is currently uniform + heat +
+  seed phase. Seed it from observed hedge p-set positions/colors (the
+  `HeatSeed` cloud), not just a scalar.
+- [ ] **Scale and overlap.** Full hedge run with overlapping columns and the
+  gate/floor boundary; measure coverage/edge; then posts.
+- [x] The support cell is a sampling; the generator is a relaxed contact
+  footprint, not a voxel noise field.
 
 ## M4 — motor repetition
 

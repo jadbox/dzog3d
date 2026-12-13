@@ -4907,3 +4907,13 @@ apply to every extension bench and hedge by material identity. Inferred panels
 stay form + albedo: no page sample, no double light. A synthetic radiance page
 remains a future option. The bay regions are table data; the visible wall is
 continuous.
+
+**ContactHedge first shell (2026-12-13).** `HolonForm::ContactHedge` is a 2D
+relaxed contact footprint: the field is seeded on the footprint, relaxed with
+clamped neighbors, and projected as tapered columns and crown clumps. It emits
+no box panel. One 2.7 m extension hedge run replaces the boxed segment:
+**177 panels / 818 capsules / 431 spheres**, walk **72.5 m / 1893**, audit
+PASS; the silhouette is field-shaped rather than clipped. The field is
+currently a uniform footprint + heat + seed phase; observed hedge p-set
+positions/colors and full-run overlap are the next seed. The form is generic
+data, not a film branch.

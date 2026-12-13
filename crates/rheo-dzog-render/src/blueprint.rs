@@ -54,6 +54,24 @@ pub enum HolonForm {
     /// The visible panel is the leaf; the complex gets one opaque plane per
     /// cell so the same volume is the support boundary.
     Box { min: [f32; 3], max: [f32; 3] },
+    /// A field-grown hedge segment: a relaxed 2D contact field over an XZ
+    /// footprint, projected as tapered columns and crown clumps. The barrier
+    /// is the field boundary, not a box seam.
+    ContactHedge {
+        min: [f32; 2],
+        max: [f32; 2],
+        y: f32,
+        height: f32,
+        /// Contact grid, clamped to 2..16 per axis.
+        cells: [u32; 2],
+        seed: u64,
+        /// Column radius range at the base.
+        radius: [f32; 2],
+        /// Crown clump radius range.
+        crown: [f32; 2],
+        /// Observed p-set heat in [0, 1].
+        heat: f32,
+    },
     /// A solid tapered capsule.
     Capsule {
         a: [f32; 3],
@@ -363,6 +381,95 @@ impl HolonBlueprint {
                         max,
                     )?;
                 }
+                HolonForm::ContactHedge {
+                    min,
+                    max,
+                    y,
+                    height,
+                    cells,
+                    seed,
+                    radius,
+                    crown,
+                    heat,
+                } => {
+                    if (0..2).any(|axis| !(max[axis] > min[axis])) || height <= 0.0 {
+                        return Err("holon contact hedge is degenerate".into());
+                    }
+                    let nx = cells[0].clamp(2, 16) as usize;
+                    let nz = cells[1].clamp(2, 16) as usize;
+                    let dx = (max[0] - min[0]) / nx as f32;
+                    let dz = (max[1] - min[1]) / nz as f32;
+                    // A hedge segment is solid along its run. The gate and
+                    // floor are boundary conditions outside this footprint;
+                    // the field only shapes the top and density. Clamped
+                    // neighbors keep the run dense instead of a porous mound.
+                    let mut phi = vec![1.0f32; nx * nz];
+                    for i in 0..nx {
+                        for j in 0..nz {
+                            let phase = (i as u64 * 31 + j as u64 * 17 + seed) % 11;
+                            phi[i * nz + j] = 0.84 + 0.16 * (phase as f32 / 10.0);
+                        }
+                    }
+                    for _ in 0..6 {
+                        let old = phi.clone();
+                        for i in 0..nx {
+                            for j in 0..nz {
+                                let at = i * nz + j;
+                                let left = old[i.saturating_sub(1) * nz + j];
+                                let right = old[(i + 1).min(nx - 1) * nz + j];
+                                let up = old[i * nz + j.saturating_sub(1)];
+                                let down = old[i * nz + (j + 1).min(nz - 1)];
+                                phi[at] = 0.5 * old[at] + 0.125 * (left + right + up + down);
+                            }
+                        }
+                    }
+                    let heat = heat.clamp(0.15, 1.0);
+                    for i in 0..nx {
+                        for j in 0..nz {
+                            let at = i * nz + j;
+                            let value = phi[at] * heat;
+                            if value <= 0.08 {
+                                continue;
+                            }
+                            let x = min[0] + (i as f32 + 0.5) * dx;
+                            let z = min[1] + (j as f32 + 0.5) * dz;
+                            let top = y + height * (0.30 + 0.70 * value);
+                            let column = radius[0] + radius[1] * value;
+                            let material = BlueprintMaterial {
+                                albedo: [
+                                    part.material.albedo[0] * (0.78 + 0.22 * value),
+                                    part.material.albedo[1] * (0.78 + 0.22 * value),
+                                    part.material.albedo[2] * (0.78 + 0.22 * value),
+                                ],
+                                ..part.material
+                            };
+                            let leaf = capsules.len() as u32;
+                            capsules.push(capsule(
+                                [x, y, z],
+                                [x, top, z],
+                                column,
+                                column * 0.7,
+                                material,
+                                0.02,
+                                0.006,
+                            ));
+                            self.insert_capsule_regions(
+                                dims,
+                                &mut complex,
+                                RegionStyle::of(part),
+                                leaf,
+                                [x, y, z],
+                                [x, top, z],
+                            )?;
+                            let crown_radius = crown[0] + crown[1] * value;
+                            let crown_leaf = spheres.len() as u32;
+                            spheres.push(sphere([x, top, z], crown_radius, material)?);
+                            if let Some(cell) = self.cell_of(dims, [x, top, z]) {
+                                insert_free(&mut complex, cell, RegionStyle::of(part), crown_leaf)?;
+                            }
+                        }
+                    }
+                }
                 HolonForm::Capsule {
                     a,
                     b,
@@ -594,8 +701,8 @@ impl HolonBlueprint {
                                 albedo: tint,
                                 roughness: part.material.roughness,
                                 emission: part.material.emission,
-                form: rheo_dzog::material::MaterialForm::default(),
-            },
+                                form: rheo_dzog::material::MaterialForm::default(),
+                            },
                             0.0,
                             0.0,
                         ));
@@ -938,14 +1045,7 @@ impl HolonBlueprint {
             };
             let leaf = spheres.len() as u32;
             spheres.push(sphere(center, clump_radius, clump_material)?);
-            self.insert_sphere_regions(
-                dims,
-                complex,
-                foliage_style,
-                leaf,
-                center,
-                clump_radius,
-            )?;
+            self.insert_sphere_regions(dims, complex, foliage_style, leaf, center, clump_radius)?;
         }
         // Leaves grow along the branch, not only at its end: the crown is a
         // volume, not a handful of baubles on the tips.
@@ -1130,8 +1230,8 @@ impl HolonBlueprint {
                     ],
                     roughness: foliage_material.roughness,
                     emission: foliage_material.emission,
-                form: rheo_dzog::material::MaterialForm::default(),
-            };
+                    form: rheo_dzog::material::MaterialForm::default(),
+                };
                 let leaf = spheres.len() as u32;
                 spheres.push(sphere(center, clump_radius, clump_material)?);
                 self.insert_sphere_regions(
@@ -1407,6 +1507,57 @@ mod tests {
     }
 
     #[test]
+    fn contact_hedge_is_a_field_shell_not_a_box() {
+        let mut blueprint = HolonBlueprint::new([-4.0, -2.0, -4.0], [4.0, 2.0, 4.0], 0.5).unwrap();
+        blueprint.push(HolonPart::new(
+            HolonForm::ContactHedge {
+                min: [-2.5, -2.0],
+                max: [0.0, -0.5],
+                y: -1.0,
+                height: 1.2,
+                cells: [6, 4],
+                seed: 7,
+                radius: [0.20, 0.08],
+                crown: [0.14, 0.08],
+                heat: 0.8,
+            },
+            5,
+            BlueprintMaterial::default(),
+        ));
+        let projection = blueprint.project().unwrap();
+        assert_eq!(projection.stats.panels, 0, "no box panel");
+        assert!(projection.stats.capsules > 0, "{:?}", projection.stats);
+        assert!(projection.stats.spheres > 0, "{:?}", projection.stats);
+        let cell = |point: [f32; 3]| {
+            let support = &projection.support;
+            [
+                ((point[0] - support.origin[0]) / support.cell).floor() as i32,
+                ((point[1] - support.origin[1]) / support.cell).floor() as i32,
+                ((point[2] - support.origin[2]) / support.cell).floor() as i32,
+            ]
+        };
+        eprintln!(
+            "support {:?} {:?} stats {:?}",
+            projection.support.origin, projection.support.dims, projection.stats
+        );
+        for y in [-1.0, -0.75, -0.5, -0.25, 0.0] {
+            eprintln!(
+                "cell {:?} blocked {}",
+                cell([-2.29, y, -1.81]),
+                projection.support.blocked(cell([-2.29, y, -1.81]))
+            );
+        }
+        assert!(
+            projection.support.blocked(cell([-2.29, -0.5, -1.81])),
+            "hedge column must block"
+        );
+        assert!(
+            !projection.support.blocked(cell([1.0, -0.5, 1.0])),
+            "path must stay free"
+        );
+    }
+
+    #[test]
     fn tree_expands_recursively() {
         let mut blueprint = HolonBlueprint::new([-8.0, -1.0, -8.0], [8.0, 14.0, 8.0], 1.0).unwrap();
         blueprint.push(HolonPart::new(
@@ -1423,8 +1574,8 @@ mod tests {
                     albedo: [0.05, 0.16, 0.07],
                     roughness: 0.9,
                     emission: 0.0,
-                form: rheo_dzog::material::MaterialForm::default(),
-            },
+                    form: rheo_dzog::material::MaterialForm::default(),
+                },
                 foliage_material_id: 2,
                 blend: 0.02,
                 relief: 0.008,

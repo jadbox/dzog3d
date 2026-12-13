@@ -37,6 +37,10 @@ pub struct PavilionParams {
     /// for understory. The residual diagnostic leaves them out so its measured
     /// coverage budget is unchanged.
     pub extension_detail: bool,
+    /// Replace one 2.7 m extension hedge run with the contact-field shell.
+    pub contact_hedge: bool,
+    /// Observed hedge p-set heat in [0, 1]; 0 disables the contact shell.
+    pub contact_heat: f32,
 }
 
 impl PavilionParams {
@@ -68,6 +72,8 @@ impl PavilionParams {
             court: [-4.4, -22.4, 4.0, -15.2],
             extension_courts: 0,
             extension_detail: false,
+            contact_hedge: false,
+            contact_heat: 0.0,
         }
     }
 
@@ -81,6 +87,13 @@ impl PavilionParams {
     /// Give the generated courts their tree and grass understory.
     pub fn detailed(mut self, detail: bool) -> Self {
         self.extension_detail = detail;
+        self
+    }
+
+    /// Replace one extension hedge run with the contact-field shell.
+    pub fn with_contact_hedge(mut self, heat: f32) -> Self {
+        self.contact_heat = heat.clamp(0.0, 1.0);
+        self.contact_hedge = self.contact_heat > 0.0;
         self
     }
 }
@@ -203,6 +216,8 @@ fn push_court_extension(
     far_z: f32,
     gate_ahead: bool,
     detail: bool,
+    contact_hedge: bool,
+    contact_heat: f32,
     leaf: BlueprintMaterial,
     wood: BlueprintMaterial,
     pave: BlueprintMaterial,
@@ -213,6 +228,27 @@ fn push_court_extension(
     let hedge_height = params.floor + 1.55;
     let segment = 0.9;
 
+    // One side run is a contact-field shell: relaxed footprint, tapered
+    // columns, crown clumps. The rest of the hedge stays a boxed run until the
+    // form is proven.
+    let contact_end = (far_z + 2.7).min(near_z);
+    if contact_hedge && index == 0 {
+        blueprint.push(inferred(
+            HolonForm::ContactHedge {
+                min: [params.court[0], far_z],
+                max: [params.court[0] + thickness, contact_end],
+                y: params.floor,
+                height: hedge_height - params.floor,
+                cells: [7, 4],
+                seed: 700 + index as u64,
+                radius: [0.18, 0.08],
+                crown: [0.12, 0.08],
+                heat: contact_heat,
+            },
+            5,
+            leaf,
+        ));
+    }
     // Side hedges: clipped volumes with a stepped leaf top, not one extrusion.
     let mut z0 = far_z;
     let mut segment_index = 0u32;
@@ -220,6 +256,9 @@ fn push_court_extension(
         let z1 = (z0 + segment).min(near_z);
         let top = hedge_height + 0.07 * (z0 * 3.1 + index as f32 * 1.7).sin();
         for x in [params.court[0], params.court[2] - thickness] {
+            if contact_hedge && index == 0 && x == params.court[0] && z0 < contact_end {
+                continue;
+            }
             blueprint.push(inferred(
                 HolonForm::Box {
                     min: [x, params.floor, z0],
@@ -1232,6 +1271,8 @@ pub fn pavilion_family_seeded(
             far_z,
             index + 1 < params.extension_courts,
             params.extension_detail,
+            params.contact_hedge,
+            params.contact_heat,
             leaf,
             wood,
             pave,
