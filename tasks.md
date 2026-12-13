@@ -128,15 +128,19 @@ Goal: observed page → no pulse → field-grown world.
 ## Standing gates
 
 - [x] Suites **105 / 328 / 222** + integration. The 1080p deferred timing
-  test is load-sensitive; run the lib suite alone. The demo sweep reruns after
-  the wall/lap pass; frame audit and walk are green.
+  test is load-sensitive; run the lib suite alone.
+- [x] Demo sweep **51/0** after the wall/lap pass (log
+  `/tmp/opencode/demo3d_sweep2.log`). The first run had one transient
+  `--debris` failure; the probe passes alone, and the rerun is 51/0.
 - [x] Sphere GPU record invariant: naga offsets `0,16,32,48,64,80`, span
   **96**; host `sphere_record` packing test; `MAX_SPHERES * 96`. This was the
   named host task Rheo asked for.
-- [ ] After material/form changes: regenerate the eight-pose boundary sheets.
-- [ ] Rheo image review per milestone; open items in
-  `../rheo-lde/feedback.md`, resolved notes in
-  `../rheo-lde/feedback-resolved.md`.
+- [x] Boundary sheets regenerated after the siding/lighting pass:
+  `out/qa_boundary_final.png`, `_control`, `_diff`; difference MAE
+  **69.4..95.1**.
+- [x] M2 Rheo image review: open items in `../rheo-lde/feedback.md`, resolved
+  notes in `../rheo-lde/feedback-resolved.md`. The image path remains advisory;
+  the Sphere layout and write-gate retests are in the resolved file.
 
 ## Do not
 
