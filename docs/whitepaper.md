@@ -5183,3 +5183,12 @@ Both existing passes colour or warp the mesh; neither replaces the visibility
 hit. The missing law is a per-pixel depth-field intersection pass in
 `RoomRenderer` writing hit/depth/provenance before shading. `out/1140` remains
 the clean cut; P5 retell pending.
+
+**P5 retell fails on 1140 (2026-12-13).** At the 10 s cut the viewer sees the
+film become a low-grade representation with only small similarities to the
+source; the inferred loggia is not the same place. 1140 is not public. The
+failure is the inferred extension, not the cut: another edit variant, the
+depth-field pass, or temporal filtering cannot make a generic loggia into the
+film's pavilion. The next block is the inferred world's observed
+geometry/materials — heavy logs, glazing, lake, benches, signage — grown from
+the observed p-sets. Water and the one-support seam follow that.

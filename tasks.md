@@ -305,9 +305,11 @@ film frame (Thoreau sign, heavy logs, bench, path), not a reconstruction.
   in y and turns 7°, and the off-path projection smears. `out/1140_source_inferred.mp4`
   removes both: source film 0–10 s + inferred extension 12 s, 720p, 22 s,
   labels only. The observed field remains a QA still, not a moving cut segment.
-- [ ] **P5 retell on 1140.** 720p is the presentation format (user directive);
-  do not produce 1080p video work. The inferred half is expected to fail the
-  realism bar.
+- [ ] **P5 retell on 1140 — FAILED.** At the 10 s cut the viewer sees the film
+  become a low-grade representation with only small similarities to the source;
+  it is not the same place. 1140 is not public. Stop cut variants. The next
+  block is the inferred extension itself: observed pavilion geometry/materials
+  (heavy logs, glazing, lake, benches, signage), not another generic loggia.
 
 ## Standing gates
 
