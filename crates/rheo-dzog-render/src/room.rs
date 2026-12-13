@@ -184,6 +184,10 @@ pub struct WitnessSlot {
     pub src_size: [f32; 2],
 }
 pub const MAX_OBSERVED_NODES: usize = 2_097_152;
+/// Witness slot budget: the nearest views' radiance is blended, so a view
+/// entering or leaving the set must carry a negligible weight. The old 3
+/// slots truncated at 0.5 m (10% weight) and popped at every Voronoi midpoint.
+pub const MAX_WITNESS_SLOTS: usize = 8;
 /// A dynamic section refits a fixed range at the top of the observed buffers.
 /// The section's page root is a shallow median-split tree over that range; the
 /// range never moves and the static generation is untouched.
@@ -4629,6 +4633,10 @@ pub struct RoomRenderer {
     base_only: bool,
     trace_only: bool,
     deferred: bool,
+    /// The measured depth field is the primary visibility surface (see
+    /// `set_observed_depth`). While armed, the fused density carrier does not
+    /// composite over the traced image.
+    observed_depth: bool,
     bind_group: wgpu::BindGroup,
     extra_bind: wgpu::BindGroup,
     /// Field-native density carrier: march pipeline + grid buffers +
@@ -5623,10 +5631,13 @@ impl RoomRenderer {
                 ),
                 // Witness-warp appearance for the mesh carrier (room.wgsl
                 // `witness_color`): colour/depth view arrays + slot params.
+                // The colour array is sampled (bilinear) by the observed-depth
+                // primary pass, so its sample type is filterable; the depth
+                // array stays unfilterable (R32Float, loaded only).
                 entry(
                     60,
                     wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
                         view_dimension: wgpu::TextureViewDimension::D2Array,
                         multisampled: false,
                     },
@@ -8047,7 +8058,7 @@ impl RoomRenderer {
         });
         let wit_params = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dzog witness params"),
-            size: 272,
+            size: 672,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -8985,6 +8996,7 @@ impl RoomRenderer {
             // The product path: a visibility prepass plus G-buffer cells carried
             // by four colour attachments and admitted by the hardware Equal test.
             deferred: true,
+            observed_depth: false,
             bind_group,
             extra_bind,
             density_march: None,
@@ -9747,15 +9759,21 @@ impl RoomRenderer {
     /// (world units per evidence metre). Empty slice disables the warp
     /// colour; `radiance` still declares the carrier's hits as observed
     /// radiance so the field never re-lights the footage.
+    ///
+    /// `surface_slack` is the fused surface's own quantisation (metres): the
+    /// observed depth-field crossing replaces a mesh hit within it. `depth`
+    /// arms the per-pixel depth-field visibility pass in `trace_product`.
     pub fn set_witness_slots(
         &self,
         queue: &wgpu::Queue,
         slots: &[WitnessSlot],
         gauge: f32,
         radiance: bool,
+        surface_slack: f32,
+        depth: bool,
     ) {
-        let mut words = [0.0f32; 68];
-        for (s, slot) in slots.iter().take(3).enumerate() {
+        let mut words = [0.0f32; 168];
+        for (s, slot) in slots.iter().take(MAX_WITNESS_SLOTS).enumerate() {
             let b = s * 20;
             words[b] = slot.position[0];
             words[b + 1] = slot.position[1];
@@ -9778,13 +9796,18 @@ impl RoomRenderer {
             words[b + 18] = WITNESS_DEPTH_W as f32;
             words[b + 19] = WITNESS_DEPTH_H as f32;
         }
-        words[60] = slots.len().min(3) as f32;
-        words[61] = gauge;
-        words[62] = if radiance { 1.0 } else { 0.0 };
-        words[63] = if std::env::var_os("RHEO_PROVENANCE_VIEW").is_some() { 1.0 } else { 0.0 };
+        let base = MAX_WITNESS_SLOTS * 20;
+        words[base] = slots.len().min(MAX_WITNESS_SLOTS) as f32;
+        words[base + 1] = gauge;
+        words[base + 2] = if radiance { 1.0 } else { 0.0 };
+        words[base + 3] = if std::env::var_os("RHEO_PROVENANCE_VIEW").is_some() { 1.0 } else { 0.0 };
         // Intervention: observed radiance is the base, introduced lights are
         // the field term (see room.wgsl `shade`).
-        words[64] = if std::env::var_os("RHEO_INTERVENE").is_some() { 1.0 } else { 0.0 };
+        words[base + 4] = if std::env::var_os("RHEO_INTERVENE").is_some() { 1.0 } else { 0.0 };
+        words[base + 5] = surface_slack.max(0.0);
+        // The observed-depth pass is a renderer law, armed by the caller:
+        // w = 1 disables it (A/B against the CPU projector).
+        words[base + 7] = if depth { 0.0 } else { 1.0 };
         queue.write_buffer(&self.wit_params, 0, bytemuck::cast_slice(&words));
     }
 
@@ -13093,6 +13116,13 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
         self.trace_only = trace_only;
     }
 
+    /// Arm the measured depth field as the primary visibility surface. The
+    /// renderer's density composite yields to it; the fused mesh/field stays
+    /// the fallback where no view's depth crosses the ray.
+    pub fn set_observed_depth(&mut self, enabled: bool) {
+        self.observed_depth = enabled;
+    }
+
     /// Use the G-buffer raster + deferred `shade_hit` path. The product path
     /// stays merged until the deferred image and p95 are verified.
     ///
@@ -16080,8 +16110,10 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
         }
         // Density composite: blend the march texture over the finished
         // primary render into the caller's view (last writer wins, so
-        // carrier pixels are not re-filtered by post passes).
-        if self.density_cells.is_some() {
+        // carrier pixels are not re-filtered by post passes). When the
+        // measured depth field is the primary surface, the coarse carrier
+        // may not paint over it: a measured projection outranks a fused one.
+        if self.density_cells.is_some() && !self.observed_depth {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("dzog room density composite"),
                 multiview_mask: None,

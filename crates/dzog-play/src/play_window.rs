@@ -1200,7 +1200,8 @@ impl WindowState {
         if self.witness_mesh {
             let slots = crate::play::witness_slots(&self.observed.views, self.scene.camera.position);
             let gauge = self.frame_scale.unwrap_or(1.0);
-            self.renderer.set_witness_slots(&self.queue, &slots, gauge, true);
+            self.renderer
+                .set_witness_slots(&self.queue, &slots, gauge, true, 0.0, false);
         }
         self.renderer
             .update_with_frame(&self.queue, &self.scene, &level_frame.field)?;

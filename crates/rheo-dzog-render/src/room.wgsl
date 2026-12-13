@@ -478,10 +478,10 @@ struct HolonPlaneGpu {
 /// from the BVH hit is projected into the nearest recorded views; the
 /// first whose measured depth agrees supplies the colour. Baked per-tri
 /// albedo is the fallback (labelled inference stays a fallback, never a
-/// per-frame lottery). Slots: 15 vec4 (5 per view) + control
-/// (count, gauge world/metre, enabled, pad).
+/// per-frame lottery). Slots: 40 vec4 (5 per view, 8 views) + control +
+/// control2 (intervention, surface slack, pad, disabled).
 struct WitParams {
-    slots: array<vec4<f32>, 15>,
+    slots: array<vec4<f32>, 40>,
     control: vec4<f32>,
     // x = intervention: the observed base is radiance, and lights introduced
     // after observation are the field's contribution on top of it.
@@ -502,7 +502,7 @@ fn prov_tint(c: vec3<f32>, tint: vec3<f32>) -> vec3<f32> {
 }
 
 fn witness_color(p: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
-    let count = u32(wit.control.x);
+    let count = min(u32(wit.control.x), 3u);
     let gauge = wit.control.y;
     let prov = wit.control.w > 0.5;
     var in_frame = false;
@@ -2574,6 +2574,276 @@ fn trace_primary(ro: vec3<f32>, rd: vec3<f32>) -> Hit {
 
 fn trace(ro: vec3<f32>, rd: vec3<f32>) -> Hit {
     return trace_mode(ro, rd, false);
+}
+
+/// Bilinear measured depth at a view uv (metres; 0 = no measurement). A hole
+/// is not a surface: invalid taps drop their weight instead of pulling the
+/// range toward zero.
+fn depth_surface_sample(
+    slot: u32,
+    uv: vec2<f32>,
+    src: vec2<f32>,
+    depth_size: vec2<f32>,
+) -> f32 {
+    let px = uv / src * depth_size - vec2<f32>(0.5);
+    let cell = floor(px);
+    let f = px - cell;
+    let base = vec2<i32>(cell);
+    let limit = vec2<i32>(depth_size) - vec2<i32>(1);
+    var sum = 0.0;
+    var weight = 0.0;
+    for (var j = 0; j < 2; j++) {
+        for (var i = 0; i < 2; i++) {
+            let c = clamp(base + vec2<i32>(i, j), vec2<i32>(0), limit);
+            let v = textureLoad(wit_depth, c, i32(slot), 0).x;
+            if (v > 0.05 && v < 1.0e5) {
+                let w = select(1.0 - f.x, f.x, i == 1) * select(1.0 - f.y, f.y, j == 1);
+                sum += v * w;
+                weight += w;
+            }
+        }
+    }
+    return select(0.0, sum / weight, weight > 0.0);
+}
+
+/// The observed depth-field crossing along a ray: the first parameter where
+/// the ray passes from in front of a recorded view's measured range to behind
+/// it. That transition is a visibility claim the range image makes; the
+/// crossing is the surface. Returns 0 when no view's depth stops the ray.
+fn observed_depth_crossing(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> f32 {
+    // Geometry uses the nearest four slots with a compact-support weight whose
+    // radius is the *fifth* slot's distance (unstructured-lumigraph law). The
+    // fourth view therefore enters and leaves at exactly zero weight, so no
+    // slot swap can step the surface; on a 1D path the four nearest sit
+    // strictly inside that radius at every midpoint.
+    let count = min(u32(wit.control.x), 4u);
+    let gauge = wit.control.y;
+    var ts = array<f32, 4>(1.0e9, 1.0e9, 1.0e9, 1.0e9);
+    for (var s = 0u; s < 4u; s++) {
+        if (s >= count) {
+            break;
+        }
+        let b = s * 5u;
+        let pos = wit.slots[b].xyz;
+        let layer = u32(wit.slots[b].w);
+        let right = wit.slots[b + 1u].xyz;
+        let focal = wit.slots[b + 1u].w;
+        let up = wit.slots[b + 2u].xyz;
+        let cx = wit.slots[b + 2u].w;
+        let fwd = wit.slots[b + 3u].xyz;
+        let cy = wit.slots[b + 3u].w;
+        let src = wit.slots[b + 4u].xy;
+        let depth_size = wit.slots[b + 4u].zw;
+        let align = max(abs(dot(rd, fwd)), 0.18);
+        // Start inside the room, not at the eye: a camera at an observed pose
+        // must not read its own near plane as a surface.
+        var t = 0.25;
+        var prev_t = t;
+        var prev_sep = 1.0;
+        var have_prev = false;
+        for (var i = 0u; i < 40u; i++) {
+            let p = ro + rd * t;
+            let off = p - pos;
+            let zc = dot(off, fwd);
+            var next = t + 0.16 * t + 0.12;
+            var sep = 1.0;
+            var valid = false;
+            if (zc > 0.05) {
+                let u = cx + focal * dot(off, right) / zc;
+                let v = cy - focal * dot(off, up) / zc;
+                if (u >= 1.0 && v >= 1.0 && u < src.x - 2.0 && v < src.y - 2.0) {
+                    let d = depth_surface_sample(layer, vec2<f32>(u, v), src, depth_size);
+                    if (d > 0.0) {
+                        sep = zc - d * gauge;
+                        valid = true;
+                    }
+                }
+            }
+            if (!valid) {
+                have_prev = false;
+            } else {
+                if (have_prev && prev_sep < 0.0 && sep >= 0.0) {
+                    var lo = prev_t;
+                    var hi = t;
+                    for (var k = 0u; k < 10u; k++) {
+                        let mid = 0.5 * (lo + hi);
+                        let mp = ro + rd * mid;
+                        let mo = mp - pos;
+                        let mz = dot(mo, fwd);
+                        var ms = 1.0;
+                        if (mz > 0.05) {
+                            let mu = cx + focal * dot(mo, right) / mz;
+                            let mv = cy - focal * dot(mo, up) / mz;
+                            if (mu >= 1.0 && mv >= 1.0
+                                && mu < src.x - 2.0 && mv < src.y - 2.0) {
+                                let md = depth_surface_sample(
+                                    layer,
+                                    vec2<f32>(mu, mv),
+                                    src,
+                                    depth_size,
+                                );
+                                if (md > 0.0) {
+                                    ms = mz - md * gauge;
+                                }
+                            }
+                        }
+                        if (ms < 0.0) {
+                            lo = mid;
+                        } else {
+                            hi = mid;
+                        }
+                    }
+                    ts[s] = 0.5 * (lo + hi);
+                    break;
+                }
+                // In front of the measurement: the axis distance to it is the
+                // step that lands on the surface, so a plane converges in one.
+                if (sep < 0.0) {
+                    next = t + clamp(-sep / align, 0.04, 1.0 + 0.15 * t);
+                }
+                prev_sep = sep;
+                have_prev = true;
+            }
+            if (next >= tmax) {
+                break;
+            }
+            prev_t = t;
+            t = next;
+        }
+    }
+    // The crossing is the views' weighted mean. The weight is the
+    // unstructured-lumigraph compact support against the fifth slot's radius:
+    // a view at the support edge contributes exactly zero, so the mean is
+    // continuous across every slot swap (measured: the 8.6 midpoint spike of
+    // the hard nearest pick).
+    let tau = select(
+        0.5,
+        length(wit.slots[5u * 5u].xyz - ro),
+        wit.control.x > 4.5,
+    );
+    var sum = 0.0;
+    var weight = 0.0;
+    for (var s = 0u; s < count; s++) {
+        if (ts[s] >= 1.0e8) {
+            continue;
+        }
+        let d = length(wit.slots[s * 5u].xyz - ro);
+        let w = max(0.0, 1.0 - d / max(tau, 1.0e-3));
+        sum += ts[s] * w * w;
+        weight += w * w;
+    }
+    return select(0.0, sum / weight, weight > 0.0);
+}
+
+/// The product's primary hit. The fused mesh/field answers the ray; where a
+/// recorded view's measured depth crosses it (within the support's own
+/// quantisation) that crossing is the surface instead. The crossing carries
+/// its own texel as radiance and the observed-radiance sentinel as page, so
+/// shading passes it through unchanged. `wit.control2.y` is the mesh/fragment
+/// quantisation: a crossing farther than it behind the mesh is a different,
+/// nearer surface (a thin occluder the march stepped past) and does not win.
+fn observed_depth_hit(ro: vec3<f32>, rd: vec3<f32>, mesh: Hit) -> Hit {
+    var hit = empty_hit(1.0e4);
+    let slack = wit.control2.y;
+    let limit = select(1.0e4, mesh.t + slack, mesh.valid);
+    let t = observed_depth_crossing(ro, rd, limit);
+    if (!(t > 0.0) || t >= limit) {
+        return hit;
+    }
+    let p = ro + rd * t;
+    // Radiance from the views that measured this crossing point. A hard
+    // nearest-view pick pops when the camera crosses a view's Voronoi
+    // boundary (measured: twitch 15.6 at the 0002/0003 midpoint); the weights
+    // are continuous in the camera's distance to each view, so the radiance
+    // is too. Agreement fades a view out smoothly at its tolerance edge.
+    var colour = vec3<f32>(0.0);
+    var total = 0.0;
+    // Radiance uses the same compact support, wider: seven views inside the
+    // eighth slot's radius. A view entering/leaving the pool is at the radius,
+    // where its weight is exactly zero; no truncation step reaches a pixel.
+    let count = min(u32(wit.control.x), 7u);
+    let tau_rad = select(
+        0.75,
+        length(wit.slots[7u * 5u].xyz - ro),
+        wit.control.x > 7.5,
+    );
+    for (var s = 0u; s < 7u; s++) {
+        if (s >= count) {
+            break;
+        }
+        let b = s * 5u;
+        let pos = wit.slots[b].xyz;
+        let right = wit.slots[b + 1u].xyz;
+        let focal = wit.slots[b + 1u].w;
+        let up = wit.slots[b + 2u].xyz;
+        let cx = wit.slots[b + 2u].w;
+        let fwd = wit.slots[b + 3u].xyz;
+        let cy = wit.slots[b + 3u].w;
+        let src = wit.slots[b + 4u].xy;
+        let depth_size = wit.slots[b + 4u].zw;
+        let off = p - pos;
+        let zc = dot(off, fwd);
+        if (zc <= 0.05) {
+            continue;
+        }
+        let u = cx + focal * dot(off, right) / zc;
+        let v = cy - focal * dot(off, up) / zc;
+        if (u < 0.0 || v < 0.0 || u >= src.x || v >= src.y) {
+            continue;
+        }
+        let d = depth_surface_sample(
+            u32(wit.slots[b].w),
+            vec2<f32>(u, v),
+            src,
+            depth_size,
+        );
+        if (d <= 0.0) {
+            continue;
+        }
+        // A view that agrees with the crossing at this point saw the same
+        // surface; it is a second measurement of the same radiance. The
+        // agreement is a soft confidence, not a cutoff: a hard edge in the
+        // weights is a pop when a view crosses it.
+        let agree = abs(zc - d * wit.control.y) / (0.05 + 0.02 * zc);
+        let eye = pos - ro;
+        let slot = max(0.0, 1.0 - length(eye) / max(tau_rad, 1.0e-3));
+        let weight = slot * slot * exp(-agree * agree);
+        colour += textureSampleLevel(
+            wit_color,
+            samp,
+            vec2<f32>(u, v) / src,
+            i32(wit.slots[b].w),
+            0.0,
+        ).rgb * weight;
+        total += weight;
+    }
+    if (total <= 0.0) {
+        return hit;
+    }
+    colour = colour / total;
+    hit.valid = true;
+    hit.t = t;
+    hit.p = p;
+    // The radiance already carries the light it saw; the face is the
+    // measurement's, not a shading normal.
+    hit.n = -rd;
+    hit.kind = 9u;
+    hit.color = colour;
+    hit.page = 0xFFFFFFFEu;
+    return hit;
+}
+
+/// The forward product's trace: the mesh/field surface, replaced by the
+/// observed depth-field crossing where the footage can speak for the pixel.
+fn trace_product(ro: vec3<f32>, rd: vec3<f32>) -> Hit {
+    var hit = trace(ro, rd);
+    if (wit.control.z > 0.5 && wit.control2.w < 0.5 && wit.control.x > 0.5) {
+        let measured = observed_depth_hit(ro, rd, hit);
+        if (measured.valid) {
+            hit = measured;
+        }
+    }
+    return hit;
 }
 
 fn sphere_radius(p: vec3<f32>, sphere: Sphere) -> f32 {
@@ -6250,7 +6520,7 @@ fn fs(@builtin(position) frag: vec4<f32>) -> FsOut {
     );
     let dir = cam_ray_dir(ndc);
     let ro = camera.position_time.xyz;
-    var hit = trace(ro, dir);
+    var hit = trace_product(ro, dir);
     return shade_hit(ro, dir, hit);
 }
 
@@ -6263,7 +6533,7 @@ fn fs_base(@builtin(position) frag: vec4<f32>) -> FsOut {
     );
     let dir = cam_ray_dir(ndc);
     let ro = camera.position_time.xyz;
-    var hit = trace(ro, dir);
+    var hit = trace_product(ro, dir);
 
     var glass_valid = false;
     var glass_color = vec3<f32>(0.0);
@@ -6754,6 +7024,14 @@ fn primary_ray(frag: vec4<f32>) -> PrimaryRay {
     }
     if (!hit.valid) {
         hit = trace_primary(ro, dir);
+    }
+    // The measured depth field is the primary surface where it can speak:
+    // one law for the merged and the deferred product paths.
+    if (wit.control.z > 0.5 && wit.control2.w < 0.5 && wit.control.x > 0.5) {
+        let measured = observed_depth_hit(ro, dir, hit);
+        if (measured.valid) {
+            hit = measured;
+        }
     }
     return PrimaryRay(ro, dir, hit);
 }

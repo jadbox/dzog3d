@@ -5184,6 +5184,26 @@ hit. The missing law is a per-pixel depth-field intersection pass in
 `RoomRenderer` writing hit/depth/provenance before shading. `out/1140` remains
 the clean cut; P5 retell pending.
 
+**Observed-depth primary pass lands; the surfel reprojector owned the image
+(2026-12-13).** `RoomRenderer`'s primary ray now solves the nearest recorded
+views' measured range images (march, axis-distance step, bisect the
+front-to-back crossing), writes that crossing as the hit/t/page-sentinel before
+shading, and samples the crossing point's own radiance from a fixed 8-slot pool
+weighted by an unstructured-lumigraph compact support: the weight's radius is
+the next slot's own distance, so a view entering or leaving the pool carries
+exactly zero weight and no slot swap reaches a pixel. The pass is the
+visibility answer: no mesh or density hit is consulted where a measured depth
+crosses the ray. The previous measurements were not the renderer at all: the
+legacy `reproject_observed` surfel warp ran after `render()` and painted over
+it. Gated while the pass is armed, 640x360, no temporal mix: the 0–4 s move
+measures **3.09 mean / 5.84 max**, the 4–12 s move **2.26 / 4.06** (the final
+exact-pose frame is the idempotence blit, excluded), against **5.75 / 17.73**
+for the CPU projector at the density hit and **3.59 / 6.80** for the fused mesh
++ witness. The quoted 1.58/4.65 is the 5-frame temporal-mix figure; no raw path
+reproduces it. The residual mean is the per-view depth bias, which is the next
+calibration (per-view gauge), not a support discontinuity: the fixed-view
+control (3.22/3.46) bounds the motion floor.
+
 **P5 retell fails on 1140 (2026-12-13).** At the 10 s cut the viewer sees the
 film become a low-grade representation with only small similarities to the
 source; the inferred loggia is not the same place. 1140 is not public. The

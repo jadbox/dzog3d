@@ -8403,7 +8403,7 @@ pub fn witness_slots(
         layer += 1;
     }
     ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
-    ranked.truncate(3);
+    ranked.truncate(rheo_dzog_render::room::MAX_WITNESS_SLOTS);
     ranked
         .iter()
         .map(|&(_, index, layer)| {
@@ -9228,19 +9228,31 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         env_dims("RHEO_DIMS_local", LOCAL_DIMS),
     )?;
     renderer.set_gi_period(gi_period);
-    // Witness-warp appearance on the mesh carrier: upload once; slots are
-    // re-selected per frame below. Gated to the mesh carrier so authored
-    // scenes and the density path render bit-identically.
-    let witness_warp = mesh_geometry.is_some()
-        && std::env::var_os("RHEO_NO_WITNESS_WARP").is_none();
+    // Witness-warp appearance: a view that carries a measured depth field is
+    // a witness, whether or not a fused mesh travelled with it. The observed
+    // depth-field pass is the primary surface; the mesh is its fallback.
+    let has_depth_views = observed_field
+        .views
+        .iter()
+        .any(|v| v.depth_width > 0 && v.depth.len() == v.depth_width * v.depth_height);
+    let witness_warp = has_depth_views && std::env::var_os("RHEO_NO_WITNESS_WARP").is_none();
+    // The per-pixel observed-depth visibility pass. A/B control only:
+    // RHEO_NO_OBSERVED_DEPTH restores the CPU projector's mesh-hit appearance.
+    let observed_depth_pass =
+        witness_warp && std::env::var_os("RHEO_NO_OBSERVED_DEPTH").is_none();
     // A video-derived world is display-referred: its radiance already holds
     // the exposure and grade it was captured with. Present it as-is.
-    if mesh_geometry.is_some() {
+    if !observed_field.views.is_empty() {
         renderer.set_display_identity(true);
     }
     if witness_warp {
         upload_witness_views(&mut renderer, &queue, &observed_field.views);
     }
+    renderer.set_observed_depth(observed_depth_pass);
+    // The fused surface's own quantisation, read from the support the bundle
+    // carries: a depth crossing within two cells of the mesh is the same
+    // surface, so the crossing (not the quantised mesh) is the hit.
+    let support_slack = density_grid.as_ref().map(|grid| grid.3 * 2.0).unwrap_or(0.2);
     if let Some((cells, lo, dims, voxel, gain)) = density_grid {
         if !scene_base {
             renderer.set_density_grid(&device, &queue, cells, lo, dims, voxel, gain);
@@ -10105,7 +10117,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         // observed mesh/field/density are disabled. Removing `observed`
         // removes the fitted pavilion itself (the room shell remains).
         scene.observed = Some(observed);
-        if mesh_geometry.is_some() {
+        if witness_warp || mesh_geometry.is_some() {
             // The carrier is always radiance; the warp only adds per-pixel
             // witness selection on top (RHEO_NO_WITNESS_WARP empties slots).
             let slots = if witness_warp {
@@ -10114,7 +10126,14 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 Vec::new()
             };
             let gauge = bundle_frame_scale(&options.bundle).unwrap_or(1.0);
-            renderer.set_witness_slots(&queue, &slots, gauge, true);
+            renderer.set_witness_slots(
+                &queue,
+                &slots,
+                gauge,
+                true,
+                support_slack,
+                observed_depth_pass,
+            );
         }
         scene.field_charts = complex.field_charts.clone();
         scene.panels.clear();
@@ -10356,7 +10375,11 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         // against 3.0 for this law (out/979), and six field ablations left
         // 43.90 unchanged, so the gap was the surface's quantization, not a
         // pass. RHEO_NO_DENSE_APPEARANCE restores the mesh shading for A/B.
+        // When the renderer's own observed-depth pass is armed, it already
+        // found the depth-field crossing and its measured radiance: this
+        // projector is the older replacement and must not paint over it.
         let (dense_hits, hit_ids) = if base_scene
+            || observed_depth_pass
             || std::env::var_os("RHEO_NO_DENSE_APPEARANCE").is_some()
         {
             (None, None)
@@ -10371,7 +10394,10 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             (None, None)
         };
         let hits_from_mesh = !renderer.density_active() && mesh_geometry.is_some();
-        if !observed_views.is_empty() && std::env::var("RHEO_WARP_SPLAT").is_err() {
+        if !observed_depth_pass
+            && !observed_views.is_empty()
+            && std::env::var("RHEO_WARP_SPLAT").is_err()
+        {
             if let Some((hit_w, hit_h, raw_hits)) = dense_hits {
                 let centre = (ssaa / 2) as usize;
                 let cam = &scene.camera;
@@ -10650,6 +10676,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             && !base_scene
             && !observed_views.is_empty()
             && !field_textured
+            && !observed_depth_pass
             && std::env::var_os("RHEO_NO_REPROJECT").is_none()
         {
             reproject_observed(

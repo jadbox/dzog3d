@@ -293,6 +293,22 @@ film frame (Thoreau sign, heavy logs, bench, path), not a reconstruction.
   mesh; none replaces the visibility hit. The missing law is a per-pixel
   depth-field intersection in `RoomRenderer` that writes hit/depth/provenance
   before shading. That is a renderer feature, not an env flag.
+- [x] **Observed-depth primary pass — the reprojector was the surface.** The
+  legacy `reproject_observed` surfel warp ran after the renderer and painted
+  over every pixel; all earlier "witness" measurements were that CPU warp
+  (5.75/17.73), not the witness pass. `RoomRenderer` now traces the nearest
+  views' measured range images on the primary ray (`observed_depth_hit`),
+  writes the crossing as hit/t/page-sentinel before shading, and the player
+  gates the CPU projector and the surfel warp while it is armed. A fixed
+  8-slot radiance pool with Gaussian weights in the capture's own view spacing
+  replaces the nearest-set pick (unstructured-lumigraph weight: compact support
+  at the next slot's radius, so a view enters at exactly zero weight).
+  640x360, no temporal mix: 0–4 s **3.09/5.84**; 4–12 s **2.26/4.06** (the
+  final exact-pose frame is the idempotence blit, excluded); fused mesh +
+  witness (reprojector off) 3.59/6.80; CPU projector at the density hit
+  **5.75/17.73**. The 4–12 s max beats the quoted 4.65; the 1.58 mean is the
+  5-frame-mixed figure and no raw path reproduces it. Residual mean is the
+  per-view depth bias (the fixed-view control is 3.22/3.46).
 - [x] **Dedicated Q2 water level — render timeout fixed.** The dense
   `RoomRenderer::new` hung >5 min at 18 GB RSS; the product `new_sparse`
   renders the level in **368 ms** with a **66.5 ms** 720p frame. The lake
