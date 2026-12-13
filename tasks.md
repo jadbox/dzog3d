@@ -313,6 +313,12 @@ film frame (Thoreau sign, heavy logs, bench, path), not a reconstruction.
   outdoor tables, wide glazed lodge, bare trees and autumn hills. The next
   block is that terrace/lodge geometry and its observed materials, not another
   loggia or cut variant.
+- [ ] **Terrace prototype — inside the loggia, insufficient.** Added grass bank,
+  stone wall, tables, continuous glazing, bare trees and autumn far-bank bands
+  to the scene record. The canopy corridor still dominates; the film's terrace
+  is open sky with the lodge roof to the right. Next: an open terrace bay
+  beyond the canopy (wide paving, lodge right, lake left), not more props inside
+  the loggia. Rheo image/video are both down (mmproj missing).
 
 ## Standing gates
 
