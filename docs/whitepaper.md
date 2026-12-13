@@ -5157,3 +5157,12 @@ surface is the window's GPU witness pass (`play_window`), which solves the
 output ray against the view depth; it must be ported to the headless record.
 Temporal mixes are a stopgap. `out/1140_source_inferred.mp4` removes the image
 insert and the moving-field segment until that port lands.
+
+**Headless witness port is not a projector skip (2026-12-13).** The headless
+player uploads witness views, then `project_field_observed` overwrites the
+render with mesh/density-hit radiance. Skipping that projector
+(`RHEO_NO_DENSE_APPEARANCE=1`) measured **max 15.65, mean 5.35** over the 4–12 s
+window, worse than the projected 4.65/1.58: the window's GPU witness depth pass
+is not invoked by the headless render. The port is an explicit witness
+render-pass call in `play.rs`, not a flag skip. `out/1140_source_inferred.mp4`
+remains the clean cut without the moving-field segment.
