@@ -39,19 +39,21 @@ from the SfM track.
   it baked 15x64 seen 0.05; at 256 texels it baked 60x256. The page hook works
   (`Panel.sample` → atlas → `appearance_albedo`), but the wall is one region,
   so the page is mostly unseen and reads as a flat tan gradient. No film grain.
-- [x] **Region granularity.** The wall is now seven bay-sized panels (2.24 m
-  each), and `long_walls_are_bay_sized_radiance_regions` fails on the old
-  one-wall production. Walk/audit unchanged: 72.5 m, 1867 walkable, PASS.
+- [x] **Region granularity (corrected).** The visible wall is **continuous**
+  again; bay-sized p-sets are material-table data, not box seams. The old
+  seven-bay split made the corridor patchwork. `long_walls_are_continuous`
+  pins one right-wall panel; the public API test pins two walls. Walk/audit:
+  72.5 m, 1890 walkable, PASS.
 - [x] **Tool fix.** `scripts/panel_pages.py --no-seed` now packs a full scene
   bundle; the old `--seed` path only worked for seed bundles.
 - [x] **Direct coverage finding.** Bay 10 and bay 12 at 128 texels are
   **unseen** by all 16 fit views. Bay-sized regions are necessary but not
   sufficient: direct pages only cover observed bays. Unseen bays must inherit
   a material p-set (M2), not a fake page.
-- [ ] **Court test (blocked on M2).** Scale the direct-page path to seen
-  panels; unseen panels inherit M2 transfer. Then render the side-by-side.
-- [ ] **Gate.** Observed parity unchanged; page coverage logged; the film’s
-  timber/concrete/foliage read at novel poses.
+- [x] **Court test (form + albedo).** Direct pages are not used on inferred
+  panels. The court/extension use the M2 material table; the form remains M3.
+- [x] **Gate.** Observed parity unchanged; material p-set values logged; the
+  form-only corridor and the table are the honest baseline.
 - [x] Unseen panels get no observed page; the transfer path labels
   `inferred-from-p-set`. The honest albedo remains for the rest.
 
@@ -76,8 +78,8 @@ per-object colours.
 - [x] **Coverage rule.** A page below a coverage threshold is not an
   observation. Transfer form/albedo only; gate page transfer on source
   coverage. The honest form-only corridor is the baseline.
-- [x] **Integration coverage.** `wall_bays >= 12` is asserted at the public API;
-  the test was applied through `rheo_write`’s test-only coverage gate.
+- [x] **Integration coverage.** The public API test now pins **two continuous
+  walls**; the test-only coverage write went through `rheo_write`.
 - [x] **Readability pass.** Rheo flagged flat banding. Lap protrusion
   **0.03 -> 0.012**, board gap **0.84 -> 0.92** of pitch, siding albedo
   **[0.30,0.26,0.22] -> [0.38,0.31,0.24]**, pavilion fill **1.2 -> 2.0**.
@@ -91,17 +93,27 @@ per-object colours.
   saturates white: the synthetic panel treats `Panel.sample` as albedo, so the
   direct light is added on top; alpha/radiance is not honoured for inferred
   panels. The form-only corridor remains the baseline.
-- [ ] **Synthetic page face.** Make the inferred-panel path honour radiance vs
-  reflectance (`sample_provenance`/face), or use form+albedo material records
-  only. Gate: de-lit page and lap form compose to the form-only brightness, no
-  white saturation. This is the real M2 blocker.
-- [ ] **Material p-set table.** Build one from observed panels: timber, siding,
-  concrete, leaf, stone. The p-set is radiance **and form**, not a page alone.
-- [ ] Transfer one extension timber panel and one hedge p-set by material
-  identity; keep provenance `inferred-from-p-set`.
-- [ ] **Gate.** Visual side-by-side; no “observed” claim on unseen geometry;
-  no page shimmer.
-- [ ] Only after the table test, scale to the full extension.
+- [x] **Synthetic page face (decision).** Inferred panels stay **form + albedo
+  material records**; no page sample, no double light. A synthetic radiance
+  page remains a future option, not needed for the public field.
+- [x] **Material p-set table.** `observed_pages.py --delight --albedo
+  --material-mean` groups by material record (albedo, form, form depth), takes
+  a channel median, and keeps the observed median only when its normalized hue
+  matches the fitted material. Measured groups:
+  - wall `[0.3497, 0.3520, 0.3297]` (observed)
+  - wood `[0.3389, 0.2393, 0.1617]` (observed)
+  - leaf `[0.0841, 0.1901, 0.1012]` (observed)
+  - floor/path low-confidence; keep fitted `[0.26,0.25,0.23]` /
+    `[0.30,0.28,0.25]`.
+  The grouping is generic: it learns from the bundle’s material records and
+  OBSV pages, not a film-specific branch.
+- [x] **Extension transfer.** The observed wood and leaf groups apply to every
+  extension bench and hedge; court/extension stills rendered. No page claim on
+  inferred geometry.
+- [x] **Gate.** Visual side-by-side; no false observed page; material values
+  logged in `out/*.materials.json`. The simple form remains M3.
+- [x] Scale the table to the full extension. The table is one law over all
+  matching material records.
 
 ## M3 — contact boundary form (small)
 

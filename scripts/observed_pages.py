@@ -43,6 +43,10 @@ if "--panels" in sys.argv:
     only = {int(v) for v in sys.argv[sys.argv.index("--panels") + 1].split(",")}
 transfer_source = arg("--transfer", int)
 delight = "--delight" in sys.argv
+albedo_out = "--albedo" in sys.argv
+material_mean = "--material-mean" in sys.argv
+if albedo_out and not delight:
+    raise SystemExit("--albedo needs --delight (observed radiance is not reflectance)")
 
 work = Path("/tmp/opencode/observed_pages_work")
 if work.exists():
@@ -190,6 +194,22 @@ def panel_mean(entry):
         return None
     return np.clip(observed, 0.0, 1.0)
 
+def material_key(entry):
+    albedo = tuple(round(float(v), 3) for v in entry.get("albedo", [0.0, 0.0, 0.0]))
+    form = int(entry.get("form", 0))
+    depth = round(float(entry.get("form_depth", 0.0)), 3)
+    return (albedo, form, depth)
+
+def hue_ok(sample, original, limit=0.25):
+    sample = np.asarray(sample, float)
+    original = np.asarray(original, float)
+    sample = sample / max(float(sample.mean()), 1e-4)
+    original = original / max(float(original.mean()), 1e-4)
+    return float(np.linalg.norm(sample - original)) <= limit
+
+keys = [material_key(entry) for entry in scene["panels"]]
+groups = {}
+
 for index, entry in enumerate(scene["panels"]):
     if only is not None and index not in only:
         continue
@@ -197,22 +217,63 @@ for index, entry in enumerate(scene["panels"]):
     if page is None:
         print(f"  panel {index:2} unseen")
         continue
-    rgba = [int(round(v * 255)) for v in page] + ([0] if delight else [255])
-    entry["sample"] = {"width": 1, "height": 1, "rgba": rgba}
-    entry["sample_provenance"] = "observed-delit" if delight else "observed-radiance"
-    print(f"  panel {index:2} observed  rgb {np.round(page, 3)}")
+    if albedo_out:
+        # Synthetic panels stay form + albedo: no page face, no double light.
+        entry["albedo"] = [float(v) for v in page]
+        entry["style_provenance"] = "observed-delit-albedo"
+        entry.pop("sample", None)
+        entry.pop("sample_provenance", None)
+        groups.setdefault(keys[index], []).append(page)
+        print(f"  panel {index:2} albedo    rgb {np.round(page, 3)}")
+    else:
+        rgba = [int(round(v * 255)) for v in page] + ([0] if delight else [255])
+        entry["sample"] = {"width": 1, "height": 1, "rgba": rgba}
+        entry["sample_provenance"] = "observed-delit" if delight else "observed-radiance"
+        print(f"  panel {index:2} observed  rgb {np.round(page, 3)}")
 
-if transfer_source is not None:
-    source = scene["panels"][transfer_source].get("sample")
-    if source is None:
+if material_mean:
+    table = {}
+    for key, samples in groups.items():
+        median = np.median(np.asarray(samples), axis=0)
+        confident = hue_ok(median, key[0])
+        target = median if confident else np.asarray(key[0], float)
+        table[str(key)] = {
+            "albedo": [round(float(v), 4) for v in target],
+            "samples": len(samples),
+            "observed": bool(confident),
+        }
+        for index, entry in enumerate(scene["panels"]):
+            if keys[index] != key:
+                continue
+            entry["albedo"] = [float(v) for v in target]
+            entry["style_provenance"] = (
+                "material-p-set" if confident else "material-p-set-low-confidence"
+            )
+            entry["provenance"] = "inferred"
+    OUT.with_suffix(".materials.json").write_text(json.dumps(table, indent=1))
+    print(f"material p-sets -> {OUT.with_suffix('.materials.json')}")
+
+if transfer_source is not None and not material_mean:
+    source_entry = scene["panels"][transfer_source]
+    source = source_entry.get("sample")
+    source_albedo = source_entry.get("albedo")
+    if albedo_out and source_albedo is None:
+        raise SystemExit(f"transfer source {transfer_source} has no albedo")
+    if not albedo_out and source is None:
         raise SystemExit(f"transfer source {transfer_source} has no page")
     for index, entry in enumerate(scene["panels"]):
         if only is not None and index not in only:
             continue
-        if "sample" in entry:
-            continue
-        entry["sample"] = source
-        entry["sample_provenance"] = "inferred-from-p-set"
+        if albedo_out:
+            if "style_provenance" in entry and entry["style_provenance"] == "observed-delit-albedo":
+                continue
+            entry["albedo"] = list(source_albedo)
+            entry["style_provenance"] = "inferred-from-p-set"
+        else:
+            if "sample" in entry:
+                continue
+            entry["sample"] = source
+            entry["sample_provenance"] = "inferred-from-p-set"
         entry["provenance"] = "inferred"
         print(f"  panel {index:2} transfer <- {transfer_source}")
 

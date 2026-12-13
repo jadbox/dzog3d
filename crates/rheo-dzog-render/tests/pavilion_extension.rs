@@ -1,6 +1,6 @@
 //! The generated pavilion extension is one support: walls enclose, gates open.
 
-use rheo_dzog_render::pavilion::{PavilionParams, pavilion_family, pavilion_room};
+use rheo_dzog_render::pavilion::{pavilion_family, pavilion_room, PavilionParams};
 
 #[test]
 fn generated_courts_extend_the_support_and_open_the_gate() {
@@ -26,8 +26,8 @@ fn generated_courts_extend_the_support_and_open_the_gate() {
     // The mirrored second wall closes the pavilion's other long edge.
     let wall = cell([4.37, params.floor + 0.1, params.court[3] + 0.5]);
     assert!(projection.support.blocked(wall), "left wall cell is open");
-    // The long walls are bay-sized p-set regions, not one 15.6 m page.
-    let wall_bays = projection
+    // The long walls are continuous; bay p-sets live in the material table.
+    let wall_panels = projection
         .panels
         .iter()
         .filter(|panel| {
@@ -36,5 +36,5 @@ fn generated_courts_extend_the_support_and_open_the_gate() {
                     || ((panel.min[0] - 4.34).abs() < 1.0e-3))
         })
         .count();
-    assert!(wall_bays >= 12, "wall bays: {wall_bays}");
+    assert_eq!(wall_panels, 2, "wall panels: {wall_panels}");
 }

@@ -494,7 +494,7 @@ pub fn pavilion_family_seeded(
     let mut blueprint = HolonBlueprint::new(params.room_min, params.room_max, 0.25)?;
     let stone = material([0.26, 0.25, 0.23], 0.9, 6);
     let wood = material([0.24, 0.16, 0.10], 0.85, 1);
-    let siding = material([0.38, 0.31, 0.24], 0.9, 1);
+    let siding = material([0.40, 0.36, 0.31], 0.9, 1);
     let leaf = material([0.07, 0.14, 0.06], 0.95, 0);
     let vine_leaf = material([0.10, 0.20, 0.06], 0.95, 0);
     let litter = material([0.30, 0.18, 0.08], 0.90, 0);
@@ -541,29 +541,19 @@ pub fn pavilion_family_seeded(
             joint,
         ));
     }
-    // House wall and roof are solid sections of the same fit. The wall is
-    // split at the bay pitch so each panel is an observed-radiance region,
-    // not one 15.6 m page: a single region bakes to a flat tan smear.
+    // House wall and roof are solid sections of the same fit. The long wall
+    // is continuous: bay-sized p-sets live in the material table, not as
+    // visible box seams. Splitting the wall into boxes made the corridor
+    // patchwork.
     let left_inner = params.room_max[0] - 0.06;
-    let wall_span = params.room_max[2] - params.court[3];
-    let wall_segments = (((wall_span / params.bay).ceil() as u32).max(1)) as usize;
-    for index in 0..wall_segments {
-        let z0 = params.court[3] + wall_span * index as f32 / wall_segments as f32;
-        let z1 = params.court[3] + wall_span * (index + 1) as f32 / wall_segments as f32;
-        // The film's breezeway is enclosed on both sides. The fit carries one
-        // wall; the room's other long edge is the same wall relation mirrored.
+    for (min_x, max_x) in [
+        (params.wall_x, params.wall_x + 0.06),
+        (left_inner, params.room_max[0]),
+    ] {
         blueprint.push(inferred(
             HolonForm::Box {
-                min: [params.wall_x, params.floor, z0],
-                max: [params.wall_x + 0.06, params.roof_y, z1],
-            },
-            1,
-            siding,
-        ));
-        blueprint.push(inferred(
-            HolonForm::Box {
-                min: [left_inner, params.floor, z0],
-                max: [params.room_max[0], params.roof_y, z1],
+                min: [min_x, params.floor, params.court[3]],
+                max: [max_x, params.roof_y, params.room_max[2]],
             },
             1,
             siding,
@@ -1498,7 +1488,7 @@ mod tests {
     }
 
     #[test]
-    fn long_walls_are_bay_sized_radiance_regions() {
+    fn long_walls_are_continuous() {
         let params = PavilionParams::fitted();
         let projection = pavilion_family(&params).expect("fitted pavilion");
         let wall_x = -params.wall_x;
@@ -1509,9 +1499,9 @@ mod tests {
                 (panel.min[0] - wall_x).abs() < 1.0e-3 && (panel.max[0] - panel.min[0]) < 0.1
             })
             .count();
-        assert!(
-            wall_panels >= 6,
-            "the long wall must be bay-sized p-set regions, got {wall_panels}"
+        assert_eq!(
+            wall_panels, 1,
+            "the right wall is continuous; bay p-sets are table data, got {wall_panels}"
         );
     }
 

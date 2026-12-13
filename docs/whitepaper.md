@@ -4895,3 +4895,15 @@ pages carry is not honoured for synthetic panels. The material p-set therefore
 needs a synthetic-panel page face (radiance vs reflectance), or it must stay a
 form+albedo material record. The form-only corridor remains the honest
 baseline.
+
+**Material p-set table (measured 2026-12-13).** The OBSV baker now produces a
+material table, not per-bay pages. It groups panels by the fitted material
+record (albedo, form, form depth), takes a channel median of the de-lit OBSV
+samples, and keeps the observed median only when its normalized hue matches
+the fitted material. Measured: wall `[0.3497, 0.3520, 0.3297]`, wood
+`[0.3389, 0.2393, 0.1617]`, leaf `[0.0841, 0.1901, 0.1012]`; floor and path
+are low-confidence and keep their fitted albedo. The wood and leaf groups
+apply to every extension bench and hedge by material identity. Inferred panels
+stay form + albedo: no page sample, no double light. A synthetic radiance page
+remains a future option. The bay regions are table data; the visible wall is
+continuous.
