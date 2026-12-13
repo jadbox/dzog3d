@@ -433,7 +433,7 @@ impl HolonBlueprint {
                             }
                             let x = min[0] + (i as f32 + 0.5) * dx;
                             let z = min[1] + (j as f32 + 0.5) * dz;
-                            let top = y + height * (0.30 + 0.70 * value);
+                            let top = y + height * (0.80 + 0.20 * value);
                             let column = radius[0] + radius[1] * value;
                             let material = BlueprintMaterial {
                                 albedo: [

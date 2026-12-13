@@ -4917,3 +4917,12 @@ PASS; the silhouette is field-shaped rather than clipped. The field is
 currently a uniform footprint + heat + seed phase; observed hedge p-set
 positions/colors and full-run overlap are the next seed. The form is generic
 data, not a film branch.
+
+**Contact heat is observed, not authored (2026-12-13).**
+`PAVILION_CONTACT_HEDGE=auto` computes the mean heat of the registered
+clusters on the fitted court hedge (**0.405**) and passes it to the contact
+shell. Heat shapes density and crown variation, not the boundary height; the
+old per-segment clump row is skipped over the contact run, so no crown floats.
+One 2.7 m run: 177 panels / 818 capsules / 429 spheres; walk 72.5 m / 1893,
+audit PASS. The field is still a uniform footprint + heat + seed phase;
+observed p-set positions/colors are the next seed.

@@ -273,14 +273,18 @@ fn push_court_extension(
         let side = params.court[0]
             + (params.court[2] - params.court[0] - thickness) * (segment_index % 2) as f32;
         let radius = 0.11 + 0.05 * (z0 * 4.7 + index as f32).sin().abs();
-        blueprint.push(inferred(
-            HolonForm::Sphere {
-                center: [side + thickness * 0.5, top - 0.01, (z0 + z1) * 0.5],
-                radius,
-            },
-            5,
-            leaf,
-        ));
+        let contact_side =
+            contact_hedge && index == 0 && z0 < contact_end && side == params.court[0];
+        if !contact_side {
+            blueprint.push(inferred(
+                HolonForm::Sphere {
+                    center: [side + thickness * 0.5, top - 0.01, (z0 + z1) * 0.5],
+                    radius,
+                },
+                5,
+                leaf,
+            ));
+        }
         z0 = z1;
         segment_index += 1;
     }

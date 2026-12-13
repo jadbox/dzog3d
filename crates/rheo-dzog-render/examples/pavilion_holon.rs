@@ -30,15 +30,6 @@ fn main() -> Result<(), String> {
     // geometry: its free clumps float where the back-projection landed. Keep
     // it out of the reveal unless the caller asks for the diagnostic scene.
     let residual = std::env::var("PAVILION_RESIDUAL").map_or(true, |value| value != "0");
-    let contact_heat = std::env::var("PAVILION_CONTACT_HEDGE")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(0.0);
-    let params = PavilionParams::fitted()
-        .shifted_y(0.035)
-        .extended(courts)
-        .detailed(!residual)
-        .with_contact_hedge(contact_heat);
     // Growth seeds are the registered observed-heat clusters. Missing seeds
     // keep the fitted family; present seeds unfold the field-grown layer.
     let load_seeds = |path: &str, free: bool| -> Vec<HeatSeed> {
@@ -72,6 +63,46 @@ fn main() -> Result<(), String> {
             })
             .unwrap_or_default()
     };
+    // The contact hedge heat is an observed p-set summary, not a film
+    // constant: the mean heat of registered clusters on the fitted court
+    // hedge. `auto` asks for that summary; a number is a diagnostic override.
+    let contact_mode = std::env::var("PAVILION_CONTACT_HEDGE").ok();
+    let contact_heat = match contact_mode.as_deref() {
+        Some("auto") => {
+            let fitted = PavilionParams::fitted().shifted_y(0.035);
+            let (room_min, room_max) = pavilion_room(&fitted);
+            let cloud = load_seeds("out/pavilion_heat_seeds.json", false);
+            let mut sum = 0.0;
+            let mut count = 0u32;
+            for seed in &cloud {
+                if seed.p[1] < fitted.floor - 0.2
+                    || seed.p[1] > fitted.floor + 1.8
+                    || seed.p[2] < fitted.court[1]
+                    || seed.p[2] > fitted.court[3]
+                {
+                    continue;
+                }
+                if seed.p[0] > room_min[0] + 0.6 && seed.p[0] < room_max[0] - 0.6 {
+                    continue;
+                }
+                sum += seed.heat;
+                count += 1;
+            }
+            if count > 0 {
+                sum / count as f32
+            } else {
+                0.0
+            }
+        }
+        Some(value) => value.parse().unwrap_or(0.0),
+        None => 0.0,
+    };
+    eprintln!("contact hedge heat {contact_heat:.3}");
+    let params = PavilionParams::fitted()
+        .shifted_y(0.035)
+        .extended(courts)
+        .detailed(!residual)
+        .with_contact_hedge(contact_heat);
     let mut seeds = load_seeds("out/pavilion_growth_seeds.json", false);
     if residual {
         seeds.extend(load_seeds("out/pavilion_residual_seeds.json", true));

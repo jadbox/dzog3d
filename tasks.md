@@ -126,12 +126,16 @@ Goal: one hedge segment is a contact boundary, not a `Box`.
 
 - [x] **First contact shell.** `HolonForm::ContactHedge` relaxes a 2D
   footprint with clamped neighbors and projects tapered columns + crown
-  clumps. One 2.7 m extension hedge run: **177 panels / 818 capsules / 431
+  clumps. One 2.7 m extension hedge run: **177 panels / 818 capsules / 429
   spheres**; the form itself emits **24 columns / 24 crowns / 0 panels** in
   the unit test. Walk **72.5 m / 1893 walkable**, audit **PASS**; no box
   silhouette. `out/qa_contact_hedge.png`.
-- [ ] **Observed seeding.** The footprint field is currently uniform + heat +
-  seed phase. Seed it from observed hedge p-set positions/colors (the
+- [x] **Observed heat.** `PAVILION_CONTACT_HEDGE=auto` learns the mean heat of
+  the registered clusters on the fitted court hedge: **0.405**. Heat shapes
+  density and crown variation, not boundary height. The old clump row is
+  skipped over the contact run, so no crown floats.
+- [ ] **Observed positions/colors.** The footprint field is still uniform +
+  heat + seed phase. Seed it from observed hedge p-set positions/colors (the
   `HeatSeed` cloud), not just a scalar.
 - [ ] **Scale and overlap.** Full hedge run with overlapping columns and the
   gate/floor boundary; measure coverage/edge; then posts.
