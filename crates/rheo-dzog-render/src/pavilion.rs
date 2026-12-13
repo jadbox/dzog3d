@@ -98,6 +98,10 @@ pub struct HeatSeed {
     pub n: [f32; 3],
     pub color: [f32; 3],
     pub heat: f32,
+    /// A residual seed has no registered fitted surface: it grows a free
+    /// clump at the observed residual point, with a short stem, instead of a
+    /// vine anchored to a fitted panel.
+    pub free: bool,
 }
 
 fn normalize3(v: [f32; 3]) -> [f32; 3] {
@@ -107,6 +111,29 @@ fn normalize3(v: [f32; 3]) -> [f32; 3] {
     } else {
         [v[0] / length, v[1] / length, v[2] / length]
     }
+}
+
+/// The observed film frame is mirrored in x relative to the raw fitted
+/// parameters: the tan siding that appears on the film's right is the raw
+/// wall at +x, which the renderer's right-handed camera maps to the image's
+/// left. Mirror every x in the family before projection so the inferred
+/// pavilion shares the observed chirality. The pack, support, panels and
+/// capsules all come from the same mirrored blueprint.
+fn mirrored_params(params: &PavilionParams) -> PavilionParams {
+    let mut p = *params;
+    let (x0, x1) = (p.room_min[0], p.room_max[0]);
+    p.room_min[0] = -x1;
+    p.room_max[0] = -x0;
+    p.wall_x = -p.wall_x;
+    p.post_rows = [-p.post_rows[0], -p.post_rows[1]];
+    p.court = [-p.court[2], p.court[1], -p.court[0], p.court[3]];
+    p
+}
+
+/// The room bounds the mirrored family actually occupies.
+pub fn pavilion_room(params: &PavilionParams) -> ([f32; 3], [f32; 3]) {
+    let p = mirrored_params(params);
+    (p.room_min, p.room_max)
 }
 
 /// Project the fitted family into the one complex, support and visible leaves.
@@ -122,6 +149,8 @@ pub fn pavilion_family_seeded(
     params: &PavilionParams,
     seeds: &[HeatSeed],
 ) -> Result<BlueprintProjection, String> {
+    let mirrored = mirrored_params(params);
+    let params = &mirrored;
     if (0..3).any(|axis| params.room_max[axis] <= params.room_min[axis]) {
         return Err("pavilion room bounds are invalid".into());
     }
@@ -399,7 +428,7 @@ pub fn pavilion_family_seeded(
     }
     blueprint.push(inferred(
         HolonForm::Tree {
-            base: [0.35, params.floor, -18.9],
+            base: [-0.35, params.floor, -18.9],
             height: [5.8, 6.3],
             radius: [0.26, 0.32],
             depth: 3,
@@ -694,10 +723,28 @@ pub fn pavilion_family_seeded(
         ));
     }
 
-    // Observed heat -> growth. The top seeds are the strongest observed edges
-    // on the fitted support; each unfolds a small vine, with its leaf colour
-    // taken from the observed pixel and its scale from the heat.
-    for (index, seed) in seeds.iter().take(12).enumerate() {
+    // Observed heat -> growth. The top attached seeds unfold vines on the
+    // fitted support; residual seeds grow a free clump at the observed point,
+    // so the next measurement can see the heat the fitted scene missed.
+    let leaf_material = |seed: &HeatSeed| {
+        let c = seed.color;
+        BlueprintMaterial {
+            albedo: [
+                c[0] * c[0] * 0.9 + 0.01,
+                c[1] * c[1] * 1.05 + 0.02,
+                c[2] * c[2] * 0.7,
+            ],
+            roughness: 0.95,
+            emission: 0.0,
+            form: rheo_dzog::material::MaterialForm {
+                kind: 0,
+                depth: 0.020,
+                scale: 5.0,
+                anisotropy: 0.5,
+            },
+        }
+    };
+    for (index, seed) in seeds.iter().filter(|seed| !seed.free).take(12).enumerate() {
         let heat = seed.heat.clamp(0.0, 1.0);
         let n = normalize3(seed.n);
         let up = [0.0, 1.0, 0.0];
@@ -715,22 +762,6 @@ pub fn pavilion_family_seeded(
             seed.p[1] + n[1] * 0.02,
             seed.p[2] + n[2] * 0.02,
         ];
-        let c = seed.color;
-        let leaf = BlueprintMaterial {
-            albedo: [
-                c[0] * c[0] * 0.9 + 0.01,
-                c[1] * c[1] * 1.05 + 0.02,
-                c[2] * c[2] * 0.7,
-            ],
-            roughness: 0.95,
-            emission: 0.0,
-            form: rheo_dzog::material::MaterialForm {
-                kind: 0,
-                depth: 0.020,
-                scale: 5.0,
-                anisotropy: 0.5,
-            },
-        };
         blueprint.push(inferred(
             HolonForm::Vine {
                 base,
@@ -742,12 +773,26 @@ pub fn pavilion_family_seeded(
                 curl: 0.30,
                 foliage: [0.030 + 0.020 * heat, 0.060 + 0.030 * heat],
                 clumps: 1,
-                foliage_material: leaf,
+                foliage_material: leaf_material(seed),
                 foliage_material_id: 11,
                 relief: 0.004,
             },
             11,
             wood,
+        ));
+    }
+    for seed in seeds.iter().filter(|seed| seed.free).take(24) {
+        let heat = seed.heat.clamp(0.0, 1.0);
+        let radius = 0.10 + 0.10 * heat;
+        // A free foliage clump is visible but its support cell stays free:
+        // residual leaves on a hedge must not close the walk.
+        blueprint.push(inferred(
+            HolonForm::Foliage {
+                center: seed.p,
+                radius,
+            },
+            11,
+            leaf_material(seed),
         ));
     }
 
@@ -792,6 +837,7 @@ mod tests {
             n: [0.0, 1.0, 0.0],
             color: [0.18, 0.38, 0.10],
             heat: 0.9,
+            free: false,
         };
         let grown = pavilion_family_seeded(&params, &[seed]).expect("seeded pavilion");
         assert!(

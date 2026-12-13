@@ -67,6 +67,10 @@ pub enum HolonForm {
     },
     /// A solid sphere.
     Sphere { center: [f32; 3], radius: f32 },
+    /// A free foliage clump: visible leaf geometry whose support cell stays
+    /// free, like grass. A hedge or bush already blocks the walk; a clump of
+    /// leaves on it must not close the path.
+    Foliage { center: [f32; 3], radius: f32 },
     /// A recursive tree: one part, a branching skeleton, many leaf clusters.
     Tree {
         base: [f32; 3],
@@ -385,6 +389,13 @@ impl HolonBlueprint {
                         center,
                         radius,
                     )?;
+                }
+                HolonForm::Foliage { center, radius } => {
+                    let leaf = spheres.len() as u32;
+                    spheres.push(sphere(center, radius, part.material)?);
+                    if let Some(cell) = self.cell_of(dims, center) {
+                        insert_free(&mut complex, cell, RegionStyle::of(part), leaf)?;
+                    }
                 }
                 HolonForm::Tree {
                     base,

@@ -4707,13 +4707,23 @@ are in place: `scripts/heat_seeds.py` produced 17,451 0.15 m clusters from 16
 views of `984_pipeline_hfov96`; `HolonForm::Vine` is the recursive growth form;
 the scene prototype has a field-body tree with gyroid bark, branch-grown leaf
 clumps, a small-clump hedge, grass, flowers and litter; the sphere window is
-512. The first coupling is in: `scripts/register_heat_seeds.py` projects the cloud
-onto the fitted panels/capsules and drops what does not land on the one support
-(120 of the top 4,000 clusters within 0.30 m, median snap 0.181 m);
-`pavilion_family_seeded` unfolds the top 12 as small vines in the pack, with
-the observed pixel colour and heat-scaled length. The full 17k cloud and the
-residual loop are next; the 12-vine scene is a diagnostic, not the finished
-field. The observed-page opening at OBSV `0001.jpg` is exact and is the
-threshold the public cut should start on. The fitted scene remains the base
-until the growth loop is measured; this is a labelled experiment, not a
-replacement of the P5 artifact.
+512. The fitted family was **mirrored in x**: the observed page and the inferred
+family had opposite chirality. `mirrored_params` mirrors the room, wall, post
+rows and court before projection, so the pack, support, panels, capsules,
+water, cloth, wood and swarm share the observed left/right; heat seeds were
+re-registered on the mirrored scene (120 of the top 4,000 within 0.30 m, median
+snap 0.148 m). The inferred pavilion now sits on the film's tan right-hand
+siding and posts instead of their mirror image.
+
+The first coupling is in: `pavilion_family_seeded` unfolds the top 12 attached
+seeds as vines and the top 24 residual seeds as free foliage clumps
+(`HolonForm::Foliage`: visible leaves, free support cell). `heat_residual.py`
+rasterises the scene silhouette at each OBSV pose, measures the heat coverage
+and back-projects uncovered hot pixels. First iteration: mean coverage
+**0.236 -> 0.354** after 24 residual clumps; 200 residual seeds remain. The
+full 17k cloud and the repeated residual pass are next; the scene is a
+diagnostic, not the finished field. The observed-page opening at OBSV
+`0001.jpg` is exact and is the threshold the public cut should start on. The
+mirrored walk re-baselines at 35.0 m / 1227 walkable / 3 apertures (the
+unmirrored path was 44.0 m); frame audit PASS. This is a labelled experiment,
+not a replacement of the P5 artifact.

@@ -4,7 +4,9 @@
 
 use std::path::PathBuf;
 
-use rheo_dzog_render::pavilion::{HeatSeed, PavilionParams, pavilion_family_seeded};
+use rheo_dzog_render::pavilion::{
+    HeatSeed, PavilionParams, pavilion_family_seeded, pavilion_room,
+};
 use serde_json::json;
 
 fn main() -> Result<(), String> {
@@ -24,34 +26,39 @@ fn main() -> Result<(), String> {
     let params = PavilionParams::fitted().shifted_y(0.035);
     // Growth seeds are the registered observed-heat clusters. Missing seeds
     // keep the fitted family; present seeds unfold the field-grown layer.
-    let seeds: Vec<HeatSeed> = std::fs::read_to_string("out/pavilion_growth_seeds.json")
-        .ok()
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-        .and_then(|value| value.get("seeds").and_then(|s| s.as_array()).cloned())
-        .map(|values| {
-            values
-                .iter()
-                .filter_map(|value| {
-                    let p = value.get("p")?.as_array()?;
-                    let n = value.get("n")?.as_array()?;
-                    let color = value.get("color")?.as_array()?;
-                    let at = |v: &[serde_json::Value]| -> Option<[f32; 3]> {
-                        Some([
-                            v[0].as_f64()? as f32,
-                            v[1].as_f64()? as f32,
-                            v[2].as_f64()? as f32,
-                        ])
-                    };
-                    Some(HeatSeed {
-                        p: at(p)?,
-                        n: at(n)?,
-                        color: at(color)?,
-                        heat: value.get("heat")?.as_f64()? as f32,
+    let load_seeds = |path: &str, free: bool| -> Vec<HeatSeed> {
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .and_then(|value| value.get("seeds").and_then(|s| s.as_array()).cloned())
+            .map(|values| {
+                values
+                    .iter()
+                    .filter_map(|value| {
+                        let p = value.get("p")?.as_array()?;
+                        let n = value.get("n")?.as_array()?;
+                        let color = value.get("color")?.as_array()?;
+                        let at = |v: &[serde_json::Value]| -> Option<[f32; 3]> {
+                            Some([
+                                v[0].as_f64()? as f32,
+                                v[1].as_f64()? as f32,
+                                v[2].as_f64()? as f32,
+                            ])
+                        };
+                        Some(HeatSeed {
+                            p: at(p)?,
+                            n: at(n)?,
+                            color: at(color)?,
+                            heat: value.get("heat")?.as_f64()? as f32,
+                            free,
+                        })
                     })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let mut seeds = load_seeds("out/pavilion_growth_seeds.json", false);
+    seeds.extend(load_seeds("out/pavilion_residual_seeds.json", true));
     let projection = pavilion_family_seeded(&params, &seeds)?;
     let pack = projection.complex.pack();
     std::fs::write(&path, pack.to_bytes())
@@ -157,7 +164,8 @@ fn main() -> Result<(), String> {
             .map_err(|error| format!("{}: {error}", template_path.display()))?,
     )
     .map_err(|error| format!("{}: {error}", template_path.display()))?;
-    scene["room"] = json!({"min": params.room_min, "max": params.room_max});
+    let (room_min, room_max) = pavilion_room(&params);
+    scene["room"] = json!({"min": room_min, "max": room_max});
     scene["floor"] = json!(params.floor);
     scene["floor_scene"] = json!(params.floor);
     // The template camera is in the pre-datum frame; use the observed pose,
@@ -180,14 +188,14 @@ fn main() -> Result<(), String> {
     // The glass path gives reflection/refraction; the pulse bends its normal
     // through the same pulse_response sample.
     capsules.push(json!({
-        "a": [-2.4, params.floor, -20.2],
-        "b": [-2.4, params.floor + 0.45, -20.2],
+        "a": [2.4, params.floor, -20.2],
+        "b": [2.4, params.floor + 0.45, -20.2],
         "radius": 0.35,
         "color": [0.20, 0.19, 0.17],
         "emission": 0.0,
     }));
     sphere_records.push(json!({
-        "center": [-2.4, params.floor + 1.10, -20.2],
+        "center": [2.4, params.floor + 1.10, -20.2],
         "radius": 0.65,
         "albedo": [0.05, 0.12, 0.14],
         "roughness": 0.02,
@@ -210,8 +218,8 @@ fn main() -> Result<(), String> {
         }));
     }
     scene["wood"] = json!({
-        "min": [-3.8, params.floor + 0.10, -17.8],
-        "max": [-2.1, params.floor + 1.10, -17.8],
+        "min": [2.1, params.floor + 0.10, -17.8],
+        "max": [3.8, params.floor + 1.10, -17.8],
         "columns": 16,
         "rows": 8,
         "thickness": 0.03,
@@ -221,7 +229,7 @@ fn main() -> Result<(), String> {
     // A swarm is the same front's nodal ring: motes organize on the pulse
     // radius, no agent steers another.
     scene["swarm"] = json!({
-        "center": [0.35, params.floor + 1.20, -18.9],
+        "center": [-0.35, params.floor + 1.20, -18.9],
         "count": 48,
         "radius": 4.0,
         "size": 0.018,
@@ -229,10 +237,12 @@ fn main() -> Result<(), String> {
         "emission": 1.2,
         // Inside the hedge faces: the ring is confined to the court, never
         // through the exterior wall.
+        // The court is mirrored in x; these are the inner hedge faces of the
+        // mirrored court.
         "bounds": [
-            params.court[0] + 0.34,
+            -params.court[2] + 0.34,
             params.court[1] + 0.34,
-            params.court[2] - 0.34,
+            -params.court[0] - 0.34,
             params.court[3] - 0.34,
         ],
     });
@@ -258,8 +268,8 @@ fn main() -> Result<(), String> {
     // this record and sets the frame's dynamic capsule section; the threads
     // are displaced by the same pulse strain, not by a static panel.
     scene["cloth"] = json!({
-        "min": [-3.60, params.floor + 0.25, -14.85],
-        "max": [-2.60, params.floor + 2.60, -14.85],
+        "min": [2.60, params.floor + 0.25, -14.85],
+        "max": [3.60, params.floor + 2.60, -14.85],
         "columns": 24,
         "rows": 28,
         "radius": 0.012,
