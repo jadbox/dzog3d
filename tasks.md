@@ -235,14 +235,16 @@ film frame (Thoreau sign, heavy logs, bench, path), not a reconstruction.
   time **2.067 s** (64x64 frame match: MAE 5.75 vs 11.6 for the next frame).
   `out/1132_observed_world.mp4` cuts from film 0–2.07 s into the field at the
   same pose; the seam pair shows the same sign, posts, bench and path.
-- [x] **Observed field holds along the registered path.** A 12 s move from
-  x=0 to x=1.509 is photoreal at start/mid/end. x=1.975 shows a right-edge
-  smear; x=2.5 breaks into stretched wall/bench. Novel-pose fill is the next
-  law, not a longer hold.
-- [x] **1132 cut.** **26.08 s**, 1280x720, 24 fps, AV1/AAC, 22.4 MB: film
-  0–2.07 s, observed field 12 s, inferred loggia 12 s. The field→inferred seam
-  at 14.07 s is still a hard spatial cut; the inferred half is visibly lower
-  quality. `out/1132_observed_world.mp4`.
+- [x] **Observed field is exact on the registered path.** A 12 s move through
+  the exact OBSV poses 0–5 (varying x/y/z/yaw/pitch) measures **MAE 0.0064**
+  against held-out page 0006 at view 5, with **0.0%** of pixels over 0.10.
+  The earlier fixed-height move measured 0.169; the registered pose is the
+  calibration standard. Off-path x=1.975 smears at the right edge; x=2.5
+  breaks. Novel-pose fill is the next law, not a longer hold.
+- [x] **1133 cut.** **26.08 s**, 1280x720, 24 fps, AV1/AAC, 20.6 MB: film
+  0–2.07 s, exact observed path 12 s, inferred loggia 12 s. The field→inferred
+  seam at 14.07 s is still a hard spatial cut; the inferred half is visibly
+  lower quality. `out/1133_exact_field.mp4`.
 - [ ] **Novel-pose radiance fill.** Beyond x=1.509 the density/witness
   projection smears. Gate: novel-pose coverage and MAE against a held-out
   registered frame, no stretched wall/bench. Use the depth-field ray search and
@@ -261,7 +263,7 @@ film frame (Thoreau sign, heavy logs, bench, path), not a reconstruction.
 - [ ] **Field boundaries for water/glass.** The lake is still a flat ground
   plane; use the engine's transmissive/caustic boundary path rather than a
   painted panel.
-- [ ] **1080p and P5 retell** on the hybrid cut. The 1132 retell is pending;
+- [ ] **1080p and P5 retell** on the hybrid cut. The 1133 retell is pending;
   the inferred half is expected to fail the realism bar.
 
 ## Standing gates

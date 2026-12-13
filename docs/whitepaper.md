@@ -5052,3 +5052,12 @@ same density/support grid the march reads. A 32x32 observed wall page transfers
 to the matched inferred lodge wall, but at the viewing angle it is a smooth
 mean; the inferred half's limit is geometry, not the page. `out/1132` remains
 the observed-field cut; the inferred loggia is a labelled extension.
+
+**Registered path is the calibration standard (2026-12-13).** A 12 s move
+through the exact OBSV poses 0–5 (x/y/z/yaw/pitch from the bundle) measures
+**MAE 0.0064** against held-out page 0006 at view 5, with **0.0%** of pixels
+over 0.10. The same move at a fixed eye height measured 0.169; the off-path
+camera, not the field, was the error. `out/1133_exact_field.mp4` is the cut:
+26.08 s, 1280x720, 24 fps, AV1/AAC, 20.6 MB, film 0–2.07 s, exact observed path
+12 s, inferred loggia 12 s. The field→inferred seam remains a hard cut; the
+inferred half is the open quality gap.
