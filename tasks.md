@@ -172,7 +172,7 @@ phase-shifted by the PGA motor.
   (`params.bay * 0.5`) later on the same motor; the phase test passes. No two
   courts are stamped copies; no per-object art.
 - [x] **Gate.** Walk **72.5 m / 1905 walkable**, clearance 0.25, audit PASS;
-  the phase post scene renders (173 panels / 875 capsules / 499 spheres).
+  the siding/post scene renders (413 panels / 875 capsules / 499 spheres).
 
 ## M5 — public cut
 
