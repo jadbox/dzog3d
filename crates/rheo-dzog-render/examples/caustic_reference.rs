@@ -40,6 +40,8 @@ fn main() -> Result<(), String> {
         lens_light_radius: 0.0,
         lens_light_color: [0.0; 3],
         lens_light_intensity: 0.0,
+        focus_sun: Vec::new(),
+        focus_lights: Vec::new(),
         lights: Vec::new(),
         caustic: vec![[1.0; 3]; CAUSTIC_DIMS[0] * CAUSTIC_DIMS[1]],
     };
