@@ -371,3 +371,8 @@ film frame (Thoreau sign, heavy logs, bench, path), not a reconstruction.
   unfoldment, not the law.
 - No “observed” page on geometry the film never saw.
 - No pulse in the public cut unless explicitly requested.
+- [x] **Observed-depth cut 1144.** Re-rendered the 8 s observed field at 720p
+  on the verified depth pass, no temporal mixing, plus a 7 s bay: 17.08 s,
+  AV1/AAC, 11.5 MB. `out/1144_observed_depth_cut.mp4`. The observed segment is
+  clean/photoreal; the bay is still low-poly and the lake still an opaque plane.
+  P5 retell pending on 1144.
