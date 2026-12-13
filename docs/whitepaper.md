@@ -5041,3 +5041,14 @@ is a hard spatial cut and the inferred half is visibly lower quality. Measured
 inferred scene: 635 panels / 889 capsules / 397 spheres, 22,028 regions; walk
 63.5 m / 7,287 walkable, audit PASS; suites 105 / 328 / 225. The P5 retell is
 pending; 1132 is the current candidate, not a public artifact.
+
+**Hybrid seam is one support, not a scene merge (2026-12-13).** Bringing the
+inferred extension into the observed 981 frame by transforming its scene
+panels/capsules/spheres and widening the room does not composite: beyond the
+density grid the carrier returns beige fills, and the inferred panels are not
+visible. Two carriers are two supports. The lawful next step is to transform
+the inferred holon into the observed frame and voxelize its cells into the
+same density/support grid the march reads. A 32x32 observed wall page transfers
+to the matched inferred lodge wall, but at the viewing angle it is a smooth
+mean; the inferred half's limit is geometry, not the page. `out/1132` remains
+the observed-field cut; the inferred loggia is a labelled extension.

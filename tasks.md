@@ -242,18 +242,22 @@ film frame (Thoreau sign, heavy logs, bench, path), not a reconstruction.
 - [x] **1132 cut.** **26.08 s**, 1280x720, 24 fps, AV1/AAC, 22.4 MB: film
   0–2.07 s, observed field 12 s, inferred loggia 12 s. The field→inferred seam
   at 14.07 s is still a hard spatial cut; the inferred half is visibly lower
-  quality.
+  quality. `out/1132_observed_world.mp4`.
 - [ ] **Novel-pose radiance fill.** Beyond x=1.509 the density/witness
   projection smears. Gate: novel-pose coverage and MAE against a held-out
   registered frame, no stretched wall/bench. Use the depth-field ray search and
   the field's own voxel colour as the labelled fallback.
-- [ ] **Hybrid one-frame seam.** Align the observed field frame and the
-  inferred pavilion frame (shared posts/floor), then walk from the observed
-  envelope through the gate into the loggia without a cut.
-- [ ] **Observed materials on inferred geometry.** The panel page mapping is
-  validated (2x2 quadrant lands upright; 1x1 pages + `textures` remove empty
-  atlas seams). Bake wall/ground radiance pages on the observed panels and
-  transfer to the matched inferred panels; keep structural shade.
+- [ ] **Hybrid one-frame seam — negative result.** Aligning the inferred
+  extension into the 981 frame and merging scene panels does not composite:
+  beyond the density grid the carrier returns beige fills and the inferred
+  panels are hidden. A scene merge is two supports. The next law is one
+  support: transform the inferred holon into the observed frame and voxelize
+  its cells into the density/support grid the march reads.
+- [ ] **Observed materials on inferred geometry — partial.** The panel page
+  mapping is validated (2x2 quadrant lands upright; 1x1 pages + `textures`
+  remove empty atlas seams). A 32x32 observed wall page transfers to the lodge
+  wall but is visually a smooth mean at the viewing angle; the inferred limit
+  is geometry, not the page. Ground page is smooth concrete.
 - [ ] **Field boundaries for water/glass.** The lake is still a flat ground
   plane; use the engine's transmissive/caustic boundary path rather than a
   painted panel.
