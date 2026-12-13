@@ -342,8 +342,11 @@ def main() -> None:
         # same bug there; keep both packers consistent).
         spec += ["--section",
                  f"{section['name']}={section['role']}={work / 'sections' / (section['name'].replace('/', '__') + '.bin')}"]
-    subprocess.run([RHEO, "bundle", "pack", "--manifest", str(manifest), "--seed", *spec,
-                    "--out", str(out)], check=True, capture_output=True)
+    args = [RHEO, "bundle", "pack", "--manifest", str(manifest)]
+    if "--no-seed" not in sys.argv:
+        args.append("--seed")
+    args += spec + ["--out", str(out)]
+    subprocess.run(args, check=True, capture_output=True)
     print(f"pages -> {out}")
 
 

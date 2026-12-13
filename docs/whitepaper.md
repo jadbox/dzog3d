@@ -4836,3 +4836,12 @@ bay-sized p-sets before baking, or the page is a low-frequency smear. The
 existing `panel_pages.py` also assumes a seed bundle (`--seed`) and fails on a
 full scene bundle with `holon is not in the seed schema`; the full-scene path
 needs a no-seed pack.
+
+**Bay regions and direct-page coverage (measured 2026-12-13).** Splitting the
+15.6 m wall into seven 2.24 m panels makes each panel a plausible p-set region,
+and the old one-wall production now fails the bay-region test. But the first
+two bays at 128 texels are **unseen** by all 16 fit views: the film does not
+cover every wall bay directly. Direct observed pages therefore cover only the
+seen bays; unseen bays must inherit a material p-set from a seen region (M2),
+not a fabricated page. The page path is proven; the coverage law is the next
+constraint.

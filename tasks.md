@@ -39,13 +39,17 @@ from the SfM track.
   it baked 15x64 seen 0.05; at 256 texels it baked 60x256. The page hook works
   (`Panel.sample` → atlas → `appearance_albedo`), but the wall is one region,
   so the page is mostly unseen and reads as a flat tan gradient. No film grain.
-- [ ] **Region granularity.** Split the wall into bay-sized p-set regions
-  (~2.5 m) and rebake at 128–256 texels. Repeat the novel-pose still; only then
-  scale to the court.
-- [ ] **Tool fix.** `scripts/panel_pages.py` hardcodes `--seed`; a full scene
-  bundle fails with “holon is not in the seed schema”. Add a no-seed pack path.
-- [ ] **Court test.** Scale to the fitted court; render a side-by-side with
-  flat albedo. Rheo image review on the pair.
+- [x] **Region granularity.** The wall is now seven bay-sized panels (2.24 m
+  each), and `long_walls_are_bay_sized_radiance_regions` fails on the old
+  one-wall production. Walk/audit unchanged: 72.5 m, 1867 walkable, PASS.
+- [x] **Tool fix.** `scripts/panel_pages.py --no-seed` now packs a full scene
+  bundle; the old `--seed` path only worked for seed bundles.
+- [x] **Direct coverage finding.** Bay 10 and bay 12 at 128 texels are
+  **unseen** by all 16 fit views. Bay-sized regions are necessary but not
+  sufficient: direct pages only cover observed bays. Unseen bays must inherit
+  a material p-set (M2), not a fake page.
+- [ ] **Court test (blocked on M2).** Scale the direct-page path to seen
+  panels; unseen panels inherit M2 transfer. Then render the side-by-side.
 - [ ] **Gate.** Observed parity unchanged; page coverage logged; the film’s
   timber/concrete/foliage read at novel poses.
 - [ ] Do not bake a page for a panel the track never saw; leave the honest

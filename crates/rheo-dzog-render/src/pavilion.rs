@@ -541,26 +541,34 @@ pub fn pavilion_family_seeded(
             joint,
         ));
     }
-    // House wall and roof are solid sections of the same fit.
-    blueprint.push(inferred(
-        HolonForm::Box {
-            min: [params.wall_x, params.floor, params.court[3]],
-            max: [params.wall_x + 0.06, params.roof_y, params.room_max[2]],
-        },
-        1,
-        siding,
-    ));
-    // The film's breezeway is enclosed on both sides. The fit carries one
-    // wall; the room's other long edge is the same wall relation mirrored.
+    // House wall and roof are solid sections of the same fit. The wall is
+    // split at the bay pitch so each panel is an observed-radiance region,
+    // not one 15.6 m page: a single region bakes to a flat tan smear.
     let left_inner = params.room_max[0] - 0.06;
-    blueprint.push(inferred(
-        HolonForm::Box {
-            min: [left_inner, params.floor, params.court[3]],
-            max: [params.room_max[0], params.roof_y, params.room_max[2]],
-        },
-        1,
-        siding,
-    ));
+    let wall_span = params.room_max[2] - params.court[3];
+    let wall_segments = (((wall_span / params.bay).ceil() as u32).max(1)) as usize;
+    for index in 0..wall_segments {
+        let z0 = params.court[3] + wall_span * index as f32 / wall_segments as f32;
+        let z1 = params.court[3] + wall_span * (index + 1) as f32 / wall_segments as f32;
+        // The film's breezeway is enclosed on both sides. The fit carries one
+        // wall; the room's other long edge is the same wall relation mirrored.
+        blueprint.push(inferred(
+            HolonForm::Box {
+                min: [params.wall_x, params.floor, z0],
+                max: [params.wall_x + 0.06, params.roof_y, z1],
+            },
+            1,
+            siding,
+        ));
+        blueprint.push(inferred(
+            HolonForm::Box {
+                min: [left_inner, params.floor, z0],
+                max: [params.room_max[0], params.roof_y, z1],
+            },
+            1,
+            siding,
+        ));
+    }
     blueprint.push(inferred(
         HolonForm::Box {
             // The raw roof covered the whole room; mirroring must preserve
@@ -1502,6 +1510,24 @@ mod tests {
             gate_z + 0.17,
         ]);
         assert!(projection.support.blocked(hedge), "hedge cell is open");
+    }
+
+    #[test]
+    fn long_walls_are_bay_sized_radiance_regions() {
+        let params = PavilionParams::fitted();
+        let projection = pavilion_family(&params).expect("fitted pavilion");
+        let wall_x = -params.wall_x;
+        let wall_panels = projection
+            .panels
+            .iter()
+            .filter(|panel| {
+                (panel.min[0] - wall_x).abs() < 1.0e-3 && (panel.max[0] - panel.min[0]) < 0.1
+            })
+            .count();
+        assert!(
+            wall_panels >= 6,
+            "the long wall must be bay-sized p-set regions, got {wall_panels}"
+        );
     }
 
     #[test]
