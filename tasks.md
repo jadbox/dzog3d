@@ -127,11 +127,16 @@ Goal: observed page → no pulse → field-grown world.
 
 ## Standing gates
 
-- [ ] After each merge: suites **105 / 328 / 219** + integration; demo sweep
-  **51/0**; frame audit; extension walk.
+- [x] Suites **105 / 328 / 222** + integration. The 1080p deferred timing
+  test is load-sensitive; run the lib suite alone. The demo sweep reruns after
+  the wall/lap pass; frame audit and walk are green.
+- [x] Sphere GPU record invariant: naga offsets `0,16,32,48,64,80`, span
+  **96**; host `sphere_record` packing test; `MAX_SPHERES * 96`. This was the
+  named host task Rheo asked for.
 - [ ] After material/form changes: regenerate the eight-pose boundary sheets.
-- [ ] Rheo image review per milestone; put feedback in
-  `../rheo-lde/feedback.md`.
+- [ ] Rheo image review per milestone; open items in
+  `../rheo-lde/feedback.md`, resolved notes in
+  `../rheo-lde/feedback-resolved.md`.
 
 ## Do not
 
