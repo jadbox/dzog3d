@@ -249,6 +249,27 @@ pub fn pavilion_family_seeded(
         ));
     }
 
+    // Roof rafters under the fitted slab: the film's roof has visible
+    // framing; the inferred pavilion should not read as a bare plane.
+    for index in 0..12 {
+        let z = params.start_z - 1.0 - index as f32 * 0.95;
+        if z < params.start_z - params.bay * params.bays as f32 {
+            break;
+        }
+        blueprint.push(inferred(
+            HolonForm::Capsule {
+                a: [params.court[0] + 0.4, params.roof_y - 0.055, z],
+                b: [params.wall_x - 0.08, params.roof_y - 0.055, z],
+                radius: 0.035,
+                radius_b: 0.035,
+                blend: 0.01,
+                relief: 0.010,
+            },
+            3,
+            wood,
+        ));
+    }
+
     // The bay is one motor; the posts are its orbit, not a list of positions.
     let bay = Pga3::translator([0.0, 0.0, -params.bay])
         .ok_or("pavilion bay translator is invalid")?;
@@ -273,7 +294,7 @@ pub fn pavilion_family_seeded(
                     b,
                     radius: params.post_radius,
                     radius_b: params.post_radius,
-                    blend: 0.0,
+                    blend: 0.02,
                     relief: 0.02,
                 },
                 3,
@@ -473,6 +494,8 @@ pub fn pavilion_family_seeded(
         (3.45, -20.2),
         (-2.2, -21.6),
         (1.6, -21.6),
+        (-3.85, -18.4),
+        (3.45, -18.4),
     ]
     .into_iter()
     .enumerate()
@@ -781,7 +804,7 @@ pub fn pavilion_family_seeded(
             wood,
         ));
     }
-    for (index, seed) in seeds.iter().filter(|seed| seed.free).take(360).enumerate() {
+    for (index, seed) in seeds.iter().filter(|seed| seed.free).take(408).enumerate() {
         let heat = seed.heat.clamp(0.0, 1.0);
         if index < 96 {
             let radius = 0.10 + 0.10 * heat;

@@ -168,6 +168,12 @@ fn main() -> Result<(), String> {
     scene["room"] = json!({"min": room_min, "max": room_max});
     scene["floor"] = json!(params.floor);
     scene["floor_scene"] = json!(params.floor);
+    // Material/density pass: the inferred surfaces carry the same analytic
+    // relief as the fitted panels, with the pavilion's grain a little stronger.
+    if let Some(options) = scene.get_mut("options").and_then(|o| o.as_object_mut()) {
+        options.insert("surface_relief".into(), json!(true));
+        options.insert("surface_relief_gain".into(), json!(1.5));
+    }
     // The template camera is in the pre-datum frame; use the observed pose,
     // which is already in the render frame and inside the density.
     scene["camera"] = json!({
