@@ -4810,3 +4810,20 @@ the pulse, walks both generated gates (**72.5 m**, 1867 walkable, 13
 apertures, 0.25 m clearance), and ends on the generated colonnade. Frame audit
 PASS; suites 105/328/219 plus the extension integration test. The P5 human
 retell is the remaining gate.
+
+**Implicate detail (proposed 2026-12-13).** The generated court still reads
+as a part list because the generator is explicate: it places `Box`,
+`Capsule` and `Sphere` forms, and the Holon field is downstream in GI, walk
+and visibility. The book's order starts with p-sets (field integrals over
+regions) and a contact matrix; the explicate order is the special case where
+that matrix is locally connected, and curvature is a contact matrix that
+cannot be reduced to local contact. The engine projection is therefore:
+each support region carries a p-set (observed radiance, depth, heat, normal,
+provenance); the contact matrix is built from observed co-visibility and
+feature continuity, not Euclidean adjacency; an observer unfolds a locally
+connected patch, whose **contact boundaries** are the visible surfaces. The
+material is the p-set's reprojected radiance, not a per-object albedo. Detail
+is the unfoldment's dislocations and anisotropy, not noise. The first two
+steps are M1 (p-set radiance reprojection) and M2 (one contact-matrix hedge
+shell); motor repetition is M3. Traditional procedural geometry is excluded:
+no Perlin/WFC/L-system/heightmap source.

@@ -185,13 +185,14 @@ the mesh over scene panels.
   Rendered with `--ssaa 2` from the stable form-geometry bundle.
 - [ ] A viewer can retell the transition without provenance overlays (human
   check; not measured). The public candidate is
-  `out/1123_one_wave_seed_extension.mp4`: exact observed page at OBSV
+  `out/1124_seed_extension_nopulse.mp4`: exact observed page at OBSV
   `0001.jpg` (**MAE 0.000000, max 0.000, NCC 1.000000, 0 pixels** at
-  1920x1080), 0.75 s provenance dissolve, pulse, generated courts, look-back
-  ending. Extension walk **72.5 m**, 1867 walkable, 13 apertures, clearance
-  0.25; frame audit **PASS**; suites **105 / 328 / 219** + integration. The
-  earlier `out/1101` remains the last public artifact until the retell is
-  measured; `1119`–`1122` are prototypes.
+  1920x1080), 0.75 s provenance dissolve, generated courts, look-back ending,
+  **no pulse**. **31.75 s**, 1280x720, 24 fps, AV1/AAC, 5.5 MB. Extension walk
+  **72.5 m**, 1867 walkable, 13 apertures, clearance 0.25; frame audit
+  **PASS**; suites **105 / 328 / 219** + integration. `1123` is the pulse
+  diagnostic; the earlier `out/1101` remains the last public artifact until
+  the retell is measured.
 
 ## P6 — One Wave
 
@@ -418,6 +419,39 @@ half is still hand-seeded.
 
 The 1101 cut remains the last public artifact; 1102 is the field prototype,
 not a public cut.
+
+## P8 — implicate detail (proposed 2026-12-13)
+
+The generated court is still a part list. `Box`, `Capsule`, `Sphere`, `Tree`
+and `Grass` are placed in a blueprint, and the Holon field is downstream
+(GI, walk, visibility), not the generator. More primitives cannot leave
+Cartesian atomism; the generator itself must become field-first.
+
+The book's law is p-sets and contact matrices, not points and meshes
+(chapter 15.10). A region carries an integral of the observed field; the
+contact matrix says which regions are in contact; the explicate order is the
+special case where that matrix is locally connected. Curvature is a contact
+matrix that cannot be reduced to local contact. Geometry is a distinguished
+projection of that order, not the ground.
+
+- [ ] **M1 — p-set radiance.** Back-project observed colour/depth/heat/normal
+  into the support as per-region p-sets. Reproject the p-set radiance onto the
+  existing inferred base (no flat analytic albedo) with per-pixel provenance.
+  Gate: observed parity unchanged; side-by-side OBSV and novel poses read as
+  the same material world.
+- [ ] **M2 — contact-matrix form.** Replace one extension hedge with a field
+  shell: seed observed hedge p-sets, solve the contact/relaxation law with the
+  gate/floor boundary conditions, project the surfels/regions, and render the
+  contact boundary. Gate: gate open, walk unchanged, coverage/edge improves.
+- [ ] **M3 — motor repetition.** Modules are boundary-condition transforms of
+  the contact matrix, phase-shifted by the PGA motor. No two courts are
+  identical copies; no per-object art.
+- [ ] **M4 — public cut.** Observed page → no pulse → M1/M2 field-grown court.
+  Gate: source parity, walk, frame audit, suites, AV1/AAC.
+
+No Perlin/WFC/L-system/heightmap generator. The observed p-sets are the
+spectrum; the visible surface is their unfoldment. Marching cubes/surfels are
+exports of the projection, not the law.
 
 ## Maintenance
 
