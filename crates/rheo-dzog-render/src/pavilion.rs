@@ -804,7 +804,7 @@ pub fn pavilion_family_seeded(
             wood,
         ));
     }
-    for (index, seed) in seeds.iter().filter(|seed| seed.free).take(408).enumerate() {
+    for (index, seed) in seeds.iter().filter(|seed| seed.free).take(456).enumerate() {
         let heat = seed.heat.clamp(0.0, 1.0);
         if index < 96 {
             let radius = 0.10 + 0.10 * heat;
@@ -818,7 +818,7 @@ pub fn pavilion_family_seeded(
                 11,
                 leaf_material(seed),
             ));
-        } else {
+        } else if index < 408 {
             // Past the sphere window: a short thick capsule is the same leaf
             // clump on the capsule budget. Its support cell is free too.
             let length = 0.12 + 0.10 * heat;
@@ -840,6 +840,39 @@ pub fn pavilion_family_seeded(
                     radius,
                     radius_b: radius * 0.85,
                 },
+                11,
+                leaf_material(seed),
+            ));
+        } else {
+            // The capsule window is full: a thin free panel card is the next
+            // residual leaf patch on the panel budget. Clamp it inside the
+            // room; the residual cloud can sit exactly on the observed boundary.
+            let radius = 0.08 + 0.08 * heat;
+            let lo = [
+                params.room_min[0] + 0.02,
+                params.room_min[1] + 0.02,
+                params.room_min[2] + 0.02,
+            ];
+            let hi = [
+                params.room_max[0] - 0.02,
+                params.room_max[1] - 0.02,
+                params.room_max[2] - 0.02,
+            ];
+            let min = [
+                (seed.p[0] - radius).max(lo[0]),
+                (seed.p[1] - 0.012).max(lo[1]),
+                (seed.p[2] - radius).max(lo[2]),
+            ];
+            let max = [
+                (seed.p[0] + radius).min(hi[0]),
+                (seed.p[1] + 0.012).min(hi[1]),
+                (seed.p[2] + radius).min(hi[2]),
+            ];
+            if (0..3).any(|axis| max[axis] <= min[axis] + 1.0e-4) {
+                continue;
+            }
+            blueprint.push(inferred(
+                HolonForm::FoliageCard { min, max },
                 11,
                 leaf_material(seed),
             ));

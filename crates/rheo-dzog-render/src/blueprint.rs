@@ -80,6 +80,9 @@ pub enum HolonForm {
         radius: f32,
         radius_b: f32,
     },
+    /// A free foliage card: a thin panel leaf patch with a free support cell.
+    /// It uses the panel budget when the capsule window is full.
+    FoliageCard { min: [f32; 3], max: [f32; 3] },
     /// A recursive tree: one part, a branching skeleton, many leaf clusters.
     Tree {
         base: [f32; 3],
@@ -418,6 +421,29 @@ impl HolonBlueprint {
                         (a[0] + b[0]) * 0.5,
                         (a[1] + b[1]) * 0.5,
                         (a[2] + b[2]) * 0.5,
+                    ];
+                    if let Some(cell) = self.cell_of(dims, center) {
+                        insert_free(&mut complex, cell, RegionStyle::of(part), leaf)?;
+                    }
+                }
+                HolonForm::FoliageCard { min, max } => {
+                    let leaf = panels.len() as u32;
+                    let mut panel = Panel::new(
+                        min,
+                        max,
+                        PanelKind::Plain,
+                        part.material.albedo,
+                        part.material.albedo,
+                        0.0,
+                    );
+                    panel.material.form = part.material.form;
+                    panel.material.pattern = 2;
+                    panel.material.roughness = part.material.roughness;
+                    panels.push(panel);
+                    let center = [
+                        (min[0] + max[0]) * 0.5,
+                        (min[1] + max[1]) * 0.5,
+                        (min[2] + max[2]) * 0.5,
                     ];
                     if let Some(cell) = self.cell_of(dims, center) {
                         insert_free(&mut complex, cell, RegionStyle::of(part), leaf)?;
