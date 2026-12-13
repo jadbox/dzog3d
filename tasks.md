@@ -287,10 +287,13 @@ film frame (Thoreau sign, heavy logs, bench, path), not a reconstruction.
   diff max **4.65**, mean 1.58). A 13-frame Gaussian mix cuts it to max **2.03**,
   mean **1.18**; the inferred half gets a 5-frame mix. `out/1137_stable_provenance.mp4`
   is the labelled 720p candidate (27.04 s, 15.2 MB).
-- [ ] **Dedicated Q2 water level — blocked on render time.** `water_shore.rs`
-  compiled but did not produce a 720p frame within 5 minutes; stopped. The
-  level/caustic path needs a performance/debug pass before it can be verified
-  in the inferred scene.
+- [x] **Dedicated Q2 water level — render timeout fixed.** The dense
+  `RoomRenderer::new` hung >5 min at 18 GB RSS; the product `new_sparse`
+  renders the level in **368 ms** with a **66.5 ms** 720p frame. The lake
+  camera frame is `out/qa_water_level.png`. The water surface is still an
+  opaque blue plane: the watery material drives the caustic chart, not a
+  transparent lake. Integration into the inferred scene and a transparent
+  surface remain open.
 - [ ] **P5 retell on 1137.** 720p is the presentation format (user directive);
   do not produce 1080p video work. The inferred half is expected to fail the
   realism bar.

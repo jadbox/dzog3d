@@ -5130,3 +5130,12 @@ Q2 level with a `watery` material, bed, quay and far bank compiled, but the
 720p level/caustic render did not produce a frame within five minutes and was
 stopped. The water boundary remains open; the next pass is a performance/debug
 of the level renderer, not another painted panel or sphere.
+
+**Q2 water-level timeout was the dense renderer (2026-12-13).** The dedicated
+water-shore Q2 level produced stage timings: `LevelAdapter` 14–24 ms, device
+180 ms, then `RoomRenderer::new` hung past five minutes at 18 GB RSS. The
+product `RoomRenderer::new_sparse` builds the same fixture in **368 ms** and
+renders a 720p frame in **66.5 ms** (`out/qa_water_level.png`). The water
+surface is still an opaque blue plane: the `watery` material drives the caustic
+chart, not a transparent lake. The next water law is a receiver-aware/
+transparent surface, then integration into the inferred scene.
