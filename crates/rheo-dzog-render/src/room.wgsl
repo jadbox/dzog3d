@@ -5259,6 +5259,33 @@ fn metal_surface(hit: Hit, rd: vec3<f32>) -> vec3<f32> {
     );
 }
 
+/// Sphere metal is the same reflection law with the sphere's radial normal.
+/// `metal_response` reads the synthetic-material slot for relief; a sphere has
+/// no such slot, and using it flattened the mirror to the room's ambient.
+fn sphere_metal_surface(hit: Hit, rd: vec3<f32>) -> vec3<f32> {
+    let sphere = spheres[hit.sphere];
+    let normal = select(-hit.n, hit.n, dot(hit.n, rd) < 0.0);
+    let reflected_dir = clifford_reflect(rd, normal);
+    let reflect_origin = hit.p + normal * SURFACE_EPSILON;
+    let reflected_hit = trace(reflect_origin, reflected_dir);
+    var reflection = vec3<f32>(0.015);
+    if (reflected_hit.valid) {
+        let fog = atmosphere(
+            reflect_origin,
+            reflected_dir,
+            reflected_hit.t,
+            SCATTER_SECONDARY_STEPS,
+        );
+        reflection = surface_linear(reflected_hit, reflected_dir) * fog.transmittance + fog.color;
+    }
+    let cosv = clamp(dot(-rd, normal), 0.0, 1.0);
+    let f0 = sphere.albedo_emission.rgb;
+    let fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - cosv, 5.0);
+    let sharp = reflection * fresnel;
+    let dull = f0 * (gi_at(hit.p) * GI_DISPLAY_GAIN + vec3<f32>(0.01));
+    return mix(sharp, dull, clamp(sphere.absorption.w, 0.0, 1.0));
+}
+
 @vertex
 fn vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
     let uv = vec2<f32>(f32((index << 1u) & 2u), f32(index & 2u));
@@ -5349,7 +5376,10 @@ fn glass_shade_for_hit(hit: Hit, dir: vec3<f32>) -> GlassShade {
     var glass_color = vec3<f32>(0.0);
     if (hit.valid && hit.kind == 7u && camera.coarse_params.w > 0.5) {
         let sphere = spheres[hit.sphere];
-        if (sphere.medium.x > 0.0) {
+        // A sphere with metallic > 0.5 is a mirror, not glass. Without this
+        // gate the glass path owns every transmissive sphere and the kind-7
+        // metal branch in shade_hit is unreachable.
+        if (sphere.medium.x > 0.0 && clamp(sphere.medium.w, 0.0, 1.0) < 0.5) {
             let p_entry = hit.p;
             var normal = hit.n;
             if (dot(dir, normal) > 0.0) {
@@ -5496,7 +5526,7 @@ fn shade_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
             if (metallic > 0.0 && camera.options.z > 0.5) {
                 base_color = split.base * (1.0 - metallic);
                 field_color = split.field * (1.0 - metallic)
-                    + metal_surface(hit, dir) * metallic;
+                    + sphere_metal_surface(hit, dir) * metallic;
             } else {
                 base_color = split.base;
                 field_color = split.field;
@@ -6378,7 +6408,7 @@ fn fs_base(@builtin(position) frag: vec4<f32>) -> FsOut {
             if (metallic > 0.0 && camera.options.z > 0.5) {
                 base_color = split.base * (1.0 - metallic);
                 field_color = split.field * (1.0 - metallic)
-                    + metal_surface(hit, dir) * metallic;
+                    + sphere_metal_surface(hit, dir) * metallic;
             } else {
                 base_color = split.base;
                 field_color = split.field;

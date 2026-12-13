@@ -293,13 +293,16 @@ cut hit. The next demo is grown from the source, not authored beside it.
   court; `out/1118` through `out/1106` are the 504-, 456-, 408-, 360-, 312-,
   264-, 216-, 168-, 120-, 96-, 72-, 48- and 24-clump predecessors. The inferred pavilion now shares the film's
   left/right; the surfaces still read as a stylized garden, not film material.
-- [ ] **Visual blocker: sphere path.** The Rheo image review and a close-up
+- [~] **Visual blocker: sphere path.** The Rheo image review and a close-up
   agree: the water/glass sphere is a flat matte disc with a horizon seam, not
   a reflection. A wet-floor test shows the **panel metal path reflects**; the
-  sphere kind-7 metal/glass path does not. Card coverage is saturated at
-  **0.838** (last batch +0.005); stop adding cards. Fix per-sphere
-  metal/glass and its environment before another cut. The 1119 cut is a
-  prototype, not a P5 candidate.
+  sphere kind-7 metal/glass path does not. Added a per-sphere metal gate and
+  `sphere_metal_surface` (radial normal, direct reflection trace); a mirror
+  sphere still reflects a flat inferred room, and the observed page hides
+  inferred objects at the registered pose. Card coverage is saturated at
+  **0.838** (last batch +0.005); stop adding cards. The 1119 cut is a
+  prototype, not a P5 candidate. The next move is a visual pivot, not another
+  card batch.
 - [ ] **Gate.** Source-pose parity unchanged; heat coverage/edge correlation
   measured; mirrored walk **35.0 m** (44.0 m unmirrored baseline; the mirror
   moves the room's x datum and the extension), 1227 walkable, 3 apertures;

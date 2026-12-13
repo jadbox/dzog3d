@@ -4742,9 +4742,13 @@ not a replacement of the P5 artifact.
 **Sphere-path blocker (2026-12-12).** The observed page and the panel metal
 path are not the weak link. A wet-floor test on the same scene reflects the
 tree and posts correctly, but the water/glass sphere renders as a flat matte
-disc with a horizon seam; the kind-7 metal/glass branch does not produce a
-mirror under the current scene options. The Rheo image review independently
-named the same defect. Card coverage saturated at 0.838 (last batch +0.005), so
-more residual cards are not the next move. The next visual step is a focused
-fix to the per-sphere metal/glass path and its environment, or a deliberate
-pivot away from the sphere; the 1119 cut is not a P5 candidate.
+disc with a horizon seam. The WGSL focus located `shade_hit:5458`; the glass
+path owned every transmissive sphere, so the kind-7 metal branch was
+unreachable. A per-sphere metal gate and `sphere_metal_surface` now use the
+radial normal and a direct reflection trace. A mirror sphere still reflects a
+flat inferred room; at the registered pose the observed page hides inferred
+objects. The Rheo image review independently named the same defect. Card
+coverage saturated at 0.838 (last batch +0.005), so more residual cards are not
+the next move. The next visual step is a deliberate pivot (observed page +
+field excitation, or a materially richer inferred room); the 1119 cut is not a
+P5 candidate.
