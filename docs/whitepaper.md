@@ -5089,3 +5089,14 @@ marks the source film, the Dzog observed field, and the inferred extension,
 and inserts a same-pose A/B card at the handoff. The film is 0–2.07 s; the
 field is engine output at the registered 981 poses; the inferred loggia is
 generated, not observed.
+
+**Panel transmission does not select the water boundary (2026-12-13).** A
+lake panel with `transmission=1.0`, `ior=1.333`, absorption and roughness is
+parsed by the scene loader but the rendered lake remains a flat plane. The
+static panel carries its material index in `hit.tex`, not a synthetic slot, so
+the glass/water boundary path is not selected. A real lake needs a dedicated
+water section or the sphere/glass path, not a painted panel.
+
+**720p is the presentation format (2026-12-13).** Per the user directive, all
+video work stays at 1280x720. 1080p rendering is stopped; the observed 981
+pages remain 1920x1080 evidence, but the cut is 720p.
