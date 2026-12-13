@@ -86,11 +86,15 @@ per-object colours.
   into the 16 render-frame OBSV pages. Coverage is solved: **14 of 15 wall
   bays** are observed (bay 22 unseen, transferred from 20). Floor, path and
   wall means project correctly.
-- [ ] **De-light the OBSV page.** A 1x1 mean radiance page over the lap form
-  over-brightens the corridor to white; the page and the geometry do not
-  compose. Convert the observed radiance to reflectance with the scene's light
-  at the panel (alpha 0), then gate against the form-only corridor. Do not ship
-  the mean radiance page.
+- [x] **De-light attempt (finding).** Closed-loop
+  `rho = observed * albedo / form-only-render` at a 0.25 m offset still
+  saturates white: the synthetic panel treats `Panel.sample` as albedo, so the
+  direct light is added on top; alpha/radiance is not honoured for inferred
+  panels. The form-only corridor remains the baseline.
+- [ ] **Synthetic page face.** Make the inferred-panel path honour radiance vs
+  reflectance (`sample_provenance`/face), or use form+albedo material records
+  only. Gate: de-lit page and lap form compose to the form-only brightness, no
+  white saturation. This is the real M2 blocker.
 - [ ] **Material p-set table.** Build one from observed panels: timber, siding,
   concrete, leaf, stone. The p-set is radiance **and form**, not a page alone.
 - [ ] Transfer one extension timber panel and one hedge p-set by material

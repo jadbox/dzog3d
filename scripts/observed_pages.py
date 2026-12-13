@@ -42,6 +42,7 @@ only = None
 if "--panels" in sys.argv:
     only = {int(v) for v in sys.argv[sys.argv.index("--panels") + 1].split(",")}
 transfer_source = arg("--transfer", int)
+delight = "--delight" in sys.argv
 
 work = Path("/tmp/opencode/observed_pages_work")
 if work.exists():
@@ -73,6 +74,44 @@ for _ in range(count):
     })
     off += 44 + nlen + plen
 print(f"views {len(views)} panels {len(scene['panels'])}")
+
+if delight:
+    poses = []
+    for view in views:
+        poses.append({
+            "position": [
+                float(view["pos"][0] + 0.20),
+                float(view["pos"][1]),
+                float(view["pos"][2] - 0.15),
+            ],
+            "yaw": view["yaw"] + 0.01,
+            "pitch": view["pitch"],
+            "roll": 0.0,
+            "fov_deg": view["fov"],
+        })
+    pose_path = work / "offset_poses.json"
+    pose_path.write_text(json.dumps(poses))
+    render_dir = work / "delight_render"
+    if render_dir.exists():
+        shutil.rmtree(render_dir)
+    env = dict(**__import__("os").environ)
+    env["RHEO_NO_OVERLAY"] = "1"
+    subprocess.run([
+        str(REPO / "target/fast/rheo-play"),
+        "--bundle", str(BUNDLE), "--play", "--poses", str(pose_path),
+        "--frames", str(len(poses)), "--width", "960", "--height", "540",
+        "--record", str(render_dir),
+    ], check=True, capture_output=True, env=env)
+    for index, view in enumerate(views):
+        path = render_dir / f"frame_{index:04d}.png"
+        view["render"] = np.asarray(Image.open(path).convert("RGB"), float) / 255.0
+        view["render_pos"] = np.array(poses[index]["position"], float)
+        view["render_yaw"] = poses[index]["yaw"]
+        view["render_pitch"] = poses[index]["pitch"]
+        view["render_fov"] = poses[index]["fov_deg"]
+        view["render_w"] = 960
+        view["render_h"] = 540
+    print(f"delight renders {len(views)}")
 
 def basis(entry):
     lo = np.array(entry["min"], float)
@@ -121,6 +160,25 @@ def panel_mean(entry):
                 if not (0 <= u < view["w"] - 1 and 0 <= v < view["h"] - 1):
                     continue
                 px = view["image"][int(v), int(u)]
+                if delight:
+                    rforward = np.array([
+                        np.sin(view["render_yaw"]) * np.cos(view["render_pitch"]),
+                        np.sin(view["render_pitch"]),
+                        np.cos(view["render_yaw"]) * np.cos(view["render_pitch"]),
+                    ])
+                    rright = unit(np.cross([0.0, 1.0, 0.0], rforward))
+                    rup = np.cross(rright, rforward)
+                    rfx = (view["render_h"] * 0.5) / max(np.tan(view["render_fov"] * 0.5), 1e-6)
+                    rrel = p - view["render_pos"]
+                    rz = float(np.dot(rrel, rforward))
+                    if rz <= 0.05:
+                        continue
+                    ru = view["render_w"] * 0.5 + rfx * float(np.dot(rrel, rright)) / rz
+                    rv = view["render_h"] * 0.5 - rfx * float(np.dot(rrel, rup)) / rz
+                    if not (0 <= ru < view["render_w"] - 1 and 0 <= rv < view["render_h"] - 1):
+                        continue
+                    rendered = view["render"][int(rv), int(ru)]
+                    px = np.clip(px * albedo / np.maximum(rendered, 0.005), 0.0, 1.0)
                 total += px * facing
                 weight += facing
     if weight <= 0:
@@ -139,9 +197,9 @@ for index, entry in enumerate(scene["panels"]):
     if page is None:
         print(f"  panel {index:2} unseen")
         continue
-    rgba = [int(round(v * 255)) for v in page] + [255]
+    rgba = [int(round(v * 255)) for v in page] + ([0] if delight else [255])
     entry["sample"] = {"width": 1, "height": 1, "rgba": rgba}
-    entry["sample_provenance"] = "observed-radiance"
+    entry["sample_provenance"] = "observed-delit" if delight else "observed-radiance"
     print(f"  panel {index:2} observed  rgb {np.round(page, 3)}")
 
 if transfer_source is not None:

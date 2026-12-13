@@ -4885,3 +4885,13 @@ corridor to white: the page and the form do not compose. The observed radiance
 must be de-lit to reflectance with the scene's light at the panel (alpha 0)
 before it is a material p-set. The form-only corridor remains the honest
 baseline.
+
+**Synthetic page face is the composition blocker (measured 2026-12-13).**
+Closed-loop de-lighting — `rho = observed * albedo / form-only render` at a
+0.25 m offset — still saturates the corridor white. The reason is not the
+light estimate: `Panel.sample` on an **inferred** panel is treated as albedo,
+and the direct light is added on top. The alpha/radiance face that observed
+pages carry is not honoured for synthetic panels. The material p-set therefore
+needs a synthetic-panel page face (radiance vs reflectance), or it must stay a
+form+albedo material record. The form-only corridor remains the honest
+baseline.
