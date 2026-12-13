@@ -61,7 +61,12 @@ fn main() -> Result<(), String> {
             .unwrap_or_default()
     };
     let mut seeds = load_seeds("out/pavilion_growth_seeds.json", false);
-    seeds.extend(load_seeds("out/pavilion_residual_seeds.json", true));
+    // The residual cloud is the analysis-by-synthesis diagnostic, not public
+    // geometry: its free clumps float where the back-projection landed. Keep
+    // it out of the reveal unless the caller asks for the diagnostic scene.
+    if std::env::var("PAVILION_RESIDUAL").map_or(true, |value| value != "0") {
+        seeds.extend(load_seeds("out/pavilion_residual_seeds.json", true));
+    }
     let projection = pavilion_family_seeded(&params, &seeds)?;
     let pack = projection.complex.pack();
     std::fs::write(&path, pack.to_bytes())

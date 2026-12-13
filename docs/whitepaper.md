@@ -4777,3 +4777,14 @@ apertures, **0.25 m** clearance, and reaches **z -35.42**; frame audit PASS.
 The gate is a gap in the hedge relation, and the hedge's leaf clump row leaves
 the same aperture. The remaining visual work is the extension reveal cut, not
 the walk.
+
+**Public field vs residual diagnostic (2026-12-12).** The residual clump cloud
+is analysis-by-synthesis evidence, not reveal geometry: its free seeds were
+back-projected where the observed heat landed, so in free roam they float as
+cards and rock-like clumps. The reveal field is built with
+`PAVILION_RESIDUAL=0`: the 12 attached vines, the material/density court and
+the generated modules only (**152 panels / 688 capsules / 381 spheres / 14
+lights**). The residual bundle stays the coverage diagnostic. The reveal tour
+uses the farthest point from the start as its turnaround; a yaw-jump detector
+truncated the first tour at a gate, so the presentation resampler now reads
+the path's spatial extreme.

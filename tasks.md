@@ -264,8 +264,16 @@ extension.
   4168 support cells, **2054 walkable**, 13 apertures, clearance **0.25 m**,
   reached **z -35.42**; frame audit **PASS**. Unit gate: the gate cell is open,
   the hedge cell beside it is blocked.
-- [ ] **Extension reveal.** Observed page + pulse, dissolve, then walk observed
-  pavilion → gate → generated courts. Frame audit PASS; suites green.
+- [x] **Clean reveal field.** `PAVILION_RESIDUAL=0` keeps the residual
+  diagnostic cloud out of the public field: **152 panels / 688 capsules / 381
+  spheres / 14 lights**. The 12 attached vines and the built court remain; the
+  goal walk and frame audit are unchanged. The residual bundle (**516 / 1000 /
+  477**) stays the coverage diagnostic, not the reveal geometry.
+- [~] **Extension reveal.** Observed page + pulse, dissolve, then one-way walk
+  observed pavilion → gate → two generated courts. `walk_tour.py` now finds
+  the turnaround at the farthest point, not the first yaw jump (a gate turn
+  truncated the tour). Cut `out/1120_seed_extension.mp4` rendering; frame audit
+  PASS; suites 105/328/219.
 
 - [x] **Observed-page opening.** At the exact OBSV pose `0001.jpg` the player
   renders the film frame itself (the registered page), not the fitted panels.

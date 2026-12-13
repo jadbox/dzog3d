@@ -46,17 +46,19 @@ def blend_yaw(a, b, t):
 def smooth(t):
     return t * t * (3.0 - 2.0 * t)
 
-# The plan turns around where the heading reverses at the far end. Detect the
-# first large yaw change; everything before is the outbound leg.
-turn_at = None
-for i in range(len(poses) - 1):
-    if abs(wrap(poses[i + 1]["yaw"] - poses[i]["yaw"])) > 1.5:
-        turn_at = i + 1
-        break
-if turn_at is None:
+# The plan turns around at the point farthest from its start. A yaw jump is
+# not the signal: a narrow gate or a post can turn the heading sharply while
+# the walk is still outbound. The spatial extreme is the one turnaround.
+origin = poses[0]["position"]
+turn_at = max(
+    range(len(poses)),
+    key=lambda i: (poses[i]["position"][0] - origin[0]) ** 2
+    + (poses[i]["position"][2] - origin[2]) ** 2,
+)
+if turn_at == 0:
     turn_at = len(poses) - 1
 
-outbound = poses[: turn_at]
+outbound = poses[: turn_at + 1]
 inbound = poses[turn_at:]
 out_yaw = outbound[0]["yaw"]
 back_yaw = inbound[0]["yaw"]
