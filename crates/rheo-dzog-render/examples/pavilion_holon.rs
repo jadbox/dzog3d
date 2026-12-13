@@ -26,7 +26,14 @@ fn main() -> Result<(), String> {
         .next()
         .and_then(|value| value.parse::<u32>().ok())
         .unwrap_or(2);
-    let params = PavilionParams::fitted().shifted_y(0.035).extended(courts);
+    // The residual cloud is the analysis-by-synthesis diagnostic, not public
+    // geometry: its free clumps float where the back-projection landed. Keep
+    // it out of the reveal unless the caller asks for the diagnostic scene.
+    let residual = std::env::var("PAVILION_RESIDUAL").map_or(true, |value| value != "0");
+    let params = PavilionParams::fitted()
+        .shifted_y(0.035)
+        .extended(courts)
+        .detailed(!residual);
     // Growth seeds are the registered observed-heat clusters. Missing seeds
     // keep the fitted family; present seeds unfold the field-grown layer.
     let load_seeds = |path: &str, free: bool| -> Vec<HeatSeed> {
@@ -61,10 +68,7 @@ fn main() -> Result<(), String> {
             .unwrap_or_default()
     };
     let mut seeds = load_seeds("out/pavilion_growth_seeds.json", false);
-    // The residual cloud is the analysis-by-synthesis diagnostic, not public
-    // geometry: its free clumps float where the back-projection landed. Keep
-    // it out of the reveal unless the caller asks for the diagnostic scene.
-    if std::env::var("PAVILION_RESIDUAL").map_or(true, |value| value != "0") {
+    if residual {
         seeds.extend(load_seeds("out/pavilion_residual_seeds.json", true));
     }
     let projection = pavilion_family_seeded(&params, &seeds)?;
@@ -212,68 +216,12 @@ fn main() -> Result<(), String> {
     // A real flat water boundary: a thin transmissive panel. The shader path
     // refracts through the slab, reflects the boundary and absorbs over the
     // water depth; the pulse bends its normal through the same sample.
-    // A real water boundary: a transmissive water orb on a stone pedestal.
-    // The glass path gives reflection/refraction; the pulse bends its normal
-    // through the same pulse_response sample.
-    capsules.push(json!({
-        "a": [2.4, params.floor, -20.2],
-        "b": [2.4, params.floor + 0.45, -20.2],
-        "radius": 0.35,
-        "color": [0.20, 0.19, 0.17],
-        "emission": 0.0,
-    }));
-    sphere_records.push(json!({
-        "center": [2.4, params.floor + 1.10, -20.2],
-        "radius": 0.65,
-        "albedo": [0.05, 0.12, 0.14],
-        "roughness": 0.02,
-        "metallic": 0.0,
-        "transmission": 1.0,
-        "ior": 1.333,
-        "density": 1.5,
-        "absorption": [0.35, 0.15, 0.08],
-    }));
+    // A dynamic water orb was tested here and removed: the sphere path reads
+    // as a matte balloon in free roam, not a water boundary.
     scene["spheres"] = json!(sphere_records);
-    // A wood beam across two stone supports; the player bends its segments
-    // with the same pulse strain. This is dynamic wood, not a static panel.
-    for x in [-3.8, -2.1] {
-        capsules.push(json!({
-            "a": [x, params.floor, -17.8],
-            "b": [x, params.floor + 0.55, -17.8],
-            "radius": 0.14,
-            "color": [0.20, 0.19, 0.17],
-            "emission": 0.0,
-        }));
-    }
-    scene["wood"] = json!({
-        "min": [2.1, params.floor + 0.10, -17.8],
-        "max": [3.8, params.floor + 1.10, -17.8],
-        "columns": 16,
-        "rows": 8,
-        "thickness": 0.03,
-        "color": [0.30, 0.20, 0.12],
-        "amplitude": 0.45,
-    });
-    // A swarm is the same front's nodal ring: motes organize on the pulse
-    // radius, no agent steers another.
-    scene["swarm"] = json!({
-        "center": [-0.35, params.floor + 1.20, -18.9],
-        "count": 48,
-        "radius": 4.0,
-        "size": 0.018,
-        "color": [0.75, 0.95, 0.55],
-        "emission": 1.2,
-        // Inside the hedge faces: the ring is confined to the court, never
-        // through the exterior wall.
-        // The court is mirrored in x; these are the inner hedge faces of the
-        // mirrored court.
-        "bounds": [
-            -params.court[2] + 0.34,
-            params.court[1] + 0.34,
-            -params.court[0] - 0.34,
-            params.court[3] - 0.34,
-        ],
-    });
+    // The dynamic wood sheet was tested here and removed: at eye level it read
+    // as a broken crate, not a beam. The pulse band carries the strain on the
+    // fitted timber.
     scene["panels"] = json!(panels);
     // The courtyard sky is the film-run fit carried in Rust, not the Python
     // template's record. The sun direction is the measured elevation 38 deg,
@@ -292,18 +240,9 @@ fn main() -> Result<(), String> {
         "provenance": "inferred-from-depth",
         "support": "holon-pack",
     });
-    // A dynamic silk lattice on the garden side of the gate. The player reads
-    // this record and sets the frame's dynamic capsule section; the threads
-    // are displaced by the same pulse strain, not by a static panel.
-    scene["cloth"] = json!({
-        "min": [2.60, params.floor + 0.25, -14.85],
-        "max": [3.60, params.floor + 2.60, -14.85],
-        "columns": 24,
-        "rows": 28,
-        "radius": 0.012,
-        "color": [0.72, 0.67, 0.58],
-        "amplitude": 0.65,
-    });
+    // The dynamic cloth lattice was tested here and rejected: below the pixel
+    // footprint its weave read as a gray slab. The pulse band and the fitted
+    // timber carry the reveal.
     let options = scene["options"]
         .as_object_mut()
         .ok_or("template has no options")?;

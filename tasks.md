@@ -265,15 +265,24 @@ extension.
   reached **z -35.42**; frame audit **PASS**. Unit gate: the gate cell is open,
   the hedge cell beside it is blocked.
 - [x] **Clean reveal field.** `PAVILION_RESIDUAL=0` keeps the residual
-  diagnostic cloud out of the public field: **152 panels / 688 capsules / 381
-  spheres / 14 lights**. The 12 attached vines and the built court remain; the
-  goal walk and frame audit are unchanged. The residual bundle (**516 / 1000 /
-  477**) stays the coverage diagnostic, not the reveal geometry.
-- [~] **Extension reveal.** Observed page + pulse, dissolve, then one-way walk
-  observed pavilion → gate → two generated courts. `walk_tour.py` now finds
-  the turnaround at the farthest point, not the first yaw jump (a gate turn
-  truncated the tour). Cut `out/1120_seed_extension.mp4` rendering; frame audit
-  PASS; suites 105/328/219.
+  diagnostic cloud out of the public field: **191 panels / 790 capsules / 403
+  spheres / 14 lights**. The 12 attached vines, the built court, and a tree +
+  grass understory in each generated court remain. The water orb, swarm,
+  dynamic wood sheet and silk lattice are removed: at eye level they read as a
+  matte balloon, glowing bubbles, a broken crate and a gray slab. The residual
+  bundle (**555 / 1012 / 477**) stays the coverage diagnostic and omits the
+  extension understory to keep its capsule budget.
+- [x] **Roof and second wall.** The raw roof covered the whole room; mirroring
+  must preserve that span. The roof now runs from the fitted wall to the room
+  edge, with rafters and ceiling boards following it. The fit carries one long
+  wall; the other is the same wall relation mirrored, with its bench. Goal
+  walk **72.5 m**, **1867 walkable**, 13 apertures, clearance 0.25; frame audit
+  **PASS**; suites **105 / 328 / 219**.
+- [~] **Extension reveal.** Observed page + pulse, then one-way walk observed
+  pavilion → gate → two generated courts, ending looking back down the
+  generated colonnade. `walk_tour.py` finds the turnaround at the farthest
+  point, not the first yaw jump, and a one-way tour turns back instead of into
+  the closed far hedge. Cut `out/1122_seed_extension_lookback.mp4` rendering.
 
 - [x] **Observed-page opening.** At the exact OBSV pose `0001.jpg` the player
   renders the film frame itself (the registered page), not the fitted panels.

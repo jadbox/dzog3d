@@ -4788,3 +4788,13 @@ lights**). The residual bundle stays the coverage diagnostic. The reveal tour
 uses the farthest point from the start as its turnaround; a yaw-jump detector
 truncated the first tour at a gate, so the presentation resampler now reads
 the path's spatial extreme.
+
+**Roof span and reveal materials (2026-12-12).** The fitted roof is the
+walkway between the building wall and the outer post row, not the whole room.
+Mirroring the family had built the roof from the mirrored court edge to the
+wall, so it sat on the garden side and left the camera under open sky; the
+rafters and ceiling boards followed. The roof now spans
+`wall_x - 0.12 .. post_rows[1] + 0.4`, and the reveal's water orb and swarm are
+removed: both read as bubbles at eye level, not water or motes. The generated
+courts carry one tree and a grass patch each in the clean field; the residual
+diagnostic omits that understory so its capsule budget is unchanged.

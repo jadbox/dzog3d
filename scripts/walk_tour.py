@@ -60,6 +60,7 @@ if turn_at == 0:
 
 outbound = poses[: turn_at + 1]
 inbound = poses[turn_at:]
+one_way = len(inbound) <= 2
 out_yaw = outbound[0]["yaw"]
 back_yaw = inbound[0]["yaw"]
 goal = outbound[-1]["position"]
@@ -152,7 +153,9 @@ resample(inbound, back_yaw)
 # is the same distinction the first page held.
 end_yaw = out_yaw if args.trim_return > 0.0 else back_yaw
 if start is not None and args.trim_return <= 0.0:
-    end_yaw = start["yaw"]
+    # A one-way reveal must not turn into the closed far hedge. Turn back down
+    # the generated courts, toward the pavilion it came from.
+    end_yaw = out_yaw + math.pi if one_way else start["yaw"]
     end_turn_frames = max(1, round(args.end_turn * args.fps))
     for k in range(end_turn_frames):
         t = smooth((k + 1) / end_turn_frames)

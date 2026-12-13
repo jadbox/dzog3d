@@ -33,6 +33,10 @@ pub struct PavilionParams {
     /// the court boundary, gate, path, pergola and lantern relations at the
     /// fitted depth. Zero is the observed family.
     pub extension_courts: u32,
+    /// Generated courts carry a tree and grass when the field has the budget
+    /// for understory. The residual diagnostic leaves them out so its measured
+    /// coverage budget is unchanged.
+    pub extension_detail: bool,
 }
 
 impl PavilionParams {
@@ -63,6 +67,7 @@ impl PavilionParams {
             siding_count: 10,
             court: [-4.4, -22.4, 4.0, -15.2],
             extension_courts: 0,
+            extension_detail: false,
         }
     }
 
@@ -70,6 +75,12 @@ impl PavilionParams {
     /// always module 0; this is the generated level, not a moved copy.
     pub fn extended(mut self, courts: u32) -> Self {
         self.extension_courts = courts;
+        self
+    }
+
+    /// Give the generated courts their tree and grass understory.
+    pub fn detailed(mut self, detail: bool) -> Self {
+        self.extension_detail = detail;
         self
     }
 }
@@ -191,6 +202,7 @@ fn push_court_extension(
     near_z: f32,
     far_z: f32,
     gate_ahead: bool,
+    detail: bool,
     leaf: BlueprintMaterial,
     wood: BlueprintMaterial,
     pave: BlueprintMaterial,
@@ -366,6 +378,48 @@ fn push_court_extension(
         ));
     }
 
+    // A tree anchors each generated court; the same growth law grows its
+    // crown. Grass at its feet is free support and does not close the walk.
+    if detail {
+        let tree_x = params.court[2] - 1.35;
+        let tree_z = bz + 1.4;
+        blueprint.push(inferred(
+            HolonForm::Tree {
+                base: [tree_x, params.floor, tree_z],
+                height: [4.2, 4.8],
+                radius: [0.16, 0.22],
+                depth: 2,
+                seed: 300 + index as u64,
+                lean: 0.12,
+                foliage: [0.22, 0.38],
+                clumps: 2,
+                foliage_material: leaf,
+                foliage_material_id: 5,
+                blend: 0.04,
+                relief: 0.025,
+            },
+            3,
+            wood,
+        ));
+        blueprint.push(inferred(
+            HolonForm::Grass {
+                min: [tree_x - 0.8, tree_z - 0.8],
+                max: [tree_x + 0.8, tree_z + 0.8],
+                y: params.floor,
+                count: 36,
+                seed: 400 + index as u64,
+                height: [0.20, 0.52],
+                radius: [0.008, 0.014],
+                tip: 0.15,
+                lean: 0.22,
+                color: [0.06, 0.15, 0.04],
+                color_jitter: [0.04, 0.08, 0.01],
+            },
+            11,
+            leaf,
+        ));
+    }
+
     // Lanterns alternate sides with the module, so the repeated court still
     // reads as a walk with a near and far edge.
     let side =
@@ -496,15 +550,29 @@ pub fn pavilion_family_seeded(
         1,
         siding,
     ));
+    // The film's breezeway is enclosed on both sides. The fit carries one
+    // wall; the room's other long edge is the same wall relation mirrored.
+    let left_inner = params.room_max[0] - 0.06;
     blueprint.push(inferred(
         HolonForm::Box {
+            min: [left_inner, params.floor, params.court[3]],
+            max: [params.room_max[0], params.roof_y, params.room_max[2]],
+        },
+        1,
+        siding,
+    ));
+    blueprint.push(inferred(
+        HolonForm::Box {
+            // The raw roof covered the whole room; mirroring must preserve
+            // that span. A wall-to-post span left the veranda's garden side
+            // under open sky.
             min: [
-                params.court[0] + 0.2,
+                params.wall_x - 0.12,
                 params.roof_y,
                 params.start_z - params.bay * (params.bays as f32 - 1.0) - 0.4,
             ],
             max: [
-                params.wall_x + 0.12,
+                params.room_max[0] - 0.2,
                 params.roof_y + 0.09,
                 params.room_max[2],
             ],
@@ -538,6 +606,14 @@ pub fn pavilion_family_seeded(
             4,
             board,
         ));
+        blueprint.push(inferred(
+            HolonForm::Box {
+                min: [left_inner, y, params.court[3]],
+                max: [left_inner + 0.030, y + lap_pitch * 0.84, params.room_max[2]],
+            },
+            4,
+            board,
+        ));
     }
 
     // Roof rafters under the fitted slab: the film's roof has visible
@@ -549,8 +625,8 @@ pub fn pavilion_family_seeded(
         }
         blueprint.push(inferred(
             HolonForm::Capsule {
-                a: [params.court[0] + 0.4, params.roof_y - 0.055, z],
-                b: [params.wall_x - 0.08, params.roof_y - 0.055, z],
+                a: [params.wall_x - 0.08, params.roof_y - 0.055, z],
+                b: [params.room_max[0] - 0.2, params.roof_y - 0.055, z],
                 radius: 0.035,
                 radius_b: 0.035,
                 blend: 0.01,
@@ -564,7 +640,7 @@ pub fn pavilion_family_seeded(
     // Ceiling boards under the rafters and vertical battens on the visible
     // wall: a material/density pass, not another silhouette.
     for index in 0..6 {
-        let x = params.court[0] + 0.5 + index as f32 * 0.9;
+        let x = params.wall_x + 0.3 + index as f32 * 0.9;
         blueprint.push(inferred(
             HolonForm::Box {
                 min: [
@@ -897,6 +973,44 @@ pub fn pavilion_family_seeded(
         ));
     }
 
+    // The left bench mirrors the right bench relation against the left wall.
+    for z0 in [-4.2, -8.2, -12.2] {
+        for slat in 0..5 {
+            let x0 = left_inner - 0.95 + slat as f32 * 0.164;
+            blueprint.push(inferred(
+                HolonForm::Box {
+                    min: [x0, params.floor + 0.42, z0 - 0.55],
+                    max: [x0 + 0.144, params.floor + 0.48, z0 + 0.55],
+                },
+                3,
+                wood,
+            ));
+        }
+        blueprint.push(inferred(
+            HolonForm::Box {
+                min: [left_inner - 0.90, params.floor + 0.35, z0 - 0.50],
+                max: [left_inner - 0.20, params.floor + 0.41, z0 + 0.50],
+            },
+            3,
+            wood,
+        ));
+        for dx in [-0.75, -0.35] {
+            for dz in [-0.4, 0.4] {
+                blueprint.push(inferred(
+                    HolonForm::Capsule {
+                        a: [left_inner + dx, params.floor, z0 + dz],
+                        b: [left_inner + dx, params.floor + 0.42, z0 + dz],
+                        radius: 0.035,
+                        radius_b: 0.035,
+                        blend: 0.0,
+                        relief: 0.0,
+                    },
+                    3,
+                    wood,
+                ));
+            }
+        }
+    }
     for (cx, cz) in [(-2.2, -18.9), (3.0, -18.9)] {
         blueprint.push(inferred(
             HolonForm::Box {
@@ -1134,6 +1248,7 @@ pub fn pavilion_family_seeded(
             near_z,
             far_z,
             index + 1 < params.extension_courts,
+            params.extension_detail,
             leaf,
             wood,
             pave,
