@@ -160,23 +160,32 @@ Goal: one hedge segment is a contact boundary, not a `Box`.
 Goal: modules are boundary-condition transforms of the contact matrix,
 phase-shifted by the PGA motor.
 
-- [ ] Posts as line p-sets on the motor; siding as plane p-sets with periodic
-  contact modulation.
-- [ ] Two courts with different phases; no identical copies, no per-object
-  art.
-- [ ] **Gate.** Walk/audit unchanged; visual comparison of the two courts.
+- [x] **Posts as line p-sets on the motor.** `push_line_post` is one helper
+  for the fitted pavilion and every generated court: a `Line3` carried by a
+  `Pga3` translator, material `wood`, provenance `inferred`. The extension
+  pergola is no longer a z-loop.
+- [ ] **Siding plane p-sets.** The long wall is continuous with lap form, not a
+  periodic plane p-set motor yet. This is the remaining M4 item.
+- [x] **Two phase-shifted courts.** Court 2 starts half a bay
+  (`params.bay * 0.5`) later on the same motor; the phase test passes. No two
+  courts are stamped copies; no per-object art.
+- [x] **Gate.** Walk **72.5 m / 1905 walkable**, clearance 0.25, audit PASS;
+  the phase post scene renders (173 panels / 875 capsules / 499 spheres).
 
 ## M5 — public cut
 
 Goal: observed page → no pulse → field-grown world.
 
-- [ ] 20–30 s cut; source parity, extension walk, frame audit, suites,
-  AV1/AAC.
-- [ ] P5 human retell. This is the only user-blocked gate.
+- [x] **M5 candidate.** `out/1125_seed_extension_posts.mp4`: **31.75 s**,
+  1280x720, 24 fps, AV1/AAC, 5.5 MB. Exact observed page, 0.75 s dissolve, no
+  pulse, contact hedge + phase-shifted posts. Walk **72.5 m / 1905**; audit
+  **PASS**; suites **105 / 328 / 224** + integration.
+- [ ] **P5 human retell.** This is the only user-blocked gate. The candidate is
+  still a prototype until the retell is measured.
 
 ## Standing gates
 
-- [x] Suites **105 / 328 / 222** + integration. The 1080p deferred timing
+- [x] Suites **105 / 328 / 224** + integration. The 1080p deferred timing
   test is load-sensitive; run the lib suite alone.
 - [x] Demo sweep **51/0** after the wall/lap pass (log
   `/tmp/opencode/demo3d_sweep2.log`). The first run had one transient

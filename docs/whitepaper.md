@@ -4959,3 +4959,13 @@ close a shading discontinuity. The contact hedge is therefore accepted at
 field-shaped and continuous, the top remains primitive. A smooth ribbon/surfel
 surface would be a new renderer primitive, not another layout tweak. Next is
 posts/M4, not more crown primitives.
+
+**Motor posts and M5 candidate (2026-12-13).** One helper, `push_line_post`,
+emits a `Line3` carried by a `Pga3` translator for the fitted pavilion and every
+generated court; material and provenance do not drift. The extension pergola
+is now the same motor, phase-shifted half a bay in the second court
+(`extension_courts_are_phase_shifted_on_the_motor`). Scene: 173 panels / 875
+capsules / 499 spheres; walk 72.5 m / 1905, audit PASS; suites 105/328/224.
+`out/1125_seed_extension_posts.mp4` is the M5 candidate: 31.75 s, 720p,
+24 fps, AV1/AAC, exact observed page, 0.75 s dissolve, no pulse. The siding
+periodic plane p-set motor and the P5 human retell remain open.

@@ -230,11 +230,12 @@ fn push_court_extension(
     detail: bool,
     contact_hedge: bool,
     contact_heat: f32,
+    iron: BlueprintMaterial,
     leaf: BlueprintMaterial,
     wood: BlueprintMaterial,
     pave: BlueprintMaterial,
     lamp: BlueprintMaterial,
-) {
+) -> Result<(), String> {
     let gate_half = 1.55;
     let thickness = 0.34;
     let hedge_height = params.floor + 1.55;
@@ -363,22 +364,41 @@ fn push_court_extension(
         pave,
     ));
 
-    // A pergola carries the fitted bay rhythm through the generated court.
-    let mut z = near_z - 1.0;
+    // The pergola is the same bay motor as the pavilion. The second court is
+    // phase-shifted half a bay, so the repeated module is not a stamped copy.
+    let bay_motor =
+        Pga3::translator([0.0, 0.0, -params.bay]).ok_or("court bay translator is invalid")?;
+    let phase = (index % 2) as f32 * params.bay * 0.5;
+    let first_z = near_z - 1.0 - phase;
+    let mut motor = Pga3::translator([0.0, 0.0, first_z]).ok_or("court post motor is invalid")?;
+    let base = Line3::through(
+        [params.post_rows[0], params.floor, 0.0],
+        [params.post_rows[0], params.roof_y + 0.02, 0.0],
+    )
+    .ok_or("court post line is invalid")?;
+    let mut z = first_z;
     while z > far_z + 0.55 {
-        for x in params.post_rows {
-            blueprint.push(inferred(
-                HolonForm::Capsule {
-                    a: [x, params.floor, z],
-                    b: [x, params.roof_y, z],
-                    radius: params.post_radius * 0.8,
-                    radius_b: params.post_radius * 0.8,
-                    blend: 0.02,
-                    relief: 0.015,
-                },
-                3,
+        for (row_index, row) in params.post_rows.iter().enumerate() {
+            let post = if row_index == 0 {
+                base
+            } else {
+                Line3::through([*row, params.floor, 0.0], [*row, params.roof_y + 0.02, 0.0])
+                    .ok_or("court post line is invalid")?
+            };
+            let line = motor
+                .transform_line(&post)
+                .ok_or("court post orbit failed")?;
+            push_line_post(
+                blueprint,
+                line,
+                *row,
+                z,
+                params,
+                params.post_radius * 0.8,
+                false,
                 wood,
-            ));
+                iron,
+            );
         }
         blueprint.push(inferred(
             HolonForm::Capsule {
@@ -393,6 +413,7 @@ fn push_court_extension(
             wood,
         ));
         z -= params.bay;
+        motor = motor.geo_mul(&bay_motor);
     }
     for x in params.post_rows {
         blueprint.push(inferred(
@@ -528,11 +549,59 @@ fn push_court_extension(
         8,
         material([0.72, 0.80, 0.95], 0.5, 0),
     ));
+    Ok(())
 }
 
 /// Project the fitted family into the one complex, support and visible leaves.
 pub fn pavilion_family(params: &PavilionParams) -> Result<BlueprintProjection, String> {
     pavilion_family_seeded(params, &[])
+}
+
+/// One post is a line p-set carried by the motor. The same helper binds the
+/// fitted pavilion and every generated court, so material and provenance do
+/// not drift between modules.
+#[allow(clippy::too_many_arguments)]
+fn push_line_post(
+    blueprint: &mut HolonBlueprint,
+    line: Line3,
+    x: f32,
+    z: f32,
+    params: &PavilionParams,
+    radius: f32,
+    bands: bool,
+    wood: BlueprintMaterial,
+    iron: BlueprintMaterial,
+) {
+    let a = line.closest_point([x, params.floor, z]);
+    let b = line.closest_point([x, params.roof_y, z]);
+    blueprint.push(inferred(
+        HolonForm::Capsule {
+            a,
+            b,
+            radius,
+            radius_b: radius,
+            blend: 0.02,
+            relief: 0.02,
+        },
+        3,
+        wood,
+    ));
+    if bands {
+        for band_y in [params.floor + 0.42, params.roof_y - 0.55] {
+            blueprint.push(inferred(
+                HolonForm::Capsule {
+                    a: line.closest_point([x, band_y, z]),
+                    b: line.closest_point([x, band_y + 0.045, z]),
+                    radius: radius + 0.006,
+                    radius_b: radius + 0.006,
+                    blend: 0.0,
+                    relief: 0.0,
+                },
+                9,
+                iron,
+            ));
+        }
+    }
 }
 
 /// The fitted family plus growth at registered observed-heat seeds. Each seed
@@ -740,75 +809,18 @@ pub fn pavilion_family_seeded(
             let line = motor
                 .transform_line(&post)
                 .ok_or("pavilion post orbit failed")?;
-            let a = line.closest_point([row, params.floor, z]);
-            let b = line.closest_point([row, params.roof_y, z]);
-            blueprint.push(inferred(
-                HolonForm::Capsule {
-                    a,
-                    b,
-                    radius: params.post_radius,
-                    radius_b: params.post_radius,
-                    blend: 0.02,
-                    relief: 0.02,
-                },
-                3,
+            push_line_post(
+                &mut blueprint,
+                line,
+                row,
+                z,
+                params,
+                params.post_radius,
+                true,
                 wood,
-            ));
-            // Two iron bands bind each post, as the film's posts are bound.
-            // The band is the same line at a larger radius, not a second prop.
-            for band_y in [params.floor + 0.42, params.roof_y - 0.55] {
-                let band_a = line.closest_point([row, band_y, z]);
-                let band_b = line.closest_point([row, band_y + 0.045, z]);
-                blueprint.push(inferred(
-                    HolonForm::Capsule {
-                        a: band_a,
-                        b: band_b,
-                        radius: params.post_radius + 0.006,
-                        radius_b: params.post_radius + 0.006,
-                        blend: 0.0,
-                        relief: 0.0,
-                    },
-                    9,
-                    iron,
-                ));
-            }
+                iron,
+            );
         }
-        // Cross beam at this bay.
-        blueprint.push(inferred(
-            HolonForm::Capsule {
-                a: [params.post_rows[0] - 0.18, params.roof_y - 0.12, z],
-                b: [params.post_rows[1] + 0.18, params.roof_y - 0.12, z],
-                radius: 0.075,
-                radius_b: 0.075,
-                blend: 0.0,
-                relief: 0.01,
-            },
-            3,
-            wood,
-        ));
-        // A vertical batten on the wall follows the same bay orbit.
-        let batten = Line3::through(
-            [params.wall_x - 0.02, params.floor, z],
-            [params.wall_x - 0.02, params.roof_y, z],
-        )
-        .ok_or("pavilion batten line is invalid")?;
-        let batten = motor
-            .transform_line(&batten)
-            .ok_or("pavilion batten orbit failed")?;
-        let a = batten.closest_point([params.wall_x - 0.02, params.floor, z]);
-        let b = batten.closest_point([params.wall_x - 0.02, params.roof_y, z]);
-        blueprint.push(inferred(
-            HolonForm::Capsule {
-                a,
-                b,
-                radius: 0.03,
-                radius_b: 0.03,
-                blend: 0.0,
-                relief: 0.005,
-            },
-            4,
-            wood,
-        ));
         motor = motor.geo_mul(&bay);
         let _ = bay_index;
     }
@@ -1291,11 +1303,12 @@ pub fn pavilion_family_seeded(
             params.extension_detail,
             params.contact_hedge,
             params.contact_heat,
+            iron,
             leaf,
             wood,
             pave,
             lamp,
-        );
+        )?;
     }
 
     // Observed heat -> growth. The top attached seeds unfold vines on the
@@ -1510,6 +1523,38 @@ mod tests {
             "a seed must add leaf clumps: {} -> {}",
             fitted.stats.spheres,
             grown.stats.spheres
+        );
+    }
+
+    #[test]
+    fn extension_courts_are_phase_shifted_on_the_motor() {
+        let params = PavilionParams::fitted().extended(2);
+        let projection = pavilion_family(&params).expect("extended pavilion");
+        let posts: Vec<f32> = projection
+            .capsules
+            .iter()
+            .filter(|capsule| {
+                (capsule.a[0] - capsule.b[0]).abs() < 1.0e-3
+                    && (capsule.a[1] - params.floor).abs() < 0.02
+                    && (capsule.b[1] - params.roof_y).abs() < 0.02
+                    && capsule.radius < params.post_radius * 0.9
+            })
+            .map(|capsule| capsule.a[2])
+            .collect();
+        let first = |lo: f32, hi: f32| {
+            posts
+                .iter()
+                .filter(|z| **z > lo && **z < hi)
+                .copied()
+                .fold(f32::NEG_INFINITY, f32::max)
+        };
+        let first_court = first(-29.6, -22.4);
+        let second_court = first(-36.8, -29.6);
+        let depth = params.court[3] - params.court[1];
+        let phase = params.bay * 0.5;
+        assert!(
+            (first_court - second_court - depth - phase).abs() < 1.0e-3,
+            "phase: first {first_court} second {second_court} depth {depth} phase {phase}"
         );
     }
 
