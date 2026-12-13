@@ -705,14 +705,21 @@ pub fn pavilion_family_seeded(
         wood,
     ));
     // Lap siding is the wall's own grain at architectural scale: a run of
-    // overlapping boards, not a texture image. The lower edge of each board
-    // stands proud, so the sun draws the same shadow line the film carries.
+    // overlapping boards, not a texture image. The wall face is a Plane3
+    // relation; the bay motor carries it, and a z-periodic contact phase
+    // modulates each board's depth. The visible boxes are the plane leaves.
     let lap_pitch = 0.18;
     let laps = ((params.roof_y - params.floor) / lap_pitch).floor() as usize;
+    let bays = (((params.room_max[2] - params.court[3]) / params.bay).ceil() as usize).max(1);
+    let bay_span = (params.room_max[2] - params.court[3]) / bays as f32;
+    let right_face = Plane3::new([1.0, 0.0, 0.0], -(params.wall_x + 0.06))
+        .ok_or("right siding plane is invalid")?;
+    let left_face =
+        Plane3::new([-1.0, 0.0, 0.0], left_inner).ok_or("left siding plane is invalid")?;
+    let right_face_x = -right_face.offset;
+    let left_face_x = left_face.offset;
     for lap in 0..laps {
         let y = params.floor + lap as f32 * lap_pitch;
-        // Alternate boards carry the paint's own slight tone change; the
-        // shadow gap does the rest.
         let tone = if lap % 2 == 0 { 1.0 } else { 0.92 };
         let board = BlueprintMaterial {
             albedo: [
@@ -722,29 +729,31 @@ pub fn pavilion_family_seeded(
             ],
             ..siding
         };
-        // The board must stand on the corridor face, not the exterior:
-        // the wall's interior face is wall_x + 0.06, and the left wall's is
-        // left_inner. The old offsets hid every lap behind the wall.
-        blueprint.push(inferred(
-            HolonForm::Box {
-                min: [params.wall_x + 0.060, y, params.court[3]],
-                max: [
-                    params.wall_x + 0.072,
-                    y + lap_pitch * 0.92,
-                    params.room_max[2],
-                ],
-            },
-            4,
-            board,
-        ));
-        blueprint.push(inferred(
-            HolonForm::Box {
-                min: [left_inner - 0.030, y, params.court[3]],
-                max: [left_inner, y + lap_pitch * 0.92, params.room_max[2]],
-            },
-            4,
-            board,
-        ));
+        for bay in 0..bays {
+            let z0 = params.court[3] + bay as f32 * bay_span;
+            let z1 = (z0 + bay_span).min(params.room_max[2]);
+            let phase = (z0 * 1.3 + lap as f32 * 0.7).sin();
+            let depth = 0.012 + 0.004 * phase;
+            let height = lap_pitch * 0.92 * (1.0 + 0.02 * phase.cos());
+            let right_min = right_face_x + 0.0015 * phase;
+            let left_max = left_face_x - 0.0015 * phase;
+            blueprint.push(inferred(
+                HolonForm::Box {
+                    min: [right_min, y, z0],
+                    max: [right_min + depth, y + height, z1],
+                },
+                4,
+                board,
+            ));
+            blueprint.push(inferred(
+                HolonForm::Box {
+                    min: [left_max - depth, y, z0],
+                    max: [left_max, y + height, z1],
+                },
+                4,
+                board,
+            ));
+        }
     }
 
     // Roof rafters under the fitted slab: the film's roof has visible
@@ -1589,6 +1598,36 @@ mod tests {
             gate_z + 0.17,
         ]);
         assert!(projection.support.blocked(hedge), "hedge cell is open");
+    }
+
+    #[test]
+    fn siding_laps_are_periodic_plane_leaves() {
+        let params = PavilionParams::fitted();
+        let projection = pavilion_family(&params).expect("fitted pavilion");
+        let mirrored = mirrored_params(&params);
+        let face = mirrored.wall_x + 0.06;
+        let laps: Vec<_> = projection
+            .panels
+            .iter()
+            .filter(|panel| {
+                let width = panel.max[0] - panel.min[0];
+                let height = panel.max[1] - panel.min[1];
+                width > 0.001
+                    && width < 0.1
+                    && height > 0.05
+                    && height < 0.2
+                    && (panel.min[0] - face).abs() < 0.03
+            })
+            .collect();
+        assert!(laps.len() >= 4, "lap leaves: {}", laps.len());
+        let offsets: std::collections::BTreeSet<i32> = laps
+            .iter()
+            .map(|panel| (panel.min[0] * 1000.0).round() as i32)
+            .collect();
+        assert!(
+            offsets.len() >= 2,
+            "the periodic contact phase must vary lap depth: {offsets:?}"
+        );
     }
 
     #[test]

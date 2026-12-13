@@ -4969,3 +4969,11 @@ capsules / 499 spheres; walk 72.5 m / 1905, audit PASS; suites 105/328/224.
 `out/1125_seed_extension_posts.mp4` is the M5 candidate: 31.75 s, 720p,
 24 fps, AV1/AAC, exact observed page, 0.75 s dissolve, no pulse. The siding
 periodic plane p-set motor and the P5 human retell remain open.
+
+**Siding plane leaves (2026-12-13).** The wall face is a `Plane3` relation; the
+bay motor carries it, and a z-periodic phase modulates each lap board's depth
+and height. `siding_laps_are_periodic_plane_leaves` pins the varying offsets.
+Scene: 413 panels / 875 capsules / 499 spheres; walk 72.5 m / 1905, audit
+PASS; suites 105/328/225. `out/1126_seed_extension_siding.mp4` is the M5
+candidate: 31.75 s, 720p, 24 fps, AV1/AAC, exact observed page, 0.75 s
+dissolve, no pulse. The P5 human retell is the only remaining gate.

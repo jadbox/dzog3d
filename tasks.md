@@ -164,8 +164,10 @@ phase-shifted by the PGA motor.
   for the fitted pavilion and every generated court: a `Line3` carried by a
   `Pga3` translator, material `wood`, provenance `inferred`. The extension
   pergola is no longer a z-loop.
-- [ ] **Siding plane p-sets.** The long wall is continuous with lap form, not a
-  periodic plane p-set motor yet. This is the remaining M4 item.
+- [x] **Siding plane p-sets.** The wall face is a `Plane3` relation carried
+  across bays; a z-periodic contact phase modulates each lap's depth and
+  height. `siding_laps_are_periodic_plane_leaves` pins varying offsets. Scene:
+  **413 panels / 875 capsules / 499 spheres**.
 - [x] **Two phase-shifted courts.** Court 2 starts half a bay
   (`params.bay * 0.5`) later on the same motor; the phase test passes. No two
   courts are stamped copies; no per-object art.
@@ -176,16 +178,17 @@ phase-shifted by the PGA motor.
 
 Goal: observed page → no pulse → field-grown world.
 
-- [x] **M5 candidate.** `out/1125_seed_extension_posts.mp4`: **31.75 s**,
-  1280x720, 24 fps, AV1/AAC, 5.5 MB. Exact observed page, 0.75 s dissolve, no
-  pulse, contact hedge + phase-shifted posts. Walk **72.5 m / 1905**; audit
-  **PASS**; suites **105 / 328 / 224** + integration.
+- [x] **M5 candidate.** `out/1126_seed_extension_siding.mp4`: **31.75 s**,
+  1280x720, 24 fps, AV1/AAC, 5.3 MB. Exact observed page, 0.75 s dissolve, no
+  pulse, contact hedge + phase-shifted posts + periodic siding plane leaves.
+  Walk **72.5 m / 1905**; audit **PASS**; suites **105 / 328 / 225** +
+  integration.
 - [ ] **P5 human retell.** This is the only user-blocked gate. The candidate is
   still a prototype until the retell is measured.
 
 ## Standing gates
 
-- [x] Suites **105 / 328 / 224** + integration. The 1080p deferred timing
+- [x] Suites **105 / 328 / 225** + integration. The 1080p deferred timing
   test is load-sensitive; run the lib suite alone.
 - [x] Demo sweep **51/0** after the wall/lap pass (log
   `/tmp/opencode/demo3d_sweep2.log`). The first run had one transient
