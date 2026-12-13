@@ -5061,3 +5061,15 @@ camera, not the field, was the error. `out/1133_exact_field.mp4` is the cut:
 26.08 s, 1280x720, 24 fps, AV1/AAC, 20.6 MB, film 0–2.07 s, exact observed path
 12 s, inferred loggia 12 s. The field→inferred seam remains a hard cut; the
 inferred half is the open quality gap.
+
+**One-support hybrid (2026-12-13).** `scripts/hybrid_density.py` turns the
+observed `DDENS2` grid and the inferred scene into one carrier: parse dims/lo/
+voxel/gain and the rgb+mu cells, extend the grid, clear the observed cells
+past the photoreal registered path, transform the inferred forms into the
+observed frame (x=-z+shift, y=y+1.33, z=x), stamp them with w=1/voxel, bake
+23,230 of 29,490 cells from four lit inferred reference views, and write one
+DDENS2 section. The rerun is byte-identical. A 2 s camera move across the seam
+is continuous with no cut or empty gap (Rheo video); the first defect is cell
+melting and blocky texture. This is a diagnostic, not a public artifact: the
+next law is density seam inpainting/blending and higher-resolution radiance.
+`out/1133_exact_field.mp4` remains the observed-field cut.

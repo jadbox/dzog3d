@@ -249,12 +249,14 @@ film frame (Thoreau sign, heavy logs, bench, path), not a reconstruction.
   projection smears. Gate: novel-pose coverage and MAE against a held-out
   registered frame, no stretched wall/bench. Use the depth-field ray search and
   the field's own voxel colour as the labelled fallback.
-- [ ] **Hybrid one-frame seam — negative result.** Aligning the inferred
-  extension into the 981 frame and merging scene panels does not composite:
-  beyond the density grid the carrier returns beige fills and the inferred
-  panels are hidden. A scene merge is two supports. The next law is one
-  support: transform the inferred holon into the observed frame and voxelize
-  its cells into the density/support grid the march reads.
+- [x] **One-support hybrid — diagnostic.** `scripts/hybrid_density.py` parses
+  the observed DDENS2, extends the grid, clears the carrier past the photoreal
+  registered path, transforms/voxelizes the inferred forms (**29,490 cells**),
+  bakes **23,230** from four lit reference views, and writes one density
+  section. The rerun is **byte-identical**. A 2 s seam move is continuous with
+  no cut or empty gap (Rheo video); the first defect is cell melting/blocky
+  texture. The next law is density seam inpainting/blending and higher-res
+  radiance, not a second carrier.
 - [ ] **Observed materials on inferred geometry — partial.** The panel page
   mapping is validated (2x2 quadrant lands upright; 1x1 pages + `textures`
   remove empty atlas seams). A 32x32 observed wall page transfers to the lodge
