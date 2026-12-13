@@ -4716,17 +4716,17 @@ snap 0.148 m). The inferred pavilion now sits on the film's tan right-hand
 siding and posts instead of their mirror image.
 
 The first coupling is in: `pavilion_family_seeded` unfolds the top 12 attached
-seeds as vines and 312 accumulated residual seeds as free foliage spheres and
+seeds as vines and 360 accumulated residual seeds as free foliage spheres and
 capsule patches
 (`HolonForm::Foliage`: visible leaves, free support cell). `heat_residual.py`
 rasterises the scene silhouette at each OBSV pose, measures the heat coverage
 and back-projects uncovered hot pixels; `merge_residual_seeds.py` accumulates
 batches. Measured: mean coverage
 **0.236 -> 0.354 -> 0.401 -> 0.446 -> 0.514 -> 0.547 -> 0.617 -> 0.661
--> 0.703 -> 0.742** over nine passes (24, 48, 72, 96 clumps, then 120, 168,
-216, 264 and 312: 96 spheres + 216 capsule patches); the ninth pass leaves 200
-seeds for the next batch. `FoliagePatch` uses the capsule budget (742/1024), so
-the 512-sphere window is no longer the hard growth limit. The
+-> 0.703 -> 0.742 -> 0.769** over ten passes (24, 48, 72, 96 clumps, then 120,
+168, 216, 264, 312 and 360: 96 spheres + 264 capsule patches); the tenth pass
+leaves 200 seeds for the next batch. `FoliagePatch` uses the capsule budget
+(790/1024), so the 512-sphere window is no longer the hard growth limit. The
 full 17k cloud and the repeated residual pass are next; the scene is a
 diagnostic, not the finished field. The observed-page opening at OBSV
 `0001.jpg` is exact and is the threshold the public cut should start on. The

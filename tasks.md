@@ -256,8 +256,8 @@ cut hit. The next demo is grown from the source, not authored beside it.
   base/direction, curl, branching depth, leaf clumps along the stem and at the
   tips. It is the same law as the tree; a vine, root, creeper or hanging tendril
   is a seed and a direction, not a new object type.
-- [x] **Dense field prototype.** 475 spheres / 742 capsules with the 12
-  attached heat vines, 96 residual foliage spheres and 216 residual foliage
+- [x] **Dense field prototype.** 475 spheres / 790 capsules with the 12
+  attached heat vines, 96 residual foliage spheres and 264 residual foliage
   patches: a field-body tree
   (`blend` + gyroid bark relief), branch-grown leaf clumps, a small-clump hedge,
   grass at the hedge feet, pale flower heads, leaf litter, a pavilion fill, and
@@ -279,15 +279,15 @@ cut hit. The next demo is grown from the source, not authored beside it.
   back-projects uncovered hot pixels. `scripts/merge_residual_seeds.py`
   accumulates batches. Measured: mean coverage
   **0.236 -> 0.354 -> 0.401 -> 0.446 -> 0.514 -> 0.547 -> 0.617 -> 0.661
-  -> 0.703 -> 0.742** over nine passes (24, 48, 72, 96 clumps, then 120, 168,
-  216, 264 and 312: 96 spheres + 216 capsule patches); the ninth pass leaves
-  200 residual seeds. `Foliage` keeps residual leaves out of the walk support;
-  `FoliagePatch` uses the capsule budget (742/1024), so the 512-sphere window
-  is no longer the hard growth limit.
-- [~] **Observed → field cut.** `out/1114_mirror_cut.mp4` (8 s, AV1/AAC) holds
-  the exact observed page, dissolves, and orbits the mirrored 312-clump field
-  court; `out/1113` through `out/1106` are the 264-, 216-, 168-, 120-, 96-,
-  72-, 48- and 24-clump predecessors. The inferred pavilion now shares the film's
+  -> 0.703 -> 0.742 -> 0.769** over ten passes (24, 48, 72, 96 clumps, then
+  120, 168, 216, 264, 312 and 360: 96 spheres + 264 capsule patches); the
+  tenth pass leaves 200 residual seeds. `Foliage` keeps residual leaves out of
+  the walk support; `FoliagePatch` uses the capsule budget (790/1024), so the
+  512-sphere window is no longer the hard growth limit.
+- [~] **Observed → field cut.** `out/1115_mirror_cut.mp4` (8 s, AV1/AAC) holds
+  the exact observed page, dissolves, and orbits the mirrored 360-clump field
+  court; `out/1114` through `out/1106` are the 312-, 264-, 216-, 168-, 120-,
+  96-, 72-, 48- and 24-clump predecessors. The inferred pavilion now shares the film's
   left/right; the surfaces still read as a stylized garden, not film material.
 - [ ] **Gate.** Source-pose parity unchanged; heat coverage/edge correlation
   measured; mirrored walk **35.0 m** (44.0 m unmirrored baseline; the mirror
