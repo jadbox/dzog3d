@@ -498,17 +498,10 @@ impl HolonBlueprint {
                                 [x, top, z],
                             )?;
                             let crown_radius = crown[0] + crown[1] * value;
-                            if (i + j) % 2 == 0 {
-                                let crown_leaf = spheres.len() as u32;
-                                spheres.push(sphere([x, top, z], crown_radius, material)?);
-                                if let Some(cell) = self.cell_of(dims, [x, top, z]) {
-                                    insert_free(
-                                        &mut complex,
-                                        cell,
-                                        RegionStyle::of(part),
-                                        crown_leaf,
-                                    )?;
-                                }
+                            let crown_leaf = spheres.len() as u32;
+                            spheres.push(sphere([x, top, z], crown_radius, material)?);
+                            if let Some(cell) = self.cell_of(dims, [x, top, z]) {
+                                insert_free(&mut complex, cell, RegionStyle::of(part), crown_leaf)?;
                             }
                         }
                     }

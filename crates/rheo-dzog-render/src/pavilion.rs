@@ -251,7 +251,7 @@ fn push_court_extension(
                 max: [params.court[0] + thickness, contact_end],
                 y: params.floor,
                 height: hedge_height - params.floor,
-                cells: [6, 20],
+                cells: [5, 20],
                 seed: 700 + index as u64,
                 radius: [0.18, 0.08],
                 crown: [0.12, 0.08],

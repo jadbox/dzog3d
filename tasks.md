@@ -126,24 +126,28 @@ Goal: one hedge segment is a contact boundary, not a `Box`.
 
 - [x] **First contact shell.** `HolonForm::ContactHedge` relaxes a 2D
   footprint with clamped neighbors and projects tapered columns + crown
-  clumps. Full 7.2 m extension side run: **173 panels / 910 capsules / 459
+  clumps. Full 7.2 m extension side run: **173 panels / 890 capsules / 499
   spheres**; unit test emits **24 columns / 24 crowns / 0 panels**.
   Support coverage **0.88**; walk **72.5 m / 1894 walkable**, audit **PASS**;
   no box silhouette. `out/qa_contact_hedge.png`, `out/qa_contact_vs_box.png`.
-- [x] **Observed heat.** `PAVILION_CONTACT_HEDGE=auto` learns **0.482** from
-  the registered clusters on the fitted court hedge. Heat shapes density and
-  crown variation, not boundary height. The old clump row is skipped over the
-  contact run, so no crown floats.
+- [x] **Observed heat.** `PAVILION_CONTACT_HEDGE=auto` learns **0.417** from
+  the both-side hedge p-sets. Heat shapes density and crown variation, not
+  boundary height. The old clump row is skipped over the contact run, so no
+  crown floats.
 - [x] **Observed positions/colors.** The form takes up to eight normalized
-  p-sets `[u, v, heat, r, g, b]`; the cloud contributes **1** hedge p-set
-  (heat 0.482), so the transfer is data-limited. The field uses its position
-  and colour, not just a scalar.
-- [x] **Scale and overlap.** Full 7.2 m run, half-stride crowns, no box; the
-  support coverage metric is **0.88**. Walk/audit unchanged.
-- [ ] **Observed edge coverage.** Only one hedge p-set falls in the film’s
-  16-view envelope; edge coverage against the film is data-limited. Next:
-  expand the observed court hedge or use the material-table leaf group for the
-  edge response. Then posts/M4.
+  p-sets `[u, v, heat, r, g, b]`. Both court sides are included (the right set
+  is mirrored into the left run): **8 p-sets**, not one. The field uses their
+  positions and colours.
+- [x] **Scale and overlap.** Full 7.2 m run, every-cell crowns; no box;
+  support coverage **0.88**; walk/audit unchanged.
+- [x] **Edge coverage measured.** `scripts/hedge_edge.py`: contact **0.860**
+  edge coverage, **0.936** mean continuity, **29.6 px** top variation across
+  four angles; box control **1.000 / 0.999 / 28.3 px**. The field shell is
+  continuous in the body but still has top gaps; this is the measured cost of
+  the field top, not a box.
+- [ ] **Top fill.** Close the remaining top gaps (leaf cards/overlap or the
+  material-table leaf group) before posts/M4. The box control is more
+  edge-continuous, so do not call the field top better yet.
 - [x] The support cell is a sampling; the generator is a relaxed contact
   footprint, not a voxel noise field.
 

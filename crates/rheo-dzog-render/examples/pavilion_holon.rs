@@ -71,20 +71,32 @@ fn main() -> Result<(), String> {
     let (room_min, room_max) = pavilion_room(&fitted);
     let contact_cloud = load_seeds("out/pavilion_heat_seeds.json", false);
     let hedge_depth = fitted.court[3] - fitted.court[1];
+    let left_inner = room_min[0];
+    let right_inner = room_max[0] - 0.34;
     let mut hedge_p_sets: Vec<(f32, f32, f32, [f32; 3])> = contact_cloud
         .iter()
-        .filter(|seed| {
-            seed.p[0] < room_min[0] + 0.7
-                && seed.p[0] > room_min[0] - 0.4
-                && seed.p[1] > fitted.floor - 0.2
-                && seed.p[1] < fitted.floor + 1.8
-                && seed.p[2] > fitted.court[1]
-                && seed.p[2] < fitted.court[3]
-        })
-        .map(|seed| {
-            let u = ((seed.p[0] - room_min[0]) / 0.34).clamp(0.0, 1.0);
+        .filter_map(|seed| {
+            if seed.p[1] < fitted.floor - 0.2
+                || seed.p[1] > fitted.floor + 1.8
+                || seed.p[2] < fitted.court[1]
+                || seed.p[2] > fitted.court[3]
+            {
+                return None;
+            }
+            let left = seed.p[0] > left_inner - 0.4 && seed.p[0] < left_inner + 0.7;
+            let right = seed.p[0] > right_inner - 0.7 && seed.p[0] < right_inner + 1.0;
+            if !left && !right {
+                return None;
+            }
+            // Both court sides are the same hedge relation; the right-side
+            // observed set transfers to the left run by mirroring u.
+            let u = if left {
+                ((seed.p[0] - left_inner) / 0.34).clamp(0.0, 1.0)
+            } else {
+                1.0 - ((seed.p[0] - right_inner) / 0.34).clamp(0.0, 1.0)
+            };
             let v = ((seed.p[2] - fitted.court[1]) / hedge_depth).clamp(0.0, 1.0);
-            (u, v, seed.heat, seed.color)
+            Some((u, v, seed.heat, seed.color))
         })
         .collect();
     hedge_p_sets.sort_by(|a, b| b.2.total_cmp(&a.2));

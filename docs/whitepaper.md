@@ -4929,3 +4929,14 @@ normalized observed p-sets `[u, v, heat, r, g, b]`; this cloud contributes
 one hedge p-set (heat 0.482), so the transfer is data-limited. The field uses
 its position and colour, not just a scalar; half-stride crowns keep the sphere
 budget.
+
+**Contact edge coverage (measured 2026-12-13).** The contact field now takes
+up to eight normalized observed hedge p-sets; both court sides contribute
+(the right set is mirrored into the left run), giving **8 p-sets** at heat
+**0.417**. Full 7.2 m run: 173 panels / 890 capsules / 499 spheres; support
+coverage 0.88; walk 72.5 m / 1894, audit PASS. The presentation metric
+`scripts/hedge_edge.py` measures contact **0.860** edge coverage, **0.936**
+mean vertical continuity, **29.6 px** top variation across four angles; the
+box control is **1.000 / 0.999 / 28.3 px**. The field body is continuous, but
+the top still has gaps: the field shell is not yet better than the box in edge
+continuity. Top fill is the next constraint.
