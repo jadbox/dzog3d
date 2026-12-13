@@ -256,8 +256,8 @@ cut hit. The next demo is grown from the source, not authored beside it.
   base/direction, curl, branching depth, leaf clumps along the stem and at the
   tips. It is the same law as the tree; a vine, root, creeper or hanging tendril
   is a seed and a direction, not a new object type.
-- [x] **Dense field prototype.** 403 spheres / 526 capsules with the 12
-  attached heat vines and 24 residual foliage clumps: a field-body tree
+- [x] **Dense field prototype.** 427 spheres / 526 capsules with the 12
+  attached heat vines and 48 accumulated residual foliage clumps: a field-body tree
   (`blend` + gyroid bark relief), branch-grown leaf clumps, a small-clump hedge,
   grass at the hedge feet, pale flower heads, leaf litter, a pavilion fill, and
   the sphere window raised to 512. Sphere/cloth/capsule caps hold.
@@ -275,17 +275,20 @@ cut hit. The next demo is grown from the source, not authored beside it.
   is still not consumed.
 - [~] **Iterative analysis-by-synthesis.** `scripts/heat_residual.py` rasterises
   the scene's silhouette at each OBSV pose, measures the heat coverage, and
-  back-projects uncovered hot pixels. First iteration: mean coverage
-  **0.236 -> 0.354** after 24 free foliage clumps; 200 residual seeds remain.
-  `Foliage` keeps residual leaves out of the walk support.
-- [~] **Observed → field cut.** `out/1106_mirror_prototype.mp4` (8 s, AV1/AAC)
-  holds the exact observed page, dissolves, and orbits the mirrored field
-  court. The inferred pavilion now shares the film's left/right; the surfaces
-  still read as a stylized garden, not film material.
+  back-projects uncovered hot pixels. `scripts/merge_residual_seeds.py`
+  accumulates batches. Measured: mean coverage **0.236 -> 0.354 -> 0.401**
+  over two passes (24 then 48 accumulated free foliage clumps); the second
+  pass leaves 200 residual seeds for the next batch. `Foliage` keeps residual
+  leaves out of the walk support.
+- [~] **Observed → field cut.** `out/1107_mirror_cut.mp4` (8 s, AV1/AAC) holds
+  the exact observed page, dissolves, and orbits the mirrored 48-clump field
+  court; `out/1106_mirror_prototype.mp4` is the 24-clump predecessor. The
+  inferred pavilion now shares the film's left/right; the surfaces still read
+  as a stylized garden, not film material.
 - [ ] **Gate.** Source-pose parity unchanged; heat coverage/edge correlation
   measured; mirrored walk **35.0 m** (44.0 m unmirrored baseline; the mirror
   moves the room's x datum and the extension), 1227 walkable, 3 apertures;
-  frame audit PASS; suites green.
+  frame audit PASS; suites **105 / 328 / 218**.
 
 ### Recommendations (ordered)
 
