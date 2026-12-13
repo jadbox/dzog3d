@@ -286,14 +286,13 @@ film frame (Thoreau sign, heavy logs, bench, path), not a reconstruction.
 - [x] **9 s stutter stabilized.** A 13-frame mix cut the exact-path field to
   max 2.03; the straight-line path cuts the camera bob but leaves a mid-path
   pop (max 3.58 with 17 frames). `RHEO_FADE=1` is not the fix: raw max **9.73**.
-- [ ] **Depth-field primary surface — witness pass is already present.** The
-  headless already uploads witness views (`play.rs:9242`) and sets witness
-  slots (`play.rs:10117`) before `render` (`10166`). Skipping the CPU
-  projector (`RHEO_NO_DENSE_APPEARANCE=1`) is witness-only and measures max
-  **15.65**, mean 5.35 over 4–12 s — worse than the projected 4.65/1.58. The
-  existing witness pass colours the mesh; it does not replace its geometry.
-  The missing law is a true depth-surface geometry pass in `RoomRenderer`, not
-  an upload/slot call or a projector skip.
+- [ ] **Depth-field visibility pass — all existing paths negative.** The
+  witness-only path measures mean 5.35/max 15.65; `RHEO_FORWARD_SYNTH=1`
+  measures mean **7.66**/max **15.86** — both worse than the CPU projector
+  (1.58/4.65). The existing witness and forward-synth passes colour or warp the
+  mesh; none replaces the visibility hit. The missing law is a per-pixel
+  depth-field intersection in `RoomRenderer` that writes hit/depth/provenance
+  before shading. That is a renderer feature, not an env flag.
 - [x] **Dedicated Q2 water level — render timeout fixed.** The dense
   `RoomRenderer::new` hung >5 min at 18 GB RSS; the product `new_sparse`
   renders the level in **368 ms** with a **66.5 ms** 720p frame. The lake

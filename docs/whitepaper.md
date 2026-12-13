@@ -5175,3 +5175,11 @@ worse: max 15.65/mean 5.35 over 4–12 s against 4.65/1.58 projected. The witnes
 pass colours the mesh; it does not replace the mesh geometry. The missing law
 is a true depth-surface geometry pass in `RoomRenderer`, not a missing upload,
 slot call, or projector skip.
+
+**Forward synth is not the depth-field visibility pass (2026-12-13).**
+`RHEO_FORWARD_SYNTH=1` measures mean **7.66**, max **15.86** over the 4–12 s
+window, worse than the CPU projector's 1.58/4.65. Witness-only is 5.35/15.65.
+Both existing passes colour or warp the mesh; neither replaces the visibility
+hit. The missing law is a per-pixel depth-field intersection pass in
+`RoomRenderer` writing hit/depth/provenance before shading. `out/1140` remains
+the clean cut; P5 retell pending.
