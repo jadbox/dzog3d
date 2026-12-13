@@ -307,9 +307,12 @@ film frame (Thoreau sign, heavy logs, bench, path), not a reconstruction.
   labels only. The observed field remains a QA still, not a moving cut segment.
 - [ ] **P5 retell on 1140 — FAILED.** At the 10 s cut the viewer sees the film
   become a low-grade representation with only small similarities to the source;
-  it is not the same place. 1140 is not public. Stop cut variants. The next
-  block is the inferred extension itself: observed pavilion geometry/materials
-  (heavy logs, glazing, lake, benches, signage), not another generic loggia.
+  it is not the same place. 1140 is not public. Frame comparison confirms the
+  inferred lake side is an empty quay/rail/flat water; the film's last frame is
+  a lake terrace with a grass bank, curved concrete path, stone retaining wall,
+  outdoor tables, wide glazed lodge, bare trees and autumn hills. The next
+  block is that terrace/lodge geometry and its observed materials, not another
+  loggia or cut variant.
 
 ## Standing gates
 

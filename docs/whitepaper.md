@@ -5192,3 +5192,12 @@ depth-field pass, or temporal filtering cannot make a generic loggia into the
 film's pavilion. The next block is the inferred world's observed
 geometry/materials — heavy logs, glazing, lake, benches, signage — grown from
 the observed p-sets. Water and the one-support seam follow that.
+
+**The inferred world lacks the film's lake terrace (2026-12-13).** The P5 retell
+fails because the cut does not change quality within one place; it changes
+place. The film's last frame is a lake terrace: grass bank, curved concrete
+path, stone retaining wall, outdoor tables, wide glazed lodge, bare trees,
+autumn hills. The inferred lake side is an empty quay with a rail, flat water
+and a fragment of canopy. No cut variant, depth pass or temporal filter can
+supply those landmarks. The next block is the terrace/lodge geometry and
+observed material p-sets, then the cut can start there.
