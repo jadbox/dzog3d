@@ -4940,3 +4940,13 @@ mean vertical continuity, **29.6 px** top variation across four angles; the
 box control is **1.000 / 0.999 / 28.3 px**. The field body is continuous, but
 the top still has gaps: the field shell is not yet better than the box in edge
 continuity. Top fill is the next constraint.
+
+**Top fill is a primitive boundary, not a seed problem (2026-12-13).** Four
+top fills were measured on the full contact run: capsule patches **0.846**
+edge coverage, free leaf cards **0.860**, a continuous top rail **0.860**, and
+reduced top-height variation **0.815**. The best remains **0.860**; the box is
+1.000. The gaps are the crown-primitive top boundary, not material or p-set
+data. Closing them without flattening the field needs a continuous
+ribbon/surfel top — a new visible primitive — rather than more spheres/cards.
+The contact body stays continuous and field-shaped; the top is the measured
+tradeoff.
