@@ -5117,3 +5117,16 @@ selection are not the cause. A 5-frame temporal mix reduces the field to mean
 the depth-field primary surface in the headless record, not a temporal filter.
 `out/1136_smooth_provenance.mp4` is the labelled 720p candidate: source film,
 observed field, inferred extension, same-pose A/B.
+
+**9 s observed-field stutter and 1137 (2026-12-13).** 1136's 5-frame mix still
+left a field pop at ~9 s (7-11 s frame-diff max **4.65**, mean 1.58). A
+13-frame Gaussian mix cuts it to max **2.03**, mean **1.18**; the inferred half
+gets a 5-frame mix. `out/1137_stable_provenance.mp4` is the labelled 720p
+candidate. The root remains the **0.14 m observed surface pop**; a temporal
+filter is a stopgap, not the depth-field primary surface.
+
+**Dedicated Q2 water level blocked on render time (2026-12-13).** A water-shore
+Q2 level with a `watery` material, bed, quay and far bank compiled, but the
+720p level/caustic render did not produce a frame within five minutes and was
+stopped. The water boundary remains open; the next pass is a performance/debug
+of the level renderer, not another painted panel or sphere.

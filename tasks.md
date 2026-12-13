@@ -283,10 +283,17 @@ film frame (Thoreau sign, heavy logs, bench, path), not a reconstruction.
   dark bed and the far bank restored, still reads as a pale flat void at
   grazing angles. Next: a dedicated water section/level, not a panel or a
   sphere.
-- [ ] **720p and P5 retell** on the hybrid cut. 720p is the presentation
-  format (user directive); do not produce 1080p video work.
-  `out/1136_smooth_provenance.mp4` is the current labelled candidate (27.04 s,
-  16.6 MB). The inferred half is expected to fail the realism bar.
+- [x] **9 s stutter stabilized.** 1136 still stuttered at ~9 s (field frame
+  diff max **4.65**, mean 1.58). A 13-frame Gaussian mix cuts it to max **2.03**,
+  mean **1.18**; the inferred half gets a 5-frame mix. `out/1137_stable_provenance.mp4`
+  is the labelled 720p candidate (27.04 s, 15.2 MB).
+- [ ] **Dedicated Q2 water level — blocked on render time.** `water_shore.rs`
+  compiled but did not produce a 720p frame within 5 minutes; stopped. The
+  level/caustic path needs a performance/debug pass before it can be verified
+  in the inferred scene.
+- [ ] **P5 retell on 1137.** 720p is the presentation format (user directive);
+  do not produce 1080p video work. The inferred half is expected to fail the
+  realism bar.
 
 ## Standing gates
 
