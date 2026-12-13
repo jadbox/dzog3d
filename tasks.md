@@ -294,7 +294,12 @@ film frame (Thoreau sign, heavy logs, bench, path), not a reconstruction.
   opaque blue plane: the watery material drives the caustic chart, not a
   transparent lake. Integration into the inferred scene and a transparent
   surface remain open.
-- [ ] **P5 retell on 1137.** 720p is the presentation format (user directive);
+- [x] **Remove the 2 s image insert.** 1136's A/B image card and the moving
+  observed-field segment were the artifact source: the exact OBSV path bobs
+  in y and turns 7°, and the off-path projection smears. `out/1140_source_inferred.mp4`
+  removes both: source film 0–10 s + inferred extension 12 s, 720p, 22 s,
+  labels only. The observed field remains a QA still, not a moving cut segment.
+- [ ] **P5 retell on 1140.** 720p is the presentation format (user directive);
   do not produce 1080p video work. The inferred half is expected to fail the
   realism bar.
 

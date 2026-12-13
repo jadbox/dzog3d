@@ -5139,3 +5139,11 @@ renders a 720p frame in **66.5 ms** (`out/qa_water_level.png`). The water
 surface is still an opaque blue plane: the `watery` material drives the caustic
 chart, not a transparent lake. The next water law is a receiver-aware/
 transparent surface, then integration into the inferred scene.
+
+**Remove the image insert; source + inferred cut (2026-12-13).** The 1136 A/B
+image card at 2 s and the 12 s moving observed-field segment were the artifact
+sources: the exact OBSV path bobs in y (1.510→1.434→1.469→1.407→1.383) and
+turns 7°, while off-path projections smear. `out/1140_source_inferred.mp4`
+removes both: source film 0–10 s then the labelled inferred extension 12 s,
+720p, 22 s. The observed field remains a QA still; a moving field cut needs the
+depth-field primary surface, not another filter.
