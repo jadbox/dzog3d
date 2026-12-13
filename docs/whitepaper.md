@@ -4716,21 +4716,22 @@ snap 0.148 m). The inferred pavilion now sits on the film's tan right-hand
 siding and posts instead of their mirror image.
 
 The first coupling is in: `pavilion_family_seeded` unfolds the top 12 attached
-seeds as vines and 504 accumulated residual seeds as free foliage spheres,
-capsule patches and panel cards, plus roof rafters, field-body post bark,
+seeds as vines and 552 accumulated residual seeds as free foliage spheres,
+capsule patches and crossed panel cards, plus roof rafters, field-body post bark,
 extra grass and `surface_relief_gain` 1.5
 (`HolonForm::Foliage`: visible leaves, free support cell). `heat_residual.py`
 rasterises the scene silhouette at each OBSV pose, measures the heat coverage
 and back-projects uncovered hot pixels; `merge_residual_seeds.py` accumulates
 batches. Measured: mean coverage
 **0.236 -> 0.354 -> 0.401 -> 0.446 -> 0.514 -> 0.547 -> 0.617 -> 0.661
--> 0.703 -> 0.742 -> 0.769 -> 0.794 -> 0.803 -> 0.808** over thirteen passes
-(24, 48, 72, 96 clumps, then 120, 168, 216, 264, 312, 360, 408, 456 and 504:
-96 spheres + 312 capsule patches + 96 panel cards); the thirteenth pass leaves
-200 seeds for the next batch. `FoliagePatch` uses the capsule budget
-(970/1024); `FoliageCard` uses the panel budget (180/1024). The material/density
-pass adds roof rafters, field-body post bark, two grass patches and
-`surface_relief_gain` 1.5. The
+-> 0.703 -> 0.742 -> 0.769 -> 0.794 -> 0.803 -> 0.808 -> 0.838** over
+fourteen passes (24, 48, 72, 96 clumps, then 120, 168, 216, 264, 312, 360,
+408, 456, 504 and 552: 96 spheres + 312 capsule patches + 144 crossed-card
+clumps); the fourteenth pass leaves 200 seeds for the next batch.
+`FoliagePatch` uses the capsule budget (970/1024); `FoliageCard` uses the panel
+budget (374/1024). The material/density pass adds roof rafters, ceiling boards,
+wall battens, field-body post bark, two grass patches and
+`surface_relief_gain` 2.0. The
 full 17k cloud and the repeated residual pass are next; the scene is a
 diagnostic, not the finished field. The observed-page opening at OBSV
 `0001.jpg` is exact and is the threshold the public cut should start on. The

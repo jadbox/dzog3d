@@ -270,6 +270,31 @@ pub fn pavilion_family_seeded(
         ));
     }
 
+    // Ceiling boards under the rafters and vertical battens on the visible
+    // wall: a material/density pass, not another silhouette.
+    for index in 0..6 {
+        let x = params.court[0] + 0.5 + index as f32 * 0.9;
+        blueprint.push(inferred(
+            HolonForm::Box {
+                min: [x, params.roof_y - 0.035, params.start_z - params.bay * params.bays as f32],
+                max: [x + 0.78, params.roof_y - 0.005, params.room_max[2]],
+            },
+            3,
+            wood,
+        ));
+    }
+    for index in 0..8 {
+        let z = params.start_z - 1.2 - index as f32 * 1.45;
+        blueprint.push(inferred(
+            HolonForm::Box {
+                min: [params.wall_x - 0.025, params.floor, z],
+                max: [params.wall_x, params.roof_y, z + 0.035],
+            },
+            4,
+            siding,
+        ));
+    }
+
     // The bay is one motor; the posts are its orbit, not a list of positions.
     let bay = Pga3::translator([0.0, 0.0, -params.bay])
         .ok_or("pavilion bay translator is invalid")?;
@@ -804,7 +829,7 @@ pub fn pavilion_family_seeded(
             wood,
         ));
     }
-    for (index, seed) in seeds.iter().filter(|seed| seed.free).take(504).enumerate() {
+    for (index, seed) in seeds.iter().filter(|seed| seed.free).take(552).enumerate() {
         let heat = seed.heat.clamp(0.0, 1.0);
         if index < 96 {
             let radius = 0.10 + 0.10 * heat;
@@ -871,10 +896,30 @@ pub fn pavilion_family_seeded(
             if (0..3).any(|axis| max[axis] <= min[axis] + 1.0e-4) {
                 continue;
             }
+            // Two crossed cards per residual point: a flat leaf would vanish
+            // edge-on; the cross gives the clump volume on the panel budget.
+            let vmin = [
+                (seed.p[0] - radius).max(lo[0]),
+                (seed.p[1] - radius * 0.8).max(lo[1]),
+                (seed.p[2] - 0.012).max(lo[2]),
+            ];
+            let vmax = [
+                (seed.p[0] + radius).min(hi[0]),
+                (seed.p[1] + radius * 0.8).min(hi[1]),
+                (seed.p[2] + 0.012).min(hi[2]),
+            ];
+            if (0..3).any(|axis| vmax[axis] <= vmin[axis] + 1.0e-4) {
+                continue;
+            }
+            let material = leaf_material(seed);
+            blueprint.push(inferred(HolonForm::FoliageCard { min, max }, 11, material));
             blueprint.push(inferred(
-                HolonForm::FoliageCard { min, max },
+                HolonForm::FoliageCard {
+                    min: vmin,
+                    max: vmax,
+                },
                 11,
-                leaf_material(seed),
+                material,
             ));
         }
     }

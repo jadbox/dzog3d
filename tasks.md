@@ -256,10 +256,10 @@ cut hit. The next demo is grown from the source, not authored beside it.
   base/direction, curl, branching depth, leaf clumps along the stem and at the
   tips. It is the same law as the tree; a vine, root, creeper or hanging tendril
   is a seed and a direction, not a new object type.
-- [x] **Dense field prototype.** 475 spheres / 970 capsules / 180 panels with
+- [x] **Dense field prototype.** 475 spheres / 970 capsules / 374 panels with
   the 12 attached heat vines, 96 residual foliage spheres, 312 residual foliage
-  patches, 96 residual foliage cards, roof rafters, post bark fields and two
-  extra grass patches: a field-body tree
+  patches, 144 crossed-card residual clumps, roof rafters, ceiling boards,
+  wall battens, post bark fields and two extra grass patches: a field-body tree
   (`blend` + gyroid bark relief), branch-grown leaf clumps, a small-clump hedge,
   grass at the hedge feet, pale flower heads, leaf litter, a pavilion fill, and
   the sphere window raised to 512. Sphere/cloth/capsule caps hold.
@@ -280,18 +280,18 @@ cut hit. The next demo is grown from the source, not authored beside it.
   back-projects uncovered hot pixels. `scripts/merge_residual_seeds.py`
   accumulates batches. Measured: mean coverage
   **0.236 -> 0.354 -> 0.401 -> 0.446 -> 0.514 -> 0.547 -> 0.617 -> 0.661
-  -> 0.703 -> 0.742 -> 0.769 -> 0.794 -> 0.803 -> 0.808** over thirteen
-  passes (24, 48, 72, 96 clumps, then 120, 168, 216, 264, 312, 360, 408, 456
-  and 504: 96 spheres + 312 capsule patches + 96 panel cards); the thirteenth
-  pass leaves 200 residual seeds. `Foliage` keeps residual leaves out of the
-  walk support; `FoliagePatch` uses the capsule budget (970/1024);
-  `FoliageCard` uses the panel budget (180/1024). The material/density pass
-  adds roof rafters, field-body post bark, two grass patches and
-  `surface_relief_gain` 1.5.
-- [~] **Observed → field cut.** `out/1118_mirror_cut.mp4` (8 s, AV1/AAC) holds
-  the exact observed page, dissolves, and orbits the mirrored 504-clump field
-  court; `out/1117` through `out/1106` are the 456-, 408-, 360-, 312-, 264-,
-  216-, 168-, 120-, 96-, 72-, 48- and 24-clump predecessors. The inferred pavilion now shares the film's
+  -> 0.703 -> 0.742 -> 0.769 -> 0.794 -> 0.803 -> 0.808 -> 0.838** over
+  fourteen passes (24, 48, 72, 96 clumps, then 120, 168, 216, 264, 312, 360,
+  408, 456, 504 and 552: 96 spheres + 312 capsule patches + 144 crossed-card
+  clumps); the fourteenth pass leaves 200 residual seeds. `Foliage` keeps
+  residual leaves out of the walk support; `FoliagePatch` uses the capsule
+  budget (970/1024); `FoliageCard` uses the panel budget (374/1024). The
+  material/density pass adds roof rafters, ceiling boards, wall battens,
+  field-body post bark, two grass patches and `surface_relief_gain` 2.0.
+- [~] **Observed → field cut.** `out/1119_mirror_cut.mp4` (8 s, AV1/AAC) holds
+  the exact observed page, dissolves, and orbits the mirrored 552-clump field
+  court; `out/1118` through `out/1106` are the 504-, 456-, 408-, 360-, 312-,
+  264-, 216-, 168-, 120-, 96-, 72-, 48- and 24-clump predecessors. The inferred pavilion now shares the film's
   left/right; the surfaces still read as a stylized garden, not film material.
 - [ ] **Gate.** Source-pose parity unchanged; heat coverage/edge correlation
   measured; mirrored walk **35.0 m** (44.0 m unmirrored baseline; the mirror
