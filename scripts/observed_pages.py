@@ -348,9 +348,11 @@ def panel_page(entry, index, size):
             + padded[1:-1, 2:]
             + page * 4.0
         ) / 8.0
-    bound = np.maximum(albedo * 0.65, 1e-4)
-    top = np.maximum(albedo * 1.35, bound + 1e-4)
-    return np.clip(page, bound, top)
+    if delight:
+        bound = np.maximum(albedo * 0.65, 1e-4)
+        top = np.maximum(albedo * 1.35, bound + 1e-4)
+        return np.clip(page, bound, top)
+    return np.clip(page, 0.0, 1.0)
 
 
 def unit_rows(v):
@@ -384,10 +386,11 @@ for index, entry in enumerate(scene["panels"]):
         if page is None:
             print(f"  panel {index:2} page unseen")
             continue
+        alpha = 0 if delight else 255
         rgba = np.concatenate(
             [
                 np.round(page * 255.0).astype(np.uint8),
-                np.zeros((texels, texels, 1), np.uint8),
+                np.full((texels, texels, 1), alpha, np.uint8),
             ],
             axis=2,
         )
@@ -396,7 +399,9 @@ for index, entry in enumerate(scene["panels"]):
             "height": texels,
             "rgba": rgba.ravel().tolist(),
         }
-        entry["sample_provenance"] = "observed-delit-page"
+        entry["sample_provenance"] = (
+            "observed-delit-page" if delight else "observed-radiance-page"
+        )
         print(f"  panel {index:2} page {texels}x{texels} rgb {np.round(page.mean((0, 1)), 3)}")
         continue
     page = panel_mean(entry)
@@ -450,6 +455,8 @@ if transfer_source is not None and not material_mean:
     source_key = material_key(source_entry)
     source_lo, source_hi, source_axis, _, _ = basis(source_entry)
     for index, entry in enumerate(scene["panels"]):
+        if index == transfer_source:
+            continue
         if material_key(entry) != source_key:
             continue
         if basis(entry)[2] != source_axis:
@@ -462,7 +469,10 @@ if transfer_source is not None and not material_mean:
             entry["albedo"] = list(source_albedo)
             entry["style_provenance"] = "inferred-from-p-set"
         else:
-            if "sample" in entry:
+            target = entry.get("sample")
+            if target is not None and (
+                target.get("width", 1) > 1 and target.get("height", 1) > 1
+            ):
                 continue
             entry["sample"] = source
             entry["sample_provenance"] = "inferred-from-p-set"

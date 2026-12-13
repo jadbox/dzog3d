@@ -5013,3 +5013,31 @@ the generated loggia with the source ambience. The Rheo video review still
 finds the cut does not read as the same place: the generated half loses
 texture, lighting and geometry. 1129 is a prototype until the P5 retell and a
 real texture/lighting pass.
+
+**Observed field first (2026-12-13).** The unique high-quality path is the
+registered density field with footage radiance reprojection, not a low-poly
+inferred room. `981_pipeline_filmrun` carries the 16 film pages; a 64x64 frame
+match places its first registered pose at film time **2.067 s** (MAE 5.75
+against 11.6 for the next frame). `out/1132_observed_world.mp4` cuts from film
+0–2.07 s into the field at that pose; the seam pair shows the same Thoreau
+sign, posts, bench and path. The field then moves along the registered path to
+x=1.509 for 12 s and stays photoreal. At x=1.975 the right edge smears into a
+stretched wall/bench; x=2.5 breaks. Novel-pose radiance fill is the next law,
+not a longer hold.
+
+**Panel page mapping (2026-12-13).** The room panel page is upright and
+single-scaled: a 2x2 red/green/blue/yellow page lands in the correct quadrants.
+The exporter had set `textures: true` and then overwritten it with `false`; that
+was the flat inferred half. With `textures` on, every fitted panel carries a
+one-texel albedo page (alpha 0), which removes empty-atlas white seams and
+activates the structural shade. Per-texel observed-radiance pages bake through
+the same mapping; the source ground page is smooth concrete, so it does not by
+itself add the film's detail. The inferred half still needs the observed p-sets
+and a hybrid seam.
+
+**1132 cut.** 26.08 s, 1280x720, 24 fps, AV1/AAC, 22.4 MB: film 0–2.07 s,
+observed field 12 s, inferred loggia 12 s. The field→inferred seam at 14.07 s
+is a hard spatial cut and the inferred half is visibly lower quality. Measured
+inferred scene: 635 panels / 889 capsules / 397 spheres, 22,028 regions; walk
+63.5 m / 7,287 walkable, audit PASS; suites 105 / 328 / 225. The P5 retell is
+pending; 1132 is the current candidate, not a public artifact.

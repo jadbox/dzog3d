@@ -224,7 +224,44 @@ empty tile and showed white seam grids.
   says it does not read as the same place: the generated half loses texture,
   lighting and geometry. Treat 1129 as a prototype until the retell.
 
+## M6 — observed field first (active)
+
+The unique engine path is the observed density field with footage radiance
+reprojection, not a low-poly inferred room. `out/981_pipeline_filmrun.rheob`
+carries the 16 registered film pages; at its registered pose it reproduces the
+film frame (Thoreau sign, heavy logs, bench, path), not a reconstruction.
+
+- [x] **Film → field match cut.** The registered field pose corresponds to film
+  time **2.067 s** (64x64 frame match: MAE 5.75 vs 11.6 for the next frame).
+  `out/1132_observed_world.mp4` cuts from film 0–2.07 s into the field at the
+  same pose; the seam pair shows the same sign, posts, bench and path.
+- [x] **Observed field holds along the registered path.** A 12 s move from
+  x=0 to x=1.509 is photoreal at start/mid/end. x=1.975 shows a right-edge
+  smear; x=2.5 breaks into stretched wall/bench. Novel-pose fill is the next
+  law, not a longer hold.
+- [x] **1132 cut.** **26.08 s**, 1280x720, 24 fps, AV1/AAC, 22.4 MB: film
+  0–2.07 s, observed field 12 s, inferred loggia 12 s. The field→inferred seam
+  at 14.07 s is still a hard spatial cut; the inferred half is visibly lower
+  quality.
+- [ ] **Novel-pose radiance fill.** Beyond x=1.509 the density/witness
+  projection smears. Gate: novel-pose coverage and MAE against a held-out
+  registered frame, no stretched wall/bench. Use the depth-field ray search and
+  the field's own voxel colour as the labelled fallback.
+- [ ] **Hybrid one-frame seam.** Align the observed field frame and the
+  inferred pavilion frame (shared posts/floor), then walk from the observed
+  envelope through the gate into the loggia without a cut.
+- [ ] **Observed materials on inferred geometry.** The panel page mapping is
+  validated (2x2 quadrant lands upright; 1x1 pages + `textures` remove empty
+  atlas seams). Bake wall/ground radiance pages on the observed panels and
+  transfer to the matched inferred panels; keep structural shade.
+- [ ] **Field boundaries for water/glass.** The lake is still a flat ground
+  plane; use the engine's transmissive/caustic boundary path rather than a
+  painted panel.
+- [ ] **1080p and P5 retell** on the hybrid cut. The 1132 retell is pending;
+  the inferred half is expected to fail the realism bar.
+
 ## Standing gates
+
 ## Standing gates
 
 - [x] Suites **105 / 328 / 225** + integration. The 1080p deferred timing

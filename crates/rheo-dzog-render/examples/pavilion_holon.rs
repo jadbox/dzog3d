@@ -332,7 +332,7 @@ fn main() -> Result<(), String> {
     for (key, value) in [
         ("scene_base", json!(true)),
         ("no_shell", json!(true)),
-        ("textures", json!(false)),
+        ("textures", json!(true)),
         ("exposure", json!(0.65)),
         ("volumetric", json!(false)),
         ("gi_albedo", json!(0.55)),
