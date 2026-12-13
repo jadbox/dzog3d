@@ -11,6 +11,11 @@ contact; the explicate order is the special case where that matrix is locally
 connected. Geometry is a projection of that order. See
 `../The_Undivided_universe.md` chapter 15.10.
 
+## Current
+
+**M2 is closed.** Next is **M3 — contact boundary form**: one 2.5 m hedge
+segment as a contact boundary, not a `Box`. M4 and M5 follow.
+
 ## Baseline (closed, do not redo)
 
 - [x] `out/1124_seed_extension_nopulse.mp4`: exact observed page, 0.75 s
@@ -157,9 +162,9 @@ Goal: observed page → no pulse → field-grown world.
 - [x] Sphere GPU record invariant: naga offsets `0,16,32,48,64,80`, span
   **96**; host `sphere_record` packing test; `MAX_SPHERES * 96`. This was the
   named host task Rheo asked for.
-- [x] Boundary sheets regenerated after the siding/lighting pass:
-  `out/qa_boundary_final.png`, `_control`, `_diff`; difference MAE
-  **69.4..95.1**.
+- [x] Boundary sheets regenerated after the continuous-wall/material-table
+  pass: `out/qa_boundary_final.png`, `_control`, `_diff`; difference MAE
+  **70.6..97.1**.
 - [x] M2 Rheo image review: open items in `../rheo-lde/feedback.md`, resolved
   notes in `../rheo-lde/feedback-resolved.md`. The image path remains advisory;
   the Sphere layout and write-gate retests are in the resolved file.
