@@ -243,6 +243,30 @@ the mesh over scene panels.
 The fitted pavilion is a one-shot hand interpretation; it is the ceiling the P5
 cut hit. The next demo is grown from the source, not authored beside it.
 
+### Pivot (2026-12-12): the source is the first module, not the level
+
+The public cut opens on the exact observed page and the One Wave field. It then
+reveals free roam by walking through gates into courts generated from the
+seed's own relations. The observed envelope stays exact; outside it the same
+family law repeats the fitted court. No second art path, no hand-built
+extension.
+
+- [x] **Public-cut direction.** Exact OBSV `0001.jpg` + pulse/caustics/dust,
+  then the generated extension. No generic card orbit as the main act.
+- [x] **Seed grammar.** `PavilionParams.extension_courts` repeats the court
+  boundary, gate, path, pergola and lantern relations behind the fitted court
+  on the one blueprint. Two generated courts: **516 panels / 1000 capsules /
+  477 spheres / 14 lights**, dims **[34, 18, 149]**. Module 0 stays the fitted
+  observed court; later modules are inferred. The far hedge's leaf clump row
+  now leaves the gate aperture, or the leaves sealed the timber gate.
+- [x] **Seam and walk gate.** Extension courts share the floor datum, path
+  width and post row. Goal walk to the second generated court: **72.5 m**,
+  4168 support cells, **2054 walkable**, 13 apertures, clearance **0.25 m**,
+  reached **z -35.42**; frame audit **PASS**. Unit gate: the gate cell is open,
+  the hedge cell beside it is blocked.
+- [ ] **Extension reveal.** Observed page + pulse, dissolve, then walk observed
+  pavilion → gate → generated courts. Frame audit PASS; suites green.
+
 - [x] **Observed-page opening.** At the exact OBSV pose `0001.jpg` the player
   renders the film frame itself (the registered page), not the fitted panels.
   This is the provenance threshold the demo should start on.
@@ -301,12 +325,11 @@ cut hit. The next demo is grown from the source, not authored beside it.
   sphere still reflects a flat inferred room, and the observed page hides
   inferred objects at the registered pose. Card coverage is saturated at
   **0.838** (last batch +0.005); stop adding cards. The 1119 cut is a
-  prototype, not a P5 candidate. The next move is a visual pivot, not another
-  card batch.
-- [ ] **Gate.** Source-pose parity unchanged; heat coverage/edge correlation
-  measured; mirrored walk **35.0 m** (44.0 m unmirrored baseline; the mirror
-  moves the room's x datum and the extension), 1227 walkable, 3 apertures;
-  frame audit PASS; suites **105 / 328 / 218**.
+  prototype, not a P5 candidate. The pivot above makes the observed page and
+  generated level the public act; the sphere stays a diagnostic.
+- [x] **Legacy P7 gate (measured).** Source-pose parity unchanged; mirrored walk
+  **35.0 m** (44.0 m unmirrored baseline), 1227 walkable, 3 apertures; frame
+  audit PASS; suites **105 / 328 / 218**. The new extension gate is above.
 
 ### Recommendations (ordered)
 

@@ -4752,3 +4752,28 @@ coverage saturated at 0.838 (last batch +0.005), so more residual cards are not
 the next move. The next visual step is a deliberate pivot (observed page +
 field excitation, or a materially richer inferred room); the 1119 cut is not a
 P5 candidate.
+
+**Seed as level grammar (2026-12-12).** The video is a seed and a boundary
+condition, not the level boundary. The world has three layers: the observed
+envelope (exact registered pages, free-look at the source poses), a seam (the
+shared floor, wall and post datum), and an inferred extension generated from
+the seed's relations. Module 0 is the fitted pavilion/court; every later module
+repeats the court boundary, gate, path, pergola and lantern relations at the
+fitted court depth. The gate is not a special object: it is a gap in the same
+hedge relation, framed by the same timber. Modules are added to one
+`HolonBlueprint`, so they share one support, one pack and one provenance
+channel; `PavilionParams.extension_courts` is the repeat count, not a position
+table. The walker crosses the gate aperture and the pack extends with the
+module. The public cut opens on the exact observed page and the One Wave field,
+then reveals the generated extension; the observed page is never synthesized
+outside its envelope. Gate: floor/path/post seam continuity, pack walk >= 60 m
+through at least two generated courts at >= 0.25 m clearance, frame audit PASS.
+
+The first generated extension is measured: two courts behind the fitted court,
+**516 panels / 1000 capsules / 477 spheres / 14 lights**, pack dims
+**[34, 18, 149]**. A goal walk from the observed start through both gates to
+the second court measures **72.5 m**, 4168 support cells, **2054 walkable**, 13
+apertures, **0.25 m** clearance, and reaches **z -35.42**; frame audit PASS.
+The gate is a gap in the hedge relation, and the hedge's leaf clump row leaves
+the same aperture. The remaining visual work is the extension reveal cut, not
+the walk.

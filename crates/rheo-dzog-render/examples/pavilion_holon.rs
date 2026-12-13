@@ -4,9 +4,7 @@
 
 use std::path::PathBuf;
 
-use rheo_dzog_render::pavilion::{
-    HeatSeed, PavilionParams, pavilion_family_seeded, pavilion_room,
-};
+use rheo_dzog_render::pavilion::{pavilion_family_seeded, pavilion_room, HeatSeed, PavilionParams};
 use serde_json::json;
 
 fn main() -> Result<(), String> {
@@ -23,7 +21,12 @@ fn main() -> Result<(), String> {
         .next()
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("out/pavilion_template.json"));
-    let params = PavilionParams::fitted().shifted_y(0.035);
+    // The generated level repeats the fitted court behind its far gate.
+    let courts = args
+        .next()
+        .and_then(|value| value.parse::<u32>().ok())
+        .unwrap_or(2);
+    let params = PavilionParams::fitted().shifted_y(0.035).extended(courts);
     // Growth seeds are the registered observed-heat clusters. Missing seeds
     // keep the fitted family; present seeds unfold the field-grown layer.
     let load_seeds = |path: &str, free: bool| -> Vec<HeatSeed> {
@@ -65,7 +68,11 @@ fn main() -> Result<(), String> {
         .map_err(|error| format!("{}: {error}", path.display()))?;
     // Occupancy is the pack's own support projection, not the Python template's
     // baked grid. One bit per 0.25 m cell, x-fastest.
-    let dims = [pack.dims[0] as usize, pack.dims[1] as usize, pack.dims[2] as usize];
+    let dims = [
+        pack.dims[0] as usize,
+        pack.dims[1] as usize,
+        pack.dims[2] as usize,
+    ];
     let cells = dims[0] * dims[1] * dims[2];
     let mut open = vec![1u8; cells];
     let mut aperture = vec![1.0f32; cells];
@@ -185,6 +192,16 @@ fn main() -> Result<(), String> {
     // The Rust family is an open pavilion; the seed's apertures are its old
     // shell faces and would reject the new room.
     scene["apertures"] = json!([]);
+    // The generated level repeats the court module behind the far gate. This
+    // record is provenance, not a second geometry list.
+    scene["extension"] = json!({
+        "family": "court_module",
+        "provenance": "inferred",
+        "courts": params.extension_courts,
+        "depth": params.court[3] - params.court[1],
+        "gate_half_width": 1.55,
+        "bay": params.bay,
+    });
     scene["capsules"] = json!(capsules);
     scene["lights"] = json!(lights);
     // A real flat water boundary: a thin transmissive panel. The shader path
@@ -282,7 +299,9 @@ fn main() -> Result<(), String> {
         "color": [0.72, 0.67, 0.58],
         "amplitude": 0.65,
     });
-    let options = scene["options"].as_object_mut().ok_or("template has no options")?;
+    let options = scene["options"]
+        .as_object_mut()
+        .ok_or("template has no options")?;
     for (key, value) in [
         ("scene_base", json!(true)),
         ("no_shell", json!(true)),

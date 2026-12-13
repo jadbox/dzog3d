@@ -29,6 +29,10 @@ pub struct PavilionParams {
     pub siding_pitch: f32,
     pub siding_count: u32,
     pub court: [f32; 4],
+    /// Additional court modules carried beyond the fitted court. Each repeats
+    /// the court boundary, gate, path, pergola and lantern relations at the
+    /// fitted depth. Zero is the observed family.
+    pub extension_courts: u32,
 }
 
 impl PavilionParams {
@@ -58,7 +62,15 @@ impl PavilionParams {
             siding_pitch: 0.36,
             siding_count: 10,
             court: [-4.4, -22.4, 4.0, -15.2],
+            extension_courts: 0,
         }
+    }
+
+    /// Repeat the fitted court behind its far gate. The observed module is
+    /// always module 0; this is the generated level, not a moved copy.
+    pub fn extended(mut self, courts: u32) -> Self {
+        self.extension_courts = courts;
+        self
     }
 }
 
@@ -127,6 +139,9 @@ fn mirrored_params(params: &PavilionParams) -> PavilionParams {
     p.wall_x = -p.wall_x;
     p.post_rows = [-p.post_rows[0], -p.post_rows[1]];
     p.court = [-p.court[2], p.court[1], -p.court[0], p.court[3]];
+    // The generated courts extend the ground and pack behind the far gate.
+    let court_depth = (p.court[3] - p.court[1]).max(0.0);
+    p.room_min[2] -= court_depth * p.extension_courts as f32;
     p
 }
 
@@ -134,6 +149,274 @@ fn mirrored_params(params: &PavilionParams) -> PavilionParams {
 pub fn pavilion_room(params: &PavilionParams) -> ([f32; 3], [f32; 3]) {
     let p = mirrored_params(params);
     (p.room_min, p.room_max)
+}
+
+/// A gate is a gap in the hedge relation, framed by the same timber. One
+/// frame law serves the fitted court and every generated court.
+fn push_gate_frame(
+    blueprint: &mut HolonBlueprint,
+    params: &PavilionParams,
+    z: f32,
+    gate_half: f32,
+    wood: BlueprintMaterial,
+) {
+    for x in [-gate_half - 0.18, gate_half] {
+        blueprint.push(inferred(
+            HolonForm::Box {
+                min: [x, params.floor, z - 0.02],
+                max: [x + 0.18, params.roof_y + 0.12, z + 0.36],
+            },
+            3,
+            wood,
+        ));
+    }
+    blueprint.push(inferred(
+        HolonForm::Box {
+            min: [-gate_half - 0.22, params.roof_y + 0.12, z - 0.04],
+            max: [gate_half + 0.22, params.roof_y + 0.30, z + 0.38],
+        },
+        3,
+        wood,
+    ));
+}
+
+/// One generated court module behind the fitted court. The boundary, path,
+/// pergola and lantern are the court's relations repeated at its own depth;
+/// the module adds to the same blueprint and support, never to a second scene.
+#[allow(clippy::too_many_arguments)]
+fn push_court_extension(
+    blueprint: &mut HolonBlueprint,
+    params: &PavilionParams,
+    index: u32,
+    near_z: f32,
+    far_z: f32,
+    gate_ahead: bool,
+    leaf: BlueprintMaterial,
+    wood: BlueprintMaterial,
+    pave: BlueprintMaterial,
+    lamp: BlueprintMaterial,
+) {
+    let gate_half = 1.55;
+    let thickness = 0.34;
+    let hedge_height = params.floor + 1.55;
+    let segment = 0.9;
+
+    // Side hedges: clipped volumes with a stepped leaf top, not one extrusion.
+    let mut z0 = far_z;
+    let mut segment_index = 0u32;
+    while z0 < near_z - 0.02 {
+        let z1 = (z0 + segment).min(near_z);
+        let top = hedge_height + 0.07 * (z0 * 3.1 + index as f32 * 1.7).sin();
+        for x in [params.court[0], params.court[2] - thickness] {
+            blueprint.push(inferred(
+                HolonForm::Box {
+                    min: [x, params.floor, z0],
+                    max: [x + thickness, top, z1],
+                },
+                5,
+                leaf,
+            ));
+        }
+        // One clump per segment, alternating sides: the clipped hedge still
+        // carries a leaf boundary without a second sphere row on both faces.
+        let side = params.court[0]
+            + (params.court[2] - params.court[0] - thickness) * (segment_index % 2) as f32;
+        let radius = 0.11 + 0.05 * (z0 * 4.7 + index as f32).sin().abs();
+        blueprint.push(inferred(
+            HolonForm::Sphere {
+                center: [side + thickness * 0.5, top - 0.01, (z0 + z1) * 0.5],
+                radius,
+            },
+            5,
+            leaf,
+        ));
+        z0 = z1;
+        segment_index += 1;
+    }
+
+    // Far hedge. A gate ahead is a gap in this hedge, never a new boundary.
+    let top = hedge_height + 0.06 * (far_z * 2.3 + index as f32).sin();
+    if gate_ahead {
+        blueprint.push(inferred(
+            HolonForm::Box {
+                min: [params.court[0], params.floor, far_z],
+                max: [-gate_half, top, far_z + thickness],
+            },
+            5,
+            leaf,
+        ));
+        blueprint.push(inferred(
+            HolonForm::Box {
+                min: [gate_half, params.floor, far_z],
+                max: [params.court[2], top, far_z + thickness],
+            },
+            5,
+            leaf,
+        ));
+        push_gate_frame(blueprint, params, far_z + 0.17, gate_half, wood);
+    } else {
+        blueprint.push(inferred(
+            HolonForm::Box {
+                min: [params.court[0], params.floor, far_z],
+                max: [params.court[2], top, far_z + thickness],
+            },
+            5,
+            leaf,
+        ));
+    }
+    // The far hedge gets the same sparse leaf boundary, never inside the
+    // aperture the gate frame holds open.
+    let mut clump_x = params.court[0] + 0.45;
+    while clump_x < params.court[2] - 0.3 {
+        if !gate_ahead || clump_x < -gate_half - 0.2 || clump_x > gate_half + 0.2 {
+            let radius = 0.11 + 0.04 * (clump_x * 2.9 + index as f32).sin().abs();
+            blueprint.push(inferred(
+                HolonForm::Sphere {
+                    center: [clump_x, top - 0.01, far_z + thickness * 0.5],
+                    radius,
+                },
+                5,
+                leaf,
+            ));
+        }
+        clump_x += 1.25;
+    }
+
+    // The path is the same support inlay; the walk datum never steps.
+    blueprint.push(inferred(
+        HolonForm::Ground {
+            min: [-0.95, far_z + 0.10],
+            max: [0.95, near_z + 0.05],
+            y: params.floor + 0.045,
+            thickness: 0.025,
+        },
+        0,
+        pave,
+    ));
+
+    // A pergola carries the fitted bay rhythm through the generated court.
+    let mut z = near_z - 1.0;
+    while z > far_z + 0.55 {
+        for x in params.post_rows {
+            blueprint.push(inferred(
+                HolonForm::Capsule {
+                    a: [x, params.floor, z],
+                    b: [x, params.roof_y, z],
+                    radius: params.post_radius * 0.8,
+                    radius_b: params.post_radius * 0.8,
+                    blend: 0.02,
+                    relief: 0.015,
+                },
+                3,
+                wood,
+            ));
+        }
+        blueprint.push(inferred(
+            HolonForm::Capsule {
+                a: [params.post_rows[0] - 0.18, params.roof_y - 0.12, z],
+                b: [params.post_rows[1] + 0.18, params.roof_y - 0.12, z],
+                radius: 0.065,
+                radius_b: 0.065,
+                blend: 0.0,
+                relief: 0.008,
+            },
+            3,
+            wood,
+        ));
+        z -= params.bay;
+    }
+    for x in params.post_rows {
+        blueprint.push(inferred(
+            HolonForm::Capsule {
+                a: [x, params.roof_y - 0.21, near_z - 0.2],
+                b: [x, params.roof_y - 0.21, far_z + 0.3],
+                radius: 0.055,
+                radius_b: 0.055,
+                blend: 0.0,
+                relief: 0.008,
+            },
+            3,
+            wood,
+        ));
+    }
+
+    // One bench per court, on the sheltered side.
+    let bx = params.court[0] + 1.05;
+    let bz = (near_z + far_z) * 0.5;
+    blueprint.push(inferred(
+        HolonForm::Box {
+            min: [bx - 0.35, params.floor + 0.42, bz - 0.55],
+            max: [bx + 0.35, params.floor + 0.48, bz + 0.55],
+        },
+        3,
+        wood,
+    ));
+    for dx in [-0.20, 0.20] {
+        blueprint.push(inferred(
+            HolonForm::Capsule {
+                a: [bx + dx, params.floor, bz],
+                b: [bx + dx, params.floor + 0.42, bz],
+                radius: 0.035,
+                radius_b: 0.035,
+                blend: 0.0,
+                relief: 0.0,
+            },
+            3,
+            wood,
+        ));
+    }
+
+    // Lanterns alternate sides with the module, so the repeated court still
+    // reads as a walk with a near and far edge.
+    let side =
+        params.court[0] + 0.55 + (params.court[2] - params.court[0] - 1.10) * (index % 2) as f32;
+    let lz = bz + 0.9;
+    blueprint.push(inferred(
+        HolonForm::Capsule {
+            a: [side, params.floor, lz],
+            b: [side, params.floor + 1.65, lz],
+            radius: 0.055,
+            radius_b: 0.055,
+            blend: 0.0,
+            relief: 0.0,
+        },
+        7,
+        lamp,
+    ));
+    blueprint.push(inferred(
+        HolonForm::Capsule {
+            a: [side - 0.12, params.floor + 1.65, lz],
+            b: [side + 0.12, params.floor + 1.65, lz],
+            radius: 0.10,
+            radius_b: 0.10,
+            blend: 0.0,
+            relief: 0.0,
+        },
+        7,
+        material([1.0, 0.86, 0.62], 0.5, 0),
+    ));
+    blueprint.push(inferred(
+        HolonForm::Light {
+            position: [side, params.floor + 1.55, lz],
+            color: [1.0, 0.82, 0.58],
+            intensity: 2.0,
+            radius: 0.16,
+            shadows: false,
+        },
+        7,
+        material([1.0, 0.82, 0.58], 0.5, 0),
+    ));
+    blueprint.push(inferred(
+        HolonForm::Light {
+            position: [0.0, params.roof_y + 0.7, bz],
+            color: [0.72, 0.80, 0.95],
+            intensity: 2.0,
+            radius: 6.0,
+            shadows: false,
+        },
+        8,
+        material([0.72, 0.80, 0.95], 0.5, 0),
+    ));
 }
 
 /// Project the fitted family into the one complex, support and visible leaves.
@@ -215,8 +498,16 @@ pub fn pavilion_family_seeded(
     ));
     blueprint.push(inferred(
         HolonForm::Box {
-            min: [params.court[0] + 0.2, params.roof_y, params.start_z - params.bay * (params.bays as f32 - 1.0) - 0.4],
-            max: [params.wall_x + 0.12, params.roof_y + 0.09, params.room_max[2]],
+            min: [
+                params.court[0] + 0.2,
+                params.roof_y,
+                params.start_z - params.bay * (params.bays as f32 - 1.0) - 0.4,
+            ],
+            max: [
+                params.wall_x + 0.12,
+                params.roof_y + 0.09,
+                params.room_max[2],
+            ],
         },
         2,
         wood,
@@ -276,7 +567,11 @@ pub fn pavilion_family_seeded(
         let x = params.court[0] + 0.5 + index as f32 * 0.9;
         blueprint.push(inferred(
             HolonForm::Box {
-                min: [x, params.roof_y - 0.035, params.start_z - params.bay * params.bays as f32],
+                min: [
+                    x,
+                    params.roof_y - 0.035,
+                    params.start_z - params.bay * params.bays as f32,
+                ],
                 max: [x + 0.78, params.roof_y - 0.005, params.room_max[2]],
             },
             3,
@@ -296,21 +591,19 @@ pub fn pavilion_family_seeded(
     }
 
     // The bay is one motor; the posts are its orbit, not a list of positions.
-    let bay = Pga3::translator([0.0, 0.0, -params.bay])
-        .ok_or("pavilion bay translator is invalid")?;
-    let mut motor = Pga3::translator([0.0, 0.0, 0.0])
-        .ok_or("pavilion identity is invalid")?;
-    let wall_plane = Plane3::new([1.0, 0.0, 0.0], -params.wall_x)
-        .ok_or("pavilion wall plane is invalid")?;
+    let bay =
+        Pga3::translator([0.0, 0.0, -params.bay]).ok_or("pavilion bay translator is invalid")?;
+    let mut motor = Pga3::translator([0.0, 0.0, 0.0]).ok_or("pavilion identity is invalid")?;
+    let wall_plane =
+        Plane3::new([1.0, 0.0, 0.0], -params.wall_x).ok_or("pavilion wall plane is invalid")?;
     for bay_index in 0..params.bays {
         let z = params.start_z;
         for row in params.post_rows {
-            let post = Line3::through(
-                [row, params.floor, z],
-                [row, params.roof_y + 0.02, z],
-            )
-            .ok_or("pavilion post line is invalid")?;
-            let line = motor.transform_line(&post).ok_or("pavilion post orbit failed")?;
+            let post = Line3::through([row, params.floor, z], [row, params.roof_y + 0.02, z])
+                .ok_or("pavilion post line is invalid")?;
+            let line = motor
+                .transform_line(&post)
+                .ok_or("pavilion post orbit failed")?;
             let a = line.closest_point([row, params.floor, z]);
             let b = line.closest_point([row, params.roof_y, z]);
             blueprint.push(inferred(
@@ -363,7 +656,9 @@ pub fn pavilion_family_seeded(
             [params.wall_x - 0.02, params.roof_y, z],
         )
         .ok_or("pavilion batten line is invalid")?;
-        let batten = motor.transform_line(&batten).ok_or("pavilion batten orbit failed")?;
+        let batten = motor
+            .transform_line(&batten)
+            .ok_or("pavilion batten orbit failed")?;
         let a = batten.closest_point([params.wall_x - 0.02, params.floor, z]);
         let b = batten.closest_point([params.wall_x - 0.02, params.roof_y, z]);
         blueprint.push(inferred(
@@ -407,7 +702,11 @@ pub fn pavilion_family_seeded(
         blueprint.push(inferred(
             HolonForm::Capsule {
                 a: [row, params.roof_y - 0.21, params.start_z],
-                b: [row, params.roof_y - 0.21, params.start_z - params.bay * params.bays as f32],
+                b: [
+                    row,
+                    params.roof_y - 0.21,
+                    params.start_z - params.bay * params.bays as f32,
+                ],
                 radius: 0.06,
                 radius_b: 0.06,
                 blend: 0.0,
@@ -697,14 +996,56 @@ pub fn pavilion_family_seeded(
 
     // Court boundary: four low hedges with a gate the colonnade opens through.
     let hedge_height = params.floor + 1.55;
+    let gate_half = 1.55;
     for (min, max) in [
-        ([params.court[0], params.floor, params.court[1]], [params.court[0] + 0.34, hedge_height, params.court[3]]),
-        ([params.court[2] - 0.34, params.floor, params.court[1]], [params.court[2], hedge_height, params.court[3]]),
-        ([params.court[0], params.floor, params.court[1]], [params.court[2], hedge_height, params.court[1] + 0.34]),
-        ([params.court[0], params.floor, params.court[3] - 0.28], [-1.55, hedge_height, params.court[3]]),
-        ([1.55, params.floor, params.court[3] - 0.28], [params.court[2], hedge_height, params.court[3]]),
+        (
+            [params.court[0], params.floor, params.court[1]],
+            [params.court[0] + 0.34, hedge_height, params.court[3]],
+        ),
+        (
+            [params.court[2] - 0.34, params.floor, params.court[1]],
+            [params.court[2], hedge_height, params.court[3]],
+        ),
+        (
+            [params.court[0], params.floor, params.court[3] - 0.28],
+            [-gate_half, hedge_height, params.court[3]],
+        ),
+        (
+            [gate_half, params.floor, params.court[3] - 0.28],
+            [params.court[2], hedge_height, params.court[3]],
+        ),
     ] {
         blueprint.push(inferred(HolonForm::Box { min, max }, 5, leaf));
+    }
+    // The far hedge is the observed court's boundary and the generated level's
+    // first seam. With an extension it opens into the same framed gate.
+    if params.extension_courts == 0 {
+        blueprint.push(inferred(
+            HolonForm::Box {
+                min: [params.court[0], params.floor, params.court[1]],
+                max: [params.court[2], hedge_height, params.court[1] + 0.34],
+            },
+            5,
+            leaf,
+        ));
+    } else {
+        for (lo, hi) in [(params.court[0], -gate_half), (gate_half, params.court[2])] {
+            blueprint.push(inferred(
+                HolonForm::Box {
+                    min: [lo, params.floor, params.court[1]],
+                    max: [hi, hedge_height, params.court[1] + 0.34],
+                },
+                5,
+                leaf,
+            ));
+        }
+        push_gate_frame(
+            &mut blueprint,
+            params,
+            params.court[1] + 0.17,
+            gate_half,
+            wood,
+        );
     }
     // The hedge is a clipped volume, but its top edge is a leaf boundary: a
     // run of clumps breaks the straight box line into a living silhouette.
@@ -714,14 +1055,14 @@ pub fn pavilion_family_seeded(
         let radius = 0.13 + 0.07 * (phase.sin() * 0.5 + 0.5);
         let tint = 0.80 + 0.30 * (phase.cos() * 0.5 + 0.5);
         let leaf_tint = BlueprintMaterial {
-            albedo: [leaf.albedo[0] * tint, leaf.albedo[1] * tint, leaf.albedo[2] * tint],
+            albedo: [
+                leaf.albedo[0] * tint,
+                leaf.albedo[1] * tint,
+                leaf.albedo[2] * tint,
+            ],
             ..leaf
         };
-        blueprint.push(inferred(
-            HolonForm::Sphere { center, radius },
-            5,
-            leaf_tint,
-        ));
+        blueprint.push(inferred(HolonForm::Sphere { center, radius }, 5, leaf_tint));
         *clump += 1;
     };
     let hedge_top = hedge_height - 0.10;
@@ -738,7 +1079,12 @@ pub fn pavilion_family_seeded(
     let mut x = params.court[0] + 0.5;
     while x < params.court[2] - 0.5 {
         for y in [hedge_mid, hedge_shoulder, hedge_top] {
-            hedge_clump([x, y, params.court[1] + 0.42], &mut blueprint, &mut clump);
+            // The far hedge carries the extension gate; its clump row must
+            // leave the same aperture, or the leaves close the gate the
+            // timber opened.
+            if params.extension_courts == 0 || x < -gate_half || x > gate_half {
+                hedge_clump([x, y, params.court[1] + 0.42], &mut blueprint, &mut clump);
+            }
             if x < -1.55 || x > 1.55 {
                 hedge_clump([x, y, params.court[3] - 0.36], &mut blueprint, &mut clump);
             }
@@ -750,7 +1096,11 @@ pub fn pavilion_family_seeded(
     let flowers = material([0.72, 0.32, 0.18], 0.85, 0);
     for index in 0..24u32 {
         let t = index as f32;
-        let side = if index % 2 == 0 { params.court[0] + 0.40 } else { params.court[2] - 0.40 };
+        let side = if index % 2 == 0 {
+            params.court[0] + 0.40
+        } else {
+            params.court[2] - 0.40
+        };
         let z = params.court[1] + 1.2 + 5.6 * ((t * 0.618).fract());
         let y = hedge_height - 0.02 + 0.14 * ((t * 1.3).sin() * 0.5 + 0.5);
         let radius = 0.014 + 0.010 * ((t * 2.1).sin() * 0.5 + 0.5);
@@ -769,6 +1119,26 @@ pub fn pavilion_family_seeded(
                 ..flowers
             },
         ));
+    }
+
+    // Generated courts beyond the fitted court. Module 0 is the observed
+    // court; each later module repeats its relations on the same blueprint.
+    let court_depth = params.court[3] - params.court[1];
+    for index in 0..params.extension_courts {
+        let near_z = params.court[1] - court_depth * index as f32;
+        let far_z = near_z - court_depth;
+        push_court_extension(
+            &mut blueprint,
+            params,
+            index,
+            near_z,
+            far_z,
+            index + 1 < params.extension_courts,
+            leaf,
+            wood,
+            pave,
+            lamp,
+        );
     }
 
     // Observed heat -> growth. The top attached seeds unfold vines on the
@@ -937,7 +1307,11 @@ mod tests {
         let params = PavilionParams::fitted();
         let projection = pavilion_family(&params).expect("pavilion projects");
         assert!(projection.stats.panels >= 3, "{:?}", projection.stats);
-        assert!(projection.stats.capsules >= params.bays as usize * 3, "{:?}", projection.stats);
+        assert!(
+            projection.stats.capsules >= params.bays as usize * 3,
+            "{:?}",
+            projection.stats
+        );
         assert!(projection.stats.regions > 0, "{:?}", projection.stats);
         let free = projection
             .support
@@ -980,6 +1354,39 @@ mod tests {
             fitted.stats.spheres,
             grown.stats.spheres
         );
+    }
+
+    #[test]
+    fn extension_repeats_the_court_and_keeps_the_gate_open() {
+        let params = PavilionParams::fitted().extended(2);
+        let mirrored = mirrored_params(&params);
+        let court_depth = mirrored.court[3] - mirrored.court[1];
+        let (room_min, _) = pavilion_room(&params);
+        assert!(
+            (room_min[2] - (params.room_min[2] - court_depth * 2.0)).abs() < 1.0e-4,
+            "the pack must reach both generated courts: {}",
+            room_min[2]
+        );
+        let projection = pavilion_family(&params).expect("extended pavilion");
+        let cell = |point: [f32; 3]| {
+            let support = &projection.support;
+            [
+                ((point[0] - support.origin[0]) / support.cell).floor() as i32,
+                ((point[1] - support.origin[1]) / support.cell).floor() as i32,
+                ((point[2] - support.origin[2]) / support.cell).floor() as i32,
+            ]
+        };
+        // The first generated court's gate is the fitted far hedge's gap: the
+        // walker crosses at the same floor and the hedge still bounds it.
+        let gate_z = mirrored.court[1];
+        let gate = cell([0.0, mirrored.floor + 0.1, gate_z + 0.17]);
+        assert!(!projection.support.blocked(gate), "gate cell is sealed");
+        let hedge = cell([
+            mirrored.court[0] + 0.17,
+            mirrored.floor + 0.1,
+            gate_z + 0.17,
+        ]);
+        assert!(projection.support.blocked(hedge), "hedge cell is open");
     }
 
     #[test]
