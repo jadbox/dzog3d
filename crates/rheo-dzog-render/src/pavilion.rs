@@ -15,6 +15,7 @@ use crate::blueprint::{
 
 /// How far the generated site opens past the quay on the water side.
 const WATER_SPAN: f32 = 12.0;
+const TERRACE_BAY_DEPTH: f32 = 10.5;
 
 /// Fitted pavilion parameters. Values are metres in the render frame.
 #[derive(Clone, Copy, Debug)]
@@ -47,6 +48,8 @@ pub struct PavilionParams {
     /// Normalized observed hedge p-sets `[u, v, heat, r, g, b]`.
     pub contact_p_sets: [[f32; 6]; 8],
     pub contact_p_set_count: u32,
+    /// Append the open lake terrace beyond the generated courts.
+    pub terrace_bay: bool,
     /// The site's open side: 0 is the enclosed reference, +1 opens the
     /// generated courts to water on +x, -1 on -x. The water, quay and far
     /// shore are one site relation, not a prop list.
@@ -87,6 +90,7 @@ impl PavilionParams {
             contact_p_sets: [[0.0; 6]; 8],
             contact_p_set_count: 0,
             water_side: 0.0,
+            terrace_bay: false,
         }
     }
 
@@ -121,6 +125,12 @@ impl PavilionParams {
     pub fn with_contact_p_sets(mut self, p_sets: [[f32; 6]; 8], count: u32) -> Self {
         self.contact_p_sets = p_sets;
         self.contact_p_set_count = count.min(8);
+        self
+    }
+
+    /// Append the open lake terrace beyond the generated courts.
+    pub fn with_terrace_bay(mut self) -> Self {
+        self.terrace_bay = true;
         self
     }
 }
@@ -194,6 +204,9 @@ fn mirrored_params(params: &PavilionParams) -> PavilionParams {
     // The generated courts extend the ground and pack behind the far gate.
     let court_depth = (p.court[3] - p.court[1]).max(0.0);
     p.room_min[2] -= court_depth * p.extension_courts as f32;
+    if p.terrace_bay {
+        p.room_min[2] -= TERRACE_BAY_DEPTH;
+    }
     // The lake is a site beyond the far gate, not a second ground under the
     // fitted pavilion. Open the pack on the water side and below the quay.
     if p.water_side != 0.0 && p.extension_courts > 0 {
@@ -1983,6 +1996,155 @@ pub fn pavilion_family_seeded(
             pave,
             lamp,
         )?;
+    }
+
+    if params.terrace_bay {
+        let z_near =
+            params.court[1] - (params.court[3] - params.court[1]) * params.extension_courts as f32;
+        let z_far = z_near - TERRACE_BAY_DEPTH;
+        let glass = material([0.08, 0.12, 0.14], 0.15, 0);
+        let stone = material([0.32, 0.30, 0.26], 0.9, 6);
+        blueprint.push(inferred(
+            HolonForm::Ground {
+                min: [params.court[0], z_far],
+                max: [4.5, z_near],
+                y: params.floor,
+                thickness: 0.06,
+            },
+            0,
+            pave,
+        ));
+        blueprint.push(inferred(
+            HolonForm::Ground {
+                min: [4.5, z_far],
+                max: [14.8, z_near],
+                y: params.floor - 0.44,
+                thickness: 0.04,
+            },
+            12,
+            water_surface,
+        ));
+        blueprint.push(inferred(
+            HolonForm::Ground {
+                min: [4.0, z_far],
+                max: [6.2, z_near],
+                y: params.floor - 0.2,
+                thickness: 0.02,
+            },
+            5,
+            leaf,
+        ));
+        blueprint.push(inferred(
+            HolonForm::Box {
+                min: [13.8, params.floor - 0.4, z_far],
+                max: [15.2, params.floor + 1.2, z_near],
+            },
+            5,
+            amber,
+        ));
+        blueprint.push(inferred(
+            HolonForm::Box {
+                min: [-3.99, params.floor + 0.32, z_far],
+                max: [-3.95, params.floor + 1.98, z_near],
+            },
+            17,
+            glass,
+        ));
+        let mut mz = z_far + 0.2;
+        while mz < z_near - 0.2 {
+            blueprint.push(inferred(
+                HolonForm::Box {
+                    min: [-4.0, params.floor + 0.32, mz],
+                    max: [-3.90, params.floor + 1.98, mz + 0.055],
+                },
+                3,
+                siding,
+            ));
+            mz += 1.2;
+        }
+        blueprint.push(inferred(
+            HolonForm::Box {
+                min: [-2.9, params.floor, z_far],
+                max: [-2.45, params.floor + 0.45, z_near - 1.0],
+            },
+            0,
+            stone,
+        ));
+        for z in [z_near - 2.5, z_near - 5.5, z_near - 8.5] {
+            blueprint.push(inferred(
+                HolonForm::Capsule {
+                    a: [-3.45, params.floor + 0.75, z],
+                    b: [-2.85, params.floor + 0.75, z],
+                    radius: 0.34,
+                    radius_b: 0.34,
+                    blend: 0.0,
+                    relief: 0.0,
+                },
+                0,
+                stone,
+            ));
+            for x in [-3.35, -2.95] {
+                blueprint.push(inferred(
+                    HolonForm::Capsule {
+                        a: [x, params.floor, z],
+                        b: [x, params.floor + 0.72, z],
+                        radius: 0.045,
+                        radius_b: 0.045,
+                        blend: 0.0,
+                        relief: 0.0,
+                    },
+                    3,
+                    wood,
+                ));
+            }
+        }
+        let mut pz = z_near - 1.2;
+        while pz > z_far + 0.4 {
+            for x in [-1.06, 1.155] {
+                blueprint.push(inferred(
+                    HolonForm::Capsule {
+                        a: [x, params.floor, pz],
+                        b: [x, params.floor + 2.9, pz],
+                        radius: 0.14,
+                        radius_b: 0.14,
+                        blend: 0.02,
+                        relief: 0.02,
+                    },
+                    3,
+                    wood,
+                ));
+            }
+            pz -= 2.8;
+        }
+        for z in [z_near - 2.0, z_near - 6.0, z_near - 10.0] {
+            let x = 4.8;
+            blueprint.push(inferred(
+                HolonForm::Capsule {
+                    a: [x, params.floor - 0.22, z],
+                    b: [x + 0.1, params.floor + 2.6, z],
+                    radius: 0.10,
+                    radius_b: 0.06,
+                    blend: 0.0,
+                    relief: 0.02,
+                },
+                3,
+                wood,
+            ));
+            for (dx, dz, dy) in [(0.7, 0.2, 1.6), (-0.6, 0.3, 1.2), (0.2, -0.7, 1.0)] {
+                blueprint.push(inferred(
+                    HolonForm::Capsule {
+                        a: [x + 0.1, params.floor + 1.4, z],
+                        b: [x + dx, params.floor + 1.4 + dy, z + dz],
+                        radius: 0.045,
+                        radius_b: 0.03,
+                        blend: 0.0,
+                        relief: 0.0,
+                    },
+                    3,
+                    wood,
+                ));
+            }
+        }
     }
 
     // Observed heat -> growth. The top attached seeds unfold vines on the

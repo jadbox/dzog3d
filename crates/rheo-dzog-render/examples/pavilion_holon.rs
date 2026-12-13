@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use rheo_dzog_render::pavilion::{HeatSeed, PavilionParams, pavilion_family_seeded, pavilion_room};
+use rheo_dzog_render::pavilion::{pavilion_family_seeded, pavilion_room, HeatSeed, PavilionParams};
 use serde_json::json;
 
 fn main() -> Result<(), String> {
@@ -131,6 +131,7 @@ fn main() -> Result<(), String> {
         .shifted_y(0.035)
         .extended(courts)
         .with_water(-1.0)
+        .with_terrace_bay()
         .detailed(!residual)
         .with_contact_hedge(contact_heat)
         .with_contact_p_sets(contact_p_sets, contact_p_set_count);

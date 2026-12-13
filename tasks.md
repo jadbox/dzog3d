@@ -313,11 +313,12 @@ film frame (Thoreau sign, heavy logs, bench, path), not a reconstruction.
   outdoor tables, wide glazed lodge, bare trees and autumn hills. The next
   block is that terrace/lodge geometry and its observed materials, not another
   loggia or cut variant.
-- [x] **Open terrace bay prototype.** At z −48..−36.8, beyond the canopy:
-  lake/grass bank left, open paving, heavy posts, bare trees, stone wall,
-  tables, continuous glazing right, autumn far bank. Camera x=3, z=−38 matches
-  the film's last-frame layout; still low-poly. QA: `out/qa_terrace_bay.png`.
-  Next: move the bay into the Rust family and rebuild the 720p cut from it.
+- [x] **Open terrace bay in the Rust family.** `terrace_bay` extends the one
+  blueprint/pack 10.5 m beyond the courts (dims 191, under the 192 limit):
+  lake/grass left, open paving, glazing right, stone wall, tables, heavy posts,
+  bare trees. Scene **650 / 918 / 397**, 28,350 regions; walk **77.5 m / 9,307**,
+  audit **PASS**. The render still has a base-ground/bay-paving z-fight
+  (striped paving); fix that, then the bay cut.
 - [ ] Rheo image/video down (mmproj missing).
 
 ## Standing gates
