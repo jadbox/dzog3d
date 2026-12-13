@@ -260,6 +260,13 @@ film frame (Thoreau sign, heavy logs, bench, path), not a reconstruction.
   beam text and bench legs at 3 s (1133). `RHEO_NO_DENSITY=1` selects the mesh
   carrier + witness warp; the same pose is clean. `1134_mesh_field.mp4` is the
   corrected cut.
+- [x] **Twitch diagnosis.** The smoothed 1135 field move still had periodic
+  frame spikes: 96-frame diff mean **4.38**, max **17.05** at frames
+  6/26/46/63/84, period ≈ the **0.14 m** observed surface voxel. Witness
+  count/coverage controls were identical, so the camera/witness count is not
+  the cause. A 5-frame temporal mix cuts it to mean **2.02**, max **4.74**;
+  1136 uses it. Root fix is the depth-field primary surface in the headless
+  record, not a temporal filter.
 - [x] **Provenance-labelled review.** `out/1135_provenance_cut.mp4` labels the
   source film, the observed field, and the inferred extension, with an A/B card
   at the registered pose. This prevents confusing engine output with
@@ -277,8 +284,9 @@ film frame (Thoreau sign, heavy logs, bench, path), not a reconstruction.
   grazing angles. Next: a dedicated water section/level, not a panel or a
   sphere.
 - [ ] **720p and P5 retell** on the hybrid cut. 720p is the presentation
-  format (user directive); do not produce 1080p video work. The 1135 retell is
-  pending; the inferred half is expected to fail the realism bar.
+  format (user directive); do not produce 1080p video work.
+  `out/1136_smooth_provenance.mp4` is the current labelled candidate (27.04 s,
+  16.6 MB). The inferred half is expected to fail the realism bar.
 
 ## Standing gates
 

@@ -5107,3 +5107,13 @@ as a pale flat void at grazing angles; the glass path reflects the sky and does
 not give the water a body. Combined with the panel-transmission negative, the
 next water law is a dedicated water section/level, not a painted panel and not
 a sphere. Until then the lake is a labelled background, not a solved boundary.
+
+**Observed mesh twitch is a surface pop, not the camera (2026-12-13).** A
+96-frame field move measured frame differences mean **4.38**, max **17.05** at
+frames 6/26/46/63/84. The period matches the **0.14 m** observed surface voxel;
+witness-count and coverage controls were identical, so the camera and witness
+selection are not the cause. A 5-frame temporal mix reduces the field to mean
+**2.02**, max **4.74**; the inferred half gets a 3-frame mix. The root fix is
+the depth-field primary surface in the headless record, not a temporal filter.
+`out/1136_smooth_provenance.mp4` is the labelled 720p candidate: source film,
+observed field, inferred extension, same-pose A/B.
