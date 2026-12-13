@@ -829,7 +829,7 @@ pub fn pavilion_family_seeded(
             wood,
         ));
     }
-    for (index, seed) in seeds.iter().filter(|seed| seed.free).take(552).enumerate() {
+    for (index, seed) in seeds.iter().filter(|seed| seed.free).take(600).enumerate() {
         let heat = seed.heat.clamp(0.0, 1.0);
         if index < 96 {
             let radius = 0.10 + 0.10 * heat;
@@ -872,7 +872,7 @@ pub fn pavilion_family_seeded(
             // The capsule window is full: a thin free panel card is the next
             // residual leaf patch on the panel budget. Clamp it inside the
             // room; the residual cloud can sit exactly on the observed boundary.
-            let radius = 0.08 + 0.08 * heat;
+            let radius = 0.10 + 0.08 * heat;
             let lo = [
                 params.room_min[0] + 0.02,
                 params.room_min[1] + 0.02,
