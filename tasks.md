@@ -178,10 +178,14 @@ the mesh over scene panels.
   orbits the court, returns through the pavilion, ends facing the courtyard.
   Rendered with `--ssaa 2` from the stable form-geometry bundle.
 - [ ] A viewer can retell the transition without provenance overlays (human
-  check; not measured). The P5 revision cut is
-  `out/1101_one_wave_detail.mp4`: cloth collision and smooth shading, swarm
-  confined to the hedge court, lap siding, floor joints, slatted benches,
-  hedge and tree clumps, and material micro-relief.
+  check; not measured). The public candidate is
+  `out/1123_one_wave_seed_extension.mp4`: exact observed page at OBSV
+  `0001.jpg` (**MAE 0.000000, max 0.000, NCC 1.000000, 0 pixels** at
+  1920x1080), 0.75 s provenance dissolve, pulse, generated courts, look-back
+  ending. Extension walk **72.5 m**, 1867 walkable, 13 apertures, clearance
+  0.25; frame audit **PASS**; suites **105 / 328 / 219** + integration. The
+  earlier `out/1101` remains the last public artifact until the retell is
+  measured; `1119`–`1122` are prototypes.
 
 ## P6 — One Wave
 
@@ -282,11 +286,11 @@ extension.
   pavilion → gate → two generated courts, ending looking back down the
   generated colonnade. `walk_tour.py` finds the turnaround at the farthest
   point, not the first yaw jump, and a one-way tour turns back instead of into
-  the closed far hedge. `out/1122_seed_extension_lookback.mp4`: **31.75 s**,
-  1280x720, 24 fps, AV1/AAC, 762 frames, 5.5 MB; starts on the exact observed
-  page and ends on the generated colonnade. This is a reveal prototype, not a
-  P5 candidate: the inferred half is still stylized. The left-wall/gate
-  integration test passes.
+  the closed far hedge. `out/1122_seed_extension_lookback.mp4` is the direct
+  render (**31.75 s**, 1280x720, 24 fps, AV1/AAC, 762 frames). The public
+  candidate `out/1123_one_wave_seed_extension.mp4` adds a **0.75 s provenance
+  dissolve** at the observed/inferred threshold: **31.75 s**, 720p, AV1/AAC,
+  6.1 MB. The left-wall/gate integration test passes.
 
 - [x] **Observed-page opening.** At the exact OBSV pose `0001.jpg` the player
   renders the film frame itself (the registered page), not the fitted panels.
@@ -338,16 +342,16 @@ extension.
   court; `out/1118` through `out/1106` are the 504-, 456-, 408-, 360-, 312-,
   264-, 216-, 168-, 120-, 96-, 72-, 48- and 24-clump predecessors. The inferred pavilion now shares the film's
   left/right; the surfaces still read as a stylized garden, not film material.
-- [~] **Visual blocker: sphere path.** The Rheo image review and a close-up
-  agree: the water/glass sphere is a flat matte disc with a horizon seam, not
-  a reflection. A wet-floor test shows the **panel metal path reflects**; the
-  sphere kind-7 metal/glass path does not. Added a per-sphere metal gate and
-  `sphere_metal_surface` (radial normal, direct reflection trace); a mirror
-  sphere still reflects a flat inferred room, and the observed page hides
-  inferred objects at the registered pose. Card coverage is saturated at
-  **0.838** (last batch +0.005); stop adding cards. The 1119 cut is a
-  prototype, not a P5 candidate. The pivot above makes the observed page and
-  generated level the public act; the sphere stays a diagnostic.
+- [x] **Visual blocker: sphere path (closed).** The Rheo image review and a
+  close-up agree: the water/glass sphere is a flat matte disc with a horizon
+  seam, not a reflection. A wet-floor test shows the **panel metal path
+  reflects**; the sphere kind-7 metal/glass path does not. A per-sphere metal
+  gate and `sphere_metal_surface` (radial normal, direct reflection trace) are
+  in, but a mirror sphere still reflects a flat inferred room and the observed
+  page hides inferred objects at the registered pose. **Closed by removing the
+  orb from the public field**: no public object depends on the sphere path. The
+  metal gate remains a diagnostic. Card coverage is saturated at **0.838**
+  (last batch +0.005); no more cards.
 - [x] **Legacy P7 gate (measured).** Source-pose parity unchanged; mirrored walk
   **35.0 m** (44.0 m unmirrored baseline), 1227 walkable, 3 apertures; frame
   audit PASS; suites **105 / 328 / 218**. The new extension gate is above.

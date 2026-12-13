@@ -4798,3 +4798,15 @@ rafters and ceiling boards followed. The roof now spans
 removed: both read as bubbles at eye level, not water or motes. The generated
 courts carry one tree and a grass patch each in the clean field; the residual
 diagnostic omits that understory so its capsule budget is unchanged.
+
+**Public candidate and sphere closure (2026-12-12).** The public field no
+longer contains the water orb: the per-sphere metal path is a diagnostic, not
+a public object, so the sphere blocker is closed without claiming the path
+reflects a scene it does not. The public candidate
+`out/1123_one_wave_seed_extension.mp4` holds the exact OBSV `0001.jpg` page
+(**MAE 0.000000, max 0.000, NCC 1.000000, 0 differing pixels** at 1920x1080),
+crossfades for 0.75 s into the inferred pavilion at the same observer, crosses
+the pulse, walks both generated gates (**72.5 m**, 1867 walkable, 13
+apertures, 0.25 m clearance), and ends on the generated colonnade. Frame audit
+PASS; suites 105/328/219 plus the extension integration test. The P5 human
+retell is the remaining gate.
