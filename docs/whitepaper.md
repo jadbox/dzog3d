@@ -5229,3 +5229,16 @@ family and the pack: 650 panels/918 capsules/397 spheres, 28,350 regions, walk
 move: 31.64 s, 720p, AV1/AAC, labels only. The film's last frame (lake terrace)
 and the bay share the layout: lake/grass left, open paving, heavy posts, tables,
 glazing right. The bay remains low-poly; P5 retell pending.
+
+**Full-journey observed field (2026-12-13).** The 96-view all-views bundle
+hangs in the current renderer (density-only carrier, first frame never
+returns). Packing the solvefield mesh into it
+(`/mnt/storage/opencode/filmrun_sfm/filmrun_allviews_mesh.rheob`) renders the
+whole registered journey photoreal via the witness warp; the observed-depth
+pass breaks this bundle's gauge (faceted mesh), so the cut uses
+`RHEO_NO_OBSERVED_DEPTH=1 RHEO_NO_DENSITY=1`. Measured at 320×180 every 1 s:
+**MAE 1.68** against source; frame-diff 27.4/57.1 vs source 23.6/50.1. A
++2.1 m novel continuation past view 96 still reads photoreal.
+`out/1145_full_journey.mp4` is 20.88 s, 720p: source film, observed journey,
+novel continuation. The missing t≈18–24.7 s terrace frames are extracted
+(0097–0136) for COLMAP registration into the same support. P5 retell pending.

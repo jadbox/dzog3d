@@ -153,7 +153,7 @@ pub const OBSERVED_ATLAS_SIZE: usize = OBSERVED_TEXTURE_SIZE * OBSERVED_ATLAS_TI
 pub const MAX_OBSERVED_TRIS: usize = 1_400_000;
 /// Witness-warp view-array sizes (room.wgsl `witness_color`): views are
 /// resampled host-side to these dims; uv01 mapping stays exact.
-pub const WITNESS_LAYERS: u32 = 32;
+pub const WITNESS_LAYERS: u32 = 96;
 pub const WITNESS_COLOR_W: u32 = 960;
 pub const WITNESS_COLOR_H: u32 = 540;
 /// Depth row width must keep `W * 4` a multiple of wgpu's 256-byte copy

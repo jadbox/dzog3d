@@ -348,6 +348,18 @@ film frame (Thoreau sign, heavy logs, bench, path), not a reconstruction.
   level renders in 415 ms/p95 64.7 and the caustic lands on its bed. The visible
   surface is still an opaque blue plane; a transmissive water material in the
   level shader is the remaining boundary law.
+- [x] **Full-journey observed field (1145).** The 96-view all-views bundle
+  (`/mnt/storage/opencode/filmrun_sfm/filmrun_allviews_dense.rheob`, t≈2.07–17.9 s)
+  hangs in the current renderer; packing the solvefield mesh into it
+  (`filmrun_allviews_mesh.rheob`) renders photoreal via witness warp
+  (`RHEO_NO_OBSERVED_DEPTH=1 RHEO_NO_DENSITY=1`; the depth pass breaks this
+  bundle's gauge). Journey vs source at 320×180: **MAE 1.68** every 1 s;
+  frame-diff mean/max 27.4/57.1 vs source 23.6/50.1 (camera motion dominates).
+  A +2.1 m novel continuation past view 96 still reads photoreal.
+  `out/1145_full_journey.mp4`: 20.88 s, 720p, source 2.07 s + observed journey
+  15.83 s + novel continuation 3 s. P5 retell pending on 1145.
+- [x] **Witness layers 32→96.** `WITNESS_LAYERS` raised so bundles with >32
+  registered views upload/slot consistently.
 - [ ] Rheo image/video down (mmproj missing).
 
 ## Standing gates
