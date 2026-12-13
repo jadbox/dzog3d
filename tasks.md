@@ -82,9 +82,15 @@ per-object colours.
   **0.03 -> 0.012**, board gap **0.84 -> 0.92** of pitch, siding albedo
   **[0.30,0.26,0.22] -> [0.38,0.31,0.24]**, pavilion fill **1.2 -> 2.0**.
   The corridor now reads as lit timber, not zebra. `out/qa_corridor_readability.png`.
-- [ ] **OBSV page baker.** The SfM-evidence bake marks the court path and floor
-  unseen; only the first bay is marginally seen. A render-frame baker from the
-  16 OBSV pages is needed before direct page coverage can scale.
+- [x] **OBSV page baker.** `scripts/observed_pages.py` projects panel samples
+  into the 16 render-frame OBSV pages. Coverage is solved: **14 of 15 wall
+  bays** are observed (bay 22 unseen, transferred from 20). Floor, path and
+  wall means project correctly.
+- [ ] **De-light the OBSV page.** A 1x1 mean radiance page over the lap form
+  over-brightens the corridor to white; the page and the geometry do not
+  compose. Convert the observed radiance to reflectance with the scene's light
+  at the panel (alpha 0), then gate against the form-only corridor. Do not ship
+  the mean radiance page.
 - [ ] **Material p-set table.** Build one from observed panels: timber, siding,
   concrete, leaf, stone. The p-set is radiance **and form**, not a page alone.
 - [ ] Transfer one extension timber panel and one hedge p-set by material

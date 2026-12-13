@@ -4875,3 +4875,13 @@ a dark, enclosed corridor produces a high-contrast zebra, not timber. At
 2.0 pavilion fill, the corridor reads as lit lap siding. The form and the
 light are one material: the lap pitch is not enough without the fill that
 matches the film’s open breezeway.
+
+**OBSV coverage solved; composition is the next constraint (2026-12-13).**
+The render-frame OBSV baker projects a panel's sample grid into the 16
+registered pages and sees **14 of 15 wall bays** (bay 22 unseen, transferred
+from 20); floor, path and wall means are available. Coverage is no longer the
+blocker. A 1x1 mean **radiance** page on the lap geometry over-brightens the
+corridor to white: the page and the form do not compose. The observed radiance
+must be de-lit to reflectance with the scene's light at the panel (alpha 0)
+before it is a material p-set. The form-only corridor remains the honest
+baseline.
