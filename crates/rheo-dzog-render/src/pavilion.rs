@@ -804,7 +804,7 @@ pub fn pavilion_family_seeded(
             wood,
         ));
     }
-    for (index, seed) in seeds.iter().filter(|seed| seed.free).take(456).enumerate() {
+    for (index, seed) in seeds.iter().filter(|seed| seed.free).take(504).enumerate() {
         let heat = seed.heat.clamp(0.0, 1.0);
         if index < 96 {
             let radius = 0.10 + 0.10 * heat;
