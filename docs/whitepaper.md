@@ -5201,3 +5201,11 @@ autumn hills. The inferred lake side is an empty quay with a rail, flat water
 and a fragment of canopy. No cut variant, depth pass or temporal filter can
 supply those landmarks. The next block is the terrace/lodge geometry and
 observed material p-sets, then the cut can start there.
+
+**Film → open terrace-bay cut (2026-12-13).** `terrace_bay` is in the Rust
+family and the pack: 650 panels/918 capsules/397 spheres, 28,350 regions, walk
+77.5 m/9,307, audit PASS; the bay paving is raised 1.2 cm over the base ground.
+`out/1142_film_terrace_bay.mp4` cuts source film 0–24.7 s into a 7 s open-bay
+move: 31.64 s, 720p, AV1/AAC, labels only. The film's last frame (lake terrace)
+and the bay share the layout: lake/grass left, open paving, heavy posts, tables,
+glazing right. The bay remains low-poly; P5 retell pending.

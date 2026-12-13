@@ -317,8 +317,11 @@ film frame (Thoreau sign, heavy logs, bench, path), not a reconstruction.
   blueprint/pack 10.5 m beyond the courts (dims 191, under the 192 limit):
   lake/grass left, open paving, glazing right, stone wall, tables, heavy posts,
   bare trees. Scene **650 / 918 / 397**, 28,350 regions; walk **77.5 m / 9,307**,
-  audit **PASS**. The render still has a base-ground/bay-paving z-fight
-  (striped paving); fix that, then the bay cut.
+  audit **PASS**. The paving z-fight is fixed (bay slab +1.2 cm).
+- [x] **Film → terrace-bay cut.** `out/1142_film_terrace_bay.mp4`: source film
+  0–24.7 s then the open bay 7 s; **31.64 s**, 720p, AV1/AAC, 49 MB, labels
+  only. The cut lands on the open terrace layout (lake/grass left, lodge right).
+  The bay is still low-poly. P5 retell pending on 1142.
 - [ ] Rheo image/video down (mmproj missing).
 
 ## Standing gates
