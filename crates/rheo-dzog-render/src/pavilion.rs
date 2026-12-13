@@ -41,6 +41,9 @@ pub struct PavilionParams {
     pub contact_hedge: bool,
     /// Observed hedge p-set heat in [0, 1]; 0 disables the contact shell.
     pub contact_heat: f32,
+    /// Normalized observed hedge p-sets `[u, v, heat, r, g, b]`.
+    pub contact_p_sets: [[f32; 6]; 8],
+    pub contact_p_set_count: u32,
 }
 
 impl PavilionParams {
@@ -74,6 +77,8 @@ impl PavilionParams {
             extension_detail: false,
             contact_hedge: false,
             contact_heat: 0.0,
+            contact_p_sets: [[0.0; 6]; 8],
+            contact_p_set_count: 0,
         }
     }
 
@@ -94,6 +99,13 @@ impl PavilionParams {
     pub fn with_contact_hedge(mut self, heat: f32) -> Self {
         self.contact_heat = heat.clamp(0.0, 1.0);
         self.contact_hedge = self.contact_heat > 0.0;
+        self
+    }
+
+    /// Carry the normalized observed hedge p-sets into the contact field.
+    pub fn with_contact_p_sets(mut self, p_sets: [[f32; 6]; 8], count: u32) -> Self {
+        self.contact_p_sets = p_sets;
+        self.contact_p_set_count = count.min(8);
         self
     }
 }
@@ -231,7 +243,7 @@ fn push_court_extension(
     // One side run is a contact-field shell: relaxed footprint, tapered
     // columns, crown clumps. The rest of the hedge stays a boxed run until the
     // form is proven.
-    let contact_end = (far_z + 2.7).min(near_z);
+    let contact_end = near_z;
     if contact_hedge && index == 0 {
         blueprint.push(inferred(
             HolonForm::ContactHedge {
@@ -239,11 +251,13 @@ fn push_court_extension(
                 max: [params.court[0] + thickness, contact_end],
                 y: params.floor,
                 height: hedge_height - params.floor,
-                cells: [7, 4],
+                cells: [6, 20],
                 seed: 700 + index as u64,
                 radius: [0.18, 0.08],
                 crown: [0.12, 0.08],
                 heat: contact_heat,
+                p_sets: params.contact_p_sets,
+                p_set_count: params.contact_p_set_count,
             },
             5,
             leaf,

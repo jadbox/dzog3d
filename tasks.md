@@ -126,19 +126,24 @@ Goal: one hedge segment is a contact boundary, not a `Box`.
 
 - [x] **First contact shell.** `HolonForm::ContactHedge` relaxes a 2D
   footprint with clamped neighbors and projects tapered columns + crown
-  clumps. One 2.7 m extension hedge run: **177 panels / 818 capsules / 429
-  spheres**; the form itself emits **24 columns / 24 crowns / 0 panels** in
-  the unit test. Walk **72.5 m / 1893 walkable**, audit **PASS**; no box
-  silhouette. `out/qa_contact_hedge.png`.
-- [x] **Observed heat.** `PAVILION_CONTACT_HEDGE=auto` learns the mean heat of
-  the registered clusters on the fitted court hedge: **0.405**. Heat shapes
-  density and crown variation, not boundary height. The old clump row is
-  skipped over the contact run, so no crown floats.
-- [ ] **Observed positions/colors.** The footprint field is still uniform +
-  heat + seed phase. Seed it from observed hedge p-set positions/colors (the
-  `HeatSeed` cloud), not just a scalar.
-- [ ] **Scale and overlap.** Full hedge run with overlapping columns and the
-  gate/floor boundary; measure coverage/edge; then posts.
+  clumps. Full 7.2 m extension side run: **173 panels / 910 capsules / 459
+  spheres**; unit test emits **24 columns / 24 crowns / 0 panels**.
+  Support coverage **0.88**; walk **72.5 m / 1894 walkable**, audit **PASS**;
+  no box silhouette. `out/qa_contact_hedge.png`, `out/qa_contact_vs_box.png`.
+- [x] **Observed heat.** `PAVILION_CONTACT_HEDGE=auto` learns **0.482** from
+  the registered clusters on the fitted court hedge. Heat shapes density and
+  crown variation, not boundary height. The old clump row is skipped over the
+  contact run, so no crown floats.
+- [x] **Observed positions/colors.** The form takes up to eight normalized
+  p-sets `[u, v, heat, r, g, b]`; the cloud contributes **1** hedge p-set
+  (heat 0.482), so the transfer is data-limited. The field uses its position
+  and colour, not just a scalar.
+- [x] **Scale and overlap.** Full 7.2 m run, half-stride crowns, no box; the
+  support coverage metric is **0.88**. Walk/audit unchanged.
+- [ ] **Observed edge coverage.** Only one hedge p-set falls in the film’s
+  16-view envelope; edge coverage against the film is data-limited. Next:
+  expand the observed court hedge or use the material-table leaf group for the
+  edge response. Then posts/M4.
 - [x] The support cell is a sampling; the generator is a relaxed contact
   footprint, not a voxel noise field.
 

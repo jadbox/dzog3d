@@ -63,46 +63,64 @@ fn main() -> Result<(), String> {
             })
             .unwrap_or_default()
     };
-    // The contact hedge heat is an observed p-set summary, not a film
-    // constant: the mean heat of registered clusters on the fitted court
-    // hedge. `auto` asks for that summary; a number is a diagnostic override.
+    // The contact hedge is an observed p-set transfer, not a film
+    // constant: normalized positions/colours from the registered clusters on
+    // the fitted court hedge. `auto` asks for that summary; a number is a
+    // diagnostic override.
+    let fitted = PavilionParams::fitted().shifted_y(0.035);
+    let (room_min, room_max) = pavilion_room(&fitted);
+    let contact_cloud = load_seeds("out/pavilion_heat_seeds.json", false);
+    let hedge_depth = fitted.court[3] - fitted.court[1];
+    let mut hedge_p_sets: Vec<(f32, f32, f32, [f32; 3])> = contact_cloud
+        .iter()
+        .filter(|seed| {
+            seed.p[0] < room_min[0] + 0.7
+                && seed.p[0] > room_min[0] - 0.4
+                && seed.p[1] > fitted.floor - 0.2
+                && seed.p[1] < fitted.floor + 1.8
+                && seed.p[2] > fitted.court[1]
+                && seed.p[2] < fitted.court[3]
+        })
+        .map(|seed| {
+            let u = ((seed.p[0] - room_min[0]) / 0.34).clamp(0.0, 1.0);
+            let v = ((seed.p[2] - fitted.court[1]) / hedge_depth).clamp(0.0, 1.0);
+            (u, v, seed.heat, seed.color)
+        })
+        .collect();
+    hedge_p_sets.sort_by(|a, b| b.2.total_cmp(&a.2));
+    let mut contact_p_sets = [[0.0; 6]; 8];
+    let mut contact_p_set_count = 0u32;
+    for (u, v, heat, color) in hedge_p_sets.iter().take(8) {
+        contact_p_sets[contact_p_set_count as usize] = [
+            *u,
+            *v,
+            *heat,
+            color[0].clamp(0.0, 1.0),
+            color[1].clamp(0.0, 1.0),
+            color[2].clamp(0.0, 1.0),
+        ];
+        contact_p_set_count += 1;
+    }
+    let learned_heat = if hedge_p_sets.is_empty() {
+        0.0
+    } else {
+        hedge_p_sets.iter().map(|p| p.2).sum::<f32>() / hedge_p_sets.len() as f32
+    };
     let contact_mode = std::env::var("PAVILION_CONTACT_HEDGE").ok();
     let contact_heat = match contact_mode.as_deref() {
-        Some("auto") => {
-            let fitted = PavilionParams::fitted().shifted_y(0.035);
-            let (room_min, room_max) = pavilion_room(&fitted);
-            let cloud = load_seeds("out/pavilion_heat_seeds.json", false);
-            let mut sum = 0.0;
-            let mut count = 0u32;
-            for seed in &cloud {
-                if seed.p[1] < fitted.floor - 0.2
-                    || seed.p[1] > fitted.floor + 1.8
-                    || seed.p[2] < fitted.court[1]
-                    || seed.p[2] > fitted.court[3]
-                {
-                    continue;
-                }
-                if seed.p[0] > room_min[0] + 0.6 && seed.p[0] < room_max[0] - 0.6 {
-                    continue;
-                }
-                sum += seed.heat;
-                count += 1;
-            }
-            if count > 0 {
-                sum / count as f32
-            } else {
-                0.0
-            }
-        }
+        Some("auto") => learned_heat,
         Some(value) => value.parse().unwrap_or(0.0),
         None => 0.0,
     };
-    eprintln!("contact hedge heat {contact_heat:.3}");
+    eprintln!(
+        "contact hedge heat {contact_heat:.3}, p-sets {contact_p_set_count} (learned {learned_heat:.3})"
+    );
     let params = PavilionParams::fitted()
         .shifted_y(0.035)
         .extended(courts)
         .detailed(!residual)
-        .with_contact_hedge(contact_heat);
+        .with_contact_hedge(contact_heat)
+        .with_contact_p_sets(contact_p_sets, contact_p_set_count);
     let mut seeds = load_seeds("out/pavilion_growth_seeds.json", false);
     if residual {
         seeds.extend(load_seeds("out/pavilion_residual_seeds.json", true));

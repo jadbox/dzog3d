@@ -4923,6 +4923,9 @@ data, not a film branch.
 clusters on the fitted court hedge (**0.405**) and passes it to the contact
 shell. Heat shapes density and crown variation, not the boundary height; the
 old per-segment clump row is skipped over the contact run, so no crown floats.
-One 2.7 m run: 177 panels / 818 capsules / 429 spheres; walk 72.5 m / 1893,
-audit PASS. The field is still a uniform footprint + heat + seed phase;
-observed p-set positions/colors are the next seed.
+Full 7.2 m side run: 173 panels / 910 capsules / 459 spheres; support
+coverage 0.88; walk 72.5 m / 1894, audit PASS. The form takes up to eight
+normalized observed p-sets `[u, v, heat, r, g, b]`; this cloud contributes
+one hedge p-set (heat 0.482), so the transfer is data-limited. The field uses
+its position and colour, not just a scalar; half-stride crowns keep the sphere
+budget.

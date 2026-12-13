@@ -71,6 +71,9 @@ pub enum HolonForm {
         crown: [f32; 2],
         /// Observed p-set heat in [0, 1].
         heat: f32,
+        /// Normalized observed p-sets: `[u, v, heat, r, g, b]`, u/v in [0,1].
+        p_sets: [[f32; 6]; 8],
+        p_set_count: u32,
     },
     /// A solid tapered capsule.
     Capsule {
@@ -391,12 +394,14 @@ impl HolonBlueprint {
                     radius,
                     crown,
                     heat,
+                    p_sets,
+                    p_set_count,
                 } => {
                     if (0..2).any(|axis| !(max[axis] > min[axis])) || height <= 0.0 {
                         return Err("holon contact hedge is degenerate".into());
                     }
-                    let nx = cells[0].clamp(2, 16) as usize;
-                    let nz = cells[1].clamp(2, 16) as usize;
+                    let nx = cells[0].clamp(2, 32) as usize;
+                    let nz = cells[1].clamp(2, 32) as usize;
                     let dx = (max[0] - min[0]) / nx as f32;
                     let dz = (max[1] - min[1]) / nz as f32;
                     // A hedge segment is solid along its run. The gate and
@@ -408,6 +413,23 @@ impl HolonBlueprint {
                         for j in 0..nz {
                             let phase = (i as u64 * 31 + j as u64 * 17 + seed) % 11;
                             phi[i * nz + j] = 0.84 + 0.16 * (phase as f32 / 10.0);
+                        }
+                    }
+                    // Observed hedge p-sets: positions are normalized to the
+                    // footprint, so the observed distribution transfers by
+                    // contact to the generated run.
+                    for k in 0..(p_set_count.min(8) as usize) {
+                        let p_set = p_sets[k];
+                        let u = p_set[0].clamp(0.0, 1.0);
+                        let v = p_set[1].clamp(0.0, 1.0);
+                        let weight = p_set[2].clamp(0.0, 1.0) * 0.45;
+                        for i in 0..nx {
+                            for j in 0..nz {
+                                let du = (i as f32 + 0.5) / nx as f32 - u;
+                                let dv = (j as f32 + 0.5) / nz as f32 - v;
+                                let d2 = du * du + dv * dv;
+                                phi[i * nz + j] += weight * (-d2 / (2.0 * 0.16 * 0.16)).exp();
+                            }
                         }
                     }
                     for _ in 0..6 {
@@ -435,11 +457,25 @@ impl HolonBlueprint {
                             let z = min[1] + (j as f32 + 0.5) * dz;
                             let top = y + height * (0.80 + 0.20 * value);
                             let column = radius[0] + radius[1] * value;
+                            let mut tint = part.material.albedo;
+                            let mut tint_weight = 0.0;
+                            for k in 0..(p_set_count.min(8) as usize) {
+                                let p_set = p_sets[k];
+                                let du = (i as f32 + 0.5) / nx as f32 - p_set[0].clamp(0.0, 1.0);
+                                let dv = (j as f32 + 0.5) / nz as f32 - p_set[1].clamp(0.0, 1.0);
+                                let w = (-(du * du + dv * dv) / (2.0 * 0.22 * 0.22)).exp()
+                                    * p_set[2].clamp(0.0, 1.0);
+                                tint[0] += (p_set[3] - tint[0]) * w * 0.35;
+                                tint[1] += (p_set[4] - tint[1]) * w * 0.35;
+                                tint[2] += (p_set[5] - tint[2]) * w * 0.35;
+                                tint_weight += w;
+                            }
+                            let _ = tint_weight;
                             let material = BlueprintMaterial {
                                 albedo: [
-                                    part.material.albedo[0] * (0.78 + 0.22 * value),
-                                    part.material.albedo[1] * (0.78 + 0.22 * value),
-                                    part.material.albedo[2] * (0.78 + 0.22 * value),
+                                    tint[0] * (0.78 + 0.22 * value),
+                                    tint[1] * (0.78 + 0.22 * value),
+                                    tint[2] * (0.78 + 0.22 * value),
                                 ],
                                 ..part.material
                             };
@@ -462,10 +498,17 @@ impl HolonBlueprint {
                                 [x, top, z],
                             )?;
                             let crown_radius = crown[0] + crown[1] * value;
-                            let crown_leaf = spheres.len() as u32;
-                            spheres.push(sphere([x, top, z], crown_radius, material)?);
-                            if let Some(cell) = self.cell_of(dims, [x, top, z]) {
-                                insert_free(&mut complex, cell, RegionStyle::of(part), crown_leaf)?;
+                            if (i + j) % 2 == 0 {
+                                let crown_leaf = spheres.len() as u32;
+                                spheres.push(sphere([x, top, z], crown_radius, material)?);
+                                if let Some(cell) = self.cell_of(dims, [x, top, z]) {
+                                    insert_free(
+                                        &mut complex,
+                                        cell,
+                                        RegionStyle::of(part),
+                                        crown_leaf,
+                                    )?;
+                                }
                             }
                         }
                     }
@@ -1520,6 +1563,8 @@ mod tests {
                 radius: [0.20, 0.08],
                 crown: [0.14, 0.08],
                 heat: 0.8,
+                p_sets: [[0.0; 6]; 8],
+                p_set_count: 0,
             },
             5,
             BlueprintMaterial::default(),
@@ -1554,6 +1599,24 @@ mod tests {
         assert!(
             !projection.support.blocked(cell([1.0, -0.5, 1.0])),
             "path must stay free"
+        );
+        let mut covered = 0;
+        let mut total = 0;
+        for ix in 0..12 {
+            for iz in 0..8 {
+                let x = -2.4 + ix as f32 * 0.2;
+                let z = -1.9 + iz as f32 * 0.2;
+                total += 1;
+                if projection.support.blocked(cell([x, -0.5, z])) {
+                    covered += 1;
+                }
+            }
+        }
+        let coverage = covered as f32 / total as f32;
+        eprintln!("contact hedge support coverage {coverage:.2}");
+        assert!(
+            coverage >= 0.60,
+            "contact hedge support coverage {coverage:.2} below 0.60"
         );
     }
 
