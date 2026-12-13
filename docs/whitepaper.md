@@ -4827,3 +4827,12 @@ is the unfoldment's dislocations and anisotropy, not noise. The first two
 steps are M1 (p-set radiance reprojection) and M2 (one contact-matrix hedge
 shell); motor repetition is M3. Traditional procedural geometry is excluded:
 no Perlin/WFC/L-system/heightmap source.
+
+**Page-bake constraint (measured 2026-12-13).** The panel-page hook is real
+(`Panel.sample` → atlas → `appearance_albedo`), but a 15.6 m wall baked as one
+region at 64 or 256 texels is mostly unseen and reads as a flat tan gradient.
+Observed radiance needs **observed-region granularity**: split the wall into
+bay-sized p-sets before baking, or the page is a low-frequency smear. The
+existing `panel_pages.py` also assumes a seed bundle (`--seed`) and fails on a
+full scene bundle with `holon is not in the seed schema`; the full-scene path
+needs a no-seed pack.
