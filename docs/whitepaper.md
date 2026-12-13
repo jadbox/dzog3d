@@ -5100,3 +5100,10 @@ water section or the sphere/glass path, not a painted panel.
 **720p is the presentation format (2026-12-13).** Per the user directive, all
 video work stays at 1280x720. 1080p rendering is stopped; the observed 981
 pages remain 1920x1080 evidence, but the cut is 720p.
+
+**A sphere cap is not a lake (2026-12-13).** A 40 m transmissive sphere with
+its cap at the lake surface, a dark bed, and the far bank restored still reads
+as a pale flat void at grazing angles; the glass path reflects the sky and does
+not give the water a body. Combined with the panel-transmission negative, the
+next water law is a dedicated water section/level, not a painted panel and not
+a sphere. Until then the lake is a labelled background, not a solved boundary.

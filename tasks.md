@@ -269,12 +269,13 @@ film frame (Thoreau sign, heavy logs, bench, path), not a reconstruction.
   remove empty atlas seams). A 32x32 observed wall page transfers to the lodge
   wall but is visually a smooth mean at the viewing angle; the inferred limit
   is geometry, not the page. Ground page is smooth concrete.
-- [ ] **Field boundaries for water/glass — negative.** Setting panel
-  `transmission=1.0`, `ior=1.333`, absorption and roughness is parsed by the
-  scene loader but does not select the boundary path: the lake stays a flat
-  plane. The static panel carries its material index in `hit.tex`, not a
-  synthetic slot, so the glass/water path never runs. Next: a dedicated water
-  section or the sphere/glass path, not a painted panel.
+- [ ] **Field boundaries for water/glass — both quick paths negative.**
+  Panel `transmission=1.0`, `ior=1.333`, absorption and roughness are parsed
+  but the lake stays a flat plane: the static panel carries `hit.tex`, not a
+  synthetic slot. A 40 m transmissive sphere cap at the lake surface, with a
+  dark bed and the far bank restored, still reads as a pale flat void at
+  grazing angles. Next: a dedicated water section/level, not a panel or a
+  sphere.
 - [ ] **720p and P5 retell** on the hybrid cut. 720p is the presentation
   format (user directive); do not produce 1080p video work. The 1135 retell is
   pending; the inferred half is expected to fail the realism bar.
