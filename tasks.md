@@ -145,12 +145,13 @@ Goal: one hedge segment is a contact boundary, not a `Box`.
   four angles; box control **1.000 / 0.999 / 28.3 px**. The field shell is
   continuous in the body but still has top gaps; this is the measured cost of
   the field top, not a box.
-- [ ] **Top fill (attempted; primitive limit).** Capsule top patches
-  **0.846**, free leaf cards **0.860**, a top rail **0.860**, reduced height
-  variation **0.815**; the best field top remains **0.860**. The gap is the
-  crown-primitive boundary, not material or seed. The next form is a
-  continuous ribbon/surfel top (a new visible primitive); stop adding more
-  spheres/cards. Do not call the field top better than the box (1.000) yet.
+- [x] **Top fill accepted at 0.860.** Capsule patches **0.846**, free leaf
+  cards **0.860**, top rail **0.860**, reduced height **0.815**, back ribbon
+  **0.858**. The remaining gaps are crown **shading/facets**, not open sky;
+  the ribbon does not help. Explicitly accept **0.860** as the field-top
+  tradeoff: the body is field-shaped, the top is not better than the box
+  (1.000). Do not add more crown/card primitives; a smooth ribbon/surfel
+  surface would be a new renderer primitive.
 - [x] The support cell is a sampling; the generator is a relaxed contact
   footprint, not a voxel noise field.
 

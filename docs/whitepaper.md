@@ -4950,3 +4950,12 @@ data. Closing them without flattening the field needs a continuous
 ribbon/surfel top — a new visible primitive — rather than more spheres/cards.
 The contact body stays continuous and field-shaped; the top is the measured
 tradeoff.
+
+**Field top accepted at 0.860 (2026-12-13).** A back ribbon was the last fill:
+**0.858** edge coverage, no better than the field top. The remaining top gaps
+are crown shading/facets, not open sky; a ribbon behind the crowns cannot
+close a shading discontinuity. The contact hedge is therefore accepted at
+**0.860** edge coverage (box 1.000) as the field-top tradeoff: the body is
+field-shaped and continuous, the top remains primitive. A smooth ribbon/surfel
+surface would be a new renderer primitive, not another layout tweak. Next is
+posts/M4, not more crown primitives.
