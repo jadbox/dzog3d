@@ -5147,3 +5147,13 @@ turns 7°, while off-path projections smear. `out/1140_source_inferred.mp4`
 removes both: source film 0–10 s then the labelled inferred extension 12 s,
 720p, 22 s. The observed field remains a QA still; a moving field cut needs the
 depth-field primary surface, not another filter.
+
+**Depth-field primary surface is a renderer port, not a filter (2026-12-13).**
+The headless `project_field_observed` samples the footage's radiance at the
+mesh/density hit; the visibility surface remains the 0.14 m mesh, so the hit
+step survives. `RHEO_FADE=1` (the sub-voxel boundary blend) measured **worse**
+raw: frame-diff max **9.73** against 4.65 without it. The clean depth-field
+surface is the window's GPU witness pass (`play_window`), which solves the
+output ray against the view depth; it must be ported to the headless record.
+Temporal mixes are a stopgap. `out/1140_source_inferred.mp4` removes the image
+insert and the moving-field segment until that port lands.

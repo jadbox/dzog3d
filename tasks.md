@@ -283,10 +283,14 @@ film frame (Thoreau sign, heavy logs, bench, path), not a reconstruction.
   dark bed and the far bank restored, still reads as a pale flat void at
   grazing angles. Next: a dedicated water section/level, not a panel or a
   sphere.
-- [x] **9 s stutter stabilized.** 1136 still stuttered at ~9 s (field frame
-  diff max **4.65**, mean 1.58). A 13-frame Gaussian mix cuts it to max **2.03**,
-  mean **1.18**; the inferred half gets a 5-frame mix. `out/1137_stable_provenance.mp4`
-  is the labelled 720p candidate (27.04 s, 15.2 MB).
+- [x] **9 s stutter stabilized.** A 13-frame mix cut the exact-path field to
+  max 2.03; the straight-line path cuts the camera bob but leaves a mid-path
+  pop (max 3.58 with 17 frames). `RHEO_FADE=1` is not the fix: raw max **9.73**.
+- [ ] **Depth-field primary surface — renderer port.** `project_field_observed`
+  reprojects footage radiance onto mesh/density hits; the headless visibility
+  is still the mesh, so the 0.14 m hit step remains. The clean depth surface is
+  the window GPU witness pass (`play_window`) and must be ported to the headless
+  record. FADE/temporal mixes are not that law.
 - [x] **Dedicated Q2 water level — render timeout fixed.** The dense
   `RoomRenderer::new` hung >5 min at 18 GB RSS; the product `new_sparse`
   renders the level in **368 ms** with a **66.5 ms** 720p frame. The lake
