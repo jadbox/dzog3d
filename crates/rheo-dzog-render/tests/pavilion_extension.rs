@@ -26,4 +26,15 @@ fn generated_courts_extend_the_support_and_open_the_gate() {
     // The mirrored second wall closes the pavilion's other long edge.
     let wall = cell([4.37, params.floor + 0.1, params.court[3] + 0.5]);
     assert!(projection.support.blocked(wall), "left wall cell is open");
+    // The long walls are bay-sized p-set regions, not one 15.6 m page.
+    let wall_bays = projection
+        .panels
+        .iter()
+        .filter(|panel| {
+            panel.max[0] - panel.min[0] < 0.1
+                && (((panel.min[0] + 1.475).abs() < 1.0e-3)
+                    || ((panel.min[0] - 4.34).abs() < 1.0e-3))
+        })
+        .count();
+    assert!(wall_bays >= 12, "wall bays: {wall_bays}");
 }
