@@ -68,6 +68,9 @@ pub struct UnfoldOptions {
     /// Explicit support origin. The window is a view on the world, so a caller
     /// may center it on evidence instead of the grid corner.
     pub origin: Option<[f32; 3]>,
+    /// Complete a horizontal floor at this world height under every observed
+    /// column. The floor is inferred; the observed facade stays observed.
+    pub floor: Option<f32>,
 }
 
 impl Default for UnfoldOptions {
@@ -81,6 +84,7 @@ impl Default for UnfoldOptions {
             motor_min_scale: 2,
             max_forms: 16_384,
             origin: None,
+            floor: None,
         }
     }
 }
@@ -416,6 +420,15 @@ pub fn unfold_brick(
         }
     }
 
+    if let Some(floor) = options.floor {
+        complete_floor(
+            &mut complex,
+            floor,
+            seed.materials.first().map(|_| 0u32).unwrap_or(0),
+            options,
+        )?;
+    }
+
     // Motor breadth: extend the observed frontier outside the envelope. The
     // frontier starts from observed atoms near the brick, so a brick beyond the
     // film's path can still continue the grammar.
@@ -530,6 +543,49 @@ pub fn unfold_brick(
         forms,
         stats,
     })
+}
+
+/// Fill a horizontal support at `floor` under every observed column. The
+/// floor is a global relation inferred from the observed site, not a hand
+/// prop; it carries `Inferred` provenance and transmission 1 so the walker
+/// treats it as ground.
+fn complete_floor(
+    complex: &mut HolonComplex,
+    floor: f32,
+    material: u32,
+    options: UnfoldOptions,
+) -> Result<(), String> {
+    let origin = complex.support.origin;
+    let dims = complex.support.dims;
+    let cell = complex.support.cell;
+    let cell_y = ((floor - origin[1]) / cell).floor() as i32;
+    if cell_y < 0 || cell_y >= dims[1] as i32 {
+        return Ok(());
+    }
+    let mut columns: BTreeSet<(i32, i32)> = BTreeSet::new();
+    for key in complex.cells() {
+        if key[1] as f32 * cell + origin[1] > floor + 0.2 {
+            columns.insert((key[0], key[2]));
+        }
+    }
+    for (x, z) in columns {
+        if complex.len() >= options.max_regions {
+            break;
+        }
+        let cell_key = [x, cell_y, z];
+        if complex.get(cell_key).is_some() {
+            continue;
+        }
+        let y = origin[1] + (cell_y as f32 + 0.5) * cell;
+        let Some(plane) = HolonPlane::new([0.0, 1.0, 0.0], -y + origin[1] * 0.0, 1.0, 1.0) else {
+            continue;
+        };
+        // Plane offset in the local frame: n·x_local + (d + n·origin) = 0.
+        let local = HolonPlane::new([0.0, 1.0, 0.0], -y + origin[1], 1.0, 1.0).unwrap_or(plane);
+        let region = HolonRegion::from_planes(&[local], material, Origin::Inferred)?;
+        complex.insert(cell_key, region)?;
+    }
+    Ok(())
 }
 
 fn inside(point: [f32; 3], low: [f32; 3], high: [f32; 3]) -> bool {

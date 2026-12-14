@@ -66,7 +66,7 @@ def camera_rays(pose: dict, width: int, height: int) -> tuple[np.ndarray, np.nda
                         np.cos(yaw) * np.cos(pitch)])
     right = np.cross(np.array([0.0, 1.0, 0.0]), forward)
     right /= np.linalg.norm(right)
-    up = np.cross(right, forward)
+    up = np.cross(forward, right)
     tan_half = np.tan(0.5 * np.radians(pose["fov_deg"]))
     xs = (2.0 * (np.arange(width) + 0.5) / width - 1.0) * tan_half * (width / height)
     ys = (1.0 - 2.0 * (np.arange(height) + 0.5) / height) * tan_half

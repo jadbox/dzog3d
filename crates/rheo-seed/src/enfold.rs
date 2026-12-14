@@ -316,7 +316,12 @@ pub fn enfold_sections(
         for y in (0..height).step_by(options.stride) {
             for x in (0..width).step_by(options.stride) {
                 let index = y * width + x;
-                if combined[index] < threshold {
+                // Heat selects detail, not coverage: a smooth floor or wall
+                // has low edge heat but is still a surface. A coarse grid
+                // samples every valid surface; hot pixels add the detail.
+                let hot = combined[index] >= threshold;
+                let coverage = x % (options.stride * 2) == 0 && y % (options.stride * 2) == 0;
+                if !hot && !coverage {
                     continue;
                 }
                 let distance = depth[index];

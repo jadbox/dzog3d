@@ -33,6 +33,7 @@ pub mod fit;
 pub mod flow;
 mod fnv;
 pub mod form;
+pub mod frame;
 pub mod gi;
 pub mod gpe;
 #[cfg(feature = "gpu")]

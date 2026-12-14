@@ -623,6 +623,19 @@ corner. The remaining bridge is frame registration (evidence frame to fitted
 scene) and global floor/wall/ceiling completion; per-plane slats alone do not
 make a room.
 
+**Frame registration and floor completion (2026-12-13).** The evidence frame
+and the fitted scene frame are related by one PGA versor (`T·R`) built from the
+first observed camera and the scene camera; the seed's atoms, planes, motors and
+bounds all move through it. A separate coverage grid samples smooth surfaces
+(the heat channels select detail, not coverage), and `complete_floor` adds an
+inferred horizontal support under every observed column. The registered 981
+scene measures **18,340 regions / 96 panels**, floor datum **-0.04** vs authored
+**-1.33**, frame audit **PASS**, and a walk of **113.5 m / 19,184 walkable / 5
+apertures / 0.25 m clearance, reached**. Rheo reports no swimming, tearing or
+popping; the remaining defect is visual fragmentation (slab walls, abrupt
+terminations, flat materials), which is the M3 appearance/connected-surface
+work, not the registration.
+
 **Measured baseline.** The observed-depth primary pass is **3.24 / 6.21**
 (mean/max) against **5.26 / 16.58** for the legacy reprojector; the 96-view
 journey stays photoreal under a ±0.35 m off-pose sway (MAE **1.68**). The

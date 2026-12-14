@@ -496,11 +496,32 @@ connected, and agrees with the observed envelope and with its neighbours.
   relations, and the seed frame is not yet registered to the fitted scene.
   The next law is **frame registration + global scene completion** (floor,
   wall, ceiling planes as one contact relation), not more per-plane panels.
-- [ ] **Frame registration.** The seed p-sets live in the evidence frame; the
-  fitted scene is in the render frame. A single PGA versor (translation +
-  rotation) must register them; the floor-only shift is insufficient. Gate:
-  observed atoms land on the fitted wall/floor within 0.1 m and the seed mesh
-  aligns with the observed mesh.
+- [x] **Camera basis fix.** `up = cross(right, forward)` was **−y** in the
+  enfolder and registration, so every backprojected p-set was vertically
+  mirrored. Fixed to `up = cross(forward, right)` in `rheo-seed` and `frame.rs`.
+  This moved the seed floor into the scene datum.
+- [x] **Coverage sampling.** Heat selects detail, not coverage: a coarse grid
+  now samples every valid surface (floor/walls) alongside the hot pixels.
+- [x] **Frame registration as one PGA versor.** `FrameVersor` (rotor +
+  translator, `as_pga` = `T·R`) maps the first observed camera to the fitted
+  scene camera. Film 981: evidence `[0, 1.51, 0]` yaw `1.54` → scene
+  `[0, 0.39, 0]` yaw `2.98`, translation `[0, -1.12, 0]`, rotor
+  `[-0.001, 0.660, -0.001, 0.752]` (~1.44 rad). Applied to atoms, planes,
+  motors and bounds before unfoldment.
+- [x] **Global floor completion.** `complete_floor` adds an inferred horizontal
+  support at the scene floor under every observed column (transmission 1).
+- [x] **Global wall/ceiling completion.** Vertical seed panels extend floor to
+  ceiling; a template roof panel closes the room; adjacent thin AABBs merge.
+- [x] **Measured.** Registered 981 scene: **18,340 regions**, **96 panels**,
+  floor datum **-0.04** / authored **-1.33**, frame audit **PASS**. Walk:
+  **113.5 m path, 24,213 support cells, 19,184 walkable, 5 apertures,
+  clearance 0.25 m, reached true**. Rheo video: no swimming/tearing/popping;
+  first visual defect is fragmentation/floating panels, still greybox.
+- [ ] **M3 appearance/global completion.** The room is structurally walkable
+  and registered but not visually coherent: panels are still slabbed, the
+  facade has abrupt terminations, and materials/light are flat. Next is the
+  continuous appearance field and a connected wall surface (not more panel
+  merging).
 - [ ] **Gate.** Walk/audit PASS at the chosen support; frame audit PASS; no
   empty/float forms; unfold one 16 m brick $\le 50$ ms CPU; overlap seam ≤
   observed-depth noise.

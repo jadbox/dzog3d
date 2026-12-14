@@ -218,9 +218,9 @@ pub fn camera_basis(view: &ObservedView) -> ([f32; 3], [f32; 3], [f32; 3]) {
         right = [right[0] / length, 0.0, right[2] / length];
     }
     let up = [
-        right[1] * forward[2] - right[2] * forward[1],
-        right[2] * forward[0] - right[0] * forward[2],
-        right[0] * forward[1] - right[1] * forward[0],
+        forward[1] * right[2] - forward[2] * right[1],
+        forward[2] * right[0] - forward[0] * right[2],
+        forward[0] * right[1] - forward[1] * right[0],
     ];
     (forward, right, up)
 }

@@ -5,8 +5,10 @@
 
 use std::path::Path;
 
+use rheo_dzog::frame::{CameraPose, FrameVersor};
 use rheo_dzog::implicate::ImplicateSeed;
 use rheo_dzog::unfoldment::{BrickKey, UnfoldOptions, mesh_from_complex, unfold_brick};
+use rheo_seed::evidence::parse_obsv;
 
 pub fn run(args: &[String]) -> Result<(), String> {
     match args {
@@ -173,6 +175,8 @@ fn scene(
 ) -> Result<(), String> {
     let mut options = UnfoldOptions::default();
     let mut template = "out/pavilion_template.json".to_string();
+    let mut bundle: Option<String> = None;
+    let mut datum: Option<f32> = None;
     let mut index = 0;
     while index < rest.len() {
         let value = rest
@@ -189,13 +193,78 @@ fn scene(
             "--motors" => options.motors_per_atom = parse(value, "--motors")?,
             "--max-regions" => options.max_regions = parse(value, "--max-regions")?,
             "--origin" => options.origin = Some(parse_origin(value)?),
+            "--floor" => options.floor = Some(parse(value, "--floor")?),
+            "--datum" => datum = Some(parse(value, "--datum")?),
             "--template" => template = value.clone(),
+            "--bundle" => bundle = Some(value.clone()),
             other => return Err(format!("unknown unfold option {other}")),
         }
         index += 2;
     }
     let bytes = std::fs::read(seed).map_err(|error| error.to_string())?;
-    let seed = ImplicateSeed::decode(&bytes)?;
+    let mut seed = ImplicateSeed::decode(&bytes)?;
+    let mut template_scene: Option<serde_json::Value> = None;
+    let mut registered = false;
+    if let Some(bundle_path) = &bundle {
+        let bundle_bytes = std::fs::read(bundle_path).map_err(|error| error.to_string())?;
+        let appearance = rheo_bundle::read_section(&bundle_bytes, "evidence/appearance")
+            .map_err(|error| format!("{bundle_path}: {error}"))?;
+        let views = parse_obsv(&appearance)?;
+        let view = views
+            .first()
+            .ok_or_else(|| format!("{bundle_path}: no observed view"))?;
+        let template_value: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(&template).map_err(|error| format!("{template}: {error}"))?,
+        )
+        .map_err(|error| error.to_string())?;
+        let camera = &template_value["camera"];
+        let position = camera["position"]
+            .as_array()
+            .ok_or("template camera has no position")?;
+        let scene_pose = CameraPose::new(
+            [
+                position[0].as_f64().unwrap_or(0.0) as f32,
+                position[1].as_f64().unwrap_or(0.0) as f32,
+                position[2].as_f64().unwrap_or(0.0) as f32,
+            ],
+            camera["yaw"].as_f64().unwrap_or(0.0) as f32,
+            camera["pitch"].as_f64().unwrap_or(0.0) as f32,
+        );
+        let evidence_pose = CameraPose::new(view.position, view.yaw, view.pitch);
+        let frame = FrameVersor::from_cameras(evidence_pose, scene_pose);
+        eprintln!(
+            "frame: evidence [{:.2}, {:.2}, {:.2}] -> scene [{:.2}, {:.2}, {:.2}], translation [{:.2}, {:.2}, {:.2}], rotor [{:.3}, {:.3}, {:.3}, {:.3}]",
+            evidence_pose.position[0],
+            evidence_pose.position[1],
+            evidence_pose.position[2],
+            scene_pose.position[0],
+            scene_pose.position[1],
+            scene_pose.position[2],
+            frame.translation[0],
+            frame.translation[1],
+            frame.translation[2],
+            frame.rotor[0],
+            frame.rotor[1],
+            frame.rotor[2],
+            frame.rotor[3]
+        );
+        seed = frame.apply_seed(&seed);
+        registered = true;
+        template_scene = Some(template_value);
+        if let Some(floor) = template_scene
+            .as_ref()
+            .and_then(|scene| scene["floor_scene"].as_f64())
+        {
+            options.floor = Some(floor as f32);
+        }
+        if options.origin.is_none() {
+            options.origin = Some([
+                seed.bounds.min[0] - options.cell,
+                seed.bounds.min[1] - options.cell,
+                seed.bounds.min[2] - options.cell,
+            ]);
+        }
+    }
     let key = BrickKey::new(parse(x, "x")?, parse(y, "y")?, parse(z, "z")?);
     let brick = unfold_brick(&seed, key, options)?;
     let pack = brick.complex.pack();
@@ -223,6 +292,19 @@ fn scene(
             room_max[axis] += brick.support.cell;
         }
     }
+    if let Some(template_value) = &template_scene {
+        if let (Some(min), Some(max)) = (
+            template_value["room"]["min"].as_array(),
+            template_value["room"]["max"].as_array(),
+        ) && min.len() == 3
+            && max.len() == 3
+        {
+            for axis in 0..3 {
+                room_min[axis] = min[axis].as_f64().unwrap_or(room_min[axis] as f64) as f32;
+                room_max[axis] = max[axis].as_f64().unwrap_or(room_max[axis] as f64) as f32;
+            }
+        }
+    }
     let mut panels: Vec<(f32, serde_json::Value)> = brick
         .forms
         .iter()
@@ -233,7 +315,7 @@ fn scene(
             let extent = |a: usize, b: usize| {
                 hu * form.tangent_u[a].abs() + hv * form.tangent_v[b].abs()
             };
-            let (min, max, area) = if normal[1].abs() > 0.7 {
+            let (mut min, mut max, mut area) = if normal[1].abs() > 0.7 {
                 let ex = extent(0, 0);
                 let ez = extent(2, 2);
                 (
@@ -260,6 +342,14 @@ fn scene(
             } else {
                 return None;
             };
+            // Global completion: a vertical wall runs from the floor to the
+            // ceiling. The seed supplies the wall plane and its horizontal
+            // run; the room relation supplies the vertical extent.
+            if normal[1].abs() <= 0.7 {
+                min[1] = room_min[1] + 0.02;
+                max[1] = room_max[1] - 0.02;
+                area = (max[1] - min[1]) * (max[0] - min[0]).max(max[2] - min[2]);
+            }
             let min = [
                 min[0].max(room_min[0] + 0.01),
                 min[1].max(room_min[1] + 0.01),
@@ -301,15 +391,52 @@ fn scene(
             ))
         })
         .collect();
+    // Close the room at the template roof. The ceiling is inferred and
+    // labelled; the observed facade below it stays the observed evidence.
+    if registered {
+        let albedo = [0.30, 0.28, 0.25];
+        let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let roof = (room_max[1] - 0.06).max(room_min[1] + 1.0);
+        panels.push((
+            (room_max[0] - room_min[0]) * (room_max[2] - room_min[2]),
+            serde_json::json!({
+                "min": [room_min[0], roof - 0.02, room_min[2]],
+                "max": [room_max[0], roof + 0.02, room_max[2]],
+                "albedo": albedo,
+                "accent": albedo,
+                "emission": 0.0,
+                "pattern": 0,
+                "form": 0,
+                "form_scale": 1.0,
+                "form_depth": 0.0,
+                "form_anisotropy": 0.0,
+                "metallic": 0.0,
+                "roughness": 0.9,
+                "sample": {"width": 1, "height": 1, "rgba": [channel(albedo[0]), channel(albedo[1]), channel(albedo[2]), 0]},
+                "sample_provenance": "inferred-ceiling",
+                "style_provenance": "inferred-material",
+            }),
+        ));
+    }
+    let mut panels = merge_panels(panels);
     panels.sort_by(|a, b| b.0.total_cmp(&a.0));
     panels.truncate(1024);
-    let mut scene: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(&template).map_err(|error| format!("{template}: {error}"))?,
-    )
-    .map_err(|error| error.to_string())?;
+    let mut scene: serde_json::Value = match template_scene {
+        Some(value) => value,
+        None => serde_json::from_slice(
+            &std::fs::read(&template).map_err(|error| format!("{template}: {error}"))?,
+        )
+        .map_err(|error| error.to_string())?,
+    };
     scene["room"] = serde_json::json!({"min": room_min, "max": room_max});
-    let floor = room_min[1] + 0.35;
-    scene["floor"] = serde_json::json!(floor);
+    let floor = if registered {
+        scene["floor_scene"]
+            .as_f64()
+            .unwrap_or((room_min[1] + 0.35) as f64) as f32
+    } else {
+        room_min[1] + 0.35
+    };
+    scene["floor"] = serde_json::json!(datum.unwrap_or(floor));
     scene["floor_scene"] = serde_json::json!(floor);
     scene["panels"] = serde_json::json!(
         panels
@@ -319,14 +446,15 @@ fn scene(
     );
     scene["capsules"] = serde_json::json!([]);
     scene["spheres"] = serde_json::json!([]);
-    scene["lights"] = serde_json::json!([]);
     scene["apertures"] = serde_json::json!([]);
-    scene["camera"] = serde_json::json!({
-        "position": [room_min[0] + (room_max[0] - room_min[0]) * 0.5, floor + 1.7, room_min[2] + (room_max[2] - room_min[2]) * 0.75],
-        "yaw": 3.1415927,
-        "pitch": -0.03,
-        "fov_deg": 64.168556,
-    });
+    if !registered {
+        scene["camera"] = serde_json::json!({
+            "position": [room_min[0] + (room_max[0] - room_min[0]) * 0.5, floor + 1.7, room_min[2] + (room_max[2] - room_min[2]) * 0.75],
+            "yaw": 3.1415927,
+            "pitch": -0.03,
+            "fov_deg": 64.168556,
+        });
+    }
     std::fs::write(
         scene_out,
         serde_json::to_vec_pretty(&scene).map_err(|error| error.to_string())?,
@@ -343,6 +471,95 @@ fn scene(
     );
     println!("wrote {scene_out} and {holn_out}");
     Ok(())
+}
+
+#[derive(Clone)]
+struct PanelBox {
+    min: [f32; 3],
+    max: [f32; 3],
+    area: f32,
+    thin: usize,
+    value: serde_json::Value,
+}
+
+/// Merge thin, coplanar and adjacent panels into continuous walls/floors.
+/// This is the global completion of the room relation; it does not invent a
+/// new plane, it joins the components that already lie on one.
+fn merge_panels(panels: Vec<(f32, serde_json::Value)>) -> Vec<(f32, serde_json::Value)> {
+    let mut boxes: Vec<PanelBox> = panels
+        .into_iter()
+        .filter_map(|(area, value)| {
+            let min = value.get("min")?.as_array()?;
+            let max = value.get("max")?.as_array()?;
+            if min.len() != 3 || max.len() != 3 {
+                return None;
+            }
+            let min = [
+                min[0].as_f64()? as f32,
+                min[1].as_f64()? as f32,
+                min[2].as_f64()? as f32,
+            ];
+            let max = [
+                max[0].as_f64()? as f32,
+                max[1].as_f64()? as f32,
+                max[2].as_f64()? as f32,
+            ];
+            let extent = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
+            let thin = (0..3).min_by(|a, b| extent[*a].total_cmp(&extent[*b]))?;
+            Some(PanelBox {
+                min,
+                max,
+                area,
+                thin,
+                value,
+            })
+        })
+        .collect();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        'outer: for i in 0..boxes.len() {
+            for j in i + 1..boxes.len() {
+                if boxes[i].thin != boxes[j].thin {
+                    continue;
+                }
+                let thin = boxes[i].thin;
+                let mut mergeable = true;
+                for axis in 0..3 {
+                    if axis == thin {
+                        continue;
+                    }
+                    let gap = (boxes[j].min[axis] - boxes[i].max[axis])
+                        .max(boxes[i].min[axis] - boxes[j].max[axis]);
+                    if gap > 0.4 {
+                        mergeable = false;
+                        break;
+                    }
+                }
+                let thin_gap = (boxes[j].min[thin] - boxes[i].max[thin])
+                    .max(boxes[i].min[thin] - boxes[j].max[thin]);
+                if !mergeable || thin_gap > 0.2 {
+                    continue;
+                }
+                let mut merged = boxes[i].clone();
+                for axis in 0..3 {
+                    merged.min[axis] = merged.min[axis].min(boxes[j].min[axis]);
+                    merged.max[axis] = merged.max[axis].max(boxes[j].max[axis]);
+                }
+                merged.area = boxes[i].area.max(boxes[j].area);
+                merged.value["min"] = serde_json::json!(merged.min);
+                merged.value["max"] = serde_json::json!(merged.max);
+                boxes[i] = merged;
+                boxes.remove(j);
+                changed = true;
+                break 'outer;
+            }
+        }
+    }
+    boxes
+        .into_iter()
+        .map(|panel| (panel.area, panel.value))
+        .collect()
 }
 
 fn parse_origin(value: &str) -> Result<[f32; 3], String> {
