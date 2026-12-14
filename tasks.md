@@ -360,7 +360,14 @@ film frame (Thoreau sign, heavy logs, bench, path), not a reconstruction.
   15.83 s + novel continuation 3 s. P5 retell pending on 1145.
 - [x] **Witness layers 32→96.** `WITNESS_LAYERS` raised so bundles with >32
   registered views upload/slot consistently.
-- [ ] Rheo image/video down (mmproj missing).
+- [x] **Free-roam journey 1146.** Journey poses with a continuous ±0.35 m
+  lateral sway (off-pose, on-support) render photoreal end-to-end; +2.1 m novel
+  continuation holds. `out/1146_free_roam_journey.mp4`: 20.88 s, 720p, source +
+  free-roam field + novel continuation. Bay low-poly segment omitted.
+- [x] **Recursive bare trees.** `push_bare_tree` (depth 3, breadth 2, golden-angle
+  azimuth) replaces hand branches in the bay; scene 676/1015/397 under the
+  1024 capsule cap.
+- [ ] Rheo image/video intermittent (mmproj 500s recur); last reads recorded.
 
 ## Standing gates
 

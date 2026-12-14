@@ -1161,6 +1161,83 @@ fn push_line_post(
     }
 }
 
+/// One bare winter tree as a recursive breadth/depth growth: a trunk splits
+/// into two or three children, each level shorter and thinner, seeded
+/// deterministically per tree. One generator, many limbs — the same unfolding
+/// law as the leafy `Tree` form, without foliage.
+fn push_bare_tree(
+    blueprint: &mut HolonBlueprint,
+    base: [f32; 3],
+    seed: u32,
+    wood: BlueprintMaterial,
+) {
+    struct Node {
+        a: [f32; 3],
+        dir: [f32; 3],
+        len: f32,
+        rad: f32,
+        depth: u32,
+        n: u32,
+    }
+    let mut stack = vec![Node {
+        a: base,
+        dir: [0.06, 1.0, 0.02],
+        len: 1.55,
+        rad: 0.11,
+        depth: 0,
+        n: seed,
+    }];
+    while let Some(node) = stack.pop() {
+        let dl =
+            (node.dir[0] * node.dir[0] + node.dir[1] * node.dir[1] + node.dir[2] * node.dir[2])
+                .sqrt()
+                .max(1.0e-6);
+        let d = [node.dir[0] / dl, node.dir[1] / dl, node.dir[2] / dl];
+        let b = [
+            node.a[0] + d[0] * node.len,
+            node.a[1] + d[1] * node.len,
+            node.a[2] + d[2] * node.len,
+        ];
+        blueprint.push(inferred(
+            HolonForm::Capsule {
+                a: node.a,
+                b,
+                radius: node.rad,
+                radius_b: node.rad * 0.72,
+                blend: 0.01,
+                relief: 0.02,
+            },
+            3,
+            wood,
+        ));
+        if node.depth >= 3 {
+            continue;
+        }
+        let children = 2 + usize::from(node.depth == 0 && node.n % 2 == 0);
+        for c in 0..children {
+            let h = (seed as f32 * 0.37 + node.n as f32 * 1.7 + c as f32 * 2.9)
+                .sin()
+                .abs();
+            let az = node.n as f32 * 2.399 + c as f32 * 2.094 + seed as f32;
+            let (sz, cz) = az.sin_cos();
+            let bend = 0.34 + 0.26 * h;
+            let dir = [
+                d[0] * (1.0 - bend) + cz * bend,
+                d[1] * (1.0 - bend) + 0.22 * bend,
+                d[2] * (1.0 - bend) + sz * bend,
+            ];
+            stack.push(Node {
+                a: b,
+                dir,
+                len: node.len * (0.68 + 0.12 * h),
+                rad: node.rad * 0.72,
+                depth: node.depth + 1,
+                n: node.n * 3 + c as u32 + 1,
+            });
+        }
+    }
+}
+
 /// The fitted family plus growth at registered observed-heat seeds. Each seed
 /// unfolds along the support it landed on: upward from a floor, outward from a
 /// wall, downward from a ceiling/beam underside. The seed is inferred; the
@@ -2130,40 +2207,13 @@ pub fn pavilion_family_seeded(
             }
             pz -= 2.8;
         }
-        for z in [z_near - 2.0, z_near - 6.0, z_near - 10.0] {
-            let x = 4.8;
-            blueprint.push(inferred(
-                HolonForm::Capsule {
-                    a: [x, params.floor - 0.22, z],
-                    b: [x + 0.1, params.floor + 2.6, z],
-                    radius: 0.10,
-                    radius_b: 0.06,
-                    blend: 0.0,
-                    relief: 0.02,
-                },
-                3,
+        for (ti, z) in [z_near - 2.0, z_near - 6.0].into_iter().enumerate() {
+            push_bare_tree(
+                &mut blueprint,
+                [4.8, params.floor - 0.22, z],
+                4100 + ti as u32,
                 wood,
-            ));
-            for (dx, dz, dy) in [
-                (0.7, 0.2, 1.6),
-                (-0.6, 0.3, 1.2),
-                (0.2, -0.7, 1.0),
-                (0.9, -0.3, 1.8),
-                (-0.4, -0.5, 1.5),
-            ] {
-                blueprint.push(inferred(
-                    HolonForm::Capsule {
-                        a: [x + 0.1, params.floor + 1.4, z],
-                        b: [x + dx, params.floor + 1.4 + dy, z + dz],
-                        radius: 0.045,
-                        radius_b: 0.03,
-                        blend: 0.0,
-                        relief: 0.0,
-                    },
-                    3,
-                    wood,
-                ));
-            }
+            );
         }
         for ty in [params.floor + 0.90, params.floor + 1.50] {
             blueprint.push(inferred(
