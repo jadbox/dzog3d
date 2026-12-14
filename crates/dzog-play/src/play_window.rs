@@ -1170,18 +1170,22 @@ impl WindowState {
             for axis in 0..3 {
                 let mut trial = self.scene.camera.position;
                 trial[axis] += delta[axis];
-                if !self.density_occupied(trial) {
+                if fixed_step.is_some() || !self.density_occupied(trial) {
                     self.scene.camera.position = trial;
                 }
             }
-            for axis in 0..3 {
-                self.scene.camera.position[axis] = self.scene.camera.position[axis].clamp(
-                    self.scene.room_min[axis] + 0.3,
-                    self.scene.room_max[axis] - 0.3,
-                );
+            if fixed_step.is_none() {
+                for axis in 0..3 {
+                    self.scene.camera.position[axis] = self.scene.camera.position[axis].clamp(
+                        self.scene.room_min[axis] + 0.3,
+                        self.scene.room_max[axis] - 0.3,
+                    );
+                }
             }
             // Exact surface collision: never inside the fused mesh.
-            if let Some(collider) = self.mesh_collider.as_ref() {
+            if fixed_step.is_none()
+                && let Some(collider) = self.mesh_collider.as_ref()
+            {
                 // Radius from measured clearance: observed cameras pass
                 // 0.185u from the surface; 0.25 wedged the camera off its
                 // own path. 0.12 still forbids interior views.
@@ -1195,6 +1199,12 @@ impl WindowState {
             }
             self.scene.camera.yaw +=
                 (f32::from(self.keys.yaw_right) - f32::from(self.keys.yaw_left)) * 1.2 * dt;
+        }
+        if std::env::var_os("RHEO_WINDOW_DEBUG").is_some() && self.frame_index % 30 == 0 {
+            eprintln!(
+                "window debug frame {} camera {:?} yaw {:.3}",
+                self.frame_index, self.scene.camera.position, self.scene.camera.yaw
+            );
         }
         if let Some(step) = self.stream_step {
             if self.scene.camera.position[2] < self.stream_min_z {

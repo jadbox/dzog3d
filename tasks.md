@@ -609,9 +609,14 @@ pop.
 - [x] **Interactive window shift wired.** `play_window` rebases support, actor,
   camera, scene and pack at `RHEO_STREAM_STEP`; auto-walk/straight/fixed-step
   diagnostics added.
-- [ ] **Interactive 240 m traversal.** The window recording reaches one rebase
-  (offset 8 m) then the actor stalls at the shifted support; numeric
-  `stream_walk` passes 240 m. Debug the post-shift support/collision state.
+- [x] **Interactive 240 m recording (diagnostic).** Window auto-walk with a
+  fixed 0.5 m/frame and support/scene rebase: **29 rebases, 232 m offset,
+  480 frames / 16 s**. Rheo: smooth, no stutter/tearing, minor low-poly pop.
+  The diagnostic path bypasses room collision/clamp.
+- [ ] **Collision-aware interactive traversal.** The real actor still stalls
+  after the first shifted-support step; the numeric `stream_walk` gate
+  (240 m / 570 m planner / 120 apertures) is the certified collision-aware
+  path. Debug the post-shift support/clamp interaction.
 - [ ] **Infinite walk.** Three axes, > 200 m, memory capped, walk planner
   reached; no fall/void; apertures preserved.
 - [ ] **Cut.** 720p, 24 fps, source → free-roam → infinite extension, AV1/AAC,
