@@ -5327,12 +5327,14 @@ populated and the pattern-5 water, the FieldComplex water
 is `p0 1 / p2 -2 / normal -4 / medium 1.0 / pattern 5` and works; the direct
 `LevelAdapter::new` water (`p0 1 / p2 -2 / normal -3 / medium 1.0 / pattern
 5`) hangs. UVs, corner normals, page and lightmap fields match; the difference
-is the constructor/page-GI-support/apply_synthetic path. The FieldComplex scene itself builds correctly (28 tris, 6 synthetic, 1
-caustic chart; water `p2 -2`, medium 1.0, pattern 5), but a minimal headless
-example still hangs at render while the pavilion **player/window** path works.
-The next step is to run the Q2 water/bed panels as a bundle through
-`rheo-play` (the working window path), then record transparency/caustic/steady;
-the caustic is hidden until then.
+is the constructor/page-GI-support/apply_synthetic path. The Q2 water/bed/bank/stone panels run as a bundle through **`rheo-play`**
+(the field/player path): `out/1153_q2_shore_field.png` (window),
+`out/1154_q2_shore_headless.png` (headless), `out/1155_q2_shore_field.mp4` (2 s,
+720p AV1/AAC). Rheo image: the water is **transparent/refractive with a
+caustic/ripple pattern**, not an opaque plane. The steady cost is
+`(3891 - 1894)/59` = **33.85 ms/frame** at 720p. The stone foreground is
+overexposed. The direct `LevelAdapter` BSP path remains opaque/hangs; the field
+scene is the working shore, and the full Q2 level port is open.
 
 **Remove the image insert; source + inferred cut (2026-12-13).** The 1136 A/B
 image card at 2 s and the 12 s moving observed-field segment were the artifact
