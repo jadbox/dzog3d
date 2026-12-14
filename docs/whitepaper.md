@@ -5314,8 +5314,13 @@ bed is under the dielectric. The reviewer still reads the top-down as a
 **surface reflection/liquid-metallic ribbons** and the grazing water as an
 opaque repeating plane with no visible lakebed; the stone is flat and
 frame-cropped but not clipped. The synthetic Q2 stone was **0.962** luma with
-p99 **0.983** and is refused as source evidence. The bed semantic legibility
-and the top-down caustic web stay open.
+p99 **0.983** and is refused as source evidence. A no-water control at the same
+pose removes the water panel and leaves the gold sand bed (mean
+**[0.555, 0.476, 0.288]**, luma **0.440**, std **0.115** vs the water top
+**0.481 / 0.427 / 0.293**, luma **0.401**, std **0.162**); physical bed
+transparency passes, while the water surface's advisory semantic read and the
+top-down caustic web stay open. This is a template-lake boundary diagnostic,
+not the seed-driven free-roam world.
 
 **Observed mesh twitch is a surface pop, not the camera (2026-12-13).** A
 96-frame field move measured frame differences mean **4.38**, max **17.05** at

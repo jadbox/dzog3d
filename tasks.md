@@ -720,9 +720,16 @@ Gate: the lake is a boundary with refraction/caustics, not an opaque plane.
   the dielectric. Rheo still reads the top-down as a **surface
   reflection/liquid-metallic ribbons**, and the grazing water as an opaque
   repeating plane with no visible lakebed; the stone is flat and frame-cropped
-  but not clipped. **Bed semantic legibility remains open.** Source bundle:
+  but not clipped. **Physical bed transparency passes** by the no-water control
+  at the same top pose (water panel removed,
+  `/mnt/storage/opencode/lake/lake_top_nowater.png`): the gold sand bed
+  remains mean **[0.555, 0.476, 0.288]**, luma **0.440**, std **0.115** vs the
+  water top **0.481 / 0.427 / 0.293**, luma **0.401**, std **0.162**; the stone
+  control is unchanged (luma **0.668**, p99 **0.880**, **0% >= 0.99**). The
+  water surface's **advisory semantic read remains open**. Source bundle:
   `/mnt/storage/opencode/lake/lake3_s2.rheob` (the film pavilion lake used
-  for `out/1150/1151`).
+  for `out/1150/1151`). This is a **template-lake boundary diagnostic**, not
+  the seed-driven free-roam world.
 - [ ] **Caustic web legibility — web present, review reads liquid.** Chart
   raised to **128x128**, receiver Jacobian narrowed to **0.25 m**, and the
   two orthogonal waves are now **equal** with a low-frequency phase warp.
