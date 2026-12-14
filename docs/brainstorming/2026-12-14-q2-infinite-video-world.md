@@ -301,3 +301,35 @@ The first real projection of the Q2 capture is now measured, and it is a
 - **Next falsifier.** Eliminate the floor/doorway speckle and ghost/smear
   (appearance fallback/provenance law), then port the actor residual to Rust
   and pass the free-look/walk gate before the 8 m window seam.
+
+---
+
+## Breakthroughs and revised status (2026-12-14, later session)
+
+- **Oriented `FormSpec` carrier.** `dzog-gen --unfold-scene` now runs the
+  whole fold in-process in ~8 s: 40-view Q2 bundle → 76,923 atoms / 192 motors
+  / 42 harmonic bands → 28,000 `HolonRegion`s / 933 `FormSpec` planes → 792
+  oriented quads (`DMESH4 evidence/mesh`, 3,168 tris; **no TSDF mesh, no
+  `DDENS2` grid, no voxel blocks, no AABB cubes**). Start pose **16.43 world
+  MAE** (19.68 all) at 1280x720 with witness warp + 36 views.
+- **Alpha propagation.** `parse_obsv` preserves PNG alpha; `project_form_page`
+  and `bake_world_pages` reject `alpha < 128` pixels. This stops masked
+  observer/actor blur from entering plane pages and vertex colours (16.63 →
+  16.43 world MAE).
+- **Diagnostic witness-off control.** Disabling witness warp shows the raw
+  `FormSpec` vertex colours are uncalibrated pastel harmonic bands and the
+  quads overlap/gap; witness warp supplies the Q2 look but introduces
+  view-switch seams (arc/smear). Eight-slot witness blending regressed MAE
+  16.63 → 19.06 and was reverted.
+- **Unified field-page law.** `FormSpec` planes now project observed video
+  pages directly (`project_form_page`, periodic 2D diffusion for occluded
+  texels), with alpha=0 pixels excluded. This is the general 3D-game law:
+  geometry and material are dual faces of the same field, no per-game rules.
+- **G3 sliding window.** `StreamWindow::advance` preserves and rebases the
+  overlap frontier ∂W: `rheo unfold advance --count 30 --step 0,0,-8` gives
+  240.0 m, 154,628 overlap cells, **0 mismatches**, deterministic rerun.
+- **Revised next gate.** Calibrate `eval_appearance` / vertex colours to
+  observed sRGB radiance, tighten `FormSpec` coplanar merging (remove
+  overlapping/gapped quads), and make the oriented `FormSpec` mesh render
+  without witness-warp seams (or make witness sampling view-consistent) so
+  the G1 core path matches the 16.43 MAE scaffold cleanly.

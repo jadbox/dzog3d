@@ -211,9 +211,9 @@ floating-shard look.
   pages strictly to `Observed` regions; keep `Inferred` regions labelled and
   shaded by the continuous appearance field $\alpha(\mathbf{h}_i, P_i)$ +
   contact AO/bevel from $|P_i \wedge P_j|$.
-- [x] **Start-frame numeric & visual gate (mesh-hit projection).** Render the
-  Q2 start pose at 720p; measure start-frame MAE against the masked source
-  frame; inspect with Rheo MCP (`inspect_media`) and record in
+- [x] **Start-frame numeric & visual gate (TSDF mesh-hit projection path).**
+  Render the Q2 start pose at 720p; measure start-frame MAE against the masked
+  source frame; inspect with Rheo MCP (`inspect_media`) and record in
   `../rheo-lde/feedback.md`.
   **Measured:** with `RHEO_NO_OBSERVED_DEPTH=1` (CPU mesh-hit appearance over
   the 3D TSDF contact surface, not a blit — verified by **9.12 MAE** parallax
@@ -223,9 +223,20 @@ floating-shard look.
   confirms: corridor, doorway, courtyard, tiled floor, and orange wall lights
   present; **HUD, weapon, crosshair, live enemy, black voids, white shards,
   doorway-edge artifacts, and floor speckle all absent** (only a mild blur in
-  the bottom-right filled weapon region). By contrast, the GPU observed-depth
-  visibility pass (`base` / `q2_fill_full.lvl`) still scores **MAE 8.35** with
-  `floor>180 = 0.0777` speckle and doorway shards.
+  the bottom-right filled weapon region). This is the TSDF projection path,
+  not yet the oriented `FormSpec`/`HolonComplex` projection.
+- [ ] **Oriented `FormSpec` → one-scene projection (G1 core path).**
+  `dzog-gen --unfold-scene` now enfolds the seed in-process (76,923 atoms, 192
+  motors, 42 harmonic bands), unfolds 28,000 `HolonRegion`s / 933 `FormSpec`
+  planes, and emits oriented quads as `DMESH4 evidence/mesh` (792 planes →
+  3,168 tris, 8.0 s; zero density grid, zero AABB cubes).
+  **Measured provisional render (`q2_forms_alpha.lvl`, 1280×720, at source
+  start pose):** **16.43 world MAE** / 19.68 all; OBSV alpha now carried
+  through `parse_obsv` and skipped in `project_form_page`/`bake_world_pages`
+  (16.63 → 16.43). Rheo `inspect_media` still flags foreground arc/smear,
+  overlapping/gapped quads, and pastel vertex-color harmonic noise when
+  witness warp is disabled; witness warp currently supplies real video colour
+  but introduces view-switch seams. **Not passed.**
 - [ ] **Free-look & local walk gate.** Free-look $\pm 45^\circ$ and walk 10 m
   from the corridor through the doorway into the courtyard; zero tearing, zero
   void, collision on the one per-cell ground support. **Measured (not passed):**
@@ -254,8 +265,13 @@ lighting contrast) — not flat greybox.
   `crates/rheo-dzog/src/unfoldment.rs`. **Measured on Q2:** **33 harmonic
   bands** fitted across 21 materials (`2.84 MB` seed); holdout audit unchanged
   at **envelope 0.9990 PASS, contact-sign 1.0000 PASS, plane RMS 0.0747 m**;
-  `rheo-seed` 13/13 and `rheo-dzog` 356/356 pass. Per-hit GPU shader
-  evaluation for inferred regions remains the next renderer wiring step.
+  `rheo-seed` 13/13 and `rheo-dzog` 356/356 pass. Oriented `FormSpec`
+  `mesh_from_forms_with_bands` + `bake_world_pages` already evaluates these
+  bands per vertex; per-hit GPU shader evaluation remains open. **Alpha-aware
+  fix:** `parse_obsv` now preserves PNG alpha and `project_form_page` /
+  `bake_world_pages` skip `alpha < 128`, improving oriented FormSpec start
+  MAE 16.63 → 16.43 world; witness-off render shows the vertex colors alone
+  are uncalibrated pastel harmonics, so video pages/witness remain required.
 - [ ] **Subdivision operator ($\ell \to \ell - 1$).** Condition fine-scale
   subdivision on $(\mathbf{h}_i, |P_i \wedge P_j|)$: high $H_{\text{geo}}$ →
   wall ribs, doorframes, steps; high $H_{\text{ap}}$ → doorways, windows, sky
