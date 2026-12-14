@@ -5303,6 +5303,20 @@ liquid/metallic surface rather than a caustic; the visual web is present and
 the advisory semantic read is the remaining gate.
 `out/1150_lake_boundary.mp4`, `out/1151_lake_caustic.mp4`.
 
+**Source-accurate film-lake bed/stone check (2026-12-14).** On the real
+pavilion lake (`out/1150`, `out/1151`), not the synthetic Q2 fixture, the
+pavilion quay/terrace is **not exposure-clipped**: the 1150 bottom luma is
+**0.878** (p99 **0.885**, max **0.889**) and the grazing bottom is **0.875**
+(p99 **0.881**, max **0.881**), both **0% >= 0.99**. The top-down pavilion
+stone reads luma **0.669** (p99 **0.880**). The top-down gold bed/caustic
+region is warm **[0.478, 0.436, 0.312]**, luma **0.408**, std **0.162**; the
+bed is under the dielectric. The reviewer still reads the top-down as a
+**surface reflection/liquid-metallic ribbons** and the grazing water as an
+opaque repeating plane with no visible lakebed; the stone is flat and
+frame-cropped but not clipped. The synthetic Q2 stone was **0.962** luma with
+p99 **0.983** and is refused as source evidence. The bed semantic legibility
+and the top-down caustic web stay open.
+
 **Observed mesh twitch is a surface pop, not the camera (2026-12-13).** A
 96-frame field move measured frame differences mean **4.38**, max **17.05** at
 frames 6/26/46/63/84. The period matches the **0.14 m** observed surface voxel;

@@ -710,6 +710,19 @@ Gate: the lake is a boundary with refraction/caustics, not an opaque plane.
   Rheo image review **recognizes the grazing caustic** ("stylized white/gold
   streaks on the water surface"). The top-down bands read as "solid ribbons",
   not a caustic web, so top-down legibility remains open.
+- [x] **Source-accurate film-lake bed/stone check.** On `out/1150`/`out/1151`
+  (the pavilion lake, not the synthetic Q2 fixture), the terrace stone is
+  **not exposure-clipped**: 1150 bottom luma **0.878**, p99 **0.885**, max
+  **0.889**; grazing bottom luma **0.875**, p99 **0.881**, max **0.881**; both
+  **0% >= 0.99**. The Q2 fixture stone was **0.962** luma, p99 **0.983** and is
+  refused as evidence. The top-down gold bed/caustic region is warm
+  **[0.478, 0.436, 0.312]**, luma **0.408**, std **0.162**; the bed is under
+  the dielectric. Rheo still reads the top-down as a **surface
+  reflection/liquid-metallic ribbons**, and the grazing water as an opaque
+  repeating plane with no visible lakebed; the stone is flat and frame-cropped
+  but not clipped. **Bed semantic legibility remains open.** Source bundle:
+  `/mnt/storage/opencode/lake/lake3_s2.rheob` (the film pavilion lake used
+  for `out/1150/1151`).
 - [ ] **Caustic web legibility — web present, review reads liquid.** Chart
   raised to **128x128**, receiver Jacobian narrowed to **0.25 m**, and the
   two orthogonal waves are now **equal** with a low-frequency phase warp.
@@ -718,7 +731,8 @@ Gate: the lake is a boundary with refraction/caustics, not an opaque plane.
   a flat-bed control (`form_depth=0`) stays pixel-identical. Rheo still reads
   it as a **liquid/metallic surface with solid ribbons**, not a caustic; the
   grazing still is review-confirmed. The visual web is present; the advisory
-  semantic read is the remaining gate.
+  semantic read is the remaining gate. The bed/stone check above closes only
+  the stone exposure; it does not close this semantic gate.
 - [x] **Q2 material-pool bug found.** The `LevelAdapter` constructor left
   `synthetic_materials` empty, so the water never entered the pool
   (`probe synthetic 0`, water `normal.w 1`, `p2 -1`). The fixture also had
