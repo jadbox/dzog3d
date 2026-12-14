@@ -1,6 +1,8 @@
 # Tasks — Holographic Contact-Matrix Unfoldment (Q2 Video → Infinite World)
 
 > **Current milestone:** Read `docs/brainstorming/2026-12-14-q2-infinite-video-world.md` for the Q2 video → infinite world plan, the Holographic Contact-Matrix overview, and the G0–G4 gates.
+>
+> **Next start (do this first):** Calibrated contact-field enfoldment (Option 1) — design review in [`docs/brainstorming/2026-12-14-calibrated-contact-field-enfoldment.md`](./docs/brainstorming/2026-12-14-calibrated-contact-field-enfoldment.md). Start with G1a below before further G1 FormSpec/RANSAC tuning or G2/G3 polish.
 
 Target: turn a **single gameplay video** (`sources/q2_capture_0_20.mp4` and the
 Q2 RTX captures in `sources/`, video-only — no `.pak`, no BSP, no templates)
@@ -15,6 +17,7 @@ channel, one clock. Observed never upgrades; inference is labelled.
 - **Philosophy:** [`../implicatemodel/docs/implicate_model_philosophy.md`](../implicatemodel/docs/implicate_model_philosophy.md).
 - **Engine projection:** [`docs/whitepaper.md`](./docs/whitepaper.md) §3.1.3.
 - **Design record:** [`docs/brainstorming/2026-12-14-q2-infinite-video-world.md`](./docs/brainstorming/2026-12-14-q2-infinite-video-world.md).
+- **Enfoldment substrate review (next start):** [`docs/brainstorming/2026-12-14-calibrated-contact-field-enfoldment.md`](./docs/brainstorming/2026-12-14-calibrated-contact-field-enfoldment.md).
 - **Previous list (film-run / pavilion):** [`docs/archive/tasks-2026-12-13-free-roam-1147.md`](docs/archive/tasks-2026-12-13-free-roam-1147.md).
 
 **Language rule.** Seed, enfoldment, unfoldment, sliding window, and renderer
@@ -196,6 +199,61 @@ static walls.
   Collision-guided `--walk`: **550 support cells, 376 walkable cells, path
   4.0 m, min clearance 1.50 m, `reached true`**.
 
+### G1a — Calibrated Contact-Field Enfoldment (Next Start — Option 1)
+
+Gate: the observed support comes from one calibrated multi-view contact field,
+not per-voxel PCA over inconsistent depth points. Pure FormSpec/page geometry
+(witness warp and CPU observed-depth projector both off) passes at source and
+novel poses without ghost slabs or overlapping/gapped quads. The seed stays
+compact; the fine field grid is enfolder-only state.
+
+**Why this is next (measured 2026-12-14):** commit `01b469c` fixed three root
+bugs (DNSV `frame_scale` 0.2969 unit mismatch, missing pooled-covariance count
+normalization that made every atom normal radial, and `build_forms` RANSAC /
+rectangle tiling; `rheo-seed` 13/13, `rheo-dzog` 356/356). Pure FormSpec geometry
+still fails because raw monocular depth is multi-view inconsistent: per-view
+scale spans **0.763–1.314** on Q2, atom scatter forms diagonal ghost sheets, and
+the best plane fits are tilted ~16° smears. The prior **16.43 FormSpec MAE was
+measured with the CPU observed-depth projector active** and is not a geometry
+pass; pixel-identical renders prove observed-pose projection repaints any
+depth-covering mesh. Full design: `docs/brainstorming/2026-12-14-calibrated-contact-field-enfoldment.md`.
+
+- [ ] **Per-view depth scale calibration in Rust (`rheo-seed::calibrate`).**
+  Pairwise nearest-neighbor view overlap range consensus, robust log-scale least
+  squares with mean-zero gauge, fit residual recorded; no production Python.
+  Unit test: synthetic two-view known scale recovered. Gate: Q2 per-view scale
+  spread collapses and post-calibration cross-view residual is reported.
+- [ ] **Bricked narrow-band contact field (`rheo-seed::contact_field`).**
+  Fine voxel `max(cell/4, min_voxel)` with a hard cell cap; deterministic
+  accumulation; ray-march ±`trunc = 3` fine voxels per calibrated sample; skip
+  OBSV alpha `< 128`; `W = 0` stays `Unknown`, never `+trunc`/free; normals from
+  normalized SDF gradient; brick boundaries agree. Unit tests: plane at known
+  offset, unseen stays unknown, masked pixel ignored, determinism/digest.
+- [ ] **SDF zero-crossing atomization replaces PCA default.**
+  One p-set atom per occupied 0.25 m support cell with a crossing: interpolated
+  position, SDF-gradient normal, residual, material from agreeing-view RGB,
+  four heat channels sampled with visibility, `Observed`/`Hybrid` provenance.
+  Existing motor/appearance-band fit and holdout audit stay green. Keep old
+  PCA path only behind an A/B option until replaced.
+- [ ] **Wire `dzog-gen --unfold-scene` + pure-pose gate.**
+  Center the brick on robust seed bounds; render FormSpec/page scene with CPU
+  observed-depth projector and witness warp disabled at source pose, +0.5 m
+  forward, ±45° yaw, and +10 cm parallax; measure masked-source MAE + plane
+  coherence; Rheo review for corridor/doorway/courtyard with zero ghost slabs
+  or overlapping quads.
+- [ ] **Free-look & 10 m walk gate on the same support.** Zero tearing, zero
+  void, collision on one per-cell ground support; then resume G1 appearance
+  polish and G2/G3.
+
+**Falsifier / fallback.** If surfaces remain tilted after scalar calibration,
+the cross-view range residual separates calibration failure from field-law
+failure; record the loser and move to photometric MVS shape-bias refinement.
+
+**Rejected (record in ledger):** more RANSAC tuning on raw PCA atoms;
+plane-first extraction as primary substrate (architecture-biased); runtime
+TSDF/depthmap marching (breaks O(1) window and no-depthmap-substrate rule);
+treating unseen voxels as free/`+trunc`; observed-pose MAE as geometry gate.
+
 ### G1 — Exact Observed Start (Start-Frame Fidelity Gate)
 
 Gate: at the source camera pose, the rendered starting view looks almost
@@ -226,17 +284,15 @@ floating-shard look.
   the bottom-right filled weapon region). This is the TSDF projection path,
   not yet the oriented `FormSpec`/`HolonComplex` projection.
 - [ ] **Oriented `FormSpec` → one-scene projection (G1 core path).**
-  `dzog-gen --unfold-scene` now enfolds the seed in-process (76,923 atoms, 192
-  motors, 42 harmonic bands), unfolds 28,000 `HolonRegion`s / 933 `FormSpec`
-  planes, and emits oriented quads as `DMESH4 evidence/mesh` (792 planes →
-  3,168 tris, 8.0 s; zero density grid, zero AABB cubes).
-  **Measured provisional render (`q2_forms_alpha.lvl`, 1280×720, at source
-  start pose):** **16.43 world MAE** / 19.68 all; OBSV alpha now carried
-  through `parse_obsv` and skipped in `project_form_page`/`bake_world_pages`
-  (16.63 → 16.43). Rheo `inspect_media` still flags foreground arc/smear,
-  overlapping/gapped quads, and pastel vertex-color harmonic noise when
-  witness warp is disabled; witness warp currently supplies real video colour
-  but introduces view-switch seams. **Not passed.**
+  `dzog-gen --unfold-scene` enfolds the seed in-process and emits oriented
+  quads as `DMESH4 evidence/mesh` (zero TSDF mesh, zero density grid, zero AABB
+  cubes; alpha-aware `OBSV`/`project_form_page`/`bake_world_pages` landed).
+  **Corrected status (2026-12-14):** the earlier **16.43 world MAE** was
+  measured with the CPU observed-depth projector active; at the source pose it
+  repaints the source frame onto any depth-covering surface (FormSpec and TSDF
+  renders pixel-identical, world MAE 1.84). With witness warp and the depth
+  projector off, pure FormSpec geometry is still overlapping pastel slabs.
+  **Blocked on G1a calibrated contact-field enfoldment; not passed.**
 - [ ] **Free-look & local walk gate.** Free-look $\pm 45^\circ$ and walk 10 m
   from the corridor through the doorway into the courtyard; zero tearing, zero
   void, collision on the one per-cell ground support. **Measured (not passed):**
