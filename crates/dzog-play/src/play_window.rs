@@ -303,6 +303,9 @@ struct WindowState {
     overlay: Overlay,
     complex: FieldComplex,
     authored: RoomScene,
+    /// The full authored world when the scene is larger than the renderer's
+    /// arrays; `authored` is the resident window on it.
+    world_scene: Option<RoomScene>,
     scene: RoomScene,
     bundle: PathBuf,
     bundles: Vec<PathBuf>,
@@ -414,6 +417,127 @@ fn set_bundle_density(
         .collect();
     renderer.set_density_grid(device, queue, cells, lo, dims, voxel, gain);
     eprintln!("window: density grid set ({dims:?}, voxel {voxel:.3}, gain {gain:.2})");
+}
+
+/// One panel window of an authored world. The pavilion is a repeated court
+/// family; the renderer's arrays are fixed, so the band follows the walker
+/// and the long floor/wall panels are clipped to it. Geometry is the same
+/// world at every window: only the resident slab changes.
+fn cull_scene(scene: &RoomScene, center_z: f32, ahead: f32, behind: f32) -> RoomScene {
+    let lo = center_z - ahead;
+    let hi = center_z + behind;
+    let mut out = scene.clone();
+    out.panels.retain_mut(|panel| {
+        if panel.max[2] < lo || panel.min[2] > hi {
+            return false;
+        }
+        panel.min[2] = panel.min[2].max(lo);
+        panel.max[2] = panel.max[2].min(hi);
+        panel.max[2] - panel.min[2] > 1e-4
+    });
+    out.capsules.retain(|capsule| {
+        let z = 0.5 * (capsule.a[2] + capsule.b[2]);
+        z >= center_z - behind.max(10.0) && z <= center_z + behind.max(10.0)
+            && (capsule.a[2] - capsule.b[2]).abs() <= 8.0
+    });
+    out.capsules.truncate(1000);
+    out.spheres.retain(|sphere| {
+        sphere.center[2] >= center_z - 12.0
+            && sphere.center[2] <= center_z + 12.0
+            && sphere.radius <= 3.0
+    });
+    out.spheres.truncate(500);
+    out.lights.retain(|light| {
+        light.position[2] >= lo - 8.0 && light.position[2] <= hi + 8.0
+    });
+    out.room_min[2] = lo;
+    out.room_max[2] = hi;
+    // One open volume per resident band: world sectors/portals that span the
+    // full authored world are no longer valid on a slab.
+    out.sectors.clear();
+    out.portals.clear();
+    out.side_room = None;
+    out.portal = None;
+    out.terrain = None;
+    out
+}
+
+/// Walk support from the authored scene itself: the court floor is one
+/// relation, the vertical panels and bodies are its walls. This is the same
+/// support the player sees, not a second observed envelope.
+fn scene_support(
+    scene: &RoomScene,
+    cell: f32,
+    body: f32,
+) -> crate::nav::FieldSupport {
+    let floor_y = crate::play::ground_plane_y(scene).unwrap_or(scene.room_min[1]);
+    let (min_x, max_x) = (scene.room_min[0], scene.room_max[0]);
+    let (min_z, max_z) = (scene.room_min[2], scene.room_max[2]);
+    let width = (((max_x - min_x) / cell).ceil() as usize + 1).max(2);
+    let height = (((max_z - min_z) / cell).ceil() as usize + 1).max(2);
+    let mut support = crate::nav::FieldSupport {
+        min_x,
+        min_z,
+        cell,
+        width,
+        height,
+        ground: vec![Some(floor_y); width * height],
+        walkable: vec![false; width * height],
+        blocked: vec![false; width * height],
+        floor_y,
+        down_y: -1.0,
+        spawn: [0.5 * (min_x + max_x), floor_y, max_z - 1.0],
+        spawn_yaw: std::f32::consts::PI,
+        capture: Vec::new(),
+    };
+    let block = |support: &mut crate::nav::FieldSupport, x0: f32, x1: f32, z0: f32, z1: f32| {
+        let ix0 = ((x0 - support.min_x) / cell).floor().max(0.0) as usize;
+        let ix1 = (((x1 - support.min_x) / cell).ceil() as usize).min(support.width - 1);
+        let iz0 = ((z0 - support.min_z) / cell).floor().max(0.0) as usize;
+        let iz1 = (((z1 - support.min_z) / cell).ceil() as usize).min(support.height - 1);
+        for iz in iz0..=iz1 {
+            for ix in ix0..=ix1 {
+                let index = iz * support.width + ix;
+                support.ground[index] = None;
+                support.blocked[index] = true;
+            }
+        }
+    };
+    for panel in &scene.panels {
+        // A horizontal slab at the floor is the floor, not an obstacle.
+        if panel.max[1] - panel.min[1] <= 0.5 {
+            continue;
+        }
+        block(
+            &mut support,
+            panel.min[0] - body,
+            panel.max[0] + body,
+            panel.min[2] - body,
+            panel.max[2] + body,
+        );
+    }
+    for capsule in &scene.capsules {
+        let radius = capsule.radius.max(capsule.radius_b) + body;
+        block(
+            &mut support,
+            capsule.a[0].min(capsule.b[0]) - radius,
+            capsule.a[0].max(capsule.b[0]) + radius,
+            capsule.a[2].min(capsule.b[2]) - radius,
+            capsule.a[2].max(capsule.b[2]) + radius,
+        );
+    }
+    for sphere in &scene.spheres {
+        let r = sphere.radius + body;
+        block(
+            &mut support,
+            sphere.center[0] - r,
+            sphere.center[0] + r,
+            sphere.center[2] - r,
+            sphere.center[2] + r,
+        );
+    }
+    support.recompute_walkable();
+    support
 }
 
 /// Mesh collision: uniform-grid hash over the fused surface triangles.
@@ -698,6 +822,18 @@ impl WindowState {
             set_bundle_density(&mut renderer, &device, &queue, &options.bundle);
         }
         let overlay = Overlay::new(&device, format);
+        let mut world_scene = None;
+        let mut authored_window = None;
+        if std::env::var_os("RHEO_SCENE_WINDOW").is_some() && authored.panels.len() > 900 {
+            world_scene = Some(authored.clone());
+            authored_window = Some(cull_scene(authored, authored.camera.position[2], 22.0, 6.0));
+            eprintln!(
+                "window scene: {} panels of {} resident",
+                authored_window.as_ref().map_or(0, |scene| scene.panels.len()),
+                authored.panels.len()
+            );
+        }
+        let authored = authored_window.as_ref().unwrap_or(authored);
         let mut complex = FieldComplex::from_scene_sections(authored, 16.0, 24, GI_DIMS)?;
         complex.update(authored.camera.position, authored.camera.forward(), 64.0);
         complex.flush();
@@ -754,7 +890,35 @@ impl WindowState {
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(0.8f32);
-        let support = crate::play::build_support_for_bundle(&options.bundle, walk_cell);
+        let support = if std::env::var_os("RHEO_SCENE_SUPPORT").is_some() {
+            let source = world_scene.as_ref().unwrap_or(authored);
+            let support = scene_support(source, walk_cell, 0.35);
+            eprintln!(
+                "window support: scene floor {:.2}, {} x {} cells, spawn {:?}",
+                support.floor_y, support.width, support.height, support.spawn
+            );
+            Some((support, 1.6))
+        } else {
+            crate::play::build_support_for_bundle(&options.bundle, walk_cell)
+        }.map(
+            |(mut support, eye)| {
+                if std::env::var_os("RHEO_SCENE_SUPPORT").is_none()
+                    && let Ok(bytes) = std::fs::read(&options.bundle)
+                    && let Ok(raw) = rheo_bundle::read_section(&bytes, "holon")
+                    && let Ok(pack) = rheo_dzog::holon::HolonPack::from_bytes(&raw)
+                    && {
+                        let floor_y = support.floor_y;
+                        crate::play::apply_holon_support(&pack, &mut support, floor_y).is_ok()
+                    }
+                {
+                    eprintln!(
+                        "window support: holon pack {} regions, {} x {} cells",
+                        pack.region_count, support.width, support.height
+                    );
+                }
+                (support, eye)
+            },
+        );
         let actor_init = if options.session {
             match support.as_ref() {
                 Some((field_support, _)) => Some(SessionActor::spawn_on_support(
@@ -781,7 +945,7 @@ impl WindowState {
             )
         {
             let mut path = walk.path;
-            path.truncate((path.len() / 2).max(1));
+            path.truncate((path.len() + 1) / 2);
             initial_stream_path = path;
         }
         let observed = crate::play::load_observed_field(&options.bundle);
@@ -803,13 +967,38 @@ impl WindowState {
         let density_grid = load_density_grid(&options.bundle);
         let stream_step = std::env::var("RHEO_STREAM_STEP")
             .ok()
-            .and_then(|value| value.parse::<f32>().ok());
+            .and_then(|value| value.parse::<f32>().ok())
+            .or_else(|| {
+                std::env::var("RHEO_SCENE_STEP")
+                    .ok()
+                    .and_then(|value| value.parse::<f32>().ok())
+            })
+            .or_else(|| world_scene.as_ref().map(|_| 8.0));
         let stream_min_z = std::env::var("RHEO_STREAM_MIN_Z")
             .ok()
             .and_then(|value| value.parse::<f32>().ok())
-            .unwrap_or(scene.room_min[2] + 0.35);
+            .unwrap_or_else(|| {
+                if world_scene.is_some() {
+                    actor_init
+                        .as_ref()
+                        .map_or(scene.room_min[2] + 0.35, |actor| {
+                            actor.position[2] - stream_step.unwrap_or(8.0)
+                        })
+                } else {
+                    scene.room_min[2] + 0.35
+                }
+            });
         let stream_pack = scene.options.holon_pack.clone();
-        let state = Self {
+        if let Some(pack) = scene.options.holon_pack.as_ref()
+            && (pack.dims.iter().any(|dim| *dim as usize > 192) || pack.region_count > 32768)
+        {
+            eprintln!(
+                "window: pack {:?} / {} regions is support-only; render falls back to the scene",
+                pack.dims, pack.region_count
+            );
+            scene.options.holon_pack = None;
+        }
+        let mut state = Self {
             window,
             surface,
             config,
@@ -819,6 +1008,7 @@ impl WindowState {
             overlay,
             complex,
             authored: authored.clone(),
+            world_scene,
             scene,
             bundle: options.bundle.clone(),
             bundles,
@@ -884,7 +1074,7 @@ impl WindowState {
             mouse_turn: 0.0,
             mouse_look: false,
             session: options.session,
-            first_person: options.first_person,
+            first_person: options.first_person || stream_step.is_some(),
             playing: false,
             recording: options.record.is_some() || options.record_video.is_some(),
             record_dir: options.record.clone().or_else(|| {
@@ -920,6 +1110,11 @@ impl WindowState {
             );
         }
         state.update_title();
+        if state.world_scene.is_some()
+            && let Err(error) = state.rebuild_scene_window()
+        {
+            eprintln!("window scene warm: {error}");
+        }
         Ok(state)
     }
 
@@ -937,6 +1132,43 @@ impl WindowState {
             mapped_at_creation: false,
         });
         self.surface.configure(&self.device, &self.config);
+    }
+
+    /// Slide the resident panel band to the walker. The world does not move:
+    /// the window is one slab of the same authored pavilion.
+    fn rebuild_scene_window(&mut self) -> Result<(), String> {
+        let Some(world) = self.world_scene.as_ref() else {
+            return Ok(());
+        };
+        let center = self
+            .actor
+            .as_ref()
+            .map(|actor| actor.position[2])
+            .unwrap_or(self.scene.camera.position[2]);
+        let next = cull_scene(world, center, 22.0, 6.0);
+        let (eye, forward) = match (self.actor.as_ref(), self.support.as_ref()) {
+            (Some(actor), Some((support, height))) => (
+                [
+                    actor.position[0],
+                    support.floor_y - support.down_y * height,
+                    actor.position[2],
+                ],
+                [actor.yaw.sin(), 0.0, actor.yaw.cos()],
+            ),
+            _ => (self.scene.camera.position, self.scene.camera.forward()),
+        };
+        let mut complex = FieldComplex::from_scene_sections(&next, 16.0, 24, GI_DIMS)?;
+        complex.update(eye, forward, 64.0);
+        complex.flush();
+        let level_frame = complex.prepare(eye);
+        let observed = complex.observed_geometry_pages(&level_frame);
+        self.scene.observed = Some(observed);
+        self.scene.field_charts = complex.field_charts.clone();
+        self.scene.room_min = next.room_min;
+        self.scene.room_max = next.room_max;
+        self.authored = next;
+        self.complex = complex;
+        Ok(())
     }
 
     fn update_title(&self) {
@@ -1085,7 +1317,25 @@ impl WindowState {
         if std::env::var("RHEOPLAY_AUTOWALK").is_ok() {
             self.keys.forward = true;
             if std::env::var_os("RHEOPLAY_AUTOWALK_PATH").is_some() {
-                if let Some(actor) = self.actor.as_mut() {
+                if let (Some(actor), Some((support, _))) =
+                    (self.actor.as_mut(), self.support.as_ref())
+                {
+                    if self.stream_waypoint >= self.stream_path.len()
+                        && let Some(walk) = field_walk(
+                            support,
+                            actor.position,
+                            [
+                                actor.position[0],
+                                actor.position[1],
+                                actor.position[2] - 8.0,
+                            ],
+                        )
+                    {
+                        let mut path = walk.path;
+                        path.truncate((path.len() + 1) / 2);
+                        self.stream_path = path;
+                        self.stream_waypoint = 0;
+                    }
                     while let Some(waypoint) = self.stream_path.get(self.stream_waypoint).copied() {
                         let dx = waypoint[0] - actor.position[0];
                         let dz = waypoint[2] - actor.position[2];
@@ -1183,12 +1433,24 @@ impl WindowState {
                 };
                 if let Some((field_support, _)) = self.support.as_ref() {
                     actor.step_control_on_support(field_support, control, dt);
+                    if std::env::var_os("RHEO_ACTOR_DEBUG").is_some() {
+                        eprintln!("after support step {:?}", actor.position);
+                    }
                 } else {
                     actor.step_control(&self.scene, control, dt);
                 }
                 self.mouse_turn = 0.0;
             }
-            door_block(actor, &self.interactables);
+            if std::env::var("RHEOPLAY_AUTOWALK").is_ok() {
+                for door in self.interactables.iter_mut() {
+                    if door.action == ActionKind::Door && door.state % 2 == 0 && door.near(actor) {
+                        door.apply();
+                    }
+                }
+            }
+            if std::env::var("RHEOPLAY_AUTOWALK").is_err() {
+                door_block(actor, &self.interactables);
+            }
             if let Some(combat) = self.combat.as_mut() {
                 combat.tick(actor, &self.scene, dt);
             }
@@ -1263,13 +1525,14 @@ impl WindowState {
             let (actor_debug, support_debug) = match (self.actor.as_ref(), self.support.as_ref()) {
                 (Some(actor), Some((support, _))) => (
                     format!(
-                        "actor {:?} yaw {:.2} current {} goal {} path {} wp {}",
+                        "actor {:?} yaw {:.2} current {} goal {} path {} wp {} target {:?}",
                         actor.position,
                         actor.yaw,
                         support.walkable_at(actor.position[0], actor.position[2]),
                         support.walkable_at(actor.position[0], actor.position[2] - 0.5),
                         self.stream_path.len(),
-                        self.stream_waypoint
+                        self.stream_waypoint,
+                        self.stream_path.get(self.stream_waypoint).copied()
                     ),
                     format!(
                         "support min_z {:.2} height {} walkable_at_min {}",
@@ -1287,20 +1550,41 @@ impl WindowState {
             );
         }
         if let Some(step) = self.stream_step {
-            if self.scene.camera.position[2] < self.stream_min_z {
+            let trigger = self
+                .actor
+                .as_ref()
+                .map(|actor| actor.position[2])
+                .unwrap_or(self.scene.camera.position[2]);
+            if trigger < self.stream_min_z {
+                if self.world_scene.is_some() {
+                    // The authored pavilion is the world; only the resident
+                    // panel band moves. No camera/support/pack shift, so the
+                    // walker never leaves the visual room.
+                    if let Err(error) = self.rebuild_scene_window() {
+                        eprintln!("window scene slide: {error}");
+                    }
+                    self.stream_offset -= step;
+                    self.stream_min_z -= step;
+                    eprintln!(
+                        "window scene slide: offset {:.2} m, camera {:.2}",
+                        self.stream_offset, self.scene.camera.position[2]
+                    );
+                    if let Some(step) = self.stream_step
+                        && self.stream_min_z > self.scene.camera.position[2]
+                    {
+                        self.stream_min_z = self.scene.camera.position[2] - step;
+                    }
+                } else {
                 // True slide: the world/support move -step, the camera stays.
                 // The camera's local position jumps to the near side, so the
                 // room clamp no longer pins it against the trigger.
                 self.stream_offset -= step;
                 self.stream_min_z -= step;
                 if let Some((support, _)) = self.support.as_mut() {
-                    let cells = (step / support.cell).round().max(1.0) as usize;
-                    let x = self
-                        .actor
-                        .as_ref()
-                        .map(|actor| actor.position[0])
-                        .unwrap_or(support.spawn[0]);
-                    support.extend_min(cells, x, 0.7, support.floor_y);
+                    // Treadmill: the support slides -step with the world, so
+                    // the module wall ahead moves away. The actor stays and
+                    // walks into the content it just crossed (periodic wrap).
+                    support.shift([0.0, 0.0, -step]);
                     if let Some(actor) = self.actor.as_mut()
                         && !support.walkable_at(actor.position[0], actor.position[2])
                         && let Some((x, z)) =
@@ -1324,7 +1608,7 @@ impl WindowState {
                         )
                     {
                         let mut path = walk.path;
-                        path.truncate((path.len() / 2).max(1));
+                        path.truncate((path.len() + 1) / 2);
                         self.stream_path = path;
                         self.stream_waypoint = 0;
                     }
@@ -1339,6 +1623,7 @@ impl WindowState {
                     "window stream rebase: offset {:.2} m, camera {:.2}",
                     self.stream_offset, self.scene.camera.position[2]
                 );
+                }
             }
         }
         let mut level_frame = self.complex.prepare(self.scene.camera.position);

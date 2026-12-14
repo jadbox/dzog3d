@@ -5636,7 +5636,11 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
     if std::env::var("RHEO_NO_SUN").is_ok() {
         scene.sky = None;
     }
-    scene.validate()?;
+    // A world scene may exceed the renderer's fixed arrays; the window player
+    // culls it to a resident band. Everything else validates at load.
+    if std::env::var_os("RHEO_SCENE_WINDOW").is_none() {
+        scene.validate()?;
+    }
     Ok(scene)
 }
 
@@ -6119,10 +6123,32 @@ impl SessionActor {
             strafe: control.strafe.clamp(-1.0, 1.0),
             turn: control.turn,
         };
-        self.speed = (control.forward.hypot(control.strafe) * 2.0).min(2.0);
-        let delta = control_delta(self.yaw, control, 2.0, dt);
+        let max_speed = std::env::var("RHEO_WALK_SPEED")
+            .ok()
+            .and_then(|value| value.parse::<f32>().ok())
+            .unwrap_or(2.0)
+            .max(0.1);
+        let fixed_step = std::env::var("RHEO_AUTOWALK_STEP")
+            .ok()
+            .and_then(|value| value.parse::<f32>().ok());
+        let (speed, dt) = match fixed_step {
+            Some(step) => (1.0, step),
+            None => (max_speed, dt),
+        };
+        self.speed = (control.forward.hypot(control.strafe) * speed).min(speed);
+        let delta = control_delta(self.yaw, control, speed, dt);
         let (x, z) = (self.position[0], self.position[2]);
         let ok = |px: f32, pz: f32| support.walkable_at(px, pz);
+        if std::env::var_os("RHEO_ACTOR_DEBUG").is_some() {
+            eprintln!(
+                "actor step pos {:?} yaw {:.3} control {:?} delta {:?} ok {}",
+                self.position,
+                self.yaw,
+                control,
+                delta,
+                ok(x + delta[0], z + delta[2])
+            );
+        }
         let (mut nx, mut nz) = (x, z);
         if ok(x + delta[0], z + delta[2]) {
             nx = x + delta[0];
@@ -8552,7 +8578,7 @@ pub(crate) fn shift_pack(pack: &rheo_dzog::holon::HolonPack, offset: [f32; 3]) -
     shifted
 }
 
-fn apply_holon_support(
+pub(crate) fn apply_holon_support(
     pack: &rheo_dzog::holon::HolonPack,
     support: &mut crate::nav::FieldSupport,
     floor_y: f32,
@@ -8623,7 +8649,7 @@ fn apply_holon_support(
 
 /// The visible ground is the largest horizontal panel: the support relation
 /// the whole court stands on. Its top face is the floor datum physics uses.
-fn ground_plane_y(scene: &RoomScene) -> Option<f32> {
+pub(crate) fn ground_plane_y(scene: &RoomScene) -> Option<f32> {
     scene
         .panels
         .iter()

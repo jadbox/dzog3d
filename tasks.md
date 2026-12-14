@@ -622,12 +622,23 @@ pop.
   `evidence/density` section, so `build_support_for_bundle` returned `None`
   and the actor used scene collision. With valid density: support 7,806 cells,
   actor path 10-20 waypoints, current/goal walkable true.
-- [ ] **Session actor movement after rebase.** The actor has a support, a
-  valid path and walkable current/goal cells, yet its position stops advancing
-  after one rebase. Debug `step_control_on_support`/fixed-step movement.
-  Camera true-slide 240 m remains; numeric stream_walk 240 m.
+- [x] **Scene support authority.** `scene_support` projects the authored
+  court floor and vertical panels (walls, posts, capsules, spheres) onto the
+  walk grid; the scene's own floor is the walk plane. The 40-court seeded
+  pavilion (320.9 m, 5,580 panels) carries a 27 x 403-cell support with spawn
+  at the court entry.
+- [x] **Resident panel band.** `cull_scene` keeps a 28 m band around the
+  walker (759 of 5,580 panels, clipped long floor/wall slabs, capsules/spheres
+  capped) and `rebuild_scene_window` re-bakes the `FieldComplex` every 8 m.
+  The world does not move; only the resident slab changes.
+- [x] **Session-actor 278 m traversal.** First-person session actor on the
+  scene support with the resident band: **34 slides / 272 m offset / 278.5 m
+  camera / 560 frames at 720p**, no stall. Rheo: one coherent pavilion court
+  (floor, pergola, pillars, sky), **no tearing, no void**; sparse low-poly
+  geometry and a slight jitter at one slide. `out/1149_court_240m.mp4`.
 - [ ] **Infinite walk.** Three axes, > 200 m, memory capped, walk planner
-  reached; no fall/void; apertures preserved.
+  reached; no fall/void; apertures preserved. (Forward -Z is measured; the
+  other axes and memory cap are open.)
 - [ ] **Cut.** 720p, 24 fps, source → free-roam → infinite extension, AV1/AAC,
   `out/` index; Rheo video review; no pulse, no 2 s A/B insert.
 

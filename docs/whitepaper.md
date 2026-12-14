@@ -669,15 +669,20 @@ pack populated (9,375 shifted regions; leading slab 11,173). The geometry-rich s
 moves the support and grounded points, `tiled` repeats the window, and
 `stream_walk` plans a segment then shifts support/cursor. 30 steps of 8 m
 measure **240 m forward / 570 m planner path / 120 apertures / reached**. The
-interactive GUI actor loop now shifts support/actor/camera/scene/pack at the
-boundary; its collision-aware 240 m recording still stalls after the first rebase; a
-the true-slide rebase (world/support/pack -step, camera fixed, trigger follows)
-records 29 rebases / 232 m / 480 frames; Rheo reports smooth motion with no
-stutter, popping or tearing. The session actor still stalls around 40 m at a module wall: the panel-room
-support corridor is not periodic, so a 240 m actor traversal needs a continuous
-module law, not more window collision handling. The planner numeric
-gate (240 m / 570 m / 120 apertures) remains the certified collision-aware
-path.
+interactive GUI actor loop first shifted support/actor/camera/scene/pack, which
+walked but left the visual room; a true-slide rebase (world/support/pack -step,
+camera fixed, trigger follows) records 29 rebases / 232 m, but the camera exits
+the finite room. The working law is **world fixed, window resident**: the
+authored court is the world, `scene_support` projects its floor and vertical
+panels onto the one walk support, and `cull_scene` keeps a 28 m resident band
+(759 of 5,580 panels) that follows the walker at 8 m. The camera and support do
+not move with the band, so the walker never leaves the court. Measured:
+**34 band slides / 272 m offset / 278.5 m first-person camera over 560 frames
+at 720p**; Rheo reports one coherent pavilion court (floor, pergola, pillars,
+sky) with no tearing and no void; defects are sparse low-poly geometry and a
+slight jitter at one slide. The Holon pack is support-only when its dims exceed
+the 192-cell render window; the authored court floor is the walk authority. The
+planner numeric gate (240 m / 570 m / 120 apertures) remains certified.
 
 **Measured baseline.** The observed-depth primary pass is **3.24 / 6.21**
 (mean/max) against **5.26 / 16.58** for the legacy reprojector; the 96-view
