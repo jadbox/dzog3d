@@ -1349,7 +1349,7 @@ pub fn pavilion_family_seeded(
     water_surface.absorption = [0.32, 0.16, 0.10];
     // The bed is the caustic's first horizontal receiver; without it the
     // dielectric boundary has no surface to focus onto.
-    let lake_bed = material([0.055, 0.075, 0.060], 0.92, 2);
+    let lake_bed = material([0.12, 0.11, 0.08], 0.90, 2);
     let amber = material([0.34, 0.18, 0.050], 0.92, 0);
 
     // One ground plane is the support relation; the court and pavilion share it.

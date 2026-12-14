@@ -685,13 +685,20 @@ Gate: the lake is a boundary with refraction/caustics, not an opaque plane.
   the water boundary normal. The existing `observed_glass` secondary refracts
   through the medium. Measured on the lake window: **4 glass / 4 water
   triangles, 1 medium slot, transmission 0.92**.
-- [ ] **Receiver-aware caustic — bed in, pattern still weak.** The lake now
-  has a bed receiver 0.6 m under the water (dark green, visible through the
-  dielectric) and **1 caustic chart**. Top-down and grazing stills show the
-  bed but no distinct caustic pattern; the chart is too weak or the bed
-  absorption dominates. Not gated.
-- [ ] **Q2 shore level.** `new_sparse` path stays; transparent surface;
-  caustic lands on the first horizontal receiver; frame cost recorded.
+- [x] **Receiver-aware caustic — lands.** The lake bed is a sand receiver
+  1.96 m under the dielectric and the chart focuses onto it. Lake ripple
+  **0.25 m / 2.0 rad/m**, sun gain **0.8**; chart peak **3.45**, mean
+  **1.34**. Grazing and top-down stills: `out/1151_lake_caustic_grazing.png`,
+  `out/1151_lake_caustic_top.png`; clip `out/1151_lake_caustic.mp4`.
+  Rheo image review **recognizes the grazing caustic** ("stylized white/gold
+  streaks on the water surface"). The top-down bands read as "solid ribbons",
+  not a caustic web, so top-down legibility remains open.
+- [ ] **Caustic web legibility.** The chart's single 1-D wave produces bands;
+  a real caustic reads as a crossing web. Add a second wave axis or a 2-D
+  ripple profile; re-review top-down.
+- [ ] **Q2 shore level.** `new_sparse` path stays; transparent surface; the
+  new lake caustic gain (0.8, was 2.2) must be re-checked on the Q2 shore;
+  frame cost recorded.
 - [x] **Film lake.** Grazing terrace-lake clip
   (`out/1150_lake_boundary.mp4`, 4 s, 720p AV1/AAC). Rheo: the water reads as
   water (pavilion reflections, ripple normals, grazing Fresnel), **no pale

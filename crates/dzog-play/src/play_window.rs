@@ -481,14 +481,42 @@ fn glass_debug(label: &str, scene: &RoomScene) {
             .map(|material| material.transmission)
             .fold(0.0f32, f32::max);
         eprintln!(
-            "glass debug {label}: tris {} glass {} water {} medium slots {} max transmission {:.2} caustic charts {}",
+            "glass debug {label}: tris {} glass {} water {} medium slots {} max transmission {:.2} caustic charts {} enabled {}",
             observed.triangles.len(),
             glass,
             water,
             medium,
             max,
-            observed.caustic.len()
+            observed.caustic.len(),
+            scene.options.caustics
         );
+        for chart in observed.caustic.iter().take(2) {
+            let peak = chart
+                .caustic
+                .iter()
+                .map(|value| value[0].max(value[1]).max(value[2]))
+                .fold(0.0f32, f32::max);
+            let mean = chart
+                .caustic
+                .iter()
+                .map(|value| (value[0] + value[1] + value[2]) / 3.0)
+                .sum::<f32>()
+                / chart.caustic.len().max(1) as f32;
+            eprintln!(
+                "caustic chart: plane {:.2} receiver {:.2} bounds [{:.1},{:.1}]..[{:.1},{:.1}] wave {:.2}/{:.3} peak {:.3} mean {:.3} lights {}",
+                chart.plane_y,
+                chart.receiver_y,
+                chart.min[0],
+                chart.min[2],
+                chart.max[0],
+                chart.max[2],
+                chart.wave_amplitude,
+                chart.wave_frequency,
+                peak,
+                mean,
+                chart.lights.len()
+            );
+        }
     } else {
         eprintln!("glass debug {label}: no observed geometry");
     }

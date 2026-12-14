@@ -23,7 +23,7 @@ pub const CAUSTIC_SOURCE_LIGHT: u32 = 2;
 /// Upper bound of the chart array one frame can carry.
 pub const MAX_CAUSTIC_CHARTS: usize = 8;
 /// Presentation gain of the sun's caustic (the previous shader constant).
-pub const SUN_CAUSTIC_GAIN: f32 = 2.2;
+pub const SUN_CAUSTIC_GAIN: f32 = 0.8;
 
 /// What the chart's boundary is, carried as provenance rather than inferred
 /// from a magic radius: a heightfield surface or a glass lens volume.
@@ -267,8 +267,10 @@ impl RefractiveChart {
             sun_direction: normalize(sun_direction),
             sun_color,
             source_mask: CAUSTIC_SOURCE_SUN,
-            wave_amplitude: 1.6,
-            wave_frequency: 0.035,
+            // A lake ripple, not the waterfall's long swell: 8 cm at a 7 m
+            // wavelength focuses visibly across a terrace pool.
+            wave_amplitude: 0.25,
+            wave_frequency: 2.0,
             phase: 0.0,
             ior_rgb: [1.333; 3],
             prism: None,
