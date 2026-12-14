@@ -15,7 +15,7 @@ use rheo_dzog::radiance::imaging_jacobian;
 use crate::material::{water_section, MaterialSection};
 use crate::q2::Q2Level;
 
-pub const CAUSTIC_DIMS: [usize; 2] = [64, 64];
+pub const CAUSTIC_DIMS: [usize; 2] = [128, 128];
 /// Which sources feed this chart. The chart is a source relation, not a
 /// sun-only special case.
 pub const CAUSTIC_SOURCE_SUN: u32 = 1;
@@ -275,7 +275,9 @@ impl RefractiveChart {
             ior_rgb: [1.333; 3],
             prism: None,
             boundary: ChartBoundary::Surface,
-            jacobian_span: 1.0,
+            // Quarter-metre span against a 1.6 m ripple: the receiver
+            // Jacobian must resolve the caustic fold, not average it away.
+            jacobian_span: 0.25,
             lens_center: [0.0; 3],
             lens_radius: 0.0,
             lens_ior: 1.0,
@@ -868,13 +870,17 @@ impl RefractiveChart {
             let local = if prism.ridge == 0 { lx } else { lz };
             return self.plane_y + prism.apex - prism.slope * (local - prism.offset).abs();
         }
-        // Two crossed waves: one ridge gives bands; a caustic network needs a
-        // crossing web. The second axis is the same amplitude relation at 0.6
-        // gain and 0.8 frequency, phase-shifted, so it stays one ripple law.
+        // Two equal, orthogonal waves: one ridge gives bands; a caustic
+        // network needs a diamond interference web. The axes are (1, 0.7)
+        // and (0.7, -1). A low-frequency warp breaks the stamped regularity:
+        // real ripple focus is an irregular web, not a lattice.
+        let warp = 0.45 * (1.3 * lx + 0.4 * lz + self.phase).sin()
+            + 0.35 * (0.5 * lx - 1.1 * lz + 2.0).sin();
         let primary =
-            (self.wave_frequency * (lx + 0.7 * lz) + self.phase).sin();
-        let cross = (0.8 * self.wave_frequency * (0.7 * lx - lz) + 0.5 + self.phase).sin();
-        self.plane_y + self.wave_amplitude * (primary + 0.6 * cross)
+            (self.wave_frequency * (lx + 0.7 * lz) + self.phase + warp).sin();
+        let cross =
+            (self.wave_frequency * (0.7 * lx - lz) + 1.3 + self.phase + 0.8 * warp).sin();
+        self.plane_y + self.wave_amplitude * (primary + cross)
     }
 
     fn normal_at(&self, x: f32, z: f32) -> [f32; 3] {

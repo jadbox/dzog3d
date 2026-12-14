@@ -5269,12 +5269,14 @@ observed page sample**, so its panel projects to a synthetic slot;
 `apply_synthetic` marks the observed triangles glass and `watery` (pattern 5)
 applies the water boundary normal, and the `observed_glass` secondary refracts
 through the medium. The lake has a sand bed receiver 1.96 m below the surface.
-The ripples are two crossed sinusoids (primary plus a 0.6-gain, 0.8-frequency
-cross axis) at **0.25 m / 4.0 rad/m** and sun gain **0.8**; the chart peak is
-**6.11**, mean **2.00**. The grazing still reads as a caustic to the image
-reviewer ("stylized white/gold streaks on the water surface"); the top-down
-crossed fringes still read as solid ribbons, not a caustic web. The 64x64 chart
-smooths the focus singularities, so the top-down web remains the art gate.
+The ripples are two equal orthogonal sinusoids with a low-frequency phase warp
+at **0.25 m / 4.0 rad/m** and sun gain **0.8**; the chart is **128x128** with a
+**0.25 m** receiver Jacobian, peak **8.12**, mean **1.16**. The grazing still
+reads as a caustic to the image reviewer ("stylized white/gold streaks on the
+water surface"). The top-down is now an irregular bright-cell/dark-knot web
+(a flat-bed control is pixel-identical), but the reviewer still reads it as a
+liquid/metallic surface rather than a caustic; the visual web is present and
+the advisory semantic read is the remaining gate.
 `out/1150_lake_boundary.mp4`, `out/1151_lake_caustic.mp4`.
 
 **Observed mesh twitch is a surface pop, not the camera (2026-12-13).** A
