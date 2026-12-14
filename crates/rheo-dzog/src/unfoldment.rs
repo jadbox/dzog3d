@@ -1772,6 +1772,7 @@ pub struct StreamWindow {
     pub step: [f32; 3],
     pub options: UnfoldOptions,
     pub advances: u32,
+    previous: Option<UnfoldedBrick>,
 }
 
 impl StreamWindow {
@@ -1788,10 +1789,15 @@ impl StreamWindow {
             step,
             options,
             advances: 0,
+            previous: None,
         }
     }
 
     /// Unfold the window at the current origin and move the origin by `step`.
+    ///
+    /// Any cell shared with the previous window keeps the previous window's
+    /// unfolded region (rebased to the new window origin), so sub-brick slides
+    /// (4 m / 8 m) preserve the overlap frontier ∂W with zero seam mismatch.
     pub fn advance(&mut self) -> Result<UnfoldedBrick, String> {
         let mut options = self.options;
         options.origin = Some(self.origin);
@@ -1800,7 +1806,56 @@ impl StreamWindow {
             self.origin[1] - self.base_origin[1],
             self.origin[2] - self.base_origin[2],
         ]);
-        let brick = unfold_brick(&self.seed, BrickKey::new(0, 0, 0), options)?;
+        let mut brick = unfold_brick(&self.seed, BrickKey::new(0, 0, 0), options)?;
+        if let Some(prev) = &self.previous {
+            let cell = brick.support.cell;
+            let dims = brick.support.dims;
+            let delta = [
+                brick.support.origin[0] - prev.support.origin[0],
+                brick.support.origin[1] - prev.support.origin[1],
+                brick.support.origin[2] - prev.support.origin[2],
+            ];
+            for old_cell in prev.complex.cells() {
+                let world = [
+                    prev.support.origin[0] + (old_cell[0] as f32 + 0.5) * prev.support.cell,
+                    prev.support.origin[1] + (old_cell[1] as f32 + 0.5) * prev.support.cell,
+                    prev.support.origin[2] + (old_cell[2] as f32 + 0.5) * prev.support.cell,
+                ];
+                let new_cell = [
+                    ((world[0] - brick.support.origin[0]) / cell).floor() as i32,
+                    ((world[1] - brick.support.origin[1]) / cell).floor() as i32,
+                    ((world[2] - brick.support.origin[2]) / cell).floor() as i32,
+                ];
+                if new_cell[0] < 0
+                    || new_cell[1] < 0
+                    || new_cell[2] < 0
+                    || new_cell[0] >= dims[0] as i32
+                    || new_cell[1] >= dims[1] as i32
+                    || new_cell[2] >= dims[2] as i32
+                {
+                    continue;
+                }
+                let Some(region) = prev.complex.get(*old_cell) else {
+                    continue;
+                };
+                let mut rebased_planes = Vec::with_capacity(region.planes().len());
+                for p in region.planes() {
+                    let n = p.normal();
+                    let mut rp = *p;
+                    rp.plane[3] = p.plane[3] + n[0] * delta[0] + n[1] * delta[1] + n[2] * delta[2];
+                    rebased_planes.push(rp);
+                }
+                if rebased_planes.is_empty() {
+                    continue;
+                }
+                let mut rebased =
+                    HolonRegion::from_planes(&rebased_planes, region.material, region.provenance)?;
+                rebased.distinction = region.distinction;
+                rebased.memory_slot = region.memory_slot;
+                brick.complex.insert(new_cell, rebased)?;
+            }
+        }
+        self.previous = Some(brick.clone());
         for axis in 0..3 {
             self.origin[axis] += self.step[axis];
         }
