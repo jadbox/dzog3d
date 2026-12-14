@@ -665,8 +665,11 @@ portals/terrain and Holon pack origin together, validates the leading slab with
 `StreamWindow`, uploads the shifted pack and rebuilds the `FieldComplex` from
 the shifted scene. A 220 m three-axis path crosses **25 rebases** with every
 pack populated (9,375 shifted regions; leading slab 11,173). The geometry-rich seam pair is certified: with rebase at z=-8 the seam MAE is
-**3.3025377**, bit identical to the no-rebase control **3.3025377**. The
-walk-support origin rebase remains.
+**3.3025377**, bit identical to the no-rebase control **3.3025377**. The walk-support rebase is landed at the planner level: `FieldSupport::shift`
+moves the support and grounded points, `tiled` repeats the window, and
+`stream_walk` plans a segment then shifts support/cursor. 30 steps of 8 m
+measure **240 m forward / 570 m planner path / 120 apertures / reached**. The
+interactive GUI actor loop still needs the same shift wired in.
 
 **Measured baseline.** The observed-depth primary pass is **3.24 / 6.21**
 (mean/max) against **5.26 / 16.58** for the legacy reprojector; the 96-view

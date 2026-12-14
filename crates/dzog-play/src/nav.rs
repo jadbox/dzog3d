@@ -490,9 +490,7 @@ fn clear_at(y: f32, x: f32, z: f32, radius: f32, panels: &[Panel]) -> bool {
         // a slab a hair below the head is a soffit the body walks under, not a
         // wall across the room. Without the quantum a 0.06 m floor finish puts
         // the head above a 1.6 m platform edge and fences the whole level.
-        if panel.max[1] < y + 0.2
-            || panel.min[1] >= y + BODY_HEIGHT - SURFACE_QUANTUM
-        {
+        if panel.max[1] < y + 0.2 || panel.min[1] >= y + BODY_HEIGHT - SURFACE_QUANTUM {
             continue;
         }
         if x >= panel.min[0] - radius
@@ -832,6 +830,61 @@ impl FieldSupport {
         self.ground[iz * self.width + ix]
     }
 
+    /// Move the support and its grounded points by `offset`. The walk grid is
+    /// unchanged; a streaming rebase shifts the window, not the walk law.
+    pub fn shift(&mut self, offset: [f32; 3]) {
+        self.min_x += offset[0];
+        self.min_z += offset[2];
+        self.floor_y += offset[1];
+        for ground in self.ground.iter_mut().flatten() {
+            *ground += offset[1];
+        }
+        self.spawn[0] += offset[0];
+        self.spawn[1] += offset[1];
+        self.spawn[2] += offset[2];
+        for (position, _, _) in &mut self.capture {
+            position[0] += offset[0];
+            position[1] += offset[1];
+            position[2] += offset[2];
+        }
+    }
+
+    /// Tile the support along +Z: the same walkable module repeated `count`
+    /// times, each copy shifted by `step`. This is the walk-planner view of the
+    /// sliding window; it keeps the original grid and appends copies.
+    pub fn tiled(&self, count: usize, step: [f32; 3]) -> Self {
+        if count <= 1 || step[2] <= 0.0 || self.cell <= 0.0 {
+            return self.clone();
+        }
+        let step_cells = (step[2] / self.cell).round() as usize;
+        if step_cells == 0 {
+            return self.clone();
+        }
+        let height = self.height + step_cells * (count - 1);
+        let mut out = self.clone();
+        out.height = height;
+        out.ground = vec![None; out.width * height];
+        out.walkable = vec![false; out.width * height];
+        out.blocked = vec![false; out.width * height];
+        for copy in 0..count {
+            let z_offset = step_cells * copy;
+            let y_offset = step[1] * copy as f32;
+            for iz in 0..self.height {
+                for ix in 0..self.width {
+                    let source = iz * self.width + ix;
+                    let dest = (iz + z_offset) * self.width + ix;
+                    if dest >= out.walkable.len() {
+                        continue;
+                    }
+                    out.ground[dest] = self.ground[source].map(|y| y + y_offset);
+                    out.walkable[dest] = self.walkable[source];
+                    out.blocked[dest] = self.blocked[source];
+                }
+            }
+        }
+        out
+    }
+
     pub fn walkable_at(&self, x: f32, z: f32) -> bool {
         let ix = ((x - self.min_x) / self.cell).floor();
         let iz = ((z - self.min_z) / self.cell).floor();
@@ -857,9 +910,9 @@ impl FieldSupport {
                 }
                 let x = self.min_x + (ix as f32 + 0.5) * self.cell;
                 let z = self.min_z + (iz as f32 + 0.5) * self.cell;
-                let near = cameras.iter().any(|c| {
-                    (x - c[0]).powi(2) + (z - c[2]).powi(2) <= r2
-                });
+                let near = cameras
+                    .iter()
+                    .any(|c| (x - c[0]).powi(2) + (z - c[2]).powi(2) <= r2);
                 if !near {
                     self.walkable[index] = false;
                 }
@@ -900,11 +953,11 @@ impl FieldSupport {
     pub fn expand_to(&mut self, min_x: f32, max_x: f32, min_z: f32, max_z: f32) {
         let cell = self.cell.max(1.0e-4);
         let left = (((self.min_x - min_x) / cell).ceil()).max(0.0) as usize;
-        let right = (((max_x - (self.min_x + self.width as f32 * cell)) / cell).ceil()).max(0.0)
-            as usize;
+        let right =
+            (((max_x - (self.min_x + self.width as f32 * cell)) / cell).ceil()).max(0.0) as usize;
         let top = (((self.min_z - min_z) / cell).ceil()).max(0.0) as usize;
-        let bottom = (((max_z - (self.min_z + self.height as f32 * cell)) / cell).ceil()).max(0.0)
-            as usize;
+        let bottom =
+            (((max_z - (self.min_z + self.height as f32 * cell)) / cell).ceil()).max(0.0) as usize;
         if left + right + top + bottom == 0 {
             return;
         }
@@ -933,14 +986,7 @@ impl FieldSupport {
     /// their headroom verdict (a wall is not filled); the rectangle is a scene
     /// projection, not a second world. Used to union the seed's floor with the
     /// density support so a walker can leave the observed strip.
-    pub fn add_floor_rect(
-        &mut self,
-        min_x: f32,
-        max_x: f32,
-        min_z: f32,
-        max_z: f32,
-        floor_y: f32,
-    ) {
+    pub fn add_floor_rect(&mut self, min_x: f32, max_x: f32, min_z: f32, max_z: f32, floor_y: f32) {
         for iz in 0..self.height {
             for ix in 0..self.width {
                 let x = self.min_x + (ix as f32 + 0.5) * self.cell;
@@ -1010,11 +1056,16 @@ fn erode_walkable(walkable: &mut [bool], w: usize, h: usize, k: usize) {
         for iz in 0..h {
             for ix in 0..w {
                 let index = iz * w + ix;
-                if !solid[index] { continue; }
+                if !solid[index] {
+                    continue;
+                }
                 for (dx, dz) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
                     let nx = ix as i32 + dx;
                     let nz = iz as i32 + dz;
-                    if nx < 0 || nz < 0 || nx >= w as i32 || nz >= h as i32
+                    if nx < 0
+                        || nz < 0
+                        || nx >= w as i32
+                        || nz >= h as i32
                         || !solid[nz as usize * w + nx as usize]
                     {
                         walkable[index] = false;
@@ -1147,8 +1198,7 @@ pub fn field_support(
         let mode = if let Some((fy, _)) = floor_override {
             fy
         } else {
-            let Some((_, peak, _)) = ordered.iter().copied().find(|(_, _, c)| *c >= need)
-            else {
+            let Some((_, peak, _)) = ordered.iter().copied().find(|(_, _, c)| *c >= need) else {
                 continue;
             };
             peak as f32 / 4.0
@@ -1234,8 +1284,8 @@ pub fn field_support(
                 walkable[iz * width + ix] = ok;
             }
         }
-    let erode_k = ((0.35f32 / cell).ceil() as usize).clamp(1, 3);
-    erode_walkable(&mut walkable, width, height, erode_k);
+        let erode_k = ((0.35f32 / cell).ceil() as usize).clamp(1, 3);
+        erode_walkable(&mut walkable, width, height, erode_k);
         let walk_n = walkable.iter().filter(|w| **w).count();
         let score = walk_n as f32;
         let support = FieldSupport {
@@ -1290,14 +1340,79 @@ pub struct FieldWalk {
     pub walkable_cells: usize,
 }
 
+/// A walk-planner traversal across shifted support windows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StreamWalk {
+    pub steps: usize,
+    pub length_m: f32,
+    pub apertures: u32,
+    pub reached: bool,
+    /// World-space forward path points (start to the final goal).
+    pub path: Vec<[f32; 3]>,
+}
+
+/// Plan forward `steps` times; after each segment shift the support and the
+/// cursor by `step` along -Z. This is the walk-support rebase: the win-dow
+/// moves, the walk law does not.
+pub fn stream_walk(
+    mut support: FieldSupport,
+    start: [f32; 3],
+    steps: usize,
+    step: f32,
+) -> StreamWalk {
+    let mut out = StreamWalk {
+        steps,
+        reached: true,
+        ..StreamWalk::default()
+    };
+    if steps == 0 || step <= 0.0 {
+        return out;
+    }
+    let mut cursor = start;
+    for _ in 0..steps {
+        let goal = [cursor[0], cursor[1], cursor[2] - step];
+        let Some(walk) = field_walk(&support, cursor, goal) else {
+            out.reached = false;
+            break;
+        };
+        if !walk.reached {
+            out.reached = false;
+            break;
+        }
+        out.length_m += walk.length_m;
+        out.apertures += walk.apertures;
+        // Keep the forward half of the path; the return half is the planner's
+        // own closure, not traversal distance.
+        if let Some(last) = walk.path.last() {
+            let _ = last;
+        }
+        let mut forward = walk.path.clone();
+        let split = forward.len() / 2;
+        forward.truncate(split.max(1));
+        for point in forward {
+            out.path.push(point);
+        }
+        support.shift([0.0, 0.0, step]);
+        cursor[2] += step;
+    }
+    if let Some(last) = out.path.last().copied() {
+        out.path.push(last);
+    }
+    out
+}
+
 pub fn field_walk(support: &FieldSupport, seed: [f32; 3], goal: [f32; 3]) -> Option<FieldWalk> {
     let (w, h) = (support.width, support.height);
     if w == 0 || h == 0 {
         return None;
     }
     let nearest = |x: f32, z: f32| -> Option<usize> {
-        let sx = ((x - support.min_x) / support.cell).round().clamp(0.0, (w - 1) as f32) as i32;
-        let sz = ((z - support.min_z) / support.cell).round().clamp(0.0, (h - 1) as f32) as i32;
+        let sx = ((x - support.min_x) / support.cell)
+            .round()
+            .clamp(0.0, (w - 1) as f32) as i32;
+        let sz = ((z - support.min_z) / support.cell)
+            .round()
+            .clamp(0.0, (h - 1) as f32) as i32;
         let mut best: Option<(usize, i32)> = None;
         for r in 0..(w.max(h) as i32) {
             for dz in -r..=r {
@@ -1465,6 +1580,38 @@ pub fn field_walk(support: &FieldSupport, seed: [f32; 3], goal: [f32; 3]) -> Opt
 }
 
 #[cfg(test)]
+mod stream_walk_tests {
+    use super::*;
+
+    fn corridor() -> FieldSupport {
+        FieldSupport {
+            min_x: 0.0,
+            min_z: 0.0,
+            cell: 0.5,
+            width: 8,
+            height: 40,
+            ground: vec![Some(0.0); 8 * 40],
+            walkable: vec![true; 8 * 40],
+            blocked: vec![false; 8 * 40],
+            floor_y: 0.0,
+            down_y: 1.0,
+            spawn: [2.0, 0.0, 1.0],
+            spawn_yaw: 0.0,
+            capture: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn stream_walk_shifts_and_reaches_far_goal() {
+        let walk = stream_walk(corridor(), [2.0, 0.0, 1.0], 40, 0.5);
+        assert!(walk.reached);
+        assert_eq!(walk.steps, 40);
+        assert!(walk.length_m > 0.0);
+        assert!(walk.path.len() > 1);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1531,10 +1678,7 @@ mod tests {
             support.walkable.iter().any(|w| *w),
             "open floor cells are walkable"
         );
-        assert!(
-            !support.walkable[wall],
-            "the wall is not walkable"
-        );
+        assert!(!support.walkable[wall], "the wall is not walkable");
     }
 
     use super::*;
@@ -1945,5 +2089,51 @@ mod tests {
             0.35,
         );
         assert!(high.is_empty(), "0.50 rise must fail: {high:?}");
+    }
+}
+
+#[cfg(test)]
+mod support_stream_tests {
+    use super::*;
+
+    fn tiny() -> FieldSupport {
+        FieldSupport {
+            min_x: 0.0,
+            min_z: 0.0,
+            cell: 1.0,
+            width: 2,
+            height: 2,
+            ground: vec![Some(0.0); 4],
+            walkable: vec![true; 4],
+            blocked: vec![false; 4],
+            floor_y: 0.0,
+            down_y: 1.0,
+            spawn: [0.5, 0.0, 0.5],
+            spawn_yaw: 0.0,
+            capture: vec![([0.5, 0.0, 0.5], 0.0, 0.0)],
+        }
+    }
+
+    #[test]
+    fn shift_moves_grid_and_grounded_points() {
+        let mut support = tiny();
+        support.shift([2.0, 1.0, 3.0]);
+        assert_eq!(
+            (support.min_x, support.min_z, support.floor_y),
+            (2.0, 3.0, 1.0)
+        );
+        assert!(support.walkable_at(2.5, 3.5));
+        assert_eq!(support.ground[0], Some(1.0));
+        assert_eq!(support.spawn, [2.5, 1.0, 3.5]);
+    }
+
+    #[test]
+    fn tiled_support_repeats_the_module() {
+        let support = tiny();
+        let tiled = support.tiled(3, [0.0, 0.0, 2.0]);
+        assert_eq!(tiled.height, support.height + 2 * 2);
+        assert!(tiled.walkable_at(0.5, 0.5));
+        assert!(tiled.walkable_at(0.5, 2.5));
+        assert!(tiled.walkable_at(0.5, 4.5));
     }
 }

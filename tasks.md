@@ -601,9 +601,13 @@ pop.
   MAE **3.3025377**; no-rebase control **3.3025377** — bit identical. The
   floating-origin rebase adds zero error; Rheo's perceived pops were 6 fps
   sampling / pose path.
-- [ ] **Walk-support rebase.** The 220 m path is pose-driven; `FieldSupport`
-  is built once for the walk planner. A `FieldSupport::shift` + interactive
-  window rebase is the remaining player gate.
+- [x] **Walk-support rebase law.** `FieldSupport::shift` and `tiled`, plus
+  `stream_walk`: plan a segment, shift the support and cursor by 8 m, repeat.
+  Measured **30 steps × 8 m = 240 m forward, 570 m planner path, 120
+  apertures, reached true**. Unit tests cover shift/tile and a 40-step
+  corridor.
+- [ ] **Interactive window support shift.** The planner rebase is landed; the
+  GUI actor loop still needs the same support/camera shift at the boundary.
 - [ ] **Infinite walk.** Three axes, > 200 m, memory capped, walk planner
   reached; no fall/void; apertures preserved.
 - [ ] **Cut.** 720p, 24 fps, source → free-roam → infinite extension, AV1/AAC,

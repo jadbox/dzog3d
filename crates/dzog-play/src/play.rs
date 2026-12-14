@@ -9188,6 +9188,27 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 }
                 support.floor_y = floor_y;
                 support.down_y = down_y;
+                if let Ok(value) = std::env::var("RHEO_WALK_TILE")
+                    && let Ok(count) = value.parse::<usize>()
+                    && count > 1
+                {
+                    let step = std::env::var("RHEO_WALK_STEP")
+                        .ok()
+                        .and_then(|value| {
+                            let parts: Vec<f32> = value
+                                .split(',')
+                                .filter_map(|part| part.trim().parse().ok())
+                                .collect();
+                            (parts.len() == 3).then(|| [parts[0], parts[1], parts[2]])
+                        })
+                        .unwrap_or([0.0, 0.0, support.cell * 32.0]);
+                    let before = support.height;
+                    support = support.tiled(count, step);
+                    eprintln!(
+                        "walk support tiled: {count} windows, {before} -> {} cells deep, step {:?}",
+                        support.height, step
+                    );
+                }
                 if eye <= 0.0 {
                     let mut ys: Vec<f32> =
                         observed_views.iter().map(|v| v.position[1]).collect();
@@ -9245,6 +9266,25 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                     }
                 });
                 let walk_goal = goal_override.unwrap_or(walk_goal);
+                if let Ok(value) = std::env::var("RHEO_WALK_STREAM")
+                    && let Ok(steps) = value.parse::<usize>()
+                    && steps > 0
+                {
+                    let step = std::env::var("RHEO_WALK_STREAM_STEP")
+                        .ok()
+                        .and_then(|value| value.parse::<f32>().ok())
+                        .unwrap_or(8.0);
+                    let stream = crate::nav::stream_walk(support.clone(), walk_start, steps, step);
+                    eprintln!(
+                        "walk stream: {} steps x {:.2} m = {:.1} m forward, planner {:.1} m, apertures {}, reached {}",
+                        stream.steps,
+                        step,
+                        stream.steps as f32 * step,
+                        stream.length_m,
+                        stream.apertures,
+                        stream.reached
+                    );
+                }
                 match crate::nav::field_walk(&support, walk_start, walk_goal) {
                     Some(walk) => {
                         let n = walk.path.len();
