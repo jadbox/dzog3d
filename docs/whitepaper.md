@@ -5320,10 +5320,16 @@ fixture's zero UVs were also fixed, but they were not the hang. Filling the pool
 (`probe 4`; water `normal.w -2`, `medium 1.0`, `pattern 5`) makes the
 **synthetic water appearance** hang; the glass marker is not the cause (`p2 -1`
 still hangs). UVs, micro-form, material slot and options are ruled out. The safe
-default keeps the table empty; the opaque fixture renders **404.8 ms first /
-1.1 ms steady**. The next step is a 2-triangle LevelAdapter vs FieldComplex
-observed-triangle comparison for the synthetic appearance, or a separate
-transparent pass; the caustic is hidden until then.
+default keeps the table empty; the opaque fixture renders **381.9 ms first /
+1.0 ms steady**. The 2-triangle comparison found the path: with the pool
+populated and the pattern-5 water, the FieldComplex water
+(`from_scene_sections`/`new_with_lod_window_and_support` + `apply_synthetic`)
+is `p0 1 / p2 -2 / normal -4 / medium 1.0 / pattern 5` and works; the direct
+`LevelAdapter::new` water (`p0 1 / p2 -2 / normal -3 / medium 1.0 / pattern
+5`) hangs. UVs, corner normals, page and lightmap fields match; the difference
+is the constructor/page-GI-support/apply_synthetic path. The next step is to
+route the Q2 shore through the FieldComplex scene path or replicate that
+constructor; the caustic is hidden until then.
 
 **Remove the image insert; source + inferred cut (2026-12-13).** The 1136 A/B
 image card at 2 s and the 12 s moving observed-field segment were the artifact

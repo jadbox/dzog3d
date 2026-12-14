@@ -5,9 +5,9 @@
 //! T3.33 controlled water boundary: a refractive surface over a floor,
 //! rendered through the same observed-level renderer.
 
-use rheo_dzog_render::level::LevelAdapter;
+use rheo_dzog_render::level::{FieldComplex, LevelAdapter};
 use rheo_dzog_render::q2::{LevelLeaf, LevelMaterial, LevelTriangle, Q2Level};
-use rheo_dzog_render::room::{RoomCamera, RoomLight, RoomOptions, RoomRenderer, RoomScene, Sky};
+use rheo_dzog_render::room::{Panel, RoomCamera, RoomLight, RoomOptions, RoomRenderer, RoomScene, Sky};
 
 const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 720;
@@ -49,6 +49,10 @@ fn main() -> Result<(), String> {
                 slot,
                 observed.synthetic.get(slot).map_or(-1.0, |m| m.transmission),
                 observed.synthetic.get(slot).map_or(-1, |m| m.kind as i32)
+            );
+            eprintln!(
+                "probe level water geom: uv0 {:?} corner0 {:?} lm {:?} p2/page {:?}",
+                t.uv0, t.corner_normals[0], t.p2, t.normal
             );
         } else {
             eprintln!("probe: no water triangle p0>0.5");
@@ -109,6 +113,57 @@ fn main() -> Result<(), String> {
         terrain: None,
         page_snapshot: None,
     };
+    if std::env::var_os("RHEO_GLASS_DEBUG").is_some() {
+        let water_mat = material("water", true).section();
+        let bed_mat = material("bed", false).section();
+        let mut field_scene = scene.clone();
+        field_scene.observed = None;
+        field_scene.panels = vec![
+            Panel {
+                min: [4.5, -1.75, -36.8],
+                max: [14.8, -1.73, -22.4],
+                material: water_mat,
+                sample: None,
+            },
+            Panel {
+                min: [4.5, -3.0, -36.8],
+                max: [14.8, -3.0, -22.4],
+                material: bed_mat,
+                sample: None,
+            },
+        ];
+        field_scene.room_min = [-4.0, -3.0, -36.8];
+        field_scene.room_max = [16.0, 0.2, -22.4];
+        if let Ok(mut complex) =
+            FieldComplex::from_scene_sections(&field_scene, 16.0, 24, [16, 16, 16])
+        {
+            complex.update(camera, forward, 64.0);
+            complex.flush();
+            let frame = complex.prepare(camera);
+            let obs = complex.observed_geometry_pages(&frame);
+            eprintln!(
+                "probe field: tris {} synthetic {}",
+                obs.triangles.len(),
+                obs.synthetic.len()
+            );
+            if let Some(t) = obs.triangles.iter().find(|t| t.p0[3] > 0.5) {
+                let slot = (-t.normal[3] - 2.0) as usize;
+                eprintln!(
+                    "probe field water: p0 {:.2} p2 {:.3} nw {:.2} slot {} medium {:.2} kind {} uv0 {:?} corner0 {:?}",
+                    t.p0[3],
+                    t.p2[3],
+                    t.normal[3],
+                    slot,
+                    obs.synthetic.get(slot).map_or(-1.0, |m| m.transmission),
+                    obs.synthetic.get(slot).map_or(-1, |m| m.kind as i32),
+                    t.uv0,
+                    t.corner_normals[0]
+                );
+            }
+        } else {
+            eprintln!("probe field: FieldComplex build failed");
+        }
+    }
     let t1 = std::time::Instant::now();
     let (device, queue) = headless_device()?;
     eprintln!("device {:?}", t1.elapsed());
@@ -201,6 +256,12 @@ fn fixture_level() -> Q2Level {
     };
     quad([4.5,-1.73,-36.8],[14.8,-1.73,-36.8],[14.8,-1.73,-22.4],[4.5,-1.73,-22.4], water, [0.0,1.0,0.0], &mut triangles);
     quad([4.5,-1.75,-36.8],[14.8,-1.75,-36.8],[14.8,-1.75,-22.4],[4.5,-1.75,-22.4], water, [0.0,-1.0,0.0], &mut triangles);
+    // Close the water volume: the FieldComplex panel water is a box, and the
+    // open top/bottom slab is the remaining difference in the comparison.
+    quad([4.5,-1.73,-36.8],[4.5,-1.75,-36.8],[4.5,-1.75,-22.4],[4.5,-1.73,-22.4], water, [-1.0,0.0,0.0], &mut triangles);
+    quad([14.8,-1.73,-36.8],[14.8,-1.75,-36.8],[14.8,-1.75,-22.4],[14.8,-1.73,-22.4], water, [1.0,0.0,0.0], &mut triangles);
+    quad([4.5,-1.73,-36.8],[14.8,-1.73,-36.8],[14.8,-1.75,-36.8],[4.5,-1.75,-36.8], water, [0.0,0.0,-1.0], &mut triangles);
+    quad([4.5,-1.73,-22.4],[14.8,-1.73,-22.4],[14.8,-1.75,-22.4],[4.5,-1.75,-22.4], water, [0.0,0.0,1.0], &mut triangles);
     quad([4.5,-3.0,-36.8],[14.8,-3.0,-36.8],[14.8,-3.0,-22.4],[4.5,-3.0,-22.4], bed, [0.0,1.0,0.0], &mut triangles);
     quad([14.8,-3.0,-36.8],[14.8,0.2,-36.8],[14.8,0.2,-22.4],[14.8,-3.0,-22.4], bank, [-1.0,0.0,0.0], &mut triangles);
     quad([14.8,0.2,-36.8],[16.0,0.2,-36.8],[16.0,0.2,-22.4],[14.8,0.2,-22.4], bank, [0.0,1.0,0.0], &mut triangles);

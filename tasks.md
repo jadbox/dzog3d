@@ -714,11 +714,18 @@ Gate: the lake is a boundary with refraction/caustics, not an opaque plane.
   `normal.w -2`, `medium 1.0`, `pattern 5`) makes the **synthetic water
   appearance** hang; the glass marker is not the cause (`p2 -1` still hangs).
   UVs, micro-form, material slot and options are ruled out.
-- [ ] **Q2 synthetic appearance hang.** The safe default keeps the pool table
-  empty; the opaque fixture renders **404.8 ms first / 1.1 ms steady**. Next:
-  a 2-triangle `LevelAdapter` vs `FieldComplex` observed-triangle comparison
-  for the synthetic appearance, or a separate transparent pass. Caustic
-  hidden until the appearance/transparency lands.
+- [x] **2-tri LevelAdapter vs FieldComplex comparison.** With the pool
+  populated and the pattern-5 water: the Field water
+  (`from_scene_sections`/`new_with_lod_window_and_support` + `apply_synthetic`)
+  is `p0 1 / p2 -2 / normal -4 / medium 1.0 / pattern 5` and works; the direct
+  `LevelAdapter::new` water (`p0 1 / p2 -2 / normal -3 / medium 1.0 / pattern
+  5`) hangs. UVs, corner normals, page and lightmap fields match; the
+  difference is the adapter **constructor/page-GI-support/apply_synthetic
+  path**, not the water triangle.
+- [ ] **Q2 transparent water.** Route the Q2 shore through
+  `FieldComplex::from_scene_sections` (water/bed panels) or replicate the
+  `new_with_lod_window_and_support` + `apply_synthetic` path. Safe default
+  opaque **381.9 ms first / 1.0 ms steady**. Caustic hidden until then.
 - [x] **Film lake.** Grazing terrace-lake clip
   (`out/1150_lake_boundary.mp4`, 4 s, 720p AV1/AAC). Rheo: the water reads as
   water (pavilion reflections, ripple normals, grazing Fresnel), **no pale
