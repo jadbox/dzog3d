@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use rheo_dzog_render::pavilion::{pavilion_family_seeded, pavilion_room, HeatSeed, PavilionParams};
+use rheo_dzog_render::pavilion::{HeatSeed, PavilionParams, pavilion_family_seeded, pavilion_room};
 use serde_json::json;
 
 fn main() -> Result<(), String> {
@@ -127,12 +127,18 @@ fn main() -> Result<(), String> {
     eprintln!(
         "contact hedge heat {contact_heat:.3}, p-sets {contact_p_set_count} (learned {learned_heat:.3})"
     );
-    let params = PavilionParams::fitted()
+    let mut params = PavilionParams::fitted()
         .shifted_y(0.035)
         .extended(courts)
         .with_water(-1.0)
-        .with_terrace_bay()
-        .detailed(!residual)
+        .detailed(!residual);
+    // The bay is the terminal terrace; long seeded extensions drop it so the
+    // pack stays inside the 192-cell window (the generator law is the repeat,
+    // the pack is a window on it).
+    if std::env::var("PAVILION_BAY").map_or(true, |v| v != "0") {
+        params = params.with_terrace_bay();
+    }
+    let params = params
         .with_contact_hedge(contact_heat)
         .with_contact_p_sets(contact_p_sets, contact_p_set_count);
     let mut seeds = load_seeds("out/pavilion_growth_seeds.json", false);

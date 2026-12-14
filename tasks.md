@@ -367,6 +367,12 @@ film frame (Thoreau sign, heavy logs, bench, path), not a reconstruction.
 - [x] **Recursive bare trees.** `push_bare_tree` (depth 3, breadth 2, golden-angle
   azimuth) replaces hand branches in the bay; scene 676/1015/397 under the
   1024 capsule cap.
+- [x] **Seeded infinite extension (window demo).** `PAVILION_BAY=0` + courts=3
+  generates 754/937/415, dims 178, walk **85.5 m / 8,599 walkable / 19 apertures,
+  reached**, audit PASS. The generator law is the repeat (motor posts, phase,
+  materials); the 192-cell pack is a 48 m window on it. Tour visuals break at
+  the first generated court (Rheo: smear/clipping frame 2) — streaming the
+  window + appearance handoff is the next renderer step, not more courts.
 - [ ] Rheo image/video intermittent (mmproj 500s recur); last reads recorded.
 
 ## Standing gates
