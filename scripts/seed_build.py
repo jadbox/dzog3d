@@ -520,6 +520,11 @@ def build(profile_path: Path, out: Path, skip_pages=False, skip_exposure=False) 
     _digest_file(_rd, primitives)
     if dense_path is not None:
         _digest_file(_rd, dense_path)
+    # The observed appearance, observer overlay and sun/lamp inference are
+    # functions of the frame bytes too. Without this digest a masked capture
+    # silently reused an unmasked OBSV section (measured: HUD/weapon returned
+    # from the theme cache after the frames were cleaned).
+    _rd.update(tree_digest(frames).encode())
     _rd.update(str(actor_args).encode())
     raw_cache = Path("/tmp/opencode/theme_cache") / ("fromev_" + _rd.hexdigest() + ".rheob")
     if raw_cache.exists():

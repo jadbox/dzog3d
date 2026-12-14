@@ -11,6 +11,7 @@
 
 pub mod flow;
 pub mod holo;
+pub mod observer;
 
 use std::path::{Path, PathBuf};
 

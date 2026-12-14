@@ -158,17 +158,35 @@ static walls.
   and actor are isolated in the source. Registration/depth re-enfold on this
   source is the next G0 task; the prior 96-view `q2_density` seed is from
   `q2_panel` and is a cross-check, not the selected source.
-- [ ] **Observer mask (HUD / weapon / crosshair).** Automatically mask
-  screen-locked UI and first-person viewmodel from the enfolder's depth/colour
-  p-sets so the observer's body never bakes into the world.
+- [x] **Observer mask (HUD / weapon / crosshair).** Rust stage
+  `rheo ingest observer-mask --frames <dir> --depth <dir> --out <dir>
+  [--apply-depth] [--apply-frames]` (and the same law inside `dzog-gen`):
+  screen-stable HUD / crosshair plus the compact depth-foreground viewmodel
+  component touching the bottom edge. On `sources/q2_capture_0_20.mp4`,
+  20 frames at 30 fps / 1280x720: **10.03 % mean observer coverage**
+  (frame 1 7.63 %, frame 17 8.74 %), masks saved in
+  `/mnt/storage/opencode/q2_start_video/observer_masks`; HUD/crosshair/weapon
+  overlays were reviewed against the source with Rheo. The depth-foreground
+  law is game-agnostic (quadratic inverse-depth background + compact
+  bottom component), not a Q2 colour rule. Unit tests in
+  `crates/rheo-track/src/observer.rs` pass 3/3.
 - [ ] **Temporal actor separation.** Separate moving entities (hostile enemy in
   the courtyard) and animating level assets (flashing vents/torches) from
   static world planes by temporal motion/attachment — carried as provenance-
-  labelled actor/process tracks, not static geometry.
-- [ ] **Enfold clean Q2 `ImplicateSeed` ($\mathcal{S}_{\text{Q2}}$).** Run
-  `rheo seed enfold` on the masked Q2 bundle; verify envelope $\ge 0.99$,
-  contact-sign $\ge 0.95$, size $\le 6$ MB, and non-trivial coarse repeat
-  motors at $\ell = 2, 3$.
+  labelled actor/process tracks, not static geometry. **Measured blocker:**
+  the live enemy is visible in start frames 1–10; `rheo evaluate entities`
+  at 640x360 / 960x540 / 1280x720 did not isolate it (candidates were
+  weapon/hud/wall fragments, or the observer mask covered 64–95 % of the
+  frame). The enemy is still present in the provisional seed and in the
+  start render.
+- [x] **Q2 start seed from observer-masked frames (provisional).**
+  `dzog-gen` masked depth before the certified metric chain and masked frames
+  before seed assembly. 20/20 views certified; **32,027 atoms, 192 motors,
+  19 materials, 2.5 MB**; holdout audit: **envelope 0.9985 PASS, contact-sign
+  1.0000 PASS, plane RMS 0.0741 m** (enfold plane RMS 0.082 m). The seed is
+  observer-clean; it is **not** yet actor-clean, so the "clean Q2 seed" gate
+  remains open until the enemy is separated. Stored evidence:
+  `/mnt/storage/opencode/q2_start_video/{q2_start.lvl,q2_start.seed,observer_masks,evidence.json,evidence_native.json}`.
 
 ### G1 — Exact Observed Start (Start-Frame Fidelity Gate)
 
@@ -188,6 +206,22 @@ floating-shard look.
 - [ ] **Start-frame numeric & visual gate.** Render the Q2 start pose at 720p;
   measure start-frame MAE / SSIM against the masked source frame; inspect with
   Rheo MCP (`inspect_media`) and record in `../rheo-lde/feedback.md`.
+  **Provisional measurement (not a pass):** the observer-masked native Q2
+  bundle renders the source start pose (`q2_poses_rust.json[0]`) at 1280x720
+  with **MAE 9.91 over unmasked world pixels / 10.86 all pixels** against the
+  observer-masked source. The field shows the corridor → doorway → courtyard
+  composition and orange wall lights, but Rheo still reports **black observer
+  holes, doorway shards, floor speckle and the live enemy** — the gate is not
+  met. Per-pose world MAE across the 20-view window is 9.0–12.5 for poses
+  1–15, then 17.6/43.2/39.1/35.0 for poses 16–20 (weapon-mask holes grow as
+  the viewmodel fills the frame); the 20-frame window is therefore only a
+  start-view scaffold, not yet a coherent walk volume. **Observer-alpha
+  experiment:** carrying alpha=0 on masked OBSV pixels and skipping those
+  views in `witness_color` removes the black observer hole (masked-region
+  dark fraction 0.594 → 0.001), but the fallback is a large bright
+  inferred shard (masked-region mean 22 → 119); zero-void is still open.
+  World-plane MAE rises 9.91 → 12.68 in this variant. Keep the alpha law;
+  fix the inferred fallback next.
 - [ ] **Free-look & local walk gate.** Free-look $\pm 45^\circ$ and walk 10 m
   from the corridor through the doorway into the courtyard; zero tearing, zero
   void, collision on the one per-cell ground support.

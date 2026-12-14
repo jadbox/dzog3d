@@ -160,6 +160,11 @@ fn real_main() -> Result<(), String> {
             ],
             &repo,
         )?;
+        // The observer's own face is not world evidence. Masking the measured
+        // depth before the metric chain also keeps the held viewmodel out of
+        // the translation baselines; the frames stay raw for the matcher and
+        // are masked only after the evidence is certified.
+        let observer = observer_stage(&work)?;
         let chain = std::env::current_exe()
             .map_err(|e| e.to_string())?
             .parent()
@@ -191,6 +196,7 @@ fn real_main() -> Result<(), String> {
                  overlap, or take a contiguous span."
             ));
         }
+        apply_observer_frames(&work, observer.as_ref())?;
         eprintln!(
             "dzog-gen: native front-end ({:.1}s)",
             stage.elapsed().as_secs_f64()
@@ -473,6 +479,108 @@ fn real_main() -> Result<(), String> {
         out.display(),
         video.display()
     );
+    Ok(())
+}
+
+fn list_frames(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map_err(|error| format!("{}: {error}", dir.display()))?
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| {
+            path.extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| matches!(ext, "png" | "jpg" | "jpeg"))
+        })
+        .collect();
+    paths.sort();
+    Ok(paths)
+}
+
+fn observer_stage(
+    work: &Path,
+) -> Result<Option<rheo_track::observer::ObserverMasks>, String> {
+    if std::env::var_os("DZOG_NO_OBSERVER_MASK").is_some() {
+        return Ok(None);
+    }
+    let frames_dir = work.join("frames");
+    let frames = list_frames(&frames_dir)?;
+    if frames.len() < 3 {
+        return Ok(None);
+    }
+    let mut images = Vec::with_capacity(frames.len());
+    let mut fields = Vec::with_capacity(frames.len());
+    for path in &frames {
+        images.push(
+            image::open(path)
+                .map_err(|error| format!("{}: {error}", path.display()))?
+                .to_rgb8(),
+        );
+        let stem = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .ok_or("observer stage: frame has no stem")?;
+        let depth_path = work.join("dp2_depth").join(format!("{stem}.npy"));
+        fields.push(if depth_path.exists() {
+            Some(
+                rheo_track::observer::read_depth_npy(&depth_path)
+                    .map_err(|error| format!("{}: {error}", depth_path.display()))?,
+            )
+        } else {
+            None
+        });
+    }
+    let Some(masks) = rheo_track::observer::observer_masks(&images, &fields) else {
+        return Ok(None);
+    };
+    let out = work.join("observer_masks");
+    std::fs::create_dir_all(&out).map_err(|error| error.to_string())?;
+    for (path, mask) in frames.iter().zip(&masks.frames) {
+        let name = path
+            .file_name()
+            .ok_or("observer stage: frame has no name")?
+            .to_string_lossy()
+            .to_string();
+        rheo_track::observer::write_mask_png(
+            &out.join(format!("{name}.png")),
+            mask,
+            masks.width,
+            masks.height,
+        )?;
+        let stem = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .ok_or("observer stage: frame has no stem")?;
+        let depth_path = work.join("dp2_depth").join(format!("{stem}.npy"));
+        if depth_path.exists() {
+            rheo_track::observer::zero_masked_depth(
+                &depth_path,
+                mask,
+                masks.width,
+                masks.height,
+            )?;
+        }
+    }
+    eprintln!(
+        "dzog-gen: observer mask {:.2}% of pixels (viewmodel depth foreground + screen-stable UI)",
+        masks.coverage() * 100.0
+    );
+    Ok(Some(masks))
+}
+
+fn apply_observer_frames(
+    work: &Path,
+    masks: Option<&rheo_track::observer::ObserverMasks>,
+) -> Result<(), String> {
+    let Some(masks) = masks else {
+        return Ok(());
+    };
+    let frames = list_frames(&work.join("frames"))?;
+    if frames.len() != masks.frames.len() {
+        return Err("observer stage: frame count changed before masking".into());
+    }
+    for (path, mask) in frames.iter().zip(&masks.frames) {
+        rheo_track::observer::mask_frame_file(path, mask, masks.width, masks.height)?;
+    }
     Ok(())
 }
 

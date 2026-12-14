@@ -243,3 +243,47 @@ infinite 3D `HolonComplex` iteratively in **depth** and **breadth** inside a
 - **G4 — Generalization & Showcase Cut:** zero-branch run on `film-run.mp4`,
   720p AV1/AAC showcase cut (`out/<idx>_q2_infinite_world.mp4`) for P5 human
   review.
+
+---
+
+## Measured progress (2026-12-14, after the native start-window build)
+
+The first real projection of the Q2 capture is now measured, and it is a
+**partial** result. Keep it.
+
+- **Source window.** `sources/q2_capture_0_20.mp4`, 0.0–0.6667 s at 30 fps,
+  1280x720: 20 frames (a certified 20/20 motor component; cycle p90 1.42°).
+  The later 9–20 s tail is nearly static dark interior and is not part of the
+  observed start scaffold.
+- **Observer separation.** The Rust stage (`rheo-track::observer` plus
+  `rheo ingest observer-mask`) masks the screen-stable HUD/crosshair and the
+  compact depth-foreground viewmodel that touches the bottom edge. Start-window
+  coverage: **10.03 % mean**, frame 1 7.63 %, frame 17 8.74 %. Masked depth is
+  zeroed before the metric chain; masked frames are blacked before seed
+  assembly. The law is generic (inverse-depth background + bottom component),
+  not a Q2 colour or shape branch.
+- **Provisional seed.** 20/20 certified views → **32,027 atoms, 192 motors,
+  19 materials, 2.5 MB**; holdout **envelope 0.9985 PASS**, **contact-sign
+  1.0000 PASS**, plane RMS **0.0741 m**. The seed is observer-clean but
+  **actor-dirty**: the live courtyard enemy (visible in early frames) is still
+  present.
+- **Start render.** 1280x720 at the source pose, `RHEO_FIELD_AT_OBSERVED=1`
+  (no identity blit): **MAE 9.91 over unmasked world pixels / 10.86 all**.
+  The corridor, doorway, courtyard and orange wall lights are legible.
+  Remaining negative evidence: black observer holes where the mask removed
+  the viewmodel/HUD, doorway edge shards and floor speckle, and the enemy.
+  Rheo review refuses a pass. Poses 16–20 are worse (world MAE 35–43) because
+  the viewmodel mask removes a large part of the frame.
+- **What this proves.** Video-only Q2 registration, observer masking and the
+  enfoleder's envelope/contact laws work on the source. It does **not** prove
+  the exact-start gate, actor separation, free-roam or infinity.
+- **Observer-alpha fill.** Masked frames keep their RGB but carry alpha 0;
+  `witness_color` skips alpha-0 views and lets another measured view or the
+  labelled fallback speak. The black hole disappears (dark fraction 0.594 →
+  0.001), but the current fallback is a large bright shard (masked-region
+  mean 22 → 119) and world MAE rises 9.91 → 12.68. The alpha law is kept;
+  the inferred fallback is the open renderer problem.
+- **Next falsifier.** Actor separation by temporal residual, then fill the
+  observer holes from other views as labelled inference (not as observed
+  pixels), then re-render the start and measure the same MAE with zero black
+  void. Only after that does the 8 m window seam matter.

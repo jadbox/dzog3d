@@ -532,7 +532,12 @@ fn witness_color(p: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
         in_frame = true;
         let uv01 = vec2<f32>(u / src.x, v / src.y);
         let cc = vec2<i32>(uv01 * vec2<f32>(960.0, 540.0));
-        let col = textureLoad(wit_color, cc, layer, 0).rgb;
+        let texel = textureLoad(wit_color, cc, layer, 0);
+        // Alpha 0 is the observer's own face (viewmodel, HUD, crosshair):
+        // it is not an observed world colour. Skip the view and let another
+        // measured view speak, or the labelled inference fallback.
+        if (texel.a < 0.5) { continue; }
+        let col = texel.rgb;
         if (!have_nearest) {
             nearest_col = col;
             have_nearest = true;

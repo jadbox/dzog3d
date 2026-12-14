@@ -3852,14 +3852,131 @@ fn ingest_panel(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn ingest_observer_mask(args: &[String]) -> Result<(), String> {
+    let mut frames = None;
+    let mut depth = None;
+    let mut out = None;
+    let mut apply_depth = false;
+    let mut apply_frames = false;
+    let mut index = 0;
+    while index < args.len() {
+        match (args[index].as_str(), args.get(index + 1).cloned()) {
+            ("--frames", Some(v)) => frames = Some(PathBuf::from(v)),
+            ("--depth", Some(v)) => depth = Some(PathBuf::from(v)),
+            ("--out", Some(v)) => out = Some(PathBuf::from(v)),
+            ("--apply-depth", _) => {
+                apply_depth = true;
+                index += 1;
+                continue;
+            }
+            ("--apply-frames", _) => {
+                apply_frames = true;
+                index += 1;
+                continue;
+            }
+            (key, _) => return Err(format!("unknown observer-mask option {key}")),
+        }
+        index += 2;
+    }
+    let frames = frames.ok_or("observer-mask needs --frames")?;
+    let out = out.ok_or("observer-mask needs --out")?;
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(&frames)
+        .map_err(|e| format!("{}: {e}", frames.display()))?
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| {
+            path.extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| matches!(ext, "png" | "jpg" | "jpeg"))
+        })
+        .collect();
+    paths.sort();
+    if paths.len() < 3 {
+        return Err("observer-mask: need at least three frames".into());
+    }
+    let mut images = Vec::with_capacity(paths.len());
+    for path in &paths {
+        images.push(
+            image::open(path)
+                .map_err(|error| format!("{}: {error}", path.display()))?
+                .to_rgb8(),
+        );
+    }
+    let mut fields: Vec<Option<rheo_track::observer::DepthField>> = Vec::with_capacity(paths.len());
+    for path in &paths {
+        fields.push(match depth.as_ref() {
+            Some(dir) => {
+                let stem = path
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .ok_or("observer-mask: frame has no stem")?;
+                let depth_path = dir.join(format!("{stem}.npy"));
+                if depth_path.exists() {
+                    Some(
+                        rheo_track::observer::read_depth_npy(&depth_path)
+                            .map_err(|error| format!("{}: {error}", depth_path.display()))?,
+                    )
+                } else {
+                    None
+                }
+            }
+            None => None,
+        });
+    }
+    let masks = rheo_track::observer::observer_masks(&images, &fields)
+        .ok_or("observer-mask: frames have inconsistent dimensions")?;
+    std::fs::create_dir_all(&out).map_err(|error| error.to_string())?;
+    let mut written = 0usize;
+    for (path, mask) in paths.iter().zip(&masks.frames) {
+        let name = path
+            .file_name()
+            .ok_or("observer-mask: frame has no name")?
+            .to_string_lossy()
+            .to_string();
+        let target = out.join(format!("{name}.png"));
+        rheo_track::observer::write_mask_png(&target, mask, masks.width, masks.height)?;
+        if apply_frames {
+            rheo_track::observer::mask_frame_file(path, mask, masks.width, masks.height)?;
+        }
+        if apply_depth {
+            if let Some(dir) = depth.as_ref() {
+                let stem = path
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .ok_or("observer-mask: frame has no stem")?;
+                let depth_path = dir.join(format!("{stem}.npy"));
+                if depth_path.exists() {
+                    rheo_track::observer::zero_masked_depth(
+                        &depth_path,
+                        mask,
+                        masks.width,
+                        masks.height,
+                    )?;
+                }
+            }
+        }
+        written += 1;
+    }
+    println!(
+        "observer-mask: {written} masks -> {} ({}x{}, {:.2}% observer, depth {})",
+        out.display(),
+        masks.width,
+        masks.height,
+        masks.coverage() * 100.0,
+        if depth.is_some() { "included" } else { "none" }
+    );
+    Ok(())
+}
+
 fn ingest_hud_mask(args: &[String]) -> Result<(), String> {
     let mut frames = None;
     let mut out = None;
+    let mut mode = String::from("screen");
     let mut index = 0;
     while index < args.len() {
         match (args[index].as_str(), args.get(index + 1).cloned()) {
             ("--frames", Some(v)) => frames = Some(PathBuf::from(v)),
             ("--out", Some(v)) => out = Some(PathBuf::from(v)),
+            ("--mode", Some(v)) => mode = v,
             (key, _) => return Err(format!("unknown hud-mask option {key}")),
         }
         index += 2;
@@ -3884,8 +4001,53 @@ fn ingest_hud_mask(args: &[String]) -> Result<(), String> {
                 .to_rgb8(),
         );
     }
-    let (mask, w, h) = rheo_track::holo::screen_locked_mask(&images)
-        .ok_or("hud-mask: need at least 3 same-size frames")?;
+    let (mask, w, h) = match mode.as_str() {
+        "viewmodel" => {
+            let mask = rheo_track::holo::viewmodel_mask(&images)
+                .ok_or("hud-mask: viewmodel needs at least 3 same-size frames")?;
+            (mask, images[0].width() as usize, images[0].height() as usize)
+        }
+        "stability" => {
+            let mask = rheo_track::holo::observer_stability_mask(&images)
+                .ok_or("hud-mask: stability needs at least 3 same-size frames")?;
+            (mask, images[0].width() as usize, images[0].height() as usize)
+        }
+        "flow" => {
+            let blocks = rheo_track::holo::viewmodel_flow_mask(&images)
+                .ok_or("hud-mask: flow needs at least 3 same-size frames")?;
+            let w = images[0].width() as usize;
+            let h = images[0].height() as usize;
+            let block = 12usize;
+            let stride = 16usize;
+            let cols = (w - block) / stride + 1;
+            let rows = (h - block) / stride + 1;
+            let mut mask = if blocks.len() == w * h {
+                blocks
+            } else {
+                let mut mask = vec![false; w * h];
+                if blocks.len() == cols * rows {
+                    for row in 0..rows {
+                        for col in 0..cols {
+                            if blocks[row * cols + col] {
+                                for y in 0..block {
+                                    for x in 0..block {
+                                        let px = col * stride + x;
+                                        let py = row * stride + y;
+                                        mask[py * w + px] = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                mask
+            };
+            mask.truncate(w * h);
+            (mask, w, h)
+        }
+        _ => rheo_track::holo::screen_locked_mask(&images)
+            .ok_or("hud-mask: need at least 3 same-size frames")?,
+    };
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
     let locked = mask.iter().filter(|&&m| m).count() as f32 / (w * h) as f32;
     let pixels: Vec<u8> = mask
@@ -3906,11 +4068,12 @@ fn ingest_hud_mask(args: &[String]) -> Result<(), String> {
         written += 1;
     }
     println!(
-        "hud-mask: {written} masks -> {} ({}x{}, {:.1}% screen-locked)",
+        "hud-mask: {written} masks -> {} ({}x{}, {:.1}% masked, mode {})",
         out.display(),
         w,
         h,
-        locked * 100.0
+        locked * 100.0,
+        mode
     );
     Ok(())
 }
@@ -3918,9 +4081,10 @@ fn ingest_hud_mask(args: &[String]) -> Result<(), String> {
 fn ingest(args: &[String]) -> Result<(), String> {
     match args {
         [verb, rest @ ..] if verb == "hud-mask" => ingest_hud_mask(rest),
+        [verb, rest @ ..] if verb == "observer-mask" => ingest_observer_mask(rest),
         [verb, rest @ ..] if verb == "panel" => ingest_panel(rest),
         [verb, rest @ ..] if verb == "report" => ingest_report(rest),
-        _ => Err("usage: rheo ingest panel --frames <dir> --out <json> [--tiles CxR] | rheo ingest hud-mask --frames <dir> --out <dir>".into()),
+        _ => Err("usage: rheo ingest panel --frames <dir> --out <json> [--tiles CxR] | rheo ingest hud-mask --frames <dir> --out <dir> | rheo ingest observer-mask --frames <dir> [--depth <dir>] --out <dir> [--apply-depth] [--apply-frames]".into()),
     }
 }
 

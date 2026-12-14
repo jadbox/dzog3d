@@ -30,6 +30,7 @@ rheo-algebra.workspace = true
 rheo-evidence = { path = "../rheo-evidence" }
 rheo-geometry = { path = "../rheo-geometry" }
 rheo-relations = { path = "../rheo-relations" }
+rheo-track = { path = "../rheo-track" }
 serde.workspace = true
 ab_glyph = "0.2"
 serde_json.workspace = true
