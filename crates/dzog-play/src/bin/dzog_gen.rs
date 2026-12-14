@@ -547,8 +547,16 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
     let views = rheo_seed::evidence::parse_obsv(&obs_bytes)?;
     let depths = rheo_seed::evidence::parse_dnsv(&dns_bytes)?;
     let frame = rheo_dzog::frame::FrameVersor::identity();
+    // Drop degenerate sliver patches (< 12 cm half-extent) that cause grazing
+    // sky-edge strips while keeping all architectural planes intact.
+    let clean_forms: Vec<_> = brick
+        .forms
+        .iter()
+        .filter(|f| f.half_extent[0] >= 0.12 && f.half_extent[1] >= 0.12)
+        .cloned()
+        .collect();
     let mut mesh = rheo_dzog::unfoldment::mesh_from_forms_with_bands(
-        &brick.forms,
+        &clean_forms,
         &seed.materials,
         &seed.appearance,
     );
@@ -602,6 +610,7 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
         obj.insert("apertures".into(), serde_json::Value::Array(Vec::new()));
         obj.insert("portals".into(), serde_json::Value::Array(Vec::new()));
         obj.insert("sectors".into(), serde_json::Value::Array(Vec::new()));
+        obj.insert("lights".into(), serde_json::Value::Array(Vec::new()));
         obj.insert("room".into(), serde_json::json!({ "min": lo, "max": hi }));
         if let Some(opts) = obj.get_mut("options").and_then(|v| v.as_object_mut()) {
             opts.insert("no_shell".into(), serde_json::json!(true));
