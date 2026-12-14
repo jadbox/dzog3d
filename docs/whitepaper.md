@@ -5313,19 +5313,16 @@ minutes at 18 GB RSS. The product `RoomRenderer::new_sparse` builds the same
 fixture in **368 ms** and renders a **1280x720 first frame in 381.8 ms** with
 the 128x128 chart / 0.8 gain / 0.25 m Jacobian (`out/1152_q2_shore.png`; the
 old 66.5 ms was the 64 chart). The water is still an **opaque blue plane**; the
-caustic chart exists on the bed but is hidden. Three water shapes were attempted with the
-level's synthetic medium: a 2 cm thin sheet, a direct-receiver refraction with
-a receiver recursion guard, and a two-face 2 cm volume. All hung >180 s at
-720p and were reverted; the opaque fixture measures **first 405.7-420.8 ms /
-steady 1.1 ms** with a forced 0.05 rad camera (12-triangle fixture, no
-transparency). Disabling the dynamic caustic light
-(`RHEO_PROBE_CAUSTIC_LIGHT=0`) still hangs, so the light is not the cause. The
-page BVH without the synthetic encoding renders opaque (**419.2 ms first /
-1.1 ms steady**), but the page BVH with the synthetic glass encoding hangs
-exactly like the global BVH. The blocker is the observed-glass shading of the
-Q2 `LevelAdapter` geometry, not the water shape, light, slot or BVH. The next
-step is a 2-triangle LevelAdapter vs FieldComplex observed comparison or a
-separate transparent pass.
+caustic chart exists on the bed but is hidden. The Q2 observed-glass hang is
+**zero UVs**, not the glass: the fixture's quads had `uv = [0,0]` at every
+corner, so the synthetic water pattern divided by the degenerate UV. With
+proper 0..1 UVs, a 2 cm two-face water, the LevelAdapter synthetic table and
+the page BVH render in **382.6 ms first / 1.1 ms steady** at 720p. The caustic
+light, water shape, slot and BVH are exonerated. The water is still **opaque**:
+the surface returns its blue albedo instead of the transmitted bed, so the
+level water's synthetic material is not entering the secondary glass composite.
+The next step is a 2-triangle LevelAdapter vs FieldComplex material-pool/slot
+diff or a separate transparent pass; the caustic is hidden until then.
 
 **Remove the image insert; source + inferred cut (2026-12-13).** The 1136 A/B
 image card at 2 s and the 12 s moving observed-field segment were the artifact

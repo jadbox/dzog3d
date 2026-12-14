@@ -707,18 +707,17 @@ Gate: the lake is a boundary with refraction/caustics, not an opaque plane.
   it as a **liquid/metallic surface with solid ribbons**, not a caustic; the
   grazing still is review-confirmed. The visual web is present; the advisory
   semantic read is the remaining gate.
-- [ ] **Q2 shore — observed-glass path hangs for every water shape.** Tried
-  2 cm thin sheet, direct-receiver refraction with a receiver recursion guard,
-  and a two-face 2 cm water volume. All hung >180 s at 720p and were reverted;
-  opaque fixture **first 405.7-420.8 ms**, **steady 1.1 ms** with a forced
-  0.05 rad camera (12-triangle fixture, no transparency). Disabling the dynamic
-  caustic light (`RHEO_PROBE_CAUSTIC_LIGHT=0`) still hangs, so the light is not
-  the cause. The page BVH without synthetic encoding renders opaque
-  (**419.2 ms first / 1.1 ms steady**), but the page BVH with the synthetic
-  glass encoding hangs exactly like the global BVH. The blocker is the
-  observed-glass shading of the Q2 `LevelAdapter` geometry, not the water
-  shape, light, slot or BVH. Next: a 2-triangle LevelAdapter vs FieldComplex
-  observed comparison, or a separate transparent pass.
+- [x] **Q2 glass hang isolated: zero UVs, not the glass.** The fixture's
+  quads had `uv = [0,0]` at every corner; the synthetic water pattern divided
+  by the degenerate UV and hung the shader. With proper 0..1 UVs, the 2 cm
+  two-face water, the LevelAdapter synthetic table and the page BVH render:
+  **382.6 ms first / 1.1 ms steady** at 720p. The caustic light, water shape,
+  slot and BVH are all exonerated.
+- [ ] **Q2 water still opaque.** The glass path no longer hangs, but the water
+  surface renders the blue albedo instead of the transmitted bed: the level
+  water's synthetic material is not entering the secondary glass composite.
+  Next: 2-triangle `LevelAdapter` vs `FieldComplex` material-pool/slot diff,
+  or a separate transparent pass. Caustic hidden until transparency lands.
 - [x] **Film lake.** Grazing terrace-lake clip
   (`out/1150_lake_boundary.mp4`, 4 s, 720p AV1/AAC). Rheo: the water reads as
   water (pavilion reflections, ripple normals, grazing Fresnel), **no pale

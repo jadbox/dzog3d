@@ -161,11 +161,22 @@ fn fixture_level() -> Q2Level {
     let water = 0u32; let bed = 1u32; let bank = 2u32; let stone = 3u32;
     let mut triangles = Vec::new();
     let quad = |a: [f32; 3], b: [f32; 3], c: [f32; 3], d: [f32; 3], material: u32, normal: [f32; 3], triangles: &mut Vec<LevelTriangle>| {
-        for p in [[a, b, c], [a, c, d]] {
-            triangles.push(LevelTriangle { vertices: None, p, uv: [[0.0; 2]; 3], normal, material, face: triangles.len() as u32, lightmap: None, page: 0 });
+        let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        for (p, t) in [([a, b, c], [0usize, 1, 2]), ([a, c, d], [0, 2, 3])] {
+            triangles.push(LevelTriangle {
+                vertices: None,
+                p,
+                uv: [uv[t[0]], uv[t[1]], uv[t[2]]],
+                normal,
+                material,
+                face: triangles.len() as u32,
+                lightmap: None,
+                page: 0,
+            });
         }
     };
     quad([4.5,-1.73,-36.8],[14.8,-1.73,-36.8],[14.8,-1.73,-22.4],[4.5,-1.73,-22.4], water, [0.0,1.0,0.0], &mut triangles);
+    quad([4.5,-1.75,-36.8],[14.8,-1.75,-36.8],[14.8,-1.75,-22.4],[4.5,-1.75,-22.4], water, [0.0,-1.0,0.0], &mut triangles);
     quad([4.5,-3.0,-36.8],[14.8,-3.0,-36.8],[14.8,-3.0,-22.4],[4.5,-3.0,-22.4], bed, [0.0,1.0,0.0], &mut triangles);
     quad([14.8,-3.0,-36.8],[14.8,0.2,-36.8],[14.8,0.2,-22.4],[14.8,-3.0,-22.4], bank, [-1.0,0.0,0.0], &mut triangles);
     quad([14.8,0.2,-36.8],[16.0,0.2,-36.8],[16.0,0.2,-22.4],[14.8,0.2,-22.4], bank, [0.0,1.0,0.0], &mut triangles);
