@@ -2153,62 +2153,152 @@ fn build_forms(complex: &HolonComplex, options: UnfoldOptions) -> Vec<FormSpec> 
     samples.sort_by_key(|sample| sample.cell);
     let mut remaining: Vec<usize> = (0..samples.len()).collect();
     let mut forms = Vec::new();
-    while remaining.len() >= 8 && forms.len() < options.max_forms {
+    let tolerance = (options.cell * 0.42).max(0.05);
+    let min_cells = 4usize;
+    let min_inliers = 8usize;
+    // Greedy consensus over the complex's p-set planes: every candidate is a
+    // real region boundary plane (not an average of three noisy ones). Refit
+    // the plane to its cells, then tile the planar cell footprint exactly
+    // with rectangles so adjacent quads meet without overlaps or holes.
+    while remaining.len() >= min_inliers && forms.len() < options.max_forms {
         let mut best: Option<([f32; 3], f32, u16, Vec<usize>)> = None;
-        for attempt in 0..256u64 {
+        let attempts = 512u64;
+        for attempt in 0..attempts {
             let a = sample_index(attempt, remaining.len(), 0x9e3779b97f4a7c15);
-            let b = sample_index(attempt, remaining.len(), 0xc2b2ae3d27d4eb4f);
-            let c = sample_index(attempt, remaining.len(), 0x165667b19e3779f9);
-            if a == b || b == c || a == c {
-                continue;
-            }
-            let sa = samples[remaining[a]];
-            let sb = samples[remaining[b]];
-            let sc = samples[remaining[c]];
-            if sa.material != sb.material || sa.material != sc.material {
-                continue;
-            }
-            let normal = normalize3([
-                sa.normal[0] + sb.normal[0] + sc.normal[0],
-                sa.normal[1] + sb.normal[1] + sc.normal[1],
-                sa.normal[2] + sb.normal[2] + sc.normal[2],
-            ]);
+            let seed = samples[remaining[a]];
+            let mut normal = seed.normal;
             if normal == [0.0; 3] {
                 continue;
             }
-            let point = [
-                (sa.point[0] + sb.point[0] + sc.point[0]) / 3.0,
-                (sa.point[1] + sb.point[1] + sc.point[1]) / 3.0,
-                (sa.point[2] + sb.point[2] + sc.point[2]) / 3.0,
-            ];
-            let offset = -(normal[0] * point[0] + normal[1] * point[1] + normal[2] * point[2]);
-            let inliers: Vec<usize> = remaining
-                .iter()
-                .copied()
-                .filter(|index| {
-                    let sample = samples[*index];
-                    let plane_distance = (normal[0] * sample.point[0]
+            // Seed the plane through the p-set's own support cell; the stored
+            // per-region offset is a noisy local estimate and can drift off
+            // the cell centre. Least squares refines the true plane.
+            let mut offset = -(normal[0] * seed.point[0]
+                + normal[1] * seed.point[1]
+                + normal[2] * seed.point[2]);
+            let mut inliers: Vec<usize> = Vec::new();
+            for _ in 0..2 {
+                inliers.clear();
+                for &index in &remaining {
+                    let sample = samples[index];
+                    if sample.material != seed.material {
+                        continue;
+                    }
+                    let dot = normal[0] * sample.normal[0]
+                        + normal[1] * sample.normal[1]
+                        + normal[2] * sample.normal[2];
+                    if dot.abs() < 0.82 {
+                        continue;
+                    }
+                    let distance = (normal[0] * sample.point[0]
                         + normal[1] * sample.point[1]
                         + normal[2] * sample.point[2]
                         + offset)
                         .abs();
-                    let dot = normal[0] * sample.normal[0]
-                        + normal[1] * sample.normal[1]
-                        + normal[2] * sample.normal[2];
-                    sample.material == sa.material && plane_distance < 0.08 && dot > 0.85
-                })
-                .collect();
+                    if distance < tolerance {
+                        inliers.push(index);
+                    }
+                }
+                if inliers.len() < min_inliers {
+                    break;
+                }
+                // Refit the plane to the inlier cell centres by least squares.
+                let mut mean = [0.0f64; 3];
+                for &index in &inliers {
+                    let p = samples[index].point;
+                    for axis in 0..3 {
+                        mean[axis] += p[axis] as f64;
+                    }
+                }
+                let count = inliers.len() as f64;
+                let mean = [mean[0] / count, mean[1] / count, mean[2] / count];
+                let mut covariance = [[0.0f64; 3]; 3];
+                for &index in &inliers {
+                    let p = samples[index].point;
+                    let r = [
+                        p[0] as f64 - mean[0],
+                        p[1] as f64 - mean[1],
+                        p[2] as f64 - mean[2],
+                    ];
+                    for row in 0..3 {
+                        for col in row..3 {
+                            covariance[row][col] += r[row] * r[col];
+                        }
+                    }
+                }
+                for row in 0..3 {
+                    for col in 0..row {
+                        covariance[row][col] = covariance[col][row];
+                    }
+                }
+                // Average the inlier p-set normals (oriented to the current
+                // plane) as the prior; only replace it with the covariance
+                // eigenvector when the cells span a true 2-D patch.
+                let mut mean_normal = [0.0f64; 3];
+                for &index in &inliers {
+                    let n = samples[index].normal;
+                    let dot = normal[0] * n[0] + normal[1] * n[1] + normal[2] * n[2];
+                    let sign = if dot < 0.0 { -1.0 } else { 1.0 };
+                    for axis in 0..3 {
+                        mean_normal[axis] += n[axis] as f64 * sign;
+                    }
+                }
+                let mean_len = (mean_normal[0] * mean_normal[0]
+                    + mean_normal[1] * mean_normal[1]
+                    + mean_normal[2] * mean_normal[2])
+                    .sqrt();
+                if mean_len <= 1.0e-9 {
+                    break;
+                }
+                let mut averaged = [
+                    (mean_normal[0] / mean_len) as f32,
+                    (mean_normal[1] / mean_len) as f32,
+                    (mean_normal[2] / mean_len) as f32,
+                ];
+                let (refit, _spread) = smallest_eigenvector3(covariance);
+                let mut eigenvalues = [covariance[0][0], covariance[1][1], covariance[2][2]];
+                eigenvalues.sort_by(|a, b| a.total_cmp(b));
+                let planar = eigenvalues[1] > (options.cell as f64 * 0.6).powi(2);
+                if planar && refit != [0.0; 3] {
+                    let alignment = (refit[0] * averaged[0]
+                        + refit[1] * averaged[1]
+                        + refit[2] * averaged[2])
+                        .abs();
+                    if alignment > 0.75 {
+                        let sign = if refit[0] * averaged[0]
+                            + refit[1] * averaged[1]
+                            + refit[2] * averaged[2]
+                            >= 0.0
+                        {
+                            1.0
+                        } else {
+                            -1.0
+                        };
+                        averaged = [refit[0] * sign, refit[1] * sign, refit[2] * sign];
+                    }
+                }
+                normal = normalize3(averaged);
+                if normal == [0.0; 3] {
+                    break;
+                }
+                offset = -(normal[0] * mean[0] as f32
+                    + normal[1] * mean[1] as f32
+                    + normal[2] * mean[2] as f32);
+            }
+            if inliers.len() < min_inliers {
+                continue;
+            }
             if best
                 .as_ref()
                 .is_none_or(|(_, _, _, current)| inliers.len() > current.len())
             {
-                best = Some((normal, offset, sa.material, inliers));
+                best = Some((normal, offset, seed.material, inliers));
             }
         }
         let Some((normal, offset, material, inliers)) = best else {
             break;
         };
-        if inliers.len() < 8 {
+        if inliers.len() < min_inliers {
             break;
         }
         let inlier_set: BTreeSet<usize> = inliers.iter().copied().collect();
@@ -2256,43 +2346,57 @@ fn build_forms(complex: &HolonComplex, options: UnfoldOptions) -> Vec<FormSpec> 
                     }
                 }
             }
-            if component.len() < 4 {
+            if component.len() < min_cells {
                 continue;
             }
-            let mut low = [f32::INFINITY; 2];
-            let mut high = [f32::NEG_INFINITY; 2];
-            for (u, v) in &component {
-                let u = (*u as f32 + 0.5) * options.cell;
-                let v = (*v as f32 + 0.5) * options.cell;
-                low[0] = low[0].min(u);
-                low[1] = low[1].min(v);
-                high[0] = high[0].max(u);
-                high[1] = high[1].max(v);
-            }
-            let center_u = (low[0] + high[0]) * 0.5;
-            let center_v = (low[1] + high[1]) * 0.5;
-            let plane_point = [
-                -normal[0] * offset + tangent_u[0] * center_u + tangent_v[0] * center_v,
-                -normal[1] * offset + tangent_u[1] * center_u + tangent_v[1] * center_v,
-                -normal[2] * offset + tangent_u[2] * center_u + tangent_v[2] * center_v,
-            ];
             let provenance = component
                 .iter()
                 .filter_map(|key| origins.get(key).copied())
                 .fold(Origin::Observed, |a, b| a.join(b));
-            forms.push(FormSpec {
-                center: plane_point,
-                normal,
-                tangent_u,
-                tangent_v,
-                half_extent: [
-                    (high[0] - low[0]) * 0.5 + options.cell * 0.5,
-                    (high[1] - low[1]) * 0.5 + options.cell * 0.5,
-                ],
-                material,
-                provenance,
-                regions: component.len() as u32,
-            });
+            let mut unvisited: BTreeSet<(i32, i32)> = component.into_iter().collect();
+            while !unvisited.is_empty() {
+                let Some(&(u0, v0)) = unvisited.iter().next() else {
+                    break;
+                };
+                let mut width = 1i32;
+                while unvisited.contains(&(u0 + width, v0)) {
+                    width += 1;
+                }
+                let mut height = 1i32;
+                'grow: while true {
+                    for du in 0..width {
+                        if !unvisited.contains(&(u0 + du, v0 + height)) {
+                            break 'grow;
+                        }
+                    }
+                    height += 1;
+                }
+                for dv in 0..height {
+                    for du in 0..width {
+                        unvisited.remove(&(u0 + du, v0 + dv));
+                    }
+                }
+                let center_u = (u0 as f32 + width as f32 * 0.5) * options.cell;
+                let center_v = (v0 as f32 + height as f32 * 0.5) * options.cell;
+                let plane_point = [
+                    -normal[0] * offset + tangent_u[0] * center_u + tangent_v[0] * center_v,
+                    -normal[1] * offset + tangent_u[1] * center_u + tangent_v[1] * center_v,
+                    -normal[2] * offset + tangent_u[2] * center_u + tangent_v[2] * center_v,
+                ];
+                forms.push(FormSpec {
+                    center: plane_point,
+                    normal,
+                    tangent_u,
+                    tangent_v,
+                    half_extent: [
+                        width as f32 * options.cell * 0.5,
+                        height as f32 * options.cell * 0.5,
+                    ],
+                    material,
+                    provenance,
+                    regions: (width * height) as u32,
+                });
+            }
         }
     }
     forms.sort_by(|a, b| {
@@ -2303,6 +2407,53 @@ fn build_forms(complex: &HolonComplex, options: UnfoldOptions) -> Vec<FormSpec> 
     });
     forms.truncate(options.max_forms);
     forms
+}
+
+/// Smallest eigenvector of a symmetric 3x3 matrix by cyclic Jacobi rotations.
+fn smallest_eigenvector3(mut a: [[f64; 3]; 3]) -> ([f32; 3], f32) {
+    let mut v = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    for _ in 0..16 {
+        let (p, q) = [(0, 1), (0, 2), (1, 2)]
+            .into_iter()
+            .max_by(|(a0, a1), (b0, b1)| a[*a0][*a1].abs().total_cmp(&a[*b0][*b1].abs()))
+            .unwrap();
+        let off = a[p][q];
+        if off.abs() < 1.0e-12 {
+            break;
+        }
+        let theta = (a[q][q] - a[p][p]) / (2.0 * off);
+        let t = theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt());
+        let c = 1.0 / (t * t + 1.0).sqrt();
+        let s = t * c;
+        for k in 0..3 {
+            let akp = a[k][p];
+            let akq = a[k][q];
+            a[k][p] = c * akp - s * akq;
+            a[k][q] = s * akp + c * akq;
+        }
+        for k in 0..3 {
+            let apk = a[p][k];
+            let aqk = a[q][k];
+            a[p][k] = c * apk - s * aqk;
+            a[q][k] = s * apk + c * aqk;
+        }
+        for k in 0..3 {
+            let vkp = v[k][p];
+            let vkq = v[k][q];
+            v[k][p] = c * vkp - s * vkq;
+            v[k][q] = s * vkp + c * vkq;
+        }
+    }
+    let mut index = 0;
+    for axis in 1..3 {
+        if a[axis][axis] < a[index][index] {
+            index = axis;
+        }
+    }
+    (
+        [v[0][index] as f32, v[1][index] as f32, v[2][index] as f32],
+        a[index][index].max(0.0).sqrt() as f32,
+    )
 }
 
 fn sample_index(attempt: u64, length: usize, salt: u64) -> usize {

@@ -528,6 +528,7 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
     let mut options = rheo_dzog::unfoldment::UnfoldOptions::default();
     options.dims = [64, 64, 64];
     options.cell = 0.25;
+    options.max_breadth = 0; // G1 observed scene: pin observed p-sets only
     options.origin = Some([-8.0, -2.0, -8.0]);
     let brick = rheo_dzog::unfoldment::unfold_brick(
         &seed,
@@ -545,7 +546,22 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
     // never inflated axis-aligned AABB cubes, and bake observed video radiance
     // onto vertices with `bake_world_pages`.
     let views = rheo_seed::evidence::parse_obsv(&obs_bytes)?;
-    let depths = rheo_seed::evidence::parse_dnsv(&dns_bytes)?;
+    let mut depths = rheo_seed::evidence::parse_dnsv(&dns_bytes)?;
+    // DNSV ranges are in evidence units; scene.frame_scale maps them to world
+    // metres (the same similarity the camera poses use).
+    let frame_scale = scene
+        .get("frame_scale")
+        .and_then(|v| v.as_f64())
+        .map(|v| v as f32)
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .unwrap_or(1.0);
+    if (frame_scale - 1.0).abs() > 1.0e-7 {
+        for view in depths.values_mut() {
+            for value in &mut view.depth {
+                *value *= frame_scale;
+            }
+        }
+    }
     let frame = rheo_dzog::frame::FrameVersor::identity();
     // Drop degenerate sliver patches (< 12 cm half-extent) that cause grazing
     // sky-edge strips while keeping all architectural planes intact.

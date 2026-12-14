@@ -14,7 +14,7 @@ use rheo_dzog::implicate::{
 use rheo_dzog::provenance::Origin;
 use sha2::{Digest, Sha256};
 
-use crate::evidence::{ObservedView, camera_ray, lift_depth, parse_dnsv, parse_obsv};
+use crate::evidence::{DepthView, ObservedView, camera_ray, lift_depth, parse_dnsv, parse_obsv};
 
 /// Enfoldment parameters. The defaults are the film-run support: 0.25 m cells,
 /// a 4-pixel stride, the 0.86 heat quantile, four scales and two observations
@@ -43,6 +43,10 @@ pub struct EnfoldOptions {
     /// coarse coverage grid. A seed that still passes with flat heat is not
     /// evidence that the heat channels carry structure.
     pub flat_heat: bool,
+    /// Metres per `DNSV` range unit (the bundle scene's `frame_scale`).
+    /// `enfold_bundle`/`audit_holdout` read it from the bundle; raw section
+    /// callers use 1.0 (the unit is metres).
+    pub depth_scale: f32,
 }
 
 impl Default for EnfoldOptions {
@@ -62,6 +66,7 @@ impl Default for EnfoldOptions {
             view_mod: 1,
             view_phase: 0,
             flat_heat: false,
+            depth_scale: 1.0,
         }
     }
 }
@@ -254,7 +259,33 @@ pub fn enfold_bundle(bundle: &[u8], options: &EnfoldOptions) -> Result<Implicate
         .map_err(|error| format!("seed: no evidence/appearance section: {error}"))?;
     let dense = rheo_bundle::read_section(bundle, "evidence/dense")
         .map_err(|error| format!("seed: no evidence/dense section: {error}"))?;
-    enfold_sections(&appearance, &dense, options)
+    let mut options = options.clone();
+    options.depth_scale = bundle_depth_scale(bundle).unwrap_or(options.depth_scale);
+    enfold_sections(&appearance, &dense, &options)
+}
+
+/// Metres per dense range unit from the bundle's scene frame. A raw `DNSV`
+/// range is in the evidence frame; the scene similarity (`frame_scale`) maps
+/// it to world metres along with the camera poses.
+fn bundle_depth_scale(bundle: &[u8]) -> Option<f32> {
+    let scene = rheo_bundle::read_section(bundle, "scene").ok()?;
+    let value: serde_json::Value = serde_json::from_slice(&scene).ok()?;
+    value
+        .get("frame_scale")
+        .and_then(|v| v.as_f64())
+        .map(|v| v as f32)
+        .filter(|v| v.is_finite() && *v > 0.0)
+}
+
+fn scale_depths(depths: &mut BTreeMap<String, DepthView>, scale: f32) {
+    if !scale.is_finite() || scale <= 0.0 || (scale - 1.0).abs() <= 1.0e-7 {
+        return;
+    }
+    for view in depths.values_mut() {
+        for value in &mut view.depth {
+            *value *= scale;
+        }
+    }
 }
 
 /// Enfold the raw sections. This is the testable core: no bundle I/O.
@@ -286,7 +317,8 @@ pub fn enfold_sections(
         return Err("seed: depth interval is invalid".into());
     }
     let views = parse_obsv(appearance)?;
-    let depths = parse_dnsv(dense)?;
+    let mut depths = parse_dnsv(dense)?;
+    scale_depths(&mut depths, options.depth_scale);
     if views.is_empty() {
         return Err("seed: appearance section carries no views".into());
     }
@@ -514,21 +546,27 @@ pub fn enfold_sections(
         ];
         let (pooled, _pooled_residual) = pooled_moments(&voxels, *key, 1);
         let pooled_covariance = if pooled.0 > 0 {
+            let inv = 1.0 / pooled.0 as f64;
+            let mean = [
+                pooled.2[0] * inv,
+                pooled.2[1] * inv,
+                pooled.2[2] * inv,
+            ];
             [
                 [
-                    pooled.1[0] - pooled.2[0] * pooled.2[0],
-                    pooled.1[3] - pooled.2[0] * pooled.2[1],
-                    pooled.1[4] - pooled.2[0] * pooled.2[2],
+                    pooled.1[0] * inv - mean[0] * mean[0],
+                    pooled.1[3] * inv - mean[0] * mean[1],
+                    pooled.1[4] * inv - mean[0] * mean[2],
                 ],
                 [
-                    pooled.1[3] - pooled.2[0] * pooled.2[1],
-                    pooled.1[1] - pooled.2[1] * pooled.2[1],
-                    pooled.1[5] - pooled.2[1] * pooled.2[2],
+                    pooled.1[3] * inv - mean[0] * mean[1],
+                    pooled.1[1] * inv - mean[1] * mean[1],
+                    pooled.1[5] * inv - mean[1] * mean[2],
                 ],
                 [
-                    pooled.1[4] - pooled.2[0] * pooled.2[2],
-                    pooled.1[5] - pooled.2[1] * pooled.2[2],
-                    pooled.1[2] - pooled.2[2] * pooled.2[2],
+                    pooled.1[4] * inv - mean[0] * mean[2],
+                    pooled.1[5] * inv - mean[1] * mean[2],
+                    pooled.1[2] * inv - mean[2] * mean[2],
                 ],
             ]
         } else {
@@ -1422,7 +1460,9 @@ pub fn audit_holdout(
         .map_err(|error| format!("audit: no evidence/appearance section: {error}"))?;
     let dense = rheo_bundle::read_section(bundle, "evidence/dense")
         .map_err(|error| format!("audit: no evidence/dense section: {error}"))?;
-    audit_sections(&appearance, &dense, seed, options, view_mod, view_phase)
+    let mut options = options.clone();
+    options.depth_scale = bundle_depth_scale(bundle).unwrap_or(options.depth_scale);
+    audit_sections(&appearance, &dense, seed, &options, view_mod, view_phase)
 }
 
 pub fn audit_sections(
@@ -1437,7 +1477,8 @@ pub fn audit_sections(
         return Err("audit: view phase is outside the modulus".into());
     }
     let views = parse_obsv(appearance)?;
-    let depths = parse_dnsv(dense)?;
+    let mut depths = parse_dnsv(dense)?;
+    scale_depths(&mut depths, options.depth_scale);
     let cell = seed.support_cell.max(1.0e-4);
     // The seed is multi-scale: a coarse atom owns a region of `cell * 2^scale`.
     // Bucket at the coarsest cell so a held-out point checks only 27 buckets.
@@ -1744,6 +1785,7 @@ mod tests {
             view_mod: 1,
             view_phase: 0,
             flat_heat: false,
+            depth_scale: 1.0,
         }
     }
 
