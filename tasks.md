@@ -517,11 +517,26 @@ connected, and agrees with the observed envelope and with its neighbours.
   **113.5 m path, 24,213 support cells, 19,184 walkable, 5 apertures,
   clearance 0.25 m, reached true**. Rheo video: no swimming/tearing/popping;
   first visual defect is fragmentation/floating panels, still greybox.
-- [ ] **M3 appearance/global completion.** The room is structurally walkable
-  and registered but not visually coherent: panels are still slabbed, the
-  facade has abrupt terminations, and materials/light are flat. Next is the
-  continuous appearance field and a connected wall surface (not more panel
-  merging).
+- [x] **M3 SDF connected surface.** `surface_from_complex` builds a
+  Gaussian-blended signed plane distance on a narrow band (spatial hash),
+  extracts surface nets, keeps the largest connected components, Laplacian-
+  smooths positions/colors, and recomputes area-weighted normals. Completion
+  forms are added as inferred atoms so walls/floor/ceiling close the surface.
+  Measured: **124,325 vertices / 181,846 triangles**, inward-facing.
+- [x] **M3 continuous appearance field.** Per-vertex color is the Gaussian
+  blend of the material p-sets (not a per-panel mean), smoothed with the
+  surface. The observed pages are **off** for the reconstructed mesh: DMESH4
+  has only normal-derived UVs, so page sampling produces white speckle. An
+  empty OBSV control renders smooth; this is the page-projection defect, not
+  geometry noise.
+- [x] **M3 gates.** Registered scene frame audit **PASS**; walk **113.5 m /
+  19,184 walkable / 5 apertures / 0.25 m clearance, reached**.
+- [ ] **M3 hole closure.** The single surface still has **107,057 boundary
+  edges** (holes) because the observed envelope is incomplete. The panels
+  provide a closed room behind them; the mesh is detail. Next: watertight
+  completion (morphological closing or hole fill) and a real world-space page
+  projection for observed triangles, then lighting/material polish.
+- [ ] **M4 streaming, M5 water, M6 generalization** remain open.
 - [ ] **Gate.** Walk/audit PASS at the chosen support; frame audit PASS; no
   empty/float forms; unfold one 16 m brick $\le 50$ ms CPU; overlap seam ≤
   observed-depth noise.

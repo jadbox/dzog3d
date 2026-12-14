@@ -7,7 +7,9 @@ use std::path::Path;
 
 use rheo_dzog::frame::{CameraPose, FrameVersor};
 use rheo_dzog::implicate::ImplicateSeed;
-use rheo_dzog::unfoldment::{BrickKey, UnfoldOptions, mesh_from_complex, unfold_brick};
+use rheo_dzog::unfoldment::{
+    BrickKey, SurfaceOptions, UnfoldOptions, mesh_from_complex, surface_from_complex, unfold_brick,
+};
 use rheo_seed::evidence::parse_obsv;
 
 pub fn run(args: &[String]) -> Result<(), String> {
@@ -177,6 +179,7 @@ fn scene(
     let mut template = "out/pavilion_template.json".to_string();
     let mut bundle: Option<String> = None;
     let mut datum: Option<f32> = None;
+    let mut surface: Option<String> = None;
     let mut index = 0;
     while index < rest.len() {
         let value = rest
@@ -195,6 +198,7 @@ fn scene(
             "--origin" => options.origin = Some(parse_origin(value)?),
             "--floor" => options.floor = Some(parse(value, "--floor")?),
             "--datum" => datum = Some(parse(value, "--datum")?),
+            "--surface" => surface = Some(value.clone()),
             "--template" => template = value.clone(),
             "--bundle" => bundle = Some(value.clone()),
             other => return Err(format!("unknown unfold option {other}")),
@@ -267,6 +271,20 @@ fn scene(
     }
     let key = BrickKey::new(parse(x, "x")?, parse(y, "y")?, parse(z, "z")?);
     let brick = unfold_brick(&seed, key, options)?;
+    if let Some(path) = &surface {
+        let mesh = surface_from_complex(
+            &brick.complex,
+            &seed.materials,
+            &brick.forms,
+            SurfaceOptions::default(),
+        );
+        std::fs::write(path, mesh.to_dmesh4()).map_err(|error| error.to_string())?;
+        println!(
+            "surface {path}: {} vertices, {} triangles",
+            mesh.positions.len(),
+            mesh.indices.len()
+        );
+    }
     let pack = brick.complex.pack();
     std::fs::write(holn_out, pack.to_bytes()).map_err(|error| error.to_string())?;
     let mut room_min = [f32::INFINITY; 3];
@@ -369,6 +387,15 @@ fn scene(
                 .map(|material| material.albedo)
                 .unwrap_or([0.5; 3]);
             let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+            let spread = albedo[0].max(albedo[1]).max(albedo[2])
+                - albedo[0].min(albedo[1]).min(albedo[2]);
+            let (form, form_scale, form_depth, anisotropy) = if albedo[0] - albedo[2] > 0.05 {
+                (1, 8.0, 0.35, 0.5)
+            } else if spread < 0.05 {
+                (6, 2.0, 0.20, 0.0)
+            } else {
+                (0, 1.0, 0.0, 0.0)
+            };
             Some((
                 area,
                 serde_json::json!({
@@ -378,10 +405,10 @@ fn scene(
                     "accent": albedo,
                     "emission": 0.0,
                     "pattern": 0,
-                    "form": 0,
-                    "form_scale": 1.0,
-                    "form_depth": 0.0,
-                    "form_anisotropy": 0.0,
+                    "form": form,
+                    "form_scale": form_scale,
+                    "form_depth": form_depth,
+                    "form_anisotropy": anisotropy,
                     "metallic": 0.0,
                     "roughness": 0.8,
                     "sample": {"width": 1, "height": 1, "rgba": [channel(albedo[0]), channel(albedo[1]), channel(albedo[2]), 0]},
@@ -421,6 +448,33 @@ fn scene(
     let mut panels = merge_panels(panels);
     panels.sort_by(|a, b| b.0.total_cmp(&a.0));
     panels.truncate(1024);
+    if surface.is_some() && panels.is_empty() {
+        // The player's scene base requires one synthetic section; the mesh
+        // carrier is the visible surface. A 5 cm anchor at a room corner is
+        // not visible and does not claim geometry.
+        let anchor = [0.28, 0.27, 0.25];
+        let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+        panels.push((
+            0.0,
+            serde_json::json!({
+                "min": [room_min[0], room_min[1] + 0.05, room_min[2]],
+                "max": [room_min[0] + 0.05, room_min[1] + 0.10, room_min[2] + 0.05],
+                "albedo": anchor,
+                "accent": anchor,
+                "emission": 0.0,
+                "pattern": 0,
+                "form": 0,
+                "form_scale": 1.0,
+                "form_depth": 0.0,
+                "form_anisotropy": 0.0,
+                "metallic": 0.0,
+                "roughness": 0.9,
+                "sample": {"width": 1, "height": 1, "rgba": [channel(anchor[0]), channel(anchor[1]), channel(anchor[2]), 0]},
+                "sample_provenance": "scene-anchor",
+                "style_provenance": "inferred-material",
+            }),
+        ));
+    }
     let mut scene: serde_json::Value = match template_scene {
         Some(value) => value,
         None => serde_json::from_slice(
@@ -438,6 +492,18 @@ fn scene(
     };
     scene["floor"] = serde_json::json!(datum.unwrap_or(floor));
     scene["floor_scene"] = serde_json::json!(floor);
+    if surface.is_some() {
+        if let Some(options) = scene
+            .get_mut("options")
+            .and_then(|value| value.as_object_mut())
+        {
+            options.insert("scene_base".into(), serde_json::json!(false));
+            options.insert("textures".into(), serde_json::json!(false));
+            options.insert("surface_relief".into(), serde_json::json!(true));
+            options.insert("ambient".into(), serde_json::json!([0.12, 0.12, 0.13]));
+            options.insert("exposure".into(), serde_json::json!(1.0));
+        }
+    }
     scene["panels"] = serde_json::json!(
         panels
             .into_iter()

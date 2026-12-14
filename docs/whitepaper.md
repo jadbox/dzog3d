@@ -636,6 +636,19 @@ popping; the remaining defect is visual fragmentation (slab walls, abrupt
 terminations, flat materials), which is the M3 appearance/connected-surface
 work, not the registration.
 
+**M3 connected surface and continuous appearance (2026-12-13).** The unfolded
+complex now reconstructs a surface: a Gaussian-blended signed plane distance on
+a narrow band around the p-set atoms, surface nets, largest-component filtering
+and Laplacian smoothing. Vertex color is the same Gaussian blend of the material
+p-sets, so appearance is continuous across the surface rather than a per-panel
+mean. Completed wall/floor/ceiling forms are added as inferred atoms to close
+gaps. Measured: **124,325 vertices / 181,846 triangles**, frame audit **PASS**,
+walk **113.5 m / 19,184 walkable / 5 apertures**. The surface still has
+**107,057 boundary edges** (observed holes) and the observed-page projection is
+wrong on a DMESH4 (normal-derived UVs); pages are therefore off for the
+reconstructed mesh and the next rungs are watertight completion and a real
+world-space page projection.
+
 **Measured baseline.** The observed-depth primary pass is **3.24 / 6.21**
 (mean/max) against **5.26 / 16.58** for the legacy reprojector; the 96-view
 journey stays photoreal under a ±0.35 m off-pose sway (MAE **1.68**). The

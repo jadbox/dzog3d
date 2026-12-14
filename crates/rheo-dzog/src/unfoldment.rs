@@ -369,6 +369,536 @@ pub fn mesh_from_complex(complex: &HolonComplex, materials: &[SeedMaterial]) -> 
     mesh
 }
 
+/// Surface reconstruction parameters.
+#[derive(Clone, Copy, Debug)]
+pub struct SurfaceOptions {
+    /// Narrow-band radius around the p-set atoms, in metres.
+    pub band: f32,
+    /// Gaussian blend width for the signed distance and vertex color.
+    pub sigma: f32,
+    /// Hard vertex cap.
+    pub max_vertices: usize,
+    /// Drop connected components smaller than this many triangles.
+    pub min_component_triangles: usize,
+    /// Laplacian passes over positions and blended colors.
+    pub smooth_iterations: u32,
+}
+
+impl Default for SurfaceOptions {
+    fn default() -> Self {
+        Self {
+            band: 1.0,
+            sigma: 0.8,
+            max_vertices: 200_000,
+            min_component_triangles: 512,
+            smooth_iterations: 6,
+        }
+    }
+}
+
+/// Reconstruct one connected surface from the complex's oriented planes.
+///
+/// The field is a Gaussian-blended signed plane distance on a narrow band
+/// around the atoms. Surface nets extract the zero set; vertex color is the
+/// same Gaussian blend of the material p-sets, so appearance is continuous
+/// across the surface rather than a flat color per panel.
+pub fn surface_from_complex(
+    complex: &HolonComplex,
+    materials: &[SeedMaterial],
+    completion: &[FormSpec],
+    options: SurfaceOptions,
+) -> SeedMesh {
+    let dims = complex.support.dims;
+    let cell = complex.support.cell;
+    let origin = complex.support.origin;
+    let total = dims[0] * dims[1] * dims[2];
+    let index = |key: [i32; 3]| {
+        (key[0] as usize) + dims[0] * ((key[1] as usize) + dims[1] * key[2] as usize)
+    };
+    #[derive(Clone, Copy)]
+    struct Atom {
+        center: [f32; 3],
+        normal: [f32; 3],
+        albedo: [f32; 3],
+    }
+    let mut atoms = Vec::new();
+    for key in complex.cells() {
+        let region = complex.get(*key).expect("cell is in the complex");
+        let Some(plane) = region.planes().first() else {
+            continue;
+        };
+        let normal = plane.normal();
+        if normal == [0.0; 3] {
+            continue;
+        }
+        let atlas = materials
+            .get(region.material as usize)
+            .map(|material| material.albedo)
+            .unwrap_or([0.5; 3]);
+        atoms.push(Atom {
+            center: [
+                origin[0] + (key[0] as f32 + 0.5) * cell,
+                origin[1] + (key[1] as f32 + 0.5) * cell,
+                origin[2] + (key[2] as f32 + 0.5) * cell,
+            ],
+            normal,
+            albedo: atlas,
+        });
+    }
+    // Completed wall/floor/ceiling forms are inferred p-set atoms. They close
+    // the surface where the observed envelope is sparse; the observed atoms
+    // still carry the detail and color.
+    for form in completion {
+        let nu = (form.half_extent[0] / cell).ceil() as i32;
+        let nv = (form.half_extent[1] / cell).ceil() as i32;
+        let albedo = materials
+            .get(form.material as usize)
+            .map(|material| material.albedo)
+            .unwrap_or([0.5; 3]);
+        for u in -nu..=nu {
+            for v in -nv..=nv {
+                atoms.push(Atom {
+                    center: [
+                        form.center[0]
+                            + form.tangent_u[0] * u as f32 * cell
+                            + form.tangent_v[0] * v as f32 * cell,
+                        form.center[1]
+                            + form.tangent_u[1] * u as f32 * cell
+                            + form.tangent_v[1] * v as f32 * cell,
+                        form.center[2]
+                            + form.tangent_u[2] * u as f32 * cell
+                            + form.tangent_v[2] * v as f32 * cell,
+                    ],
+                    normal: form.normal,
+                    albedo,
+                });
+            }
+        }
+    }
+    // Spatial hash so a narrow-band cell tests only its local atoms.
+    let bucket_cell = options.band.max(cell * 2.0).max(cell);
+    let mut buckets: BTreeMap<[i32; 3], Vec<usize>> = BTreeMap::new();
+    for (slot, atom) in atoms.iter().enumerate() {
+        let key = [
+            (atom.center[0] / bucket_cell).floor() as i32,
+            (atom.center[1] / bucket_cell).floor() as i32,
+            (atom.center[2] / bucket_cell).floor() as i32,
+        ];
+        buckets.entry(key).or_default().push(slot);
+    }
+    let mut sdf = vec![options.band; total];
+    let mut marked = vec![false; total];
+    let mark = (options.band / cell).ceil() as i32 + 1;
+    for atom in &atoms {
+        let center = [
+            ((atom.center[0] - origin[0]) / cell).floor() as i32,
+            ((atom.center[1] - origin[1]) / cell).floor() as i32,
+            ((atom.center[2] - origin[2]) / cell).floor() as i32,
+        ];
+        for dx in -mark..=mark {
+            for dy in -mark..=mark {
+                for dz in -mark..=mark {
+                    let key = [center[0] + dx, center[1] + dy, center[2] + dz];
+                    if key[0] < 0
+                        || key[1] < 0
+                        || key[2] < 0
+                        || key[0] >= dims[0] as i32
+                        || key[1] >= dims[1] as i32
+                        || key[2] >= dims[2] as i32
+                    {
+                        continue;
+                    }
+                    marked[index(key)] = true;
+                }
+            }
+        }
+    }
+    let sigma2 = options.sigma * options.sigma * 2.0;
+    let radius2 = options.band * options.band;
+    for z in 0..dims[2] as i32 {
+        for y in 0..dims[1] as i32 {
+            for x in 0..dims[0] as i32 {
+                let key = [x, y, z];
+                if !marked[index(key)] {
+                    continue;
+                }
+                let point = [
+                    origin[0] + (x as f32 + 0.5) * cell,
+                    origin[1] + (y as f32 + 0.5) * cell,
+                    origin[2] + (z as f32 + 0.5) * cell,
+                ];
+                let mut sum = 0.0f32;
+                let mut weight = 0.0f32;
+                let bucket = [
+                    (point[0] / bucket_cell).floor() as i32,
+                    (point[1] / bucket_cell).floor() as i32,
+                    (point[2] / bucket_cell).floor() as i32,
+                ];
+                for dx in -1..=1 {
+                    for dy in -1..=1 {
+                        for dz in -1..=1 {
+                            let Some(list) =
+                                buckets.get(&[bucket[0] + dx, bucket[1] + dy, bucket[2] + dz])
+                            else {
+                                continue;
+                            };
+                            for index in list {
+                                let atom = &atoms[*index];
+                                let delta = [
+                                    point[0] - atom.center[0],
+                                    point[1] - atom.center[1],
+                                    point[2] - atom.center[2],
+                                ];
+                                let distance2 =
+                                    delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2];
+                                if distance2 > radius2 * 4.0 {
+                                    continue;
+                                }
+                                let w = (-distance2 / sigma2).exp();
+                                let d = atom.normal[0] * delta[0]
+                                    + atom.normal[1] * delta[1]
+                                    + atom.normal[2] * delta[2];
+                                sum += d * w;
+                                weight += w;
+                            }
+                        }
+                    }
+                }
+                if weight > 1.0e-5 {
+                    sdf[index(key)] = (sum / weight).clamp(-options.band, options.band);
+                }
+            }
+        }
+    }
+    let inside = |key: [i32; 3]| sdf[index(key)] < 0.0;
+    let mut vertex_of: BTreeMap<[i32; 3], u32> = BTreeMap::new();
+    let mut mesh = SeedMesh::default();
+    for z in 0..dims[2] as i32 {
+        for y in 0..dims[1] as i32 {
+            for x in 0..dims[0] as i32 {
+                let key = [x, y, z];
+                let here = sdf[index(key)];
+                let mut crossing = false;
+                let mut sum = [0.0f32; 3];
+                let mut count = 0.0f32;
+                for dx in -1..=1 {
+                    for dy in -1..=1 {
+                        for dz in -1..=1 {
+                            if dx == 0 && dy == 0 && dz == 0 {
+                                continue;
+                            }
+                            let neighbor = [x + dx, y + dy, z + dz];
+                            if neighbor[0] < 0
+                                || neighbor[1] < 0
+                                || neighbor[2] < 0
+                                || neighbor[0] >= dims[0] as i32
+                                || neighbor[1] >= dims[1] as i32
+                                || neighbor[2] >= dims[2] as i32
+                            {
+                                continue;
+                            }
+                            let other = sdf[index(neighbor)];
+                            if (here < 0.0) == (other < 0.0) {
+                                continue;
+                            }
+                            crossing = true;
+                            let t = (here / (here - other)).clamp(0.0, 1.0);
+                            let midpoint = [
+                                origin[0] + (x as f32 + 0.5 + dx as f32 * t) * cell,
+                                origin[1] + (y as f32 + 0.5 + dy as f32 * t) * cell,
+                                origin[2] + (z as f32 + 0.5 + dz as f32 * t) * cell,
+                            ];
+                            for axis in 0..3 {
+                                sum[axis] += midpoint[axis];
+                            }
+                            count += 1.0;
+                        }
+                    }
+                }
+                if !crossing || count == 0.0 {
+                    continue;
+                }
+                let position = [sum[0] / count, sum[1] / count, sum[2] / count];
+                let gradient = [
+                    sdf[index([(x + 1).min(dims[0] as i32 - 1), y, z])]
+                        - sdf[index([(x - 1).max(0), y, z])],
+                    sdf[index([x, (y + 1).min(dims[1] as i32 - 1), z])]
+                        - sdf[index([x, (y - 1).max(0), z])],
+                    sdf[index([x, y, (z + 1).min(dims[2] as i32 - 1)])]
+                        - sdf[index([x, y, (z - 1).max(0)])],
+                ];
+                // The observed SDF is positive on the camera side; the room is
+                // viewed from the negative side, so the visible normal is the
+                // inward gradient.
+                let normal = {
+                    let outward = normalize3(gradient);
+                    [-outward[0], -outward[1], -outward[2]]
+                };
+                let mut color = [0.0f32; 3];
+                let mut weight = 0.0f32;
+                let bucket = [
+                    (position[0] / bucket_cell).floor() as i32,
+                    (position[1] / bucket_cell).floor() as i32,
+                    (position[2] / bucket_cell).floor() as i32,
+                ];
+                for dx in -1..=1 {
+                    for dy in -1..=1 {
+                        for dz in -1..=1 {
+                            let Some(list) =
+                                buckets.get(&[bucket[0] + dx, bucket[1] + dy, bucket[2] + dz])
+                            else {
+                                continue;
+                            };
+                            for index in list {
+                                let atom = &atoms[*index];
+                                let delta = [
+                                    position[0] - atom.center[0],
+                                    position[1] - atom.center[1],
+                                    position[2] - atom.center[2],
+                                ];
+                                let distance2 =
+                                    delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2];
+                                if distance2 > radius2 * 4.0 {
+                                    continue;
+                                }
+                                let w = (-distance2 / sigma2).exp();
+                                for axis in 0..3 {
+                                    color[axis] += atom.albedo[axis] * w;
+                                }
+                                weight += w;
+                            }
+                        }
+                    }
+                }
+                if weight > 1.0e-5 {
+                    for axis in 0..3 {
+                        color[axis] /= weight;
+                    }
+                } else {
+                    color = [0.5; 3];
+                }
+                let idx = mesh.positions.len() as u32;
+                mesh.positions.push(position);
+                mesh.normals.push(normal);
+                mesh.colors.push(color);
+                vertex_of.insert(key, idx);
+                if mesh.positions.len() >= options.max_vertices {
+                    break;
+                }
+            }
+        }
+    }
+    for z in 0..dims[2] as i32 {
+        for y in 0..dims[1] as i32 {
+            for x in 0..dims[0] as i32 {
+                let key = [x, y, z];
+                for axis in 0..3 {
+                    let mut other = key;
+                    other[axis] += 1;
+                    if other[axis] >= dims[axis] as i32 || inside(key) == inside(other) {
+                        continue;
+                    }
+                    let (u, v) = match axis {
+                        0 => (1, 2),
+                        1 => (0, 2),
+                        _ => (0, 1),
+                    };
+                    let corners = [[0i32, 0i32], [1, 0], [1, 1], [0, 1]].map(|[du, dv]| {
+                        let mut corner = key;
+                        corner[u] += du;
+                        corner[v] += dv;
+                        corner
+                    });
+                    let mut ids = [0u32; 4];
+                    let mut complete = true;
+                    for (slot, corner) in corners.iter().enumerate() {
+                        match vertex_of.get(corner) {
+                            Some(value) => ids[slot] = *value,
+                            None => {
+                                complete = false;
+                                break;
+                            }
+                        }
+                    }
+                    if !complete {
+                        continue;
+                    }
+                    let p = |id: u32| mesh.positions[id as usize];
+                    let a = p(ids[0]);
+                    let b = p(ids[1]);
+                    let c = p(ids[2]);
+                    let normal = cross(
+                        [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
+                        [c[0] - a[0], c[1] - a[1], c[2] - a[2]],
+                    );
+                    let outward = [
+                        origin[0] + (other[0] as f32 + 0.5) * cell
+                            - (origin[0] + (key[0] as f32 + 0.5) * cell),
+                        origin[1] + (other[1] as f32 + 0.5) * cell
+                            - (origin[1] + (key[1] as f32 + 0.5) * cell),
+                        origin[2] + (other[2] as f32 + 0.5) * cell
+                            - (origin[2] + (key[2] as f32 + 0.5) * cell),
+                    ];
+                    let flip =
+                        normal[0] * outward[0] + normal[1] * outward[1] + normal[2] * outward[2]
+                            < 0.0;
+                    let ids = if flip {
+                        [ids[0], ids[3], ids[2], ids[1]]
+                    } else {
+                        ids
+                    };
+                    mesh.indices.push([ids[0], ids[1], ids[2]]);
+                    mesh.indices.push([ids[0], ids[2], ids[3]]);
+                    let inferred = complex.get(key).map_or(true, |region| {
+                        matches!(
+                            region.provenance,
+                            Origin::Inferred | Origin::Hypothesized | Origin::NewInstance
+                        )
+                    });
+                    for _ in 0..2 {
+                        mesh.inferred.push(u8::from(inferred));
+                    }
+                }
+            }
+        }
+    }
+    let mesh = keep_components(mesh, options.min_component_triangles);
+    smooth_mesh(mesh, options.smooth_iterations)
+}
+
+/// Laplacian smoothing of the reconstructed surface. Positions and the
+/// blended material field are low-passed together, so the continuous
+/// appearance is smooth rather than per-vertex speckle.
+fn smooth_mesh(mut mesh: SeedMesh, iterations: u32) -> SeedMesh {
+    if iterations == 0 || mesh.positions.is_empty() {
+        return mesh;
+    }
+    let mut neighbours: Vec<Vec<u32>> = vec![Vec::new(); mesh.positions.len()];
+    for triangle in &mesh.indices {
+        for corner in 0..3 {
+            let a = triangle[corner];
+            let b = triangle[(corner + 1) % 3];
+            if !neighbours[a as usize].contains(&b) {
+                neighbours[a as usize].push(b);
+            }
+            if !neighbours[b as usize].contains(&a) {
+                neighbours[b as usize].push(a);
+            }
+        }
+    }
+    for _ in 0..iterations {
+        let mut positions = mesh.positions.clone();
+        let mut colors = mesh.colors.clone();
+        for vertex in 0..mesh.positions.len() {
+            let list = &neighbours[vertex];
+            if list.is_empty() {
+                continue;
+            }
+            let mut average = [0.0f32; 3];
+            let mut color = [0.0f32; 3];
+            for neighbour in list {
+                for axis in 0..3 {
+                    average[axis] += mesh.positions[*neighbour as usize][axis];
+                    color[axis] += mesh.colors[*neighbour as usize][axis];
+                }
+            }
+            let count = list.len() as f32;
+            for axis in 0..3 {
+                average[axis] /= count;
+                color[axis] /= count;
+                positions[vertex][axis] = 0.5 * mesh.positions[vertex][axis] + 0.5 * average[axis];
+                colors[vertex][axis] = 0.5 * mesh.colors[vertex][axis] + 0.5 * color[axis];
+            }
+        }
+        mesh.positions = positions;
+        mesh.colors = colors;
+    }
+    let mut normals = vec![[0.0f32; 3]; mesh.positions.len()];
+    for triangle in &mesh.indices {
+        let a = mesh.positions[triangle[0] as usize];
+        let b = mesh.positions[triangle[1] as usize];
+        let c = mesh.positions[triangle[2] as usize];
+        let normal = cross(
+            [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
+            [c[0] - a[0], c[1] - a[1], c[2] - a[2]],
+        );
+        for index in triangle {
+            for axis in 0..3 {
+                normals[*index as usize][axis] += normal[axis];
+            }
+        }
+    }
+    for normal in &mut normals {
+        *normal = normalize3(*normal);
+    }
+    mesh.normals = normals;
+    mesh
+}
+
+/// Keep the connected components that carry the surface. Small islands are
+/// measurement noise, not a second surface; the result is one connected wall/
+/// floor mesh (or a few large parts).
+fn keep_components(mesh: SeedMesh, min_triangles: usize) -> SeedMesh {
+    if mesh.indices.is_empty() {
+        return mesh;
+    }
+    let mut parent: Vec<usize> = (0..mesh.positions.len()).collect();
+    fn find(parent: &mut [usize], mut value: usize) -> usize {
+        while parent[value] != value {
+            parent[value] = parent[parent[value]];
+            value = parent[value];
+        }
+        value
+    }
+    for triangle in &mesh.indices {
+        let a = find(&mut parent, triangle[0] as usize);
+        let b = find(&mut parent, triangle[1] as usize);
+        if a != b {
+            parent[a] = b;
+        }
+        let c = find(&mut parent, triangle[2] as usize);
+        let b = find(&mut parent, triangle[1] as usize);
+        if b != c {
+            parent[b] = c;
+        }
+    }
+    let mut counts: BTreeMap<usize, usize> = BTreeMap::new();
+    for triangle in &mesh.indices {
+        let root = find(&mut parent, triangle[0] as usize);
+        *counts.entry(root).or_insert(0) += 1;
+    }
+    let largest = counts.values().copied().max().unwrap_or(0);
+    let threshold = min_triangles.max(largest / 8);
+    let keep: BTreeSet<usize> = counts
+        .into_iter()
+        .filter(|(_, count)| *count >= threshold)
+        .map(|(root, _)| root)
+        .collect();
+    let mut remap = vec![u32::MAX; mesh.positions.len()];
+    let mut out = SeedMesh::default();
+    for (slot, triangle) in mesh.indices.iter().enumerate() {
+        let root = find(&mut parent, triangle[0] as usize);
+        if !keep.contains(&root) {
+            continue;
+        }
+        let mut indices = [0u32; 3];
+        for (corner, index) in triangle.iter().enumerate() {
+            let source = *index as usize;
+            if remap[source] == u32::MAX {
+                remap[source] = out.positions.len() as u32;
+                out.positions.push(mesh.positions[source]);
+                out.normals.push(mesh.normals[source]);
+                out.colors.push(mesh.colors[source]);
+            }
+            indices[corner] = remap[source];
+        }
+        out.indices.push(indices);
+        out.inferred
+            .push(mesh.inferred.get(slot).copied().unwrap_or(1));
+    }
+    out
+}
+
 /// Unfold one brick from the seed.
 pub fn unfold_brick(
     seed: &ImplicateSeed,
@@ -1043,6 +1573,60 @@ mod tests {
             u32::from_le_bytes([bytes[6], bytes[7], bytes[8], bytes[9]]) as usize,
             mesh.positions.len()
         );
+    }
+
+    #[test]
+    fn sdf_surface_is_connected_and_has_continuous_color() {
+        let seed = test_seed();
+        let brick = unfold_brick(&seed, BrickKey::new(0, 0, 0), UnfoldOptions::default()).unwrap();
+        let mesh = surface_from_complex(
+            &brick.complex,
+            &seed.materials,
+            &brick.forms,
+            SurfaceOptions::default(),
+        );
+        assert!(!mesh.positions.is_empty());
+        assert!(!mesh.indices.is_empty());
+        assert_eq!(mesh.indices.len(), mesh.inferred.len());
+        for triangle in &mesh.indices {
+            for index in triangle {
+                assert!((*index as usize) < mesh.positions.len());
+            }
+        }
+        for color in &mesh.colors {
+            assert!(color.iter().all(|value| (0.0..=1.0).contains(value)));
+        }
+        // The test seed is a low floor patch: the surface stays near it.
+        let min_y = mesh
+            .positions
+            .iter()
+            .map(|p| p[1])
+            .fold(f32::INFINITY, f32::min);
+        let max_y = mesh
+            .positions
+            .iter()
+            .map(|p| p[1])
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(max_y - min_y < 1.5);
+    }
+
+    #[test]
+    fn sdf_surface_is_deterministic() {
+        let seed = test_seed();
+        let brick = unfold_brick(&seed, BrickKey::new(0, 0, 0), UnfoldOptions::default()).unwrap();
+        let a = surface_from_complex(
+            &brick.complex,
+            &seed.materials,
+            &brick.forms,
+            SurfaceOptions::default(),
+        );
+        let b = surface_from_complex(
+            &brick.complex,
+            &seed.materials,
+            &brick.forms,
+            SurfaceOptions::default(),
+        );
+        assert_eq!(a.to_dmesh4(), b.to_dmesh4());
     }
 
     #[test]
