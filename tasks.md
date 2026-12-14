@@ -586,9 +586,13 @@ pop.
 - [x] **Rheo seam review.** Smooth forward move; **no stuttering, popping,
   tearing or module misalignment**; reads as one continuous world. Visual is
   still a simple greybox.
-- [ ] **Runtime rebase.** The prototype precomputes the chain into one 128-cell
-  pack. A true player rebase/upload (evict trailing slab, unfold leading slab
-  at the current camera) is the remaining M4 step.
+- [x] **Runtime rebase law.** `StreamWindow::advance` unfolds the next 16 m
+  window at the current origin and returns its pack; `overlap_mismatch`
+  compares world planes. `rheo unfold advance` runs 25 windows on a three-axis
+  step `[8, 4, -8]`: **300 m travelled, 702 overlap cells, 0 mismatches**.
+- [ ] **Player upload.** `StreamWindow` is the API, but the player still loads
+  one static pack; the GPU rebase/upload (evict trailing slab, upload the
+  leading pack from `StreamWindow`) is not wired.
 - [ ] **Infinite walk.** Three axes, > 200 m, memory capped, walk planner
   reached; no fall/void; apertures preserved.
 - [ ] **Cut.** 720p, 24 fps, source → free-roam → infinite extension, AV1/AAC,

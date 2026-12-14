@@ -6,10 +6,11 @@
 use std::path::Path;
 
 use rheo_dzog::frame::{CameraPose, FrameVersor};
-use rheo_dzog::implicate::ImplicateSeed;
+use rheo_dzog::implicate::{ImplicateSeed, SeedMaterial};
+use rheo_dzog::unfoldment::FormSpec;
 use rheo_dzog::unfoldment::{
-    BrickKey, SurfaceOptions, UnfoldOptions, mesh_from_complex, stitch_windows,
-    surface_from_complex, unfold_brick,
+    BrickKey, StreamWindow, SurfaceOptions, UnfoldOptions, mesh_from_complex, overlap_mismatch,
+    stitch_windows, surface_from_complex, unfold_brick,
 };
 use rheo_seed::bake_world_pages;
 use rheo_seed::evidence::{parse_dnsv, parse_obsv};
@@ -24,6 +25,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         [verb, seed, holn, scene_path, rest @ ..] if verb == "stitch" => {
             stitch(seed, holn, scene_path, rest)
         }
+        [verb, seed, prefix, rest @ ..] if verb == "advance" => advance(seed, prefix, rest),
         _ => Err("usage: rheo unfold <brick|mesh|scene|stitch> ... (see tasks.md)".into()),
     }
 }
@@ -667,6 +669,163 @@ fn merge_panels(panels: Vec<(f32, serde_json::Value)>) -> Vec<(f32, serde_json::
         .collect()
 }
 
+fn forms_to_panels(
+    forms: &[FormSpec],
+    materials: &[SeedMaterial],
+    room_min: [f32; 3],
+    room_max: [f32; 3],
+) -> Vec<serde_json::Value> {
+    let mut panels: Vec<(f32, serde_json::Value)> = forms
+        .iter()
+        .filter_map(|form| {
+            let normal = form.normal;
+            let center = form.center;
+            let (hu, hv) = (form.half_extent[0], form.half_extent[1]);
+            let extent = |a: usize, b: usize| {
+                hu * form.tangent_u[a].abs() + hv * form.tangent_v[b].abs()
+            };
+            let (mut min, mut max, mut area) = if normal[1].abs() > 0.7 {
+                let ex = extent(0, 0);
+                let ez = extent(2, 2);
+                (
+                    [center[0] - ex, center[1] - 0.01, center[2] - ez],
+                    [center[0] + ex, center[1] + 0.01, center[2] + ez],
+                    4.0 * ex * ez,
+                )
+            } else if normal[0].abs() > 0.7 {
+                let ey = extent(1, 1);
+                let ez = extent(2, 2);
+                (
+                    [center[0] - 0.01, center[1] - ey, center[2] - ez],
+                    [center[0] + 0.01, center[1] + ey, center[2] + ez],
+                    4.0 * ey * ez,
+                )
+            } else if normal[2].abs() > 0.7 {
+                let ex = extent(0, 0);
+                let ey = extent(1, 1);
+                (
+                    [center[0] - ex, center[1] - ey, center[2] - 0.01],
+                    [center[0] + ex, center[1] + ey, center[2] + 0.01],
+                    4.0 * ex * ey,
+                )
+            } else {
+                return None;
+            };
+            if normal[1].abs() <= 0.7 {
+                min[1] = room_min[1] + 0.02;
+                max[1] = room_max[1] - 0.02;
+                area = (max[1] - min[1]) * (max[0] - min[0]).max(max[2] - min[2]);
+            }
+            let min = [
+                min[0].max(room_min[0] + 0.01),
+                min[1].max(room_min[1] + 0.01),
+                min[2].max(room_min[2] + 0.01),
+            ];
+            let max = [
+                max[0].min(room_max[0] - 0.01),
+                max[1].min(room_max[1] - 0.01),
+                max[2].min(room_max[2] - 0.01),
+            ];
+            if (0..3).any(|axis| max[axis] <= min[axis]) {
+                return None;
+            }
+            let albedo = materials
+                .get(form.material as usize)
+                .map(|material| material.albedo)
+                .unwrap_or([0.5; 3]);
+            let spread = albedo[0].max(albedo[1]).max(albedo[2])
+                - albedo[0].min(albedo[1]).min(albedo[2]);
+            let (form_kind, form_scale, form_depth, anisotropy) = if albedo[0] - albedo[2] > 0.05 {
+                (1, 8.0, 0.35, 0.5)
+            } else if spread < 0.05 {
+                (6, 2.0, 0.20, 0.0)
+            } else {
+                (0, 1.0, 0.0, 0.0)
+            };
+            let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+            Some((
+                area,
+                serde_json::json!({
+                    "min": min,
+                    "max": max,
+                    "albedo": albedo,
+                    "accent": albedo,
+                    "emission": 0.0,
+                    "pattern": 0,
+                    "form": form_kind,
+                    "form_scale": form_scale,
+                    "form_depth": form_depth,
+                    "form_anisotropy": anisotropy,
+                    "metallic": 0.0,
+                    "roughness": 0.8,
+                    "sample": {"width": 1, "height": 1, "rgba": [channel(albedo[0]), channel(albedo[1]), channel(albedo[2]), 0]},
+                    "sample_provenance": "seed-reflectance",
+                    "style_provenance": "inferred-material",
+                }),
+            ))
+        })
+        .collect();
+    panels.sort_by(|a, b| b.0.total_cmp(&a.0));
+    panels.truncate(1024);
+    panels.into_iter().map(|(_, panel)| panel).collect()
+}
+
+fn advance(seed_path: &str, prefix: &str, rest: &[String]) -> Result<(), String> {
+    let mut options = UnfoldOptions::default();
+    let mut count = 25usize;
+    let mut step = [0.0f32, 0.0, -8.0];
+    let mut origin: Option<[f32; 3]> = None;
+    let mut index = 0;
+    while index < rest.len() {
+        let value = rest
+            .get(index + 1)
+            .ok_or_else(|| format!("{} needs a value", rest[index]))?;
+        match rest[index].as_str() {
+            "--count" => count = parse(value, "--count")?,
+            "--step" => step = parse_origin(value)?,
+            "--dims" => {
+                let dims: usize = parse(value, "--dims")?;
+                options.dims = [dims; 3];
+            }
+            "--cell" => options.cell = parse(value, "--cell")?,
+            "--breadth" => options.max_breadth = parse(value, "--breadth")?,
+            "--origin" => origin = Some(parse_origin(value)?),
+            other => return Err(format!("unknown advance option {other}")),
+        }
+        index += 2;
+    }
+    let bytes = std::fs::read(seed_path).map_err(|error| error.to_string())?;
+    let seed = ImplicateSeed::decode(&bytes)?;
+    let start = origin.unwrap_or_else(|| {
+        [
+            seed.bounds.min[0] - options.cell,
+            seed.bounds.min[1] - options.cell,
+            seed.bounds.min[2] - options.cell,
+        ]
+    });
+    let mut window = StreamWindow::new(seed, start, step, options);
+    let mut previous: Option<rheo_dzog::unfoldment::UnfoldedBrick> = None;
+    let mut overlap_total = 0u32;
+    let mut mismatch_total = 0u32;
+    for window_index in 0..count {
+        let brick = window.advance()?;
+        if let Some(previous) = &previous {
+            let (overlap, mismatch) = overlap_mismatch(previous, &brick);
+            overlap_total += overlap;
+            mismatch_total += mismatch;
+        }
+        let path = format!("{prefix}_{window_index:03}.holn");
+        std::fs::write(&path, brick.complex.pack().to_bytes())
+            .map_err(|error| error.to_string())?;
+        previous = Some(brick);
+    }
+    println!(
+        "advance: {count} windows, {:.1} m, {overlap_total} overlap cells, {mismatch_total} mismatches",
+        window.travelled()
+    );
+    Ok(())
+}
+
 fn stitch(seed_path: &str, holn_out: &str, scene_out: &str, rest: &[String]) -> Result<(), String> {
     let mut options = UnfoldOptions::default();
     let mut count = 3usize;
@@ -706,43 +865,37 @@ fn stitch(seed_path: &str, holn_out: &str, scene_out: &str, rest: &[String]) -> 
         "stitch options dims {:?} cell {} count {count} step {step:?}",
         options.dims, options.cell
     );
-    let (complex, _forms, stats) = stitch_windows(&seed, start, step, count, options)?;
+    let (complex, forms, stats) = stitch_windows(&seed, start, step, count, options)?;
     std::fs::write(holn_out, complex.pack().to_bytes()).map_err(|error| error.to_string())?;
     let mut scene: serde_json::Value = serde_json::from_slice(
         &std::fs::read(&template).map_err(|error| format!("{template}: {error}"))?,
     )
     .map_err(|error| error.to_string())?;
-    let base_panels: Vec<serde_json::Value> =
-        scene["panels"].as_array().cloned().unwrap_or_default();
-    let mut panels = Vec::new();
-    for window in 0..count {
-        let dz = step[2] * window as f32;
-        for panel in &base_panels {
-            let mut panel = panel.clone();
-            for field in ["min", "max"] {
-                if let Some(values) = panel[field].as_array_mut()
-                    && values.len() == 3
-                    && let Some(value) = values[2].as_f64()
-                {
-                    values[2] = serde_json::json!(value + dz as f64);
-                }
-            }
-            panels.push(panel);
-            if panels.len() >= 1024 {
-                break;
-            }
-        }
-        if panels.len() >= 1024 {
-            break;
+    let mut room_min = [f32::INFINITY; 3];
+    let mut room_max = [f32::NEG_INFINITY; 3];
+    for cell in complex.cells() {
+        for axis in 0..3 {
+            let center =
+                complex.support.origin[axis] + (cell[axis] as f32 + 0.5) * complex.support.cell;
+            room_min[axis] = room_min[axis].min(center);
+            room_max[axis] = room_max[axis].max(center);
         }
     }
-    let min_dz = step[2] * count.saturating_sub(1) as f32;
-    if let Some(min) = scene["room"]["min"].as_array_mut()
-        && min.len() == 3
-        && let Some(value) = min[2].as_f64()
-    {
-        min[2] = serde_json::json!(value + min_dz as f64);
+    if !room_min.iter().all(|value| value.is_finite()) {
+        room_min = complex.support.origin;
+        room_max = [
+            room_min[0] + complex.support.dims[0] as f32 * complex.support.cell,
+            room_min[1] + complex.support.dims[1] as f32 * complex.support.cell,
+            room_min[2] + complex.support.dims[2] as f32 * complex.support.cell,
+        ];
+    } else {
+        for axis in 0..3 {
+            room_min[axis] -= complex.support.cell;
+            room_max[axis] += complex.support.cell;
+        }
     }
+    let panels = forms_to_panels(&forms, &seed.materials, room_min, room_max);
+    scene["room"] = serde_json::json!({"min": room_min, "max": room_max});
     scene["panels"] = serde_json::json!(panels);
     std::fs::write(
         scene_out,

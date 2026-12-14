@@ -1530,6 +1530,101 @@ pub fn stitch_windows(
     Ok((complex, forms, stats))
 }
 
+/// One window of the streaming law: the same pure unfoldment, advanced by a
+/// step. The leading slab is unfolded at `origin`, the previous window is
+/// dropped; the player consumes the returned pack.
+#[derive(Clone, Debug)]
+pub struct StreamWindow {
+    pub seed: ImplicateSeed,
+    pub origin: [f32; 3],
+    pub step: [f32; 3],
+    pub options: UnfoldOptions,
+    pub advances: u32,
+}
+
+impl StreamWindow {
+    pub fn new(
+        seed: ImplicateSeed,
+        origin: [f32; 3],
+        step: [f32; 3],
+        options: UnfoldOptions,
+    ) -> Self {
+        Self {
+            seed,
+            origin,
+            step,
+            options,
+            advances: 0,
+        }
+    }
+
+    /// Unfold the window at the current origin and move the origin by `step`.
+    pub fn advance(&mut self) -> Result<UnfoldedBrick, String> {
+        let mut options = self.options;
+        options.origin = Some(self.origin);
+        let brick = unfold_brick(&self.seed, BrickKey::new(0, 0, 0), options)?;
+        for axis in 0..3 {
+            self.origin[axis] += self.step[axis];
+        }
+        self.advances += 1;
+        Ok(brick)
+    }
+
+    pub fn travelled(&self) -> f32 {
+        let [x, y, z] = self.step;
+        (x * x + y * y + z * z).sqrt() * self.advances as f32
+    }
+}
+
+/// Compare the world planes of two windows over their shared cells.
+pub fn overlap_mismatch(a: &UnfoldedBrick, b: &UnfoldedBrick) -> (u32, u32) {
+    let planes = |brick: &UnfoldedBrick| {
+        let mut map: BTreeMap<[i32; 3], ([f32; 3], f32, u32)> = BTreeMap::new();
+        for cell in brick.complex.cells() {
+            let region = brick.complex.get(*cell).expect("cell is in the window");
+            let Some(plane) = region.planes().first() else {
+                continue;
+            };
+            let normal = plane.normal();
+            let world = [
+                brick.support.origin[0] + (cell[0] as f32 + 0.5) * brick.support.cell,
+                brick.support.origin[1] + (cell[1] as f32 + 0.5) * brick.support.cell,
+                brick.support.origin[2] + (cell[2] as f32 + 0.5) * brick.support.cell,
+            ];
+            let key = [
+                (world[0] / brick.support.cell).floor() as i32,
+                (world[1] / brick.support.cell).floor() as i32,
+                (world[2] / brick.support.cell).floor() as i32,
+            ];
+            let offset = plane.plane[3]
+                - (normal[0] * brick.support.origin[0]
+                    + normal[1] * brick.support.origin[1]
+                    + normal[2] * brick.support.origin[2]);
+            map.insert(key, (normal, offset, region.material));
+        }
+        map
+    };
+    let first = planes(a);
+    let second = planes(b);
+    let mut overlap = 0;
+    let mut mismatch = 0;
+    for (key, (normal, offset, material)) in &first {
+        if let Some((other_normal, other_offset, other_material)) = second.get(key) {
+            overlap += 1;
+            let dot = normal[0] * other_normal[0]
+                + normal[1] * other_normal[1]
+                + normal[2] * other_normal[2];
+            if dot.abs() < 0.99
+                || (offset - other_offset).abs() > 0.05
+                || material != other_material
+            {
+                mismatch += 1;
+            }
+        }
+    }
+    (overlap, mismatch)
+}
+
 fn inside(point: [f32; 3], low: [f32; 3], high: [f32; 3]) -> bool {
     (0..3).all(|axis| point[axis] >= low[axis] && point[axis] < high[axis])
 }
@@ -2056,6 +2151,24 @@ mod tests {
         assert!(stats.regions > 0);
         assert_eq!(stats.regions, complex.len() as u32);
         assert!(!forms.is_empty());
+    }
+
+    #[test]
+    fn stream_window_advances_with_zero_overlap_mismatch() {
+        let seed = test_seed();
+        let mut options = UnfoldOptions::default();
+        options.dims = [16, 16, 16];
+        options.cell = 0.25;
+        options.max_breadth = 0;
+        let mut window = StreamWindow::new(seed, [0.0, 0.0, 0.0], [0.0, 0.0, -2.0], options);
+        let first = window.advance().unwrap();
+        let second = window.advance().unwrap();
+        assert_eq!(window.advances, 2);
+        assert_eq!(window.origin, [0.0, 0.0, -4.0]);
+        assert!((window.travelled() - 4.0).abs() < 1.0e-6);
+        let (overlap, mismatch) = overlap_mismatch(&first, &second);
+        assert!(overlap > 0);
+        assert_eq!(mismatch, 0);
     }
 
     #[test]
