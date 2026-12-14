@@ -707,15 +707,15 @@ Gate: the lake is a boundary with refraction/caustics, not an opaque plane.
   it as a **liquid/metallic surface with solid ribbons**, not a caustic; the
   grazing still is review-confirmed. The visual web is present; the advisory
   semantic read is the remaining gate.
-- [ ] **Q2 shore — safe single-plane glass still hangs.** Tried a
-  direct-receiver thin branch in `observed_glass` (refract to the bed, guard
-  the receiver against water recursion) plus the level's synthetic medium
-  and 2 cm thin marker. It still hung >180 s at 720p; reverted to the
-  known-good opaque path. Opaque fixture cost: **first 405.7 ms**, **steady
-  1.1 ms** with a forced 0.05 rad camera (12-triangle fixture, no
-  transparency; not the full level). Water remains an opaque blue plane;
-  the caustic chart is hidden. The next design is a two-face water volume or
-  a separate transparent pass, not another single-plane branch.
+- [ ] **Q2 shore — observed-glass path hangs for every water shape.** Tried
+  three variants: 2 cm thin sheet, direct-receiver refraction with a receiver
+  recursion guard, and a two-face 2 cm water volume. All hung >180 s at 720p
+  and were reverted; the opaque fixture renders **first 405.7-420.8 ms**,
+  **steady 1.1 ms** with a forced 0.05 rad camera (12-triangle fixture, no
+  transparency). The water is still an opaque blue plane; the caustic chart
+  is hidden. The blocker is the observed-glass path on the Q2 level, not the
+  water shape. Next: a minimal shader repro (page/lightmap vs synthetic slot)
+  or a separate transparent pass.
 - [x] **Film lake.** Grazing terrace-lake clip
   (`out/1150_lake_boundary.mp4`, 4 s, 720p AV1/AAC). Rheo: the water reads as
   water (pavilion reflections, ripple normals, grazing Fresnel), **no pale
