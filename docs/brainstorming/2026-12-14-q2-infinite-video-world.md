@@ -341,13 +341,13 @@ The first real projection of the Q2 capture is now measured, and it is a
   onto any depth-covering surface; FormSpec and TSDF renders are pixel-identical
   (world MAE 1.84). Pure FormSpec geometry (witness and projector off) is still
   overlapping pastel slabs.
-- **Three root bugs fixed in `01b469c`** (`rheo-seed` 13/13, `rheo-dzog`
+- **Three root bugs fixed in `01b469c`** (`dzog-seed` 13/13, `rheo-dzog`
   356/356): DNSV depth now scaled by `frame_scale` (0.2969 unit mismatch),
   pooled covariance normalized by count (radial normals), `build_forms` rewritten
   to p-set-normal candidates + least-squares refit + exact rectangle tiling.
 - **Observed substrate decision (Option 1):** per-view depth scales span
   0.763–1.314 on Q2 and raw atom clouds still form ghost sheets. Next work is
-  Rust `rheo-seed::calibrate` + bricked narrow-band contact field, zero-crossing
+  Rust `dzog-seed::calibrate` + bricked narrow-band contact field, zero-crossing
   atomization, and a pure-geometry novel-pose gate. See
   [`2026-12-14-calibrated-contact-field-enfoldment.md`](./2026-12-14-calibrated-contact-field-enfoldment.md)
   and `tasks.md` G1a.

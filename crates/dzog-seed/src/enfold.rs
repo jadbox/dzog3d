@@ -51,7 +51,7 @@ pub struct EnfoldOptions {
     /// callers use 1.0 (the unit is metres).
     pub depth_scale: f32,
     /// Solve per-view depth scale from multi-view range consensus before
-    /// atomization (`rheo-seed::calibrate`). Disable for the A/B control.
+    /// atomization (`dzog-seed::calibrate`). Disable for the A/B control.
     pub calibrate: bool,
     /// Fuse calibrated ranges into one contact field and sample p-set atoms at
     /// its zero crossing (default). `false` restores the legacy per-voxel PCA

@@ -2591,6 +2591,7 @@ version = "0.2.0"
 dependencies = [
  "ab_glyph",
  "bevy",
+ "dzog-seed",
  "gilrs",
  "image",
  "libc",
@@ -2603,12 +2604,23 @@ dependencies = [
  "rheo-evidence",
  "rheo-geometry",
  "rheo-relations",
- "rheo-seed",
  "rheo-track",
  "serde",
  "serde_json",
  "wgpu",
  "winit",
+]
+
+[[package]]
+name = "dzog-seed"
+version = "0.2.0"
+dependencies = [
+ "image",
+ "rheo-bundle",
+ "rheo-dzog",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -4961,6 +4973,7 @@ dependencies = [
 name = "rheo-cli"
 version = "0.2.0"
 dependencies = [
+ "dzog-seed",
  "image",
  "rheo-algebra 0.2.0",
  "rheo-bundle",
@@ -4972,7 +4985,6 @@ dependencies = [
  "rheo-metrics",
  "rheo-motion",
  "rheo-relations",
- "rheo-seed",
  "rheo-track",
  "serde_json",
 ]
@@ -5058,18 +5070,6 @@ dependencies = [
  "rheo-geometry",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "rheo-seed"
-version = "0.2.0"
-dependencies = [
- "image",
- "rheo-bundle",
- "rheo-dzog",
- "serde",
- "serde_json",
- "sha2",
 ]
 
 [[package]]

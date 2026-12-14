@@ -12,8 +12,8 @@ use rheo_dzog::unfoldment::{
     BrickKey, StreamWindow, SurfaceOptions, UnfoldOptions, mesh_from_complex, mesh_from_forms,
     overlap_mismatch, stitch_windows, surface_from_complex, unfold_brick,
 };
-use rheo_seed::bake_world_pages;
-use rheo_seed::evidence::{parse_dnsv, parse_obsv};
+use dzog_seed::bake_world_pages;
+use dzog_seed::evidence::{parse_dnsv, parse_obsv};
 
 pub fn run(args: &[String]) -> Result<(), String> {
     match args {

@@ -6,11 +6,11 @@ of 3D (and 2D) games?*
 
 ## Context (measured)
 
-- Target: `sources/q2_capture_0_20.mp4`, video-only. The current `rheo-seed`
+- Target: `sources/q2_capture_0_20.mp4`, video-only. The current `dzog-seed`
   enfolder parses OBSV/DNSV, voxelizes depth points at 0.25 m, and fits one PCA
   plane per voxel; `unfold_brick` merges those into `HolonComplex` regions and
   `FormSpec` planes; `dzog-gen --unfold-scene` emits `DMESH4` oriented quads.
-- Root bugs fixed in commit `01b469c` (tests green: `rheo-seed` 13/13,
+- Root bugs fixed in commit `01b469c` (tests green: `dzog-seed` 13/13,
   `rheo-dzog` 356/356):
   - DNSV range is in evidence units; `enfold_bundle` / `audit_holdout` now
     scale it by the scene's `frame_scale` (`0.2969` on Q2). Previously depth and
@@ -69,7 +69,7 @@ RANSAC again.
 
 Proposal: calibrate per-view depth scales from pairwise multi-view range
 consensus, fuse calibrated depths into one narrow-band TSDF in Rust
-`rheo-seed`, sample p-set atoms from the zero crossing with SDF-gradient
+`dzog-seed`, sample p-set atoms from the zero crossing with SDF-gradient
 normals, and feed the existing `HolonComplex`/`FormSpec` unfoldment unchanged.
 Forecast: 0.5 day calibration, 1–2 days contact-field fusion, 1 day atomization
 and seed integration, 1 day `--unfold-scene` wiring and pure-pose gate. Roughly
@@ -100,13 +100,13 @@ grid we break the O(1) sliding window and the depthmap prohibition.
 keeps compact p-set atoms with SDF-gradient normals, material, heat, and
 provenance; no fine grid in the bundle. Concrete contract:
 
-- **Calibration** (`rheo-seed::calibrate`): nearest-neighbor view pairs, project
+- **Calibration** (`dzog-seed::calibrate`): nearest-neighbor view pairs, project
   view A's scaled depth into view B, take the median range ratio over overlap,
   solve log-scale least squares with a mean-zero gauge, drop pairs whose ratio
   is outside a dimensionless band, and record fit residual. No per-game
   constants. Unit test: synthetic two-view pair with known 1.2× scale recovers
   aligned ranges.
-- **Contact field** (`rheo-seed::contact_field`): bricked narrow-band signed
+- **Contact field** (`dzog-seed::contact_field`): bricked narrow-band signed
   distance on one support. Fine voxel `max(cell / 4, min_voxel)` with a hard
   cell cap; deterministic order. Each view sample ray-marches ±`trunc = 3`
   fine voxels around its calibrated range, accumulating signed distance with
@@ -192,7 +192,7 @@ MVS refinement as the next hypothesis instead of stacking more conditionals.
    appearance bands). The fine field grid is temporary enfolder state only.
    `Unknown` is explicit; unseen space is not free space.
 3. **Order of work:** commit green bug fixes (`01b469c` done) → Rust
-   `rheo-seed::calibrate` → `rheo-seed::contact_field` → SDF zero-crossing
+   `dzog-seed::calibrate` → `dzog-seed::contact_field` → SDF zero-crossing
    atomization → `dzog-gen --unfold-scene` + pure-pose gate → resume G1/G2/G3.
 4. **Rejected hypotheses (recorded):**
    - More RANSAC tuning on raw PCA atoms: failed structurally; planes came from
@@ -203,11 +203,11 @@ MVS refinement as the next hypothesis instead of stacking more conditionals.
    - Unseen voxels as `+trunc`/free: invents evidence; violates provenance.
    - Observed-pose MAE as geometry gate: projector repaints any depth-covering
      surface.
-5. **Files to add/change:** `crates/rheo-seed/src/calibrate.rs` (new),
-   `crates/rheo-seed/src/contact_field.rs` (new), `crates/rheo-seed/src/enfold.rs`
+5. **Files to add/change:** `crates/dzog-seed/src/calibrate.rs` (new),
+   `crates/dzog-seed/src/contact_field.rs` (new), `crates/dzog-seed/src/enfold.rs`
    (depth scaling already fixed; integrate calibration + atomization),
    `crates/dzog-play/src/bin/dzog_gen.rs` (`--unfold-scene` brick bounds and
-   wiring), tests in `rheo-seed` and `rheo-dzog`, gate script/CLI measurement.
+   wiring), tests in `dzog-seed` and `rheo-dzog`, gate script/CLI measurement.
 
 ## Falsifier
 
@@ -224,7 +224,7 @@ projector and witness warp disabled. Pass requires all of:
   overlapping/gapped quads and no ghost sheets (Rheo inspection + masked-source
   MAE at novel poses);
 - plane coherence and 10 m walk/collision gates pass on the same support;
-- `rheo-seed` and `rheo-dzog` existing holdout/audit tests stay green and a
+- `dzog-seed` and `rheo-dzog` existing holdout/audit tests stay green and a
   second source (`film-run.mp4`) runs with zero per-game branches.
 
 If the surfaces remain tilted after calibration, the hypothesis fails at the
@@ -241,7 +241,7 @@ smooth shape bias. The identity-pose MAE that seemed to validate FormSpec was
 actually the observed-depth projector repainting the video onto any
 depth-covering surface; pure-geometry renders still fail.
 
-The team decision is **Option 1**: in Rust `rheo-seed`, calibrate per-view depth
+The team decision is **Option 1**: in Rust `dzog-seed`, calibrate per-view depth
 scales from pairwise range consensus, fuse calibrated depth fields into one
 bricked narrow-band signed contact field on the one support (with masked pixels
 skipped and unseen voxels remaining `Unknown`), then sample p-set atoms at the
@@ -267,7 +267,7 @@ scalar calibration, the next explicit hypothesis is photometric MVS refinement.
   component (36 views / 68 edges), and median calibrated range log-ratio
   0.0191 → 0.0030.
 - **Rust calibration + bricked contact field + zero-crossing atoms landed**
-  (`rheo-seed` 24/24): nearest-neighbour multi-view agreement filter rejects
+  (`dzog-seed` 24/24): nearest-neighbour multi-view agreement filter rejects
   monocular outliers (contact-field bricks 7,720 → 3,837, surface atoms
   16,564 → 4,276).
 - **Pure-FormSpec gate still fails.** With the calibrated streaming bundle,

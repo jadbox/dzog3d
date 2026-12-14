@@ -8,7 +8,7 @@
 //! The record is deterministic and content-addressed. `encode` writes a
 //! little-endian `SEED2` payload; `decode` verifies the digest and every bound.
 //! No image, renderer or video type appears here: the core owns the law, the
-//! `rheo-seed` crate owns evidence analysis.
+//! `dzog-seed` crate owns evidence analysis.
 
 use bytemuck::{Pod, Zeroable};
 use serde::{Deserialize, Serialize};

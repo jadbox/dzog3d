@@ -28,6 +28,9 @@ fn main() {
 
 fn real_main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("seed") {
+        return dzog_seed::cli::run(&args[1..]);
+    }
     if args.first().map(String::as_str) == Some("--unfold-scene") {
         let input = args
             .get(1)
@@ -513,9 +516,9 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
         serde_json::from_slice(&scene_bytes).map_err(|e| format!("scene json: {e}"))?;
 
     // 1. Enfold ImplicateSeed (4 heat channels, repeat motors, materials, harmonic bands).
-    let seed = rheo_seed::enfold::enfold_bundle(
+    let seed = dzog_seed::enfold::enfold_bundle(
         &bundle_bytes,
-        &rheo_seed::enfold::EnfoldOptions::default(),
+        &dzog_seed::enfold::EnfoldOptions::default(),
     )?;
     eprintln!(
         "dzog-gen unfold: enfolded {} atoms, {} motors, {} materials, {} bands ({:.1}s)",
@@ -548,8 +551,8 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
     // 3. Emit ALL FormSpec planes as true oriented quads (DMESH4 `evidence/mesh`),
     // never inflated axis-aligned AABB cubes, and bake observed video radiance
     // onto vertices with `bake_world_pages`.
-    let views = rheo_seed::evidence::parse_obsv(&obs_bytes)?;
-    let mut depths = rheo_seed::evidence::parse_dnsv(&dns_bytes)?;
+    let views = dzog_seed::evidence::parse_obsv(&obs_bytes)?;
+    let mut depths = dzog_seed::evidence::parse_dnsv(&dns_bytes)?;
     // DNSV ranges are in evidence units; scene.frame_scale maps them to world
     // metres (the same similarity the camera poses use).
     let frame_scale = scene
@@ -558,8 +561,8 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
         .map(|v| v as f32)
         .filter(|v| v.is_finite() && *v > 0.0)
         .unwrap_or(1.0);
-    rheo_seed::calibrate::scale_depth_views(&mut depths, frame_scale);
-    let calibration = rheo_seed::calibrate::calibrate_and_apply(&views, &mut depths);
+    dzog_seed::calibrate::scale_depth_views(&mut depths, frame_scale);
+    let calibration = dzog_seed::calibrate::calibrate_and_apply(&views, &mut depths);
     eprintln!(
         "dzog-gen unfold: depth calibration {} views, {} edges, scale {:.3}..{:.3}, residual {:.4} ({:.4} before)",
         calibration.views,
@@ -583,7 +586,7 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
         &seed.materials,
         &seed.appearance,
     );
-    rheo_seed::page::bake_world_pages(&mut mesh, &views, &depths, &frame, 1.0, 1);
+    dzog_seed::page::bake_world_pages(&mut mesh, &views, &depths, &frame, 1.0, 1);
     let dmesh4 = mesh.to_dmesh4();
     eprintln!(
         "dzog-gen unfold: oriented FormSpec DMESH4 {} verts, {} tris ({:.1} MB, {:.1}s)",

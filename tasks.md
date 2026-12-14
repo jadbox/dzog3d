@@ -118,7 +118,7 @@ These foundations are already built, tested, and measured in Rust:
 - [x] **`SEED2` codec & `ImplicateSeed` record** (`crates/rheo-dzog/src/implicate.rs`):
   little-endian encode/decode, SHA-256 digest, 4 heat channels, motors,
   materials, appearance bands. **9/9 codec tests**.
-- [x] **Rust enfolder** (`crates/rheo-seed`): OBSV/DNSV → 0.25 m p-sets,
+- [x] **Rust enfolder** (`crates/dzog-seed`): OBSV/DNSV → 0.25 m p-sets,
   weighted PCA planes, 4 distinction heat channels ($H_g, H_m, H_a, H_s$),
   motor histogram, 4×4×4 material quantizer, support densification.
 - [x] **M1 holdout & negative controls (film-run):** envelope coverage **0.9964**,
@@ -137,7 +137,7 @@ These foundations are already built, tested, and measured in Rust:
   interval rasterization, `STEP_HEIGHT` climb, constant-memory window
   (`VmHWM` 953 MB flat across 34 slides).
 - [x] **Standing test baseline:** `rheo-dzog` **356/0**, `rheo-dzog-render`
-  **226/0**, `dzog-play` **110/0**, `rheo-seed` **13/0**.
+  **226/0**, `dzog-play` **110/0**, `dzog-seed` **13/0**.
 
 **Demoted to diagnostics (do not invest further):** `pavilion.rs` template
 courts, Q2 `.pak`/BSP `LevelAdapter` port, synthetic 4-panel `q2_field` water
@@ -210,7 +210,7 @@ compact; the fine field grid is enfolder-only state.
 **Why this is next (measured 2026-12-14):** commit `01b469c` fixed three root
 bugs (DNSV `frame_scale` 0.2969 unit mismatch, missing pooled-covariance count
 normalization that made every atom normal radial, and `build_forms` RANSAC /
-rectangle tiling; `rheo-seed` 13/13, `rheo-dzog` 356/356). Pure FormSpec geometry
+rectangle tiling; `dzog-seed` 13/13, `rheo-dzog` 356/356). Pure FormSpec geometry
 still fails because raw monocular depth is multi-view inconsistent: per-view
 scale spans **0.763–1.314** on Q2, atom scatter forms diagonal ghost sheets, and
 the best plane fits are tilted ~16° smears. The prior **16.43 FormSpec MAE was
@@ -218,12 +218,12 @@ measured with the CPU observed-depth projector active** and is not a geometry
 pass; pixel-identical renders prove observed-pose projection repaints any
 depth-covering mesh. Full design: `docs/brainstorming/2026-12-14-calibrated-contact-field-enfoldment.md`.
 
-- [x] **Per-view depth scale calibration in Rust (`rheo-seed::calibrate`).**
+- [x] **Per-view depth scale calibration in Rust (`dzog-seed::calibrate`).**
   Pairwise nearest-neighbor view overlap range consensus, robust log-scale least
   squares with mean-zero gauge, fit residual recorded; no production Python.
   Unit test: synthetic two-view known scale recovered. **Measured on
   `q2_40v_stream.lvl`:** 36 views, 68 edges, 1 component; scales 0.836..1.138;
-  median |log range ratio| **0.0191 → 0.0030** (rms 0.0090). `rheo seed
+  median |log range ratio| **0.0191 → 0.0030** (rms 0.0090). `dzog-gen seed
   calibrate <bundle> [--scales]` CLI added.
   **Root capture fix along the way:** `scripts/dp2_depth_dir.py` /
   `dp2_depth_all.py` called `DepthPro2.infer_video` once per 8-frame batch, which
@@ -232,20 +232,20 @@ depth-covering mesh. Full design: `docs/brainstorming/2026-12-14-calibrated-cont
   into 3 disconnected jumps). Now one temporal stream runs over the full clip
   with `--fx` from bundle hfov; Q2 trajectory is smooth, one calibration
   component, depth calibration residual above.
-- [x] **Bricked narrow-band contact field (`rheo-seed::contact_field`).**
+- [x] **Bricked narrow-band contact field (`dzog-seed::contact_field`).**
   Fine voxel `cell/4`, 4³ bricks; deterministic accumulation; ray-march ±3 fine
   voxels per calibrated sample; skip OBSV alpha `< 128`; `W = 0` stays
   `Unknown`; normals from normalized SDF gradient; nearest-neighbor multi-view
   agreement filter (12 neighbours, 1/3 quorum, tol `0.06+0.04z`) rejects
   monocular outliers. Unit tests: plane offset/normal, unseen unknown, masked
   pixels ignored, inconsistent views rejected, determinism/boundary agreement;
-  `rheo-seed` **24/24**.
+  `dzog-seed` **24/24**.
 - [x] **SDF zero-crossing atomization replaces PCA default.**
   One p-set atom per dominant normal cluster per occupied 0.25 m brick with a
   zero crossing; SDF-gradient normal, residual, material from agreeing-view RGB,
   dense-resolution 4 heat channels, `Observed` provenance; `contact_field=false`
   keeps legacy PCA for A/B only. Existing motor/appearance-band fit reused
-  through `finish_seed`; `rheo-seed` tests stay green.
+  through `finish_seed`; `dzog-seed` tests stay green.
 - [ ] **Wire `dzog-gen --unfold-scene` + pure-pose gate.**
   Center the brick on robust seed bounds; render FormSpec/page scene with CPU
   observed-depth projector and witness warp disabled at source pose, +0.5 m
@@ -344,13 +344,13 @@ lighting contrast) — not flat greybox.
 
 - [x] **Fit continuous appearance field $\alpha(\mathbf{h}_i, P_i)$.** Fit
   harmonic appearance bands per material class from observed Q2 voxels in
-  `crates/rheo-seed/src/enfold.rs` (`fit_appearance_bands`, greedy matching
+  `crates/dzog-seed/src/enfold.rs` (`fit_appearance_bands`, greedy matching
   pursuit over 3D spatial frequencies, replacing the `0 bands` placeholder)
   and evaluate via `eval_appearance` / `mesh_from_forms_with_bands` in
   `crates/rheo-dzog/src/unfoldment.rs`. **Measured on Q2:** **33 harmonic
   bands** fitted across 21 materials (`2.84 MB` seed); holdout audit unchanged
   at **envelope 0.9990 PASS, contact-sign 1.0000 PASS, plane RMS 0.0747 m**;
-  `rheo-seed` 13/13 and `rheo-dzog` 356/356 pass. Oriented `FormSpec`
+  `dzog-seed` 13/13 and `rheo-dzog` 356/356 pass. Oriented `FormSpec`
   `mesh_from_forms_with_bands` + `bake_world_pages` already evaluates these
   bands per vertex; per-hit GPU shader evaluation remains open. **Alpha-aware
   fix:** `parse_obsv` now preserves PNG alpha and `project_form_page` /
@@ -413,7 +413,7 @@ grade 720p showcase cut for human P5 review.
 - [ ] **P5 human review.** Present the showcase cut and measured ledger to the
   user for pass/fail.
 - [ ] **Standing gates.** Full lib suite green (`rheo-dzog`, `rheo-dzog-render`,
-  `dzog-play`, `rheo-seed`), frame audit PASS, `/mnt/storage/opencode` under
+  `dzog-play`, `dzog-seed`), frame audit PASS, `/mnt/storage/opencode` under
   10 GB.
 
 ---

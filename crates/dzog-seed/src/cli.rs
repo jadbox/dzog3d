@@ -1,11 +1,11 @@
-//! `rheo seed` — enfold a bundle into the Implicate Seed and inspect it.
+//! `dzog-gen seed` — enfold a bundle into the Implicate Seed and inspect it.
 //!
 //! Every verb is Rust and reads the same core record the renderer will read.
 
 use std::path::Path;
 
 use rheo_dzog::implicate::ImplicateSeed;
-use rheo_seed::{EnfoldOptions, audit_holdout, enfold_bundle};
+use crate::{EnfoldOptions, audit_holdout, enfold_bundle};
 
 pub fn run(args: &[String]) -> Result<(), String> {
     match args {
@@ -15,7 +15,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         [verb, bundle, seed, rest @ ..] if verb == "audit" => audit(bundle, seed, rest),
         [verb, seed, out] if verb == "shuffle" => shuffle(seed, out),
         _ => Err(
-            "usage: rheo seed <enfold <bundle> <out.seed> [options] | calibrate <bundle> [--scales] | inspect <seed> [--json] | audit <bundle> <seed> [options] | shuffle <seed> <out.seed>>"
+            "usage: dzog-gen seed <enfold <bundle> <out.seed> [options] | calibrate <bundle> [--scales] | inspect <seed> [--json] | audit <bundle> <seed> [options] | shuffle <seed> <out.seed>>"
                 .into(),
         ),
     }
@@ -177,7 +177,7 @@ fn shuffle(seed_path: &str, out: &str) -> Result<(), String> {
 
 fn calibrate(bundle: &str, rest: &[String]) -> Result<(), String> {
     let bytes = std::fs::read(bundle).map_err(|error| error.to_string())?;
-    let calibration = rheo_seed::calibrate::calibrate_bundle(&bytes)?;
+    let calibration = crate::calibrate::calibrate_bundle(&bytes)?;
     let report = &calibration.report;
     println!(
         "calibration: {} views, {} pairs, {} edges, {} components, scale {:.4}..{:.4}",
