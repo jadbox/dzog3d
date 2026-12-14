@@ -5318,9 +5318,11 @@ level's synthetic medium: a 2 cm thin sheet, a direct-receiver refraction with
 a receiver recursion guard, and a two-face 2 cm volume. All hung >180 s at
 720p and were reverted; the opaque fixture measures **first 405.7-420.8 ms /
 steady 1.1 ms** with a forced 0.05 rad camera (12-triangle fixture, no
-transparency). The blocker is the observed-glass path on the Q2 level, not the
-water shape. The next step is a minimal shader repro (page/lightmap vs
-synthetic slot) or a separate transparent pass.
+transparency). Disabling the dynamic caustic light
+(`RHEO_PROBE_CAUSTIC_LIGHT=0`) still hangs, so the light is not the cause. The
+blocker is the observed-glass path on the Q2 `LevelAdapter`, not the water
+shape. The next step is a 2-triangle LevelAdapter vs FieldComplex observed
+comparison (page/synthetic/BVH encoding) or a separate transparent pass.
 
 **Remove the image insert; source + inferred cut (2026-12-13).** The 1136 A/B
 image card at 2 s and the 12 s moving observed-field segment were the artifact
