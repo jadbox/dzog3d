@@ -3489,7 +3489,11 @@ pub(crate) fn project_field_observed(
                         frame.cy + frame.roll_sin * rx + frame.roll_cos * ry,
                     )
                 };
-                if guess.map_or(true, |(best, _, _, _)| err < best) {
+                let gx0 = (gu - 0.5).clamp(0.0, view.width as f32 - 1.001).floor() as usize;
+                let gy0 = (gv - 0.5).clamp(0.0, view.height as f32 - 1.001).floor() as usize;
+                if view.rgba[(gy0 * view.width + gx0) * 4 + 3] >= 128
+                    && guess.map_or(true, |(best, _, _, _)| err < best)
+                {
                     guess = Some((err, frame.index, gu, gv));
                 }
                 if err > witness_slack * (0.12 + 0.03 * zc) && !skip_depth {
