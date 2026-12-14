@@ -256,6 +256,10 @@ fn main() -> Result<(), String> {
                 "form_anisotropy": panel.material.form.anisotropy,
                 "metallic": panel.material.metallic,
                 "roughness": panel.material.roughness,
+                "transmission": panel.material.transmission,
+                "ior": panel.material.ior,
+                "optical_density": panel.material.optical_density,
+                "absorption": panel.material.absorption,
                 "sample": {
                     "width": 1,
                     "height": 1,

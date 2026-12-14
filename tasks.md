@@ -653,8 +653,15 @@ pop.
 
 Gate: the lake is a boundary with refraction/caustics, not an opaque plane.
 
-- [ ] **Level-water shader path.** `HolonRegion` transmission plus a Snell
-  versor and a receiver-aware caustic; no special water branch in the engine.
+- [x] **Dielectric medium on the blueprint material.** `BlueprintMaterial`
+  now carries `transmission`, `ior`, `optical_density` and `absorption`, and
+  the projection writes them onto the panel's one `MaterialSection`. The lake
+  panel is pattern 5 with transmission 0.92 / IOR 1.333 / absorption
+  `[0.32, 0.16, 0.10]`; the scene JSON carries the medium. The renderer's
+  panel hit path still shades the lake opaque, so the visual gate is open:
+  the medium is data until the panel hit reads it.
+- [ ] **Level-water shader path.** Panel hit reads the medium and runs the
+  Snell versor; receiver-aware caustic; no special water branch in the engine.
 - [ ] **Q2 shore level.** `new_sparse` path stays; transparent surface;
   caustic lands on the first horizontal receiver; frame cost recorded.
 - [ ] **Film lake.** The terrace water reads as water at grazing angles;

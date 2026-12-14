@@ -23,9 +23,17 @@ pub struct BlueprintMaterial {
     pub albedo: [f32; 3],
     pub roughness: f32,
     pub emission: f32,
+    /// Appearance pattern relation (0 wood, 1 weave, 2 plain, 3 brick, 4 tile,
+    /// 5 water). A pattern is appearance, not a transport law.
+    pub pattern: u32,
     /// The analytic micro-form the material projects; identity is the form,
     /// never a branch on the object.
     pub form: rheo_dzog::material::MaterialForm,
+    /// Dielectric boundary: 0 is opaque, 1 is a full dielectric.
+    pub transmission: f32,
+    pub ior: f32,
+    pub optical_density: f32,
+    pub absorption: [f32; 3],
 }
 
 impl Default for BlueprintMaterial {
@@ -34,8 +42,27 @@ impl Default for BlueprintMaterial {
             albedo: [0.5, 0.5, 0.5],
             roughness: 0.8,
             emission: 0.0,
+            pattern: 2,
             form: rheo_dzog::material::MaterialForm::default(),
+            transmission: 0.0,
+            ior: 1.0,
+            optical_density: 0.0,
+            absorption: [0.0; 3],
         }
+    }
+}
+
+impl BlueprintMaterial {
+    /// The one projection of a blueprint material into the renderer's record.
+    pub fn project(self, panel: &mut Panel) {
+        panel.material.form = self.form;
+        panel.material.pattern = self.pattern;
+        panel.material.roughness = self.roughness;
+        panel.material.emission = self.emission;
+        panel.material.transmission = self.transmission;
+        panel.material.ior = self.ior;
+        panel.material.optical_density = self.optical_density;
+        panel.material.absorption = self.absorption;
     }
 }
 
@@ -320,7 +347,7 @@ impl HolonBlueprint {
                         part.material.albedo,
                         0.0,
                     );
-                    panel.material.form = part.material.form;
+                    part.material.project(&mut panel);
                     panels.push(panel);
                     let style = RegionStyle::of(part);
                     // A floor is a support, not a blocking wall. Transmission
@@ -363,17 +390,7 @@ impl HolonBlueprint {
                         part.material.albedo,
                         0.0,
                     );
-                    panel.material.form = part.material.form;
-                    // The form's appearance pattern is its own projection:
-                    // wood draws boards, stone draws plain until its relief
-                    // carries the surface. Cloth keeps its weave.
-                    panel.material.pattern = match part.material.form.kind {
-                        rheo_dzog::material::MaterialForm::WOOD => 0,
-                        rheo_dzog::material::MaterialForm::WEAVE => 1,
-                        rheo_dzog::material::MaterialForm::BRICK => 3,
-                        rheo_dzog::material::MaterialForm::TILE => 4,
-                        _ => 2,
-                    };
+                    part.material.project(&mut panel);;
                     panels.push(panel);
                     self.insert_box_regions(
                         dims,
@@ -579,9 +596,8 @@ impl HolonBlueprint {
                         part.material.albedo,
                         0.0,
                     );
-                    panel.material.form = part.material.form;
+                    part.material.project(&mut panel);
                     panel.material.pattern = 2;
-                    panel.material.roughness = part.material.roughness;
                     panels.push(panel);
                     let center = [
                         (min[0] + max[0]) * 0.5,
@@ -737,7 +753,7 @@ impl HolonBlueprint {
                                 albedo: tint,
                                 roughness: part.material.roughness,
                                 emission: part.material.emission,
-                                form: rheo_dzog::material::MaterialForm::default(),
+                                ..Default::default()
                             },
                             0.0,
                             0.0,
@@ -1266,7 +1282,7 @@ impl HolonBlueprint {
                     ],
                     roughness: foliage_material.roughness,
                     emission: foliage_material.emission,
-                    form: rheo_dzog::material::MaterialForm::default(),
+                    ..Default::default()
                 };
                 let leaf = spheres.len() as u32;
                 spheres.push(sphere(center, clump_radius, clump_material)?);
@@ -1493,7 +1509,7 @@ mod tests {
                 albedo: [0.02, 0.04, 0.02],
                 roughness: 0.95,
                 emission: 0.0,
-                form: rheo_dzog::material::MaterialForm::default(),
+                ..Default::default()
             },
         )
     }
@@ -1630,7 +1646,7 @@ mod tests {
                     albedo: [0.05, 0.16, 0.07],
                     roughness: 0.9,
                     emission: 0.0,
-                    form: rheo_dzog::material::MaterialForm::default(),
+                    ..Default::default()
                 },
                 foliage_material_id: 2,
                 blend: 0.02,
@@ -1641,7 +1657,7 @@ mod tests {
                 albedo: [0.10, 0.07, 0.04],
                 roughness: 0.9,
                 emission: 0.0,
-                form: rheo_dzog::material::MaterialForm::default(),
+                ..Default::default()
             },
         ));
         let first = blueprint.project().unwrap();

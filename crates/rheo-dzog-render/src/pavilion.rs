@@ -212,12 +212,23 @@ fn material(albedo: [f32; 3], roughness: f32, form: u32) -> BlueprintMaterial {
         albedo,
         roughness,
         emission: 0.0,
+        pattern: match form {
+            rheo_dzog::material::MaterialForm::WOOD => 0,
+            rheo_dzog::material::MaterialForm::WEAVE => 1,
+            rheo_dzog::material::MaterialForm::BRICK => 3,
+            rheo_dzog::material::MaterialForm::TILE => 4,
+            _ => 2,
+        },
         form: rheo_dzog::material::MaterialForm {
             kind: form,
             depth,
             scale,
             anisotropy,
         },
+        transmission: 0.0,
+        ior: 1.0,
+        optical_density: 0.0,
+        absorption: [0.0; 3],
     }
 }
 
@@ -1328,7 +1339,14 @@ pub fn pavilion_family_seeded(
     // The site's own materials. Water is a calm, dark boundary that carries
     // the sky at grazing angles; solar is the canopy's cell face; autumn is
     // the observed shore's leaf palette, not one green.
-    let water_surface = material([0.13, 0.15, 0.16], 0.05, 0);
+    let mut water_surface = material([0.13, 0.15, 0.16], 0.05, 0);
+    // A lake is the site's open boundary: a dielectric surface, not an opaque
+    // dark plane. The medium is data on the same material record.
+    water_surface.pattern = 5;
+    water_surface.transmission = 0.92;
+    water_surface.ior = 1.333;
+    water_surface.optical_density = 0.35;
+    water_surface.absorption = [0.32, 0.16, 0.10];
     let amber = material([0.34, 0.18, 0.050], 0.92, 0);
 
     // One ground plane is the support relation; the court and pavilion share it.
@@ -2344,6 +2362,7 @@ pub fn pavilion_family_seeded(
                 scale: 5.0,
                 anisotropy: 0.5,
             },
+            ..Default::default()
         }
     };
     for (index, seed) in seeds.iter().filter(|seed| !seed.free).take(12).enumerate() {
