@@ -664,8 +664,9 @@ advances the window at the current origin, and a 25-window three-axis sequence
 portals/terrain and Holon pack origin together, validates the leading slab with
 `StreamWindow`, uploads the shifted pack and rebuilds the `FieldComplex` from
 the shifted scene. A 220 m three-axis path crosses **25 rebases** with every
-pack populated (9,375 shifted regions; leading slab 11,173). Seam certification
-on a geometry-rich pair and the walk-support rebase remain.
+pack populated (9,375 shifted regions; leading slab 11,173). The geometry-rich seam pair is certified: with rebase at z=-8 the seam MAE is
+**3.3025377**, bit identical to the no-rebase control **3.3025377**. The
+walk-support origin rebase remains.
 
 **Measured baseline.** The observed-depth primary pass is **3.24 / 6.21**
 (mean/max) against **5.26 / 16.58** for the legacy reprojector; the 96-view

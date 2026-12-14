@@ -596,9 +596,14 @@ pop.
   the shifted pack is uploaded through the Arc, and `FieldComplex` rebuilds from
   the shifted scene. 220 m three-axis path: **25 rebases, every pack populated**
   (9,375 shifted regions; leading slab 11,173 regions), no empty far windows.
-- [ ] **Seam certification.** The flat seam test view had no parallax (MAE 0.0,
-  inconclusive); Rheo still perceives pops at 6 fps. A geometry-rich seam pair
-  and the walk-support rebase are the remaining player gates.
+- [x] **Geometry-rich seam certification.** Same four poses (pillars + ground
+  parallax) rendered with rebase at z=-8 and with rebase disabled. Seam pair
+  MAE **3.3025377**; no-rebase control **3.3025377** — bit identical. The
+  floating-origin rebase adds zero error; Rheo's perceived pops were 6 fps
+  sampling / pose path.
+- [ ] **Walk-support rebase.** The 220 m path is pose-driven; `FieldSupport`
+  is built once for the walk planner. A `FieldSupport::shift` + interactive
+  window rebase is the remaining player gate.
 - [ ] **Infinite walk.** Three axes, > 200 m, memory capped, walk planner
   reached; no fall/void; apertures preserved.
 - [ ] **Cut.** 720p, 24 fps, source → free-roam → infinite extension, AV1/AAC,
