@@ -517,14 +517,20 @@ connected, and agrees with the observed envelope and with its neighbours.
   rectangles. 981 brick [0,0,-1] at 0.25 m: **2,484 regions → 40 forms**
   (vs 1,715 per-cell forms). Explicit `--origin` centers the window on evidence
   instead of the grid corner.
-- [ ] **Scene bridge — negative confirmed by the raw forms.** The 103-form
-  DMESH4 loads 412 triangles/127 nodes, but the seed view is floating global
-  plane shards/points with no floor/wall/ceiling contact and the observed page
-  floating (Rheo; `out/1158` removed). The 24 m `unfold scene` matches: slats,
-  not a room. The next law is **frame registration + global scene completion**
-  (floor, wall, ceiling planes as one contact relation), not more per-plane
-  panels or quads. The pavilion template is a diagnostic, not the free-roam
-  path.
+- [ ] **Scene bridge — negative, including the registered/completed scene.**
+  The 103-form DMESH4 loads 412 triangles/127 nodes, but the raw seed view is
+  floating shards/points with no floor/wall/ceiling contact (Rheo; removed).
+  The **registered 981** seed now lands with the correct frame
+  `[0,1.51,0] -> [0.16,1.60,-0.81]`: **3,247 regions** and **8 completed
+  panels** in the template room. The room-centre render is still a **negative**:
+  dark void, one floating photoreal fragment with page speckle, a pale floor
+  strip; Rheo: "one contact relation: Not visible; fragment is isolated."
+  The panel merge is not the one contact relation. `out/1158` removed.
+- [ ] **Seed-brick room completion as one contact.** The next law is to add
+  the floor/wall/ceiling regions to the **Holon complex** of the registered
+  seed brick, derive the contacts, and only then project the `FormSpec`/
+  `HolonForm`. The panel-level merge and the template room are not the world.
+  The pavilion template is a diagnostic.
 - [x] **Camera basis fix.** `up = cross(right, forward)` was **−y** in the
   enfolder and registration, so every backprojected p-set was vertically
   mirrored. Fixed to `up = cross(forward, right)` in `rheo-seed` and `frame.rs`.

@@ -247,6 +247,7 @@ fn scene(
     let mut bundle: Option<String> = None;
     let mut datum: Option<f32> = None;
     let mut surface: Option<String> = None;
+    let mut seed_out: Option<String> = None;
     let mut mesh_only = false;
     let mut no_completion = false;
     let mut index = 0;
@@ -259,6 +260,15 @@ fn scene(
         if rest[index] == "--no-completion" {
             no_completion = true;
             index += 1;
+            continue;
+        }
+        if rest[index] == "--seed-out" {
+            seed_out = Some(
+                rest.get(index + 1)
+                    .ok_or("--seed-out needs a path")?
+                    .clone(),
+            );
+            index += 2;
             continue;
         }
         let value = rest
@@ -343,11 +353,31 @@ fn scene(
             options.floor = Some(floor as f32);
         }
         if options.origin.is_none() {
-            options.origin = Some([
-                seed.bounds.min[0] - options.cell,
-                seed.bounds.min[1] - options.cell,
-                seed.bounds.min[2] - options.cell,
-            ]);
+            // The brick is centered on the registered scene room, not on the
+            // seed's scattered evidence bounds: the room is the datum the
+            // forms and the completion share.
+            if let Some(min) = template_scene
+                .as_ref()
+                .and_then(|scene| scene["room"]["min"].as_array())
+                && min.len() == 3
+            {
+                options.origin = Some([
+                    min[0].as_f64().unwrap_or(0.0) as f32 - options.cell,
+                    min[1].as_f64().unwrap_or(0.0) as f32 - options.cell,
+                    min[2].as_f64().unwrap_or(0.0) as f32 - options.cell,
+                ]);
+            } else {
+                options.origin = Some([
+                    seed.bounds.min[0] - options.cell,
+                    seed.bounds.min[1] - options.cell,
+                    seed.bounds.min[2] - options.cell,
+                ]);
+            }
+        }
+        if let Some(path) = &seed_out {
+            let encoded = seed.encode()?;
+            std::fs::write(path, encoded).map_err(|error| error.to_string())?;
+            eprintln!("registered seed {path}");
         }
     }
     let key = BrickKey::new(parse(x, "x")?, parse(y, "y")?, parse(z, "z")?);

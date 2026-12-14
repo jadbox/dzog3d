@@ -608,6 +608,17 @@ must precede the room; the pavilion template and the Q2 panel scene are
 diagnostics, not the free-roam projection. Water is the `H_a`/`H_m` relation
 of the seed, not a hand-authored pattern-5 panel.
 
+**Measured registered-scene negative (2026-12-14).** The 981 seed registers to
+the fitted scene with frame `[0,1.51,0] -> [0.16,1.60,-0.81]`; the brick holds
+**3,247 regions** and the scene command's panel merge yields **8 panels**. The
+room-centre render is still a **negative** (`out/1158` removed): a dark void,
+one floating photoreal fragment with page speckle, and a pale floor strip.
+Rheo: "one contact relation: Not visible; fragment is isolated." The
+panel-level merge is not the contact relation. The floor/wall/ceiling regions
+must be added to the **Holon complex** of the registered seed brick, with the
+contacts derived, before the `FormSpec`/`HolonForm` projection. The template
+room is a registration datum, not the world.
+
 **Holdout gate (measured).** On the 16-view film bundle, even views enfold (8)
 and odd views audit (8): raw held-out cell coverage **0.8996**
 (24,390/27,112); coverage restricted to the held-out cells inside the seed
