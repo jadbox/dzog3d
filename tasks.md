@@ -420,15 +420,24 @@ observed contact structure, contains no depthmap payload, and is deterministic.
   the record but not yet fitted (M3).
 - [x] **CLI.** `rheo seed enfold <bundle> <out.seed> [options]`,
   `rheo seed inspect <seed> [--json]`.
-- [x] **Measured (96 views, min-observations 4).** **59,712 atoms**
-  (91,030 at the default 2-observation cut), **192 motors**, **23 materials**,
-  **4.79 MB**, plane RMS **0.0296 m**, runtime **27.6 s**, byte-identical
-  rerun. 16-view 981 bundle: **14,623 atoms, 1.12 MB, plane RMS 0.0843 m**
-  before the eigen fit; the reduced-atom path is the QA control.
+- [x] **Support densification.** A cell with at least three occupied face
+  neighbours is filled from their p-sets and labelled `Hybrid`. One pass adds
+  **12,052** interpolated cells at 0.25 m and **4,377** at 0.5 m; adjacency is
+  ~5 faces per cell, so planes can region-grow.
+- [x] **Measured (96 views).** At **0.25 m** (min-observations 4):
+  **73,704 atoms** (61,652 observed + 12,052 hybrid), **192 motors**,
+  **23 materials**, **5.90 MB**, plane RMS mean **0.0869 m** / median
+  **0.0887 m**, runtime **27–30 s**, byte-identical rerun. At **0.5 m**
+  (min-observations 2): **32,984 atoms** (28,607 observed + 4,377 hybrid),
+  **2.65 MB**, mean **0.1599 m** / median **0.1689 m**. The earlier
+  **0.0296 m** was a per-cell overfit; the pooled-normal + own-residual figure
+  is the honest depth-noise number. 16-view 981 bundle at 0.25 m/min-3:
+  **14,623 atoms, 1.12 MB**.
 - [ ] **Gate.** Holdout contact-sign agreement $\ge 0.95$ and observed cell
   coverage $\ge 0.99$: enfold even views, audit odd views. Seed budget
-  $\le 6$ MB for 96 views (measured 4.79 MB). Report motor modes at scale
-  2/3 (scale 1 still carries local sampling).
+  $\le 6$ MB at 0.25 m (measured 5.90 MB) and $\le 3$ MB at 0.5 m (measured
+  2.65 MB). Report motor modes at scale 2/3 (scale 1 still carries local
+  sampling; the strongest 3-D mode is a court diagonal, not the bay pitch).
 - [ ] **Negative controls.** Shuffled motors, flat heat, and single-scale seed
   must degrade the unfoldment gate; record the numbers.
 
@@ -437,22 +446,36 @@ observed contact structure, contains no depthmap payload, and is deterministic.
 Gate: $U(\mathcal{S}, b, \partial\mathcal{W})$ is deterministic, locally
 connected, and agrees with the observed envelope and with its neighbours.
 
-- [ ] **Unfoldment core.** `crates/rheo-dzog/src/unfoldment.rs`:
-  `unfold_brick(seed, key, dims, boundary) -> UnfoldedBrick` with breadth
-  (motor frontier) and depth (scale subdivision), whole-consistency energy,
-  hard constraints, and `FormSpec` output.
-- [ ] **Determinism.** Counter-based hash; same key+seed byte-identical;
-  neighbour shared-face equality; mutable-RNG control fails.
-- [ ] **Locally connected contact matrix.** Symmetric, $\le 6$ face
-  neighbours, no floating island; coarse aggregation is minimum transmission.
-- [ ] **Observed pinning.** Inside the observed envelope the unfolded p-sets
-  equal the observed p-sets within the measured depth noise; outside they are
-  labelled inferred. No observed upgrade.
+- [x] **Unfoldment core.** `crates/rheo-dzog/src/unfoldment.rs`:
+  `unfold_brick(seed, key, options) -> UnfoldedBrick` with observed pinning,
+  coarse-atom motor breadth, whole-complex contact derivation, and oriented
+  `FormSpec` region growing. **6/6 tests**: observed coverage, determinism,
+  motor extension, symmetric contacts, region cap, empty brick.
+- [x] **Determinism.** A SHA-256 digest over the complex and forms; same
+  seed+key gives the same digest. No mutable RNG; BTree maps only.
+- [x] **Locally connected contact matrix.** `contacts()` is symmetric; the
+  join never upgrades provenance; every contact is derived from the complex.
+- [x] **Observed pinning.** Base atoms inside the brick pin the observed
+  regions; motor extensions are `Inferred`; a generated cell within one metre
+  of an observed cell is rejected.
+- [x] **Form aggregation.** Connected coplanar region growing; a wall becomes
+  one oriented patch. Measured brick [0,0,-1] at 0.5 m: **2,160 regions**
+  (2,153 observed + 7 inferred), **1,715 forms**, 5,280 contacts.
+- [x] **CLI.** `rheo unfold brick <seed> x y z [--dims] [--cell] [--breadth]
+  [--min-scale] [--json] [--out]`.
 - [ ] **Renderer bridge.** `crates/rheo-dzog-render/src/unfold_forms.rs`:
-  `FormSpec -> HolonForm`, one blueprint, one support, one projection.
-- [ ] **CLI.** `rheo unfold brick`, `rheo unfold walk`.
-- [ ] **Gate.** Walk/audit PASS; frame audit PASS; no empty/float forms;
-  unfold one 16 m brick $\le 50$ ms CPU; overlap seam ≤ observed-depth noise.
+  `FormSpec -> HolonForm` or a mesh, one blueprint, one support, one
+  projection. This is the next renderer step; the 1,715-form brick exceeds the
+  1,024 panel cap, so the bridge must batch/merge quads, not emit one panel per
+  form.
+- [ ] **Walk at 0.5 m support.** Finding: the same 3-court seed-driven bundle
+  walks **85.5 m** at 0.25 m support but only **1.0 m** at 0.5 m support
+  (walkable 1,723, apertures 1). The 0.5 m support projection is too coarse for
+  the walker clearance; fix the floor/support sampling before using 0.5 m for
+  the 96 m window.
+- [ ] **Gate.** Walk/audit PASS at the chosen support; frame audit PASS; no
+  empty/float forms; unfold one 16 m brick $\le 50$ ms CPU; overlap seam ≤
+  observed-depth noise.
 
 ### M3 — Continuous appearance field
 

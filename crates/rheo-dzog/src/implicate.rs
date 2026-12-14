@@ -374,6 +374,8 @@ pub struct SeedStats {
     pub heat_mean: [f32; 4],
     /// Mean RMS plane-fit residual over all atoms, in metres.
     pub plane_rms_mean: f32,
+    /// Median RMS plane-fit residual; edges and foliage do not dominate it.
+    pub plane_rms_median: f32,
 }
 
 /// The enfolded invariants of one observed world.
@@ -512,8 +514,10 @@ impl ImplicateSeed {
         };
         let mut heat = [0.0f64; 4];
         let mut residual = 0.0f64;
+        let mut residuals = Vec::with_capacity(self.atoms.len());
         for atom in &self.atoms {
             residual += atom.residual as f64;
+            residuals.push(atom.residual);
             match atom.provenance {
                 Origin::Observed => stats.observed_atoms += 1,
                 Origin::Inferred => stats.inferred_atoms += 1,
@@ -531,6 +535,8 @@ impl ImplicateSeed {
                 stats.heat_mean[channel] = (heat[channel] / self.atoms.len() as f64) as f32;
             }
             stats.plane_rms_mean = (residual / self.atoms.len() as f64) as f32;
+            residuals.sort_unstable_by(f32::total_cmp);
+            stats.plane_rms_median = residuals[residuals.len() / 2];
         }
         stats
     }

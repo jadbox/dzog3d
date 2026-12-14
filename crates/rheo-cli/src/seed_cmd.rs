@@ -106,7 +106,10 @@ fn print_stats(seed: &ImplicateSeed) {
         "heat means: geometry {:.3} material {:.3} aperture {:.3} scale {:.3}",
         stats.heat_mean[0], stats.heat_mean[1], stats.heat_mean[2], stats.heat_mean[3]
     );
-    println!("plane rms {:.4} m", stats.plane_rms_mean);
+    println!(
+        "plane rms mean {:.4} m, median {:.4} m",
+        stats.plane_rms_mean, stats.plane_rms_median
+    );
 }
 
 fn parse<T: std::str::FromStr>(value: &str, name: &str) -> Result<T, String> {

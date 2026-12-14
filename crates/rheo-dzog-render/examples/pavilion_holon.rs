@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 
+use rheo_dzog::implicate::ImplicateSeed;
 use rheo_dzog_render::pavilion::{HeatSeed, PavilionParams, pavilion_family_seeded, pavilion_room};
 use serde_json::json;
 
@@ -127,7 +128,22 @@ fn main() -> Result<(), String> {
     eprintln!(
         "contact hedge heat {contact_heat:.3}, p-sets {contact_p_set_count} (learned {learned_heat:.3})"
     );
-    let mut params = PavilionParams::fitted()
+    let base = match std::env::var("PAVILION_SEED") {
+        Ok(path) => {
+            let bytes = std::fs::read(&path).map_err(|error| format!("{path}: {error}"))?;
+            let seed = ImplicateSeed::decode(&bytes)?;
+            eprintln!(
+                "pavilion seed {}: {} atoms, bay {:.2} m, cell {:.2} m",
+                path,
+                seed.stats().atoms,
+                PavilionParams::from_seed(&seed).bay,
+                PavilionParams::from_seed(&seed).support_cell
+            );
+            PavilionParams::from_seed(&seed)
+        }
+        Err(_) => PavilionParams::fitted(),
+    };
+    let mut params = base
         .shifted_y(0.035)
         .extended(courts)
         .with_water(-1.0)

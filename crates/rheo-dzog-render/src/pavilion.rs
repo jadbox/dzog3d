@@ -54,6 +54,13 @@ pub struct PavilionParams {
     /// generated courts to water on +x, -1 on -x. The water, quay and far
     /// shore are one site relation, not a prop list.
     pub water_side: f32,
+    /// Support cell of the generated complex. The seed's own cell is the
+    /// default; 0.5 m doubles the 48 m pack window to 96 m.
+    pub support_cell: f32,
+    /// Observed material p-sets: wood, stone and leaf albedo.
+    pub wood_albedo: [f32; 3],
+    pub stone_albedo: [f32; 3],
+    pub leaf_albedo: [f32; 3],
 }
 
 impl PavilionParams {
@@ -91,7 +98,60 @@ impl PavilionParams {
             contact_p_set_count: 0,
             water_side: 0.0,
             terrace_bay: false,
+            support_cell: 0.25,
+            wood_albedo: [0.30, 0.25, 0.20],
+            stone_albedo: [0.26, 0.25, 0.23],
+            leaf_albedo: [0.07, 0.14, 0.06],
         }
+    }
+
+    /// Derive the structural parameters from the video seed. The bay pitch is
+    /// the strongest structural motor; materials are the observed warm, neutral
+    /// and foliage p-set clusters; the support cell is the seed's own scale.
+    pub fn from_seed(seed: &rheo_dzog::implicate::ImplicateSeed) -> Self {
+        let mut params = Self::fitted();
+        params.support_cell = seed.support_cell.clamp(0.25, 0.5);
+        // The fitted bay is the prior. A seed motor may confirm it within half
+        // a metre; the raw histogram's strongest 3-D mode is a court diagonal,
+        // not the colonnade pitch, so it may not override the fit.
+        let prior = params.bay;
+        let mut best = f32::INFINITY;
+        for motor in &seed.motors {
+            if motor.scale < 2 {
+                continue;
+            }
+            let horizontal = motor.translation[0].abs().max(motor.translation[2].abs());
+            let delta = (horizontal - prior).abs();
+            if horizontal >= 1.5 && delta < 0.5 && delta < best {
+                best = delta;
+                params.bay = horizontal;
+            }
+        }
+        params.bays =
+            (((params.room_max[2] - params.room_min[2]) / params.bay).round() as u32).clamp(2, 12);
+        let mut warm = 0.0f32;
+        let mut neutral = 0.0f32;
+        let mut leaf = 0.0f32;
+        for material in &seed.materials {
+            let [r, g, b] = material.albedo;
+            let foliage = ((g - r.max(b)).max(0.0)) * material.weight;
+            if g > r && g > b && foliage > leaf {
+                leaf = foliage;
+                params.leaf_albedo = material.albedo;
+            }
+            let warmth = (r - b).max(0.0) * material.weight;
+            if r > g && g > b && warmth > warm {
+                warm = warmth;
+                params.wood_albedo = material.albedo;
+            }
+            let spread = r.max(g).max(b) - r.min(g).min(b);
+            let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            if spread < 0.08 && (luminance - 0.45).abs() * material.weight < neutral {
+                neutral = (luminance - 0.45).abs() * material.weight;
+                params.stone_albedo = material.albedo;
+            }
+        }
+        params
     }
 
     /// Repeat the fitted court behind its far gate. The observed module is
@@ -1251,11 +1311,11 @@ pub fn pavilion_family_seeded(
     if (0..3).any(|axis| params.room_max[axis] <= params.room_min[axis]) {
         return Err("pavilion room bounds are invalid".into());
     }
-    let mut blueprint = HolonBlueprint::new(params.room_min, params.room_max, 0.25)?;
-    let stone = material([0.26, 0.25, 0.23], 0.9, 6);
-    let wood = material([0.30, 0.25, 0.20], 0.90, 1);
+    let mut blueprint = HolonBlueprint::new(params.room_min, params.room_max, params.support_cell)?;
+    let stone = material(params.stone_albedo, 0.9, 6);
+    let wood = material(params.wood_albedo, 0.90, 1);
     let siding = material([0.42, 0.39, 0.34], 0.9, 1);
-    let leaf = material([0.07, 0.14, 0.06], 0.95, 0);
+    let leaf = material(params.leaf_albedo, 0.95, 0);
     let vine_leaf = material([0.10, 0.20, 0.06], 0.95, 0);
     let litter = material([0.30, 0.18, 0.08], 0.90, 0);
     let pave = material([0.35, 0.33, 0.29], 0.9, 6);

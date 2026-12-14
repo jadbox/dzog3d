@@ -6,8 +6,8 @@
 
 pub mod appearance;
 pub mod audio;
-pub mod breadth;
 pub mod bohm;
+pub mod breadth;
 pub mod breakout;
 pub mod brick;
 pub mod brick3;
@@ -29,9 +29,9 @@ pub mod equations;
 pub mod event;
 pub mod field;
 pub mod field_program;
-pub mod support_planes;
 pub mod fit;
 pub mod flow;
+mod fnv;
 pub mod form;
 pub mod gi;
 pub mod gpe;
@@ -58,11 +58,12 @@ pub mod shell;
 #[cfg(feature = "gpu")]
 mod slot_compact;
 pub mod snapshot;
+pub mod support_planes;
 pub mod teacher;
 pub mod topology;
 pub mod transition;
+pub mod unfoldment;
 pub mod volumetric;
-mod fnv;
 
 pub use audio::{
     AudioStream, FieldProbe, MaterialVoice, ProbeInput, SAMPLE_RATE, Spectrum, spectrum,
@@ -102,11 +103,6 @@ pub use fit::{
     fit_gpe_nonlinearity, fit_impedance_ratio, fit_synthetic, fit_wave_speed, fit_yield,
     measure_fit_cost, synthetic_event, synthetic_phase_samples,
 };
-pub use implicate::{
-    ImplicateSeed, MAX_SEED_APPEARANCE, MAX_SEED_ATOMS, MAX_SEED_LEVELS, MAX_SEED_MATERIALS,
-    MAX_SEED_MOTORS, SEED_HEADER_BYTES, SEED_MAGIC, SEED_VERSION, SeedAppearanceBand, SeedAtom,
-    SeedBounds, SeedHeat, SeedMaterial, SeedMotor, SeedPlane, SeedStats,
-};
 pub use gi::{
     ColoredLight, GiAabb, Patch, PointLight, Probe, ProbeSolution, ProbeVolume, RadianceSample,
     RadiositySolution, RadiositySystem, direct_radiance, flicker, probe_coupling, solve_probes,
@@ -114,6 +110,11 @@ pub use gi::{
 pub use gpe::{GpeConfig, GpeField, GpeIntegrator};
 #[cfg(feature = "gpu")]
 pub use gpe_gpu::GpeGpu;
+pub use implicate::{
+    ImplicateSeed, MAX_SEED_APPEARANCE, MAX_SEED_ATOMS, MAX_SEED_LEVELS, MAX_SEED_MATERIALS,
+    MAX_SEED_MOTORS, SEED_HEADER_BYTES, SEED_MAGIC, SEED_VERSION, SeedAppearanceBand, SeedAtom,
+    SeedBounds, SeedHeat, SeedMaterial, SeedMotor, SeedPlane, SeedStats,
+};
 pub use multi_view::{BodySample, BodyView, MultiView, MultiViewSnapshot, SharedRules};
 pub use optics::OpticalField;
 pub use pilot::{GuidedBody, PilotField, TwoSlitPilot};
@@ -128,9 +129,9 @@ pub use projection::{
 pub use provenance::{Authority, Origin, Role, authority_for};
 pub use pulse::{FieldPulse, PulseSample};
 pub use radiance::{CliffordRadiance, RadianceError};
+pub use rheo_algebra::pga::{Line3, Plane3};
 /// The one frame type every projection, section, and renderer share.
 pub use rheo_algebra::{FieldFrame, Pga3};
-pub use rheo_algebra::pga::{Line3, Plane3};
 pub use rom::{
     AssemblyCertificate, BalancedCertificate, BalancedMode, BalancedPack, BalancedRom,
     BalancedTraining, BundleBudget, BundleLoad, CoefficientDomain, FrequencyOutcome, PodRom,
@@ -146,4 +147,5 @@ pub use teacher::{
     generate_teacher_dataset,
 };
 pub use topology::{Portal, Room, RoomPortalComplex, TopologySignature};
+pub use unfoldment::{FormSpec, UnfoldOptions, UnfoldStats, UnfoldedBrick, unfold_brick};
 pub use volumetric::{ParticipatingMedium, ScatterVolume};

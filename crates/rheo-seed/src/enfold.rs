@@ -33,6 +33,8 @@ pub struct EnfoldOptions {
     pub max_depth: f32,
     /// Motor pairs are considered inside this radius.
     pub motor_radius: f32,
+    /// Support densification passes: fill a cell with >=3 face neighbours.
+    pub densify_passes: u32,
 }
 
 impl Default for EnfoldOptions {
@@ -48,6 +50,7 @@ impl Default for EnfoldOptions {
             min_depth: 0.3,
             max_depth: 20.0,
             motor_radius: 8.0,
+            densify_passes: 1,
         }
     }
 }
@@ -415,8 +418,19 @@ pub fn enfold_sections(
     let mut seed = ImplicateSeed::new(options.voxel, bounds, options.levels, source_digest)?;
     let mut bin_material = HashMap::new();
     for (index, (key, albedo, weight)) in kept.iter().enumerate() {
+        // The OBSV page is lit radiance, not reflectance. Normalize the
+        // cluster to a mid reflectance while preserving its chromatic ratio;
+        // the observed radiance stays in the pages, never in the material.
+        let luminance = 0.2126 * albedo[0] + 0.7152 * albedo[1] + 0.0722 * albedo[2];
+        let scale = 0.42 / luminance.max(0.05);
+        let mean = (albedo[0] + albedo[1] + albedo[2]) / 3.0;
+        let reflectance = [
+            ((mean + (albedo[0] - mean) * 2.2) * scale).clamp(0.03, 0.85),
+            ((mean + (albedo[1] - mean) * 2.2) * scale).clamp(0.03, 0.85),
+            ((mean + (albedo[2] - mean) * 2.2) * scale).clamp(0.03, 0.85),
+        ];
         let material = SeedMaterial {
-            albedo: *albedo,
+            albedo: reflectance,
             roughness: 0.75,
             form: 0,
             weight: (weight / total_weight) as f32,
@@ -427,7 +441,7 @@ pub fn enfold_sections(
     }
 
     let mut base_atoms = Vec::new();
-    for voxel in voxels.into_values() {
+    for (key, voxel) in &voxels {
         if voxel.count < options.min_observations as u32 {
             continue;
         }
@@ -476,7 +490,37 @@ pub fn enfold_sections(
                 voxel.outer[2] / count - mean[2] * mean[2],
             ],
         ];
-        let (mut normal, residual) = smallest_eigenvector(covariance);
+        let (pooled, _pooled_residual) = pooled_moments(&voxels, *key, 1);
+        let pooled_covariance = if pooled.0 > 0 {
+            [
+                [
+                    pooled.1[0] - pooled.2[0] * pooled.2[0],
+                    pooled.1[3] - pooled.2[0] * pooled.2[1],
+                    pooled.1[4] - pooled.2[0] * pooled.2[2],
+                ],
+                [
+                    pooled.1[3] - pooled.2[0] * pooled.2[1],
+                    pooled.1[1] - pooled.2[1] * pooled.2[1],
+                    pooled.1[5] - pooled.2[1] * pooled.2[2],
+                ],
+                [
+                    pooled.1[4] - pooled.2[0] * pooled.2[2],
+                    pooled.1[5] - pooled.2[1] * pooled.2[2],
+                    pooled.1[2] - pooled.2[2] * pooled.2[2],
+                ],
+            ]
+        } else {
+            covariance
+        };
+        let (mut normal, _pooled_rms) = smallest_eigenvector(pooled_covariance);
+        let along = normal[0] as f64 * normal[0] as f64 * covariance[0][0]
+            + normal[1] as f64 * normal[1] as f64 * covariance[1][1]
+            + normal[2] as f64 * normal[2] as f64 * covariance[2][2]
+            + 2.0 * normal[0] as f64 * normal[1] as f64 * covariance[0][1]
+            + 2.0 * normal[0] as f64 * normal[2] as f64 * covariance[0][2]
+            + 2.0 * normal[1] as f64 * normal[2] as f64 * covariance[1][2];
+        let trace = covariance[0][0] + covariance[1][1] + covariance[2][2];
+        let residual = (trace - along).max(0.0).sqrt() as f32;
         let camera_dot = normal[0] * camera_normal[0]
             + normal[1] * camera_normal[1]
             + normal[2] * camera_normal[2];
@@ -487,9 +531,20 @@ pub fn enfold_sections(
         let plane = if normal == [0.0; 3] {
             SeedPlane::default()
         } else {
+            let pooled_mean = if pooled.0 > 0 {
+                [
+                    pooled.2[0] / pooled.0 as f64,
+                    pooled.2[1] / pooled.0 as f64,
+                    pooled.2[2] / pooled.0 as f64,
+                ]
+            } else {
+                mean
+            };
             SeedPlane::new(
                 normal,
-                -(normal[0] * position[0] + normal[1] * position[1] + normal[2] * position[2]),
+                -(normal[0] as f64 * pooled_mean[0]
+                    + normal[1] as f64 * pooled_mean[1]
+                    + normal[2] as f64 * pooled_mean[2]) as f32,
                 1.0,
                 if heat[2] > 0.8 { 1.0 } else { 0.0 },
             )?
@@ -508,6 +563,9 @@ pub fn enfold_sections(
     }
     if base_atoms.is_empty() {
         return Err("seed: no base atom met the observation minimum".into());
+    }
+    for _ in 0..options.densify_passes {
+        densify(&mut base_atoms, options.voxel);
     }
     base_atoms.sort_by(|a, b| {
         (a.position[2], a.position[1], a.position[0])
@@ -706,6 +764,168 @@ pub fn enfold_sections(
     };
     seed.validate()?;
     Ok(seed)
+}
+
+/// Pool the moments of the occupied voxels around a cell. The plane normal
+/// comes from this local support, not from one 0.5 m sample; that is what makes
+/// adjacent cells merge into one p-set patch.
+fn pooled_moments(
+    voxels: &BTreeMap<[i32; 3], VoxelAccum>,
+    key: [i32; 3],
+    radius: i32,
+) -> ((u32, [f64; 6], [f64; 3]), f32) {
+    let mut count = 0u64;
+    let mut sum = [0.0f64; 3];
+    let mut outer = [0.0f64; 6];
+    for dx in -radius..=radius {
+        for dy in -radius..=radius {
+            for dz in -radius..=radius {
+                if let Some(voxel) = voxels.get(&[key[0] + dx, key[1] + dy, key[2] + dz]) {
+                    count += voxel.count as u64;
+                    for axis in 0..3 {
+                        sum[axis] += voxel.sum[axis];
+                    }
+                    for channel in 0..6 {
+                        outer[channel] += voxel.outer[channel];
+                    }
+                }
+            }
+        }
+    }
+    if count == 0 {
+        return ((0, outer, sum), 0.0);
+    }
+    let inv = 1.0 / count as f64;
+    let mean = [sum[0] * inv, sum[1] * inv, sum[2] * inv];
+    let covariance = [
+        [
+            outer[0] * inv - mean[0] * mean[0],
+            outer[3] * inv - mean[0] * mean[1],
+            outer[4] * inv - mean[0] * mean[2],
+        ],
+        [
+            outer[3] * inv - mean[0] * mean[1],
+            outer[1] * inv - mean[1] * mean[1],
+            outer[5] * inv - mean[1] * mean[2],
+        ],
+        [
+            outer[4] * inv - mean[0] * mean[2],
+            outer[5] * inv - mean[1] * mean[2],
+            outer[2] * inv - mean[2] * mean[2],
+        ],
+    ];
+    let (_, rms) = smallest_eigenvector(covariance);
+    ((count as u32, outer, sum), rms)
+}
+
+/// Fill support gaps between observed samples. A cell with at least three
+/// occupied face neighbours is an interpolation of the observed p-set, not a
+/// new observation: its provenance is `Hybrid`.
+fn densify(atoms: &mut Vec<SeedAtom>, voxel: f32) {
+    let occupied: BTreeMap<[i32; 3], SeedAtom> = atoms
+        .iter()
+        .map(|atom| {
+            (
+                [
+                    (atom.position[0] / voxel).floor() as i32,
+                    (atom.position[1] / voxel).floor() as i32,
+                    (atom.position[2] / voxel).floor() as i32,
+                ],
+                *atom,
+            )
+        })
+        .collect();
+    let mut additions: BTreeMap<[i32; 3], SeedAtom> = BTreeMap::new();
+    for (key, atom) in &occupied {
+        for axis in 0..3 {
+            for sign in [-1i32, 1] {
+                let mut probe = *key;
+                probe[axis] += sign;
+                if occupied.contains_key(&probe) || additions.contains_key(&probe) {
+                    continue;
+                }
+                let mut neighbours = Vec::new();
+                for face in 0..3 {
+                    for direction in [-1i32, 1] {
+                        let mut neighbour = probe;
+                        neighbour[face] += direction;
+                        if let Some(found) = occupied.get(&neighbour) {
+                            neighbours.push(*found);
+                        }
+                    }
+                }
+                if neighbours.len() < 3 {
+                    continue;
+                }
+                let position = [
+                    (probe[0] as f32 + 0.5) * voxel,
+                    (probe[1] as f32 + 0.5) * voxel,
+                    (probe[2] as f32 + 0.5) * voxel,
+                ];
+                let mut normal = [0.0f32; 3];
+                let mut heat = [0.0f32; 4];
+                let mut material_weight: BTreeMap<u16, u32> = BTreeMap::new();
+                let mut observations = u16::MAX;
+                let mut residual = 0.0f32;
+                for neighbour in &neighbours {
+                    for axis in 0..3 {
+                        normal[axis] += neighbour.plane.normal[axis];
+                    }
+                    for channel in 0..4 {
+                        heat[channel] += neighbour.heat.as_array()[channel];
+                    }
+                    *material_weight.entry(neighbour.material).or_insert(0) += 1;
+                    observations = observations.min(neighbour.observations);
+                    residual = residual.max(neighbour.residual);
+                }
+                let normal = normalize3(normal);
+                let count = neighbours.len() as f32;
+                let material = material_weight
+                    .into_iter()
+                    .max_by_key(|entry| entry.1)
+                    .map(|entry| entry.0)
+                    .unwrap_or(atom.material);
+                let plane = if normal == [0.0; 3] {
+                    SeedPlane::default()
+                } else {
+                    let offset = -(normal[0] * position[0]
+                        + normal[1] * position[1]
+                        + normal[2] * position[2]);
+                    match SeedPlane::new(normal, offset, 1.0, 0.0) {
+                        Ok(plane) => plane,
+                        Err(_) => continue,
+                    }
+                };
+                let Ok(heat) = SeedHeat::new(
+                    heat[0] / count,
+                    heat[1] / count,
+                    heat[2] / count,
+                    heat[3] / count,
+                ) else {
+                    continue;
+                };
+                additions.insert(
+                    probe,
+                    SeedAtom {
+                        position,
+                        plane,
+                        distinction: [1.0, 1.0, 0.0, 1.0],
+                        heat,
+                        scale: 0,
+                        material,
+                        provenance: Origin::Hybrid,
+                        observations: if observations == u16::MAX {
+                            1
+                        } else {
+                            observations
+                        },
+                        residual,
+                    },
+                );
+            }
+        }
+    }
+    atoms.extend(additions.into_values());
 }
 
 fn quantize(color: [f64; 3]) -> u16 {
@@ -946,6 +1166,7 @@ mod tests {
             min_depth: 0.3,
             max_depth: 20.0,
             motor_radius: 8.0,
+            densify_passes: 1,
         }
     }
 
