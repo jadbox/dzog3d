@@ -270,7 +270,7 @@ impl RefractiveChart {
             // A lake ripple, not the waterfall's long swell: 8 cm at a 7 m
             // wavelength focuses visibly across a terrace pool.
             wave_amplitude: 0.25,
-            wave_frequency: 2.0,
+            wave_frequency: 4.0,
             phase: 0.0,
             ior_rgb: [1.333; 3],
             prism: None,
@@ -868,8 +868,13 @@ impl RefractiveChart {
             let local = if prism.ridge == 0 { lx } else { lz };
             return self.plane_y + prism.apex - prism.slope * (local - prism.offset).abs();
         }
-        self.plane_y
-            + self.wave_amplitude * (self.wave_frequency * (lx + 0.7 * lz) + self.phase).sin()
+        // Two crossed waves: one ridge gives bands; a caustic network needs a
+        // crossing web. The second axis is the same amplitude relation at 0.6
+        // gain and 0.8 frequency, phase-shifted, so it stays one ripple law.
+        let primary =
+            (self.wave_frequency * (lx + 0.7 * lz) + self.phase).sin();
+        let cross = (0.8 * self.wave_frequency * (0.7 * lx - lz) + 0.5 + self.phase).sin();
+        self.plane_y + self.wave_amplitude * (primary + 0.6 * cross)
     }
 
     fn normal_at(&self, x: f32, z: f32) -> [f32; 3] {

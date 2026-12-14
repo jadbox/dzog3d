@@ -693,9 +693,13 @@ Gate: the lake is a boundary with refraction/caustics, not an opaque plane.
   Rheo image review **recognizes the grazing caustic** ("stylized white/gold
   streaks on the water surface"). The top-down bands read as "solid ribbons",
   not a caustic web, so top-down legibility remains open.
-- [ ] **Caustic web legibility.** The chart's single 1-D wave produces bands;
-  a real caustic reads as a crossing web. Add a second wave axis or a 2-D
-  ripple profile; re-review top-down.
+- [ ] **Caustic web legibility — second axis in, review still negative.** The
+  height is now two crossed sinusoids (primary plus a 0.6-gain, 0.8-frequency
+  cross axis) and the lake frequency is 4.0 rad/m. Chart peak **6.11**, mean
+  **2.00**. `out/1151_lake_caustic_top.png` shows crossed bright/dark fringes,
+  but Rheo still reads **"solid ribbons"**, not a caustic web. The grazing
+  still is review-confirmed. Remaining: a higher-resolution or
+  thin-filament focus (the 64x64 chart smooths the web).
 - [ ] **Q2 shore level.** `new_sparse` path stays; transparent surface; the
   new lake caustic gain (0.8, was 2.2) must be re-checked on the Q2 shore;
   frame cost recorded.
