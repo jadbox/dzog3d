@@ -10,9 +10,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::fnv::{fnv_f32, fnv_u64};
 use crate::gpe::GpeField;
 use crate::provenance::Origin;
-use crate::fnv::{fnv_f32, fnv_u64};
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SharedRules {
@@ -86,8 +86,6 @@ pub struct MultiView {
     pub rules: SharedRules,
     pub field_steps: u32,
 }
-
-
 
 fn sample(field: &GpeField, position: [f32; 3]) -> Result<(f32, [f32; 3]), String> {
     let dims = field.config.dims;

@@ -29,7 +29,7 @@ subprocess.run(["rm", "-rf", prov_dir]); prov_dir.mkdir(parents=True)
 env = dict(os.environ)
 env.update({"RHEO_NO_OVERLAY": "1", "RHEO_PROVENANCE_VIEW": "1",
             "RHEO_FIELD_AT_OBSERVED": "1"})
-r = subprocess.run([str(REPO / "target/fast/rheo-play"), "--bundle", BUNDLE, "--play",
+r = subprocess.run([str(REPO / "target/fast/dzog-play"), "--bundle", BUNDLE, "--play",
                     "--poses", hold, "--frames", "1", "--width", str(W), "--height", str(H),
                     "--record", str(prov_dir)], env=env, capture_output=True, text=True)
 if r.returncode != 0:

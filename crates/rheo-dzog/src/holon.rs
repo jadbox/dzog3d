@@ -453,7 +453,9 @@ impl HolonComplex {
     /// One contact between face-adjacent regions, in either order.
     pub fn contact_between(&self, a: [i32; 3], b: [i32; 3]) -> Option<HolonContact> {
         let delta = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-        let axis = (0..3).find(|axis| delta[*axis].abs() == 1 && delta.iter().filter(|value| **value != 0).count() == 1)?;
+        let axis = (0..3).find(|axis| {
+            delta[*axis].abs() == 1 && delta.iter().filter(|value| **value != 0).count() == 1
+        })?;
         let forward = self.regions.get(&a)?;
         let backward = self.regions.get(&b)?;
         let mut direction = [0.0f32; 3];
@@ -479,9 +481,8 @@ impl HolonComplex {
         if scale <= 1 {
             return self.contacts();
         }
-        let block = |cell: [i32; 3]| -> [i32; 3] {
-            cell.map(|value| value.div_euclid(scale as i32))
-        };
+        let block =
+            |cell: [i32; 3]| -> [i32; 3] { cell.map(|value| value.div_euclid(scale as i32)) };
         let mut coarse: BTreeMap<([i32; 3], [i32; 3], usize), HolonContact> = BTreeMap::new();
         for contact in self.contacts() {
             let a = block(contact.a);
@@ -763,10 +764,7 @@ impl HolonPack {
     /// tables; the format is transport, not a second structure.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(
-            64 + self.cells.len()
-                + self.headers.len()
-                + self.planes.len()
-                + self.index.len() * 4,
+            64 + self.cells.len() + self.headers.len() + self.planes.len() + self.index.len() * 4,
         );
         out.extend_from_slice(b"HOLN");
         out.extend_from_slice(&1u32.to_le_bytes());
@@ -779,7 +777,12 @@ impl HolonPack {
         out.extend_from_slice(&self.support_cell.to_le_bytes());
         out.extend_from_slice(&self.region_count.to_le_bytes());
         out.extend_from_slice(&self.plane_count.to_le_bytes());
-        for len in [self.cells.len(), self.headers.len(), self.planes.len(), self.index.len()] {
+        for len in [
+            self.cells.len(),
+            self.headers.len(),
+            self.planes.len(),
+            self.index.len(),
+        ] {
             out.extend_from_slice(&(len as u32).to_le_bytes());
         }
         // 60 bytes used; four reserved keep the header one aligned cache line.
@@ -846,7 +849,9 @@ impl HolonPack {
         let mut index = Vec::with_capacity(index_len);
         for i in 0..index_len {
             let start = offset + i * 4;
-            index.push(u32::from_le_bytes(bytes[start..start + 4].try_into().unwrap()));
+            index.push(u32::from_le_bytes(
+                bytes[start..start + 4].try_into().unwrap(),
+            ));
         }
         Ok(Self {
             cells,

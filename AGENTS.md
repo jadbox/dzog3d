@@ -166,7 +166,7 @@ or fragmented render is not uploaded as if it were a success.
 **Personal request:** whenever a satisfactory result can be shared visually as
 an image or video, put an MP4 recording in `out/` with an index number for
 asynchronous review. Test and run careful QA before creating new `out/` media. Prefer
-`rheo-play --record-video <file.mp4>`: record straight to MP4 from the
+`dzog-play --record-video <file.mp4>`: record straight to MP4 from the
 player instead of dumping frames to stitch.
 
 **Showcase proof:** when a working demo is complete — Pac-Man footage turned

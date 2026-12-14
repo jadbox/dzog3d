@@ -41,7 +41,7 @@ SMOOTH = arg("--smooth", 3, int)
 TIMEOUT = arg("--timeout", 600.0, float)
 THRESHOLD = arg("--threshold", 2.0, float)
 REPO = Path(__file__).resolve().parent.parent
-PLAY = str(REPO / "target/fast/rheo-play")
+PLAY = str(REPO / "target/fast/dzog-play")
 OUTD = Path(OUT)
 OUTD.mkdir(parents=True, exist_ok=True)
 

@@ -17,7 +17,7 @@ LOG="${LOG:-/tmp/opencode/pacman_parity.log}"
 status=$?
 grep -E "start +mae|camera +PASS|world plate|product +iou|ceiling +iou|shifted +iou|verdict PASS|world coherence|product mean|floor +mean" "$LOG" || true
 if grep -q "world plate" "$LOG" && grep -q "verdict PASS" "$LOG"; then
-    echo "source parity: world plate PASS (diagnose exit $status; null render may need rheo-play)"
+    echo "source parity: world plate PASS (diagnose exit $status; null render may need dzog-play)"
     exit 0
 fi
 echo "source parity: FAIL" >&2

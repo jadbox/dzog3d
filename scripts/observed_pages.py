@@ -108,7 +108,7 @@ if delight:
     env = dict(**__import__("os").environ)
     env["RHEO_NO_OVERLAY"] = "1"
     subprocess.run([
-        str(REPO / "target/fast/rheo-play"),
+        str(REPO / "target/fast/dzog-play"),
         "--bundle", str(BUNDLE), "--play", "--poses", str(pose_path),
         "--frames", str(len(poses)), "--width", "960", "--height", "540",
         "--record", str(render_dir),

@@ -17,7 +17,7 @@ fn main() -> ExitCode {
         return match dzog_play::play::render_sculpt_studio(&out) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
-                eprintln!("rheo-play: {error}");
+                eprintln!("dzog-play: {error}");
                 ExitCode::FAILURE
             }
         };
@@ -25,7 +25,7 @@ fn main() -> ExitCode {
     match parse(&args).and_then(|options| run(&options)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("rheo-play: {error}");
+            eprintln!("dzog-play: {error}");
             ExitCode::FAILURE
         }
     }

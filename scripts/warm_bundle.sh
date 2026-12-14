@@ -9,7 +9,7 @@
 # env:   WARM_TIMEOUT=900  WARM_WIDTH=320  WARM_HEIGHT=180
 set -euo pipefail
 cd "$(dirname "$0")/.."
-PLAY=target/fast/rheo-play
+PLAY=target/fast/dzog-play
 if [ $# -eq 0 ]; then
     echo "usage: scripts/warm_bundle.sh <bundle.rheob> [...]" >&2
     exit 2

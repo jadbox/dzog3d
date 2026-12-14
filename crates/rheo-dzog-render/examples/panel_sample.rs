@@ -8,7 +8,7 @@
 //! screen positions, with the marker at the panel's top-left. That fixes the
 //! texel-uv -> atlas-tile mapping as single-scaled and upright, isolated from
 //! any seed, room size or light-field question. A recording convention matters
-//! elsewhere: `rheo-play` turntables the camera during warm-up, so a seed still
+//! elsewhere: `dzog-play` turntables the camera during warm-up, so a seed still
 //! needs `RHEO_WARMUP=0`.
 
 use rheo_dzog_render::room::{

@@ -16,8 +16,8 @@ name = "demo3d"
 path = "src/bin/demo3d.rs"
 
 [[bin]]
-name = "rheo-play"
-path = "src/bin/rheo-play.rs"
+name = "dzog-play"
+path = "src/bin/dzog-play.rs"
 
 [[bin]]
 name = "dzog-gen"

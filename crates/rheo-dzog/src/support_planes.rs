@@ -152,16 +152,13 @@ pub fn segment(surfels: &[([f32; 3], [f32; 3], u32)], cell: f32) -> Vec<Plane> {
             }
             u_values.sort_by(f32::total_cmp);
             v_values.sort_by(f32::total_cmp);
-            let quantile = |values: &[f32]| {
-                values[(0.95 * (values.len() - 1) as f32) as usize]
-            };
+            let quantile = |values: &[f32]| values[(0.95 * (values.len() - 1) as f32) as usize];
             let half_u = quantile(&u_values);
             let half_v = quantile(&v_values);
             // Merge duplicates: the same distinction claimed twice (sub-degree
             // normal drift, sub-cell offset drift) is one plane.
             if planes.iter().any(|plane: &Plane| {
-                dot(plane.normal, *mode) > 0.995
-                    && (plane.offset - offset).abs() < 2.0 * cell
+                dot(plane.normal, *mode) > 0.995 && (plane.offset - offset).abs() < 2.0 * cell
             }) {
                 continue;
             }
@@ -249,13 +246,16 @@ pub fn witness(plane: &Plane, views: &[DepthView], cell: f32) -> Occupancy {
                 if vz <= 0.05 {
                     continue;
                 }
-                let fx = (view.height as f32 * 0.5)
-                    / (0.5 * view.fov_deg.to_radians()).tan().max(1e-6);
+                let fx =
+                    (view.height as f32 * 0.5) / (0.5 * view.fov_deg.to_radians()).tan().max(1e-6);
                 let cx = view.width as f32 * 0.5;
                 let cy = view.height as f32 * 0.5;
                 let sx = cx + fx * dot(rel, right) / vz;
                 let sy = cy - fx * dot(rel, up) / vz;
-                if sx < 0.0 || sy < 0.0 || sx >= view.width as f32 - 1.0 || sy >= view.height as f32 - 1.0
+                if sx < 0.0
+                    || sy < 0.0
+                    || sx >= view.width as f32 - 1.0
+                    || sy >= view.height as f32 - 1.0
                 {
                     continue;
                 }
@@ -308,7 +308,9 @@ pub fn relation_signature(planes: &[Plane]) -> [f32; 9] {
     let mut count = 0.0f32;
     for i in 0..planes.len() {
         for j in i + 1..planes.len() {
-            let cosine = dot(planes[i].normal, planes[j].normal).abs().clamp(0.0, 1.0);
+            let cosine = dot(planes[i].normal, planes[j].normal)
+                .abs()
+                .clamp(0.0, 1.0);
             let bin = ((cosine * 8.0).round() as usize).min(8);
             histogram[bin] += 1.0;
             count += 1.0;
@@ -371,23 +373,27 @@ pub fn program_planes(program: &FieldProgram) -> Vec<Plane> {
             let mid = 0.5 * (plane.min[thin] + plane.max[thin]);
             let mut normal = [0.0f32; 3];
             normal[thin] = if mid < centre[thin] { 1.0 } else { -1.0 };
-            let offset = -dot(normal, [
-                0.5 * (plane.min[0] + plane.max[0]),
-                0.5 * (plane.min[1] + plane.max[1]),
-                0.5 * (plane.min[2] + plane.max[2]),
-            ]);
-            let reference = if thin == 2 { [1.0, 0.0, 0.0] } else { [0.0, 0.0, 1.0] };
+            let offset = -dot(
+                normal,
+                [
+                    0.5 * (plane.min[0] + plane.max[0]),
+                    0.5 * (plane.min[1] + plane.max[1]),
+                    0.5 * (plane.min[2] + plane.max[2]),
+                ],
+            );
+            let reference = if thin == 2 {
+                [1.0, 0.0, 0.0]
+            } else {
+                [0.0, 0.0, 1.0]
+            };
             let basis_u = unit(cross(normal, reference));
             let basis_v = cross(normal, basis_u);
-            let (u, v) = (0..3)
-                .filter(|axis| *axis != thin)
-                .fold((0usize, 1usize), |(u, v), axis| {
-                    if u == thin {
-                        (axis, v)
-                    } else {
-                        (u, axis)
-                    }
-                });
+            let (u, v) =
+                (0..3)
+                    .filter(|axis| *axis != thin)
+                    .fold((0usize, 1usize), |(u, v), axis| {
+                        if u == thin { (axis, v) } else { (u, axis) }
+                    });
             Plane {
                 normal,
                 offset,
@@ -501,7 +507,12 @@ mod tests {
 
 /// Boundary samples on the room box: each plane clipped to the box, its
 /// polygon edges sampled. The support for the structural (Chamfer) distance.
-pub fn boundary_samples(planes: &[Plane], min: [f32; 3], max: [f32; 3], step: f32) -> Vec<[f32; 3]> {
+pub fn boundary_samples(
+    planes: &[Plane],
+    min: [f32; 3],
+    max: [f32; 3],
+    step: f32,
+) -> Vec<[f32; 3]> {
     let mut samples = Vec::new();
     let step = step.max(1e-3);
     for plane in planes {
@@ -509,8 +520,8 @@ pub fn boundary_samples(planes: &[Plane], min: [f32; 3], max: [f32; 3], step: f3
         for index in 0..polygon.len() {
             let a = polygon[index];
             let b = polygon[(index + 1) % polygon.len()];
-            let length = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2) + (b[2] - a[2]).powi(2))
-                .sqrt();
+            let length =
+                ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2) + (b[2] - a[2]).powi(2)).sqrt();
             let steps = (length / step).ceil().max(1.0) as usize;
             for s in 0..=steps {
                 let t = s as f32 / steps as f32;
@@ -564,13 +575,25 @@ fn plane_box_polygon(normal: [f32; 3], offset: f32, min: [f32; 3], max: [f32; 3]
     let centre = points.iter().fold([0.0f32; 3], |sum, p| {
         [sum[0] + p[0], sum[1] + p[1], sum[2] + p[2]]
     });
-    let centre = [centre[0] / points.len() as f32, centre[1] / points.len() as f32, centre[2] / points.len() as f32];
-    let reference = if normal[2].abs() < 0.9 { [0.0, 0.0, 1.0] } else { [1.0, 0.0, 0.0] };
+    let centre = [
+        centre[0] / points.len() as f32,
+        centre[1] / points.len() as f32,
+        centre[2] / points.len() as f32,
+    ];
+    let reference = if normal[2].abs() < 0.9 {
+        [0.0, 0.0, 1.0]
+    } else {
+        [1.0, 0.0, 0.0]
+    };
     let basis_u = unit(cross(normal, reference));
     let basis_v = cross(normal, basis_u);
     points.sort_by(|a, b| {
         let angle = |point: &[f32; 3]| {
-            let rel = [point[0] - centre[0], point[1] - centre[1], point[2] - centre[2]];
+            let rel = [
+                point[0] - centre[0],
+                point[1] - centre[1],
+                point[2] - centre[2],
+            ];
             (dot(rel, basis_v)).atan2(dot(rel, basis_u))
         };
         angle(a).total_cmp(&angle(b))
@@ -581,12 +604,7 @@ fn plane_box_polygon(normal: [f32; 3], offset: f32, min: [f32; 3], max: [f32; 3]
 /// Chamfer distance between two boundary sample sets, quotiented by the
 /// gravity-preserving symmetries (yaw rotations and the mirror), normalized by
 /// the region height. A rotation of the same form is not novelty.
-pub fn structural_distance(
-    a: &[[f32; 3]],
-    b: &[[f32; 3]],
-    centre: [f32; 3],
-    height: f32,
-) -> f32 {
+pub fn structural_distance(a: &[[f32; 3]], b: &[[f32; 3]], centre: [f32; 3], height: f32) -> f32 {
     if a.is_empty() || b.is_empty() {
         return f32::INFINITY;
     }
@@ -594,9 +612,7 @@ pub fn structural_distance(
         from.iter()
             .map(|p| {
                 to.iter()
-                    .map(|q| {
-                        (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)
-                    })
+                    .map(|q| (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2))
                     .fold(f32::INFINITY, f32::min)
                     .sqrt()
             })

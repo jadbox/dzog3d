@@ -86,13 +86,7 @@ pub fn guidance_scaled(z: f32, y: f32, separation: f32, k: f32, h: f32, scale: f
 
 /// Advect one beable from (z0, y0) under ∇S to the screen plane,
 /// RK2 with fixed steps. Returns the screen y.
-pub fn advect_to_screen(
-    z: f32,
-    y: f32,
-    z_screen: f32,
-    separation: f32,
-    k: f32,
-) -> f32 {
+pub fn advect_to_screen(z: f32, y: f32, z_screen: f32, separation: f32, k: f32) -> f32 {
     advect_path(z, y, z_screen, separation, k)
         .last()
         .map_or(y, |p| p[1])
@@ -169,7 +163,10 @@ mod tests {
             * ((lap(h, 0.0) + lap(-h, 0.0) + lap(0.0, h) + lap(0.0, -h) - 4.0 * lap(0.0, 0.0))
                 / (h * h))
             / lap(0.0, 0.0).max(1.0e-12);
-        assert!((q1 - q2).abs() < 2.0e-3, "Q changed under scaling: {q1} vs {q2}");
+        assert!(
+            (q1 - q2).abs() < 2.0e-3,
+            "Q changed under scaling: {q1} vs {q2}"
+        );
         assert!(g1[0].is_finite() && g1[1].is_finite());
     }
 

@@ -1,6 +1,6 @@
 # dzog-play
 
-`dzog-gen` turns a gameplay video into a field world bundle; `rheo-play`
+`dzog-gen` turns a gameplay video into a field world bundle; `dzog-play`
 free-roams it, records it, or drives it in a window. This README documents the
 **no-recompile loop**: one running player, many poses, screenshots and clips —
 driven through a control file instead of a rebuild.
@@ -16,7 +16,7 @@ Binaries land in `target/fast/`:
 | binary | role |
 |---|---|
 | `dzog-gen` | video → `*.rheob` world bundle (poses, support, density, appearance) |
-| `rheo-play` | play a bundle headless or in a window; record stills and MP4 |
+| `dzog-play` | play a bundle headless or in a window; record stills and MP4 |
 
 Startup is ~3 s for a 96-view bundle (the 34 s surfel voxelisation was made
 lazy; the appearance path never reads it). `RHEO_STARTUP_TIMING=1` prints the
@@ -62,7 +62,7 @@ CTL=/tmp/control.json
 rm -f "$CTL" "$CTL.status"
 
 RHEO_CONTROL="$CTL" RHEO_DENSITY_GAIN=-0.35 RHEO_FIELD_GAUGE=1.69 \
-  target/fast/rheo-play --bundle "$BUNDLE" --play --frames 600 \
+  target/fast/dzog-play --bundle "$BUNDLE" --play --frames 600 \
   --width 1280 --height 720 &
 PLAYER=$!
 
@@ -94,11 +94,11 @@ Three ways, from cheapest to most controlled:
 #    {"pose": {...}, "shot": "/tmp/a.png"}
 
 # 2. A pose list, one PNG per pose, one process (no control file):
-target/fast/rheo-play --bundle out/walk.rheob --play --poses poses.json --frames 240 --record /tmp/frames
+target/fast/dzog-play --bundle out/walk.rheob --play --poses poses.json --frames 240 --record /tmp/frames
 #    poses.json: [{"position":[...],"yaw":0.3,"pitch":0.0,"fov_deg":66.4}, ...]
 
 # 3. A single pose:
-target/fast/rheo-play --bundle out/walk.rheob --play --pose one_pose.json --frames 1 --record /tmp/frames
+target/fast/dzog-play --bundle out/walk.rheob --play --pose one_pose.json --frames 1 --record /tmp/frames
 ```
 
 `--record DIR` writes `frame_0000.png`, `frame_0001.png`, … (RGBA8). Registered
@@ -107,17 +107,17 @@ frame exactly; novel poses are the inferred field.
 
 ## MP4 clips
 
-`rheo-play` encodes straight to MP4 (AV1 Main + silent AAC-LC, yuv420p):
+`dzog-play` encodes straight to MP4 (AV1 Main + silent AAC-LC, yuv420p):
 
 ```sh
 # A pose sequence: pose list -> 30 s clip at 12 fps
-target/fast/rheo-play --bundle out/walk.rheob --play \
+target/fast/dzog-play --bundle out/walk.rheob --play \
   --poses walk_poses.json --frames 360 --width 1280 --height 720 --fps 12 \
   --record-video out/walk.mp4
 
 # A window session driven by the same Keys path as physical input
 RHEO_WASD_SCRIPT="w:6,a:2,d:4,w:12" \
-  target/fast/rheo-play --bundle out/walk.rheob --play --window --session \
+  target/fast/dzog-play --bundle out/walk.rheob --play --window --session \
   --first-person --width 1280 --height 720 --frames 480 --fps 30 \
   --record-video out/play.mp4
 ```

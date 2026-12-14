@@ -57,9 +57,9 @@ if [ "${CONTROLLED:-0}" = "1" ]; then
 else
   GAIN=${GAIN:-2.0}
   OUTDIR=${OUTDIR:-/tmp/opencode/plate}
-  BIN=./target/fast/rheo-play
+  BIN=./target/fast/dzog-play
   if [ ! -x "$BIN" ]; then
-    run cargo build --profile fast -p dzog-play --bin rheo-play
+    run cargo build --profile fast -p dzog-play --bin dzog-play
   fi
   BUNDLE=${BUNDLE:-out/984_pipeline_hfov96.rheob}
   POSE=${POSE:-out/984_intervention_pose.json}

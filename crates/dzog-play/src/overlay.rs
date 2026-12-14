@@ -20,7 +20,7 @@ pub struct Overlay {
 impl Overlay {
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("rheo-play overlay"),
+            label: Some("dzog-play overlay"),
             size: wgpu::Extent3d {
                 width: WIDTH,
                 height: HEIGHT,
@@ -35,13 +35,13 @@ impl Overlay {
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("rheo-play overlay sampler"),
+            label: Some("dzog-play overlay sampler"),
             mag_filter: wgpu::FilterMode::Nearest,
             min_filter: wgpu::FilterMode::Nearest,
             ..Default::default()
         });
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("rheo-play overlay layout"),
+            label: Some("dzog-play overlay layout"),
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
@@ -62,7 +62,7 @@ impl Overlay {
             ],
         });
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("rheo-play overlay bind group"),
+            label: Some("dzog-play overlay bind group"),
             layout: &bind_group_layout,
             entries: &[
                 wgpu::BindGroupEntry {
@@ -76,7 +76,7 @@ impl Overlay {
             ],
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("rheo-play overlay shader"),
+            label: Some("dzog-play overlay shader"),
             source: wgpu::ShaderSource::Wgsl(
                 r#"
 struct VOut {
@@ -104,12 +104,12 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
             ),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("rheo-play overlay pipeline layout"),
+            label: Some("dzog-play overlay pipeline layout"),
             bind_group_layouts: &[Some(&bind_group_layout)],
             immediate_size: 0,
         });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("rheo-play overlay pipeline"),
+            label: Some("dzog-play overlay pipeline"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
@@ -149,7 +149,7 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
             cache: None,
         });
         let vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("rheo-play overlay vertices"),
+            label: Some("dzog-play overlay vertices"),
             size: 6 * 16,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,

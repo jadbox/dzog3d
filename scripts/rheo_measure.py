@@ -37,7 +37,7 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 RHEO = "target/fast/rheo"
-PLAY = "target/fast/rheo-play"
+PLAY = "target/fast/dzog-play"
 
 
 # ---------------------------------------------------------------- the frame

@@ -10,9 +10,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::fnv::{fnv_f32, fnv_u64};
 use crate::gpe::{GpeField, GpeIntegrator};
 use crate::provenance::Origin;
-use crate::fnv::{fnv_f32, fnv_u64};
 
 pub const TEACHER_SCHEMA: &str = "rheo.teacher/1";
 
@@ -236,8 +236,6 @@ impl TeacherDataset {
         hash
     }
 }
-
-
 
 fn apply_action(field: &mut GpeField, action: &TeacherAction) -> Result<(), String> {
     action.validate()?;

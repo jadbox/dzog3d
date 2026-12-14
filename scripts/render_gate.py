@@ -9,7 +9,7 @@ source than a foreign game does; the source-vs-itself control is zero.
 Usage:
   python3 scripts/render_gate.py --bundle WORLD.rheob \
       --source-frames DIR --control-frames DIR [--control-frames DIR] \
-      --poses 6 --out DIR [--binary target/fast/rheo-play]
+      --poses 6 --out DIR [--binary target/fast/dzog-play]
 """
 import argparse
 import json
@@ -94,7 +94,7 @@ def poses_from(bundle, count, binary, work):
     if unpacked.exists():
         shutil.rmtree(unpacked)
     subprocess.run(
-        [binary.replace("rheo-play", "rheo"), "bundle", "unpack", str(bundle), str(unpacked)],
+        [binary.replace("dzog-play", "rheo"), "bundle", "unpack", str(bundle), str(unpacked)],
         check=True,
         capture_output=True,
     )
@@ -139,7 +139,7 @@ def main():
     parser.add_argument("--width", type=int, default=640)
     parser.add_argument("--height", type=int, default=360)
     parser.add_argument("--out", required=True)
-    parser.add_argument("--binary", default="target/fast/rheo-play")
+    parser.add_argument("--binary", default="target/fast/dzog-play")
     args = parser.parse_args()
 
     out = Path(args.out)

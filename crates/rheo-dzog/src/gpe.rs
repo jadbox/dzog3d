@@ -882,8 +882,7 @@ mod tests {
         for _ in 0..steps {
             linear_int.step(&mut linear).unwrap();
         }
-        let velocity =
-            (soliton.centroid(0) - centroid0) / (steps as f32 * soliton.config.dt);
+        let velocity = (soliton.centroid(0) - centroid0) / (steps as f32 * soliton.config.dt);
         println!(
             "dispersion 3D: soliton widths {:?} -> {:?}, linear -> {:?}, velocity {:.3}, norm drift {:.1e}, energy drift {:.1e}, cpu step {:.2} ms",
             widths0,
@@ -1084,7 +1083,10 @@ mod tests {
                 per_step = per_step.min(batch);
             }
             let cells = field.len();
-            println!("field step: {cells} cells {per_step:.2} ms ({:.1} ns/cell)", per_step * 1.0e6 / cells as f64);
+            println!(
+                "field step: {cells} cells {per_step:.2} ms ({:.1} ns/cell)",
+                per_step * 1.0e6 / cells as f64
+            );
             if let Some((prev_cells, prev_ms)) = previous {
                 let ratio = per_step / prev_ms;
                 let cells_ratio = cells as f64 / prev_cells as f64;

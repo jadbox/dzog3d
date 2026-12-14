@@ -9523,7 +9523,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     let render_w = ((options.width as f32 * ssaa as f32 * render_scale).round() as u32).max(1);
     let render_h = ((options.height as f32 * ssaa as f32 * render_scale).round() as u32).max(1);
     let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("rheo-play output"),
+        label: Some("dzog-play output"),
         size: wgpu::Extent3d {
             width: render_w,
             height: render_h,
@@ -9539,7 +9539,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     let padded = (render_w * 4).div_ceil(256) * 256;
     let readback = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("rheo-play readback"),
+        label: Some("dzog-play readback"),
         size: u64::from(padded * render_h),
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
@@ -10525,7 +10525,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             style: style.hud,
         };
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("rheo-play copy"),
+            label: Some("dzog-play copy"),
         });
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
@@ -11029,7 +11029,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         }
         if frame >= warmup {
             println!(
-                "rheo-play: frame {} {}x{}",
+                "dzog-play: frame {} {}x{}",
                 frame - warmup,
                 options.width,
                 options.height
@@ -11168,7 +11168,7 @@ fn headless_device() -> Result<(wgpu::Device, wgpu::Queue), String> {
         wgpu::Features::empty()
     };
     pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        label: Some("rheo-play"),
+        label: Some("dzog-play"),
         required_features: features,
         required_limits: adapter.limits(),
         experimental_features: wgpu::ExperimentalFeatures::disabled(),

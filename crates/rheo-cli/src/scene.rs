@@ -204,7 +204,11 @@ pub fn prune_outlier_observers(evidence: &mut Evidence) -> Vec<String> {
     if evidence.cameras.len() < 5 {
         return Vec::new();
     }
-    let centers: Vec<[f32; 3]> = evidence.cameras.iter().map(|camera| camera.center).collect();
+    let centers: Vec<[f32; 3]> = evidence
+        .cameras
+        .iter()
+        .map(|camera| camera.center)
+        .collect();
     let steps: Vec<f32> = centers
         .windows(2)
         .map(|pair| {
@@ -220,7 +224,11 @@ pub fn prune_outlier_observers(evidence: &mut Evidence) -> Vec<String> {
     // median, not zero. With no nonzero step there is no motion to gate, and a
     // degenerate SfM (all cameras at one point, then a wild jump) must keep its
     // duplicates rather than pruning every camera.
-    let mut sorted: Vec<f32> = steps.iter().copied().filter(|step| *step > 1.0e-5).collect();
+    let mut sorted: Vec<f32> = steps
+        .iter()
+        .copied()
+        .filter(|step| *step > 1.0e-5)
+        .collect();
     sorted.sort_by(f32::total_cmp);
     let Some(median) = sorted.get(sorted.len() / 2).copied() else {
         return Vec::new();
@@ -238,11 +246,20 @@ pub fn prune_outlier_observers(evidence: &mut Evidence) -> Vec<String> {
     }
     let names: std::collections::BTreeSet<String> = dropped
         .iter()
-        .filter_map(|index| evidence.cameras.get(*index).map(|camera| camera.name.clone()))
+        .filter_map(|index| {
+            evidence
+                .cameras
+                .get(*index)
+                .map(|camera| camera.name.clone())
+        })
         .collect();
-    evidence.cameras.retain(|camera| !names.contains(&camera.name));
+    evidence
+        .cameras
+        .retain(|camera| !names.contains(&camera.name));
     for point in &mut evidence.points {
-        point.observations.retain(|observation| !names.contains(&observation.camera));
+        point
+            .observations
+            .retain(|observation| !names.contains(&observation.camera));
     }
     names.into_iter().collect()
 }
@@ -296,10 +313,18 @@ pub fn prune_far_points(evidence: &mut Evidence, factor: f32) -> usize {
 /// than the room: a lit ceiling reflects the room, it does not read as sky,
 /// while an overcast sky is brighter than the scene and a night sky is darker
 /// than half of it.
-fn observed_cover(evidence: &Evidence, frames: &std::path::Path, sky_explained: Option<f32>) -> bool {
+fn observed_cover(
+    evidence: &Evidence,
+    frames: &std::path::Path,
+    sky_explained: Option<f32>,
+) -> bool {
     let mut upper = Vec::new();
     let mut whole = Vec::new();
-    for camera in evidence.cameras.iter().filter(|c| c.split == rheo_evidence::Split::Fit) {
+    for camera in evidence
+        .cameras
+        .iter()
+        .filter(|c| c.split == rheo_evidence::Split::Fit)
+    {
         let Ok(image) = image::open(frames.join(&camera.name)) else {
             continue;
         };
@@ -414,7 +439,11 @@ fn plane_patches(
         // plane are two patches because a gap separates them.
         let cell = (0.25 / scale.max(1.0e-4)).max(0.05);
         let key = |p: [f32; 3]| -> [i32; 2] {
-            let d = [p[0] - plane.centroid[0], p[1] - plane.centroid[1], p[2] - plane.centroid[2]];
+            let d = [
+                p[0] - plane.centroid[0],
+                p[1] - plane.centroid[1],
+                p[2] - plane.centroid[2],
+            ];
             [
                 (dot(d, plane.u) / cell).floor() as i32,
                 (dot(d, plane.v) / cell).floor() as i32,
@@ -459,7 +488,12 @@ fn plane_patches(
                 align[2][0] * normal[0] + align[2][1] * normal[1] + align[2][2] * normal[2],
             ];
             let offset_w = scale * (-plane.offset - normal[1] * y0);
-            out.push(WorldPlane { normal: normal_w, offset: offset_w, min, max });
+            out.push(WorldPlane {
+                normal: normal_w,
+                offset: offset_w,
+                min,
+                max,
+            });
         }
     }
     out
@@ -623,7 +657,11 @@ fn shell_from_planes(
         }
         let n = inliers.len() as f32;
         let mean = inliers.iter().fold([0.0f32; 3], |sum, point| {
-            [sum[0] + point[0] / n, sum[1] + point[1] / n, sum[2] + point[2] / n]
+            [
+                sum[0] + point[0] / n,
+                sum[1] + point[1] / n,
+                sum[2] + point[2] / n,
+            ]
         });
         let centroid = [
             mean[0] - (dot(*normal, mean) + *offset) * normal[0],
@@ -638,7 +676,11 @@ fn shell_from_planes(
         let u = normalize(cross(*normal, helper));
         let v = cross(*normal, u);
         let uv = |point: [f32; 3]| -> [f32; 2] {
-            let d = [point[0] - centroid[0], point[1] - centroid[1], point[2] - centroid[2]];
+            let d = [
+                point[0] - centroid[0],
+                point[1] - centroid[1],
+                point[2] - centroid[2],
+            ];
             [dot(d, u), dot(d, v)]
         };
         // The cell stays a fixed quantum: the reconstruction's own sampling
@@ -760,9 +802,8 @@ pub fn build_with_dense(
     let sun = frames
         .filter(|_| std::env::var("RHEO_NO_SUN").is_err())
         .and_then(|dir| rheo_ingest::sun::infer(evidence, dir, gravity).ok());
-    let cover = frames.is_some_and(|dir| {
-        observed_cover(evidence, dir, sun.as_ref().map(|sun| sun.explained))
-    });
+    let cover = frames
+        .is_some_and(|dir| observed_cover(evidence, dir, sun.as_ref().map(|sun| sun.explained)));
     // The footage's light has a colour; a generated white source would grey a
     // warm capture. The hue is measured once over the fit frames; only the
     // ratio is identified, so a failed read falls back to white.
@@ -948,11 +989,13 @@ pub fn build_with_dense(
             // Solve for the wall coordinate through the cloud's centre plane.
             // The wall's coordinate where the plane crosses the observers, not
             // where it would cross a corner.
-            let coordinate = -(offset
-                + n[other] * camera_centre[other]
-                + n[1] * camera_centre[1])
-                / n[axis];
-            let side = if coordinate > camera_centre[axis] { 1 } else { 0 };
+            let coordinate =
+                -(offset + n[other] * camera_centre[other] + n[1] * camera_centre[1]) / n[axis];
+            let side = if coordinate > camera_centre[axis] {
+                1
+            } else {
+                0
+            };
             let index = axis + side; // 0:-x 1:+x 2:-z 3:+z
             if walls[index].is_none_or(|(s0, _)| *support > s0) {
                 walls[index] = Some((*support, coordinate));
@@ -992,7 +1035,7 @@ pub fn build_with_dense(
             Err("lamp inference disabled".to_string())
         } else {
             rheo_ingest::lamp::infer(evidence, dir, floor, gravity)
-        }{
+        } {
             Ok(estimate) => Some(estimate),
             Err(reason) => {
                 // A refusal is a measurement: say why no lamp was inferred.
@@ -1116,9 +1159,8 @@ pub fn build_with_dense(
     // (measured: a wall at x 5 cut points to x 7.3, and the seed explained 2.4 %
     // of the observed edge energy). The margin is the seed's own pad.
     let edge_margin = 0.05;
-    let within = |value: f32, bound: f32, span: f32| {
-        (value - bound).abs() <= edge_margin * span.max(1.0e-3)
-    };
+    let within =
+        |value: f32, bound: f32, span: f32| (value - bound).abs() <= edge_margin * span.max(1.0e-3);
     let x0 = wall_lo(0)
         .filter(|c| within(*c, x0, x1 - x0) && *c > x0 - 1.0 && *c < x1)
         .unwrap_or(x0);
@@ -1241,7 +1283,15 @@ pub fn build_with_dense(
             boundaries.push(plane.clone());
         }
     }
-    let planes = plane_patches(evidence, &boundaries, align, scale, y0, fit_only, dense_points);
+    let planes = plane_patches(
+        evidence,
+        &boundaries,
+        align,
+        scale,
+        y0,
+        fit_only,
+        dense_points,
+    );
     // A measured surface is the bound; the quantile box is the fallback. When a
     // fitted plane sits a finish quantum outside the box, widening the room to
     // its normal-axis extent keeps the surface instead of rejecting the panel
@@ -1253,14 +1303,10 @@ pub fn build_with_dense(
             .max_by(|a, b| plane.normal[*a].abs().total_cmp(&plane.normal[*b].abs()))
             .unwrap_or(1);
         let margin = 4.0 * PANEL_THICKNESS;
-        if plane.min[axis] < room_min[axis]
-            && room_min[axis] - plane.min[axis] <= margin
-        {
+        if plane.min[axis] < room_min[axis] && room_min[axis] - plane.min[axis] <= margin {
             room_min[axis] = plane.min[axis];
         }
-        if plane.max[axis] > room_max[axis]
-            && plane.max[axis] - room_max[axis] <= margin
-        {
+        if plane.max[axis] > room_max[axis] && plane.max[axis] - room_max[axis] <= margin {
             room_max[axis] = plane.max[axis];
         }
     }
@@ -1397,7 +1443,13 @@ impl AppearanceView {
         // A shell panel is a slab: the camera may be on either side of its normal.
         // The colour is the surface's, so the *absolute* facing is what matters.
         let facing = (normal[0] * rel[0] + normal[1] * rel[1] + normal[2] * rel[2]).abs();
-        if vz < 0.2 || facing / (rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2]).sqrt().max(1.0e-6) <= 0.3 {
+        if vz < 0.2
+            || facing
+                / (rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2])
+                    .sqrt()
+                    .max(1.0e-6)
+                <= 0.3
+        {
             return None;
         }
         let (w, h) = (self.image.width() as f32, self.image.height() as f32);
@@ -1407,7 +1459,10 @@ impl AppearanceView {
         if u < 0.0 || v < 0.0 || u >= w - 1.0 || v >= h - 1.0 {
             return None;
         }
-        let cosine = facing / (rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2]).sqrt().max(1.0e-6);
+        let cosine = facing
+            / (rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2])
+                .sqrt()
+                .max(1.0e-6);
         Some((u as u32, v as u32, cosine))
     }
 }
@@ -1441,7 +1496,13 @@ pub fn decode_appearance_views(raw: &[u8]) -> Option<Vec<AppearanceView>> {
             break;
         }
         if let Ok(image) = image::load_from_memory(&raw[start..start + length]) {
-            views.push(AppearanceView { position, yaw, pitch, fov, image: image.to_rgba8() });
+            views.push(AppearanceView {
+                position,
+                yaw,
+                pitch,
+                fov,
+                image: image.to_rgba8(),
+            });
         }
         offset = start + length;
     }
@@ -1476,8 +1537,7 @@ fn room_panels(scene: &ObservedScene) -> Vec<serde_json::Value> {
         // The seed is the observer's own neighbourhood. A plane outside the room
         // box belongs to a surface the room does not contain; it invents no wall.
         let margin = 4.0 * t;
-        if position < scene.room_min[axis] - margin || position > scene.room_max[axis] + margin
-        {
+        if position < scene.room_min[axis] - margin || position > scene.room_max[axis] + margin {
             continue;
         }
         // The gauge floor is already emitted; a fitted horizontal within the
@@ -1560,17 +1620,27 @@ fn room_panels(scene: &ObservedScene) -> Vec<serde_json::Value> {
             panel["max"][2].as_f64().unwrap_or(0.0) as f32,
         ];
         let size = [b[3] - b[0], b[4] - b[1], b[5] - b[2]];
-        let axis = (0..3).min_by(|a, c| size[*a].total_cmp(&size[*c])).unwrap_or(1);
+        let axis = (0..3)
+            .min_by(|a, c| size[*a].total_cmp(&size[*c]))
+            .unwrap_or(1);
         let plane = 0.5 * (b[axis] + b[axis + 3]);
         let (u_ax, v_ax) = ((axis + 1) % 3, (axis + 2) % 3);
         let reach = 0.12 * size.iter().copied().fold(0.0, f32::max).max(0.5);
         let mut sum = [0f32; 3];
         let mut count = 0f32;
         for (point, rgb) in &scene.world_points {
-            if (point[axis] - plane).abs() > reach { continue; }
-            if point[u_ax] < b[u_ax] - reach || point[u_ax] > b[u_ax + 3] + reach { continue; }
-            if point[v_ax] < b[v_ax] - reach || point[v_ax] > b[v_ax + 3] + reach { continue; }
-            for c in 0..3 { sum[c] += rgb[c]; }
+            if (point[axis] - plane).abs() > reach {
+                continue;
+            }
+            if point[u_ax] < b[u_ax] - reach || point[u_ax] > b[u_ax + 3] + reach {
+                continue;
+            }
+            if point[v_ax] < b[v_ax] - reach || point[v_ax] > b[v_ax + 3] + reach {
+                continue;
+            }
+            for c in 0..3 {
+                sum[c] += rgb[c];
+            }
             count += 1.0;
         }
         if count >= 4.0 {
@@ -1583,11 +1653,17 @@ fn room_panels(scene: &ObservedScene) -> Vec<serde_json::Value> {
     // take their mean. The claim `inferred-from-observed` becomes true for every
     // panel the cameras actually saw, not only the ones the point cloud reached.
     if std::env::var("RHEO_PANEL_COLOR_DEBUG").is_ok() {
-        eprintln!("panel colour: appearance section present {}", scene.observed_appearance.is_some());
+        eprintln!(
+            "panel colour: appearance section present {}",
+            scene.observed_appearance.is_some()
+        );
     }
     if let Some(bytes) = scene.observed_appearance.as_ref() {
         if std::env::var("RHEO_PANEL_COLOR_DEBUG").is_ok() {
-            eprintln!("panel colour: decoded views {:?}", decode_appearance_views(bytes).map(|v| v.len()));
+            eprintln!(
+                "panel colour: decoded views {:?}",
+                decode_appearance_views(bytes).map(|v| v.len())
+            );
         }
         if let Some(views) = decode_appearance_views(bytes) {
             for panel in panels.iter_mut() {
@@ -1600,7 +1676,9 @@ fn room_panels(scene: &ObservedScene) -> Vec<serde_json::Value> {
                     panel["max"][2].as_f64().unwrap_or(0.0) as f32,
                 ];
                 let size = [b[3] - b[0], b[4] - b[1], b[5] - b[2]];
-                let axis = (0..3).min_by(|a, c| size[*a].total_cmp(&size[*c])).unwrap_or(1);
+                let axis = (0..3)
+                    .min_by(|a, c| size[*a].total_cmp(&size[*c]))
+                    .unwrap_or(1);
                 let (u_ax, v_ax) = ((axis + 1) % 3, (axis + 2) % 3);
                 let mut normal = [0.0f32; 3];
                 normal[axis] = 1.0;
@@ -1768,10 +1846,15 @@ fn sun_direction(forward: [f32; 3], up: [f32; 3]) -> [f32; 3] {
         horizontal[1] + up[1] * 0.8,
         horizontal[2] + up[2] * 0.8,
     ];
-    let length = (direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2])
-        .sqrt()
-        .max(1.0e-6);
-    [direction[0] / length, direction[1] / length, direction[2] / length]
+    let length =
+        (direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2])
+            .sqrt()
+            .max(1.0e-6);
+    [
+        direction[0] / length,
+        direction[1] / length,
+        direction[2] / length,
+    ]
 }
 
 fn mid_grey() -> [f32; 3] {
@@ -1804,15 +1887,18 @@ fn open_faces(scene: &ObservedScene, panels: &[serde_json::Value]) -> Vec<serde_
             let cells_b = (((hi_b - lo_b) / CELL_M).ceil() as i32).max(1);
             let mut covered = vec![false; (cells_a * cells_b) as usize];
             for panel in panels {
-                let (Some(min), Some(max)) =
-                    (panel["min"].as_array(), panel["max"].as_array())
+                let (Some(min), Some(max)) = (panel["min"].as_array(), panel["max"].as_array())
                 else {
                     continue;
                 };
-                let min: Vec<f32> =
-                    min.iter().filter_map(|v| v.as_f64().map(|v| v as f32)).collect();
-                let max: Vec<f32> =
-                    max.iter().filter_map(|v| v.as_f64().map(|v| v as f32)).collect();
+                let min: Vec<f32> = min
+                    .iter()
+                    .filter_map(|v| v.as_f64().map(|v| v as f32))
+                    .collect();
+                let max: Vec<f32> = max
+                    .iter()
+                    .filter_map(|v| v.as_f64().map(|v| v as f32))
+                    .collect();
                 if min.len() < 3 || max.len() < 3 {
                     continue;
                 }
@@ -1987,7 +2073,11 @@ fn flow_block_candidate(
 }
 
 /// The largest 4-connected component of a mask: pixel count, bbox, fill.
-fn largest_component(mask: &[bool], width: usize, height: usize) -> Option<(usize, [usize; 4], f32)> {
+fn largest_component(
+    mask: &[bool],
+    width: usize,
+    height: usize,
+) -> Option<(usize, [usize; 4], f32)> {
     if mask.len() != width * height {
         return None;
     }
@@ -2025,7 +2115,10 @@ fn largest_component(mask: &[bool], width: usize, height: usize) -> Option<(usiz
                 }
             }
         }
-        if best.as_ref().is_none_or(|(current, _)| pixels.len() > current.len()) {
+        if best
+            .as_ref()
+            .is_none_or(|(current, _)| pixels.len() > current.len())
+        {
             best = Some((pixels, [x0, y0, x1, y1]));
         }
     }
@@ -2060,13 +2153,14 @@ fn filter_components(mask: &mut [bool], width: usize, height: usize, min_area: u
             component.push(index);
             let x = index % width;
             let y = index / width;
-            let mut push = |nx: usize, ny: usize, stack: &mut Vec<usize>, visited: &mut Vec<bool>| {
-                let next = ny * width + nx;
-                if mask[next] && !visited[next] {
-                    visited[next] = true;
-                    stack.push(next);
-                }
-            };
+            let mut push =
+                |nx: usize, ny: usize, stack: &mut Vec<usize>, visited: &mut Vec<bool>| {
+                    let next = ny * width + nx;
+                    if mask[next] && !visited[next] {
+                        visited[next] = true;
+                        stack.push(next);
+                    }
+                };
             if x > 0 {
                 push(x - 1, y, &mut stack, &mut visited);
             }
@@ -2196,7 +2290,11 @@ fn extract_observer_overlay(frames: &std::path::Path, seed_frame: &str) -> Optio
                 coverage
             );
         }
-        if plausible { Some((band, x0, y0, x1, y1, count, 0)) } else { None }
+        if plausible {
+            Some((band, x0, y0, x1, y1, count, 0))
+        } else {
+            None
+        }
     };
     let flow_candidate = flow_viewmodel
         .as_deref()
@@ -2317,8 +2415,7 @@ fn observed_appearance(
         // offers every registered frame to the appearance section, so a surface
         // seen only by holdout views can still carry its pixels.
         .filter(|camera| {
-            camera.split == rheo_evidence::Split::Fit
-                || std::env::var("RHEO_ALL_VIEWS").is_ok()
+            camera.split == rheo_evidence::Split::Fit || std::env::var("RHEO_ALL_VIEWS").is_ok()
         })
     {
         let Ok(bytes) = std::fs::read(frames.join(&camera.name)) else {
@@ -2403,7 +2500,10 @@ pub fn seed_sections(scene: &ObservedScene) -> Vec<(&'static str, Vec<u8>)> {
     if let Some(lamp) = scene.lamp {
         let world = scale_point(scene, lamp.position);
         let mount = (scene.room_max[1] - 0.2).max(scene.room_min[1] + 1.0);
-        let total: f32 = room_sources(scene).iter().map(|(_, intensity, _)| *intensity).sum();
+        let total: f32 = room_sources(scene)
+            .iter()
+            .map(|(_, intensity, _)| *intensity)
+            .sum();
         let share = (lamp.amplitude / 255.0).clamp(0.0, 1.0);
         lights.push(serde_json::json!({
             "position": [world[0], mount, world[2]],
@@ -2637,11 +2737,26 @@ pub fn seed_sections(scene: &ObservedScene) -> Vec<(&'static str, Vec<u8>)> {
         "lamp": if scene.lamp.is_some() { "inferred-pool" } else { "none" }
     });
     let mut sections = vec![
-        ("relations", serde_json::to_vec_pretty(&relations).unwrap_or_default()),
-        ("family", serde_json::to_vec_pretty(&family).unwrap_or_default()),
-        ("constraints", serde_json::to_vec_pretty(&constraints).unwrap_or_default()),
-        ("provenance", serde_json::to_vec_pretty(&provenance).unwrap_or_default()),
-        ("scene", serde_json::to_vec_pretty(&scene_json).unwrap_or_default()),
+        (
+            "relations",
+            serde_json::to_vec_pretty(&relations).unwrap_or_default(),
+        ),
+        (
+            "family",
+            serde_json::to_vec_pretty(&family).unwrap_or_default(),
+        ),
+        (
+            "constraints",
+            serde_json::to_vec_pretty(&constraints).unwrap_or_default(),
+        ),
+        (
+            "provenance",
+            serde_json::to_vec_pretty(&provenance).unwrap_or_default(),
+        ),
+        (
+            "scene",
+            serde_json::to_vec_pretty(&scene_json).unwrap_or_default(),
+        ),
     ];
     if let Some(overlay) = &scene.overlay {
         sections.push(("overlay", overlay.png.clone()));
@@ -2789,10 +2904,7 @@ mod tests {
         let scene_bytes = &sections.iter().find(|(n, _)| *n == "scene").unwrap().1;
         let json: serde_json::Value = serde_json::from_slice(scene_bytes).expect("scene json");
         assert_eq!(json["provenance_camera"], serde_json::Value::Null);
-        assert_eq!(
-            json["observed"]["seed_frame"].as_str(),
-            Some("f_0001.png")
-        );
+        assert_eq!(json["observed"]["seed_frame"].as_str(), Some("f_0001.png"));
     }
 
     /// The seed camera's stored fov must reproduce the sensor's own rays.
@@ -2825,8 +2937,6 @@ mod tests {
             "vertical fov {fov_deg:.2} deg, not the horizontal 63.3"
         );
     }
-
-
 
     #[test]
     fn a_floor_pool_becomes_a_lamp_in_the_seed() {
@@ -2896,11 +3006,7 @@ mod tests {
             let mut frame = image::RgbImage::new(96, 96);
             for y in 0..96u32 {
                 for x in 0..96u32 {
-                    let ray = [
-                        (x as f32 - 48.0) / 80.0,
-                        (y as f32 - 48.0) / 80.0,
-                        1.0,
-                    ];
+                    let ray = [(x as f32 - 48.0) / 80.0, (y as f32 - 48.0) / 80.0, 1.0];
                     let p = [
                         down[0][0] * ray[0] + down[1][0] * ray[1] + down[2][0] * ray[2],
                         down[0][1] * ray[0] + down[1][1] * ray[1] + down[2][1] * ray[2],
@@ -2938,7 +3044,9 @@ mod tests {
             .expect("scene section");
         let lights = json["lights"].as_array().expect("lights");
         assert!(
-            lights.iter().any(|light| light["provenance"] == "inferred-pool"),
+            lights
+                .iter()
+                .any(|light| light["provenance"] == "inferred-pool"),
             "the seed carries the lamp it inferred: {lights:?}"
         );
         // One light hue for the whole seed: the footage's measured chroma, not
@@ -2966,7 +3074,10 @@ mod tests {
         use rheo_evidence::{CameraPose, Gauge, Provenance, Split};
         let probe = |top: u8, rest: u8, explained: f32| {
             let dir = std::env::temp_dir().join(format!(
-                "rheo_cover_{}_{}_{}", top, rest, std::process::id()
+                "rheo_cover_{}_{}_{}",
+                top,
+                rest,
+                std::process::id()
             ));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
@@ -2997,9 +3108,18 @@ mod tests {
             let _ = std::fs::remove_dir_all(&dir);
             covered
         };
-        assert!(!probe(200, 100, 0.0), "a bright upper field is sky, not a cover");
-        assert!(probe(80, 100, 0.0), "matter overhead under a lobe-free sky is a cover");
-        assert!(!probe(80, 100, 0.5), "an explained sky keeps the field open");
+        assert!(
+            !probe(200, 100, 0.0),
+            "a bright upper field is sky, not a cover"
+        );
+        assert!(
+            probe(80, 100, 0.0),
+            "matter overhead under a lobe-free sky is a cover"
+        );
+        assert!(
+            !probe(80, 100, 0.5),
+            "an explained sky keeps the field open"
+        );
         assert!(probe(20, 100, 0.9), "a dark overhead field is a cover");
     }
 
@@ -3028,7 +3148,11 @@ mod tests {
         }
         let (_, x0, y0, x1, y1, _, _) =
             flow_block_candidate(&mask, width, height).expect("a compact bottom cluster exists");
-        assert_eq!((x0, y0, x1, y1), (16, 32, 44, 60), "the weapon cluster, not the lattice");
+        assert_eq!(
+            (x0, y0, x1, y1),
+            (16, 32, 44, 60),
+            "the weapon cluster, not the lattice"
+        );
     }
 
     /// The overlay's stability mask admits specks; a component below body area
@@ -3045,7 +3169,10 @@ mod tests {
             mask[4 * width + x] = true;
         }
         filter_components(&mut mask, width, height, 3);
-        assert!(!mask[1 * width + 1] && !mask[1 * width + 2], "the speck is gone");
+        assert!(
+            !mask[1 * width + 1] && !mask[1 * width + 2],
+            "the speck is gone"
+        );
         assert!((3..6).all(|x| mask[4 * width + x]), "the body stays");
     }
 
@@ -3117,11 +3244,14 @@ mod tests {
             });
         }
         let dropped = prune_outlier_observers(&mut evidence);
-        assert_eq!(dropped.len(), 2, "the jump and its neighbour are dropped: {dropped:?}");
+        assert_eq!(
+            dropped.len(),
+            2,
+            "the jump and its neighbour are dropped: {dropped:?}"
+        );
         assert!(evidence.cameras.len() >= 10, "the static cameras stay");
     }
 }
-
 
 /// A seed built from the S2D panel quotient instead of a reconstruction.
 ///
@@ -3181,7 +3311,11 @@ pub fn from_panels(seed: &rheo_ingest::panel::PanelSeed) -> ObservedScene {
     // gaze plane receives unit irradiance. Then the observed sample renders at
     // the radiance the footage showed, and an untextured panel's albedo is its
     // own de-lighting at that same irradiance.
-    let centre = [0.5 * (room_min[0] + room_max[0]), 0.5 * (room_min[1] + room_max[1]), -depth];
+    let centre = [
+        0.5 * (room_min[0] + room_max[0]),
+        0.5 * (room_min[1] + room_max[1]),
+        -depth,
+    ];
     let normal = [0.0, 0.0, 1.0];
     let unit: f32 = room_sources(&scene)
         .iter()
@@ -3239,7 +3373,11 @@ pub fn from_panels(seed: &rheo_ingest::panel::PanelSeed) -> ObservedScene {
             // would be coplanar with it and lose the depth tie.
             ObservedPanel {
                 min: [x0 + 0.01, y0 + 0.01, -depth + t],
-                max: [(x1 - 0.01).max(x0 + 0.02), (y1 - 0.01).max(y0 + 0.02), -depth + 2.0 * t],
+                max: [
+                    (x1 - 0.01).max(x0 + 0.02),
+                    (y1 - 0.01).max(y0 + 0.02),
+                    -depth + 2.0 * t,
+                ],
                 albedo: rheo_algebra::oriented::reflectance(panel.color, irradiance),
                 sample: panel.sample.clone(),
                 form: panel.form,

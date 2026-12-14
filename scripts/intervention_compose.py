@@ -19,7 +19,7 @@ def arg(flag, default, cast=float):
     return cast(sys.argv[sys.argv.index(flag) + 1]) if flag in sys.argv else default
 INTENSITY = arg("--intensity", 1.5)
 REPO = Path(__file__).resolve().parent.parent
-PLAY = str(REPO / "target/fast/rheo-play")
+PLAY = str(REPO / "target/fast/dzog-play")
 OUTD = Path(OUT); OUTD.mkdir(parents=True, exist_ok=True)
 
 base_env = dict(os.environ)

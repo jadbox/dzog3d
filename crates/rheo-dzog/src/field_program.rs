@@ -7,7 +7,7 @@
 //! with a seed. It composes no game branch and invents no measurement: every
 //! generated field is marked `inferred-from-field`.
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// The generative seed of a level.
 #[derive(Clone, Debug, Default)]
@@ -103,7 +103,10 @@ pub fn extract(scene: &Value) -> Result<FieldProgram, String> {
                 min: vec3(panel.get("min"), [0.0; 3]),
                 max: vec3(panel.get("max"), [1.0; 3]),
                 albedo: vec3(panel.get("albedo"), [0.5; 3]),
-                form: panel.get("form").and_then(|value| value.as_u64()).unwrap_or(0) as u32,
+                form: panel
+                    .get("form")
+                    .and_then(|value| value.as_u64())
+                    .unwrap_or(0) as u32,
                 form_depth: number(panel.get("form_depth"), 0.0),
                 form_scale: number(panel.get("form_scale"), 0.0),
                 form_anisotropy: number(panel.get("form_anisotropy"), 0.0),
@@ -170,8 +173,14 @@ impl Stream {
 
 /// The plane a panel lies on: 0 floor, 1 ceiling, 2..5 walls.
 fn plane_kind(plane: &PlaneSeed, room: [f32; 6]) -> usize {
-    let extents = [plane.max[0] - plane.min[0], plane.max[1] - plane.min[1], plane.max[2] - plane.min[2]];
-    let thin = (0..3).min_by(|a, b| extents[*a].total_cmp(&extents[*b])).unwrap_or(1);
+    let extents = [
+        plane.max[0] - plane.min[0],
+        plane.max[1] - plane.min[1],
+        plane.max[2] - plane.min[2],
+    ];
+    let thin = (0..3)
+        .min_by(|a, b| extents[*a].total_cmp(&extents[*b]))
+        .unwrap_or(1);
     if thin == 1 {
         let centre = 0.5 * (plane.min[1] + plane.max[1]);
         if (centre - room[1]).abs() < (centre - room[4]).abs() {
@@ -199,10 +208,9 @@ pub fn split_oblique(facets: &[Facet], seed: u64) -> Option<Facet> {
     for _ in 0..16 {
         let a = facets[stream.pick(facets.len())];
         let b = facets[stream.pick(facets.len())];
-        let cosine = (a.normal[0] * b.normal[0]
-            + a.normal[1] * b.normal[1]
-            + a.normal[2] * b.normal[2])
-            .abs();
+        let cosine =
+            (a.normal[0] * b.normal[0] + a.normal[1] * b.normal[1] + a.normal[2] * b.normal[2])
+                .abs();
         if cosine > 0.7 {
             continue;
         }
@@ -219,7 +227,11 @@ pub fn split_oblique(facets: &[Facet], seed: u64) -> Option<Facet> {
             *value /= length;
         }
         let offset = (a.offset - t * b.offset) / length;
-        let facet = Facet { normal, offset, support: 1 };
+        let facet = Facet {
+            normal,
+            offset,
+            support: 1,
+        };
         if best.as_ref().map_or(true, |(_, angle)| angle < &cosine) {
             best = Some((facet, cosine));
         }
@@ -309,12 +321,16 @@ fn silhouette_rgba(rgba: &[Value], width: usize, height: usize) -> Vec<Value> {
             ((c[0] - background[0]).powi(2)
                 + (c[1] - background[1]).powi(2)
                 + (c[2] - background[2]).powi(2))
-                .sqrt()
+            .sqrt()
         })
         .collect();
     let mut sorted = distance.clone();
     sorted.sort_by(f32::total_cmp);
-    let cut = sorted.get(sorted.len() / 3).copied().unwrap_or(0.0).max(6.0);
+    let cut = sorted
+        .get(sorted.len() / 3)
+        .copied()
+        .unwrap_or(0.0)
+        .max(6.0);
     let mut out = rgba.to_vec();
     for (index, d) in distance.iter().enumerate() {
         let alpha = ((d - cut) / cut).clamp(0.0, 1.0);
@@ -353,7 +369,11 @@ fn place_bodies(
         // wall. The observed *angular* size is the gauge-free invariant, so the
         // height follows the distance that actually fits.
         let reach = if forward[0].abs() > forward[2].abs() {
-            if forward[0] > 0.0 { max_x - position[0] } else { position[0] - min_x }
+            if forward[0] > 0.0 {
+                max_x - position[0]
+            } else {
+                position[0] - min_x
+            }
         } else if forward[2] > 0.0 {
             max_z - position[2]
         } else {
@@ -392,7 +412,8 @@ fn place_bodies(
                     // it, at the distance it stood: the measured pixel height over the
                     // frame height, through the frame's own field of view.
                     let angular = height_px as f32 / SPRITE_FRAME_PX
-                        * 2.0 * (0.5 * SPRITE_FOV_DEG.to_radians()).tan();
+                        * 2.0
+                        * (0.5 * SPRITE_FOV_DEG.to_radians()).tan();
                     let measured = (angular * body.distance_m).clamp(0.02, height);
                     let sprite_height = if std::env::var("RHEO_SPRITE_FULL").is_ok() {
                         height
@@ -411,7 +432,11 @@ fn place_bodies(
                     // the surface it stood on; painting that rectangle makes an object
                     // into a card. Background is what the border is: a pixel belongs to
                     // the figure only where it differs from it.
-                    let rgba = silhouette_rgba(rgba.as_array().map(|v| v.as_slice()).unwrap_or(&[]), width_px, height_px);
+                    let rgba = silhouette_rgba(
+                        rgba.as_array().map(|v| v.as_slice()).unwrap_or(&[]),
+                        width_px,
+                        height_px,
+                    );
                     billboards.push(json!({
                         "position": at,
                         "up": [0.0, 1.0, 0.0],
@@ -498,22 +523,28 @@ fn place_bodies(
         }
         // A body with an observed page also carries its silhouette and the pixels
         // it wore: the mask names the figure, the page carries the palette.
-        let mask: Option<Vec<f32>> = body.mask.clone().or_else(|| body.sample.as_ref().and_then(|sample| {
-            let width = sample.get("width")?.as_u64()? as usize;
-            let height = sample.get("height")?.as_u64()? as usize;
-            let rgba = sample.get("rgba")?.as_array()?;
-            const SIDE: usize = 48;
-            let mut grid = vec![0.0f32; SIDE * SIDE];
-            for y in 0..SIDE {
-                for x in 0..SIDE {
-                    let sx = x * width / SIDE;
-                    let sy = y * height / SIDE;
-                    let at = (sy * width + sx) * 4 + 3;
-                    grid[y * SIDE + x] = if rgba.get(at)?.as_u64()? > 128 { 1.0 } else { 0.0 };
+        let mask: Option<Vec<f32>> = body.mask.clone().or_else(|| {
+            body.sample.as_ref().and_then(|sample| {
+                let width = sample.get("width")?.as_u64()? as usize;
+                let height = sample.get("height")?.as_u64()? as usize;
+                let rgba = sample.get("rgba")?.as_array()?;
+                const SIDE: usize = 48;
+                let mut grid = vec![0.0f32; SIDE * SIDE];
+                for y in 0..SIDE {
+                    for x in 0..SIDE {
+                        let sx = x * width / SIDE;
+                        let sy = y * height / SIDE;
+                        let at = (sy * width + sx) * 4 + 3;
+                        grid[y * SIDE + x] = if rgba.get(at)?.as_u64()? > 128 {
+                            1.0
+                        } else {
+                            0.0
+                        };
+                    }
                 }
-            }
-            Some(grid)
-        }));
+                Some(grid)
+            })
+        });
         actors.push(json!({
             "id": id,
             // An absent silhouette is an empty one, not null: the reader's
@@ -556,13 +587,7 @@ pub fn generate_with_bodies(program: &FieldProgram, seed: u64, bodies: &[BodySee
     if turned {
         std::mem::swap(&mut width, &mut depth);
     }
-    let conjure = |x: f32, z: f32| -> (f32, f32) {
-        if turned {
-            (z, -x)
-        } else {
-            (x, z)
-        }
-    };
+    let conjure = |x: f32, z: f32| -> (f32, f32) { if turned { (z, -x) } else { (x, z) } };
     let source_centre_xy = (0.5 * (min_x + max_x), 0.5 * (min_z + max_z));
     let (hx, hz) = (0.5 * width, 0.5 * depth);
     let thickness = 0.01 * width.min(depth).max(0.02);
@@ -576,7 +601,12 @@ pub fn generate_with_bodies(program: &FieldProgram, seed: u64, bodies: &[BodySee
     let mut ceiling_form = (0u32, 0.0f32, 0.0f32, 0.0f32);
     let mut wall_form = (0u32, 0.0f32, 0.0f32, 0.0f32);
     for plane in &program.planes {
-        let form = (plane.form, plane.form_depth, plane.form_scale, plane.form_anisotropy);
+        let form = (
+            plane.form,
+            plane.form_depth,
+            plane.form_scale,
+            plane.form_anisotropy,
+        );
         match plane_kind(plane, program.room) {
             0 => {
                 floor_albedo = plane.albedo;
@@ -606,7 +636,11 @@ pub fn generate_with_bodies(program: &FieldProgram, seed: u64, bodies: &[BodySee
     // multiplies by that light again, counting the warmth twice. Deconvolve the
     // light from the albedo so the product is the observed radiance, not its
     // square. This is one relation, not a per-level tuning.
-    let light_colour = program.light.as_ref().map(|light| light.color).unwrap_or([1.0; 3]);
+    let light_colour = program
+        .light
+        .as_ref()
+        .map(|light| light.color)
+        .unwrap_or([1.0; 3]);
     let deconvolve = |colour: [f32; 3]| -> [f32; 3] {
         [0, 1, 2].map(|axis| (colour[axis] / light_colour[axis].max(0.05)).min(1.0))
     };
@@ -749,8 +783,10 @@ pub fn generate_with_bodies(program: &FieldProgram, seed: u64, bodies: &[BodySee
             let albedo = wall_albedos[3 % wall_albedos.len()];
             let (z0, z1) = (hz - thickness, hz);
             let door_a = door_centre;
-            let door_b = (door_a + (0.35 + 0.2 * stream.unit()) * width)
-                .clamp(-hx + door_half + 2.0 * thickness, hx - door_half - 2.0 * thickness);
+            let door_b = (door_a + (0.35 + 0.2 * stream.unit()) * width).clamp(
+                -hx + door_half + 2.0 * thickness,
+                hx - door_half - 2.0 * thickness,
+            );
             let (a0, a1) = (door_a - door_half, door_a + door_half);
             let (b0, b1) = (door_b - door_half, door_b + door_half);
             for (min_x, max_x) in [(-hx, a0), (a1, b0), (b1, hx)] {
@@ -996,7 +1032,11 @@ pub fn generate_with_bodies(program: &FieldProgram, seed: u64, bodies: &[BodySee
             );
             panel(
                 [last_hx, min_y, z_mid2 + 0.5 * return_w],
-                [return_x + thickness, max_y, z_mid2 + 0.5 * return_w + thickness],
+                [
+                    return_x + thickness,
+                    max_y,
+                    z_mid2 + 0.5 * return_w + thickness,
+                ],
                 albedo,
                 wall_form,
                 "inferred-from-field",
@@ -1070,10 +1110,9 @@ pub fn generate_with_bodies(program: &FieldProgram, seed: u64, bodies: &[BodySee
     let mut spacings = Vec::new();
     for (index, a) in shell.iter().enumerate() {
         for b in shell.iter().skip(index + 1) {
-            let cosine = (a.normal[0] * b.normal[0]
-                + a.normal[1] * b.normal[1]
-                + a.normal[2] * b.normal[2])
-                .abs();
+            let cosine =
+                (a.normal[0] * b.normal[0] + a.normal[1] * b.normal[1] + a.normal[2] * b.normal[2])
+                    .abs();
             if cosine > 0.98 {
                 spacings.push((a.offset - b.offset).abs());
             }
@@ -1099,7 +1138,8 @@ pub fn generate_with_bodies(program: &FieldProgram, seed: u64, bodies: &[BodySee
     let mut facet_world = Vec::new();
     for facet in &composed {
         let normal = rotate_normal(facet.normal);
-        let offset = facet.offset + facet.normal[0] * source_centre_xy.0
+        let offset = facet.offset
+            + facet.normal[0] * source_centre_xy.0
             + facet.normal[2] * source_centre_xy.1;
         facet_world.push((normal, offset, facet.support));
     }
@@ -1116,15 +1156,27 @@ pub fn generate_with_bodies(program: &FieldProgram, seed: u64, bodies: &[BodySee
         let z0 = -far - reveal;
         let z1 = -far + reveal;
         aperture.push((
-            Facet { normal: [0.0, 1.0, 0.0], offset: -lift, support: 1 },
+            Facet {
+                normal: [0.0, 1.0, 0.0],
+                offset: -lift,
+                support: 1,
+            },
             [centre - half, centre + half, z0, z1],
         ));
         aperture.push((
-            Facet { normal: [1.0, 0.0, 0.0], offset: -(centre - half), support: 1 },
+            Facet {
+                normal: [1.0, 0.0, 0.0],
+                offset: -(centre - half),
+                support: 1,
+            },
             [-lift, -min_y, z0, z1],
         ));
         aperture.push((
-            Facet { normal: [-1.0, 0.0, 0.0], offset: centre + half, support: 1 },
+            Facet {
+                normal: [-1.0, 0.0, 0.0],
+                offset: centre + half,
+                support: 1,
+            },
             [min_y, lift, z0, z1],
         ));
     }
@@ -1186,11 +1238,7 @@ pub fn generate_with_bodies(program: &FieldProgram, seed: u64, bodies: &[BodySee
         lights.push(back);
         for (_, z_start, z_end, _) in &chain {
             let mut next = first.clone();
-            next["position"] = json!([
-                0.0,
-                min_y + 0.75 * height,
-                0.5 * (z_start + z_end),
-            ]);
+            next["position"] = json!([0.0, min_y + 0.75 * height, 0.5 * (z_start + z_end),]);
             lights.push(next);
         }
     }
@@ -1321,7 +1369,11 @@ mod tests {
         assert!((bottom - floor).abs() < 1e-4, "feet on the floor");
         assert!(top <= program.room[4] + 1e-3, "inside the room");
         // A body taller than the room is scaled and the scale is recorded.
-        let tall = BodySeed { height_m: 40.0, distance_m: 8.0, ..Default::default() };
+        let tall = BodySeed {
+            height_m: 40.0,
+            distance_m: 8.0,
+            ..Default::default()
+        };
         let scaled = generate_with_bodies(&program, 7, &[tall]);
         let world = &scaled["actors"][0]["world"];
         assert!(world["fit"].as_f64().unwrap() < 1.0);
@@ -1350,8 +1402,14 @@ mod tests {
         assert!((height - 3.0).abs() < 1e-4);
         let width = region["max"][0].as_f64().unwrap() - region["min"][0].as_f64().unwrap();
         let depth = region["max"][2].as_f64().unwrap() - region["min"][2].as_f64().unwrap();
-        assert!( (width - 8.0).abs() < 1e-4 || (width - 4.0).abs() < 1e-4, "width {width}" );
-        assert!( (depth - 8.0).abs() < 1e-4 || (depth - 4.0).abs() < 1e-4, "depth {depth}" );
+        assert!(
+            (width - 8.0).abs() < 1e-4 || (width - 4.0).abs() < 1e-4,
+            "width {width}"
+        );
+        assert!(
+            (depth - 8.0).abs() < 1e-4 || (depth - 4.0).abs() < 1e-4,
+            "depth {depth}"
+        );
         let room = &generated["room"];
         assert!(room["max"][2].as_f64().unwrap() > region["max"][2].as_f64().unwrap());
         // Every boundary lies inside the room box: the shell is the room's skin.
@@ -1455,13 +1513,17 @@ mod tests {
             let regions = generated["regions"].as_array().expect("regions");
             let z_start = regions[1]["min"][2].as_f64().unwrap();
             let top = regions[1]["max"][1].as_f64().unwrap();
-            let lintel = generated["panels"].as_array().expect("panels").iter().any(|panel| {
-                let min_y = panel["min"][1].as_f64().unwrap();
-                let max_y = panel["max"][1].as_f64().unwrap();
-                let min_z = panel["min"][2].as_f64().unwrap();
-                let max_z = panel["max"][2].as_f64().unwrap();
-                min_z < z_start && max_z > z_start && min_y > eye && max_y >= top - 1.0e-3
-            });
+            let lintel = generated["panels"]
+                .as_array()
+                .expect("panels")
+                .iter()
+                .any(|panel| {
+                    let min_y = panel["min"][1].as_f64().unwrap();
+                    let max_y = panel["max"][1].as_f64().unwrap();
+                    let min_z = panel["min"][2].as_f64().unwrap();
+                    let max_z = panel["max"][2].as_f64().unwrap();
+                    min_z < z_start && max_z > z_start && min_y > eye && max_y >= top - 1.0e-3
+                });
             assert!(lintel, "seed {seed}: no lintel clears the eye height {eye}");
         }
     }

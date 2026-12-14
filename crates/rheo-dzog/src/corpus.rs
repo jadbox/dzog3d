@@ -8,8 +8,8 @@
 //! class cannot win, a field-off row cannot win, and an all-field-off corpus
 //! always fails. At least one supported field-on form_gain win is required.
 
-use serde::{Deserialize, Serialize};
 use crate::fnv::fnv_u64;
+use serde::{Deserialize, Serialize};
 
 pub const CORPUS_SCHEMA: &str = "rheo.corpus/1";
 
@@ -110,7 +110,6 @@ impl CorpusReport {
         Ok(())
     }
 }
-
 
 fn reason_index(reason: VerdictReason) -> u64 {
     match reason {

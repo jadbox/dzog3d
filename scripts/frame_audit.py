@@ -23,7 +23,7 @@ if BUNDLE is None:
 
 REPO = Path(__file__).resolve().parent.parent
 RHEO = REPO / "target/fast/rheo"
-PLAY = REPO / "target/fast/rheo-play"
+PLAY = REPO / "target/fast/dzog-play"
 WORK = Path("/tmp/opencode/frame_audit")
 FLOOR_TOL = 0.02
 CAMERA_TOL = 0.02
@@ -151,7 +151,7 @@ def main():
     if not BUNDLE.exists():
         raise SystemExit(f"missing bundle: {BUNDLE}")
     if not RHEO.exists() or not PLAY.exists():
-        raise SystemExit("build target/fast/rheo and target/fast/rheo-play first")
+        raise SystemExit("build target/fast/rheo and target/fast/dzog-play first")
 
     sections = unpack()
     scene = json.loads((sections / "scene.bin").read_text())

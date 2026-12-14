@@ -79,7 +79,7 @@ def gate_one(bundle):
     if MESH_OVERRIDE:
         env["RHEO_MESH_OVERRIDE"] = MESH_OVERRIDE
     r = subprocess.run(
-        [str(ROOT / "target/fast/rheo-play"), "--bundle", str(bundle), "--play",
+        [str(ROOT / "target/fast/dzog-play"), "--bundle", str(bundle), "--play",
          "--poses", str(poses_path), "--frames", str(WARM + len(picks)),
          "--width", str(GW), "--height", str(GH),
          "--record", str(outdir)],

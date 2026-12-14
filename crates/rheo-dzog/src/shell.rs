@@ -1145,9 +1145,7 @@ impl Shell {
     /// `piece_rest_tris_keyed` uses, without copying corners): the indexed
     /// topology a GPU expansion consumes directly. Bounds are over the
     /// current positions of the indexed corners.
-    pub fn piece_face_indices_keyed(
-        &self,
-    ) -> Vec<(usize, Vec<[usize; 3]>, ([f32; 3], [f32; 3]))> {
+    pub fn piece_face_indices_keyed(&self) -> Vec<(usize, Vec<[usize; 3]>, ([f32; 3], [f32; 3]))> {
         self.with_connectivity(|connectivity| self.piece_face_indices_keyed_with(connectivity))
     }
 
@@ -1685,8 +1683,8 @@ mod tests {
 
     #[test]
     fn fast_fall_rests_on_the_support_floor() {
-        let mut support = crate::projection::FieldSupport::new([8, 8, 8], [0.0; 3], 0.25)
-            .expect("support");
+        let mut support =
+            crate::projection::FieldSupport::new([8, 8, 8], [0.0; 3], 0.25).expect("support");
         for x in 0..8 {
             for z in 0..8 {
                 support.set_blocked([x, 0, z], true);
@@ -1710,8 +1708,8 @@ mod tests {
 
     #[test]
     fn wall_entry_leaves_through_the_near_face() {
-        let mut support = crate::projection::FieldSupport::new([8, 8, 8], [0.0; 3], 0.25)
-            .expect("support");
+        let mut support =
+            crate::projection::FieldSupport::new([8, 8, 8], [0.0; 3], 0.25).expect("support");
         for y in 0..8 {
             for z in 0..8 {
                 support.set_blocked([2, y, z], true);
@@ -2443,7 +2441,11 @@ mod tests {
             let bary = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| {
                 (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
             };
-            let d = bary([tri[0][0], tri[0][1]], [tri[1][0], tri[1][1]], [tri[2][0], tri[2][1]]);
+            let d = bary(
+                [tri[0][0], tri[0][1]],
+                [tri[1][0], tri[1][1]],
+                [tri[2][0], tri[2][1]],
+            );
             if d.abs() < 1.0e-12 {
                 return false;
             }
@@ -2470,7 +2472,10 @@ mod tests {
         }
         let iou = both as f32 / either.max(1) as f32;
         println!("density silhouette: IoU {iou:.3} (both {both}, either {either})");
-        assert!(iou > 0.75, "density silhouette IoU {iou:.3} vs mesh coverage");
+        assert!(
+            iou > 0.75,
+            "density silhouette IoU {iou:.3} vs mesh coverage"
+        );
     }
 
     /// Phase 9.1c shading-parity prerequisite: a density field that only
@@ -2510,7 +2515,9 @@ mod tests {
                 dy[2] * dx[0] - dy[0] * dx[2],
                 dy[0] * dx[1] - dy[1] * dx[0],
             ];
-            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1.0e-12);
+            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2])
+                .sqrt()
+                .max(1.0e-12);
             [n[0] / len, n[1] / len, n[2] / len]
         };
         let (gx, gy) = (48usize, 40usize);
@@ -2543,7 +2550,11 @@ mod tests {
             let bary = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| {
                 (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
             };
-            let d = bary([tri[0][0], tri[0][1]], [tri[1][0], tri[1][1]], [tri[2][0], tri[2][1]]);
+            let d = bary(
+                [tri[0][0], tri[0][1]],
+                [tri[1][0], tri[1][1]],
+                [tri[2][0], tri[2][1]],
+            );
             if d.abs() < 1.0e-12 {
                 return false;
             }
@@ -2566,8 +2577,16 @@ mod tests {
                 let mut hits = 0usize;
                 for tri in &tris {
                     if inside(center, tri) {
-                        let e1 = [tri[1][0] - tri[0][0], tri[1][1] - tri[0][1], tri[1][2] - tri[0][2]];
-                        let e2 = [tri[2][0] - tri[0][0], tri[2][1] - tri[0][1], tri[2][2] - tri[0][2]];
+                        let e1 = [
+                            tri[1][0] - tri[0][0],
+                            tri[1][1] - tri[0][1],
+                            tri[1][2] - tri[0][2],
+                        ];
+                        let e2 = [
+                            tri[2][0] - tri[0][0],
+                            tri[2][1] - tri[0][1],
+                            tri[2][2] - tri[0][2],
+                        ];
                         mesh_n[0] += e1[1] * e2[2] - e1[2] * e2[1];
                         mesh_n[1] += e1[2] * e2[0] - e1[0] * e2[2];
                         mesh_n[2] += e1[0] * e2[1] - e1[1] * e2[0];

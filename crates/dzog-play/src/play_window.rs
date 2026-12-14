@@ -70,7 +70,7 @@ impl ApplicationHandler for App {
             match WindowState::new(event_loop, &self.options, &self.authored) {
                 Ok(state) => self.state = Some(state),
                 Err(error) => {
-                    eprintln!("rheo-play window: {error}");
+                    eprintln!("dzog-play window: {error}");
                     event_loop.exit();
                 }
             }
@@ -94,7 +94,7 @@ impl ApplicationHandler for App {
             WindowEvent::Resized(size) => state.resize(size.width, size.height),
             WindowEvent::RedrawRequested => {
                 if let Err(error) = state.render() {
-                    eprintln!("rheo-play window: {error}");
+                    eprintln!("dzog-play window: {error}");
                     event_loop.exit();
                 }
             }
@@ -917,7 +917,7 @@ impl WindowState {
         }))
         .map_err(|error| format!("no GPU adapter: {error}"))?;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("rheo-play window"),
+            label: Some("dzog-play window"),
             required_features: if adapter.features().contains(wgpu::Features::PIPELINE_CACHE) {
                 wgpu::Features::PIPELINE_CACHE
             } else {
@@ -999,7 +999,7 @@ impl WindowState {
         scene.field_charts = complex.field_charts.clone();
         let padded = (config.width * 4).div_ceil(256) * 256;
         let readback = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("rheo-play window readback"),
+            label: Some("dzog-play window readback"),
             size: u64::from(padded * config.height),
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
@@ -1277,7 +1277,7 @@ impl WindowState {
         self.config.height = height;
         self.padded = (width * 4).div_ceil(256) * 256;
         self.readback = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("rheo-play window readback"),
+            label: Some("dzog-play window readback"),
             size: u64::from(self.padded * height),
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
@@ -1341,11 +1341,11 @@ impl WindowState {
         if self.recording {
             if let Some(dir) = self.record_dir.as_ref() {
                 if let Err(error) = std::fs::create_dir_all(dir) {
-                    eprintln!("rheo-play record: {error}");
+                    eprintln!("dzog-play record: {error}");
                     self.recording = false;
                 }
             } else {
-                let dir = std::env::temp_dir().join("rheo-play-record");
+                let dir = std::env::temp_dir().join("dzog-play-record");
                 let _ = std::fs::create_dir_all(&dir);
                 self.record_dir = Some(dir);
             }
@@ -2128,7 +2128,7 @@ impl WindowState {
             let mut encoder = self
                 .device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("rheo-play window warp copy"),
+                    label: Some("dzog-play window warp copy"),
                 });
             encoder.copy_texture_to_buffer(
                 wgpu::TexelCopyTextureInfo {
@@ -2311,11 +2311,11 @@ impl WindowState {
             let mut encoder = self
                 .device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("rheo-play overlay"),
+                    label: Some("dzog-play overlay"),
                 });
             {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("rheo-play overlay pass"),
+                    label: Some("dzog-play overlay pass"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                         view: &view,
                         resolve_target: None,
@@ -2342,7 +2342,7 @@ impl WindowState {
                 let mut encoder =
                     self.device
                         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                            label: Some("rheo-play window copy"),
+                            label: Some("dzog-play window copy"),
                         });
                 encoder.copy_texture_to_buffer(
                     wgpu::TexelCopyTextureInfo {
@@ -2408,7 +2408,7 @@ impl WindowState {
                         self.config.height,
                         image::ColorType::Rgba8,
                     ) {
-                        eprintln!("rheo-play record {}: {error}", path.display());
+                        eprintln!("dzog-play record {}: {error}", path.display());
                     }
                     self.frame_index += 1;
                     if std::env::var("RHEO_WINDOW_DEBUG").is_ok() && self.frame_index % 30 == 0 {
@@ -2434,7 +2434,7 @@ impl WindowState {
             let mut encoder = self
                 .device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("rheo-play window shot copy"),
+                    label: Some("dzog-play window shot copy"),
                 });
             encoder.copy_texture_to_buffer(
                 wgpu::TexelCopyTextureInfo {
@@ -2591,7 +2591,7 @@ impl WindowState {
             && self.frame_index > 0
         {
             if let Err(error) = crate::play::encode_video(dir, video, 30.0) {
-                eprintln!("rheo-play video: {error}");
+                eprintln!("dzog-play video: {error}");
             }
         }
     }

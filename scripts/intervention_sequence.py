@@ -23,7 +23,7 @@ INTENSITY = arg("--intensity", 30.0, float)
 W = arg("--width", 640, int)
 H = arg("--height", 360, int)
 REPO = Path(__file__).resolve().parent.parent
-PLAY = str(REPO / "target/fast/rheo-play")
+PLAY = str(REPO / "target/fast/dzog-play")
 OUTD = Path(OUT); OUTD.mkdir(parents=True, exist_ok=True)
 
 poses = json.load(open(POSES))

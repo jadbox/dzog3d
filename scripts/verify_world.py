@@ -23,7 +23,7 @@ FRAMES = arg("--frames", None)
 W = arg("--width", 640, int)
 H = arg("--height", 360, int)
 REPO = Path(__file__).resolve().parent.parent
-PLAY = REPO / "target/fast/rheo-play"
+PLAY = REPO / "target/fast/dzog-play"
 UNPACK = Path("/tmp/opencode/verify_unpack")
 # A stale unpack dir keeps sections from the previous bundle: always start clean.
 import shutil

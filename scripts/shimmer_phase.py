@@ -9,7 +9,7 @@ median by image band. Smooth shading gives a low spread; an explicate
 discontinuity (a patch seam, a page teixel, a specular edge) gives a high spread
 exactly where the detail frequency exceeds the pixel rate.
 
-This is the demo3d `--shimmer` methodology applied to a `rheo-play` seed: the
+This is the demo3d `--shimmer` methodology applied to a `dzog-play` seed: the
 gate is relative to the image's own smooth regions (p99/median), so it carries no
 absolute magic constant.
 
@@ -27,7 +27,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-PLAY = "target/fast/rheo-play"
+PLAY = "target/fast/dzog-play"
 
 
 def bands(height: int):

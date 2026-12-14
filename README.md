@@ -146,7 +146,7 @@ gameplay test (Bevy owns window/input/presentation; game law lives in
 instantly, `DEMO3D_NO_ATTRACT=1` disables it). Recordings land in `out/`
 as indexed MP4s.
 
-## Video → world (`dzog-gen` + `rheo-play`)
+## Video → world (`dzog-gen` + `dzog-play`)
 
 Any walkthrough video becomes a playable world bundle — one field on one
 support, unfolded by the same renderer (the generator is an iterative
@@ -161,9 +161,9 @@ cargo run -p dzog-play --profile fast --bin dzog-gen -- \
   sources/film-run.mp4 out/filmrun.lvl --work /tmp/filmrun_work
 
 # 2) Play / free-roam / record
-cargo run -p dzog-play --profile fast --bin rheo-play -- \
+cargo run -p dzog-play --profile fast --bin dzog-play -- \
   --bundle out/filmrun.lvl --play --window
-cargo run -p dzog-play --profile fast --bin rheo-play -- \
+cargo run -p dzog-play --profile fast --bin dzog-play -- \
   --bundle out/filmrun.lvl --play --frames 120 --record-video out/filmrun_walk.mp4
 ```
 
@@ -174,7 +174,7 @@ kinematic body tours it and the gate line reports path length, clearance,
 apertures and return:
 
 ```bash
-cargo run -p dzog-play --profile fast --bin rheo-play -- \
+cargo run -p dzog-play --profile fast --bin dzog-play -- \
   --bundle out/filmrun.lvl --play --walk --frames 240
 ```
 
@@ -198,7 +198,7 @@ in `tasks.md`'s ledger.
 ```text
 crates/rheo-dzog          field state and equations: GPE/Madelung, shells, material process
 crates/rheo-dzog-render   the renderer: observed pages, BVH, GI cascade, GPU cloth expansion/refit
-crates/dzog-play          player binaries: demo3d range, rheo-breakout, rheo-play, dzog-gen
+crates/dzog-play          player binaries: demo3d range, rheo-breakout, dzog-play, dzog-gen
 crates/rheo-{evidence,bundle,ingest,track,motion,geometry,relations,metrics,cli,bench}
                           offline evidence pipeline (video → observed pages/support)
 ```

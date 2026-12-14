@@ -4,7 +4,7 @@
 One support, no meshing: surfels splat (separable [0.25,0.5,0.25] kernel)
 into a voxel grid in bundle-world coordinates; cells carry linearized
 mean color + accumulated density. Consumed by the perspective density
-march in rheo-play (RHEO_DENSITY_FILE or bundle `evidence/density`).
+march in dzog-play (RHEO_DENSITY_FILE or bundle `evidence/density`).
 
 usage: dp2_density_section.py <workdir> <bundle.rheob> [--voxel 0.3] [--scale M]
 """

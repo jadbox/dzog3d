@@ -965,7 +965,10 @@ mod tests {
         let bulk_center = match &control.projections[0] {
             Projection::Bulk { bodies, .. } => {
                 let mut center = [0.0f32; 3];
-                let count = bodies.iter().map(|body| body.particles.len()).sum::<usize>();
+                let count = bodies
+                    .iter()
+                    .map(|body| body.particles.len())
+                    .sum::<usize>();
                 for body in bodies {
                     for particle in &body.particles {
                         for axis in 0..3 {

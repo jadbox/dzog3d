@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 
 RHEO = "target/fast/rheo"
-PLAY = "target/fast/rheo-play"
+PLAY = "target/fast/dzog-play"
 W, H = 480, 270
 
 
