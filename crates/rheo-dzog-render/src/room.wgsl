@@ -546,7 +546,7 @@ fn witness_color(p: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
         let d = textureLoad(wit_depth, dc, layer, 0).x;
         if (d <= 0.0 || d > 1.0e5) { continue; }
         let dw = d * gauge;
-        if (abs(dw - zc) < 0.4 * gauge + 0.45 * zc) {
+        if (abs(dw - zc) < 0.3 * gauge + 0.3 * zc) {
             if (prov) {
                 return prov_tint(col, vec3<f32>(0.25, 1.0, 0.45));
             }
@@ -3162,6 +3162,87 @@ const CONTACT_BEVEL: u32 = 1u;
 /// The one Field–Region Complex's boundary transmission along a shadow ray.
 /// It is a read-only stratum: a 3D DDA over the dense cell index, multiplying
 /// the transmission of every plane the ray crosses. Count 0 is the v1 product
+/// Direct primary-ray intersection against the uploaded `HolonComplex`
+/// (`holon_index` / `holon_headers` / `holon_planes`). Rays that miss the
+/// observed TSDF mesh enter the unfolded complex directly — no panel merge,
+/// no extra buffers.
+fn trace_holon_complex(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
+    var hit = empty_hit(tmax);
+    if (holon_params.dims_counts.w == 0u || holon_params.dims_counts.x == 0u) {
+        return hit;
+    }
+    let dims = holon_params.dims_counts.xyz;
+    let base = holon_params.origin_cell.xyz;
+    let cell = max(holon_params.origin_cell.w, 1.0e-4);
+    let box_max = base + vec3<f32>(dims) * cell;
+    let inv_rd = vec3<f32>(
+        select(1.0e30, 1.0 / rd.x, abs(rd.x) > 1.0e-6),
+        select(1.0e30, 1.0 / rd.y, abs(rd.y) > 1.0e-6),
+        select(1.0e30, 1.0 / rd.z, abs(rd.z) > 1.0e-6),
+    );
+    let t0 = (base - ro) * inv_rd;
+    let t1 = (box_max - ro) * inv_rd;
+    let tmin_v = min(t0, t1);
+    let tmax_v = max(t0, t1);
+    let t_enter = max(max(tmin_v.x, tmin_v.y), max(tmin_v.z, 0.05));
+    let t_exit = min(min(tmax_v.x, tmax_v.y), min(tmax_v.z, tmax));
+    if (t_exit <= t_enter) {
+        return hit;
+    }
+    var t = t_enter;
+    var last = vec3<i32>(-1);
+    let step = cell * 0.5;
+    for (var i = 0u; i < 192u; i = i + 1u) {
+        if (t >= t_exit) {
+            break;
+        }
+        let p = ro + rd * t;
+        let q = (p - base) / cell;
+        if (any(q < vec3<f32>(0.0)) || any(q >= vec3<f32>(dims))) {
+            t += step;
+            continue;
+        }
+        let v = vec3<i32>(floor(q));
+        if (any(v != last)) {
+            last = v;
+            let linear = u32(v.z) * dims.x * dims.y + u32(v.y) * dims.x + u32(v.x);
+            let id = holon_index[linear];
+            if (id != 0u) {
+                let header = holon_headers[id - 1u];
+                let offset = header.aux.y;
+                let plane_count = header.counts.x;
+                if (plane_count > 0u) {
+                    let plane = holon_planes[offset];
+                    var n = plane.plane.xyz;
+                    let nlen = length(n);
+                    if (nlen > 1.0e-5) {
+                        n = n / nlen;
+                    } else {
+                        n = vec3<f32>(0.0, 1.0, 0.0);
+                    }
+                    if (dot(n, rd) > 0.0) {
+                        n = -n;
+                    }
+                    let ao = holon_wedge_ao(p);
+                    // Continuous material-hash tint modulated by distinction and contact AO.
+                    let m = f32(header.counts.y % 16u) / 16.0;
+                    let base_albedo = mix(vec3<f32>(0.24, 0.21, 0.17), vec3<f32>(0.42, 0.34, 0.25), m);
+                    hit.valid = true;
+                    hit.t = t;
+                    hit.p = p;
+                    hit.n = n;
+                    hit.color = base_albedo * ao;
+                    hit.roughness = 0.85;
+                    hit.kind = 0u;
+                    return hit;
+                }
+            }
+        }
+        t += step;
+    }
+    return hit;
+}
+
 /// path and returns immediately.
 fn holon_transmission(origin: vec3<f32>, dir: vec3<f32>, sealed: bool) -> f32 {
     // The sealed GI projection uses the resident-boundary flag, not the direct
@@ -5792,6 +5873,13 @@ fn shade_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
         }
     }
 
+    if (!hit.valid && !glass_valid && holon_params.dims_counts.w > 0u) {
+        let holon_hit = trace_holon_complex(ro, dir, 64.0);
+        if (holon_hit.valid) {
+            hit = holon_hit;
+        }
+    }
+
     if (!hit.valid && !glass_valid) {
         return sky_miss_out(ro, dir);
     }
@@ -6048,6 +6136,12 @@ fn fs_deferred_secondary(@builtin(position) frag: vec4<f32>) -> FsOut {
 
 fn shade_primary_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
     var hit = hit_in;
+    if (!hit.valid && holon_params.dims_counts.w > 0u) {
+        let holon_hit = trace_holon_complex(ro, dir, 64.0);
+        if (holon_hit.valid) {
+            hit = holon_hit;
+        }
+    }
     if (CONTACT_BEVEL == 1u && hit.valid && hit.kind != 7u && hit.kind != 3u) {
         hit.n = holon_bevel_normal(hit.p, hit.n);
     }
