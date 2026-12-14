@@ -3162,6 +3162,85 @@ const CONTACT_BEVEL: u32 = 1u;
 /// The one Field–Region Complex's boundary transmission along a shadow ray.
 /// It is a read-only stratum: a 3D DDA over the dense cell index, multiplying
 /// the transmission of every plane the ray crosses. Count 0 is the v1 product
+fn holon_hash3(p: vec3<f32>) -> f32 {
+    let q = fract(p * vec3<f32>(0.1031, 0.1030, 0.0973));
+    let r = q + dot(q, q.yzx + vec3<f32>(33.33));
+    return fract((r.x + r.y) * r.z);
+}
+
+fn holon_noise3(p: vec3<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (vec3<f32>(3.0) - 2.0 * f);
+    let n000 = holon_hash3(i + vec3<f32>(0.0, 0.0, 0.0));
+    let n100 = holon_hash3(i + vec3<f32>(1.0, 0.0, 0.0));
+    let n010 = holon_hash3(i + vec3<f32>(0.0, 1.0, 0.0));
+    let n110 = holon_hash3(i + vec3<f32>(1.0, 1.0, 0.0));
+    let n001 = holon_hash3(i + vec3<f32>(0.0, 0.0, 1.0));
+    let n101 = holon_hash3(i + vec3<f32>(1.0, 0.0, 1.0));
+    let n011 = holon_hash3(i + vec3<f32>(0.0, 1.0, 1.0));
+    let n111 = holon_hash3(i + vec3<f32>(1.0, 1.0, 1.0));
+    let nx00 = mix(n000, n100, u.x);
+    let nx10 = mix(n010, n110, u.x);
+    let nx01 = mix(n001, n101, u.x);
+    let nx11 = mix(n011, n111, u.x);
+    return mix(mix(nx00, nx10, u.y), mix(nx01, nx11, u.y), u.z);
+}
+
+fn holon_fbm3(p: vec3<f32>) -> f32 {
+    var v = 0.0;
+    var a = 0.5;
+    var q = p;
+    for (var i = 0u; i < 4u; i = i + 1u) {
+        v += a * holon_noise3(q);
+        q = q * 2.07 + vec3<f32>(13.1, 7.7, 5.3);
+        a *= 0.5;
+    }
+    return v;
+}
+
+/// Trilinearly blend `header.distinction` across the 8 surrounding occupied
+/// HolonRegion cells so 0.25 m cell boundaries dissolve into a continuous field.
+fn holon_trilinear_appearance(
+    p: vec3<f32>,
+    dims: vec3<u32>,
+    base: vec3<f32>,
+    cell: f32,
+    fallback: vec4<f32>,
+) -> vec4<f32> {
+    let q = (p - base) / cell - vec3<f32>(0.5);
+    let i0 = vec3<i32>(floor(q));
+    let f = clamp(fract(q), vec3<f32>(0.0), vec3<f32>(1.0));
+    var sum = vec4<f32>(0.0);
+    var wsum = 0.0;
+    for (var dz = 0; dz <= 1; dz = dz + 1) {
+        let wz = select(1.0 - f.z, f.z, dz == 1);
+        let cz = i0.z + dz;
+        if (cz < 0 || cz >= i32(dims.z)) { continue; }
+        for (var dy = 0; dy <= 1; dy = dy + 1) {
+            let wy = select(1.0 - f.y, f.y, dy == 1);
+            let cy = i0.y + dy;
+            if (cy < 0 || cy >= i32(dims.y)) { continue; }
+            for (var dx = 0; dx <= 1; dx = dx + 1) {
+                let wx = select(1.0 - f.x, f.x, dx == 1);
+                let cx = i0.x + dx;
+                if (cx < 0 || cx >= i32(dims.x)) { continue; }
+                let lin = u32(cz) * dims.x * dims.y + u32(cy) * dims.x + u32(cx);
+                let cid = holon_index[lin];
+                if (cid != 0u) {
+                    let w = wx * wy * wz;
+                    sum += holon_headers[cid - 1u].distinction * w;
+                    wsum += w;
+                }
+            }
+        }
+    }
+    if (wsum > 1.0e-4) {
+        return sum / wsum;
+    }
+    return fallback;
+}
+
 /// Direct primary-ray intersection against the uploaded `HolonComplex`
 /// (`holon_index` / `holon_headers` / `holon_planes`). Rays that miss the
 /// observed TSDF mesh enter the unfolded complex directly — no panel merge,
@@ -3248,24 +3327,63 @@ fn trace_holon_complex(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
                     if (dot(n, rd) > 0.0) {
                         n = -n;
                     }
-                    let ao = mix(0.65, 1.0, holon_wedge_ao(p_hit));
-                    // Read the region's true continuous appearance `[r, g, b, roughness]`
-                    // packed into `header.distinction` from the seed's observed materials
-                    // and fitted harmonic bands — no hardcoded single-texture gradient.
-                    let seed_rgb = header.distinction.rgb;
-                    let seed_rough = clamp(header.distinction.w, 0.25, 0.98);
-                    let is_floor = abs(n.y) > 0.7;
-                    let tile_u = fract(p_hit.x * 0.85);
-                    let tile_v = fract(p_hit.z * 0.85);
-                    let grout = select(1.0, 0.82, is_floor && (tile_u < 0.035 || tile_v < 0.035));
-                    let grain = 1.0 + 0.04 * sin(p_hit.x * 23.0 + p_hit.z * 19.0) * cos(p_hit.y * 21.0 - p_hit.x * 17.0);
-                    let base_albedo = clamp(seed_rgb * grout * grain, vec3<f32>(0.02), vec3<f32>(1.0));
+                    let ao = mix(0.60, 1.0, holon_wedge_ao(p_hit));
+                    // Trilinearly blend appearance across neighbouring occupied
+                    // cells to eliminate 0.25 m voxel colour steps.
+                    let app = holon_trilinear_appearance(p_hit, dims, base, cell, header.distinction);
+                    // Mild chroma regularisation so harmonic outliers stay in
+                    // natural stone/industrial gamut.
+                    let luma = dot(app.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+                    let seed_rgb = mix(vec3<f32>(luma), app.rgb, 0.72);
+                    let seed_rough = clamp(app.w, 0.30, 0.96);
+
+                    // 4-octave world-space 3D stone/concrete fBm + bump gradient.
+                    let macro_n = holon_fbm3(p_hit * 2.2);
+                    let micro_n = holon_fbm3(p_hit * 14.0);
+                    let eps = 0.018;
+                    let gx = holon_fbm3((p_hit + vec3<f32>(eps, 0.0, 0.0)) * 11.0) - micro_n;
+                    let gy = holon_fbm3((p_hit + vec3<f32>(0.0, eps, 0.0)) * 11.0) - micro_n;
+                    let gz = holon_fbm3((p_hit + vec3<f32>(0.0, 0.0, eps)) * 11.0) - micro_n;
+                    let bump = vec3<f32>(gx, gy, gz);
+
+                    let is_floor = abs(n.y) > 0.65;
+                    var tex_mod = 0.78 + 0.34 * macro_n + 0.16 * (micro_n - 0.5);
+                    var n_bump = normalize(n + bump * 0.45);
+                    var rough = seed_rough;
+
+                    if (is_floor) {
+                        // Bevelled sandstone floor tiles with recessed grout lines.
+                        let tu = fract(p_hit.x * 0.85);
+                        let tv = fract(p_hit.z * 0.85);
+                        let edge_u = min(tu, 1.0 - tu);
+                        let edge_v = min(tv, 1.0 - tv);
+                        let grout = smoothstep(0.015, 0.045, min(edge_u, edge_v));
+                        let tile_id = floor(p_hit.xz * 0.85);
+                        let tile_var = 0.92 + 0.16 * holon_hash3(vec3<f32>(tile_id.x, 1.0, tile_id.y));
+                        tex_mod = tex_mod * tile_var * mix(0.45, 1.0, grout);
+                        // Tilt normal into the tile bevel.
+                        let bev_x = (smoothstep(0.05, 0.01, tu) - smoothstep(0.05, 0.01, 1.0 - tu)) * 0.35;
+                        let bev_z = (smoothstep(0.05, 0.01, tv) - smoothstep(0.05, 0.01, 1.0 - tv)) * 0.35;
+                        n_bump = normalize(n_bump + vec3<f32>(bev_x, 0.0, bev_z));
+                        rough = clamp(seed_rough - 0.12 * macro_n, 0.35, 0.92);
+                    } else {
+                        // Industrial ribbed / panelled stone walls.
+                        let rib_phase = fract(p_hit.y * 4.0);
+                        let rib_groove = smoothstep(0.06, 0.18, min(rib_phase, 1.0 - rib_phase));
+                        let panel_u = fract((p_hit.x + p_hit.z) * 0.5);
+                        let seam = smoothstep(0.01, 0.03, min(panel_u, 1.0 - panel_u));
+                        tex_mod = tex_mod * mix(0.62, 1.0, rib_groove) * mix(0.55, 1.0, seam);
+                        let rib_tilt = (rib_phase - 0.5) * 0.45;
+                        n_bump = normalize(n_bump + vec3<f32>(0.0, rib_tilt, 0.0));
+                    }
+
+                    let base_albedo = clamp(seed_rgb * tex_mod, vec3<f32>(0.02), vec3<f32>(1.0));
                     hit.valid = true;
                     hit.t = t_hit;
                     hit.p = p_hit;
-                    hit.n = n;
+                    hit.n = n_bump;
                     hit.color = base_albedo * ao;
-                    hit.roughness = seed_rough;
+                    hit.roughness = rough;
                     hit.kind = 9u;
                     hit.synth = 4096u;
                     return hit;
