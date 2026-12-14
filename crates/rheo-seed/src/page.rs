@@ -9,9 +9,165 @@
 use std::collections::BTreeMap;
 
 use rheo_dzog::frame::FrameVersor;
-use rheo_dzog::unfoldment::SeedMesh;
+use rheo_dzog::unfoldment::{FormSpec, SeedMesh};
 
 use crate::evidence::{DepthView, ObservedView, camera_basis};
+
+/// A 2D field appearance page projected onto a `FormSpec` plane's `(u, v)`
+/// tangent basis directly from depth-agreeing observed video views.
+#[derive(Clone, Debug)]
+pub struct FormFieldPage {
+    pub width: u32,
+    pub height: u32,
+    /// Row-major RGBA8 pixels. Alpha 255 = observed from video, alpha 254 =
+    /// inferred fill from the plane's own observed texels.
+    pub rgba: Vec<u8>,
+    /// Fraction of texels backed by at least one depth-agreeing observed view.
+    pub observed_fraction: f32,
+}
+
+/// Project a `FormSpec` plane onto observed `OBSV`/`DNSV` views to synthesize
+/// a unified field appearance page (zero game-specific logic).
+///
+/// Observed texels take the median depth-agreeing RGB across views; occluded
+/// texels (e.g. behind a masked viewmodel) are filled from the plane's own
+/// observed texels via iterative 2D diffusion so the page is continuous.
+pub fn project_form_page(
+    form: &FormSpec,
+    views: &[ObservedView],
+    depths: &BTreeMap<String, DepthView>,
+    frame: &FrameVersor,
+    fallback_albedo: [f32; 3],
+    texels: u32,
+) -> FormFieldPage {
+    let size = texels.max(4) as usize;
+    let inverse = frame.inverse();
+    let mut rgb = vec![fallback_albedo; size * size];
+    let mut observed = vec![false; size * size];
+    let mut obs_count = 0usize;
+
+    for iy in 0..size {
+        let sv = ((iy as f32 + 0.5) / size as f32) * 2.0 - 1.0;
+        for ix in 0..size {
+            let su = ((ix as f32 + 0.5) / size as f32) * 2.0 - 1.0;
+            let world = [
+                form.center[0]
+                    + form.tangent_u[0] * (su * form.half_extent[0])
+                    + form.tangent_v[0] * (sv * form.half_extent[1]),
+                form.center[1]
+                    + form.tangent_u[1] * (su * form.half_extent[0])
+                    + form.tangent_v[1] * (sv * form.half_extent[1]),
+                form.center[2]
+                    + form.tangent_u[2] * (su * form.half_extent[0])
+                    + form.tangent_v[2] * (sv * form.half_extent[1]),
+            ];
+            let point = inverse.apply_point(world);
+            let mut samples: Vec<[f32; 3]> = Vec::new();
+            for view in views {
+                let Some(depth) = depths.get(&view.name) else {
+                    continue;
+                };
+                let (forward, right, up) = camera_basis(view);
+                let delta = [
+                    point[0] - view.position[0],
+                    point[1] - view.position[1],
+                    point[2] - view.position[2],
+                ];
+                let z = delta[0] * forward[0] + delta[1] * forward[1] + delta[2] * forward[2];
+                if z <= 0.2 || z >= 25.0 {
+                    continue;
+                }
+                let tan_half = (0.5 * view.fov_deg.to_radians()).tan();
+                let aspect = view.width as f32 / view.height as f32;
+                let x = delta[0] * right[0] + delta[1] * right[1] + delta[2] * right[2];
+                let y = delta[0] * up[0] + delta[1] * up[1] + delta[2] * up[2];
+                let sx = x / (z * tan_half * aspect);
+                let sy = y / (z * tan_half);
+                let px = (sx * 0.5 + 0.5) * view.width as f32;
+                let py = (0.5 - sy * 0.5) * view.height as f32;
+                if px < 0.0 || py < 0.0 || px >= view.width as f32 || py >= view.height as f32 {
+                    continue;
+                }
+                let dx = px * depth.width as f32 / view.width as f32;
+                let dy = py * depth.height as f32 / view.height as f32;
+                let measured = depth.at(dx as usize, dy as usize);
+                if !measured.is_finite() || (measured - z).abs() > 0.45 {
+                    continue;
+                }
+                samples.push(sample_rgb(view, px, py));
+            }
+            if !samples.is_empty() {
+                let mut med = [0.0f32; 3];
+                for ch in 0..3 {
+                    let mut vals: Vec<f32> = samples.iter().map(|s| s[ch]).collect();
+                    vals.sort_unstable_by(f32::total_cmp);
+                    med[ch] = vals[vals.len() / 2];
+                }
+                rgb[iy * size + ix] = med;
+                observed[iy * size + ix] = true;
+                obs_count += 1;
+            }
+        }
+    }
+
+    // Fill unobserved texels from observed neighbours on the same plane via
+    // iterative 2D diffusion (periodic wrap so the page stays tileable).
+    if obs_count > 0 && obs_count < size * size {
+        let mut known = observed.clone();
+        for _ in 0..24 {
+            let mut next_rgb = rgb.clone();
+            let mut next_known = known.clone();
+            let mut changed = false;
+            for y in 0..size {
+                for x in 0..size {
+                    let idx = y * size + x;
+                    if known[idx] {
+                        continue;
+                    }
+                    let mut acc = [0.0f32; 3];
+                    let mut cnt = 0.0f32;
+                    for (dx, dy) in [(-1isize, 0isize), (1, 0), (0, -1), (0, 1)] {
+                        let nx = (x as isize + dx).rem_euclid(size as isize) as usize;
+                        let ny = (y as isize + dy).rem_euclid(size as isize) as usize;
+                        let nidx = ny * size + nx;
+                        if known[nidx] {
+                            for ch in 0..3 {
+                                acc[ch] += rgb[nidx][ch];
+                            }
+                            cnt += 1.0;
+                        }
+                    }
+                    if cnt > 0.0 {
+                        for ch in 0..3 {
+                            next_rgb[idx][ch] = acc[ch] / cnt;
+                        }
+                        next_known[idx] = true;
+                        changed = true;
+                    }
+                }
+            }
+            rgb = next_rgb;
+            known = next_known;
+            if !changed {
+                break;
+            }
+        }
+    }
+
+    let mut rgba = Vec::with_capacity(size * size * 4);
+    for (idx, c) in rgb.iter().enumerate() {
+        rgba.push((c[0].clamp(0.0, 1.0) * 255.0).round() as u8);
+        rgba.push((c[1].clamp(0.0, 1.0) * 255.0).round() as u8);
+        rgba.push((c[2].clamp(0.0, 1.0) * 255.0).round() as u8);
+        rgba.push(if observed[idx] { 255 } else { 254 });
+    }
+    FormFieldPage {
+        width: size as u32,
+        height: size as u32,
+        rgba,
+        observed_fraction: obs_count as f32 / (size * size) as f32,
+    }
+}
 
 /// Bake observed page colors into the mesh vertex colors.
 ///
