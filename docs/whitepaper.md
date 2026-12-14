@@ -688,7 +688,9 @@ pack populated (9,375 shifted regions; leading slab 11,173). The geometry-rich s
 **3.3025377**, bit identical to the no-rebase control **3.3025377**. The walk-support rebase is landed at the planner level: `FieldSupport::shift`
 moves the support and grounded points, `tiled` repeats the window, and
 `stream_walk` plans a segment then shifts support/cursor. 30 steps of 8 m
-measure **240 m forward / 570 m planner path / 120 apertures / reached**. The
+measure **240 m forward / 570 m planner path / 120 apertures / reached**. The resident band is constant-memory: peak RSS is **953,396 KB at 7 slides**
+versus **952,684 KB at 34 slides** over the same 640x360 walk — 0.1% apart
+across 27 extra 8 m re-bakes. The
 interactive GUI actor loop first shifted support/actor/camera/scene/pack, which
 walked but left the visual room; a true-slide rebase (world/support/pack -step,
 camera fixed, trigger follows) records 29 rebases / 232 m, but the camera exits

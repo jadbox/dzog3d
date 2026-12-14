@@ -648,9 +648,15 @@ pop.
   camera / 560 frames at 720p**, no stall. Rheo: one coherent pavilion court
   (floor, pergola, pillars, sky), **no tearing, no void**; sparse low-poly
   geometry and a slight jitter at one slide. `out/1149_court_240m.mp4`.
-- [ ] **Infinite walk.** Three axes, > 200 m, memory capped, walk planner
-  reached; no fall/void; apertures preserved. (Forward -Z is measured; the
-  other axes and memory cap are open.)
+- [x] **Constant-memory window.** `VmHWM` over the first-person court walk at
+  640x360: **953,396 KB / 7 slides / 120 frames** vs **952,684 KB / 34 slides /
+  560 frames** — flat within 0.1% across 27 extra 8 m re-bakes. The resident
+  band, support and GPU arrays are fixed.
+- [ ] **Infinite walk.** The three-axis 300 m `rheo unfold advance` and the
+  278 m forward actor walk are measured separately; a combined three-axis
+  actor path is still open. The court is one-dimensional in z, so the x/y
+  axes need a non-court world (or a multi-bay court). No fall/void on the
+  forward path; apertures preserved.
 - [ ] **Cut.** 720p, 24 fps, source → free-roam → infinite extension, AV1/AAC,
   `out/` index; Rheo video review; no pulse, no 2 s A/B insert.
 
