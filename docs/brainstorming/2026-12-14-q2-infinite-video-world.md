@@ -1,0 +1,159 @@
+# Q2 video → exact start → infinite contact world
+
+*Brainstorming record, 2026-12-14. Decision, not topic: which world law should
+take the Q2 video capture from an exact observed start to an infinite,
+free-roaming Q2 world without becoming a Minecraft grid or a Q2 level port?*
+
+## Context (measured and observed)
+
+- The Q2 video sources are in `sources/`: `q2_capture_0_20.mp4`,
+  `q2_capture_10_00_20.mp4`, `q2_probe_10_11.mp4`, `quake2_rtx_crop*.mp4`,
+  `quake2_rtx_seg*.mp4`. The missing pak is irrelevant for a video-only build.
+- The Q2 first frame shows a dark interior corridor, a tiled floor, ribbed
+  walls, an open doorway to a bright courtyard, a tan building with shuttered
+  windows, crates, one humanoid enemy, a first-person weapon and a HUD.
+- The M6 Q2 seed (96 views) is **76,125 atoms / 5.9 MB**, envelope coverage
+  **1.0000**, contact-sign **0.9890**, plane RMS **0.1063 m**; a 64³ unfold
+  gives **12,009 regions / 525 forms / 29,290 contacts**, byte-identical.
+- The current one-blueprint film-pavilion room is **18 panels
+  (7 observed / 11 inferred)** and still renders as a dark void with a
+  disconnected observed fragment; Rheo reports no enclosing room and no
+  projected one-contact relation. It is a side diagnostic, not the Q2 target.
+- The theory is `The_Undivided_universe.md` ch. 15 and
+  `implicate_model_philosophy.md`: process before objects, one shared field
+  law, provenance, evidence versus imagination, and no prerequisite entity
+  inventory. The engine projection is `docs/whitepaper.md` §3.1.3.
+
+## Topics to discuss
+
+1. What is observed-pinned at the start, and what is generated beyond it?
+2. What is the infinite unit: the Q2 contact/motor grammar, or a spatial grid?
+3. How are the HUD, weapon and moving enemy separated from the world?
+4. What is the first measurable gate for the exact start, the free-roam and
+   the infinite seam?
+5. What is the one blueprint/contact projection that makes the start read
+   almost exactly like the video?
+
+## The conversation
+
+**Carmack.** Start with the gate, not the dream. The first frame must be the
+source frame: camera pose, observed pages, depth, materials, HUD/weapon/actor
+masked. We already have a 96-view seed that passes an envelope and contact
+gate. Render the observed room at the observed camera and measure the first
+frame against the source. If that MAE is not at the observed-depth noise floor,
+nothing else matters. The infinity is a streaming problem after that: a 48 m
+window, an 8 m slide, constant memory, a seam below the noise. Do not build a
+game-specific door system or a Q2 template. The seed already has the motors.
+
+**Hiley.** A first frame is not the world; it is one explicate projection of a
+process. The seed is the enfolded record: p-sets, planes, contacts, motors and
+the four distinctions. The start can be exact because it is observed and
+pinned. Beyond the observed envelope, the same contact grammar unfolds; a
+corridor and an aperture are not a grid cell plus a door prefab, they are a
+relation of planes, transmission and motor. The infinite is
+`U(S, b, ∂W)`, not a larger texture or a depthmap. The enemy is not a wall
+because it happens to be in the frame; it is a different temporal pattern with
+its own provenance.
+
+**Carmack.** Concretely: the Q2 corridor is a small set of global planes and
+contacts. The video's forward motion gives the motor pitch; the doorway is an
+aperture; the courtyard is an outdoor aperture. The infinite extension should
+repeat the Q2 grammar — corridor bays, door frames, wall ribs, light pools,
+courtyard openings — under the contact matrix. That is a smaller and more
+faithful generator than a Minecraft heightfield. The cost is the renderer:
+the one blueprint must project the observed pages on observed regions and the
+inferred panels/contact AO everywhere else. The current panel merge and shell
+lighting are the actual bottleneck, not the infinity.
+
+**Hiley.** The one blueprint is the right carrier only if it preserves the
+whole: one complex, one support, one contact matrix, one provenance channel.
+A panel that loses its contact is no longer the room. The observed page must
+stay on the observed region; the inferred surface is labelled and must not
+borrow the observed page. The contact AO/bevel is the visible trace of
+`C_ij`, not a decorative shader. The start is the observed rim; the infinite is
+the same relation expanded. If the renderer cannot show the contact at the
+observed/inferred junction, the generator is not yet projected.
+
+**Carmack.** Then the first build is narrow: Q2 start only. Use the Q2 video,
+mask the HUD/weapon, remove the enemy from the world seed, and render the
+observed corridor at the source camera. Measure: start-frame MAE, observed
+coverage, free-look 30°, walk 10 m, no tear. Then slide the window 8 m and
+measure the seam. Do not touch the film pavilion or the Q2 pak again. The
+infinite world is the same Q2 grammar after the start passes. If the start
+does not pass, the infinite is a convincing lie.
+
+**Hiley.** Agreed, with one condition: the actor is not deleted from
+observation. The enemy's track is observed evidence, but it is a temporal
+distinction, not a surface. It must be carried as an actor/process with its own
+provenance and time, not baked into the corridor's plane set. The same law
+covers a wall torch (a stable animated level asset) and a hostile enemy (a
+free body): both are patterns over time; the difference is their attachment,
+support and intervention, not a type branch in the renderer.
+
+**Carmack.** Falsifier: the source first frame (HUD/weapon/actor masked) at the
+source camera, compared to the render after the first observed projection.
+Then the free-look/walk; then the 8 m window seam. The generated Q2 module
+must be judged by the same contact-sign and observed-pinning gates, not by how
+plausible it looks. Keep the observed page off inferred geometry. One support,
+one clock, constant memory.
+
+## Critique
+
+Both voices are right about the order: **observed start first, infinite
+second**. Both missed the same thing the project has missed before: the
+**capture gate**. The Q2 video's first frame is not a clean level; it contains
+the weapon, HUD, crosshair and a live enemy. A seed built from it without a
+mask will bake the observer's body and the actor into the world. The first
+gate must include a masked source frame and a mask/provenance assertion, not
+just a render MAE.
+
+Both also under-costed the **projection**. The current one-blueprint film room
+shows that a complex can be correct and still project as a void because the
+observed pages, shell lighting and contact AO are not one coherent surface
+relation. The Q2 start will fail the same way unless the one blueprint carries
+the observed page and the contact edge together.
+
+The **Minecraft** analogy is the trap. A grid with biomes and prefabs has no
+contact matrix, no p-set pinning, no motor recurrence and no provenance. The
+Q2 infinite should be the **Q2 contact grammar** repeated and unfolded, with
+the video's own materials and light, not a generic voxel world.
+
+## What changes
+
+1. **Pivot to Q2 video.** No Q2 pak, no film-pavilion side room, no synthetic
+   4-panel lake. The Q2 sources in `sources/` are the only inputs.
+2. **Observed-start gate.** Choose one Q2 source, take a clean start frame,
+   mask HUD/weapon/crosshair, exclude the enemy from the static seed, render
+   at the source camera, and measure the start frame. The start is allowed to
+   be observed; the outside is inferred and labelled.
+3. **Actor/process separation.** Carry the enemy (and later torches/doors) as
+   temporal patterns with provenance and intervention, never as static world
+   planes. One law for animating level assets and free actors; no genre branch.
+4. **Infinite Q2 grammar.** Extend the observed corridor/outdoor grammar by
+   the seed's motors, contacts and apertures in the 48 m window; slide at 8 m;
+   measure the seam, memory and contact sign. No Minecraft grid.
+5. **One blueprint/contact projection.** Project observed pages only on
+   observed regions; inferred shell with contact AO/bevel; one complex, one
+   support, one clock.
+6. **Generalize.** The same seed/unfoldment/one-blueprint path must run on the
+   film and on 2D sources; no Q2 branch in the engine.
+
+## Falsifier
+
+The Q2 start frame at the source camera, with HUD/weapon/crosshair masked and
+the enemy excluded from the static seed, must match the source below the
+observed-depth noise floor while the free-look/walk stays tear-free. Then one
+8 m window slide must keep the seam below that noise floor, the contact sign
+above the seed gate, and memory constant. If the start fails, the infinite is
+not evidence.
+
+## Executive overview and insights
+
+The Q2 start is a **reconstruction**; the infinite world is the **unfoldment of
+the same contact grammar**. The former is measured against the video; the
+latter against the seed's contact/provenance gates. The observer's weapon/HUD
+and the moving enemy are not world surfaces; they are observer/actor processes.
+The current one-blueprint failure is a projection failure — observed pages,
+shell lighting and contact AO must be one relation — not a reason to return to
+a template. The next work is the Q2 start gate, then the 8 m infinite seam,
+then the general engine, not another pavilion shell.
