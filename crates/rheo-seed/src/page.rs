@@ -94,6 +94,9 @@ pub fn project_form_page(
                 if !measured.is_finite() || (measured - z).abs() > 0.45 {
                     continue;
                 }
+                if !pixel_observed(view, px, py) {
+                    continue;
+                }
                 samples.push(sample_rgb(view, px, py));
             }
             if !samples.is_empty() {
@@ -219,6 +222,9 @@ pub fn bake_world_pages(
             if !measured.is_finite() || (measured - z).abs() > 0.4 {
                 continue;
             }
+            if !pixel_observed(view, px, py) {
+                continue;
+            }
             samples.push(sample_rgb(view, px, py));
         }
         if samples.len() >= min_views.max(1) {
@@ -233,6 +239,17 @@ pub fn bake_world_pages(
             }
         }
     }
+}
+
+fn pixel_observed(view: &ObservedView, px: f32, py: f32) -> bool {
+    let width = view.width as usize;
+    let height = view.height as usize;
+    if view.alpha.len() != width * height || width == 0 || height == 0 {
+        return true;
+    }
+    let x = px.clamp(0.0, width as f32 - 1.001) as usize;
+    let y = py.clamp(0.0, height as f32 - 1.001) as usize;
+    view.alpha[y * width + x] >= 128
 }
 
 fn sample_rgb(view: &ObservedView, px: f32, py: f32) -> [f32; 3] {

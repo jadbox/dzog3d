@@ -22,6 +22,9 @@ pub struct ObservedView {
     pub width: u32,
     pub height: u32,
     pub rgb: Vec<[u8; 3]>,
+    /// Observer/actor alpha mask (255 = observed world, <128 = screen-attached
+    /// observer or transient actor, not world evidence).
+    pub alpha: Vec<u8>,
 }
 
 /// One observed range image.
@@ -103,10 +106,10 @@ pub fn parse_obsv(raw: &[u8]) -> Result<Vec<ObservedView>, String> {
         offset += length;
         let decoded = image::load_from_memory_with_format(png, ImageFormat::Png)
             .map_err(|error| format!("OBSV view {name} PNG did not decode: {error}"))?;
-        let rgb = resize_rgb(decoded, width, height)?;
         if width == 0 || height == 0 {
             return Err(format!("OBSV view {name} has an empty frame"));
         }
+        let (rgb, alpha) = resize_rgba(decoded, width, height)?;
         views.push(ObservedView {
             name,
             position,
@@ -117,26 +120,34 @@ pub fn parse_obsv(raw: &[u8]) -> Result<Vec<ObservedView>, String> {
             width,
             height,
             rgb,
+            alpha,
         });
     }
     Ok(views)
 }
 
-fn resize_rgb(image: DynamicImage, width: u32, height: u32) -> Result<Vec<[u8; 3]>, String> {
+fn resize_rgba(
+    image: DynamicImage,
+    width: u32,
+    height: u32,
+) -> Result<(Vec<[u8; 3]>, Vec<u8>), String> {
     let image = if image.dimensions() == (width, height) {
-        image.to_rgb8()
+        image.to_rgba8()
     } else {
         imageops::resize(
-            &image.to_rgb8(),
+            &image.to_rgba8(),
             width,
             height,
             imageops::FilterType::Triangle,
         )
     };
-    Ok(image
-        .pixels()
-        .map(|pixel| [pixel[0], pixel[1], pixel[2]])
-        .collect())
+    let mut rgb = Vec::with_capacity((width * height) as usize);
+    let mut alpha = Vec::with_capacity((width * height) as usize);
+    for pixel in image.pixels() {
+        rgb.push([pixel[0], pixel[1], pixel[2]]);
+        alpha.push(pixel[3]);
+    }
+    Ok((rgb, alpha))
 }
 
 /// Parse a `DNSV` dense range section.
