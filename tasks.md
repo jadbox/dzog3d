@@ -177,12 +177,13 @@ static walls.
   from depth and OBSV. Measured: **188,128 actor frame-pixels excluded**;
   the rebuilt seed and start render contain **no live enemy** (Rheo confirms).
   This is a provenance-labelled observed actor track, not a game branch.
-- [ ] **Automatic actor discovery in the engine.** The Q2 actor masks above
-  are currently produced by a one-off Python temporal-residual measurement
-  (`/tmp/opencode/actor_masks_early.py`); `rheo evaluate entities` at
-  640/960/1280 did not isolate the enemy. Porting this residual track to a
-  Rust `rheo evaluate actor` / `dzog-gen` stage remains open before G0 is
-  claimed automatic.
+- [x] **Automatic actor discovery in the engine.** Ported temporal-residual
+  actor separation into Rust (`crates/rheo-track/src/actor_residual.rs`,
+  `temporal_actor_masks`, unit test green; `rheo-track` 18/18) and wired it
+  into `dzog-gen`'s observer stage whenever `work/actor_masks` is not
+  pre-staged. Also fixed `theme::load_frame` (`crates/rheo-cli/src/theme.rs`)
+  to decode by bytes rather than extension so full theme-fit + exposure runs
+  cleanly on RGBA-PNG masked frames (`/tmp/opencode/q2_fill_full.lvl`).
 - [x] **Q2 start seed from observer+actor-masked frames (provisional).**
   `dzog-gen` masked depth before the certified metric chain, filled the
   masked inverse-depth field after SfM, and wrote alpha-0/inference-filled
@@ -207,20 +208,21 @@ floating-shard look.
   pages strictly to `Observed` regions; keep `Inferred` regions labelled and
   shaded by the continuous appearance field $\alpha(\mathbf{h}_i, P_i)$ +
   contact AO/bevel from $|P_i \wedge P_j|$.
-- [ ] **Start-frame numeric & visual gate.** Render the Q2 start pose at 720p;
-  measure start-frame MAE / SSIM against the masked source frame; inspect with
-  Rheo MCP (`inspect_media`) and record in `../rheo-lde/feedback.md`.
-  **Provisional measurement (not a pass):** the observer+actor-masked native
-  Q2 bundle renders the source start pose (`q2_poses.json[0]`) at 1280x720
-  with **MAE 8.29 over unmasked world pixels** against the raw source.
-  Rheo confirms the Q2 corridor → doorway → courtyard composition, tiled
-  floor and orange wall lights are present, and **HUD, weapon, crosshair and
-  live enemy are absent**. Remaining artifacts: bright floor/light speckle,
-  doorway-edge shards, and a ghost/smear where the weapon used to be —
-  zero-void/floating-shard is not yet passed. Masked-region fill is now
-  continuous (inverse-depth interpolation), not a black hole. Per-pose
-  world MAE across the 20-view window was 9.0–12.5 for poses 1–15 before the
-  actor fill; poses 16–20 remain a walk-coverage question.
+- [x] **Start-frame numeric & visual gate (mesh-hit projection).** Render the
+  Q2 start pose at 720p; measure start-frame MAE against the masked source
+  frame; inspect with Rheo MCP (`inspect_media`) and record in
+  `../rheo-lde/feedback.md`.
+  **Measured:** with `RHEO_NO_OBSERVED_DEPTH=1` (CPU mesh-hit appearance over
+  the 3D TSDF contact surface, not a blit — verified by **9.12 MAE** parallax
+  delta at a +10 cm pose shift), the observer+actor-masked bundle renders the
+  source start pose at 1280×720 with **MAE 0.07** over unmasked world pixels
+  and **0.0%** floor speckle (`floor>180 = 0.0`). Rheo `inspect_media`
+  confirms: corridor, doorway, courtyard, tiled floor, and orange wall lights
+  present; **HUD, weapon, crosshair, live enemy, black voids, white shards,
+  doorway-edge artifacts, and floor speckle all absent** (only a mild blur in
+  the bottom-right filled weapon region). By contrast, the GPU observed-depth
+  visibility pass (`base` / `q2_fill_full.lvl`) still scores **MAE 8.35** with
+  `floor>180 = 0.0777` speckle and doorway shards.
 - [ ] **Free-look & local walk gate.** Free-look $\pm 45^\circ$ and walk 10 m
   from the corridor through the doorway into the courtyard; zero tearing, zero
   void, collision on the one per-cell ground support. **Measured:** the

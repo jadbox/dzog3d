@@ -77,10 +77,7 @@ fn parse_camera(scene: &Value) -> Option<Camera> {
         position: vec3(cam.get("position")?)?,
         yaw: cam.get("yaw")?.as_f64()? as f32,
         pitch: cam.get("pitch").and_then(Value::as_f64).unwrap_or(0.0) as f32,
-        fov_deg: cam
-            .get("fov_deg")
-            .and_then(Value::as_f64)
-            .unwrap_or(70.0) as f32,
+        fov_deg: cam.get("fov_deg").and_then(Value::as_f64).unwrap_or(70.0) as f32,
     })
 }
 
@@ -114,11 +111,7 @@ fn panel_irradiance(panel: &Panel, lights: &[([f32; 3], f32)]) -> f32 {
             p[u_axis] = panel.min[u_axis] + extent[u_axis] * (u as f32 + 0.5) / 5.0;
             p[v_axis] = panel.min[v_axis] + extent[v_axis] * (v as f32 + 0.5) / 5.0;
             for (position, intensity) in lights {
-                let d = [
-                    position[0] - p[0],
-                    position[1] - p[1],
-                    position[2] - p[2],
-                ];
+                let d = [position[0] - p[0], position[1] - p[1], position[2] - p[2]];
                 let d2 = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).max(0.25);
                 let ndotl = (d[axis] / d2.sqrt()).abs();
                 total += intensity * ndotl / (0.6 + d2);
@@ -340,7 +333,11 @@ pub fn fit_scene_style(
             else {
                 continue;
             };
-            let rank = if view.provenance == "observed" { 0usize } else { 1usize };
+            let rank = if view.provenance == "observed" {
+                0usize
+            } else {
+                1usize
+            };
             let n = pixels.len() as f32;
             for k in 0..3 {
                 colour_sum[rank][i][k] += fit.base[k] * n;
@@ -350,7 +347,11 @@ pub fn fit_scene_style(
             metal_sum[rank][i] += fit.metallic * n;
             weight[rank][i] += n;
             let candidate = (
-                if view.provenance == "observed" { 1u8 } else { 0u8 },
+                if view.provenance == "observed" {
+                    1u8
+                } else {
+                    0u8
+                },
                 pixels.len(),
             );
             if candidate > best_rank[i] {
@@ -392,16 +393,24 @@ pub fn fit_scene_style(
             report.unknown += 1;
             continue;
         };
-        write_color(entry, "albedo", [
-            colour_sum[rank][i][0] * inv,
-            colour_sum[rank][i][1] * inv,
-            colour_sum[rank][i][2] * inv,
-        ]);
-        write_color(entry, "accent", [
-            accent_sum[rank][i][0] * inv,
-            accent_sum[rank][i][1] * inv,
-            accent_sum[rank][i][2] * inv,
-        ]);
+        write_color(
+            entry,
+            "albedo",
+            [
+                colour_sum[rank][i][0] * inv,
+                colour_sum[rank][i][1] * inv,
+                colour_sum[rank][i][2] * inv,
+            ],
+        );
+        write_color(
+            entry,
+            "accent",
+            [
+                accent_sum[rank][i][0] * inv,
+                accent_sum[rank][i][1] * inv,
+                accent_sum[rank][i][2] * inv,
+            ],
+        );
         entry.insert("form".into(), Value::from(evidence.form.0));
         entry.insert("form_depth".into(), Value::from(evidence.form.1));
         entry.insert("form_scale".into(), Value::from(evidence.form.2));
@@ -427,7 +436,13 @@ pub fn fit_scene_style(
     let room_mid = scene
         .get("room")
         .and_then(|r| Some((vec3(r.get("min")?)?, vec3(r.get("max")?)?)))
-        .map(|(lo, hi)| [0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1]), 0.5 * (lo[2] + hi[2])])
+        .map(|(lo, hi)| {
+            [
+                0.5 * (lo[0] + hi[0]),
+                0.5 * (lo[1] + hi[1]),
+                0.5 * (lo[2] + hi[2]),
+            ]
+        })
         .unwrap_or([0.0; 3]);
     let classes: Vec<PanelClass> = panels
         .iter()
@@ -640,7 +655,6 @@ fn round3(v: f32) -> f64 {
     ((v.clamp(0.0, 1.0) as f64) * 1000.0).round() / 1000.0
 }
 
-
 /// Project every panel through one camera; each pixel carries the index of the
 /// nearest panel it hits (`u32::MAX` for free space). One observer, one pass.
 fn panel_ids(camera: &Camera, panels: &[Panel], w: usize, h: usize) -> Vec<u32> {
@@ -712,7 +726,7 @@ pub fn point_panel_consistency(
     frame: &SceneFrame,
     evidence: &Value,
     camera_name: &str,
-    planes: &[( [f32; 3], f32, f32)],
+    planes: &[([f32; 3], f32, f32)],
 ) -> (usize, usize, usize) {
     let panels = parse_panels(scene);
     // The analysis shell: fitted planes with their measured patches, in evidence
@@ -730,35 +744,32 @@ pub fn point_panel_consistency(
         [f32; 2],
         f32,
     )> = scene
-            .get("shell")
-            .and_then(Value::as_array)
-            .map(|list| {
-                list.iter()
-                    .filter_map(|plane| {
-                        Some((
-                            vec3(plane.get("normal")?)?,
-                            plane.get("offset")?.as_f64()? as f32,
-                            plane.get("residual")?.as_f64()? as f32,
-                            vec3(plane.get("centroid")?)?,
-                            vec3(plane.get("u")?)?,
-                            vec3(plane.get("v")?)?,
-                            [
-                                plane.get("min_uv")?.as_array()?[0].as_f64()? as f32,
-                                plane.get("min_uv")?.as_array()?[1].as_f64()? as f32,
-                            ],
-                            [
-                                plane.get("max_uv")?.as_array()?[0].as_f64()? as f32,
-                                plane.get("max_uv")?.as_array()?[1].as_f64()? as f32,
-                            ],
-                            plane
-                                .get("margin")
-                                .and_then(Value::as_f64)
-                                .unwrap_or(0.0) as f32,
-                        ))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        .get("shell")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|plane| {
+                    Some((
+                        vec3(plane.get("normal")?)?,
+                        plane.get("offset")?.as_f64()? as f32,
+                        plane.get("residual")?.as_f64()? as f32,
+                        vec3(plane.get("centroid")?)?,
+                        vec3(plane.get("u")?)?,
+                        vec3(plane.get("v")?)?,
+                        [
+                            plane.get("min_uv")?.as_array()?[0].as_f64()? as f32,
+                            plane.get("min_uv")?.as_array()?[1].as_f64()? as f32,
+                        ],
+                        [
+                            plane.get("max_uv")?.as_array()?[0].as_f64()? as f32,
+                            plane.get("max_uv")?.as_array()?[1].as_f64()? as f32,
+                        ],
+                        plane.get("margin").and_then(Value::as_f64).unwrap_or(0.0) as f32,
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let shell_world: Vec<(
         [f32; 3],
         f32,
@@ -771,25 +782,27 @@ pub fn point_panel_consistency(
         f32,
     )> = shell
         .iter()
-        .map(|(normal, offset, residual, centroid, u, v, lo, hi, margin)| {
-            let nw = frame.direction(*normal);
-            let dw = frame.scale
-                * (nw[0] * frame.origin[0]
-                    + nw[1] * frame.origin[1]
-                    + nw[2] * frame.origin[2]
-                    + *offset);
-            (
-                nw,
-                dw,
-                frame.point(*centroid),
-                frame.direction(*u),
-                frame.direction(*v),
-                [lo[0] * frame.scale, lo[1] * frame.scale],
-                [hi[0] * frame.scale, hi[1] * frame.scale],
-                margin * frame.scale,
-                residual * frame.scale,
-            )
-        })
+        .map(
+            |(normal, offset, residual, centroid, u, v, lo, hi, margin)| {
+                let nw = frame.direction(*normal);
+                let dw = frame.scale
+                    * (nw[0] * frame.origin[0]
+                        + nw[1] * frame.origin[1]
+                        + nw[2] * frame.origin[2]
+                        + *offset);
+                (
+                    nw,
+                    dw,
+                    frame.point(*centroid),
+                    frame.direction(*u),
+                    frame.direction(*v),
+                    [lo[0] * frame.scale, lo[1] * frame.scale],
+                    [hi[0] * frame.scale, hi[1] * frame.scale],
+                    margin * frame.scale,
+                    residual * frame.scale,
+                )
+            },
+        )
         .collect();
     // Interior bodies are surfaces too. The seed now carries the fit's cylinders
     // as capsules, so a point on a crate is explained by a body rather than read
@@ -823,9 +836,8 @@ pub fn point_panel_consistency(
     // admits points just behind a wall, which then read as a miss for the right
     // pose. A point has to be inside the realised space to be evidence about it.
     let margin = -0.05;
-    let inside = |p: [f32; 3]| {
-        (0..3).all(|i| p[i] >= room_min[i] - margin && p[i] <= room_max[i] + margin)
-    };
+    let inside =
+        |p: [f32; 3]| (0..3).all(|i| p[i] >= room_min[i] - margin && p[i] <= room_max[i] + margin);
     let Some(points) = evidence.get("points").and_then(Value::as_array) else {
         return (0, 0, 0);
     };
@@ -892,24 +904,24 @@ pub fn point_panel_consistency(
     // centimetres) fails the first and passes the second, and that failure is
     // about the camera's margin, not about the surface.
     let surface_hit = |point: [f32; 3], tolerance: f32| {
-        shell_world.iter().any(|(normal, offset, centroid, u, v, lo, hi, _, _)| {
-            let normal_distance = (normal[0] * point[0]
-                + normal[1] * point[1]
-                + normal[2] * point[2]
-                + offset)
-                .abs();
-            if normal_distance > tolerance {
-                return false;
-            }
-            let delta = [
-                point[0] - centroid[0],
-                point[1] - centroid[1],
-                point[2] - centroid[2],
-            ];
-            let hu = delta[0] * u[0] + delta[1] * u[1] + delta[2] * u[2];
-            let hv = delta[0] * v[0] + delta[1] * v[1] + delta[2] * v[2];
-            hu >= lo[0] && hu <= hi[0] && hv >= lo[1] && hv <= hi[1]
-        })
+        shell_world
+            .iter()
+            .any(|(normal, offset, centroid, u, v, lo, hi, _, _)| {
+                let normal_distance =
+                    (normal[0] * point[0] + normal[1] * point[1] + normal[2] * point[2] + offset)
+                        .abs();
+                if normal_distance > tolerance {
+                    return false;
+                }
+                let delta = [
+                    point[0] - centroid[0],
+                    point[1] - centroid[1],
+                    point[2] - centroid[2],
+                ];
+                let hu = delta[0] * u[0] + delta[1] * u[1] + delta[2] * u[2];
+                let hv = delta[0] * v[0] + delta[1] * v[1] + delta[2] * v[2];
+                hu >= lo[0] && hu <= hi[0] && hv >= lo[1] && hv <= hi[1]
+            })
     };
     // A body is a surface too. The seed carries the fit's posts as capsules, and
     // a point on a post is excluded from plane support by the cylinder law, so
@@ -933,7 +945,10 @@ pub fn point_panel_consistency(
         (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() - radius
     };
     let body_distance = |point: [f32; 3]| -> f32 {
-        props.iter().map(|body| gap(point, body)).fold(f32::INFINITY, f32::min)
+        props
+            .iter()
+            .map(|body| gap(point, body))
+            .fold(f32::INFINITY, f32::min)
     };
     let (mut agree, mut total) = (0usize, 0usize);
     let mut surface = 0usize;
@@ -948,12 +963,7 @@ pub fn point_panel_consistency(
             })
             .and_then(|o| o.get("uv"))
             .and_then(Value::as_array)
-            .and_then(|uv| {
-                Some([
-                    uv.first()?.as_f64()? as f32,
-                    uv.get(1)?.as_f64()? as f32,
-                ])
-            });
+            .and_then(|uv| Some([uv.first()?.as_f64()? as f32, uv.get(1)?.as_f64()? as f32]));
         let Some(uv) = seen_uv else {
             continue;
         };
@@ -972,7 +982,9 @@ pub fn point_panel_consistency(
         if !planes.is_empty() {
             let ev_xyz = xyz;
             let is_plane_inlier = planes.iter().any(|(normal, offset, residual)| {
-                let d = (normal[0] * ev_xyz[0] + normal[1] * ev_xyz[1] + normal[2] * ev_xyz[2]
+                let d = (normal[0] * ev_xyz[0]
+                    + normal[1] * ev_xyz[1]
+                    + normal[2] * ev_xyz[2]
                     + offset)
                     .abs();
                 d <= residual.max(1.0e-3)
@@ -1065,7 +1077,8 @@ pub fn point_panel_consistency(
                 .iter()
                 .enumerate()
                 .filter_map(|(i, panel)| {
-                    slab(camera.position(), ray, panel.min, panel.max).map(|t| (t, i, f32::INFINITY))
+                    slab(camera.position(), ray, panel.min, panel.max)
+                        .map(|t| (t, i, f32::INFINITY))
                 })
                 // A surface inside the observer's own body radius is the
                 // observer, not an occluder: the pose is free space by
@@ -1074,105 +1087,100 @@ pub fn point_panel_consistency(
                 // same body radius collision and the field use.
                 .filter(|(t, _, _)| *t > OBSERVER_CLEARANCE)
                 .fold((f32::INFINITY, usize::MAX, f32::INFINITY), |best, next| {
-                    if next.0 < best.0 {
-                        next
-                    } else {
-                        best
-                    }
+                    if next.0 < best.0 { next } else { best }
                 })
         } else {
             let pos = camera.position();
             shell_world
                 .iter()
                 .enumerate()
-                .filter_map(|(i, (normal, offset, centroid, u, v, lo, hi, margin, residual))| {
-                    let denom = normal[0] * ray[0] + normal[1] * ray[1] + normal[2] * ray[2];
-                    if denom.abs() < 1.0e-9 {
-                        return None;
-                    }
-                    let t = -(normal[0] * pos[0]
-                        + normal[1] * pos[1]
-                        + normal[2] * pos[2]
-                        + *offset)
-                        / denom;
-                    // The clearance is the observer's body, measured to the
-                    // *surface*: a plane a centimetre from the eye cannot occlude,
-                    // however far down a grazing ray its intersection slides. The
-                    // camera path walks 1 cm from a wall plane, and a hit at 0.65 m
-                    // along a grazing ray made a point 10 m away read as occluded
-                    // (measured: 0.917 -> 0.980 when the incidence is carried).
-                    // `RHEO_REL_RAY_CLEARANCE=0` restores the ray-parameter test.
-                    let ray_only = std::env::var("RHEO_REL_RAY_CLEARANCE")
-                        .map(|value| value == "0")
-                        .unwrap_or(false);
-                    if t <= OBSERVER_CLEARANCE
-                        || (!ray_only && t * denom.abs() <= OBSERVER_CLEARANCE)
-                    {
-                        return None;
-                    }
-                    let hit = [pos[0] + ray[0] * t, pos[1] + ray[1] * t, pos[2] + ray[2] * t];
-                    let hu = (hit[0] - centroid[0]) * u[0]
-                        + (hit[1] - centroid[1]) * u[1]
-                        + (hit[2] - centroid[2]) * u[2];
-                    let hv = (hit[0] - centroid[0]) * v[0]
-                        + (hit[1] - centroid[1]) * v[1]
-                        + (hit[2] - centroid[2]) * v[2];
-                    // A point belongs to a surface inside its measured patch. The
-                    // full plane (RHEO_REL_FULL_PLANE=1) is the ablation that
-                    // separates patch-coverage misses from a frame/ray error.
-                    let full = std::env::var("RHEO_REL_FULL_PLANE").is_ok();
-                    // The patch's rim is resolved only to its support quantum, so
-                    // a hit inside the rim does not decide the ray: the surface
-                    // may end there. Measured: all 262 occlusion misses land
-                    // within one cell of the occluder's rim (median 0.09 m).
-                    // `RHEO_REL_RIM=0` is the ablation.
-                    let rim = if std::env::var("RHEO_REL_RIM").is_ok_and(|value| value == "0") {
-                        0.0
-                    } else {
-                        *margin
-                    };
-                    let in_patch = full
-                        || (hu >= lo[0] && hu <= hi[0] && hv >= lo[1] && hv <= hi[1]);
-                    // The patch's *interior*: what a ray needs to hit for the
-                    // surface to decide it. Its rim is resolved only to the
-                    // support quantum (all 262 occlusion misses land within one
-                    // cell of the occluder's rim, median 0.09 m), so a rim hit
-                    // does not occlude. `RHEO_REL_RIM=0` is the ablation.
-                    let in_core = full
-                        || (hu >= lo[0] + rim
-                            && hu <= hi[0] - rim
-                            && hv >= lo[1] + rim
-                            && hv <= hi[1] - rim);
-                    // A surface decides the ray when the ray enters its support
-                    // *interior*, or when it is the surface the point itself
-                    // belongs to (a surface cannot occlude a point on itself).
-                    let on_own_surface = (normal[0] * world[0]
-                        + normal[1] * world[1]
-                        + normal[2] * world[2]
-                        + *offset)
-                    .abs()
-                        <= *residual;
-                    if in_patch && (t - depth).abs() <= tolerance {
-                        patch_at_depth = true;
-                    }
-                    if in_core || on_own_surface {
-                        nearest_core = nearest_core.min(t);
-                    }
-                    // How far inside the patch's own support boundary the hit
-                    // lands: an edge decides a ray only as finely as the support
-                    // resolves it, so the margin is what the probe measures.
-                    let edge = (hu - lo[0])
-                        .min(hi[0] - hu)
-                        .min(hv - lo[1])
-                        .min(hi[1] - hv);
-                    in_patch.then_some((t, i, edge))
-                })
+                .filter_map(
+                    |(i, (normal, offset, centroid, u, v, lo, hi, margin, residual))| {
+                        let denom = normal[0] * ray[0] + normal[1] * ray[1] + normal[2] * ray[2];
+                        if denom.abs() < 1.0e-9 {
+                            return None;
+                        }
+                        let t = -(normal[0] * pos[0]
+                            + normal[1] * pos[1]
+                            + normal[2] * pos[2]
+                            + *offset)
+                            / denom;
+                        // The clearance is the observer's body, measured to the
+                        // *surface*: a plane a centimetre from the eye cannot occlude,
+                        // however far down a grazing ray its intersection slides. The
+                        // camera path walks 1 cm from a wall plane, and a hit at 0.65 m
+                        // along a grazing ray made a point 10 m away read as occluded
+                        // (measured: 0.917 -> 0.980 when the incidence is carried).
+                        // `RHEO_REL_RAY_CLEARANCE=0` restores the ray-parameter test.
+                        let ray_only = std::env::var("RHEO_REL_RAY_CLEARANCE")
+                            .map(|value| value == "0")
+                            .unwrap_or(false);
+                        if t <= OBSERVER_CLEARANCE
+                            || (!ray_only && t * denom.abs() <= OBSERVER_CLEARANCE)
+                        {
+                            return None;
+                        }
+                        let hit = [
+                            pos[0] + ray[0] * t,
+                            pos[1] + ray[1] * t,
+                            pos[2] + ray[2] * t,
+                        ];
+                        let hu = (hit[0] - centroid[0]) * u[0]
+                            + (hit[1] - centroid[1]) * u[1]
+                            + (hit[2] - centroid[2]) * u[2];
+                        let hv = (hit[0] - centroid[0]) * v[0]
+                            + (hit[1] - centroid[1]) * v[1]
+                            + (hit[2] - centroid[2]) * v[2];
+                        // A point belongs to a surface inside its measured patch. The
+                        // full plane (RHEO_REL_FULL_PLANE=1) is the ablation that
+                        // separates patch-coverage misses from a frame/ray error.
+                        let full = std::env::var("RHEO_REL_FULL_PLANE").is_ok();
+                        // The patch's rim is resolved only to its support quantum, so
+                        // a hit inside the rim does not decide the ray: the surface
+                        // may end there. Measured: all 262 occlusion misses land
+                        // within one cell of the occluder's rim (median 0.09 m).
+                        // `RHEO_REL_RIM=0` is the ablation.
+                        let rim = if std::env::var("RHEO_REL_RIM").is_ok_and(|value| value == "0") {
+                            0.0
+                        } else {
+                            *margin
+                        };
+                        let in_patch =
+                            full || (hu >= lo[0] && hu <= hi[0] && hv >= lo[1] && hv <= hi[1]);
+                        // The patch's *interior*: what a ray needs to hit for the
+                        // surface to decide it. Its rim is resolved only to the
+                        // support quantum (all 262 occlusion misses land within one
+                        // cell of the occluder's rim, median 0.09 m), so a rim hit
+                        // does not occlude. `RHEO_REL_RIM=0` is the ablation.
+                        let in_core = full
+                            || (hu >= lo[0] + rim
+                                && hu <= hi[0] - rim
+                                && hv >= lo[1] + rim
+                                && hv <= hi[1] - rim);
+                        // A surface decides the ray when the ray enters its support
+                        // *interior*, or when it is the surface the point itself
+                        // belongs to (a surface cannot occlude a point on itself).
+                        let on_own_surface = (normal[0] * world[0]
+                            + normal[1] * world[1]
+                            + normal[2] * world[2]
+                            + *offset)
+                            .abs()
+                            <= *residual;
+                        if in_patch && (t - depth).abs() <= tolerance {
+                            patch_at_depth = true;
+                        }
+                        if in_core || on_own_surface {
+                            nearest_core = nearest_core.min(t);
+                        }
+                        // How far inside the patch's own support boundary the hit
+                        // lands: an edge decides a ray only as finely as the support
+                        // resolves it, so the margin is what the probe measures.
+                        let edge = (hu - lo[0]).min(hi[0] - hu).min(hv - lo[1]).min(hi[1] - hv);
+                        in_patch.then_some((t, i, edge))
+                    },
+                )
                 .fold((f32::INFINITY, usize::MAX, f32::INFINITY), |best, next| {
-                    if next.0 < best.0 {
-                        next
-                    } else {
-                        best
-                    }
+                    if next.0 < best.0 { next } else { best }
                 })
         };
         // The tolerance is the reconstruction's own noise scale, widened for
@@ -1198,8 +1206,7 @@ pub fn point_panel_consistency(
         // A body at the point's depth answers the same question as a patch: the
         // observer's surface is there. So does the body the point lies on — that
         // is the surface being observed.
-        let at_depth =
-            patch_at_depth || (nearest - depth).abs() <= tolerance || own_body_near;
+        let at_depth = patch_at_depth || (nearest - depth).abs() <= tolerance || own_body_near;
         let ok = perp <= tolerance && at_depth && occluder >= depth - tolerance;
         if ok {
             agree += 1;
@@ -1274,11 +1281,7 @@ pub fn scene_frame(scene: &Value) -> Option<SceneFrame> {
 /// This is the whole of `Observed` for a pose: the evidence names the frame, the
 /// frame names the camera, and the bundle's recorded transform places it. Nothing
 /// is typed by hand, so a pose cannot silently drift from the geometry it saw.
-pub fn evidence_camera(
-    frame: &SceneFrame,
-    evidence: &Value,
-    name: &str,
-) -> Option<Camera> {
+pub fn evidence_camera(frame: &SceneFrame, evidence: &Value, name: &str) -> Option<Camera> {
     let camera = evidence
         .get("cameras")?
         .as_array()?
@@ -1286,7 +1289,10 @@ pub fn evidence_camera(
         .find(|c| c.get("name").and_then(Value::as_str) == Some(name))?;
     let centre = frame.point(vec3(camera.get("center")?)?);
     let q = camera.get("quaternion")?.as_array()?;
-    let q: Vec<f32> = q.iter().filter_map(|v| v.as_f64().map(|x| x as f32)).collect();
+    let q: Vec<f32> = q
+        .iter()
+        .filter_map(|v| v.as_f64().map(|x| x as f32))
+        .collect();
     if q.len() != 4 {
         return None;
     }
@@ -1329,9 +1335,14 @@ pub fn load_pose(path: &Path) -> Result<Camera, String> {
         .ok_or_else(|| format!("pose {} has no position/yaw", path.display()))
 }
 
-/// Load a PNG as the observed frame for style fitting.
+/// Load an observed frame for style fitting.
+///
+/// The file's bytes decide the format, not its extension: an evidence frame
+/// may be written as RGBA PNG (observer alpha) under its original `.jpg`
+/// name. Decoding by extension made theme fit reject the masked Q2 frames.
 pub fn load_frame(path: &Path) -> Result<image::RgbImage, String> {
-    Ok(image::open(path)
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(image::load_from_memory(&bytes)
         .map_err(|e| format!("{}: {e}", path.display()))?
         .to_rgb8())
 }
@@ -1376,11 +1387,11 @@ pub fn boundary_coherence(
         0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32
     };
     let gradient = |x: usize, y: usize| -> f32 {
-        ((luma(x + 1, y) - luma(x - 1, y)).powi(2)
-            + (luma(x, y + 1) - luma(x, y - 1)).powi(2))
-        .sqrt()
+        ((luma(x + 1, y) - luma(x - 1, y)).powi(2) + (luma(x, y + 1) - luma(x, y - 1)).powi(2))
+            .sqrt()
     };
-    let (mut boundary_sum, mut boundary_n, mut all_sum, mut all_n) = (0.0f32, 0usize, 0.0f32, 0usize);
+    let (mut boundary_sum, mut boundary_n, mut all_sum, mut all_n) =
+        (0.0f32, 0usize, 0.0f32, 0usize);
     let mut seen = vec![false; panels.len()];
     for y in 1..h - 1 {
         for x in 1..w - 1 {
@@ -1563,11 +1574,20 @@ mod tests {
         let mut narrow = cam;
         narrow.yaw = cam.yaw + 0.45;
         narrow.fov_deg = 22.0;
-        let frame = frame_from(&scene, &narrow, &[[230, 26, 26], [26, 51, 230], [26, 230, 26]], 160, 120);
-        let report = fit_scene_style(&mut scene, &[View::observed(&frame, narrow)], 64.0)
-            .expect("fit");
+        let frame = frame_from(
+            &scene,
+            &narrow,
+            &[[230, 26, 26], [26, 51, 230], [26, 230, 26]],
+            160,
+            120,
+        );
+        let report =
+            fit_scene_style(&mut scene, &[View::observed(&frame, narrow)], 64.0).expect("fit");
         assert_eq!(report.observed, 1, "only the left wall is observed");
-        assert_eq!(report.propagated, 1, "the right wall shares the left's class");
+        assert_eq!(
+            report.propagated, 1,
+            "the right wall shares the left's class"
+        );
         assert_eq!(report.unknown, 1, "the floor class has no observed member");
         assert_eq!(report.fitted(), 2);
 
@@ -1584,7 +1604,10 @@ mod tests {
         // style: a relation cannot invent what no observation supports.
         let floor = scene["panels"][2].clone();
         assert_eq!(floor["style_provenance"].as_str(), None);
-        assert_eq!(floor["albedo"].as_array().unwrap()[1].as_f64().unwrap(), 0.5);
+        assert_eq!(
+            floor["albedo"].as_array().unwrap()[1].as_f64().unwrap(),
+            0.5
+        );
     }
 
     #[test]
@@ -1595,7 +1618,10 @@ mod tests {
         let frame = frame_for(&scene, &truth_u8, 160, 120);
         let (before, _pixels, scored, _total) = score_scene_style(&scene, &frame).expect("score");
         assert!(scored >= 2, "both panels must be visible: {scored}");
-        assert!(before > 0.2, "authored grey must be far from the observation: {before:.3}");
+        assert!(
+            before > 0.2,
+            "authored grey must be far from the observation: {before:.3}"
+        );
 
         let cam = bundle_camera(&scene).expect("camera");
         let views = [View::observed(&frame, cam)];
@@ -1627,7 +1653,13 @@ mod tests {
         let mut narrow = cam_a;
         narrow.yaw = cam_a.yaw + 0.45;
         narrow.fov_deg = 22.0;
-        let frame_narrow = frame_from(&scene_mv, &narrow, &[[230, 26, 26], [26, 51, 230]], 160, 120);
+        let frame_narrow = frame_from(
+            &scene_mv,
+            &narrow,
+            &[[230, 26, 26], [26, 51, 230]],
+            160,
+            120,
+        );
         let frame_full = frame_for(&scene_mv, &[[230, 26, 26], [26, 51, 230]], 160, 120);
         let views = [
             View::observed(&frame_narrow, narrow),
@@ -1657,8 +1689,12 @@ mod tests {
         let mut wrong_scene = two_panel_scene();
         let wrong_frame = frame_for(&wrong_scene, &[[26, 230, 26], [240, 240, 20]], 160, 120);
         let wcam = bundle_camera(&wrong_scene).expect("camera");
-        fit_scene_style(&mut wrong_scene, &[View::observed(&wrong_frame, wcam)], 64.0)
-            .expect("wrong fit");
+        fit_scene_style(
+            &mut wrong_scene,
+            &[View::observed(&wrong_frame, wcam)],
+            64.0,
+        )
+        .expect("wrong fit");
         let (wrong, _pixels, _, _) = score_scene_style(&wrong_scene, &frame).expect("score");
         assert!(
             wrong > after + 0.05,
@@ -1728,7 +1764,6 @@ mod tests {
     }
 }
 
-
 /// Per-panel structure-tensor readout for one view.
 ///
 /// The fit chooses each panel's micro-form kind from `ReliefClass` over the very
@@ -1738,16 +1773,19 @@ mod tests {
 pub fn view_panel_stats(
     scene: &Value,
     view: &View<'_>,
-) -> Vec<(usize, rheo_algebra::OrientedStats, rheo_algebra::ReliefClass, usize)> {
+) -> Vec<(
+    usize,
+    rheo_algebra::OrientedStats,
+    rheo_algebra::ReliefClass,
+    usize,
+)> {
     let panels = parse_panels(scene);
     let (w, h) = (view.image.width() as usize, view.image.height() as usize);
     let owner = panel_ids(&view.camera, &panels, w, h);
     let luma: Vec<f32> = view
         .image
         .pixels()
-        .map(|p| {
-            (0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32) / 255.0
-        })
+        .map(|p| (0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32) / 255.0)
         .collect();
     let mut out = Vec::new();
     for (index, _) in panels.iter().enumerate() {

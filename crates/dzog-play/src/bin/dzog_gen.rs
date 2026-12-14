@@ -569,6 +569,21 @@ fn observer_stage(
     }
     if actor_pixels > 0 {
         eprintln!("dzog-gen: actor masks excluded {actor_pixels} frame-pixels");
+    } else if std::env::var_os("DZOG_NO_ACTOR_MASK").is_none() {
+        if let Some(actors) = rheo_track::actor_residual::temporal_actor_masks(&images, &masks.frames) {
+            let mut auto_pixels = 0usize;
+            for (mask, actor) in masks.frames.iter_mut().zip(&actors.frames) {
+                for (pixel, &actor_mask) in mask.iter_mut().zip(actor) {
+                    if actor_mask && !*pixel {
+                        auto_pixels += 1;
+                        *pixel = true;
+                    }
+                }
+            }
+            if auto_pixels > 0 {
+                eprintln!("dzog-gen: automatic temporal-residual actor mask excluded {auto_pixels} frame-pixels");
+            }
+        }
     }
     let out = work.join("observer_masks");
     std::fs::create_dir_all(&out).map_err(|error| error.to_string())?;

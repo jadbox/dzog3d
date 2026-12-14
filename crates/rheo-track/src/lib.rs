@@ -9,6 +9,7 @@
 //! This is a measurement instrument. It reports coverage and failures; it does
 //! not assume every residual is an actor.
 
+pub mod actor_residual;
 pub mod flow;
 pub mod holo;
 pub mod observer;
