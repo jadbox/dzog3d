@@ -225,11 +225,16 @@ floating-shard look.
   `floor>180 = 0.0777` speckle and doorway shards.
 - [ ] **Free-look & local walk gate.** Free-look $\pm 45^\circ$ and walk 10 m
   from the corridor through the doorway into the courtyard; zero tearing, zero
-  void, collision on the one per-cell ground support. **Measured:** the
-  observer+actor-masked bundle renders $\pm 45^\circ$ side views with black
-  voids at the far left/right edges, smeared/disconnected side walls and
-  jagged bottom corners (Rheo review). The 20-view, 0.63 s observed window
-  does not cover the side field; free-look is not passed.
+  void, collision on the one per-cell ground support. **Measured:**
+  - **Forward walk PASS (`out/1159_q2_corridor_walk.mp4`, 4.0 s, 720p AV1):**
+    7.6 m forward walk from the Q2 start pose through the doorway toward the
+    courtyard on `q2_stream.lvl` (`implicate` + `holon` 19,191 regions +
+    `RHEO_STREAM_STEP=-8`, `RHEO_NO_OBSERVED_DEPTH=1`). Rheo video review:
+    **motion smooth, HUD absent, enemy absent, tearing absent, void absent,
+    geometry breakdown absent** (mild blur in filled weapon region).
+  - **Free-look $\pm 45^\circ$ still open:** side views show black voids and
+    smeared outer walls because the 0.63 s observed window does not observe
+    the side field; inferred side completion is still needed.
 
 ### G2 — Continuous Appearance Field & Multi-Scale Depth ($\ell \to \ell - 1$)
 
