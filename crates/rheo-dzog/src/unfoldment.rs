@@ -1466,6 +1466,88 @@ pub fn unfold_brick(
     }
 
     let forms = build_forms(&complex, options);
+    // Regularize coplanar cells onto their merged global FormSpec planes (kills
+    // per-cell PCA normal jitter / staggered facets) and pack each region's
+    // continuous appearance field `[r, g, b, roughness]` into `distinction` so
+    // the GPU HolonComplex carries the video's true multi-material palette.
+    let cells: Vec<[i32; 3]> = complex.cells().copied().collect();
+    for cell in cells {
+        let Some(mut region) = complex.get(cell).copied() else {
+            continue;
+        };
+        let p_world = [
+            origin[0] + (cell[0] as f32 + 0.5) * options.cell,
+            origin[1] + (cell[1] as f32 + 0.5) * options.cell,
+            origin[2] + (cell[2] as f32 + 0.5) * options.cell,
+        ];
+        if let Some(primary) = region.planes().first().copied() {
+            let cn = primary.normal();
+            let mut best: Option<(f32, &FormSpec)> = None;
+            for form in &forms {
+                let fnm = form.normal;
+                let dot_n = cn[0] * fnm[0] + cn[1] * fnm[1] + cn[2] * fnm[2];
+                if dot_n.abs() < 0.88 {
+                    continue;
+                }
+                let rel = [
+                    p_world[0] - form.center[0],
+                    p_world[1] - form.center[1],
+                    p_world[2] - form.center[2],
+                ];
+                let dist = (rel[0] * fnm[0] + rel[1] * fnm[1] + rel[2] * fnm[2]).abs();
+                if dist > options.cell * 0.75 {
+                    continue;
+                }
+                let du = (rel[0] * form.tangent_u[0]
+                    + rel[1] * form.tangent_u[1]
+                    + rel[2] * form.tangent_u[2])
+                    .abs();
+                let dv = (rel[0] * form.tangent_v[0]
+                    + rel[1] * form.tangent_v[1]
+                    + rel[2] * form.tangent_v[2])
+                    .abs();
+                if du > form.half_extent[0] + options.cell || dv > form.half_extent[1] + options.cell {
+                    continue;
+                }
+                if best.is_none_or(|(d, _)| dist < d) {
+                    best = Some((dist, form));
+                }
+            }
+            if let Some((_, form)) = best {
+                let sign = if cn[0] * form.normal[0] + cn[1] * form.normal[1] + cn[2] * form.normal[2] >= 0.0 {
+                    1.0
+                } else {
+                    -1.0
+                };
+                let n = [
+                    form.normal[0] * sign,
+                    form.normal[1] * sign,
+                    form.normal[2] * sign,
+                ];
+                let local_c = [
+                    form.center[0] - origin[0],
+                    form.center[1] - origin[1],
+                    form.center[2] - origin[2],
+                ];
+                let d = -(n[0] * local_c[0] + n[1] * local_c[1] + n[2] * local_c[2]);
+                let mut snapped = primary;
+                snapped.plane = [n[0], n[1], n[2], d];
+                let mut planes: Vec<HolonPlane> = region.planes().to_vec();
+                planes[0] = snapped;
+                if let Ok(rebuilt) = HolonRegion::from_planes(&planes, region.material, region.provenance) {
+                    region = rebuilt;
+                }
+            }
+        }
+        let rgb = eval_appearance(&seed.materials, &seed.appearance, region.material as u16, p_world);
+        let rough = seed
+            .materials
+            .get(region.material as usize)
+            .map(|m| m.roughness)
+            .unwrap_or(0.8);
+        region.distinction = [rgb[0], rgb[1], rgb[2], rough];
+        let _ = complex.insert(cell, region);
+    }
     let contacts = complex.contacts();
     let blocked = contacts.iter().filter(|contact| contact.boundary).count();
     let inferred_regions = complex.len() as u32 - observed_regions;

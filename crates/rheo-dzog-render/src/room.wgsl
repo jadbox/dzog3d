@@ -3226,44 +3226,48 @@ fn trace_holon_complex(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
                         n = vec3<f32>(0.0, 1.0, 0.0);
                     }
                     let denom = dot(n, rd);
-                    var t_hit = t;
-                    if (abs(denom) > 1.0e-4) {
-                        // Local plane equation relative to complex origin `base`.
-                        let local_ro = ro - base;
-                        let t_plane = -(dot(n, local_ro) + plane.plane.w / nlen) / denom;
-                        let p_plane = ro + rd * t_plane;
-                        let margin = cell * 0.35;
-                        if (t_plane >= t_enter
-                            && t_plane <= t_exit
-                            && all(p_plane >= cell_lo - vec3<f32>(margin))
-                            && all(p_plane <= cell_hi + vec3<f32>(margin)))
-                        {
-                            t_hit = t_plane;
-                        }
+                    if (abs(denom) <= 1.0e-4) {
+                        t += step;
+                        continue;
                     }
-                    let p_hit = ro + rd * t_hit;
+                    // Local plane equation relative to complex origin `base`.
+                    let local_ro = ro - base;
+                    let t_plane = -(dot(n, local_ro) + plane.plane.w / nlen) / denom;
+                    let p_plane = ro + rd * t_plane;
+                    let margin = cell * 0.65;
+                    if (t_plane < t_enter
+                        || t_plane > t_exit
+                        || any(p_plane < cell_lo - vec3<f32>(margin))
+                        || any(p_plane > cell_hi + vec3<f32>(margin)))
+                    {
+                        t += step;
+                        continue;
+                    }
+                    let t_hit = t_plane;
+                    let p_hit = p_plane;
                     if (dot(n, rd) > 0.0) {
                         n = -n;
                     }
                     let ao = mix(0.65, 1.0, holon_wedge_ao(p_hit));
-                    // Continuous material-hash + world-space stone-tile / rib modulation.
-                    let m = f32(header.counts.y % 16u) / 16.0;
+                    // Read the region's true continuous appearance `[r, g, b, roughness]`
+                    // packed into `header.distinction` from the seed's observed materials
+                    // and fitted harmonic bands — no hardcoded single-texture gradient.
+                    let seed_rgb = header.distinction.rgb;
+                    let seed_rough = clamp(header.distinction.w, 0.25, 0.98);
                     let is_floor = abs(n.y) > 0.7;
                     let tile_u = fract(p_hit.x * 0.85);
                     let tile_v = fract(p_hit.z * 0.85);
-                    let grout = select(1.0, 0.72, is_floor && (tile_u < 0.04 || tile_v < 0.04));
-                    let rib = select(1.0 - 0.14 * sin(p_hit.y * 24.0), 1.0, is_floor);
-                    let grain = 1.0 + 0.06 * sin(p_hit.x * 17.0 + p_hit.z * 13.0) * cos(p_hit.y * 19.0 - p_hit.x * 11.0);
-                    let floor_col = mix(vec3<f32>(0.56, 0.44, 0.30), vec3<f32>(0.68, 0.54, 0.36), m);
-                    let wall_col = mix(vec3<f32>(0.24, 0.21, 0.18), vec3<f32>(0.42, 0.36, 0.30), m);
-                    let base_albedo = select(wall_col, floor_col, is_floor) * grout * rib * grain;
+                    let grout = select(1.0, 0.82, is_floor && (tile_u < 0.035 || tile_v < 0.035));
+                    let grain = 1.0 + 0.04 * sin(p_hit.x * 23.0 + p_hit.z * 19.0) * cos(p_hit.y * 21.0 - p_hit.x * 17.0);
+                    let base_albedo = clamp(seed_rgb * grout * grain, vec3<f32>(0.02), vec3<f32>(1.0));
                     hit.valid = true;
                     hit.t = t_hit;
                     hit.p = p_hit;
                     hit.n = n;
                     hit.color = base_albedo * ao;
-                    hit.roughness = 0.82;
-                    hit.kind = 0u;
+                    hit.roughness = seed_rough;
+                    hit.kind = 9u;
+                    hit.synth = 4096u;
                     return hit;
                 }
             }
