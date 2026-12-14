@@ -8399,7 +8399,11 @@ pub fn witness_slots(
             view.position[1] - camera[1],
             view.position[2] - camera[2],
         ];
-        ranked.push((d[0] * d[0] + d[1] * d[1] + d[2] * d[2], index, layer));
+        // Only resident layers may be slotted: the upload caps at
+        // WITNESS_LAYERS, so a view beyond the cap has no texture to sample.
+        if layer < rheo_dzog_render::room::WITNESS_LAYERS as usize {
+            ranked.push((d[0] * d[0] + d[1] * d[1] + d[2] * d[2], index, layer));
+        }
         layer += 1;
     }
     ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
