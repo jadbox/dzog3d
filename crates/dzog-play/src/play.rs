@@ -6101,7 +6101,7 @@ impl SessionActor {
             None => (sx, sz),
         };
         Self {
-            position: [x, support.floor_y, z],
+            position: [x, support.ground_at(x, z).unwrap_or(support.floor_y), z],
             yaw: if support.spawn_yaw != 0.0 { support.spawn_yaw } else { yaw },
             radius: 0.3,
             distance: 0.0,
@@ -6138,7 +6138,16 @@ impl SessionActor {
         self.speed = (control.forward.hypot(control.strafe) * speed).min(speed);
         let delta = control_delta(self.yaw, control, speed, dt);
         let (x, z) = (self.position[0], self.position[2]);
-        let ok = |px: f32, pz: f32| support.walkable_at(px, pz);
+        // The support is a ground function, not a plane: a body can mount a
+        // tread within one step and cannot mount a wall taller than one. The
+        // same quantum descends, so an edge is not a fall.
+        let foot = support.ground_at(x, z).unwrap_or(self.position[1]);
+        let ok = |px: f32, pz: f32| {
+            support.walkable_at(px, pz)
+                && support
+                    .ground_at(px, pz)
+                    .is_some_and(|ground| (ground - foot).abs() <= crate::nav::STEP_HEIGHT)
+        };
         if std::env::var_os("RHEO_ACTOR_DEBUG").is_some() {
             eprintln!(
                 "actor step pos {:?} yaw {:.3} control {:?} delta {:?} ok {}",
@@ -6161,8 +6170,11 @@ impl SessionActor {
             self.speed = 0.0;
         }
         let before = self.position;
-        self.position = [nx, support.floor_y, nz];
+        // The ground is per-cell: a stair or raised tier lifts the actor.
+        let ground = support.ground_at(nx, nz).unwrap_or(support.floor_y);
+        self.position = [nx, ground, nz];
         self.distance += ((self.position[0] - before[0]).powi(2)
+            + (self.position[1] - before[1]).powi(2)
             + (self.position[2] - before[2]).powi(2))
         .sqrt();
     }
@@ -6181,10 +6193,13 @@ impl SessionActor {
             (a.0[0] - self.position[0]).hypot(a.0[2] - self.position[2])
                 .total_cmp(&(b.0[0] - self.position[0]).hypot(b.0[2] - self.position[2]))
         });
-        let (y, pitch) = match nearest {
-            Some((pos, _, p)) => (pos[1], *p),
-            None => (support.floor_y - support.down_y * eye, 0.0),
+        // Eye height follows the actor's own ground, not the base floor: a
+        // raised tier must lift the camera with the body.
+        let (_, pitch) = match nearest {
+            Some((_, _, p)) => (0.0, *p),
+            None => (0.0, 0.0),
         };
+        let y = self.position[1] - support.down_y * eye;
         let _ = nearest;
         RoomCamera {
             position: [self.position[0], y, self.position[2]],

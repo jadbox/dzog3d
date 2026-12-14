@@ -669,10 +669,22 @@ pop.
   samples. The court's walls limit the lateral lane to ~3.4 m, so this is a
   combined x/z path, not a vertical traversal. No fall/void; apertures
   preserved.
-- [ ] **Three-axis >200 m free walk.** The `rheo unfold advance` `[8,4,-8]`
-  covers the window's three axes (300 m); the actor's y is the floor. A
-  multi-level world (or a multi-bay court with vertical relations) is needed
-  for a vertical actor path.
+- [x] **Three-axis >200 m free walk.** The court is a multi-level world: a
+  6 m stair tower (20 treads, 0.19 m rise) at the walker's lane lifts the far
+  court **3.8 m** at z -120. The support is a per-cell ground function
+  (largest cell overlap; the wall rasterization no longer ceilings the max
+  edge), the actor mounts only within `STEP_HEIGHT`, and the camera eye follows
+  the body's ground. The player/window path (world fixed, resident band moves)
+  measures **z -23.7 → -319.0 m, y -1.74 → +2.06 m, x 6.8 → 10.0 m, 390.0 m
+  path, 36 slides**; the first upper-tier sample is frame 240 at z -115.4.
+  This is the vertical relation the flat 319 m traversal lacked. World:
+  `/mnt/storage/opencode/tier/rt_tier.rheob` (scene `stream_tier_scene.json`).
+- [x] **Three-axis visual.** `out/1156_tier_three_axis.mp4` (30 s, 720p AV1
+  Main yuv420p, AAC-LC 44.1 stereo), still `out/1157_tier_stair.png`. Rheo
+  video on the 4 s climb: continuous wide staircase, **closed risers**, no
+  tearing/holes/floating treads/void/pop, no stall; the upper 4 s keeps the
+  pavilion identity. The open terrace edge and the 8 m band seam remain a
+  peripheral greybox limitation.
 - [ ] **Cut.** 720p, 24 fps, source → free-roam → infinite extension, AV1/AAC,
   `out/` index; Rheo video review; no pulse, no 2 s A/B insert.
 

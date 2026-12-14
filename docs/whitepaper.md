@@ -716,6 +716,26 @@ slight jitter at one slide. The Holon pack is support-only when its dims exceed
 the 192-cell render window; the authored court floor is the walk authority. The
 planner numeric gate (240 m / 570 m / 120 apertures) remains certified.
 
+**The vertical relation (2026-12-14).** The one walk support is a per-cell
+ground function, not a plane: a cell is occupied by the horizontal panel with
+the largest overlap in that cell (a stair tread beats the floor it was cut
+from; a tabletop does not beat the larger floor under it), and ties resolve to
+the surface closest to the support datum, then the lower one. Walls rasterize
+by cell-interval overlap (`floor(min)..ceil(max)-1`), never by ceiling the max
+edge — the extra cell used to consume the body erosion and close a 3 m stair
+corridor. The body mounts a rise only within `STEP_HEIGHT`; the eye is computed
+from the body's own ground, so a raised tier lifts the camera with it. The tier
+is content, not an engine branch: a 6 m stair tower (20 treads, 0.19 m rise) at
+the walker's lane lifts the far court 3.8 m at z -120 while the support stays
+fixed and only the resident band moves. Measured on the player/window path:
+**z -23.7 → -319.0 m, y -1.74 → +2.06 m, x 6.8 → 10.0 m, 390.0 m path, 36
+slides**; the first upper-tier sample is frame 240 at z -115.4. The flat-court 319 m
+traversal is the same band path; this is its vertical relation. The 720p clip
+`out/1156_tier_three_axis.mp4` and Rheo's 4 s stair/upper reviews confirm a
+continuous climb with closed risers and no tearing, holes or stair-top pop;
+the open terrace edge is the court's content, and the 8 m resident-band seam
+remains peripheral.
+
 **Measured baseline.** The observed-depth primary pass is **3.24 / 6.21**
 (mean/max) against **5.26 / 16.58** for the legacy reprojector; the 96-view
 journey stays photoreal under a ±0.35 m off-pose sway (MAE **1.68**). The

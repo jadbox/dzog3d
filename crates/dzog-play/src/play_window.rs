@@ -467,8 +467,15 @@ fn cull_scene(scene: &RoomScene, center_z: f32, ahead: f32, behind: f32) -> Room
 /// court entry so the actor exercises x and z together, not one corridor.
 fn autowalk_goal(actor: [f32; 3], spawn_x: f32, step: f32, frame_index: u32) -> [f32; 3] {
     let x = if std::env::var_os("RHEOPLAY_AUTOWALK_ZIGZAG").is_some() {
-        let lane = if (frame_index / 120) % 2 == 0 { 2.5 } else { -2.5 };
-        spawn_x + lane
+        // The lane half-width is a walk parameter: a court with a stair tower
+        // must place both lanes on treads, not on the eroded wall margin.
+        let lane = std::env::var("RHEOPLAY_AUTOWALK_LANE")
+            .ok()
+            .and_then(|value| value.parse::<f32>().ok())
+            .unwrap_or(2.5)
+            .abs();
+        let side = if (frame_index / 120) % 2 == 0 { lane } else { -lane };
+        spawn_x + side
     } else {
         actor[0]
     };
@@ -546,7 +553,7 @@ fn scene_support(
     let (min_z, max_z) = (scene.room_min[2], scene.room_max[2]);
     let spawn_x = 0.5 * (min_x + max_x);
     let spawn_z = max_z - 1.0;
-    let floor_y = crate::play::ground_plane_y(scene).unwrap_or(scene.room_min[1]);
+    let floor_y = crate::play::scene_floor_at(scene, spawn_x, spawn_z);
     let width = (((max_x - min_x) / cell).ceil() as usize + 1).max(2);
     let height = (((max_z - min_z) / cell).ceil() as usize + 1).max(2);
     let mut support = crate::nav::FieldSupport {
@@ -555,7 +562,7 @@ fn scene_support(
         cell,
         width,
         height,
-        ground: vec![Some(floor_y); width * height],
+        ground: vec![None; width * height],
         walkable: vec![false; width * height],
         blocked: vec![false; width * height],
         floor_y,
@@ -564,14 +571,72 @@ fn scene_support(
         spawn_yaw: std::f32::consts::PI,
         capture: Vec::new(),
     };
+    // Per-cell ground: the horizontal panel with the largest overlap in the
+    // cell occupies it. The panel's own area is not the cell's area: a small
+    // stair tread must beat the large floor it was cut into, and a tabletop
+    // must not beat the larger floor under it. Ties go to the surface closest
+    // to the court datum, then the lower one, so a finish over a slab is the
+    // datum and equal treads rise one step at a time.
+    let mut best_overlap = vec![0.0f32; width * height];
+    for panel in &scene.panels {
+        if panel.max[1] - panel.min[1] > 0.12 {
+            continue;
+        }
+        if panel.material.pattern == 5 {
+            continue;
+        }
+        let (x0, x1) = (panel.min[0], panel.max[0]);
+        let (z0, z1) = (panel.min[2], panel.max[2]);
+        if x1 <= x0 || z1 <= z0 || !panel.max[1].is_finite() {
+            continue;
+        }
+        let top = panel.max[1];
+        let reach = (top - floor_y).abs();
+        let ix0 = ((x0 - min_x) / cell).floor().max(0.0) as usize;
+        let ix1 = (((x1 - min_x) / cell).ceil() as usize).min(width - 1);
+        let iz0 = ((z0 - min_z) / cell).floor().max(0.0) as usize;
+        let iz1 = (((z1 - min_z) / cell).ceil() as usize).min(height - 1);
+        for iz in iz0..=iz1 {
+            let cz0 = min_z + iz as f32 * cell;
+            let cz1 = cz0 + cell;
+            let dz = (z1.min(cz1) - z0.max(cz0)).max(0.0);
+            for ix in ix0..=ix1 {
+                let cx0 = min_x + ix as f32 * cell;
+                let cx1 = cx0 + cell;
+                let dx = (x1.min(cx1) - x0.max(cx0)).max(0.0);
+                let overlap = dx * dz;
+                if overlap <= 0.0 {
+                    continue;
+                }
+                let index = iz * width + ix;
+                let incumbent = support.ground[index];
+                let replace = overlap > best_overlap[index] + 1.0e-6
+                    || ((overlap - best_overlap[index]).abs() <= 1.0e-6
+                        && incumbent.is_none_or(|ground| {
+                            let ground_reach = (ground - floor_y).abs();
+                            reach < ground_reach - 1.0e-6
+                                || ((reach - ground_reach).abs() <= 1.0e-6 && top < ground)
+                        }));
+                if replace {
+                    support.ground[index] = Some(top);
+                    best_overlap[index] = overlap;
+                }
+            }
+        }
+    }
     let block = |support: &mut crate::nav::FieldSupport, x0: f32, x1: f32, z0: f32, z1: f32| {
-        let ix0 = ((x0 - support.min_x) / cell).floor().max(0.0) as usize;
-        let ix1 = (((x1 - support.min_x) / cell).ceil() as usize).min(support.width - 1);
-        let iz0 = ((z0 - support.min_z) / cell).floor().max(0.0) as usize;
-        let iz1 = (((z1 - support.min_z) / cell).ceil() as usize).min(support.height - 1);
+        // Cells whose interval overlaps [x0,x1] x [z0,z1]. `ceil` alone includes
+        // the cell after the max edge; a body then loses a second cell to the
+        // walkable erosion and a 3 m stair corridor closes.
+        let ix0 = (((x0 - support.min_x) / cell).floor() as i64).max(0);
+        let ix1 = ((((x1 - support.min_x) / cell).ceil() as i64) - 1)
+            .min(support.width as i64 - 1);
+        let iz0 = (((z0 - support.min_z) / cell).floor() as i64).max(0);
+        let iz1 = ((((z1 - support.min_z) / cell).ceil() as i64) - 1)
+            .min(support.height as i64 - 1);
         for iz in iz0..=iz1 {
             for ix in ix0..=ix1 {
-                let index = iz * support.width + ix;
+                let index = iz as usize * support.width + ix as usize;
                 support.ground[index] = None;
                 support.blocked[index] = true;
             }
@@ -611,6 +676,8 @@ fn scene_support(
         );
     }
     support.recompute_walkable();
+    let spawn_ground = support.ground_at(spawn_x, spawn_z).unwrap_or(floor_y);
+    support.spawn = [spawn_x, spawn_ground, spawn_z];
     support
 }
 
@@ -965,6 +1032,7 @@ impl WindowState {
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(0.8f32);
+        let observed = crate::play::load_observed_field(&options.bundle);
         let support = if std::env::var_os("RHEO_SCENE_SUPPORT").is_some() {
             let source = world_scene.as_ref().unwrap_or(authored);
             let support = scene_support(source, walk_cell, 0.35);
@@ -994,6 +1062,19 @@ impl WindowState {
                 (support, eye)
             },
         );
+        // The footage's own entry is the world's entry: when the bundle has
+        // an observed traversal, the body starts at its first view's support,
+        // not at the room's geometric corner.
+        let support = support.map(|(mut support, eye)| {
+            if let Some(first) = observed.views.first()
+                && let Some((x, z)) =
+                    support.nearest_walkable(first.position[0], first.position[2])
+            {
+                let ground = support.ground_at(x, z).unwrap_or(support.floor_y);
+                support.spawn = [x, ground, z];
+            }
+            (support, eye)
+        });
         let actor_init = if options.session {
             match support.as_ref() {
                 Some((field_support, _)) => Some(SessionActor::spawn_on_support(
@@ -1019,7 +1100,6 @@ impl WindowState {
             path.truncate((path.len() + 1) / 2);
             initial_stream_path = path;
         }
-        let observed = crate::play::load_observed_field(&options.bundle);
         // Witness-warp appearance on the mesh carrier (see play.rs).
         if has_mesh && std::env::var_os("RHEO_NO_WITNESS_WARP").is_none() {
             crate::play::upload_witness_views(&mut renderer, &queue, &observed.views);
@@ -1598,9 +1678,10 @@ impl WindowState {
             let (actor_debug, support_debug) = match (self.actor.as_ref(), self.support.as_ref()) {
                 (Some(actor), Some((support, _))) => (
                     format!(
-                        "actor {:?} yaw {:.2} current {} goal {} path {} wp {} target {:?}",
+                        "actor {:?} yaw {:.2} dist {:.1} current {} goal {} path {} wp {} target {:?}",
                         actor.position,
                         actor.yaw,
+                        actor.distance,
                         support.walkable_at(actor.position[0], actor.position[2]),
                         support.walkable_at(actor.position[0], actor.position[2] - 0.5),
                         self.stream_path.len(),
@@ -2249,7 +2330,9 @@ impl WindowState {
                     occlusion_query_set: None,
                     multiview_mask: None,
                 });
-                self.overlay.draw(&mut pass);
+                if std::env::var_os("RHEO_NO_OVERLAY").is_none() {
+                    self.overlay.draw(&mut pass);
+                }
             }
             self.queue.submit(Some(encoder.finish()));
         }

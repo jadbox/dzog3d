@@ -976,6 +976,16 @@ impl FieldSupport {
         }
     }
 
+    /// Ground height of the cell under a world point, if any.
+    pub fn ground_at(&self, x: f32, z: f32) -> Option<f32> {
+        let ix = ((x - self.min_x) / self.cell).floor();
+        let iz = ((z - self.min_z) / self.cell).floor();
+        if ix < 0.0 || iz < 0.0 || ix >= self.width as f32 || iz >= self.height as f32 {
+            return None;
+        }
+        self.ground[iz as usize * self.width + ix as usize]
+    }
+
     pub fn walkable_at(&self, x: f32, z: f32) -> bool {
         let ix = ((x - self.min_x) / self.cell).floor();
         let iz = ((z - self.min_z) / self.cell).floor();
