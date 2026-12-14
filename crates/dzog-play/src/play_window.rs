@@ -481,12 +481,13 @@ fn glass_debug(label: &str, scene: &RoomScene) {
             .map(|material| material.transmission)
             .fold(0.0f32, f32::max);
         eprintln!(
-            "glass debug {label}: tris {} glass {} water {} medium slots {} max transmission {:.2}",
+            "glass debug {label}: tris {} glass {} water {} medium slots {} max transmission {:.2} caustic charts {}",
             observed.triangles.len(),
             glass,
             water,
             medium,
-            max
+            max,
+            observed.caustic.len()
         );
     } else {
         eprintln!("glass debug {label}: no observed geometry");
