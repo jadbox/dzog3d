@@ -1148,6 +1148,17 @@ pub struct HoldoutAudit {
     /// Held-out cells the seed views could see (inside their observed envelope).
     pub envelope_cells: usize,
     pub covered_envelope_cells: usize,
+    /// High-curvature held-out samples: scale-0 atom within 1.5 cells and its
+    /// plane error. A uniform (flat-heat) seed can cover the envelope yet put
+    /// its fine atoms on flat ground instead of the edges.
+    pub detail_samples: usize,
+    pub detail_covered: usize,
+    pub detail_plane_error: f64,
+    /// Observed surface-normal agreement of the nearest fine atom on the
+    /// high-curvature samples, `|n_atom . n_observed|`.
+    pub detail_normal_sum: f64,
+    pub detail_normal_agree: usize,
+    pub detail_normal_count: usize,
 }
 
 impl HoldoutAudit {
@@ -1170,6 +1181,40 @@ impl HoldoutAudit {
         }
     }
 
+    /// Scale-0 coverage of the high-curvature held-out samples.
+    pub fn detail_coverage(&self) -> f32 {
+        if self.detail_samples == 0 {
+            0.0
+        } else {
+            self.detail_covered as f32 / self.detail_samples as f32
+        }
+    }
+
+    /// Mean plane distance of the nearest scale-0 atom on those samples.
+    pub fn detail_plane_rms(&self) -> f32 {
+        if self.detail_covered == 0 {
+            0.0
+        } else {
+            (self.detail_plane_error / self.detail_covered as f64) as f32
+        }
+    }
+
+    pub fn detail_normal_mean(&self) -> f32 {
+        if self.detail_normal_count == 0 {
+            0.0
+        } else {
+            (self.detail_normal_sum / self.detail_normal_count as f64) as f32
+        }
+    }
+
+    pub fn detail_normal_agreement(&self) -> f32 {
+        if self.detail_normal_count == 0 {
+            0.0
+        } else {
+            self.detail_normal_agree as f32 / self.detail_normal_count as f32
+        }
+    }
+
     pub fn sign_agreement(&self) -> f32 {
         if self.covered_samples == 0 {
             0.0
@@ -1177,6 +1222,53 @@ impl HoldoutAudit {
             self.sign_agree as f32 / self.covered_samples as f32
         }
     }
+}
+
+/// World-space observed normal of one held-out depth sample from its forward
+/// neighbours. A missing or non-finite neighbour yields `None`; the gate
+/// skips it rather than inventing a normal.
+fn observed_normal(
+    view: &ObservedView,
+    depth: &[f32],
+    x: u32,
+    y: u32,
+    forward: [f32; 3],
+) -> Option<[f32; 3]> {
+    let width = view.width as usize;
+    let height = view.height as usize;
+    if x as usize + 1 >= width || y as usize + 1 >= height {
+        return None;
+    }
+    let point = |x: u32, y: u32| -> Option<[f32; 3]> {
+        let distance = depth[y as usize * width + x as usize];
+        if !distance.is_finite() || distance <= 0.0 {
+            return None;
+        }
+        let ray = camera_ray(view, x, y);
+        let denominator =
+            (ray[0] * forward[0] + ray[1] * forward[1] + ray[2] * forward[2]).max(1.0e-4);
+        let t = distance / denominator;
+        Some([
+            view.position[0] + ray[0] * t,
+            view.position[1] + ray[1] * t,
+            view.position[2] + ray[2] * t,
+        ])
+    };
+    let p = point(x, y)?;
+    let px = point(x + 1, y)?;
+    let py = point(x, y + 1)?;
+    let e1 = [px[0] - p[0], px[1] - p[1], px[2] - p[2]];
+    let e2 = [py[0] - p[0], py[1] - p[1], py[2] - p[2]];
+    let n = [
+        e1[1] * e2[2] - e1[2] * e2[1],
+        e1[2] * e2[0] - e1[0] * e2[2],
+        e1[0] * e2[1] - e1[1] * e2[0],
+    ];
+    let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+    if len <= 1.0e-9 {
+        return None;
+    }
+    Some([n[0] / len, n[1] / len, n[2] / len])
 }
 
 pub fn audit_holdout(
@@ -1211,6 +1303,7 @@ pub fn audit_sections(
     // Bucket at the coarsest cell so a held-out point checks only 27 buckets.
     let bucket = cell * (1u32 << (seed.levels.saturating_sub(1)) as u32) as f32;
     let mut atoms: BTreeMap<[i32; 3], Vec<&SeedAtom>> = BTreeMap::new();
+    let mut fine: BTreeMap<[i32; 3], &SeedAtom> = BTreeMap::new();
     for atom in &seed.atoms {
         let key = [
             (atom.position[0] / bucket).floor() as i32,
@@ -1218,6 +1311,14 @@ pub fn audit_sections(
             (atom.position[2] / bucket).floor() as i32,
         ];
         atoms.entry(key).or_default().push(atom);
+        if atom.scale == 0 {
+            let cell_key = [
+                (atom.position[0] / cell).floor() as i32,
+                (atom.position[1] / cell).floor() as i32,
+                (atom.position[2] / cell).floor() as i32,
+            ];
+            fine.entry(cell_key).or_insert(atom);
+        }
     }
     // The seed phase is the other phase of the split; its depth frames define
     // the observed envelope the holdout may legitimately expect covered.
@@ -1291,6 +1392,9 @@ pub fn audit_sections(
         let mut sorted = combined.clone();
         sorted.sort_unstable_by(f32::total_cmp);
         let threshold = percentile(&sorted, options.quantile);
+        let mut geometry_sorted = geometry.clone();
+        geometry_sorted.sort_unstable_by(f32::total_cmp);
+        let detail_threshold = percentile(&geometry_sorted, 0.90);
         let (forward, _, _) = crate::evidence::camera_basis(view);
         for y in (0..height).step_by(options.stride) {
             for x in (0..width).step_by(options.stride) {
@@ -1366,6 +1470,50 @@ pub fn audit_sections(
                 cells.entry(key).or_insert(covered);
                 if sees(point) {
                     envelope.entry(key).or_insert(covered);
+                }
+                if geometry[index] >= detail_threshold {
+                    report.detail_samples += 1;
+                    let mut nearest: Option<(f32, &SeedAtom)> = None;
+                    for dz in -1..=1 {
+                        for dy in -1..=1 {
+                            for dx in -1..=1 {
+                                let Some(candidate) =
+                                    fine.get(&[key[0] + dx, key[1] + dy, key[2] + dz])
+                                else {
+                                    continue;
+                                };
+                                let distance = ((candidate.position[0] - point[0]).powi(2)
+                                    + (candidate.position[1] - point[1]).powi(2)
+                                    + (candidate.position[2] - point[2]).powi(2))
+                                .sqrt();
+                                if distance <= cell * 1.0
+                                    && nearest.is_none_or(|(best, _)| distance < best)
+                                {
+                                    nearest = Some((distance, candidate));
+                                }
+                            }
+                        }
+                    }
+                    if let Some((_, atom)) = nearest {
+                        report.detail_covered += 1;
+                        let n = atom.plane.normal;
+                        report.detail_plane_error += (n[0] * point[0]
+                            + n[1] * point[1]
+                            + n[2] * point[2]
+                            + atom.plane.offset)
+                            .abs() as f64;
+                        if let Some(observed) = observed_normal(view, &depth, x as u32, y as u32, forward) {
+                            let agreement = (n[0] * observed[0]
+                                + n[1] * observed[1]
+                                + n[2] * observed[2])
+                                .abs();
+                            report.detail_normal_sum += agreement as f64;
+                            report.detail_normal_count += 1;
+                            if agreement >= 0.8 {
+                                report.detail_normal_agree += 1;
+                            }
+                        }
+                    }
                 }
                 if let Some(atom) = atom {
                     report.covered_samples += 1;

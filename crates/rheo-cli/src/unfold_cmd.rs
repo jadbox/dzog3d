@@ -26,8 +26,55 @@ pub fn run(args: &[String]) -> Result<(), String> {
             stitch(seed, holn, scene_path, rest)
         }
         [verb, seed, prefix, rest @ ..] if verb == "advance" => advance(seed, prefix, rest),
-        _ => Err("usage: rheo unfold <brick|mesh|scene|stitch> ... (see tasks.md)".into()),
+        [verb, base, control] if verb == "compare" => compare(base, control),
+        _ => Err("usage: rheo unfold <brick|mesh|scene|stitch|advance|compare> ... (see tasks.md)".into()),
     }
+}
+
+
+/// Negative-control gate on the inferred extension. The baseline brick and a
+/// control brick (e.g. shuffled motors) must keep the same inferred region
+/// count within 10% and the same form count within 5%; a scrambled motor
+/// relation fragments the extension and fails. The observed regions are the
+/// pinned control: a control that changes them has broken pinning, not motors.
+fn compare(base: &str, control: &str) -> Result<(), String> {
+    let read = |path: &str| -> Result<serde_json::Value, String> {
+        let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
+        serde_json::from_str(&text).map_err(|error| error.to_string())
+    };
+    let stats = |value: &serde_json::Value| -> Result<(u64, u64, u64), String> {
+        let get = |name: &str| -> Result<u64, String> {
+            value["stats"][name]
+                .as_u64()
+                .ok_or_else(|| format!("missing stats.{name}"))
+        };
+        Ok((get("inferred_regions")?, get("forms")?, get("observed_regions")?))
+    };
+    let (base_inferred, base_forms, base_observed) = stats(&read(base)?)?;
+    let (control_inferred, control_forms, control_observed) = stats(&read(control)?)?;
+    let inferred_delta = control_inferred as f32 / base_inferred.max(1) as f32 - 1.0;
+    let form_delta = control_forms as f32 / base_forms.max(1) as f32 - 1.0;
+    let pinning = base_observed == control_observed;
+    let inferred_pass = inferred_delta <= 0.10;
+    let forms_pass = form_delta >= -0.05;
+    println!(
+        "compare {base} vs {control}: inferred {base_inferred} -> {control_inferred} ({:+.1}%), forms {base_forms} -> {control_forms} ({:+.1}%), observed {}",
+        inferred_delta * 100.0,
+        form_delta * 100.0,
+        if pinning { "equal" } else { "CHANGED" }
+    );
+    println!(
+        "motor gate: inferred <= +10% {}, forms >= -5% {}, pinning {} => {}",
+        if inferred_pass { "PASS" } else { "FAIL" },
+        if forms_pass { "PASS" } else { "FAIL" },
+        if pinning { "PASS" } else { "FAIL" },
+        if pinning && inferred_pass && forms_pass {
+            "PASS"
+        } else {
+            "FAIL"
+        }
+    );
+    Ok(())
 }
 
 fn brick(seed: &str, x: &str, y: &str, z: &str, rest: &[String]) -> Result<(), String> {

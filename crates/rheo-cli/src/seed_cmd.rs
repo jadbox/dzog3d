@@ -12,8 +12,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
         [verb, bundle, out, rest @ ..] if verb == "enfold" => enfold(bundle, out, rest),
         [verb, path, rest @ ..] if verb == "inspect" => inspect(path, rest),
         [verb, bundle, seed, rest @ ..] if verb == "audit" => audit(bundle, seed, rest),
+        [verb, seed, out] if verb == "shuffle" => shuffle(seed, out),
         _ => Err(
-            "usage: rheo seed <enfold <bundle> <out.seed> [options] | inspect <seed> [--json] | audit <bundle> <seed> [options]>"
+            "usage: rheo seed <enfold <bundle> <out.seed> [options] | inspect <seed> [--json] | audit <bundle> <seed> [options] | shuffle <seed> <out.seed>>"
                 .into(),
         ),
     }
@@ -60,6 +61,7 @@ fn audit(bundle: &str, seed: &str, rest: &[String]) -> Result<(), String> {
     let mut options = EnfoldOptions::default();
     let mut view_mod = 2usize;
     let mut view_phase = 1usize;
+    let mut control: Option<String> = None;
     let mut index = 0;
     while index < rest.len() {
         let value = rest
@@ -71,6 +73,7 @@ fn audit(bundle: &str, seed: &str, rest: &[String]) -> Result<(), String> {
             "--voxel" => options.voxel = parse(value, "--voxel")?,
             "--view-mod" => view_mod = parse(value, "--view-mod")?,
             "--view-phase" => view_phase = parse(value, "--view-phase")?,
+            "--control" => control = Some(value.clone()),
             other => return Err(format!("unknown audit option {other}")),
         }
         index += 2;
@@ -104,6 +107,70 @@ fn audit(bundle: &str, seed: &str, rest: &[String]) -> Result<(), String> {
         if sign >= 0.95 { "PASS" } else { "FAIL" }
     );
     println!("plane rms {:.4} m", report.plane_rms);
+    println!(
+        "detail: {} samples, coverage {:.4} ({}), plane rms {:.4} m, normal mean {:.4} agree {:.4} ({}/{})",
+        report.detail_samples,
+        report.detail_coverage(),
+        report.detail_covered,
+        report.detail_plane_rms(),
+        report.detail_normal_mean(),
+        report.detail_normal_agreement(),
+        report.detail_normal_agree,
+        report.detail_normal_count
+    );
+    if let Some(control_path) = control {
+        let control_bytes = std::fs::read(&control_path).map_err(|error| error.to_string())?;
+        let control_seed = ImplicateSeed::decode(&control_bytes)?;
+        let control_report =
+            audit_holdout(&bundle_bytes, &control_seed, &options, view_mod, view_phase)?;
+        let coverage_delta = report.detail_coverage() - control_report.detail_coverage();
+        let plane_gain = control_report.detail_plane_rms() - report.detail_plane_rms();
+        // Differential structural gate: heat-selected sampling must beat the
+        // matched-budget flat-heat control on high-curvature held-out cells.
+        let coverage_pass = coverage_delta >= 0.015;
+        let plane_pass = plane_gain >= 0.002;
+        println!(
+            "structural gate vs {control_path}: detail coverage {coverage_delta:+.4} (>= 0.015) {}; plane gain {plane_gain:+.4} m (>= 0.002) {} => {}",
+            if coverage_pass { "PASS" } else { "FAIL" },
+            if plane_pass { "PASS" } else { "FAIL" },
+            if coverage_pass && plane_pass { "PASS" } else { "FAIL" }
+        );
+    }
+    Ok(())
+}
+
+/// Scramble the motor relation while keeping each scale's histogram: rotate
+/// translations and rotors within a scale. The atoms are untouched, so the
+/// seed-level detail gate stays identical; this is the unfoldment control.
+fn shuffle(seed_path: &str, out: &str) -> Result<(), String> {
+    let bytes = std::fs::read(seed_path).map_err(|error| error.to_string())?;
+    let mut seed = ImplicateSeed::decode(&bytes)?;
+    let mut by_scale: std::collections::BTreeMap<u8, Vec<usize>> =
+        std::collections::BTreeMap::new();
+    for (index, motor) in seed.motors.iter().enumerate() {
+        by_scale.entry(motor.scale).or_default().push(index);
+    }
+    for indices in by_scale.values() {
+        if indices.len() < 2 {
+            continue;
+        }
+        let first_translation = seed.motors[indices[0]].translation;
+        let first_rotor = seed.motors[indices[0]].rotor;
+        for window in indices.windows(2) {
+            seed.motors[window[0]].translation = seed.motors[window[1]].translation;
+            seed.motors[window[0]].rotor = seed.motors[window[1]].rotor;
+        }
+        let last = *indices.last().unwrap();
+        seed.motors[last].translation = first_translation;
+        seed.motors[last].rotor = first_rotor;
+    }
+    let encoded = seed.encode()?;
+    std::fs::write(Path::new(out), &encoded).map_err(|error| error.to_string())?;
+    println!(
+        "shuffled {} motors by scale; wrote {out} ({} bytes)",
+        seed.motors.len(),
+        encoded.len()
+    );
     Ok(())
 }
 

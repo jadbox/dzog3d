@@ -445,13 +445,24 @@ observed contact structure, contains no depthmap payload, and is deterministic.
   mode translation `[-1.96, 1.01, -0.99]` turn 0.08 rad, weight 7,001. Scale 3
   top mode `[-3.91, -1.99, -1.89]` turn 0.49 rad, weight 16,412 — the court
   diagonal, not the 2.55 m bay pitch.
-- [ ] **Negative controls — partial, one gate blind spot.** Single scale
-  (`levels=1`, 20,427 atoms) **degrades**: envelope coverage **0.9469 FAIL**,
-  0 motors. Flat heat at the matched 23,890-atom budget **does not degrade**:
-  envelope **0.9972**, contact-sign 1.0000, plane RMS 0.0895 m. The holdout
-  measures coverage/orientation, not structural detail; a matched-budget
-  high-curvature plane test or an inferred-extension test is needed to make
-  flat heat fail. Shuffled motors untested. Recorded, not a pass.
+- [x] **Negative controls pass the structural gates.**
+  - **Flat heat** (matched 23,890 atoms) still passes envelope coverage
+    (0.9972), but fails the **high-curvature detail gate**: baseline
+    `0.8826 / 0.0778 m` vs flat `0.8619 / 0.0805 m`; differential
+    `+0.0207 coverage / +0.0027 m plane gain` PASS for the real seed, and the
+    flat seed under test vs the baseline control is `-0.0207 / -0.0027` FAIL.
+    CLI: `rheo seed audit <bundle> <seed> --view-mod 2 --view-phase 1
+    --control <flat.seed>`.
+  - **Single scale** (`levels=1`, 20,427 atoms) fails envelope coverage:
+    **0.9469 FAIL**, 0 motors.
+  - **Shuffled motors** (192 motors rotated within each scale) leave the atoms
+    and the detail gate identical, but fail the **inferred-extension gate**:
+    brick [0,0,-1] baseline **374 inferred / 225 forms** vs shuffled
+    **436 / 211**, observed regions equal. **+16.6% inferred, -6.2% forms**
+    (thresholds +10% / -5%) => **FAIL**. CLI: `rheo seed shuffle`,
+    `rheo unfold compare`.
+  The atom gate is motor-blind by construction; the motor control is the
+  separate unfoldment gate.
 
 ### M2 — Contact-matrix unfoldment
 

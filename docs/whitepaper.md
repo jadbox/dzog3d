@@ -604,11 +604,17 @@ views' observed envelope is **0.9964** (13,732/13,781) PASS, and contact-sign
 agreement is **1.0000** (347,891/347,891) PASS, plane RMS **0.0895 m**. The 10%
 raw gap is disocclusion, not a seed miss: those cells are seen only by the
 holdout. The even-view seed is **1.9 MB**; the full 16-view seed is **5.90 MB**
-at 0.25 m against the 6 MB gate. Negative controls are only partly effective:
-a single-scale seed degrades envelope coverage to **0.9469** (FAIL), but flat
-heat at the matched 23,890-atom budget still covers **0.9972**: the gate reads
-coverage and orientation, not structural detail. A matched-budget
-high-curvature plane test or an inferred-extension test is the missing gate.
+at 0.25 m against the 6 MB gate. Negative controls now fail structural gates. A single-scale seed degrades
+envelope coverage to **0.9469** (FAIL). Flat heat at the matched 23,890-atom
+budget still covers **0.9972**, but loses the **high-curvature detail gate**:
+baseline covers **0.8826** of the top-decile geometry-heat held-out samples
+with a scale-0 atom within one cell at plane RMS **0.0778 m**, flat heat only
+**0.8619 / 0.0805 m** — a differential **FAIL** for the control. Shuffled
+motors leave the atoms identical but fragment the inferred extension: brick
+[0,0,−1] **374 inferred / 225 forms** vs **436 / 211**, observed regions equal
+(+16.6% inferred, −6.2% forms), so the **inferred-extension gate FAILs** the
+control. The atom gate is motor-blind by construction; the motor control is a
+separate unfoldment gate.
 
 **Generalization (measured).** The same law runs on the 96-view Q2 game bundle
 with no code change: even views give **76,125 atoms / 5.9 MB**; the odd-view
