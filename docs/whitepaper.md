@@ -564,6 +564,64 @@ Frame cost is measured as render + copy + readback, separate from PNG/IO:
 49.47 / 113.82 ms, dominated by PNG save. The 24 fps output budget is met at
 1080p; the 16.7 ms interactive target is 1.7 ms over at 1080p.
 
+#### 3.1.3 The Implicate Seed and Contact-Matrix Unfoldment (2026-12-13)
+
+The free-roam substrate is not a depthmap warp and not a hand-authored
+primitive list. It is an **unfoldment of an enfolded seed**, following Hiley's
+p-sets and contact matrix ($C_{ij}$) rather than a Cartesian object graph.
+
+**Enfoldment.** From the source video, its range images, normals and materials,
+the enfolder computes, at several scales:
+
+- the p-set $e_i^c = \int_{R_i}\phi_c\,d\mu$ of every occupied region;
+- the boundary plane $P_i$ (weighted PCA, up to four planes per coarse region);
+- the contact matrix $C_{ij} = \tau_{ij}\exp(-\|x_i-x_j\|^2/2\sigma^2)$;
+- the recurrent PGA motors $M_{ij}$ ($P_j = M_{ij}P_i\widetilde{M}_{ij}$);
+- four distinction channels: geometry $H_g$, material $H_m$, aperture $H_a$,
+  and scale $H_s$.
+
+The result is the **Implicate Seed** $\mathcal{S}$: sparse p-set atoms, a motor
+histogram per scale, subdivision conditionals, a continuous appearance field,
+and provenance. The seed stores no view-dependent depthmap and no pixels. It is
+a compressed set of invariants, not a scene.
+
+**Unfoldment.** For a world brick $b$, $U(\mathcal{S}, b, \partial\mathcal{W})$
+runs coarse-to-fine. Breadth extends a frontier by motor candidates and accepts
+an extension only when it lowers the whole-consistency energy
+$\sum w_{ij}(C_{ij}-\hat C_{ij})^2 + \lambda_e\sum\|e_i-\hat e_i\|^2 + \dots$
+and keeps the contact matrix locally connected (at most six face neighbours).
+Depth subdivides each coarse region into its $2^3$ children conditioned on the
+parent heat signature and contact wedge: planar geometry for high $H_g$, a
+branching field for high $H_s$, an aperture or transmissive plane for high
+$H_a$. The output is one `HolonComplex` plus neutral `FormSpec`s; the renderer
+maps them to `HolonForm` and the one blueprint. The observer does not branch on
+producer type — only on geometry, appearance relation and provenance.
+
+**Infinity.** The GPU pack is a 48 m window ($192\times0.25$ m), not the world.
+A macro brick is $64\Delta = 16$ m; the resident window is the centre brick plus
+one halo. When the player crosses half a brick, the trailing slab is evicted and
+the leading slab is unfolded from $\mathcal{S}$ and the shared face. Adjacent
+bricks agree on the shared face because both evaluate the same face law from the
+same world key. $U$ is a pure function of $(\mathcal{S}, b)$ with a
+counter-based hash, so the infinite world is deterministic and reproducible.
+
+**Why this is not Perlin / WFC / L-systems / splats.** A noise field has no
+p-set, contact matrix, aperture or provenance; a heightmap is single-valued and
+cannot hold a wall + floor + thin wall in one region; WFC needs a hand-authored
+tile catalog where the seed has continuous PGA relations; an L-system is a
+string rewriting, while here branching is one depth operator of one law; a splat
+has no support cell, boundary plane or aperture and tears off-pose, which is
+exactly the current failure. The generator is an inverse problem over the
+observed contact algebra, and the refusal tests in `tasks.md` are the
+falsifiers.
+
+**Measured baseline.** The observed-depth primary pass is **3.24 / 6.21**
+(mean/max) against **5.26 / 16.58** for the legacy reprojector; the 96-view
+journey stays photoreal under a ±0.35 m off-pose sway (MAE **1.68**). The
+seeded 3-court window walks **85.5 m / 8,599 walkable / 19 apertures**, audit
+PASS. Those are the baseline the unfoldment must keep, not a claim that infinity
+is already shipped.
+
 ### 3.2 `CliffordRadiance` $\hat{\mathcal{L}}$ and the Unified Radiance Cascade
 
 In Dzog v1, lighting failed to unify because `gi_tex` discarded angular momentum space. Following Hiley's **Clifford density element** (§7.1–7.2) and **symplectic space–direction duality** (§8), Dzog v2 stores light on every active `HolonRegion` as a **two-sided Clifford Radiance Element** (`CliffordRadiance`, 32 bytes per side):

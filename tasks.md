@@ -1,415 +1,516 @@
-# Tasks — video → free-roaming world
+# Tasks — implicate seed → infinite free-roam world
 
-Target: turn `sources/film-run.mp4` into a free-roaming, playable world that
-preserves the film’s material and feeling. One Holon field, one support, one
-provenance. The generator is a **contact-matrix unfoldment**, not a primitive
-list.
+Target: turn `sources/film-run.mp4` into a **free-roaming, infinite** world that
+keeps the film's place identity, materials and light. One Holon support, one
+active set, one provenance channel, one clock. The world is an **unfoldment of
+an enfolded seed**, not a depthmap warp and not a primitive list.
 
-The book’s law: a region carries a **p-set** (the integral of the observed
-field over that region); the **contact matrix** says which regions are in
-contact; the explicate order is the special case where that matrix is locally
-connected. Geometry is a projection of that order. See
-`../The_Undivided_universe.md` chapter 15.10.
+Previous list:
+[`docs/archive/tasks-2026-12-13-free-roam-1147.md`](docs/archive/tasks-2026-12-13-free-roam-1147.md).
+Theory:
+[`../The_Undivided_universe.md`](../The_Undivided_universe.md) ch. 15.10.
+Engine projection: [`docs/whitepaper.md`](docs/whitepaper.md) §3.1.3.
+Generator discipline: [`docs/generator.md`](docs/generator.md).
 
-## Current
+**Language rule.** The seed, the unfoldment law, the streaming window and the
+renderer bridge are Rust. Python is allowed only for one-off measurement and QA
+(`scripts/*.py`), never on the production path. `scripts/heat_seeds.py` is a
+diagnostic control, not the seed builder.
 
-**M2 is closed.** Next is **M3 — contact boundary form**: one 2.5 m hedge
-segment as a contact boundary, not a `Box`. M4 and M5 follow.
+---
 
-## Baseline (closed, do not redo)
+## 0. State at the freeze (2026-12-13)
 
-- [x] `out/1124_seed_extension_nopulse.mp4`: exact observed page, 0.75 s
-  provenance dissolve, generated courts, no pulse. **31.75 s**, 720p, 24 fps,
-  AV1/AAC. `out/1123` is the pulse diagnostic.
-- [x] Source parity **MAE 0.000000 / NCC 1.000000** at 1920×1080; walk
-  **72.5 m / 1867 walkable / 13 apertures / 0.25 m**; frame audit **PASS**;
-  suites **105 / 328 / 219** + integration; demo sweep **51/0**.
-- [x] Boundary QA: `out/qa_boundary_final.png`,
-  `out/qa_boundary_control.png`, `out/qa_boundary_diff.png`.
-- [x] Prune `/mnt/storage/opencode` to **7.1 GB**; warm cache
-  `3a412c0e8b0bc80d` loaded.
-- The current `Box`/`Capsule`/`Sphere` generator is the baseline to replace.
+- **`out/1147_free_roam_generated.mp4` is a prototype, not a P5 pass.** The
+  observed journey is photoreal; the generated courts are coherent but low-poly,
+  and the free-roam field still tears where the camera leaves the registered
+  path.
+- **Why the field tears.** The current field reprojects 2.5-D range images. A
+  range image is one observer's explicate shadow: off-pose, disoccluded regions
+  have no boundary law, only stretched pixels. The measured off-pose error grows
+  with divergence from the capture ray.
+- **Why the generated courts are low-poly.** `pavilion.rs` authors a Cartesian
+  template (`PavilionParams::fitted`) and repeats it. The video's multi-scale
+  structure — bay motor, siding pitch, contact hedge, branching — is hand-coded
+  per form instead of being enfolded from the evidence.
+- **Why the 48 m window is not infinity.** The GPU pack is `MAX_HOLON_DIMS =
+  192` cells at 0.25 m = 48 m. The generator law currently fills that window;
+  it does not stream the window ahead of the player.
+- **What stays.** The observed-depth primary pass, the one support, the
+  contact algebra, provenance, and the measured walk/audit gates.
 
-## M1 — p-set radiance (start here)
+---
 
-Goal: make the film’s own radiance visible on the inferred pavilion/court
-through the existing panel-page path, not flat albedo.
+## 1. Theory
 
-The hook is already in `room.wgsl:appearance_albedo` (Rheo read): `Panel.sample`
-→ texture atlas → `observed_textures`; page alpha `255` carries observed
-radiance, `0` is reflectance detail. `scripts/panel_pages.py` bakes the pages
-from the SfM track.
+### 1.1 The implicate order
 
-- [x] **One-panel test (finding).** Panel 10 is the 15.6 m wall. At 64 texels
-  it baked 15x64 seen 0.05; at 256 texels it baked 60x256. The page hook works
-  (`Panel.sample` → atlas → `appearance_albedo`), but the wall is one region,
-  so the page is mostly unseen and reads as a flat tan gradient. No film grain.
-- [x] **Region granularity (corrected).** The visible wall is **continuous**
-  again; bay-sized p-sets are material-table data, not box seams. The old
-  seven-bay split made the corridor patchwork. `long_walls_are_continuous`
-  pins one right-wall panel; the public API test pins two walls. Walk/audit:
-  72.5 m, 1890 walkable, PASS.
-- [x] **Tool fix.** `scripts/panel_pages.py --no-seed` now packs a full scene
-  bundle; the old `--seed` path only worked for seed bundles.
-- [x] **Direct coverage finding.** Bay 10 and bay 12 at 128 texels are
-  **unseen** by all 16 fit views. Bay-sized regions are necessary but not
-  sufficient: direct pages only cover observed bays. Unseen bays must inherit
-  a material p-set (M2), not a fake page.
-- [x] **Court test (form + albedo).** Direct pages are not used on inferred
-  panels. The court/extension use the M2 material table; the form remains M3.
-- [x] **Gate.** Observed parity unchanged; material p-set values logged; the
-  form-only corridor and the table are the honest baseline.
-- [x] Unseen panels get no observed page; the transfer path labels
-  `inferred-from-p-set`. The honest albedo remains for the rest.
+Bohm & Hiley's implicate order is not a second field. It is the undivided whole
+(the holomovement) in which every region enfolds the whole; the explicate order
+is the relatively stable, divided order of forms in space and time. Enfoldment
+and unfoldment are the two directions of one process. The engine represents
+that process classically; it does not simulate quantum mechanics.
 
-## M2 — material p-set transfer
+### 1.2 p-sets
 
-Goal: the generated courts inherit observed material p-sets by contact, not by
-per-object colours.
+The book's primitive is the **p-set**: the integral of a field over a region,
 
-- [x] **Two-bay wall test.** Bay 10 (unseen) inherited bay 22’s page by
-  `--transfer 22`; the page alone was a tan smear. The lap boards and battens
-  were on the **exterior** face. Moving them to the corridor face plus the
-  transferred page makes the unseen bay read as lap siding.
-  `out/qa_wall_transfer.png`; walk **72.5 m / 1890 walkable**, audit **PASS**.
-- [x] **Pair review.** Rheo roles forwarded; the model sees the lap siding but
-  flags a colour/shadow mismatch between transferred and source bays. Both
-  pages are reflectance (alpha 0), so the mismatch is receiver lighting/contact,
-  not a page claim. The p-set table must separate radiance from reflectance.
-- [x] **Full-corridor test.** Scaling the page transfer to all bays makes the
-  corridor white/zebra: the source bay is only **2% seen**, so its page mean is
-  dominated by the white fill. `out/qa_corridor_siding.png` compares the
-  form-only corridor (lap geometry + siding albedo) with the false page mean.
-- [x] **Coverage rule.** A page below a coverage threshold is not an
-  observation. Transfer form/albedo only; gate page transfer on source
-  coverage. The honest form-only corridor is the baseline.
-- [x] **Integration coverage.** The public API test now pins **two continuous
-  walls**; the test-only coverage write went through `rheo_write`.
-- [x] **Readability pass.** Rheo flagged flat banding. Lap protrusion
-  **0.03 -> 0.012**, board gap **0.84 -> 0.92** of pitch, siding albedo
-  **[0.30,0.26,0.22] -> [0.38,0.31,0.24]**, pavilion fill **1.2 -> 2.0**.
-  The corridor now reads as lit timber, not zebra. `out/qa_corridor_readability.png`.
-- [x] **OBSV page baker.** `scripts/observed_pages.py` projects panel samples
-  into the 16 render-frame OBSV pages. Coverage is solved: **14 of 15 wall
-  bays** are observed (bay 22 unseen, transferred from 20). Floor, path and
-  wall means project correctly.
-- [x] **De-light attempt (finding).** Closed-loop
-  `rho = observed * albedo / form-only-render` at a 0.25 m offset still
-  saturates white: the synthetic panel treats `Panel.sample` as albedo, so the
-  direct light is added on top; alpha/radiance is not honoured for inferred
-  panels. The form-only corridor remains the baseline.
-- [x] **Synthetic page face (decision).** Inferred panels stay **form + albedo
-  material records**; no page sample, no double light. A synthetic radiance
-  page remains a future option, not needed for the public field.
-- [x] **Material p-set table.** `observed_pages.py --delight --albedo
-  --material-mean` groups by material record (albedo, form, form depth), takes
-  a channel median, and keeps the observed median only when its normalized hue
-  matches the fitted material. Measured groups:
-  - wall `[0.3497, 0.3520, 0.3297]` (observed)
-  - wood `[0.3389, 0.2393, 0.1617]` (observed)
-  - leaf `[0.0841, 0.1901, 0.1012]` (observed)
-  - floor/path low-confidence; keep fitted `[0.26,0.25,0.23]` /
-    `[0.30,0.28,0.25]`.
-  The grouping is generic: it learns from the bundle’s material records and
-  OBSV pages, not a film-specific branch.
-- [x] **Extension transfer.** The observed wood and leaf groups apply to every
-  extension bench and hedge; court/extension stills rendered. No page claim on
-  inferred geometry.
-- [x] **Gate.** Visual side-by-side; no false observed page; material values
-  logged in `out/*.materials.json`. The simple form remains M3.
-- [x] Scale the table to the full extension. The table is one law over all
-  matching material records.
+$$
+e_i^p = \int_{R_i} \phi^p \, d\mu .
+$$
 
-## M3 — contact boundary form (small)
+The p-set is invariant under the dual "explosive" transformations of fields and
+regions (eqs. 15.22–15.25). It is the scalar product of a field and a region;
+field and space are dual descriptions of the same invariant. A point is the
+degenerate case of a region.
 
-Goal: one hedge segment is a contact boundary, not a `Box`.
+### 1.3 The contact matrix
 
-- [x] **First contact shell.** `HolonForm::ContactHedge` relaxes a 2D
-  footprint with clamped neighbors and projects tapered columns + crown
-  clumps. Full 7.2 m extension side run: **173 panels / 890 capsules / 499
-  spheres**; unit test emits **24 columns / 24 crowns / 0 panels**.
-  Support coverage **0.88**; walk **72.5 m / 1894 walkable**, audit **PASS**;
-  no box silhouette. `out/qa_contact_hedge.png`, `out/qa_contact_vs_box.png`.
-- [x] **Observed heat.** `PAVILION_CONTACT_HEDGE=auto` learns **0.417** from
-  the both-side hedge p-sets. Heat shapes density and crown variation, not
-  boundary height. The old clump row is skipped over the contact run, so no
-  crown floats.
-- [x] **Observed positions/colors.** The form takes up to eight normalized
-  p-sets `[u, v, heat, r, g, b]`. Both court sides are included (the right set
-  is mirrored into the left run): **8 p-sets**, not one. The field uses their
-  positions and colours.
-- [x] **Scale and overlap.** Full 7.2 m run, every-cell crowns; no box;
-  support coverage **0.88**; walk/audit unchanged.
-- [x] **Edge coverage measured.** `scripts/hedge_edge.py`: contact **0.860**
-  edge coverage, **0.936** mean continuity, **29.6 px** top variation across
-  four angles; box control **1.000 / 0.999 / 28.3 px**. The field shell is
-  continuous in the body but still has top gaps; this is the measured cost of
-  the field top, not a box.
-- [x] **Top fill accepted at 0.860.** Capsule patches **0.846**, free leaf
-  cards **0.860**, top rail **0.860**, reduced height **0.815**, back ribbon
-  **0.858**. The remaining gaps are crown **shading/facets**, not open sky;
-  the ribbon does not help. Explicitly accept **0.860** as the field-top
-  tradeoff: the body is field-shaped, the top is not better than the box
-  (1.000). Do not add more crown/card primitives; a smooth ribbon/surfel
-  surface would be a new renderer primitive.
-- [x] The support cell is a sampling; the generator is a relaxed contact
-  footprint, not a voxel noise field.
+Locality is not assumed. It is a special case of the **contact matrix**
+$C_{ij}$: zero when regions $i,j$ are not in contact, non-zero when they are.
+An **explicate order** is a contact matrix that can be transformed into a
+locally connected one (each region touches a small number of neighbours). A
+matrix that cannot be made locally connected is irreducibly implicate; the
+failure behaves like curvature, with a horizon beyond which the local space
+dissolves. The engine's job is the explicate case: find the locally connected
+contact matrix and the region decomposition consistent with the observed
+p-sets.
 
-## M4 — motor repetition
+### 1.4 Enfoldment and unfoldment in the engine
 
-Goal: modules are boundary-condition transforms of the contact matrix,
-phase-shifted by the PGA motor.
+- **Enfoldment** is evidence analysis: from the source video, its range images,
+  normals and materials, compute the p-set invariants, the observed planes, the
+  contact matrix and the recurrent PGA motors at several scales. Compress them
+  into the **Implicate Seed** $\mathcal{S}$. The seed is not a scene and stores
+  no view-dependent depthmap.
+- **Unfoldment** is generation: given $\mathcal{S}$ and a world brick key, solve
+  for a locally connected region/contact complex whose p-sets and motors agree
+  with the seed, then project it to forms. The same law runs inside the observed
+  envelope (pinned by observed p-sets) and outside it (inferred, labelled).
+- **Infinity** is a sliding window on the unfoldment: the world is the pure
+  function $U(\mathcal{S}, b)$; the GPU pack is a 48 m window on that function,
+  regenerated as the player moves.
 
-- [x] **Posts as line p-sets on the motor.** `push_line_post` is one helper
-  for the fitted pavilion and every generated court: a `Line3` carried by a
-  `Pga3` translator, material `wood`, provenance `inferred`. The extension
-  pergola is no longer a z-loop.
-- [x] **Siding plane p-sets.** The wall face is a `Plane3` relation carried
-  across bays; a z-periodic contact phase modulates each lap's depth and
-  height. `siding_laps_are_periodic_plane_leaves` pins varying offsets. Scene:
-  **413 panels / 875 capsules / 499 spheres**.
-- [x] **Two phase-shifted courts.** Court 2 starts half a bay
-  (`params.bay * 0.5`) later on the same motor; the phase test passes. No two
-  courts are stamped copies; no per-object art.
-- [x] **Gate.** Walk **72.5 m / 1905 walkable**, clearance 0.25, audit PASS;
-  the siding/post scene renders (413 panels / 875 capsules / 499 spheres).
+### 1.5 The five invariants (unchanged)
 
-## M5 — public cut
+1. **Pre-space primary.** Region/contact/aperture first; support cells are a
+   sampling.
+2. **Unfold/enfold explicit.** The enfolded record is the seed + provenance;
+   the frame is its unfolding; one clock.
+3. **Form guides matter.** The field carries form, not magnitude.
+4. **Provenance is the enfolded record.** Observed never upgrades; inference is
+   labelled; the join is the weaker evidence.
+5. **Whole consistency.** The contact algebra and the one support constrain
+   every local form; a local edit that breaks the whole is rejected.
 
-Goal: observed page → no pulse → field-grown world.
+---
 
-- [x] **M5 candidate.** `out/1126_seed_extension_siding.mp4`: **31.75 s**,
-  1280x720, 24 fps, AV1/AAC, 5.3 MB. Exact observed page, 0.75 s dissolve, no
-  pulse, contact hedge + phase-shifted posts + periodic siding plane leaves.
-  Walk **72.5 m / 1905**; audit **PASS**; suites **105 / 328 / 225** +
-  integration.
-- [ ] **P5 human retell — FAILED on 1126.** The viewer reports an old-game
-  look, only loose similarity, and no place recognition. Rheo confirms the
-  inferred court lacks the film's log pillars, Thoreau beam, benches, lake and
-  signage, with flat foliage/lighting. A source-clip → generated crossfade
-  (1127) ghosted the lake into the pergola and was rejected. Do not publish
-  1126/1127.
+## 2. Mathematics
 
-## M5b — source-texture material pass (in progress)
+### 2.1 Field–Region Complex
 
-The generated half must carry the film's material and landmarks, not just its
-layout. The shader honors a page's observed-radiance face
-(`observed_light = appearance.a > 0.5`), but the room texture atlas was empty
-for fitted panels: with `textures` on and no panel page the ground sampled the
-empty tile and showed white seam grids.
+Let $\Lambda$ be the sparse support with cell $\Delta = 0.25$ m. A region
+$R_i \subseteq \Lambda$ carries:
 
-- [x] **Panel reflectance pages.** Every fitted panel now carries a 1x1 page of
-  its own albedo (alpha 0, `fitted-albedo-page`) and the generated scene turns
-  `textures` on. This removes the empty-atlas seams and activates the
-  structural light/shadow path: the canopy, posts and rails cast on the
-  terrace. General scene rule, no film branch.
-- [ ] **Per-texel OBSV pages — not shipped.** `observed_pages.py` has
-  `--texels`, occlusion, transfer, and blur/clamp; the first 16x16/32x32 page
-  bake still produced projection streaks, so the scene uses the 1x1 pages
-  above. The next attempt needs calibrated panel-local UVs, not a larger page.
-- [x] **Landmarks.** The generated courts are a lakeside loggia: water/quay/rail
-  on the open side, a far shore band, a glazed tan lodge wall with windows and
-  a cream door, a solar canopy with crossed diagonal trusses, a gate plaque,
-  a blue wayfinding panel, autumn shrub/grass, leaf litter, benches and string
-  beads. All are forms/materials from the observed p-sets.
-- [ ] **Foliage/lighting — partial.** Structural sun/shade now reads on the
-  terrace; the hedge/tree silhouettes are still low-poly and the water is a
-  flat boundary. Do not call this realistic yet.
-- [x] **New cut.** `out/1129_lit_loggia.mp4`: **30.04 s**, 1280x720, 24 fps,
-  AV1/AAC, film 0–10 s + generated 20 s, source ambience under the generated
-  half. Scene **635 panels / 889 capsules / 397 spheres**, 22,028 regions;
-  walk **63.5 m / 7,287 walkable**, clearance 0.25 m, audit **PASS**; suites
-  **105 / 328 / 225** + integration.
-- [ ] **P5 retell on 1129.** Pending. The Rheo video review of the cut still
-  says it does not read as the same place: the generated half loses texture,
-  lighting and geometry. Treat 1129 as a prototype until the retell.
+- a PGA boundary plane $P_i = (n_i, d_i)$, $\|n_i\| = 1$ (up to four planes for
+  a coarse region);
+- a two-sided distinction $[A_i, B_i]$ and aperture $\alpha_i \in [0,1]$;
+- material $m_i$, provenance $o_i$, memory slot;
+- the p-set vector $e_i = (e_i^c)$ over the field channels $c$.
 
-## M6 — observed field first (active)
+The complex is $\mathcal{C} = (R_i, C_{ij}, e_i, o_i)$.
 
-The unique engine path is the observed density field with footage radiance
-reprojection, not a low-poly inferred room. `out/981_pipeline_filmrun.rheob`
-carries the 16 registered film pages; at its registered pose it reproduces the
-film frame (Thoreau sign, heavy logs, bench, path), not a reconstruction.
+### 2.2 p-set estimator
 
-- [x] **Film → field match cut.** The registered field pose corresponds to film
-  time **2.067 s** (64x64 frame match: MAE 5.75 vs 11.6 for the next frame).
-  `out/1132_observed_world.mp4` cuts from film 0–2.07 s into the field at the
-  same pose; the seam pair shows the same sign, posts, bench and path.
-- [x] **Observed field is exact on the registered path.** A 12 s move through
-  the exact OBSV poses 0–5 (varying x/y/z/yaw/pitch) measures **MAE 0.0064**
-  against held-out page 0006 at view 5, with **0.0%** of pixels over 0.10.
-  The earlier fixed-height move measured 0.169; the registered pose is the
-  calibration standard. Off-path x=1.975 smears at the right edge; x=2.5
-  breaks. Novel-pose fill is the next law, not a longer hold.
-- [x] **1133 cut.** **26.08 s**, 1280x720, 24 fps, AV1/AAC, 20.6 MB: film
-  0–2.07 s, exact observed path 12 s, inferred loggia 12 s. The field→inferred
-  seam at 14.07 s is still a hard spatial cut; the inferred half is visibly
-  lower quality. `out/1133_exact_field.mp4`.
-- [ ] **Novel-pose radiance fill.** Beyond x=1.509 the density/witness
-  projection smears. Gate: novel-pose coverage and MAE against a held-out
-  registered frame, no stretched wall/bench. Use the depth-field ray search and
-  the field's own voxel colour as the labelled fallback.
-- [x] **One-support hybrid — diagnostic.** `scripts/hybrid_density.py` parses
-  the observed DDENS2, extends the grid, inpaints observed seam holes, clears
-  the carrier at the gate, transforms/voxelizes the inferred forms
-  (**29,490 cells**), bakes **23,230** from eight 1080p lit views (two-view
-  average), and smooths the seam radiance. The rerun is reproducible. A 2 s
-  seam move is continuous with no cut or empty gap (Rheo video); the first
-  defect is still cell melting/blocking. Diagnostic only.
-- [x] **Mesh carrier for the cut.** The headless density carrier ghosted the
-  beam text and bench legs at 3 s (1133). `RHEO_NO_DENSITY=1` selects the mesh
-  carrier + witness warp; the same pose is clean. `1134_mesh_field.mp4` is the
-  corrected cut.
-- [x] **Twitch diagnosis.** The smoothed 1135 field move still had periodic
-  frame spikes: 96-frame diff mean **4.38**, max **17.05** at frames
-  6/26/46/63/84, period ≈ the **0.14 m** observed surface voxel. Witness
-  count/coverage controls were identical, so the camera/witness count is not
-  the cause. A 5-frame temporal mix cuts it to mean **2.02**, max **4.74**;
-  1136 uses it. Root fix is the depth-field primary surface in the headless
-  record, not a temporal filter.
-- [x] **Provenance-labelled review.** `out/1135_provenance_cut.mp4` labels the
-  source film, the observed field, and the inferred extension, with an A/B card
-  at the registered pose. This prevents confusing engine output with
-  `film-run.mp4`; the observed field is near-identical by design.
-- [ ] **Observed materials on inferred geometry — partial.** The panel page
-  mapping is validated (2x2 quadrant lands upright; 1x1 pages + `textures`
-  remove empty atlas seams). A 32x32 observed wall page transfers to the lodge
-  wall but is visually a smooth mean at the viewing angle; the inferred limit
-  is geometry, not the page. Ground page is smooth concrete.
-- [ ] **Field boundaries for water/glass — both quick paths negative.**
-  Panel `transmission=1.0`, `ior=1.333`, absorption and roughness are parsed
-  but the lake stays a flat plane: the static panel carries `hit.tex`, not a
-  synthetic slot. A 40 m transmissive sphere cap at the lake surface, with a
-  dark bed and the far bank restored, still reads as a pale flat void at
-  grazing angles. Next: a dedicated water section/level, not a panel or a
-  sphere.
-- [x] **9 s stutter stabilized.** A 13-frame mix cut the exact-path field to
-  max 2.03; the straight-line path cuts the camera bob but leaves a mid-path
-  pop (max 3.58 with 17 frames). `RHEO_FADE=1` is not the fix: raw max **9.73**.
-- [ ] **Depth-field visibility pass — all existing paths negative.** The
-  witness-only path measures mean 5.35/max 15.65; `RHEO_FORWARD_SYNTH=1`
-  measures mean **7.66**/max **15.86** — both worse than the CPU projector
-  (1.58/4.65). The existing witness and forward-synth passes colour or warp the
-  mesh; none replaces the visibility hit. The missing law is a per-pixel
-  depth-field intersection in `RoomRenderer` that writes hit/depth/provenance
-  before shading. That is a renderer feature, not an env flag.
-- [x] **Observed-depth primary pass — the reprojector was the surface.** The
-  legacy `reproject_observed` surfel warp ran after the renderer and painted
-  over every pixel; all earlier "witness" measurements were that CPU warp
-  (5.75/17.73), not the witness pass. `RoomRenderer` now traces the nearest
-  views' measured range images on the primary ray (`observed_depth_hit`),
-  writes the crossing as hit/t/page-sentinel before shading, and the player
-  gates the CPU projector and the surfel warp while it is armed. A fixed
-  8-slot radiance pool with Gaussian weights in the capture's own view spacing
-  replaces the nearest-set pick (unstructured-lumigraph weight: compact support
-  at the next slot's radius, so a view enters at exactly zero weight).
-  640x360, no temporal mix: 0–4 s **3.09/5.84**; 4–12 s **2.26/4.06** (the
-  final exact-pose frame is the idempotence blit, excluded); fused mesh +
-  witness (reprojector off) 3.59/6.80; CPU projector at the density hit
-  **5.75/17.73**. The 4–12 s max beats the quoted 4.65; the 1.58 mean is the
-  5-frame-mixed figure and no raw path reproduces it. Residual mean is the
-  per-view depth bias (the fixed-view control is 3.22/3.46).
-- [x] **Dedicated Q2 water level — render timeout fixed.** The dense
-  `RoomRenderer::new` hung >5 min at 18 GB RSS; the product `new_sparse`
-  renders the level in **368 ms** with a **66.5 ms** 720p frame. The lake
-  camera frame is `out/qa_water_level.png`. The water surface is still an
-  opaque blue plane: the watery material drives the caustic chart, not a
-  transparent lake. Integration into the inferred scene and a transparent
-  surface remain open.
-- [x] **Remove the 2 s image insert.** 1136's A/B image card and the moving
-  observed-field segment were the artifact source: the exact OBSV path bobs
-  in y and turns 7°, and the off-path projection smears. `out/1140_source_inferred.mp4`
-  removes both: source film 0–10 s + inferred extension 12 s, 720p, 22 s,
-  labels only. The observed field remains a QA still, not a moving cut segment.
-- [ ] **P5 retell on 1140 — FAILED.** At the 10 s cut the viewer sees the film
-  become a low-grade representation with only small similarities to the source;
-  it is not the same place. 1140 is not public. Frame comparison confirms the
-  inferred lake side is an empty quay/rail/flat water; the film's last frame is
-  a lake terrace with a grass bank, curved concrete path, stone retaining wall,
-  outdoor tables, wide glazed lodge, bare trees and autumn hills. The next
-  block is that terrace/lodge geometry and its observed materials, not another
-  loggia or cut variant.
-- [x] **Open terrace bay in the Rust family.** `terrace_bay` extends the one
-  blueprint/pack 10.5 m beyond the courts (dims 191, under the 192 limit):
-  lake/grass left, open paving, glazing right, stone wall, tables, heavy posts,
-  bare trees. Scene **650 / 918 / 397**, 28,350 regions; walk **77.5 m / 9,307**,
-  audit **PASS**. The paving z-fight is fixed (bay slab +1.2 cm).
-- [x] **Film → terrace-bay cut.** `out/1142_film_terrace_bay.mp4`: source film
-  0–24.7 s then the open bay 7 s; **31.64 s**, 720p, AV1/AAC, 49 MB, labels
-  only. The cut lands on the open terrace layout (lake/grass left, lodge right).
-  The bay is still low-poly. P5 retell pending on 1142.
-- [x] **Bay detail polish.** Grass tufts on the bank, 24 leaf cards, post iron
-  bands, glazing transoms, five bare-tree branches. Scene **676 / 996 / 397**,
-  28,420 regions; walk **77.5 / 9,307**, audit **PASS**. At 720p the bay still
-  shows broad paving bands and low-poly furniture; the next bay pass is
-  material/texture, not more props. 1142 is now stale.
-- [x] **Receiver-aware water caustic.** `caustic.rs` now places the receiver on
-  the first horizontal surface below the pool, not a fixed 64 m. The Q2 shore
-  level renders in 415 ms/p95 64.7 and the caustic lands on its bed. The visible
-  surface is still an opaque blue plane; a transmissive water material in the
-  level shader is the remaining boundary law.
-- [x] **Full-journey observed field (1145).** The 96-view all-views bundle
-  (`/mnt/storage/opencode/filmrun_sfm/filmrun_allviews_dense.rheob`, t≈2.07–17.9 s)
-  hangs in the current renderer; packing the solvefield mesh into it
-  (`filmrun_allviews_mesh.rheob`) renders photoreal via witness warp
-  (`RHEO_NO_OBSERVED_DEPTH=1 RHEO_NO_DENSITY=1`; the depth pass breaks this
-  bundle's gauge). Journey vs source at 320×180: **MAE 1.68** every 1 s;
-  frame-diff mean/max 27.4/57.1 vs source 23.6/50.1 (camera motion dominates).
-  A +2.1 m novel continuation past view 96 still reads photoreal.
-  `out/1145_full_journey.mp4`: 20.88 s, 720p, source 2.07 s + observed journey
-  15.83 s + novel continuation 3 s. P5 retell pending on 1145.
-- [x] **Witness layers 32→96.** `WITNESS_LAYERS` raised so bundles with >32
-  registered views upload/slot consistently.
-- [x] **Free-roam journey 1146.** Journey poses with a continuous ±0.35 m
-  lateral sway (off-pose, on-support) render photoreal end-to-end; +2.1 m novel
-  continuation holds. `out/1146_free_roam_journey.mp4`: 20.88 s, 720p, source +
-  free-roam field + novel continuation. Bay low-poly segment omitted.
-- [x] **Recursive bare trees.** `push_bare_tree` (depth 3, breadth 2, golden-angle
-  azimuth) replaces hand branches in the bay; scene 676/1015/397 under the
-  1024 capsule cap.
-- [x] **Seeded infinite extension (window demo).** `PAVILION_BAY=0` + courts=3
-  generates 754/937/415, dims 178, walk **85.5 m / 8,599 walkable / 19 apertures,
-  reached**, audit PASS. The generator law is the repeat (motor posts, phase,
-  materials); the 192-cell pack is a 48 m window on it. Tour visuals break at
-  the first generated court (Rheo: smear/clipping frame 2) — streaming the
-  window + appearance handoff is the next renderer step, not more courts.
-- [x] **Generated-tour polish (1147).** The first-court smear was corridor
-  witness texture bleeding into generated geometry (Rheo: wrong heading +
-  clipping at capture poses). Rendering generated courts with
-  `RHEO_NO_WITNESS_WARP=1` (form+albedo pages) is clean/coherent (Rheo video:
-  no smear/swimming/popping). `out/1147_free_roam_generated.mp4`: 27.92 s,
-  720p, source + free-roam journey + novel continuation + generated courts.
-  P5 retell pending on 1147.
-- [ ] Rheo image/video intermittent (mmproj 500s recur); last reads recorded.
+For a channel $\phi_c$ (radiance, albedo, normal component, depth, …):
 
-## Standing gates
+$$
+e_i^c = \sum_{x \in R_i} \phi_c(x)\,\Delta^3 .
+$$
 
-## Standing gates
+Observation pins $e_i^c$ inside the observed envelope. Outside it, the p-set is
+an inferred target drawn from the seed's conditional distribution.
 
-- [x] Suites **105 / 328 / 225** + integration. The 1080p deferred timing
-  test is load-sensitive; run the lib suite alone.
-- [x] Demo sweep **51/0** after the wall/lap pass (log
-  `/tmp/opencode/demo3d_sweep2.log`). The first run had one transient
-  `--debris` failure; the probe passes alone, and the rerun is 51/0.
-- [x] Sphere GPU record invariant: naga offsets `0,16,32,48,64,80`, span
-  **96**; host `sphere_record` packing test; `MAX_SPHERES * 96`. This was the
-  named host task Rheo asked for.
-- [x] Boundary sheets regenerated after the continuous-wall/material-table
-  pass: `out/qa_boundary_final.png`, `_control`, `_diff`; difference MAE
-  **70.6..97.1**.
-- [x] M2 Rheo image review: open items in `../rheo-lde/feedback.md`, resolved
-  notes in `../rheo-lde/feedback-resolved.md`. The image path remains advisory;
-  the Sphere layout and write-gate retests are in the resolved file.
+### 2.3 Plane and motor
 
-## Do not
+A plane is estimated by weighted PCA of the region's samples:
 
-- No Perlin/WFC/L-system/heightmap generator.
-- No new primitive type as the answer; a primitive is an export of an
-  unfoldment, not the law.
-- No “observed” page on geometry the film never saw.
-- No pulse in the public cut unless explicitly requested.
-- [x] **Observed-depth cut 1144.** Re-rendered the 8 s observed field at 720p
-  on the verified depth pass, no temporal mixing, plus a 7 s bay: 17.08 s,
-  AV1/AAC, 11.5 MB. `out/1144_observed_depth_cut.mp4`. The observed segment is
-  clean/photoreal; the bay is still low-poly and the lake still an opaque plane.
-  P5 retell pending on 1144.
+$$
+P_i = \arg\min_{\|n\|=1} \sum_{x \in R_i} w_x (n \cdot x + d)^2 .
+$$
+
+The dihedral crease between two planes is
+$|n_i \times n_j| = |\sin\theta_{ij}|$; the PGA wedge $P_i \wedge P_j$ is the
+intersection line. A **motor** $M_{ij} \in \mathrm{PGA}(3)$ carries $P_i$ to
+$P_j$:
+
+$$
+P_j = M_{ij}\,P_i\,\widetilde{M}_{ij} .
+$$
+
+For an exact repeat, $M_{ij}$ is a rigid translation + rotation; its
+translation part is the bay pitch, its rotor part the bay turn.
+
+### 2.4 Contact matrix
+
+For face-adjacent regions,
+
+$$
+C_{ij} = \tau_{ij}\,\exp\!\left(-\frac{\|x_i-x_j\|^2}{2\sigma^2}\right),
+$$
+
+where $\tau_{ij} \in [0,1]$ is the two-sided transmission and $x_i$ the region
+centre. $C_{ij}=C_{ji}$, and $C_{ij}=0$ for non-adjacent regions unless a motor
+relation links them (an open doorway or a colonnade line). The coarse matrix is
+the minimum-transmission aggregation of the fine one:
+
+$$
+C^{(\ell)}_{IJ} = \min_{i \in I,\; j \in J} C_{ij} .
+$$
+
+A contact is **locally connected** when each region has at most six face
+neighbours (four in 2D) plus its motor links. The observed contact signs and the
+coarse aggregation are standing tests.
+
+### 2.5 Heat channels
+
+The seed carries four normalized distinction channels per sample:
+
+| channel | symbol | estimator |
+|---|---|---|
+| geometry | $H_g$ | $\|\nabla n\| + \|\nabla d\|$ from the range/normal field |
+| material | $H_m$ | $\|\nabla \rho\|$ on chromatic albedo, plus roughness gradient |
+| aperture | $H_a$ | sky/transmission confidence: depth discontinuity to far field, glazing, water horizon |
+| scale | $H_s$ | local structure-tensor scale, $\log(1+\|\nabla^2 I\|/\epsilon)$ |
+
+These are **distinctions**, not textures. They say where a boundary, a material
+change, an opening, or a finer scale is likely; they do not store the pixels.
+
+### 2.6 The Implicate Seed
+
+$$
+\mathcal{S} = \left\{(\ell, k, e_k, P_k, \mathbf{h}_k, m_k, o_k)\right\}
+\;\cup\; \left\{(M, w)_\ell\right\}
+\;\cup\; \left\{q_\ell\right\}
+\;\cup\; \left\{\alpha\right\},
+$$
+
+where $k$ indexes sparse atoms at scale $\ell$, $(M,w)_\ell$ is the motor
+histogram at that scale, $q_\ell$ is the subdivision conditional, and $\alpha$
+is the continuous appearance field. The seed is deterministic, inspectable,
+bounded, and contains no OBSV/DNSV payload.
+
+The **enfoldment operator** $E$ maps evidence to the seed:
+
+$$
+\mathcal{S} = E(\text{video}, \text{range images}, \text{normals}, \text{materials}).
+$$
+
+### 2.7 The unfoldment operator
+
+For a world brick $b$ and a boundary condition $\partial\mathcal{W}$ from
+already-unfolded neighbours,
+
+$$
+\mathcal{W} = U(\mathcal{S}, b, \partial\mathcal{W}),
+$$
+
+computed coarse-to-fine, $\ell = L \to 0$:
+
+- **Breadth** $B_\ell$: from the frontier atoms, propose motor extensions
+  $M \sim (M,w)_\ell$; accept an extension when it lowers the whole-consistency
+  energy and keeps the contact matrix locally connected.
+- **Depth** $D_\ell$: split each coarse region into its $2^3$ children ( $2^2$
+  in the $d_z=0$ section ), conditioned on the parent's heat signature
+  $\mathbf{h}$ and its contact wedge. A high $H_g$ with a planar contact yields
+  crisp planes and bevels; a high $H_s$ with a high contact degree yields
+  branching capsules/foliage; a high $H_a$ yields an aperture or a transmissive
+  plane.
+
+The output is one `HolonComplex` plus a neutral `FormSpec` list. The renderer
+maps `FormSpec` to `HolonForm`; the core never depends on the renderer.
+
+### 2.8 Whole-consistency energy
+
+$$
+E(\mathcal{W}) =
+\sum_{(i,j)} w_{ij}\left(C_{ij} - \hat C_{ij}\right)^2
++ \lambda_e \sum_i \left\|e_i - \hat e_i\right\|^2
++ \lambda_p \sum_{\text{faces}} \left\|P_i - P_j\right\|^2
++ \lambda_a \sum_{\text{apertures}} \left(\alpha_i - \hat\alpha_i\right)^2 .
+$$
+
+Hard constraints: $C_{ij}=C_{ji}$; observed p-sets are pinned; a region has at
+most four planes; an inferred region never becomes observed. The energy is the
+selection rule for motors and subdivisions, not a global bake.
+
+### 2.9 Infinite window
+
+The world is the pure function $U(\mathcal{S}, b)$. Let a macro brick be
+$L_b = 64\Delta = 16$ m. The GPU pack holds three bricks per axis
+($192\Delta = 48$ m). The resident window is the centre brick plus one halo
+brick; when the player crosses half a brick ($8$ m), the trailing slab is
+evicted and the leading slab is unfolded from $\mathcal{S}$ and the shared
+face. Adjacent bricks agree on the shared face by construction: both evaluate
+the same face law from the same world key. Memory and pack size stay constant;
+the world does not end at 48 m.
+
+### 2.10 Provenance
+
+Each unfolded region carries $o_i \in \{\text{Observed}, \text{Stale},
+\text{Inferred}, \text{Hypothesized}, \dots\}$. The contact join is the weaker
+evidence:
+
+$$
+o_{ij} = \min(o_i, o_j)
+$$
+
+under the engine's rank order. A region is `Observed` only inside the observed
+envelope and only when its p-set is pinned by evidence. Everything else is
+labelled inference. The renderer may not branch on a producer type; it branches
+on geometry, appearance relation and provenance.
+
+### 2.11 Appearance field
+
+Appearance is a continuous field on the one support, not a per-triangle mean:
+
+$$
+\alpha(x) = \sum_k c_k \psi_k(x),
+$$
+
+with $\psi_k$ low-order harmonics per material class and $c_k$ fitted from the
+observed pages. Patch identity is **provenance**, not a seam. The seam energy
+
+$$
+S = \sum_{\text{edges}} \left\|\alpha_i - \alpha_j\right\|^2
+$$
+
+is the gate; a per-panel mean is a failed generator, not a texture choice.
+
+### 2.12 Determinism
+
+$U$ is a pure function of $(\mathcal{S}, b, \partial\mathcal{W})$. All choices
+come from a counter-based hash of the seed digest and the integer brick key;
+there is no mutable RNG state. The same seed and key produce byte-identical
+packs on every run and every machine.
+
+### 2.13 Falsifiers
+
+| Claim | Gate | Control |
+|---|---|---|
+| Seed preserves observed structure | contact-sign agreement $\ge 0.95$; observed cell coverage $\ge 0.99$ | shuffled motors; flat heat |
+| Seed is not a depthmap | no DNSV/OBSV payload; size $\le 4$ MB for 96 views | raw-section size scan |
+| Unfoldment is deterministic | two runs byte-identical; neighbour face equality | mutable-RNG build |
+| Window is seamless | recenter frame diff below the observed-depth noise floor | no-halo build |
+| Off-pose is stable | no tear/smear in Rheo video review; frame-diff bounded | depthmap warp control |
+| Whole is consistent | contacts symmetric; $\le 6$ face neighbours; no floating island | unconstrained growth |
+| Appearance is continuous | seam energy below the measured panel-mean control | per-panel mean |
+| Generalizes | second seed passes with no code change | film-specific branch scan |
+
+---
+
+## 3. Why this is not Perlin / WFC / L-systems / Splats
+
+The generator is an **inverse problem over an observed contact algebra**, not a
+noise, tiling, rewriting or view-dependent-radiance method. The distinction is
+falsifiable, not rhetorical.
+
+| Family | What it assumes | Why it fails this world | Refusal test |
+|---|---|---|---|
+| **Perlin / Simplex / value noise** | Stationary, isotropic, Gaussian-ish scalar noise; structure is a filter of the noise. | The film's structure is non-stationary: a bay motor, a siding pitch, a colonnade, a hedge contact, a lake horizon. Noise has no p-set, no contact matrix, no aperture and no provenance. A noise seed cannot pin an observed plane or reproduce a measured motor. | A noise-only seed has zero motor recurrence and zero observed p-set pinning; if it passes the film gate, the gate is dead. |
+| **Heightmap / terrain** | One height per column; the world is a single-valued surface. | The pavilion has roofs, beams, overhangs, interiors, a colonnade and a thin wall with free space on both sides. A heightmap cannot represent a region with three planes (wall + floor + thin wall). | `corner_region_needs_three_planes` must fail on any heightmap projection. |
+| **WFC / tile grammars** | A finite, hand-authored tile set and a discrete adjacency table; collapse chooses tiles. | There is no tile catalog. The seed's adjacency is a continuous PGA relation: the crease is $|n_i\times n_j|$, the repeat is a motor $M_{ij}$, and the evidence is a p-set integral. Quantizing to tiles destroys the measured angles and cannot carry observed p-sets or provenance. | No `Tile` type in the seed or the generator; a tile-quantized control must lose the contact-sign gate. |
+| **L-systems** | String rewriting with hand-authored productions; branching is the paradigm. | Branching is one depth operator in the unfoldment, not the whole law. Architecture (bays, walls, apertures, roofs) is not a string; a separate production per form is exactly the Cartesian primitive list this work removes. | One unfoldment operator must emit both the colonnade and the tree; a per-form production fails the "one law" test. |
+| **Splats / NeRF / Gaussian radiance** | View-dependent radiance primitives; geometry is implicit or secondary. | A splat has no support cell, no boundary plane and no aperture. Off-pose it floats, tears or smears; it cannot be walked on, cannot cast a contact shadow from $C_{ij}$, and cannot carry per-region provenance. | Every visible hit must have a support cell, a boundary plane and a provenance; a splat hit has none. |
+| **Depthmap warp / image-based rendering** | The range image is the surface; novel views are reprojections. | This is the current tear. A range image is one observer's shadow; disocclusion has no law. | Off-pose divergence must not increase error beyond the unfolded surface; the current warp fails this. |
+
+**The positive statement.** The seed is a compressed set of **invariants**
+(p-sets, planes, contacts, motors, heat distinctions). The generator solves for
+a **locally connected contact matrix** and a region decomposition that satisfy
+those invariants, then projects forms. It is closer to an inverse problem in
+projective geometry than to procedural content generation. The "procedural"
+part is the unfoldment; the "content" is evidence.
+
+**No hidden fallback.** If a task cannot be expressed as a p-set, a plane, a
+contact, a motor or a heat distinction, it does not belong in the seed. If the
+unfoldment needs a per-game branch to pass, the law is wrong.
+
+---
+
+## 4. Architecture (Rust)
+
+```text
+source video + range images + normals + materials
+        │
+        ▼
+rheo-seed (Rust)                  enfold: p-sets, planes, contacts, motors,
+  crates/rheo-seed                heat channels, subdivision, appearance
+        │  SEED2 section
+        ▼
+rheo-dzog (Rust)                  ImplicateSeed record + unfoldment law
+  src/implicate.rs                U(seed, brick, boundary) -> complex + FormSpec
+  src/unfoldment.rs
+        │
+        ▼
+rheo-dzog-render (Rust)           FormSpec -> HolonForm -> one blueprint
+  src/unfold_forms.rs             leaves + regions + one support
+        │
+        ▼
+dzog-play (Rust)                  sliding window, one clock, provenance
+  src/play.rs
+```
+
+- `rheo-dzog` owns the seed record, the binary codec, the unfoldment law and the
+  determinism hash. It has no image or renderer dependency.
+- `rheo-seed` owns evidence parsing and the enfolder. It depends on
+  `rheo-bundle`, `rheo-dzog` and `image`.
+- `rheo-dzog-render` maps neutral `FormSpec` to `HolonForm`. It never reads a
+  video or a seed file directly.
+- `dzog-play` owns residency and the window. It never authors geometry.
+
+CLI (all Rust):
+
+```text
+rheo seed enfold <bundle> <out.seed>      # evidence -> SEED2
+rheo seed inspect <seed> [--json]         # seed statistics, no pixels
+rheo unfold brick <seed> <bx> <by> <bz>   # one brick, JSON + stats
+rheo unfold walk <seed> <poses.json>      # window walk, audit
+```
+
+`rheo bundle set <bundle> implicate inferred <seed> <out>` carries the seed in
+the same manifest-first container as the observed sections. `"implicate"` is
+added to the seed allowlist; it is not a replay section.
+
+---
+
+## 5. Milestones and tasks
+
+### M0 — Freeze, archive, design (done)
+
+- [x] Archive the old list to
+  [`docs/archive/tasks-2026-12-13-free-roam-1147.md`](docs/archive/tasks-2026-12-13-free-roam-1147.md).
+- [x] New task list: theory, mathematics, refusal section, Rust architecture.
+- [x] Whitepaper §3.1.3: the Implicate Seed and Contact-Matrix Unfoldment.
+- [x] Mark 1147 a prototype; no P5 claim.
+- [x] Baseline: lib suite **225/0**; `out/1147_free_roam_generated.mp4` exists.
+
+### M1 — Implicate Seed (enfoldment)
+
+Gate: a Rust-built seed from `sources/film-run.mp4`'s bundle reproduces the
+observed contact structure, contains no depthmap payload, and is deterministic.
+
+- [ ] **`SEED2` record and codec.** `crates/rheo-dzog/src/implicate.rs`:
+  `ImplicateSeed`, `SeedAtom`, `SeedMotor`, `SeedMaterial`, `SeedScale`,
+  `SeedStats`; little-endian `encode`/`decode` with magic/version/digest;
+  round-trip and bounds tests.
+- [ ] **Bundle section.** Add `"implicate"` to `rheo_bundle::seed::ALLOWED`;
+  `rheo bundle set ... implicate` works; `rheo seed inspect` reads it.
+- [ ] **Rust enfolder.** `crates/rheo-seed`: parse OBSV/DNSV/DMESH4 (normals,
+  provenance), back-project p-sets on the 0.25 m support, estimate planes by
+  weighted PCA, build sparse atoms at four scales, and emit heat channels
+  $H_g,H_m,H_a,H_s$.
+- [ ] **Motor histogram.** At coarse scales, take atom pairs within 8 m,
+  estimate the rigid motor $M_{ij}$ and bin translation/rotation; keep the
+  top-k per scale with weights. Reject pairs whose contact is not observed.
+- [ ] **Materials and appearance.** Group observed p-sets by material record
+  (the existing `observed_pages.py --material-mean` law, ported to Rust);
+  store albedo/roughness/form and the low-order appearance coefficients.
+- [ ] **CLI.** `rheo seed enfold <bundle> <out.seed>`, `rheo seed inspect`.
+- [ ] **Gate.** On the 96-view film bundle: contact-sign agreement $\ge 0.95$,
+  observed cell coverage $\ge 0.99$, seed $\le 4$ MB, no OBSV/DNSV payload,
+  byte-identical rerun, runtime recorded.
+- [ ] **Negative controls.** Shuffled motors, flat heat, and single-scale seed
+  must degrade the unfoldment gate; record the numbers.
+
+### M2 — Contact-matrix unfoldment
+
+Gate: $U(\mathcal{S}, b, \partial\mathcal{W})$ is deterministic, locally
+connected, and agrees with the observed envelope and with its neighbours.
+
+- [ ] **Unfoldment core.** `crates/rheo-dzog/src/unfoldment.rs`:
+  `unfold_brick(seed, key, dims, boundary) -> UnfoldedBrick` with breadth
+  (motor frontier) and depth (scale subdivision), whole-consistency energy,
+  hard constraints, and `FormSpec` output.
+- [ ] **Determinism.** Counter-based hash; same key+seed byte-identical;
+  neighbour shared-face equality; mutable-RNG control fails.
+- [ ] **Locally connected contact matrix.** Symmetric, $\le 6$ face
+  neighbours, no floating island; coarse aggregation is minimum transmission.
+- [ ] **Observed pinning.** Inside the observed envelope the unfolded p-sets
+  equal the observed p-sets within the measured depth noise; outside they are
+  labelled inferred. No observed upgrade.
+- [ ] **Renderer bridge.** `crates/rheo-dzog-render/src/unfold_forms.rs`:
+  `FormSpec -> HolonForm`, one blueprint, one support, one projection.
+- [ ] **CLI.** `rheo unfold brick`, `rheo unfold walk`.
+- [ ] **Gate.** Walk/audit PASS; frame audit PASS; no empty/float forms;
+  unfold one 16 m brick $\le 50$ ms CPU; overlap seam ≤ observed-depth noise.
+
+### M3 — Continuous appearance field
+
+Gate: the unfolded world has no per-panel seams and keeps observed parity.
+
+- [ ] **Appearance evaluation.** Evaluate $\alpha(x)$ from the seed per hit;
+  material identity remains provenance, not a branch.
+- [ ] **Contact AO/bevel from $C_{ij}$.** Crease and contact occlusion from
+  $|n_i \times n_j|$; no decals, no screen-space halo.
+- [ ] **Seam gate.** Seam energy below the per-panel-mean control; no white
+  atlas; observed frame parity unchanged (MAE/NCC).
+- [ ] **Rheo review.** Stills and a 4 s move; record defects in
+  [`../rheo-lde/feedback.md`](../rheo-lde/feedback.md).
+
+### M4 — Infinite sliding window
+
+Gate: free-roam past 200 m in three axes with constant memory and no recenter
+pop.
+
+- [ ] **Window.** In `dzog-play`: macro brick $64\Delta$, centre + halo,
+  evict trailing slab, unfold leading slab, one clock, one complex.
+- [ ] **Boundary law.** Shared faces evaluate the same world key; a recenter
+  frame diff stays below the observed-depth noise floor.
+- [ ] **Infinite walk.** Three axes, > 200 m, memory capped, walk planner
+  reached; no fall/void; apertures preserved.
+- [ ] **Cut.** 720p, 24 fps, source → free-roam → infinite extension, AV1/AAC,
+  `out/` index; Rheo video review; no pulse, no 2 s A/B insert.
+
+### M5 — Water and transmissive boundaries
+
+Gate: the lake is a boundary with refraction/caustics, not an opaque plane.
+
+- [ ] **Level-water shader path.** `HolonRegion` transmission plus a Snell
+  versor and a receiver-aware caustic; no special water branch in the engine.
+- [ ] **Q2 shore level.** `new_sparse` path stays; transparent surface;
+  caustic lands on the first horizontal receiver; frame cost recorded.
+- [ ] **Film lake.** The terrace water reads as water at grazing angles;
+  Rheo review; no pale void.
+
+### M6 — Generalization and public gate
+
+- [ ] **Second seed.** A different video/game bundle passes M1–M2 with no code
+  branch; `rg` finds no film/game token in the seed or unfoldment.
+- [ ] **P5 retell.** Human review of the new cut: same place, not a low-grade
+  representation. Record pass/fail; no publication before pass.
+- [ ] **Standing gates.** Lib suite, demo sweep, frame audit, storage prune.
+
+---
+
+## 6. Standing gates
+
+- [ ] `cargo test -q -p rheo-dzog --lib` green (baseline 225/0).
+- [ ] `cargo test -q -p rheo-seed` green; seed codec round-trip.
+- [ ] `scripts/qa-fast.sh` warm gate loop; full suite only at a gate.
+- [ ] Walk/audit: path, walkable, apertures, clearance, reached.
+- [ ] Frame audit: PASS on every shipped bundle.
+- [ ] Rheo image/video review recorded in
+  [`../rheo-lde/feedback.md`](../rheo-lde/feedback.md).
+- [ ] `/mnt/storage/opencode` under 10 GB; prune failed windows.
+- [ ] No pulse, no 2 s A/B image insert, no observed page on inferred geometry.
+
+## 7. Do not
+
+- No Perlin/WFC/L-system/heightmap generator, and no disguised version of one.
+- No depthmap/splat as the world substrate; no view-dependent radiance as the
+  free-roam surface.
+- No primitive type as the answer; a primitive is an export of an unfoldment.
+- No per-game or per-film branch in the engine.
+- No observed page or observed provenance on geometry the film never saw.
+- No new global bake when a local law will do; one support, one clock.
+- Do not call a prototype a pass. 1147 is a prototype.
