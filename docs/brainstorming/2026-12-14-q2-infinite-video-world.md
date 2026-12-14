@@ -259,14 +259,15 @@ The first real projection of the Q2 capture is now measured, and it is a
   `rheo ingest observer-mask`) masks the screen-stable HUD/crosshair and the
   compact depth-foreground viewmodel that touches the bottom edge. Start-window
   coverage: **10.03 % mean**, frame 1 7.63 %, frame 17 8.74 %. Masked depth is
-  zeroed before the metric chain; masked frames are blacked before seed
-  assembly. The law is generic (inverse-depth background + bottom component),
-  not a Q2 colour or shape branch.
-- **Provisional seed.** 20/20 certified views → **32,027 atoms, 192 motors,
-  19 materials, 2.5 MB**; holdout **envelope 0.9985 PASS**, **contact-sign
-  1.0000 PASS**, plane RMS **0.0741 m**. The seed is observer-clean but
-  **actor-dirty**: the live courtyard enemy (visible in early frames) is still
-  present.
+  zeroed before the metric chain; masked frames keep RGB and carry alpha 0
+  before seed assembly (the first run blacked RGB and produced black holes).
+  The law is generic (inverse-depth background + bottom component), not a Q2
+  colour or shape branch.
+- **Provisional seed (observer-alpha build).** 20/20 certified views →
+  **31,491 atoms, 192 motors, 20 materials, 2.5 MB**; holdout **envelope
+  0.9984 PASS**, **contact-sign 1.0000 PASS**, plane RMS **0.0742 m**. The
+  seed is observer-clean but **actor-dirty**: the live courtyard enemy
+  (visible in early frames) is still present.
 - **Start render.** 1280x720 at the source pose, `RHEO_FIELD_AT_OBSERVED=1`
   (no identity blit): **MAE 9.91 over unmasked world pixels / 10.86 all**.
   The corridor, doorway, courtyard and orange wall lights are legible.

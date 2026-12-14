@@ -181,9 +181,9 @@ static walls.
   start render.
 - [x] **Q2 start seed from observer-masked frames (provisional).**
   `dzog-gen` masked depth before the certified metric chain and masked frames
-  before seed assembly. 20/20 views certified; **32,027 atoms, 192 motors,
-  19 materials, 2.5 MB**; holdout audit: **envelope 0.9985 PASS, contact-sign
-  1.0000 PASS, plane RMS 0.0741 m** (enfold plane RMS 0.082 m). The seed is
+  before seed assembly. 20/20 views certified; **31,491 atoms, 192 motors,
+  20 materials, 2.5 MB**; holdout audit: **envelope 0.9984 PASS, contact-sign
+  1.0000 PASS, plane RMS 0.0742 m** (enfold plane RMS 0.082 m). The seed is
   observer-clean; it is **not** yet actor-clean, so the "clean Q2 seed" gate
   remains open until the enemy is separated. Stored evidence:
   `/mnt/storage/opencode/q2_start_video/{q2_start.lvl,q2_start.seed,observer_masks,evidence.json,evidence_native.json}`.
