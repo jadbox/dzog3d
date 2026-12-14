@@ -606,8 +606,12 @@ pop.
   Measured **30 steps × 8 m = 240 m forward, 570 m planner path, 120
   apertures, reached true**. Unit tests cover shift/tile and a 40-step
   corridor.
-- [ ] **Interactive window support shift.** The planner rebase is landed; the
-  GUI actor loop still needs the same support/camera shift at the boundary.
+- [x] **Interactive window shift wired.** `play_window` rebases support, actor,
+  camera, scene and pack at `RHEO_STREAM_STEP`; auto-walk/straight/fixed-step
+  diagnostics added.
+- [ ] **Interactive 240 m traversal.** The window recording reaches one rebase
+  (offset 8 m) then the actor stalls at the shifted support; numeric
+  `stream_walk` passes 240 m. Debug the post-shift support/collision state.
 - [ ] **Infinite walk.** Three axes, > 200 m, memory capped, walk planner
   reached; no fall/void; apertures preserved.
 - [ ] **Cut.** 720p, 24 fps, source → free-roam → infinite extension, AV1/AAC,

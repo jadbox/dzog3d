@@ -319,6 +319,10 @@ struct WindowState {
     started: std::time::Instant,
     last_frame: std::time::Instant,
     walk_speed: f32,
+    stream_step: Option<f32>,
+    stream_min_z: f32,
+    stream_offset: f32,
+    stream_pack: Option<Arc<rheo_dzog::holon::HolonPack>>,
     /// CPU copy of the density grid for camera collision: (dims, lo, voxel, occ).
     /// Free movement stops at occupied cells instead of flying through the
     /// geometry the field describes (the melt users saw walking forward).
@@ -761,6 +765,14 @@ impl WindowState {
             scene.camera.fov_deg = first.fov_deg;
         }
         let density_grid = load_density_grid(&options.bundle);
+        let stream_step = std::env::var("RHEO_STREAM_STEP")
+            .ok()
+            .and_then(|value| value.parse::<f32>().ok());
+        let stream_min_z = std::env::var("RHEO_STREAM_MIN_Z")
+            .ok()
+            .and_then(|value| value.parse::<f32>().ok())
+            .unwrap_or(scene.camera.position[2] - 8.0);
+        let stream_pack = scene.options.holon_pack.clone();
         let state = Self {
             window,
             surface,
@@ -787,6 +799,10 @@ impl WindowState {
             gpu_observed_frames: 0,
             started: std::time::Instant::now(),
             last_frame: std::time::Instant::now(),
+            stream_step,
+            stream_min_z,
+            stream_offset: 0.0,
+            stream_pack,
             walk_speed: crate::play::bundle_frame_scale(&options.bundle)
                 .map(|scale| 1.4 * scale)
                 .unwrap_or(2.0),
@@ -1027,8 +1043,10 @@ impl WindowState {
         // keys, gamepad, scripted Keys, or a control pose.
         if std::env::var("RHEOPLAY_AUTOWALK").is_ok() {
             self.keys.forward = true;
-            self.scene.camera.yaw += 0.0008;
-            self.mouse_turn += 0.0012;
+            if std::env::var_os("RHEOPLAY_AUTOWALK_STRAIGHT").is_none() {
+                self.scene.camera.yaw += 0.0008;
+                self.mouse_turn += 0.0012;
+            }
         }
         // Scripted WASD (same Keys path as physical input): comma segments
         // key:seconds starting at t=8s (after load), e.g. "w:6,a:2,d:4,s:2".
@@ -1067,7 +1085,11 @@ impl WindowState {
             self.scene.camera.yaw.cos(),
         ];
         let right = [forward[2], 0.0, -forward[0]];
-        let speed = walk_speed * dt;
+        let speed = std::env::var("RHEO_WALK_SPEED")
+            .ok()
+            .and_then(|value| value.parse::<f32>().ok())
+            .map(|value| value * dt)
+            .unwrap_or(walk_speed * dt);
         if let Some(gamepad) = self.gamepad.as_mut() {
             while let Some(event) = gamepad.next_event() {
                 match event.event {
@@ -1133,9 +1155,13 @@ impl WindowState {
         } else {
             let move_forward = f32::from(self.keys.forward) - f32::from(self.keys.back);
             let move_right = f32::from(self.keys.right) - f32::from(self.keys.left);
+            let fixed_step = std::env::var("RHEO_AUTOWALK_STEP")
+                .ok()
+                .and_then(|value| value.parse::<f32>().ok());
             let mut delta = [0.0f32; 3];
             for axis in 0..3 {
-                delta[axis] = (forward[axis] * move_forward + right[axis] * move_right) * speed;
+                delta[axis] = (forward[axis] * move_forward + right[axis] * move_right)
+                    * fixed_step.unwrap_or(speed);
             }
             // Density collision, axis-separated: a step into an occupied
             // cell is refused on that axis only, so the camera slides along
@@ -1169,6 +1195,28 @@ impl WindowState {
             }
             self.scene.camera.yaw +=
                 (f32::from(self.keys.yaw_right) - f32::from(self.keys.yaw_left)) * 1.2 * dt;
+        }
+        if let Some(step) = self.stream_step {
+            if self.scene.camera.position[2] < self.stream_min_z {
+                self.stream_offset += step;
+                if let Some((support, _)) = self.support.as_mut() {
+                    support.shift([0.0, 0.0, step]);
+                }
+                if let Some(actor) = self.actor.as_mut() {
+                    actor.position[2] += step;
+                }
+                self.scene.camera.position[2] += step;
+                crate::play::shift_scene(&mut self.scene, [0.0, 0.0, step]);
+                if let Some(pack) = self.stream_pack.as_ref() {
+                    let shifted = crate::play::shift_pack(pack, [0.0, 0.0, step]);
+                    self.stream_pack = Some(Arc::new(shifted));
+                    self.scene.options.holon_pack = self.stream_pack.clone();
+                }
+                eprintln!(
+                    "window stream rebase: offset {:.2} m, camera {:.2}",
+                    self.stream_offset, self.scene.camera.position[2]
+                );
+            }
         }
         let mut level_frame = self.complex.prepare(self.scene.camera.position);
         if let Some(actor) = self.actor.as_ref() {

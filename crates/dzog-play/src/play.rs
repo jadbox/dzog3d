@@ -6015,8 +6015,13 @@ impl SessionActor {
             strafe: control.strafe.clamp(-1.0, 1.0),
             turn: control.turn,
         };
-        self.speed = (control.forward.hypot(control.strafe) * 2.0).min(2.0);
-        let delta = control_delta(self.yaw, control, 2.0, dt);
+        let max_speed = std::env::var("RHEO_WALK_SPEED")
+            .ok()
+            .and_then(|value| value.parse::<f32>().ok())
+            .unwrap_or(2.0)
+            .max(0.1);
+        self.speed = (control.forward.hypot(control.strafe) * max_speed).min(max_speed);
+        let delta = control_delta(self.yaw, control, max_speed, dt);
         let before = self.position;
         let current_floor = self.position[1];
         swept_move(
@@ -8484,7 +8489,7 @@ fn clone_mesh_geometry(
 /// Shift every world-space field of a scene by `offset`. The camera is shifted
 /// by the caller; the room, panels, bodies, lights and portals move together so
 /// the view is continuous across a window rebase.
-fn shift_scene(scene: &mut RoomScene, offset: [f32; 3]) {
+pub(crate) fn shift_scene(scene: &mut RoomScene, offset: [f32; 3]) {
     let shift = |point: &mut [f32; 3]| {
         for axis in 0..3 {
             point[axis] += offset[axis];
@@ -8532,7 +8537,7 @@ fn shift_scene(scene: &mut RoomScene, offset: [f32; 3]) {
     }
 }
 
-fn shift_pack(pack: &rheo_dzog::holon::HolonPack, offset: [f32; 3]) -> rheo_dzog::holon::HolonPack {
+pub(crate) fn shift_pack(pack: &rheo_dzog::holon::HolonPack, offset: [f32; 3]) -> rheo_dzog::holon::HolonPack {
     let mut shifted = pack.clone();
     for axis in 0..3 {
         shifted.support_origin[axis] += offset[axis];

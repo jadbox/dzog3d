@@ -669,7 +669,9 @@ pack populated (9,375 shifted regions; leading slab 11,173). The geometry-rich s
 moves the support and grounded points, `tiled` repeats the window, and
 `stream_walk` plans a segment then shifts support/cursor. 30 steps of 8 m
 measure **240 m forward / 570 m planner path / 120 apertures / reached**. The
-interactive GUI actor loop still needs the same shift wired in.
+interactive GUI actor loop now shifts support/actor/camera/scene/pack at the
+boundary; its 240 m recording still stalls after the first rebase, so the
+planner numeric gate is the certified one.
 
 **Measured baseline.** The observed-depth primary pass is **3.24 / 6.21**
 (mean/max) against **5.26 / 16.58** for the legacy reprojector; the 96-view
