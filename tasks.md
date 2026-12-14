@@ -741,10 +741,18 @@ Gate: the lake is a boundary with refraction/caustics, not an opaque plane.
   720p AV1/AAC). Rheo image: water **transparent/refractive with a
   caustic/ripple pattern**, not an opaque plane. Steady
   `(60-frame wall 3891 - 1-frame wall 1894)/59` = **33.85 ms/frame** at
-  720p. Stone foreground overexposed.
-- [ ] **Q2 full level port.** The direct `LevelAdapter` BSP path remains
-  opaque/hangs; the field scene is the working shore. Port the Q2 level water
-  to the field/player path or fix the adapter; fix the stone exposure.
+  720p. Stone foreground overexposed. **Diagnostic, not a Q2
+  reconstruction:** all four panels are `sample: null` with
+  `style_provenance: inferred`, and the run disables observed
+  field/witness/depth. The Q2 source `q2_panel.mp4` is a 15 s corridor with no
+  water/bed, and the Q2 demo pak is absent. The scene is a hand-authored
+  boundary fixture; no accuracy claim against Q2 is made.
+- [ ] **Q2 full level port (blocked).** `q2_panel.mp4` (15 s, 720p H.264) has
+  no water/bed; the Q2 demo pak
+  (`/mnt/storage/opencode/q2demo/.../pak0.pak`) is missing; the direct
+  `LevelAdapter` BSP path remains opaque/hangs. The 4-panel field scene is
+  synthetic. Use the film lake (`out/1150/1151`) for a source-accurate
+  transmissive-boundary/bed check, or restore the Q2 pak.
 - [x] **Film lake.** Grazing terrace-lake clip
   (`out/1150_lake_boundary.mp4`, 4 s, 720p AV1/AAC). Rheo: the water reads as
   water (pavilion reflections, ripple normals, grazing Fresnel), **no pale

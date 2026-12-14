@@ -5353,8 +5353,13 @@ is the constructor/page-GI-support/apply_synthetic path. The Q2 water/bed/bank/s
 720p AV1/AAC). Rheo image: the water is **transparent/refractive with a
 caustic/ripple pattern**, not an opaque plane. The steady cost is
 `(3891 - 1894)/59` = **33.85 ms/frame** at 720p. The stone foreground is
-overexposed. The direct `LevelAdapter` BSP path remains opaque/hangs; the field
-scene is the working shore, and the full Q2 level port is open.
+overexposed. This is a **diagnostic fixture, not a Q2 reconstruction**: every
+panel is `sample: null` / inferred, and the run disables observed
+field/witness/depth. The Q2 source `q2_panel.mp4` is a corridor with no
+water/bed, and the Q2 demo pak is absent; the direct `LevelAdapter` BSP path
+also remains opaque/hangs. The source-accurate transmissive water is the film
+lake (`out/1150`, `out/1151`). The full Q2 level port is blocked until the Q2
+source or pak is restored.
 
 **Remove the image insert; source + inferred cut (2026-12-13).** The 1136 A/B
 image card at 2 s and the 12 s moving observed-field segment were the artifact
