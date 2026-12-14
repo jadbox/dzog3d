@@ -71,6 +71,14 @@ pub struct UnfoldOptions {
     /// Complete a horizontal floor at this world height under every observed
     /// column. The floor is inferred; the observed facade stays observed.
     pub floor: Option<f32>,
+    /// Complete the room's ceiling at this world height. The ceiling is one
+    /// inferred plane in the same complex as the observed facade.
+    pub ceiling: Option<f32>,
+    /// The registered room datum. When set with floor/ceiling, the four walls
+    /// and the floor/ceiling slabs are added as inferred regions and the
+    /// contact matrix is derived from the one complex.
+    pub room_min: Option<[f32; 3]>,
+    pub room_max: Option<[f32; 3]>,
     /// Translate the seed module into the window before unfolding. A streaming
     /// window repeats the module; this is the periodic tiling law.
     pub seed_shift: Option<[f32; 3]>,
@@ -88,6 +96,9 @@ impl Default for UnfoldOptions {
             max_forms: 16_384,
             origin: None,
             floor: None,
+            ceiling: None,
+            room_min: None,
+            room_max: None,
             seed_shift: None,
         }
     }
@@ -1319,6 +1330,19 @@ pub fn unfold_brick(
             options,
         )?;
     }
+    if let (Some(floor), Some(ceiling), Some(room_min), Some(room_max)) =
+        (options.floor, options.ceiling, options.room_min, options.room_max)
+    {
+        complete_room(
+            &mut complex,
+            floor,
+            ceiling,
+            room_min,
+            room_max,
+            seed.materials.first().map(|_| 0u32).unwrap_or(0),
+            options,
+        )?;
+    }
 
     // Motor breadth: extend the observed frontier outside the envelope. The
     // frontier starts from observed atoms near the brick, so a brick beyond the
@@ -1419,6 +1443,7 @@ pub fn unfold_brick(
     let forms = build_forms(&complex, options);
     let contacts = complex.contacts();
     let blocked = contacts.iter().filter(|contact| contact.boundary).count();
+    let inferred_regions = complex.len() as u32 - observed_regions;
     let stats = UnfoldStats {
         observed_regions,
         inferred_regions,
@@ -1475,6 +1500,74 @@ fn complete_floor(
         let local = HolonPlane::new([0.0, 1.0, 0.0], -y + origin[1], 1.0, 1.0).unwrap_or(plane);
         let region = HolonRegion::from_planes(&[local], material, Origin::Inferred)?;
         complex.insert(cell_key, region)?;
+    }
+    Ok(())
+}
+
+/// Add the registered room's floor, ceiling and four walls as inferred regions
+/// in the one complex. The completion is a relation, not a panel pass: every
+/// added region is a plane patch with inferred provenance, and the contact
+/// matrix is derived from the same support afterwards.
+fn complete_room(
+    complex: &mut HolonComplex,
+    floor: f32,
+    ceiling: f32,
+    room_min: [f32; 3],
+    room_max: [f32; 3],
+    material: u32,
+    options: UnfoldOptions,
+) -> Result<(), String> {
+    let origin = complex.support.origin;
+    let dims = complex.support.dims;
+    let cell = complex.support.cell;
+    let ix = |value: f32| ((value - origin[0]) / cell).round() as i32;
+    let iy = |value: f32| ((value - origin[1]) / cell).round() as i32;
+    let iz = |value: f32| ((value - origin[2]) / cell).round() as i32;
+    let clamp = |value: i32, limit: usize| value.clamp(0, limit as i32 - 1);
+    let x0 = clamp(ix(room_min[0]), dims[0]);
+    let x1 = clamp(ix(room_max[0]), dims[0]);
+    let y0 = clamp(iy(floor), dims[1]);
+    let y1 = clamp(iy(ceiling), dims[1]);
+    let z0 = clamp(iz(room_min[2]), dims[2]);
+    let z1 = clamp(iz(room_max[2]), dims[2]);
+    let local_offset = |axis: usize, world: f32| world - origin[axis];
+    let mut add = |cell: [i32; 3],
+                   normal: [f32; 3],
+                   world: f32,
+                   axis: usize|
+     -> Result<(), String> {
+        if complex.len() >= options.max_regions || complex.get(cell).is_some() {
+            return Ok(());
+        }
+        let Some(local) = HolonPlane::new(
+            normal,
+            -local_offset(axis, world) * normal[axis].signum(),
+            1.0,
+            1.0,
+        ) else {
+            return Ok(());
+        };
+        let region = HolonRegion::from_planes(&[local], material, Origin::Inferred)?;
+        complex.insert(cell, region)?;
+        Ok(())
+    };
+    // Floor (normal up) and ceiling (normal down) across the room footprint.
+    for x in x0..=x1 {
+        for z in z0..=z1 {
+            add([x, y0, z], [0.0, 1.0, 0.0], floor, 1)?;
+            add([x, y1, z], [0.0, -1.0, 0.0], ceiling, 1)?;
+        }
+    }
+    // Four walls, from floor to ceiling, with their inward-facing normals.
+    for y in y0..=y1 {
+        for z in z0..=z1 {
+            add([x0, y, z], [1.0, 0.0, 0.0], room_min[0], 0)?;
+            add([x1, y, z], [-1.0, 0.0, 0.0], room_max[0], 0)?;
+        }
+        for x in x0..=x1 {
+            add([x, y, z0], [0.0, 0.0, 1.0], room_min[2], 2)?;
+            add([x, y, z1], [0.0, 0.0, -1.0], room_max[2], 2)?;
+        }
     }
     Ok(())
 }
@@ -2312,6 +2405,31 @@ mod tests {
         assert_eq!(&bytes[0..6], b"DMESH4");
         assert_eq!(mesh_from_forms(&[form], &seed.materials).to_dmesh4(), bytes);
         assert!(mesh_from_forms(&[], &seed.materials).indices.is_empty());
+    }
+
+    #[test]
+    fn complete_room_adds_enclosing_regions_and_contacts() {
+        let seed = test_seed();
+        let mut options = UnfoldOptions::default();
+        options.dims = [24, 24, 24];
+        options.cell = 0.25;
+        options.origin = Some([0.0, 0.0, 0.0]);
+        options.max_breadth = 0;
+        options.max_regions = 30_000;
+        options.floor = Some(0.0);
+        options.ceiling = Some(4.0);
+        options.room_min = Some([0.0, 0.0, 0.0]);
+        options.room_max = Some([4.0, 4.0, 4.0]);
+        let brick = unfold_brick(&seed, BrickKey::new(0, 0, 0), options).unwrap();
+        let floor = brick.complex.get([0, 0, 0]).expect("floor cell");
+        assert_eq!(floor.provenance, Origin::Inferred);
+        let ceiling = brick.complex.get([0, 16, 0]).expect("ceiling cell");
+        assert_eq!(ceiling.provenance, Origin::Inferred);
+        let wall = brick.complex.get([0, 8, 0]).expect("wall cell");
+        assert_eq!(wall.provenance, Origin::Inferred);
+        assert!(brick.stats.inferred_regions > 0);
+        assert!(brick.stats.contacts > 0, "the room must join by contacts");
+        assert!(!brick.forms.is_empty());
     }
 
     #[test]

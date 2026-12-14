@@ -352,6 +352,31 @@ fn scene(
         {
             options.floor = Some(floor as f32);
         }
+        if let Some(scene) = template_scene.as_ref()
+            && let (Some(min), Some(max)) = (
+                scene["room"]["min"].as_array(),
+                scene["room"]["max"].as_array(),
+            )
+            && min.len() == 3
+            && max.len() == 3
+        {
+            let read = |values: &Vec<serde_json::Value>, axis: usize, fallback: f32| {
+                values[axis].as_f64().unwrap_or(fallback as f64) as f32
+            };
+            let room_min = [
+                read(min, 0, 0.0),
+                read(min, 1, 0.0),
+                read(min, 2, 0.0),
+            ];
+            let room_max = [
+                read(max, 0, 0.0),
+                read(max, 1, 0.0),
+                read(max, 2, 0.0),
+            ];
+            options.room_min = Some(room_min);
+            options.room_max = Some(room_max);
+            options.ceiling = Some(room_max[1] - 0.06);
+        }
         if options.origin.is_none() {
             // The brick is centered on the registered scene room, not on the
             // seed's scattered evidence bounds: the room is the datum the

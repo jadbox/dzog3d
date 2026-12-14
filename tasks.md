@@ -526,11 +526,19 @@ connected, and agrees with the observed envelope and with its neighbours.
   dark void, one floating photoreal fragment with page speckle, a pale floor
   strip; Rheo: "one contact relation: Not visible; fragment is isolated."
   The panel merge is not the one contact relation. `out/1158` removed.
-- [ ] **Seed-brick room completion as one contact.** The next law is to add
-  the floor/wall/ceiling regions to the **Holon complex** of the registered
-  seed brick, derive the contacts, and only then project the `FormSpec`/
-  `HolonForm`. The panel-level merge and the template room are not the world.
-  The pavilion template is a diagnostic.
+- [x] **Seed-brick room completion as one contact.** `complete_room` adds the
+  floor, ceiling and four walls as inferred regions in the **Holon complex**
+  before `build_forms`; the registered 981 brick is **11,300 regions /
+  11 panels** with contacts derived in the one support; **356 tests**. The
+  room-centre render is still a **negative**: grey void, floating observed
+  fragment; Rheo: enclosing room/one-contact **Not visible**. The one-contact
+  relation exists in the complex but is **not projected**; the panel/scene path
+  is insufficient. `out/1158` removed; seed/scene under
+  `/mnt/storage/opencode/seed/`.
+- [ ] **HolonForm/contact projection.** Project the completed complex through
+  the one blueprint/support: inferred wall/floor/ceiling surfaces with contact
+  AO/bevel, observed pages only on observed geometry, and the one-contact
+  relation visible. This is the next renderer law, not another panel merge.
 - [x] **Camera basis fix.** `up = cross(right, forward)` was **−y** in the
   enfolder and registration, so every backprojected p-set was vertically
   mirrored. Fixed to `up = cross(forward, right)` in `rheo-seed` and `frame.rs`.

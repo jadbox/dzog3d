@@ -608,6 +608,16 @@ must precede the room; the pavilion template and the Q2 panel scene are
 diagnostics, not the free-roam projection. Water is the `H_a`/`H_m` relation
 of the seed, not a hand-authored pattern-5 panel.
 
+**Complete-room law (2026-12-14).** `complete_room` adds the floor, ceiling
+and four walls as inferred regions in the one Holon complex before form
+aggregation; the registered 981 brick is **11,300 regions / 11 panels** and
+the contacts are derived from the same support. The room-centre render is
+still a **negative** (`out/1158` removed): a grey void and a floating observed
+fragment; Rheo finds no projected one-contact relation. The completion is in
+the complex, but the **HolonForm/contact projection** — inferred surfaces with
+contact AO/bevel, observed pages only on observed geometry — is the missing
+renderer law. A panel merge cannot substitute for it.
+
 **Measured registered-scene negative (2026-12-14).** The 981 seed registers to
 the fitted scene with frame `[0,1.51,0] -> [0.16,1.60,-0.81]`; the brick holds
 **3,247 regions** and the scene command's panel merge yields **8 panels**. The
