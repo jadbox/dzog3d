@@ -615,6 +615,14 @@ exactly the current failure. The generator is an inverse problem over the
 observed contact algebra, and the refusal tests in `tasks.md` are the
 falsifiers.
 
+**Form projection.** The unfoldment's forms are not per-cell panels. A
+deterministic global-plane RANSAC over the complex, followed by connected
+component rectangles, reduces a 2,484-region brick to **40** oriented patches.
+The window origin is explicit: a window is a view on the world, not a grid
+corner. The remaining bridge is frame registration (evidence frame to fitted
+scene) and global floor/wall/ceiling completion; per-plane slats alone do not
+make a room.
+
 **Measured baseline.** The observed-depth primary pass is **3.24 / 6.21**
 (mean/max) against **5.26 / 16.58** for the legacy reprojector; the 96-view
 journey stays photoreal under a ±0.35 m off-pose sway (MAE **1.68**). The

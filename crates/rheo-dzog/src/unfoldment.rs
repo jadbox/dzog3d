@@ -65,6 +65,9 @@ pub struct UnfoldOptions {
     pub motor_min_scale: u8,
     /// Hard form cap.
     pub max_forms: usize,
+    /// Explicit support origin. The window is a view on the world, so a caller
+    /// may center it on evidence instead of the grid corner.
+    pub origin: Option<[f32; 3]>,
 }
 
 impl Default for UnfoldOptions {
@@ -77,6 +80,7 @@ impl Default for UnfoldOptions {
             motors_per_atom: 8,
             motor_min_scale: 2,
             max_forms: 16_384,
+            origin: None,
         }
     }
 }
@@ -376,7 +380,9 @@ pub fn unfold_brick(
     if options.max_regions == 0 || options.max_forms == 0 {
         return Err("unfold: region and form caps must be non-zero".into());
     }
-    let origin = key.origin(options.cell, options.dims);
+    let origin = options
+        .origin
+        .unwrap_or_else(|| key.origin(options.cell, options.dims));
     let high = [
         origin[0] + options.dims[0] as f32 * options.cell,
         origin[1] + options.dims[1] as f32 * options.cell,
@@ -642,77 +648,103 @@ fn nearby_observed(cell: [i32; 3], observed: &BTreeSet<[i32; 3]>) -> bool {
     false
 }
 
-/// Grow connected coplanar regions into oriented patches. A wall becomes one
-/// p-set patch rather than a cloud of cells; the grouping is over the one
-/// complex, not a screen-space merge.
+/// Fit global planes to the complex and emit one component rectangle per
+/// connected inlier patch. A wall or floor is one p-set panel, not a cloud of
+/// cells. Sampling is a counter hash, so the result is deterministic.
 fn build_forms(complex: &HolonComplex, options: UnfoldOptions) -> Vec<FormSpec> {
     #[derive(Clone, Copy)]
-    struct CellData {
-        plane: HolonPlane,
+    struct Sample {
+        cell: [i32; 3],
+        point: [f32; 3],
+        normal: [f32; 3],
         material: u16,
         provenance: Origin,
     }
-    let mut cells: BTreeMap<[i32; 3], CellData> = BTreeMap::new();
+    let mut samples: Vec<Sample> = Vec::new();
     for cell in complex.cells() {
         let region = complex.get(*cell).expect("cell is in the complex");
         let Some(plane) = region.planes().first() else {
             continue;
         };
-        if plane.normal() == [0.0; 3] {
-            continue;
-        }
-        cells.insert(
-            *cell,
-            CellData {
-                plane: *plane,
-                material: region.material as u16,
-                provenance: region.provenance,
-            },
-        );
-    }
-    let mut visited: BTreeSet<[i32; 3]> = BTreeSet::new();
-    let mut forms = Vec::new();
-    for (start, data) in &cells {
-        if visited.contains(start) || forms.len() >= options.max_forms {
-            continue;
-        }
-        let mut group = Vec::new();
-        let mut queue = std::collections::VecDeque::new();
-        queue.push_back(*start);
-        visited.insert(*start);
-        while let Some(cell) = queue.pop_front() {
-            group.push(cell);
-            for axis in 0..3 {
-                for sign in [-1i32, 1] {
-                    let mut neighbor = cell;
-                    neighbor[axis] += sign;
-                    if visited.contains(&neighbor) {
-                        continue;
-                    }
-                    let Some(other) = cells.get(&neighbor) else {
-                        continue;
-                    };
-                    if other.material != data.material || other.provenance != data.provenance {
-                        continue;
-                    }
-                    let dot = other.plane.plane[0] * data.plane.plane[0]
-                        + other.plane.plane[1] * data.plane.plane[1]
-                        + other.plane.plane[2] * data.plane.plane[2];
-                    if dot < 0.9 || (other.plane.plane[3] - data.plane.plane[3]).abs() > 0.1 {
-                        continue;
-                    }
-                    visited.insert(neighbor);
-                    queue.push_back(neighbor);
-                }
-            }
-        }
-        if group.len() < 2 && data.plane.aperture < 0.5 {
-            continue;
-        }
-        let normal = normalize3(data.plane.normal());
+        let normal = plane.normal();
         if normal == [0.0; 3] {
             continue;
         }
+        samples.push(Sample {
+            cell: *cell,
+            point: [
+                complex.support.origin[0] + (cell[0] as f32 + 0.5) * options.cell,
+                complex.support.origin[1] + (cell[1] as f32 + 0.5) * options.cell,
+                complex.support.origin[2] + (cell[2] as f32 + 0.5) * options.cell,
+            ],
+            normal,
+            material: region.material as u16,
+            provenance: region.provenance,
+        });
+    }
+    samples.sort_by_key(|sample| sample.cell);
+    let mut remaining: Vec<usize> = (0..samples.len()).collect();
+    let mut forms = Vec::new();
+    while remaining.len() >= 8 && forms.len() < options.max_forms {
+        let mut best: Option<([f32; 3], f32, u16, Vec<usize>)> = None;
+        for attempt in 0..256u64 {
+            let a = sample_index(attempt, remaining.len(), 0x9e3779b97f4a7c15);
+            let b = sample_index(attempt, remaining.len(), 0xc2b2ae3d27d4eb4f);
+            let c = sample_index(attempt, remaining.len(), 0x165667b19e3779f9);
+            if a == b || b == c || a == c {
+                continue;
+            }
+            let sa = samples[remaining[a]];
+            let sb = samples[remaining[b]];
+            let sc = samples[remaining[c]];
+            if sa.material != sb.material || sa.material != sc.material {
+                continue;
+            }
+            let normal = normalize3([
+                sa.normal[0] + sb.normal[0] + sc.normal[0],
+                sa.normal[1] + sb.normal[1] + sc.normal[1],
+                sa.normal[2] + sb.normal[2] + sc.normal[2],
+            ]);
+            if normal == [0.0; 3] {
+                continue;
+            }
+            let point = [
+                (sa.point[0] + sb.point[0] + sc.point[0]) / 3.0,
+                (sa.point[1] + sb.point[1] + sc.point[1]) / 3.0,
+                (sa.point[2] + sb.point[2] + sc.point[2]) / 3.0,
+            ];
+            let offset = -(normal[0] * point[0] + normal[1] * point[1] + normal[2] * point[2]);
+            let inliers: Vec<usize> = remaining
+                .iter()
+                .copied()
+                .filter(|index| {
+                    let sample = samples[*index];
+                    let plane_distance = (normal[0] * sample.point[0]
+                        + normal[1] * sample.point[1]
+                        + normal[2] * sample.point[2]
+                        + offset)
+                        .abs();
+                    let dot = normal[0] * sample.normal[0]
+                        + normal[1] * sample.normal[1]
+                        + normal[2] * sample.normal[2];
+                    sample.material == sa.material && plane_distance < 0.08 && dot > 0.85
+                })
+                .collect();
+            if best
+                .as_ref()
+                .is_none_or(|(_, _, _, current)| inliers.len() > current.len())
+            {
+                best = Some((normal, offset, sa.material, inliers));
+            }
+        }
+        let Some((normal, offset, material, inliers)) = best else {
+            break;
+        };
+        if inliers.len() < 8 {
+            break;
+        }
+        let inlier_set: BTreeSet<usize> = inliers.iter().copied().collect();
+        remaining.retain(|index| !inlier_set.contains(index));
         let up = if normal[1].abs() < 0.9 {
             [0.0, 1.0, 0.0]
         } else {
@@ -720,56 +752,80 @@ fn build_forms(complex: &HolonComplex, options: UnfoldOptions) -> Vec<FormSpec> 
         };
         let tangent_u = normalize3(cross(up, normal));
         let tangent_v = cross(normal, tangent_u);
-        let mut center = [0.0f32; 3];
-        for cell in &group {
-            center[0] += complex.support.origin[0] + (cell[0] as f32 + 0.5) * options.cell;
-            center[1] += complex.support.origin[1] + (cell[1] as f32 + 0.5) * options.cell;
-            center[2] += complex.support.origin[2] + (cell[2] as f32 + 0.5) * options.cell;
+        let mut cells: BTreeSet<(i32, i32)> = BTreeSet::new();
+        let mut origins: BTreeMap<(i32, i32), Origin> = BTreeMap::new();
+        for index in &inliers {
+            let sample = samples[*index];
+            let p = sample.point;
+            let u = p[0] * tangent_u[0] + p[1] * tangent_u[1] + p[2] * tangent_u[2];
+            let v = p[0] * tangent_v[0] + p[1] * tangent_v[1] + p[2] * tangent_v[2];
+            let key = (
+                (u / options.cell).floor() as i32,
+                (v / options.cell).floor() as i32,
+            );
+            cells.insert(key);
+            origins
+                .entry(key)
+                .and_modify(|origin| *origin = origin.join(sample.provenance))
+                .or_insert(sample.provenance);
         }
-        for axis in 0..3 {
-            center[axis] /= group.len() as f32;
-        }
-        let mut low = [f32::INFINITY; 2];
-        let mut high = [f32::NEG_INFINITY; 2];
-        for cell in &group {
-            let point = [
-                complex.support.origin[0] + (cell[0] as f32 + 0.5) * options.cell,
-                complex.support.origin[1] + (cell[1] as f32 + 0.5) * options.cell,
-                complex.support.origin[2] + (cell[2] as f32 + 0.5) * options.cell,
+        let mut visited: BTreeSet<(i32, i32)> = BTreeSet::new();
+        for start in &cells {
+            if visited.contains(start) {
+                continue;
+            }
+            let mut component = Vec::new();
+            let mut queue = std::collections::VecDeque::new();
+            queue.push_back(*start);
+            visited.insert(*start);
+            while let Some((u, v)) = queue.pop_front() {
+                component.push((u, v));
+                for (du, dv) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let next = (u + du, v + dv);
+                    if cells.contains(&next) && !visited.contains(&next) {
+                        visited.insert(next);
+                        queue.push_back(next);
+                    }
+                }
+            }
+            if component.len() < 4 {
+                continue;
+            }
+            let mut low = [f32::INFINITY; 2];
+            let mut high = [f32::NEG_INFINITY; 2];
+            for (u, v) in &component {
+                let u = (*u as f32 + 0.5) * options.cell;
+                let v = (*v as f32 + 0.5) * options.cell;
+                low[0] = low[0].min(u);
+                low[1] = low[1].min(v);
+                high[0] = high[0].max(u);
+                high[1] = high[1].max(v);
+            }
+            let center_u = (low[0] + high[0]) * 0.5;
+            let center_v = (low[1] + high[1]) * 0.5;
+            let plane_point = [
+                -normal[0] * offset + tangent_u[0] * center_u + tangent_v[0] * center_v,
+                -normal[1] * offset + tangent_u[1] * center_u + tangent_v[1] * center_v,
+                -normal[2] * offset + tangent_u[2] * center_u + tangent_v[2] * center_v,
             ];
-            let delta = [
-                point[0] - center[0],
-                point[1] - center[1],
-                point[2] - center[2],
-            ];
-            let u = delta[0] * tangent_u[0] + delta[1] * tangent_u[1] + delta[2] * tangent_u[2];
-            let v = delta[0] * tangent_v[0] + delta[1] * tangent_v[1] + delta[2] * tangent_v[2];
-            low[0] = low[0].min(u);
-            low[1] = low[1].min(v);
-            high[0] = high[0].max(u);
-            high[1] = high[1].max(v);
-        }
-        forms.push(FormSpec {
-            center,
-            normal,
-            tangent_u,
-            tangent_v,
-            half_extent: [
-                (high[0] - low[0]) * 0.5 + options.cell * 0.5,
-                (high[1] - low[1]) * 0.5 + options.cell * 0.5,
-            ],
-            material: data.material,
-            provenance: group
+            let provenance = component
                 .iter()
-                .map(|cell| {
-                    cells
-                        .get(cell)
-                        .map(|data| data.provenance)
-                        .unwrap_or(data.provenance)
-                })
-                .fold(data.provenance, |a, b| a.join(b)),
-            regions: group.len() as u32,
-        });
+                .filter_map(|key| origins.get(key).copied())
+                .fold(Origin::Observed, |a, b| a.join(b));
+            forms.push(FormSpec {
+                center: plane_point,
+                normal,
+                tangent_u,
+                tangent_v,
+                half_extent: [
+                    (high[0] - low[0]) * 0.5 + options.cell * 0.5,
+                    (high[1] - low[1]) * 0.5 + options.cell * 0.5,
+                ],
+                material,
+                provenance,
+                regions: component.len() as u32,
+            });
+        }
     }
     forms.sort_by(|a, b| {
         a.center[2]
@@ -779,6 +835,16 @@ fn build_forms(complex: &HolonComplex, options: UnfoldOptions) -> Vec<FormSpec> 
     });
     forms.truncate(options.max_forms);
     forms
+}
+
+fn sample_index(attempt: u64, length: usize, salt: u64) -> usize {
+    let mut value = attempt.wrapping_mul(0x9e3779b97f4a7c15).wrapping_add(salt);
+    value ^= value >> 30;
+    value = value.wrapping_mul(0xbf58476d1ce4e5b9);
+    value ^= value >> 27;
+    value = value.wrapping_mul(0x94d049bb133111eb);
+    value ^= value >> 31;
+    (value as usize) % length.max(1)
 }
 
 fn normalize3(value: [f32; 3]) -> [f32; 3] {

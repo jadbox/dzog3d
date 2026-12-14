@@ -484,6 +484,23 @@ connected, and agrees with the observed envelope and with its neighbours.
   sparse unfolded shell fragments into floaters and does not align cleanly with
   the scene. The renderer bridge must reconstruct a connected surface first
   (dense support or dual contouring with QEF), not mesh the sparse occupancy.
+- [x] **Global-plane forms.** Deterministic RANSAC over the complex (plane
+  distance 0.08 m, normal dot 0.85, same material) plus connected component
+  rectangles. 981 brick [0,0,-1] at 0.25 m: **2,484 regions → 40 forms**
+  (vs 1,715 per-cell forms). Explicit `--origin` centers the window on evidence
+  instead of the grid corner.
+- [ ] **Scene bridge — negative so far.** `rheo unfold scene` writes the
+  complex pack + axis-aligned panel scene. The 24 m window (28,000 regions,
+  1,024-panel cap) renders as a curtain of narrow vertical slats, not a room:
+  global planes capture siding/batten strips but not the floor/ceiling
+  relations, and the seed frame is not yet registered to the fitted scene.
+  The next law is **frame registration + global scene completion** (floor,
+  wall, ceiling planes as one contact relation), not more per-plane panels.
+- [ ] **Frame registration.** The seed p-sets live in the evidence frame; the
+  fitted scene is in the render frame. A single PGA versor (translation +
+  rotation) must register them; the floor-only shift is insufficient. Gate:
+  observed atoms land on the fitted wall/floor within 0.1 m and the seed mesh
+  aligns with the observed mesh.
 - [ ] **Gate.** Walk/audit PASS at the chosen support; frame audit PASS; no
   empty/float forms; unfold one 16 m brick $\le 50$ ms CPU; overlap seam ≤
   observed-depth noise.
