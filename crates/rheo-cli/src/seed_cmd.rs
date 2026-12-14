@@ -23,6 +23,11 @@ fn enfold(bundle: &str, out: &str, rest: &[String]) -> Result<(), String> {
     let mut options = EnfoldOptions::default();
     let mut index = 0;
     while index < rest.len() {
+        if rest[index] == "--flat-heat" {
+            options.flat_heat = true;
+            index += 1;
+            continue;
+        }
         let value = rest
             .get(index + 1)
             .ok_or_else(|| format!("{} needs a value", rest[index]))?;

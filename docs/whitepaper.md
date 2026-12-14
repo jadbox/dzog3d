@@ -604,7 +604,11 @@ views' observed envelope is **0.9964** (13,732/13,781) PASS, and contact-sign
 agreement is **1.0000** (347,891/347,891) PASS, plane RMS **0.0895 m**. The 10%
 raw gap is disocclusion, not a seed miss: those cells are seen only by the
 holdout. The even-view seed is **1.9 MB**; the full 16-view seed is **5.90 MB**
-at 0.25 m against the 6 MB gate.
+at 0.25 m against the 6 MB gate. Negative controls are only partly effective:
+a single-scale seed degrades envelope coverage to **0.9469** (FAIL), but flat
+heat at the matched 23,890-atom budget still covers **0.9972**: the gate reads
+coverage and orientation, not structural detail. A matched-budget
+high-curvature plane test or an inferred-extension test is the missing gate.
 
 **Generalization (measured).** The same law runs on the 96-view Q2 game bundle
 with no code change: even views give **76,125 atoms / 5.9 MB**; the odd-view

@@ -445,8 +445,13 @@ observed contact structure, contains no depthmap payload, and is deterministic.
   mode translation `[-1.96, 1.01, -0.99]` turn 0.08 rad, weight 7,001. Scale 3
   top mode `[-3.91, -1.99, -1.89]` turn 0.49 rad, weight 16,412 — the court
   diagonal, not the 2.55 m bay pitch.
-- [ ] **Negative controls.** Shuffled motors, flat heat, and single-scale seed
-  must degrade the unfoldment gate; record the numbers.
+- [ ] **Negative controls — partial, one gate blind spot.** Single scale
+  (`levels=1`, 20,427 atoms) **degrades**: envelope coverage **0.9469 FAIL**,
+  0 motors. Flat heat at the matched 23,890-atom budget **does not degrade**:
+  envelope **0.9972**, contact-sign 1.0000, plane RMS 0.0895 m. The holdout
+  measures coverage/orientation, not structural detail; a matched-budget
+  high-curvature plane test or an inferred-extension test is needed to make
+  flat heat fail. Shuffled motors untested. Recorded, not a pass.
 
 ### M2 — Contact-matrix unfoldment
 

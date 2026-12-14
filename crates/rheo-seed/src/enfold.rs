@@ -39,6 +39,10 @@ pub struct EnfoldOptions {
     /// `1/0` enfolds every view; `2/0` and `2/1` are the holdout split.
     pub view_mod: usize,
     pub view_phase: usize,
+    /// Negative control: ignore the heat distinctions and sample only the
+    /// coarse coverage grid. A seed that still passes with flat heat is not
+    /// evidence that the heat channels carry structure.
+    pub flat_heat: bool,
 }
 
 impl Default for EnfoldOptions {
@@ -57,6 +61,7 @@ impl Default for EnfoldOptions {
             densify_passes: 1,
             view_mod: 1,
             view_phase: 0,
+            flat_heat: false,
         }
     }
 }
@@ -313,12 +318,12 @@ pub fn enfold_sections(
         let (geometry, material, aperture, scale) = heat_channels(view, &depth);
         let mut combined = Vec::with_capacity(width * height);
         for index in 0..width * height {
-            combined.push(combination([
-                geometry[index],
-                material[index],
-                aperture[index],
-                scale[index],
-            ]));
+            let heat = if options.flat_heat {
+                [0.0; 4]
+            } else {
+                [geometry[index], material[index], aperture[index], scale[index]]
+            };
+            combined.push(combination(heat));
         }
         let mut sorted = combined.clone();
         sorted.sort_unstable_by(f32::total_cmp);
@@ -1450,6 +1455,7 @@ mod tests {
             densify_passes: 1,
             view_mod: 1,
             view_phase: 0,
+            flat_heat: false,
         }
     }
 
