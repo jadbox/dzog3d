@@ -28,6 +28,20 @@ fn main() {
 
 fn real_main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--unfold-scene") {
+        let input = args
+            .get(1)
+            .ok_or("usage: dzog-gen --unfold-scene <in.lvl> <out.lvl> [--texels N]")?;
+        let output = args
+            .get(2)
+            .ok_or("usage: dzog-gen --unfold-scene <in.lvl> <out.lvl> [--texels N]")?;
+        let texels = args
+            .windows(2)
+            .find(|w| w[0] == "--texels")
+            .and_then(|w| w[1].parse::<u32>().ok())
+            .unwrap_or(128);
+        return unfold_field_scene(Path::new(input), Path::new(output), texels);
+    }
     let mut video: Option<PathBuf> = None;
     let mut out: Option<PathBuf> = None;
     let mut work: Option<PathBuf> = None;
@@ -478,6 +492,247 @@ fn real_main() -> Result<(), String> {
         "dzog-gen: wrote {} from {}",
         out.display(),
         video.display()
+    );
+    Ok(())
+}
+
+/// Unfold a video bundle's `ImplicateSeed` into smooth 3D `FormSpec` planes
+/// carrying video-projected field pages (`project_form_page`), plus the
+/// `implicate` seed and `holon` pack — one self-contained Rust pipeline with
+/// zero game-specific branches.
+fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), String> {
+    let t0 = std::time::Instant::now();
+    let bundle_bytes = std::fs::read(input).map_err(|e| format!("{}: {e}", input.display()))?;
+    let obs_bytes = rheo_bundle::read_section(&bundle_bytes, "evidence/appearance")?;
+    let dns_bytes = rheo_bundle::read_section(&bundle_bytes, "evidence/dense")?;
+    let scene_bytes = rheo_bundle::read_section(&bundle_bytes, "scene")?;
+    let mut scene: serde_json::Value =
+        serde_json::from_slice(&scene_bytes).map_err(|e| format!("scene json: {e}"))?;
+
+    // 1. Enfold ImplicateSeed (4 heat channels, repeat motors, materials, harmonic bands).
+    let seed = rheo_seed::enfold::enfold_bundle(
+        &bundle_bytes,
+        &rheo_seed::enfold::EnfoldOptions::default(),
+    )?;
+    eprintln!(
+        "dzog-gen unfold: enfolded {} atoms, {} motors, {} materials, {} bands ({:.1}s)",
+        seed.atoms.len(),
+        seed.motors.len(),
+        seed.materials.len(),
+        seed.appearance.len(),
+        t0.elapsed().as_secs_f64()
+    );
+
+    // 2. Unfold HolonComplex + global FormSpec planes centred on the observed envelope.
+    let mut options = rheo_dzog::unfoldment::UnfoldOptions::default();
+    options.dims = [64, 64, 64];
+    options.cell = 0.25;
+    let center = [
+        0.5 * (seed.bounds.min[0] + seed.bounds.max[0]),
+        0.5 * (seed.bounds.min[1] + seed.bounds.max[1]),
+        0.5 * (seed.bounds.min[2] + seed.bounds.max[2]),
+    ];
+    let half = 0.5 * options.dims[0] as f32 * options.cell;
+    options.origin = Some([
+        center[0] - half,
+        seed.bounds.min[1] - options.cell,
+        center[2] - half,
+    ]);
+    let brick = rheo_dzog::unfoldment::unfold_brick(
+        &seed,
+        rheo_dzog::unfoldment::BrickKey::new(0, 0, 0),
+        options,
+    )?;
+    eprintln!(
+        "dzog-gen unfold: {} regions, {} FormSpec planes ({:.1}s)",
+        brick.complex.len(),
+        brick.forms.len(),
+        t0.elapsed().as_secs_f64()
+    );
+
+    // 3. Project video-derived field pages onto each FormSpec plane.
+    let views = rheo_seed::evidence::parse_obsv(&obs_bytes)?;
+    let depths = rheo_seed::evidence::parse_dnsv(&dns_bytes)?;
+    let frame = rheo_dzog::frame::FrameVersor::identity();
+
+    // First pass: project pages onto forms and track the best observed page per material.
+    let mut pages = Vec::with_capacity(brick.forms.len());
+    let mut best_by_mat: std::collections::HashMap<u16, (f32, rheo_seed::page::FormFieldPage)> =
+        std::collections::HashMap::new();
+    let max_forms = 96usize;
+    let mut sorted_forms = brick.forms.clone();
+    sorted_forms.sort_by(|a, b| {
+        let aa = a.half_extent[0] * a.half_extent[1];
+        let ab = b.half_extent[0] * b.half_extent[1];
+        ab.total_cmp(&aa)
+    });
+    sorted_forms.truncate(max_forms);
+
+    for form in &sorted_forms {
+        let albedo = rheo_dzog::unfoldment::eval_appearance(
+            &seed.materials,
+            &seed.appearance,
+            form.material,
+            form.center,
+        );
+        let page = rheo_seed::page::project_form_page(
+            form, &views, &depths, &frame, albedo, texels,
+        );
+        if page.observed_fraction > 0.08 {
+            let entry = best_by_mat
+                .entry(form.material)
+                .or_insert_with(|| (page.observed_fraction, page.clone()));
+            if page.observed_fraction > entry.0 {
+                *entry = (page.observed_fraction, page.clone());
+            }
+        }
+        pages.push((albedo, page));
+    }
+
+    // 4. Emit smooth 3D Panel records from FormSpec + field pages.
+    let thickness = 0.04f32;
+    let mut panels = Vec::with_capacity(sorted_forms.len());
+    let mut rmin = [f32::INFINITY; 3];
+    let mut rmax = [f32::NEG_INFINITY; 3];
+    for (form, (albedo, page)) in sorted_forms.iter().zip(pages.into_iter()) {
+        let mut pmin = [f32::INFINITY; 3];
+        let mut pmax = [f32::NEG_INFINITY; 3];
+        for su in [-1.0f32, 1.0] {
+            for sv in [-1.0f32, 1.0] {
+                for sn in [-0.5f32, 0.5] {
+                    let pt = [
+                        form.center[0]
+                            + form.tangent_u[0] * su * form.half_extent[0]
+                            + form.tangent_v[0] * sv * form.half_extent[1]
+                            + form.normal[0] * sn * thickness,
+                        form.center[1]
+                            + form.tangent_u[1] * su * form.half_extent[0]
+                            + form.tangent_v[1] * sv * form.half_extent[1]
+                            + form.normal[1] * sn * thickness,
+                        form.center[2]
+                            + form.tangent_u[2] * su * form.half_extent[0]
+                            + form.tangent_v[2] * sv * form.half_extent[1]
+                            + form.normal[2] * sn * thickness,
+                    ];
+                    for k in 0..3 {
+                        pmin[k] = pmin[k].min(pt[k]);
+                        pmax[k] = pmax[k].max(pt[k]);
+                    }
+                }
+            }
+        }
+        for k in 0..3 {
+            if (pmax[k] - pmin[k]) < 0.02 {
+                pmin[k] -= 0.01;
+                pmax[k] += 0.01;
+            }
+            rmin[k] = rmin[k].min(pmin[k]);
+            rmax[k] = rmax[k].max(pmax[k]);
+        }
+        let chosen = if page.observed_fraction >= 0.05 {
+            Some(page)
+        } else {
+            best_by_mat.get(&form.material).map(|(_, p)| p.clone())
+        };
+        let (sample_json, sample_prov) = match chosen {
+            Some(p) => (
+                serde_json::json!({
+                    "width": p.width,
+                    "height": p.height,
+                    "rgba": p.rgba,
+                }),
+                if matches!(form.provenance, rheo_dzog::provenance::Origin::Observed) {
+                    "observed-page"
+                } else {
+                    "fitted-albedo-page"
+                },
+            ),
+            None => (serde_json::Value::Null, "fitted-albedo-page"),
+        };
+        let rough = seed
+            .materials
+            .get(form.material as usize)
+            .map(|m| m.roughness)
+            .unwrap_or(0.82);
+        panels.push(serde_json::json!({
+            "min": pmin,
+            "max": pmax,
+            "albedo": albedo,
+            "accent": albedo,
+            "emission": 0.0,
+            "pattern": 2,
+            "form": 0,
+            "form_scale": 1.0,
+            "form_depth": 0.0,
+            "form_anisotropy": 0.0,
+            "metallic": 0.0,
+            "roughness": rough,
+            "transmission": 0.0,
+            "ior": 1.0,
+            "optical_density": 0.0,
+            "absorption": [0.0, 0.0, 0.0],
+            "sample": sample_json,
+            "style_provenance": if matches!(form.provenance, rheo_dzog::provenance::Origin::Observed) { "observed" } else { "inferred" },
+            "sample_provenance": sample_prov,
+        }));
+    }
+
+    if let Some(obj) = scene.as_object_mut() {
+        obj.insert("panels".into(), serde_json::Value::Array(panels));
+        obj.insert("capsules".into(), serde_json::Value::Array(Vec::new()));
+        obj.insert("apertures".into(), serde_json::Value::Array(Vec::new()));
+        obj.insert("portals".into(), serde_json::Value::Array(Vec::new()));
+        obj.insert("sectors".into(), serde_json::Value::Array(Vec::new()));
+        obj.insert(
+            "room".into(),
+            serde_json::json!({
+                "min": [rmin[0] - 1.0, rmin[1] - 1.0, rmin[2] - 1.0],
+                "max": [rmax[0] + 1.0, rmax[1] + 1.0, rmax[2] + 1.0],
+            }),
+        );
+        if let Some(opts) = obj.get_mut("options").and_then(|v| v.as_object_mut()) {
+            opts.insert("no_shell".into(), serde_json::json!(true));
+            opts.insert("textures".into(), serde_json::json!(true));
+        }
+    }
+
+    // 5. Pack updated scene + implicate seed + holon pack into output bundle.
+    let tmp_dir = std::env::temp_dir().join(format!("dzog_unfold_{}", std::process::id()));
+    std::fs::create_dir_all(&tmp_dir).map_err(|e| e.to_string())?;
+    let scene_path = tmp_dir.join("scene.json");
+    let seed_path = tmp_dir.join("implicate.seed");
+    let holon_path = tmp_dir.join("brick.holn");
+    std::fs::write(&scene_path, serde_json::to_vec(&scene).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+    std::fs::write(&seed_path, seed.encode()?).map_err(|e| e.to_string())?;
+    std::fs::write(&holon_path, brick.complex.pack().to_bytes()).map_err(|e| e.to_string())?;
+
+    std::fs::copy(input, output).map_err(|e| format!("copy {}: {e}", output.display()))?;
+    let repo = repo_root()?;
+    for (path, name) in [
+        (&scene_path, "scene"),
+        (&seed_path, "implicate"),
+        (&holon_path, "holon"),
+    ] {
+        run_logged(
+            "python3",
+            &[
+                repo.join("scripts/pack_section.py").to_string_lossy().into_owned(),
+                path.to_string_lossy().into_owned(),
+                name.into(),
+                output.to_string_lossy().into_owned(),
+                output.to_string_lossy().into_owned(),
+            ],
+            &repo,
+        )?;
+    }
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    println!(
+        "dzog-gen unfold: wrote {} ({} FormSpec field-paged panels, {} material classes paged, {:.1}s)",
+        output.display(),
+        sorted_forms.len(),
+        best_by_mat.len(),
+        t0.elapsed().as_secs_f64()
     );
     Ok(())
 }

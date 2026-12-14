@@ -25,6 +25,7 @@ path = "src/bin/dzog_gen.rs"
 
 [dependencies]
 rheo-dzog = { path = "../rheo-dzog" }
+rheo-seed = { path = "../rheo-seed" }
 rheo-bundle = { path = "../rheo-bundle" }
 rheo-algebra.workspace = true
 rheo-evidence = { path = "../rheo-evidence" }
