@@ -182,10 +182,16 @@ fn scene(
     let mut datum: Option<f32> = None;
     let mut surface: Option<String> = None;
     let mut mesh_only = false;
+    let mut no_completion = false;
     let mut index = 0;
     while index < rest.len() {
         if rest[index] == "--mesh-only" {
             mesh_only = true;
+            index += 1;
+            continue;
+        }
+        if rest[index] == "--no-completion" {
+            no_completion = true;
             index += 1;
             continue;
         }
@@ -284,7 +290,7 @@ fn scene(
         let mut mesh = surface_from_complex(
             &brick.complex,
             &seed.materials,
-            &brick.forms,
+            if no_completion { &[] } else { &brick.forms },
             SurfaceOptions::default(),
         );
         if let (Some(frame), Some(bundle_path)) = (registration, &bundle)

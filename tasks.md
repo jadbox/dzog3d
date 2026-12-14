@@ -541,11 +541,18 @@ connected, and agrees with the observed envelope and with its neighbours.
 - [x] **DMESH4 loader guard.** The player rejected `DMESH4` before the branch
   that parses it; the mesh was never drawn. Fixed in `play.rs`; the mesh now
   renders with baked page color.
-- [ ] **M3 visual gate.** The watertight mesh is geometrically closed but its
-  visible shell is chaotic (inside-out/white jumble), not a coherent room.
-  The observed field pages remain a separate speckle source and stay off for
-  inferred geometry. Next: surface regularization/inside-out repair and a
-  stable camera, then lighting/material polish; M4 streaming after that.
+- [x] **M3 visual diagnostic — SDF surface negative.** The watertight mesh is
+  visually chaotic from every stable camera (registered film camera, centroid
+  eye-height orbit, outside orbit). Removing the completion atoms
+  (`--no-completion`) does not fix it, so the fault is the SDF reconstruction
+  from noisy p-set normals/coverage, not winding or completion. Material-only
+  and page-baked variants render the same chaotic shell. The panel room is the
+  stable visual base; the SDF mesh is a diagnostic negative.
+- [ ] **M3 visual gate blocked.** A coherent reconstructed surface needs better
+  per-pixel normals/coverage than the current seed provides, or a different
+  reconstruction law. This is an input/design decision, not more tuning.
+- [ ] **M4 streaming** not started; needs a working visual base and dynamic
+  pack/scene rebase.
 - [ ] **M4 streaming, M5 water, M6 generalization** remain open.
 - [ ] **Gate.** Walk/audit PASS at the chosen support; frame audit PASS; no
   empty/float forms; unfold one 16 m brick $\le 50$ ms CPU; overlap seam ≤
