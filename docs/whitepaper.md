@@ -5320,9 +5320,12 @@ a receiver recursion guard, and a two-face 2 cm volume. All hung >180 s at
 steady 1.1 ms** with a forced 0.05 rad camera (12-triangle fixture, no
 transparency). Disabling the dynamic caustic light
 (`RHEO_PROBE_CAUSTIC_LIGHT=0`) still hangs, so the light is not the cause. The
-blocker is the observed-glass path on the Q2 `LevelAdapter`, not the water
-shape. The next step is a 2-triangle LevelAdapter vs FieldComplex observed
-comparison (page/synthetic/BVH encoding) or a separate transparent pass.
+page BVH without the synthetic encoding renders opaque (**419.2 ms first /
+1.1 ms steady**), but the page BVH with the synthetic glass encoding hangs
+exactly like the global BVH. The blocker is the observed-glass shading of the
+Q2 `LevelAdapter` geometry, not the water shape, light, slot or BVH. The next
+step is a 2-triangle LevelAdapter vs FieldComplex observed comparison or a
+separate transparent pass.
 
 **Remove the image insert; source + inferred cut (2026-12-13).** The 1136 A/B
 image card at 2 s and the 12 s moving observed-field segment were the artifact

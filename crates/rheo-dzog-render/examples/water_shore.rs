@@ -31,7 +31,7 @@ fn main() -> Result<(), String> {
     adapter.update(camera, forward, 2048.0);
     adapter.flush();
     let frame = adapter.prepare(camera);
-    let observed = adapter.observed_geometry(&frame);
+    let observed = adapter.observed_geometry_pages(&frame);
     let scene = RoomScene {
         residual: None,
         observed: Some(observed),

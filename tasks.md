@@ -713,10 +713,12 @@ Gate: the lake is a boundary with refraction/caustics, not an opaque plane.
   opaque fixture **first 405.7-420.8 ms**, **steady 1.1 ms** with a forced
   0.05 rad camera (12-triangle fixture, no transparency). Disabling the dynamic
   caustic light (`RHEO_PROBE_CAUSTIC_LIGHT=0`) still hangs, so the light is not
-  the cause. The blocker is the observed-glass path on the Q2 `LevelAdapter`,
-  not the water shape or the light. Next: a 2-triangle LevelAdapter vs
-  FieldComplex observed comparison (page/synthetic/BVH encoding), or a separate
-  transparent pass.
+  the cause. The page BVH without synthetic encoding renders opaque
+  (**419.2 ms first / 1.1 ms steady**), but the page BVH with the synthetic
+  glass encoding hangs exactly like the global BVH. The blocker is the
+  observed-glass shading of the Q2 `LevelAdapter` geometry, not the water
+  shape, light, slot or BVH. Next: a 2-triangle LevelAdapter vs FieldComplex
+  observed comparison, or a separate transparent pass.
 - [x] **Film lake.** Grazing terrace-lake clip
   (`out/1150_lake_boundary.mp4`, 4 s, 720p AV1/AAC). Rheo: the water reads as
   water (pavilion reflections, ripple normals, grazing Fresnel), **no pale
