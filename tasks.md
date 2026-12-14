@@ -618,10 +618,12 @@ pop.
   slide, so the room clamp no longer pins it. Camera path: **29 rebases /
   232 m / 480 frames**. Rheo 4 s: smooth, no stutter/popping/tearing/geometry
   jump.
-- [ ] **Session actor support collision.** The actor path reaches 5 rebases /
-  ~40 m then stalls on the shifted support; nearest-walkable snap is in but
-  the corridor/wall collision still blocks. Numeric `stream_walk` remains the
-  certified 240 m path.
+- [ ] **Session actor support collision — content-limited.** The actor path
+  reaches 5 rebases / ~40 m then hits a wall at the module boundary; spawn
+  reset/nearest-walkable do not help because the panel-room support corridor
+  is not periodic. A 240 m actor traversal needs a continuous module law in
+  the generator, not more window collision hacks. Camera path remains 29
+  rebases / 240 m / Rheo smooth.
 - [ ] **Infinite walk.** Three axes, > 200 m, memory capped, walk planner
   reached; no fall/void; apertures preserved.
 - [ ] **Cut.** 720p, 24 fps, source → free-roam → infinite extension, AV1/AAC,

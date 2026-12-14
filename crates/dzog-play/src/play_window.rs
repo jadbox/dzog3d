@@ -1226,6 +1226,19 @@ impl WindowState {
                         self.scene.camera.position[2] = z;
                     }
                 }
+                if let Some((support, _)) = self.support.as_ref() {
+                    let spawn = support
+                        .nearest_walkable(support.spawn[0], support.spawn[2])
+                        .map(|(x, z)| [x, support.spawn[1], z])
+                        .unwrap_or(support.spawn);
+                    let yaw = support.spawn_yaw;
+                    if let Some(actor) = self.actor.as_mut() {
+                        actor.position = spawn;
+                        actor.yaw = yaw;
+                    }
+                    self.scene.camera.position = spawn;
+                    self.scene.camera.yaw = yaw;
+                }
                 crate::play::shift_scene(&mut self.scene, [0.0, 0.0, -step]);
                 if let Some(pack) = self.stream_pack.as_ref() {
                     let shifted = crate::play::shift_pack(pack, [0.0, 0.0, -step]);
