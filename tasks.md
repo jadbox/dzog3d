@@ -170,23 +170,27 @@ static walls.
   law is game-agnostic (quadratic inverse-depth background + compact
   bottom component), not a Q2 colour rule. Unit tests in
   `crates/rheo-track/src/observer.rs` pass 3/3.
-- [ ] **Temporal actor separation.** Separate moving entities (hostile enemy in
-  the courtyard) and animating level assets (flashing vents/torches) from
-  static world planes by temporal motion/attachment — carried as provenance-
-  labelled actor/process tracks, not static geometry. **Measured blocker:**
-  the live enemy is visible in start frames 1–10; `rheo evaluate entities`
-  at 640x360 / 960x540 / 1280x720 did not isolate it (candidates were
-  weapon/hud/wall fragments, or the observer mask covered 64–95 % of the
-  frame). The enemy is still present in the provisional seed and in the
-  start render.
-- [x] **Q2 start seed from observer-masked frames (provisional).**
-  `dzog-gen` masked depth before the certified metric chain and masked frames
-  before seed assembly. 20/20 views certified; **31,491 atoms, 192 motors,
-  20 materials, 2.5 MB**; holdout audit: **envelope 0.9984 PASS, contact-sign
-  1.0000 PASS, plane RMS 0.0742 m** (enfold plane RMS 0.082 m). The seed is
-  observer-clean; it is **not** yet actor-clean, so the "clean Q2 seed" gate
-  remains open until the enemy is separated. Stored evidence:
-  `/mnt/storage/opencode/q2_start_video/{q2_start.lvl,q2_start.seed,observer_masks,evidence.json,evidence_native.json}`.
+- [x] **Actor exclusion path (provisional track).** A late-frame temporal
+  residual (`frame 1 -> late static frames`, robust affine block fit over the
+  doorway field) isolates the compact moving body; masks for frames 1–11 are
+  staged in `work/actor_masks`, combined with the observer mask, and excluded
+  from depth and OBSV. Measured: **188,128 actor frame-pixels excluded**;
+  the rebuilt seed and start render contain **no live enemy** (Rheo confirms).
+  This is a provenance-labelled observed actor track, not a game branch.
+- [ ] **Automatic actor discovery in the engine.** The Q2 actor masks above
+  are currently produced by a one-off Python temporal-residual measurement
+  (`/tmp/opencode/actor_masks_early.py`); `rheo evaluate entities` at
+  640/960/1280 did not isolate the enemy. Porting this residual track to a
+  Rust `rheo evaluate actor` / `dzog-gen` stage remains open before G0 is
+  claimed automatic.
+- [x] **Q2 start seed from observer+actor-masked frames (provisional).**
+  `dzog-gen` masked depth before the certified metric chain, filled the
+  masked inverse-depth field after SfM, and wrote alpha-0/inference-filled
+  RGB before seed assembly. 20/20 views certified; **35,416 atoms, 192
+  motors, 21 materials, 2.8 MB**; holdout audit: **envelope 0.9990 PASS,
+  contact-sign 1.0000 PASS, plane RMS 0.0747 m** (enfold plane RMS 0.082 m).
+  Observer and live actor are absent. Stored evidence:
+  `/mnt/storage/opencode/q2_start_video/{q2_start.lvl,q2_start.seed,start_render.png,observer_masks,actor_masks,evidence.json,evidence_native.json}`.
 
 ### G1 — Exact Observed Start (Start-Frame Fidelity Gate)
 
@@ -206,22 +210,17 @@ floating-shard look.
 - [ ] **Start-frame numeric & visual gate.** Render the Q2 start pose at 720p;
   measure start-frame MAE / SSIM against the masked source frame; inspect with
   Rheo MCP (`inspect_media`) and record in `../rheo-lde/feedback.md`.
-  **Provisional measurement (not a pass):** the observer-masked native Q2
-  bundle renders the source start pose (`q2_poses_rust.json[0]`) at 1280x720
-  with **MAE 9.91 over unmasked world pixels / 10.86 all pixels** against the
-  observer-masked source. The field shows the corridor → doorway → courtyard
-  composition and orange wall lights, but Rheo still reports **black observer
-  holes, doorway shards, floor speckle and the live enemy** — the gate is not
-  met. Per-pose world MAE across the 20-view window is 9.0–12.5 for poses
-  1–15, then 17.6/43.2/39.1/35.0 for poses 16–20 (weapon-mask holes grow as
-  the viewmodel fills the frame); the 20-frame window is therefore only a
-  start-view scaffold, not yet a coherent walk volume. **Observer-alpha
-  experiment:** carrying alpha=0 on masked OBSV pixels and skipping those
-  views in `witness_color` removes the black observer hole (masked-region
-  dark fraction 0.594 → 0.001), but the fallback is a large bright
-  inferred shard (masked-region mean 22 → 119); zero-void is still open.
-  World-plane MAE rises 9.91 → 12.68 in this variant. Keep the alpha law;
-  fix the inferred fallback next.
+  **Provisional measurement (not a pass):** the observer+actor-masked native
+  Q2 bundle renders the source start pose (`q2_poses.json[0]`) at 1280x720
+  with **MAE 8.29 over unmasked world pixels** against the raw source.
+  Rheo confirms the Q2 corridor → doorway → courtyard composition, tiled
+  floor and orange wall lights are present, and **HUD, weapon, crosshair and
+  live enemy are absent**. Remaining artifacts: bright floor/light speckle,
+  doorway-edge shards, and a ghost/smear where the weapon used to be —
+  zero-void/floating-shard is not yet passed. Masked-region fill is now
+  continuous (inverse-depth interpolation), not a black hole. Per-pose
+  world MAE across the 20-view window was 9.0–12.5 for poses 1–15 before the
+  actor fill; poses 16–20 remain a walk-coverage question.
 - [ ] **Free-look & local walk gate.** Free-look $\pm 45^\circ$ and walk 10 m
   from the corridor through the doorway into the courtyard; zero tearing, zero
   void, collision on the one per-cell ground support.

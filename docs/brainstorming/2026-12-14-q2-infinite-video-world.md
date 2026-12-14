@@ -284,7 +284,20 @@ The first real projection of the Q2 capture is now measured, and it is a
   0.001), but the current fallback is a large bright shard (masked-region
   mean 22 → 119) and world MAE rises 9.91 → 12.68. The alpha law is kept;
   the inferred fallback is the open renderer problem.
-- **Next falsifier.** Actor separation by temporal residual, then fill the
-  observer holes from other views as labelled inference (not as observed
-  pixels), then re-render the start and measure the same MAE with zero black
-  void. Only after that does the 8 m window seam matter.
+- **Actor track + geometry fill (2026-12-14, second pass).** A late-frame
+  temporal residual (frame 1 -> late static frames, robust affine block fit on
+  the doorway field) isolates the compact moving body; masks for frames 1–11
+  are staged in `work/actor_masks`, combined with the observer mask, and
+  excluded from depth and OBSV (188,128 frame-pixels). Masked inverse depth is
+  filled from surrounding world depth and RGB is alpha-0 inference-filled, so
+  the field stays continuous. Rebuilt provisional seed: **35,416 atoms, 192
+  motors, 21 materials, 2.8 MB**, holdout **envelope 0.9990 PASS**,
+  **contact-sign 1.0000 PASS**, plane RMS **0.0747 m**. Start render 1280x720:
+  **MAE 8.29 over unmasked world pixels**; Rheo confirms HUD, weapon,
+  crosshair and live enemy are absent, and the corridor/doorway/courtyard,
+  tiled floor and orange lights remain. Remaining: bright floor/doorway
+  speckle, edge shards, and a ghost/smear where the weapon was; the actor
+  mask generator is still a Python measurement, not yet a Rust engine stage.
+- **Next falsifier.** Eliminate the floor/doorway speckle and ghost/smear
+  (appearance fallback/provenance law), then port the actor residual to Rust
+  and pass the free-look/walk gate before the 8 m window seam.

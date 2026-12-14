@@ -552,6 +552,181 @@ pub fn zero_masked_depth(path: &Path, mask: &[bool], width: usize, height: usize
     std::fs::write(path, bytes).map_err(|error| format!("{}: {error}", path.display()))
 }
 
+fn npy_layout(bytes: &[u8]) -> Result<(usize, usize, usize, usize), String> {
+    if bytes.len() < 10 || &bytes[..6] != b"\x93NUMPY" {
+        return Err("not npy".into());
+    }
+    let major = bytes[6];
+    let (header_start, header_len) = if major == 1 {
+        (10usize, u16::from_le_bytes([bytes[8], bytes[9]]) as usize)
+    } else {
+        (12usize, u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize)
+    };
+    let header = std::str::from_utf8(&bytes[header_start..header_start + header_len])
+        .map_err(|error| format!("header {error}"))?;
+    let shape_at = header.find("'shape'").ok_or("npy shape")?;
+    let open = header[shape_at..].find('(').ok_or("npy shape (")? + shape_at;
+    let close = header[open..].find(')').ok_or("npy shape )")? + open;
+    let dims: Vec<usize> = header[open + 1..close]
+        .split(',')
+        .filter_map(|value| value.trim().parse().ok())
+        .collect();
+    if dims.len() != 2 {
+        return Err("depth must be 2-D".into());
+    }
+    let element = if header.contains("<f2") || header.contains("f2") {
+        2usize
+    } else if header.contains("<f4") || header.contains("f4") {
+        4usize
+    } else {
+        return Err("unsupported depth dtype".into());
+    };
+    Ok((header_start + header_len, element, dims[1], dims[0]))
+}
+
+/// Fill masked depth samples from the measured world around them.
+///
+/// The observer's depth is zeroed before the metric chain; after SfM the same
+/// region is filled from the surrounding inverse-depth field so the renderer's
+/// contact surface stays continuous behind the mask. Filled samples are
+/// inference, never observed: the frame's alpha stays 0, so observed pages do
+/// not use them.
+pub fn fill_masked_depth(
+    path: &Path,
+    mask: &[bool],
+    width: usize,
+    height: usize,
+) -> Result<(), String> {
+    if mask.len() != width * height {
+        return Err(format!("{}: mask size", path.display()));
+    }
+    let mut bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let (data_at, element, w, h) = npy_layout(&bytes).map_err(|error| format!("{}: {error}", path.display()))?;
+    if w != width || h != height {
+        return Err(format!("{}: depth is {w}x{h}, expected {width}x{height}", path.display()));
+    }
+    let count = width * height;
+    if bytes.len() < data_at + count * element {
+        return Err(format!("{}: truncated depth", path.display()));
+    }
+    let mut inverse = vec![0.0f32; count];
+    for (index, value) in inverse.iter_mut().enumerate() {
+        let offset = data_at + index * element;
+        let d = if element == 2 {
+            half_to_f32(u16::from_le_bytes([bytes[offset], bytes[offset + 1]]))
+        } else {
+            f32::from_le_bytes([bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]])
+        };
+        *value = if d > 0.05 && d.is_finite() { 1.0 / d } else { 0.0 };
+    }
+    let invalid: Vec<bool> = mask
+        .iter()
+        .zip(&inverse)
+        .map(|(&masked, &value)| masked || value <= 0.0)
+        .collect();
+    fill_rows(&mut inverse, &invalid, width, height, 1);
+    blur_masked(&mut inverse, &invalid, width, height, 1, 2);
+    for (index, value) in inverse.iter().enumerate() {
+        let d = if *value > 1.0e-6 { 1.0 / *value } else { 0.0 };
+        let offset = data_at + index * element;
+        if element == 2 {
+            let bits = f32_to_half(d);
+            bytes[offset..offset + 2].copy_from_slice(&bits.to_le_bytes());
+        } else {
+            bytes[offset..offset + 4].copy_from_slice(&d.to_le_bytes());
+        }
+    }
+    std::fs::write(path, bytes).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+fn fill_rows(data: &mut [f32], mask: &[bool], width: usize, height: usize, channels: usize) {
+    for y in 0..height {
+        let row = y * width;
+        let valid: Vec<usize> = (0..width).filter(|&x| !mask[row + x]).collect();
+        if valid.is_empty() {
+            continue;
+        }
+        for x in 0..width {
+            if !mask[row + x] {
+                continue;
+            }
+            let right_at = valid.partition_point(|&valid_x| valid_x < x);
+            let (left, right) = if right_at == 0 {
+                (valid[0], valid[0])
+            } else if right_at == valid.len() {
+                (valid[valid.len() - 1], valid[valid.len() - 1])
+            } else {
+                (valid[right_at - 1], valid[right_at])
+            };
+            let weight = if right == left {
+                0.0
+            } else {
+                (x - left) as f32 / (right - left) as f32
+            };
+            for channel in 0..channels {
+                let a = data[(row + left) * channels + channel];
+                let b = data[(row + right) * channels + channel];
+                data[(row + x) * channels + channel] = a * (1.0 - weight) + b * weight;
+            }
+        }
+    }
+}
+
+fn blur_masked(
+    data: &mut [f32],
+    mask: &[bool],
+    width: usize,
+    height: usize,
+    channels: usize,
+    passes: usize,
+) {
+    for _ in 0..passes {
+        let previous = data.to_vec();
+        for y in 0..height {
+            for x in 0..width {
+                if !mask[y * width + x] {
+                    continue;
+                }
+                for channel in 0..channels {
+                    let mut sum = previous[(y * width + x) * channels + channel];
+                    let mut count = 1.0f32;
+                    if x > 0 {
+                        sum += previous[(y * width + x - 1) * channels + channel];
+                        count += 1.0;
+                    }
+                    if x + 1 < width {
+                        sum += previous[(y * width + x + 1) * channels + channel];
+                        count += 1.0;
+                    }
+                    if y > 0 {
+                        sum += previous[((y - 1) * width + x) * channels + channel];
+                        count += 1.0;
+                    }
+                    if y + 1 < height {
+                        sum += previous[((y + 1) * width + x) * channels + channel];
+                        count += 1.0;
+                    }
+                    data[(y * width + x) * channels + channel] = sum / count;
+                }
+            }
+        }
+    }
+}
+
+fn f32_to_half(value: f32) -> u16 {
+    let bits = value.to_bits();
+    let sign = ((bits >> 16) & 0x8000) as u16;
+    let exponent = ((bits >> 23) & 0xff) as i32 - 127 + 15;
+    let mantissa = bits & 0x7f_ffff;
+    if exponent <= 0 {
+        sign
+    } else if exponent >= 31 {
+        sign | 0x7c00
+    } else {
+        sign | ((exponent as u16) << 10) | ((mantissa >> 13) as u16)
+    }
+}
+
 fn half_to_f32(bits: u16) -> f32 {
     let sign = (bits >> 15) & 1;
     let exponent = (bits >> 10) & 0x1f;
@@ -566,8 +741,12 @@ fn half_to_f32(bits: u16) -> f32 {
     if sign == 1 { -value } else { value }
 }
 
-/// Write black into the masked pixels of a frame, preserving the filename and
-/// image format. The field then has no observed colour to lift at those rays.
+/// Mask the observer pixels of a frame: alpha 0 for observed-page provenance,
+/// RGB filled from the surrounding world as a labelled inference fill. The
+/// original filename is preserved; the file is written as RGBA PNG (format is
+/// explicit, extension is only a label), so observed views can carry the mask
+/// without renaming evidence. A black RGB replacement produced black holes;
+/// retaining weapon/HUD RGB while depth became valid polluted the density.
 pub fn mask_frame_file(path: &Path, mask: &[bool], width: usize, height: usize) -> Result<(), String> {
     if mask.len() != width * height {
         return Err(format!("{}: mask size", path.display()));
@@ -576,21 +755,52 @@ pub fn mask_frame_file(path: &Path, mask: &[bool], width: usize, height: usize) 
     if image.width() as usize != width || image.height() as usize != height {
         return Err(format!("{}: frame size", path.display()));
     }
-    // Alpha is the observer's face, RGB stays the footage's own pixels. The
-    // observed-page writer carries alpha into OBSV; the renderer's witness
-    // law skips alpha 0 and lets another measured view or the labelled
-    // inference speak. A black RGB replacement instead produced black holes.
-    let mut rgba = image.to_rgba8();
-    for (index, pixel) in rgba.pixels_mut().enumerate() {
-        if mask[index] {
-            pixel[3] = 0;
+    let source = image.to_rgb8();
+    let count = width * height;
+    let mut rgb = vec![0.0f32; count * 3];
+    for (index, pixel) in source.pixels().enumerate() {
+        rgb[index * 3] = pixel[0] as f32;
+        rgb[index * 3 + 1] = pixel[1] as f32;
+        rgb[index * 3 + 2] = pixel[2] as f32;
+    }
+    fill_rows(&mut rgb, mask, width, height, 3);
+    blur_masked(&mut rgb, mask, width, height, 3, 2);
+    let mut rgba = image::RgbaImage::new(width as u32, height as u32);
+    for y in 0..height {
+        for x in 0..width {
+            let index = y * width + x;
+            let pixel = if mask[index] {
+                image::Rgba([
+                    rgb[index * 3].round().clamp(0.0, 255.0) as u8,
+                    rgb[index * 3 + 1].round().clamp(0.0, 255.0) as u8,
+                    rgb[index * 3 + 2].round().clamp(0.0, 255.0) as u8,
+                    0,
+                ])
+            } else {
+                let p = source.get_pixel(x as u32, y as u32);
+                image::Rgba([p[0], p[1], p[2], 255])
+            };
+            rgba.put_pixel(x as u32, y as u32, pixel);
         }
     }
-    // Keep the original filename even when the original was JPEG: the file is
-    // an RGBA PNG (format is explicit, extension is only a label), so the
-    // observed views can carry the observer mask without renaming evidence.
     rgba.save_with_format(path, image::ImageFormat::Png)
         .map_err(|error| format!("{}: {error}", path.display()))
+}
+
+/// Load a per-frame actor mask PNG (black = actor, white = world), resized to
+/// the analysis dimensions if needed.
+pub fn read_bool_mask(path: &Path, width: usize, height: usize) -> Result<Vec<bool>, String> {
+    let image = image::open(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let gray = image.to_luma8();
+    let mut out = Vec::with_capacity(width * height);
+    for y in 0..height {
+        let sy = (y * gray.height() as usize / height).min(gray.height() as usize - 1);
+        for x in 0..width {
+            let sx = (x * gray.width() as usize / width).min(gray.width() as usize - 1);
+            out.push(gray.get_pixel(sx as u32, sy as u32)[0] < 128);
+        }
+    }
+    Ok(out)
 }
 
 /// Save a mask as an 8-bit PNG (black = observer, white = world).
@@ -706,6 +916,14 @@ mod tests {
         zero_masked_depth(&path, &[false, true, false, false], 2, 2).unwrap();
         let read = read_depth_npy(&path).unwrap();
         assert_eq!(read.depth, vec![1.0, 0.0, 3.0, 4.0]);
+        // Filling interpolates the masked inverse depth from the row; the
+        // observed samples stay exactly as measured.
+        fill_masked_depth(&path, &[false, true, false, false], 2, 2).unwrap();
+        let read = read_depth_npy(&path).unwrap();
+        assert!((read.depth[0] - 1.0).abs() < 1.0e-3);
+        assert!((read.depth[1] - 1.5).abs() < 1.0e-3);
+        assert!((read.depth[2] - 3.0).abs() < 1.0e-3);
+        assert!((read.depth[3] - 4.0).abs() < 1.0e-3);
         std::fs::remove_dir_all(&dir).ok();
     }
 }

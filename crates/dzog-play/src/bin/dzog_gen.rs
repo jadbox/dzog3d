@@ -529,9 +529,47 @@ fn observer_stage(
             None
         });
     }
-    let Some(masks) = rheo_track::observer::observer_masks(&images, &fields) else {
+    let Some(mut masks) = rheo_track::observer::observer_masks(&images, &fields) else {
         return Ok(None);
     };
+    // Actor tracks are separate temporal processes. Their masks may be staged
+    // in work/actor_masks by discovery (or a labelled observed track); they
+    // join the observer mask for depth/colour exclusion but stay a distinct
+    // provenance class in the task ledger.
+    let actor_dir = work.join("actor_masks");
+    let mut actor_pixels = 0usize;
+    for (path, mask) in frames.iter().zip(masks.frames.iter_mut()) {
+        let name = path
+            .file_name()
+            .ok_or("observer stage: frame has no name")?
+            .to_string_lossy()
+            .to_string();
+        let stem = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("");
+        let actor_path = [
+            actor_dir.join(format!("{name}.png")),
+            actor_dir.join(format!("{name}.png")),
+            actor_dir.join(format!("{stem}.png")),
+            actor_dir.join(format!("{stem}.png")),
+            actor_dir.join(format!("{name}.png")),
+        ]
+        .into_iter()
+        .find(|candidate| candidate.exists());
+        if let Some(actor_path) = actor_path {
+            let actor = rheo_track::observer::read_bool_mask(&actor_path, masks.width, masks.height)?;
+            for (pixel, &actor_mask) in mask.iter_mut().zip(&actor) {
+                if actor_mask {
+                    actor_pixels += 1;
+                    *pixel = true;
+                }
+            }
+        }
+    }
+    if actor_pixels > 0 {
+        eprintln!("dzog-gen: actor masks excluded {actor_pixels} frame-pixels");
+    }
     let out = work.join("observer_masks");
     std::fs::create_dir_all(&out).map_err(|error| error.to_string())?;
     for (path, mask) in frames.iter().zip(&masks.frames) {
@@ -580,6 +618,19 @@ fn apply_observer_frames(
     }
     for (path, mask) in frames.iter().zip(&masks.frames) {
         rheo_track::observer::mask_frame_file(path, mask, masks.width, masks.height)?;
+        let stem = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .ok_or("observer stage: frame has no stem")?;
+        let depth_path = work.join("dp2_depth").join(format!("{stem}.npy"));
+        if depth_path.exists() {
+            rheo_track::observer::fill_masked_depth(
+                &depth_path,
+                mask,
+                masks.width,
+                masks.height,
+            )?;
+        }
     }
     Ok(())
 }
