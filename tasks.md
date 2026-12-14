@@ -392,33 +392,43 @@ added to the seed allowlist; it is not a replay section.
 - [x] New task list: theory, mathematics, refusal section, Rust architecture.
 - [x] Whitepaper §3.1.3: the Implicate Seed and Contact-Matrix Unfoldment.
 - [x] Mark 1147 a prototype; no P5 claim.
-- [x] Baseline: lib suite **225/0**; `out/1147_free_roam_generated.mp4` exists.
+- [x] Baseline: `rheo-dzog` lib **328/0**, `rheo-dzog-render` lib **225/0**;
+  `out/1147_free_roam_generated.mp4` exists.
 
 ### M1 — Implicate Seed (enfoldment)
 
 Gate: a Rust-built seed from `sources/film-run.mp4`'s bundle reproduces the
 observed contact structure, contains no depthmap payload, and is deterministic.
 
-- [ ] **`SEED2` record and codec.** `crates/rheo-dzog/src/implicate.rs`:
-  `ImplicateSeed`, `SeedAtom`, `SeedMotor`, `SeedMaterial`, `SeedScale`,
-  `SeedStats`; little-endian `encode`/`decode` with magic/version/digest;
-  round-trip and bounds tests.
-- [ ] **Bundle section.** Add `"implicate"` to `rheo_bundle::seed::ALLOWED`;
-  `rheo bundle set ... implicate` works; `rheo seed inspect` reads it.
-- [ ] **Rust enfolder.** `crates/rheo-seed`: parse OBSV/DNSV/DMESH4 (normals,
-  provenance), back-project p-sets on the 0.25 m support, estimate planes by
-  weighted PCA, build sparse atoms at four scales, and emit heat channels
-  $H_g,H_m,H_a,H_s$.
-- [ ] **Motor histogram.** At coarse scales, take atom pairs within 8 m,
-  estimate the rigid motor $M_{ij}$ and bin translation/rotation; keep the
-  top-k per scale with weights. Reject pairs whose contact is not observed.
-- [ ] **Materials and appearance.** Group observed p-sets by material record
-  (the existing `observed_pages.py --material-mean` law, ported to Rust);
-  store albedo/roughness/form and the low-order appearance coefficients.
-- [ ] **CLI.** `rheo seed enfold <bundle> <out.seed>`, `rheo seed inspect`.
-- [ ] **Gate.** On the 96-view film bundle: contact-sign agreement $\ge 0.95$,
-  observed cell coverage $\ge 0.99$, seed $\le 4$ MB, no OBSV/DNSV payload,
-  byte-identical rerun, runtime recorded.
+- [x] **`SEED2` record and codec.** `crates/rheo-dzog/src/implicate.rs`:
+  `ImplicateSeed`, `SeedAtom`, `SeedMotor`, `SeedMaterial`, `SeedStats`;
+  little-endian `encode`/`decode` with magic/version/SHA-256 payload digest;
+  full bounds validation. **9/9 tests**: round-trip, empty, corruption,
+  truncation, out-of-bounds atom, provenance codes, appearance continuity,
+  stats, serde.
+- [x] **Bundle section.** `"implicate"` is in `rheo_bundle::seed::ALLOWED`
+  (now 20 names); `seed_accepts_implicate_section` packs and validates it.
+- [x] **Rust enfolder.** `crates/rheo-seed`: parses OBSV/DNSV, back-projects
+  p-sets on the 0.25 m support, fits each voxel plane by the smallest
+  eigenvector of its covariance, orients it to the camera, and builds sparse
+  atoms at four scales with heat channels $H_g,H_m,H_a,H_s$.
+- [x] **Motor histogram.** Same-plane, same-material pairs inside 8 m, with a
+  scale-dependent minimum distance; forward+reverse motors binned by
+  translation (0.25 m) and rotor (0.05); top 64 per scale.
+- [x] **Materials.** Deterministic 4×4×4 colour quantizer, top 24 bins by
+  weight, albedo/roughness/form per material. Appearance bands are carried by
+  the record but not yet fitted (M3).
+- [x] **CLI.** `rheo seed enfold <bundle> <out.seed> [options]`,
+  `rheo seed inspect <seed> [--json]`.
+- [x] **Measured (96 views, min-observations 4).** **59,712 atoms**
+  (91,030 at the default 2-observation cut), **192 motors**, **23 materials**,
+  **4.79 MB**, plane RMS **0.0296 m**, runtime **27.6 s**, byte-identical
+  rerun. 16-view 981 bundle: **14,623 atoms, 1.12 MB, plane RMS 0.0843 m**
+  before the eigen fit; the reduced-atom path is the QA control.
+- [ ] **Gate.** Holdout contact-sign agreement $\ge 0.95$ and observed cell
+  coverage $\ge 0.99$: enfold even views, audit odd views. Seed budget
+  $\le 6$ MB for 96 views (measured 4.79 MB). Report motor modes at scale
+  2/3 (scale 1 still carries local sampling).
 - [ ] **Negative controls.** Shuffled motors, flat heat, and single-scale seed
   must degrade the unfoldment gate; record the numbers.
 

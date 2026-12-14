@@ -1,0 +1,1078 @@
+//! The Implicate Seed: the enfolded invariants of an observed world.
+//!
+//! The seed is not a scene, a mesh or a depthmap. It is the sparse set of
+//! p-sets, boundary planes, contacts and PGA motors that an observed world
+//! enfolds, plus the heat distinctions and the continuous appearance field the
+//! unfoldment reads. See `tasks.md` §1–2 and the whitepaper §3.1.3.
+//!
+//! The record is deterministic and content-addressed. `encode` writes a
+//! little-endian `SEED2` payload; `decode` verifies the digest and every bound.
+//! No image, renderer or video type appears here: the core owns the law, the
+//! `rheo-seed` crate owns evidence analysis.
+
+use bytemuck::{Pod, Zeroable};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::provenance::Origin;
+
+/// Seed container magic.
+pub const SEED_MAGIC: [u8; 4] = *b"SEED";
+/// Current seed format.
+pub const SEED_VERSION: u16 = 2;
+/// Fixed header length in bytes.
+pub const SEED_HEADER_BYTES: usize = 124;
+/// Upper bounds keep a malformed or accidental scene from exhausting memory.
+pub const MAX_SEED_ATOMS: usize = 131_072;
+pub const MAX_SEED_MOTORS: usize = 4_096;
+pub const MAX_SEED_MATERIALS: usize = 256;
+pub const MAX_SEED_APPEARANCE: usize = 4_096;
+/// The unfoldment supports up to eight scales (ℓ = 0 is the support cell).
+pub const MAX_SEED_LEVELS: u8 = 8;
+
+/// One PGA boundary plane in the seed: normalized normal, offset, aperture and
+/// two-sided transmission.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SeedPlane {
+    pub normal: [f32; 3],
+    pub offset: f32,
+    pub aperture: f32,
+    pub transmission: f32,
+}
+
+impl Default for SeedPlane {
+    fn default() -> Self {
+        Self {
+            normal: [0.0, 0.0, 0.0],
+            offset: 0.0,
+            aperture: 0.0,
+            transmission: 1.0,
+        }
+    }
+}
+
+impl SeedPlane {
+    pub fn new(
+        normal: [f32; 3],
+        offset: f32,
+        aperture: f32,
+        transmission: f32,
+    ) -> Result<Self, String> {
+        let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+        if !length.is_finite() {
+            return Err("seed plane normal is not finite".into());
+        }
+        if length > 1.0e-6 && (length - 1.0).abs() > 1.0e-3 {
+            return Err(format!("seed plane normal length {length} is not unit"));
+        }
+        if !offset.is_finite()
+            || !aperture.is_finite()
+            || !transmission.is_finite()
+            || !(0.0..=1.0).contains(&aperture)
+            || !(0.0..=1.0).contains(&transmission)
+        {
+            return Err("seed plane aperture/transmission is invalid".into());
+        }
+        let normal = if length > 1.0e-6 {
+            [normal[0] / length, normal[1] / length, normal[2] / length]
+        } else {
+            [0.0; 3]
+        };
+        Ok(Self {
+            normal,
+            offset,
+            aperture,
+            transmission,
+        })
+    }
+
+    /// The plane is a free-space marker when the normal is zero.
+    pub fn is_free_space(&self) -> bool {
+        self.normal == [0.0; 3]
+    }
+}
+
+/// The four distinction channels. Each is normalized to `[0, 1]`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SeedHeat {
+    /// Geometry: normal/depth discontinuity.
+    pub geometry: f32,
+    /// Material: chromatic albedo and roughness gradient.
+    pub material: f32,
+    /// Aperture: sky, glazing, water horizon, transmission confidence.
+    pub aperture: f32,
+    /// Scale: local structure-tensor frequency.
+    pub scale: f32,
+}
+
+impl SeedHeat {
+    pub fn new(geometry: f32, material: f32, aperture: f32, scale: f32) -> Result<Self, String> {
+        let values = [geometry, material, aperture, scale];
+        if values
+            .iter()
+            .any(|v| !v.is_finite() || !(0.0..=1.0).contains(v))
+        {
+            return Err("seed heat channel is outside [0, 1]".into());
+        }
+        Ok(Self {
+            geometry,
+            material,
+            aperture,
+            scale,
+        })
+    }
+
+    pub fn as_array(self) -> [f32; 4] {
+        [self.geometry, self.material, self.aperture, self.scale]
+    }
+}
+
+/// One sparse p-set atom at one scale.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SeedAtom {
+    pub position: [f32; 3],
+    pub plane: SeedPlane,
+    /// Two-sided distinction `[A, B, curvature, aperture]`.
+    pub distinction: [f32; 4],
+    pub heat: SeedHeat,
+    /// Scale index, 0 is the support cell.
+    pub scale: u8,
+    /// Material index into `ImplicateSeed::materials`.
+    pub material: u16,
+    pub provenance: Origin,
+    /// Number of observed samples that support the atom; 0 is inferred.
+    pub observations: u16,
+    /// RMS distance of the observed samples to the fitted plane, in metres.
+    pub residual: f32,
+}
+
+impl SeedAtom {
+    /// Validate one atom; the codec and the enfolder share this law.
+    pub fn validate(&self, levels: u8, materials: usize) -> Result<(), String> {
+        if self.position.iter().any(|v| !v.is_finite()) {
+            return Err("seed atom position is not finite".into());
+        }
+        if self.scale >= levels {
+            return Err(format!(
+                "seed atom scale {} is outside 0..{levels}",
+                self.scale
+            ));
+        }
+        if self.material as usize >= materials {
+            return Err(format!(
+                "seed atom material {} is outside 0..{materials}",
+                self.material
+            ));
+        }
+        if self.distinction.iter().any(|v| !v.is_finite()) {
+            return Err("seed atom distinction is not finite".into());
+        }
+        if !(0.0..=1.0).contains(&self.distinction[3]) {
+            return Err("seed atom aperture is outside [0, 1]".into());
+        }
+        if self.plane.is_free_space() {
+            if self.plane.offset != 0.0 {
+                return Err("free-space seed plane has a non-zero offset".into());
+            }
+        } else {
+            let length = (self.plane.normal[0] * self.plane.normal[0]
+                + self.plane.normal[1] * self.plane.normal[1]
+                + self.plane.normal[2] * self.plane.normal[2])
+                .sqrt();
+            if (length - 1.0).abs() > 1.0e-3 {
+                return Err("seed atom plane normal is not unit".into());
+            }
+            if !self.plane.offset.is_finite() {
+                return Err("seed atom plane offset is not finite".into());
+            }
+        }
+        if !(0.0..=1.0).contains(&self.plane.aperture)
+            || !(0.0..=1.0).contains(&self.plane.transmission)
+        {
+            return Err("seed atom plane is outside [0, 1]".into());
+        }
+        if !self.residual.is_finite() || self.residual < 0.0 {
+            return Err("seed atom residual is invalid".into());
+        }
+        Ok(())
+    }
+}
+
+/// One recurrent PGA motor: a translation plus a rotor, with its observed
+/// weight at a scale.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SeedMotor {
+    pub translation: [f32; 3],
+    /// Quaternion `(x, y, z, w)`.
+    pub rotor: [f32; 4],
+    pub weight: f32,
+    pub scale: u8,
+}
+
+impl SeedMotor {
+    pub fn new(
+        translation: [f32; 3],
+        rotor: [f32; 4],
+        weight: f32,
+        scale: u8,
+    ) -> Result<Self, String> {
+        if translation.iter().any(|v| !v.is_finite()) || rotor.iter().any(|v| !v.is_finite()) {
+            return Err("seed motor is not finite".into());
+        }
+        if !weight.is_finite() || weight < 0.0 {
+            return Err("seed motor weight is negative or not finite".into());
+        }
+        let length =
+            (rotor[0] * rotor[0] + rotor[1] * rotor[1] + rotor[2] * rotor[2] + rotor[3] * rotor[3])
+                .sqrt();
+        if length <= 1.0e-6 {
+            return Err("seed motor rotor is degenerate".into());
+        }
+        if (length - 1.0).abs() > 1.0e-3 {
+            return Err(format!("seed motor rotor length {length} is not unit"));
+        }
+        Ok(Self {
+            translation,
+            rotor,
+            weight,
+            scale,
+        })
+    }
+
+    /// Rotate one vector by the motor's rotor.
+    pub fn rotate(&self, value: [f32; 3]) -> [f32; 3] {
+        let [x, y, z, w] = self.rotor;
+        let v = [value[0], value[1], value[2]];
+        let t = [
+            2.0 * (y * v[2] - z * v[1]),
+            2.0 * (z * v[0] - x * v[2]),
+            2.0 * (x * v[1] - y * v[0]),
+        ];
+        [
+            v[0] + w * t[0] + (y * t[2] - z * t[1]),
+            v[1] + w * t[1] + (z * t[0] - x * t[2]),
+            v[2] + w * t[2] + (x * t[1] - y * t[0]),
+        ]
+    }
+}
+
+/// One observed material p-set: the reflectance record and its weight.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SeedMaterial {
+    pub albedo: [f32; 3],
+    pub roughness: f32,
+    /// Material form id from `rheo_dzog::material::MaterialForm`.
+    pub form: u32,
+    pub weight: f32,
+}
+
+impl SeedMaterial {
+    pub fn validate(&self) -> Result<(), String> {
+        if self
+            .albedo
+            .iter()
+            .any(|v| !v.is_finite() || !(0.0..=1.0).contains(v))
+        {
+            return Err("seed material albedo is outside [0, 1]".into());
+        }
+        if !self.roughness.is_finite() || !(0.0..=1.0).contains(&self.roughness) {
+            return Err("seed material roughness is outside [0, 1]".into());
+        }
+        if !self.weight.is_finite() || self.weight < 0.0 {
+            return Err("seed material weight is negative or not finite".into());
+        }
+        Ok(())
+    }
+}
+
+/// One continuous appearance band. The field is
+/// `albedo(material) + Σ coefficient · cos(2π frequency·x + phase)`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SeedAppearanceBand {
+    pub material: u16,
+    pub frequency: [f32; 3],
+    pub phase: [f32; 3],
+    pub coefficient: [f32; 3],
+}
+
+impl SeedAppearanceBand {
+    pub fn validate(&self, materials: usize) -> Result<(), String> {
+        if self.material as usize >= materials {
+            return Err(format!(
+                "seed appearance material {} is outside 0..{materials}",
+                self.material
+            ));
+        }
+        if self
+            .frequency
+            .iter()
+            .chain(self.phase.iter())
+            .chain(self.coefficient.iter())
+            .any(|v| !v.is_finite())
+        {
+            return Err("seed appearance band is not finite".into());
+        }
+        Ok(())
+    }
+
+    /// Evaluate the RGB modulation at one position.
+    pub fn evaluate(&self, position: [f32; 3]) -> [f32; 3] {
+        let base = std::f32::consts::TAU
+            * (self.frequency[0] * position[0]
+                + self.frequency[1] * position[1]
+                + self.frequency[2] * position[2]);
+        [
+            self.coefficient[0] * (base + self.phase[0]).cos(),
+            self.coefficient[1] * (base + self.phase[1]).cos(),
+            self.coefficient[2] * (base + self.phase[2]).cos(),
+        ]
+    }
+}
+
+/// Seed bounds in metres.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SeedBounds {
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+}
+
+impl SeedBounds {
+    pub fn new(min: [f32; 3], max: [f32; 3]) -> Result<Self, String> {
+        if min.iter().chain(max.iter()).any(|v| !v.is_finite()) {
+            return Err("seed bounds are not finite".into());
+        }
+        if (0..3).any(|axis| max[axis] < min[axis]) {
+            return Err("seed bounds are inverted".into());
+        }
+        Ok(Self { min, max })
+    }
+
+    pub fn contains(&self, point: [f32; 3]) -> bool {
+        (0..3).all(|axis| point[axis] >= self.min[axis] && point[axis] <= self.max[axis])
+    }
+
+    pub fn size(&self) -> [f32; 3] {
+        [
+            self.max[0] - self.min[0],
+            self.max[1] - self.min[1],
+            self.max[2] - self.min[2],
+        ]
+    }
+}
+
+/// Summary a reader can gate on without scanning the atoms.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SeedStats {
+    pub atoms: u32,
+    pub observed_atoms: u32,
+    pub inferred_atoms: u32,
+    pub free_space_atoms: u32,
+    pub motors: u32,
+    pub materials: u32,
+    pub appearance_bands: u32,
+    /// Mean of each heat channel over all atoms.
+    pub heat_mean: [f32; 4],
+    /// Mean RMS plane-fit residual over all atoms, in metres.
+    pub plane_rms_mean: f32,
+}
+
+/// The enfolded invariants of one observed world.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ImplicateSeed {
+    pub support_cell: f32,
+    pub bounds: SeedBounds,
+    /// Number of scales; valid atom scales are `0..levels`.
+    pub levels: u8,
+    /// SHA-256 of the source evidence (not of this payload).
+    pub source_digest: [u8; 32],
+    pub atoms: Vec<SeedAtom>,
+    pub motors: Vec<SeedMotor>,
+    pub materials: Vec<SeedMaterial>,
+    pub appearance: Vec<SeedAppearanceBand>,
+}
+
+impl ImplicateSeed {
+    pub fn new(
+        support_cell: f32,
+        bounds: SeedBounds,
+        levels: u8,
+        source_digest: [u8; 32],
+    ) -> Result<Self, String> {
+        if !support_cell.is_finite() || support_cell <= 0.0 {
+            return Err("seed support cell is invalid".into());
+        }
+        if levels == 0 || levels > MAX_SEED_LEVELS {
+            return Err(format!(
+                "seed levels {levels} is outside 1..={MAX_SEED_LEVELS}"
+            ));
+        }
+        Ok(Self {
+            support_cell,
+            bounds,
+            levels,
+            source_digest,
+            atoms: Vec::new(),
+            motors: Vec::new(),
+            materials: Vec::new(),
+            appearance: Vec::new(),
+        })
+    }
+
+    /// Append one observed material and return its index.
+    pub fn push_material(&mut self, material: SeedMaterial) -> Result<u16, String> {
+        material.validate()?;
+        if self.materials.len() >= MAX_SEED_MATERIALS {
+            return Err(format!(
+                "seed materials {} exceed {MAX_SEED_MATERIALS}",
+                self.materials.len()
+            ));
+        }
+        self.materials.push(material);
+        Ok((self.materials.len() - 1) as u16)
+    }
+
+    /// Append one atom after checking it against this seed's levels/materials.
+    pub fn push_atom(&mut self, atom: SeedAtom) -> Result<(), String> {
+        atom.validate(self.levels, self.materials.len())?;
+        if self.atoms.len() >= MAX_SEED_ATOMS {
+            return Err(format!(
+                "seed atoms {} exceed {MAX_SEED_ATOMS}",
+                self.atoms.len()
+            ));
+        }
+        if !self.bounds.contains(atom.position) {
+            return Err(format!(
+                "seed atom {:?} is outside bounds {:?}",
+                atom.position, self.bounds
+            ));
+        }
+        self.atoms.push(atom);
+        Ok(())
+    }
+
+    pub fn push_motor(&mut self, motor: SeedMotor) -> Result<(), String> {
+        if motor.scale >= self.levels {
+            return Err(format!(
+                "seed motor scale {} is outside 0..{}",
+                motor.scale, self.levels
+            ));
+        }
+        if self.motors.len() >= MAX_SEED_MOTORS {
+            return Err(format!(
+                "seed motors {} exceed {MAX_SEED_MOTORS}",
+                self.motors.len()
+            ));
+        }
+        self.motors.push(motor);
+        Ok(())
+    }
+
+    pub fn push_appearance(&mut self, band: SeedAppearanceBand) -> Result<(), String> {
+        band.validate(self.materials.len())?;
+        if self.appearance.len() >= MAX_SEED_APPEARANCE {
+            return Err(format!(
+                "seed appearance bands {} exceed {MAX_SEED_APPEARANCE}",
+                self.appearance.len()
+            ));
+        }
+        self.appearance.push(band);
+        Ok(())
+    }
+
+    /// The continuous appearance field at a point:
+    /// `material albedo + Σ band coefficient · cos(2π f·x + phase)`.
+    pub fn appearance_at(&self, material: u16, position: [f32; 3]) -> [f32; 3] {
+        let mut color = self
+            .materials
+            .get(material as usize)
+            .map(|m| m.albedo)
+            .unwrap_or([0.5; 3]);
+        for band in &self.appearance {
+            if band.material == material {
+                let value = band.evaluate(position);
+                for channel in 0..3 {
+                    color[channel] += value[channel];
+                }
+            }
+        }
+        [
+            color[0].clamp(0.0, 1.0),
+            color[1].clamp(0.0, 1.0),
+            color[2].clamp(0.0, 1.0),
+        ]
+    }
+
+    pub fn stats(&self) -> SeedStats {
+        let mut stats = SeedStats {
+            atoms: self.atoms.len() as u32,
+            motors: self.motors.len() as u32,
+            materials: self.materials.len() as u32,
+            appearance_bands: self.appearance.len() as u32,
+            ..SeedStats::default()
+        };
+        let mut heat = [0.0f64; 4];
+        let mut residual = 0.0f64;
+        for atom in &self.atoms {
+            residual += atom.residual as f64;
+            match atom.provenance {
+                Origin::Observed => stats.observed_atoms += 1,
+                Origin::Inferred => stats.inferred_atoms += 1,
+                _ => {}
+            }
+            if atom.plane.is_free_space() {
+                stats.free_space_atoms += 1;
+            }
+            for channel in 0..4 {
+                heat[channel] += atom.heat.as_array()[channel] as f64;
+            }
+        }
+        if !self.atoms.is_empty() {
+            for channel in 0..4 {
+                stats.heat_mean[channel] = (heat[channel] / self.atoms.len() as f64) as f32;
+            }
+            stats.plane_rms_mean = (residual / self.atoms.len() as f64) as f32;
+        }
+        stats
+    }
+
+    /// Validate the whole seed. `decode` calls this; the enfolder calls it
+    /// before writing so a bad seed never reaches a bundle.
+    pub fn validate(&self) -> Result<(), String> {
+        if !self.support_cell.is_finite() || self.support_cell <= 0.0 {
+            return Err("seed support cell is invalid".into());
+        }
+        if self.levels == 0 || self.levels > MAX_SEED_LEVELS {
+            return Err(format!("seed levels {} is invalid", self.levels));
+        }
+        if self.atoms.len() > MAX_SEED_ATOMS
+            || self.motors.len() > MAX_SEED_MOTORS
+            || self.materials.len() > MAX_SEED_MATERIALS
+            || self.appearance.len() > MAX_SEED_APPEARANCE
+        {
+            return Err("seed exceeds one of its record bounds".into());
+        }
+        for material in &self.materials {
+            material.validate()?;
+        }
+        for atom in &self.atoms {
+            atom.validate(self.levels, self.materials.len())?;
+            if !self.bounds.contains(atom.position) {
+                return Err("seed atom is outside bounds".into());
+            }
+        }
+        for motor in &self.motors {
+            if motor.scale >= self.levels {
+                return Err("seed motor scale is outside levels".into());
+            }
+            if !motor.translation.iter().all(|v| v.is_finite())
+                || !motor.rotor.iter().all(|v| v.is_finite())
+                || !motor.weight.is_finite()
+                || motor.weight < 0.0
+            {
+                return Err("seed motor is invalid".into());
+            }
+            let length = (motor.rotor[0] * motor.rotor[0]
+                + motor.rotor[1] * motor.rotor[1]
+                + motor.rotor[2] * motor.rotor[2]
+                + motor.rotor[3] * motor.rotor[3])
+                .sqrt();
+            if (length - 1.0).abs() > 1.0e-3 {
+                return Err("seed motor rotor is not unit".into());
+            }
+        }
+        for band in &self.appearance {
+            band.validate(self.materials.len())?;
+        }
+        Ok(())
+    }
+
+    /// Encode the `SEED2` payload.
+    pub fn encode(&self) -> Result<Vec<u8>, String> {
+        self.validate()?;
+        let atom_records: Vec<AtomRecord> = self.atoms.iter().map(atom_record).collect();
+        let motor_records: Vec<MotorRecord> = self.motors.iter().map(motor_record).collect();
+        let material_records: Vec<MaterialRecord> =
+            self.materials.iter().map(material_record).collect();
+        let appearance_records: Vec<AppearanceRecord> =
+            self.appearance.iter().map(appearance_record).collect();
+        let atom_bytes: &[u8] = bytemuck::cast_slice(&atom_records);
+        let motor_bytes: &[u8] = bytemuck::cast_slice(&motor_records);
+        let material_bytes: &[u8] = bytemuck::cast_slice(&material_records);
+        let appearance_bytes: &[u8] = bytemuck::cast_slice(&appearance_records);
+        let mut out = Vec::with_capacity(
+            SEED_HEADER_BYTES
+                + atom_bytes.len()
+                + motor_bytes.len()
+                + material_bytes.len()
+                + appearance_bytes.len(),
+        );
+        let mut header = SeedHeader {
+            magic: SEED_MAGIC,
+            version: SEED_VERSION,
+            header_bytes: SEED_HEADER_BYTES as u16,
+            flags: 0,
+            atom_count: self.atoms.len() as u32,
+            motor_count: self.motors.len() as u32,
+            material_count: self.materials.len() as u32,
+            appearance_count: self.appearance.len() as u32,
+            levels: self.levels,
+            pad: [0; 3],
+            support_cell: self.support_cell,
+            bounds_min: self.bounds.min,
+            bounds_max: self.bounds.max,
+            source_digest: self.source_digest,
+            payload_digest: [0; 32],
+        };
+        out.extend_from_slice(bytemuck::bytes_of(&header));
+        out.extend_from_slice(atom_bytes);
+        out.extend_from_slice(motor_bytes);
+        out.extend_from_slice(material_bytes);
+        out.extend_from_slice(appearance_bytes);
+        let digest = payload_digest(&out[SEED_HEADER_BYTES..]);
+        header.payload_digest = digest;
+        out[..SEED_HEADER_BYTES].copy_from_slice(bytemuck::bytes_of(&header));
+        Ok(out)
+    }
+
+    /// Decode and fully validate a `SEED2` payload.
+    pub fn decode(bytes: &[u8]) -> Result<Self, String> {
+        if bytes.len() < SEED_HEADER_BYTES {
+            return Err("seed payload is shorter than its header".into());
+        }
+        let header: SeedHeader = *bytemuck::from_bytes(&bytes[..SEED_HEADER_BYTES]);
+        if header.magic != SEED_MAGIC {
+            return Err("seed magic is not SEED".into());
+        }
+        if header.version != SEED_VERSION {
+            return Err(format!(
+                "seed version {} is not {SEED_VERSION}",
+                header.version
+            ));
+        }
+        if header.header_bytes as usize != SEED_HEADER_BYTES {
+            return Err(format!(
+                "seed header is {} bytes, expected {SEED_HEADER_BYTES}",
+                header.header_bytes
+            ));
+        }
+        let atoms = header.atom_count as usize;
+        let motors = header.motor_count as usize;
+        let materials = header.material_count as usize;
+        let appearance = header.appearance_count as usize;
+        if atoms > MAX_SEED_ATOMS
+            || motors > MAX_SEED_MOTORS
+            || materials > MAX_SEED_MATERIALS
+            || appearance > MAX_SEED_APPEARANCE
+        {
+            return Err("seed section exceeds one of its record bounds".into());
+        }
+        let expected = SEED_HEADER_BYTES
+            + atoms * std::mem::size_of::<AtomRecord>()
+            + motors * std::mem::size_of::<MotorRecord>()
+            + materials * std::mem::size_of::<MaterialRecord>()
+            + appearance * std::mem::size_of::<AppearanceRecord>();
+        if bytes.len() != expected {
+            return Err(format!(
+                "seed payload is {} bytes, expected {expected}",
+                bytes.len()
+            ));
+        }
+        let digest = payload_digest(&bytes[SEED_HEADER_BYTES..]);
+        if digest != header.payload_digest {
+            return Err("seed payload digest does not match".into());
+        }
+        let mut offset = SEED_HEADER_BYTES;
+        let atom_slice = &bytes[offset..offset + atoms * std::mem::size_of::<AtomRecord>()];
+        offset += atoms * std::mem::size_of::<AtomRecord>();
+        let motor_slice = &bytes[offset..offset + motors * std::mem::size_of::<MotorRecord>()];
+        offset += motors * std::mem::size_of::<MotorRecord>();
+        let material_slice =
+            &bytes[offset..offset + materials * std::mem::size_of::<MaterialRecord>()];
+        offset += materials * std::mem::size_of::<MaterialRecord>();
+        let appearance_slice =
+            &bytes[offset..offset + appearance * std::mem::size_of::<AppearanceRecord>()];
+        let bounds = SeedBounds::new(header.bounds_min, header.bounds_max)?;
+        let mut seed = Self::new(
+            header.support_cell,
+            bounds,
+            header.levels,
+            header.source_digest,
+        )?;
+        seed.materials = bytemuck::cast_slice::<u8, MaterialRecord>(material_slice)
+            .iter()
+            .map(material_from)
+            .collect();
+        seed.atoms = bytemuck::cast_slice::<u8, AtomRecord>(atom_slice)
+            .iter()
+            .map(atom_from)
+            .collect::<Result<Vec<_>, _>>()?;
+        seed.motors = bytemuck::cast_slice::<u8, MotorRecord>(motor_slice)
+            .iter()
+            .map(motor_from)
+            .collect();
+        seed.appearance = bytemuck::cast_slice::<u8, AppearanceRecord>(appearance_slice)
+            .iter()
+            .map(appearance_from)
+            .collect();
+        seed.validate()?;
+        Ok(seed)
+    }
+}
+
+/// Stable provenance code. It is a format code, not the evidence rank.
+fn origin_code(origin: Origin) -> u8 {
+    match origin {
+        Origin::Observed => 0,
+        Origin::Mirrored => 1,
+        Origin::Inferred => 2,
+        Origin::Hypothesized => 3,
+        Origin::Relit => 4,
+        Origin::Hybrid => 5,
+        Origin::Imported => 6,
+        Origin::NewInstance => 7,
+        Origin::Unsupported => 8,
+        Origin::Unknown => 9,
+    }
+}
+
+fn origin_from(code: u8) -> Result<Origin, String> {
+    match code {
+        0 => Ok(Origin::Observed),
+        1 => Ok(Origin::Mirrored),
+        2 => Ok(Origin::Inferred),
+        3 => Ok(Origin::Hypothesized),
+        4 => Ok(Origin::Relit),
+        5 => Ok(Origin::Hybrid),
+        6 => Ok(Origin::Imported),
+        7 => Ok(Origin::NewInstance),
+        8 => Ok(Origin::Unsupported),
+        9 => Ok(Origin::Unknown),
+        other => Err(format!("seed provenance code {other} is unknown")),
+    }
+}
+
+fn payload_digest(bytes: &[u8]) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    hasher.finalize().into()
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct SeedHeader {
+    magic: [u8; 4],
+    version: u16,
+    header_bytes: u16,
+    flags: u32,
+    atom_count: u32,
+    motor_count: u32,
+    material_count: u32,
+    appearance_count: u32,
+    levels: u8,
+    pad: [u8; 3],
+    support_cell: f32,
+    bounds_min: [f32; 3],
+    bounds_max: [f32; 3],
+    source_digest: [u8; 32],
+    payload_digest: [u8; 32],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct AtomRecord {
+    position: [f32; 3],
+    normal: [f32; 3],
+    offset: f32,
+    plane_aperture: f32,
+    transmission: f32,
+    distinction: [f32; 4],
+    heat: [f32; 4],
+    scale: u8,
+    provenance: u8,
+    observations: u16,
+    material: u16,
+    pad: u16,
+    residual: f32,
+}
+
+fn atom_record(atom: &SeedAtom) -> AtomRecord {
+    AtomRecord {
+        position: atom.position,
+        normal: atom.plane.normal,
+        offset: atom.plane.offset,
+        plane_aperture: atom.plane.aperture,
+        transmission: atom.plane.transmission,
+        distinction: atom.distinction,
+        heat: atom.heat.as_array(),
+        scale: atom.scale,
+        provenance: origin_code(atom.provenance),
+        observations: atom.observations,
+        material: atom.material,
+        pad: 0,
+        residual: atom.residual,
+    }
+}
+
+fn atom_from(record: &AtomRecord) -> Result<SeedAtom, String> {
+    Ok(SeedAtom {
+        position: record.position,
+        plane: SeedPlane {
+            normal: record.normal,
+            offset: record.offset,
+            aperture: record.plane_aperture,
+            transmission: record.transmission,
+        },
+        distinction: record.distinction,
+        heat: SeedHeat {
+            geometry: record.heat[0],
+            material: record.heat[1],
+            aperture: record.heat[2],
+            scale: record.heat[3],
+        },
+        scale: record.scale,
+        material: record.material,
+        provenance: origin_from(record.provenance)?,
+        observations: record.observations,
+        residual: record.residual,
+    })
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct MotorRecord {
+    translation: [f32; 3],
+    rotor: [f32; 4],
+    weight: f32,
+    scale: u8,
+    pad: [u8; 3],
+}
+
+fn motor_record(motor: &SeedMotor) -> MotorRecord {
+    MotorRecord {
+        translation: motor.translation,
+        rotor: motor.rotor,
+        weight: motor.weight,
+        scale: motor.scale,
+        pad: [0; 3],
+    }
+}
+
+fn motor_from(record: &MotorRecord) -> SeedMotor {
+    SeedMotor {
+        translation: record.translation,
+        rotor: record.rotor,
+        weight: record.weight,
+        scale: record.scale,
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct MaterialRecord {
+    albedo: [f32; 3],
+    roughness: f32,
+    form: u32,
+    weight: f32,
+}
+
+fn material_record(material: &SeedMaterial) -> MaterialRecord {
+    MaterialRecord {
+        albedo: material.albedo,
+        roughness: material.roughness,
+        form: material.form,
+        weight: material.weight,
+    }
+}
+
+fn material_from(record: &MaterialRecord) -> SeedMaterial {
+    SeedMaterial {
+        albedo: record.albedo,
+        roughness: record.roughness,
+        form: record.form,
+        weight: record.weight,
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct AppearanceRecord {
+    material: u16,
+    pad: u16,
+    frequency: [f32; 3],
+    phase: [f32; 3],
+    coefficient: [f32; 3],
+}
+
+fn appearance_record(band: &SeedAppearanceBand) -> AppearanceRecord {
+    AppearanceRecord {
+        material: band.material,
+        pad: 0,
+        frequency: band.frequency,
+        phase: band.phase,
+        coefficient: band.coefficient,
+    }
+}
+
+fn appearance_from(record: &AppearanceRecord) -> SeedAppearanceBand {
+    SeedAppearanceBand {
+        material: record.material,
+        frequency: record.frequency,
+        phase: record.phase,
+        coefficient: record.coefficient,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_seed() -> ImplicateSeed {
+        let bounds = SeedBounds::new([-8.0, -2.0, -8.0], [8.0, 4.0, 8.0]).unwrap();
+        let mut seed = ImplicateSeed::new(0.25, bounds, 4, [7u8; 32]).unwrap();
+        let wood = seed
+            .push_material(SeedMaterial {
+                albedo: [0.34, 0.24, 0.16],
+                roughness: 0.7,
+                form: 3,
+                weight: 1.0,
+            })
+            .unwrap();
+        let stone = seed
+            .push_material(SeedMaterial {
+                albedo: [0.55, 0.53, 0.49],
+                roughness: 0.9,
+                form: 1,
+                weight: 0.8,
+            })
+            .unwrap();
+        seed.push_atom(SeedAtom {
+            position: [1.0, 0.0, -2.0],
+            plane: SeedPlane::new([0.0, 1.0, 0.0], 0.0, 1.0, 1.0).unwrap(),
+            distinction: [1.0, 1.0, 0.0, 1.0],
+            heat: SeedHeat::new(0.2, 0.4, 0.1, 0.3).unwrap(),
+            scale: 2,
+            material: wood,
+            provenance: Origin::Observed,
+            observations: 6,
+            residual: 0.01,
+        })
+        .unwrap();
+        seed.push_atom(SeedAtom {
+            position: [2.0, 1.0, -2.0],
+            plane: SeedPlane::new([0.0, 0.0, 1.0], 1.0, 0.5, 0.0).unwrap(),
+            distinction: [0.8, 0.6, 0.2, 0.5],
+            heat: SeedHeat::new(0.7, 0.2, 0.6, 0.5).unwrap(),
+            scale: 0,
+            material: stone,
+            provenance: Origin::Inferred,
+            observations: 0,
+            residual: 0.0,
+        })
+        .unwrap();
+        seed.push_motor(SeedMotor::new([0.0, 0.0, 4.4], [0.0, 0.0, 0.0, 1.0], 9.0, 2).unwrap())
+            .unwrap();
+        seed.push_appearance(SeedAppearanceBand {
+            material: wood,
+            frequency: [0.5, 0.0, 0.25],
+            phase: [0.1, 0.0, 0.2],
+            coefficient: [0.02, 0.01, 0.005],
+        })
+        .unwrap();
+        seed
+    }
+
+    #[test]
+    fn round_trip_preserves_every_field() {
+        let seed = sample_seed();
+        let bytes = seed.encode().unwrap();
+        let decoded = ImplicateSeed::decode(&bytes).unwrap();
+        assert_eq!(seed, decoded);
+        assert_eq!(seed.stats(), decoded.stats());
+    }
+
+    #[test]
+    fn empty_seed_round_trips() {
+        let bounds = SeedBounds::new([0.0; 3], [1.0; 3]).unwrap();
+        let seed = ImplicateSeed::new(0.25, bounds, 1, [0u8; 32]).unwrap();
+        let bytes = seed.encode().unwrap();
+        assert_eq!(bytes.len(), SEED_HEADER_BYTES);
+        assert_eq!(ImplicateSeed::decode(&bytes).unwrap(), seed);
+    }
+
+    #[test]
+    fn corrupt_payload_is_rejected() {
+        let seed = sample_seed();
+        let mut bytes = seed.encode().unwrap();
+        let last = bytes.len() - 1;
+        bytes[last] ^= 0x40;
+        assert!(ImplicateSeed::decode(&bytes).is_err());
+    }
+
+    #[test]
+    fn truncated_and_magic_errors_are_rejected() {
+        let seed = sample_seed();
+        let bytes = seed.encode().unwrap();
+        assert!(ImplicateSeed::decode(&bytes[..SEED_HEADER_BYTES - 1]).is_err());
+        let mut wrong = bytes.clone();
+        wrong[0] = b'X';
+        assert!(ImplicateSeed::decode(&wrong).is_err());
+        let mut version = bytes;
+        version[4] = 9;
+        assert!(ImplicateSeed::decode(&version).is_err());
+    }
+
+    #[test]
+    fn out_of_bounds_atom_is_rejected() {
+        let mut seed = sample_seed();
+        let mut atom = seed.atoms[0];
+        atom.position = [100.0, 0.0, 0.0];
+        assert!(seed.push_atom(atom).is_err());
+    }
+
+    #[test]
+    fn origin_codes_round_trip() {
+        for origin in [
+            Origin::Observed,
+            Origin::Mirrored,
+            Origin::Inferred,
+            Origin::Hypothesized,
+            Origin::Relit,
+            Origin::Hybrid,
+            Origin::Imported,
+            Origin::NewInstance,
+            Origin::Unsupported,
+            Origin::Unknown,
+        ] {
+            assert_eq!(origin_from(origin_code(origin)).unwrap(), origin);
+        }
+        assert!(origin_from(10).is_err());
+    }
+
+    #[test]
+    fn appearance_field_is_continuous_and_bounded() {
+        let seed = sample_seed();
+        let a = seed.appearance_at(0, [1.0, 0.0, -2.0]);
+        let b = seed.appearance_at(0, [1.001, 0.0, -2.0]);
+        assert!(a.iter().chain(b.iter()).all(|v| (0.0..=1.0).contains(v)));
+        assert!((a[0] - b[0]).abs() < 0.05);
+    }
+
+    #[test]
+    fn stats_count_provenance() {
+        let stats = sample_seed().stats();
+        assert_eq!(stats.atoms, 2);
+        assert_eq!(stats.observed_atoms, 1);
+        assert_eq!(stats.inferred_atoms, 1);
+        assert_eq!(stats.motors, 1);
+        assert_eq!(stats.materials, 2);
+        assert_eq!(stats.appearance_bands, 1);
+    }
+
+    #[test]
+    fn serde_json_round_trips() {
+        let seed = sample_seed();
+        let json = serde_json::to_string(&seed).unwrap();
+        let decoded: ImplicateSeed = serde_json::from_str(&json).unwrap();
+        assert_eq!(seed, decoded);
+    }
+}

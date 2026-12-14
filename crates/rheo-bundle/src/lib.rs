@@ -28,7 +28,7 @@ pub mod seed {
     /// Accepted fidelity profiles. There is no exact-replay profile.
     pub const FIDELITIES: [&str; 2] = ["inspired", "constrained"];
     /// Sections the seed writer may emit.
-    pub const ALLOWED: [&str; 19] = [
+    pub const ALLOWED: [&str; 20] = [
         "relations",
         "family",
         "constraints",
@@ -48,6 +48,7 @@ pub mod seed {
         "field_texture",
         "field_materials",
         "holon",
+        "implicate",
     ];
     /// Sections a loadable seed must contain.
     pub const REQUIRED: [&str; 4] = ["relations", "family", "constraints", "provenance"];
@@ -618,6 +619,42 @@ mod tests {
         assert!(seed::validate(&parsed).is_err());
         assert!(seed::is_replay("texture:hero"));
         assert!(seed::is_replay("display_frames"));
+    }
+
+    #[test]
+    fn seed_accepts_implicate_section() {
+        let manifest = serde_json::json!({"fidelity": "inspired"});
+        let sections = [
+            BundleSection {
+                name: "relations",
+                role: "inferred",
+                bytes: b"relations",
+            },
+            BundleSection {
+                name: "family",
+                role: "inferred",
+                bytes: b"family",
+            },
+            BundleSection {
+                name: "constraints",
+                role: "design",
+                bytes: b"constraints",
+            },
+            BundleSection {
+                name: "provenance",
+                role: "primary",
+                bytes: b"provenance",
+            },
+            BundleSection {
+                name: "implicate",
+                role: "inferred",
+                bytes: b"SEED2",
+            },
+        ];
+        let bytes = write_seed_bundle(manifest, &sections).unwrap();
+        let parsed = read_manifest(&bytes).unwrap();
+        seed::validate(&parsed).unwrap();
+        assert_eq!(read_section(&bytes, "implicate").unwrap(), b"SEED2");
     }
 
     #[test]

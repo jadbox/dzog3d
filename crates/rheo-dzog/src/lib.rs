@@ -39,6 +39,7 @@ pub mod gpe;
 pub mod gpe_gpu;
 pub mod heat;
 pub mod holon;
+pub mod implicate;
 pub mod material;
 pub mod multi_view;
 pub mod optics;
@@ -100,6 +101,11 @@ pub use fit::{
     FitCache, FitCost, FitResult, GpeFit, GpePhaseSample, GpePrior, SyntheticEvent, fit_damping,
     fit_gpe_nonlinearity, fit_impedance_ratio, fit_synthetic, fit_wave_speed, fit_yield,
     measure_fit_cost, synthetic_event, synthetic_phase_samples,
+};
+pub use implicate::{
+    ImplicateSeed, MAX_SEED_APPEARANCE, MAX_SEED_ATOMS, MAX_SEED_LEVELS, MAX_SEED_MATERIALS,
+    MAX_SEED_MOTORS, SEED_HEADER_BYTES, SEED_MAGIC, SEED_VERSION, SeedAppearanceBand, SeedAtom,
+    SeedBounds, SeedHeat, SeedMaterial, SeedMotor, SeedPlane, SeedStats,
 };
 pub use gi::{
     ColoredLight, GiAabb, Patch, PointLight, Probe, ProbeSolution, ProbeVolume, RadianceSample,

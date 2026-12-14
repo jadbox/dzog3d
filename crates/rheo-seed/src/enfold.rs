@@ -1,0 +1,1000 @@
+//! The enfolder: observed evidence → Implicate Seed.
+//!
+//! This is the inverse direction of the unfoldment. It back-projects the
+//! observed p-sets on the support, estimates one plane per occupied cell,
+//! aggregates the same invariants at coarser scales, and extracts the recurrent
+//! PGA motors. It stores no depthmap, no page and no camera image.
+
+use std::collections::{BTreeMap, HashMap};
+
+use rheo_dzog::implicate::{
+    ImplicateSeed, SeedAppearanceBand, SeedAtom, SeedBounds, SeedHeat, SeedMaterial, SeedMotor,
+    SeedPlane,
+};
+use rheo_dzog::provenance::Origin;
+use sha2::{Digest, Sha256};
+
+use crate::evidence::{ObservedView, camera_ray, lift_depth, parse_dnsv, parse_obsv};
+
+/// Enfoldment parameters. The defaults are the film-run support: 0.25 m cells,
+/// a 4-pixel stride, the 0.86 heat quantile, four scales and two observations
+/// per atom.
+#[derive(Clone, Debug)]
+pub struct EnfoldOptions {
+    pub voxel: f32,
+    pub stride: usize,
+    pub quantile: f32,
+    pub levels: u8,
+    pub max_atoms: usize,
+    pub max_motors: usize,
+    pub min_observations: u16,
+    /// Range samples outside this interval are not evidence.
+    pub min_depth: f32,
+    pub max_depth: f32,
+    /// Motor pairs are considered inside this radius.
+    pub motor_radius: f32,
+}
+
+impl Default for EnfoldOptions {
+    fn default() -> Self {
+        Self {
+            voxel: 0.25,
+            stride: 4,
+            quantile: 0.86,
+            levels: 4,
+            max_atoms: 131_072,
+            max_motors: 256,
+            min_observations: 2,
+            min_depth: 0.3,
+            max_depth: 20.0,
+            motor_radius: 8.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct VoxelAccum {
+    sum: [f64; 3],
+    color: [f64; 3],
+    normal: [f64; 3],
+    heat: [f64; 4],
+    outer: [f64; 6],
+    count: u32,
+}
+
+impl VoxelAccum {
+    fn new() -> Self {
+        Self {
+            sum: [0.0; 3],
+            color: [0.0; 3],
+            normal: [0.0; 3],
+            heat: [0.0; 4],
+            outer: [0.0; 6],
+            count: 0,
+        }
+    }
+}
+
+fn push(
+    voxels: &mut BTreeMap<[i32; 3], VoxelAccum>,
+    key: [i32; 3],
+    point: [f32; 3],
+    color: [u8; 3],
+    normal: [f32; 3],
+    heat: [f32; 4],
+) {
+    let entry = voxels.entry(key).or_insert_with(VoxelAccum::new);
+    entry.count += 1;
+    for axis in 0..3 {
+        entry.sum[axis] += point[axis] as f64;
+        entry.normal[axis] += normal[axis] as f64;
+        entry.color[axis] += color[axis] as f64 / 255.0;
+    }
+    for channel in 0..4 {
+        entry.heat[channel] += heat[channel] as f64;
+    }
+    let x = point[0] as f64;
+    let y = point[1] as f64;
+    let z = point[2] as f64;
+    entry.outer[0] += x * x;
+    entry.outer[1] += y * y;
+    entry.outer[2] += z * z;
+    entry.outer[3] += x * y;
+    entry.outer[4] += x * z;
+    entry.outer[5] += y * z;
+}
+
+fn normalize_channel(values: &mut [f32]) {
+    if values.is_empty() {
+        return;
+    }
+    for value in values.iter_mut() {
+        if !value.is_finite() {
+            *value = 0.0;
+        }
+    }
+    let mut sorted = values.to_vec();
+    sorted.sort_unstable_by(f32::total_cmp);
+    let lo = percentile(&sorted, 0.02);
+    let hi = percentile(&sorted, 0.98);
+    if hi - lo <= 1.0e-9 {
+        values.fill(0.0);
+        return;
+    }
+    let scale = 1.0 / (hi - lo);
+    for value in values.iter_mut() {
+        *value = ((*value - lo) * scale).clamp(0.0, 1.0);
+    }
+}
+
+fn percentile(sorted: &[f32], q: f32) -> f32 {
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    let index = ((sorted.len() - 1) as f32 * q).round() as usize;
+    sorted[index.min(sorted.len() - 1)]
+}
+
+fn gradient_magnitude(gray: &[f32], width: usize, height: usize) -> Vec<f32> {
+    let mut out = vec![0.0; gray.len()];
+    for y in 0..height {
+        for x in 0..width {
+            let x0 = x.saturating_sub(1);
+            let x1 = (x + 1).min(width - 1);
+            let y0 = y.saturating_sub(1);
+            let y1 = (y + 1).min(height - 1);
+            let gx = (gray[y * width + x1] - gray[y * width + x0]) * 0.5;
+            let gy = (gray[y1 * width + x] - gray[y0 * width + x]) * 0.5;
+            out[y * width + x] = (gx * gx + gy * gy).sqrt();
+        }
+    }
+    out
+}
+
+fn depth_jump(depth: &[f32], width: usize, height: usize) -> Vec<f32> {
+    let mut out = vec![0.0; depth.len()];
+    for y in 0..height {
+        for x in 0..width {
+            let x0 = x.saturating_sub(1);
+            let x1 = (x + 1).min(width - 1);
+            let y0 = y.saturating_sub(1);
+            let y1 = (y + 1).min(height - 1);
+            let dx = (depth[y * width + x1] - depth[y * width + x0]).abs();
+            let dy = (depth[y1 * width + x] - depth[y0 * width + x]).abs();
+            out[y * width + x] = dx + dy;
+        }
+    }
+    out
+}
+
+fn laplacian(gray: &[f32], width: usize, height: usize) -> Vec<f32> {
+    let mut out = vec![0.0; gray.len()];
+    for y in 0..height {
+        for x in 0..width {
+            let x0 = x.saturating_sub(1);
+            let x1 = (x + 1).min(width - 1);
+            let y0 = y.saturating_sub(1);
+            let y1 = (y + 1).min(height - 1);
+            let center = gray[y * width + x];
+            out[y * width + x] = (4.0 * center
+                - gray[y * width + x0]
+                - gray[y * width + x1]
+                - gray[y0 * width + x]
+                - gray[y1 * width + x])
+                .abs();
+        }
+    }
+    out
+}
+
+fn heat_channels(view: &ObservedView, depth: &[f32]) -> (Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>) {
+    let width = view.width as usize;
+    let height = view.height as usize;
+    let mut gray = Vec::with_capacity(width * height);
+    let mut saturation = Vec::with_capacity(width * height);
+    let mut green = Vec::with_capacity(width * height);
+    for pixel in &view.rgb {
+        let r = pixel[0] as f32 / 255.0;
+        let g = pixel[1] as f32 / 255.0;
+        let b = pixel[2] as f32 / 255.0;
+        gray.push(0.299 * r + 0.587 * g + 0.114 * b);
+        let max = r.max(g).max(b);
+        let min = r.min(g).min(b);
+        saturation.push((max - min) / (max + 1.0e-5));
+        green.push(((g - r.max(b)) * 3.0).clamp(0.0, 1.0));
+    }
+    let mut geometry = gradient_magnitude(&gray, width, height);
+    let mut jump = depth_jump(depth, width, height);
+    let mut material = saturation;
+    let mut scale = laplacian(&gray, width, height);
+    let mut aperture = depth
+        .iter()
+        .map(|d| {
+            if d.is_finite() {
+                ((d - 8.0) / 16.0).clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        })
+        .collect::<Vec<_>>();
+    normalize_channel(&mut geometry);
+    normalize_channel(&mut jump);
+    normalize_channel(&mut material);
+    normalize_channel(&mut scale);
+    normalize_channel(&mut aperture);
+    for (index, value) in green.iter().enumerate() {
+        material[index] = (0.75 * material[index] + 0.25 * value).clamp(0.0, 1.0);
+        aperture[index] = (0.7 * aperture[index] + 0.3 * jump[index]).clamp(0.0, 1.0);
+        geometry[index] = (0.65 * geometry[index] + 0.35 * jump[index]).clamp(0.0, 1.0);
+    }
+    (geometry, material, aperture, scale)
+}
+
+fn combination(heat: [f32; 4]) -> f32 {
+    0.35 * heat[0] + 0.25 * heat[1] + 0.20 * heat[2] + 0.20 * heat[3]
+}
+
+/// Enfold one bundle's `evidence/appearance` and `evidence/dense` sections.
+pub fn enfold_bundle(bundle: &[u8], options: &EnfoldOptions) -> Result<ImplicateSeed, String> {
+    let appearance = rheo_bundle::read_section(bundle, "evidence/appearance")
+        .map_err(|error| format!("seed: no evidence/appearance section: {error}"))?;
+    let dense = rheo_bundle::read_section(bundle, "evidence/dense")
+        .map_err(|error| format!("seed: no evidence/dense section: {error}"))?;
+    enfold_sections(&appearance, &dense, options)
+}
+
+/// Enfold the raw sections. This is the testable core: no bundle I/O.
+pub fn enfold_sections(
+    appearance: &[u8],
+    dense: &[u8],
+    options: &EnfoldOptions,
+) -> Result<ImplicateSeed, String> {
+    if !options.voxel.is_finite() || options.voxel <= 0.0 {
+        return Err("seed: voxel size must be positive".into());
+    }
+    if options.stride == 0 {
+        return Err("seed: stride must be non-zero".into());
+    }
+    if !(0.0..=1.0).contains(&options.quantile) {
+        return Err("seed: quantile must be in [0, 1]".into());
+    }
+    if options.levels == 0 || options.levels > rheo_dzog::implicate::MAX_SEED_LEVELS {
+        return Err("seed: levels is outside the seed bound".into());
+    }
+    if !options.min_depth.is_finite()
+        || !options.max_depth.is_finite()
+        || options.min_depth < 0.0
+        || options.max_depth <= options.min_depth
+    {
+        return Err("seed: depth interval is invalid".into());
+    }
+    let views = parse_obsv(appearance)?;
+    let depths = parse_dnsv(dense)?;
+    if views.is_empty() {
+        return Err("seed: appearance section carries no views".into());
+    }
+    let mut digest = Sha256::new();
+    digest.update(appearance);
+    digest.update(dense);
+    let source_digest: [u8; 32] = digest.finalize().into();
+
+    let mut voxels = BTreeMap::new();
+    let mut low = [f32::INFINITY; 3];
+    let mut high = [f32::NEG_INFINITY; 3];
+    let mut used_views = 0usize;
+    for view in &views {
+        let Some(depth) = depths.get(&view.name) else {
+            continue;
+        };
+        let depth = lift_depth(depth, view.width, view.height);
+        let width = view.width as usize;
+        let height = view.height as usize;
+        if view.rgb.len() != width * height {
+            return Err(format!(
+                "seed: view {} has a mismatched RGB frame",
+                view.name
+            ));
+        }
+        let (geometry, material, aperture, scale) = heat_channels(view, &depth);
+        let mut combined = Vec::with_capacity(width * height);
+        for index in 0..width * height {
+            combined.push(combination([
+                geometry[index],
+                material[index],
+                aperture[index],
+                scale[index],
+            ]));
+        }
+        let mut sorted = combined.clone();
+        sorted.sort_unstable_by(f32::total_cmp);
+        let threshold = percentile(&sorted, options.quantile);
+        used_views += 1;
+        let (forward, _, _) = crate::evidence::camera_basis(view);
+        for y in (0..height).step_by(options.stride) {
+            for x in (0..width).step_by(options.stride) {
+                let index = y * width + x;
+                if combined[index] < threshold {
+                    continue;
+                }
+                let distance = depth[index];
+                if !distance.is_finite()
+                    || distance <= options.min_depth
+                    || distance >= options.max_depth
+                {
+                    continue;
+                }
+                let ray = camera_ray(view, x as u32, y as u32);
+                let denominator =
+                    (ray[0] * forward[0] + ray[1] * forward[1] + ray[2] * forward[2]).max(1.0e-4);
+                let t = distance / denominator;
+                let point = [
+                    view.position[0] + ray[0] * t,
+                    view.position[1] + ray[1] * t,
+                    view.position[2] + ray[2] * t,
+                ];
+                if point.iter().any(|value| !value.is_finite()) {
+                    continue;
+                }
+                for axis in 0..3 {
+                    low[axis] = low[axis].min(point[axis]);
+                    high[axis] = high[axis].max(point[axis]);
+                }
+                let key = [
+                    (point[0] / options.voxel).floor() as i32,
+                    (point[1] / options.voxel).floor() as i32,
+                    (point[2] / options.voxel).floor() as i32,
+                ];
+                let normal = [-ray[0], -ray[1], -ray[2]];
+                push(
+                    &mut voxels,
+                    key,
+                    point,
+                    view.rgb[index],
+                    normal,
+                    [
+                        geometry[index],
+                        material[index],
+                        aperture[index],
+                        scale[index],
+                    ],
+                );
+            }
+        }
+    }
+    if used_views == 0 {
+        return Err("seed: no view has a matching dense range image".into());
+    }
+    if voxels.is_empty() {
+        return Err("seed: no valid observed sample survived".into());
+    }
+    let expand = options.voxel;
+    let bounds = SeedBounds::new(
+        [low[0] - expand, low[1] - expand, low[2] - expand],
+        [high[0] + expand, high[1] + expand, high[2] + expand],
+    )?;
+
+    // Material p-sets: a deterministic 4×4×4 colour quantizer, kept by weight.
+    let mut bins: BTreeMap<u16, ([f64; 3], f64)> = BTreeMap::new();
+    for voxel in voxels.values() {
+        if voxel.count < options.min_observations as u32 {
+            continue;
+        }
+        let color = [
+            voxel.color[0] / voxel.count as f64,
+            voxel.color[1] / voxel.count as f64,
+            voxel.color[2] / voxel.count as f64,
+        ];
+        let key = quantize(color);
+        let entry = bins.entry(key).or_insert(([0.0; 3], 0.0));
+        for channel in 0..3 {
+            entry.0[channel] += color[channel];
+        }
+        entry.1 += 1.0;
+    }
+    if bins.is_empty() {
+        return Err("seed: no atom met the observation minimum".into());
+    }
+    let mut kept: Vec<(u16, [f32; 3], f64)> = bins
+        .into_iter()
+        .map(|(key, (sum, weight))| {
+            (
+                key,
+                [
+                    (sum[0] / weight) as f32,
+                    (sum[1] / weight) as f32,
+                    (sum[2] / weight) as f32,
+                ],
+                weight,
+            )
+        })
+        .collect();
+    kept.sort_by(|a, b| b.2.total_cmp(&a.2));
+    kept.truncate(24);
+    kept.sort_by_key(|entry| entry.0);
+    let total_weight: f64 = kept.iter().map(|entry| entry.2).sum();
+    let mut seed = ImplicateSeed::new(options.voxel, bounds, options.levels, source_digest)?;
+    let mut bin_material = HashMap::new();
+    for (index, (key, albedo, weight)) in kept.iter().enumerate() {
+        let material = SeedMaterial {
+            albedo: *albedo,
+            roughness: 0.75,
+            form: 0,
+            weight: (weight / total_weight) as f32,
+        };
+        let material_index = seed.push_material(material)?;
+        bin_material.insert(*key, material_index);
+        let _ = index;
+    }
+
+    let mut base_atoms = Vec::new();
+    for voxel in voxels.into_values() {
+        if voxel.count < options.min_observations as u32 {
+            continue;
+        }
+        let count = voxel.count as f64;
+        let position = [
+            (voxel.sum[0] / count) as f32,
+            (voxel.sum[1] / count) as f32,
+            (voxel.sum[2] / count) as f32,
+        ];
+        let color = [
+            (voxel.color[0] / count) as f32,
+            (voxel.color[1] / count) as f32,
+            (voxel.color[2] / count) as f32,
+        ];
+        let camera_normal = normalize3([
+            (voxel.normal[0] / count) as f32,
+            (voxel.normal[1] / count) as f32,
+            (voxel.normal[2] / count) as f32,
+        ]);
+        let heat = [
+            (voxel.heat[0] / count) as f32,
+            (voxel.heat[1] / count) as f32,
+            (voxel.heat[2] / count) as f32,
+            (voxel.heat[3] / count) as f32,
+        ];
+        let material = nearest_material(color, &bin_material, &kept);
+        let mean = [
+            voxel.sum[0] / count,
+            voxel.sum[1] / count,
+            voxel.sum[2] / count,
+        ];
+        let covariance = [
+            [
+                voxel.outer[0] / count - mean[0] * mean[0],
+                voxel.outer[3] / count - mean[0] * mean[1],
+                voxel.outer[4] / count - mean[0] * mean[2],
+            ],
+            [
+                voxel.outer[3] / count - mean[0] * mean[1],
+                voxel.outer[1] / count - mean[1] * mean[1],
+                voxel.outer[5] / count - mean[1] * mean[2],
+            ],
+            [
+                voxel.outer[4] / count - mean[0] * mean[2],
+                voxel.outer[5] / count - mean[1] * mean[2],
+                voxel.outer[2] / count - mean[2] * mean[2],
+            ],
+        ];
+        let (mut normal, residual) = smallest_eigenvector(covariance);
+        let camera_dot = normal[0] * camera_normal[0]
+            + normal[1] * camera_normal[1]
+            + normal[2] * camera_normal[2];
+        if camera_dot < 0.0 {
+            normal = [-normal[0], -normal[1], -normal[2]];
+        }
+        let normal = normalize3(normal);
+        let plane = if normal == [0.0; 3] {
+            SeedPlane::default()
+        } else {
+            SeedPlane::new(
+                normal,
+                -(normal[0] * position[0] + normal[1] * position[1] + normal[2] * position[2]),
+                1.0,
+                if heat[2] > 0.8 { 1.0 } else { 0.0 },
+            )?
+        };
+        base_atoms.push(SeedAtom {
+            position,
+            plane,
+            distinction: [1.0, 1.0, 0.0, 1.0],
+            heat: SeedHeat::new(heat[0], heat[1], heat[2], heat[3])?,
+            scale: 0,
+            material,
+            provenance: Origin::Observed,
+            observations: voxel.count.min(u16::MAX as u32) as u16,
+            residual,
+        });
+    }
+    if base_atoms.is_empty() {
+        return Err("seed: no base atom met the observation minimum".into());
+    }
+    base_atoms.sort_by(|a, b| {
+        (a.position[2], a.position[1], a.position[0])
+            .partial_cmp(&(b.position[2], b.position[1], b.position[0]))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+
+    // Coarse p-set atoms: one aggregation per scale, conditioned on the base.
+    let mut all_atoms = base_atoms.clone();
+    for scale in 1..options.levels {
+        let cell = options.voxel * (1u32 << scale) as f32;
+        let mut groups: BTreeMap<[i32; 3], Vec<&SeedAtom>> = BTreeMap::new();
+        for atom in &base_atoms {
+            let key = [
+                (atom.position[0] / cell).floor() as i32,
+                (atom.position[1] / cell).floor() as i32,
+                (atom.position[2] / cell).floor() as i32,
+            ];
+            groups.entry(key).or_default().push(atom);
+        }
+        let minimum = 1usize << (scale + 1);
+        for group in groups.values() {
+            if group.len() < minimum {
+                continue;
+            }
+            let mut position = [0.0f64; 3];
+            let mut normal = [0.0f64; 3];
+            let mut heat = [0.0f64; 4];
+            let mut distinction = [0.0f64; 4];
+            let mut weight = 0.0f64;
+            let mut observations = 0u32;
+            let mut residual = 0.0f64;
+            let mut material_weight: BTreeMap<u16, f64> = BTreeMap::new();
+            for atom in group {
+                let w = atom.observations.max(1) as f64;
+                weight += w;
+                observations += atom.observations as u32;
+                residual += atom.residual as f64 * w;
+                for axis in 0..3 {
+                    position[axis] += atom.position[axis] as f64 * w;
+                    normal[axis] += atom.plane.normal[axis] as f64 * w;
+                }
+                for channel in 0..4 {
+                    heat[channel] += atom.heat.as_array()[channel] as f64 * w;
+                    distinction[channel] += atom.distinction[channel] as f64 * w;
+                }
+                *material_weight.entry(atom.material).or_insert(0.0) += w;
+            }
+            let position = [
+                (position[0] / weight) as f32,
+                (position[1] / weight) as f32,
+                (position[2] / weight) as f32,
+            ];
+            let normal = normalize3([
+                (normal[0] / weight) as f32,
+                (normal[1] / weight) as f32,
+                (normal[2] / weight) as f32,
+            ]);
+            let material = material_weight
+                .into_iter()
+                .max_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|entry| entry.0)
+                .unwrap_or(0);
+            let plane = if normal == [0.0; 3] {
+                SeedPlane::default()
+            } else {
+                SeedPlane::new(
+                    normal,
+                    -(normal[0] * position[0] + normal[1] * position[1] + normal[2] * position[2]),
+                    1.0,
+                    0.0,
+                )?
+            };
+            all_atoms.push(SeedAtom {
+                position,
+                plane,
+                distinction: [
+                    (distinction[0] / weight) as f32,
+                    (distinction[1] / weight) as f32,
+                    (distinction[2] / weight) as f32,
+                    (distinction[3] / weight) as f32,
+                ],
+                heat: SeedHeat::new(
+                    (heat[0] / weight) as f32,
+                    (heat[1] / weight) as f32,
+                    (heat[2] / weight) as f32,
+                    (heat[3] / weight) as f32,
+                )?,
+                scale: scale as u8,
+                material,
+                provenance: Origin::Observed,
+                observations: observations.min(u16::MAX as u32) as u16,
+                residual: (residual / weight) as f32,
+            });
+        }
+    }
+    if all_atoms.len() > options.max_atoms {
+        all_atoms.sort_by(|a, b| b.observations.cmp(&a.observations));
+        all_atoms.truncate(options.max_atoms);
+    }
+    all_atoms.sort_by(|a, b| {
+        (a.scale, a.position[2], a.position[1], a.position[0])
+            .partial_cmp(&(b.scale, b.position[2], b.position[1], b.position[0]))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    for atom in all_atoms {
+        seed.push_atom(atom)?;
+    }
+
+    // Recurrent motors: one histogram per scale, both directions.
+    for scale in 1..options.levels {
+        let mut layer: Vec<&SeedAtom> = seed
+            .atoms
+            .iter()
+            .filter(|atom| atom.scale == scale as u8)
+            .collect();
+        layer.sort_by(|a, b| b.observations.cmp(&a.observations));
+        layer.truncate(512);
+        let mut bins: BTreeMap<MotorKey, MotorAccum> = BTreeMap::new();
+        for i in 0..layer.len() {
+            for j in i + 1..layer.len() {
+                let a = layer[i];
+                let b = layer[j];
+                let delta = [
+                    b.position[0] - a.position[0],
+                    b.position[1] - a.position[1],
+                    b.position[2] - a.position[2],
+                ];
+                let distance =
+                    (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt();
+                let scale_cell = options.voxel * (1u32 << scale) as f32;
+                let minimum = (scale_cell * 1.5).max(0.75);
+                if distance < minimum || distance > options.motor_radius {
+                    continue;
+                }
+                let facing = a.plane.normal[0] * b.plane.normal[0]
+                    + a.plane.normal[1] * b.plane.normal[1]
+                    + a.plane.normal[2] * b.plane.normal[2];
+                if facing < 0.25 {
+                    continue;
+                }
+                let rotor = rotor_from_to(a.plane.normal, b.plane.normal);
+                let weight = a.observations.min(b.observations) as f64 + 1.0;
+                let key = MotorKey::new(delta, rotor, scale as u8, options.voxel);
+                let entry = bins.entry(key).or_insert_with(MotorAccum::new);
+                entry.add(delta, rotor, weight);
+                let reverse = MotorKey::new(
+                    [-delta[0], -delta[1], -delta[2]],
+                    [-rotor[0], -rotor[1], -rotor[2], rotor[3]],
+                    scale as u8,
+                    options.voxel,
+                );
+                let entry = bins.entry(reverse).or_insert_with(MotorAccum::new);
+                entry.add(
+                    [-delta[0], -delta[1], -delta[2]],
+                    [-rotor[0], -rotor[1], -rotor[2], rotor[3]],
+                    weight,
+                );
+            }
+        }
+        let mut ranked: Vec<(MotorKey, MotorAccum)> = bins.into_iter().collect();
+        ranked.sort_by(|a, b| b.1.weight.total_cmp(&a.1.weight));
+        let remaining = options.max_motors.saturating_sub(seed.motors.len());
+        for (key, accum) in ranked.into_iter().take(remaining.min(64)) {
+            let count = accum.count.max(1) as f64;
+            let translation = [
+                (accum.translation[0] / count) as f32,
+                (accum.translation[1] / count) as f32,
+                (accum.translation[2] / count) as f32,
+            ];
+            let rotor = normalize4([
+                (accum.rotor[0] / count) as f32,
+                (accum.rotor[1] / count) as f32,
+                (accum.rotor[2] / count) as f32,
+                (accum.rotor[3] / count) as f32,
+            ]);
+            if rotor == [0.0; 4] {
+                continue;
+            }
+            seed.push_motor(SeedMotor::new(
+                translation,
+                rotor,
+                accum.weight as f32,
+                key.scale,
+            )?)?;
+        }
+    }
+
+    // The appearance field is the material mean plus low-order bands. The
+    // first enfolder leaves the bands empty; M3 fits them from the OBSV pages.
+    let _ = SeedAppearanceBand {
+        material: 0,
+        frequency: [0.0; 3],
+        phase: [0.0; 3],
+        coefficient: [0.0; 3],
+    };
+    seed.validate()?;
+    Ok(seed)
+}
+
+fn quantize(color: [f64; 3]) -> u16 {
+    let r = (color[0].clamp(0.0, 0.999) * 4.0) as u16;
+    let g = (color[1].clamp(0.0, 0.999) * 4.0) as u16;
+    let b = (color[2].clamp(0.0, 0.999) * 4.0) as u16;
+    r | (g << 2) | (b << 4)
+}
+
+fn nearest_material(
+    color: [f32; 3],
+    bins: &HashMap<u16, u16>,
+    kept: &[(u16, [f32; 3], f64)],
+) -> u16 {
+    let key = quantize([color[0] as f64, color[1] as f64, color[2] as f64]);
+    if let Some(material) = bins.get(&key) {
+        return *material;
+    }
+    let mut best = 0u16;
+    let mut best_distance = f32::INFINITY;
+    for (index, (_, albedo, _)) in kept.iter().enumerate() {
+        let distance = (albedo[0] - color[0]).powi(2)
+            + (albedo[1] - color[1]).powi(2)
+            + (albedo[2] - color[2]).powi(2);
+        if distance < best_distance {
+            best_distance = distance;
+            best = index as u16;
+        }
+    }
+    best
+}
+
+fn smallest_eigenvector(mut a: [[f64; 3]; 3]) -> ([f32; 3], f32) {
+    let mut v = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    for _ in 0..16 {
+        let (p, q) = [(0, 1), (0, 2), (1, 2)]
+            .into_iter()
+            .max_by(|(a0, a1), (b0, b1)| a[*a0][*a1].abs().total_cmp(&a[*b0][*b1].abs()))
+            .unwrap();
+        let off = a[p][q];
+        if off.abs() < 1.0e-12 {
+            break;
+        }
+        let theta = (a[q][q] - a[p][p]) / (2.0 * off);
+        let t = theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt());
+        let c = 1.0 / (t * t + 1.0).sqrt();
+        let s = t * c;
+        for k in 0..3 {
+            let akp = a[k][p];
+            let akq = a[k][q];
+            a[k][p] = c * akp - s * akq;
+            a[k][q] = s * akp + c * akq;
+        }
+        for k in 0..3 {
+            let apk = a[p][k];
+            let aqk = a[q][k];
+            a[p][k] = c * apk - s * aqk;
+            a[q][k] = s * apk + c * aqk;
+        }
+        for k in 0..3 {
+            let vkp = v[k][p];
+            let vkq = v[k][q];
+            v[k][p] = c * vkp - s * vkq;
+            v[k][q] = s * vkp + c * vkq;
+        }
+    }
+    let mut index = 0;
+    for axis in 1..3 {
+        if a[axis][axis] < a[index][index] {
+            index = axis;
+        }
+    }
+    (
+        [v[0][index] as f32, v[1][index] as f32, v[2][index] as f32],
+        a[index][index].max(0.0).sqrt() as f32,
+    )
+}
+
+fn normalize3(value: [f32; 3]) -> [f32; 3] {
+    let length = (value[0] * value[0] + value[1] * value[1] + value[2] * value[2]).sqrt();
+    if !length.is_finite() || length <= 1.0e-9 {
+        [0.0; 3]
+    } else {
+        [value[0] / length, value[1] / length, value[2] / length]
+    }
+}
+
+fn normalize4(value: [f32; 4]) -> [f32; 4] {
+    let length =
+        (value[0] * value[0] + value[1] * value[1] + value[2] * value[2] + value[3] * value[3])
+            .sqrt();
+    if !length.is_finite() || length <= 1.0e-9 {
+        [0.0; 4]
+    } else {
+        [
+            value[0] / length,
+            value[1] / length,
+            value[2] / length,
+            value[3] / length,
+        ]
+    }
+}
+
+fn rotor_from_to(a: [f32; 3], b: [f32; 3]) -> [f32; 4] {
+    let dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    if dot > 0.999_99 {
+        return [0.0, 0.0, 0.0, 1.0];
+    }
+    if dot < -0.999_99 {
+        let axis = if a[0].abs() < 0.9 {
+            normalize3([0.0, -a[2], a[1]])
+        } else {
+            normalize3([-a[2], 0.0, a[0]])
+        };
+        return [axis[0], axis[1], axis[2], 0.0];
+    }
+    let cross = [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ];
+    normalize4([cross[0], cross[1], cross[2], 1.0 + dot])
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct MotorKey {
+    scale: u8,
+    tx: i32,
+    ty: i32,
+    tz: i32,
+    qx: i16,
+    qy: i16,
+    qz: i16,
+    qw: i16,
+}
+
+impl MotorKey {
+    fn new(translation: [f32; 3], rotor: [f32; 4], scale: u8, cell: f32) -> Self {
+        let quantum = cell.max(0.05);
+        Self {
+            scale,
+            tx: (translation[0] / quantum).round() as i32,
+            ty: (translation[1] / quantum).round() as i32,
+            tz: (translation[2] / quantum).round() as i32,
+            qx: (rotor[0] * 20.0).round() as i16,
+            qy: (rotor[1] * 20.0).round() as i16,
+            qz: (rotor[2] * 20.0).round() as i16,
+            qw: (rotor[3] * 20.0).round() as i16,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct MotorAccum {
+    translation: [f64; 3],
+    rotor: [f64; 4],
+    weight: f64,
+    count: u32,
+}
+
+impl MotorAccum {
+    fn new() -> Self {
+        Self {
+            translation: [0.0; 3],
+            rotor: [0.0; 4],
+            weight: 0.0,
+            count: 0,
+        }
+    }
+
+    fn add(&mut self, translation: [f32; 3], rotor: [f32; 4], weight: f64) {
+        for axis in 0..3 {
+            self.translation[axis] += translation[axis] as f64;
+        }
+        for channel in 0..4 {
+            self.rotor[channel] += rotor[channel] as f64;
+        }
+        self.weight += weight;
+        self.count += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::evidence::encode_png;
+
+    fn synthetic_sections() -> (Vec<u8>, Vec<u8>) {
+        let width = 8u32;
+        let height = 8u32;
+        let mut rgb = Vec::with_capacity((width * height * 3) as usize);
+        for y in 0..height {
+            for x in 0..width {
+                rgb.push((x * 30) as u8);
+                rgb.push((y * 30) as u8);
+                rgb.push(90);
+            }
+        }
+        let png = encode_png(&rgb, width, height).unwrap();
+        let mut obsv = Vec::new();
+        obsv.extend_from_slice(b"OBSV");
+        obsv.extend_from_slice(&2u32.to_le_bytes());
+        for name in ["v00", "v01"] {
+            for value in [0.0f32, 1.5, 0.0, 0.0, 0.0, 64.0, 0.0] {
+                obsv.extend_from_slice(&value.to_le_bytes());
+            }
+            obsv.extend_from_slice(&(name.len() as u32).to_le_bytes());
+            obsv.extend_from_slice(name.as_bytes());
+            obsv.extend_from_slice(&width.to_le_bytes());
+            obsv.extend_from_slice(&height.to_le_bytes());
+            obsv.extend_from_slice(&(png.len() as u32).to_le_bytes());
+            obsv.extend_from_slice(&png);
+        }
+        let mut dnsv = Vec::new();
+        dnsv.extend_from_slice(b"DNSV");
+        dnsv.extend_from_slice(&2u32.to_le_bytes());
+        for name in ["v00", "v01"] {
+            dnsv.extend_from_slice(&(name.len() as u32).to_le_bytes());
+            dnsv.extend_from_slice(name.as_bytes());
+            dnsv.extend_from_slice(&width.to_le_bytes());
+            dnsv.extend_from_slice(&height.to_le_bytes());
+            for _ in 0..width * height {
+                dnsv.extend_from_slice(&2.0f32.to_le_bytes());
+            }
+        }
+        (obsv, dnsv)
+    }
+
+    fn options() -> EnfoldOptions {
+        EnfoldOptions {
+            voxel: 0.5,
+            stride: 1,
+            quantile: 0.0,
+            levels: 3,
+            max_atoms: 4096,
+            max_motors: 64,
+            min_observations: 1,
+            min_depth: 0.3,
+            max_depth: 20.0,
+            motor_radius: 8.0,
+        }
+    }
+
+    #[test]
+    fn synthetic_evidence_enfolds() {
+        let (obsv, dnsv) = synthetic_sections();
+        let seed = enfold_sections(&obsv, &dnsv, &options()).unwrap();
+        assert!(!seed.atoms.is_empty());
+        assert!(!seed.materials.is_empty());
+        assert!(seed.stats().observed_atoms > 0);
+        let bytes = seed.encode().unwrap();
+        let decoded = ImplicateSeed::decode(&bytes).unwrap();
+        assert_eq!(seed, decoded);
+    }
+
+    #[test]
+    fn enfoldment_is_deterministic() {
+        let (obsv, dnsv) = synthetic_sections();
+        let a = enfold_sections(&obsv, &dnsv, &options()).unwrap();
+        let b = enfold_sections(&obsv, &dnsv, &options()).unwrap();
+        assert_eq!(a.encode().unwrap(), b.encode().unwrap());
+    }
+
+    #[test]
+    fn missing_dense_view_is_rejected() {
+        let (obsv, _) = synthetic_sections();
+        let mut empty = Vec::new();
+        empty.extend_from_slice(b"DNSV");
+        empty.extend_from_slice(&0u32.to_le_bytes());
+        assert!(enfold_sections(&obsv, &empty, &options()).is_err());
+    }
+
+    #[test]
+    fn bad_quantile_is_rejected() {
+        let (obsv, dnsv) = synthetic_sections();
+        let mut bad = options();
+        bad.quantile = 1.5;
+        assert!(enfold_sections(&obsv, &dnsv, &bad).is_err());
+    }
+
+    #[test]
+    fn rotor_maps_one_normal_to_the_other() {
+        let a = [0.0, 1.0, 0.0];
+        let b = [1.0, 0.0, 0.0];
+        let rotor = rotor_from_to(a, b);
+        let motor = SeedMotor::new([0.0; 3], rotor, 1.0, 1).unwrap();
+        let mapped = motor.rotate(a);
+        assert!((mapped[0] - b[0]).abs() < 1.0e-5);
+        assert!((mapped[1] - b[1]).abs() < 1.0e-5);
+        assert!((mapped[2] - b[2]).abs() < 1.0e-5);
+    }
+}

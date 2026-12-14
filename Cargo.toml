@@ -15,6 +15,7 @@ members = [
     "crates/rheo-motion",
     "crates/rheo-track",
     "crates/rheo-solver",
+    "crates/rheo-seed",
 ]
 
 [workspace.package]

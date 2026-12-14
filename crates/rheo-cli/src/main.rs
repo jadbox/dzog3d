@@ -11,6 +11,7 @@ use rheo_bundle::{
 };
 
 mod scene;
+mod seed_cmd;
 mod theme;
 
 fn main() -> ExitCode {
@@ -30,6 +31,7 @@ fn run(args: &[String]) -> Result<(), String> {
         [command, rest @ ..] if command == "theme" => theme_command(rest),
         [command, rest @ ..] if command == "scene" => scene_command(rest),
         [command, rest @ ..] if command == "generate" => generate(rest),
+        [command, rest @ ..] if command == "seed" => seed_cmd::run(rest),
         [command, rest @ ..] if command == "ingest" => ingest(rest),
         [command, rest @ ..] if command == "evaluate" => evaluate(rest),
         [command, ..] if command == "--help" || command == "-h" => {

@@ -15,6 +15,7 @@ path = "src/main.rs"
 rheo-algebra = { path = "../../../rheo-algebra" }
 rheo-bundle = { path = "../rheo-bundle" }
 rheo-dzog = { path = "../rheo-dzog" }
+rheo-seed = { path = "../rheo-seed" }
 rheo-evidence = { path = "../rheo-evidence" }
 rheo-ingest = { path = "../rheo-ingest" }
 rheo-metrics = { path = "../rheo-metrics" }
