@@ -157,3 +157,89 @@ The current one-blueprint failure is a projection failure — observed pages,
 shell lighting and contact AO must be one relation — not a reason to return to
 a template. The next work is the Q2 start gate, then the 8 m infinite seam,
 then the general engine, not another pavilion shell.
+
+---
+
+## Complete Plan Overview (North-Star Anchor)
+
+*Use this section to recalibrate if execution drifts toward templates, flat
+panel merges, or Cartesian workarounds.*
+
+### The Novel Architecture: Holographic Contact-Matrix Unfoldment
+
+Grounded in Bohm & Hiley (*The Undivided Universe*, §§15.7–15.10): enfold the
+video and its heatmaps into a compact **Implicate Seed** $\mathcal{S}$ (a
+multi-scale contact-matrix grammar of PGA motors and p-sets), then unfold an
+infinite 3D `HolonComplex` iteratively in **depth** and **breadth** inside a
+**sliding toroidal observer window**.
+
+1. **Enfoldment (Video + Heatmaps → Implicate Seed $\mathcal{S}$):**
+   - Extract four distinction heatmaps from the masked video + observed
+     depth/normals (HUD, weapon, crosshair, and dynamic actors separated):
+     - $H_{\text{geo}}$ (Geometric distinction): normal/depth curvature and
+       plane-intersection ridges $|P_i \wedge P_j|$ (ribs, beams, doorframes,
+       steps).
+     - $H_{\text{mat}}$ (Material distinction): albedo/roughness/chromatic
+       gradients (stone tiles, wall ribbing, crates, foliage).
+     - $H_{\text{ap}}$ (Aperture / flux): open sky, doorways, windows, water
+       horizons ($\alpha \to 0$).
+     - $H_{\text{scale}}$ (Local spatial frequency): separates macro-structure
+       (corridors, courtyards) from meso-structure (wall ribs, siding) and
+       micro-form (grout, grain).
+   - Back-project onto the sparse `HolonComplex` across mip levels
+     $\ell = 0 \dots L$. Each occupied region $i$ is a **p-set** carrying
+     boundary plane $P_i$ (PGA), distinction $\alpha_i$, two-sided material
+     $[M_A, M_B]$, and heatmap vector $\mathbf{h}_i$.
+   - Record **Contact-Matrix Relations $C_{ij}$** with PGA motors $M_{ij}$
+     (translation + dihedral angle $P_i \wedge P_j$ + scale ratio) and coupling
+     strength.
+   - Compress into $\mathcal{S}$: coarse repeat motors ($\ell = 2, 3$),
+     subdivision operators ($\ell \to \ell - 1$), and a continuous appearance
+     field $\alpha(\mathbf{h}_i, P_i)$ — zero hardcoded templates.
+
+2. **Unfoldment (Iterative Depth & Breadth on One `HolonComplex`):**
+   - **Breadth:** propagate observed anchor p-sets and the sliding-window
+     frontier by high-recurrence motors $M_{ij}$ while keeping $C_{ij}$
+     symmetric and locally connected.
+   - **Depth ($\ell \to \ell - 1$):** subdivide coarse regions conditioned on
+     $\mathbf{h}_i$ and dihedral contacts $|P_i \wedge P_j|$ into crisp planes,
+     bevels, apertures, and analytic forms.
+
+3. **Infinite World (Sliding Toroidal `HolonComplex` Window):**
+   - The GPU pack cap (`MAX_HOLON_DIMS = 192`, 48 m at 0.25 m) is the
+     **observer's explicate window**, centred on the camera's floating origin.
+   - Advance by one brick (4 m / 8 m): evict the trailing slice, unfold the
+     leading slice from $\mathcal{S} + C_{ij}$ boundary.
+   - Constant $O(1)$ GPU memory, infinite deterministic free-roam, zero tearing
+     because rays intersect true 3D `HolonRegion` planes and analytic forms —
+     never warped 2.5D depthmaps.
+   - **Provenance:** observed p-sets pin planes and radiance inside the observed
+     envelope; outside it, the exact same `HolonComplex` unfolds with `Inferred`
+     provenance.
+
+4. **Why this is not Perlin / WFC / L-systems / Splats:**
+   - Not Perlin/heightmap: 3D observed PGA motors $M_{ij}$, not 2.5D noise.
+   - Not WFC / Minecraft grid: continuous contact matrix $C_{ij}$ and dihedral
+     wedge $P_i \wedge P_j$, not discrete tile catalogs.
+   - Not L-systems: one multi-scale operator ($\ell \to \ell - 1$) over
+     `HolonRegion`s, not per-asset string rules.
+   - Not splats/depth-warp: 3D PGA boundary planes / analytic forms on one
+     support, not view-dependent fragments.
+
+### Execution Ladder (G0–G4)
+
+- **G0 — Q2 Video Capture & Observer/Actor Separation:** select Q2 traversal
+  window from `sources/`, mask HUD/weapon/crosshair, separate moving enemies &
+  animating vents as temporal processes, enfold clean $\mathcal{S}_{\text{Q2}}$.
+- **G1 — Exact Observed Start:** direct `HolonComplex` → renderer projection
+  (no lossy panel merge), observed pages pinned only on `Observed` regions,
+  start-frame MAE/SSIM + Rheo review, $\pm 45^\circ$ free-look and 10 m walk.
+- **G2 — Continuous Appearance Field & Multi-Scale Depth:** fit harmonic
+  appearance bands $\alpha(\mathbf{h}_i, P_i)$, heat/contact-conditioned
+  subdivision ($\ell \to \ell - 1$), contact AO/bevel from $|P_i \wedge P_j|$.
+- **G3 — Sliding Toroidal `HolonComplex` Window:** 192-cell floating-origin
+  window in `dzog-play`, 4–8 m brick eviction/unfoldment, $>200$ m infinite Q2
+  free-roam at constant memory, 0 overlap mismatches, Rheo video gate.
+- **G4 — Generalization & Showcase Cut:** zero-branch run on `film-run.mp4`,
+  720p AV1/AAC showcase cut (`out/<idx>_q2_infinite_world.mp4`) for P5 human
+  review.
