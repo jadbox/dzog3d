@@ -225,13 +225,14 @@ floating-shard look.
   `floor>180 = 0.0777` speckle and doorway shards.
 - [ ] **Free-look & local walk gate.** Free-look $\pm 45^\circ$ and walk 10 m
   from the corridor through the doorway into the courtyard; zero tearing, zero
-  void, collision on the one per-cell ground support. **Measured:**
-  - **Forward walk PASS (`out/1159_q2_corridor_walk.mp4`, 4.0 s, 720p AV1):**
-    7.6 m forward walk from the Q2 start pose through the doorway toward the
-    courtyard on `q2_stream.lvl` (`implicate` + `holon` 19,191 regions +
-    `RHEO_STREAM_STEP=-8`, `RHEO_NO_OBSERVED_DEPTH=1`). Rheo video review:
-    **motion smooth, HUD absent, enemy absent, tearing absent, void absent,
-    geometry breakdown absent** (mild blur in filled weapon region).
+  void, collision on the one per-cell ground support. **Measured (not passed):**
+  - **Forward walk (`q2_walk_4s.mp4`, 7.6 m):** direct contact-sheet
+    inspection shows **t = 0.0–1.5 s (0–3 m)** walks cleanly from the corridor
+    through the doorway up to the courtyard crates/building (no HUD, no weapon,
+    no enemy, no floor speckle), but **t = 2.0–3.9 s (4–7.6 m)** exits the
+    observed TSDF mesh into **grey void** because the inferred `HolonComplex`
+    beyond the observed envelope is not yet rendering as the continuation.
+    `out/1159_q2_corridor_walk.mp4` removed.
   - **Free-look $\pm 45^\circ$ still open:** side views show black voids and
     smeared outer walls because the 0.63 s observed window does not observe
     the side field; inferred side completion is still needed.
