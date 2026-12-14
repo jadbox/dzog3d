@@ -373,6 +373,13 @@ film frame (Thoreau sign, heavy logs, bench, path), not a reconstruction.
   materials); the 192-cell pack is a 48 m window on it. Tour visuals break at
   the first generated court (Rheo: smear/clipping frame 2) — streaming the
   window + appearance handoff is the next renderer step, not more courts.
+- [x] **Generated-tour polish (1147).** The first-court smear was corridor
+  witness texture bleeding into generated geometry (Rheo: wrong heading +
+  clipping at capture poses). Rendering generated courts with
+  `RHEO_NO_WITNESS_WARP=1` (form+albedo pages) is clean/coherent (Rheo video:
+  no smear/swimming/popping). `out/1147_free_roam_generated.mp4`: 27.92 s,
+  720p, source + free-roam journey + novel continuation + generated courts.
+  P5 retell pending on 1147.
 - [ ] Rheo image/video intermittent (mmproj 500s recur); last reads recorded.
 
 ## Standing gates
