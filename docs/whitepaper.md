@@ -5327,9 +5327,12 @@ populated and the pattern-5 water, the FieldComplex water
 is `p0 1 / p2 -2 / normal -4 / medium 1.0 / pattern 5` and works; the direct
 `LevelAdapter::new` water (`p0 1 / p2 -2 / normal -3 / medium 1.0 / pattern
 5`) hangs. UVs, corner normals, page and lightmap fields match; the difference
-is the constructor/page-GI-support/apply_synthetic path. The next step is to
-route the Q2 shore through the FieldComplex scene path or replicate that
-constructor; the caustic is hidden until then.
+is the constructor/page-GI-support/apply_synthetic path. The FieldComplex scene itself builds correctly (28 tris, 6 synthetic, 1
+caustic chart; water `p2 -2`, medium 1.0, pattern 5), but a minimal headless
+example still hangs at render while the pavilion **player/window** path works.
+The next step is to run the Q2 water/bed panels as a bundle through
+`rheo-play` (the working window path), then record transparency/caustic/steady;
+the caustic is hidden until then.
 
 **Remove the image insert; source + inferred cut (2026-12-13).** The 1136 A/B
 image card at 2 s and the 12 s moving observed-field segment were the artifact

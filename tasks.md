@@ -722,10 +722,13 @@ Gate: the lake is a boundary with refraction/caustics, not an opaque plane.
   5`) hangs. UVs, corner normals, page and lightmap fields match; the
   difference is the adapter **constructor/page-GI-support/apply_synthetic
   path**, not the water triangle.
-- [ ] **Q2 transparent water.** Route the Q2 shore through
-  `FieldComplex::from_scene_sections` (water/bed panels) or replicate the
-  `new_with_lod_window_and_support` + `apply_synthetic` path. Safe default
-  opaque **381.9 ms first / 1.0 ms steady**. Caustic hidden until then.
+- [ ] **Q2 transparent water.** The FieldComplex **scene builds** correctly
+  (28 tris, 6 synthetic, 1 caustic chart; water `p2 -2`, medium 1.0,
+  pattern 5), but the minimal headless example still hangs at render; the
+  working evidence is the pavilion **player/window** path. Next: run the Q2
+  water/bed panels as a bundle through `rheo-play` (the working window
+  path), then record transparency/caustic/steady. Safe default opaque
+  **381.9 ms first / 1.0 ms steady**. Caustic hidden until then.
 - [x] **Film lake.** Grazing terrace-lake clip
   (`out/1150_lake_boundary.mp4`, 4 s, 720p AV1/AAC). Rheo: the water reads as
   water (pavilion reflections, ripple normals, grazing Fresnel), **no pale
