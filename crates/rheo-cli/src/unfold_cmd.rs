@@ -52,6 +52,7 @@ fn brick(seed: &str, x: &str, y: &str, z: &str, rest: &[String]) -> Result<(), S
                     "--min-scale" => options.motor_min_scale = parse(value, name)?,
                     "--motors" => options.motors_per_atom = parse(value, name)?,
                     "--max-regions" => options.max_regions = parse(value, name)?,
+                    "--origin" => options.origin = Some(parse_origin(value)?),
                     other => return Err(format!("unknown unfold option {other}")),
                 }
                 index += 2;
