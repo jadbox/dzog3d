@@ -154,9 +154,15 @@ fn main() -> Result<(), String> {
     if std::env::var("PAVILION_BAY").map_or(true, |v| v != "0") {
         params = params.with_terrace_bay();
     }
-    let params = params
+    let mut params = params
         .with_contact_hedge(contact_heat)
         .with_contact_p_sets(contact_p_sets, contact_p_set_count);
+    if let Ok(cell) = std::env::var("PAVILION_CELL") {
+        params.support_cell = cell
+            .parse::<f32>()
+            .unwrap_or(params.support_cell)
+            .clamp(0.25, 0.5);
+    }
     let mut seeds = load_seeds("out/pavilion_growth_seeds.json", false);
     if residual {
         seeds.extend(load_seeds("out/pavilion_residual_seeds.json", true));

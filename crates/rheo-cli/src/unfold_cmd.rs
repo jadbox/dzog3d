@@ -6,14 +6,17 @@
 use std::path::Path;
 
 use rheo_dzog::implicate::ImplicateSeed;
-use rheo_dzog::unfoldment::{BrickKey, UnfoldOptions, unfold_brick};
+use rheo_dzog::unfoldment::{BrickKey, UnfoldOptions, mesh_from_complex, unfold_brick};
 
 pub fn run(args: &[String]) -> Result<(), String> {
     match args {
         [verb, seed, x, y, z, rest @ ..] if verb == "brick" => {
             brick(seed, x, y, z, rest)
         }
-        _ => Err("usage: rheo unfold brick <seed> <x> <y> <z> [--dims N] [--cell m] [--breadth N] [--min-scale N] [--json] [--out file.json]".into()),
+        [verb, seed, x, y, z, out, rest @ ..] if verb == "mesh" => {
+            mesh(seed, x, y, z, out, rest)
+        }
+        _ => Err("usage: rheo unfold <brick|mesh> <seed> <x> <y> <z> [out.dmesh] [--dims N] [--cell m] [--breadth N] [--min-scale N] [--json] [--out file.json]".into()),
     }
 }
 
@@ -109,6 +112,48 @@ fn brick(seed: &str, x: &str, y: &str, z: &str, rest: &[String]) -> Result<(), S
             serde_json::to_string_pretty(&brick.forms).map_err(|error| error.to_string())?
         );
     }
+    Ok(())
+}
+
+fn mesh(seed: &str, x: &str, y: &str, z: &str, out: &str, rest: &[String]) -> Result<(), String> {
+    let mut options = UnfoldOptions::default();
+    let mut index = 0;
+    while index < rest.len() {
+        let value = rest
+            .get(index + 1)
+            .ok_or_else(|| format!("{} needs a value", rest[index]))?;
+        match rest[index].as_str() {
+            "--dims" => {
+                let dims: usize = parse(value, "--dims")?;
+                options.dims = [dims; 3];
+            }
+            "--cell" => options.cell = parse(value, "--cell")?,
+            "--breadth" => options.max_breadth = parse(value, "--breadth")?,
+            "--min-scale" => options.motor_min_scale = parse(value, "--min-scale")?,
+            "--motors" => options.motors_per_atom = parse(value, "--motors")?,
+            "--max-regions" => options.max_regions = parse(value, "--max-regions")?,
+            other => return Err(format!("unknown unfold option {other}")),
+        }
+        index += 2;
+    }
+    let bytes = std::fs::read(seed).map_err(|error| error.to_string())?;
+    let seed = ImplicateSeed::decode(&bytes)?;
+    let key = BrickKey::new(parse(x, "x")?, parse(y, "y")?, parse(z, "z")?);
+    let brick = unfold_brick(&seed, key, options)?;
+    let mesh = mesh_from_complex(&brick.complex, &seed.materials);
+    let inferred = mesh.inferred.iter().filter(|flag| **flag != 0).count();
+    std::fs::write(out, mesh.to_dmesh4()).map_err(|error| error.to_string())?;
+    println!(
+        "brick [{}, {}, {}]: {} regions, {} vertices, {} triangles ({} inferred)",
+        key.x,
+        key.y,
+        key.z,
+        brick.stats.regions,
+        mesh.positions.len(),
+        mesh.indices.len(),
+        inferred
+    );
+    println!("wrote {out}");
     Ok(())
 }
 

@@ -472,7 +472,18 @@ connected, and agrees with the observed envelope and with its neighbours.
   walks **85.5 m** at 0.25 m support but only **1.0 m** at 0.5 m support
   (walkable 1,723, apertures 1). The 0.5 m support projection is too coarse for
   the walker clearance; fix the floor/support sampling before using 0.5 m for
-  the 96 m window.
+  the 96 m window. The seed-driven 0.25 m bundle walks **41.0 m** (8,491
+  walkable, 1 aperture).
+- [x] **Seed-driven extension cut (1148).** `PAVILION_SEED` + `PAVILION_CELL`
+  drive bay confirmation, materials and support cell from the 96-view seed.
+  `out/1148_seed_extension.mp4`: source + free-roam journey + 4 s seed-unfolded
+  courts, 21.88 s, 720p. Rheo video: no swimming/tearing/popping, consistent
+  place; only 6 fps sampling stutter. Still greybox (flat light, low texture);
+  diagnostic, not P5.
+- [ ] **Surface-nets bridge — negative.** A DMESH4 surface-nets mesh of the
+  sparse unfolded shell fragments into floaters and does not align cleanly with
+  the scene. The renderer bridge must reconstruct a connected surface first
+  (dense support or dual contouring with QEF), not mesh the sparse occupancy.
 - [ ] **Gate.** Walk/audit PASS at the chosen support; frame audit PASS; no
   empty/float forms; unfold one 16 m brick $\le 50$ ms CPU; overlap seam ≤
   observed-depth noise.

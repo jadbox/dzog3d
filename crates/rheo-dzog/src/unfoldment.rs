@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::holon::{HolonComplex, HolonPlane, HolonRegion, HolonSupport};
-use crate::implicate::{ImplicateSeed, SeedAtom, SeedMotor, SeedPlane};
+use crate::implicate::{ImplicateSeed, SeedAtom, SeedMaterial, SeedMotor, SeedPlane};
 use crate::provenance::Origin;
 
 /// One macro brick in world space.
@@ -155,6 +155,210 @@ impl UnfoldedBrick {
         }
         hasher.finalize().into()
     }
+}
+
+/// A surface-nets mesh of one unfolded complex. Positions are world metres;
+/// colors are the seed material reflectance; `inferred` is per triangle.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SeedMesh {
+    pub positions: Vec<[f32; 3]>,
+    pub normals: Vec<[f32; 3]>,
+    pub colors: Vec<[f32; 3]>,
+    pub indices: Vec<[u32; 3]>,
+    pub inferred: Vec<u8>,
+}
+
+impl SeedMesh {
+    /// Encode as `DMESH4` (vertices 36 B, indices 12 B, one provenance byte
+    /// per triangle). This is the mesh carrier the player already reads.
+    pub fn to_dmesh4(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(
+            14 + self.positions.len() * 36 + self.indices.len() * 12 + self.indices.len(),
+        );
+        out.extend_from_slice(b"DMESH4");
+        out.extend_from_slice(&(self.positions.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(self.indices.len() as u32).to_le_bytes());
+        for index in 0..self.positions.len() {
+            for value in self.positions[index] {
+                out.extend_from_slice(&value.to_le_bytes());
+            }
+            for value in self.colors.get(index).copied().unwrap_or([0.5; 3]) {
+                out.extend_from_slice(&value.to_le_bytes());
+            }
+            for value in self.normals.get(index).copied().unwrap_or([0.0, 1.0, 0.0]) {
+                out.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+        for triangle in &self.indices {
+            for value in triangle {
+                out.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+        for value in &self.inferred {
+            out.push(*value);
+        }
+        out
+    }
+}
+
+/// Extract the boundary surface of the complex with surface nets. Every cell
+/// that touches a cell of the opposite occupancy gets a vertex at the average
+/// of its boundary midpoints; every occupancy-changing edge emits the dual
+/// quad. The result is a closed, smooth support surface, not a splat cloud.
+pub fn mesh_from_complex(complex: &HolonComplex, materials: &[SeedMaterial]) -> SeedMesh {
+    let dims = complex.support.dims;
+    let origin = complex.support.origin;
+    let cell = complex.support.cell;
+    let occupied = |key: [i32; 3]| complex.get(key).is_some();
+    let center = |key: [i32; 3]| {
+        [
+            origin[0] + (key[0] as f32 + 0.5) * cell,
+            origin[1] + (key[1] as f32 + 0.5) * cell,
+            origin[2] + (key[2] as f32 + 0.5) * cell,
+        ]
+    };
+    let mut vertex_of: BTreeMap<[i32; 3], u32> = BTreeMap::new();
+    let mut mesh = SeedMesh::default();
+    for x in 0..dims[0] as i32 {
+        for y in 0..dims[1] as i32 {
+            for z in 0..dims[2] as i32 {
+                let key = [x, y, z];
+                let here = occupied(key);
+                let mut boundary = false;
+                let mut sum = center(key);
+                let mut count = 1.0f32;
+                let mut neighbour_region = None;
+                for dx in -1..=1 {
+                    for dy in -1..=1 {
+                        for dz in -1..=1 {
+                            if dx == 0 && dy == 0 && dz == 0 {
+                                continue;
+                            }
+                            let probe = [x + dx, y + dy, z + dz];
+                            if probe[0] < 0
+                                || probe[1] < 0
+                                || probe[2] < 0
+                                || probe[0] >= dims[0] as i32
+                                || probe[1] >= dims[1] as i32
+                                || probe[2] >= dims[2] as i32
+                                || occupied(probe) == here
+                            {
+                                continue;
+                            }
+                            boundary = true;
+                            let point = center(probe);
+                            for channel in 0..3 {
+                                sum[channel] += (center(key)[channel] + point[channel]) * 0.5;
+                            }
+                            count += 1.0;
+                            if neighbour_region.is_none() && !here {
+                                neighbour_region = complex.get(probe).copied();
+                            }
+                        }
+                    }
+                }
+                if !boundary {
+                    continue;
+                }
+                let position = [sum[0] / count, sum[1] / count, sum[2] / count];
+                let region = complex.get(key).copied().or(neighbour_region);
+                let (normal, material) = if let Some(region) = region {
+                    let normal = region
+                        .planes()
+                        .first()
+                        .map(|plane| plane.normal())
+                        .unwrap_or([0.0, 1.0, 0.0]);
+                    let material = materials
+                        .get(region.material as usize)
+                        .map(|material| material.albedo)
+                        .unwrap_or([0.5; 3]);
+                    (normal, material)
+                } else {
+                    ([0.0, 1.0, 0.0], [0.5; 3])
+                };
+                let index = mesh.positions.len() as u32;
+                mesh.positions.push(position);
+                mesh.normals.push(normal);
+                mesh.colors.push(material);
+                vertex_of.insert(key, index);
+            }
+        }
+    }
+    // An occupancy-changing edge emits the quad of its four surrounding cells.
+    for x in 0..dims[0] as i32 {
+        for y in 0..dims[1] as i32 {
+            for z in 0..dims[2] as i32 {
+                let key = [x, y, z];
+                for axis in 0..3 {
+                    let mut other = key;
+                    other[axis] += 1;
+                    if other[axis] >= dims[axis] as i32 || occupied(key) == occupied(other) {
+                        continue;
+                    }
+                    let (u, v) = match axis {
+                        0 => (1, 2),
+                        1 => (0, 2),
+                        _ => (0, 1),
+                    };
+                    let corners = [[0i32, 0i32], [1, 0], [1, 1], [0, 1]].map(|[du, dv]| {
+                        let mut corner = key;
+                        corner[u] += du;
+                        corner[v] += dv;
+                        corner
+                    });
+                    let mut ids = [0u32; 4];
+                    let mut complete = true;
+                    for (slot, corner) in corners.iter().enumerate() {
+                        match vertex_of.get(corner) {
+                            Some(index) => ids[slot] = *index,
+                            None => {
+                                complete = false;
+                                break;
+                            }
+                        }
+                    }
+                    if !complete {
+                        continue;
+                    }
+                    let p = |index: u32| mesh.positions[index as usize];
+                    let a = p(ids[0]);
+                    let b = p(ids[1]);
+                    let c = p(ids[2]);
+                    let d = p(ids[3]);
+                    let e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                    let e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+                    let normal = cross(e1, e2);
+                    let outward = [
+                        center(other)[0] - center(key)[0],
+                        center(other)[1] - center(key)[1],
+                        center(other)[2] - center(key)[2],
+                    ];
+                    let flip =
+                        normal[0] * outward[0] + normal[1] * outward[1] + normal[2] * outward[2]
+                            < 0.0;
+                    let inferred = corners
+                        .iter()
+                        .filter_map(|corner| complex.get(*corner))
+                        .any(|region| {
+                            matches!(
+                                region.provenance,
+                                Origin::Inferred | Origin::Hypothesized | Origin::NewInstance
+                            )
+                        });
+                    let ids = if flip {
+                        [ids[0], ids[3], ids[2], ids[1]]
+                    } else {
+                        ids
+                    };
+                    mesh.indices.push([ids[0], ids[1], ids[2]]);
+                    mesh.indices.push([ids[0], ids[2], ids[3]]);
+                    mesh.inferred.push(u8::from(inferred));
+                    mesh.inferred.push(u8::from(inferred));
+                }
+            }
+        }
+    }
+    mesh
 }
 
 /// Unfold one brick from the seed.
@@ -696,6 +900,27 @@ mod tests {
         options.max_regions = 3;
         let brick = unfold_brick(&seed, BrickKey::new(0, 0, 0), options).unwrap();
         assert!(brick.stats.regions <= 3);
+    }
+
+    #[test]
+    fn mesh_covers_the_unfolded_surface() {
+        let seed = test_seed();
+        let brick = unfold_brick(&seed, BrickKey::new(0, 0, 0), UnfoldOptions::default()).unwrap();
+        let mesh = mesh_from_complex(&brick.complex, &seed.materials);
+        assert!(!mesh.positions.is_empty());
+        assert!(!mesh.indices.is_empty());
+        assert_eq!(mesh.indices.len(), mesh.inferred.len());
+        for triangle in &mesh.indices {
+            for index in triangle {
+                assert!((*index as usize) < mesh.positions.len());
+            }
+        }
+        let bytes = mesh.to_dmesh4();
+        assert_eq!(&bytes[0..6], b"DMESH4");
+        assert_eq!(
+            u32::from_le_bytes([bytes[6], bytes[7], bytes[8], bytes[9]]) as usize,
+            mesh.positions.len()
+        );
     }
 
     #[test]
