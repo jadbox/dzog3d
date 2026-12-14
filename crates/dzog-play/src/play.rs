@@ -3968,7 +3968,9 @@ pub fn load_scene(path: &Path) -> Result<(serde_json::Value, Option<RoomScene>, 
     // The region/contact complex is the support authority. A bundle may carry
     // one HOLN section; the renderer then projects support, GI and shadows from
     // the same complex the visible panels were projected from.
-    if let (Some(pack_bytes), Some(scene)) = (read_section(&bytes, "holon").ok(), scene.as_mut()) {
+    if std::env::var_os("RHEO_NO_HOLON").is_none()
+        && let (Some(pack_bytes), Some(scene)) = (read_section(&bytes, "holon").ok(), scene.as_mut())
+    {
         match rheo_dzog::holon::HolonPack::from_bytes(&pack_bytes) {
             Ok(pack) => {
                 eprintln!(

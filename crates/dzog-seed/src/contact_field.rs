@@ -563,6 +563,20 @@ impl ContactField {
                 brick_key[1] as f32 * voxel * edge as f32,
                 brick_key[2] as f32 * voxel * edge as f32,
             ];
+            let brick_max = [
+                origin[0] + voxel * edge as f32,
+                origin[1] + voxel * edge as f32,
+                origin[2] + voxel * edge as f32,
+            ];
+            if brick_max[0] < self.bounds_min[0]
+                || brick_max[1] < self.bounds_min[1]
+                || brick_max[2] < self.bounds_min[2]
+                || origin[0] > self.bounds_max[0]
+                || origin[1] > self.bounds_max[1]
+                || origin[2] > self.bounds_max[2]
+            {
+                continue;
+            }
             struct Sample {
                 position: [f32; 3],
                 normal: [f32; 3],

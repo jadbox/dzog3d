@@ -2,7 +2,7 @@
 
 > **Current milestone:** Read `docs/brainstorming/2026-12-14-q2-infinite-video-world.md` for the Q2 video → infinite world plan, the Holographic Contact-Matrix overview, and the G0–G4 gates.
 >
-> **Next start (do this first):** G1a calibrated contact-field enfoldment is partially landed; pure geometry still fails due to monocular depth shape bias. Next is the G1a fallback **MVS shape-bias refinement** — see [`docs/brainstorming/2026-12-14-calibrated-contact-field-enfoldment.md`](./docs/brainstorming/2026-12-14-calibrated-contact-field-enfoldment.md) and G1a below.
+> **Next start (do this first):** G1a step 1 (pose closure validation) is done: the 20° closure warning was an **unadmitted low-support direct estimate**, not real drift (rotation-average edge residual median **0.40°**, p90 **1.09°**, max **5.20°** over 111 supported edges; cycles CERTIFIED). **Recommended order continues at step 2/3:** (2) re-measure the projective TSDF contact field after the outlier-bounds fix (the field is the right game-agnostic substrate); (3) extract the smooth observed surface directly from the SDF zero crossing with observed pages for G1 start fidelity, keeping `HolonComplex`/`FormSpec` as the coarse structural/motor grammar for contact AO and G2/G3 unfoldment. Note for gates: `--unfold-scene` bundles carry a `holon` section whose fallback fills mesh gaps with slabs — set `RHEO_NO_HOLON=1` (new diagnostic) or pack without `holon` when judging pure observed surface.
 
 Target: turn a **single gameplay video** (`sources/q2_capture_0_20.mp4` and the
 Q2 RTX captures in `sources/`, video-only — no `.pak`, no BSP, no templates)
@@ -258,21 +258,48 @@ depth-covering mesh. Full design: `docs/brainstorming/2026-12-14-calibrated-cont
   Root cause: residual monocular depth shape bias across views — fused TSDF
   zero crossings smear into tilted sheets (global plane fits tilted ~20–35°).
   **Not passed; scalar calibration alone is insufficient.**
-- [ ] **Global pose closure + photometric MVS / shape-bias refinement (next fallback hypothesis).**
-  Additional diagnostic (2026-12-14): single-view contact-field forms for view
-  0001 already show a corridor/doorway silhouette, while the 36-view fused
-  scene is slabs. Cross-view depth mismatch between views 0001 and 0021 is
-  **56% relative** (only 4% within tolerance, though adjacent views agree 93%);
-  `motor_chain` logs **rotation-average closure 20.10° -> REFUSE** and
-  `joint-3view closure 19.06° -> REFUSE` yet exports the tree. Next:
-  (a) validate/enforce global rotation closure in the native front-end (or
-  explain/repair the 20° drift) before fusing distant views; (b) add
-  photometric MVS / shape-bias depth refinement in Rust before contact-field
-  fusion; re-run pure-pose gate. Record scalar-scale-only failure in ledger
-  before starting.
-- [ ] **Free-look & 10 m walk gate on the same support.** Zero tearing, zero
-  void, collision on one per-cell ground support; then resume G1 appearance
-  polish and G2/G3.
+- [ ] **Recommended order (review 2026-12-14, start here).**
+  1. **[x] Global camera rotation closure validation in `rheo-solver` (`motor_chain`).**
+     **Measured 2026-12-14:** direct 0→39 and joint-3view closure estimates are
+     low-support (**10/44** samples, below gate, not admitted) and therefore
+     inconclusive — the earlier `20.10° -> REFUSE` was a false alarm, not
+     rotation drift. Rotation-average fit to all 111 supported edges is
+     **median 0.40°, p90 1.09°, max 5.20°**; cycle certification CERTIFIED.
+     Closure is now gated on admission (unadmitted estimates print
+     `INCONCLUSIVE`, not `REFUSE`), export requires `closure_ok` when an
+     admitted direct closure exists, and `RHEO_CLOSURE_DIAG=1` prints
+     support-gap residuals. `motor_chain` rebuilt; Q2 log verified.
+  2. **[ ] Re-run projective TSDF contact field + measure.**
+     Keep the sparse narrow-band field as the game-agnostic substrate (one
+     law for corridors, terrain, curved props, and `d_z = 0` 2D). Projective
+     TSDF + robust-bounds filtering landed (outlier atoms no longer expand
+     seed bounds; 2-view seed bounds now match field bounds). **Measured:** 2
+     adjacent views agree 93% in depth yet pure rectangle-FormSpec render
+     (with `holon` removed / `RHEO_NO_HOLON=1`) is still fragmented with large
+     missing surface patches; `--unfold-scene` gate renders were additionally
+     polluted by `trace_holon_complex` fallback filling mesh gaps. Measure
+     contact-field atom/plane coherence and novel-pose render with holon
+     fallback off; only if residual monocular shape warp remains after that,
+     add photometric MVS depth refinement in Rust before fusion.
+  3. **[ ] Split observed surface fidelity from structural grammar (next concrete work).**
+     Do not force coarse `FormSpec` rectangles (median 0.13 m²) to carry the
+     exact observed start frame. Extract a smooth connected observed surface
+     directly from the contact field's SDF zero crossing with observed pages
+     for G1 start fidelity; keep `HolonComplex`/`FormSpec` as the coarse
+     contact/motor grammar for contact AO and G2/G3 infinite unfoldment.
+     Add `RHEO_NO_HOLON=1` pure-surface diagnostic gate (landed in `play.rs`).
+  4. **[ ] Re-run G1a pure-pose gate, free-look, and 10 m walk** on the one
+     support; then resume G1 appearance polish and G2/G3.
+
+**Recorded loser (2026-12-14):** scalar depth calibration + consensus
+projective contact field + rectangle `FormSpec` tiling still yields
+fragmented/slab geometry. The earlier `20°` closure alarm was a weak-support
+direct estimate false positive; supported-edge rotation fit is tight
+(median 0.40°, p90 1.09°). Single-view seed forms show a corridor/doorway
+silhouette; 2/8/36-view pure renders fail with missing patches and
+overlapping forms, and holon fallback pollutes `--unfold-scene` gate images.
+Stop tuning `FormSpec` tiling; next is smooth SDF-zero-crossing observed
+surface with observed pages, then re-run the gate with `RHEO_NO_HOLON=1`.
 
 **Falsifier / fallback.** Scalar calibration + consensus contact field reduced
 ghost volume (7,720 → 3,837 bricks) but did not remove tilted fused sheets;

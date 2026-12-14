@@ -884,23 +884,74 @@ fn main() -> Result<(), String> {
             }
             // The closure edge spans the whole run; it is never an edge of
             // the average (skip-2 only reaches 2), so this is independent.
+            let mut edge_residuals: Vec<f64> = edges
+                .iter()
+                .map(|edge| {
+                    let predicted = compose(edge.r, abs[edge.i]);
+                    rotation_error(abs[edge.j], predicted)
+                })
+                .collect();
+            edge_residuals.sort_by(|a, b| a.total_cmp(b));
+            let at = |q: f64| -> f64 {
+                if edge_residuals.is_empty() {
+                    0.0
+                } else {
+                    edge_residuals[((edge_residuals.len() - 1) as f64 * q) as usize]
+                }
+            };
+            println!(
+                "rotation-average edge residual: median {:.2} deg, p90 {:.2} deg, max {:.2} deg over {} edges",
+                at(0.5),
+                at(0.9),
+                at(1.0),
+                edge_residuals.len()
+            );
             let direct = estimate(0, count - 1);
-            match direct {
+            let mut closure_ok = true;
+            let mut closure_verdict = "INCONCLUSIVE (weak closure support)";
+            match &direct {
                 Some(c) => {
                     let residual = rotation_error(abs[count - 1], c.r);
+                    let admitted = gate.admit(c.inliers, c.matches) && c.cheirality >= 0.60;
+                    if admitted {
+                        closure_ok = residual <= 8.0;
+                        closure_verdict = if closure_ok { "ACCEPT" } else { "REFUSE" };
+                    }
                     println!(
-                        "rotation-average closure (direct 0->{}): {residual:.2} deg -> {}",
+                        "rotation-average closure (direct 0->{}): {residual:.2} deg, support {}/{} cheirality {:.2} admitted {} -> {}",
                         count - 1,
-                        if residual <= 8.0 { "ACCEPT" } else { "REFUSE" }
+                        c.inliers,
+                        c.matches,
+                        c.cheirality,
+                        admitted,
+                        closure_verdict
                     );
                 }
                 None => println!("rotation-average closure: no direct estimate (cannot certify)"),
+            }
+            if std::env::var_os("RHEO_CLOSURE_DIAG").is_some() {
+                for gap in [4usize, 8, 12, 16, 20, 24, 28, 32, 36, count.saturating_sub(1)] {
+                    if gap == 0 || gap >= count { continue; }
+                    if let Some(c) = estimate(0, gap) {
+                        let residual = rotation_error(abs[gap], c.r);
+                        println!(
+                            "closure diag 0->{gap}: residual {residual:.2} deg, support {}/{} ({:.0}%), cheirality {:.2}, admitted {}",
+                            c.inliers,
+                            c.matches,
+                            100.0 * c.inliers as f64 / c.matches.max(1) as f64,
+                            c.cheirality,
+                            gate.admit(c.inliers, c.matches) && c.cheirality >= 0.60
+                        );
+                    } else {
+                        println!("closure diag 0->{gap}: no estimate");
+                    }
+                }
             }
             // Export native evidence from the certified component, not the
             // streaming chain: the averaged rotors plus depth-measured
             // baselines over a spanning tree of the supported edges.
             if let Some(path) = write_evidence.as_ref() {
-                if largest == count && cycles_certified {
+                if largest == count && cycles_certified && closure_ok {
                     export_certified(
                         path,
                         &abs,
@@ -915,8 +966,9 @@ fn main() -> Result<(), String> {
                     )?;
                 } else {
                     eprintln!(
-                        "write-evidence: certified component {largest}/{count}, cycles {}; refusing to export an uncertified world",
-                        if cycles_certified { "closed" } else { "open" }
+                        "write-evidence: certified component {largest}/{count}, cycles {}, global closure {}; refusing to export an uncertified world",
+                        if cycles_certified { "closed" } else { "open" },
+                        if closure_ok { "closed" } else { "open" }
                     );
                 }
             }
@@ -988,10 +1040,22 @@ fn main() -> Result<(), String> {
             match closure {
                 Some(c) => {
                     let residual = rotation_error(acc, c.r);
+                    let admitted = gate.admit(c.inliers, c.matches) && c.cheirality >= 0.60;
+                    let verdict = if !admitted {
+                        "INCONCLUSIVE (weak closure support)"
+                    } else if residual <= 8.0 {
+                        "ACCEPT"
+                    } else {
+                        "REFUSE"
+                    };
                     println!(
-                        "joint-3view closure: {residual:.2} deg over {} views (gate 8 deg) -> {}",
+                        "joint-3view closure: {residual:.2} deg over {} views, support {}/{} cheirality {:.2} admitted {} (gate 8 deg) -> {}",
                         run_end - run_start + 1,
-                        if residual <= 8.0 { "ACCEPT" } else { "REFUSE" }
+                        c.inliers,
+                        c.matches,
+                        c.cheirality,
+                        admitted,
+                        verdict
                     );
                 }
                 None => println!("joint-3view closure: no estimate (REFUSE)"),
