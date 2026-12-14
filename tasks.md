@@ -184,14 +184,17 @@ static walls.
   pre-staged. Also fixed `theme::load_frame` (`crates/rheo-cli/src/theme.rs`)
   to decode by bytes rather than extension so full theme-fit + exposure runs
   cleanly on RGBA-PNG masked frames (`/tmp/opencode/q2_fill_full.lvl`).
-- [x] **Q2 start seed from observer+actor-masked frames (provisional).**
-  `dzog-gen` masked depth before the certified metric chain, filled the
-  masked inverse-depth field after SfM, and wrote alpha-0/inference-filled
-  RGB before seed assembly. 20/20 views certified; **35,416 atoms, 192
-  motors, 21 materials, 2.8 MB**; holdout audit: **envelope 0.9990 PASS,
-  contact-sign 1.0000 PASS, plane RMS 0.0747 m** (enfold plane RMS 0.082 m).
-  Observer and live actor are absent. Stored evidence:
-  `/mnt/storage/opencode/q2_start_video/{q2_start.lvl,q2_start.seed,start_render.png,observer_masks,actor_masks,evidence.json,evidence_native.json}`.
+- [x] **Q2 40-view 2.0 s seed (100% automatic Rust pipeline).**
+  `DZOG_CHAIN=40 dzog-gen sources/q2_capture_0_20.mp4 --start 0 --duration 2.0 --fps 20 --width 1280 --fast`:
+  automatic Rust observer mask (**11.49%** pixels) + automatic Rust
+  temporal-residual actor mask (**357,368** frame-pixels excluded); **40/40
+  views certified** (21 triangles, median 0.51°, p90 1.68°); **2.3M surfels /
+  1.06M tris**. Enfolded seed (`/mnt/storage/opencode/q2_start_video/q2_40v.seed`,
+  6.1 MB): **76,457 atoms, 192 motors, 22 materials, 40 harmonic bands**;
+  holdout audit (18 views, 357,443 samples): **envelope 1.0000 (39,233/39,233)
+  PASS, contact-sign 1.0000 (357,299/357,299) PASS, plane RMS 0.0729 m**.
+  Collision-guided `--walk`: **550 support cells, 376 walkable cells, path
+  4.0 m, min clearance 1.50 m, `reached true`**.
 
 ### G1 — Exact Observed Start (Start-Frame Fidelity Gate)
 
