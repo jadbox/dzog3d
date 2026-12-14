@@ -4963,6 +4963,7 @@ dependencies = [
  "rheo-algebra 0.2.0",
  "rheo-bundle",
  "rheo-dzog",
+ "rheo-dzog-render",
  "rheo-evidence",
  "rheo-geometry",
  "rheo-ingest",

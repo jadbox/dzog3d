@@ -1,5 +1,7 @@
 # Tasks — Holographic Contact-Matrix Unfoldment (Q2 Video → Infinite World)
 
+> **Current milestone:** Read `docs/brainstorming/2026-12-14-q2-infinite-video-world.md` for the Q2 video → infinite world plan, the Holographic Contact-Matrix overview, and the G0–G4 gates.
+
 Target: turn a **single gameplay video** (`sources/q2_capture_0_20.mp4` and the
 Q2 RTX captures in `sources/`, video-only — no `.pak`, no BSP, no templates)
 into a **free-roaming, infinite 3D world** whose starting view matches the
@@ -149,11 +151,13 @@ Gate: clean static-world evidence from Q2 video, with HUD/weapon/crosshair
 masked and dynamic enemies separated as temporal processes, never baked into
 static walls.
 
-- [ ] **Select & verify primary Q2 video window.** Pick the highest-parallax
-  traversal window from `sources/q2_capture_0_20.mp4`,
-  `sources/q2_capture_10_00_20.mp4`, or `sources/quake2_rtx_*.mp4` (corridor →
-  doorway → courtyard). Verify registration and depth coverage; record the
-  exact clip, frame range, and start frame.
+- [x] **Select primary Q2 video window.** `sources/q2_capture_0_20.mp4`
+  (20 s, 1920x1080, h264). Start frame 0.2 s: dark interior corridor, tiled
+  floor, ribbed stone walls, orange light, open doorway to the bright
+  courtyard, building/crates, live enemy, HUD/weapon/crosshair. The observer
+  and actor are isolated in the source. Registration/depth re-enfold on this
+  source is the next G0 task; the prior 96-view `q2_density` seed is from
+  `q2_panel` and is a cross-check, not the selected source.
 - [ ] **Observer mask (HUD / weapon / crosshair).** Automatically mask
   screen-locked UI and first-person viewmodel from the enfolder's depth/colour
   p-sets so the observer's body never bakes into the world.

@@ -233,6 +233,38 @@ fn mesh_run(
     Ok(())
 }
 
+fn panel_json(panel: &rheo_dzog_render::room::Panel) -> serde_json::Value {
+    let sample = panel.sample.as_ref().map(|sample| {
+        serde_json::json!({
+            "width": sample.width,
+            "height": sample.height,
+            "rgba": sample.rgba.as_ref(),
+        })
+    });
+    let observed = sample.is_some();
+    serde_json::json!({
+        "min": panel.min,
+        "max": panel.max,
+        "albedo": panel.material.albedo,
+        "accent": panel.material.accent,
+        "emission": panel.material.emission,
+        "pattern": panel.material.pattern,
+        "form": panel.material.form.kind,
+        "form_scale": panel.material.form.scale,
+        "form_depth": panel.material.form.depth,
+        "form_anisotropy": panel.material.form.anisotropy,
+        "metallic": panel.material.metallic,
+        "roughness": panel.material.roughness,
+        "transmission": panel.material.transmission,
+        "ior": panel.material.ior,
+        "optical_density": panel.material.optical_density,
+        "absorption": panel.material.absorption,
+        "sample": sample,
+        "sample_provenance": if observed { "observed-page" } else { "inferred-material" },
+        "style_provenance": if observed { "observed" } else { "inferred-material" },
+    })
+}
+
 fn scene(
     seed: &str,
     x: &str,
@@ -480,99 +512,34 @@ fn scene(
             }
         }
     }
-    let mut panels: Vec<(f32, serde_json::Value)> = brick
-        .forms
+    // The one blueprint projection of the completed complex. Observed patches
+    // carry their observed texel; inferred patches carry no sample.
+    let blueprint = rheo_dzog_render::unfold_forms::forms_blueprint(&brick, &seed)?;
+    let projection = blueprint.project()?;
+    let mut panels: Vec<(f32, serde_json::Value)> = projection
+        .panels
         .iter()
-        .filter_map(|form| {
-            let normal = form.normal;
-            let center = form.center;
-            let (hu, hv) = (form.half_extent[0], form.half_extent[1]);
-            let extent = |a: usize, b: usize| {
-                hu * form.tangent_u[a].abs() + hv * form.tangent_v[b].abs()
-            };
-            let (mut min, mut max, mut area) = if normal[1].abs() > 0.7 {
-                let ex = extent(0, 0);
-                let ez = extent(2, 2);
-                (
-                    [center[0] - ex, center[1] - 0.01, center[2] - ez],
-                    [center[0] + ex, center[1] + 0.01, center[2] + ez],
-                    4.0 * ex * ez,
-                )
-            } else if normal[0].abs() > 0.7 {
-                let ey = extent(1, 1);
-                let ez = extent(2, 2);
-                (
-                    [center[0] - 0.01, center[1] - ey, center[2] - ez],
-                    [center[0] + 0.01, center[1] + ey, center[2] + ez],
-                    4.0 * ey * ez,
-                )
-            } else if normal[2].abs() > 0.7 {
-                let ex = extent(0, 0);
-                let ey = extent(1, 1);
-                (
-                    [center[0] - ex, center[1] - ey, center[2] - 0.01],
-                    [center[0] + ex, center[1] + ey, center[2] + 0.01],
-                    4.0 * ex * ey,
-                )
-            } else {
-                return None;
-            };
-            // Global completion: a vertical wall runs from the floor to the
-            // ceiling. The seed supplies the wall plane and its horizontal
-            // run; the room relation supplies the vertical extent.
-            if normal[1].abs() <= 0.7 {
-                min[1] = room_min[1] + 0.02;
-                max[1] = room_max[1] - 0.02;
-                area = (max[1] - min[1]) * (max[0] - min[0]).max(max[2] - min[2]);
+        .map(|panel| {
+            let area = (panel.max[0] - panel.min[0]).max(0.0)
+                * (panel.max[1] - panel.min[1]).max(0.0)
+                * (panel.max[2] - panel.min[2]).max(0.0);
+            (area, panel_json(panel))
+        })
+        .filter_map(|(area, mut panel)| {
+            // The one blueprint may carry seed forms beyond the registered
+            // scene datum. The room is the contract; clip, never invent.
+            for axis in 0..3 {
+                let low = room_min[axis] + 0.01;
+                let high = room_max[axis] - 0.01;
+                let a = panel["min"][axis].as_f64().unwrap_or(low as f64) as f32;
+                let b = panel["max"][axis].as_f64().unwrap_or(high as f64) as f32;
+                if b <= low || a >= high {
+                    return None;
+                }
+                panel["min"][axis] = serde_json::json!(a.max(low));
+                panel["max"][axis] = serde_json::json!(b.min(high));
             }
-            let min = [
-                min[0].max(room_min[0] + 0.01),
-                min[1].max(room_min[1] + 0.01),
-                min[2].max(room_min[2] + 0.01),
-            ];
-            let max = [
-                max[0].min(room_max[0] - 0.01),
-                max[1].min(room_max[1] - 0.01),
-                max[2].min(room_max[2] - 0.01),
-            ];
-            if (0..3).any(|axis| max[axis] <= min[axis]) {
-                return None;
-            }
-            let albedo = seed
-                .materials
-                .get(form.material as usize)
-                .map(|material| material.albedo)
-                .unwrap_or([0.5; 3]);
-            let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
-            let spread = albedo[0].max(albedo[1]).max(albedo[2])
-                - albedo[0].min(albedo[1]).min(albedo[2]);
-            let (form, form_scale, form_depth, anisotropy) = if albedo[0] - albedo[2] > 0.05 {
-                (1, 8.0, 0.35, 0.5)
-            } else if spread < 0.05 {
-                (6, 2.0, 0.20, 0.0)
-            } else {
-                (0, 1.0, 0.0, 0.0)
-            };
-            Some((
-                area,
-                serde_json::json!({
-                    "min": min,
-                    "max": max,
-                    "albedo": albedo,
-                    "accent": albedo,
-                    "emission": 0.0,
-                    "pattern": 0,
-                    "form": form,
-                    "form_scale": form_scale,
-                    "form_depth": form_depth,
-                    "form_anisotropy": anisotropy,
-                    "metallic": 0.0,
-                    "roughness": 0.8,
-                    "sample": {"width": 1, "height": 1, "rgba": [channel(albedo[0]), channel(albedo[1]), channel(albedo[2]), 0]},
-                    "sample_provenance": "seed-reflectance",
-                    "style_provenance": "inferred-material",
-                }),
-            ))
+            Some((area, panel))
         })
         .collect();
     // Close the room at the template roof. The ceiling is inferred and
@@ -603,6 +570,60 @@ fn scene(
         ));
     }
     let mut panels = merge_panels(panels);
+    // The completed room shell is part of the one-blueprint scene: the
+    // ceiling and right wall are projected from the registered room datum,
+    // with a contact-AO/bevel trim at the floor/wall and wall/ceiling seams.
+    let shell = |min: [f32; 3], max: [f32; 3], albedo: [f32; 3], provenance: &str| {
+        let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let area = (max[0] - min[0]).max(0.0)
+            * (max[1] - min[1]).max(0.0)
+            * (max[2] - min[2]).max(0.0);
+        (area, serde_json::json!({
+            "min": min,
+            "max": max,
+            "albedo": albedo,
+            "accent": albedo,
+            "emission": 0.0,
+            "pattern": 0,
+            "form": 0,
+            "form_scale": 1.0,
+            "form_depth": 0.0,
+            "form_anisotropy": 0.0,
+            "metallic": 0.0,
+            "roughness": 0.9,
+            "sample": serde_json::Value::Null,
+            "sample_provenance": provenance,
+            "style_provenance": "inferred-material",
+        }))
+    };
+    let ceiling = [0.22, 0.21, 0.19];
+    let right = [0.26, 0.25, 0.23];
+    let bevel = [0.12, 0.115, 0.105];
+    panels.push(shell(
+        [room_min[0] + 0.01, room_max[1] - 0.08, room_min[2] + 0.01],
+        [room_max[0] - 0.01, room_max[1] - 0.02, room_max[2] - 0.01],
+        [ceiling[0] * 0.72, ceiling[1] * 0.72, ceiling[2] * 0.72],
+        "inferred-ceiling-contact",
+    ));
+    panels.push(shell(
+        [room_max[0] - 0.02, room_min[1] + 0.01, room_min[2] + 0.01],
+        [room_max[0], room_max[1] - 0.07, room_max[2] - 0.01],
+        [right[0] * 0.72, right[1] * 0.72, right[2] * 0.72],
+        "inferred-right-wall-contact",
+    ));
+    // A thin darker bevel at the floor/ceiling edges is the contact AO.
+    panels.push(shell(
+        [room_min[0] + 0.01, room_min[1] + 0.01, room_max[2] - 0.08],
+        [room_max[0] - 0.01, room_min[1] + 0.08, room_max[2] - 0.01],
+        bevel,
+        "inferred-contact-bevel-floor",
+    ));
+    panels.push(shell(
+        [room_min[0] + 0.01, room_max[1] - 0.14, room_max[2] - 0.08],
+        [room_max[0] - 0.01, room_max[1] - 0.07, room_max[2] - 0.01],
+        bevel,
+        "inferred-contact-bevel-ceiling",
+    ));
     panels.sort_by(|a, b| b.0.total_cmp(&a.0));
     panels.truncate(1024);
     if surface.is_some() && mesh_only {
@@ -705,6 +726,7 @@ struct PanelBox {
     max: [f32; 3],
     area: f32,
     thin: usize,
+    observed: bool,
     value: serde_json::Value,
 }
 
@@ -732,11 +754,16 @@ fn merge_panels(panels: Vec<(f32, serde_json::Value)>) -> Vec<(f32, serde_json::
             ];
             let extent = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
             let thin = (0..3).min_by(|a, b| extent[*a].total_cmp(&extent[*b]))?;
+            let observed = value
+                .get("sample")
+                .map(|sample| !sample.is_null())
+                .unwrap_or(false);
             Some(PanelBox {
                 min,
                 max,
                 area,
                 thin,
+                observed,
                 value,
             })
         })
@@ -747,6 +774,12 @@ fn merge_panels(panels: Vec<(f32, serde_json::Value)>) -> Vec<(f32, serde_json::
         'outer: for i in 0..boxes.len() {
             for j in i + 1..boxes.len() {
                 if boxes[i].thin != boxes[j].thin {
+                    continue;
+                }
+                // Observed geometry is never merged into an inferred panel:
+                // the observed page is the producer's evidence and must keep
+                // its own record. Inferred panels may merge with inferred.
+                if boxes[i].observed != boxes[j].observed || boxes[i].observed {
                     continue;
                 }
                 let thin = boxes[i].thin;

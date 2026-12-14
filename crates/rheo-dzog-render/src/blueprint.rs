@@ -81,6 +81,18 @@ pub enum HolonForm {
     /// The visible panel is the leaf; the complex gets one opaque plane per
     /// cell so the same volume is the support boundary.
     Box { min: [f32; 3], max: [f32; 3] },
+    /// One neutral oriented plane patch. The seed's global form; the renderer
+    /// projects it as a thin panel and inserts the same plane into the one
+    /// complex. `sample` is present only when the patch is observed.
+    Panel {
+        center: [f32; 3],
+        normal: [f32; 3],
+        tangent_u: [f32; 3],
+        tangent_v: [f32; 3],
+        half_extent: [f32; 2],
+        /// Observed RGB texel; `None` keeps the patch inferred.
+        sample: Option<[u8; 3]>,
+    },
     /// A field-grown hedge segment: a relaxed 2D contact field over an XZ
     /// footprint, projected as tapered columns and crown clumps. The barrier
     /// is the field boundary, not a box seam.
@@ -400,6 +412,107 @@ impl HolonBlueprint {
                         min,
                         max,
                     )?;
+                }
+                HolonForm::Panel {
+                    center,
+                    normal,
+                    tangent_u,
+                    tangent_v,
+                    half_extent,
+                    sample,
+                } => {
+                    let [hu, hv] = half_extent;
+                    if !(hu.is_finite() && hv.is_finite() && hu > 0.0 && hv > 0.0) {
+                        continue;
+                    }
+                    let extent = |axis: usize| {
+                        tangent_u[axis].abs() * hu + tangent_v[axis].abs() * hv
+                    };
+                    let min = [
+                        center[0] - extent(0),
+                        center[1] - extent(1),
+                        center[2] - extent(2),
+                    ];
+                    let max = [
+                        center[0] + extent(0),
+                        center[1] + extent(1),
+                        center[2] + extent(2),
+                    ];
+                    let leaf = panels.len() as u32;
+                    let mut panel = Panel::new(
+                        min,
+                        max,
+                        PanelKind::Plain,
+                        part.material.albedo,
+                        part.material.albedo,
+                        0.0,
+                    );
+                    part.material.project(&mut panel);
+                    if let Some(rgb) = sample {
+                        panel.sample = Some(crate::room::ObservedSample {
+                            width: 1,
+                            height: 1,
+                            rgba: std::sync::Arc::new(vec![rgb[0], rgb[1], rgb[2], 0]),
+                        });
+                    }
+                    panels.push(panel);
+                    let d = -(normal[0] * center[0]
+                        + normal[1] * center[1]
+                        + normal[2] * center[2]);
+                    let Some(plane) = HolonPlane::new(
+                        normal,
+                        d,
+                        part.distinction[3].clamp(0.0, 1.0),
+                        1.0,
+                    ) else {
+                        continue;
+                    };
+                    // A plane has zero extent on its normal axis. A plain
+                    // floor(ceil-1) range is empty there; keep the centre cell
+                    // so the plane is still a region on the one support.
+                    let span = |low: f32, high: f32, axis: usize| -> (i32, i32) {
+                        let first = (((low - self.min[axis]) / self.support_cell).floor() as i32)
+                            .clamp(0, dims[axis] as i32 - 1);
+                        let last = ((((high - self.min[axis]) / self.support_cell).ceil() as i32)
+                            - 1)
+                            .clamp(0, dims[axis] as i32 - 1);
+                        if last < first {
+                            (first, first)
+                        } else {
+                            (first, last)
+                        }
+                    };
+                    let (x0, x1) = span(min[0], max[0], 0);
+                    let (y0, y1) = span(min[1], max[1], 1);
+                    let (z0, z1) = span(min[2], max[2], 2);
+                    for y in y0..=y1 {
+                        for z in z0..=z1 {
+                            for x in x0..=x1 {
+                                insert_boundary(
+                                    &mut complex,
+                                    dims,
+                                    [x, y, z],
+                                    &[plane],
+                                    RegionStyle::of(part),
+                                    leaf,
+                                )?;
+                            }
+                        }
+                    }
+                    if std::env::var_os("RHEO_PANEL_DEBUG").is_some() {
+                        eprintln!(
+                            "panel debug center {:?} plane {:?} x {}..{} y {}..{} z {}..{} complex {}",
+                            center,
+                            plane.plane,
+                            x0,
+                            x1,
+                            y0,
+                            y1,
+                            z0,
+                            z1,
+                            complex.len()
+                        );
+                    }
                 }
                 HolonForm::ContactHedge {
                     min,
