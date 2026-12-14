@@ -618,12 +618,14 @@ pop.
   slide, so the room clamp no longer pins it. Camera path: **29 rebases /
   232 m / 480 frames**. Rheo 4 s: smooth, no stutter/popping/tearing/geometry
   jump.
-- [ ] **Session actor traversal — still 5 rebases / 40 m.** Added
-  `FieldSupport::extend_min` (grow and carve a fresh corridor at the -Z edge),
-  `carve_corridor`, `nearest_walkable`, actor fixed-step, and a
-  planner-following auto-walk. The actor still stops at ~40 m; the remaining
-  blocker is actor path/collision state, not support extent. Camera true-slide
-  remains 29 rebases / 240 m / Rheo smooth; numeric stream_walk 240 m.
+- [x] **Support construction fixed.** The window bundle had an invalid
+  `evidence/density` section, so `build_support_for_bundle` returned `None`
+  and the actor used scene collision. With valid density: support 7,806 cells,
+  actor path 10-20 waypoints, current/goal walkable true.
+- [ ] **Session actor movement after rebase.** The actor has a support, a
+  valid path and walkable current/goal cells, yet its position stops advancing
+  after one rebase. Debug `step_control_on_support`/fixed-step movement.
+  Camera true-slide 240 m remains; numeric stream_walk 240 m.
 - [ ] **Infinite walk.** Three axes, > 200 m, memory capped, walk planner
   reached; no fall/void; apertures preserved.
 - [ ] **Cut.** 720p, 24 fps, source → free-roam → infinite extension, AV1/AAC,

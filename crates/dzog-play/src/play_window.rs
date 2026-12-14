@@ -1260,8 +1260,29 @@ impl WindowState {
                 (f32::from(self.keys.yaw_right) - f32::from(self.keys.yaw_left)) * 1.2 * dt;
         }
         if std::env::var_os("RHEO_WINDOW_DEBUG").is_some() && self.frame_index % 30 == 0 {
+            let (actor_debug, support_debug) = match (self.actor.as_ref(), self.support.as_ref()) {
+                (Some(actor), Some((support, _))) => (
+                    format!(
+                        "actor {:?} yaw {:.2} current {} goal {} path {} wp {}",
+                        actor.position,
+                        actor.yaw,
+                        support.walkable_at(actor.position[0], actor.position[2]),
+                        support.walkable_at(actor.position[0], actor.position[2] - 0.5),
+                        self.stream_path.len(),
+                        self.stream_waypoint
+                    ),
+                    format!(
+                        "support min_z {:.2} height {} walkable_at_min {}",
+                        support.min_z,
+                        support.height,
+                        support.walkable_at(actor.position[0], support.min_z + 0.5)
+                    ),
+                ),
+                (Some(actor), None) => (format!("actor {:?} no support", actor.position), String::new()),
+                _ => (String::from("no actor"), String::new()),
+            };
             eprintln!(
-                "window debug frame {} camera {:?} yaw {:.3}",
+                "window debug frame {} camera {:?} yaw {:.3} {actor_debug} {support_debug}",
                 self.frame_index, self.scene.camera.position, self.scene.camera.yaw
             );
         }
