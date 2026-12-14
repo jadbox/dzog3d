@@ -246,7 +246,35 @@ impl SeedMesh {
 /// double-sided quad, its material colour is the seed's observed/quantized
 /// reflectance, and its provenance is per triangle. It is a projection of the
 /// seed's global forms, not a hand-authored panel or a splat.
+/// Evaluate the continuous appearance field `albedo(material) + Σ band(x)`.
+pub fn eval_appearance(
+    materials: &[SeedMaterial],
+    bands: &[crate::implicate::SeedAppearanceBand],
+    material: u16,
+    position: [f32; 3],
+) -> [f32; 3] {
+    let mut color = materials
+        .get(material as usize)
+        .map(|m| m.albedo)
+        .unwrap_or([0.5, 0.5, 0.5]);
+    for band in bands.iter().filter(|b| b.material == material) {
+        let delta = band.evaluate(position);
+        for ch in 0..3 {
+            color[ch] = (color[ch] + delta[ch]).clamp(0.0, 1.0);
+        }
+    }
+    color
+}
+
 pub fn mesh_from_forms(forms: &[FormSpec], materials: &[SeedMaterial]) -> SeedMesh {
+    mesh_from_forms_with_bands(forms, materials, &[])
+}
+
+pub fn mesh_from_forms_with_bands(
+    forms: &[FormSpec],
+    materials: &[SeedMaterial],
+    bands: &[crate::implicate::SeedAppearanceBand],
+) -> SeedMesh {
     let unit = |v: [f32; 3]| -> Option<[f32; 3]> {
         let length = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
         if length.is_finite() && length > 1.0e-6 {
@@ -285,10 +313,6 @@ pub fn mesh_from_forms(forms: &[FormSpec], materials: &[SeedMaterial]) -> SeedMe
             corner(1.0, 1.0),
             corner(-1.0, 1.0),
         ];
-        let color = materials
-            .get(form.material as usize)
-            .map(|material| material.albedo)
-            .unwrap_or([0.5, 0.5, 0.5]);
         let inferred = u8::from(!matches!(form.provenance, Origin::Observed));
         let base = mesh.positions.len() as u32;
         // Front side (normal n), then the back side (normal -n); each side
@@ -297,7 +321,8 @@ pub fn mesh_from_forms(forms: &[FormSpec], materials: &[SeedMaterial]) -> SeedMe
             for point in corners {
                 mesh.positions.push(point);
                 mesh.normals.push(normal);
-                mesh.colors.push(color);
+                mesh.colors
+                    .push(eval_appearance(materials, bands, form.material, point));
             }
             let side = base + side;
             for triangle in [[0u32, 1, 2], [0, 2, 3]] {

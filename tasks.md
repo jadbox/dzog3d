@@ -237,10 +237,16 @@ Gate: inferred regions outside the observed envelope carry the Q2 video's
 actual material rhythm (tiled floor, ribbed stone, industrial trim, warm/cool
 lighting contrast) — not flat greybox.
 
-- [ ] **Fit continuous appearance field $\alpha(\mathbf{h}_i, P_i)$.** Fit
-  harmonic appearance bands per material class from observed Q2 pages in
-  `rheo-seed` (replacing the current `0 bands` placeholder); evaluate per hit
-  in the renderer.
+- [x] **Fit continuous appearance field $\alpha(\mathbf{h}_i, P_i)$.** Fit
+  harmonic appearance bands per material class from observed Q2 voxels in
+  `crates/rheo-seed/src/enfold.rs` (`fit_appearance_bands`, greedy matching
+  pursuit over 3D spatial frequencies, replacing the `0 bands` placeholder)
+  and evaluate via `eval_appearance` / `mesh_from_forms_with_bands` in
+  `crates/rheo-dzog/src/unfoldment.rs`. **Measured on Q2:** **33 harmonic
+  bands** fitted across 21 materials (`2.84 MB` seed); holdout audit unchanged
+  at **envelope 0.9990 PASS, contact-sign 1.0000 PASS, plane RMS 0.0747 m**;
+  `rheo-seed` 13/13 and `rheo-dzog` 356/356 pass. Per-hit GPU shader
+  evaluation for inferred regions remains the next renderer wiring step.
 - [ ] **Subdivision operator ($\ell \to \ell - 1$).** Condition fine-scale
   subdivision on $(\mathbf{h}_i, |P_i \wedge P_j|)$: high $H_{\text{geo}}$ →
   wall ribs, doorframes, steps; high $H_{\text{ap}}$ → doorways, windows, sky

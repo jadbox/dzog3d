@@ -776,16 +776,156 @@ pub fn enfold_sections(
         }
     }
 
-    // The appearance field is the material mean plus low-order bands. The
-    // first enfolder leaves the bands empty; M3 fits them from the OBSV pages.
-    let _ = SeedAppearanceBand {
-        material: 0,
-        frequency: [0.0; 3],
-        phase: [0.0; 3],
-        coefficient: [0.0; 3],
-    };
+    // Fit continuous harmonic appearance bands per material class from the
+    // observed voxel residuals `color(x) - albedo(material)` via greedy
+    // matching pursuit over 3D spatial frequencies.
+    fit_appearance_bands(&voxels, &mut seed)?;
     seed.validate()?;
     Ok(seed)
+}
+
+/// Fit up to 3 spatial harmonic bands per material class from observed voxels.
+///
+/// Each band models `coefficient * cos(2π frequency·x + phase)` against the
+/// residual `observed_rgb - material_albedo`, capturing tile pitch, wall
+/// ribbing, and chromatic rhythm without per-panel flat colours or templates.
+fn fit_appearance_bands(
+    voxels: &BTreeMap<[i32; 3], VoxelAccum>,
+    seed: &mut ImplicateSeed,
+) -> Result<(), String> {
+    const MAX_BANDS_PER_MATERIAL: usize = 3;
+    const MIN_SAMPLES: usize = 16;
+    const MIN_AMPLITUDE: f32 = 0.015;
+    const MAX_COEFFICIENT: f32 = 0.5;
+
+    if seed.materials.is_empty() || voxels.is_empty() {
+        return Ok(());
+    }
+
+    // Group observed (position, residual_rgb) by nearest quantized material.
+    let mut by_material: Vec<Vec<([f32; 3], [f32; 3])>> = vec![Vec::new(); seed.materials.len()];
+    for voxel in voxels.values() {
+        if voxel.count == 0 {
+            continue;
+        }
+        let inv = 1.0 / voxel.count as f64;
+        let pos = [
+            (voxel.sum[0] * inv) as f32,
+            (voxel.sum[1] * inv) as f32,
+            (voxel.sum[2] * inv) as f32,
+        ];
+        let rgb = [
+            (voxel.color[0] * inv) as f32,
+            (voxel.color[1] * inv) as f32,
+            (voxel.color[2] * inv) as f32,
+        ];
+        // Assign to nearest material albedo.
+        let mut best_mat = 0usize;
+        let mut best_dist = f32::INFINITY;
+        for (idx, mat) in seed.materials.iter().enumerate() {
+            let d = (mat.albedo[0] - rgb[0]).powi(2)
+                + (mat.albedo[1] - rgb[1]).powi(2)
+                + (mat.albedo[2] - rgb[2]).powi(2);
+            if d < best_dist {
+                best_dist = d;
+                best_mat = idx;
+            }
+        }
+        let albedo = seed.materials[best_mat].albedo;
+        by_material[best_mat].push((
+            pos,
+            [rgb[0] - albedo[0], rgb[1] - albedo[1], rgb[2] - albedo[2]],
+        ));
+    }
+
+    // Candidate 3D spatial frequencies (cycles/m): axis-aligned macro/meso/micro
+    // plus planar diagonals.
+    let candidates: &[[f32; 3]] = &[
+        [0.25, 0.0, 0.0],
+        [0.0, 0.25, 0.0],
+        [0.0, 0.0, 0.25],
+        [0.5, 0.0, 0.0],
+        [0.0, 0.5, 0.0],
+        [0.0, 0.0, 0.5],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [2.0, 0.0, 0.0],
+        [0.0, 2.0, 0.0],
+        [0.0, 0.0, 2.0],
+        [0.5, 0.0, 0.5],
+        [0.5, 0.0, -0.5],
+        [1.0, 0.0, 1.0],
+        [1.0, 0.0, -1.0],
+    ];
+
+    for (mat_idx, samples) in by_material.iter_mut().enumerate() {
+        if samples.len() < MIN_SAMPLES {
+            continue;
+        }
+        let inv_n = 2.0 / samples.len() as f64;
+        let mut used = vec![false; candidates.len()];
+
+        for _ in 0..MAX_BANDS_PER_MATERIAL {
+            let mut best: Option<(usize, f64, [f32; 3], [f32; 3])> = None;
+            for (cand_idx, &freq) in candidates.iter().enumerate() {
+                if used[cand_idx] {
+                    continue;
+                }
+                let mut cos_sum = [0.0f64; 3];
+                let mut sin_sum = [0.0f64; 3];
+                for &(pos, res) in samples.iter() {
+                    let theta = std::f64::consts::TAU
+                        * (freq[0] as f64 * pos[0] as f64
+                            + freq[1] as f64 * pos[1] as f64
+                            + freq[2] as f64 * pos[2] as f64);
+                    let (s, c) = theta.sin_cos();
+                    for ch in 0..3 {
+                        cos_sum[ch] += res[ch] as f64 * c;
+                        sin_sum[ch] += res[ch] as f64 * s;
+                    }
+                }
+                let mut coeff = [0.0f32; 3];
+                let mut phase = [0.0f32; 3];
+                let mut energy = 0.0f64;
+                for ch in 0..3 {
+                    let a = cos_sum[ch] * inv_n;
+                    let b = sin_sum[ch] * inv_n;
+                    let amp = a.hypot(b).min(MAX_COEFFICIENT as f64);
+                    coeff[ch] = amp as f32;
+                    phase[ch] = (-b).atan2(a) as f32;
+                    energy += amp * amp;
+                }
+                let max_amp = coeff[0].max(coeff[1]).max(coeff[2]);
+                if max_amp < MIN_AMPLITUDE {
+                    continue;
+                }
+                if best.is_none_or(|(_, e, _, _)| energy > e) {
+                    best = Some((cand_idx, energy, coeff, phase));
+                }
+            }
+
+            let Some((cand_idx, _, coeff, phase)) = best else {
+                break;
+            };
+            used[cand_idx] = true;
+            let band = SeedAppearanceBand {
+                material: mat_idx as u16,
+                frequency: candidates[cand_idx],
+                phase,
+                coefficient: coeff,
+            };
+            // Subtract fitted band from residuals before selecting the next.
+            for (pos, res) in samples.iter_mut() {
+                let delta = band.evaluate(*pos);
+                for ch in 0..3 {
+                    res[ch] -= delta[ch];
+                }
+            }
+            seed.push_appearance(band)?;
+        }
+    }
+    Ok(())
 }
 
 /// Pool the moments of the occupied voxels around a cell. The plane normal
