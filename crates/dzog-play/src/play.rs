@@ -3256,6 +3256,11 @@ pub(crate) fn project_field_observed(
                 }
                 let x0 = u.floor() as usize;
                 let y0 = v.floor() as usize;
+                // Alpha 0 is the observer/actor mask: skip this view so an
+                // unoccluded view supplies real world tiles instead of smear.
+                if view.rgba[(y0 * view.width + x0) * 4 + 3] < 128 {
+                    continue;
+                }
                 let fx = u - x0 as f32;
                 let fy = v - y0 as f32;
                 for channel in 0..3 {
@@ -3511,6 +3516,9 @@ pub(crate) fn project_field_observed(
                 let v = (v - 0.5).clamp(0.0, view.height as f32 - 1.001);
                 let x0 = u.floor() as usize;
                 let y0 = v.floor() as usize;
+                if view.rgba[(y0 * view.width + x0) * 4 + 3] < 128 {
+                    continue;
+                }
                 let fx = u - x0 as f32;
                 let fy = v - y0 as f32;
                 let weight = 1.0 / ((0.02 + err * err * 4.0) * (0.25 + frame.distance));

@@ -216,8 +216,8 @@ fn crosshair_mask(
     let Some((_, bx, by)) = best else {
         return mask;
     };
-    for y in by.saturating_sub(3)..=(by + 3).min(height - 1) {
-        for x in bx.saturating_sub(3)..=(bx + 3).min(width - 1) {
+    for y in by.saturating_sub(6)..=(by + 6).min(height - 1) {
+        for x in bx.saturating_sub(6)..=(bx + 6).min(width - 1) {
             mask[y * width + x] = true;
         }
     }
