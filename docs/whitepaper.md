@@ -5263,6 +5263,20 @@ not give the water a body. Combined with the panel-transmission negative, the
 next water law is a dedicated water section/level, not a painted panel and not
 a sphere. Until then the lake is a labelled background, not a solved boundary.
 
+**Lake boundary solved through the panel medium (2026-12-14).** The
+panel-transmission negative is resolved: a transmissive material carries **no
+observed page sample**, so its panel projects to a synthetic slot;
+`apply_synthetic` marks the observed triangles glass and `watery` (pattern 5)
+applies the water boundary normal, and the `observed_glass` secondary refracts
+through the medium. The lake has a sand bed receiver 1.96 m below the surface.
+The ripples are two crossed sinusoids (primary plus a 0.6-gain, 0.8-frequency
+cross axis) at **0.25 m / 4.0 rad/m** and sun gain **0.8**; the chart peak is
+**6.11**, mean **2.00**. The grazing still reads as a caustic to the image
+reviewer ("stylized white/gold streaks on the water surface"); the top-down
+crossed fringes still read as solid ribbons, not a caustic web. The 64x64 chart
+smooths the focus singularities, so the top-down web remains the art gate.
+`out/1150_lake_boundary.mp4`, `out/1151_lake_caustic.mp4`.
+
 **Observed mesh twitch is a surface pop, not the camera (2026-12-13).** A
 96-frame field move measured frame differences mean **4.38**, max **17.05** at
 frames 6/26/46/63/84. The period matches the **0.14 m** observed surface voxel;
