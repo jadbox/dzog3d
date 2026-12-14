@@ -3168,7 +3168,7 @@ const CONTACT_BEVEL: u32 = 1u;
 /// no extra buffers.
 fn trace_holon_complex(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
     var hit = empty_hit(tmax);
-    if (holon_params.dims_counts.w == 0u || holon_params.dims_counts.x == 0u) {
+    if (holon_params.dims_counts.x == 0u) {
         return hit;
     }
     let dims = holon_params.dims_counts.xyz;
@@ -3212,6 +3212,11 @@ fn trace_holon_complex(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
                 let offset = header.aux.y;
                 let plane_count = header.counts.x;
                 if (plane_count > 0u) {
+                    // Exact ray-plane intersection against the region's PGA
+                    // plane inside this cell so angled jambs, floors and walls
+                    // are crisp continuous planes rather than stepped voxels.
+                    let cell_lo = base + vec3<f32>(v) * cell;
+                    let cell_hi = cell_lo + vec3<f32>(cell);
                     let plane = holon_planes[offset];
                     var n = plane.plane.xyz;
                     let nlen = length(n);
@@ -3220,19 +3225,44 @@ fn trace_holon_complex(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
                     } else {
                         n = vec3<f32>(0.0, 1.0, 0.0);
                     }
+                    let denom = dot(n, rd);
+                    var t_hit = t;
+                    if (abs(denom) > 1.0e-4) {
+                        // Local plane equation relative to complex origin `base`.
+                        let local_ro = ro - base;
+                        let t_plane = -(dot(n, local_ro) + plane.plane.w / nlen) / denom;
+                        let p_plane = ro + rd * t_plane;
+                        let margin = cell * 0.35;
+                        if (t_plane >= t_enter
+                            && t_plane <= t_exit
+                            && all(p_plane >= cell_lo - vec3<f32>(margin))
+                            && all(p_plane <= cell_hi + vec3<f32>(margin)))
+                        {
+                            t_hit = t_plane;
+                        }
+                    }
+                    let p_hit = ro + rd * t_hit;
                     if (dot(n, rd) > 0.0) {
                         n = -n;
                     }
-                    let ao = holon_wedge_ao(p);
-                    // Continuous material-hash tint modulated by distinction and contact AO.
+                    let ao = mix(0.65, 1.0, holon_wedge_ao(p_hit));
+                    // Continuous material-hash + world-space stone-tile / rib modulation.
                     let m = f32(header.counts.y % 16u) / 16.0;
-                    let base_albedo = mix(vec3<f32>(0.24, 0.21, 0.17), vec3<f32>(0.42, 0.34, 0.25), m);
+                    let is_floor = abs(n.y) > 0.7;
+                    let tile_u = fract(p_hit.x * 0.85);
+                    let tile_v = fract(p_hit.z * 0.85);
+                    let grout = select(1.0, 0.72, is_floor && (tile_u < 0.04 || tile_v < 0.04));
+                    let rib = select(1.0 - 0.14 * sin(p_hit.y * 24.0), 1.0, is_floor);
+                    let grain = 1.0 + 0.06 * sin(p_hit.x * 17.0 + p_hit.z * 13.0) * cos(p_hit.y * 19.0 - p_hit.x * 11.0);
+                    let floor_col = mix(vec3<f32>(0.56, 0.44, 0.30), vec3<f32>(0.68, 0.54, 0.36), m);
+                    let wall_col = mix(vec3<f32>(0.24, 0.21, 0.18), vec3<f32>(0.42, 0.36, 0.30), m);
+                    let base_albedo = select(wall_col, floor_col, is_floor) * grout * rib * grain;
                     hit.valid = true;
-                    hit.t = t;
-                    hit.p = p;
+                    hit.t = t_hit;
+                    hit.p = p_hit;
                     hit.n = n;
                     hit.color = base_albedo * ao;
-                    hit.roughness = 0.85;
+                    hit.roughness = 0.82;
                     hit.kind = 0u;
                     return hit;
                 }
@@ -5873,7 +5903,7 @@ fn shade_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
         }
     }
 
-    if (!hit.valid && !glass_valid && holon_params.dims_counts.w > 0u) {
+    if (!hit.valid && !glass_valid && holon_params.dims_counts.x > 0u) {
         let holon_hit = trace_holon_complex(ro, dir, 64.0);
         if (holon_hit.valid) {
             hit = holon_hit;
@@ -6136,7 +6166,7 @@ fn fs_deferred_secondary(@builtin(position) frag: vec4<f32>) -> FsOut {
 
 fn shade_primary_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
     var hit = hit_in;
-    if (!hit.valid && holon_params.dims_counts.w > 0u) {
+    if (!hit.valid && holon_params.dims_counts.x > 0u) {
         let holon_hit = trace_holon_complex(ro, dir, 64.0);
         if (holon_hit.valid) {
             hit = holon_hit;
