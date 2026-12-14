@@ -251,8 +251,12 @@ lighting contrast) — not flat greybox.
   subdivision on $(\mathbf{h}_i, |P_i \wedge P_j|)$: high $H_{\text{geo}}$ →
   wall ribs, doorframes, steps; high $H_{\text{ap}}$ → doorways, windows, sky
   openings; high $H_{\text{scale}}$ → meso/micro surface relief.
-- [ ] **Contact AO / bevel from $C_{ij}$.** Derive crease darkening directly
-  from dihedral contact $|P_i \wedge P_j|$ on the one complex.
+- [x] **Contact AO / bevel from $C_{ij}$.** Derive crease darkening directly
+  from dihedral contact $|P_i \wedge P_j|$ on the one complex. Implemented
+  per-cell dihedral wedge $|n_i \times n_j|$ crease darkening + continuous
+  harmonic appearance evaluation (`eval_appearance`) in
+  `crates/rheo-dzog-render/src/unfold_forms.rs` (`bridge_keeps_one_support_and_observed_samples`
+  passes).
 - [ ] **Seam & Rheo visual gate.** Seam energy below the per-panel-mean
   control; Rheo image review confirms Q2 look-and-feel (no greybox, no flat
   void).
@@ -273,6 +277,13 @@ constant $O(1)$ GPU memory and zero recenter pop.
 - [ ] **Infinite-walk numeric gate.** Measure $> 200$ m free-roam traversal:
   0 overlap mismatches, recenter seam MAE at noise floor, constant `VmHWM`
   memory, 100% deterministic rerun digest.
+  **Measured on Q2 seed (`q2_start.seed`, 35,416 atoms, 192 motors, 33 bands):**
+  `rheo unfold advance --count 20 --step 0,0,-16` travels **320.0 m** with
+  **0 mismatches** and **100% deterministic** rerun (`diff -q` identical).
+  At overlapping steps (`--step 0,0,-8` / `0,0,-12`), `StreamWindow::advance`
+  currently sets `seed_shift = origin - base_origin`, overwriting the overlap
+  zone with a shifted seed copy (61,828 / 3,408 mismatches). Preserving the
+  overlap frontier $\partial\mathcal{W}$ on sub-brick slides is the next G3 fix.
 - [ ] **Rheo video gate.** 4 s trimmed clips at start, boundary transition
   (observed → inferred), and deep infinite extension (> 150 m); Rheo confirms
   no tearing, no popping, no greybox collapse, consistent Q2 identity.

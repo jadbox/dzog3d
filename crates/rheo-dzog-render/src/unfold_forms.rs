@@ -27,12 +27,32 @@ pub fn forms_blueprint(
         min[2] + brick.support.dims[2] as f32 * cell,
     ];
     let mut blueprint = HolonBlueprint::new(min, max, cell)?;
-    let contacts = brick.complex.contacts().len();
-    // A contact-density edge term: the room's inferred surfaces are darker
-    // where they meet the observed facade. Observed patches keep their own
-    // page and are never dimmed by an inferred contact.
-    let contact_ao = (1.0 - (contacts as f32 / brick.forms.len().max(1) as f32) * 0.08)
-        .clamp(0.55, 1.0);
+    // Per-cell dihedral contact crease strength from |P_i ∧ P_j| (|n_i × n_j|).
+    let mut crease_by_cell: std::collections::HashMap<[i32; 3], f32> =
+        std::collections::HashMap::new();
+    for contact in brick.complex.contacts() {
+        let (Some(ra), Some(rb)) = (brick.complex.get(contact.a), brick.complex.get(contact.b))
+        else {
+            continue;
+        };
+        let (Some(pa), Some(pb)) = (ra.planes().first(), rb.planes().first()) else {
+            continue;
+        };
+        let na = pa.normal();
+        let nb = pb.normal();
+        let cx = na[1] * nb[2] - na[2] * nb[1];
+        let cy = na[2] * nb[0] - na[0] * nb[2];
+        let cz = na[0] * nb[1] - na[1] * nb[0];
+        let wedge = (cx * cx + cy * cy + cz * cz).sqrt().clamp(0.0, 1.0);
+        if wedge > 0.15 {
+            let ea = crease_by_cell.entry(contact.a).or_insert(0.0);
+            *ea = ea.max(wedge);
+            let eb = crease_by_cell.entry(contact.b).or_insert(0.0);
+            *eb = eb.max(wedge);
+        }
+    }
+    let fallback_ao = (1.0 - (brick.complex.contacts().len() as f32 / brick.forms.len().max(1) as f32) * 0.08)
+        .clamp(0.65, 1.0);
     for form in &brick.forms {
         let source = seed
             .materials
@@ -45,17 +65,38 @@ pub fn forms_blueprint(
                 weight: 1.0,
             });
         let observed = matches!(form.provenance, Origin::Observed);
+        let base_color = if observed {
+            source.albedo
+        } else {
+            rheo_dzog::unfoldment::eval_appearance(
+                &seed.materials,
+                &seed.appearance,
+                form.material,
+                form.center,
+            )
+        };
         let sample = observed.then_some([
-            (source.albedo[0].clamp(0.0, 1.0) * 255.0).round() as u8,
-            (source.albedo[1].clamp(0.0, 1.0) * 255.0).round() as u8,
-            (source.albedo[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+            (base_color[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+            (base_color[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+            (base_color[2].clamp(0.0, 1.0) * 255.0).round() as u8,
         ]);
+        let cell_key = [
+            ((form.center[0] - min[0]) / cell).floor() as i32,
+            ((form.center[1] - min[1]) / cell).floor() as i32,
+            ((form.center[2] - min[2]) / cell).floor() as i32,
+        ];
+        let local_crease = crease_by_cell.get(&cell_key).copied().unwrap_or(0.0);
+        let contact_ao = if local_crease > 0.0 {
+            (1.0 - 0.35 * local_crease).clamp(0.55, 1.0)
+        } else {
+            fallback_ao
+        };
         let shade = if observed { 1.0 } else { contact_ao };
         let mut material = BlueprintMaterial {
             albedo: [
-                source.albedo[0] * shade,
-                source.albedo[1] * shade,
-                source.albedo[2] * shade,
+                base_color[0] * shade,
+                base_color[1] * shade,
+                base_color[2] * shade,
             ],
             roughness: source.roughness,
             ..BlueprintMaterial::default()
