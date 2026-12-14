@@ -5313,10 +5313,13 @@ minutes at 18 GB RSS. The product `RoomRenderer::new_sparse` builds the same
 fixture in **368 ms** and renders a **1280x720 first frame in 381.8 ms** with
 the 128x128 chart / 0.8 gain / 0.25 m Jacobian (`out/1152_q2_shore.png`; the
 old 66.5 ms was the 64 chart). The water is still an **opaque blue plane**; the
-caustic chart exists on the bed but is hidden. Wiring the level water's
-synthetic medium (pattern 5 plus a 2 cm thin sheet) hung >300 s at 720p and
-640x360, so it was reverted. A safe single-plane glass law is the blocker, not
-the chart.
+caustic chart exists on the bed but is hidden. A safe single-plane branch was
+attempted in `observed_glass`: refract directly to the receiver, guard the
+receiver against water recursion, and mark the level water as a 2 cm thin
+sheet. It still hung >180 s at 720p and was reverted. The opaque fixture
+measures **first 405.7 ms / steady 1.1 ms** with a forced 0.05 rad camera
+(12-triangle fixture, no transparency). The next design is a two-face water
+volume or a separate transparent pass, not another single-plane branch.
 
 **Remove the image insert; source + inferred cut (2026-12-13).** The 1136 A/B
 image card at 2 s and the 12 s moving observed-field segment were the artifact

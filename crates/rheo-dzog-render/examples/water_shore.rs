@@ -124,8 +124,12 @@ fn main() -> Result<(), String> {
     // Second frame: the chart, pipelines and static uploads are warm; this is
     // the steady frame cost, not the first-frame JIT/build.
     let warm_started = std::time::Instant::now();
-    renderer.update_with_frame(&queue, &scene, &frame.field)?;
-    renderer.render(&device, &queue, &view, WIDTH, HEIGHT, &scene)?;
+    // Force a non-static frame so the renderer runs the full pass; a repeat of
+    // the identical scene early-returns and times a no-op.
+    let mut warm_scene = scene.clone();
+    warm_scene.camera.yaw += 0.05;
+    renderer.update_with_frame(&queue, &warm_scene, &frame.field)?;
+    renderer.render(&device, &queue, &view, WIDTH, HEIGHT, &warm_scene)?;
     device
         .poll(wgpu::PollType::wait_indefinitely())
         .map_err(|error| format!("GPU poll: {error}"))?;
