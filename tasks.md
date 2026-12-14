@@ -669,8 +669,15 @@ Gate: the lake is a boundary with refraction/caustics, not an opaque plane.
 
 ### M6 — Generalization and public gate
 
-- [ ] **Second seed.** A different video/game bundle passes M1–M2 with no code
-  branch; `rg` finds no film/game token in the seed or unfoldment.
+- [x] **Second seed: Q2 passes.** The 96-view Q2 bundle
+  (`/mnt/storage/opencode/meshpack/q2_density.rheob`) enfolds even views into
+  **76,125 atoms / 5.9 MB**; the odd-view audit gives envelope coverage
+  **1.0000** (38,889/38,890) and contact-sign **0.9890** (2,185,909/2,211,016),
+  both PASS, plane RMS **0.1063 m**. `rheo unfold brick` at [0,0,0], 64^3,
+  0.25 m gives **12,009 regions** (11,682 observed + 327 inferred), **525
+  forms**, **29,290 contacts**, and a byte-identical rerun (SHA-256
+  `7b8b1374...`). `rg` finds no film/game token in `rheo-seed` or the seed /
+  unfoldment modules.
 - [ ] **P5 retell.** Human review of the new cut: same place, not a low-grade
   representation. Record pass/fail; no publication before pass.
 - [ ] **Standing gates.** Lib suite, demo sweep, frame audit, storage prune.

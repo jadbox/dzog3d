@@ -606,6 +606,13 @@ raw gap is disocclusion, not a seed miss: those cells are seen only by the
 holdout. The even-view seed is **1.9 MB**; the full 16-view seed is **5.90 MB**
 at 0.25 m against the 6 MB gate.
 
+**Generalization (measured).** The same law runs on the 96-view Q2 game bundle
+with no code change: even views give **76,125 atoms / 5.9 MB**; the odd-view
+audit gives envelope coverage **1.0000** and contact-sign **0.9890**; a 64^3
+brick at 0.25 m unfolds **12,009 regions / 525 forms / 29,290 contacts** and
+reruns byte-identically. No film/game token appears in the seed or unfoldment
+code.
+
 **Infinity.** The GPU pack is a 48 m window ($192\times0.25$ m), not the world.
 A macro brick is $64\Delta = 16$ m; the resident window is the centre brick plus
 one halo. When the player crosses half a brick, the trailing slab is evicted and
