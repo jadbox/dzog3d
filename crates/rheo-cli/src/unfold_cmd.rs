@@ -9,8 +9,8 @@ use rheo_dzog::frame::{CameraPose, FrameVersor};
 use rheo_dzog::implicate::{ImplicateSeed, SeedMaterial};
 use rheo_dzog::unfoldment::FormSpec;
 use rheo_dzog::unfoldment::{
-    BrickKey, StreamWindow, SurfaceOptions, UnfoldOptions, mesh_from_complex, overlap_mismatch,
-    stitch_windows, surface_from_complex, unfold_brick,
+    BrickKey, StreamWindow, SurfaceOptions, UnfoldOptions, mesh_from_complex, mesh_from_forms,
+    overlap_mismatch, stitch_windows, surface_from_complex, unfold_brick,
 };
 use rheo_seed::bake_world_pages;
 use rheo_seed::evidence::{parse_dnsv, parse_obsv};
@@ -18,7 +18,12 @@ use rheo_seed::evidence::{parse_dnsv, parse_obsv};
 pub fn run(args: &[String]) -> Result<(), String> {
     match args {
         [verb, seed, x, y, z, rest @ ..] if verb == "brick" => brick(seed, x, y, z, rest),
-        [verb, seed, x, y, z, out, rest @ ..] if verb == "mesh" => mesh(seed, x, y, z, out, rest),
+        [verb, seed, x, y, z, out, rest @ ..] if verb == "mesh" => {
+            mesh_run(seed, x, y, z, out, false, rest)
+        }
+        [verb, seed, x, y, z, out, rest @ ..] if verb == "forms" => {
+            mesh_run(seed, x, y, z, out, true, rest)
+        }
         [verb, seed, x, y, z, scene_path, holn, rest @ ..] if verb == "scene" => {
             scene(seed, x, y, z, scene_path, holn, rest)
         }
@@ -27,7 +32,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         }
         [verb, seed, prefix, rest @ ..] if verb == "advance" => advance(seed, prefix, rest),
         [verb, base, control] if verb == "compare" => compare(base, control),
-        _ => Err("usage: rheo unfold <brick|mesh|scene|stitch|advance|compare> ... (see tasks.md)".into()),
+        _ => Err("usage: rheo unfold <brick|mesh|forms|scene|stitch|advance|compare> ... (see tasks.md)".into()),
     }
 }
 
@@ -173,7 +178,15 @@ fn brick(seed: &str, x: &str, y: &str, z: &str, rest: &[String]) -> Result<(), S
     Ok(())
 }
 
-fn mesh(seed: &str, x: &str, y: &str, z: &str, out: &str, rest: &[String]) -> Result<(), String> {
+fn mesh_run(
+    seed: &str,
+    x: &str,
+    y: &str,
+    z: &str,
+    out: &str,
+    from_forms: bool,
+    rest: &[String],
+) -> Result<(), String> {
     let mut options = UnfoldOptions::default();
     let mut index = 0;
     while index < rest.len() {
@@ -199,7 +212,11 @@ fn mesh(seed: &str, x: &str, y: &str, z: &str, out: &str, rest: &[String]) -> Re
     let seed = ImplicateSeed::decode(&bytes)?;
     let key = BrickKey::new(parse(x, "x")?, parse(y, "y")?, parse(z, "z")?);
     let brick = unfold_brick(&seed, key, options)?;
-    let mesh = mesh_from_complex(&brick.complex, &seed.materials);
+    let mesh = if from_forms {
+        mesh_from_forms(&brick.forms, &seed.materials)
+    } else {
+        mesh_from_complex(&brick.complex, &seed.materials)
+    };
     let inferred = mesh.inferred.iter().filter(|flag| **flag != 0).count();
     std::fs::write(out, mesh.to_dmesh4()).map_err(|error| error.to_string())?;
     println!(

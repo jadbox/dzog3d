@@ -230,6 +230,82 @@ impl SeedMesh {
     }
 }
 
+/// Project the seed's oriented plane patches to the same `DMESH4` carrier as
+/// the surface-nets mesh. This is the M2 form bridge: one patch becomes a
+/// double-sided quad, its material colour is the seed's observed/quantized
+/// reflectance, and its provenance is per triangle. It is a projection of the
+/// seed's global forms, not a hand-authored panel or a splat.
+pub fn mesh_from_forms(forms: &[FormSpec], materials: &[SeedMaterial]) -> SeedMesh {
+    let unit = |v: [f32; 3]| -> Option<[f32; 3]> {
+        let length = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        if length.is_finite() && length > 1.0e-6 {
+            Some([v[0] / length, v[1] / length, v[2] / length])
+        } else {
+            None
+        }
+    };
+    let mut mesh = SeedMesh::default();
+    for form in forms {
+        let (Some(normal), Some(u), Some(v)) = (
+            unit(form.normal),
+            unit(form.tangent_u),
+            unit(form.tangent_v),
+        ) else {
+            continue;
+        };
+        let [hu, hv] = form.half_extent;
+        if !(hu.is_finite() && hv.is_finite() && hu > 0.0 && hv > 0.0)
+            || !form.center.iter().all(|value| value.is_finite())
+        {
+            continue;
+        }
+        let du = [u[0] * hu, u[1] * hu, u[2] * hu];
+        let dv = [v[0] * hv, v[1] * hv, v[2] * hv];
+        let corner = |su: f32, sv: f32| -> [f32; 3] {
+            [
+                form.center[0] + du[0] * su + dv[0] * sv,
+                form.center[1] + du[1] * su + dv[1] * sv,
+                form.center[2] + du[2] * su + dv[2] * sv,
+            ]
+        };
+        let corners = [
+            corner(-1.0, -1.0),
+            corner(1.0, -1.0),
+            corner(1.0, 1.0),
+            corner(-1.0, 1.0),
+        ];
+        let color = materials
+            .get(form.material as usize)
+            .map(|material| material.albedo)
+            .unwrap_or([0.5, 0.5, 0.5]);
+        let inferred = u8::from(!matches!(form.provenance, Origin::Observed));
+        let base = mesh.positions.len() as u32;
+        // Front side (normal n), then the back side (normal -n); each side
+        // keeps its own winding so the carrier is visible from both.
+        for (side, normal) in [(0u32, normal), (4u32, [-normal[0], -normal[1], -normal[2]])] {
+            for point in corners {
+                mesh.positions.push(point);
+                mesh.normals.push(normal);
+                mesh.colors.push(color);
+            }
+            let side = base + side;
+            for triangle in [[0u32, 1, 2], [0, 2, 3]] {
+                mesh.indices.push([
+                    side + triangle[0],
+                    side + triangle[1],
+                    side + triangle[2],
+                ]);
+                mesh.inferred.push(inferred);
+            }
+        }
+        // Reverse the back winding so the two sides face outward.
+        let back = mesh.indices.len() - 2;
+        mesh.indices[back] = [base + 4, base + 6, base + 5];
+        mesh.indices[back + 1] = [base + 4, base + 7, base + 6];
+    }
+    mesh
+}
+
 /// Extract the boundary surface of the complex with surface nets. Every cell
 /// that touches a cell of the opposite occupancy gets a vertex at the average
 /// of its boundary midpoints; every occupancy-changing edge emits the dual
@@ -2212,6 +2288,30 @@ mod tests {
         assert!((window.travelled() - 4.0).abs() < 1.0e-6);
         let (_overlap, mismatch) = overlap_mismatch(&first, &second);
         assert_eq!(mismatch, 0);
+    }
+
+    #[test]
+    fn forms_mesh_is_double_sided_and_deterministic() {
+        let seed = test_seed();
+        let form = FormSpec {
+            center: [1.0, 1.0, 1.0],
+            normal: [0.0, 1.0, 0.0],
+            tangent_u: [1.0, 0.0, 0.0],
+            tangent_v: [0.0, 0.0, 1.0],
+            half_extent: [1.0, 0.5],
+            material: 0,
+            provenance: Origin::Observed,
+            regions: 1,
+        };
+        let mesh = mesh_from_forms(&[form], &seed.materials);
+        assert_eq!(mesh.positions.len(), 8, "two sides of one quad");
+        assert_eq!(mesh.indices.len(), 4, "two triangles per side");
+        assert!(mesh.positions.iter().flatten().all(|value| value.is_finite()));
+        assert_eq!(mesh.inferred, vec![0, 0, 0, 0]);
+        let bytes = mesh.to_dmesh4();
+        assert_eq!(&bytes[0..6], b"DMESH4");
+        assert_eq!(mesh_from_forms(&[form], &seed.materials).to_dmesh4(), bytes);
+        assert!(mesh_from_forms(&[], &seed.materials).indices.is_empty());
     }
 
     #[test]

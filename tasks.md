@@ -486,11 +486,16 @@ connected, and agrees with the observed envelope and with its neighbours.
   (2,153 observed + 7 inferred), **1,715 forms**, 5,280 contacts.
 - [x] **CLI.** `rheo unfold brick <seed> x y z [--dims] [--cell] [--breadth]
   [--min-scale] [--json] [--out]`.
-- [ ] **Renderer bridge.** `crates/rheo-dzog-render/src/unfold_forms.rs`:
-  `FormSpec -> HolonForm` or a mesh, one blueprint, one support, one
-  projection. This is the next renderer step; the 1,715-form brick exceeds the
-  1,024 panel cap, so the bridge must batch/merge quads, not emit one panel per
-  form.
+- [ ] **Renderer bridge (HolonForm/contact side).** The DMESH4 mesh carrier is
+  landed; `FormSpec -> HolonForm` with one blueprint, one support and one
+  projection remains. The 1,715-form brick exceeds the 1,024 panel cap, so the
+  Holon side must merge by contact, not emit one panel per form.
+- [x] **Forms mesh carrier (DMESH4).** `mesh_from_forms` + `rheo unfold forms`:
+  **103 global forms -> 824 vertices / 412 triangles** (156 observed, 256
+  inferred), material colour and per-triangle provenance; deterministic test;
+  **355 rheo-dzog tests**. The raw seed view is a **negative**: Rheo reads
+  floating shards/points, no floor/wall/ceiling contact, and the observed page
+  floating. It is a carrier proof, not a room.
 - [ ] **Walk at 0.5 m support.** Finding: the same 3-court seed-driven bundle
   walks **85.5 m** at 0.25 m support but only **1.0 m** at 0.5 m support
   (walkable 1,723, apertures 1). The 0.5 m support projection is too coarse for
@@ -512,13 +517,14 @@ connected, and agrees with the observed envelope and with its neighbours.
   rectangles. 981 brick [0,0,-1] at 0.25 m: **2,484 regions → 40 forms**
   (vs 1,715 per-cell forms). Explicit `--origin` centers the window on evidence
   instead of the grid corner.
-- [ ] **Scene bridge — negative so far.** `rheo unfold scene` writes the
-  complex pack + axis-aligned panel scene. The 24 m window (28,000 regions,
-  1,024-panel cap) renders as a curtain of narrow vertical slats, not a room:
-  global planes capture siding/batten strips but not the floor/ceiling
-  relations, and the seed frame is not yet registered to the fitted scene.
-  The next law is **frame registration + global scene completion** (floor,
-  wall, ceiling planes as one contact relation), not more per-plane panels.
+- [ ] **Scene bridge — negative confirmed by the raw forms.** The 103-form
+  DMESH4 loads 412 triangles/127 nodes, but the seed view is floating global
+  plane shards/points with no floor/wall/ceiling contact and the observed page
+  floating (Rheo; `out/1158` removed). The 24 m `unfold scene` matches: slats,
+  not a room. The next law is **frame registration + global scene completion**
+  (floor, wall, ceiling planes as one contact relation), not more per-plane
+  panels or quads. The pavilion template is a diagnostic, not the free-roam
+  path.
 - [x] **Camera basis fix.** `up = cross(right, forward)` was **−y** in the
   enfolder and registration, so every backprojected p-set was vertically
   mirrored. Fixed to `up = cross(forward, right)` in `rheo-seed` and `frame.rs`.

@@ -597,6 +597,17 @@ $H_a$. The output is one `HolonComplex` plus neutral `FormSpec`s; the renderer
 maps them to `HolonForm` and the one blueprint. The observer does not branch on
 producer type — only on geometry, appearance relation and provenance.
 
+**Forms carrier and the scene-completion constraint (2026-12-14).** The seed's
+global `FormSpec`s now project to the `DMESH4` carrier: **103 forms -> 824
+vertices / 412 triangles** (156 observed, 256 inferred), material colour and
+per-triangle provenance, with **355 rheo-dzog tests**. The raw projection is a
+**negative**: floating plane shards and points, no floor/wall/ceiling contact,
+and the observed page floats. The carrier is not the world. **Frame
+registration + global floor/wall/ceiling completion as one contact relation**
+must precede the room; the pavilion template and the Q2 panel scene are
+diagnostics, not the free-roam projection. Water is the `H_a`/`H_m` relation
+of the seed, not a hand-authored pattern-5 panel.
+
 **Holdout gate (measured).** On the 16-view film bundle, even views enfold (8)
 and odd views audit (8): raw held-out cell coverage **0.8996**
 (24,390/27,112); coverage restricted to the held-out cells inside the seed
