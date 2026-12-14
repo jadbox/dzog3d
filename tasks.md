@@ -654,18 +654,25 @@ pop.
 Gate: the lake is a boundary with refraction/caustics, not an opaque plane.
 
 - [x] **Dielectric medium on the blueprint material.** `BlueprintMaterial`
-  now carries `transmission`, `ior`, `optical_density` and `absorption`, and
-  the projection writes them onto the panel's one `MaterialSection`. The lake
-  panel is pattern 5 with transmission 0.92 / IOR 1.333 / absorption
-  `[0.32, 0.16, 0.10]`; the scene JSON carries the medium. The renderer's
-  panel hit path still shades the lake opaque, so the visual gate is open:
-  the medium is data until the panel hit reads it.
-- [ ] **Level-water shader path.** Panel hit reads the medium and runs the
-  Snell versor; receiver-aware caustic; no special water branch in the engine.
+  carries `transmission`, `ior`, `optical_density` and `absorption`, projected
+  onto the panel's one `MaterialSection`. The lake is pattern 5 with
+  transmission 0.92 / IOR 1.333 / absorption `[0.32, 0.16, 0.10]`.
+- [x] **Level-water shader path.** A medium material carries no observed page
+  sample, so the panel projects to a synthetic slot; `apply_synthetic` marks
+  its observed triangles glass (`p2.w = -2`) and `watery` (pattern 5) applies
+  the water boundary normal. The existing `observed_glass` secondary refracts
+  through the medium. Measured on the lake window: **4 glass / 4 water
+  triangles, 1 medium slot, transmission 0.92**.
+- [ ] **Receiver-aware caustic.** The water is a refractive boundary with
+  ripples and reflections; the caustic landing on the first horizontal
+  receiver is not yet verified in the clip.
 - [ ] **Q2 shore level.** `new_sparse` path stays; transparent surface;
   caustic lands on the first horizontal receiver; frame cost recorded.
-- [ ] **Film lake.** The terrace water reads as water at grazing angles;
-  Rheo review; no pale void.
+- [x] **Film lake.** Grazing terrace-lake clip
+  (`out/1150_lake_boundary.mp4`, 4 s, 720p AV1/AAC). Rheo: the water reads as
+  water (pavilion reflections, ripple normals, grazing Fresnel), **no pale
+  void, no opaque-plane look**, no stutter/tearing; minor ripple popping at
+  6 fps sampling.
 
 ### M6 — Generalization and public gate
 

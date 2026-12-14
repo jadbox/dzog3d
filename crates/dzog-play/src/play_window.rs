@@ -462,6 +462,37 @@ fn cull_scene(scene: &RoomScene, center_z: f32, ahead: f32, behind: f32) -> Room
     out
 }
 
+/// Diagnostic: count the observed triangles that entered the glass path.
+fn glass_debug(label: &str, scene: &RoomScene) {
+    if std::env::var_os("RHEO_GLASS_DEBUG").is_none() {
+        return;
+    }
+    if let Some(observed) = scene.observed.as_ref() {
+        let glass = observed.triangles.iter().filter(|t| t.p2[3] <= -1.5).count();
+        let water = observed.triangles.iter().filter(|t| t.p0[3] > 0.5).count();
+        let medium = observed
+            .synthetic
+            .iter()
+            .filter(|material| material.transmission > 0.0)
+            .count();
+        let max = observed
+            .synthetic
+            .iter()
+            .map(|material| material.transmission)
+            .fold(0.0f32, f32::max);
+        eprintln!(
+            "glass debug {label}: tris {} glass {} water {} medium slots {} max transmission {:.2}",
+            observed.triangles.len(),
+            glass,
+            water,
+            medium,
+            max
+        );
+    } else {
+        eprintln!("glass debug {label}: no observed geometry");
+    }
+}
+
 /// Walk support from the authored scene itself: the court floor is one
 /// relation, the vertical panels and bodies are its walls. This is the same
 /// support the player sees, not a second observed envelope.
@@ -846,6 +877,7 @@ impl WindowState {
         // once, as the breakout reference path does.
         let level_frame = complex.prepare(authored.camera.position);
         scene.observed = Some(complex.observed_geometry_pages(&level_frame));
+        glass_debug("load", &scene);
         let has_mesh = mesh_geometry.is_some();
         if has_mesh {
             renderer.set_display_identity(true);
@@ -1163,6 +1195,7 @@ impl WindowState {
         let level_frame = complex.prepare(eye);
         let observed = complex.observed_geometry_pages(&level_frame);
         self.scene.observed = Some(observed);
+        glass_debug("slide", &self.scene);
         self.scene.field_charts = complex.field_charts.clone();
         self.scene.room_min = next.room_min;
         self.scene.room_max = next.room_max;

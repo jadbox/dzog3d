@@ -260,15 +260,22 @@ fn main() -> Result<(), String> {
                 "ior": panel.material.ior,
                 "optical_density": panel.material.optical_density,
                 "absorption": panel.material.absorption,
-                "sample": {
-                    "width": 1,
-                    "height": 1,
-                    "rgba": [
-                        channel(panel.material.albedo[0]),
-                        channel(panel.material.albedo[1]),
-                        channel(panel.material.albedo[2]),
-                        0
-                    ]
+                // A transmissive boundary is its medium, not an observed
+                // page: leaving the sample out exposes the synthetic material
+                // slot (and its IOR/absorption) to the glass pass.
+                "sample": if panel.material.transmission > 0.0 {
+                    serde_json::Value::Null
+                } else {
+                    json!({
+                        "width": 1,
+                        "height": 1,
+                        "rgba": [
+                            channel(panel.material.albedo[0]),
+                            channel(panel.material.albedo[1]),
+                            channel(panel.material.albedo[2]),
+                            0
+                        ]
+                    })
                 },
                 "sample_provenance": "fitted-albedo-page",
                 "style_provenance": "inferred-material",

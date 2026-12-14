@@ -781,7 +781,9 @@ impl FieldComplex {
                 texture: texture.unwrap_or("synthetic").into(),
                 flags: 0,
                 albedo: probe_albedo,
-                watery: false,
+                // Pattern 5 is the water distinction: the shader applies the
+                // water boundary normal. It is a pattern, not a type.
+                watery: section.pattern == 5,
                 sky: false,
             });
             emissions.push(section.emission);
