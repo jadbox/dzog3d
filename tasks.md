@@ -590,9 +590,15 @@ pop.
   window at the current origin and returns its pack; `overlap_mismatch`
   compares world planes. `rheo unfold advance` runs 25 windows on a three-axis
   step `[8, 4, -8]`: **300 m travelled, 702 overlap cells, 0 mismatches**.
-- [ ] **Player upload.** `StreamWindow` is the API, but the player still loads
-  one static pack; the GPU rebase/upload (evict trailing slab, upload the
-  leading pack from `StreamWindow`) is not wired.
+- [x] **Player rebase/upload.** `RHEO_STREAM_STEP` enables a floating-origin
+  rebase: `shift_scene` moves room/panels/capsules/spheres/lights/portals/
+  terrain, the camera shifts with it, `StreamWindow` validates the leading slab,
+  the shifted pack is uploaded through the Arc, and `FieldComplex` rebuilds from
+  the shifted scene. 220 m three-axis path: **25 rebases, every pack populated**
+  (9,375 shifted regions; leading slab 11,173 regions), no empty far windows.
+- [ ] **Seam certification.** The flat seam test view had no parallax (MAE 0.0,
+  inconclusive); Rheo still perceives pops at 6 fps. A geometry-rich seam pair
+  and the walk-support rebase are the remaining player gates.
 - [ ] **Infinite walk.** Three axes, > 200 m, memory capped, walk planner
   reached; no fall/void; apertures preserved.
 - [ ] **Cut.** 720p, 24 fps, source → free-roam → infinite extension, AV1/AAC,

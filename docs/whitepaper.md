@@ -660,8 +660,12 @@ stitched walk is **42.5 m / 6,163 walkable / 2 apertures**, frame audit
 **PASS**, and Rheo reports no popping, tearing or module misalignment. The
 prototype precomputes the chain into one 128-cell pack; `StreamWindow` now
 advances the window at the current origin, and a 25-window three-axis sequence
-(`[8, 4, -8]`) measures **300 m / 702 overlap cells / 0 mismatches**. The
-player's GPU rebase/upload is the remaining streaming step.
+(`[8, 4, -8]`) measures **300 m / 702 overlap cells / 0 mismatches**. The player now rebases the window: `RHEO_STREAM_STEP` shifts the scene, camera,
+portals/terrain and Holon pack origin together, validates the leading slab with
+`StreamWindow`, uploads the shifted pack and rebuilds the `FieldComplex` from
+the shifted scene. A 220 m three-axis path crosses **25 rebases** with every
+pack populated (9,375 shifted regions; leading slab 11,173). Seam certification
+on a geometry-rich pair and the walk-support rebase remain.
 
 **Measured baseline.** The observed-depth primary pass is **3.24 / 6.21**
 (mean/max) against **5.26 / 16.58** for the legacy reprojector; the 96-view
