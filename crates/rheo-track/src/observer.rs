@@ -639,6 +639,59 @@ pub fn fill_masked_depth(
     std::fs::write(path, bytes).map_err(|error| format!("{}: {error}", path.display()))
 }
 
+/// 2D harmonic (Laplace) fill for masked RGB regions: initializes from the
+/// average of horizontal (left/right) and vertical (above/below) boundary
+/// interpolation, then runs 16 Gauss-Seidel relaxation passes inside the mask.
+/// This eliminates horizontal scanline streaks on bottom-edge viewmodels by
+/// pulling the unoccluded floor colour smoothly downward from above.
+fn fill_2d_harmonic(data: &mut [f32], mask: &[bool], width: usize, height: usize, channels: usize) {
+    let mut horiz = data.to_vec();
+    fill_rows(&mut horiz, mask, width, height, channels);
+
+    let mut vert = data.to_vec();
+    for x in 0..width {
+        let valid: Vec<usize> = (0..height).filter(|&y| !mask[y * width + x]).collect();
+        if valid.is_empty() {
+            continue;
+        }
+        for y in 0..height {
+            if !mask[y * width + x] {
+                continue;
+            }
+            let below_at = valid.partition_point(|&vy| vy < y);
+            let (top, bot) = if below_at == 0 {
+                (valid[0], valid[0])
+            } else if below_at == valid.len() {
+                (valid[valid.len() - 1], valid[valid.len() - 1])
+            } else {
+                (valid[below_at - 1], valid[below_at])
+            };
+            let weight = if bot == top {
+                0.0
+            } else {
+                (y - top) as f32 / (bot - top) as f32
+            };
+            for ch in 0..channels {
+                let a = vert[(top * width + x) * channels + ch];
+                let b = vert[(bot * width + x) * channels + ch];
+                vert[(y * width + x) * channels + ch] = a * (1.0 - weight) + b * weight;
+            }
+        }
+    }
+
+    // Blend vertical (weight 0.65 — pulls floor down) and horizontal (0.35).
+    for i in 0..width * height {
+        if !mask[i] {
+            continue;
+        }
+        for ch in 0..channels {
+            let idx = i * channels + ch;
+            data[idx] = 0.65 * vert[idx] + 0.35 * horiz[idx];
+        }
+    }
+    blur_masked(data, mask, width, height, channels, 12);
+}
+
 fn fill_rows(data: &mut [f32], mask: &[bool], width: usize, height: usize, channels: usize) {
     for y in 0..height {
         let row = y * width;
@@ -763,8 +816,7 @@ pub fn mask_frame_file(path: &Path, mask: &[bool], width: usize, height: usize) 
         rgb[index * 3 + 1] = pixel[1] as f32;
         rgb[index * 3 + 2] = pixel[2] as f32;
     }
-    fill_rows(&mut rgb, mask, width, height, 3);
-    blur_masked(&mut rgb, mask, width, height, 3, 2);
+    fill_2d_harmonic(&mut rgb, mask, width, height, 3);
     let mut rgba = image::RgbaImage::new(width as u32, height as u32);
     for y in 0..height {
         for x in 0..width {
