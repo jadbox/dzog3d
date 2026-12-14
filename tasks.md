@@ -618,13 +618,12 @@ pop.
   slide, so the room clamp no longer pins it. Camera path: **29 rebases /
   232 m / 480 frames**. Rheo 4 s: smooth, no stutter/popping/tearing/geometry
   jump.
-- [ ] **Session actor support collision — content-limited.** The actor path
-  reaches 5 rebases / ~40 m. Spawn reset, nearest-walkable and a
-  planner-following auto-walk (`RHEOPLAY_AUTOWALK_PATH`) all stall; the finite
-  support grid runs out of corridor ahead after the true slide. A 240 m actor
-  traversal needs a **periodic corridor in the generator** (or a support grid
-  that extends with the window), not more player collision hacks. Camera path
-  remains 29 rebases / 240 m / Rheo smooth.
+- [ ] **Session actor traversal — still 5 rebases / 40 m.** Added
+  `FieldSupport::extend_min` (grow and carve a fresh corridor at the -Z edge),
+  `carve_corridor`, `nearest_walkable`, actor fixed-step, and a
+  planner-following auto-walk. The actor still stops at ~40 m; the remaining
+  blocker is actor path/collision state, not support extent. Camera true-slide
+  remains 29 rebases / 240 m / Rheo smooth; numeric stream_walk 240 m.
 - [ ] **Infinite walk.** Three axes, > 200 m, memory capped, walk planner
   reached; no fall/void; apertures preserved.
 - [ ] **Cut.** 720p, 24 fps, source → free-roam → infinite extension, AV1/AAC,

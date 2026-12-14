@@ -1273,7 +1273,13 @@ impl WindowState {
                 self.stream_offset -= step;
                 self.stream_min_z -= step;
                 if let Some((support, _)) = self.support.as_mut() {
-                    support.shift([0.0, 0.0, -step]);
+                    let cells = (step / support.cell).round().max(1.0) as usize;
+                    let x = self
+                        .actor
+                        .as_ref()
+                        .map(|actor| actor.position[0])
+                        .unwrap_or(support.spawn[0]);
+                    support.extend_min(cells, x, 0.7, support.floor_y);
                     if let Some(actor) = self.actor.as_mut()
                         && !support.walkable_at(actor.position[0], actor.position[2])
                         && let Some((x, z)) =
@@ -1284,19 +1290,6 @@ impl WindowState {
                         self.scene.camera.position[0] = x;
                         self.scene.camera.position[2] = z;
                     }
-                }
-                if let Some((support, _)) = self.support.as_ref() {
-                    let spawn = support
-                        .nearest_walkable(support.spawn[0], support.spawn[2])
-                        .map(|(x, z)| [x, support.spawn[1], z])
-                        .unwrap_or(support.spawn);
-                    let yaw = support.spawn_yaw;
-                    if let Some(actor) = self.actor.as_mut() {
-                        actor.position = spawn;
-                        actor.yaw = yaw;
-                    }
-                    self.scene.camera.position = spawn;
-                    self.scene.camera.yaw = yaw;
                     if std::env::var_os("RHEOPLAY_AUTOWALK_PATH").is_some()
                         && let Some(actor) = self.actor.as_ref()
                         && let Some(walk) = field_walk(

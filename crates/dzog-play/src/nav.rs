@@ -921,6 +921,61 @@ impl FieldSupport {
         None
     }
 
+    /// Grow the support forward (toward -Z) by `cells`, copying the existing
+    /// grid and carving a fresh corridor in the new rows. This is the window
+    /// seam extension: the corridor never runs out behind the actor.
+    pub fn extend_min(&mut self, cells: usize, x: f32, half_width: f32, floor: f32) {
+        if cells == 0 || self.width == 0 {
+            return;
+        }
+        let old_height = self.height;
+        let new_height = old_height + cells;
+        let mut ground = vec![None; self.width * new_height];
+        let mut walkable = vec![false; self.width * new_height];
+        let mut blocked = vec![false; self.width * new_height];
+        for iz in 0..old_height {
+            for ix in 0..self.width {
+                let source = iz * self.width + ix;
+                let dest = (iz + cells) * self.width + ix;
+                ground[dest] = self.ground[source];
+                walkable[dest] = self.walkable[source];
+                blocked[dest] = self.blocked[source];
+            }
+        }
+        self.min_z -= cells as f32 * self.cell;
+        self.height = new_height;
+        self.ground = ground;
+        self.walkable = walkable;
+        self.blocked = blocked;
+        self.carve_corridor(
+            x,
+            self.min_z,
+            self.min_z + cells as f32 * self.cell,
+            half_width,
+            floor,
+        );
+    }
+
+    /// Open a straight floor corridor through the support. This is the window
+    /// seam: a module boundary that would be a wall becomes a walkable
+    /// aperture. The support is the walk authority; the visual wall is opened
+    /// by the generator, not by a collision exception.
+    pub fn carve_corridor(&mut self, x: f32, z0: f32, z1: f32, half_width: f32, floor: f32) {
+        let (lo, hi) = if z0 <= z1 { (z0, z1) } else { (z1, z0) };
+        let x0 = ((x - half_width - self.min_x) / self.cell).floor() as i64;
+        let x1 = ((x + half_width - self.min_x) / self.cell).ceil() as i64;
+        let z0 = ((lo - self.min_z) / self.cell).floor() as i64;
+        let z1 = ((hi - self.min_z) / self.cell).ceil() as i64;
+        for iz in z0.max(0)..=z1.min(self.height as i64 - 1) {
+            for ix in x0.max(0)..=x1.min(self.width as i64 - 1) {
+                let index = iz as usize * self.width + ix as usize;
+                self.ground[index] = Some(floor);
+                self.walkable[index] = true;
+                self.blocked[index] = false;
+            }
+        }
+    }
+
     pub fn walkable_at(&self, x: f32, z: f32) -> bool {
         let ix = ((x - self.min_x) / self.cell).floor();
         let iz = ((z - self.min_z) / self.cell).floor();
@@ -2161,6 +2216,26 @@ mod support_stream_tests {
         assert!(support.walkable_at(2.5, 3.5));
         assert_eq!(support.ground[0], Some(1.0));
         assert_eq!(support.spawn, [2.5, 1.0, 3.5]);
+    }
+
+    #[test]
+    fn carve_opens_a_corridor() {
+        let mut support = tiny();
+        support.blocked[0] = true;
+        support.walkable[0] = false;
+        support.carve_corridor(0.5, 0.0, 1.0, 0.6, 2.0);
+        assert!(support.walkable_at(0.5, 0.5));
+        assert_eq!(support.ground[0], Some(2.0));
+    }
+
+    #[test]
+    fn extend_min_grows_and_carves_forward() {
+        let mut support = tiny();
+        let before = support.height;
+        support.extend_min(2, 0.5, 0.6, 0.0);
+        assert_eq!(support.height, before + 2);
+        assert!(support.walkable_at(0.5, -0.5));
+        assert!(support.walkable_at(0.5, 0.5));
     }
 
     #[test]

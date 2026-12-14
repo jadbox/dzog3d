@@ -6020,8 +6020,15 @@ impl SessionActor {
             .and_then(|value| value.parse::<f32>().ok())
             .unwrap_or(2.0)
             .max(0.1);
-        self.speed = (control.forward.hypot(control.strafe) * max_speed).min(max_speed);
-        let delta = control_delta(self.yaw, control, max_speed, dt);
+        let fixed_step = std::env::var("RHEO_AUTOWALK_STEP")
+            .ok()
+            .and_then(|value| value.parse::<f32>().ok());
+        let (speed, dt) = match fixed_step {
+            Some(step) => (1.0, step),
+            None => (max_speed, dt),
+        };
+        self.speed = (control.forward.hypot(control.strafe) * speed).min(speed);
+        let delta = control_delta(self.yaw, control, speed, dt);
         let before = self.position;
         let current_floor = self.position[1];
         swept_move(
