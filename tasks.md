@@ -223,7 +223,11 @@ floating-shard look.
   actor fill; poses 16–20 remain a walk-coverage question.
 - [ ] **Free-look & local walk gate.** Free-look $\pm 45^\circ$ and walk 10 m
   from the corridor through the doorway into the courtyard; zero tearing, zero
-  void, collision on the one per-cell ground support.
+  void, collision on the one per-cell ground support. **Measured:** the
+  observer+actor-masked bundle renders $\pm 45^\circ$ side views with black
+  voids at the far left/right edges, smeared/disconnected side walls and
+  jagged bottom corners (Rheo review). The 20-view, 0.63 s observed window
+  does not cover the side field; free-look is not passed.
 
 ### G2 — Continuous Appearance Field & Multi-Scale Depth ($\ell \to \ell - 1$)
 
