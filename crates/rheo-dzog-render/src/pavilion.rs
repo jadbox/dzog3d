@@ -1347,6 +1347,9 @@ pub fn pavilion_family_seeded(
     water_surface.ior = 1.333;
     water_surface.optical_density = 0.35;
     water_surface.absorption = [0.32, 0.16, 0.10];
+    // The bed is the caustic's first horizontal receiver; without it the
+    // dielectric boundary has no surface to focus onto.
+    let lake_bed = material([0.055, 0.075, 0.060], 0.92, 2);
     let amber = material([0.34, 0.18, 0.050], 0.92, 0);
 
     // One ground plane is the support relation; the court and pavilion share it.
@@ -2082,6 +2085,16 @@ pub fn pavilion_family_seeded(
             12,
             water_surface,
         ));
+        blueprint.push(inferred(
+            HolonForm::Ground {
+                min: [wx0, wz0],
+                max: [wx1, wz1],
+                y: params.floor - 2.40,
+                thickness: 0.08,
+            },
+            0,
+            lake_bed,
+        ));
         // The far shore is a low bank, not a wall: a dark band and the tree
         // line that the film sees across the water.
         let bank = if side > 0.0 { wx1 - 1.2 } else { wx0 + 0.2 };
@@ -2182,6 +2195,16 @@ pub fn pavilion_family_seeded(
             },
             12,
             water_surface,
+        ));
+        blueprint.push(inferred(
+            HolonForm::Ground {
+                min: [4.5, z_far],
+                max: [14.8, z_near],
+                y: params.floor - 2.40,
+                thickness: 0.08,
+            },
+            0,
+            lake_bed,
         ));
         blueprint.push(inferred(
             HolonForm::Ground {

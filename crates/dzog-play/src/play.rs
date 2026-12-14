@@ -8650,15 +8650,26 @@ pub(crate) fn apply_holon_support(
 /// The visible ground is the largest horizontal panel: the support relation
 /// the whole court stands on. Its top face is the floor datum physics uses.
 pub(crate) fn ground_plane_y(scene: &RoomScene) -> Option<f32> {
+    // The floor is the highest large horizontal surface under the observer,
+    // not the largest one in the window: a lake bed can be larger than the
+    // court above it. Water is a boundary, not a walk surface.
+    let eye = scene.camera.position[1];
+    let area = |panel: &rheo_dzog_render::room::Panel| {
+        (panel.max[0] - panel.min[0]) * (panel.max[2] - panel.min[2])
+    };
     scene
         .panels
         .iter()
-        .filter(|panel| panel.max[1] - panel.min[1] <= 0.12)
+        .filter(|panel| {
+            panel.max[1] - panel.min[1] <= 0.12
+                && panel.max[1] <= eye - 0.2
+                && panel.material.pattern != 5
+                && area(panel) >= 4.0
+        })
         .max_by(|left, right| {
-            let area = |panel: &rheo_dzog_render::room::Panel| {
-                (panel.max[0] - panel.min[0]) * (panel.max[2] - panel.min[2])
-            };
-            area(left).total_cmp(&area(right))
+            left.max[1]
+                .total_cmp(&right.max[1])
+                .then_with(|| area(left).total_cmp(&area(right)))
         })
         .map(|panel| panel.max[1])
 }

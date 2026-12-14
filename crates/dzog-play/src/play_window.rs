@@ -502,9 +502,11 @@ fn scene_support(
     cell: f32,
     body: f32,
 ) -> crate::nav::FieldSupport {
-    let floor_y = crate::play::ground_plane_y(scene).unwrap_or(scene.room_min[1]);
     let (min_x, max_x) = (scene.room_min[0], scene.room_max[0]);
     let (min_z, max_z) = (scene.room_min[2], scene.room_max[2]);
+    let spawn_x = 0.5 * (min_x + max_x);
+    let spawn_z = max_z - 1.0;
+    let floor_y = crate::play::ground_plane_y(scene).unwrap_or(scene.room_min[1]);
     let width = (((max_x - min_x) / cell).ceil() as usize + 1).max(2);
     let height = (((max_z - min_z) / cell).ceil() as usize + 1).max(2);
     let mut support = crate::nav::FieldSupport {
@@ -518,7 +520,7 @@ fn scene_support(
         blocked: vec![false; width * height],
         floor_y,
         down_y: -1.0,
-        spawn: [0.5 * (min_x + max_x), floor_y, max_z - 1.0],
+        spawn: [spawn_x, floor_y, spawn_z],
         spawn_yaw: std::f32::consts::PI,
         capture: Vec::new(),
     };

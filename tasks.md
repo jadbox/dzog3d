@@ -674,11 +674,11 @@ Gate: the lake is a boundary with refraction/caustics, not an opaque plane.
   the water boundary normal. The existing `observed_glass` secondary refracts
   through the medium. Measured on the lake window: **4 glass / 4 water
   triangles, 1 medium slot, transmission 0.92**.
-- [ ] **Receiver-aware caustic — chart present, no receiver.** The water
-  produces **1 caustic chart** (glass debug) and the pass is enabled, but the
-  lake has no bed geometry: top-down and shore stills show no caustic landing.
-  A lake-bed receiver (or a submerged terrace) is needed before the caustic
-  can be visually gated.
+- [ ] **Receiver-aware caustic — bed in, pattern still weak.** The lake now
+  has a bed receiver 0.6 m under the water (dark green, visible through the
+  dielectric) and **1 caustic chart**. Top-down and grazing stills show the
+  bed but no distinct caustic pattern; the chart is too weak or the bed
+  absorption dominates. Not gated.
 - [ ] **Q2 shore level.** `new_sparse` path stays; transparent surface;
   caustic lands on the first horizontal receiver; frame cost recorded.
 - [x] **Film lake.** Grazing terrace-lake clip
