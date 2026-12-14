@@ -3938,12 +3938,14 @@ pub fn run_forest() -> Result<(), String> {
         roughness: 0.92,
         emission: 0.0,
                 form: rheo_dzog::material::MaterialForm::default(),
+                ..Default::default()
             };
     let foliage = BlueprintMaterial {
         albedo: [0.06, 0.20, 0.09],
         roughness: 0.92,
         emission: 0.0,
                 form: rheo_dzog::material::MaterialForm::default(),
+                ..Default::default()
             };
     blueprint.push(HolonPart::new(
         HolonForm::Ground {
@@ -3958,6 +3960,7 @@ pub fn run_forest() -> Result<(), String> {
             roughness: 0.96,
             emission: 0.0,
                 form: rheo_dzog::material::MaterialForm::default(),
+                ..Default::default()
             },
     ));
 
@@ -4026,6 +4029,7 @@ pub fn run_forest() -> Result<(), String> {
             roughness: 0.9,
             emission: 0.0,
                 form: rheo_dzog::material::MaterialForm::default(),
+                ..Default::default()
             },
     ));
 
@@ -4052,6 +4056,7 @@ pub fn run_forest() -> Result<(), String> {
             roughness: 0.5,
             emission: 1.0,
                 form: rheo_dzog::material::MaterialForm::default(),
+                ..Default::default()
             },
     ));
 
@@ -4073,6 +4078,7 @@ pub fn run_forest() -> Result<(), String> {
                 roughness: 0.96,
                 emission: 0.0,
                 form: rheo_dzog::material::MaterialForm::default(),
+                ..Default::default()
             },
         ));
     }
@@ -4091,6 +4097,7 @@ pub fn run_forest() -> Result<(), String> {
             roughness: 1.0,
             emission: 1.0,
                 form: rheo_dzog::material::MaterialForm::default(),
+                ..Default::default()
             },
     ));
 
