@@ -6,5 +6,7 @@
 
 pub mod enfold;
 pub mod evidence;
+pub mod page;
 
 pub use enfold::{EnfoldOptions, enfold_bundle, enfold_sections};
+pub use page::bake_world_pages;

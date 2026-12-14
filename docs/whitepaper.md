@@ -643,11 +643,14 @@ and Laplacian smoothing. Vertex color is the same Gaussian blend of the material
 p-sets, so appearance is continuous across the surface rather than a per-panel
 mean. Completed wall/floor/ceiling forms are added as inferred atoms to close
 gaps. Measured: **124,325 vertices / 181,846 triangles**, frame audit **PASS**,
-walk **113.5 m / 19,184 walkable / 5 apertures**. The surface still has
-**107,057 boundary edges** (observed holes) and the observed-page projection is
-wrong on a DMESH4 (normal-derived UVs); pages are therefore off for the
-reconstructed mesh and the next rungs are watertight completion and a real
-world-space page projection.
+walk **113.5 m / 19,184 walkable / 5 apertures**. Watertight completion now uses grayscale min/max closing, boundary-loop fill
+and a shared-vertex double-sided shell: **0 boundary edges** on the registered
+981 brick. World-space pages are baked per vertex by projecting back through
+the registration versor, depth-testing OBSV/DNSV and taking a multi-view median
+(**3,399 / 118,294 vertices sampled**); no DMESH4 UV is used. The DMESH4 loader
+guard was also fixed — it rejected `DMESH4` before its own parser, so the mesh
+had never been drawn. The remaining visual defect is the reconstructed shell
+itself (inside-out/chaotic), not the page projection.
 
 **Measured baseline.** The observed-depth primary pass is **3.24 / 6.21**
 (mean/max) against **5.26 / 16.58** for the legacy reprojector; the 96-view

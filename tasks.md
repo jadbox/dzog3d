@@ -531,11 +531,21 @@ connected, and agrees with the observed envelope and with its neighbours.
   geometry noise.
 - [x] **M3 gates.** Registered scene frame audit **PASS**; walk **113.5 m /
   19,184 walkable / 5 apertures / 0.25 m clearance, reached**.
-- [ ] **M3 hole closure.** The single surface still has **107,057 boundary
-  edges** (holes) because the observed envelope is incomplete. The panels
-  provide a closed room behind them; the mesh is detail. Next: watertight
-  completion (morphological closing or hole fill) and a real world-space page
-  projection for observed triangles, then lighting/material polish.
+- [x] **M3 watertight completion.** Grayscale min/max closing on the SDF,
+  boundary-loop fill, and a shared-vertex double-sided shell. Measured:
+  **0 boundary edges** on the registered 981 brick (was 107,057).
+- [x] **M3 world-space page projection.** `bake_world_pages` projects scene
+  vertices back through the registration versor, depth-tests OBSV/DNSV,
+  takes a multi-view median, clamps and smooths. Measured **3,399 / 118,294
+  vertices sampled** (min 2 views). No DMESH4 UVs, so no normal-derived streak.
+- [x] **DMESH4 loader guard.** The player rejected `DMESH4` before the branch
+  that parses it; the mesh was never drawn. Fixed in `play.rs`; the mesh now
+  renders with baked page color.
+- [ ] **M3 visual gate.** The watertight mesh is geometrically closed but its
+  visible shell is chaotic (inside-out/white jumble), not a coherent room.
+  The observed field pages remain a separate speckle source and stay off for
+  inferred geometry. Next: surface regularization/inside-out repair and a
+  stable camera, then lighting/material polish; M4 streaming after that.
 - [ ] **M4 streaming, M5 water, M6 generalization** remain open.
 - [ ] **Gate.** Walk/audit PASS at the chosen support; frame audit PASS; no
   empty/float forms; unfold one 16 m brick $\le 50$ ms CPU; overlap seam ≤

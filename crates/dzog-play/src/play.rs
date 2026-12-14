@@ -7797,7 +7797,12 @@ pub(crate) fn load_mesh_geometry(bundle: &Path) -> Option<rheo_dzog_render::room
         Ok(path) => std::fs::read(&path).ok()?,
         Err(_) => read_section(&bytes, "evidence/mesh").ok()?,
     };
-    if raw.len() < 10 || (&raw[0..6] != b"DMESH1" && &raw[0..6] != b"DMESH2" && &raw[0..6] != b"DMESH3") {
+    if raw.len() < 10
+        || (&raw[0..6] != b"DMESH1"
+            && &raw[0..6] != b"DMESH2"
+            && &raw[0..6] != b"DMESH3"
+            && &raw[0..6] != b"DMESH4")
+    {
         return None;
     }
     if &raw[0..6] == b"DMESH2" {

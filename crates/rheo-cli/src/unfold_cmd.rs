@@ -10,7 +10,8 @@ use rheo_dzog::implicate::ImplicateSeed;
 use rheo_dzog::unfoldment::{
     BrickKey, SurfaceOptions, UnfoldOptions, mesh_from_complex, surface_from_complex, unfold_brick,
 };
-use rheo_seed::evidence::parse_obsv;
+use rheo_seed::bake_world_pages;
+use rheo_seed::evidence::{parse_dnsv, parse_obsv};
 
 pub fn run(args: &[String]) -> Result<(), String> {
     match args {
@@ -180,8 +181,14 @@ fn scene(
     let mut bundle: Option<String> = None;
     let mut datum: Option<f32> = None;
     let mut surface: Option<String> = None;
+    let mut mesh_only = false;
     let mut index = 0;
     while index < rest.len() {
+        if rest[index] == "--mesh-only" {
+            mesh_only = true;
+            index += 1;
+            continue;
+        }
         let value = rest
             .get(index + 1)
             .ok_or_else(|| format!("{} needs a value", rest[index]))?;
@@ -209,6 +216,7 @@ fn scene(
     let mut seed = ImplicateSeed::decode(&bytes)?;
     let mut template_scene: Option<serde_json::Value> = None;
     let mut registered = false;
+    let mut registration: Option<FrameVersor> = None;
     if let Some(bundle_path) = &bundle {
         let bundle_bytes = std::fs::read(bundle_path).map_err(|error| error.to_string())?;
         let appearance = rheo_bundle::read_section(&bundle_bytes, "evidence/appearance")
@@ -236,6 +244,7 @@ fn scene(
         );
         let evidence_pose = CameraPose::new(view.position, view.yaw, view.pitch);
         let frame = FrameVersor::from_cameras(evidence_pose, scene_pose);
+        registration = Some(frame);
         eprintln!(
             "frame: evidence [{:.2}, {:.2}, {:.2}] -> scene [{:.2}, {:.2}, {:.2}], translation [{:.2}, {:.2}, {:.2}], rotor [{:.3}, {:.3}, {:.3}, {:.3}]",
             evidence_pose.position[0],
@@ -272,17 +281,38 @@ fn scene(
     let key = BrickKey::new(parse(x, "x")?, parse(y, "y")?, parse(z, "z")?);
     let brick = unfold_brick(&seed, key, options)?;
     if let Some(path) = &surface {
-        let mesh = surface_from_complex(
+        let mut mesh = surface_from_complex(
             &brick.complex,
             &seed.materials,
             &brick.forms,
             SurfaceOptions::default(),
         );
+        if let (Some(frame), Some(bundle_path)) = (registration, &bundle)
+            && let Ok(bytes) = std::fs::read(bundle_path)
+            && let Ok(appearance) = rheo_bundle::read_section(&bytes, "evidence/appearance")
+            && let Ok(dense) = rheo_bundle::read_section(&bytes, "evidence/dense")
+            && let Ok(views) = parse_obsv(&appearance)
+            && let Ok(depths) = parse_dnsv(&dense)
+        {
+            let before = mesh.colors.clone();
+            bake_world_pages(&mut mesh, &views, &depths, &frame, 0.4, 2);
+            let changed = mesh
+                .colors
+                .iter()
+                .zip(before.iter())
+                .filter(|(a, b)| a != b)
+                .count();
+            println!(
+                "world pages: {changed}/{} vertices sampled",
+                mesh.colors.len()
+            );
+        }
         std::fs::write(path, mesh.to_dmesh4()).map_err(|error| error.to_string())?;
         println!(
-            "surface {path}: {} vertices, {} triangles",
+            "surface {path}: {} vertices, {} triangles, {} boundary edges",
             mesh.positions.len(),
-            mesh.indices.len()
+            mesh.indices.len(),
+            mesh.boundary_edges()
         );
     }
     let pack = brick.complex.pack();
@@ -448,6 +478,9 @@ fn scene(
     let mut panels = merge_panels(panels);
     panels.sort_by(|a, b| b.0.total_cmp(&a.0));
     panels.truncate(1024);
+    if surface.is_some() && mesh_only {
+        panels.clear();
+    }
     if surface.is_some() && panels.is_empty() {
         // The player's scene base requires one synthetic section; the mesh
         // carrier is the visible surface. A 5 cm anchor at a room corner is

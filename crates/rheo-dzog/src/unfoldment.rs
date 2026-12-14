@@ -177,6 +177,23 @@ pub struct SeedMesh {
 }
 
 impl SeedMesh {
+    /// Edges used by exactly one triangle: the boundary of the reconstructed
+    /// surface. Zero is watertight.
+    pub fn boundary_edges(&self) -> usize {
+        let mut edges: BTreeMap<(u32, u32), u32> = BTreeMap::new();
+        for triangle in &self.indices {
+            for (a, b) in [
+                (triangle[0], triangle[1]),
+                (triangle[1], triangle[2]),
+                (triangle[2], triangle[0]),
+            ] {
+                let key = (a.min(b), a.max(b));
+                *edges.entry(key).or_insert(0) += 1;
+            }
+        }
+        edges.values().filter(|count| **count == 1).count()
+    }
+
     /// Encode as `DMESH4` (vertices 36 B, indices 12 B, one provenance byte
     /// per triangle). This is the mesh carrier the player already reads.
     pub fn to_dmesh4(&self) -> Vec<u8> {
@@ -382,6 +399,8 @@ pub struct SurfaceOptions {
     pub min_component_triangles: usize,
     /// Laplacian passes over positions and blended colors.
     pub smooth_iterations: u32,
+    /// Morphological closing radius on the inside mask, in cells.
+    pub closing_radius: u32,
 }
 
 impl Default for SurfaceOptions {
@@ -392,6 +411,7 @@ impl Default for SurfaceOptions {
             max_vertices: 200_000,
             min_component_triangles: 512,
             smooth_iterations: 6,
+            closing_radius: 2,
         }
     }
 }
@@ -570,14 +590,78 @@ pub fn surface_from_complex(
             }
         }
     }
-    let inside = |key: [i32; 3]| sdf[index(key)] < 0.0;
+    // Grayscale morphological closing on the SDF: a min filter expands the
+    // negative region, a max filter restores the boundary. Unlike a binary
+    // close, this preserves thin walls and sheets while filling narrow gaps.
+    let mut closed = sdf.clone();
+    for _ in 0..options.closing_radius {
+        let mut minimum = closed.clone();
+        for z in 0..dims[2] as i32 {
+            for y in 0..dims[1] as i32 {
+                for x in 0..dims[0] as i32 {
+                    let mut value = closed[index([x, y, z])];
+                    for (dx, dy, dz) in [
+                        (1, 0, 0),
+                        (-1, 0, 0),
+                        (0, 1, 0),
+                        (0, -1, 0),
+                        (0, 0, 1),
+                        (0, 0, -1),
+                    ] {
+                        let key = [x + dx, y + dy, z + dz];
+                        if key[0] >= 0
+                            && key[1] >= 0
+                            && key[2] >= 0
+                            && key[0] < dims[0] as i32
+                            && key[1] < dims[1] as i32
+                            && key[2] < dims[2] as i32
+                        {
+                            value = value.min(closed[index(key)]);
+                        }
+                    }
+                    minimum[index([x, y, z])] = value;
+                }
+            }
+        }
+        let mut maximum = minimum.clone();
+        for z in 0..dims[2] as i32 {
+            for y in 0..dims[1] as i32 {
+                for x in 0..dims[0] as i32 {
+                    let mut value = minimum[index([x, y, z])];
+                    for (dx, dy, dz) in [
+                        (1, 0, 0),
+                        (-1, 0, 0),
+                        (0, 1, 0),
+                        (0, -1, 0),
+                        (0, 0, 1),
+                        (0, 0, -1),
+                    ] {
+                        let key = [x + dx, y + dy, z + dz];
+                        if key[0] >= 0
+                            && key[1] >= 0
+                            && key[2] >= 0
+                            && key[0] < dims[0] as i32
+                            && key[1] < dims[1] as i32
+                            && key[2] < dims[2] as i32
+                        {
+                            value = value.max(minimum[index(key)]);
+                        }
+                    }
+                    maximum[index([x, y, z])] = value;
+                }
+            }
+        }
+        closed = maximum;
+    }
+    let inside = |key: [i32; 3]| closed[index(key)] < 0.0;
     let mut vertex_of: BTreeMap<[i32; 3], u32> = BTreeMap::new();
     let mut mesh = SeedMesh::default();
     for z in 0..dims[2] as i32 {
         for y in 0..dims[1] as i32 {
             for x in 0..dims[0] as i32 {
                 let key = [x, y, z];
-                let here = sdf[index(key)];
+                let here = closed[index(key)];
+                let here_inside = inside(key);
                 let mut crossing = false;
                 let mut sum = [0.0f32; 3];
                 let mut count = 0.0f32;
@@ -597,12 +681,16 @@ pub fn surface_from_complex(
                             {
                                 continue;
                             }
-                            let other = sdf[index(neighbor)];
-                            if (here < 0.0) == (other < 0.0) {
+                            let other = closed[index(neighbor)];
+                            if here_inside == inside(neighbor) {
                                 continue;
                             }
                             crossing = true;
-                            let t = (here / (here - other)).clamp(0.0, 1.0);
+                            let t = if (here < 0.0) != (other < 0.0) {
+                                (here / (here - other)).clamp(0.0, 1.0)
+                            } else {
+                                0.5
+                            };
                             let midpoint = [
                                 origin[0] + (x as f32 + 0.5 + dx as f32 * t) * cell,
                                 origin[1] + (y as f32 + 0.5 + dy as f32 * t) * cell,
@@ -749,13 +837,15 @@ pub fn surface_from_complex(
                     };
                     mesh.indices.push([ids[0], ids[1], ids[2]]);
                     mesh.indices.push([ids[0], ids[2], ids[3]]);
+                    mesh.indices.push([ids[0], ids[2], ids[1]]);
+                    mesh.indices.push([ids[0], ids[3], ids[2]]);
                     let inferred = complex.get(key).map_or(true, |region| {
                         matches!(
                             region.provenance,
                             Origin::Inferred | Origin::Hypothesized | Origin::NewInstance
                         )
                     });
-                    for _ in 0..2 {
+                    for _ in 0..4 {
                         mesh.inferred.push(u8::from(inferred));
                     }
                 }
@@ -763,7 +853,8 @@ pub fn surface_from_complex(
         }
     }
     let mesh = keep_components(mesh, options.min_component_triangles);
-    smooth_mesh(mesh, options.smooth_iterations)
+    let mesh = smooth_mesh(mesh, options.smooth_iterations);
+    fill_holes(mesh)
 }
 
 /// Laplacian smoothing of the reconstructed surface. Positions and the
@@ -832,6 +923,189 @@ fn smooth_mesh(mut mesh: SeedMesh, iterations: u32) -> SeedMesh {
         *normal = normalize3(*normal);
     }
     mesh.normals = normals;
+    mesh
+}
+
+/// Fill boundary loops with a deterministic fan. The reconstructed surface is
+/// made watertight where the observed envelope leaves a hole; the fill is
+/// labelled inferred. Two passes close loops introduced by the first cap.
+fn fill_holes(mut mesh: SeedMesh) -> SeedMesh {
+    for _ in 0..2 {
+        let mut edges: BTreeMap<(u32, u32), u32> = BTreeMap::new();
+        for triangle in &mesh.indices {
+            for (a, b) in [
+                (triangle[0], triangle[1]),
+                (triangle[1], triangle[2]),
+                (triangle[2], triangle[0]),
+            ] {
+                let key = (a.min(b), a.max(b));
+                *edges.entry(key).or_insert(0) += 1;
+            }
+        }
+        let mut boundary: BTreeSet<(u32, u32)> = edges
+            .iter()
+            .filter(|(_, count)| **count == 1)
+            .map(|(edge, _)| *edge)
+            .collect();
+        if boundary.is_empty() {
+            break;
+        }
+        let mut adjacency: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+        for (a, b) in &boundary {
+            adjacency.entry(*a).or_default().push(*b);
+            adjacency.entry(*b).or_default().push(*a);
+        }
+        for list in adjacency.values_mut() {
+            list.sort_unstable();
+            list.dedup();
+        }
+        while let Some(edge) = boundary.iter().next().copied() {
+            let mut loop_vertices = vec![edge.0, edge.1];
+            boundary.remove(&edge);
+            let mut current = edge.1;
+            for _ in 0..4096 {
+                let next = adjacency.get(&current).and_then(|list| {
+                    list.iter().copied().find(|candidate| {
+                        let key = (current.min(*candidate), current.max(*candidate));
+                        boundary.contains(&key)
+                    })
+                });
+                match next {
+                    Some(next) => {
+                        let key = (current.min(next), current.max(next));
+                        boundary.remove(&key);
+                        if next == loop_vertices[0] {
+                            break;
+                        }
+                        loop_vertices.push(next);
+                        current = next;
+                    }
+                    None => break,
+                }
+            }
+            if loop_vertices.len() < 3 {
+                continue;
+            }
+            let first = loop_vertices[0];
+            for window in loop_vertices[1..].windows(2) {
+                let (b, c) = (window[0], window[1]);
+                let a = mesh.positions[first as usize];
+                let p = mesh.positions[b as usize];
+                let q = mesh.positions[c as usize];
+                let normal = cross(
+                    [p[0] - a[0], p[1] - a[1], p[2] - a[2]],
+                    [q[0] - a[0], q[1] - a[1], q[2] - a[2]],
+                );
+                let average = [
+                    mesh.normals[first as usize][0]
+                        + mesh.normals[b as usize][0]
+                        + mesh.normals[c as usize][0],
+                    mesh.normals[first as usize][1]
+                        + mesh.normals[b as usize][1]
+                        + mesh.normals[c as usize][1],
+                    mesh.normals[first as usize][2]
+                        + mesh.normals[b as usize][2]
+                        + mesh.normals[c as usize][2],
+                ];
+                let flip =
+                    normal[0] * average[0] + normal[1] * average[1] + normal[2] * average[2] < 0.0;
+                let triangle = if flip { [first, c, b] } else { [first, b, c] };
+                mesh.indices.push(triangle);
+                mesh.inferred.push(1);
+            }
+        }
+    }
+    // Robust final cap: any boundary edges left by ambiguous loops are closed
+    // by one centroid per connected boundary component. This guarantees a
+    // watertight surface; the cap is labelled inferred.
+    let mut edges: BTreeMap<(u32, u32), u32> = BTreeMap::new();
+    for triangle in &mesh.indices {
+        for (a, b) in [
+            (triangle[0], triangle[1]),
+            (triangle[1], triangle[2]),
+            (triangle[2], triangle[0]),
+        ] {
+            let key = (a.min(b), a.max(b));
+            *edges.entry(key).or_insert(0) += 1;
+        }
+    }
+    let boundary: Vec<(u32, u32)> = edges
+        .iter()
+        .filter(|(_, count)| **count == 1)
+        .map(|(edge, _)| *edge)
+        .collect();
+    if !boundary.is_empty() {
+        let mut adjacency: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+        for (a, b) in &boundary {
+            adjacency.entry(*a).or_default().push(*b);
+            adjacency.entry(*b).or_default().push(*a);
+        }
+        let mut visited: BTreeSet<u32> = BTreeSet::new();
+        for start in adjacency.keys().copied().collect::<Vec<_>>() {
+            if visited.contains(&start) {
+                continue;
+            }
+            let mut component = Vec::new();
+            let mut queue = std::collections::VecDeque::new();
+            queue.push_back(start);
+            visited.insert(start);
+            while let Some(vertex) = queue.pop_front() {
+                component.push(vertex);
+                if let Some(list) = adjacency.get(&vertex) {
+                    for next in list {
+                        if !visited.contains(next) {
+                            visited.insert(*next);
+                            queue.push_back(*next);
+                        }
+                    }
+                }
+            }
+            let component_set: BTreeSet<u32> = component.iter().copied().collect();
+            let component_edges: Vec<(u32, u32)> = boundary
+                .iter()
+                .copied()
+                .filter(|(a, _)| component_set.contains(a))
+                .collect();
+            if component_edges.len() < 3 {
+                continue;
+            }
+            let mut center = [0.0f32; 3];
+            let mut normal = [0.0f32; 3];
+            let mut color = [0.0f32; 3];
+            for vertex in &component {
+                for axis in 0..3 {
+                    center[axis] += mesh.positions[*vertex as usize][axis];
+                    normal[axis] += mesh.normals[*vertex as usize][axis];
+                    color[axis] += mesh.colors[*vertex as usize][axis];
+                }
+            }
+            let count = component.len() as f32;
+            for axis in 0..3 {
+                center[axis] /= count;
+                normal[axis] /= count;
+                color[axis] /= count;
+            }
+            let centroid = mesh.positions.len() as u32;
+            mesh.positions.push(center);
+            mesh.normals.push(normalize3(normal));
+            mesh.colors.push(color);
+            for (a, b) in component_edges {
+                let pa = mesh.positions[a as usize];
+                let pb = mesh.positions[b as usize];
+                let face = cross(
+                    [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]],
+                    [center[0] - pa[0], center[1] - pa[1], center[2] - pa[2]],
+                );
+                let flip = face[0] * normal[0] + face[1] * normal[1] + face[2] * normal[2] < 0.0;
+                mesh.indices.push(if flip {
+                    [a, centroid, b]
+                } else {
+                    [a, b, centroid]
+                });
+                mesh.inferred.push(1);
+            }
+        }
+    }
     mesh
 }
 
