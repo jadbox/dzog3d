@@ -258,11 +258,18 @@ depth-covering mesh. Full design: `docs/brainstorming/2026-12-14-calibrated-cont
   Root cause: residual monocular depth shape bias across views — fused TSDF
   zero crossings smear into tilted sheets (global plane fits tilted ~20–35°).
   **Not passed; scalar calibration alone is insufficient.**
-- [ ] **Photometric MVS / shape-bias refinement (next fallback hypothesis).**
-  Refine calibrated depths per pixel against neighbouring views' images before
-  fusion (plane-sweep/photometric consistency in Rust production path), or
-  equivalent multi-view depth regularization; re-run contact field + pure-pose
-  gate. Record scalar-scale-only failure in ledger before starting.
+- [ ] **Global pose closure + photometric MVS / shape-bias refinement (next fallback hypothesis).**
+  Additional diagnostic (2026-12-14): single-view contact-field forms for view
+  0001 already show a corridor/doorway silhouette, while the 36-view fused
+  scene is slabs. Cross-view depth mismatch between views 0001 and 0021 is
+  **56% relative** (only 4% within tolerance, though adjacent views agree 93%);
+  `motor_chain` logs **rotation-average closure 20.10° -> REFUSE** and
+  `joint-3view closure 19.06° -> REFUSE` yet exports the tree. Next:
+  (a) validate/enforce global rotation closure in the native front-end (or
+  explain/repair the 20° drift) before fusing distant views; (b) add
+  photometric MVS / shape-bias depth refinement in Rust before contact-field
+  fusion; re-run pure-pose gate. Record scalar-scale-only failure in ledger
+  before starting.
 - [ ] **Free-look & 10 m walk gate on the same support.** Zero tearing, zero
   void, collision on one per-cell ground support; then resume G1 appearance
   polish and G2/G3.

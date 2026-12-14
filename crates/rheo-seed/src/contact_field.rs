@@ -39,6 +39,9 @@ pub struct ContactFieldOptions {
     /// Agreement tolerance: `base + rel * |z|` in world units.
     pub agreement_base: f32,
     pub agreement_rel: f32,
+    /// Plausible SDF gradient magnitude at a zero crossing (unit slope).
+    pub min_gradient: f32,
+    pub max_gradient: f32,
 }
 
 impl Default for ContactFieldOptions {
@@ -55,6 +58,8 @@ impl Default for ContactFieldOptions {
             min_agreement: 0,
             agreement_base: 0.06,
             agreement_rel: 0.04,
+            min_gradient: 0.35,
+            max_gradient: 2.5,
         }
     }
 }
@@ -102,6 +107,8 @@ pub struct ContactField {
     pub bounds_max: [f32; 3],
     bricks: BTreeMap<[i32; 3], Brick>,
     pub stats: ContactFieldStats,
+    min_gradient: f32,
+    max_gradient: f32,
 }
 
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -333,25 +340,21 @@ impl ContactField {
                     if surface_point.iter().any(|value| !value.is_finite()) {
                         continue;
                     }
-                    if required_agreement > 0 {
-                        let mut agreeing = 0usize;
-                        for &other in neighbour_list {
-                            if projection_agrees(
-                                &projections[other],
-                                surface_point,
-                                options.agreement_base,
-                                options.agreement_rel,
-                            ) {
-                                agreeing += 1;
-                                if agreeing >= required_agreement {
-                                    break;
-                                }
-                            }
-                        }
-                        if agreeing < required_agreement {
-                            continue;
+                    let mut agreeing = 0usize;
+                    for &other in neighbour_list {
+                        if projection_agrees(
+                            &projections[other],
+                            surface_point,
+                            options.agreement_base,
+                            options.agreement_rel,
+                        ) {
+                            agreeing += 1;
                         }
                     }
+                    if required_agreement > 0 && agreeing < required_agreement {
+                        continue;
+                    }
+                    let sample_weight = agreeing.max(1) as f32;
                     samples += 1;
                     if samples % 8 == 0 {
                         bound_samples.push(surface_point);
@@ -371,8 +374,8 @@ impl ContactField {
                         let brick = bricks.entry(brick_key).or_insert_with(Brick::new);
                         let index = local_index(local[0], local[1], local[2]);
                         let sdf = (surface_s - s).clamp(-trunc, trunc);
-                        brick.sum[index] += sdf;
-                        brick.weight[index] += 1;
+                        brick.sum[index] += sdf * sample_weight;
+                        brick.weight[index] += sample_weight as u32;
                     }
                 }
             }
@@ -389,6 +392,8 @@ impl ContactField {
                 bricks: 0,
                 surface_voxels: 0,
             },
+            min_gradient: options.min_gradient,
+            max_gradient: options.max_gradient,
         };
         let voxel = field.voxel;
         let mut surface_voxels = 0usize;
@@ -499,6 +504,13 @@ impl ContactField {
                             brick_key[2] * edge + lz as i32,
                         ];
                         let grad = self.gradient(key);
+                        let gnorm = dot(grad, grad).sqrt();
+                        if !gnorm.is_finite()
+                            || gnorm < self.min_gradient
+                            || gnorm > self.max_gradient
+                        {
+                            continue;
+                        }
                         let normal = normalize(grad);
                         if normal == [0.0; 3] {
                             continue;
