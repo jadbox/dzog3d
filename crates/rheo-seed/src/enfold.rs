@@ -35,6 +35,10 @@ pub struct EnfoldOptions {
     pub motor_radius: f32,
     /// Support densification passes: fill a cell with >=3 face neighbours.
     pub densify_passes: u32,
+    /// Keep only views whose index satisfies `index % view_mod == view_phase`.
+    /// `1/0` enfolds every view; `2/0` and `2/1` are the holdout split.
+    pub view_mod: usize,
+    pub view_phase: usize,
 }
 
 impl Default for EnfoldOptions {
@@ -51,6 +55,8 @@ impl Default for EnfoldOptions {
             max_depth: 20.0,
             motor_radius: 8.0,
             densify_passes: 1,
+            view_mod: 1,
+            view_phase: 0,
         }
     }
 }
@@ -258,6 +264,9 @@ pub fn enfold_sections(
     if options.stride == 0 {
         return Err("seed: stride must be non-zero".into());
     }
+    if options.view_mod == 0 || options.view_phase >= options.view_mod {
+        return Err("seed: view holdout phase is outside the modulus".into());
+    }
     if !(0.0..=1.0).contains(&options.quantile) {
         return Err("seed: quantile must be in [0, 1]".into());
     }
@@ -285,7 +294,10 @@ pub fn enfold_sections(
     let mut low = [f32::INFINITY; 3];
     let mut high = [f32::NEG_INFINITY; 3];
     let mut used_views = 0usize;
-    for view in &views {
+    for (view_index, view) in views.iter().enumerate() {
+        if options.view_mod > 1 && view_index % options.view_mod != options.view_phase {
+            continue;
+        }
         let Some(depth) = depths.get(&view.name) else {
             continue;
         };
@@ -1113,6 +1125,270 @@ impl MotorAccum {
     }
 }
 
+
+/// Held-out evidence audit. The seed is built from one view phase; the other
+/// phase is back-projected with the same sampling law and checked against the
+/// seed atoms. Coverage is the fraction of held-out support cells that a
+/// scale-0 atom owns; contact sign is the fraction of covered samples whose
+/// seed normal faces the held-out camera (`n . ray < 0`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct HoldoutAudit {
+    pub views: usize,
+    pub samples: usize,
+    pub cells: usize,
+    pub covered_cells: usize,
+    pub covered_samples: usize,
+    pub sign_agree: usize,
+    pub plane_rms: f32,
+    /// Held-out cells the seed views could see (inside their observed envelope).
+    pub envelope_cells: usize,
+    pub covered_envelope_cells: usize,
+}
+
+impl HoldoutAudit {
+    pub fn coverage(&self) -> f32 {
+        if self.cells == 0 {
+            0.0
+        } else {
+            self.covered_cells as f32 / self.cells as f32
+        }
+    }
+
+    /// Coverage of the observed envelope: cells that are also seen by the
+    /// seed's own views. A disoccluded cell (only the holdout sees it) is not
+    /// a seed miss, so it is excluded from this gate.
+    pub fn envelope_coverage(&self) -> f32 {
+        if self.envelope_cells == 0 {
+            0.0
+        } else {
+            self.covered_envelope_cells as f32 / self.envelope_cells as f32
+        }
+    }
+
+    pub fn sign_agreement(&self) -> f32 {
+        if self.covered_samples == 0 {
+            0.0
+        } else {
+            self.sign_agree as f32 / self.covered_samples as f32
+        }
+    }
+}
+
+pub fn audit_holdout(
+    bundle: &[u8],
+    seed: &ImplicateSeed,
+    options: &EnfoldOptions,
+    view_mod: usize,
+    view_phase: usize,
+) -> Result<HoldoutAudit, String> {
+    let appearance = rheo_bundle::read_section(bundle, "evidence/appearance")
+        .map_err(|error| format!("audit: no evidence/appearance section: {error}"))?;
+    let dense = rheo_bundle::read_section(bundle, "evidence/dense")
+        .map_err(|error| format!("audit: no evidence/dense section: {error}"))?;
+    audit_sections(&appearance, &dense, seed, options, view_mod, view_phase)
+}
+
+pub fn audit_sections(
+    appearance: &[u8],
+    dense: &[u8],
+    seed: &ImplicateSeed,
+    options: &EnfoldOptions,
+    view_mod: usize,
+    view_phase: usize,
+) -> Result<HoldoutAudit, String> {
+    if view_mod == 0 || view_phase >= view_mod {
+        return Err("audit: view phase is outside the modulus".into());
+    }
+    let views = parse_obsv(appearance)?;
+    let depths = parse_dnsv(dense)?;
+    let cell = seed.support_cell.max(1.0e-4);
+    // The seed is multi-scale: a coarse atom owns a region of `cell * 2^scale`.
+    // Bucket at the coarsest cell so a held-out point checks only 27 buckets.
+    let bucket = cell * (1u32 << (seed.levels.saturating_sub(1)) as u32) as f32;
+    let mut atoms: BTreeMap<[i32; 3], Vec<&SeedAtom>> = BTreeMap::new();
+    for atom in &seed.atoms {
+        let key = [
+            (atom.position[0] / bucket).floor() as i32,
+            (atom.position[1] / bucket).floor() as i32,
+            (atom.position[2] / bucket).floor() as i32,
+        ];
+        atoms.entry(key).or_default().push(atom);
+    }
+    // The seed phase is the other phase of the split; its depth frames define
+    // the observed envelope the holdout may legitimately expect covered.
+    let seed_phase = (view_phase + view_mod - 1) % view_mod;
+    let even: Vec<(&ObservedView, Vec<f32>)> = views
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| index % view_mod == seed_phase)
+        .filter_map(|(_, view)| {
+            depths
+                .get(&view.name)
+                .map(|depth| (view, lift_depth(depth, view.width, view.height)))
+        })
+        .collect();
+    let sees = |point: [f32; 3]| -> bool {
+        for (view, depth) in &even {
+            let (forward, right, up) = crate::evidence::camera_basis(view);
+            let v = [
+                point[0] - view.position[0],
+                point[1] - view.position[1],
+                point[2] - view.position[2],
+            ];
+            let z = v[0] * forward[0] + v[1] * forward[1] + v[2] * forward[2];
+            if z <= options.min_depth || z >= options.max_depth {
+                continue;
+            }
+            let tan_half = (0.5 * view.fov_deg.to_radians()).tan();
+            let aspect = view.width as f32 / view.height.max(1) as f32;
+            let sx = (v[0] * right[0] + v[1] * right[1] + v[2] * right[2]) / z;
+            let sy = (v[0] * up[0] + v[1] * up[1] + v[2] * up[2]) / z;
+            let px = ((sx / (tan_half * aspect) + 1.0) * 0.5 * view.width as f32 - 0.5).round();
+            let py = ((1.0 - sy / tan_half) * 0.5 * view.height as f32 - 0.5).round();
+            if px < 0.0 || py < 0.0 || px >= view.width as f32 || py >= view.height as f32 {
+                continue;
+            }
+            let at = py as usize * view.width as usize + px as usize;
+            if (depth[at] - z).abs() <= 0.5 {
+                return true;
+            }
+        }
+        false
+    };
+    let mut report = HoldoutAudit::default();
+    let mut cells: BTreeMap<[i32; 3], bool> = BTreeMap::new();
+    let mut envelope: BTreeMap<[i32; 3], bool> = BTreeMap::new();
+    let mut plane_error = 0.0f64;
+    for (view_index, view) in views.iter().enumerate() {
+        if view_index % view_mod != view_phase {
+            continue;
+        }
+        let Some(depth) = depths.get(&view.name) else {
+            continue;
+        };
+        report.views += 1;
+        let depth = lift_depth(depth, view.width, view.height);
+        let width = view.width as usize;
+        let height = view.height as usize;
+        if view.rgb.len() != width * height {
+            continue;
+        }
+        let (geometry, material, aperture, scale) = heat_channels(view, &depth);
+        let mut combined = Vec::with_capacity(width * height);
+        for index in 0..width * height {
+            combined.push(combination([
+                geometry[index],
+                material[index],
+                aperture[index],
+                scale[index],
+            ]));
+        }
+        let mut sorted = combined.clone();
+        sorted.sort_unstable_by(f32::total_cmp);
+        let threshold = percentile(&sorted, options.quantile);
+        let (forward, _, _) = crate::evidence::camera_basis(view);
+        for y in (0..height).step_by(options.stride) {
+            for x in (0..width).step_by(options.stride) {
+                let index = y * width + x;
+                let hot = combined[index] >= threshold;
+                let coverage = x % (options.stride * 2) == 0 && y % (options.stride * 2) == 0;
+                if !hot && !coverage {
+                    continue;
+                }
+                let distance = depth[index];
+                if !distance.is_finite()
+                    || distance <= options.min_depth
+                    || distance >= options.max_depth
+                {
+                    continue;
+                }
+                let ray = camera_ray(view, x as u32, y as u32);
+                let denominator =
+                    (ray[0] * forward[0] + ray[1] * forward[1] + ray[2] * forward[2]).max(1.0e-4);
+                let t = distance / denominator;
+                let point = [
+                    view.position[0] + ray[0] * t,
+                    view.position[1] + ray[1] * t,
+                    view.position[2] + ray[2] * t,
+                ];
+                if point.iter().any(|value| !value.is_finite()) {
+                    continue;
+                }
+                report.samples += 1;
+                let key = [
+                    (point[0] / cell).floor() as i32,
+                    (point[1] / cell).floor() as i32,
+                    (point[2] / cell).floor() as i32,
+                ];
+                let bucket_key = [
+                    (point[0] / bucket).floor() as i32,
+                    (point[1] / bucket).floor() as i32,
+                    (point[2] / bucket).floor() as i32,
+                ];
+                let mut atom: Option<&SeedAtom> = None;
+                let mut best = f32::INFINITY;
+                let mut best_scale = u8::MAX;
+                for dz in -1..=1 {
+                    for dy in -1..=1 {
+                        for dx in -1..=1 {
+                            let Some(list) = atoms.get(&[
+                                bucket_key[0] + dx,
+                                bucket_key[1] + dy,
+                                bucket_key[2] + dz,
+                            ]) else {
+                                continue;
+                            };
+                            for candidate in list {
+                                let reach = cell * (1u32 << candidate.scale) as f32;
+                                let distance = ((candidate.position[0] - point[0]).powi(2)
+                                    + (candidate.position[1] - point[1]).powi(2)
+                                    + (candidate.position[2] - point[2]).powi(2))
+                                .sqrt();
+                                let ratio = distance / (reach * 1.1);
+                                if ratio <= 1.0
+                                    && (candidate.scale < best_scale
+                                        || (candidate.scale == best_scale && ratio < best))
+                                {
+                                    best = ratio;
+                                    best_scale = candidate.scale;
+                                    atom = Some(candidate);
+                                }
+                            }
+                        }
+                    }
+                }
+                let covered = atom.is_some();
+                cells.entry(key).or_insert(covered);
+                if sees(point) {
+                    envelope.entry(key).or_insert(covered);
+                }
+                if let Some(atom) = atom {
+                    report.covered_samples += 1;
+                    let n = atom.plane.normal;
+                    if n[0] * ray[0] + n[1] * ray[1] + n[2] * ray[2] < 0.0 {
+                        report.sign_agree += 1;
+                    }
+                    plane_error += (n[0] * point[0]
+                        + n[1] * point[1]
+                        + n[2] * point[2]
+                        + atom.plane.offset)
+                        .abs() as f64;
+                }
+            }
+        }
+    }
+    report.cells = cells.len();
+    report.covered_cells = cells.values().filter(|covered| **covered).count();
+    report.envelope_cells = envelope.len();
+    report.covered_envelope_cells = envelope.values().filter(|covered| **covered).count();
+    report.plane_rms = if report.covered_samples == 0 {
+        0.0
+    } else {
+        (plane_error / report.covered_samples as f64) as f32
+    };
+    Ok(report)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1172,6 +1448,8 @@ mod tests {
             max_depth: 20.0,
             motor_radius: 8.0,
             densify_passes: 1,
+            view_mod: 1,
+            view_phase: 0,
         }
     }
 
@@ -1185,6 +1463,23 @@ mod tests {
         let bytes = seed.encode().unwrap();
         let decoded = ImplicateSeed::decode(&bytes).unwrap();
         assert_eq!(seed, decoded);
+    }
+
+    #[test]
+    fn holdout_filter_uses_one_phase_and_audits_the_other() {
+        let (obsv, dnsv) = synthetic_sections();
+        let mut split = options();
+        split.view_mod = 2;
+        split.view_phase = 0;
+        let seed = enfold_sections(&obsv, &dnsv, &split).unwrap();
+        let report = audit_sections(&obsv, &dnsv, &seed, &split, 2, 1).unwrap();
+        assert_eq!(report.views, 1);
+        assert!(report.coverage() > 0.9, "coverage {}", report.coverage());
+        assert!(
+            report.sign_agreement() > 0.99,
+            "sign {}",
+            report.sign_agreement()
+        );
     }
 
     #[test]

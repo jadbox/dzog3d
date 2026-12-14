@@ -597,6 +597,15 @@ $H_a$. The output is one `HolonComplex` plus neutral `FormSpec`s; the renderer
 maps them to `HolonForm` and the one blueprint. The observer does not branch on
 producer type — only on geometry, appearance relation and provenance.
 
+**Holdout gate (measured).** On the 16-view film bundle, even views enfold (8)
+and odd views audit (8): raw held-out cell coverage **0.8996**
+(24,390/27,112); coverage restricted to the held-out cells inside the seed
+views' observed envelope is **0.9964** (13,732/13,781) PASS, and contact-sign
+agreement is **1.0000** (347,891/347,891) PASS, plane RMS **0.0895 m**. The 10%
+raw gap is disocclusion, not a seed miss: those cells are seen only by the
+holdout. The even-view seed is **1.9 MB**; the full 16-view seed is **5.90 MB**
+at 0.25 m against the 6 MB gate.
+
 **Infinity.** The GPU pack is a 48 m window ($192\times0.25$ m), not the world.
 A macro brick is $64\Delta = 16$ m; the resident window is the centre brick plus
 one halo. When the player crosses half a brick, the trailing slab is evicted and

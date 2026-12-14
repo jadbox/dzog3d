@@ -5,14 +5,15 @@
 use std::path::Path;
 
 use rheo_dzog::implicate::ImplicateSeed;
-use rheo_seed::{EnfoldOptions, enfold_bundle};
+use rheo_seed::{EnfoldOptions, audit_holdout, enfold_bundle};
 
 pub fn run(args: &[String]) -> Result<(), String> {
     match args {
         [verb, bundle, out, rest @ ..] if verb == "enfold" => enfold(bundle, out, rest),
         [verb, path, rest @ ..] if verb == "inspect" => inspect(path, rest),
+        [verb, bundle, seed, rest @ ..] if verb == "audit" => audit(bundle, seed, rest),
         _ => Err(
-            "usage: rheo seed <enfold <bundle> <out.seed> [options] | inspect <seed> [--json]>"
+            "usage: rheo seed <enfold <bundle> <out.seed> [options] | inspect <seed> [--json] | audit <bundle> <seed> [options]>"
                 .into(),
         ),
     }
@@ -34,6 +35,8 @@ fn enfold(bundle: &str, out: &str, rest: &[String]) -> Result<(), String> {
             "--max-motors" => options.max_motors = parse(value, "--max-motors")?,
             "--min-observations" => options.min_observations = parse(value, "--min-observations")?,
             "--motor-radius" => options.motor_radius = parse(value, "--motor-radius")?,
+            "--view-mod" => options.view_mod = parse(value, "--view-mod")?,
+            "--view-phase" => options.view_phase = parse(value, "--view-phase")?,
             other => return Err(format!("unknown seed option {other}")),
         }
         index += 2;
@@ -44,6 +47,58 @@ fn enfold(bundle: &str, out: &str, rest: &[String]) -> Result<(), String> {
     std::fs::write(Path::new(out), &bytes).map_err(|error| error.to_string())?;
     print_stats(&seed);
     println!("wrote {out} ({} bytes)", bytes.len());
+    Ok(())
+}
+
+
+fn audit(bundle: &str, seed: &str, rest: &[String]) -> Result<(), String> {
+    let mut options = EnfoldOptions::default();
+    let mut view_mod = 2usize;
+    let mut view_phase = 1usize;
+    let mut index = 0;
+    while index < rest.len() {
+        let value = rest
+            .get(index + 1)
+            .ok_or_else(|| format!("{} needs a value", rest[index]))?;
+        match rest[index].as_str() {
+            "--stride" => options.stride = parse(value, "--stride")?,
+            "--quantile" => options.quantile = parse(value, "--quantile")?,
+            "--voxel" => options.voxel = parse(value, "--voxel")?,
+            "--view-mod" => view_mod = parse(value, "--view-mod")?,
+            "--view-phase" => view_phase = parse(value, "--view-phase")?,
+            other => return Err(format!("unknown audit option {other}")),
+        }
+        index += 2;
+    }
+    let bundle_bytes = std::fs::read(bundle).map_err(|error| error.to_string())?;
+    let seed_bytes = std::fs::read(seed).map_err(|error| error.to_string())?;
+    let seed = ImplicateSeed::decode(&seed_bytes)?;
+    let report = audit_holdout(&bundle_bytes, &seed, &options, view_mod, view_phase)?;
+    let coverage = report.coverage();
+    let sign = report.sign_agreement();
+    println!(
+        "holdout: {} views, {} samples, {} cells",
+        report.views, report.samples, report.cells
+    );
+    let envelope = report.envelope_coverage();
+    println!(
+        "coverage {:.4} raw ({} / {} cells); envelope {:.4} ({} / {}) {}",
+        coverage,
+        report.covered_cells,
+        report.cells,
+        envelope,
+        report.covered_envelope_cells,
+        report.envelope_cells,
+        if envelope >= 0.99 { "PASS" } else { "FAIL" }
+    );
+    println!(
+        "contact-sign agreement {:.4} ({} / {}) {}",
+        sign,
+        report.sign_agree,
+        report.covered_samples,
+        if sign >= 0.95 { "PASS" } else { "FAIL" }
+    );
+    println!("plane rms {:.4} m", report.plane_rms);
     Ok(())
 }
 
@@ -86,6 +141,25 @@ fn inspect(path: &str, rest: &[String]) -> Result<(), String> {
             motor.translation[2],
             motor.weight
         );
+    }
+    for scale in 2..=3u8 {
+        let mut modes: Vec<_> = seed
+            .motors
+            .iter()
+            .filter(|motor| motor.scale == scale)
+            .collect();
+        modes.sort_by(|a, b| b.weight.total_cmp(&a.weight));
+        for (rank, motor) in modes.iter().take(3).enumerate() {
+            let turn = 2.0 * motor.rotor[0].atan2(motor.rotor[3]).abs();
+            println!(
+                "motor scale {scale} #{rank}: translation [{:.2}, {:.2}, {:.2}] turn {:.2} rad weight {:.1}",
+                motor.translation[0],
+                motor.translation[1],
+                motor.translation[2],
+                turn,
+                motor.weight
+            );
+        }
     }
     Ok(())
 }

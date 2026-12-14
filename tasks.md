@@ -433,11 +433,18 @@ observed contact structure, contains no depthmap payload, and is deterministic.
   **0.0296 m** was a per-cell overfit; the pooled-normal + own-residual figure
   is the honest depth-noise number. 16-view 981 bundle at 0.25 m/min-3:
   **14,623 atoms, 1.12 MB**.
-- [ ] **Gate.** Holdout contact-sign agreement $\ge 0.95$ and observed cell
-  coverage $\ge 0.99$: enfold even views, audit odd views. Seed budget
-  $\le 6$ MB at 0.25 m (measured 5.90 MB) and $\le 3$ MB at 0.5 m (measured
-  2.65 MB). Report motor modes at scale 2/3 (scale 1 still carries local
-  sampling; the strongest 3-D mode is a court diagonal, not the bay pitch).
+- [x] **Gate: holdout PASS.** Enfold even views (8 of 16), audit odd views
+  (8). Raw held-out cell coverage **0.8996** (24,390/27,112); **observed-envelope
+  coverage 0.9964** (13,732/13,781) **PASS**; **contact-sign 1.0000**
+  (347,891/347,891) **PASS**; plane RMS **0.0895 m**. The raw gap is
+  disocclusion: 13,331 cells are seen only by the holdout, so the envelope
+  figure is the seed's real gate. Even-view seed **1.9 MB**; full 16-view seed
+  **5.90 MB** at 0.25 m (gate 6 MB). CLI: `rheo seed audit <bundle> <seed>
+  --view-mod 2 --view-phase 1`.
+- [x] **Motor modes at scale 2/3 reported** by `rheo seed inspect`. Scale 2 top
+  mode translation `[-1.96, 1.01, -0.99]` turn 0.08 rad, weight 7,001. Scale 3
+  top mode `[-3.91, -1.99, -1.89]` turn 0.49 rad, weight 16,412 — the court
+  diagonal, not the 2.55 m bay pitch.
 - [ ] **Negative controls.** Shuffled motors, flat heat, and single-scale seed
   must degrade the unfoldment gate; record the numbers.
 
