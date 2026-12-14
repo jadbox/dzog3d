@@ -671,8 +671,9 @@ moves the support and grounded points, `tiled` repeats the window, and
 measure **240 m forward / 570 m planner path / 120 apertures / reached**. The
 interactive GUI actor loop now shifts support/actor/camera/scene/pack at the
 boundary; its collision-aware 240 m recording still stalls after the first rebase; a
-fixed-step diagnostic traversal records 29 rebases / 232 m / 480 frames and
-Rheo reports smooth motion with only minor low-poly pop. The planner numeric
+the true-slide rebase (world/support/pack -step, camera fixed, trigger follows)
+records 29 rebases / 232 m / 480 frames; Rheo reports smooth motion with no
+stutter, popping or tearing. The session actor still stalls around 40 m. The planner numeric
 gate (240 m / 570 m / 120 apertures) remains the certified collision-aware
 path.
 

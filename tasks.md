@@ -613,10 +613,15 @@ pop.
   fixed 0.5 m/frame and support/scene rebase: **29 rebases, 232 m offset,
   480 frames / 16 s**. Rheo: smooth, no stutter/tearing, minor low-poly pop.
   The diagnostic path bypasses room collision/clamp.
-- [ ] **Collision-aware interactive traversal.** The real actor still stalls
-  after the first shifted-support step; the numeric `stream_walk` gate
-  (240 m / 570 m planner / 120 apertures) is the certified collision-aware
-  path. Debug the post-shift support/clamp interaction.
+- [x] **Post-shift room clamp fix (true slide).** The rebase slides
+  world/support/pack by -step and leaves the camera; the trigger follows the
+  slide, so the room clamp no longer pins it. Camera path: **29 rebases /
+  232 m / 480 frames**. Rheo 4 s: smooth, no stutter/popping/tearing/geometry
+  jump.
+- [ ] **Session actor support collision.** The actor path reaches 5 rebases /
+  ~40 m then stalls on the shifted support; nearest-walkable snap is in but
+  the corridor/wall collision still blocks. Numeric `stream_walk` remains the
+  certified 240 m path.
 - [ ] **Infinite walk.** Three axes, > 200 m, memory capped, walk planner
   reached; no fall/void; apertures preserved.
 - [ ] **Cut.** 720p, 24 fps, source → free-roam → infinite extension, AV1/AAC,

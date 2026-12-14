@@ -771,7 +771,7 @@ impl WindowState {
         let stream_min_z = std::env::var("RHEO_STREAM_MIN_Z")
             .ok()
             .and_then(|value| value.parse::<f32>().ok())
-            .unwrap_or(scene.camera.position[2] - 8.0);
+            .unwrap_or(scene.room_min[2] + 0.35);
         let stream_pack = scene.options.holon_pack.clone();
         let state = Self {
             window,
@@ -1208,17 +1208,27 @@ impl WindowState {
         }
         if let Some(step) = self.stream_step {
             if self.scene.camera.position[2] < self.stream_min_z {
-                self.stream_offset += step;
+                // True slide: the world/support move -step, the camera stays.
+                // The camera's local position jumps to the near side, so the
+                // room clamp no longer pins it against the trigger.
+                self.stream_offset -= step;
+                self.stream_min_z -= step;
                 if let Some((support, _)) = self.support.as_mut() {
-                    support.shift([0.0, 0.0, step]);
+                    support.shift([0.0, 0.0, -step]);
+                    if let Some(actor) = self.actor.as_mut()
+                        && !support.walkable_at(actor.position[0], actor.position[2])
+                        && let Some((x, z)) =
+                            support.nearest_walkable(actor.position[0], actor.position[2])
+                    {
+                        actor.position[0] = x;
+                        actor.position[2] = z;
+                        self.scene.camera.position[0] = x;
+                        self.scene.camera.position[2] = z;
+                    }
                 }
-                if let Some(actor) = self.actor.as_mut() {
-                    actor.position[2] += step;
-                }
-                self.scene.camera.position[2] += step;
-                crate::play::shift_scene(&mut self.scene, [0.0, 0.0, step]);
+                crate::play::shift_scene(&mut self.scene, [0.0, 0.0, -step]);
                 if let Some(pack) = self.stream_pack.as_ref() {
-                    let shifted = crate::play::shift_pack(pack, [0.0, 0.0, step]);
+                    let shifted = crate::play::shift_pack(pack, [0.0, 0.0, -step]);
                     self.stream_pack = Some(Arc::new(shifted));
                     self.scene.options.holon_pack = self.stream_pack.clone();
                 }

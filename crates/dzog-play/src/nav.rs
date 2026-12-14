@@ -885,6 +885,42 @@ impl FieldSupport {
         out
     }
 
+    /// Nearest walkable cell centre to `(x, z)`, in rings. A rebased support
+    /// may move the corridor under the actor; this snaps it back to standing
+    /// ground instead of stalling.
+    pub fn nearest_walkable(&self, x: f32, z: f32) -> Option<(f32, f32)> {
+        if self.width == 0 || self.height == 0 {
+            return None;
+        }
+        let sx = ((x - self.min_x) / self.cell)
+            .round()
+            .clamp(0.0, (self.width - 1) as f32) as i32;
+        let sz = ((z - self.min_z) / self.cell)
+            .round()
+            .clamp(0.0, (self.height - 1) as f32) as i32;
+        for radius in 0..self.width.max(self.height) as i32 {
+            for dz in -radius..=radius {
+                for dx in -radius..=radius {
+                    if radius > 0 && dx.abs() != radius && dz.abs() != radius {
+                        continue;
+                    }
+                    let ix = sx + dx;
+                    let iz = sz + dz;
+                    if ix < 0 || iz < 0 || ix >= self.width as i32 || iz >= self.height as i32 {
+                        continue;
+                    }
+                    if self.walkable[iz as usize * self.width + ix as usize] {
+                        return Some((
+                            self.min_x + (ix as f32 + 0.5) * self.cell,
+                            self.min_z + (iz as f32 + 0.5) * self.cell,
+                        ));
+                    }
+                }
+            }
+        }
+        None
+    }
+
     pub fn walkable_at(&self, x: f32, z: f32) -> bool {
         let ix = ((x - self.min_x) / self.cell).floor();
         let iz = ((z - self.min_z) / self.cell).floor();
