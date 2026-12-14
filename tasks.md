@@ -707,17 +707,18 @@ Gate: the lake is a boundary with refraction/caustics, not an opaque plane.
   it as a **liquid/metallic surface with solid ribbons**, not a caustic; the
   grazing still is review-confirmed. The visual web is present; the advisory
   semantic read is the remaining gate.
-- [x] **Q2 glass hang isolated: zero UVs, not the glass.** The fixture's
-  quads had `uv = [0,0]` at every corner; the synthetic water pattern divided
-  by the degenerate UV and hung the shader. With proper 0..1 UVs, the 2 cm
-  two-face water, the LevelAdapter synthetic table and the page BVH render:
-  **382.6 ms first / 1.1 ms steady** at 720p. The caustic light, water shape,
-  slot and BVH are all exonerated.
-- [ ] **Q2 water still opaque.** The glass path no longer hangs, but the water
-  surface renders the blue albedo instead of the transmitted bed: the level
-  water's synthetic material is not entering the secondary glass composite.
-  Next: 2-triangle `LevelAdapter` vs `FieldComplex` material-pool/slot diff,
-  or a separate transparent pass. Caustic hidden until transparency lands.
+- [x] **Q2 material-pool bug found.** The `LevelAdapter` constructor left
+  `synthetic_materials` empty, so the water never entered the pool
+  (`probe synthetic 0`, water `normal.w 1`, `p2 -1`). The fixture also had
+  zero UVs (fixed to 0..1). Filling the pool (`probe synthetic 4`; water
+  `normal.w -2`, `medium 1.0`, `pattern 5`) makes the **synthetic water
+  appearance** hang; the glass marker is not the cause (`p2 -1` still hangs).
+  UVs, micro-form, material slot and options are ruled out.
+- [ ] **Q2 synthetic appearance hang.** The safe default keeps the pool table
+  empty; the opaque fixture renders **404.8 ms first / 1.1 ms steady**. Next:
+  a 2-triangle `LevelAdapter` vs `FieldComplex` observed-triangle comparison
+  for the synthetic appearance, or a separate transparent pass. Caustic
+  hidden until the appearance/transparency lands.
 - [x] **Film lake.** Grazing terrace-lake clip
   (`out/1150_lake_boundary.mp4`, 4 s, 720p AV1/AAC). Rheo: the water reads as
   water (pavilion reflections, ripple normals, grazing Fresnel), **no pale

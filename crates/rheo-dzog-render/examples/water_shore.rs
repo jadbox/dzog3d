@@ -32,6 +32,28 @@ fn main() -> Result<(), String> {
     adapter.flush();
     let frame = adapter.prepare(camera);
     let observed = adapter.observed_geometry_pages(&frame);
+    if std::env::var_os("RHEO_GLASS_DEBUG").is_some() {
+        eprintln!(
+            "probe: tris {} pages {} synthetic {}",
+            observed.triangles.len(),
+            observed.page_tri_base.len(),
+            observed.synthetic.len()
+        );
+        if let Some(t) = observed.triangles.iter().find(|t| t.p0[3] > 0.5) {
+            let slot = (-t.normal[3] - 2.0) as usize;
+            eprintln!(
+                "probe water: p0 {:.2} p2 {:.3} normal.w {:.2} slot {} medium {:.2} kind/pattern {}",
+                t.p0[3],
+                t.p2[3],
+                t.normal[3],
+                slot,
+                observed.synthetic.get(slot).map_or(-1.0, |m| m.transmission),
+                observed.synthetic.get(slot).map_or(-1, |m| m.kind as i32)
+            );
+        } else {
+            eprintln!("probe: no water triangle p0>0.5");
+        }
+    }
     let scene = RoomScene {
         residual: None,
         observed: Some(observed),
@@ -64,6 +86,8 @@ fn main() -> Result<(), String> {
             fxaa: false,
             gi_albedo: 0.45,
             gi_threshold: 0.004,
+            textures: true,
+            surface_relief: true,
             ..RoomOptions::default()
         },
         spheres: Vec::new(),
@@ -153,12 +177,12 @@ fn main() -> Result<(), String> {
 
 fn fixture_level() -> Q2Level {
     let materials = vec![
+        material("stone", false),
         material("water", true),
         material("bed", false),
         material("bank", false),
-        material("stone", false),
     ];
-    let water = 0u32; let bed = 1u32; let bank = 2u32; let stone = 3u32;
+    let stone = 0u32; let water = 1u32; let bed = 2u32; let bank = 3u32;
     let mut triangles = Vec::new();
     let quad = |a: [f32; 3], b: [f32; 3], c: [f32; 3], d: [f32; 3], material: u32, normal: [f32; 3], triangles: &mut Vec<LevelTriangle>| {
         let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];

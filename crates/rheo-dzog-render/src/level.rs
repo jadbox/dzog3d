@@ -635,13 +635,7 @@ impl FieldComplex {
         let lightmap_pages = pack_lightmaps(&level);
         let caustics =
             RefractiveChart::from_level_all(&level, [0.38, 0.82, 0.24], [1.0, 0.88, 0.68]);
-        let synthetic_materials: Vec<SyntheticMaterial> = level
-            .materials
-            .iter()
-            .map(|material| SyntheticMaterial::from_section(&material.section()))
-            .collect();
-        let synthetic_slots: Vec<i32> = (0..synthetic_materials.len() as i32).collect();
-        let mut adapter = Self {
+        Ok(Self {
             level,
             bvh,
             cell_size,
@@ -692,9 +686,7 @@ impl FieldComplex {
             texture_atlas: std::sync::Arc::new(texture_atlas),
             texture_hash,
             cache: std::cell::RefCell::new(FrameCache::default()),
-        };
-        adapter.apply_synthetic_pages();
-        Ok(adapter)
+        })
     }
 
     /// Advance the one page stream. Call three times with latency 3 before the
@@ -1662,27 +1654,6 @@ impl FieldComplex {
             texture_hash: self.texture_hash,
             material_textures: std::sync::Arc::new(self.texture_slots.clone()),
             synthetic: std::sync::Arc::new(self.synthetic_materials.clone()),
-        }
-    }
-
-    fn apply_synthetic_pages(&mut self) {
-        let per_triangle = self.page_obs_material.clone();
-        let triangles = std::sync::Arc::make_mut(&mut self.page_obs);
-        for (index, triangle) in triangles.iter_mut().enumerate() {
-            let material = per_triangle.get(index).copied().unwrap_or(u32::MAX) as usize;
-            let Some(slot) = self.synthetic_slots.get(material).copied() else {
-                continue;
-            };
-            let textured = self
-                .texture_slots
-                .get(material)
-                .is_some_and(|texture| *texture >= 0);
-            if slot >= 0 && !textured {
-                triangle.normal[3] = -(slot as f32 + 2.0);
-                if self.synthetic_materials[slot as usize].transmission > 0.0 {
-                    triangle.p2[3] = -2.0;
-                }
-            }
         }
     }
 

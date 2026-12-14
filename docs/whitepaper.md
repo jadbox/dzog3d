@@ -5313,16 +5313,17 @@ minutes at 18 GB RSS. The product `RoomRenderer::new_sparse` builds the same
 fixture in **368 ms** and renders a **1280x720 first frame in 381.8 ms** with
 the 128x128 chart / 0.8 gain / 0.25 m Jacobian (`out/1152_q2_shore.png`; the
 old 66.5 ms was the 64 chart). The water is still an **opaque blue plane**; the
-caustic chart exists on the bed but is hidden. The Q2 observed-glass hang is
-**zero UVs**, not the glass: the fixture's quads had `uv = [0,0]` at every
-corner, so the synthetic water pattern divided by the degenerate UV. With
-proper 0..1 UVs, a 2 cm two-face water, the LevelAdapter synthetic table and
-the page BVH render in **382.6 ms first / 1.1 ms steady** at 720p. The caustic
-light, water shape, slot and BVH are exonerated. The water is still **opaque**:
-the surface returns its blue albedo instead of the transmitted bed, so the
-level water's synthetic material is not entering the secondary glass composite.
-The next step is a 2-triangle LevelAdapter vs FieldComplex material-pool/slot
-diff or a separate transparent pass; the caustic is hidden until then.
+caustic chart exists on the bed but is hidden. The Q2 material-pool bug is the
+`LevelAdapter` constructor: it left `synthetic_materials` empty, so the water
+never entered the pool (`probe synthetic 0`, water `normal.w 1`, `p2 -1`). The
+fixture's zero UVs were also fixed, but they were not the hang. Filling the pool
+(`probe 4`; water `normal.w -2`, `medium 1.0`, `pattern 5`) makes the
+**synthetic water appearance** hang; the glass marker is not the cause (`p2 -1`
+still hangs). UVs, micro-form, material slot and options are ruled out. The safe
+default keeps the table empty; the opaque fixture renders **404.8 ms first /
+1.1 ms steady**. The next step is a 2-triangle LevelAdapter vs FieldComplex
+observed-triangle comparison for the synthetic appearance, or a separate
+transparent pass; the caustic is hidden until then.
 
 **Remove the image insert; source + inferred cut (2026-12-13).** The 1136 A/B
 image card at 2 s and the 12 s moving observed-field segment were the artifact

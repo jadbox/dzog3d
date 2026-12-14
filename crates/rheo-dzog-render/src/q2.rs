@@ -112,7 +112,6 @@ impl LevelMaterial {
         if self.watery {
             crate::material::MaterialSection {
                 albedo: self.albedo,
-                pattern: 5,
                 ..crate::material::water_section()
             }
         } else {
