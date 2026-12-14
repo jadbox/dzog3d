@@ -8,23 +8,23 @@ use std::path::Path;
 use rheo_dzog::frame::{CameraPose, FrameVersor};
 use rheo_dzog::implicate::ImplicateSeed;
 use rheo_dzog::unfoldment::{
-    BrickKey, SurfaceOptions, UnfoldOptions, mesh_from_complex, surface_from_complex, unfold_brick,
+    BrickKey, SurfaceOptions, UnfoldOptions, mesh_from_complex, stitch_windows,
+    surface_from_complex, unfold_brick,
 };
 use rheo_seed::bake_world_pages;
 use rheo_seed::evidence::{parse_dnsv, parse_obsv};
 
 pub fn run(args: &[String]) -> Result<(), String> {
     match args {
-        [verb, seed, x, y, z, rest @ ..] if verb == "brick" => {
-            brick(seed, x, y, z, rest)
-        }
-        [verb, seed, x, y, z, out, rest @ ..] if verb == "mesh" => {
-            mesh(seed, x, y, z, out, rest)
-        }
+        [verb, seed, x, y, z, rest @ ..] if verb == "brick" => brick(seed, x, y, z, rest),
+        [verb, seed, x, y, z, out, rest @ ..] if verb == "mesh" => mesh(seed, x, y, z, out, rest),
         [verb, seed, x, y, z, scene_path, holn, rest @ ..] if verb == "scene" => {
             scene(seed, x, y, z, scene_path, holn, rest)
         }
-        _ => Err("usage: rheo unfold <brick|mesh|scene> <seed> <x> <y> <z> [out.dmesh|scene.json holn] [--dims N] [--cell m] [--breadth N] [--min-scale N] [--template file] [--json] [--out file.json]".into()),
+        [verb, seed, holn, scene_path, rest @ ..] if verb == "stitch" => {
+            stitch(seed, holn, scene_path, rest)
+        }
+        _ => Err("usage: rheo unfold <brick|mesh|scene|stitch> ... (see tasks.md)".into()),
     }
 }
 
@@ -665,6 +665,96 @@ fn merge_panels(panels: Vec<(f32, serde_json::Value)>) -> Vec<(f32, serde_json::
         .into_iter()
         .map(|panel| (panel.area, panel.value))
         .collect()
+}
+
+fn stitch(seed_path: &str, holn_out: &str, scene_out: &str, rest: &[String]) -> Result<(), String> {
+    let mut options = UnfoldOptions::default();
+    let mut count = 3usize;
+    let mut step = [0.0f32, 0.0, -8.0];
+    let mut template = "out/pavilion_template.json".to_string();
+    let mut index = 0;
+    while index < rest.len() {
+        let value = rest
+            .get(index + 1)
+            .ok_or_else(|| format!("{} needs a value", rest[index]))?;
+        match rest[index].as_str() {
+            "--count" => count = parse(value, "--count")?,
+            "--step" => step = parse_origin(value)?,
+            "--dims" => {
+                let dims: usize = parse(value, "--dims")?;
+                options.dims = [dims; 3];
+            }
+            "--cell" => options.cell = parse(value, "--cell")?,
+            "--breadth" => options.max_breadth = parse(value, "--breadth")?,
+            "--min-scale" => options.motor_min_scale = parse(value, "--min-scale")?,
+            "--origin" => options.origin = Some(parse_origin(value)?),
+            "--template" => template = value.clone(),
+            other => return Err(format!("unknown stitch option {other}")),
+        }
+        index += 2;
+    }
+    let bytes = std::fs::read(seed_path).map_err(|error| error.to_string())?;
+    let seed = ImplicateSeed::decode(&bytes)?;
+    let start = options.origin.unwrap_or_else(|| {
+        [
+            seed.bounds.min[0] - options.cell,
+            seed.bounds.min[1] - options.cell,
+            seed.bounds.min[2] - options.cell,
+        ]
+    });
+    eprintln!(
+        "stitch options dims {:?} cell {} count {count} step {step:?}",
+        options.dims, options.cell
+    );
+    let (complex, _forms, stats) = stitch_windows(&seed, start, step, count, options)?;
+    std::fs::write(holn_out, complex.pack().to_bytes()).map_err(|error| error.to_string())?;
+    let mut scene: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(&template).map_err(|error| format!("{template}: {error}"))?,
+    )
+    .map_err(|error| error.to_string())?;
+    let base_panels: Vec<serde_json::Value> =
+        scene["panels"].as_array().cloned().unwrap_or_default();
+    let mut panels = Vec::new();
+    for window in 0..count {
+        let dz = step[2] * window as f32;
+        for panel in &base_panels {
+            let mut panel = panel.clone();
+            for field in ["min", "max"] {
+                if let Some(values) = panel[field].as_array_mut()
+                    && values.len() == 3
+                    && let Some(value) = values[2].as_f64()
+                {
+                    values[2] = serde_json::json!(value + dz as f64);
+                }
+            }
+            panels.push(panel);
+            if panels.len() >= 1024 {
+                break;
+            }
+        }
+        if panels.len() >= 1024 {
+            break;
+        }
+    }
+    let min_dz = step[2] * count.saturating_sub(1) as f32;
+    if let Some(min) = scene["room"]["min"].as_array_mut()
+        && min.len() == 3
+        && let Some(value) = min[2].as_f64()
+    {
+        min[2] = serde_json::json!(value + min_dz as f64);
+    }
+    scene["panels"] = serde_json::json!(panels);
+    std::fs::write(
+        scene_out,
+        serde_json::to_vec_pretty(&scene).map_err(|error| error.to_string())?,
+    )
+    .map_err(|error| error.to_string())?;
+    println!(
+        "stitch: {} windows, {} regions, {} overlap cells, {} mismatches, {} forms",
+        stats.windows, stats.regions, stats.overlap_cells, stats.overlap_mismatch, stats.forms
+    );
+    println!("wrote {holn_out} and {scene_out}");
+    Ok(())
 }
 
 fn parse_origin(value: &str) -> Result<[f32; 3], String> {

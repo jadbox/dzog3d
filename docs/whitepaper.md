@@ -652,6 +652,15 @@ guard was also fixed — it rejected `DMESH4` before its own parser, so the mesh
 had never been drawn. The remaining visual defect is the reconstructed shell
 itself (inside-out/chaotic), not the page projection.
 
+**Sliding-window chain (2026-12-14).** `stitch_windows` unfolds overlapping
+bricks of the same pure `U(seed, brick)` into one complex. Planes are compared
+in **world** coordinates, not their window-local offsets. Measured: 3 windows
+at an 8 m step give **699 overlap cells, 0 mismatches**, 9,375 regions; the
+stitched walk is **42.5 m / 6,163 walkable / 2 apertures**, frame audit
+**PASS**, and Rheo reports no popping, tearing or module misalignment. The
+prototype precomputes the chain into one 128-cell pack; runtime rebase/upload
+is the remaining streaming step.
+
 **Measured baseline.** The observed-depth primary pass is **3.24 / 6.21**
 (mean/max) against **5.26 / 16.58** for the legacy reprojector; the 96-view
 journey stays photoreal under a ±0.35 m off-pose sway (MAE **1.68**). The

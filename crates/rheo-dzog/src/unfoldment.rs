@@ -1392,6 +1392,144 @@ fn complete_floor(
     Ok(())
 }
 
+/// One stitched sliding window: several overlapping bricks, their repeated
+/// forms, and the measured overlap invariance.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct StitchStats {
+    pub windows: u32,
+    pub regions: u32,
+    pub overlap_cells: u32,
+    /// Cells seen by two bricks whose plane/material disagreed.
+    pub overlap_mismatch: u32,
+    pub forms: u32,
+}
+
+/// Unfold a chain of overlapping windows into one complex. Each window is the
+/// same pure `unfold_brick`; the overlap is the measured seam. This is the
+/// streaming law without a renderer: the pack is a window, the chain is the
+/// world.
+pub fn stitch_windows(
+    seed: &ImplicateSeed,
+    start: [f32; 3],
+    step: [f32; 3],
+    count: usize,
+    options: UnfoldOptions,
+) -> Result<(HolonComplex, Vec<FormSpec>, StitchStats), String> {
+    if count == 0 {
+        return Err("stitch: count is zero".into());
+    }
+    if !options.cell.is_finite() || options.cell <= 0.0 {
+        return Err("stitch: cell is invalid".into());
+    }
+    if count > 1 {
+        let z_extent = options.dims[2] as f32 * options.cell + step[2].abs() * (count - 1) as f32;
+        eprintln!(
+            "stitch extent {z_extent} m, {} cells, step {:?}",
+            z_extent / options.cell,
+            step
+        );
+        if z_extent / options.cell > 192.0 {
+            return Err(format!(
+                "stitch: {count} windows exceed the 192-cell pack window"
+            ));
+        }
+    }
+    let global_origin = [
+        start[0] - options.cell,
+        start[1] - options.cell,
+        start[2] - options.cell - step[2].abs() * (count.saturating_sub(1)) as f32,
+    ];
+    let global_dims = [
+        options.dims[0] + 2,
+        options.dims[1] + 2,
+        options.dims[2]
+            + 2
+            + ((step[2].abs() * (count.saturating_sub(1)) as f32) / options.cell).ceil() as usize,
+    ];
+    let support = HolonSupport::new(global_dims, global_origin, options.cell)?;
+    let mut complex = HolonComplex::new(support);
+    let mut world_planes: BTreeMap<[i32; 3], ([f32; 3], f32, u32)> = BTreeMap::new();
+    let mut forms = Vec::new();
+    let mut stats = StitchStats {
+        windows: count as u32,
+        ..StitchStats::default()
+    };
+    for window in 0..count {
+        let offset = [
+            step[0] * window as f32,
+            step[1] * window as f32,
+            step[2] * window as f32,
+        ];
+        let origin = [
+            start[0] + offset[0],
+            start[1] + offset[1],
+            start[2] + offset[2],
+        ];
+        let mut window_options = options;
+        window_options.origin = Some(origin);
+        let brick = unfold_brick(seed, BrickKey::new(0, 0, 0), window_options)?;
+        for mut form in brick.forms {
+            for axis in 0..3 {
+                form.center[axis] += offset[axis];
+            }
+            forms.push(form);
+        }
+        for cell in brick.complex.cells() {
+            let region = *brick.complex.get(*cell).expect("cell is in the window");
+            let world = [
+                brick.support.origin[0] + (cell[0] as f32 + 0.5) * brick.support.cell,
+                brick.support.origin[1] + (cell[1] as f32 + 0.5) * brick.support.cell,
+                brick.support.origin[2] + (cell[2] as f32 + 0.5) * brick.support.cell,
+            ];
+            let global = [
+                ((world[0] - global_origin[0]) / options.cell).floor() as i32,
+                ((world[1] - global_origin[1]) / options.cell).floor() as i32,
+                ((world[2] - global_origin[2]) / options.cell).floor() as i32,
+            ];
+            if global.iter().any(|value| *value < 0)
+                || global[0] >= global_dims[0] as i32
+                || global[1] >= global_dims[1] as i32
+                || global[2] >= global_dims[2] as i32
+            {
+                continue;
+            }
+            let world_plane = region.planes().first().map(|plane| {
+                let normal = plane.normal();
+                let offset = plane.plane[3]
+                    - (normal[0] * origin[0] + normal[1] * origin[1] + normal[2] * origin[2]);
+                (normal, offset, region.material)
+            });
+            if let Some((existing_normal, existing_offset, existing_material)) =
+                world_planes.get(&global).copied()
+            {
+                stats.overlap_cells += 1;
+                let mismatch = match world_plane {
+                    Some((normal, offset, material)) => {
+                        let dot = normal[0] * existing_normal[0]
+                            + normal[1] * existing_normal[1]
+                            + normal[2] * existing_normal[2];
+                        dot.abs() < 0.99
+                            || (offset - existing_offset).abs() > 0.05
+                            || material != existing_material
+                    }
+                    None => true,
+                };
+                if mismatch {
+                    stats.overlap_mismatch += 1;
+                }
+            } else {
+                complex.insert(global, region)?;
+                if let Some(world_plane) = world_plane {
+                    world_planes.insert(global, world_plane);
+                }
+            }
+        }
+    }
+    stats.regions = complex.len() as u32;
+    stats.forms = forms.len() as u32;
+    Ok((complex, forms, stats))
+}
+
 fn inside(point: [f32; 3], low: [f32; 3], high: [f32; 3]) -> bool {
     (0..3).all(|axis| point[axis] >= low[axis] && point[axis] < high[axis])
 }
@@ -1901,6 +2039,23 @@ mod tests {
             SurfaceOptions::default(),
         );
         assert_eq!(a.to_dmesh4(), b.to_dmesh4());
+    }
+
+    #[test]
+    fn stitch_windows_keep_overlap_invariant() {
+        let seed = test_seed();
+        let mut options = UnfoldOptions::default();
+        options.dims = [16, 16, 16];
+        options.cell = 0.25;
+        options.max_breadth = 0;
+        let (complex, forms, stats) =
+            stitch_windows(&seed, [0.0, 0.0, 0.0], [0.0, 0.0, -2.0], 3, options).unwrap();
+        assert_eq!(stats.windows, 3);
+        assert!(stats.overlap_cells > 0);
+        assert_eq!(stats.overlap_mismatch, 0);
+        assert!(stats.regions > 0);
+        assert_eq!(stats.regions, complex.len() as u32);
+        assert!(!forms.is_empty());
     }
 
     #[test]

@@ -576,10 +576,19 @@ Gate: the unfolded world has no per-panel seams and keeps observed parity.
 Gate: free-roam past 200 m in three axes with constant memory and no recenter
 pop.
 
-- [ ] **Window.** In `dzog-play`: macro brick $64\Delta$, centre + halo,
-  evict trailing slab, unfold leading slab, one clock, one complex.
-- [ ] **Boundary law.** Shared faces evaluate the same world key; a recenter
-  frame diff stays below the observed-depth noise floor.
+- [x] **Stitch core.** `stitch_windows` (Rust) unfolds overlapping bricks into
+  one complex and compares world planes. 3 windows at 8 m step: **699 overlap
+  cells, 0 mismatches**, 9,375 regions, 309 forms. Unit test pins the overlap
+  invariance; `rheo unfold stitch` writes the stitched pack + repeated panel
+  scene.
+- [x] **Stitched walk/audit.** **42.5 m path / 7,688 support / 6,163 walkable /
+  2 apertures / 0.25 m clearance, reached**; frame audit **PASS**.
+- [x] **Rheo seam review.** Smooth forward move; **no stuttering, popping,
+  tearing or module misalignment**; reads as one continuous world. Visual is
+  still a simple greybox.
+- [ ] **Runtime rebase.** The prototype precomputes the chain into one 128-cell
+  pack. A true player rebase/upload (evict trailing slab, unfold leading slab
+  at the current camera) is the remaining M4 step.
 - [ ] **Infinite walk.** Three axes, > 200 m, memory capped, walk planner
   reached; no fall/void; apertures preserved.
 - [ ] **Cut.** 720p, 24 fps, source → free-roam → infinite extension, AV1/AAC,
