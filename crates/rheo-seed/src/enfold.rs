@@ -14,6 +14,9 @@ use rheo_dzog::implicate::{
 use rheo_dzog::provenance::Origin;
 use sha2::{Digest, Sha256};
 
+use crate::calibrate::{bundle_depth_scale, calibrate_and_apply, scale_depth_views};
+use crate::contact_field::{ContactField, ContactFieldOptions};
+use crate::evidence::{alpha_observed_at, project_point};
 use crate::evidence::{DepthView, ObservedView, camera_ray, lift_depth, parse_dnsv, parse_obsv};
 
 /// Enfoldment parameters. The defaults are the film-run support: 0.25 m cells,
@@ -47,6 +50,13 @@ pub struct EnfoldOptions {
     /// `enfold_bundle`/`audit_holdout` read it from the bundle; raw section
     /// callers use 1.0 (the unit is metres).
     pub depth_scale: f32,
+    /// Solve per-view depth scale from multi-view range consensus before
+    /// atomization (`rheo-seed::calibrate`). Disable for the A/B control.
+    pub calibrate: bool,
+    /// Fuse calibrated ranges into one contact field and sample p-set atoms at
+    /// its zero crossing (default). `false` restores the legacy per-voxel PCA
+    /// atomizer for A/B control only.
+    pub contact_field: bool,
 }
 
 impl Default for EnfoldOptions {
@@ -67,6 +77,8 @@ impl Default for EnfoldOptions {
             view_phase: 0,
             flat_heat: false,
             depth_scale: 1.0,
+            calibrate: true,
+            contact_field: true,
         }
     }
 }
@@ -264,30 +276,6 @@ pub fn enfold_bundle(bundle: &[u8], options: &EnfoldOptions) -> Result<Implicate
     enfold_sections(&appearance, &dense, &options)
 }
 
-/// Metres per dense range unit from the bundle's scene frame. A raw `DNSV`
-/// range is in the evidence frame; the scene similarity (`frame_scale`) maps
-/// it to world metres along with the camera poses.
-fn bundle_depth_scale(bundle: &[u8]) -> Option<f32> {
-    let scene = rheo_bundle::read_section(bundle, "scene").ok()?;
-    let value: serde_json::Value = serde_json::from_slice(&scene).ok()?;
-    value
-        .get("frame_scale")
-        .and_then(|v| v.as_f64())
-        .map(|v| v as f32)
-        .filter(|v| v.is_finite() && *v > 0.0)
-}
-
-fn scale_depths(depths: &mut BTreeMap<String, DepthView>, scale: f32) {
-    if !scale.is_finite() || scale <= 0.0 || (scale - 1.0).abs() <= 1.0e-7 {
-        return;
-    }
-    for view in depths.values_mut() {
-        for value in &mut view.depth {
-            *value *= scale;
-        }
-    }
-}
-
 /// Enfold the raw sections. This is the testable core: no bundle I/O.
 pub fn enfold_sections(
     appearance: &[u8],
@@ -318,7 +306,10 @@ pub fn enfold_sections(
     }
     let views = parse_obsv(appearance)?;
     let mut depths = parse_dnsv(dense)?;
-    scale_depths(&mut depths, options.depth_scale);
+    scale_depth_views(&mut depths, options.depth_scale);
+    if options.calibrate {
+        calibrate_and_apply(&views, &mut depths);
+    }
     if views.is_empty() {
         return Err("seed: appearance section carries no views".into());
     }
@@ -326,6 +317,10 @@ pub fn enfold_sections(
     digest.update(appearance);
     digest.update(dense);
     let source_digest: [u8; 32] = digest.finalize().into();
+
+    if options.contact_field {
+        return enfold_contact_sections(&views, &depths, options, source_digest);
+    }
 
     let mut voxels = BTreeMap::new();
     let mut low = [f32::INFINITY; 3];
@@ -621,6 +616,386 @@ pub fn enfold_sections(
             residual,
         });
     }
+    let appearance_points = appearance_points_from_voxels(&voxels);
+    finish_seed(seed, base_atoms, &appearance_points, options)
+}
+
+
+struct DenseHeat {
+    width: usize,
+    height: usize,
+    geometry: Vec<f32>,
+    material: Vec<f32>,
+    aperture: Vec<f32>,
+    scale: Vec<f32>,
+}
+
+fn dense_heat_maps(
+    views: &[ObservedView],
+    depths: &BTreeMap<String, DepthView>,
+    selected: &[usize],
+) -> Result<BTreeMap<String, DenseHeat>, String> {
+    let mut maps = BTreeMap::new();
+    for &view_index in selected {
+        let view = &views[view_index];
+        let Some(depth) = depths.get(&view.name) else {
+            continue;
+        };
+        let dw = depth.width as usize;
+        let dh = depth.height as usize;
+        if dw == 0 || dh == 0 {
+            continue;
+        }
+        let vw = view.width as usize;
+        let vh = view.height as usize;
+        if view.rgb.len() != vw * vh {
+            return Err(format!("seed: view {} has a mismatched RGB frame", view.name));
+        }
+        let mut rgb = Vec::with_capacity(dw * dh);
+        for iy in 0..dh {
+            let sy = (((iy as f32 + 0.5) * vh as f32 / dh as f32) as usize).min(vh - 1);
+            for ix in 0..dw {
+                let sx = (((ix as f32 + 0.5) * vw as f32 / dw as f32) as usize).min(vw - 1);
+                rgb.push(view.rgb[sy * vw + sx]);
+            }
+        }
+        let dense = ObservedView {
+            name: view.name.clone(),
+            position: view.position,
+            yaw: view.yaw,
+            pitch: view.pitch,
+            fov_deg: view.fov_deg,
+            roll: view.roll,
+            width: depth.width,
+            height: depth.height,
+            rgb,
+            alpha: Vec::new(),
+        };
+        let (geometry, material, aperture, scale) = heat_channels(&dense, &depth.depth);
+        maps.insert(
+            view.name.clone(),
+            DenseHeat {
+                width: dw,
+                height: dh,
+                geometry,
+                material,
+                aperture,
+                scale,
+            },
+        );
+    }
+    Ok(maps)
+}
+
+fn sample_channel(data: &[f32], width: usize, height: usize, fx: f32, fy: f32) -> f32 {
+    if width == 0 || height == 0 || data.len() < width * height {
+        return 0.0;
+    }
+    let x = fx.clamp(0.0, width as f32 - 1.0);
+    let y = fy.clamp(0.0, height as f32 - 1.0);
+    let x0 = x.floor() as usize;
+    let y0 = y.floor() as usize;
+    let x1 = (x0 + 1).min(width - 1);
+    let y1 = (y0 + 1).min(height - 1);
+    let tx = x - x0 as f32;
+    let ty = y - y0 as f32;
+    let at = |ix: usize, iy: usize| data[iy * width + ix];
+    let a = at(x0, y0) * (1.0 - tx) + at(x1, y0) * tx;
+    let b = at(x0, y1) * (1.0 - tx) + at(x1, y1) * tx;
+    a * (1.0 - ty) + b * ty
+}
+
+fn sample_depth_bilinear(depth: &DepthView, fx: f32, fy: f32) -> Option<f32> {
+    let width = depth.width as usize;
+    let height = depth.height as usize;
+    if width == 0 || height == 0 || depth.depth.len() < width * height {
+        return None;
+    }
+    let x = fx.clamp(0.0, width as f32 - 1.0);
+    let y = fy.clamp(0.0, height as f32 - 1.0);
+    let x0 = x.floor() as usize;
+    let y0 = y.floor() as usize;
+    let x1 = (x0 + 1).min(width - 1);
+    let y1 = (y0 + 1).min(height - 1);
+    let tx = x - x0 as f32;
+    let ty = y - y0 as f32;
+    let at = |ix: usize, iy: usize| depth.depth[iy * width + ix];
+    let a = at(x0, y0) * (1.0 - tx) + at(x1, y0) * tx;
+    let b = at(x0, y1) * (1.0 - tx) + at(x1, y1) * tx;
+    let value = a * (1.0 - ty) + b * ty;
+    (value.is_finite() && value > 0.0).then_some(value)
+}
+
+fn sample_rgb_bilinear(view: &ObservedView, px: f32, py: f32) -> [f32; 3] {
+    let width = view.width as usize;
+    let height = view.height as usize;
+    if width == 0 || height == 0 || view.rgb.len() < width * height {
+        return [0.5; 3];
+    }
+    let fx = (px - 0.5).clamp(0.0, width as f32 - 1.0);
+    let fy = (py - 0.5).clamp(0.0, height as f32 - 1.0);
+    let x0 = fx.floor() as usize;
+    let y0 = fy.floor() as usize;
+    let x1 = (x0 + 1).min(width - 1);
+    let y1 = (y0 + 1).min(height - 1);
+    let tx = fx - x0 as f32;
+    let ty = fy - y0 as f32;
+    let mut color = [0.0f32; 3];
+    for channel in 0..3 {
+        let a = view.rgb[y0 * width + x0][channel] as f32 / 255.0;
+        let b = view.rgb[y0 * width + x1][channel] as f32 / 255.0;
+        let c = view.rgb[y1 * width + x0][channel] as f32 / 255.0;
+        let d = view.rgb[y1 * width + x1][channel] as f32 / 255.0;
+        color[channel] =
+            (a * (1.0 - tx) + b * tx) * (1.0 - ty) + (c * (1.0 - tx) + d * tx) * ty;
+    }
+    color
+}
+
+fn enfold_contact_sections(
+    views: &[ObservedView],
+    depths: &BTreeMap<String, DepthView>,
+    options: &EnfoldOptions,
+    source_digest: [u8; 32],
+) -> Result<ImplicateSeed, String> {
+    let selected: Vec<usize> = views
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| {
+            options.view_mod <= 1 || index % options.view_mod == options.view_phase
+        })
+        .map(|(index, _)| index)
+        .collect();
+    let mut selected_mask = vec![false; views.len()];
+    for &index in &selected {
+        selected_mask[index] = true;
+    }
+    let used_views = selected
+        .iter()
+        .filter(|&&index| depths.contains_key(&views[index].name))
+        .count();
+    if used_views == 0 {
+        return Err("seed: no view has a matching dense range image".into());
+    }
+    let cf_options = ContactFieldOptions {
+        voxel: options.voxel / 4.0,
+        min_depth: options.min_depth.max(0.05),
+        max_depth: options.max_depth,
+        ..ContactFieldOptions::default()
+    };
+    let field = ContactField::fuse_selected(views, depths, &cf_options, &|index, _| {
+        selected_mask[index]
+    });
+    let surface_atoms = field.surface_atoms();
+    if std::env::var_os("RHEO_SEED_STATS").is_some() {
+        eprintln!(
+            "contact field: {} views, {} samples, {} bricks, {} surface voxels, {} surface atoms, bounds {:?}..{:?}",
+            field.stats.views,
+            field.stats.samples,
+            field.stats.bricks,
+            field.stats.surface_voxels,
+            surface_atoms.len(),
+            field.bounds_min,
+            field.bounds_max
+        );
+    }
+    if surface_atoms.is_empty() {
+        return Err("seed: no valid observed sample survived".into());
+    }
+    let heats = dense_heat_maps(views, depths, &selected)?;
+    let selected_views: Vec<&ObservedView> = selected
+        .iter()
+        .map(|&index| &views[index])
+        .filter(|view| depths.contains_key(&view.name))
+        .collect();
+
+    struct Draft {
+        position: [f32; 3],
+        normal: [f32; 3],
+        residual: f32,
+        color: [f32; 3],
+        heat: [f32; 4],
+        observations: u16,
+        support: u32,
+    }
+    let min_views = options.min_observations.max(1) as u32;
+    let mut drafts: Vec<Draft> = Vec::new();
+    for atom in surface_atoms {
+        let mut color_sum = [0.0f32; 3];
+        let mut heat_sum = [0.0f32; 4];
+        let mut agree = 0u32;
+        for view in &selected_views {
+            let Some([px, py, z]) = project_point(view, atom.position) else {
+                continue;
+            };
+            if !alpha_observed_at(view, px, py) {
+                continue;
+            }
+            let Some(depth) = depths.get(&view.name) else {
+                continue;
+            };
+            let fx = (px / view.width as f32) * depth.width as f32 - 0.5;
+            let fy = (py / view.height as f32) * depth.height as f32 - 0.5;
+            let Some(measured) = sample_depth_bilinear(depth, fx, fy) else {
+                continue;
+            };
+            if (measured - z).abs() > 0.12 + 0.06 * z {
+                continue;
+            }
+            let rgb = sample_rgb_bilinear(view, px, py);
+            for channel in 0..3 {
+                color_sum[channel] += rgb[channel];
+            }
+            if !options.flat_heat {
+                if let Some(heat) = heats.get(&view.name) {
+                    heat_sum[0] +=
+                        sample_channel(&heat.geometry, heat.width, heat.height, fx, fy);
+                    heat_sum[1] +=
+                        sample_channel(&heat.material, heat.width, heat.height, fx, fy);
+                    heat_sum[2] +=
+                        sample_channel(&heat.aperture, heat.width, heat.height, fx, fy);
+                    heat_sum[3] += sample_channel(&heat.scale, heat.width, heat.height, fx, fy);
+                }
+            }
+            agree += 1;
+        }
+        if agree < min_views {
+            continue;
+        }
+        let inv = 1.0 / agree as f32;
+        drafts.push(Draft {
+            position: atom.position,
+            normal: atom.normal,
+            residual: atom.residual,
+            color: [
+                color_sum[0] * inv,
+                color_sum[1] * inv,
+                color_sum[2] * inv,
+            ],
+            heat: [
+                (heat_sum[0] * inv).clamp(0.0, 1.0),
+                (heat_sum[1] * inv).clamp(0.0, 1.0),
+                (heat_sum[2] * inv).clamp(0.0, 1.0),
+                (heat_sum[3] * inv).clamp(0.0, 1.0),
+            ],
+            observations: agree.min(u16::MAX as u32) as u16,
+            support: atom.support,
+        });
+    }
+    if drafts.is_empty() {
+        return Err("seed: no base atom met the observation minimum".into());
+    }
+    let mut bounds_min = field.bounds_min;
+    let mut bounds_max = field.bounds_max;
+    for draft in &drafts {
+        for axis in 0..3 {
+            bounds_min[axis] = bounds_min[axis].min(draft.position[axis] - options.voxel);
+            bounds_max[axis] = bounds_max[axis].max(draft.position[axis] + options.voxel);
+        }
+    }
+    let bounds = SeedBounds::new(bounds_min, bounds_max)?;
+
+    // Material p-sets: a deterministic 4×4×4 colour quantizer, kept by weight.
+    let mut bins: BTreeMap<u16, ([f64; 3], f64)> = BTreeMap::new();
+    for draft in &drafts {
+        let color = [
+            draft.color[0] as f64,
+            draft.color[1] as f64,
+            draft.color[2] as f64,
+        ];
+        let key = quantize(color);
+        let entry = bins.entry(key).or_insert(([0.0; 3], 0.0));
+        for channel in 0..3 {
+            entry.0[channel] += color[channel];
+        }
+        entry.1 += draft.support.max(1) as f64;
+    }
+    if bins.is_empty() {
+        return Err("seed: no atom met the observation minimum".into());
+    }
+    let mut kept: Vec<(u16, [f32; 3], f64)> = bins
+        .into_iter()
+        .map(|(key, (sum, weight))| {
+            (
+                key,
+                [
+                    (sum[0] / weight) as f32,
+                    (sum[1] / weight) as f32,
+                    (sum[2] / weight) as f32,
+                ],
+                weight,
+            )
+        })
+        .collect();
+    kept.sort_by(|a, b| b.2.total_cmp(&a.2));
+    kept.truncate(24);
+    kept.sort_by_key(|entry| entry.0);
+    let total_weight: f64 = kept.iter().map(|entry| entry.2).sum();
+    let mut seed = ImplicateSeed::new(options.voxel, bounds, options.levels, source_digest)?;
+    let mut bin_material = HashMap::new();
+    for (key, albedo, weight) in kept.iter() {
+        let luminance = 0.2126 * albedo[0] + 0.7152 * albedo[1] + 0.0722 * albedo[2];
+        let scale = 0.42 / luminance.max(0.05);
+        let mean = (albedo[0] + albedo[1] + albedo[2]) / 3.0;
+        let reflectance = [
+            ((mean + (albedo[0] - mean) * 2.2) * scale).clamp(0.03, 0.85),
+            ((mean + (albedo[1] - mean) * 2.2) * scale).clamp(0.03, 0.85),
+            ((mean + (albedo[2] - mean) * 2.2) * scale).clamp(0.03, 0.85),
+        ];
+        let material = SeedMaterial {
+            albedo: reflectance,
+            roughness: 0.75,
+            form: 0,
+            weight: (weight / total_weight) as f32,
+        };
+        let material_index = seed.push_material(material)?;
+        bin_material.insert(*key, material_index);
+    }
+
+    let mut base_atoms = Vec::with_capacity(drafts.len());
+    let mut appearance_points = Vec::with_capacity(drafts.len());
+    for draft in &drafts {
+        let material = nearest_material(draft.color, &bin_material, &kept);
+        let normal = normalize3(draft.normal);
+        if normal == [0.0; 3] {
+            continue;
+        }
+        let offset = -(normal[0] * draft.position[0]
+            + normal[1] * draft.position[1]
+            + normal[2] * draft.position[2]);
+        let plane = SeedPlane::new(
+            normal,
+            offset,
+            1.0,
+            if draft.heat[2] > 0.8 { 1.0 } else { 0.0 },
+        )?;
+        base_atoms.push(SeedAtom {
+            position: draft.position,
+            plane,
+            distinction: [1.0, 1.0, 0.0, 1.0],
+            heat: SeedHeat::new(
+                draft.heat[0],
+                draft.heat[1],
+                draft.heat[2],
+                draft.heat[3],
+            )?,
+            scale: 0,
+            material,
+            provenance: Origin::Observed,
+            observations: draft.observations,
+            residual: draft.residual,
+        });
+        appearance_points.push((draft.position, draft.color));
+    }
+    finish_seed(seed, base_atoms, &appearance_points, options)
+}
+
+fn finish_seed(
+    mut seed: ImplicateSeed,
+    mut base_atoms: Vec<SeedAtom>,
+    appearance_points: &[([f32; 3], [f32; 3])],
+    options: &EnfoldOptions,
+) -> Result<ImplicateSeed, String> {
     if base_atoms.is_empty() {
         return Err("seed: no base atom met the observation minimum".into());
     }
@@ -817,18 +1192,38 @@ pub fn enfold_sections(
     // Fit continuous harmonic appearance bands per material class from the
     // observed voxel residuals `color(x) - albedo(material)` via greedy
     // matching pursuit over 3D spatial frequencies.
-    fit_appearance_bands(&voxels, &mut seed)?;
+    fit_appearance_bands_points(appearance_points, &mut seed)?;
     seed.validate()?;
     Ok(seed)
 }
 
-/// Fit up to 3 spatial harmonic bands per material class from observed voxels.
-///
-/// Each band models `coefficient * cos(2π frequency·x + phase)` against the
-/// residual `observed_rgb - material_albedo`, capturing tile pitch, wall
-/// ribbing, and chromatic rhythm without per-panel flat colours or templates.
-fn fit_appearance_bands(
+fn appearance_points_from_voxels(
     voxels: &BTreeMap<[i32; 3], VoxelAccum>,
+) -> Vec<([f32; 3], [f32; 3])> {
+    let mut points = Vec::with_capacity(voxels.len());
+    for voxel in voxels.values() {
+        if voxel.count == 0 {
+            continue;
+        }
+        let inv = 1.0 / voxel.count as f64;
+        points.push((
+            [
+                (voxel.sum[0] * inv) as f32,
+                (voxel.sum[1] * inv) as f32,
+                (voxel.sum[2] * inv) as f32,
+            ],
+            [
+                (voxel.color[0] * inv) as f32,
+                (voxel.color[1] * inv) as f32,
+                (voxel.color[2] * inv) as f32,
+            ],
+        ));
+    }
+    points
+}
+
+fn fit_appearance_bands_points(
+    points: &[([f32; 3], [f32; 3])],
     seed: &mut ImplicateSeed,
 ) -> Result<(), String> {
     const MAX_BANDS_PER_MATERIAL: usize = 3;
@@ -836,28 +1231,13 @@ fn fit_appearance_bands(
     const MIN_AMPLITUDE: f32 = 0.015;
     const MAX_COEFFICIENT: f32 = 0.5;
 
-    if seed.materials.is_empty() || voxels.is_empty() {
+    if seed.materials.is_empty() || points.is_empty() {
         return Ok(());
     }
 
     // Group observed (position, residual_rgb) by nearest quantized material.
     let mut by_material: Vec<Vec<([f32; 3], [f32; 3])>> = vec![Vec::new(); seed.materials.len()];
-    for voxel in voxels.values() {
-        if voxel.count == 0 {
-            continue;
-        }
-        let inv = 1.0 / voxel.count as f64;
-        let pos = [
-            (voxel.sum[0] * inv) as f32,
-            (voxel.sum[1] * inv) as f32,
-            (voxel.sum[2] * inv) as f32,
-        ];
-        let rgb = [
-            (voxel.color[0] * inv) as f32,
-            (voxel.color[1] * inv) as f32,
-            (voxel.color[2] * inv) as f32,
-        ];
-        // Assign to nearest material albedo.
+    for (pos, rgb) in points {
         let mut best_mat = 0usize;
         let mut best_dist = f32::INFINITY;
         for (idx, mat) in seed.materials.iter().enumerate() {
@@ -871,7 +1251,7 @@ fn fit_appearance_bands(
         }
         let albedo = seed.materials[best_mat].albedo;
         by_material[best_mat].push((
-            pos,
+            *pos,
             [rgb[0] - albedo[0], rgb[1] - albedo[1], rgb[2] - albedo[2]],
         ));
     }
@@ -1478,7 +1858,10 @@ pub fn audit_sections(
     }
     let views = parse_obsv(appearance)?;
     let mut depths = parse_dnsv(dense)?;
-    scale_depths(&mut depths, options.depth_scale);
+    scale_depth_views(&mut depths, options.depth_scale);
+    if options.calibrate {
+        calibrate_and_apply(&views, &mut depths);
+    }
     let cell = seed.support_cell.max(1.0e-4);
     // The seed is multi-scale: a coarse atom owns a region of `cell * 2^scale`.
     // Bucket at the coarsest cell so a held-out point checks only 27 buckets.
@@ -1786,6 +2169,8 @@ mod tests {
             view_phase: 0,
             flat_heat: false,
             depth_scale: 1.0,
+            calibrate: true,
+            contact_field: true,
         }
     }
 

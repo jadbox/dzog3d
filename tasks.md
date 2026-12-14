@@ -2,7 +2,7 @@
 
 > **Current milestone:** Read `docs/brainstorming/2026-12-14-q2-infinite-video-world.md` for the Q2 video → infinite world plan, the Holographic Contact-Matrix overview, and the G0–G4 gates.
 >
-> **Next start (do this first):** Calibrated contact-field enfoldment (Option 1) — design review in [`docs/brainstorming/2026-12-14-calibrated-contact-field-enfoldment.md`](./docs/brainstorming/2026-12-14-calibrated-contact-field-enfoldment.md). Start with G1a below before further G1 FormSpec/RANSAC tuning or G2/G3 polish.
+> **Next start (do this first):** G1a calibrated contact-field enfoldment is partially landed; pure geometry still fails due to monocular depth shape bias. Next is the G1a fallback **MVS shape-bias refinement** — see [`docs/brainstorming/2026-12-14-calibrated-contact-field-enfoldment.md`](./docs/brainstorming/2026-12-14-calibrated-contact-field-enfoldment.md) and G1a below.
 
 Target: turn a **single gameplay video** (`sources/q2_capture_0_20.mp4` and the
 Q2 RTX captures in `sources/`, video-only — no `.pak`, no BSP, no templates)
@@ -218,36 +218,58 @@ measured with the CPU observed-depth projector active** and is not a geometry
 pass; pixel-identical renders prove observed-pose projection repaints any
 depth-covering mesh. Full design: `docs/brainstorming/2026-12-14-calibrated-contact-field-enfoldment.md`.
 
-- [ ] **Per-view depth scale calibration in Rust (`rheo-seed::calibrate`).**
+- [x] **Per-view depth scale calibration in Rust (`rheo-seed::calibrate`).**
   Pairwise nearest-neighbor view overlap range consensus, robust log-scale least
   squares with mean-zero gauge, fit residual recorded; no production Python.
-  Unit test: synthetic two-view known scale recovered. Gate: Q2 per-view scale
-  spread collapses and post-calibration cross-view residual is reported.
-- [ ] **Bricked narrow-band contact field (`rheo-seed::contact_field`).**
-  Fine voxel `max(cell/4, min_voxel)` with a hard cell cap; deterministic
-  accumulation; ray-march ±`trunc = 3` fine voxels per calibrated sample; skip
-  OBSV alpha `< 128`; `W = 0` stays `Unknown`, never `+trunc`/free; normals from
-  normalized SDF gradient; brick boundaries agree. Unit tests: plane at known
-  offset, unseen stays unknown, masked pixel ignored, determinism/digest.
-- [ ] **SDF zero-crossing atomization replaces PCA default.**
-  One p-set atom per occupied 0.25 m support cell with a crossing: interpolated
-  position, SDF-gradient normal, residual, material from agreeing-view RGB,
-  four heat channels sampled with visibility, `Observed`/`Hybrid` provenance.
-  Existing motor/appearance-band fit and holdout audit stay green. Keep old
-  PCA path only behind an A/B option until replaced.
+  Unit test: synthetic two-view known scale recovered. **Measured on
+  `q2_40v_stream.lvl`:** 36 views, 68 edges, 1 component; scales 0.836..1.138;
+  median |log range ratio| **0.0191 → 0.0030** (rms 0.0090). `rheo seed
+  calibrate <bundle> [--scales]` CLI added.
+  **Root capture fix along the way:** `scripts/dp2_depth_dir.py` /
+  `dp2_depth_all.py` called `DepthPro2.infer_video` once per 8-frame batch, which
+  reset temporal attention/focal context and gave each batch its own depth scale
+  (Q2 median depth jumped 6.3 → 8.7 between frames 8/9; camera centres broke
+  into 3 disconnected jumps). Now one temporal stream runs over the full clip
+  with `--fx` from bundle hfov; Q2 trajectory is smooth, one calibration
+  component, depth calibration residual above.
+- [x] **Bricked narrow-band contact field (`rheo-seed::contact_field`).**
+  Fine voxel `cell/4`, 4³ bricks; deterministic accumulation; ray-march ±3 fine
+  voxels per calibrated sample; skip OBSV alpha `< 128`; `W = 0` stays
+  `Unknown`; normals from normalized SDF gradient; nearest-neighbor multi-view
+  agreement filter (12 neighbours, 1/3 quorum, tol `0.06+0.04z`) rejects
+  monocular outliers. Unit tests: plane offset/normal, unseen unknown, masked
+  pixels ignored, inconsistent views rejected, determinism/boundary agreement;
+  `rheo-seed` **24/24**.
+- [x] **SDF zero-crossing atomization replaces PCA default.**
+  One p-set atom per dominant normal cluster per occupied 0.25 m brick with a
+  zero crossing; SDF-gradient normal, residual, material from agreeing-view RGB,
+  dense-resolution 4 heat channels, `Observed` provenance; `contact_field=false`
+  keeps legacy PCA for A/B only. Existing motor/appearance-band fit reused
+  through `finish_seed`; `rheo-seed` tests stay green.
 - [ ] **Wire `dzog-gen --unfold-scene` + pure-pose gate.**
   Center the brick on robust seed bounds; render FormSpec/page scene with CPU
   observed-depth projector and witness warp disabled at source pose, +0.5 m
   forward, ±45° yaw, and +10 cm parallax; measure masked-source MAE + plane
   coherence; Rheo review for corridor/doorway/courtyard with zero ghost slabs
-  or overlapping quads.
+  or overlapping quads. **Measured negative (2026-12-14):** with calibrated
+  streaming bundle + agreement-filtered contact field, pure FormSpec render at
+  the new source pose is still a pile of overlapping slabs (296 forms; 4,276
+  surface atoms; Rheo: corridor/doorway/courtyard not visible, pile present).
+  Root cause: residual monocular depth shape bias across views — fused TSDF
+  zero crossings smear into tilted sheets (global plane fits tilted ~20–35°).
+  **Not passed; scalar calibration alone is insufficient.**
+- [ ] **Photometric MVS / shape-bias refinement (next fallback hypothesis).**
+  Refine calibrated depths per pixel against neighbouring views' images before
+  fusion (plane-sweep/photometric consistency in Rust production path), or
+  equivalent multi-view depth regularization; re-run contact field + pure-pose
+  gate. Record scalar-scale-only failure in ledger before starting.
 - [ ] **Free-look & 10 m walk gate on the same support.** Zero tearing, zero
   void, collision on one per-cell ground support; then resume G1 appearance
   polish and G2/G3.
 
-**Falsifier / fallback.** If surfaces remain tilted after scalar calibration,
-the cross-view range residual separates calibration failure from field-law
-failure; record the loser and move to photometric MVS shape-bias refinement.
+**Falsifier / fallback.** Scalar calibration + consensus contact field reduced
+ghost volume (7,720 → 3,837 bricks) but did not remove tilted fused sheets;
+the falsifier triggered: move to photometric MVS shape-bias refinement.
 
 **Rejected (record in ledger):** more RANSAC tuning on raw PCA atoms;
 plane-first extraction as primary substrate (architecture-biased); runtime

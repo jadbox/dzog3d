@@ -10,11 +10,12 @@ use rheo_seed::{EnfoldOptions, audit_holdout, enfold_bundle};
 pub fn run(args: &[String]) -> Result<(), String> {
     match args {
         [verb, bundle, out, rest @ ..] if verb == "enfold" => enfold(bundle, out, rest),
+        [verb, bundle, rest @ ..] if verb == "calibrate" => calibrate(bundle, rest),
         [verb, path, rest @ ..] if verb == "inspect" => inspect(path, rest),
         [verb, bundle, seed, rest @ ..] if verb == "audit" => audit(bundle, seed, rest),
         [verb, seed, out] if verb == "shuffle" => shuffle(seed, out),
         _ => Err(
-            "usage: rheo seed <enfold <bundle> <out.seed> [options] | inspect <seed> [--json] | audit <bundle> <seed> [options] | shuffle <seed> <out.seed>>"
+            "usage: rheo seed <enfold <bundle> <out.seed> [options] | calibrate <bundle> [--scales] | inspect <seed> [--json] | audit <bundle> <seed> [options] | shuffle <seed> <out.seed>>"
                 .into(),
         ),
     }
@@ -171,6 +172,36 @@ fn shuffle(seed_path: &str, out: &str) -> Result<(), String> {
         seed.motors.len(),
         encoded.len()
     );
+    Ok(())
+}
+
+fn calibrate(bundle: &str, rest: &[String]) -> Result<(), String> {
+    let bytes = std::fs::read(bundle).map_err(|error| error.to_string())?;
+    let calibration = rheo_seed::calibrate::calibrate_bundle(&bytes)?;
+    let report = &calibration.report;
+    println!(
+        "calibration: {} views, {} pairs, {} edges, {} components, scale {:.4}..{:.4}",
+        report.views,
+        report.pairs,
+        report.edges_used,
+        report.components,
+        report.scale_min,
+        report.scale_max
+    );
+    println!(
+        "range log-ratio: before median {:.4}, after median {:.4}, rms {:.4}",
+        report.before_median_abs_log_ratio,
+        report.median_abs_log_residual,
+        report.rms_log_residual
+    );
+    if rest.iter().any(|arg| arg == "--scales") {
+        let scales: Vec<String> = calibration
+            .scales
+            .iter()
+            .map(|(name, scale)| format!("{name}={scale:.4}"))
+            .collect();
+        println!("{}", scales.join(" "));
+    }
     Ok(())
 }
 

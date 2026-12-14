@@ -236,14 +236,58 @@ pub fn camera_basis(view: &ObservedView) -> ([f32; 3], [f32; 3], [f32; 3]) {
     (forward, right, up)
 }
 
-/// One camera ray for a pixel centre, normalized.
-pub fn camera_ray(view: &ObservedView, x: u32, y: u32) -> [f32; 3] {
+/// True when the pixel at continuous image coordinates `(px, py)` is observed
+/// world evidence (alpha >= 128), not a masked observer/actor pixel.
+pub fn alpha_observed_at(view: &ObservedView, px: f32, py: f32) -> bool {
+    let width = view.width as usize;
+    let height = view.height as usize;
+    if width == 0 || height == 0 || view.alpha.len() != width * height {
+        return true;
+    }
+    let x = ((px / view.width as f32) * width as f32)
+        .floor()
+        .clamp(0.0, width as f32 - 1.0) as usize;
+    let y = ((py / view.height as f32) * height as f32)
+        .floor()
+        .clamp(0.0, height as f32 - 1.0) as usize;
+    view.alpha[y * width + x] >= 128
+}
+
+/// Project a world point into a view. Returns `(px, py, axial_z)` in the
+/// view's continuous image coordinates; `None` when behind the camera.
+pub fn project_point(view: &ObservedView, point: [f32; 3]) -> Option<[f32; 3]> {
+    let (forward, right, up) = camera_basis(view);
+    let delta = [
+        point[0] - view.position[0],
+        point[1] - view.position[1],
+        point[2] - view.position[2],
+    ];
+    let z = delta[0] * forward[0] + delta[1] * forward[1] + delta[2] * forward[2];
+    if z <= 1.0e-3 || !z.is_finite() {
+        return None;
+    }
+    let tan_half = (0.5 * view.fov_deg.to_radians()).tan();
+    let aspect = view.width as f32 / view.height.max(1) as f32;
+    let sx = (delta[0] * right[0] + delta[1] * right[1] + delta[2] * right[2])
+        / (z * tan_half * aspect);
+    let sy = (delta[0] * up[0] + delta[1] * up[1] + delta[2] * up[2]) / (z * tan_half);
+    let px = (sx * 0.5 + 0.5) * view.width as f32;
+    let py = (0.5 - sy * 0.5) * view.height as f32;
+    if px < 0.0 || py < 0.0 || px >= view.width as f32 || py >= view.height as f32 {
+        return None;
+    }
+    Some([px, py, z])
+}
+
+/// One camera ray for a continuous image coordinate `(px, py)` in
+/// `[0, width] × [0, height]` (pixel centre = index + 0.5), normalized.
+pub fn camera_ray_at(view: &ObservedView, px: f32, py: f32) -> [f32; 3] {
     let (forward, right, up) = camera_basis(view);
     let tan_half = (0.5 * view.fov_deg.to_radians()).tan();
-    let sx = (2.0 * (x as f32 + 0.5) / view.width as f32 - 1.0)
-        * tan_half
-        * (view.width as f32 / view.height as f32);
-    let sy = (1.0 - 2.0 * (y as f32 + 0.5) / view.height as f32) * tan_half;
+    let width = view.width.max(1) as f32;
+    let height = view.height.max(1) as f32;
+    let sx = (2.0 * px / width - 1.0) * tan_half * (width / height);
+    let sy = (1.0 - 2.0 * py / height) * tan_half;
     let ray = [
         forward[0] + sx * right[0] + sy * up[0],
         forward[1] + sx * right[1] + sy * up[1],
@@ -255,6 +299,11 @@ pub fn camera_ray(view: &ObservedView, x: u32, y: u32) -> [f32; 3] {
     } else {
         [ray[0] / length, ray[1] / length, ray[2] / length]
     }
+}
+
+/// One camera ray for a pixel centre, normalized.
+pub fn camera_ray(view: &ObservedView, x: u32, y: u32) -> [f32; 3] {
+    camera_ray_at(view, x as f32 + 0.5, y as f32 + 0.5)
 }
 
 /// Encode a tiny RGB frame as a PNG for tests and one-off probes.

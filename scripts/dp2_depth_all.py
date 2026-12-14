@@ -42,27 +42,31 @@ if todo:
     model = model.to("cuda").eval()
     transform = partial(to_normalized_tensor, device=torch.device("cuda"))
     frames_dir = WORK / "frames"
-    # Video batch inference (16-frame batches, joint temporal attention):
-    # measured faster + temporally steadier than per-frame loops.
+    # One temporal stream over the whole clip: per-batch inference resets the
+    # temporal attention and gives each batch a different metric scale.
     import os as _os
     _maxside = float(_os.environ.get("DP2_MAXSIDE", "1024"))
-    _batch = int(_os.environ.get("DP2_BATCH", "8"))
-    with torch.no_grad():
-        for start in range(0, len(todo), _batch):
-            batch = todo[start:start + _batch]
-            imgs = []
-            for n in batch:
-                im = Image.open(frames_dir / n).convert("RGB")
-                W0, H0 = im.size
-                scale = min(1.0, _maxside / max(W0, H0))
-                if scale < 1.0:
-                    im = im.resize((round(W0 * scale), round(H0 * scale)), Image.BILINEAR)
-                imgs.append((im, (W0, H0)))
-            tensors = [transform(np.asarray(im)) for im, _ in imgs]
-            _fx = fx * min(1.0, _maxside / max(imgs[0][1])) if imgs else fx
-            for (im, (W0, H0)), name, pred in zip(imgs, batch, model.infer_video(tensors, f_px=_fx)):
-                d = pred["depth"].float().cpu().numpy()
-                if d.shape != (H0, W0):
-                    d = np.asarray(Image.fromarray(d, mode="F").resize((W0, H0), Image.BILINEAR))
-                np.save(CACHE / (name.rsplit(".", 1)[0] + ".npy"), d.astype(np.float16))
-    print(f"depth: computed {len(todo)}")
+    _window = int(_os.environ.get("DP2_WINDOW", "16"))
+    _overlap = int(_os.environ.get("DP2_OVERLAP", "4"))
+    frames_dir = WORK / "frames"
+    sizes = {n: Image.open(frames_dir / n).size for n in todo}
+    _fx = fx * min(1.0, _maxside / max(sizes[todo[0]])) if (todo and fx is not None) else fx
+
+    def frame_tensors():
+        for n in todo:
+            im = Image.open(frames_dir / n).convert("RGB")
+            W0, H0 = im.size
+            scale = min(1.0, _maxside / max(W0, H0))
+            if scale < 1.0:
+                im = im.resize((round(W0 * scale), round(H0 * scale)), Image.BILINEAR)
+            yield transform(np.asarray(im))
+
+    done = 0
+    for name, pred in zip(todo, model.infer_video(frame_tensors(), window=_window, overlap=_overlap, f_px=_fx)):
+        W0, H0 = sizes[name]
+        d = pred["depth"].float().cpu().numpy()
+        if d.shape != (H0, W0):
+            d = np.asarray(Image.fromarray(d, mode="F").resize((W0, H0), Image.BILINEAR))
+        np.save(CACHE / (name.rsplit(".", 1)[0] + ".npy"), d.astype(np.float16))
+        done += 1
+    print(f"depth: computed {done}")

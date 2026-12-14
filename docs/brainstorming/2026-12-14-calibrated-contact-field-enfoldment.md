@@ -255,3 +255,25 @@ Work starts next with calibration and the contact-field module, then atomization
 then `--unfold-scene` wiring and the pure-pose gate (both witness and projector
 disabled). Estimated ~4 days to a measured pass/fail; if shape bias survives
 scalar calibration, the next explicit hypothesis is photometric MVS refinement.
+
+
+## Measured outcome (same session)
+
+- **Capture bug found and fixed.** `dp2_depth_dir.py`/`dp2_depth_all.py` invoked
+  `DepthPro2.infer_video` per 8-frame batch, resetting temporal/focal context.
+  Q2 median depth jumped 6.3 → 8.7 between frames 8/9 and camera centres broke
+  into 3 disconnected jumps. Streaming one `infer_video` session over the whole
+  clip (with `--fx` from hfov) gives a smooth trajectory, one calibration
+  component (36 views / 68 edges), and median calibrated range log-ratio
+  0.0191 → 0.0030.
+- **Rust calibration + bricked contact field + zero-crossing atoms landed**
+  (`rheo-seed` 24/24): nearest-neighbour multi-view agreement filter rejects
+  monocular outliers (contact-field bricks 7,720 → 3,837, surface atoms
+  16,564 → 4,276).
+- **Pure-FormSpec gate still fails.** With the calibrated streaming bundle,
+  contact-field seed, witness warp and CPU depth projector both off, the render
+  is still overlapping slabs; Rheo reports no coherent corridor/doorway. The
+  global plane fits are tilted ~20–35°, i.e. residual monocular shape bias, not
+  scalar scale. The pre-registered fallback triggers: next hypothesis is
+  photometric MVS / shape-bias refinement before fusion, then repeat the same
+  gate. Scalar calibration alone is recorded as a measured loser.

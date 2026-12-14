@@ -165,12 +165,15 @@ fn real_main() -> Result<(), String> {
                 .map(|h| format!("{h}/.venvs/depthpro/bin/python"))
                 .unwrap_or_else(|_| "python3".into())
         });
+        let depth_fx = (width as f64 * 0.5) / (0.5 * hfov.to_radians()).tan();
         run_logged(
             &depth_python,
             &[
                 repo.join("scripts/dp2_depth_dir.py").to_string_lossy().into_owned(),
                 frames.to_string_lossy().into_owned(),
                 work.join("dp2_depth").to_string_lossy().into_owned(),
+                "--fx".into(),
+                format!("{depth_fx:.4}"),
             ],
             &repo,
         )?;
@@ -555,13 +558,17 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
         .map(|v| v as f32)
         .filter(|v| v.is_finite() && *v > 0.0)
         .unwrap_or(1.0);
-    if (frame_scale - 1.0).abs() > 1.0e-7 {
-        for view in depths.values_mut() {
-            for value in &mut view.depth {
-                *value *= frame_scale;
-            }
-        }
-    }
+    rheo_seed::calibrate::scale_depth_views(&mut depths, frame_scale);
+    let calibration = rheo_seed::calibrate::calibrate_and_apply(&views, &mut depths);
+    eprintln!(
+        "dzog-gen unfold: depth calibration {} views, {} edges, scale {:.3}..{:.3}, residual {:.4} ({:.4} before)",
+        calibration.views,
+        calibration.edges_used,
+        calibration.scale_min,
+        calibration.scale_max,
+        calibration.median_abs_log_residual,
+        calibration.before_median_abs_log_ratio
+    );
     let frame = rheo_dzog::frame::FrameVersor::identity();
     // Drop degenerate sliver patches (< 12 cm half-extent) that cause grazing
     // sky-edge strips while keeping all architectural planes intact.
