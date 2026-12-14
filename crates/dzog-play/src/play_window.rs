@@ -462,6 +462,18 @@ fn cull_scene(scene: &RoomScene, center_z: f32, ahead: f32, behind: f32) -> Room
     out
 }
 
+
+/// Auto-walk goal. `RHEOPLAY_AUTOWALK_ZIGZAG` targets alternating lanes at the
+/// court entry so the actor exercises x and z together, not one corridor.
+fn autowalk_goal(actor: [f32; 3], spawn_x: f32, step: f32, frame_index: u32) -> [f32; 3] {
+    let x = if std::env::var_os("RHEOPLAY_AUTOWALK_ZIGZAG").is_some() {
+        let lane = if (frame_index / 120) % 2 == 0 { 2.5 } else { -2.5 };
+        spawn_x + lane
+    } else {
+        actor[0]
+    };
+    [x, actor[1], actor[2] - step]
+}
 /// Diagnostic: count the observed triangles that entered the glass path.
 fn glass_debug(label: &str, scene: &RoomScene) {
     if std::env::var_os("RHEO_GLASS_DEBUG").is_none() {
@@ -1000,11 +1012,7 @@ impl WindowState {
             && let Some(walk) = field_walk(
                 support,
                 actor.position,
-                [
-                    actor.position[0],
-                    actor.position[1],
-                    actor.position[2] - 8.0,
-                ],
+                autowalk_goal(actor.position, support.spawn[0], 8.0, 0),
             )
         {
             let mut path = walk.path;
@@ -1388,11 +1396,12 @@ impl WindowState {
                         && let Some(walk) = field_walk(
                             support,
                             actor.position,
-                            [
-                                actor.position[0],
-                                actor.position[1],
-                                actor.position[2] - 8.0,
-                            ],
+                            autowalk_goal(
+                                actor.position,
+                                support.spawn[0],
+                                8.0,
+                                (self.started.elapsed().as_secs_f32() * 30.0) as u32,
+                            ),
                         )
                     {
                         let mut path = walk.path;
@@ -1664,11 +1673,12 @@ impl WindowState {
                         && let Some(walk) = field_walk(
                             support,
                             actor.position,
-                            [
-                                actor.position[0],
-                                actor.position[1],
-                                actor.position[2] - step,
-                            ],
+                            autowalk_goal(
+                                actor.position,
+                                support.spawn[0],
+                                step,
+                                (self.started.elapsed().as_secs_f32() * 30.0) as u32,
+                            ),
                         )
                     {
                         let mut path = walk.path;

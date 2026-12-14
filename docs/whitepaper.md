@@ -694,7 +694,11 @@ pack populated (9,375 shifted regions; leading slab 11,173). The geometry-rich s
 **3.3025377**, bit identical to the no-rebase control **3.3025377**. The walk-support rebase is landed at the planner level: `FieldSupport::shift`
 moves the support and grounded points, `tiled` repeats the window, and
 `stream_walk` plans a segment then shifts support/cursor. 30 steps of 8 m
-measure **240 m forward / 570 m planner path / 120 apertures / reached**. The resident band is constant-memory: peak RSS is **953,396 KB at 7 slides**
+measure **240 m forward / 570 m planner path / 120 apertures / reached**. A combined **x/z** actor traversal with the band: 39 slides, z **-319.3 m**,
+x **7.4..10.8 m**, floor fixed at **-1.74**; the court walls limit the lateral
+lane, so a vertical actor path still needs a multi-level world. The window's
+three-axis `rheo unfold advance` `[8,4,-8]` remains the 300 m window measure.
+The resident band is constant-memory: peak RSS is **953,396 KB at 7 slides**
 versus **952,684 KB at 34 slides** over the same 640x360 walk — 0.1% apart
 across 27 extra 8 m re-bakes. The
 interactive GUI actor loop first shifted support/actor/camera/scene/pack, which
@@ -5302,14 +5306,17 @@ Q2 level with a `watery` material, bed, quay and far bank compiled, but the
 stopped. The water boundary remains open; the next pass is a performance/debug
 of the level renderer, not another painted panel or sphere.
 
-**Q2 water-level timeout was the dense renderer (2026-12-13).** The dedicated
-water-shore Q2 level produced stage timings: `LevelAdapter` 14–24 ms, device
-180 ms, then `RoomRenderer::new` hung past five minutes at 18 GB RSS. The
-product `RoomRenderer::new_sparse` builds the same fixture in **368 ms** and
-renders a 720p frame in **66.5 ms** (`out/qa_water_level.png`). The water
-surface is still an opaque blue plane: the `watery` material drives the caustic
-chart, not a transparent lake. The next water law is a receiver-aware/
-transparent surface, then integration into the inferred scene.
+**Q2 water-level timeout was the dense renderer (2026-12-13; re-checked
+2026-12-14).** The dedicated water-shore Q2 level produced stage timings:
+`LevelAdapter` 14–24 ms, device 180 ms, then `RoomRenderer::new` hung past five
+minutes at 18 GB RSS. The product `RoomRenderer::new_sparse` builds the same
+fixture in **368 ms** and renders a **1280x720 first frame in 381.8 ms** with
+the 128x128 chart / 0.8 gain / 0.25 m Jacobian (`out/1152_q2_shore.png`; the
+old 66.5 ms was the 64 chart). The water is still an **opaque blue plane**; the
+caustic chart exists on the bed but is hidden. Wiring the level water's
+synthetic medium (pattern 5 plus a 2 cm thin sheet) hung >300 s at 720p and
+640x360, so it was reverted. A safe single-plane glass law is the blocker, not
+the chart.
 
 **Remove the image insert; source + inferred cut (2026-12-13).** The 1136 A/B
 image card at 2 s and the 12 s moving observed-field segment were the artifact

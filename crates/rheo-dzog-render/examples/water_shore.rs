@@ -117,17 +117,31 @@ fn main() -> Result<(), String> {
     let started = std::time::Instant::now();
     renderer.update_with_frame(&queue, &scene, &frame.field)?;
     let report = renderer.render(&device, &queue, &view, WIDTH, HEIGHT, &scene)?;
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|error| format!("GPU poll: {error}"))?;
+    let first = started.elapsed().as_secs_f64() * 1000.0;
+    // Second frame: the chart, pipelines and static uploads are warm; this is
+    // the steady frame cost, not the first-frame JIT/build.
+    let warm_started = std::time::Instant::now();
+    renderer.update_with_frame(&queue, &scene, &frame.field)?;
+    renderer.render(&device, &queue, &view, WIDTH, HEIGHT, &scene)?;
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|error| format!("GPU poll: {error}"))?;
+    let warm = warm_started.elapsed().as_secs_f64() * 1000.0;
     let rgba = read_rgba(&device, &queue, &texture)?;
     std::fs::create_dir_all("out").map_err(|error| format!("out: {error}"))?;
     image::save_buffer(&out, &rgba, WIDTH, HEIGHT, image::ColorType::Rgba8)
         .map_err(|error| format!("png: {error}"))?;
     println!(
-        "water_render: tri {tri} observed {pix} bricks {active}/{total} p95 {ms:.1} ms png {out}",
+        "water_render: tri {tri} observed {pix} bricks {active}/{total} first {first:.1} ms warm {warm:.1} ms png {out}",
         tri = adapter.level.triangles.len(),
         pix = report.observed_triangles,
         active = report.active_bricks,
         total = report.total_bricks,
-        ms = started.elapsed().as_secs_f64() * 1000.0,
+        first = first,
+        warm = warm,
         out = out
     );
     Ok(())

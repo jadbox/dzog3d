@@ -663,11 +663,16 @@ pop.
   640x360: **953,396 KB / 7 slides / 120 frames** vs **952,684 KB / 34 slides /
   560 frames** — flat within 0.1% across 27 extra 8 m re-bakes. The resident
   band, support and GPU arrays are fixed.
-- [ ] **Infinite walk.** The three-axis 300 m `rheo unfold advance` and the
-  278 m forward actor walk are measured separately; a combined three-axis
-  actor path is still open. The court is one-dimensional in z, so the x/y
-  axes need a non-court world (or a multi-bay court). No fall/void on the
-  forward path; apertures preserved.
+- [x] **Combined x/z actor traversal.** With `RHEOPLAY_AUTOWALK_ZIGZAG=1`
+  the line-following actor alternates lanes at the court entry:
+  **39 slides / z -319.3 m / x 7.4..10.8 m / floor -1.74**, 4,643 debug
+  samples. The court's walls limit the lateral lane to ~3.4 m, so this is a
+  combined x/z path, not a vertical traversal. No fall/void; apertures
+  preserved.
+- [ ] **Three-axis >200 m free walk.** The `rheo unfold advance` `[8,4,-8]`
+  covers the window's three axes (300 m); the actor's y is the floor. A
+  multi-level world (or a multi-bay court with vertical relations) is needed
+  for a vertical actor path.
 - [ ] **Cut.** 720p, 24 fps, source → free-roam → infinite extension, AV1/AAC,
   `out/` index; Rheo video review; no pulse, no 2 s A/B insert.
 
@@ -702,9 +707,14 @@ Gate: the lake is a boundary with refraction/caustics, not an opaque plane.
   it as a **liquid/metallic surface with solid ribbons**, not a caustic; the
   grazing still is review-confirmed. The visual web is present; the advisory
   semantic read is the remaining gate.
-- [ ] **Q2 shore level.** `new_sparse` path stays; transparent surface; the
-  new lake caustic gain (0.8, was 2.2) must be re-checked on the Q2 shore;
-  frame cost recorded.
+- [ ] **Q2 shore re-check — opaque; glass-on-plane hangs.** The 128x128
+  chart at gain **0.8** / **0.25 m** Jacobian renders the fixture at
+  **1280x720 first frame 381.8 ms** (steady 1.0 ms is a static skip, not a
+  full re-render; old 66.5 ms was the 64 chart). The water is still an
+  **opaque blue plane**; the caustic chart exists on the bed but is hidden.
+  Rheo image: "flat, opaque, dark blue polygon; no caustics." Wiring the
+  level water's synthetic medium (pattern 5 + 2 cm thin sheet) hung >300 s
+  at 720p and 640x360; reverted. A safe thin-plane glass law is the blocker.
 - [x] **Film lake.** Grazing terrace-lake clip
   (`out/1150_lake_boundary.mp4`, 4 s, 720p AV1/AAC). Rheo: the water reads as
   water (pavilion reflections, ripple normals, grazing Fresnel), **no pale
