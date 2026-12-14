@@ -758,6 +758,12 @@ fn enfold_contact_sections(
     options: &EnfoldOptions,
     source_digest: [u8; 32],
 ) -> Result<ImplicateSeed, String> {
+    // The fused contact field already samples every occupied support brick;
+    // interpolating extra Hybrid cells would downgrade observed plane
+    // provenance and blur the field's own surface.
+    let mut adjusted = options.clone();
+    adjusted.densify_passes = 0;
+    let options = &adjusted;
     let selected: Vec<usize> = views
         .iter()
         .enumerate()

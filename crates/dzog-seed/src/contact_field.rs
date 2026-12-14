@@ -7,7 +7,7 @@
 //! grid is temporary enfolder state; the seed carries only surface p-set atoms
 //! sampled at the zero crossing.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::evidence::{
     DepthView, ObservedView, alpha_observed_at, camera_basis, camera_ray_at,
@@ -294,9 +294,12 @@ impl ContactField {
         }
         let trunc = options.truncate_voxels.max(0.5) * options.voxel;
         let step = options.voxel;
-        let mut bricks: BTreeMap<[i32; 3], Brick> = BTreeMap::new();
+        let mut candidates: BTreeSet<[i32; 3]> = BTreeSet::new();
         let mut samples = 0usize;
         let mut bound_samples: Vec<[f32; 3]> = Vec::new();
+        // Pass 1: choose trusted surface samples and mark the narrow-band
+        // bricks they touch. Sample-level multi-view agreement rejects
+        // monocular sky/dark-tail outliers before they can seed geometry.
         for (view_index, projection) in projections.iter().enumerate() {
             let view = projection.view;
             let depth = projection.depth;
@@ -354,30 +357,110 @@ impl ContactField {
                     if required_agreement > 0 && agreeing < required_agreement {
                         continue;
                     }
-                    let sample_weight = agreeing.max(1) as f32;
                     samples += 1;
                     if samples % 8 == 0 {
                         bound_samples.push(surface_point);
                     }
                     let steps = ((trunc / step).ceil() as i32).max(1);
                     for k in -steps..=steps {
-                        let s = surface_s + k as f32 * step;
-                        if s <= 0.0 {
+                        let ray_s = surface_s + k as f32 * step;
+                        if ray_s <= 0.0 {
                             continue;
                         }
                         let point = [
-                            view.position[0] + ray[0] * s,
-                            view.position[1] + ray[1] * s,
-                            view.position[2] + ray[2] * s,
+                            view.position[0] + ray[0] * ray_s,
+                            view.position[1] + ray[1] * ray_s,
+                            view.position[2] + ray[2] * ray_s,
                         ];
-                        let (brick_key, local) = voxel_key(point, options.voxel);
-                        let brick = bricks.entry(brick_key).or_insert_with(Brick::new);
-                        let index = local_index(local[0], local[1], local[2]);
-                        let sdf = (surface_s - s).clamp(-trunc, trunc);
-                        brick.sum[index] += sdf * sample_weight;
-                        brick.weight[index] += sample_weight as u32;
+                        let (brick_key, _) = voxel_key(point, options.voxel);
+                        candidates.insert(brick_key);
                     }
                 }
+            }
+        }
+        // Pass 2: projective TSDF. Evaluate each candidate voxel by projecting
+        // its centre into every view and averaging the signed distance to that
+        // view's depth field (only within the truncation band). Splatting ray
+        // samples made the zero crossing alias with ray spacing; projective
+        // evaluation gives one continuous signed field whose gradient normals
+        // are stable across views.
+        let brick_edge_world = options.voxel * BRICK_EDGE as f32;
+        let mut bricks: BTreeMap<[i32; 3], Brick> = BTreeMap::new();
+        for brick_key in candidates {
+            let origin = [
+                brick_key[0] as f32 * brick_edge_world,
+                brick_key[1] as f32 * brick_edge_world,
+                brick_key[2] as f32 * brick_edge_world,
+            ];
+            let mut brick = Brick::new();
+            let mut any = false;
+            for lz in 0..BRICK_EDGE {
+                for ly in 0..BRICK_EDGE {
+                    for lx in 0..BRICK_EDGE {
+                        let center = [
+                            origin[0] + (lx as f32 + 0.5) * options.voxel,
+                            origin[1] + (ly as f32 + 0.5) * options.voxel,
+                            origin[2] + (lz as f32 + 0.5) * options.voxel,
+                        ];
+                        let mut sum = 0.0f32;
+                        let mut weight = 0u32;
+                        for projection in &projections {
+                            let view = projection.view;
+                            let depth = projection.depth;
+                            let dw = depth.width as usize;
+                            let dh = depth.height as usize;
+                            if dw == 0 || dh == 0 {
+                                continue;
+                            }
+                            let delta = [
+                                center[0] - view.position[0],
+                                center[1] - view.position[1],
+                                center[2] - view.position[2],
+                            ];
+                            let z = dot(delta, projection.fwd);
+                            if z <= 0.05 || !z.is_finite() {
+                                continue;
+                            }
+                            let px =
+                                view.width as f32 * 0.5 + projection.fpx * dot(delta, projection.right) / z;
+                            let py =
+                                view.height as f32 * 0.5 - projection.fpx * dot(delta, projection.up) / z;
+                            if px < 0.0
+                                || py < 0.0
+                                || px >= view.width as f32
+                                || py >= view.height as f32
+                            {
+                                continue;
+                            }
+                            if !alpha_observed_at(view, px, py) {
+                                continue;
+                            }
+                            let fx = (px / view.width as f32) * depth.width as f32 - 0.5;
+                            let fy = (py / view.height as f32) * depth.height as f32 - 0.5;
+                            let Some(measured) = sample_depth_bilinear(depth, fx, fy) else {
+                                continue;
+                            };
+                            let diff = measured - z;
+                            let distance = dot(delta, delta).sqrt().max(1.0e-6);
+                            let cos = (z / distance).max(0.05);
+                            let sdf = diff / cos;
+                            if !sdf.is_finite() || sdf.abs() > trunc {
+                                continue;
+                            }
+                            sum += sdf;
+                            weight += 1;
+                        }
+                        if weight > 0 {
+                            let index = local_index(lx, ly, lz);
+                            brick.sum[index] = sum;
+                            brick.weight[index] = weight;
+                            any = true;
+                        }
+                    }
+                }
+            }
+            if any {
+                bricks.insert(brick_key, brick);
             }
         }
         let (bounds_min, bounds_max) = compute_bounds(&bound_samples, options);
