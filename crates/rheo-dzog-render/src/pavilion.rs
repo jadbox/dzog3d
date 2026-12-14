@@ -134,20 +134,24 @@ impl PavilionParams {
         let mut leaf = 0.0f32;
         for material in &seed.materials {
             let [r, g, b] = material.albedo;
-            let foliage = ((g - r.max(b)).max(0.0)) * material.weight;
-            if g > r && g > b && foliage > leaf {
+            let foliage = (g - r.max(b)).max(0.0) * material.weight;
+            if g > r && g > b && g - r.max(b) > 0.04 && foliage > leaf {
                 leaf = foliage;
                 params.leaf_albedo = material.albedo;
             }
             let warmth = (r - b).max(0.0) * material.weight;
-            if r > g && g > b && warmth > warm {
+            if r > g && g > b && r - b > 0.06 && warmth > warm {
                 warm = warmth;
                 params.wood_albedo = material.albedo;
             }
             let spread = r.max(g).max(b) - r.min(g).min(b);
             let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-            if spread < 0.08 && (luminance - 0.45).abs() * material.weight < neutral {
-                neutral = (luminance - 0.45).abs() * material.weight;
+            if spread < 0.05
+                && (luminance - 0.45).abs() < 0.12
+                && material.weight > 0.01
+                && material.weight > neutral
+            {
+                neutral = material.weight;
                 params.stone_albedo = material.albedo;
             }
         }
