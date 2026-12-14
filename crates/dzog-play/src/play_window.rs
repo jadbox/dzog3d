@@ -15,6 +15,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
+use crate::nav::field_walk;
 use crate::overlay::Overlay;
 use crate::play::{
     ActionKind, Combat, Control, Interactable, PlayOptions, SessionActor, SessionBot, analog_axis,
@@ -229,7 +230,9 @@ impl ApplicationHandler for App {
                     _ => {}
                 }
             }
-            WindowEvent::MouseInput { state: btn_state, .. } => {
+            WindowEvent::MouseInput {
+                state: btn_state, ..
+            } => {
                 state.mouse_look = btn_state == ElementState::Pressed;
             }
             WindowEvent::Focused(false) => {
@@ -323,6 +326,8 @@ struct WindowState {
     stream_min_z: f32,
     stream_offset: f32,
     stream_pack: Option<Arc<rheo_dzog::holon::HolonPack>>,
+    stream_path: Vec<[f32; 3]>,
+    stream_waypoint: usize,
     /// CPU copy of the density grid for camera collision: (dims, lo, voxel, occ).
     /// Free movement stops at occupied cells instead of flying through the
     /// geometry the field describes (the melt users saw walking forward).
@@ -373,8 +378,12 @@ fn set_bundle_density(
     queue: &wgpu::Queue,
     bundle: &Path,
 ) {
-    let Ok(bytes) = std::fs::read(bundle) else { return };
-    let Ok(raw) = rheo_bundle::read_section(&bytes, "evidence/density") else { return };
+    let Ok(bytes) = std::fs::read(bundle) else {
+        return;
+    };
+    let Ok(raw) = rheo_bundle::read_section(&bytes, "evidence/density") else {
+        return;
+    };
     if raw.len() < 34 || (&raw[..6] != b"DDENS1" && &raw[..6] != b"DDENS2") {
         return;
     }
@@ -432,8 +441,16 @@ impl MeshCollider {
             // A zero-area triangle makes the closest-point law divide by
             // zero; the pipeline's contact surface can contain a few. Skip
             // them: they enclose no volume to collide with.
-            let e1 = [tri[1][0] - tri[0][0], tri[1][1] - tri[0][1], tri[1][2] - tri[0][2]];
-            let e2 = [tri[2][0] - tri[0][0], tri[2][1] - tri[0][1], tri[2][2] - tri[0][2]];
+            let e1 = [
+                tri[1][0] - tri[0][0],
+                tri[1][1] - tri[0][1],
+                tri[1][2] - tri[0][2],
+            ];
+            let e2 = [
+                tri[2][0] - tri[0][0],
+                tri[2][1] - tri[0][1],
+                tri[2][2] - tri[0][2],
+            ];
             let cr = [
                 e1[1] * e2[2] - e1[2] * e2[1],
                 e1[2] * e2[0] - e1[0] * e2[2],
@@ -495,7 +512,9 @@ impl MeshCollider {
             for x in lo[0]..=hi[0] {
                 for y in lo[1]..=hi[1] {
                     for z in lo[2]..=hi[2] {
-                        let Some(ids) = self.grid.get(&(x, y, z)) else { continue };
+                        let Some(ids) = self.grid.get(&(x, y, z)) else {
+                            continue;
+                        };
                         for &id in ids {
                             let tri = &self.tris[id as usize];
                             let c = closest_point_on_triangle(*pos, tri[0], tri[1], tri[2]);
@@ -748,6 +767,23 @@ impl WindowState {
         } else {
             None
         };
+        let mut initial_stream_path = Vec::new();
+        if std::env::var_os("RHEOPLAY_AUTOWALK_PATH").is_some()
+            && let (Some((support, _)), Some(actor)) = (support.as_ref(), actor_init.as_ref())
+            && let Some(walk) = field_walk(
+                support,
+                actor.position,
+                [
+                    actor.position[0],
+                    actor.position[1],
+                    actor.position[2] - 8.0,
+                ],
+            )
+        {
+            let mut path = walk.path;
+            path.truncate((path.len() / 2).max(1));
+            initial_stream_path = path;
+        }
         let observed = crate::play::load_observed_field(&options.bundle);
         // Witness-warp appearance on the mesh carrier (see play.rs).
         if has_mesh && std::env::var_os("RHEO_NO_WITNESS_WARP").is_none() {
@@ -803,6 +839,8 @@ impl WindowState {
             stream_min_z,
             stream_offset: 0.0,
             stream_pack,
+            stream_path: initial_stream_path,
+            stream_waypoint: 0,
             walk_speed: crate::play::bundle_frame_scale(&options.bundle)
                 .map(|scale| 1.4 * scale)
                 .unwrap_or(2.0),
@@ -941,11 +979,14 @@ impl WindowState {
             ((pos[1] - lo[1]) / voxel).floor() as i64,
             ((pos[2] - lo[2]) / voxel).floor() as i64,
         ];
-        if idx.iter().zip(dims.iter()).any(|(i, d)| *i < 0 || *i >= *d as i64) {
+        if idx
+            .iter()
+            .zip(dims.iter())
+            .any(|(i, d)| *i < 0 || *i >= *d as i64)
+        {
             return false;
         }
-        let k = idx[0] as usize
-            + dims[0] * (idx[1] as usize + dims[1] * idx[2] as usize);
+        let k = idx[0] as usize + dims[0] * (idx[1] as usize + dims[1] * idx[2] as usize);
         occ[k] > 8.0
     }
 
@@ -1017,7 +1058,11 @@ impl WindowState {
                         if let Some(shot) = command.get("shot").and_then(|v| v.as_str()) {
                             self.pend_shot = Some(shot.to_string());
                         }
-                        if command.get("quit").and_then(|v| v.as_bool()).unwrap_or(false) {
+                        if command
+                            .get("quit")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false)
+                        {
                             self.finished = true;
                         }
                     }
@@ -1028,11 +1073,7 @@ impl WindowState {
         // so at high fps the camera flew (2 world-units/s at 60 fps is
         // 8.3 m/s in a reconstruction bundle - straight into the far wall,
         // where the density surface melts at grazing range).
-        let dt = self
-            .last_frame
-            .elapsed()
-            .as_secs_f32()
-            .clamp(0.001, 0.05);
+        let dt = self.last_frame.elapsed().as_secs_f32().clamp(0.001, 0.05);
         self.last_frame = std::time::Instant::now();
         // Walking speed in world units/s (1.4 m/s through the bundle's frame
         // scale, cached at creation; authored scenes keep 2 units/s).
@@ -1043,6 +1084,22 @@ impl WindowState {
         // keys, gamepad, scripted Keys, or a control pose.
         if std::env::var("RHEOPLAY_AUTOWALK").is_ok() {
             self.keys.forward = true;
+            if std::env::var_os("RHEOPLAY_AUTOWALK_PATH").is_some() {
+                if let Some(actor) = self.actor.as_mut() {
+                    while let Some(waypoint) = self.stream_path.get(self.stream_waypoint).copied() {
+                        let dx = waypoint[0] - actor.position[0];
+                        let dz = waypoint[2] - actor.position[2];
+                        if dx.hypot(dz) < 0.35 {
+                            self.stream_waypoint += 1;
+                            continue;
+                        }
+                        let yaw = dx.atan2(dz);
+                        actor.yaw = yaw;
+                        self.scene.camera.yaw = yaw;
+                        break;
+                    }
+                }
+            }
             if std::env::var_os("RHEOPLAY_AUTOWALK_STRAIGHT").is_none() {
                 self.scene.camera.yaw += 0.0008;
                 self.mouse_turn += 0.0012;
@@ -1062,8 +1119,12 @@ impl WindowState {
             self.keys.yaw_left = false;
             self.keys.yaw_right = false;
             for seg in spec.split(',') {
-                let Some((k, dur)) = seg.split_once(':') else { continue };
-                let Some(dur) = dur.trim().parse::<f32>().ok() else { continue };
+                let Some((k, dur)) = seg.split_once(':') else {
+                    continue;
+                };
+                let Some(dur) = dur.trim().parse::<f32>().ok() else {
+                    continue;
+                };
                 if t >= acc && t < acc + dur {
                     match k.trim() {
                         "w" => self.keys.forward = true,
@@ -1142,11 +1203,9 @@ impl WindowState {
             }
             self.scene.camera = if self.first_person {
                 match self.support.as_ref() {
-                    Some((field_support, eye)) => actor.first_person_camera_on_support(
-                        &self.scene,
-                        field_support,
-                        *eye,
-                    ),
+                    Some((field_support, eye)) => {
+                        actor.first_person_camera_on_support(&self.scene, field_support, *eye)
+                    }
                     None => actor.first_person_camera(&self.scene),
                 }
             } else {
@@ -1238,6 +1297,23 @@ impl WindowState {
                     }
                     self.scene.camera.position = spawn;
                     self.scene.camera.yaw = yaw;
+                    if std::env::var_os("RHEOPLAY_AUTOWALK_PATH").is_some()
+                        && let Some(actor) = self.actor.as_ref()
+                        && let Some(walk) = field_walk(
+                            support,
+                            actor.position,
+                            [
+                                actor.position[0],
+                                actor.position[1],
+                                actor.position[2] - step,
+                            ],
+                        )
+                    {
+                        let mut path = walk.path;
+                        path.truncate((path.len() / 2).max(1));
+                        self.stream_path = path;
+                        self.stream_waypoint = 0;
+                    }
                 }
                 crate::play::shift_scene(&mut self.scene, [0.0, 0.0, -step]);
                 if let Some(pack) = self.stream_pack.as_ref() {
@@ -1279,7 +1355,8 @@ impl WindowState {
             self.complex.set_dynamic(&mut level_frame, &dynamic);
         }
         if self.witness_mesh {
-            let slots = crate::play::witness_slots(&self.observed.views, self.scene.camera.position);
+            let slots =
+                crate::play::witness_slots(&self.observed.views, self.scene.camera.position);
             let gauge = self.frame_scale.unwrap_or(1.0);
             self.renderer
                 .set_witness_slots(&self.queue, &slots, gauge, true, 0.0, false);
@@ -1328,8 +1405,11 @@ impl WindowState {
         let mut gpu_observed = false;
         if want_gpu {
             if self.observed_gpu.is_none() {
-                self.observed_gpu =
-                    Some(ObservedGpu::new(&self.device, &self.queue, self.config.format));
+                self.observed_gpu = Some(ObservedGpu::new(
+                    &self.device,
+                    &self.queue,
+                    self.config.format,
+                ));
             }
             // The nearest three witnesses that carry a depth field. A lateral
             // pose disoccludes what one view saw; three can vouch for more.
@@ -1406,7 +1486,10 @@ impl WindowState {
                 let mut put = |slot: usize, value: [f32; 4]| {
                     params[slot * 4..slot * 4 + 4].copy_from_slice(&value);
                 };
-                put(0, [cam.position[0], cam.position[1], cam.position[2], gauge]);
+                put(
+                    0,
+                    [cam.position[0], cam.position[1], cam.position[2], gauge],
+                );
                 put(1, [right[0], right[1], right[2], tan_half * aspect]);
                 put(2, [up[0], up[1], up[2], tan_half]);
                 put(3, [forward[0], forward[1], forward[2], 0.0]);
@@ -1421,14 +1504,13 @@ impl WindowState {
                         eprintln!("gpu observed: debug level {debug_level}");
                     }
                 });
-                put(5, [
-                    indices.len() as f32,
-                    debug_level,
-                    0.0,
-                    0.0,
-                ]);
+                put(5, [indices.len() as f32, debug_level, 0.0, 0.0]);
                 let cross = |a: [f32; 3], b: [f32; 3]| {
-                    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+                    [
+                        a[1] * b[2] - a[2] * b[1],
+                        a[2] * b[0] - a[0] * b[2],
+                        a[0] * b[1] - a[1] * b[0],
+                    ]
                 };
                 let unit = |a: [f32; 3]| {
                     let n = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt().max(1e-9);
@@ -1449,16 +1531,30 @@ impl WindowState {
                     // up[3], fwd[3], size[3]. Writing the five vectors
                     // contiguously per view garbled every view after the
                     // first (measured: 61% bounds failures).
-                    put(6 + slot, [observed.position[0], observed.position[1], observed.position[2], focal]);
+                    put(
+                        6 + slot,
+                        [
+                            observed.position[0],
+                            observed.position[1],
+                            observed.position[2],
+                            focal,
+                        ],
+                    );
                     put(9 + slot, [vr[0], vr[1], vr[2], observed.width as f32 * 0.5]);
-                    put(12 + slot, [vu[0], vu[1], vu[2], observed.height as f32 * 0.5]);
+                    put(
+                        12 + slot,
+                        [vu[0], vu[1], vu[2], observed.height as f32 * 0.5],
+                    );
                     put(15 + slot, [vf[0], vf[1], vf[2], observed.roll]);
-                    put(18 + slot, [
-                        observed.width as f32,
-                        observed.height as f32,
-                        observed.depth_width as f32,
-                        observed.depth_height as f32,
-                    ]);
+                    put(
+                        18 + slot,
+                        [
+                            observed.width as f32,
+                            observed.height as f32,
+                            observed.depth_width as f32,
+                            observed.depth_height as f32,
+                        ],
+                    );
                 }
                 {
                     let og = self.observed_gpu.as_mut().unwrap();
@@ -1475,30 +1571,60 @@ impl WindowState {
                     .unwrap()
                     .0
                     .create_view(&wgpu::TextureViewDescriptor::default());
-                let pick_colour = |slot: usize| {
-                    og.colour.get(slot).unwrap_or(&og.dummy_colour)
-                };
+                let pick_colour = |slot: usize| og.colour.get(slot).unwrap_or(&og.dummy_colour);
                 let pick_depth = |slot: usize| og.depth.get(slot).unwrap_or(&og.dummy_depth);
                 if let Some(density_view) = self.renderer.density_texture_view() {
                     let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                         label: Some("observed comp bind"),
                         layout: &og.layout,
                         entries: &[
-                            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&scene_view) },
-                            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(density_view) },
-                            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(pick_colour(0)) },
-                            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(pick_colour(1)) },
-                            wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(pick_colour(2)) },
-                            wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(pick_depth(0)) },
-                            wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(pick_depth(1)) },
-                            wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(pick_depth(2)) },
-                            wgpu::BindGroupEntry { binding: 8, resource: og.params.as_entire_binding() },
-                            wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::Sampler(&og.sampler) },
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: wgpu::BindingResource::TextureView(&scene_view),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::TextureView(density_view),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 2,
+                                resource: wgpu::BindingResource::TextureView(pick_colour(0)),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 3,
+                                resource: wgpu::BindingResource::TextureView(pick_colour(1)),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 4,
+                                resource: wgpu::BindingResource::TextureView(pick_colour(2)),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 5,
+                                resource: wgpu::BindingResource::TextureView(pick_depth(0)),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 6,
+                                resource: wgpu::BindingResource::TextureView(pick_depth(1)),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 7,
+                                resource: wgpu::BindingResource::TextureView(pick_depth(2)),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 8,
+                                resource: og.params.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 9,
+                                resource: wgpu::BindingResource::Sampler(&og.sampler),
+                            },
                         ],
                     });
-                    let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                        label: Some("observed comp pass"),
-                    });
+                    let mut encoder =
+                        self.device
+                            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                                label: Some("observed comp pass"),
+                            });
                     {
                         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                             label: Some("observed comp"),
@@ -1545,9 +1671,11 @@ impl WindowState {
                 self.config.format,
                 wgpu::TextureFormat::Bgra8UnormSrgb | wgpu::TextureFormat::Bgra8Unorm
             );
-            let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("rheo-play window warp copy"),
-            });
+            let mut encoder = self
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("rheo-play window warp copy"),
+                });
             encoder.copy_texture_to_buffer(
                 wgpu::TexelCopyTextureInfo {
                     texture: &frame.texture,
@@ -1563,13 +1691,21 @@ impl WindowState {
                         rows_per_image: Some(h),
                     },
                 },
-                wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
             );
             self.queue.submit(Some(encoder.finish()));
             let slice = self.readback.slice(..);
             let (sender, receiver) = std::sync::mpsc::channel();
-            slice.map_async(wgpu::MapMode::Read, move |r| { let _ = sender.send(r); });
-            self.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| format!("GPU poll: {e}"))?;
+            slice.map_async(wgpu::MapMode::Read, move |r| {
+                let _ = sender.send(r);
+            });
+            self.device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .map_err(|e| format!("GPU poll: {e}"))?;
             if receiver.recv().is_ok() {
                 let mapped = slice.get_mapped_range().map_err(|e| format!("map: {e}"))?;
                 let mut rgba: Vec<u8> = Vec::with_capacity((w * h * 4) as usize);
@@ -1580,7 +1716,9 @@ impl WindowState {
                 drop(mapped);
                 self.readback.unmap();
                 if bgra {
-                    for px in rgba.chunks_exact_mut(4) { px.swap(0, 2); }
+                    for px in rgba.chunks_exact_mut(4) {
+                        px.swap(0, 2);
+                    }
                 }
                 let cam = self.scene.camera;
                 let matched_idx = self.observed.views.iter().position(|v| v.matches(&cam));
@@ -1592,18 +1730,21 @@ impl WindowState {
                     // is the geometry, the footage is its radiance. The splat
                     // warp is the fallback only when no field is carried.
                     let mut textured = false;
-                    if self.renderer.density_active()
-                        && std::env::var("RHEO_WARP_SPLAT").is_err()
-                    {
+                    if self.renderer.density_active() && std::env::var("RHEO_WARP_SPLAT").is_err() {
                         if let Some((hit_w, hit_h, hits)) =
                             self.renderer.density_hits(&self.device, &self.queue)
                         {
                             if hit_w == w && hit_h == h {
                                 let covered = crate::play::project_field_observed(
-                                    &mut rgba, w as usize, h as usize, &hits,
+                                    &mut rgba,
+                                    w as usize,
+                                    h as usize,
+                                    &hits,
                                     cam.right(),
                                     [-cam.up()[0], -cam.up()[1], -cam.up()[2]],
-                                    cam.forward(), &cam, &self.observed.views,
+                                    cam.forward(),
+                                    &cam,
+                                    &self.observed.views,
                                 );
                                 textured = covered > 0.0;
                             }
@@ -1611,14 +1752,21 @@ impl WindowState {
                     }
                     if !textured {
                         let _ = crate::play::reproject_observed(
-                            &mut rgba, w as usize, h as usize,
-                            &self.observed.panels, &cam, &self.observed.views,
-                            &self.observed.surfels, self.observed.cell,
+                            &mut rgba,
+                            w as usize,
+                            h as usize,
+                            &self.observed.panels,
+                            &cam,
+                            &self.observed.views,
+                            &self.observed.surfels,
+                            self.observed.cell,
                         );
                     }
                 }
                 if bgra {
-                    for px in rgba.chunks_exact_mut(4) { px.swap(0, 2); }
+                    for px in rgba.chunks_exact_mut(4) {
+                        px.swap(0, 2);
+                    }
                 }
                 self.queue.write_texture(
                     wgpu::TexelCopyTextureInfo {
@@ -1633,7 +1781,11 @@ impl WindowState {
                         bytes_per_row: Some(w * 4),
                         rows_per_image: Some(h),
                     },
-                    wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                    wgpu::Extent3d {
+                        width: w,
+                        height: h,
+                        depth_or_array_layers: 1,
+                    },
                 );
             }
         }
@@ -1860,7 +2012,6 @@ impl WindowState {
             if std::env::var("RHEO_WARP_DEBUG").is_ok() {
                 eprintln!(
                     "shot {} camera pos {:?} yaw {:.3} pitch {:.3} keys fwd {} yawr {} actor {} session {}",
-
                     shot,
                     self.scene.camera.position,
                     self.scene.camera.yaw,
@@ -1880,7 +2031,9 @@ impl WindowState {
                 .poll(wgpu::PollType::wait_indefinitely())
                 .map_err(|error| format!("GPU poll: {error}"))?;
             if receiver.recv().is_ok() {
-                let mapped = slice.get_mapped_range().map_err(|error| format!("map: {error}"))?;
+                let mapped = slice
+                    .get_mapped_range()
+                    .map_err(|error| format!("map: {error}"))?;
                 let row = self.config.width as usize * 4;
                 let mut rgba = Vec::with_capacity(row * self.config.height as usize);
                 for y in 0..self.config.height as usize {
@@ -2257,7 +2410,11 @@ impl ObservedGpu {
         let dummy = |format: wgpu::TextureFormat| {
             let texture = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("observed comp dummy"),
-                size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                size: wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
@@ -2273,8 +2430,16 @@ impl ObservedGpu {
                     aspect: wgpu::TextureAspect::All,
                 },
                 &[0u8; 8],
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4), rows_per_image: Some(1) },
-                wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(4),
+                    rows_per_image: Some(1),
+                },
+                wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
             );
             texture.create_view(&wgpu::TextureViewDescriptor::default())
         };
@@ -2293,17 +2458,28 @@ impl ObservedGpu {
         }
     }
 
-    fn ensure_scene(&mut self, device: &wgpu::Device, width: u32, height: u32, format: wgpu::TextureFormat) {
+    fn ensure_scene(
+        &mut self,
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        format: wgpu::TextureFormat,
+    ) {
         let sized = matches!(&self.scene, Some((_, w, h)) if *w == width && *h == height);
         if !sized {
             let texture = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("observed comp scene"),
-                size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             });
             self.scene = Some((texture, width, height));
@@ -2424,7 +2600,8 @@ impl ObservedGpu {
                     usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
                     mapped_at_creation: false,
                 });
-                let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+                let mut encoder =
+                    device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
                 encoder.copy_texture_to_buffer(
                     wgpu::TexelCopyTextureInfo {
                         texture: &depth,
@@ -2440,25 +2617,35 @@ impl ObservedGpu {
                             rows_per_image: Some(view.depth_height as u32),
                         },
                     },
-                    wgpu::Extent3d { width: view.depth_width as u32, height: view.depth_height as u32, depth_or_array_layers: 1 },
+                    wgpu::Extent3d {
+                        width: view.depth_width as u32,
+                        height: view.depth_height as u32,
+                        depth_or_array_layers: 1,
+                    },
                 );
                 queue.submit(Some(encoder.finish()));
                 let slice = read.slice(..);
                 let (tx, rx) = std::sync::mpsc::channel();
-                slice.map_async(wgpu::MapMode::Read, move |r| { let _ = tx.send(r); });
+                slice.map_async(wgpu::MapMode::Read, move |r| {
+                    let _ = tx.send(r);
+                });
                 let _ = device.poll(wgpu::PollType::wait_indefinitely());
                 if let Ok(Ok(())) = rx.recv() {
                     let mapped = slice.get_mapped_range().unwrap();
-                    let at = |x: usize, y: usize| f32::from_le_bytes([
-                        mapped[y * padded_row + x * 4],
-                        mapped[y * padded_row + x * 4 + 1],
-                        mapped[y * padded_row + x * 4 + 2],
-                        mapped[y * padded_row + x * 4 + 3],
-                    ]);
+                    let at = |x: usize, y: usize| {
+                        f32::from_le_bytes([
+                            mapped[y * padded_row + x * 4],
+                            mapped[y * padded_row + x * 4 + 1],
+                            mapped[y * padded_row + x * 4 + 2],
+                            mapped[y * padded_row + x * 4 + 3],
+                        ])
+                    };
                     let mut valid = 0usize;
                     for y in 0..view.depth_height {
                         for x in 0..view.depth_width {
-                            if at(x, y) > 0.05 { valid += 1; }
+                            if at(x, y) > 0.05 {
+                                valid += 1;
+                            }
                         }
                     }
                     eprintln!(
@@ -2473,8 +2660,10 @@ impl ObservedGpu {
                     read.unmap();
                 }
             }
-            self.colour.push(colour.create_view(&wgpu::TextureViewDescriptor::default()));
-            self.depth.push(depth.create_view(&wgpu::TextureViewDescriptor::default()));
+            self.colour
+                .push(colour.create_view(&wgpu::TextureViewDescriptor::default()));
+            self.depth
+                .push(depth.create_view(&wgpu::TextureViewDescriptor::default()));
             self.sizes.push((
                 view.width as u32,
                 view.height as u32,
