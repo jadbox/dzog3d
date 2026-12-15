@@ -4726,6 +4726,7 @@ pub struct RoomRenderer {
     architecture_floor_y: f32,
     architecture_light_gain: f32,
     architecture_bounce_gain: f32,
+    architecture_sky_visual_gain: f32,
     architecture_lights: Vec<RoomLight>,
     observed_nodes_len: usize,
     observed_hidden: bool,
@@ -9098,6 +9099,7 @@ impl RoomRenderer {
             architecture_floor_y: 0.0,
             architecture_light_gain: 1.0,
             architecture_bounce_gain: 1.0,
+            architecture_sky_visual_gain: 1.0,
             architecture_lights: Vec::new(),
             observed_nodes_len: 0,
             observed_hidden: false,
@@ -13310,6 +13312,11 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
         self.architecture_bounce_gain = if gain.is_finite() { gain.max(0.0) } else { 1.0 };
     }
 
+    /// Publish the displayed sky backdrop gain for the exact architecture.
+    pub fn set_architecture_sky_visual_gain(&mut self, gain: f32) {
+        self.architecture_sky_visual_gain = if gain.is_finite() { gain.max(0.0) } else { 1.0 };
+    }
+
     pub fn set_architecture_metrics(&mut self, queue: &wgpu::Queue, metrics: [f32; 8]) {
         self.architecture_center_u = metrics[4];
         self.architecture_floor_y = metrics[0];
@@ -13511,6 +13518,11 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
             &self.holons.params,
             96,
             &self.architecture_bounce_gain.to_le_bytes(),
+        );
+        queue.write_buffer(
+            &self.holons.params,
+            100,
+            &self.architecture_sky_visual_gain.to_le_bytes(),
         );
         if std::env::var_os("RHEO_DEBUG_LIGHTS").is_some() {
             eprintln!("architecture lights: {} from {} tris", lights.len(), triangles.len());

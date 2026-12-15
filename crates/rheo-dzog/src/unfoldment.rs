@@ -1828,6 +1828,10 @@ pub struct ArchFit {
     pub light_gain: f32,
     /// One-bounce diffuse fill gain derived from the same luminaire records.
     pub bounce_gain: f32,
+    /// Sky/horizon radiance gain for exact architecture reflectance transport.
+    pub sky_gain: f32,
+    /// Displayed sky background gain (aerial backdrop only, not surface flux).
+    pub sky_visual_gain: f32,
 }
 impl Default for ArchFit {
     fn default() -> Self {
@@ -1848,6 +1852,8 @@ impl Default for ArchFit {
             ambient: [0.085, 0.11, 0.07],
             light_gain: 0.45,
             bounce_gain: 1.0,
+            sky_gain: 1.0,
+            sky_visual_gain: 1.0,
         }
     }
 }
@@ -1880,6 +1886,8 @@ impl ArchFit {
         if let Some(v) = num("RHEO_FIT_AMBIENT_B") { f.ambient[2] = v; }
         if let Some(v) = num("RHEO_FIT_LIGHT_GAIN") { f.light_gain = v; }
         if let Some(v) = num("RHEO_FIT_BOUNCE_GAIN") { f.bounce_gain = v; }
+        if let Some(v) = num("RHEO_FIT_SKY_GAIN") { f.sky_gain = v; }
+        if let Some(v) = num("RHEO_FIT_SKY_VISUAL_GAIN") { f.sky_visual_gain = v; }
     }
 }
 

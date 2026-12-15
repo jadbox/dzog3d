@@ -449,7 +449,7 @@ struct HolonParams {
     arch: vec4<u32>,          // x active, y/z progression-axis bits
     arch2: vec4<f32>,         // floor_y, ceil_y, half_w, has_ceiling
     arch3: vec4<f32>,         // u_center, v_stage, pitch, lamp_y_offset
-    arch4: vec4<f32>,         // x one-bounce fill gain
+    arch4: vec4<f32>,         // x one-bounce fill gain, y sky backdrop gain
 };
 
 struct HolonHeader {
@@ -3395,13 +3395,14 @@ fn q2_arch_bounce(p: vec3<f32>, n: vec3<f32>, role: u32) -> vec3<f32> {
     let h_t = height / max(ceil_y - floor_y, 0.5);
     // Weight by surface orientation: walls receive the floor bounce most,
     // ceiling receives the rising warm column, floor less (it is the source).
-    var weight = 1.25;
+    var weight = 1.40;
     if (n.y > 0.65) {
-        weight = 0.22;
+        weight = 0.24;
     } else if (n.y < -0.65) {
-        weight = 0.85;
+        weight = 1.15;
     }
-    let vertical = 0.55 + 0.55 * exp(-height / 1.6);
+    let vertical = 0.50 + 0.60 * exp(-height / 1.75)
+        + 0.18 * exp(-(max(ceil_y - p.y, 0.0)) / 1.25);
     let ceiling_term = select(1.0, 0.75 * exp(-(1.0 - h_t) * 0.9), n.y < -0.5);
     let ux = az;
     let uz = -ax;
@@ -3425,8 +3426,8 @@ fn q2_arch_bounce(p: vec3<f32>, n: vec3<f32>, role: u32) -> vec3<f32> {
             flux += exp(-d2 / 11.0) / (1.1 + 0.32 * d2);
         }
     }
-    let amber = vec3<f32>(1.0, 0.58, 0.30);
-    return amber * (flux * weight * vertical * ceiling_term * gain * 0.55);
+    let amber = vec3<f32>(1.0, 0.52, 0.20);
+    return amber * (flux * weight * vertical * ceiling_term * gain * 0.62);
 }
 
 /// Analytic contact ambient occlusion for the exact continuous architecture:
@@ -3473,8 +3474,17 @@ fn q2_contact_ao(p: vec3<f32>, n: vec3<f32>, role: u32) -> f32 {
             occ += 0.25 * near_v * near_floor;
         }
     }
-    occ = clamp(occ, 0.0, 1.0);
-    return clamp(1.0 - 1.0 * occ, 0.12, 1.0);
+    // Crisp contact crease at the exact floor/wall/ceiling seam, independent
+    // of the broader corner falloff: surfaces visibly touch the support.
+    var contact_d = 0.0;
+    if (abs(n.y) > 0.65) {
+        contact_d = min(d_u, d_v);
+    } else {
+        contact_d = min(d_floor, select(1.0e3, d_ceil, has_ceil));
+    }
+    let contact = exp(-contact_d / 0.26) * 0.82;
+    occ = clamp(max(occ, contact), 0.0, 1.0);
+    return clamp(1.0 - 1.0 * occ, 0.10, 1.0);
 }
 
 /// Q2-style material law shared by the Holon DDA and the exact continuous
@@ -3530,7 +3540,11 @@ fn q2_role_reflectance(
         let tu = fract(uv.x);
         let tv = fract(uv.y);
         let edge = min(min(tu, 1.0 - tu), min(tv, 1.0 - tv));
-        let grout = smoothstep(0.006, 0.024, edge);
+        // Analytic pixel footprint in tile UV units anti-aliases diagonal grout.
+        let foot_m = length(p_hit - camera.position_time.xyz)
+            * 2.0 * camera.forward_tan.w / max(camera.resolution.y, 1.0);
+        let foot_uv = clamp(foot_m * 0.78 * 1.5, 0.0, 0.20);
+        let grout = smoothstep(0.006, 0.024 + foot_uv, edge);
         let tid = floor(uv);
         let tvar = 0.91 + 0.14 * hash21(tid);
         // Floor exposure comes from the continuously blended
@@ -3539,16 +3553,16 @@ fn q2_role_reflectance(
         let raw_floor = seed_rgb * 1.12;
         let floor_l = dot(raw_floor, vec3<f32>(0.2126, 0.7152, 0.0722));
         let base = clamp(
-            mix(raw_floor, vec3<f32>(floor_l), 0.38)
-                * vec3<f32>(0.98, 1.02, 1.10),
-            vec3<f32>(0.16, 0.11, 0.05),
+            mix(raw_floor, vec3<f32>(floor_l), 0.56)
+                * vec3<f32>(0.94, 1.02, 1.16),
+            vec3<f32>(0.16, 0.12, 0.07),
             vec3<f32>(0.85),
         );
         let tfade = mix(1.0, tvar, detail_fade);
         let gmod = mix(1.0, mix(0.52, 1.0, grout), detail_fade);
         var c = base * (1.0 + 0.12 * (mottle - 0.5) + 0.09 * (grain - 0.5)) * tfade;
         c *= gmod;
-        c = mix(c, c * vec3<f32>(1.06, 0.97, 0.84), 0.35);
+        c = mix(c, c * vec3<f32>(1.02, 0.99, 0.94), 0.22);
         let bx = smoothstep(0.040, 0.008, tu) - smoothstep(0.040, 0.008, 1.0 - tu);
         let bz = smoothstep(0.040, 0.008, tv) - smoothstep(0.040, 0.008, 1.0 - tv);
         n_bump = normalize(n + vec3<f32>(bx, 0.0, bz) * 0.14 + grain_bump * 0.22);
@@ -4093,7 +4107,7 @@ fn arch_sky_visibility(p: vec3<f32>, n: vec3<f32>) -> f32 {
     let has_ceiling = holon_params.arch2.w > 0.5;
     let above = p.y > holon_params.arch2.y + 0.05;
     let up = abs(n.y);
-    var vis = select(0.42, 0.80, up > 0.5);
+    var vis = select(0.60, 0.85, up > 0.5);
     if (corridor && has_ceiling && !above) {
         vis = 0.025;
     }
@@ -5164,6 +5178,9 @@ fn sky_color(rd: vec3<f32>) -> vec3<f32> {
     // exposure split that no global exposure can (measured on film: sky 0.81-0.96
     // of source while panels are 1.09-1.14).
     let anchor = select(1.0, camera.sky_ground.w, camera.sky_ground.w > 0.0);
+    if (holon_params.arch.x != 0u) {
+        return color * anchor * holon_params.arch4.y;
+    }
     return color * anchor;
 }
 
@@ -5841,10 +5858,6 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
             let arch_role = hit.synth - 4098u;
             let ao = q2_contact_ao(hit.p, normal, arch_role);
             albedo = q2_role_reflectance(arch_role, hit.color, hit.p, normal, ao);
-            // Warm aerial haze accumulates with depth through the courtyard
-            // opening, giving the distant facade the source video's soft veil.
-            let haze = clamp(1.0 - exp(-max(hit.t - 1.5, 0.0) * 0.055), 0.0, 0.42);
-            albedo = mix(albedo, vec3<f32>(0.62, 0.52, 0.41), haze * 0.55);
         }
         // Video-derived radiance already carries its own floor/ceiling
         // exposure; the class factor is for unlit synthetic room albedo.
@@ -6037,6 +6050,11 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
     }
     if (hit.kind == 9u && hit.synth >= 4099u && hit.synth <= 4107u) {
         split.base += albedo * q2_arch_bounce(hit.p, normal, hit.synth - 4098u);
+        // Aerial in-scatter is radiance along the view path, not reflectance:
+        // the hazy daylight veil brightens distant courtyard/facade geometry.
+        let haze_t = clamp(1.0 - exp(-max(hit.t - 1.8, 0.0) * 0.070), 0.0, 0.62);
+        let haze_radiance = vec3<f32>(0.60, 0.59, 0.59);
+        split.base += haze_radiance * (haze_t * 0.42);
     }
     // Emission is a property of the boundary record, not of one shading kind:
     // an observed triangle and an implicit sphere section both carry it.

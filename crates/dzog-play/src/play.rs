@@ -8959,6 +8959,8 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             if let Some(v) = get("ambient_b") { bundle_arch_fit.ambient[2] = v; }
             if let Some(v) = get("light_gain") { bundle_arch_fit.light_gain = v; }
             if let Some(v) = get("bounce_gain") { bundle_arch_fit.bounce_gain = v; }
+            if let Some(v) = get("sky_gain") { bundle_arch_fit.sky_gain = v; }
+            if let Some(v) = get("sky_visual_gain") { bundle_arch_fit.sky_visual_gain = v; }
             eprintln!("architecture fit loaded from {}", fit_path.display());
         }
         bundle_arch_fit.apply_env();
@@ -10154,6 +10156,20 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             if std::env::var_os("RHEO_OPT_ambient").is_none() {
                 scene.options.ambient = bundle_arch_fit.ambient;
             }
+            if let Some(sky) = scene.sky.as_mut() {
+                let gain = bundle_arch_fit.sky_gain;
+                if gain.is_finite() && (gain - 1.0).abs() > 1.0e-4 {
+                    for c in sky.horizon_color.iter_mut() {
+                        *c *= gain;
+                    }
+                    for c in sky.zenith_color.iter_mut() {
+                        *c *= gain;
+                    }
+                    for c in sky.ground_color.iter_mut() {
+                        *c *= gain;
+                    }
+                }
+            }
         }
         // A leaf fills its aperture and lifts clear when opened. It is a slab of
         // the world -- a panel -- not a row of capsules, which reads as a pill.
@@ -10716,6 +10732,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             );
             renderer.set_architecture_light_gain(bundle_arch_fit.light_gain);
             renderer.set_architecture_bounce_gain(bundle_arch_fit.bounce_gain);
+            renderer.set_architecture_sky_visual_gain(bundle_arch_fit.sky_visual_gain);
             renderer.set_architecture_triangles(&queue, &architecture_triangles);
             architecture_uploaded = true;
         }
