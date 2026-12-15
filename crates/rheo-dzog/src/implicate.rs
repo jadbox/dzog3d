@@ -397,10 +397,12 @@ pub struct SeedRoom {
     pub height_scale: f32,
     /// Observed aperture/feature share of the wall band.
     pub opening_share: f32,
+    /// Up to four observed neighbouring room indices (u16::MAX = none).
+    pub neighbors: [u16; 4],
 }
 
 impl SeedRoom {
-    pub fn validate(&self, materials: usize) -> Result<(), String> {
+    pub fn validate(&self, materials: usize, rooms: usize) -> Result<(), String> {
         for (name, index) in [
             ("wall", self.wall),
             ("accent", self.accent),
@@ -427,6 +429,11 @@ impl SeedRoom {
         }
         if !self.opening_share.is_finite() || !(0.0..=1.0).contains(&self.opening_share) {
             return Err("seed room opening_share is invalid".into());
+        }
+        for neighbor in self.neighbors {
+            if neighbor != u16::MAX && neighbor as usize >= rooms {
+                return Err("seed room neighbor is outside rooms".into());
+            }
         }
         Ok(())
     }
@@ -703,7 +710,7 @@ impl ImplicateSeed {
             band.validate(self.materials.len())?;
         }
         for room in &self.rooms {
-            room.validate(self.materials.len())?;
+            room.validate(self.materials.len(), self.rooms.len())?;
         }
         for feature in &self.features {
             feature.validate(self.rooms.len(), self.materials.len())?;
@@ -1059,6 +1066,7 @@ struct RoomRecord {
     depth_scale: f32,
     height_scale: f32,
     opening_share: f32,
+    neighbors: [u16; 4],
 }
 
 fn room_record(room: &SeedRoom) -> RoomRecord {
@@ -1072,6 +1080,7 @@ fn room_record(room: &SeedRoom) -> RoomRecord {
         depth_scale: room.depth_scale,
         height_scale: room.height_scale,
         opening_share: room.opening_share,
+        neighbors: room.neighbors,
     }
 }
 
@@ -1086,6 +1095,7 @@ fn room_from(record: &RoomRecord) -> SeedRoom {
         depth_scale: record.depth_scale,
         height_scale: record.height_scale,
         opening_share: record.opening_share,
+        neighbors: record.neighbors,
     }
 }
 
@@ -1222,6 +1232,7 @@ mod tests {
             depth_scale: 1.0,
             height_scale: 1.0,
             opening_share: 0.2,
+            neighbors: [u16::MAX; 4],
         });
         seed.features.push(SeedFeature {
             room: 0,

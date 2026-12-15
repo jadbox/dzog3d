@@ -1069,8 +1069,20 @@ The current Q2 role-tagged exact carrier and Wolf3D masonry builder are
   texture stretch and brick aliasing. Q2 adaptive rebuilt/re-rendered at
   bay0 (`[22.1,17.8,15.3]`, diff **0.67** from `q2_style` with fit).
   Tests: `rheo-dzog` 372, `dzog-play` 110, `rheo-dzog-render` 227,
-  `rheo-bundle` 10; gate 30/30. Remaining: richer room adjacency/feature
-  observation and longer-sequence repeated footprint/texture-stretch polish.
+  `rheo-bundle` 10; gate 30/30.
+  **Progress (2026-12-15, fourth slice):** observed room adjacency/portal
+  graph from temporal transitions between room classes (`SeedRoom.neighbors`,
+  encoded in SEED2/ROOM records); side-door aperture probability now follows
+  the observed adjacency graph (linked rooms open more, unlinked less) with
+  shared boundary keys. Added wood board-end seams/two-octave grain and
+  screen-space fwidth AA on plank seams/brick mortar/bevels; rebuilt Wolf demo
+  `out/1164_wolf3d_adjacency_aa.mp4` (12 s, 1280x720, 24 fps, AV1/AAC) and Q2
+  adaptive bundle (bay0 diff **0.67** from `q2_style` with fit). Rheo 4 s
+  motion review remains clean (no popping/flicker/tearing/holes/occluding/
+  narrow-slit/rigid-repeat); still-sheet review still notes vertical wood
+  texture stretching, brick aliasing, clipping at a wood/ceiling junction and
+  two similar panels (2 and 5). Remaining: wood/brick close-range texture
+  law and longer-sequence room/footprint repetition polish.
 - [x] **Standing falsifier gates (§7 19–23).** Projection parity, GI support
   containment, seed-swap/motor-blind controls, closure agreement, `rg` gate
   for style thresholds/palette roles/synth ranges/magic roles, measured-scale

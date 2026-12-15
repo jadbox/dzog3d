@@ -2739,7 +2739,21 @@ fn plan_masonry(
         let open = if seed.rooms.is_empty() {
             hsh(ku, j, 7) < 0.34
         } else {
-            cell_hash01(seed, ku, j, 7) < side_probability
+            let left_room = room_theme_index(seed, ku - 1, j);
+            let right_room = room_theme_index(seed, ku, j);
+            let linked = match (left_room, right_room) {
+                (Some(a), Some(b)) if a != b => {
+                    seed.rooms[a].neighbors.contains(&(b as u16))
+                        || seed.rooms[b].neighbors.contains(&(a as u16))
+                }
+                _ => false,
+            };
+            let probability = if linked {
+                (side_probability + 0.40).clamp(0.20, 0.85)
+            } else {
+                side_probability * 0.5
+            };
+            cell_hash01(seed, ku, j, 7) < probability
         };
         open || (ku == 0 || ku == 1) && j == 0
     };
@@ -5512,6 +5526,7 @@ mod tests {
                 depth_scale: 1.0,
                 height_scale: 0.9 + 0.08 * index as f32,
                 opening_share: 0.15 + 0.05 * index as f32,
+                neighbors: [u16::MAX; 4],
             });
         }
         let feature_material = seed
@@ -5633,6 +5648,7 @@ mod tests {
                 depth_scale: 0.86 + 0.28 * index as f32,
                 height_scale: 0.85 + 0.30 * index as f32,
                 opening_share: 0.08 + 0.12 * index as f32,
+                neighbors: [(index as u16 + 1) % 2, u16::MAX, u16::MAX, u16::MAX],
             });
         }
         let feature_mat = seed
@@ -5746,6 +5762,12 @@ mod tests {
                 depth_scale: [0.86, 0.96, 1.02, 1.14][index],
                 height_scale: [0.85, 0.95, 1.02, 1.12][index],
                 opening_share: [0.06, 0.1, 0.12, 0.18][index],
+                neighbors: [
+                    ((index + 1) % 4) as u16,
+                    ((index + 3) % 4) as u16,
+                    u16::MAX,
+                    u16::MAX,
+                ],
             });
         }
         let fm = seed

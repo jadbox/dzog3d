@@ -3609,15 +3609,22 @@ fn q2_role_reflectance(
         // the running-bond masonry block law. No colour role branch.
         let base = role_luma_base(seed_rgb, 0.36);
         if (u32(form_kind + 0.5) == 1u) {
-            let pw = clamp(select(0.46, 1.0 / max(form_scale, 1.0e-4), form_scale > 0.0), 0.08, 1.4);
+            let pw = clamp(select(0.30, 1.0 / max(form_scale, 1.0e-4), form_scale > 0.0), 0.08, 1.4);
             let pu = wall_coord / pw;
             let pid = floor(pu);
             let fu = fract(pu);
-            let seam = smoothstep(0.0, 0.055, min(fu, 1.0 - fu));
-            let grain = 0.5 + 0.5 * sin(p_hit.y * 17.0 + hash21(vec2<f32>(pid, 4.0)) * 6.0);
+            let fw_u = max(fwidth(pu), 1.0e-5);
+            let seam = smoothstep(0.0, 0.055 + fw_u, min(fu, 1.0 - fu));
+            // Board-end breaks and two grain octaves remove the stretched
+            // vertical streak while remaining band-limited under motion.
+            let row = fract(p_hit.y / 1.85 + hash21(vec2<f32>(pid, 2.0)) * 0.17);
+            let fw_v = max(fwidth(p_hit.y / 1.85), 1.0e-5);
+            let row_seam = smoothstep(0.0, 0.045 + fw_v, min(row, 1.0 - row));
+            let grain = 0.5 + 0.5 * sin(p_hit.y * 19.0 + hash21(vec2<f32>(pid, 4.0)) * 6.0)
+                + 0.30 * sin(p_hit.y * 7.0 + wall_coord * 3.0 + pid);
             let tone = 0.74 + 0.24 * hash21(vec2<f32>(pid, 9.0));
-            var c = base * tone * (0.84 + 0.20 * grain)
-                * mix(0.52, 1.0, seam)
+            var c = base * tone * (0.80 + 0.20 * clamp(grain, 0.0, 1.5))
+                * mix(0.52, 1.0, seam) * mix(0.68, 1.0, row_seam)
                 * (0.95 + 0.10 * (mottle - 0.5));
             radiance = c;
         } else {
@@ -3631,8 +3638,12 @@ fn q2_role_reflectance(
             let fy = fract(p_hit.y / bh);
             let ex = min(fx, 1.0 - fx);
             let ey = min(fy, 1.0 - fy);
-            let mortar = smoothstep(0.0, 0.06, ex) * smoothstep(0.0, 0.085, ey);
-            let face = smoothstep(0.06, 0.16, ex) * smoothstep(0.085, 0.20, ey);
+            // Screen-space footprint AA on mortar and brick bevels removes
+            // the pixel-level brick shimmer at oblique/distant walls.
+            let aa_u = max(fwidth(bu), 1.0e-5);
+            let aa_v = max(fwidth(p_hit.y / bh), 1.0e-5);
+            let mortar = smoothstep(0.0, 0.06 + aa_u, ex) * smoothstep(0.0, 0.085 + aa_v, ey);
+            let face = smoothstep(0.06, 0.16 + aa_u, ex) * smoothstep(0.085, 0.20 + aa_v, ey);
             let bvar = 0.78 + 0.36 * hash21(bid);
             var c = base * mix(0.88, bvar, detail_fade)
                 * mix(0.84, mix(0.42, 1.0, mortar), detail_fade)

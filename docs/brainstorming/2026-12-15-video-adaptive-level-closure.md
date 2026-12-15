@@ -317,3 +317,15 @@ Implemented the first slice of the proposal in `rheo-dzog`/`dzog-gen`:
 - Demo `out/1163_wolf3d_smooth_level.mp4`; Q2 adaptive rebuilt/re-rendered
   (diff 0.67 with fit). Remaining: richer room adjacency/feature observation
   and longer-sequence repetition/texture stretch.
+
+
+## Fourth slice (2026-12-15)
+
+- Observed adjacency graph from temporal room-class transitions stored in
+  `SeedRoom.neighbors`; side portals follow observed adjacency and shared
+  boundary keys. Wood board seams/grain and fwidth AA added to role-10 shader.
+- Wolf `out/1164_wolf3d_adjacency_aa.mp4`: Rheo 4 s motion still clean; still
+  sheet still flags wood vertical stretch, brick aliasing, wood/ceiling clip
+  and panels 2/5 similarity. Q2 adaptive rebuilt (diff 0.67 with fit).
+- Remaining polish: close-range wood/brick texture law and longer-sequence
+  footprint/feature distribution parity.

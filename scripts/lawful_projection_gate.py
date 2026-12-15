@@ -65,7 +65,7 @@ check(
     "observed level: seed carries ordered room set; no one-room level",
     all(
         t in IMPLICATE
-        for t in ("pub struct SeedRoom", "pub rooms: Vec<SeedRoom>", "room.validate(self.materials.len())")
+        for t in ("pub struct SeedRoom", "pub rooms: Vec<SeedRoom>", "room.validate(self.materials.len(), self.rooms.len())")
     )
     and all(
         t in OBSERVED
@@ -92,9 +92,18 @@ check(
     )
     and all(
         token in IMPLICATE
-        for token in ("pub struct SeedFeature", "pub features: Vec<SeedFeature>", "width_scale")
+        for token in (
+            "pub struct SeedFeature",
+            "pub features: Vec<SeedFeature>",
+            "width_scale",
+            "pub neighbors: [u16; 4]",
+            "neighbor is outside rooms",
+        )
     )
-    and "seed.features" in UNFOLD,
+    and "seed.features" in UNFOLD
+    and "seed.rooms[a].neighbors.contains" in UNFOLD
+    and "fwidth(bu)" in WGSL
+    and "fwidth(pu)" in WGSL,
 )
 check(
     "shader: room wall hue is the observed material record, not a fixed tint",

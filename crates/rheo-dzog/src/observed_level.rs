@@ -552,6 +552,7 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
             depth_scale: 1.0,
             height_scale: 1.0,
             opening_share: accent_weight.clamp(0.0, 1.0),
+            neighbors: [u16::MAX; 4],
         });
 
         // Second pass over the cluster: wall coverage geometry and
@@ -726,6 +727,31 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
             }
         }
     }
+    // Observed room adjacency from temporal transitions between room classes.
+    let mut slot_room = vec![usize::MAX; valid.len()];
+    for (room_index, cluster) in kept.iter().enumerate() {
+        for slot in cluster {
+            slot_room[*slot] = room_index;
+        }
+    }
+    let n_rooms = kept.len();
+    let mut transitions = vec![vec![0u32; n_rooms]; n_rooms];
+    for pair in slot_room.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        if a != usize::MAX && b != usize::MAX && a != b {
+            transitions[a][b] += 1;
+        }
+    }
+    for room_index in 0..n_rooms {
+        let mut edges: Vec<(u16, u32)> = (0..n_rooms)
+            .filter(|other| *other != room_index && transitions[room_index][*other] > 0)
+            .map(|other| (other as u16, transitions[room_index][other]))
+            .collect();
+        edges.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        for (slot, (neighbor, _)) in edges.into_iter().take(4).enumerate() {
+            set.rooms[room_index].neighbors[slot] = neighbor;
+        }
+    }
     // Materialise feature materials and records after all room materials so
     // room indices remain stable.
     for (room_index, support, colour, anchor, half, emission, weight) in pending_features {
@@ -754,7 +780,7 @@ impl ObservedRoomSet {
             material.validate()?;
         }
         for room in &self.rooms {
-            room.validate(self.materials.len())?;
+            room.validate(self.materials.len(), self.rooms.len())?;
         }
         for feature in &self.features {
             feature.validate(self.rooms.len(), self.materials.len())?;
@@ -767,7 +793,7 @@ impl ObservedRoomSet {
     pub fn encode(&self) -> Result<Vec<u8>, String> {
         self.validate()?;
         let mut out = Vec::with_capacity(
-            20 + self.materials.len() * 24 + self.rooms.len() * 28 + self.features.len() * 32,
+            20 + self.materials.len() * 24 + self.rooms.len() * 36 + self.features.len() * 32,
         );
         out.extend_from_slice(&ROOM_SECTION_MAGIC);
         out.extend_from_slice(&ROOM_SECTION_VERSION.to_le_bytes());
@@ -794,6 +820,9 @@ impl ObservedRoomSet {
                 r.opening_share,
             ] {
                 out.extend_from_slice(&v.to_le_bytes());
+            }
+            for neighbor in r.neighbors {
+                out.extend_from_slice(&neighbor.to_le_bytes());
             }
         }
         for f in &self.features {
@@ -826,7 +855,7 @@ impl ObservedRoomSet {
         if room_count > MAX_OBSERVED_ROOMS || material_count > 1024 || feature_count > 4096 {
             return Err("observed rooms section exceeds its record bounds".into());
         }
-        let expected = 20 + material_count * 24 + room_count * 28 + feature_count * 32;
+        let expected = 20 + material_count * 24 + room_count * 36 + feature_count * 32;
         if bytes.len() != expected {
             return Err(format!(
                 "observed rooms section is {} bytes, expected {expected}",
@@ -869,8 +898,14 @@ impl ObservedRoomSet {
                 depth_scale: f(offset + 16),
                 height_scale: f(offset + 20),
                 opening_share: f(offset + 24),
+                neighbors: [
+                    u(offset + 28),
+                    u(offset + 30),
+                    u(offset + 32),
+                    u(offset + 34),
+                ],
             });
-            offset += 28;
+            offset += 36;
         }
         let mut features = Vec::with_capacity(feature_count);
         for _ in 0..feature_count {
