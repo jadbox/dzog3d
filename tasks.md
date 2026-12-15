@@ -38,12 +38,18 @@ materials and light as one Holon essence (not baked decals).
   (`HolonParams.arch2/arch3`), and corridor cross luminaires cast analytic
   warm light pools on side walls and floor from the same Holon material/
   emission record; baseline updated at `out/q2_tech_demo/06_generated_holon_start_baseline.png`.
-- [ ] Iterative residual solver: render generated Holon world at recorded
-  camera poses; score masked-world photometric/edge/depth residuals; refine
-  plane/aperture/motor/material/harmonic parameters; converge start first.
-- [ ] Make generated Holon world the primary start-frame carrier; use observed
-  leaf only as fit evidence and valid observed-world texture on unmasked
-  pixels; never include observer weapon/HUD or actor in static geometry.
+- [x] Iterative residual solver (`scripts/fit_q2_start.py`): renders pure
+  generated Holon start at certified pose, scores masked-world photometric +
+  edge residual, coordinate-descents `ArchFit` parameters via `RHEO_FIT_*`.
+  First Q2 solve: masked-world MAE **44.08 -> 39.18** with panel-separation
+  constraint; fit saved `out/q2_tech_demo/q2_fit.json`. Solver is generic over
+  seed/bundle/pose/ref/mask via env; convergence still dominated by
+  material/lighting/appearance mismatch (geometry-only fit).
+- [x] Generated Holon world can be primary start carrier via
+  `RHEO_HOLON_START=1` (observed leaf hidden from first frame; exact
+  architecture + AO/lamp pools rendered; `06_generated_holon_start_baseline.png`
+  updated from fitted parameters). Remaining: make default when fit quality
+  passes gate, and consume observed world pages only as valid texture.
 - [ ] Same-essence material/light: reflectance/roughness/emission from Holon
   material records interacting with real lights/sky/GI, not only baked
   radiance.

@@ -93,6 +93,8 @@ pub struct UnfoldOptions {
     /// module (true periodic contact-matrix tiling) instead of a planar bay
     /// lattice.
     pub periodic_tiling: bool,
+    /// Iterative start-fit overrides for exact continuous architecture.
+    pub arch_fit: ArchFit,
 }
 
 impl Default for UnfoldOptions {
@@ -114,6 +116,7 @@ impl Default for UnfoldOptions {
             progression_axis: None,
             progression_origin: None,
             periodic_tiling: false,
+            arch_fit: ArchFit::default(),
         }
     }
 }
@@ -1795,6 +1798,56 @@ pub struct ArchMetrics {
     pub pitch: f32,
 }
 
+/// Parameters of the generated architecture that the iterative start-fit
+/// solver may refine against masked observed frames. Defaults are the
+/// seed-derived values; environment overrides let the solver evaluate
+/// candidates without rebuilding.
+#[derive(Clone, Copy, Debug)]
+pub struct ArchFit {
+    pub stage_fraction: f32,
+    pub half_width: Option<f32>,
+    pub ceil_y: Option<f32>,
+    pub door_bottom: f32,
+    pub door_top: f32,
+    pub panel_offset: f32,
+    pub panel_half: f32,
+    pub gain: f32,
+    pub lamp_y_offset: f32,
+}
+impl Default for ArchFit {
+    fn default() -> Self {
+        Self {
+            stage_fraction: -0.20,
+            half_width: None,
+            ceil_y: None,
+            door_bottom: 1.32,
+            door_top: 0.84,
+            panel_offset: 0.60,
+            panel_half: 0.23,
+            gain: 1.0,
+            lamp_y_offset: 0.26,
+        }
+    }
+}
+impl ArchFit {
+    pub fn from_env() -> Self {
+        let mut f = Self::default();
+        let num = |name: &str| -> Option<f32> {
+            std::env::var(name).ok()?.parse::<f32>().ok().filter(|v| v.is_finite())
+        };
+        if let Some(v) = num("RHEO_FIT_STAGE_FRACTION") { f.stage_fraction = v; }
+        if let Some(v) = num("RHEO_FIT_HALF_W") { f.half_width = Some(v); }
+        if let Some(v) = num("RHEO_FIT_CEIL_Y") { f.ceil_y = Some(v); }
+        if let Some(v) = num("RHEO_FIT_DOOR_BOTTOM") { f.door_bottom = v; }
+        if let Some(v) = num("RHEO_FIT_DOOR_TOP") { f.door_top = v; }
+        if let Some(v) = num("RHEO_FIT_PANEL_OFFSET") { f.panel_offset = v; }
+        if let Some(v) = num("RHEO_FIT_PANEL_HALF") { f.panel_half = v; }
+        if let Some(v) = num("RHEO_FIT_GAIN") { f.gain = v; }
+        if let Some(v) = num("RHEO_FIT_LAMP_Y") { f.lamp_y_offset = v; }
+        f
+    }
+}
+
 /// Build the exact continuous architecture for one sliding window from the
 /// same seed-derived frame as `unfold_planar_continuation` (#[inline] roles:
 /// 1 corridor floor, 2 corridor wall, 3 ceiling, 4 facade panel, 5 stone,
@@ -1978,11 +2031,13 @@ pub fn planar_architecture_triangles(
     } else {
         ceil_ys[(ceil_ys.len() as f32 * 0.85).min((ceil_ys.len() - 1) as f32) as usize]
     };
-    let y_ceil = if has_ceiling {
-        y_floor + (y_ceil_raw - y_floor).clamp(1.8, 8.0)
-    } else {
-        y_floor + 3.0
-    };
+    let y_ceil = options.arch_fit.ceil_y.unwrap_or_else(|| {
+        if has_ceiling {
+            y_floor + (y_ceil_raw - y_floor).clamp(1.8, 8.0)
+        } else {
+            y_floor + 3.0
+        }
+    });
     let mut u_vals: Vec<f32> = seed
         .atoms
         .iter()
@@ -1991,7 +2046,10 @@ pub fn planar_architecture_triangles(
     u_vals.sort_by(f32::total_cmp);
     let u_lo = u_vals[(u_vals.len() as f32 * 0.10) as usize];
     let u_hi = u_vals[(u_vals.len() as f32 * 0.90).min((u_vals.len() - 1) as f32) as usize];
-    let half_w = (0.5 * (u_hi - u_lo)).clamp(1.0, 6.0);
+    let half_w = options
+        .arch_fit
+        .half_width
+        .unwrap_or_else(|| (0.5 * (u_hi - u_lo)).clamp(1.0, 6.0));
     let mut motor_lens: Vec<f32> = seed
         .motors
         .iter()
@@ -2037,7 +2095,7 @@ pub fn planar_architecture_triangles(
     // Stage the certified start camera 20% into the first corridor bay so the
     // portal/facade framing matches the observed start view instead of
     // placing the camera on the rear bay boundary.
-    let v_stage = v_anchor - pitch * 0.20;
+    let v_stage = v_anchor + pitch * options.arch_fit.stage_fraction;
     let ku_lo = ((u_min - bay_u0) / u_pitch).floor() as i32 - halo_bays;
     let ku_hi = ((u_max - bay_u0) / u_pitch).ceil() as i32 + halo_bays;
     let kv_lo = ((v_min - v_stage) / pitch).floor() as i32 - halo_bays;
@@ -2098,6 +2156,9 @@ pub fn planar_architecture_triangles(
                 for ch in 0..3 {
                     rgb[ch] = (rgb[ch] * gain).clamp(0.02, 1.0);
                 }
+            }
+            for ch in 0..3 {
+                rgb[ch] = (rgb[ch] * options.arch_fit.gain).clamp(0.02, 1.0);
             }
             rgb
         };
@@ -2203,7 +2264,7 @@ pub fn planar_architecture_triangles(
                 // Q2 corridor luminaires sit on the side walls flanking the
                 // portal, not on the portal jambs.
                 let vlamp = v1 - 0.62;
-                let ly = y_floor + 0.26;
+                let ly = y_floor + options.arch_fit.lamp_y_offset;
                 for face_off in [-0.02f32, 0.02] {
                     let uf = u + face_off;
                     add_quad(
@@ -2248,8 +2309,8 @@ pub fn planar_architecture_triangles(
     let facade_door_half = door_half_u * 0.74;
     let beam_top = y_facade_top - 0.20;
     let base_y = y_floor + 1.15;
-    let panel_half = half_w * 0.23;
-    let panel_off = half_w * 0.60;
+    let panel_half = half_w * options.arch_fit.panel_half;
+    let panel_off = half_w * options.arch_fit.panel_offset;
     for kv in kv_lo..=(kv_hi + 1) {
         let vw = v_wall(kv);
         let corridor_is_pos = is_corridor_bay(kv);
@@ -2261,8 +2322,8 @@ pub fn planar_architecture_triangles(
             let uc = bay_u0 + (ku as f32 + 0.5) * u_pitch;
             let ul = uc - 0.5 * u_pitch;
             let ur = uc + 0.5 * u_pitch;
-            let w_bot = door_half_u * 1.32;
-            let w_top = door_half_u * 0.84;
+            let w_bot = door_half_u * options.arch_fit.door_bottom;
+            let w_top = door_half_u * options.arch_fit.door_top;
             let yd = y_floor + door_h;
             // corridor portal wall
             add_quad(

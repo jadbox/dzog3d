@@ -8970,6 +8970,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             progression_axis,
             progression_origin,
             periodic_tiling: std::env::var_os("RHEO_PERIODIC").is_some(),
+            arch_fit: rheo_dzog::unfoldment::ArchFit::from_env(),
             origin: Some(pack.support_origin),
             floor,
             ..WindowOptions::default()
@@ -10606,8 +10607,9 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         const OBSERVED_FADE_START: f32 = 0.03;
         const OBSERVED_FADE_END: f32 = 0.30;
         let observed_inferred_world = stream_state.is_some();
-        let observed_hidden =
-            observed_inferred_world && moved_distance >= OBSERVED_FADE_END;
+        let holon_start = std::env::var_os("RHEO_HOLON_START").is_some();
+        let observed_hidden = observed_inferred_world
+            && (moved_distance >= OBSERVED_FADE_END || holon_start);
         let observed_transition = observed_inferred_world
             && moved_distance > OBSERVED_FADE_START
             && moved_distance < OBSERVED_FADE_END;
