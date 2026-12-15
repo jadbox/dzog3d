@@ -4,6 +4,31 @@
 >
 > **Next start (do this first):** G1a step 1 (pose closure validation) is done: the 20° closure warning was an **unadmitted low-support direct estimate**, not real drift (rotation-average edge residual median **0.40°**, p90 **1.09°**, max **5.20°** over 111 supported edges; cycles CERTIFIED). **Recommended order continues at step 2/3:** (2) re-measure the projective TSDF contact field after the outlier-bounds fix (the field is the right game-agnostic substrate); (3) extract the smooth observed surface directly from the SDF zero crossing with observed pages for G1 start fidelity, keeping `HolonComplex`/`FormSpec` as the coarse structural/motor grammar for contact AO and G2/G3 unfoldment. Note for gates: `--unfold-scene` bundles carry a `holon` section whose fallback fills mesh gaps with slabs — set `RHEO_NO_HOLON=1` (new diagnostic) or pack without `holon` when judging pure observed surface.
 
+### Wolf3D switch — initial findings (2026-12-15)
+
+Switched from Q2 to `sources/wolf3d.mp4` using the same zero-branch native pipeline.
+
+- **Uncropped native run (55–63 s, 320×180, 6 fps, hfov 90, `--fast`)** certified 20/20
+  views (border/HUD static features bridge the chain), giving 16 depth fields,
+  61,343 surfels, 58,946 Holon regions after `--unfold-scene`. Generated start
+  (`out/testing/wolf3d_first_generated.png`) is a coherent lit corridor with
+  cyan/teal floor and brown wall band, but **not Wolf3D style**: no blue brick
+  walls, no gray floor/ceiling, open sky instead of enclosed rooms, no teal/red
+  doors, Q2 facade grammar still used. Rheo: does not read as a Wolf3D level.
+- **Clean viewport crop (274×140 at +22,+10, HUD/teal border removed)** is the
+  right pre-process, but the native motor solver **refuses** it: 8 s/6 fps →
+  largest supported component 9/20; 4 s/12 fps → 12/20; 10 fps 90 s/69 s windows
+  → 0–1/20 (no closed triangles). Historical COLMAP also failed 0/72 on real
+  Wolf3D. The uncropped certification was carried by the static HUD/border, not
+  world texture; seed materials are dominated by mat9 cyan (2047 atoms) and
+  floor/ceil modes select teal, confirming HUD/letterbox contamination.
+- **Implication:** replicating Wolf3D needs a sprite-era / ray-cast front-end
+  (or a general seed-driven orthogonal room grammar) that does not require SfM
+  cycles on repeating pixel art. Current Q2 architecture path cannot be called
+  Wolf3D remastered yet. Saved source viewport crop
+  `out/testing/wolf3d_source_55s_crop.png` and first generated probe
+  `out/testing/wolf3d_first_generated.png`.
+
 ### Revive plan — generated Holon world as the start surface (2026-12-15)
 
 Principles to hold: one undivided pre-space, one generative pair, many lawful
