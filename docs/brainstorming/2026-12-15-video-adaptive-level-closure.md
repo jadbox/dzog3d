@@ -253,3 +253,31 @@ The key discipline: a capture may be hard to reconstruct; it should never be
 hard-coded. If depth/pose fails, lower the observation tier — do not lower
 the plan to a generic room grammar. The video must determine the room shapes,
 openings, supports and features that make it that video's level.
+
+
+## First implementation pass (2026-12-15)
+
+Implemented the first slice of the proposal in `rheo-dzog`/`dzog-gen`:
+
+- `SeedRoom` observes geometry/openness scales; `SeedFeature` records generic
+  support-anchored observed features (floor slab / wall decal / ceiling
+  fixture) with material/emission/anchor/extent. `ImplicateSeed.features` and
+  `observed/rooms` v2 carry them (old seeds remain readable).
+- `observed_level` decimates the 6 fps scan to <=300 temporal samples, drops
+  clusters below 3% support, and derives room coverage/openness + up to one
+  small feature per support band per room (color-distance and share bounded).
+- `room_theme_index` is now deterministic counter-keyed weighted sampling from
+  observed room weights instead of `(i+j) mod N`; `plan_masonry` varies room
+  height/door width and emits floor props, side-wall decals and ceiling
+  fixtures through the same quad carrier.
+- Wolf demo `out/1161_wolf3d_adaptive_level.mp4`: Rheo sees multiple varied
+  room themes/heights, floor blocks, wall decals, ceiling fixtures, no
+  blocking panels; motion review confirms no popping/tearing/flicker/holes.
+  Q2 source observer produces 1 room / 3 features and the bundle renders
+  with `<1` mean count difference to `q2_style` at bay0, proving the shared
+  seed/section path works; `plan_corridor` still ignores rooms/features — the
+  next slice is geometry/adjacency/feature closure for both evidence tiers.
+- Still open from the diagnosis: per-room footprint/adjacency/portal graph,
+  features weighted by observed support rates rather than one per theme,
+  richer rich-evidence and 2.5D rectilinear observation, and the
+  geometry/feature parity + video-swap gates.

@@ -580,6 +580,7 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
         for material in set.materials {
             seed.push_material(material)?;
         }
+        let room_base = seed.rooms.len() as u16;
         for mut room in set.rooms {
             room.wall += base;
             room.accent += base;
@@ -589,6 +590,14 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
                 return Err("observed rooms exceed the seed room bound".into());
             }
             seed.rooms.push(room);
+        }
+        for mut feature in set.features {
+            feature.material += base;
+            feature.room += room_base;
+            if seed.features.len() >= rheo_dzog::MAX_SEED_FEATURES {
+                return Err("observed features exceed the seed feature bound".into());
+            }
+            seed.features.push(feature);
         }
     }
     eprintln!(
@@ -1310,7 +1319,7 @@ fn observe_video_room_set(
                 "-i",
                 &video.to_string_lossy(),
                 "-vf",
-                &format!("fps=1,scale={scan_width}:-2"),
+                &format!("fps=6,scale={scan_width}:-2"),
                 "-start_number",
                 "1",
                 &frames_dir.join("%04d.png").to_string_lossy(),
@@ -1321,9 +1330,15 @@ fn observe_video_room_set(
             return Err(format!("ffmpeg level scan failed: {status}"));
         }
     }
-    let paths = list_frames(&frames_dir)?;
+    let mut paths = list_frames(&frames_dir)?;
     if paths.is_empty() {
         return Err("level scan produced no frames".into());
+    }
+    // Keep the temporal sample near 1 fps for long captures while preserving
+    // enough frames for short clips: cap at ~300 frames by decimation.
+    let stride = (paths.len() / 300).max(1);
+    if stride > 1 {
+        paths = paths.into_iter().step_by(stride).collect();
     }
     let mut frames = Vec::with_capacity(paths.len());
     for path in paths {

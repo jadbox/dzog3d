@@ -2012,16 +2012,43 @@ fn triangulate_quads(quads: &[ArchQuad]) -> Vec<ArchTriangle> {
 /// cell lattice, each cell with its own wall/accent/floor/ceiling materials;
 /// otherwise the seed frame's single role palette is used. Purely a contact-
 /// plane projection of the seed, never selected by a game name.
-/// Observed level motif: cycle the seed's ordered room set across the level
-/// lattice. Walking along either grid axis visits the observed rooms in order
-/// and repeats the whole observed level (rather than one room forever).
+/// Observed room selection for a world cell: deterministic counter-keyed
+/// maximum-entropy sampling over the observed room weights. The key is the
+/// seed digest + cell coordinates, so the infinite/streamed world is
+/// reproducible while avoiding a rigid modulo colour cycle; geometry, openings
+/// and features follow the sampled observed room module.
 fn room_theme_index(seed: &ImplicateSeed, i: i32, j: i32) -> Option<usize> {
     let n = seed.rooms.len();
     if n == 0 {
         return None;
     }
-    let n = n as i64;
-    Some((i as i64).wrapping_add(j as i64).rem_euclid(n) as usize)
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in &seed.source_digest[..seed.source_digest.len().min(8)] {
+        h ^= *byte as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h ^= (i as i64 as u64).rotate_left(17)
+        ^ (j as i64 as u64).rotate_left(41)
+        ^ 0x9e37_79b9_u64.rotate_left(7);
+    h ^= h >> 30;
+    h = h.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    h ^= h >> 27;
+    h = h.wrapping_mul(0x94d0_49bb_1331_11eb);
+    h ^= h >> 31;
+    let unit = ((h >> 11) as f64) / ((1u64 << 53) as f64);
+    let total: f64 = seed
+        .rooms
+        .iter()
+        .map(|room| f64::from(room.weight.max(1.0e-6)))
+        .sum();
+    let mut cursor = 0.0f64;
+    for (index, room) in seed.rooms.iter().enumerate() {
+        cursor += f64::from(room.weight.max(1.0e-6)) / total.max(1.0e-9);
+        if unit < cursor {
+            return Some(index);
+        }
+    }
+    Some(n - 1)
 }
 
 #[derive(Clone, Copy)]
@@ -2035,6 +2062,10 @@ struct MasonryStyle {
     floor_rgb: [f32; 3],
     ceil_rgb: [f32; 3],
     wall_form: u32,
+    ceil_y: f32,
+    door_half: f32,
+    width_scale: f32,
+    depth_scale: f32,
 }
 
 fn plan_masonry(
@@ -2090,6 +2121,10 @@ fn plan_masonry(
             .get(wall_mat as usize)
             .map(|m| m.form)
             .unwrap_or(0),
+        ceil_y: y_ceil,
+        door_half: (pitch * 0.122).clamp(0.42, 0.85),
+        width_scale: 1.0,
+        depth_scale: 1.0,
     };
     let lamp_mat = frame.mat_accent;
     let lamp_rgb = {
@@ -2106,6 +2141,8 @@ fn plan_masonry(
             return fallback_style;
         };
         let room = seed.rooms[index];
+        let base_door_half = (pitch * 0.122).clamp(0.42, 0.85);
+        let opening = room.opening_share.clamp(0.0, 0.6);
         MasonryStyle {
             wall_mat: room.wall,
             accent_mat: room.accent,
@@ -2120,6 +2157,10 @@ fn plan_masonry(
                 .get(room.wall as usize)
                 .map(|m| m.form)
                 .unwrap_or(0),
+            ceil_y: y_floor + (y_ceil - y_floor) * room.height_scale.clamp(0.75, 1.25),
+            door_half: (base_door_half * (0.78 + 1.8 * opening)).clamp(0.34, 1.05),
+            width_scale: room.width_scale.clamp(0.75, 1.25),
+            depth_scale: room.depth_scale.clamp(0.75, 1.25),
         }
     };
     let wp = |u: f32, v: f32, y: f32| -> [f32; 3] {
@@ -2178,9 +2219,6 @@ fn plan_masonry(
     };
     let cell_u = (2.0 * half_w).clamp(2.6, 4.6);
     let cell_v = pitch.clamp(2.6, 5.2);
-    // Door width from the seed motor bay pitch; luminaire size from the room
-    // cell area, not per-style constants.
-    let door_half = (pitch * 0.122).clamp(0.42, 0.85);
     // Cell (0,0) is centred on the certified start (u_center, v_anchor).
     let ub = |k: i32| u_center + (k as f32 - 0.5) * cell_u;
     let vb = |k: i32| v_anchor + (k as f32 - 0.5) * cell_v;
@@ -2188,8 +2226,7 @@ fn plan_masonry(
     let ku_hi = ((u_max - u_center) / cell_u + 0.5).ceil() as i32 + 4;
     let kv_lo = ((v_min - v_anchor) / cell_v + 0.5).floor() as i32 - 4;
     let kv_hi = ((v_max - v_anchor) / cell_v + 0.5).ceil() as i32 + 4;
-    let room_h = (y_ceil - y_floor).max(1.6);
-    let door_top = y_floor + (room_h * 0.78).clamp(1.85, 2.15).min(room_h - 0.35);
+    let inset = 0.006f32;
     // Floors, ceilings and ceiling luminaires take each cell's observed room
     // theme; the room lattice repeats the whole observed room set.
     for i in ku_lo..=ku_hi {
@@ -2213,12 +2250,13 @@ fn plan_masonry(
                 0.0,
                 0,
             );
+            let ceil_y = style.ceil_y;
             push_quad(
                 [
-                    wp(u0, v0, y_ceil),
-                    wp(u1, v0, y_ceil),
-                    wp(u1, v1, y_ceil),
-                    wp(u0, v1, y_ceil),
+                    wp(u0, v0, ceil_y),
+                    wp(u1, v0, ceil_y),
+                    wp(u1, v1, ceil_y),
+                    wp(u0, v1, ceil_y),
                 ],
                 n_down,
                 3,
@@ -2231,7 +2269,7 @@ fn plan_masonry(
             );
             let cu = 0.5 * (u0 + u1);
             let cv = 0.5 * (v0 + v1);
-            let ly = y_ceil - 0.035;
+            let ly = ceil_y - 0.035;
             let hs = (0.045 * cell_u).clamp(0.12, 0.24);
             push_quad(
                 [
@@ -2249,12 +2287,159 @@ fn plan_masonry(
                 0.0,
                 0,
             );
+            // Observed support-anchored features (decals, props, fixtures)
+            // render through the same quad carrier/material record.
+            if let Some(room_index) = room_theme_index(seed, i, j) {
+                let room_h = (ceil_y - y_floor).max(1.4);
+                for feature in seed
+                    .features
+                    .iter()
+                    .filter(|f| f.room as usize == room_index)
+                {
+                    let colour = mat_albedo(feature.material);
+                    let du = feature.half_extent[0].clamp(0.015, 0.40) * cell_u * style.width_scale;
+                    let dv = feature.half_extent[1].clamp(0.015, 0.35) * room_h;
+                    let fu = (cu + feature.anchor[0].clamp(-0.42, 0.42) * cell_u)
+                        .clamp(u0 + du + inset, u1 - du - inset);
+                    match feature.support {
+                        1 => {
+                            // Wall decal/emblem on a side wall (clear of the
+                            // central doorway), at the observed height/anchor.
+                            let on_positive = feature.anchor[0] >= 0.0;
+                            let u_face = if on_positive {
+                                u1 - inset - 0.02
+                            } else {
+                                u0 + inset + 0.02
+                            };
+                            let fv = (cv
+                                + (feature.anchor[0].abs() * 0.6 + 0.1)
+                                    .clamp(0.05, 0.42)
+                                    * (if on_positive { -1.0 } else { 1.0 })
+                                    * cell_v)
+                                .clamp(v0 + dv + inset, v1 - dv - inset);
+                            let fy = (y_floor
+                                + feature.anchor[1].clamp(0.08, 0.92) * room_h)
+                                .clamp(y_floor + dv + 0.05, ceil_y - dv - 0.05);
+                            push_quad(
+                                [
+                                    wp(u_face, fv - dv, fy - dv),
+                                    wp(u_face, fv + dv, fy - dv),
+                                    wp(u_face, fv + dv, fy + dv),
+                                    wp(u_face, fv - dv, fy + dv),
+                                ],
+                                n_u,
+                                6,
+                                feature.material,
+                                colour,
+                                feature.emission,
+                                0.55,
+                                0.0,
+                                0,
+                            );
+                        }
+                        2 => {
+                            // Ceiling fixture/panel.
+                            let fv = (cv + (feature.anchor[1] - 0.5).clamp(-0.35, 0.35)
+                                * cell_v
+                                * style.depth_scale)
+                                .clamp(v0 + dv + inset, v1 - dv - inset);
+                            let fy = ceil_y - 0.04;
+                            let role = if feature.emission > 0.1 { 8 } else { 6 };
+                            push_quad(
+                                [
+                                    wp(fu - du, fv - dv, fy),
+                                    wp(fu + du, fv - dv, fy),
+                                    wp(fu + du, fv + dv, fy),
+                                    wp(fu - du, fv + dv, fy),
+                                ],
+                                n_down,
+                                role,
+                                feature.material,
+                                colour,
+                                feature.emission,
+                                0.5,
+                                0.0,
+                                0,
+                            );
+                        }
+                        _ => {
+                            // Floor prop slab: top + four sides from observed
+                            // footprint, resting on the floor support.
+                            let fv = (cv + (feature.anchor[1] - 0.5).clamp(-0.38, 0.38)
+                                * cell_v
+                                * style.depth_scale)
+                                .clamp(v0 + dv + inset, v1 - dv - inset);
+                            let height = (feature.half_extent[1] * room_h * 1.8).clamp(0.08, 0.38);
+                            let top = y_floor + height;
+                            push_quad(
+                                [
+                                    wp(fu - du, fv - dv, top),
+                                    wp(fu + du, fv - dv, top),
+                                    wp(fu + du, fv + dv, top),
+                                    wp(fu - du, fv + dv, top),
+                                ],
+                                n_up,
+                                6,
+                                feature.material,
+                                colour,
+                                feature.emission,
+                                0.65,
+                                0.0,
+                                0,
+                            );
+                            for normal in [n_u, [-n_u[0], 0.0, -n_u[2]], n_v, [-n_v[0], 0.0, -n_v[2]]] {
+                                let along_u = normal[0].abs() > normal[2].abs();
+                                let (c0, c1, c2, c3) = if along_u {
+                                    let u_edge = if normal[0] * axis_u[0] + normal[2] * axis_u[2] > 0.0 {
+                                        fu + du
+                                    } else {
+                                        fu - du
+                                    };
+                                    (
+                                        wp(u_edge, fv - dv, y_floor),
+                                        wp(u_edge, fv + dv, y_floor),
+                                        wp(u_edge, fv + dv, top),
+                                        wp(u_edge, fv - dv, top),
+                                    )
+                                } else {
+                                    let v_edge = if normal[0] * axis_v[0] + normal[2] * axis_v[2] > 0.0 {
+                                        fv + dv
+                                    } else {
+                                        fv - dv
+                                    };
+                                    (
+                                        wp(fu - du, v_edge, y_floor),
+                                        wp(fu + du, v_edge, y_floor),
+                                        wp(fu + du, v_edge, top),
+                                        wp(fu - du, v_edge, top),
+                                    )
+                                };
+                                push_quad(
+                                    [c0, c1, c2, c3],
+                                    normal,
+                                    6,
+                                    feature.material,
+                                    colour,
+                                    feature.emission,
+                                    0.65,
+                                    0.0,
+                                    0,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
     // Helper to emit a wall segment with optional centered doorway + accent
     // frame, in the projection axis U (u constant) or V (v constant).
     let mut emit_wall = |is_u: bool, fixed: f32, l0: f32, l1: f32, open: bool, style: MasonryStyle| {
         let normal = if is_u { n_u } else { n_v };
+        let y_ceil = style.ceil_y;
+        let door_half = style.door_half;
+        let room_h = (y_ceil - y_floor).max(1.4);
+        let door_top = y_floor + (room_h * 0.78).clamp(1.75, 2.25).min(room_h - 0.30);
         let pt = |l: f32, y: f32| -> [f32; 3] {
             if is_u { wp(fixed, l, y) } else { wp(l, fixed, y) }
         };
@@ -4448,7 +4633,7 @@ fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::implicate::{SeedBounds, SeedHeat, SeedMaterial, SeedRoom};
+    use crate::implicate::{SeedBounds, SeedFeature, SeedHeat, SeedMaterial, SeedRoom};
 
     fn test_seed() -> ImplicateSeed {
         let bounds = SeedBounds::new([-1.0, -1.0, -1.0], [8.0, 4.0, 8.0]).unwrap();
@@ -5056,25 +5241,53 @@ mod tests {
                 .unwrap(),
             );
         }
-        for wall in &walls {
+        for (index, wall) in walls.iter().enumerate() {
             seed.rooms.push(SeedRoom {
                 wall: *wall,
                 accent: base,
                 floor: base,
                 ceiling: base,
-                weight: 0.25,
+                weight: 0.25 + 0.10 * index as f32,
+                width_scale: 0.9 + 0.1 * index as f32,
+                depth_scale: 1.0,
+                height_scale: 0.9 + 0.08 * index as f32,
+                opening_share: 0.15 + 0.05 * index as f32,
             });
         }
-        // Walking the progression axis visits every observed room in order and
-        // repeats the whole level, not one room.
-        let forward: Vec<usize> = (0..7)
+        let feature_material = seed
+            .push_material(SeedMaterial {
+                albedo: [0.85, 0.80, 0.30],
+                roughness: 0.5,
+                form: 0,
+                weight: 0.1,
+            })
+            .unwrap();
+        seed.features.push(SeedFeature {
+            room: 1,
+            support: 1,
+            material: feature_material,
+            anchor: [0.0, 0.55],
+            half_extent: [0.12, 0.16],
+            emission: 0.2,
+            weight: 0.2,
+        });
+        // Deterministic weighted sampling: repeated queries are stable, every
+        // observed room occurs across the lattice, and the sequence is not a
+        // rigid modulo cycle.
+        let sample: Vec<usize> = (0..64)
             .map(|j| room_theme_index(&seed, 0, j).unwrap())
             .collect();
-        assert_eq!(forward, vec![0, 1, 2, 0, 1, 2, 0]);
-        let side: Vec<usize> = (0..5)
-            .map(|i| room_theme_index(&seed, i, 0).unwrap())
-            .collect();
-        assert_eq!(side, vec![0, 1, 2, 0, 1]);
+        assert_eq!(sample[0], room_theme_index(&seed, 0, 0).unwrap());
+        let unique: BTreeSet<usize> = sample.iter().copied().collect();
+        assert_eq!(unique.len(), 3, "all observed rooms must occur");
+        let cycle: Vec<usize> = (0..6).map(|j| j % 3).collect();
+        assert_ne!(&sample[..6], &cycle[..]);
+        for window in sample.windows(6) {
+            assert!(
+                !window.iter().enumerate().all(|(k, v)| *v == k % 3),
+                "room sequence must not be a rigid modulo colour cycle"
+            );
+        }
 
         let mut options = UnfoldOptions::default();
         options.dims = [32, 32, 32];
@@ -5095,6 +5308,12 @@ mod tests {
                 "plan must render every observed room material"
             );
         }
+        let feature_quads = plan
+            .quads
+            .iter()
+            .filter(|q| q.material == feature_material)
+            .count();
+        assert!(feature_quads > 0, "observed feature must project into the plan");
         let brick = unfold_brick(&seed, BrickKey::new(0, 0, 0), options).unwrap();
         let complex_walls: BTreeSet<u16> = brick
             .complex

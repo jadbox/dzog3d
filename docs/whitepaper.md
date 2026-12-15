@@ -1009,10 +1009,19 @@ apertures, adjacency, support-anchored features/decals/lights) extracted by
 evidence-tiered generic observation, repeated through seed motors with
 maximum-entropy fill only where underdetermined, and rendered through one
 generic feature/decal record; see
-`docs/brainstorming/2026-12-15-video-adaptive-level-closure.md`. Remaining:
-measured `FormSpec` micro-form scale fallback where the seed carries no
-measured form scale, further Q2 fit refinement, and this level-module closure.
-Recorded baselines remain subject to §7 falsifiers 19–23.
+`docs/brainstorming/2026-12-15-video-adaptive-level-closure.md`. First
+video-adaptive closure pass landed: `SeedRoom` carries observed relative
+extents/openness, `SeedFeature` records support-anchored observed props/decals/
+fixtures, the seed and `observed/rooms` v2 carry them, room selection is
+deterministic counter-keyed weighted sampling from observed weights (not
+`(i+j) mod N`), and the masonry closure varies ceiling height/door width and
+emits floor props, side-wall decals and ceiling fixtures through the same
+carrier. Q2 path still uses `plan_corridor` without consuming room/feature
+records; geometry/adjacency/feature parity and video-swap gates remain open.
+Remaining: measured `FormSpec` micro-form scale fallback where the seed
+carries no measured form scale, further Q2 fit refinement, and the full
+observed-level-module closure. Recorded baselines remain subject to §7
+falsifiers 19–23.
 
 ### 3.2 `CliffordRadiance` $\hat{\mathcal{L}}$ and the Unified Radiance Cascade
 

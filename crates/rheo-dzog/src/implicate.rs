@@ -28,6 +28,7 @@ pub const MAX_SEED_MOTORS: usize = 4_096;
 pub const MAX_SEED_MATERIALS: usize = 256;
 pub const MAX_SEED_APPEARANCE: usize = 4_096;
 pub const MAX_SEED_ROOMS: usize = 256;
+pub const MAX_SEED_FEATURES: usize = 1024;
 /// The unfoldment supports up to eight scales (ℓ = 0 is the support cell).
 pub const MAX_SEED_LEVELS: u8 = 8;
 
@@ -390,6 +391,12 @@ pub struct SeedRoom {
     pub ceiling: u16,
     /// Fraction of the observed level sample carrying this room theme.
     pub weight: f32,
+    /// Observed relative room extents (variation measured over the level).
+    pub width_scale: f32,
+    pub depth_scale: f32,
+    pub height_scale: f32,
+    /// Observed aperture/feature share of the wall band.
+    pub opening_share: f32,
 }
 
 impl SeedRoom {
@@ -408,6 +415,66 @@ impl SeedRoom {
         }
         if !self.weight.is_finite() || self.weight < 0.0 {
             return Err("seed room weight is negative or not finite".into());
+        }
+        for (name, value) in [
+            ("width_scale", self.width_scale),
+            ("depth_scale", self.depth_scale),
+            ("height_scale", self.height_scale),
+        ] {
+            if !value.is_finite() || !(0.25..=4.0).contains(&value) {
+                return Err(format!("seed room {name} is invalid"));
+            }
+        }
+        if !self.opening_share.is_finite() || !(0.0..=1.0).contains(&self.opening_share) {
+            return Err("seed room opening_share is invalid".into());
+        }
+        Ok(())
+    }
+}
+
+/// One observed support-anchored feature/decoration: a prop, fixture or
+/// decal patch expressed relationally (support plane, local anchor, extent,
+/// material, emission), never by a game object type.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SeedFeature {
+    /// Owning observed room index in `ImplicateSeed::rooms`.
+    pub room: u16,
+    /// 0 floor, 1 wall, 2 ceiling.
+    pub support: u16,
+    pub material: u16,
+    /// Normalised local anchor: [-0.5, 0.5] across the room, [0, 1] vertically.
+    pub anchor: [f32; 2],
+    /// Normalised half-extent across/vertically on the support.
+    pub half_extent: [f32; 2],
+    pub emission: f32,
+    pub weight: f32,
+}
+
+impl SeedFeature {
+    pub fn validate(&self, rooms: usize, materials: usize) -> Result<(), String> {
+        if self.room as usize >= rooms {
+            return Err(format!(
+                "seed feature room {} is outside 0..{rooms}",
+                self.room
+            ));
+        }
+        if self.material as usize >= materials {
+            return Err(format!(
+                "seed feature material {} is outside 0..{materials}",
+                self.material
+            ));
+        }
+        if self.support > 2 {
+            return Err("seed feature support is not floor/wall/ceiling".into());
+        }
+        if self.anchor.iter().chain(self.half_extent.iter()).any(|v| !v.is_finite())
+            || self.half_extent.iter().any(|v| *v < 0.0)
+            || !self.emission.is_finite()
+            || self.emission < 0.0
+            || !self.weight.is_finite()
+            || self.weight < 0.0
+        {
+            return Err("seed feature anchor/extent/emission/weight is invalid".into());
         }
         Ok(())
     }
@@ -431,6 +498,8 @@ pub struct ImplicateSeed {
     /// inference closure repeats this whole level motif rather than one room.
     #[serde(default)]
     pub rooms: Vec<SeedRoom>,
+    #[serde(default)]
+    pub features: Vec<SeedFeature>,
 }
 
 impl ImplicateSeed {
@@ -458,6 +527,7 @@ impl ImplicateSeed {
             materials: Vec::new(),
             appearance: Vec::new(),
             rooms: Vec::new(),
+            features: Vec::new(),
         })
     }
 
@@ -596,6 +666,7 @@ impl ImplicateSeed {
             || self.materials.len() > MAX_SEED_MATERIALS
             || self.appearance.len() > MAX_SEED_APPEARANCE
             || self.rooms.len() > MAX_SEED_ROOMS
+            || self.features.len() > MAX_SEED_FEATURES
         {
             return Err("seed exceeds one of its record bounds".into());
         }
@@ -634,6 +705,9 @@ impl ImplicateSeed {
         for room in &self.rooms {
             room.validate(self.materials.len())?;
         }
+        for feature in &self.features {
+            feature.validate(self.rooms.len(), self.materials.len())?;
+        }
         Ok(())
     }
 
@@ -647,24 +721,29 @@ impl ImplicateSeed {
         let appearance_records: Vec<AppearanceRecord> =
             self.appearance.iter().map(appearance_record).collect();
         let room_records: Vec<RoomRecord> = self.rooms.iter().map(room_record).collect();
+        let feature_records: Vec<FeatureRecord> =
+            self.features.iter().map(feature_record).collect();
         let atom_bytes: &[u8] = bytemuck::cast_slice(&atom_records);
         let motor_bytes: &[u8] = bytemuck::cast_slice(&motor_records);
         let material_bytes: &[u8] = bytemuck::cast_slice(&material_records);
         let appearance_bytes: &[u8] = bytemuck::cast_slice(&appearance_records);
         let room_bytes: &[u8] = bytemuck::cast_slice(&room_records);
+        let feature_bytes: &[u8] = bytemuck::cast_slice(&feature_records);
         let mut out = Vec::with_capacity(
             SEED_HEADER_BYTES
                 + atom_bytes.len()
                 + motor_bytes.len()
                 + material_bytes.len()
                 + appearance_bytes.len()
-                + room_bytes.len(),
+                + room_bytes.len()
+                + feature_bytes.len(),
         );
         let mut header = SeedHeader {
             magic: SEED_MAGIC,
             version: SEED_VERSION,
             header_bytes: SEED_HEADER_BYTES as u16,
-            flags: self.rooms.len() as u32,
+            flags: (self.rooms.len() as u32 & 0xffff)
+                | ((self.features.len() as u32 & 0xffff) << 16),
             atom_count: self.atoms.len() as u32,
             motor_count: self.motors.len() as u32,
             material_count: self.materials.len() as u32,
@@ -683,6 +762,7 @@ impl ImplicateSeed {
         out.extend_from_slice(material_bytes);
         out.extend_from_slice(appearance_bytes);
         out.extend_from_slice(room_bytes);
+        out.extend_from_slice(feature_bytes);
         let digest = payload_digest(&out[SEED_HEADER_BYTES..]);
         header.payload_digest = digest;
         out[..SEED_HEADER_BYTES].copy_from_slice(bytemuck::bytes_of(&header));
@@ -714,12 +794,14 @@ impl ImplicateSeed {
         let motors = header.motor_count as usize;
         let materials = header.material_count as usize;
         let appearance = header.appearance_count as usize;
-        let rooms = header.flags as usize;
+        let rooms = (header.flags & 0xffff) as usize;
+        let features = (header.flags >> 16) as usize;
         if atoms > MAX_SEED_ATOMS
             || motors > MAX_SEED_MOTORS
             || materials > MAX_SEED_MATERIALS
             || appearance > MAX_SEED_APPEARANCE
             || rooms > MAX_SEED_ROOMS
+            || features > MAX_SEED_FEATURES
         {
             return Err("seed section exceeds one of its record bounds".into());
         }
@@ -728,7 +810,8 @@ impl ImplicateSeed {
             + motors * std::mem::size_of::<MotorRecord>()
             + materials * std::mem::size_of::<MaterialRecord>()
             + appearance * std::mem::size_of::<AppearanceRecord>()
-            + rooms * std::mem::size_of::<RoomRecord>();
+            + rooms * std::mem::size_of::<RoomRecord>()
+            + features * std::mem::size_of::<FeatureRecord>();
         if bytes.len() != expected {
             return Err(format!(
                 "seed payload is {} bytes, expected {expected}",
@@ -751,6 +834,9 @@ impl ImplicateSeed {
             &bytes[offset..offset + appearance * std::mem::size_of::<AppearanceRecord>()];
         offset += appearance * std::mem::size_of::<AppearanceRecord>();
         let room_slice = &bytes[offset..offset + rooms * std::mem::size_of::<RoomRecord>()];
+        offset += rooms * std::mem::size_of::<RoomRecord>();
+        let feature_slice =
+            &bytes[offset..offset + features * std::mem::size_of::<FeatureRecord>()];
         let bounds = SeedBounds::new(header.bounds_min, header.bounds_max)?;
         let mut seed = Self::new(
             header.support_cell,
@@ -777,6 +863,10 @@ impl ImplicateSeed {
         seed.rooms = bytemuck::cast_slice::<u8, RoomRecord>(room_slice)
             .iter()
             .map(room_from)
+            .collect();
+        seed.features = bytemuck::cast_slice::<u8, FeatureRecord>(feature_slice)
+            .iter()
+            .map(feature_from)
             .collect();
         seed.validate()?;
         Ok(seed)
@@ -965,6 +1055,10 @@ struct RoomRecord {
     floor: u16,
     ceiling: u16,
     weight: f32,
+    width_scale: f32,
+    depth_scale: f32,
+    height_scale: f32,
+    opening_share: f32,
 }
 
 fn room_record(room: &SeedRoom) -> RoomRecord {
@@ -974,6 +1068,10 @@ fn room_record(room: &SeedRoom) -> RoomRecord {
         floor: room.floor,
         ceiling: room.ceiling,
         weight: room.weight,
+        width_scale: room.width_scale,
+        depth_scale: room.depth_scale,
+        height_scale: room.height_scale,
+        opening_share: room.opening_share,
     }
 }
 
@@ -983,6 +1081,48 @@ fn room_from(record: &RoomRecord) -> SeedRoom {
         accent: record.accent,
         floor: record.floor,
         ceiling: record.ceiling,
+        weight: record.weight,
+        width_scale: record.width_scale,
+        depth_scale: record.depth_scale,
+        height_scale: record.height_scale,
+        opening_share: record.opening_share,
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct FeatureRecord {
+    room: u16,
+    support: u16,
+    material: u16,
+    pad: u16,
+    anchor: [f32; 2],
+    half_extent: [f32; 2],
+    emission: f32,
+    weight: f32,
+}
+
+fn feature_record(feature: &SeedFeature) -> FeatureRecord {
+    FeatureRecord {
+        room: feature.room,
+        support: feature.support,
+        material: feature.material,
+        pad: 0,
+        anchor: feature.anchor,
+        half_extent: feature.half_extent,
+        emission: feature.emission,
+        weight: feature.weight,
+    }
+}
+
+fn feature_from(record: &FeatureRecord) -> SeedFeature {
+    SeedFeature {
+        room: record.room,
+        support: record.support,
+        material: record.material,
+        anchor: record.anchor,
+        half_extent: record.half_extent,
+        emission: record.emission,
         weight: record.weight,
     }
 }
@@ -1078,6 +1218,19 @@ mod tests {
             floor: stone,
             ceiling: wood,
             weight: 0.75,
+            width_scale: 1.0,
+            depth_scale: 1.0,
+            height_scale: 1.0,
+            opening_share: 0.2,
+        });
+        seed.features.push(SeedFeature {
+            room: 0,
+            support: 1,
+            material: wood,
+            anchor: [0.0, 0.5],
+            half_extent: [0.15, 0.2],
+            emission: 0.0,
+            weight: 0.5,
         });
         seed
     }
@@ -1098,6 +1251,7 @@ mod tests {
         let decoded = ImplicateSeed::decode(&bytes).unwrap();
         assert_eq!(decoded.rooms.len(), 1);
         assert_eq!(decoded.rooms, seed.rooms);
+        assert_eq!(decoded.features, seed.features);
         assert_eq!(decoded, seed);
         let mut bad = seed.clone();
         bad.rooms[0].wall = 999;

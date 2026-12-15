@@ -1002,6 +1002,35 @@ The current Q2 role-tagged exact carrier and Wolf3D masonry builder are
   control (geometry must change, not only colours), feature support parity,
   Q2 + Wolf3D + holdout matrix, streaming provenance parity.
   Full findings and design: `docs/brainstorming/2026-12-15-video-adaptive-level-closure.md`.
+  **Progress (2026-12-15, first video-adaptive closure pass):**
+  `SeedRoom` now carries observed relative geometry/openness
+  (`width_scale`, `depth_scale`, `height_scale`, `opening_share`);
+  `SeedFeature` records support-anchored observed features (room, support
+  floor/wall/ceiling, material, anchor, half-extent, emission, weight) stored
+  in `ImplicateSeed.features` (SEED2 flags packs room/feature counts,
+  backwards compatible with old flags=0 seeds; bundle `observed/rooms` v2).
+  Observer decimates 6 fps extraction to <=300 samples, drops room clusters
+  below max(3, 3% support), extracts per-room coverage/openness and up to one
+  feature per support band (share max 6%) with reflectance-normalized
+  materials. `room_theme_index` is now counter-keyed weighted sampling from
+  observed room weights (seed digest + cell coordinates), replacing the rigid
+  `(i+j) mod N` cycle; `plan_masonry` varies room ceiling height, doorway
+  width, and emits generic floor prop slabs, side-wall decals and ceiling
+  fixtures via the same quad/material/emission carrier. Tests updated/added
+  for weighted selection, all-room coverage, feature projection and seed-swap
+  control; `rheo-dzog` 370, gate 27/27. Wolf observed set: 4 themes, 28
+  materials (16 room + 12 features). Demo
+  `out/1161_wolf3d_adaptive_level.mp4` (12 s, 1280x720, 24 fps, AV1/AAC):
+  Rheo still review confirms multiple varied room themes/heights, floor
+  blocks, wall decals, ceiling fixtures, no blocking panels; 4 s motion review
+  no popping/tearing/flicker/holes/occluding geometry (notes repeated room
+  geometry/block placement). Q2 source observer returns 1 room / 7 materials /
+  3 features; `q2_adaptive.lvl` packs/unfolds and renders at bay0 mean
+  [22.1,17.8,15.3] with fit (diff 0.65 from `q2_style`), but `plan_corridor`
+  does not yet consume `SeedRoom`/`SeedFeature` geometry/features — open.
+  Remaining: per-room footprint/adjacency/portal graph, richer rich-evidence
+  and 2.5D observation, corridor/Q2 closure integration, feature support-rate
+  placement and geometry/feature parity/video-swap gates.
 - [x] **Standing falsifier gates (§7 19–23).** Projection parity, GI support
   containment, seed-swap/motor-blind controls, closure agreement, `rg` gate
   for style thresholds/palette roles/synth ranges/magic roles, measured-scale

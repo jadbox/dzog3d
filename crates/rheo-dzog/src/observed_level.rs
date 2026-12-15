@@ -19,12 +19,12 @@
 //! enfolder uses for seed materials; observed radiance never becomes albedo
 //! directly.
 
-use crate::implicate::{SeedMaterial, SeedRoom};
+use crate::implicate::{SeedFeature, SeedMaterial, SeedRoom};
 
 /// Magic of a bundle `observed/rooms` section.
 pub const ROOM_SECTION_MAGIC: [u8; 4] = *b"ROOM";
 /// Binary format version.
-pub const ROOM_SECTION_VERSION: u32 = 1;
+pub const ROOM_SECTION_VERSION: u32 = 2;
 /// Hard bound on observed room records.
 pub const MAX_OBSERVED_ROOMS: usize = 64;
 
@@ -48,6 +48,11 @@ const MIN_STD: f32 = 5.0;
 const SUPPORT_COLOUR_DISTANCE: f32 = 28.0;
 /// A secondary wall p-set needs this share of wall pixels to be the accent.
 const ACCENT_MIN_SHARE: f32 = 0.02;
+const WALL_COVERAGE_DISTANCE: f32 = 55.0;
+const FEATURE_MIN_SHARE: f32 = 0.004;
+const FEATURE_MAX_SHARE: f32 = 0.08;
+const FEATURE_DISTANCE: f32 = 85.0;
+const FEATURE_MAX_PER_SUPPORT: usize = 1;
 /// Horizontal-to-vertical luminance-gradient ratio above which the wall is
 /// observed to be vertical timber panelling (strong vertical seams) rather
 /// than block masonry. This is a measured texture orientation, not a colour.
@@ -72,6 +77,7 @@ impl RoomFrame {
 pub struct ObservedRoomSet {
     pub materials: Vec<SeedMaterial>,
     pub rooms: Vec<SeedRoom>,
+    pub features: Vec<SeedFeature>,
 }
 
 #[derive(Clone, Copy)]
@@ -297,6 +303,32 @@ fn material_from_radiance(color: [f32; 3], weight: f32) -> SeedMaterial {
     }
 }
 
+struct FeatureAccum {
+    bins: [BinStat; QUANT_BINS],
+    anchor_u: [f64; QUANT_BINS],
+    anchor_v: [f64; QUANT_BINS],
+    pixels: u64,
+}
+
+impl FeatureAccum {
+    fn new() -> Self {
+        Self {
+            bins: std::array::from_fn(|_| BinStat::new()),
+            anchor_u: [0.0; QUANT_BINS],
+            anchor_v: [0.0; QUANT_BINS],
+            pixels: 0,
+        }
+    }
+
+    fn add(&mut self, rgb: [u8; 3], u: f64, v: f64) {
+        let bin = quant512(rgb);
+        self.bins[bin].add(rgb);
+        self.anchor_u[bin] += u;
+        self.anchor_v[bin] += v;
+        self.pixels += 1;
+    }
+}
+
 /// Observe the ordered set of room motifs in a sampled source video.
 pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String> {
     if frames.is_empty() {
@@ -377,9 +409,10 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
             members.push(vec![slot]);
         }
     }
+    let support_floor = MIN_ROOM_FRAMES.max(valid.len() / 33);
     let mut kept: Vec<Vec<usize>> = members
         .iter()
-        .filter(|m| m.len() >= MIN_ROOM_FRAMES)
+        .filter(|m| m.len() >= support_floor)
         .cloned()
         .collect();
     if kept.is_empty() {
@@ -396,9 +429,13 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
     let mut set = ObservedRoomSet {
         materials: Vec::new(),
         rooms: Vec::new(),
+        features: Vec::new(),
     };
     let valid_total = valid.len() as f32;
-    for cluster in &kept {
+    let mut raw_geom: Vec<[f32; 3]> = Vec::new();
+    let mut pending_features: Vec<(usize, u16, [f32; 3], [f32; 2], [f32; 2], f32, f32)> =
+        Vec::new();
+    for (room_index, cluster) in kept.iter().enumerate() {
         let mut wall_bins: [BinStat; QUANT_BINS] = std::array::from_fn(|_| BinStat::new());
         let mut floor_bins: [BinStat; QUANT_BINS] = std::array::from_fn(|_| BinStat::new());
         let mut ceil_bins: [BinStat; QUANT_BINS] = std::array::from_fn(|_| BinStat::new());
@@ -459,14 +496,8 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
             })
             .unwrap_or(wall_bin);
         let accent_colour = wall_bins[accent_bin].mean();
-        let floor_bin = sorted_bins(&floor_bins)
-            .first()
-            .copied()
-            .unwrap_or(0);
-        let ceil_bin = sorted_bins(&ceil_bins)
-            .first()
-            .copied()
-            .unwrap_or(0);
+        let floor_bin = sorted_bins(&floor_bins).first().copied().unwrap_or(0);
+        let ceil_bin = sorted_bins(&ceil_bins).first().copied().unwrap_or(0);
         let floor_colour = if floor_bins[floor_bin].count > 0 {
             floor_bins[floor_bin].mean()
         } else {
@@ -517,6 +548,198 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
             floor: base + 2,
             ceiling: base + 3,
             weight: cluster.len() as f32 / valid_total,
+            width_scale: 1.0,
+            depth_scale: 1.0,
+            height_scale: 1.0,
+            opening_share: accent_weight.clamp(0.0, 1.0),
+        });
+
+        // Second pass over the cluster: wall coverage geometry and
+        // support-anchored feature p-sets.
+        let mut wall_cov_pixels = 0u64;
+        let mut wall_band_pixels = 0u64;
+        let mut columns_hit: Vec<bool> = Vec::new();
+        let mut rows_hit: Vec<bool> = Vec::new();
+        let mut wall_feat = FeatureAccum::new();
+        let mut floor_feat = FeatureAccum::new();
+        let mut ceil_feat = FeatureAccum::new();
+        for &slot in cluster {
+            let item = &valid[slot];
+            let frame = &frames[item.index];
+            let w = item.x1 - item.x0;
+            let h = item.y1 - item.y0;
+            let wall_y0 = item.y0 + (h * 30) / 100;
+            let wall_y1 = item.y0 + (h * 70) / 100;
+            let floor_y0 = item.y0 + (h * 88) / 100;
+            let ceil_y1 = item.y0 + (h * 10) / 100;
+            if columns_hit.len() < w {
+                columns_hit.resize(w, false);
+            }
+            if rows_hit.len() < h {
+                rows_hit.resize(h, false);
+            }
+            let mut col_counts = vec![0u32; w];
+            let mut row_counts = vec![0u32; h];
+            for (ly, y) in (item.y0..item.y1).enumerate() {
+                for (lx, x) in (item.x0..item.x1).enumerate() {
+                    let rgb = frame.at(x, y);
+                    let colour = [rgb[0] as f32, rgb[1] as f32, rgb[2] as f32];
+                    let near_wall =
+                        (0..3).map(|c| (colour[c] - wall_colour[c]).abs()).fold(0.0f32, f32::max)
+                            <= WALL_COVERAGE_DISTANCE;
+                    if near_wall {
+                        col_counts[lx] += 1;
+                        row_counts[ly] += 1;
+                    }
+                    if y < ceil_y1.max(item.y0 + 1) {
+                        if !colour_close(colour, ceil_colour) {
+                            let u = lx as f64 / w.max(1) as f64 - 0.5;
+                            let v = (y - item.y0) as f64 / (ceil_y1 - item.y0).max(1) as f64;
+                            ceil_feat.add(rgb, u, v);
+                        }
+                    } else if y >= wall_y0 && y < wall_y1 {
+                        wall_band_pixels += 1;
+                        if near_wall {
+                            wall_cov_pixels += 1;
+                        } else if !colour_close(colour, global_floor_colour)
+                            && !colour_close(colour, global_ceil_colour)
+                        {
+                            let u = lx as f64 / w.max(1) as f64 - 0.5;
+                            let v = ly as f64 / h.max(1) as f64;
+                            wall_feat.add(rgb, u, v);
+                        }
+                    } else if y >= floor_y0 {
+                        if !colour_close(colour, floor_colour) {
+                            let u = lx as f64 / w.max(1) as f64 - 0.5;
+                            let v = (y - floor_y0) as f64 / (item.y1 - floor_y0).max(1) as f64;
+                            floor_feat.add(rgb, u, v);
+                        }
+                    }
+                }
+            }
+            let min_col = (h / 8).max(1) as u32;
+            let min_row = (w / 8).max(1) as u32;
+            for (index, count) in col_counts.into_iter().enumerate() {
+                if count >= min_col {
+                    columns_hit[index] = true;
+                }
+            }
+            for (index, count) in row_counts.into_iter().enumerate() {
+                if count >= min_row {
+                    rows_hit[index] = true;
+                }
+            }
+        }
+        let col_cov = if columns_hit.is_empty() {
+            0.0
+        } else {
+            columns_hit.iter().filter(|v| **v).count() as f32 / columns_hit.len() as f32
+        };
+        let all_rows_hit = if rows_hit.is_empty() {
+            0.0
+        } else {
+            rows_hit.iter().filter(|v| **v).count() as f32 / rows_hit.len() as f32
+        };
+        let pixel_cov = if wall_band_pixels > 0 {
+            wall_cov_pixels as f32 / wall_band_pixels as f32
+        } else {
+            0.0
+        };
+        raw_geom.push([col_cov, pixel_cov, all_rows_hit]);
+        // Collect candidate features from this room's non-surface p-sets.
+        for (support, accum) in [(1u16, &wall_feat), (0u16, &floor_feat), (2u16, &ceil_feat)] {
+            if accum.pixels == 0 {
+                continue;
+            }
+            let mut order: Vec<usize> = (0..QUANT_BINS)
+                .filter(|i| accum.bins[*i].count > 0)
+                .collect();
+            order.sort_by(|a, b| accum.bins[*b].count.cmp(&accum.bins[*a].count));
+            let mut taken = 0usize;
+            for bin in order {
+                if taken >= FEATURE_MAX_PER_SUPPORT {
+                    break;
+                }
+                let stat = &accum.bins[bin];
+                let count = stat.count;
+                let share = count as f32 / accum.pixels as f32;
+                if share < FEATURE_MIN_SHARE || share > FEATURE_MAX_SHARE {
+                    continue;
+                }
+                let colour = stat.mean();
+                let exclude = match support {
+                    0 => floor_colour,
+                    2 => ceil_colour,
+                    _ => wall_colour,
+                };
+                if (0..3).map(|c| (colour[c] - exclude[c]).abs()).fold(0.0f32, f32::max)
+                    <= FEATURE_DISTANCE
+                {
+                    continue;
+                }
+                let u = (accum.anchor_u[bin] / count as f64) as f32;
+                let v = (accum.anchor_v[bin] / count as f64) as f32;
+                let half = [
+                    (share * 1.5).clamp(0.012, 0.14),
+                    (share * 1.1).clamp(0.010, 0.12),
+                ];
+                let luma = (0.2126 * colour[0] + 0.7152 * colour[1] + 0.0722 * colour[2]) / 255.0;
+                let emission = ((luma - 0.55) * 3.0).max(0.0);
+                pending_features.push((
+                    room_index,
+                    support,
+                    colour,
+                    [u.clamp(-0.45, 0.45), v.clamp(0.05, 0.95)],
+                    half,
+                    emission,
+                    share,
+                ));
+                taken += 1;
+            }
+        }
+    }
+    // Normalise observed room geometry variation to a bounded relative range
+    // (uniform rooms stay at 1; varied room coverage varies dimensions).
+    for (dim, slot, fallback_slot) in [
+        (0usize, 0usize, 1usize),
+        (1usize, 1usize, 1usize),
+        (2usize, 2usize, 1usize),
+    ] {
+        let mut values: Vec<f32> = raw_geom.iter().map(|g| g[slot]).collect();
+        let mut lo = values.iter().copied().fold(f32::INFINITY, f32::min);
+        let mut hi = values.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        if hi - lo <= 0.02 {
+            values = raw_geom.iter().map(|g| g[fallback_slot]).collect();
+            lo = values.iter().copied().fold(f32::INFINITY, f32::min);
+            hi = values.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        }
+        for (room_idx, value) in values.iter().enumerate() {
+            let scale = if hi - lo <= 0.02 {
+                1.0
+            } else {
+                0.82 + 0.36 * (*value - lo) / (hi - lo)
+            };
+            match dim {
+                0 => set.rooms[room_idx].width_scale = scale,
+                1 => set.rooms[room_idx].depth_scale = scale,
+                _ => set.rooms[room_idx].height_scale = scale,
+            }
+        }
+    }
+    // Materialise feature materials and records after all room materials so
+    // room indices remain stable.
+    for (room_index, support, colour, anchor, half, emission, weight) in pending_features {
+        let material = set.materials.len() as u16;
+        set.materials
+            .push(material_from_radiance(colour, weight));
+        set.features.push(SeedFeature {
+            room: room_index as u16,
+            support,
+            material,
+            anchor,
+            half_extent: half,
+            emission,
+            weight,
         });
     }
     Ok(set)
@@ -533,19 +756,24 @@ impl ObservedRoomSet {
         for room in &self.rooms {
             room.validate(self.materials.len())?;
         }
+        for feature in &self.features {
+            feature.validate(self.rooms.len(), self.materials.len())?;
+        }
         Ok(())
     }
 
-    /// Encode the bundle `observed/rooms` section.
+    /// Encode the bundle `observed/rooms` section (version 2: rooms with
+    /// geometry/openness + support-anchored features).
     pub fn encode(&self) -> Result<Vec<u8>, String> {
         self.validate()?;
         let mut out = Vec::with_capacity(
-            16 + self.materials.len() * 24 + self.rooms.len() * 12,
+            20 + self.materials.len() * 24 + self.rooms.len() * 28 + self.features.len() * 32,
         );
         out.extend_from_slice(&ROOM_SECTION_MAGIC);
         out.extend_from_slice(&ROOM_SECTION_VERSION.to_le_bytes());
         out.extend_from_slice(&(self.rooms.len() as u32).to_le_bytes());
         out.extend_from_slice(&(self.materials.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(self.features.len() as u32).to_le_bytes());
         for m in &self.materials {
             for v in m.albedo {
                 out.extend_from_slice(&v.to_le_bytes());
@@ -555,17 +783,35 @@ impl ObservedRoomSet {
             out.extend_from_slice(&m.weight.to_le_bytes());
         }
         for r in &self.rooms {
-            out.extend_from_slice(&r.wall.to_le_bytes());
-            out.extend_from_slice(&r.accent.to_le_bytes());
-            out.extend_from_slice(&r.floor.to_le_bytes());
-            out.extend_from_slice(&r.ceiling.to_le_bytes());
-            out.extend_from_slice(&r.weight.to_le_bytes());
+            for v in [r.wall, r.accent, r.floor, r.ceiling] {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+            for v in [
+                r.weight,
+                r.width_scale,
+                r.depth_scale,
+                r.height_scale,
+                r.opening_share,
+            ] {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        for f in &self.features {
+            out.extend_from_slice(&f.room.to_le_bytes());
+            out.extend_from_slice(&f.support.to_le_bytes());
+            out.extend_from_slice(&f.material.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            for v in f.anchor.into_iter().chain(f.half_extent) {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+            out.extend_from_slice(&f.emission.to_le_bytes());
+            out.extend_from_slice(&f.weight.to_le_bytes());
         }
         Ok(out)
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, String> {
-        if bytes.len() < 16 || bytes[0..4] != ROOM_SECTION_MAGIC {
+        if bytes.len() < 20 || bytes[0..4] != ROOM_SECTION_MAGIC {
             return Err("observed rooms section is not ROOM".into());
         }
         let version = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
@@ -576,17 +822,18 @@ impl ObservedRoomSet {
         }
         let room_count = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
         let material_count = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
-        if room_count > MAX_OBSERVED_ROOMS || material_count > 1024 {
+        let feature_count = u32::from_le_bytes(bytes[16..20].try_into().unwrap()) as usize;
+        if room_count > MAX_OBSERVED_ROOMS || material_count > 1024 || feature_count > 4096 {
             return Err("observed rooms section exceeds its record bounds".into());
         }
-        let expected = 16 + material_count * 24 + room_count * 12;
+        let expected = 20 + material_count * 24 + room_count * 28 + feature_count * 32;
         if bytes.len() != expected {
             return Err(format!(
                 "observed rooms section is {} bytes, expected {expected}",
                 bytes.len()
             ));
         }
-        let mut offset = 16;
+        let mut offset = 20;
         let mut materials = Vec::with_capacity(material_count);
         for _ in 0..material_count {
             let f = |off: usize| -> f32 {
@@ -609,22 +856,53 @@ impl ObservedRoomSet {
             let u = |off: usize| -> u16 {
                 u16::from_le_bytes(bytes[off..off + 2].try_into().unwrap())
             };
-            let wall = u(offset);
-            let accent = u(offset + 2);
-            let floor = u(offset + 4);
-            let ceiling = u(offset + 6);
-            let weight =
-                f32::from_le_bytes(bytes[offset + 8..offset + 12].try_into().unwrap());
-            offset += 12;
+            let f = |off: usize| -> f32 {
+                f32::from_le_bytes(bytes[off..off + 4].try_into().unwrap())
+            };
             rooms.push(SeedRoom {
-                wall,
-                accent,
-                floor,
-                ceiling,
+                wall: u(offset),
+                accent: u(offset + 2),
+                floor: u(offset + 4),
+                ceiling: u(offset + 6),
+                weight: f(offset + 8),
+                width_scale: f(offset + 12),
+                depth_scale: f(offset + 16),
+                height_scale: f(offset + 20),
+                opening_share: f(offset + 24),
+            });
+            offset += 28;
+        }
+        let mut features = Vec::with_capacity(feature_count);
+        for _ in 0..feature_count {
+            let u = |off: usize| -> u16 {
+                u16::from_le_bytes(bytes[off..off + 2].try_into().unwrap())
+            };
+            let f = |off: usize| -> f32 {
+                f32::from_le_bytes(bytes[off..off + 4].try_into().unwrap())
+            };
+            let room = u(offset);
+            let support = u(offset + 2);
+            let material = u(offset + 4);
+            let anchor = [f(offset + 8), f(offset + 12)];
+            let half_extent = [f(offset + 16), f(offset + 20)];
+            let emission = f(offset + 24);
+            let weight = f(offset + 28);
+            offset += 32;
+            features.push(SeedFeature {
+                room,
+                support,
+                material,
+                anchor,
+                half_extent,
+                emission,
                 weight,
             });
         }
-        let set = Self { materials, rooms };
+        let set = Self {
+            materials,
+            rooms,
+            features,
+        };
         set.validate()?;
         Ok(set)
     }

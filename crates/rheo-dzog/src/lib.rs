@@ -113,10 +113,10 @@ pub use gpe::{GpeConfig, GpeField, GpeIntegrator};
 #[cfg(feature = "gpu")]
 pub use gpe_gpu::GpeGpu;
 pub use implicate::{
-    ImplicateSeed, MAX_SEED_APPEARANCE, MAX_SEED_ATOMS, MAX_SEED_LEVELS, MAX_SEED_MATERIALS,
-    MAX_SEED_MOTORS, MAX_SEED_ROOMS, SEED_HEADER_BYTES, SEED_MAGIC, SEED_VERSION,
-    SeedAppearanceBand, SeedAtom, SeedBounds, SeedHeat, SeedMaterial, SeedMotor, SeedPlane,
-    SeedRoom, SeedStats,
+    ImplicateSeed, MAX_SEED_APPEARANCE, MAX_SEED_ATOMS, MAX_SEED_FEATURES, MAX_SEED_LEVELS,
+    MAX_SEED_MATERIALS, MAX_SEED_MOTORS, MAX_SEED_ROOMS, SEED_HEADER_BYTES, SEED_MAGIC,
+    SEED_VERSION, SeedAppearanceBand, SeedAtom, SeedBounds, SeedFeature, SeedHeat, SeedMaterial,
+    SeedMotor, SeedPlane, SeedRoom, SeedStats,
 };
 pub use multi_view::{BodySample, BodyView, MultiView, MultiViewSnapshot, SharedRules};
 pub use optics::OpticalField;
