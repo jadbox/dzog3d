@@ -33,6 +33,11 @@ materials and light as one Holon essence (not baked decals).
   Pure-Holon start now reads as dark corridor + side cross lamps + aligned
   tile floor + widened portal + slatted facade; masked-world MAE ~39 (still
   well above observed-leaf 2.2; exposure/haze/portal proportion fit remains).
+  **Lighting (2026-12-15):** analytic contact AO darkens wall/floor/ceiling
+  junctions and bay/portal corners from the seed metric frame
+  (`HolonParams.arch2/arch3`), and corridor cross luminaires cast analytic
+  warm light pools on side walls and floor from the same Holon material/
+  emission record; baseline updated at `out/q2_tech_demo/06_generated_holon_start_baseline.png`.
 - [ ] Iterative residual solver: render generated Holon world at recorded
   camera poses; score masked-world photometric/edge/depth residuals; refine
   plane/aperture/motor/material/harmonic parameters; converge start first.
