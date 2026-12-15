@@ -2664,10 +2664,24 @@ fn plan_masonry(
                 push_quad([a, b, c, d], n_down, 6, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
             }
             let ty0 = ceil_y - trim_h;
-            push_quad([wp(tu0 + 0.006, tv0, ty0), wp(tu0 + 0.006, tv1, ty0), wp(tu0 + 0.006, tv1, ceil_y), wp(tu0 + 0.006, tv0, ceil_y)], n_u, 6, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
-            push_quad([wp(tu1 - 0.006, tv0, ty0), wp(tu1 - 0.006, tv1, ty0), wp(tu1 - 0.006, tv1, ceil_y), wp(tu1 - 0.006, tv0, ceil_y)], n_u, 6, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
-            push_quad([wp(tu0, tv0 + 0.006, ty0), wp(tu1, tv0 + 0.006, ty0), wp(tu1, tv0 + 0.006, ceil_y), wp(tu0, tv0 + 0.006, ceil_y)], n_v, 6, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
-            push_quad([wp(tu0, tv1 - 0.006, ty0), wp(tu1, tv1 - 0.006, ty0), wp(tu1, tv1 - 0.006, ceil_y), wp(tu0, tv1 - 0.006, ceil_y)], n_v, 6, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
+            let tyc = ceil_y - 0.030;
+            let wall_face = 0.006f32;
+            // Beveled crown profile: wall fascia -> 45-degree cove bevel ->
+            // underside flange (three bands instead of a flat corner strip).
+            push_quad([wp(tu0 + wall_face, tv0, ty0), wp(tu0 + wall_face, tv1, ty0), wp(tu0 + wall_face, tv1, tyc), wp(tu0 + wall_face, tv0, tyc)], n_u, 6, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
+            push_quad([wp(tu1 - wall_face, tv0, ty0), wp(tu1 - wall_face, tv1, ty0), wp(tu1 - wall_face, tv1, tyc), wp(tu1 - wall_face, tv0, tyc)], n_u, 6, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
+            push_quad([wp(tu0, tv0 + wall_face, ty0), wp(tu1, tv0 + wall_face, ty0), wp(tu1, tv0 + wall_face, tyc), wp(tu0, tv0 + wall_face, tyc)], n_v, 6, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
+            push_quad([wp(tu0, tv1 - wall_face, ty0), wp(tu1, tv1 - wall_face, ty0), wp(tu1, tv1 - wall_face, tyc), wp(tu0, tv1 - wall_face, tyc)], n_v, 6, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
+            // cove bevels
+            push_quad([wp(tu0 + wall_face, tv0, tyc), wp(tu0 + trim_w, tv0, ty), wp(tu0 + trim_w, tv1, ty), wp(tu0 + wall_face, tv1, tyc)], n_down, 6, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
+            push_quad([wp(tu1 - trim_w, tv0, ty), wp(tu1 - wall_face, tv0, tyc), wp(tu1 - wall_face, tv1, tyc), wp(tu1 - trim_w, tv1, ty)], n_down, 6, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
+            push_quad([wp(tu0, tv0 + wall_face, tyc), wp(tu0, tv0 + trim_w, ty), wp(tu1, tv0 + trim_w, ty), wp(tu1, tv0 + wall_face, tyc)], n_down, 6, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
+            push_quad([wp(tu0, tv1 - trim_w, ty), wp(tu0, tv1 - wall_face, tyc), wp(tu1, tv1 - wall_face, tyc), wp(tu1, tv1 - trim_w, ty)], n_down, 6, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
+            // inner fascia drop between flange and cove
+            push_quad([wp(tu0 + trim_w, tv0, ty), wp(tu0 + trim_w, tv1, ty), wp(tu0 + trim_w, tv1, tyc), wp(tu0 + trim_w, tv0, tyc)], n_u, 6, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
+            push_quad([wp(tu1 - trim_w, tv0, ty), wp(tu1 - trim_w, tv1, ty), wp(tu1 - trim_w, tv1, tyc), wp(tu1 - trim_w, tv0, tyc)], n_u, 6, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
+            push_quad([wp(tu0, tv0 + trim_w, ty), wp(tu1, tv0 + trim_w, ty), wp(tu1, tv0 + trim_w, tyc), wp(tu0, tv0 + trim_w, tyc)], n_v, 6, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
+            push_quad([wp(tu0, tv1 - trim_w, ty), wp(tu1, tv1 - trim_w, ty), wp(tu1, tv1 - trim_w, tyc), wp(tu0, tv1 - trim_w, tyc)], n_v, 6, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
         }
     }
     // Helper to emit a wall segment with optional centered doorway + accent

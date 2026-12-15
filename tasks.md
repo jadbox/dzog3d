@@ -1126,6 +1126,22 @@ The current Q2 role-tagged exact carrier and Wolf3D masonry builder are
   aliasing and simple/sharp wall-ceiling trim. Remaining: material texture
   stretch/AA at close range and richer molding/profile trim (current trim is
   a simple flange+fascia).
+  **Progress (2026-12-15, eighth slice):** role-10 wood reworked to physical
+  metre UVs normalised by board width/length (aspect-correct oblique mapping,
+  isotropic 2-D noise grain, board bevel/seam/end AA); brick mortar/bevel AA
+  raised to 3× fwidth with lower mortar contrast and earlier wall band-limit;
+  crown trim replaced with a 3-band beveled molding profile (wall fascia →
+  cove bevel → inner fascia → underside flange). Rebuilt Wolf demo
+  `out/1168_wolf3d_beveled_level.mp4` (12 s, 1280x720, 24 fps, AV1/AAC) and
+  Q2 adaptive (bay0 diff **0.67**). Rheo motion review clean (no popping/
+  flicker/tearing/holes/occluding/narrow-slit/rigid-repeat); native stills
+  see beveled trim/alcoves/decals, wood-still still flags upper-wall plank
+  stretch + brick edge aliasing, brick-still still flags brick aliasing and
+  says bevel junction not clearly visible. Tests: `rheo-dzog` 372,
+  `dzog-play` 110, `rheo-dzog-render` 227, `rheo-bundle` 10; gate 30/30.
+  Remaining: material texture AA/stretch is near the VLM's low-fidelity
+  detection floor; richer profile geometry and higher-order filtering remain
+  the main open polish.
 - [x] **Standing falsifier gates (§7 19–23).** Projection parity, GI support
   containment, seed-swap/motor-blind controls, closure agreement, `rg` gate
   for style thresholds/palette roles/synth ranges/magic roles, measured-scale

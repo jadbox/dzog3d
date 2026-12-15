@@ -366,3 +366,15 @@ Implemented the first slice of the proposal in `rheo-dzog`/`dzog-gen`:
   Q2 diff 0.67. Rheo motion clean; native stills rate wood "Good" and see
   trim bands/alcoves/decals but still flag wood stretch, brick edge aliasing
   and simple trim profile.
+
+
+## Eighth slice (2026-12-15)
+
+- Role-10 wood uses physical metre UVs normalised by board width/height
+  (oblique-safe), isotropic grain, bevel/seam/end AA; brick AA 3x fwidth,
+  lower contrast; crown trim becomes a 3-band beveled cove profile.
+- Demo `out/1168_wolf3d_beveled_level.mp4`; Q2 diff 0.67. Rheo motion clean;
+  stills see beveled trim/alcoves/decals and still flag upper-wall plank
+  stretch/brick aliasing (wood) and brick aliasing/no visible bevel (brick).
+- Remaining: material filtering/stretch near VLM low-fidelity floor, richer
+  crown profile.

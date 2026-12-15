@@ -103,7 +103,7 @@ check(
     and "seed.features" in UNFOLD
     and "seed.rooms[a].neighbors.contains" in UNFOLD
     and "fwidth(bu)" in WGSL
-    and "fwidth(pu)" in WGSL,
+    and ("fwidth(u)" in WGSL or "fwidth(pu)" in WGSL),
 )
 check(
     "shader: room wall hue is the observed material record, not a fixed tint",

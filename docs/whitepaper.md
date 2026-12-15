@@ -1026,9 +1026,9 @@ quads); shared-centre progression portals with min-ceiling headers removed the
 threshold popping/flicker in the Rheo motion gate. Observed temporal-transition room adjacency is carried in `SeedRoom.neighbors`
 and gates side portals; wood/brick shader AA/grain landed. Long-sequence
 theme-run/module-distinctness parity metrics, staggered-board/2x-fwidth AA and
-recessed side-wall alcoves (non-rectangular room outlines) and crown trim
-geometry landed; close-range wood stretch/brick AA and richer molding profile
-remain open.
+recessed side-wall alcoves (non-rectangular room outlines) and beveled
+crown molding landed; physical-metre wood UVs and 3x-fwidth brick AA landed;
+close-range texture residual/richer molding remain open.
 Remaining: measured `FormSpec` micro-form scale fallback where the seed
 carries no measured form scale, further Q2 fit refinement, and the full
 observed-level-module closure. Recorded baselines remain subject to §7

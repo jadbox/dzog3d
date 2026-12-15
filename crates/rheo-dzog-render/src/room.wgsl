@@ -3610,29 +3610,27 @@ fn q2_role_reflectance(
         let base = role_luma_base(seed_rgb, 0.36);
         let wall_fade = 1.0 - smoothstep(7.0, 25.0, length(p_hit - camera.position_time.xyz));
         if (u32(form_kind + 0.5) == 1u) {
-            // Narrow boards with staggered short board-end seams and
-            // aspect-correct 2-D grain: no vertical streak stretching.
-            let pw = clamp(select(0.22, 1.0 / max(form_scale, 1.0e-4), form_scale > 0.0), 0.08, 1.4);
-            let bh = pw * 2.4;
-            let pu = wall_coord / pw;
-            let pid = floor(pu);
-            let fu = fract(pu);
-            let pv = p_hit.y / bh + 0.5 * hash21(vec2<f32>(pid, 11.0));
-            let vid = floor(pv);
-            let fv = fract(pv);
-            let fw_u = max(fwidth(pu), 1.0e-5);
-            let fw_v = max(fwidth(pv), 1.0e-5);
-            let seam = smoothstep(0.0, 0.05 + 2.0 * fw_u, min(fu, 1.0 - fu));
+            // World-to-surface UVs in physical metres, normalised by board
+            // dimensions: aspect-correct on oblique and axis-aligned walls.
+            let pw = clamp(select(0.26, 1.0 / max(form_scale, 1.0e-4), form_scale > 0.0), 0.08, 1.4);
+            let bh = pw * 2.2;
+            let u = wall_coord / pw;
+            let v = p_hit.y / bh;
+            let pid = floor(u);
+            let vid = floor(v + 0.5 * hash21(vec2<f32>(pid, 11.0)));
+            let fu = fract(u);
+            let fv = fract(v + 0.5 * hash21(vec2<f32>(pid, 11.0)));
+            let fw_u = max(fwidth(u), 1.0e-5);
+            let fw_v = max(fwidth(v), 1.0e-5);
+            let seam = smoothstep(0.0, 0.055 + 2.0 * fw_u, min(fu, 1.0 - fu));
             let end_seam = smoothstep(0.0, 0.035 + 2.0 * fw_v, min(fv, 1.0 - fv));
-            // Isotropic wood grain from 2-D value noise (no long vertical
-            // sine streaks); board face gets a subtle bevel tonal gradient.
-            let grain = value_noise2(vec2<f32>(pid * 9.0 + fu * 2.0, p_hit.y * 4.0 + pid * 3.0));
-            let fine = value_noise2(vec2<f32>(pid * 23.0, p_hit.y * 11.0 + vid));
+            let grain = value_noise2(vec2<f32>(u * 7.0, v * 5.0));
+            let fine = value_noise2(vec2<f32>(u * 19.0 + pid, v * 17.0));
             let bevel = 0.86 + 0.14 * smoothstep(0.0, 0.22, min(fu, 1.0 - fu));
             let tone = 0.72 + 0.26 * hash21(vec2<f32>(pid, vid + 3.0));
-            var c = base * tone * bevel * (0.86 + (0.18 * (grain - 0.5) + 0.08 * (fine - 0.5)) * wall_fade)
-                * mix(0.90, mix(0.56, 1.0, seam), wall_fade)
-                * mix(0.86, mix(0.68, 1.0, end_seam), wall_fade)
+            var c = base * tone * bevel * (0.86 + (0.16 * (grain - 0.5) + 0.07 * (fine - 0.5)) * wall_fade)
+                * mix(0.92, mix(0.56, 1.0, seam), wall_fade)
+                * mix(0.88, mix(0.68, 1.0, end_seam), wall_fade)
                 * (0.94 + 0.12 * (mottle - 0.5));
             radiance = c;
         } else {
@@ -3646,16 +3644,14 @@ fn q2_role_reflectance(
             let fy = fract(p_hit.y / bh);
             let ex = min(fx, 1.0 - fx);
             let ey = min(fy, 1.0 - fy);
-            // Screen-space footprint AA on mortar and brick bevels removes
-            // the pixel-level brick shimmer at oblique/distant walls.
-            let aa_u = max(fwidth(bu) * 2.0, 2.0e-3);
-            let aa_v = max(fwidth(p_hit.y / bh) * 2.0, 2.0e-3);
-            let mortar = smoothstep(0.0, 0.07 + aa_u, ex) * smoothstep(0.0, 0.10 + aa_v, ey);
-            let face = smoothstep(0.07, 0.19 + aa_u, ex) * smoothstep(0.10, 0.24 + aa_v, ey);
+            let aa_u = max(fwidth(bu) * 3.0, 4.0e-3);
+            let aa_v = max(fwidth(p_hit.y / bh) * 3.0, 4.0e-3);
+            let mortar = smoothstep(0.0, 0.075 + aa_u, ex) * smoothstep(0.0, 0.11 + aa_v, ey);
+            let face = smoothstep(0.075, 0.20 + aa_u, ex) * smoothstep(0.11, 0.25 + aa_v, ey);
             let bvar = 0.78 + 0.36 * hash21(bid);
             var c = base * mix(0.88, bvar, wall_fade)
-                * mix(0.88, mix(0.58, 1.0, mortar), wall_fade)
-                * mix(0.95, 0.95 + 0.10 * face, wall_fade)
+                * mix(0.90, mix(0.64, 1.0, mortar), wall_fade)
+                * mix(0.96, 0.96 + 0.08 * face, wall_fade)
                 * (0.97 + 0.07 * (mottle - 0.5) + 0.04 * (grain - 0.5));
             radiance = c;
         }
