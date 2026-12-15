@@ -366,12 +366,34 @@ fn observe(bundle: &str, rest: &[String]) -> Result<(), String> {
                     / record.frames.len() as f32
             };
             println!(
-                "  id {}: {} active pages, mean coverage {:.4}, occlusion {:.2}, local motor present {}",
+                "  id {}: {} active pages, mean coverage {:.4}, occlusion {:.2}, local motor present {}, support planes {} materials {} features {} motors {} bands {}",
                 attachment.id,
                 active,
                 mean_cov,
                 attachment.occlusion_order,
-                attachment.relation.local_motor.is_some()
+                attachment.relation.local_motor.is_some(),
+                attachment.support.planes.len(),
+                attachment.support.materials.len(),
+                attachment.support.features.len(),
+                attachment.support.motors.len(),
+                attachment.support.bands.len()
+            );
+        }
+        if let Some(layer) = record.layers.first() {
+            use rheo_dzog::observer::{
+                LAYER_DYNAMIC_WORLD, LAYER_HELD, LAYER_UNKNOWN, LAYER_VIEWPORT,
+                LAYER_WORLD_STATIC,
+            };
+            println!(
+                "layers: {} frames, {}x{}, first coverage world {:.3} viewport {:.3} held {:.3} dynamic {:.3} unknown {:.3}",
+                record.layers.len(),
+                layer.width,
+                layer.height,
+                layer.coverage[LAYER_WORLD_STATIC as usize],
+                layer.coverage[LAYER_VIEWPORT as usize],
+                layer.coverage[LAYER_HELD as usize],
+                layer.coverage[LAYER_DYNAMIC_WORLD as usize],
+                layer.coverage[LAYER_UNKNOWN as usize]
             );
         }
         if let Some(frame) = record.frames.first() {

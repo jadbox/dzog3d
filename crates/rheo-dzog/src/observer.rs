@@ -35,6 +35,17 @@ pub const MIN_OBSERVER_COVERAGE: f32 = 1.0e-4;
 /// are debug/selection handles; composition uses their attachment relations.
 pub const VIEWPORT_ATTACHMENT_ID: u32 = 0;
 pub const HELD_ATTACHMENT_ID: u32 = 1;
+/// Layer class codes for per-cell observer segmentation.
+pub const LAYER_WORLD_STATIC: u8 = 0;
+pub const LAYER_VIEWPORT: u8 = 1;
+pub const LAYER_HELD: u8 = 2;
+pub const LAYER_DYNAMIC_WORLD: u8 = 3;
+pub const LAYER_UNKNOWN: u8 = 4;
+pub const LAYER_CLASSES: usize = 5;
+/// Per-cell provenance codes for layer masks.
+pub const LAYER_ORIGIN_OBSERVED: u8 = 0;
+pub const LAYER_ORIGIN_INFERRED: u8 = 1;
+pub const LAYER_ORIGIN_UNKNOWN: u8 = 2;
 
 /// Explicit relation attaching a support to the observer frame. Viewport
 /// supports use `viewport_transform`; camera-local held supports use
@@ -98,6 +109,41 @@ pub struct AttachmentPage {
     pub provenance: Origin,
 }
 
+/// One per-cell layered observer mask frame (downsampled evidence grid).
+/// `class` is the argmax posterior, `confidence` is the quantized maximum
+/// posterior (0..=255), and `provenance` is the per-cell origin code.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ObserverLayerFrame {
+    pub width: usize,
+    pub height: usize,
+    pub class: Vec<u8>,
+    pub confidence: Vec<u8>,
+    pub provenance: Vec<u8>,
+    pub coverage: [f32; LAYER_CLASSES],
+}
+
+impl ObserverLayerFrame {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.width == 0 || self.height == 0 {
+            return Err("observer layer frame is empty".into());
+        }
+        let cells = self.width * self.height;
+        if self.class.len() != cells
+            || self.confidence.len() != cells
+            || self.provenance.len() != cells
+        {
+            return Err("observer layer frame arrays do not match its extent".into());
+        }
+        if self.class.iter().any(|class| *class as usize >= LAYER_CLASSES)
+            || self.provenance.iter().any(|origin| *origin > LAYER_ORIGIN_UNKNOWN)
+            || self.coverage.iter().any(|value| !value.is_finite() || !(0.0..=1.0).contains(value))
+        {
+            return Err("observer layer frame carries an invalid class/provenance/coverage".into());
+        }
+        Ok(())
+    }
+}
+
 /// Same Holon support records as world content, in an attached frame.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct AttachmentSupport {
@@ -106,6 +152,45 @@ pub struct AttachmentSupport {
     pub features: Vec<SeedFeature>,
     pub motors: Vec<SeedMotor>,
     pub bands: Vec<SeedAppearanceBand>,
+}
+
+impl AttachmentSupport {
+    pub fn validate(&self) -> Result<(), String> {
+        for plane in &self.planes {
+            if plane.normal.iter().chain(std::iter::once(&plane.offset)).any(|v| !v.is_finite())
+                || !(0.0..=1.0).contains(&plane.aperture)
+                || !(0.0..=1.0).contains(&plane.transmission)
+            {
+                return Err("attachment support plane is invalid".into());
+            }
+        }
+        for material in &self.materials {
+            material.validate()?;
+        }
+        for band in &self.bands {
+            band.validate(self.materials.len())?;
+        }
+        for feature in &self.features {
+            feature.validate(1, self.materials.len())?;
+        }
+        for motor in &self.motors {
+            if motor.translation.iter().chain(motor.rotor.iter()).any(|v| !v.is_finite())
+                || !motor.weight.is_finite()
+                || motor.weight < 0.0
+            {
+                return Err("attachment support motor is invalid".into());
+            }
+            let len = (motor.rotor[0] * motor.rotor[0]
+                + motor.rotor[1] * motor.rotor[1]
+                + motor.rotor[2] * motor.rotor[2]
+                + motor.rotor[3] * motor.rotor[3])
+                .sqrt();
+            if (len - 1.0).abs() > 1.0e-3 {
+                return Err("attachment support motor rotor is not unit".into());
+            }
+        }
+        Ok(())
+    }
 }
 
 /// One observer-attached Holomovement substructure (HUD viewport or held item).
@@ -123,6 +208,7 @@ pub struct ObserverAttachment {
 impl ObserverAttachment {
     pub fn validate(&self) -> Result<(), String> {
         self.relation.validate()?;
+        self.support.validate()?;
         if !self.occlusion_order.is_finite() {
             return Err("attachment occlusion order is not finite".into());
         }
@@ -345,6 +431,10 @@ pub struct ObserverRecord {
     /// Observer-attached Holomovement substructures (viewport HUD/held item).
     #[serde(default)]
     pub attachments: Vec<ObserverAttachment>,
+    /// Per-frame layered observer masks (argmax class + max posterior +
+    /// provenance) over the downsampled evidence grid.
+    #[serde(default)]
+    pub layers: Vec<ObserverLayerFrame>,
     pub refusal: Option<String>,
     pub provenance: Origin,
 }
@@ -371,6 +461,7 @@ pub fn build_observer_record(
             cycle_closure: None,
             intervals: Vec::new(),
             attachments: Vec::new(),
+            layers: Vec::new(),
             refusal: Some("no observer frames".into()),
             provenance: Origin::Inferred,
         });
@@ -487,6 +578,7 @@ pub fn build_observer_record(
         cycle_closure,
         intervals,
         attachments: Vec::new(),
+        layers: Vec::new(),
         refusal,
         provenance: Origin::Inferred,
     })
@@ -504,6 +596,18 @@ impl ObserverRecord {
             attachment.validate()?;
         }
         self.attachments = attachments;
+        Ok(self)
+    }
+
+    /// Attach per-frame layered masks; validates every cell array.
+    pub fn with_layers(mut self, layers: Vec<ObserverLayerFrame>) -> Result<Self, String> {
+        if !self.frames.is_empty() && layers.len() != self.frames.len() {
+            return Err("observer layers do not match frame count".into());
+        }
+        for layer in &layers {
+            layer.validate()?;
+        }
+        self.layers = layers;
         Ok(self)
     }
 }

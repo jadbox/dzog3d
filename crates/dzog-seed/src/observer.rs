@@ -7,10 +7,16 @@
 
 use std::collections::BTreeMap;
 
+use rheo_dzog::implicate::{
+    SeedAppearanceBand, SeedFeature, SeedMaterial, SeedMotor, SeedPlane,
+};
+use rheo_dzog::provenance::Origin;
 use rheo_dzog::observer::{
     AttachmentPage, AttachmentRelation, AttachmentSupport, HELD_ATTACHMENT_ID,
-    ObserverAttachment, ObserverFrameInput, ObserverMaskSummary, ObserverMotionSummary,
-    ObserverRecord, VIEWPORT_ATTACHMENT_ID, build_observer_record,
+    LAYER_HELD, LAYER_ORIGIN_INFERRED, LAYER_ORIGIN_OBSERVED, LAYER_ORIGIN_UNKNOWN,
+    LAYER_UNKNOWN, LAYER_VIEWPORT, LAYER_WORLD_STATIC,
+    ObserverAttachment, ObserverFrameInput, ObserverLayerFrame, ObserverMaskSummary,
+    ObserverMotionSummary, ObserverRecord, VIEWPORT_ATTACHMENT_ID, build_observer_record,
 };
 
 use crate::calibrate::{bundle_depth_scale, calibrate_and_apply, scale_depth_views};
@@ -25,6 +31,11 @@ pub const SCREEN_STABILITY_LUMA_STD: f32 = 8.0;
 /// Named prior: masked depth below this fraction of the observed scene median
 /// depth is a near-depth held-item candidate.
 pub const HELD_NEAR_DEPTH_RATIO: f32 = 0.55;
+/// Named prior: uniform floor score for ambiguous masked cells in the layered
+/// posterior; below competing cues they resolve to `unknown`.
+pub const LAYER_UNKNOWN_PRIOR: f32 = 0.25;
+/// Named prior: attachment material roughness when no roughness measure exists.
+pub const ATTACHMENT_ROUGHNESS_PRIOR: f32 = 0.5;
 
 /// Options for observer extraction.
 #[derive(Clone, Debug)]
@@ -133,19 +144,20 @@ pub fn observe_views(
         });
     }
     let record = build_observer_record(&inputs, capture)?;
-    let attachments = extract_attachments(
+    let (layers, attachments) = extract_layers_and_attachments(
         &grids,
         &mask_grids,
         &depth_grids,
         &depth_medians,
         step_s,
-    );
-    record.with_attachments(attachments)
+    )?;
+    record.with_layers(layers)?.with_attachments(attachments)
 }
 
 #[derive(Clone)]
 struct LumaGrid {
     values: Vec<f32>,
+    rgb: Vec<[f32; 3]>,
     width: usize,
     height: usize,
     down: f32,
@@ -244,15 +256,25 @@ fn bbox_from_mask(mask: &[bool], width: usize, height: usize) -> Option<[f32; 4]
     ])
 }
 
-fn extract_attachments(
+#[derive(Default)]
+struct LayerAccum {
+    rgb_sum: [f64; 3],
+    rgb_count: usize,
+    depth_sum: f64,
+    depth_count: usize,
+    active_frames: usize,
+    centroids: Vec<(usize, [f32; 2])>,
+}
+
+fn extract_layers_and_attachments(
     grids: &[LumaGrid],
     mask_grids: &[Vec<bool>],
     depth_grids: &[Option<Vec<f32>>],
     depth_medians: &[Option<f32>],
     step_s: f32,
-) -> Vec<ObserverAttachment> {
+) -> Result<(Vec<ObserverLayerFrame>, Vec<ObserverAttachment>), String> {
     if grids.is_empty() {
-        return Vec::new();
+        return Ok((Vec::new(), Vec::new()));
     }
     let width = grids[0].width;
     let height = grids[0].height;
@@ -260,7 +282,7 @@ fn extract_attachments(
         .iter()
         .any(|grid| grid.width != width || grid.height != height)
     {
-        return Vec::new();
+        return Err("observer: frame grids differ in size".into());
     }
     let cells = width * height;
     let frames = grids.len();
@@ -289,78 +311,367 @@ fn extract_attachments(
             std_luma[cell] = SCREEN_STABILITY_LUMA_STD;
         }
     }
+
     let mut viewport_pages = Vec::with_capacity(frames);
     let mut held_pages = Vec::with_capacity(frames);
+    let mut layers = Vec::with_capacity(frames);
+    let mut viewport_accum = LayerAccum::default();
+    let mut held_accum = LayerAccum::default();
+    let mut viewport_color_frames: Vec<Option<[f32; 3]>> = Vec::with_capacity(frames);
+    let mut held_color_frames: Vec<Option<[f32; 3]>> = Vec::with_capacity(frames);
     let mut any_viewport = false;
     let mut any_held = false;
+
     for frame in 0..frames {
+        let mut class = vec![LAYER_WORLD_STATIC; cells];
+        let mut confidence = vec![255u8; cells];
+        let mut provenance = vec![LAYER_ORIGIN_OBSERVED; cells];
+        let mut coverage_counts = [0usize; 5];
         let mut viewport = vec![false; cells];
         let mut held = vec![false; cells];
         let mut viewport_conf = vec![0.0f32; cells];
         let mut held_conf = vec![0.0f32; cells];
         let median = depth_medians[frame];
+        let mut viewport_rgb = [0.0f64; 3];
+        let mut viewport_count = 0usize;
+        let mut viewport_cx = 0.0f64;
+        let mut viewport_cy = 0.0f64;
+        let mut held_rgb = [0.0f64; 3];
+        let mut held_count = 0usize;
+        let mut held_cx = 0.0f64;
+        let mut held_cy = 0.0f64;
+        let mut held_depth_sum = 0.0f64;
+        let mut held_depth_count = 0usize;
+
         for cell in 0..cells {
             if !mask_grids[frame][cell] {
+                coverage_counts[LAYER_WORLD_STATIC as usize] += 1;
                 continue;
             }
+            let persistence =
+                (masked_frames[cell] as f32 / frames as f32).clamp(0.0, 1.0);
+            let stability = if masked_frames[cell] >= 2 {
+                (1.0 - std_luma[cell] / SCREEN_STABILITY_LUMA_STD).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let mut near = 0.0f32;
+            let mut depth_value = None;
             if let (Some(depth_grid), Some(median)) = (&depth_grids[frame], median) {
                 let value = depth_grid[cell];
-                let threshold = median * HELD_NEAR_DEPTH_RATIO;
-                if value > 0.05 && value < threshold {
-                    held[cell] = true;
-                    held_conf[cell] = (1.0 - value / threshold.max(1.0e-6)).clamp(0.0, 1.0);
-                    continue;
+                if value > 0.05 {
+                    depth_value = Some(value);
+                    let threshold = median * HELD_NEAR_DEPTH_RATIO;
+                    if value < threshold {
+                        near = (1.0 - value / threshold.max(1.0e-6)).clamp(0.0, 1.0);
+                    }
                 }
             }
-            if masked_frames[cell] >= 2 && std_luma[cell] <= SCREEN_STABILITY_LUMA_STD {
-                viewport[cell] = true;
-                viewport_conf[cell] = (1.0 - std_luma[cell] / SCREEN_STABILITY_LUMA_STD).clamp(0.0, 1.0);
+            let viewport_score = stability * (1.0 - near) * (0.6 + 0.4 * persistence);
+            let held_score = near * (0.6 + 0.4 * persistence);
+            let dynamic_score =
+                ((1.0 - stability) * (1.0 - near) * (0.5 + 0.5 * persistence)).clamp(0.0, 1.0);
+            let unknown_score = LAYER_UNKNOWN_PRIOR;
+            let scores = [0.0f32, viewport_score, held_score, dynamic_score, unknown_score];
+            let total: f32 = scores.iter().sum();
+            let mut best = LAYER_UNKNOWN as usize;
+            let mut best_score = -1.0f32;
+            for index in 1..5 {
+                if scores[index] > best_score {
+                    best_score = scores[index];
+                    best = index;
+                }
+            }
+            let posterior = if total > 0.0 {
+                (best_score / total).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            class[cell] = best as u8;
+            confidence[cell] = (posterior * 255.0).round().clamp(0.0, 255.0) as u8;
+            provenance[cell] = if best as u8 == LAYER_UNKNOWN {
+                LAYER_ORIGIN_UNKNOWN
+            } else {
+                LAYER_ORIGIN_INFERRED
+            };
+            coverage_counts[best] += 1;
+            let ox = (cell % width) as f64 + 0.5;
+            let oy = (cell / width) as f64 + 0.5;
+            match best as u8 {
+                LAYER_VIEWPORT => {
+                    viewport[cell] = true;
+                    viewport_conf[cell] = posterior;
+                    for channel in 0..3 {
+                        viewport_rgb[channel] += grids[frame].rgb[cell][channel] as f64;
+                    }
+                    viewport_cx += ox;
+                    viewport_cy += oy;
+                    viewport_count += 1;
+                }
+                LAYER_HELD => {
+                    held[cell] = true;
+                    held_conf[cell] = posterior;
+                    for channel in 0..3 {
+                        held_rgb[channel] += grids[frame].rgb[cell][channel] as f64;
+                    }
+                    held_cx += ox;
+                    held_cy += oy;
+                    held_count += 1;
+                    if let Some(value) = depth_value {
+                        held_depth_sum += value as f64;
+                        held_depth_count += 1;
+                    }
+                }
+                _ => {}
             }
         }
+
+        let mut coverage = [0.0f32; 5];
+        for index in 0..5 {
+            coverage[index] = coverage_counts[index] as f32 / cells as f32;
+        }
+        layers.push(ObserverLayerFrame {
+            width,
+            height,
+            class,
+            confidence,
+            provenance,
+            coverage,
+        });
+
         let (vp_cov, vp_conf) = layer_stats(&viewport, &viewport_conf, cells as f32);
         let (hd_cov, hd_conf) = layer_stats(&held, &held_conf, cells as f32);
         any_viewport |= vp_cov > 0.0;
         any_held |= hd_cov > 0.0;
         let time_s = frame as f32 * step_s;
+        let viewport_bbox = bbox_from_mask(&viewport, width, height);
+        let held_bbox = bbox_from_mask(&held, width, height);
         viewport_pages.push(AttachmentPage {
             time_s,
             coverage: vp_cov,
             alpha: None,
-            bbox: bbox_from_mask(&viewport, width, height),
+            bbox: viewport_bbox,
             confidence: vp_conf,
-            provenance: rheo_dzog::provenance::Origin::Inferred,
+            provenance: Origin::Inferred,
         });
         held_pages.push(AttachmentPage {
             time_s,
             coverage: hd_cov,
             alpha: None,
-            bbox: bbox_from_mask(&held, width, height),
+            bbox: held_bbox,
             confidence: hd_conf,
-            provenance: rheo_dzog::provenance::Origin::Inferred,
+            provenance: Origin::Inferred,
         });
+
+        if viewport_count > 0 {
+            let inv = 1.0 / viewport_count as f64;
+            let mean_color = [
+                (viewport_rgb[0] * inv) as f32,
+                (viewport_rgb[1] * inv) as f32,
+                (viewport_rgb[2] * inv) as f32,
+            ];
+            for channel in 0..3 {
+                viewport_accum.rgb_sum[channel] += viewport_rgb[channel];
+            }
+            viewport_accum.rgb_count += viewport_count;
+            viewport_accum.active_frames += 1;
+            viewport_color_frames.push(Some(mean_color));
+            viewport_accum.centroids.push((
+                frame,
+                [
+                    (viewport_cx * inv / width as f64) as f32,
+                    (viewport_cy * inv / height as f64) as f32,
+                ],
+            ));
+        } else {
+            viewport_color_frames.push(None);
+        }
+        if held_count > 0 {
+            let inv = 1.0 / held_count as f64;
+            let mean_color = [
+                (held_rgb[0] * inv) as f32,
+                (held_rgb[1] * inv) as f32,
+                (held_rgb[2] * inv) as f32,
+            ];
+            for channel in 0..3 {
+                held_accum.rgb_sum[channel] += held_rgb[channel];
+            }
+            held_accum.rgb_count += held_count;
+            held_accum.active_frames += 1;
+            held_accum.depth_sum += held_depth_sum;
+            held_accum.depth_count += held_depth_count;
+            held_color_frames.push(Some(mean_color));
+            held_accum.centroids.push((
+                frame,
+                [
+                    (held_cx * inv / width as f64) as f32,
+                    (held_cy * inv / height as f64) as f32,
+                ],
+            ));
+        } else {
+            held_color_frames.push(None);
+        }
     }
+
     let mut attachments = Vec::new();
     if any_viewport {
+        let mean_cov = viewport_pages
+            .iter()
+            .map(|page| page.coverage)
+            .sum::<f32>()
+            / frames as f32;
+        let support = build_support(
+            &viewport_pages,
+            &viewport_color_frames,
+            &viewport_accum,
+            mean_cov,
+            false,
+        )?;
         attachments.push(ObserverAttachment {
             id: VIEWPORT_ATTACHMENT_ID,
             relation: AttachmentRelation::fixed_viewport(),
-            support: AttachmentSupport::default(),
+            support,
             pages: viewport_pages,
             occlusion_order: 0.0,
-            provenance: rheo_dzog::provenance::Origin::Inferred,
+            provenance: Origin::Inferred,
         });
     }
     if any_held {
+        let mean_cov = held_pages
+            .iter()
+            .map(|page| page.coverage)
+            .sum::<f32>()
+            / frames as f32;
+        let support = build_support(
+            &held_pages,
+            &held_color_frames,
+            &held_accum,
+            mean_cov,
+            true,
+        )?;
         attachments.push(ObserverAttachment {
             id: HELD_ATTACHMENT_ID,
             relation: AttachmentRelation::camera_local(rheo_dzog::Pga3::identity()),
-            support: AttachmentSupport::default(),
+            support,
             pages: held_pages,
             occlusion_order: 1.0,
-            provenance: rheo_dzog::provenance::Origin::Inferred,
+            provenance: Origin::Inferred,
         });
     }
-    attachments
+    Ok((layers, attachments))
+}
+
+fn build_support(
+    pages: &[AttachmentPage],
+    color_frames: &[Option<[f32; 3]>],
+    accum: &LayerAccum,
+    mean_coverage: f32,
+    held: bool,
+) -> Result<AttachmentSupport, String> {
+    if accum.rgb_count == 0 {
+        return Ok(AttachmentSupport::default());
+    }
+    let inv = 1.0 / accum.rgb_count as f64;
+    let albedo = [
+        (accum.rgb_sum[0] * inv).clamp(0.0, 1.0) as f32,
+        (accum.rgb_sum[1] * inv).clamp(0.0, 1.0) as f32,
+        (accum.rgb_sum[2] * inv).clamp(0.0, 1.0) as f32,
+    ];
+    let material = SeedMaterial {
+        albedo,
+        roughness: ATTACHMENT_ROUGHNESS_PRIOR,
+        form: 0,
+        weight: mean_coverage.max(1.0e-6),
+    };
+    let colors: Vec<[f32; 3]> = color_frames.iter().flatten().copied().collect();
+    let mut coefficient = [0.0f32; 3];
+    if colors.len() >= 2 {
+        for channel in 0..3 {
+            let mean = colors.iter().map(|c| c[channel] as f64).sum::<f64>() / colors.len() as f64;
+            let variance = colors
+                .iter()
+                .map(|c| {
+                    let d = c[channel] as f64 - mean;
+                    d * d
+                })
+                .sum::<f64>()
+                / colors.len() as f64;
+            coefficient[channel] = variance.max(0.0).sqrt() as f32;
+        }
+    }
+    let band = SeedAppearanceBand {
+        material: 0,
+        frequency: [0.0; 3],
+        phase: [0.0; 3],
+        coefficient,
+    };
+    let mean_depth = if accum.depth_count > 0 {
+        (accum.depth_sum / accum.depth_count as f64) as f32
+    } else {
+        1.0
+    };
+    let plane_offset = if held { -mean_depth } else { -1.0 };
+    let plane = SeedPlane::new(
+        [0.0, 0.0, 1.0],
+        plane_offset,
+        mean_coverage.clamp(0.0, 1.0),
+        0.0,
+    )?;
+
+    let bboxes: Vec<[f32; 4]> = pages.iter().filter_map(|page| page.bbox).collect();
+    let feature = if bboxes.is_empty() {
+        None
+    } else {
+        let inv_b = 1.0 / bboxes.len() as f32;
+        let x0 = bboxes.iter().map(|b| b[0]).sum::<f32>() * inv_b;
+        let y0 = bboxes.iter().map(|b| b[1]).sum::<f32>() * inv_b;
+        let x1 = bboxes.iter().map(|b| b[2]).sum::<f32>() * inv_b;
+        let y1 = bboxes.iter().map(|b| b[3]).sum::<f32>() * inv_b;
+        let center_x = 0.5 * (x0 + x1);
+        let center_y = 0.5 * (y0 + y1);
+        Some(SeedFeature {
+            room: 0,
+            support: 1,
+            material: 0,
+            anchor: [center_x - 0.5, (1.0 - center_y).clamp(0.0, 1.0)],
+            half_extent: [
+                ((x1 - x0) * 0.5).max(0.0),
+                ((y1 - y0) * 0.5).max(0.0),
+            ],
+            emission: 0.0,
+            weight: mean_coverage.max(1.0e-6),
+        })
+    };
+
+    let mut motors = Vec::new();
+    if accum.centroids.len() >= 2 {
+        let mut dx = 0.0f64;
+        let mut dy = 0.0f64;
+        let mut count = 0usize;
+        for pair in accum.centroids.windows(2) {
+            let dt = (pair[1].0.saturating_sub(pair[0].0)).max(1) as f64;
+            dx += (pair[1].1[0] - pair[0].1[0]) as f64 / dt;
+            dy += (pair[1].1[1] - pair[0].1[1]) as f64 / dt;
+            count += 1;
+        }
+        if count > 0 {
+            let translation = [(dx / count as f64) as f32, (dy / count as f64) as f32, 0.0];
+            motors.push(SeedMotor::new(
+                translation,
+                [0.0, 0.0, 0.0, 1.0],
+                accum.active_frames as f32,
+                0,
+            )?);
+        }
+    }
+
+    Ok(AttachmentSupport {
+        planes: vec![plane],
+        materials: vec![material],
+        features: feature.into_iter().collect(),
+        motors,
+        bands: vec![band],
+    })
 }
 
 fn layer_stats(mask: &[bool], confidence: &[f32], cells: f32) -> (f32, f32) {
@@ -388,6 +699,7 @@ fn luma_grid(rgb: &[[u8; 3]], width: usize, height: usize, max_dim: usize) -> Re
     let out_width = width.div_ceil(down);
     let out_height = height.div_ceil(down);
     let mut values = Vec::with_capacity(out_width * out_height);
+    let mut rgb_out = Vec::with_capacity(out_width * out_height);
     for oy in 0..out_height {
         for ox in 0..out_width {
             let x0 = ox * down;
@@ -395,19 +707,32 @@ fn luma_grid(rgb: &[[u8; 3]], width: usize, height: usize, max_dim: usize) -> Re
             let x1 = (x0 + down).min(width);
             let y1 = (y0 + down).min(height);
             let mut sum = 0.0f32;
+            let mut rsum = 0.0f32;
+            let mut gsum = 0.0f32;
+            let mut bsum = 0.0f32;
             let mut count = 0usize;
             for y in y0..y1 {
                 for x in x0..x1 {
                     let p = rgb[y * width + x];
                     sum += 0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32;
+                    rsum += p[0] as f32;
+                    gsum += p[1] as f32;
+                    bsum += p[2] as f32;
                     count += 1;
                 }
             }
             values.push(if count == 0 { 0.0 } else { sum / count as f32 });
+            rgb_out.push(if count == 0 {
+                [0.0; 3]
+            } else {
+                let inv = 1.0 / (count as f32 * 255.0);
+                [rsum * inv, gsum * inv, bsum * inv]
+            });
         }
     }
     Ok(LumaGrid {
         values,
+        rgb: rgb_out,
         width: out_width,
         height: out_height,
         down: down as f32,
@@ -610,6 +935,13 @@ mod tests {
         assert!(viewport.relation.local_motor.is_none());
         assert!(viewport.pages.iter().any(|page| page.coverage > 0.0));
         assert!(viewport.relation.viewport_transform[0] == 1.0);
+        assert_eq!(record.layers.len(), 2);
+        assert_eq!(viewport.support.planes.len(), 1);
+        assert_eq!(viewport.support.materials.len(), 1);
+        assert_eq!(viewport.support.bands.len(), 1);
+        assert_eq!(viewport.support.features.len(), 1);
+        assert_eq!(viewport.support.motors.len(), 1);
+        viewport.validate().unwrap();
         let again = observe_views(&views, &depths, &options).unwrap();
         assert_eq!(record, again);
     }
@@ -670,6 +1002,172 @@ mod tests {
         assert!(held.relation.local_motor.is_some());
         assert!(held.pages.iter().any(|page| page.coverage > 0.0));
         assert!(held.pages.iter().any(|page| page.bbox.is_some()));
+        assert!(held.support.planes.len() == 1);
+        assert!(held.support.materials.len() == 1);
+        assert!(held.support.motors.len() == 1);
+        assert_eq!(record.layers.len(), 2);
+        held.validate().unwrap();
+    }
+
+    fn test_options() -> ObserverOptions {
+        ObserverOptions {
+            capture: CaptureAssessOptions {
+                max_points: 400,
+                calibrate: false,
+                ..CaptureAssessOptions::default()
+            },
+            fps: 10.0,
+        }
+    }
+
+    fn toggle_fixture(
+        hud: bool,
+        weapon: bool,
+        near_weapon: bool,
+    ) -> (Vec<ObservedView>, BTreeMap<String, DepthView>) {
+        let width = 48u32;
+        let height = 32u32;
+        let mut views = Vec::new();
+        let mut depth_view = depth();
+        for (index, name) in ["a", "b"].into_iter().enumerate() {
+            let shift = index * 2;
+            let mut rgb = Vec::with_capacity((width * height) as usize);
+            let mut alpha = vec![255u8; (width * height) as usize];
+            for y in 0..height as usize {
+                for x in 0..width as usize {
+                    let v = ((x + y + shift) * 4 % 256) as u8;
+                    let in_hud = hud && y >= 30;
+                    let in_weapon = weapon && (20..28).contains(&x) && (16..30).contains(&y);
+                    if in_hud {
+                        alpha[y * width as usize + x] = 0;
+                        rgb.push([240, 240, 240]);
+                    } else if in_weapon {
+                        alpha[y * width as usize + x] = 0;
+                        rgb.push([v, 40, 200 - v / 2]);
+                        if near_weapon {
+                            depth_view.depth[y * 48 + x] = 0.4;
+                        }
+                    } else {
+                        rgb.push([v, (v / 2).wrapping_add(30), 200 - v / 2]);
+                    }
+                }
+            }
+            views.push(ObservedView {
+                name: name.into(),
+                position: [index as f32 * 0.3, 1.6, 0.0],
+                yaw: 0.0,
+                pitch: 0.0,
+                fov_deg: 70.0,
+                roll: 0.0,
+                width,
+                height,
+                rgb,
+                alpha,
+            });
+        }
+        let mut depths = BTreeMap::new();
+        depths.insert("a".into(), depth_view.clone());
+        depths.insert("b".into(), depth_view);
+        (views, depths)
+    }
+
+    #[test]
+    fn hud_toggle_counterfactual_isolates_viewport_support() {
+        let options = test_options();
+        let (on_views, on_depths) = toggle_fixture(true, false, false);
+        let (off_views, off_depths) = toggle_fixture(false, false, false);
+        let on = observe_views(&on_views, &on_depths, &options).unwrap();
+        let off = observe_views(&off_views, &off_depths, &options).unwrap();
+        assert!(on
+            .attachments
+            .iter()
+            .any(|attachment| attachment.id == VIEWPORT_ATTACHMENT_ID));
+        assert!(!off
+            .attachments
+            .iter()
+            .any(|attachment| attachment.id == VIEWPORT_ATTACHMENT_ID));
+        assert!(on.layers[0].coverage[LAYER_VIEWPORT as usize] > 0.0);
+        assert_eq!(off.layers[0].coverage[LAYER_VIEWPORT as usize], 0.0);
+        assert!((off.layers[0].coverage[LAYER_WORLD_STATIC as usize] - 1.0).abs() < 1.0e-6);
+        assert!(on.layers[0].coverage[LAYER_WORLD_STATIC as usize] < 1.0);
+        assert_eq!(on.layers.len(), off.layers.len());
+    }
+
+    #[test]
+    fn weapon_counterfactual_isolates_held_support() {
+        let options = test_options();
+        let (near_views, near_depths) = toggle_fixture(false, true, true);
+        let (far_views, far_depths) = toggle_fixture(false, true, false);
+        let near = observe_views(&near_views, &near_depths, &options).unwrap();
+        let far = observe_views(&far_views, &far_depths, &options).unwrap();
+        assert!(near
+            .attachments
+            .iter()
+            .any(|attachment| attachment.id == HELD_ATTACHMENT_ID));
+        assert!(!far
+            .attachments
+            .iter()
+            .any(|attachment| attachment.id == HELD_ATTACHMENT_ID));
+        assert!(near.layers[0].coverage[LAYER_HELD as usize] > 0.0);
+        assert_eq!(far.layers[0].coverage[LAYER_HELD as usize], 0.0);
+        assert!(
+            (near.layers[0].coverage[LAYER_WORLD_STATIC as usize]
+                - far.layers[0].coverage[LAYER_WORLD_STATIC as usize])
+                .abs()
+                < 1.0e-6
+        );
+    }
+
+    #[test]
+    fn layered_masks_and_support_have_provenance_and_no_world_leakage() {
+        let options = test_options();
+        let (views, depths) = toggle_fixture(true, true, true);
+        let record = observe_views(&views, &depths, &options).unwrap();
+        assert_eq!(record.layers.len(), views.len());
+        for (frame_index, layer) in record.layers.iter().enumerate() {
+            layer.validate().unwrap();
+            let sum: f32 = layer.coverage.iter().sum();
+            assert!((sum - 1.0).abs() < 1.0e-5);
+            let view = &views[frame_index];
+            let width = view.width as usize;
+            let height = view.height as usize;
+            assert_eq!(layer.width, width);
+            assert_eq!(layer.height, height);
+            for y in 0..height {
+                for x in 0..width {
+                    let cell = y * width + x;
+                    let masked = view.alpha[cell] < 128;
+                    if masked {
+                        assert_ne!(layer.class[cell], LAYER_WORLD_STATIC);
+                        if layer.class[cell] == LAYER_UNKNOWN {
+                            assert_eq!(layer.provenance[cell], LAYER_ORIGIN_UNKNOWN);
+                        } else {
+                            assert_eq!(layer.provenance[cell], LAYER_ORIGIN_INFERRED);
+                        }
+                    } else {
+                        assert_eq!(layer.class[cell], LAYER_WORLD_STATIC);
+                        assert_eq!(layer.provenance[cell], LAYER_ORIGIN_OBSERVED);
+                    }
+                }
+            }
+        }
+        for attachment in &record.attachments {
+            attachment.validate().unwrap();
+            assert!(!attachment.support.planes.is_empty());
+            assert!(!attachment.support.materials.is_empty());
+            assert!(!attachment.support.bands.is_empty());
+            assert!(!attachment.support.features.is_empty());
+            assert!(!attachment.support.motors.is_empty());
+            let class_code = if attachment.id == VIEWPORT_ATTACHMENT_ID {
+                LAYER_VIEWPORT
+            } else {
+                LAYER_HELD
+            };
+            for (frame_index, page) in attachment.pages.iter().enumerate() {
+                let expected = record.layers[frame_index].coverage[class_code as usize];
+                assert!((page.coverage - expected).abs() < 1.0e-5);
+            }
+        }
     }
 
     #[test]

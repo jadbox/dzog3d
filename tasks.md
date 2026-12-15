@@ -237,7 +237,7 @@ whole scene's biome/order, not a single-frame palette heuristic.
   events, and long-range temporal/structural recurrences. No single-frame
   palette/room heuristic may feed the world seed. Gate: channel ablations
   change the biome seed; frame-shuffle control breaks the seed.
-- [ ] **C2b — Observer-attached Holomovement substructures: HUD and held viewmodel (P2).**
+- [x] **C2b — Observer-attached Holomovement substructures: core layered/support slice (landed 2026-12-15).**
   Represent HUD and first-person viewmodel with the same Holon components as
   the world, but as separate observer-attached supports, never baked into the
   world seed:
@@ -290,31 +290,48 @@ whole scene's biome/order, not a single-frame palette heuristic.
     cross-frame consistency holds (HUD viewport-attached under camera motion;
     viewmodel camera-attached with its own residual motion). Ablate current
     stability/near-depth rules vs single-model residual vs full hybrid.
-  **First slice landed (2026-12-15, incomplete — C2b remains open):**
-  `rheo-dzog::observer` now carries `AttachmentRelation` (3x3 viewport
-  transform or optional camera-local PGA motor with `compose_local`),
-  `AttachmentPage`, `AttachmentSupport` (same `SeedPlane`/`SeedMaterial`/
-  `SeedFeature`/`SeedMotor`/`SeedAppearanceBand` record types as world seeds),
-  and validated/sorted `ObserverRecord.attachments`. `dzog-seed::observer`
-  extracts a viewport attachment (screen-stable masked luma cells within
-  8.0 std prior, viewport transform, occlusion 0) and a held attachment
-  (masked depth below 0.55 x observed scene median, camera-local motor
-  presence, occlusion 1), each with per-frame coverage/bbox/confidence/provenance;
-  CLI prints attachments. 6 core + 3 adapter tests pass. Q2 base: 2
-  attachments — id 0 30 active pages mean coverage 0.0184; id 1 33 active
-  pages mean coverage 0.0473. Wolf base: 2 attachments — both 16 active pages,
-  mean coverage 0.0675 / 0.0745. This is still a two-cue summary slice:
-  support p-sets/materials/motors/bands and observed pages are empty records,
-  no multi-cue posterior or frame-to-frame support masks yet, occlusion is
-  conservative layer order, and counterfactual/leakage gates remain open.
-  **Rheo re-review of current demo (2026-12-15, foundation checkpoint):**
-  still `/mnt/storage/opencode/current_demo_foundation_still.png` (1280x720):
-  coherent blue/teal corridor, no geometry/lighting artifact, far-left
-  wood/brick low-resolution, crown molding not visible in this frame; 3.83 s
-  clip `/mnt/storage/opencode/current_demo_foundation_4s.mp4`: no popping,
+  **Core slice landed (2026-12-15):** `rheo-dzog::observer` carries
+  `AttachmentRelation` (3x3 viewport transform or optional camera-local PGA
+  motor + `compose_local`), `AttachmentPage`, `AttachmentSupport` (world seed
+  `SeedPlane`/`SeedMaterial`/`SeedFeature`/`SeedMotor`/`SeedAppearanceBand`
+  records), validated/sorted `ObserverRecord.attachments`, and
+  `ObserverLayerFrame` per-cell masks (`class`, quantized max-posterior
+  `confidence`, per-cell `provenance`, class `coverage`) on the downsampled
+  evidence grid. The adapter computes a normalized layered posterior over
+  `world-static`, `viewport`, `held`, `dynamic-world` and `unknown` from mask
+  membership, screen temporal-luma stability, screen persistence and
+  near-depth evidence; extracts viewport/held supports with per-frame
+  coverage/bbox/confidence/provenance; and populates support plane, material
+  albedo/roughness prior, feature anchor/extent, observed centroid-motor, and
+  temporal color-std harmonic band. 6 core + 6 adapter tests pass, including
+  HUD-on/off and near-depth viewmodel counterfactuals and layer-to-support
+  leakage/provenance/support gates. Q2 base: 1 attachment (id 0 viewport, 30
+  active pages, mean coverage 0.0081; no held support), layers 36 frames
+  160x90, first-frame coverage world 0.914 / viewport 0.000 / held 0.000 /
+  dynamic 0.086 / unknown 0.000. Wolf base: 2 attachments (id 0 viewport 16
+  pages mean 0.0484; id 1 held 10 pages mean 0.0189), first-frame coverage
+  world 0.693 / viewport 0.051 / held 0.000 / dynamic 0.256 / unknown 0.000;
+  each attachment carries planes 1, materials 1, features 1, motors 1, bands 1.
+  **Still open in C2b2:** bidirectional flow/hypothesis-bank multi-model
+  segmentation, text/shape/matte alpha refinement, full occlusion ordering,
+  observed-page crop/atlas carriers, 3D camera-local held geometry and
+  calibration of the named cues against counterfactual series.
+  **Rheo re-review (2026-12-15, after layered C2b):** still
+  `/mnt/storage/opencode/current_demo_foundation_still.png` (1280x720):
+  coherent blue/teal corridor, crown molding not visible in this frame, flags
+  flat lighting/lack of shadows under the central block/pillar; 3.83 s clip
+  `/mnt/storage/opencode/current_demo_foundation_4s.mp4`: clean — no popping,
   flicker, tearing, holes, occlusion errors or camera artifacts. Rendering is
   unchanged from `out/1173_wolf3d_masked_trim.mp4`; foundation work is observer/
   capture only.
+- [ ] **C2b2 — Full multi-model/flow/matte/observed-page layer inference.**
+  Add bidirectional optical flow + feature tracks and a hypothesis bank
+  (viewport identity/affine, camera-local held motion, world homography/affine/
+  epipolar/depth-aware), MLESAC/multi-model (J-Linkage/T-Linkage) plus temporal
+  linking and occlusion ordering; screen-space shape/text and alpha/matte
+  cues with refinement only in boundary bands; observed page crop/atlas
+  references; measured 3D camera-local held support; calibrate named cues
+  against counterfactual/held-out series and leak checks.
 - [ ] **C3 — `SeedBiome` / `HolomovementSeed` (P2).**
   Extend `crates/rheo-dzog/src/implicate.rs` with a compact biome record and
   a new seed codec version that decodes legacy `SEED2` bundles unchanged:
