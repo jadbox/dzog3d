@@ -16427,6 +16427,18 @@ mod tests {
     }
 
     #[test]
+    fn holon_inferred_ceiling_and_wall_uv_frames_are_distinct() {
+        // Floor/ceiling share |n.y| only as a plane test; conflating them put
+        // floor grout on ceilings and made tile 2 unreachable. Wall UVs use the
+        // horizontal tangent so diagonal walls keep world-scale texture.
+        let shader = include_str!("room.wgsl");
+        assert!(shader.contains("let is_floor = n.y > 0.65;"));
+        assert!(shader.contains("let is_ceiling = n.y < -0.65;"));
+        assert!(shader.contains("let wall_coord = dot(p_hit, wall_tangent);"));
+        assert!(shader.contains("vec2<f32>(wall_coord, p_hit.y)"));
+    }
+
+    #[test]
     fn field_chart_gpu_layout_matches_cpu() {
         let module = naga::front::wgsl::parse_str(include_str!("room.wgsl")).expect("wgsl");
         let mut found = false;

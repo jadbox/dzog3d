@@ -3438,7 +3438,14 @@ fn trace_holon_complex(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
                 let gz = holon_fbm3((p_hit + vec3<f32>(0.0, 0.0, eps)) * 11.0) - micro_n;
                 let bump = vec3<f32>(gx, gy, gz);
 
-                let is_floor = abs(n.y) > 0.65;
+                let is_floor = n.y > 0.65;
+                let is_ceiling = n.y < -0.65;
+                // Horizontal tangent of a vertical boundary: constant world
+                // scale along the wall, so diagonal walls do not shear UVs.
+                let wall_tangent_raw = vec3<f32>(n.z, 0.0, -n.x);
+                let wall_tangent =
+                    wall_tangent_raw / max(length(wall_tangent_raw), 1.0e-4);
+                let wall_coord = dot(p_hit, wall_tangent);
                 // Mean-preserving micro-form modulation (~1.0 average so
                 // inferred surfaces match the observed seed's brightness).
                 var tex_mod = 0.92 + 0.22 * (macro_n - 0.5) + 0.14 * (micro_n - 0.5);
@@ -3462,19 +3469,27 @@ fn trace_holon_complex(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
                     let bev_z = (smoothstep(0.04, 0.01, tv) - smoothstep(0.04, 0.01, 1.0 - tv)) * 0.25;
                     n_bump = normalize(n_bump + vec3<f32>(bev_x, 0.0, bev_z));
                     rough = clamp(seed_rough - 0.12 * macro_n, 0.35, 0.92);
+                } else if (is_ceiling) {
+                    // Ceiling stone: isotropic grain, no floor grout/bevel and
+                    // no vertical wall ribs (the two were previously conflated
+                    // with the floor and ceiling paths respectively).
+                    let ceiling_mottle = holon_fbm3(p_hit * 9.0);
+                    let ceiling_grain = holon_fbm3(p_hit * 31.0);
+                    tex_mod = tex_mod
+                        * (0.84 + 0.24 * ceiling_mottle)
+                        * (0.90 + 0.18 * ceiling_grain);
+                    rough = clamp(seed_rough + 0.06, 0.35, 0.95);
                 } else {
                     // Vertical ribbed stone wall panels (real architecture,
                     // not horizontal siding): ribs follow the wall tangent,
                     // with a subtle stacked-panel seam.
-                    let wall_coord = select(p_hit.x, p_hit.z, abs(n.x) > abs(n.z));
                     let rib_phase = fract(wall_coord * 2.4);
                     let rib_groove = smoothstep(0.10, 0.26, min(rib_phase, 1.0 - rib_phase));
                     let panel_v = fract(p_hit.y * 0.78);
                     let seam = smoothstep(0.012, 0.035, min(panel_v, 1.0 - panel_v));
                     tex_mod = tex_mod * mix(0.70, 1.06, rib_groove) * mix(0.82, 1.04, seam);
-                    let tangent = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), n) + vec3<f32>(1.0e-4, 0.0, 0.0));
                     let rib_tilt = (rib_phase - 0.5) * 0.30;
-                    n_bump = normalize(n_bump + tangent * rib_tilt);
+                    n_bump = normalize(n_bump + wall_tangent * rib_tilt);
                     // Fine weathered stone grain and a second micro-flute give
                     // the wall tactile relief at close range.
                     let stone_grain = holon_fbm3(p_hit * 37.0);
@@ -3489,18 +3504,17 @@ fn trace_holon_complex(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
                     var tile_idx = 1.0;
                     if (is_floor) {
                         tile_idx = 0.0;
-                    } else if (n.y < -0.65) {
+                    } else if (is_ceiling) {
                         tile_idx = 2.0;
                     } else if (mat_lum > camera.field_tex.w) {
                         tile_idx = 4.0;
                     } else if (mat_lum > camera.field_tex.z) {
                         tile_idx = 3.0;
                     }
-                    let wall_coord = select(p_hit.x, p_hit.z, abs(n.x) > abs(n.z));
                     let uv = select(
                         vec2<f32>(wall_coord, p_hit.y),
                         p_hit.xz,
-                        is_floor || abs(n.y) > 0.65,
+                        is_floor || is_ceiling,
                     );
                     let tiled = fract(uv * 1.8);
                     let atlas_uv = (vec2<f32>(tile_idx, 0.0)
