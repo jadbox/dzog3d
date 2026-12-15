@@ -129,6 +129,19 @@ materials and light as one Holon essence (not baked decals).
   void band); deep still refreshed. Remaining Rheo bay-2 defects: dark
   horizontal band still contrasty vs sky, floor grid perception at 640,
   panel repetition, compressed proportion.
+  **Facade detail pass (2026-12-15):** Bay-2 primary fixes: stone dentil
+  frieze over louver bank (broken relief on dark band); per-panel louver
+  spacing variation (center 0.166 m vs sides 0.204 m), deterministic sparse
+  weather gaps, stronger row/panel/patina color variation; height-graded
+  courtyard sky visibility (0.62 base -> 0.96 top); sky-bounce fill from
+  courtyard floor/walls (0.55); above-ceiling AO cover fix already landed;
+  softer grout contrast (0.75) + wider AA. Start regression 1280x720 ssaa2:
+  mean `[62.1,46.7,33.0]`, masked-world MAE **34.66**; bay-2 mean
+  `[55.6,47.6,41.8]`; refreshed 06/07/08 stills. Rheo bay-2 single-image
+  review: dentil frieze now reads as stone facade/dark block wall (no pure
+  void band), louver stacks visible; remaining: floor-grid perception,
+  floor-wall contact shadow subtle in center, panel depth/repetition and
+  compressed proportion.
 - [ ] Re-render and Rheo-review start, free-look, boundary, >200 m clips;
   pass G1/G2/G3; then G4 720p AV1/AAC showcase.
   **Progress (2026-12-15):** physical start re-rendered + Rheo reviewed

@@ -2446,13 +2446,26 @@ pub fn planar_architecture_triangles(
                     n_v, 5, mat_stone, 0.0,
                 );
                 let vbeam = court_v + court_dir * 0.012;
-                // Pale dressed-stone frieze over the louver bank; a dark beam
-                // here read as a void band between the facade and the sky.
+                // Dressed-stone frieze with a dentil rhythm over the louver
+                // bank; broken relief reads as architecture, not a void band.
                 add_quad(
                     [wp(ul, vbeam, beam_top), wp(ur, vbeam, beam_top),
                      wp(ur, vbeam, y_facade_top), wp(ul, vbeam, y_facade_top)],
-                    n_v, 5, mat_stone, 0.0,
+                    n_v, 6, mat_beam, 0.0,
                 );
+                let dent_span = (ur - ul).max(0.5);
+                let dent_n = (dent_span / 0.34).floor().max(2.0) as i32;
+                let dent_step = dent_span / dent_n as f32;
+                let vdent = court_v + court_dir * 0.062;
+                for d in 0..dent_n {
+                    let d0 = ul + d as f32 * dent_step + dent_step * 0.18;
+                    let d1 = d0 + dent_step * 0.64;
+                    add_quad(
+                        [wp(d0, vdent, beam_top + 0.025), wp(d1, vdent, beam_top + 0.025),
+                         wp(d1, vdent, y_facade_top - 0.025), wp(d0, vdent, y_facade_top - 0.025)],
+                        n_v, 5, mat_stone, 0.0,
+                    );
+                }
                 let vp = court_v + court_dir * 0.016;
                 let panel_top = beam_top;
                 for (center, is_center) in [(-panel_off, false), (0.0, true), (panel_off, false)] {
@@ -2472,7 +2485,7 @@ pub fn planar_architecture_triangles(
                              wp(pc + panel_half, vback, panel_top), wp(pc - panel_half, vback, panel_top)],
                             n_v, 7, mat_wall_dark, 0.0,
                         );
-                        let spacing = 0.19f32;
+                        let spacing = if is_center { 0.166f32 } else { 0.204f32 };
                         let n_slats = ((panel_top - p0) / spacing).floor().max(4.0) as i32;
                         let step = (panel_top - p0) / n_slats as f32;
                         let blade_h = step * 0.82;
@@ -2484,7 +2497,12 @@ pub fn planar_architecture_triangles(
                             [n_v[0] * 0.95 / len, 0.32 / len, n_v[2] * 0.95 / len]
                         };
                         let lip_h = 0.032f32;
+                        let panel_tag = if center < -0.1 { 3i32 } else if center > 0.1 { 7i32 } else { 11i32 };
                         for k in 0..n_slats {
+                            // Deterministic sparse weather gaps vary the banks.
+                            if (k * 13 + panel_tag * 5 + (k / 4) * 7) % 19 == 4 {
+                                continue;
+                            }
                             let y0 = p0 + k as f32 * step + step * 0.09;
                             let y1 = y0 + blade_h;
                             add_quad(
