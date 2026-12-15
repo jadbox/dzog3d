@@ -1,0 +1,255 @@
+# Why the infinite world is formulaic — and the video-adaptive level closure
+
+*Research note, 2026-12-15. Question: why does the Wolf showcase read as
+blue → teal → wood → gray repeated on a grid, while the source has complex
+rooms, furniture, lights, emblems and varied surfaces? How do we make the
+closure adapt to the full observed video without becoming a Wolf3D-only
+grammar? Q2 and other captures must use the same law.*
+
+## What the demo actually does now
+
+Measured from the current code and the `sources/wolf3d.mp4` observation pass:
+
+- **One metric frame becomes the whole plan.** `derive_seed_frame` reduces
+  `ImplicateSeed` to one `SeedFrame` (one `half_w`, one `pitch`, one floor and
+  ceiling height, one material per role). `architecture_plan` then chooses
+  one of two hand-authored parametric plans (`plan_masonry` / `plan_corridor`).
+- **Room geometry is constant.** `plan_masonry` clamps every cell to
+  `cell_u = 2*half_w` in `[2.6, 4.6] m`, `cell_v = pitch` in `[2.6, 5.2] m`,
+  one `room_h`, one `door_half = pitch*0.122`, one `door_top = room_h*0.78`,
+  one centred ceiling luminaire per cell, one flat floor and one flat ceiling.
+  Every V boundary has a centred doorway. Side doorways are a deterministic
+  hash (`hsh(ku,j,7) < 0.34`). The only variation is material assignment.
+- **The level period is a diagonal modulo cycle.** `room_theme_index(i,j) =
+  (i + j) mod N` maps the four observed material themes to cells. This
+  guarantees a rigid, regular colour cycle and ignores the observed room
+  adjacency/order and room weights (0.269/0.119/0.190/0.415).
+- **Room record is palette-only.** `SeedRoom` carries four material indices
+  (`wall`, `accent`, `floor`, `ceiling`) and a weight — no extents, plane
+  families, openings/portals, height, fixtures, props or decals.
+- **Observed-level extraction discards almost everything.** `observed_level`
+  samples 1 fps, crops a central window, quantises RGB to 4×4×4 bins and
+  clusters whole frames by one wall-band histogram (`TV radius 0.55`).
+  Each class contributes one wall/accent/floor/ceiling p-set. Geometry,
+  room boundaries/adjacency, doors (only their teal p-set leaks into a wall
+  theme), wall emblems/decals, tables, pillars, floor/ceiling detail, lights
+  and object tracks are not records in the observed set. A room lasting
+  under three sampled frames is dropped. The observed set is a colour theme
+  catalogue, not an observed level.
+- **The seed geometry is not usable as layout for this capture.** The Wolf
+  bundle was built from a short 16-view window where static HUD/border
+  features carried the native solver (near-static poses). DepthPro2 also
+  collapses the ray-cast frames to near-constant range, so the `enfold`
+  atoms are not a metric room layout. The full source video was only used
+  for the coarse colour-theme scan.
+- **Q2 uses the same shape of grammar.** `plan_corridor` alternates
+  `bay.rem_euclid(2) == 0` corridor/courtyard bays, repeats a fixed trapezoid
+  portal and three louver/fin/vent panel styles chosen by
+  `(kv*37 + pi*17 + (kv/2)*11) % 3`, and has fixed facade/door/lamp ratios
+  (`ArchFit` scales a few of them). Q2's observed masonry/courtyard seed and
+  pages supply colours/parameters rather than the room module. So the
+  formulaic result is not a Wolf bug: both demos are **grammar-first**, with
+  observations reduced to a few statistics and colours.
+- **Carrier and shader expose no feature/decal channel.** `ArchQuad` has
+  wall/floor/ceiling roles plus a material index, colour, roughness and one
+  `form` integer. `room.wgsl` selects ten architecture surface branches by
+  role. There is no observed prop primitive, support-relation record,
+  decal/finish record, or per-room aperture/portal record to render.
+
+This contradicts the intent already written in whitepaper §3.1.4: a
+statistic-selecting hand-authored grammar, a fixed square grid/hash room
+template, and fixed per-style ratios were declared inadmissible. The current
+masonry/corridor plans are still provisional implementations of that old
+shape.
+
+## The core mistake: conflating "observed room set" with "room colour set"
+
+The previous fix repeated the observed **material themes** instead of one
+room. That addresses the most visible repetition but keeps the underlying
+Cartesian split:
+
+1. **Observation** produces a small colour statistic.
+2. **A hand-authored grammar** produces geometry, openings, props and lights.
+3. **A mapping** paints the statistic onto the grammar.
+
+The result is necessarily formulaic because every room-shaping decision was
+made in step 2, before the video was consulted. A video-adaptive closure must
+move every degree of freedom that varies in the source into observed records
+and let inference only fill what the evidence leaves underdetermined.
+
+## General law: the observed level module `L(S)`
+
+Replace `SeedFrame`-chosen grammars with one observed module record, used by
+both Q2 and Wolf and every future source:
+
+```
+SeedLevel {
+  metric_frame,                     // existing gravity/scale/frame
+  rooms: [SeedRoomModule],          // observed room archetypes, ordered/weighted
+  adjacency: [SeedPortal],          // observed transitions/door positions
+  features: [SeedFeature],          // props, fixtures, decals, objects
+  lights: [SeedLight],              // observed emissive records + support
+  provenance per field
+}
+
+SeedRoomModule {
+  bounds / plane family set,        // width, depth, height, wall plane offsets
+  materials + forms per surface,    // wall/floor/ceiling/trim p-sets + forms
+  apertures: [{side, offset, width, height, kind}],
+  feature slots / supports,         // floor, wall, ceiling anchors
+  observations, weight
+}
+
+SeedFeature {
+  support_relation,                 // on floor/wall/ceiling/on another feature
+  local_anchor, footprint / form,   // box/quad/cylinder/decal hull, orientation
+  material, form, emission, roughness, metallic,
+  symmetry / repetition class,
+  provenance (observed/inferred)
+}
+```
+
+Every field is derived from the video (or from evidence computed from it)
+and is generic: a table, a crate, a crate stack, a wall emblem, a ceiling
+lamp, a doorway frame and a facade panel all express the same support +
+local-form + material/form/emission record. The engine branches on geometry,
+support relation, material/form and provenance — never on room/game type.
+
+### 1. Observation has evidence tiers, selected by measured quality (not game)
+
+`dzog-gen` already has rich evidence (camera poses, measured depth, fused
+contact field, `FormSpec` planes, observed pages, actor masks) for Q2,
+film-run and similar captures. Use it directly:
+
+- Segment rooms from the **contact field** into locally connected free-space
+  modules bounded by plane families/apertures; extract room extents, floor/
+  ceiling heights, portal rectangles, wall breaks, plane offsets and material/
+  form p-sets from the same `HolonComplex` that renders them. This is a
+  projection of existing evidence, not a second vision stack.
+- Extract features as observed p-set clusters with support: a tabletop/hedge/
+  crate is a small support region or closed form on a horizontal support; a
+  wall emblem/lamp/facade panel is an inset region on a wall plane; a door is
+  an aperture with jamb/leaf materials; emissive p-sets become light records.
+- Keep observed pages only on observed start geometry; inferred copies carry
+  material/form/band essence, never observed pages.
+
+When the evidence test says poses/depth are unreliable (Wolf3D pixel art:
+near-static poses, flat DepthPro2 range, SfM refuses), do not feed garbage
+poses into the same atomizer. Use a generic **rectilinear/2.5D observation
+profile** selected by measured evidence quality:
+
+- Detect screen border/HUD and world viewport (already done); estimate
+  gravity/horizon from line/vanishing structure of the world window.
+- Recover dominant wall/floor/ceiling plane intersections and room extents
+  from those lines + perspective ratios; recover portals as observed
+  rectangular wall breaks and their relative offsets/widths; track room
+  transitions in time to build adjacency.
+- Segment non-surface features inside the world window (high-contrast /
+  temporal-residual / edge-coherent regions) into support-anchored feature
+  observations: wall emblems/decals, floor furniture silhouettes, ceiling
+  fixtures, sprites/actors separated by motion provenance. These are observed
+  feature records, not game object names.
+- This is a general planar/rectilinear profile (Doom/Blake Stone/Wolf-like
+  ray-cast and any orthogonal interior capture), selected by measurable
+  structure (axis-aligned vanishing lines, no parallax-safe depth) rather
+  than by a game name or palette.
+
+In both tiers, room records include geometry/openings/features; the existing
+material p-set clustering becomes one attribute of a room, not its definition.
+
+### 2. Inference closure tiles the observed level, not a grid template
+
+`U(S, b)` must use the observed `SeedLevel` as the motif:
+
+- **Observed start is observed**: inside the observed envelope, emit the
+  observed room/portal/feature records and pages with `Observed` provenance.
+- **Repeat the observed level**: combine the observed room modules and
+  adjacency through the seed's recurrent motors / boundary relations to form
+  a deterministic level motif (finite room graph or periodic module). Repeat
+  it forever through counter-keyed world bricks. A level with a corridor,
+  a large room, an alcove, doors only on some walls, tables, lamps and wall
+  emblems therefore repeats as that level, not as one cell stamped on a
+  diagonal cycle.
+- **Underdetermined fill via maximum-entropy selection, not modulo**:
+  when the video does not determine what follows a frontier, sample room
+  variants/openings/features deterministically by a counter hash keyed on
+  `(seed digest, world cell, slot)` with probabilities from the observed room
+  weights, aperture histogram and feature-per-support rates. No `(i+j) mod N`
+  colour cycle, no `hsh(ku,j,7) < 0.34` side-door rule, no fixed ratio
+  constants (`pitch*0.122`, `room_h*0.78`, `panel_half=0.23`, ...).
+- **Dimensions/proportions are observed**: room width/depth/height, ceiling
+  height, doorway width/height/offset, panel spacing, lamp size/offset and
+  furniture footprints come from observed module distributions/medians and
+  scales (with FormSpec/material scale measured where available). Authored
+  fallbacks only as labelled priors when no observation exists, gated by
+  evidence coverage.
+
+### 3. One carrier for rooms, features, props and decals
+
+Keep the lawful single-projection discipline:
+
+- Extend `ArchQuad`/`ArchTriangle` or a sibling primitive record with generic
+  `feature`/surface-form fields: support/attachment relation, local extent,
+  orientation, material index, material form kind, emission, roughness,
+  metallic, and a `Decal` variant (inset convex patch with material/form/
+  band record; no observed page on inferred geometry).
+- Floor/walls/ceilings, door leaves/frames, tables/crates/pillars, lamps and
+  wall emblems all project through the same `ArchQuad`/primitive set and
+  stamp into the same Holon complex/GI support. No `table`/`door`/`emblem`
+  engine branches; `room.wgsl` branches on material/form/emission and
+  geometry, not role numbers. The role table in `q2_role_reflectance` should
+  shrink to material-form laws plus lighting.
+- A wall emblem/panel is a decal feature (support = wall plane, local
+  rectangle, material/form/emission) — the same record renders Q2 facade
+  panels and Wolf wall art. A table is a support-anchored form (floor support,
+  local box/plane geometry); the same record renders Q2 crates and Wolf
+  tables, with footprint/anchor taken from observation.
+
+### 4. Gates that measure adaptation, not just correctness
+
+A plausible render is not enough; require the plan to demonstrate that the
+video shaped it:
+
+1. **Geometry/layout parity**: compare observed vs generated room-width/
+   depth/height, opening count/offset/width, and adjacency-degree
+   distributions; report distance and require improvement over the old
+   `plan_*` baseline.
+2. **Non-rigidity**: no single cell repetition, no fixed modulo colour cycle;
+   measure sequence entropy / run-lengths of room themes, sizes, opening
+   patterns and feature density. A deterministic periodic motif is allowed
+   when the source itself is periodic, but its period must come from observed
+   adjacency, not `N` colours.
+3. **Video-swap / seed-swap control**: changing the source clip must change
+   room geometry, apertures and features, not only colours. The falsifier:
+   if a different game clip leaves the plan's room shapes/openings/features
+   unchanged, the closure is still a palette-painted template.
+4. **Feature/support parity**: observed tables/lamps/emblems/crates appear at
+   observed support rates and legends; no floating features; inferred
+   features labelled.
+5. **Generality matrix**: pass the same gates on Q2 (rich evidence) and
+   Wolf3D (2.5D rectilinear profile), with a third source (film-run or
+   cyberpunk) as holdout. Zero per-game/video branches; grep gate for names,
+   magic thresholds and authored ratios.
+6. **Provenance/streaming**: observed never upgrades; no observed pages on
+   inferred geometry; sliding window seam parity and constant memory.
+
+## Priority order
+
+1. **Introduce `SeedLevel` geometry/openings/features** in `rheo-dzog` and a
+   generic observer stage (rich evidence first; 2.5D rectilinear profile
+   second). Keep `SeedRoom` material records as a sub-record.
+2. **Replace `plan_masonry` and `plan_corridor`** with one observed-module
+   closure driven by `SeedLevel`; delete the grid/hash/ratio grammar and the
+   `(i+j) mod N` mapper. Keep the old plans only as A/B diagnostics until the
+   parity gates pass.
+3. **Add feature/decal primitives** to `ArchQuad`/shader and the Holon
+   support projection; render observed wall emblems/panels, fixtures and
+   floor furniture/crates through one support/material/form record.
+4. **Measure and review**: Q2 + Wolf3D demos with geometry/feature variety,
+   video-swap controls, and Rheo visual checks. Only then extend the
+   observation profile to another capture family.
+
+The key discipline: a capture may be hard to reconstruct; it should never be
+hard-coded. If depth/pose fails, lower the observation tier — do not lower
+the plan to a generic room grammar. The video must determine the room shapes,
+openings, supports and features that make it that video's level.

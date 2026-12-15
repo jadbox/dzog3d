@@ -998,10 +998,21 @@ plus floor/ceiling/lamp from its room theme, and carries the observed wall
 micro-form (`form`) via the carrier `uv0.y` into the shader (timber planks
 measured from wall gradient anisotropy vs running-bond block masonry); the
 fixed role-10 blue hue weighting is removed. The static lawful-projection
-gate (`scripts/lawful_projection_gate.py`) passes 27/27. Remaining: measured
-`FormSpec` micro-form scale fallback where the seed carries no measured form
-scale, and further Q2 fit refinement. Recorded baselines remain subject to
-§7 falsifiers 19–23.
+gate (`scripts/lawful_projection_gate.py`) passes 27/27. **Research
+diagnosis (2026-12-15):** the exact plans are still formulaic because they are
+hand-authored parametric grammars (`plan_masonry` grid/ratio/hash room,
+`plan_corridor` fixed bay/portal/panel cycle) dressed with a palette-only
+`SeedRoom` set; room geometry, openings, adjacency, fixtures, furniture and
+decals are not observed records, and `(i+j) mod N` makes the period rigid.
+The next lawful step is an observed level module (`SeedLevel`: room geometry/
+apertures, adjacency, support-anchored features/decals/lights) extracted by
+evidence-tiered generic observation, repeated through seed motors with
+maximum-entropy fill only where underdetermined, and rendered through one
+generic feature/decal record; see
+`docs/brainstorming/2026-12-15-video-adaptive-level-closure.md`. Remaining:
+measured `FormSpec` micro-form scale fallback where the seed carries no
+measured form scale, further Q2 fit refinement, and this level-module closure.
+Recorded baselines remain subject to §7 falsifiers 19–23.
 
 ### 3.2 `CliffordRadiance` $\hat{\mathcal{L}}$ and the Unified Radiance Cascade
 

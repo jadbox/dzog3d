@@ -977,6 +977,31 @@ The current Q2 role-tagged exact carrier and Wolf3D masonry builder are
   (not one room); minor wood-plank stretch and brick aliasing. Rheo 4 s
   motion review: smooth continuous forward motion through gray → blue → teal,
   no popping/tearing/flicker/holes/geometry artifacts.
+- [ ] **Video-adaptive level closure (research 2026-12-15).** Diagnosis: the
+  current infinite world is still grammar-first. `SeedFrame` reduces the seed
+  to one frame; `plan_masonry` stamps a fixed grid (clamped `cell_u`/`cell_v`,
+  `room_h`, one doorway per V wall, hash side openings, one centred lamp) and
+  maps four `SeedRoom` material records by `(i+j) mod N`; `plan_corridor`
+  likewise fixes corridor/courtyard bay parity, portal/panel styles and
+  `ArchFit` ratios. `SeedRoom` carries only four material indices + weight;
+  `observed_level` is a 1 fps 4×4×4 wall-colour cluster (253 frames → 4
+  themes) and discards room geometry, adjacency, doors, emblems/decals,
+  furniture, fixtures and actors; Wolf's 16-view seed poses/depth are
+  unreliable, while Q2 has rich seed geometry that the plan does not use as
+  layout. `ArchQuad`/shader expose no feature/decal/support channel.
+  **Direction:** replace the grid/hash plans with one observed level module
+  `SeedLevel { rooms with geometry/openings, adjacency, features, lights }`
+  populated by evidence-tiered generic observation (rich depth/SfM/contact
+  field first; 2.5D rectilinear/video fallback when measurable depth/pose
+  quality fails), repeat the observed level motif through seed motors, and
+  place underdetermined variants/features by deterministic maximum-entropy
+  sampling from observed weights/support rates. Extend the carrier with one
+  generic support/form/decal feature record (tables, crates, lamps, emblems,
+  facade panels all share it). Gates: observed-vs-generated geometry/opening/
+  feature distribution parity, non-rigidity/sequence entropy, video-swap
+  control (geometry must change, not only colours), feature support parity,
+  Q2 + Wolf3D + holdout matrix, streaming provenance parity.
+  Full findings and design: `docs/brainstorming/2026-12-15-video-adaptive-level-closure.md`.
 - [x] **Standing falsifier gates (§7 19–23).** Projection parity, GI support
   containment, seed-swap/motor-blind controls, closure agreement, `rg` gate
   for style thresholds/palette roles/synth ranges/magic roles, measured-scale
