@@ -3610,7 +3610,7 @@ fn q2_role_reflectance(
     } else if (role == 11u) {
         // Crown molding / trim band: neutral-to-accent trim reflectance
         // bright enough to read as a distinct molding profile at the ceiling.
-        let base = role_luma_base(seed_rgb, 0.86);
+        let base = role_luma_base(seed_rgb, 0.95);
         let groove = smoothstep(0.02, 0.06, abs(fract(p_hit.y * 14.0) - 0.5));
         var c = base * (0.76 + 0.24 * groove) * (0.94 + 0.10 * (mottle - 0.5));
         radiance = c;

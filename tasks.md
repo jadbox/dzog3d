@@ -1195,6 +1195,20 @@ The current Q2 role-tagged exact carrier and Wolf3D masonry builder are
   metric is dominated by floor-grout/doorframe/trim edges rather than brick
   wall pixels; next step is a wall-masked metric and region-specific tuning
   instead of global thresholds. Tests green; gate 30/30.
+  **Progress (2026-12-15, twelfth slice — wall-masked metrics + deep crown):**
+  added wall-band masked metrics (`wall_rough`, `wall_hf`) and crown-band
+  contrast (`crown_contrast`) to `scripts/objective_alias_metrics.py`;
+  deepened crown to 0.34x0.22m with 0.10m dark reveal and role-11 brightness
+  0.95. Demo `out/1173_wolf3d_masked_trim.mp4` (12 s, 1280x720, 24 fps,
+  SSAA2); Q2 bay0 diff **0.67**. Objective video-still changes wood8→wood9:
+  trim .0091→.0096, crown .0060→.0079, wall_rough .9437→.9621; brick8→brick9:
+  trim .0071→**.0083** (target >.008 met), crown .0097→**.0111**,
+  wall_rough .9556→1.1052, hi_freq .01101→.01230 (worse). Brick wall-masked
+  roughness still >0.90 and the added deep trim silhouette raises edge-energy
+  metrics, exposing a metric tradeoff: global/wall-band aliasing masks include
+  trim/doorframe edges rather than pure brick faces. Need a stricter
+  brick-face mask (exclude trim/jambs) before further brick prefilter tuning.
+  Tests green; gate 30/30.
 - [x] **Standing falsifier gates (§7 19–23).** Projection parity, GI support
   containment, seed-swap/motor-blind controls, closure agreement, `rg` gate
   for style thresholds/palette roles/synth ranges/magic roles, measured-scale

@@ -416,3 +416,14 @@ Implemented the first slice of the proposal in `rheo-dzog`/`dzog-gen`:
   .01101, aniso .500→.427, trim .0069→.0071 (still-render trim .0089).
 - Brick rough target <.90 not met; 0.35 fade barely changed global metric:
   metric is dominated by floor/trim/doorframe edges. Need wall-masked metric.
+
+
+## Twelfth slice (2026-12-15)
+
+- Wall-masked/crown metrics added. Deeper crown 0.34x0.22m + 0.10m dark
+  reveal; demo out/1173_wolf3d_masked_trim.mp4; Q2 diff 0.67.
+- Video stills wood8→wood9: trim .0091→.0096, crown .0060→.0079, wall_rough
+  .9437→.9621. brick8→brick9: trim .0071→.0083 (target met), crown .0097→
+  .0111, wall_rough .9556→1.1052, hi_freq .01101→.01230.
+- Deep trim silhouette improves trim contrast but raises edge metrics; need
+  brick-face mask excluding trim/jambs to isolate brick texture.

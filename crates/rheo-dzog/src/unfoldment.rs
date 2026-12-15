@@ -2655,8 +2655,8 @@ fn plan_masonry(
             }
             // Crown trim/cornice band around the ceiling-wall junction:
             // 3-band beveled molding in a brightened trim material.
-            let trim_h = (0.26f32).min((ceil_y - y_floor) * 0.22);
-            let trim_w = (0.16f32).min(cell_u * 0.10).max(0.05);
+            let trim_h = (0.34f32).min((ceil_y - y_floor) * 0.28);
+            let trim_w = (0.22f32).min(cell_u * 0.14).max(0.08);
             let accent_c = mat_albedo(style.accent_mat);
             let wall_c = style.wall_rgb;
             let trim_colour = [
@@ -2690,7 +2690,7 @@ fn plan_masonry(
             push_quad([wp(tu1 - trim_w, tv0, ty), wp(tu1 - trim_w, tv1, ty), wp(tu1 - trim_w, tv1, tyc), wp(tu1 - trim_w, tv0, tyc)], n_u, 11, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
             push_quad([wp(tu0, tv0 + trim_w, ty), wp(tu1, tv0 + trim_w, ty), wp(tu1, tv0 + trim_w, tyc), wp(tu0, tv0 + trim_w, tyc)], n_v, 11, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
             push_quad([wp(tu0, tv1 - trim_w, ty), wp(tu1, tv1 - trim_w, ty), wp(tu1, tv1 - trim_w, tyc), wp(tu0, tv1 - trim_w, tyc)], n_v, 11, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
-            let tyd = ty0 - 0.055;
+            let tyd = ty0 - 0.10;
             let dark_c = [0.05, 0.045, 0.04];
             push_quad([wp(tu0 + wall_face, tv0, tyd), wp(tu0 + wall_face, tv1, tyd), wp(tu0 + wall_face, tv1, ty0), wp(tu0 + wall_face, tv0, ty0)], n_u, 12, style.accent_mat, dark_c, 0.0, 0.6, 0.0, 0);
             push_quad([wp(tu1 - wall_face, tv0, tyd), wp(tu1 - wall_face, tv1, tyd), wp(tu1 - wall_face, tv1, ty0), wp(tu1 - wall_face, tv0, ty0)], n_u, 12, style.accent_mat, dark_c, 0.0, 0.6, 0.0, 0);

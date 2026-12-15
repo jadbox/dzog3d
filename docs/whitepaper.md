@@ -1033,8 +1033,9 @@ added objective native-still alias/anisotropy/trim metrics
 prefiltering, and low-discrepancy anti-cluster room/feature placement; wood
 high-frequency/anisotropy/trim and brick high-frequency improved, brick edge
 roughness remains >0.90 in the global metric (dominated by floor/trim edges;
-wall-masked metric needed next), while wood edge roughness cleared <0.90 and
-trim contrast improved.
+added wall-band/crown metrics and deeper crown geometry: brick trim contrast
+reached 0.0083, but wall_rough worsened with the stronger trim silhouette;
+a brick-face mask excluding trim/jambs is needed before further tuning.
 Remaining: measured `FormSpec` micro-form scale fallback where the seed
 carries no measured form scale, further Q2 fit refinement, and the full
 observed-level-module closure. Recorded baselines remain subject to §7
