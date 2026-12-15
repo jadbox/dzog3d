@@ -281,3 +281,23 @@ Implemented the first slice of the proposal in `rheo-dzog`/`dzog-gen`:
   features weighted by observed support rates rather than one per theme,
   richer rich-evidence and 2.5D rectilinear observation, and the
   geometry/feature parity + video-swap gates.
+
+
+## Second slice (2026-12-15)
+
+- Shared boundary jitter from observed scale variation gives variable room
+  footprints in masonry and corridor closures while preserving streaming
+  determinism; shared boundary keys align double-layer portal openings.
+- Observed room height/door width/opening share drive vertical/portal
+  variation; feature placement uses cell+feature counter survival and anchor
+  jitter rather than copying one block position per theme.
+- `plan_corridor` consumes room/feature records (Q2 observer 1 room/3
+  features; bay0 render diff 0.67 from `q2_style` with fit).
+- Added `observed_level_closure_adapts_footprints_features_and_source_swap`
+  (footprint spacing, ceiling datums, feature placement, video-swap digest);
+  gate 29/29 (`rheo-dzog` 371). Demo `out/1162_wolf3d_level_module.mp4`: Rheo still sees varied
+  footprint/theme/opening rooms, props/decals, no major artifacts; motion
+  review no narrow slit/holes/tearing/occluding geometry, still notes abrupt
+  threshold transition/popping and rigid repeat in the short clip. Next:
+  smooth shared-room threshold/ceiling transitions and quantitative
+  geometry/feature parity against observed distributions.

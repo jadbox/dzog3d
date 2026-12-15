@@ -1016,8 +1016,13 @@ fixtures, the seed and `observed/rooms` v2 carry them, room selection is
 deterministic counter-keyed weighted sampling from observed weights (not
 `(i+j) mod N`), and the masonry closure varies ceiling height/door width and
 emits floor props, side-wall decals and ceiling fixtures through the same
-carrier. Q2 path still uses `plan_corridor` without consuming room/feature
-records; geometry/adjacency/feature parity and video-swap gates remain open.
+carrier. Both `plan_masonry` and `plan_corridor` now consume observed room scales/
+openness and support-anchored features: counter-keyed boundary jitter varies
+footprints/portals while shared boundary keys keep openings aligned, and
+features place by observed-weight survival + per-cell jitter. The video-swap
+digest control and variable-footprint/feature test are in place; observed
+geometry/feature parity metrics and smooth shared-room threshold transitions
+remain open.
 Remaining: measured `FormSpec` micro-form scale fallback where the seed
 carries no measured form scale, further Q2 fit refinement, and the full
 observed-level-module closure. Recorded baselines remain subject to §7

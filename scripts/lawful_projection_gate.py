@@ -76,6 +76,25 @@ check(
     and '"observed/rooms"' in BUNDLE,
 )
 check(
+    "observed level: room footprint/portal/feature closure is adaptive",
+    all(
+        token in UNFOLD
+        for token in (
+            "cell_hash01",
+            "boundary_jitter",
+            "observed_amplitude",
+            "SeedFeature",
+            "feature.weight * 10.0",
+            "feature.weight * 8.0",
+        )
+    )
+    and all(
+        token in IMPLICATE
+        for token in ("pub struct SeedFeature", "pub features: Vec<SeedFeature>", "width_scale")
+    )
+    and "seed.features" in UNFOLD,
+)
+check(
     "shader: room wall hue is the observed material record, not a fixed tint",
     "0.88, 0.62, 1.35" not in WGSL
     and "Observed room wall material" in WGSL
@@ -91,6 +110,7 @@ for test, source in (
     ("seed_p_set_roles_ignore_palette_hue_permutations", UNFOLD),
     ("seed_aperture_heat_switches_closure_phase_and_motor_control_changes_plan", UNFOLD),
     ("observed_room_set_repeats_as_the_whole_level_motif", UNFOLD),
+    ("observed_level_closure_adapts_footprints_features_and_source_swap", UNFOLD),
     ("room_set_round_trips_and_is_validated", IMPLICATE),
     ("vertical_plank_wall_observes_wood_form", OBSERVED),
     ("observes_ordered_room_set_from_frames_and_round_trips", OBSERVED),

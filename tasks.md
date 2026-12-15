@@ -1018,7 +1018,7 @@ The current Q2 role-tagged exact carrier and Wolf3D masonry builder are
   width, and emits generic floor prop slabs, side-wall decals and ceiling
   fixtures via the same quad/material/emission carrier. Tests updated/added
   for weighted selection, all-room coverage, feature projection and seed-swap
-  control; `rheo-dzog` 370, gate 27/27. Wolf observed set: 4 themes, 28
+  control; `rheo-dzog` 371, gate 29/29. Wolf observed set: 4 themes, 28
   materials (16 room + 12 features). Demo
   `out/1161_wolf3d_adaptive_level.mp4` (12 s, 1280x720, 24 fps, AV1/AAC):
   Rheo still review confirms multiple varied room themes/heights, floor
@@ -1028,9 +1028,34 @@ The current Q2 role-tagged exact carrier and Wolf3D masonry builder are
   3 features; `q2_adaptive.lvl` packs/unfolds and renders at bay0 mean
   [22.1,17.8,15.3] with fit (diff 0.65 from `q2_style`), but `plan_corridor`
   does not yet consume `SeedRoom`/`SeedFeature` geometry/features — open.
-  Remaining: per-room footprint/adjacency/portal graph, richer rich-evidence
-  and 2.5D observation, corridor/Q2 closure integration, feature support-rate
-  placement and geometry/feature parity/video-swap gates.
+  **Progress (2026-12-15, second slice):** added per-room footprint and
+  portal geometry in both closures: shared boundary jitter derived from
+  observed width/depth scale variation (`boundary_jitter`/`observed_amplitude`)
+  varies cell spacing without breaking streaming or shared boundaries; room
+  ceiling heights/door widths follow observed module scales/openness;
+  V/U doorway openings use shared boundary keys plus per-room shifted portal
+  positions so adjacent double-wall faces align; side-opening probability is
+  derived from observed `opening_share`. Feature placement is counter-keyed
+  by cell + feature index (observed weight survival probability clamp
+  0.18..0.85) with per-cell anchor jitter, so blocks/decals/fixtures do not
+  repeat identically across same-theme rooms. `plan_corridor` now consumes
+  `SeedRoom`/`SeedFeature`: jittered bay boundaries from observed scales and
+  observed features projected onto corridor walls/floors/ceilings with
+  support-rate survival (Q2 observer: 1 room / 7 materials / 3 features;
+  `q2_adaptive.lvl` rebuilds and renders at bay0 mean `[22.1,17.8,15.3]`,
+  diff 0.67 from `q2_style` with fit). New test
+  `observed_level_closure_adapts_footprints_features_and_source_swap` checks
+  variable footprint spacing, variable ceiling datums, non-identical feature
+  placement, and video-swap digest re-keying; gate **29/29**. Demo
+  `out/1162_wolf3d_level_module.mp4` (12 s, 1280x720, 24 fps, AV1/AAC):
+  Rheo still review confirms varied footprint/theme/opening rooms with
+  minimal observed props/decals and no major artifacts (notes high layout
+  repetition); 4 s motion review confirms no narrow slit/holes/tearing/
+  occluding geometry after shared portal keying, but still reports abrupt
+  wall transition/popping and modest flicker at a wood→brick threshold and
+  rigid repeat in that short clip. Remaining: smooth shared-room height/
+  portal transitions, richer room/adjacency/feature observation, and
+  geometry/feature parity metrics beyond the control test.
 - [x] **Standing falsifier gates (§7 19–23).** Projection parity, GI support
   containment, seed-swap/motor-blind controls, closure agreement, `rg` gate
   for style thresholds/palette roles/synth ranges/magic roles, measured-scale
