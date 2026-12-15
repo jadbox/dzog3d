@@ -264,8 +264,19 @@ fn assess(bundle: &str, rest: &[String]) -> Result<(), String> {
             model.motion_rank
         );
         println!(
-            "motor closure {:.5}, route closure {:.5}; depth observability {:.3}; confidence {:.3}",
-            model.motor_closure, model.route_closure, model.depth_observability, model.confidence
+            "motor closure {:.5}, route closure {:.5} (translation {:.3} m, rotation {:.3} rad); depth observability {:.3}; confidence {:.3}",
+            model.motor_closure,
+            model.route_closure,
+            model.route_translation_m,
+            model.route_rotation_rad,
+            model.depth_observability,
+            model.confidence
+        );
+        println!(
+            "pose observability rank {}/6, min singular {:.3}, condition {:.3}",
+            model.pose_observability_rank,
+            model.pose_min_singular_value,
+            model.pose_condition_number
         );
         if let Some(refusal) = &model.refusal {
             println!("refusal: {refusal}");

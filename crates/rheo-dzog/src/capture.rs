@@ -28,6 +28,8 @@ pub const MIN_CAPTURE_OBSERVATIONS: usize = 6;
 pub const INCIDENCE_PRIOR_M: f32 = 0.05;
 /// Named prior for observation-count saturation.
 pub const OBSERVATION_PRIOR: f32 = 24.0;
+/// Relative eigenvalue tolerance for pose-information observability rank.
+pub const OBSERVABILITY_REL_TOL: f32 = 1.0e-6;
 
 /// One observed camera in world space.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -148,6 +150,14 @@ pub struct CaptureModel {
     pub motor_closure: f32,
     /// First-to-last camera motor distance (zero for a closed loop).
     pub route_closure: f32,
+    /// Translation/rotation parts of the route relative pose.
+    pub route_translation_m: f32,
+    pub route_rotation_rad: f32,
+    /// Per-view pose-information diagnostics from the whitened reprojection
+    /// Jacobian w.r.t. camera rotation/translation (6 DOF).
+    pub pose_observability_rank: usize,
+    pub pose_min_singular_value: f32,
+    pub pose_condition_number: f32,
     pub depth_observability: f32,
     pub confidence: f32,
     pub provenance: Origin,
@@ -177,6 +187,11 @@ impl CaptureModel {
             motion_span: [0.0; 3],
             motor_closure: 0.0,
             route_closure: 0.0,
+            route_translation_m: 0.0,
+            route_rotation_rad: 0.0,
+            pose_observability_rank: 0,
+            pose_min_singular_value: 0.0,
+            pose_condition_number: 0.0,
             depth_observability: 0.0,
             confidence: 0.0,
             provenance: Origin::Inferred,
@@ -404,7 +419,114 @@ pub fn assess_capture(evidence: &CaptureEvidence) -> Result<CaptureModel, String
         (0.0, 0.0)
     };
 
-    let depth_observability = geometry_rank as f32 / 3.0;
+    // Pose observability: per-view whitened reprojection Jacobian J (2N x 6)
+    // with respect to camera rotation then translation; report the weakest
+    // observable rank/condition rather than a single scene-wide guess.
+    let mut pose_observability_rank = 6usize;
+    let mut pose_min_singular_value = f32::INFINITY;
+    let mut pose_condition_number = 0.0f32;
+    let mut have_pose_view = false;
+    for (view_index, view) in evidence.views.iter().enumerate() {
+        let mut info = [[0.0f64; 6]; 6];
+        let mut rows = 0usize;
+        let fx = 0.5 * view.height as f64 / (0.5 * view.fov_y as f64).tan();
+        let fy = fx;
+        for point in &evidence.points {
+            for observation in &point.observations {
+                if observation.view != view_index {
+                    continue;
+                }
+                let delta = sub(point.xyz, view.center);
+                let z = dot(delta, view.forward) as f64;
+                if z <= 1.0e-3 || !z.is_finite() {
+                    continue;
+                }
+                let a = dot(delta, view.right) as f64;
+                let b = dot(delta, view.up) as f64;
+                let right = view.right.map(|v| v as f64);
+                let up = view.up.map(|v| v as f64);
+                let forward = view.forward.map(|v| v as f64);
+                let delta64 = [delta[0] as f64, delta[1] as f64, delta[2] as f64];
+                let cross64 = |x: [f64; 3], y: [f64; 3]| {
+                    [
+                        x[1] * y[2] - x[2] * y[1],
+                        x[2] * y[0] - x[0] * y[2],
+                        x[0] * y[1] - x[1] * y[0],
+                    ]
+                };
+                let rxd = cross64(right, delta64);
+                let uxd = cross64(up, delta64);
+                let fxd = cross64(forward, delta64);
+                let dpx_d_delta = [
+                    fx * (right[0] / z - a * forward[0] / (z * z)),
+                    fx * (right[1] / z - a * forward[1] / (z * z)),
+                    fx * (right[2] / z - a * forward[2] / (z * z)),
+                ];
+                let dpy_d_delta = [
+                    -fy * (up[0] / z - b * forward[0] / (z * z)),
+                    -fy * (up[1] / z - b * forward[1] / (z * z)),
+                    -fy * (up[2] / z - b * forward[2] / (z * z)),
+                ];
+                let mut row_x = [0.0f64; 6];
+                let mut row_y = [0.0f64; 6];
+                for axis in 0..3 {
+                    // Rotation perturbation (then translation) in pixel error.
+                    row_x[axis] = fx * (rxd[axis] / z - a * fxd[axis] / (z * z));
+                    row_y[axis] = -fy * (uxd[axis] / z - b * fxd[axis] / (z * z));
+                    row_x[3 + axis] = -dpx_d_delta[axis];
+                    row_y[3 + axis] = -dpy_d_delta[axis];
+                }
+                for i in 0..6 {
+                    for j in 0..6 {
+                        info[i][j] += row_x[i] * row_x[j] + row_y[i] * row_y[j];
+                    }
+                }
+                rows += 1;
+            }
+        }
+        if rows < 3 {
+            continue;
+        }
+        have_pose_view = true;
+        let eigen = symmetric_eigen_6(info);
+        let max_eig = eigen[0].max(0.0) as f32;
+        let tolerance = max_eig * OBSERVABILITY_REL_TOL;
+        let rank = eigen.iter().filter(|v| **v as f32 > tolerance && **v > 0.0).count();
+        pose_observability_rank = pose_observability_rank.min(rank);
+        let min_sv = eigen[5].max(0.0).sqrt() as f32;
+        pose_min_singular_value = pose_min_singular_value.min(min_sv);
+        if rank == 6 && eigen[5] > tolerance as f64 {
+            let condition = (eigen[0] / eigen[5]).max(1.0).sqrt() as f32;
+            pose_condition_number = pose_condition_number.max(condition);
+        } else {
+            pose_condition_number = 0.0;
+        }
+    }
+    if !have_pose_view {
+        pose_observability_rank = 0;
+        pose_min_singular_value = 0.0;
+        pose_condition_number = 0.0;
+    } else if !pose_min_singular_value.is_finite() {
+        pose_min_singular_value = 0.0;
+    }
+
+    let (route_translation_m, route_rotation_rad) = if evidence.views.len() >= 2 {
+        let first = &evidence.views[0];
+        let last = evidence.views.last().unwrap();
+        let delta = [
+            last.center[0] - first.center[0],
+            last.center[1] - first.center[1],
+            last.center[2] - first.center[2],
+        ];
+        let translation = (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt();
+        let trace = dot(first.right, last.right) + dot(first.up, last.up) + dot(first.forward, last.forward);
+        let cosine = ((trace - 1.0) * 0.5).clamp(-1.0, 1.0);
+        (translation, cosine.acos())
+    } else {
+        (0.0, 0.0)
+    };
+
+    let depth_observability = geometry_rank as f32 / 3.0;    let depth_observability = geometry_rank as f32 / 3.0;
     let count_factor = (observations as f32 / (observations as f32 + OBSERVATION_PRIOR)).clamp(0.0, 1.0);
     let fit_factor = 1.0 / (1.0 + incidence_rms_m / INCIDENCE_PRIOR_M);
     let closure_factor = 1.0 / (1.0 + motor_closure.max(0.0));
@@ -426,6 +548,11 @@ pub fn assess_capture(evidence: &CaptureEvidence) -> Result<CaptureModel, String
         motion_span,
         motor_closure,
         route_closure,
+        route_translation_m,
+        route_rotation_rad,
+        pose_observability_rank,
+        pose_min_singular_value,
+        pose_condition_number,
         depth_observability,
         confidence,
         provenance: Origin::Inferred,
@@ -504,6 +631,51 @@ fn symmetric_eigen(mut a: [[f32; 3]; 3]) -> ([f32; 3], [[f32; 3]; 3]) {
         [pairs[0].0, pairs[1].0, pairs[2].0],
         [pairs[0].1, pairs[1].1, pairs[2].1],
     )
+}
+
+/// Jacobi eigenvalues (descending) of a symmetric 6x6 matrix.
+fn symmetric_eigen_6(mut a: [[f64; 6]; 6]) -> [f64; 6] {
+    for _ in 0..64 {
+        let mut p = 0usize;
+        let mut q = 1usize;
+        let mut max = 0.0f64;
+        for i in 0..6 {
+            for j in (i + 1)..6 {
+                let value = a[i][j].abs();
+                if value > max {
+                    max = value;
+                    p = i;
+                    q = j;
+                }
+            }
+        }
+        if max < 1.0e-12 {
+            break;
+        }
+        let theta = 0.5 * (2.0 * a[p][q]).atan2(a[q][q] - a[p][p]);
+        let (s, c) = theta.sin_cos();
+        let mpp = a[p][p];
+        let mqq = a[q][q];
+        let mpq = a[p][q];
+        for k in 0..6 {
+            if k == p || k == q {
+                continue;
+            }
+            let mkp = a[k][p];
+            let mkq = a[k][q];
+            a[k][p] = c * mkp - s * mkq;
+            a[p][k] = a[k][p];
+            a[k][q] = s * mkp + c * mkq;
+            a[q][k] = a[k][q];
+        }
+        a[p][p] = c * c * mpp - 2.0 * s * c * mpq + s * s * mqq;
+        a[q][q] = s * s * mpp + 2.0 * s * c * mpq + c * c * mqq;
+        a[p][q] = 0.0;
+        a[q][p] = 0.0;
+    }
+    let mut values = [a[0][0], a[1][1], a[2][2], a[3][3], a[4][4], a[5][5]];
+    values.sort_by(|x, y| y.total_cmp(x));
+    values
 }
 
 fn transpose(m: [[f32; 3]; 3]) -> [[f32; 3]; 3] {
@@ -731,6 +903,10 @@ mod tests {
         assert!(model.motion_rank >= 2);
         assert!(model.incidence_rms_m < 1.0e-2, "incidence={}", model.incidence_rms_m);
         assert!(model.motor_closure < 1.0e-3, "closure={}", model.motor_closure);
+        assert_eq!(model.pose_observability_rank, 6);
+        assert!(model.pose_min_singular_value > 0.0);
+        assert!(model.pose_condition_number.is_finite() && model.pose_condition_number >= 1.0);
+        assert!(model.route_translation_m > 0.0 && model.route_rotation_rad.is_finite());
         assert!(model.confidence > 0.5, "confidence={}", model.confidence);
         assert_eq!(model.provenance, Origin::Inferred);
     }
@@ -743,6 +919,28 @@ mod tests {
         assert_eq!(model.plane_rank, 1);
         assert_eq!(model.geometry_rank, 3);
         assert!(model.depth_observability > 0.9);
+    }
+
+    #[test]
+    fn repeated_point_observations_are_pose_rank_deficient() {
+        let view = look_at([0.0, 1.6, 0.0], [0.0, 1.6, 4.0]);
+        let uv = view.project_perspective([0.0, 1.6, 4.0]).unwrap();
+        let points = (0..6)
+            .map(|_| CapturePoint {
+                xyz: [0.0, 1.6, 4.0],
+                normal: None,
+                observations: vec![CaptureObservation { view: 0, uv }],
+            })
+            .collect();
+        let evidence = CaptureEvidence {
+            views: vec![view],
+            points,
+        };
+        let model = assess_capture(&evidence).unwrap();
+        assert!(model.refusal.is_none());
+        assert!(model.pose_observability_rank < 6, "rank={}", model.pose_observability_rank);
+        assert_eq!(model.pose_condition_number, 0.0);
+        assert!(model.pose_min_singular_value >= 0.0);
     }
 
     #[test]

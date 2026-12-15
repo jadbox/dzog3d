@@ -110,6 +110,19 @@ law:
   (RANSAC/MDL), consistent orientation, propagated uncertainty and
   confidence-scored dihedral/contact signs.
 
+**P1 observability/route slice (2026-12-15).**
+`CaptureModel` now reports per-view whitened reprojection pose information
+(6x6 `J^T J`, min singular value, rank, condition; weakest-view semantics)
+and route SE(3) components `route_translation_m` / `route_rotation_rad`
+alongside motor chain closure. Measured Q2 base: rank 6/6, min singular
+297.672, condition 11.600, route 2.063 m / 0.282 rad; Wolf base: rank 6/6,
+min singular 183.439, condition 6.955, route 0.082 m / 0.001 rad. Repeated-
+point fixture drops pose rank and forces condition 0. Still open: full
+profile-likelihood/bootstrap covariance, hypothesis-bank model selection,
+pose graph/switchable loops, robust plane fitting. Freshest Rheo: still
+coherent but flags aliasing/flat lighting on blue pillar and no crown molding
+in the sampled frame; 3.83 s clip clean.
+
 **Measured P1 slice (2026-12-15).** `rheo-dzog::capture` now builds camera PGA
 motors and measures Plücker incidence, perspective vs affine reprojection,
 normal/geometry/motion ranks, motor chain/route closure and explicit refusal;

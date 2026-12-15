@@ -966,9 +966,15 @@ Measured on the 2026-12-15 base bundles: Q2 `center_w 1.000`, perspective rms
 0.00 px (affine 182.71 px), incidence 0.0000 m, ranks 3/3/3, motor closure
 0.00000, confidence 0.952; Wolf `center_w 1.000`, perspective rms 0.00 px
 (affine 73.26 px), incidence 0.0000 m, ranks 3/3/3, motor closure 0.00000,
-route closure 0.04125, confidence 0.944. This assessment is not yet consumed
-by the unfoldment (A4) and does not yet certify an observed-contact
-projection; the production plan remains provisional.
+route closure 0.04125, confidence 0.944. Per-view pose observability from the
+whitened reprojection Jacobian (`J^T J` over 6 DOF, weakest-view rank/
+condition) now reports Q2 rank 6/6, min singular 297.672, condition 11.600,
+route 2.063 m / 0.282 rad; Wolf rank 6/6, min singular 183.439, condition
+6.955, route 0.082 m / 0.001 rad; a repeated-point fixture drops rank and
+forces condition 0. This assessment is not yet consumed by the unfoldment
+(A4); hypothesis-bank projection selection, profile-likelihood/bootstrap
+covariance, pose-graph/switchable loop constraints and robust plane fitting
+remain open; the production plan remains provisional.
 
 **Transport closures are labelled moments.** Analytic AO, bounce, sky and
 visibility approximations are admissible only as explicitly labelled

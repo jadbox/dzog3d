@@ -196,6 +196,28 @@ measured gate, not prose.
   held-out camera. Gate includes frame-shuffle, static clip, different-game
   and synthetic degeneracy controls.
 
+**P1 refinement progress (2026-12-15, partial):**
+- Added per-view whitened reprojection pose-information diagnostics to
+  `CaptureModel`: `pose_observability_rank`, `pose_min_singular_value`,
+  `pose_condition_number` from the 6x6 `J^T J` Jacobian w.r.t. camera
+  rotation/translation (`symmetric_eigen_6`); rank/condition are reported per
+  weakest view (no single scene-wide guess). Q2 base: rank 6/6, min singular
+  297.672, condition 11.600; Wolf base: rank 6/6, min singular 183.439,
+  condition 6.955. Degenerate repeated-point fixture drops rank and sets
+  condition 0 (`repeated_point_observations_are_pose_rank_deficient`).
+- Added route SE(3) components `route_translation_m` and `route_rotation_rad`
+  alongside motor chain closure: Q2 2.063 m / 0.282 rad; Wolf 0.082 m /
+  0.001 rad. Still missing profile likelihood/bootstrap covariance,
+  hypothesis-bank projection selection (non-tautological `center_w`
+  replacement), pose-graph/switchable loop constraints, and robust plane
+  fitting. Tests: `rheo-dzog` **382**, `dzog-seed` **34**, gate 30/30.
+- Fresh Rheo review after P1 changes: still
+  `/mnt/storage/opencode/current_demo_p1_still.png` coherent but flags
+  aliasing/flat lighting on the blue pillar and crown molding not visible in
+  this frame; clip `current_demo_p1_4s.mp4` clean (no popping/flicker/tearing/
+  holes/occlusion/camera artifacts). Rendering unchanged from
+  `out/1173_wolf3d_masked_trim.mp4`.
+
 ## 2. Workstream C — Holomovement observer & world-biome seed (P1–P2)
 
 The observer is the measurer of the holomovement; the seed must carry the
