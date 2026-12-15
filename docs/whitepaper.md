@@ -675,9 +675,10 @@ fallback does not crush them. Observed pages never appear on inferred
 provenance. The seed's warm lamp material also drives a clustered warm
 radiance contribution on inferred cells (inverse-square around each luminaire,
 added to the Holon distinction itself, so light and material are one record);
-fine micro-flute/stone grain and vertical ribs supply surface relief. No game
-name or hand-authored template enters the law; a second video uses the same
-code path.
+fine micro-flute/stone grain and vertical ribs supply surface relief. Contact
+AO is the plane-wedge relation `|P_i ∧ P_j|` (open planes 1.0, corners down to
+0.55), never a screen-space halo. No game name or hand-authored template enters
+the law; a second video uses the same code path.
 
 **Infinity.** The GPU pack is a 48 m window ($192\times0.25$ m), not the world.
 A macro brick is $64\Delta = 16$ m; the resident window is the centre brick plus

@@ -3390,7 +3390,9 @@ fn trace_holon_complex(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
                 if (dot(n, rd) > 0.0) {
                     n = -n;
                 }
-                let ao = mix(0.75, 1.0, holon_wedge_ao(p_hit));
+                // Contact AO from the plane-wedge relation |P_i ∧ P_j|:
+                // open planes stay at 1.0, corner wedges darken toward 0.55.
+                let ao = mix(1.0, 0.55, holon_wedge_ao(p_hit));
                 // Trilinearly blend appearance across neighbouring occupied
                 // cells to eliminate 0.25 m voxel colour steps.
                 let app = holon_trilinear_appearance(p_hit, dims, base, cell, chosen.distinction);

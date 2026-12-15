@@ -325,8 +325,14 @@ depth-covering mesh. Full design: `docs/brainstorming/2026-12-14-calibrated-cont
      luminaire per contiguous lamp cell cluster), plus vertical ribs, micro-
      flute and stone grain in `room.wgsl`. Warm-golden corridor/courtyard bays
      now read as one lit stone material; observed floor gets a small bounce
-     floor rather than a global lift. Next: observed-to-inferred seam polish,
-     then G4 `film-run.mp4` generalization & showcase MP4.
+     floor rather than a global lift. Fixed contact AO sign: `holon_wedge_ao`
+     returns 0 on open planes, so `mix(1.0, 0.55, wedge)` keeps open inferred
+     walls at full radiance and darkens only true `|P_i ∧ P_j|` corner wedges
+     (was inverted `mix(0.75,1.0,0)` darkening every open plane 25%).
+     `q2_final4.lvl` start **MAE 1.87 world / 4.73 all**; corridor bay `mean
+     [89,60,34]`, courtyard bays `[119,92,42]` / `[134,120,56]`, zero black
+     pixels. Next: observed-to-inferred seam polish, then G4 `film-run.mp4`
+     generalization & showcase MP4.
 
 **Recorded loser (2026-12-14):** scalar depth calibration + consensus
 projective contact field + rectangle `FormSpec` tiling still yields

@@ -1621,7 +1621,7 @@ pub fn unfold_brick(
                 let dz = p[2] - lamp[2];
                 acc += 1.0 / (1.0 + (dx * dx + dy * dy + dz * dz) / 4.2);
             }
-            acc = (acc * 0.30).min(0.55);
+            acc = (acc * 0.24).min(0.45);
             if acc > 0.001 {
                 for ch in 0..3 {
                     region.distinction[ch] =
