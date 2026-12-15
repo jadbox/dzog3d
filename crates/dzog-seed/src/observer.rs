@@ -16,7 +16,8 @@ use rheo_dzog::observer::{
     LAYER_HELD, LAYER_ORIGIN_INFERRED, LAYER_ORIGIN_OBSERVED, LAYER_ORIGIN_UNKNOWN,
     LAYER_UNKNOWN, LAYER_VIEWPORT, LAYER_WORLD_STATIC,
     ObserverAttachment, ObserverFrameInput, ObserverLayerFrame, ObserverMaskSummary,
-    ObserverMotionSummary, ObserverRecord, VIEWPORT_ATTACHMENT_ID, build_observer_record,
+    ObservedPageRef, ObserverMotionSummary, ObserverRecord, VIEWPORT_ATTACHMENT_ID,
+    build_observer_record,
 };
 
 use crate::calibrate::{bundle_depth_scale, calibrate_and_apply, scale_depth_views};
@@ -36,6 +37,9 @@ pub const HELD_NEAR_DEPTH_RATIO: f32 = 0.55;
 pub const LAYER_UNKNOWN_PRIOR: f32 = 0.25;
 /// Named prior: attachment material roughness when no roughness measure exists.
 pub const ATTACHMENT_ROUGHNESS_PRIOR: f32 = 0.5;
+/// Named prior: flow magnitude (downsampled grid cells/frame) at which the
+/// screen-fixed motion hypothesis loses half its score.
+pub const FLOW_SIGMA_CELLS: f32 = 1.0;
 
 /// Options for observer extraction.
 #[derive(Clone, Debug)]
@@ -92,6 +96,7 @@ pub fn observe_views(
     let mut mask_grids: Vec<Vec<bool>> = Vec::with_capacity(views.len());
     let mut depth_grids: Vec<Option<Vec<f32>>> = Vec::with_capacity(views.len());
     let mut depth_medians: Vec<Option<f32>> = Vec::with_capacity(views.len());
+    let mut flow_fields: Vec<Option<FlowField>> = Vec::with_capacity(views.len());
     for (index, view) in views.iter().enumerate() {
         let width = view.width as usize;
         let height = view.height as usize;
@@ -114,9 +119,12 @@ pub fn observe_views(
         let mask = ObserverMaskSummary::from_mask(width, height, &mask_bits);
         let grid = luma_grid(&view.rgb, width, height, 160)?;
         let attention = attention_center(&grid);
-        let flow = previous_luma
+        let flow_field = previous_luma
             .as_ref()
-            .and_then(|previous| coarse_motion(previous, &grid));
+            .and_then(|previous| per_cell_flow(previous, &grid));
+        let flow = flow_field
+            .as_ref()
+            .map(|field| flow_summary(field, grid.down));
         let mask_grid = downsample_mask(&mask_bits, width, height, grid.down.round() as usize);
         let depth_sample = depths.get(&view.name).map(|depth| {
             let sampled = downsample_depth(depth, width, height, grid.width, grid.height);
@@ -132,6 +140,7 @@ pub fn observe_views(
         mask_grids.push(mask_grid);
         depth_grids.push(depth_grid);
         depth_medians.push(depth_median);
+        flow_fields.push(flow_field);
         inputs.push(ObserverFrameInput {
             time_s: index as f32 * step_s,
             step_s,
@@ -149,6 +158,7 @@ pub fn observe_views(
         &mask_grids,
         &depth_grids,
         &depth_medians,
+        &flow_fields,
         step_s,
     )?;
     record.with_layers(layers)?.with_attachments(attachments)
@@ -271,6 +281,7 @@ fn extract_layers_and_attachments(
     mask_grids: &[Vec<bool>],
     depth_grids: &[Option<Vec<f32>>],
     depth_medians: &[Option<f32>],
+    flow_fields: &[Option<FlowField>],
     step_s: f32,
 ) -> Result<(Vec<ObserverLayerFrame>, Vec<ObserverAttachment>), String> {
     if grids.is_empty() {
@@ -332,6 +343,11 @@ fn extract_layers_and_attachments(
         let mut viewport_conf = vec![0.0f32; cells];
         let mut held_conf = vec![0.0f32; cells];
         let median = depth_medians[frame];
+        let affine = flow_fields[frame]
+            .as_ref()
+            .and_then(|flow| fit_world_flow(flow, &mask_grids[frame]));
+        let mut viewport_alpha = 0.0f32;
+        let mut held_alpha = 0.0f32;
         let mut viewport_rgb = [0.0f64; 3];
         let mut viewport_count = 0usize;
         let mut viewport_cx = 0.0f64;
@@ -367,13 +383,42 @@ fn extract_layers_and_attachments(
                     }
                 }
             }
-            let viewport_score = stability * (1.0 - near) * (0.6 + 0.4 * persistence);
-            let held_score = near * (0.6 + 0.4 * persistence);
-            let dynamic_score =
-                ((1.0 - stability) * (1.0 - near) * (0.5 + 0.5 * persistence)).clamp(0.0, 1.0);
+            let (screen_fixed, world_mismatch) = match (&flow_fields[frame], affine) {
+                (Some(flow), Some(model)) if flow.valid[cell] => {
+                    let fx = flow.dx[cell];
+                    let fy = flow.dy[cell];
+                    let nx = (cell % width) as f32 / width as f32;
+                    let ny = (cell / width) as f32 / height as f32;
+                    let pred_x = model.a[0] + model.a[1] * nx + model.a[2] * ny;
+                    let pred_y = model.b[0] + model.b[1] * nx + model.b[2] * ny;
+                    let magnitude = (fx * fx + fy * fy).sqrt();
+                    let screen_fixed =
+                        1.0 / (1.0 + (magnitude / FLOW_SIGMA_CELLS).powi(2));
+                    let residual = ((fx - pred_x).powi(2) + (fy - pred_y).powi(2)).sqrt();
+                    let mismatch =
+                        1.0 - 1.0 / (1.0 + (residual / FLOW_SIGMA_CELLS).powi(2));
+                    (screen_fixed.clamp(0.0, 1.0), mismatch.clamp(0.0, 1.0))
+                }
+                _ => (0.5, 0.5),
+            };
+            let viewport_score = stability
+                * (1.0 - near)
+                * (0.6 + 0.4 * persistence)
+                * (0.5 + 0.5 * screen_fixed);
+            let held_score = near * (0.6 + 0.4 * persistence) * (0.75 + 0.25 * world_mismatch);
+            let dynamic_score = ((1.0 - stability)
+                * (1.0 - near)
+                * (0.5 + 0.5 * persistence)
+                * (0.5 + 0.5 * (1.0 - screen_fixed))
+                * (0.5 + 0.5 * world_mismatch))
+                .clamp(0.0, 1.0);
             let unknown_score = LAYER_UNKNOWN_PRIOR;
             let scores = [0.0f32, viewport_score, held_score, dynamic_score, unknown_score];
             let total: f32 = scores.iter().sum();
+            if total > 0.0 {
+                viewport_alpha += scores[LAYER_VIEWPORT as usize] / total;
+                held_alpha += scores[LAYER_HELD as usize] / total;
+            }
             let mut best = LAYER_UNKNOWN as usize;
             let mut best_score = -1.0f32;
             for index in 1..5 {
@@ -446,20 +491,36 @@ fn extract_layers_and_attachments(
         let time_s = frame as f32 * step_s;
         let viewport_bbox = bbox_from_mask(&viewport, width, height);
         let held_bbox = bbox_from_mask(&held, width, height);
+        let viewport_page_ref = viewport_bbox.map(|bbox| ObservedPageRef {
+            view_index: frame as u32,
+            grid_width: width,
+            grid_height: height,
+            bbox: Some(bbox),
+            provenance: Origin::Inferred,
+        });
+        let held_page_ref = held_bbox.map(|bbox| ObservedPageRef {
+            view_index: frame as u32,
+            grid_width: width,
+            grid_height: height,
+            bbox: Some(bbox),
+            provenance: Origin::Inferred,
+        });
         viewport_pages.push(AttachmentPage {
             time_s,
             coverage: vp_cov,
-            alpha: None,
+            alpha: Some(viewport_alpha.clamp(0.0, 1.0)),
             bbox: viewport_bbox,
             confidence: vp_conf,
+            observed_page: viewport_page_ref,
             provenance: Origin::Inferred,
         });
         held_pages.push(AttachmentPage {
             time_s,
             coverage: hd_cov,
-            alpha: None,
+            alpha: Some(held_alpha.clamp(0.0, 1.0)),
             bbox: held_bbox,
             confidence: hd_conf,
+            observed_page: held_page_ref,
             provenance: Origin::Inferred,
         });
 
@@ -768,21 +829,35 @@ fn attention_center(grid: &LumaGrid) -> Option<[f32; 2]> {
     Some([(sx / energy) as f32, (sy / energy) as f32])
 }
 
-fn coarse_motion(previous: &LumaGrid, current: &LumaGrid) -> Option<ObserverMotionSummary> {
+#[derive(Clone)]
+struct FlowField {
+    width: usize,
+    height: usize,
+    dx: Vec<f32>,
+    dy: Vec<f32>,
+    residual: Vec<f32>,
+    valid: Vec<bool>,
+    radius: f32,
+}
+
+fn per_cell_flow(previous: &LumaGrid, current: &LumaGrid) -> Option<FlowField> {
     if previous.width != current.width || previous.height != current.height {
         return None;
     }
     let w = current.width;
     let h = current.height;
+    let cells = w * h;
     let block = (w.min(h) / 10).clamp(6, 16);
-    let radius = (block / 2).clamp(2, 5);
+    let radius = (block / 2).clamp(2, 4);
     if w < block + 2 * radius + 1 || h < block + 2 * radius + 1 {
         return None;
     }
     let sample_step = (block / 6).max(1);
-    let mut flows = Vec::new();
-    let mut residual_sum = 0.0f64;
-    let mut block_count = 0usize;
+    let mut dxs = vec![0.0f32; cells];
+    let mut dys = vec![0.0f32; cells];
+    let mut residuals = vec![0.0f32; cells];
+    let mut valid = vec![false; cells];
+    let mut blocks = 0usize;
     let mut y0 = radius;
     while y0 + block + radius <= h {
         let mut x0 = radius;
@@ -816,38 +891,152 @@ fn coarse_motion(previous: &LumaGrid, current: &LumaGrid) -> Option<ObserverMoti
                     }
                 }
             }
-            flows.push(best_shift);
-            residual_sum += (best / 255.0) as f64;
-            block_count += 1;
+            for yy in y0..(y0 + block).min(h) {
+                for xx in x0..(x0 + block).min(w) {
+                    let index = yy * w + xx;
+                    dxs[index] = best_shift.0 as f32;
+                    dys[index] = best_shift.1 as f32;
+                    residuals[index] = (best / 255.0) as f32;
+                    valid[index] = true;
+                }
+            }
+            blocks += 1;
             x0 += block;
         }
         y0 += block;
     }
-    if block_count == 0 {
+    if blocks == 0 {
         return None;
     }
-    let mean_x = flows.iter().map(|f| f.0 as f64).sum::<f64>() / block_count as f64;
-    let mean_y = flows.iter().map(|f| f.1 as f64).sum::<f64>() / block_count as f64;
-    let threshold = (radius as f64) * 0.5;
-    let dynamic = flows
+    Some(FlowField {
+        width: w,
+        height: h,
+        dx: dxs,
+        dy: dys,
+        residual: residuals,
+        valid,
+        radius: radius as f32,
+    })
+}
+
+fn flow_summary(flow: &FlowField, down: f32) -> ObserverMotionSummary {
+    let valid: Vec<usize> = flow
+        .valid
         .iter()
-        .filter(|(dx, dy)| {
-            let ex = *dx as f64 - mean_x;
-            let ey = *dy as f64 - mean_y;
+        .enumerate()
+        .filter_map(|(index, ok)| ok.then_some(index))
+        .collect();
+    if valid.is_empty() {
+        return ObserverMotionSummary {
+            mean_flow: [0.0; 2],
+            residual: 0.0,
+            dynamic_fraction: 0.0,
+            confidence: 0.0,
+        };
+    }
+    let count = valid.len() as f64;
+    let mean_x = valid.iter().map(|i| flow.dx[*i] as f64).sum::<f64>() / count;
+    let mean_y = valid.iter().map(|i| flow.dy[*i] as f64).sum::<f64>() / count;
+    let residual = valid.iter().map(|i| flow.residual[*i] as f64).sum::<f64>() / count;
+    let threshold = flow.radius as f64 * 0.5;
+    let dynamic = valid
+        .iter()
+        .filter(|i| {
+            let ex = flow.dx[**i] as f64 - mean_x;
+            let ey = flow.dy[**i] as f64 - mean_y;
             ex * ex + ey * ey > threshold * threshold
         })
         .count();
-    let residual = (residual_sum / block_count as f64) as f32;
-    let confidence = (1.0 - residual).clamp(0.0, 1.0);
-    Some(ObserverMotionSummary {
+    ObserverMotionSummary {
         mean_flow: [
-            (mean_x * current.down as f64) as f32,
-            (mean_y * current.down as f64) as f32,
+            (mean_x * down as f64) as f32,
+            (mean_y * down as f64) as f32,
         ],
-        residual,
-        dynamic_fraction: dynamic as f32 / block_count as f32,
-        confidence,
+        residual: residual as f32,
+        dynamic_fraction: dynamic as f32 / valid.len() as f32,
+        confidence: (1.0 - residual as f32).clamp(0.0, 1.0),
+    }
+}
+
+#[derive(Clone, Copy)]
+struct AffineFlow {
+    a: [f32; 3],
+    b: [f32; 3],
+}
+
+fn fit_world_flow(flow: &FlowField, mask_grid: &[bool]) -> Option<AffineFlow> {
+    let mut normal = [[0.0f64; 3]; 3];
+    let mut rhs_x = [0.0f64; 3];
+    let mut rhs_y = [0.0f64; 3];
+    let mut count = 0usize;
+    for cell in 0..flow.dx.len() {
+        if mask_grid[cell] || !flow.valid[cell] {
+            continue;
+        }
+        let nx = (cell % flow.width) as f64 / flow.width as f64;
+        let ny = (cell / flow.width) as f64 / flow.height as f64;
+        let basis = [1.0, nx, ny];
+        for i in 0..3 {
+            for j in 0..3 {
+                normal[i][j] += basis[i] * basis[j];
+            }
+            rhs_x[i] += basis[i] * flow.dx[cell] as f64;
+            rhs_y[i] += basis[i] * flow.dy[cell] as f64;
+        }
+        count += 1;
+    }
+    if count < 3 {
+        return None;
+    }
+    let solved = solve3(normal, rhs_x, rhs_y)?;
+    Some(AffineFlow {
+        a: [solved.0[0] as f32, solved.0[1] as f32, solved.0[2] as f32],
+        b: [solved.1[0] as f32, solved.1[1] as f32, solved.1[2] as f32],
     })
+}
+
+fn solve3(
+    mut m: [[f64; 3]; 3],
+    mut x: [f64; 3],
+    mut y: [f64; 3],
+) -> Option<([f64; 3], [f64; 3])> {
+    for column in 0..3 {
+        let mut pivot = column;
+        for row in (column + 1)..3 {
+            if m[row][column].abs() > m[pivot][column].abs() {
+                pivot = row;
+            }
+        }
+        if m[pivot][column].abs() < 1.0e-12 {
+            return None;
+        }
+        if pivot != column {
+            m.swap(column, pivot);
+            x.swap(column, pivot);
+            y.swap(column, pivot);
+        }
+        let diagonal = m[column][column];
+        for j in column..3 {
+            m[column][j] /= diagonal;
+        }
+        x[column] /= diagonal;
+        y[column] /= diagonal;
+        for row in 0..3 {
+            if row == column {
+                continue;
+            }
+            let factor = m[row][column];
+            if factor == 0.0 {
+                continue;
+            }
+            for j in column..3 {
+                m[row][j] -= factor * m[column][j];
+            }
+            x[row] -= factor * x[column];
+            y[row] -= factor * y[column];
+        }
+    }
+    Some((x, y))
 }
 
 #[cfg(test)]
@@ -934,6 +1123,8 @@ mod tests {
             .expect("stable screen mask becomes viewport attachment");
         assert!(viewport.relation.local_motor.is_none());
         assert!(viewport.pages.iter().any(|page| page.coverage > 0.0));
+        assert!(viewport.pages.iter().any(|page| page.alpha.is_some_and(|alpha| alpha > 0.0)));
+        assert!(viewport.pages.iter().any(|page| page.observed_page.is_some()));
         assert!(viewport.relation.viewport_transform[0] == 1.0);
         assert_eq!(record.layers.len(), 2);
         assert_eq!(viewport.support.planes.len(), 1);
@@ -1166,8 +1357,48 @@ mod tests {
             for (frame_index, page) in attachment.pages.iter().enumerate() {
                 let expected = record.layers[frame_index].coverage[class_code as usize];
                 assert!((page.coverage - expected).abs() < 1.0e-5);
+                if page.coverage > 0.0 {
+                    let page_ref = page.observed_page.as_ref().expect("observed page carrier");
+                    assert_eq!(page_ref.view_index as usize, frame_index);
+                    assert!(page.alpha.is_some());
+                }
             }
         }
+    }
+
+    #[test]
+    fn per_cell_flow_recovers_screen_translation_and_affine_world_model() {
+        let width = 48usize;
+        let height = 32usize;
+        let make_grid = |shift: usize| {
+            let mut values = Vec::with_capacity(width * height);
+            let mut rgb = Vec::with_capacity(width * height);
+            for y in 0..height {
+                for x in 0..width {
+                    let v = (((x + shift) * 7 + y * 3) % 256) as f32;
+                    values.push(v);
+                    rgb.push([v / 255.0, 0.5, 0.5]);
+                }
+            }
+            LumaGrid {
+                values,
+                rgb,
+                width,
+                height,
+                down: 1.0,
+            }
+        };
+        let previous = make_grid(0);
+        let current = make_grid(2);
+        let flow = per_cell_flow(&previous, &current).expect("flow");
+        let cell = (height / 2) * width + width / 2;
+        assert!(flow.valid[cell]);
+        assert!((flow.dx[cell].abs() - 2.0).abs() <= 1.0, "dx={}", flow.dx[cell]);
+        let mask = vec![false; width * height];
+        let model = fit_world_flow(&flow, &mask).expect("affine world model");
+        let summary = flow_summary(&flow, 1.0);
+        assert!(summary.mean_flow[0] != 0.0 || summary.mean_flow[1] != 0.0);
+        assert!(model.a[0].is_finite() && model.b[0].is_finite());
     }
 
     #[test]

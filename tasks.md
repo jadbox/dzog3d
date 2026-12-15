@@ -346,7 +346,7 @@ whole scene's biome/order, not a single-frame palette heuristic.
   flicker, tearing, holes, occlusion errors or camera artifacts. Rendering is
   unchanged from `out/1173_wolf3d_masked_trim.mp4`; foundation work is observer/
   capture only.
-- [ ] **C2b2 — Full multi-model/flow/matte/observed-page layer inference.**
+- [ ] **C2b2 — Full multi-model/flow/matte/observed-page layer inference (partial).**
   Add bidirectional optical flow + feature tracks and a hypothesis bank
   (viewport identity/affine, camera-local held motion, world homography/affine/
   epipolar/depth-aware), MLESAC/multi-model (J-Linkage/T-Linkage) plus temporal
@@ -354,6 +354,29 @@ whole scene's biome/order, not a single-frame palette heuristic.
   cues with refinement only in boundary bands; observed page crop/atlas
   references; measured 3D camera-local held support; calibrate named cues
   against counterfactual/held-out series and leak checks.
+  **Progress (2026-12-15):** added per-cell block-flow field
+  (`per_cell_flow`/`flow_summary`), world-affine ego-motion hypothesis fit on
+  observed background cells (`fit_world_flow`/`solve3`), screen-fixed and
+  world-mismatch motion cues inside the layered posterior, posterior-weighted
+  soft alpha per attachment page, and `ObservedPageRef` carriers linking each
+  active page to its source view/bbox. Tests: flow/affine recovery,
+  counterfactual HUD/viewmodel isolation, leakage/provenance and page carriers
+  (`rheo-dzog` **382**, `dzog-seed` **35**, gate 30/30). Q2 base: 2
+  attachments (id 0 viewport 29 active pages mean cov 0.0034; id 1 held 5
+  pages 0.0003; support records complete 1/1/1/1/1); layers 36x160x90 first
+  frame world .914 / dynamic .084 / unknown .002. Wolf base: 2 attachments
+  (id 0 viewport 16 pages .0416; id 1 held 10 pages .0237); first frame world
+  .693 / viewport .051 / dynamic .240 / unknown .016. Still open: text/shape
+  cues, full matte refinement, MLESAC/T-Linkage multi-hypothesis/occlusion,
+  3D held geometry, held-out series calibration.
+  **Fresh Rheo review (0s wood frame):** still
+  `/mnt/storage/opencode/current_demo_c2b2_still.png`: coherent wood/teal
+  corridor, **aliasing on teal door frames/pedestal**, **flat/unbaked
+  lighting with no complex shadows**, crown molding not visible, wood reads
+  weathered metal/painted panels; 3.8 s clip
+  `/mnt/storage/opencode/current_demo_c2b2_4s.mp4`: clean (no popping, flicker,
+  tearing, holes, occlusion errors, camera artifacts). Rendering unchanged from
+  `out/1173_wolf3d_masked_trim.mp4`.
 - [ ] **C3 — `SeedBiome` / `HolomovementSeed` (P2).**
   Extend `crates/rheo-dzog/src/implicate.rs` with a compact biome record and
   a new seed codec version that decodes legacy `SEED2` bundles unchanged:

@@ -679,6 +679,23 @@ explicit.
 - **A3/A4 corpus + unfoldment:** corpus capture-model validation and algebraic
   subspace selection feeding the seed; then observed-contact projection.
 
+### C2b2 motion/alpha/page progress (2026-12-15, partial)
+
+- Per-cell block-flow field + world-affine ego-motion hypothesis fit on
+  observed background; screen-fixed/world-mismatch motion cues added to the
+  layered posterior; posterior-weighted soft alpha per page; `ObservedPageRef`
+  source-page carriers. Tests cover flow/affine recovery, counterfactuals,
+  leakage and page carriers (`dzog-seed` 35, `rheo-dzog` 382, gate 30/30).
+- Q2 base now yields 2 attachments (viewport 29 pages .0034, held 5 pages
+  .0003); Wolf 2 attachments (viewport 16 pages .0416, held 10 pages .0237);
+  first-frame unknown/dynamic coverage recorded. Still open: text/shape cues,
+  proper boundary-band matte, MLESAC/T-Linkage multi-hypothesis/occlusion and
+  3D held geometry.
+- Fresh Rheo (0 s wood frame): coherent, but aliasing on teal frames/pedestal,
+  flat/unbaked lighting/no complex shadows, crown molding not visible, wood
+  reads weathered metal; 3.8 s clip clean. Render unchanged from
+  `out/1173_wolf3d_masked_trim.mp4`.
+
 ### C2b core slice landed (2026-12-15; C2b2 remains)
 
 - `ObserverRecord` now carries `ObserverLayerFrame`s (per-cell class,

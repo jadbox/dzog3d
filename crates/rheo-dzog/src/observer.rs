@@ -98,14 +98,44 @@ impl AttachmentRelation {
     }
 }
 
+/// Observed-page reference into the source view evidence (no pixel copy):
+/// the page lives in the OBSV frame at `view_index`, cropped by normalized
+/// `bbox` on the layered grid.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ObservedPageRef {
+    pub view_index: u32,
+    pub grid_width: usize,
+    pub grid_height: usize,
+    pub bbox: Option<[f32; 4]>,
+    pub provenance: Origin,
+}
+
+impl ObservedPageRef {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.grid_width == 0 || self.grid_height == 0 {
+            return Err("observed page ref grid is empty".into());
+        }
+        if let Some(bbox) = self.bbox {
+            if bbox.iter().any(|v| !v.is_finite()) {
+                return Err("observed page bbox is not finite".into());
+            }
+        }
+        Ok(())
+    }
+}
+
 /// One observed page/summary of an observer-attached support at one time.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AttachmentPage {
     pub time_s: f32,
     pub coverage: f32,
+    /// Soft posterior-weighted matte coverage (estimated alpha).
     pub alpha: Option<f32>,
     pub bbox: Option<[f32; 4]>,
     pub confidence: f32,
+    /// Observed-page carrier pointing at the source OBSV frame crop.
+    #[serde(default)]
+    pub observed_page: Option<ObservedPageRef>,
     pub provenance: Origin,
 }
 
@@ -218,8 +248,14 @@ impl ObserverAttachment {
                 || !(0.0..=1.0).contains(&page.coverage)
                 || !page.confidence.is_finite()
                 || !(0.0..=1.0).contains(&page.confidence)
+                || page
+                    .alpha
+                    .is_some_and(|alpha| !alpha.is_finite() || !(0.0..=1.0).contains(&alpha))
             {
                 return Err("attachment page is invalid".into());
+            }
+            if let Some(observed_page) = &page.observed_page {
+                observed_page.validate()?;
             }
         }
         Ok(())
@@ -756,6 +792,7 @@ mod tests {
                     alpha: None,
                     bbox: Some([0.0, 0.8, 1.0, 1.0]),
                     confidence: 0.9,
+                    observed_page: None,
                     provenance: Origin::Inferred,
                 }],
                 occlusion_order: 0.0,

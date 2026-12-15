@@ -526,7 +526,7 @@ pub fn assess_capture(evidence: &CaptureEvidence) -> Result<CaptureModel, String
         (0.0, 0.0)
     };
 
-    let depth_observability = geometry_rank as f32 / 3.0;    let depth_observability = geometry_rank as f32 / 3.0;
+    let depth_observability = geometry_rank as f32 / 3.0;
     let count_factor = (observations as f32 / (observations as f32 + OBSERVATION_PRIOR)).clamp(0.0, 1.0);
     let fit_factor = 1.0 / (1.0 + incidence_rms_m / INCIDENCE_PRIOR_M);
     let closure_factor = 1.0 / (1.0 + motor_closure.max(0.0));

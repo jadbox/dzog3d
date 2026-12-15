@@ -2283,9 +2283,14 @@ Measured Q2 base: 1 viewport attachment (30 active pages mean coverage
 0.0081), layers 36x160x90, first-frame world 0.914 / dynamic 0.086; Wolf
 base: 2 attachments (viewport 16 pages 0.0484; held 10 pages 0.0189; each
 support planes/materials/features/motors/bands 1), first-frame world 0.693 /
-viewport 0.051 / dynamic 0.256. Remaining C2b2: bidirectional flow and
-hypothesis-bank multi-model segmentation, shape/text/matte alpha, full
-occlusion ordering, observed-page atlas carriers and 3D held support.
+viewport 0.051 / dynamic 0.256. C2b2 progress adds a per-cell block-flow
+field and world-affine macro-motion hypothesis fit on observed background
+cells, screen-fixed and world-mismatch cues in the posterior, posterior-
+weighted soft alpha and `ObservedPageRef` source-page carriers; Q2 now yields
+viewport 29 pages 0.0034 + held 5 pages 0.0003, Wolf viewport 16 pages 0.0416
++ held 10 pages 0.0237 (first-frame unknown/dynamic coverage recorded).
+Still open: shape/text cues, boundary-band matte refinement, multi-hypothesis
+MLESAC/T-Linkage with explicit occlusion ordering, and 3D held support.
 
 **Falsifiers.** Each principle carries a gate. (1) The support renders
 bit-exactly when derived from the complex vs the authored support (**0** of
