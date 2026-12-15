@@ -556,7 +556,10 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
         seed.bounds.min[1] - 1.0,
         cz - options.dims[2] as f32 * options.cell * 0.5,
     ]);
-    options.floor = Some(seed.bounds.min[1]);
+    // Derive the completed floor height from the observed floor atoms so the
+    // inferred support joins the observed leaf without a step; `None` lets
+    // unfoldment read the floor plane from the seed itself.
+    options.floor = None;
     let brick = rheo_dzog::unfoldment::unfold_brick(
         &seed,
         rheo_dzog::unfoldment::BrickKey::new(0, 0, 0),
@@ -739,20 +742,30 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
         obj.insert("room".into(), serde_json::json!({ "min": lo, "max": hi }));
         // Derive open-courtyard sky from the seed's brightest observed material
         // so outdoor apertures show the video's sky rather than black void.
-        let sky_rgb = seed
+        // Reflectance materials are not sky radiance: scale the coolest/brighter
+        // seed material up to a display-referred hazy sky so open courtyard
+        // apertures read as daylight, not flat navy.
+        let sky_base = seed
             .materials
             .iter()
             .max_by(|a, b| {
-                (a.albedo[0] + a.albedo[1] + a.albedo[2])
-                    .total_cmp(&(b.albedo[0] + b.albedo[1] + b.albedo[2]))
+                let cool = |m: &rheo_dzog::implicate::SeedMaterial| {
+                    (0.5 - (m.albedo[0] - m.albedo[2]) * 0.5 + 0.5 * (m.albedo[0] + m.albedo[1] + m.albedo[2]) / 3.0)
+                };
+                cool(a).total_cmp(&cool(b))
             })
-            .map(|m| [m.albedo[0].max(0.45), m.albedo[1].max(0.48), m.albedo[2].max(0.55)])
-            .unwrap_or([0.55, 0.62, 0.72]);
+            .map(|m| m.albedo)
+            .unwrap_or([0.45, 0.52, 0.62]);
+        let sky_rgb = [
+            (sky_base[0] * 1.45 + 0.22).clamp(0.55, 0.92),
+            (sky_base[1] * 1.40 + 0.24).clamp(0.62, 0.94),
+            (sky_base[2] * 1.35 + 0.24).clamp(0.70, 0.97),
+        ];
         obj.insert(
             "sky".into(),
             serde_json::json!({
                 "zenith_color": sky_rgb,
-                "horizon_color": [sky_rgb[0] * 0.92, sky_rgb[1] * 0.90, sky_rgb[2] * 0.88],
+                "horizon_color": [sky_rgb[0] * 0.96 + 0.04, sky_rgb[1] * 0.95 + 0.04, sky_rgb[2] * 0.94 + 0.03],
                 "ground_color": [0.18, 0.15, 0.12],
                 "radiance_scale": 1.0,
             }),

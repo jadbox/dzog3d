@@ -450,7 +450,11 @@ lighting contrast) — not flat greybox.
   passes).
 - [ ] **Seam & Rheo visual gate.** Seam energy below the per-panel-mean
   control; Rheo image review confirms Q2 look-and-feel (no greybox, no flat
-  void).
+  void). **Partial (2026-12-14):** floor completion now reads its height from
+  floor atoms (aligned with observed leaf; `q2_final7` start world MAE 1.85);
+  seed-derived sky brightened to display-referred hazy daylight. Still not
+  passed: observed-leaf jagged seam, blocky swatch grain, and stylised walls
+  remain.
 
 ### G3 — Sliding Toroidal `HolonComplex` Window (Infinite Free-Roam)
 
@@ -477,6 +481,11 @@ constant $O(1)$ GPU memory and zero recenter pop.
 - [ ] **Rheo video gate.** 4 s trimmed clips at start, boundary transition
   (observed → inferred), and deep infinite extension (> 150 m); Rheo confirms
   no tearing, no popping, no greybox collapse, consistent Q2 identity.
+  **Measured (2026-12-14):** 4 s 1280x720 clip `g3_200m.mp4` travels
+  196.2→204.0 m across 2 `StreamWindow` slides (24,226 / 24,378 regions,
+  0 obs / all inferred). Rheo `inspect_media`: **no recenter popping, no
+  tearing, no black voids, architecture consistent**; flags blocky/low-res
+  texture stretching. Start/boundary clips still carry observed-seam defects.
 
 ### G4 — Generalization & Public Showcase Cut
 

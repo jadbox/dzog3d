@@ -8778,7 +8778,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             .filter(|v: &f32| v.is_finite() && *v >= 1.0)
             .unwrap_or(6.0);
         let pack = authored.options.holon_pack.as_ref().unwrap().clone();
-        let floor = Some(seed.bounds.min[1]);
+        let floor = None;
         let win_options = WindowOptions {
             dims: [
                 pack.dims[0] as usize,
