@@ -666,6 +666,26 @@ explicit.
 - **A3/A4 corpus + unfoldment:** corpus capture-model validation and algebraic
   subspace selection feeding the seed; then observed-contact projection.
 
+### C2b first slice landed (2026-12-15, incomplete)
+
+- Core attachment records (`AttachmentRelation` with viewport transform or
+  optional camera-local PGA motor + `compose_local`, `AttachmentPage`,
+  `AttachmentSupport` reusing world seed record types, `ObserverAttachment`,
+  validated/sorted `ObserverRecord.attachments`).
+- Adapter extracts viewport (temporal-stable masked luma, std prior 8.0) and
+  held (masked depth < 0.55 x observed median) attachments with per-frame
+  pages/bbox/confidence/provenance; CLI prints them.
+- 6 core + 3 adapter tests pass. Q2 base: id 0 30 active pages mean coverage
+  0.0184; id 1 33 active pages 0.0473. Wolf base: both 16 pages, 0.0675 /
+  0.0745. Still summary-level two-cue slice: support p-sets/materials/motors/
+  bands empty, no full multi-cue posterior/masks, conservative occlusion order,
+  counterfactual/leakage gates open. Do not check C2b complete.
+- Rheo foundation-checkpoint review: `current_demo_foundation_still.png`
+  (1280x720) coherent, no geometry/lighting artifact, far-left wood/brick
+  low-res, crown molding not visible in this frame; 3.83 s clip clean (no
+  popping/flicker/tearing/holes/occlusion/camera artifacts). Render unchanged
+  from `out/1173_wolf3d_masked_trim.mp4`.
+
 ### C1 observer record landed (2026-12-15)
 
 - `rheo-dzog/src/observer.rs` + `dzog-seed/src/observer.rs` + CLI

@@ -349,6 +349,31 @@ fn observe(bundle: &str, rest: &[String]) -> Result<(), String> {
                 .filter(|interval| interval.mask_provenance.is_none())
                 .count()
         );
+        println!(
+            "attachments: {}",
+            record.attachments.len()
+        );
+        for attachment in &record.attachments {
+            let active = attachment
+                .pages
+                .iter()
+                .filter(|page| page.coverage > 0.0)
+                .count();
+            let mean_cov = if record.frames.is_empty() {
+                0.0
+            } else {
+                attachment.pages.iter().map(|page| page.coverage).sum::<f32>()
+                    / record.frames.len() as f32
+            };
+            println!(
+                "  id {}: {} active pages, mean coverage {:.4}, occlusion {:.2}, local motor present {}",
+                attachment.id,
+                active,
+                mean_cov,
+                attachment.occlusion_order,
+                attachment.relation.local_motor.is_some()
+            );
+        }
         if let Some(frame) = record.frames.first() {
             println!(
                 "first frame: t {:.3}s step {:.3}s, center [{:.2}, {:.2}, {:.2}], attention {:?}, mask {:?}",

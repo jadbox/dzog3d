@@ -14,6 +14,9 @@ use rheo_algebra::pga::Pga3;
 use serde::{Deserialize, Serialize};
 
 use crate::capture::{CaptureModel, CaptureView, view_motor};
+use crate::implicate::{
+    SeedAppearanceBand, SeedFeature, SeedMaterial, SeedMotor, SeedPlane,
+};
 use crate::provenance::Origin;
 
 /// Schema tag of an observer record.
@@ -28,6 +31,114 @@ pub const LOOP_MIN_EXTENT_M: f32 = 0.5;
 /// Minimum world coverage below which an observer record refuses to claim an
 /// observed world.
 pub const MIN_OBSERVER_COVERAGE: f32 = 1.0e-4;
+/// Deterministic ids for the first extracted observer-attached supports. Ids
+/// are debug/selection handles; composition uses their attachment relations.
+pub const VIEWPORT_ATTACHMENT_ID: u32 = 0;
+pub const HELD_ATTACHMENT_ID: u32 = 1;
+
+/// Explicit relation attaching a support to the observer frame. Viewport
+/// supports use `viewport_transform`; camera-local held supports use
+/// `local_motor` (composed with the observer camera motor). Renderers compose
+/// through these transforms, never by semantic HUD/weapon branches.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AttachmentRelation {
+    /// Row-major 3x3 viewport homography; identity is a fixed screen support.
+    pub viewport_transform: [f32; 9],
+    /// Camera-local PGA motor; `None` for a fixed viewport support.
+    pub local_motor: Option<Pga3>,
+    pub provenance: Origin,
+}
+
+impl AttachmentRelation {
+    pub fn fixed_viewport() -> Self {
+        Self {
+            viewport_transform: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+            local_motor: None,
+            provenance: Origin::Inferred,
+        }
+    }
+
+    pub fn camera_local(local_motor: Pga3) -> Self {
+        Self {
+            viewport_transform: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+            local_motor: Some(local_motor),
+            provenance: Origin::Inferred,
+        }
+    }
+
+    /// Compose a camera-local support motor with the observer camera motor.
+    /// Returns `None` for a viewport support, which is composed in screen space.
+    pub fn compose_local(&self, camera_motor: &Pga3) -> Option<Pga3> {
+        self.local_motor
+            .as_ref()
+            .map(|local| camera_motor.geo_mul(local))
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if self.viewport_transform.iter().any(|v| !v.is_finite()) {
+            return Err("attachment viewport transform is not finite".into());
+        }
+        if let Some(local_motor) = &self.local_motor {
+            if local_motor.blades.iter().any(|v| !v.is_finite()) {
+                return Err("attachment local motor is not finite".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// One observed page/summary of an observer-attached support at one time.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AttachmentPage {
+    pub time_s: f32,
+    pub coverage: f32,
+    pub alpha: Option<f32>,
+    pub bbox: Option<[f32; 4]>,
+    pub confidence: f32,
+    pub provenance: Origin,
+}
+
+/// Same Holon support records as world content, in an attached frame.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct AttachmentSupport {
+    pub planes: Vec<SeedPlane>,
+    pub materials: Vec<SeedMaterial>,
+    pub features: Vec<SeedFeature>,
+    pub motors: Vec<SeedMotor>,
+    pub bands: Vec<SeedAppearanceBand>,
+}
+
+/// One observer-attached Holomovement substructure (HUD viewport or held item).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ObserverAttachment {
+    pub id: u32,
+    pub relation: AttachmentRelation,
+    pub support: AttachmentSupport,
+    pub pages: Vec<AttachmentPage>,
+    /// Inferred occlusion order: 0 nearest the observer, larger values behind.
+    pub occlusion_order: f32,
+    pub provenance: Origin,
+}
+
+impl ObserverAttachment {
+    pub fn validate(&self) -> Result<(), String> {
+        self.relation.validate()?;
+        if !self.occlusion_order.is_finite() {
+            return Err("attachment occlusion order is not finite".into());
+        }
+        for page in &self.pages {
+            if !page.time_s.is_finite()
+                || !page.coverage.is_finite()
+                || !(0.0..=1.0).contains(&page.coverage)
+                || !page.confidence.is_finite()
+                || !(0.0..=1.0).contains(&page.confidence)
+            {
+                return Err("attachment page is invalid".into());
+            }
+        }
+        Ok(())
+    }
+}
 
 /// Summary of a screen-attached observer/HUD/actor mask (never world pixels).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -231,6 +342,9 @@ pub struct ObserverRecord {
     pub cycle_detected: bool,
     pub cycle_closure: Option<f32>,
     pub intervals: Vec<ObserverInterval>,
+    /// Observer-attached Holomovement substructures (viewport HUD/held item).
+    #[serde(default)]
+    pub attachments: Vec<ObserverAttachment>,
     pub refusal: Option<String>,
     pub provenance: Origin,
 }
@@ -256,6 +370,7 @@ pub fn build_observer_record(
             cycle_detected: false,
             cycle_closure: None,
             intervals: Vec::new(),
+            attachments: Vec::new(),
             refusal: Some("no observer frames".into()),
             provenance: Origin::Inferred,
         });
@@ -371,9 +486,26 @@ pub fn build_observer_record(
         cycle_detected,
         cycle_closure,
         intervals,
+        attachments: Vec::new(),
         refusal,
         provenance: Origin::Inferred,
     })
+}
+
+impl ObserverRecord {
+    /// Attach observer-attached substructures deterministically; validates all
+    /// pages and transforms. Observed world frames remain separate.
+    pub fn with_attachments(
+        mut self,
+        mut attachments: Vec<ObserverAttachment>,
+    ) -> Result<Self, String> {
+        attachments.sort_by_key(|attachment| attachment.id);
+        for attachment in &attachments {
+            attachment.validate()?;
+        }
+        self.attachments = attachments;
+        Ok(self)
+    }
 }
 
 #[cfg(test)]
@@ -491,6 +623,38 @@ mod tests {
         let record = build_observer_record(&dark, capture()).unwrap();
         assert!(record.refusal.as_deref().unwrap().contains("coverage"));
         assert_eq!(record.observability, 0.0);
+    }
+
+    #[test]
+    fn attachment_relation_composes_camera_local_motor() {
+        let camera = view([0.5, 1.6, 0.0]);
+        let camera_motor = view_motor(&camera).unwrap();
+        let relation = AttachmentRelation::fixed_viewport();
+        assert!(relation.validate().is_ok());
+        assert!(relation.compose_local(&camera_motor).is_none());
+        let local = AttachmentRelation::camera_local(Pga3::identity());
+        let composed = local.compose_local(&camera_motor).unwrap();
+        assert!((composed - camera_motor).norm() < 1.0e-5);
+        let record = build_observer_record(&[input(0, [0.0, 1.6, 0.0], 1.0)], capture())
+            .unwrap()
+            .with_attachments(vec![ObserverAttachment {
+                id: 0,
+                relation,
+                support: AttachmentSupport::default(),
+                pages: vec![AttachmentPage {
+                    time_s: 0.0,
+                    coverage: 0.2,
+                    alpha: None,
+                    bbox: Some([0.0, 0.8, 1.0, 1.0]),
+                    confidence: 0.9,
+                    provenance: Origin::Inferred,
+                }],
+                occlusion_order: 0.0,
+                provenance: Origin::Inferred,
+            }])
+            .unwrap();
+        assert_eq!(record.attachments.len(), 1);
+        assert_eq!(record.attachments[0].id, 0);
     }
 
     #[test]

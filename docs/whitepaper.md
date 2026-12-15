@@ -2261,6 +2261,22 @@ the one-clock/one-provenance contract. The P1 refinement queue (non-tautological
 projection-model hypothesis selection, whitened-Jacobian observability,
 gauge-invariant loop residual and robust plane fitting) remains open.
 
+**Observer-attached attachment slice (2026-12-15, incomplete).**
+`ObserverRecord.attachments` now carries validated `ObserverAttachment`
+records with an explicit `AttachmentRelation` (3x3 viewport transform or
+optional camera-local PGA motor, composed with the camera motor via
+`compose_local`), per-frame `AttachmentPage`s, and an `AttachmentSupport`
+reusing the world seed's `SeedPlane`/`SeedMaterial`/`SeedFeature`/`SeedMotor`/
+`SeedAppearanceBand` types. The adapter extracts a viewport support from
+screen-stable masked luma cells (std prior 8.0, viewport transform, occlusion
+0) and a held support from masked near-depth cells (<0.55 x observed scene
+median, camera-local attachment, occlusion 1). Measured Q2 base: 2
+attachments (30 active viewport pages mean coverage 0.0184; 33 active held
+pages 0.0473); Wolf base: both 16 pages (0.0675 / 0.0745). Support records are
+still empty and layer inference is a two-cue summary, not the full multi-cue
+posterior; C2b remains open pending p-set/material/motor extraction, masks,
+occlusion/leakage controls.
+
 **Falsifiers.** Each principle carries a gate. (1) The support renders
 bit-exactly when derived from the complex vs the authored support (**0** of
 921,600 pixels differ, 0 aperture cells; temporal history isolated per pass); a

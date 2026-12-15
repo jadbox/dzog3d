@@ -290,6 +290,31 @@ whole scene's biome/order, not a single-frame palette heuristic.
     cross-frame consistency holds (HUD viewport-attached under camera motion;
     viewmodel camera-attached with its own residual motion). Ablate current
     stability/near-depth rules vs single-model residual vs full hybrid.
+  **First slice landed (2026-12-15, incomplete — C2b remains open):**
+  `rheo-dzog::observer` now carries `AttachmentRelation` (3x3 viewport
+  transform or optional camera-local PGA motor with `compose_local`),
+  `AttachmentPage`, `AttachmentSupport` (same `SeedPlane`/`SeedMaterial`/
+  `SeedFeature`/`SeedMotor`/`SeedAppearanceBand` record types as world seeds),
+  and validated/sorted `ObserverRecord.attachments`. `dzog-seed::observer`
+  extracts a viewport attachment (screen-stable masked luma cells within
+  8.0 std prior, viewport transform, occlusion 0) and a held attachment
+  (masked depth below 0.55 x observed scene median, camera-local motor
+  presence, occlusion 1), each with per-frame coverage/bbox/confidence/provenance;
+  CLI prints attachments. 6 core + 3 adapter tests pass. Q2 base: 2
+  attachments — id 0 30 active pages mean coverage 0.0184; id 1 33 active
+  pages mean coverage 0.0473. Wolf base: 2 attachments — both 16 active pages,
+  mean coverage 0.0675 / 0.0745. This is still a two-cue summary slice:
+  support p-sets/materials/motors/bands and observed pages are empty records,
+  no multi-cue posterior or frame-to-frame support masks yet, occlusion is
+  conservative layer order, and counterfactual/leakage gates remain open.
+  **Rheo re-review of current demo (2026-12-15, foundation checkpoint):**
+  still `/mnt/storage/opencode/current_demo_foundation_still.png` (1280x720):
+  coherent blue/teal corridor, no geometry/lighting artifact, far-left
+  wood/brick low-resolution, crown molding not visible in this frame; 3.83 s
+  clip `/mnt/storage/opencode/current_demo_foundation_4s.mp4`: no popping,
+  flicker, tearing, holes, occlusion errors or camera artifacts. Rendering is
+  unchanged from `out/1173_wolf3d_masked_trim.mp4`; foundation work is observer/
+  capture only.
 - [ ] **C3 — `SeedBiome` / `HolomovementSeed` (P2).**
   Extend `crates/rheo-dzog/src/implicate.rs` with a compact biome record and
   a new seed codec version that decodes legacy `SEED2` bundles unchanged:
