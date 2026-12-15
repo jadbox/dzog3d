@@ -677,7 +677,10 @@ frame over a wide halo (12 bays beyond the support window). Walls with
 trapezoidal portals, frames, cross luminaires, slatted panels, stone piers,
 beams and floor/ceiling strips are emitted as exact planar convex quads
 triangulated into hardware-rasterized triangles with straight edges at any
-resolution. They form the inferred tail of the observed triangle carrier
+resolution. Facade slat panels are real tilted louver blades (0.19 m pitch, 82% blade
+coverage, 0.02 to 0.152 m depth, dark recessed backing) rather than flat
+striped quads, and corridor side walls are solid. They form the inferred
+tail of the observed triangle carrier
 (role handle encoded in `normal.w = -(4100+role)`, inferred page marker,
 two-sided winding); the visibility pass draws only the observed leaf when
 `gi.w = 0` and only the architecture tail when `gi.w = 1`. The direct Holon
@@ -702,9 +705,11 @@ source, with a second floor-to-ceiling term; crisp contact-crease AO seams
 darken floor/wall/ceiling junctions. Aerial perspective is in-scatter
 radiance along the view path (not albedo tint), and the displayed sky
 backdrop gain is decoupled from the surface sky flux (`sky_visual_gain`).
-Floor reflectance is desaturated toward source beige with pixel-footprint
-analytic grout anti-aliasing; courtyard vertical sky visibility is raised so
-open-bay walls receive the sky measure. Full field-solved GI bounce from
+Floor reflectance is desaturated toward source beige with symmetric
+pixel-footprint analytic grout anti-aliasing; courtyard vertical sky
+visibility is raised so open-bay walls receive the sky measure. Contact AO
+uses a narrow crease term with a 0.18 floor so seams read without going to
+black. Full field-solved GI bounce from
 these architecture lights is still to be added. Architecture triangles are regenerated on every stream slide from
 the certified progression frame, and the observed->inferred handoff is the
 two-frame cross-fade. The continuation frame is derived from the seed alone:

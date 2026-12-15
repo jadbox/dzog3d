@@ -3427,7 +3427,7 @@ fn q2_arch_bounce(p: vec3<f32>, n: vec3<f32>, role: u32) -> vec3<f32> {
         }
     }
     let amber = vec3<f32>(1.0, 0.52, 0.20);
-    return amber * (flux * weight * vertical * ceiling_term * gain * 0.62);
+    return amber * (flux * weight * vertical * ceiling_term * gain * 0.78);
 }
 
 /// Analytic contact ambient occlusion for the exact continuous architecture:
@@ -3456,12 +3456,12 @@ fn q2_contact_ao(p: vec3<f32>, n: vec3<f32>, role: u32) -> f32 {
     let d_ceil = max(ceil_y - p.y, 0.0);
     let near_floor = exp(-d_floor / 0.42);
     let near_ceil = select(0.0, exp(-d_ceil / 0.42), has_ceil);
-    let near_u = exp(-d_u / 0.56);
-    let near_v = exp(-d_v / 0.60);
+    let near_u = exp(-d_u / 0.68);
+    let near_v = exp(-d_v / 0.72);
     var occ = 0.0;
     if (abs(n.y) > 0.65) {
         // Horizontal surfaces: contact shadow toward side walls and bay walls.
-        occ = 0.72 * near_u + 0.48 * near_v + 0.30 * near_u * near_v;
+        occ = 0.95 * near_u + 0.65 * near_v + 0.35 * near_u * near_v;
     } else {
         let along_v = abs(dot(n.xz, vec2<f32>(ax, az)));
         if (along_v > 0.7) {
@@ -3482,9 +3482,9 @@ fn q2_contact_ao(p: vec3<f32>, n: vec3<f32>, role: u32) -> f32 {
     } else {
         contact_d = min(d_floor, select(1.0e3, d_ceil, has_ceil));
     }
-    let contact = exp(-contact_d / 0.26) * 0.82;
+    let contact = exp(-contact_d / 0.32) * 0.90;
     occ = clamp(max(occ, contact), 0.0, 1.0);
-    return clamp(1.0 - 1.0 * occ, 0.10, 1.0);
+    return clamp(1.0 - 1.0 * occ, 0.18, 1.0);
 }
 
 /// Q2-style material law shared by the Holon DDA and the exact continuous
@@ -3544,7 +3544,9 @@ fn q2_role_reflectance(
         let foot_m = length(p_hit - camera.position_time.xyz)
             * 2.0 * camera.forward_tan.w / max(camera.resolution.y, 1.0);
         let foot_uv = clamp(foot_m * 0.78 * 1.5, 0.0, 0.20);
-        let grout = smoothstep(0.006, 0.024 + foot_uv, edge);
+        let half_line = 0.016;
+        let aa_px = max(foot_uv * 2.0, 0.003);
+        let grout = smoothstep(half_line - aa_px, half_line + aa_px, edge);
         let tid = floor(uv);
         let tvar = 0.91 + 0.14 * hash21(tid);
         // Floor exposure comes from the continuously blended
@@ -3559,7 +3561,7 @@ fn q2_role_reflectance(
             vec3<f32>(0.85),
         );
         let tfade = mix(1.0, tvar, detail_fade);
-        let gmod = mix(1.0, mix(0.52, 1.0, grout), detail_fade);
+        let gmod = mix(1.0, mix(0.62, 1.0, grout), detail_fade);
         var c = base * (1.0 + 0.12 * (mottle - 0.5) + 0.09 * (grain - 0.5)) * tfade;
         c *= gmod;
         c = mix(c, c * vec3<f32>(1.02, 0.99, 0.94), 0.22);
@@ -3581,20 +3583,21 @@ fn q2_role_reflectance(
         c = mix(c, c * vec3<f32>(1.22, 0.88, 0.62), 0.30);
         radiance = c;
     } else if (role == 4u) {
-        // Courtyard facade panels: tall warm orange-brown slatted
-        // louvers with dark horizontal grooves and vertical flutes.
-        let slat = fract(p_hit.y * 8.5);
-        let slat_face = smoothstep(0.20, 0.46, min(slat, 1.0 - slat));
+        // Courtyard facade louver blades: warm orange-brown slat reflectance;
+        // real tilted slat geometry supplies depth, dark gaps and shading.
+        let slat_id = floor(p_hit.y * 6.25);
+        let row_var = 0.84 + 0.26 * hash21(vec2<f32>(slat_id, floor(wall_coord * 2.0)));
         let flute = 0.5 + 0.5 * sin(wall_coord * 38.0);
-        let base = role_luma_base(seed_rgb, 0.46);
-        let slat_term = mix(0.85, 0.64 + 0.42 * slat_face, detail_fade);
-        var c = base * (1.0 + 0.14 * (mottle - 0.5))
-            * slat_term
-            * (0.95 + 0.09 * flute * detail_fade)
-            * (0.94 + 0.12 * grain * detail_fade);
-        c = mix(c, c * vec3<f32>(1.10, 0.93, 0.74), mix(0.5, smoothstep(0.25, 0.85, slat), detail_fade));
-        let tilt = (slat - 0.5) * 0.42;
-        n_bump = normalize(n + vec3<f32>(0.0, tilt, 0.0) + grain_bump * 0.22);
+        let base = role_luma_base(seed_rgb, 0.50);
+        let slat_band = fract(p_hit.y * 6.25);
+        let slat_edge = smoothstep(0.0, 0.16, min(slat_band, 1.0 - slat_band));
+        var c = base * row_var
+            * (0.80 + 0.26 * slat_edge)
+            * (0.92 + 0.16 * (mottle - 0.5))
+            * (0.93 + 0.14 * flute * detail_fade)
+            * (0.93 + 0.12 * grain * detail_fade);
+        c = mix(c, c * vec3<f32>(1.10, 0.93, 0.74), 0.35);
+        n_bump = normalize(n + grain_bump * 0.20);
         radiance = c;
     } else if (role == 5u) {
         // Dressed warm-grey stone piers and base courses.
@@ -4107,7 +4110,7 @@ fn arch_sky_visibility(p: vec3<f32>, n: vec3<f32>) -> f32 {
     let has_ceiling = holon_params.arch2.w > 0.5;
     let above = p.y > holon_params.arch2.y + 0.05;
     let up = abs(n.y);
-    var vis = select(0.60, 0.85, up > 0.5);
+    var vis = select(0.78, 0.88, up > 0.5);
     if (corridor && has_ceiling && !above) {
         vis = 0.025;
     }

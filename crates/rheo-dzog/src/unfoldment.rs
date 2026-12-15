@@ -2307,9 +2307,9 @@ pub fn planar_architecture_triangles(
             let v1 = v_wall(kv + 1);
             let vm = 0.5 * (v0 + v1);
             if is_corridor_bay(kv) {
-                // The observed start corridor bay is solid dark wall; side
-                // apertures belong to later motor bays only.
-                let has_side_gap = kv != 0;
+                // Corridor side walls are solid in the observed/start envelope
+                // and its continuation: no open side slots into hollow space.
+                let has_side_gap = false;
                 if has_side_gap {
                     let (a, b) = (vm - side_half, vm + side_half);
                     add_quad(
@@ -2460,12 +2460,36 @@ pub fn planar_architecture_triangles(
                     } else {
                         base_y
                     };
-                    if panel_top > p0 + 1.0e-3 {
+                    if panel_top > p0 + 0.12 {
+                        // Recessed dark backing plus real tilted louver blades.
+                        // Geometry casts self-depth and parallax across the
+                        // panel instead of a flat striped quad.
+                        let vback = court_v + court_dir * 0.008;
                         add_quad(
-                            [wp(pc - panel_half, vp, p0), wp(pc + panel_half, vp, p0),
-                             wp(pc + panel_half, vp, panel_top), wp(pc - panel_half, vp, panel_top)],
-                            n_v, 4, mat_facade, 0.0,
+                            [wp(pc - panel_half, vback, p0), wp(pc + panel_half, vback, p0),
+                             wp(pc + panel_half, vback, panel_top), wp(pc - panel_half, vback, panel_top)],
+                            n_v, 7, mat_wall_dark, 0.0,
                         );
+                        let spacing = 0.19f32;
+                        let n_slats = ((panel_top - p0) / spacing).floor().max(4.0) as i32;
+                        let step = (panel_top - p0) / n_slats as f32;
+                        let blade_h = step * 0.82;
+                        let margin = panel_half * 0.97;
+                        let vtop = court_v + court_dir * 0.020;
+                        let vbot = court_v + court_dir * 0.152;
+                        let blade_norm = {
+                            let len = (n_v[0] * n_v[0] * 0.9216 + 0.0784 + n_v[2] * n_v[2] * 0.9216).sqrt();
+                            [n_v[0] * 0.96 / len, 0.28 / len, n_v[2] * 0.96 / len]
+                        };
+                        for k in 0..n_slats {
+                            let y0 = p0 + k as f32 * step + step * 0.09;
+                            let y1 = y0 + blade_h;
+                            add_quad(
+                                [wp(pc - margin, vbot, y0), wp(pc + margin, vbot, y0),
+                                 wp(pc + margin, vtop, y1), wp(pc - margin, vtop, y1)],
+                                blade_norm, 4, mat_facade, 0.0,
+                            );
+                        }
                     }
                 }
                 let vled = court_v + court_dir * 0.014;

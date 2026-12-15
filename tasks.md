@@ -102,13 +102,28 @@ materials and light as one Holon essence (not baked decals).
   bright flat sky, tiled floor/panel walls; remaining: flat repetitive wall
   panels, subtle contact AO in wide courtyard, minor grid aliasing and
   compressed facade proportion.
+  **GI/depth pass (2026-12-15):** Added real tilted louver-blade geometry on
+  the facade panels (0.19 m pitch, 82% blades, 0.02->0.152 m depth, dark
+  recessed backing) replacing flat striped quads; corridor side walls made
+  solid (removed hollow side slots Rheo flagged as geometry holes);
+  contact-crease AO strengthened (floor near-wall occ .95/.65, crease 0.90,
+  min factor .18); symmetric pixel-footprint grout AA with softer line
+  contrast; two-term bounce coefficient raised. Rendered 96-frame 640x360
+  free-look, boundary and >200 m clips (clip7) after slat/AO pass; start
+  (`1280x720` ssaa2) mean `[59.8,44.9,31.3]`, masked-world MAE **34.01**
+  (vs 35.64), bay-2/deep hi-res stills refreshed. Rheo single-image review:
+  geometry holes no longer visible, slats read as louvered panels, contact
+  AO now visible; remaining: upper corner/ceiling fill still dark, floor
+  grid perceived jagged at 640 review, facade panel repetition, compressed
+  proportion. G4 showcase still withheld until gates pass.
 - [ ] Re-render and Rheo-review start, free-look, boundary, >200 m clips;
   pass G1/G2/G3; then G4 720p AV1/AAC showcase.
   **Progress (2026-12-15):** physical start re-rendered + Rheo reviewed
   (corner AO now Present, clips visually continuous); free-look/boundary/
   >200 m 12-frame clips rendered at 640x360 (means 58-103, no voids/tearing);
-  alternate bay-2/deep stills reviewed. Remaining: fuller wall fill/field GI
-  bounce, final gate evidence, G4 showcase MP4 not yet recorded.
+  alternate bay-2/deep stills reviewed; clip7 re-rendered after louver/side-wall
+  fixes. Remaining: upper-corner/ceiling fill, final gate evidence, G4
+  showcase MP4 not yet recorded.
 
 ### Current plan — exact continuous Holon boundary projection (2026-12-14)
 
