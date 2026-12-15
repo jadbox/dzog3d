@@ -1956,7 +1956,7 @@ pub struct SeedFrame {
     pub mat_stone: u16,
     pub mat_beam: u16,
     pub mat_accent: u16,
-    pub masonry: bool,
+    pub enclosed: bool,
 }
 
 struct ArchPlan {
@@ -2027,61 +2027,31 @@ fn plan_masonry(
         ..
     } = *frame;
     let lamp_y_offset = options.arch_fit.lamp_y_offset;
-    let luma = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-    let chroma = |c: [f32; 3]| {
-        c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2])
-    };
-    let fallback_mat = seed
-        .atoms
-        .first()
-        .map(|atom| atom.material)
-        .unwrap_or(0);
-    let pick = |score: &dyn Fn(&SeedMaterial) -> f32,
-                fallback: [f32; 3]|
-     -> (u16, [f32; 3]) {
+    // Roles come from the seed's spatial material p-sets: modal vertical
+    // p-set -> wall; upward/downward p-set -> floor/ceiling; material heat
+    // p-set -> luminaire (and reflectances); no palette-hue thresholds.
+    let fallback_mat = seed.atoms.first().map(|atom| atom.material).unwrap_or(0);
+    let mat_albedo = |index: u16| {
         seed.materials
-            .iter()
-            .enumerate()
-            .filter(|(_, m)| m.weight > 0.0 || m.albedo.iter().any(|v| *v > 0.0))
-            .max_by(|(_, a), (_, b)| score(a).total_cmp(&score(b)))
-            .map(|(index, m)| (index as u16, m.albedo))
-            .unwrap_or((fallback_mat, fallback))
+            .get(index as usize)
+            .map(|m| m.albedo)
+            .unwrap_or([0.42, 0.42, 0.42])
     };
-    // Coolest high-blue material -> blue brick wall; neutral low-chroma
-    // material -> gray floor/ceiling; red-dominant material -> painted door
-    // reveals; green-dominant material -> ceiling luminaires. All are seed
-    // Holon material records; no authored game palette.
-    let (wall_mat, wall_rgb) = pick(
-        &|m| m.albedo[2] - 0.8 * m.albedo[1] - 1.2 * m.albedo[0],
-        [0.12, 0.28, 0.55],
-    );
-    let (neutral_mat, neutral_rgb) = seed
-        .materials
-        .iter()
-        .enumerate()
-        .filter(|(_, m)| luma(m.albedo) > 0.15)
-        .min_by(|(_, a), (_, b)| chroma(a.albedo).total_cmp(&chroma(b.albedo)))
-        .map(|(index, m)| (index as u16, m.albedo))
-        .unwrap_or((fallback_mat, [0.42, 0.42, 0.42]));
-    // Door reveals use the neutral stone p-set from the seed (no palette-hue
-    // role pick); a painted red outline read as a screen annotation.
-    let (frame_mat, frame_rgb) = (neutral_mat, neutral_rgb);
-    let (lamp_mat, lamp_rgb) = {
-        let (index, c) = pick(
-            &|m| m.albedo[1] - 0.5 * m.albedo[0] - 0.5 * m.albedo[2],
-            [0.10, 0.85, 0.55],
-        );
+    let wall_mat = frame.mat_wall_dark;
+    let wall_rgb = mat_albedo(wall_mat);
+    let neutral_mat = frame.mat_floor;
+    let neutral_rgb = mat_albedo(neutral_mat);
+    let frame_mat = frame.mat_floor;
+    let frame_rgb = neutral_rgb;
+    let lamp_mat = frame.mat_accent;
+    let lamp_rgb = {
+        let c = mat_albedo(lamp_mat);
         let mx = c[0].max(c[1]).max(c[2]).max(0.08);
-        // Keep the seed's colour cast but mostly white light so blue masonry
-        // and neutral gray stone read true instead of becoming a green wash.
-        (
-            index,
-            [
-                0.90 + 0.10 * c[0] / mx,
-                0.90 + 0.10 * c[1] / mx,
-                0.90 + 0.10 * c[2] / mx,
-            ],
-        )
+        [
+            0.90 + 0.10 * c[0] / mx,
+            0.90 + 0.10 * c[1] / mx,
+            0.90 + 0.10 * c[2] / mx,
+        ]
     };
     let wp = |u: f32, v: f32, y: f32| -> [f32; 3] {
         [
@@ -2414,100 +2384,104 @@ fn derive_seed_frame(
     }
     floor_ys.sort_by(f32::total_cmp);
     ceil_ys.sort_by(f32::total_cmp);
-    let modal_mat = |map: &BTreeMap<u16, usize>, min_luma: f32, fallback: u16| -> u16 {
-        map.iter()
-            .filter(|(m, _)| {
-                seed.materials.get(**m as usize).is_some_and(|mat| {
-                    let lum = 0.2126 * mat.albedo[0] + 0.7152 * mat.albedo[1] + 0.0722 * mat.albedo[2];
-                    lum >= min_luma
-                })
+    let default_mat = seed.atoms.first().map(|a| a.material).unwrap_or(0);
+    let n_mats = seed.materials.len();
+    let mut mat_count = vec![0usize; n_mats];
+    let mut up_count = vec![0usize; n_mats];
+    let mut down_count = vec![0usize; n_mats];
+    let mut wall_count = vec![0usize; n_mats];
+    let mut heat_material_sum = vec![0.0f64; n_mats];
+    let mut heat_aperture_sum = 0.0f64;
+    let mut heat_material_total = 0.0f64;
+    let mut heat_scale_total = 0.0f64;
+    let mut heat_weight_sum = 0.0f64;
+    for atom in &seed.atoms {
+        let index = atom.material as usize;
+        if index >= n_mats {
+            continue;
+        }
+        mat_count[index] += 1;
+        heat_material_sum[index] += f64::from(atom.heat.material);
+        let n = atom.plane.normal;
+        if n[1] > 0.65 {
+            up_count[index] += 1;
+        } else if n[1] < -0.65 {
+            down_count[index] += 1;
+        } else if n[1].abs() < 0.35 {
+            wall_count[index] += 1;
+        }
+        let weight = f64::from(atom.observations.max(1));
+        heat_aperture_sum += f64::from(atom.heat.aperture) * weight;
+        heat_material_total += f64::from(atom.heat.material) * weight;
+        heat_scale_total += f64::from(atom.heat.scale) * weight;
+        heat_weight_sum += weight;
+    }
+    let heat_aperture_mean = if heat_weight_sum > 0.0 { heat_aperture_sum / heat_weight_sum } else { 0.0 };
+    let heat_material_mean = if heat_weight_sum > 0.0 { heat_material_total / heat_weight_sum } else { 0.0 };
+    let heat_scale_mean = if heat_weight_sum > 0.0 { heat_scale_total / heat_weight_sum } else { 0.0 };
+    // The seed's material p-set partition: modal wall p-set by orientation
+    // density; floor/ceiling by orientation purity (count^2 / material count);
+    // accent/emissive by mean material-distinction heat; remaining roles by
+    // material p-set weight. No hue/luma/chroma thresholds.
+    let weighted_mode = |counts: &[usize], excluded: &[u16]| -> Option<u16> {
+        (0..n_mats)
+            .filter(|i| counts[*i] > 0 && !excluded.contains(&(*i as u16)))
+            .max_by(|a, b| {
+                counts[*a]
+                    .cmp(&counts[*b])
+                    .then_with(|| seed.materials[*a].weight.total_cmp(&seed.materials[*b].weight))
+                    .then_with(|| b.cmp(a))
             })
-            .max_by_key(|(_, c)| **c)
-            .map(|(m, _)| *m)
-            .or_else(|| map.iter().max_by_key(|(_, c)| **c).map(|(m, _)| *m))
-            .unwrap_or(fallback)
+            .map(|i| i as u16)
     };
-    let default_mat = seed.atoms[0].material;
-    let mat_floor = modal_mat(&floor_mats, 0.20, default_mat);
-    let mat_wall_dark = modal_mat(&wall_mats, 0.0, default_mat);
-    let mat_ceil = modal_mat(&ceil_mats, 0.12, mat_wall_dark);
-    let luma_of = |m: u16| -> f32 {
-        seed.materials
-            .get(m as usize)
-            .map(|x| 0.2126 * x.albedo[0] + 0.7152 * x.albedo[1] + 0.0722 * x.albedo[2])
-            .unwrap_or(0.0)
+    let orientation_pure = |counts: &[usize], excluded: &[u16]| -> Option<u16> {
+        (0..n_mats)
+            .filter(|i| counts[*i] > 0 && !excluded.contains(&(*i as u16)))
+            .max_by(|a, b| {
+                let sa = (counts[*a] as f32).powi(2) / mat_count[*a].max(1) as f32;
+                let sb = (counts[*b] as f32).powi(2) / mat_count[*b].max(1) as f32;
+                sa.total_cmp(&sb).then_with(|| b.cmp(a))
+            })
+            .map(|i| i as u16)
     };
-    let atom_count = |index: usize| -> usize {
-        seed.atoms.iter().filter(|a| a.material as usize == index).count()
-    };
-    let mat_wall_light = seed
-        .materials
-        .iter()
-        .enumerate()
-        .filter(|(i, m)| {
-            let l = luma_of(*i as u16);
-            atom_count(*i) >= 4 && l >= 0.22 && l <= 0.45 && m.albedo[0] > m.albedo[2] * 1.5
-        })
-        .max_by_key(|(i, _)| atom_count(*i))
-        .map(|(i, _)| i as u16)
+    let mat_wall_dark = weighted_mode(&wall_count, &[]).unwrap_or(default_mat);
+    let mat_floor = orientation_pure(&up_count, &[mat_wall_dark])
+        .or_else(|| orientation_pure(&up_count, &[]))
         .unwrap_or(mat_wall_dark);
-    let mat_facade = seed
-        .materials
-        .iter()
-        .enumerate()
-        .filter(|(i, m)| {
-            *i != mat_floor as usize
-                && atom_count(*i) >= 4
-                && luma_of(*i as u16) >= 0.42
-                && m.albedo[0] > m.albedo[2] * 1.5
+    let mat_ceil = orientation_pure(&down_count, &[mat_wall_dark, mat_floor])
+        .or_else(|| orientation_pure(&down_count, &[mat_wall_dark]))
+        .unwrap_or(mat_floor);
+    let mat_accent = (0..n_mats)
+        .filter(|i| mat_count[*i] > 0)
+        .max_by(|a, b| {
+            let ha = heat_material_sum[*a] / mat_count[*a] as f64;
+            let hb = heat_material_sum[*b] / mat_count[*b] as f64;
+            ha.total_cmp(&hb).then_with(|| b.cmp(a))
         })
-        .max_by_key(|(i, _)| atom_count(*i))
-        .map(|(i, _)| i as u16)
-        .unwrap_or(mat_wall_light);
-    let mat_stone = seed
-        .materials
-        .iter()
-        .enumerate()
-        .filter(|(i, m)| {
-            let l = luma_of(*i as u16);
-            *i != mat_floor as usize
-                && *i != mat_facade as usize
-                && atom_count(*i) >= 4
-                && (0.25..=0.55).contains(&l)
-                && (m.albedo.iter().copied().fold(f32::MIN, f32::max)
-                    - m.albedo.iter().copied().fold(f32::MAX, f32::min))
-                    < 0.25
-                && m.albedo[0] > m.albedo[2] * 0.85
-        })
-        .max_by_key(|(i, _)| atom_count(*i))
-        .map(|(i, _)| i as u16)
-        .unwrap_or(mat_wall_light);
-    let mat_beam = seed
-        .materials
-        .iter()
-        .enumerate()
-        .filter(|(i, m)| {
-            let l = luma_of(*i as u16);
-            *i != mat_floor as usize
-                && *i != mat_facade as usize
-                && *i != mat_stone as usize
-                && atom_count(*i) >= 4
-                && (0.22..=0.45).contains(&l)
-                && m.albedo[0] > m.albedo[2] * 1.4
-        })
-        .max_by_key(|(i, _)| atom_count(*i))
-        .map(|(i, _)| i as u16)
+        .map(|i| i as u16)
         .unwrap_or(mat_wall_dark);
-    let mat_accent = seed
-        .materials
-        .iter()
-        .enumerate()
-        .filter(|(_, m)| {
-            m.albedo[0] > 0.45 && m.albedo[0] > m.albedo[1] * 1.25 && m.albedo[0] > m.albedo[2] * 1.6
-        })
-        .max_by(|(_, a), (_, b)| (a.albedo[0] - a.albedo[2]).total_cmp(&(b.albedo[0] - b.albedo[2])))
-        .map(|(i, _)| i as u16)
-        .unwrap_or(default_mat);
+    let mut used = vec![mat_wall_dark, mat_floor, mat_ceil, mat_accent];
+    let next_by_weight = |used: &mut Vec<u16>| -> u16 {
+        let next = (0..n_mats)
+            .filter(|i| !used.contains(&(*i as u16)))
+            .max_by(|a, b| {
+                seed.materials[*a].weight.total_cmp(&seed.materials[*b].weight)
+                    .then_with(|| b.cmp(a))
+            })
+            .map(|i| i as u16)
+            .unwrap_or(mat_wall_dark);
+        used.push(next);
+        next
+    };
+    let mat_facade = mat_accent;
+    let mat_stone = next_by_weight(&mut used);
+    let mat_beam = next_by_weight(&mut used);
+    let mat_wall_light = next_by_weight(&mut used);
+    // Closure phase from the seed's three distinction p-sets: enclosed when
+    // the aperture distinction H_a is weaker than the coupled material-scale
+    // distinction H_m * H_s; otherwise the seed carries open-bay closure.
+    // No hand-set axis/palette threshold selects the projection.
+    let enclosed = heat_aperture_mean < heat_material_mean * heat_scale_mean;
     let has_ceiling = !ceil_ys.is_empty();
     let y_floor = options.arch_fit.floor_y.unwrap_or_else(|| {
         options.floor.unwrap_or_else(|| {
@@ -2576,28 +2550,6 @@ fn derive_seed_frame(
         v_max = v_max.max(v);
     }
 
-    let n_atoms = seed.atoms.len().max(1) as f32;
-    let sat_sum: f32 = seed
-        .atoms
-        .iter()
-        .map(|a| {
-            let c = seed
-                .materials
-                .get(a.material as usize)
-                .map(|m| m.albedo)
-                .unwrap_or([0.0; 3]);
-            c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2])
-        })
-        .sum();
-    let axis_count = seed
-        .atoms
-        .iter()
-        .filter(|a| {
-            let n = a.plane.normal;
-            n[0].abs().max(n[1].abs()).max(n[2].abs()) > 0.85
-        })
-        .count() as f32;
-    let masonry = axis_count / n_atoms > 0.55 && sat_sum / n_atoms > 0.28;
     SeedFrame {
         origin, high, axis_u, axis_v, u_center, v_anchor,
         floor_y: y_floor, ceil_y: y_ceil, has_ceiling,
@@ -2606,7 +2558,7 @@ fn derive_seed_frame(
         door_half_u, door_h, y_facade_top,
         mat_floor, mat_wall_dark, mat_wall_light, mat_ceil,
         mat_facade, mat_stone, mat_beam,
-        mat_accent, masonry,
+        mat_accent, enclosed,
     }
 }
 
@@ -2648,7 +2600,9 @@ fn plan_corridor(
             (c[0][2] + c[1][2] + c[2][2] + c[3][2]) * 0.25,
         ];
         let color = if role == 8 {
-            [1.0, 0.46, 0.09]
+            let c = seed.materials.get(material as usize).map(|m| m.albedo).unwrap_or([0.62, 0.4, 0.2]);
+            let mx = c[0].max(c[1]).max(c[2]).max(0.08);
+            [0.90 + 0.10 * c[0] / mx, 0.90 + 0.10 * c[1] / mx, 0.90 + 0.10 * c[2] / mx]
         } else {
             let mut rgb = eval_appearance(&seed.materials, &seed.appearance, material, center);
             let base = seed.materials.get(material as usize).map(|m| m.albedo).unwrap_or([0.5; 3]);
@@ -3112,7 +3066,7 @@ fn architecture_plan(
         return ArchPlan { quads: Vec::new(), metrics: ArchMetrics::default() };
     }
     let frame = derive_seed_frame(seed, options, origin, high);
-    let (quads, metrics) = if frame.masonry {
+    let (quads, metrics) = if frame.enclosed {
         plan_masonry(seed, options, &frame)
     } else {
         plan_corridor(seed, options, &frame, halo_bays)
@@ -4414,7 +4368,7 @@ mod tests {
                     position: [0.5, 0.5 + y as f32 * 0.25, z as f32 * 0.25],
                     plane: SeedPlane::new([0.0, 1.0, 0.0], 0.0, 1.0, 1.0).unwrap(),
                     distinction: [1.0, 1.0, 0.0, 1.0],
-                    heat: SeedHeat::new(0.1, 0.2, 0.0, 0.1).unwrap(),
+                    heat: SeedHeat::new(0.1, 0.2, 0.5, 0.1).unwrap(),
                     scale: 0,
                     material: wood,
                     provenance: Origin::Observed,
@@ -4965,7 +4919,7 @@ mod tests {
         let origin = [-1.0, -1.0, -1.0];
         let high = [7.0, 7.0, 7.0];
         let frame_a = derive_seed_frame(&seed, options, origin, high);
-        assert!(frame_a.masonry);
+        assert!(frame_a.enclosed);
         let mut seed_longer = seed.clone();
         seed_longer
             .push_motor(SeedMotor::new([0.0, 0.0, 6.0], [0.0, 0.0, 0.0, 1.0], 100.0, 2).unwrap())
@@ -4976,10 +4930,106 @@ mod tests {
             "motor lattice must set the seed frame pitch"
         );
         let corridor = derive_seed_frame(&test_seed(), options, origin, high);
-        assert!(!corridor.masonry, "muted seed keeps the open-bay closure");
+        assert!(!corridor.enclosed, "muted seed keeps the open-bay closure");
         assert_ne!(
             corridor.floor_y, frame_a.floor_y,
             "seed horizontal p-sets must shape the frame floor datum"
+        );
+    }
+
+    #[test]
+    fn seed_p_set_roles_ignore_palette_hue_permutations() {
+        let mut seed = masonry_test_seed();
+        let floor_mat = seed
+            .push_material(SeedMaterial {
+                albedo: [0.20, 0.32, 0.86],
+                roughness: 0.75,
+                form: 0,
+                weight: 0.8,
+            })
+            .unwrap();
+        for atom in &mut seed.atoms {
+            if atom.plane.normal[1].abs() > 0.65 {
+                atom.material = floor_mat;
+            }
+        }
+        let accent_mat = seed
+            .push_material(SeedMaterial {
+                albedo: [0.91, 0.12, 0.18],
+                roughness: 0.45,
+                form: 0,
+                weight: 0.05,
+            })
+            .unwrap();
+        let mut accent_atom = seed.atoms[0].clone();
+        accent_atom.material = accent_mat;
+        accent_atom.heat = SeedHeat::new(0.2, 0.95, 0.05, 0.2).unwrap();
+        seed.push_atom(accent_atom).unwrap();
+
+        let options = UnfoldOptions::default();
+        let origin = [-1.0, -1.0, -1.0];
+        let high = [7.0, 7.0, 7.0];
+        let a = derive_seed_frame(&seed, options, origin, high);
+        assert_ne!(a.mat_wall_dark, a.mat_floor);
+        assert_eq!(a.mat_floor, a.mat_ceil);
+        assert_eq!(a.mat_accent, accent_mat);
+        // Permute material albedos while keeping every p-set atom unchanged:
+        // spatial role selection must be hue-blind.
+        let mut permuted = seed.clone();
+        let albedos: Vec<_> = permuted.materials.iter().map(|m| m.albedo).rev().collect();
+        for (material, albedo) in permuted.materials.iter_mut().zip(albedos) {
+            material.albedo = albedo;
+        }
+        let b = derive_seed_frame(&permuted, options, origin, high);
+        assert_eq!(a.mat_wall_dark, b.mat_wall_dark);
+        assert_eq!(a.mat_floor, b.mat_floor);
+        assert_eq!(a.mat_ceil, b.mat_ceil);
+        assert_eq!(a.mat_accent, b.mat_accent);
+        assert_eq!(a.mat_facade, b.mat_facade);
+        assert_eq!(a.mat_stone, b.mat_stone);
+        assert_eq!(a.mat_beam, b.mat_beam);
+    }
+
+    #[test]
+    fn seed_aperture_heat_switches_closure_phase_and_motor_control_changes_plan() {
+        let seed = masonry_test_seed();
+        let options = UnfoldOptions::default();
+        let origin = [-1.0, -1.0, -1.0];
+        let high = [7.0, 7.0, 7.0];
+        let closed = derive_seed_frame(&seed, options, origin, high);
+        assert!(closed.enclosed, "low aperture-heat p-set selects enclosed rooms");
+        let mut open_seed = seed.clone();
+        for atom in &mut open_seed.atoms {
+            atom.heat = SeedHeat::new(0.2, 0.4, 0.9, 0.2).unwrap();
+        }
+        let open = derive_seed_frame(&open_seed, options, origin, high);
+        assert!(!open.enclosed, "high aperture-heat p-set selects open bays");
+        let closed_plan = architecture_plan(&seed, options, origin, high, 1);
+        let open_plan = architecture_plan(&open_seed, options, origin, high, 1);
+        assert_ne!(closed_plan.metrics.masonry, open_plan.metrics.masonry);
+        assert!(!closed_plan.quads.is_empty() && !open_plan.quads.is_empty());
+
+        // Motor-blind control: changing the seed's motor lattice must change the
+        // continuation plan, not leave it invariant.
+        let mut motored = seed.clone();
+        motored
+            .push_motor(SeedMotor::new([0.0, 0.0, 6.0], [0.0, 0.0, 0.0, 1.0], 100.0, 2).unwrap())
+            .unwrap();
+        let motored_frame = derive_seed_frame(&motored, options, origin, high);
+        let motored_plan = architecture_plan(&motored, options, origin, high, 1);
+        assert_ne!(
+            closed.pitch, motored_frame.pitch,
+            "motor lattice must change continuation pitch"
+        );
+        let differs = closed_plan.quads.len() != motored_plan.quads.len()
+            || closed_plan
+                .quads
+                .iter()
+                .zip(motored_plan.quads.iter())
+                .any(|(a, b)| a.corners != b.corners);
+        assert!(
+            differs,
+            "motor-blind control must alter the emitted plan"
         );
     }
 

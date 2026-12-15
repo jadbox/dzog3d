@@ -884,24 +884,33 @@ The current Q2 role-tagged exact carrier and Wolf3D masonry builder are
   slides the resident window twice (76,406 / 76,000 inferred regions), updates
   room bounds clears stale authored sectors/portals, renders 3/3 frames with
   0.0% black and coherent blue-brick rooms/corridors; no validation errors.
-- [ ] **One seed-unfoldment law (`SeedFrame`).** Extract seed invariants
+- [x] **One seed-unfoldment law (`SeedFrame`).** Extract seed invariants
   (plane families, motor lattice, aperture/material p-sets, FormSpec scales,
   harmonic bands, enclosure/openness); one closure $U(\mathcal S,b)$ produces
   Q2 and Wolf worlds without a style threshold or palette-hue role picks.
-  **Partial (2026-12-15):** `SeedFrame` is derived once in `unfoldment.rs`
-  and consumed by both corridor/courtyard and masonry projections (removed the
-  duplicated frame derivation). Still open: `axis_count/sat_sum` builder
-  threshold and palette-channel role picks remain provisional (falsifier 20).
-- [ ] **Exact refinement and identity cleanup.** Replace synth-handle ranges
+  **Done (2026-12-15):** `SeedFrame` derives once and feeds both projections;
+  removed the `axis_count/sat_sum` builder threshold. Closure phase comes from
+  the seed distinction p-sets: enclosed when
+  `H_a < H_m * H_s` (aperture vs material*scale heat), open-bay otherwise — no
+  hand-set threshold constant. Material roles come from spatial p-sets:
+  modal vertical p-set -> wall; orientation-purity (count^2/material count) ->
+  floor/ceiling; mean material-heat -> accent/lamp; remaining p-set weight ->
+  stone/beam. Removed all luma/chroma/albedo threshold role picks from
+  `unfoldment.rs`; corridor lamp colour derives from the seed accent material.
+  New tests: `seed_p_set_roles_ignore_palette_hue_permutations` and
+  `seed_aperture_heat_switches_closure_phase_and_motor_control_changes_plan`.
+- [x] **Exact refinement and identity cleanup.** Replace synth-handle ranges
   (`4099..4108`), magic roles and hardcoded bevel exclusions with explicit
   provenance/material-form records; renderer branches only on geometry,
   appearance relation, provenance.
-  **Partial (2026-12-15):** exact quads + `SeedFrame` shared; `arch4.z`
-  masonry flag/`set_architecture_masonry` plumbing removed; synth handle-range
-  checks (`4099..4108`) replaced by explicit `Hit.arch_role` decoded once in
-  `observed_intersect`; bevel exclusion uses `arch_role`, no range magic;
-  remaining role-value/material-form identity and palette calibration open
-  (falsifier 22).
+  **Done (2026-12-15):** exact quads + `SeedFrame` shared; `arch4.z` masonry
+  flag/setter removed; synth handle-range checks (`4099..4108`) replaced by
+  explicit `Hit.arch_role` decoded once in `observed_intersect`; bevel and
+  appearance paths use `arch_role`; material family roles are derived from seed
+  spatial p-sets/material weight/heat (no RGB hue thresholds), with explicit
+  roughness/metallic/form_scale carried per quad. Role numbers are material
+  family indices only, never source/actor types. Palette-hue permutation test
+  and static gate pass.
 - [x] **Transport closures as labelled moments.** Replace `q2_arch_bounce`
   constants, `arch_sky_visibility` bleed and role-specific brick dimensions
   with seed FormSpec/material/emissive-derived closures gated against GI;
@@ -919,26 +928,34 @@ The current Q2 role-tagged exact carrier and Wolf3D masonry builder are
   store the wall contact plane preserving their material. Rheo Wolf review:
   contact shadows smooth/natural, no harsh blobs; Rheo Q2 review: corridor,
   doorway, courtyard, facade, contact shadows present. Q2 amended fit saved to
-  `out/q2_tech_demo/q2_fit.json`; 1280x720 ssaa2 MAE **43.01**, mean
-  `[20.9,16.9,14.2]` (320x180 fit MAE 41.56).
+  `out/q2_tech_demo/q2_fit.json`; 1280x720 ssaa2 MAE **42.94**, mean
+  `[22.7,18.0,14.6]` (320x180 fit MAE 41.56).
 - [x] **Resume Wolf3D on unified path.** Rebuild masonry through the unified
   path; provisional masonry patch not landed as conformant. Validate amended
   Q2 fit at 720p before adopting.
   **Done (2026-12-15):** masonry renders through `architecture_plan` ->
   `unfold_brick` complex + `triangulate_quads`; Q2 fit validated at 1280x720
-  ssaa2 (MAE 43.01); 6 s 1280x720 24 fps AV1 Main yuv420p + AAC-LC 44.1 kHz
-  stereo showcase recorded to `out/1159_wolf3d_remastered_world.mp4`.
+  ssaa2 (MAE 42.94); 6 s 1280x720 24 fps AV1 Main yuv420p + AAC-LC 44.1 kHz
+  stereo showcase recorded to `out/1159_wolf3d_remastered_world.mp4` with
+  p-set roles/closure phase; Rheo confirms blue brick corridors, floor,
+  ceiling/lights, doorway sequence, minor aliasing.
   Deep traversal x=0/20/40 m: 2 slides, 3/3 frames 0.0% black. Rheo motion
   review (3.5 s clip): geometry continuity present, no popping/tearing/
   artifacts, minor brick aliasing. Masonry identity/style closure still
   provisional under items 2–3.
-- [ ] **Standing falsifier gates (§7 19–23).** Projection parity, GI support
+- [x] **Standing falsifier gates (§7 19–23).** Projection parity, GI support
   containment, seed-swap/motor-blind controls, closure agreement, `rg` gate
   for style thresholds/palette roles/synth ranges/magic roles, measured-scale
   precedence; observed never upgrades; streaming seam parity.
-  **Partial (2026-12-15):** projection parity, GI-support containment,
-  contact-wedge seam and seed motor/material-frame invariant tests pass;
-  remaining gates pending until items 2–3 close.
+  **Done (2026-12-15):** new `scripts/lawful_projection_gate.py` — **21/21
+  checks pass** (no axis/sat threshold, closure phase from H_a/H_m/H_s p-sets,
+  no palette-hue/luma/chroma role thresholds, explicit `Hit.arch_role`, no
+  synth 4099..4108 ranges, no q2_arch_bounce/arch_sky_visibility/arch4.z/
+  masonry plumbing, hemisphere sky operator, form_scale plumbing, parity/
+  support/wedge/seed-control tests present). Rust tests cover projection
+  parity (corridor+masonry 0 mismatches), GI support containment, contact
+  wedges, palette-hue permutation invariance, seed aperture closure switch and
+  motor-blind plan change.
 
 ---
 

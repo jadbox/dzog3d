@@ -982,12 +982,16 @@ exact-architecture contact AO is the smooth seed-metric wedge-distance closure
 are also appended to floor/ceiling layer cells (preserving the layer
 material) so the complex carries wall-floor/ceiling contact wedges.
 Synth handle-range checks were replaced by an explicit decoded
-`Hit.arch_role` carrier field (bevel exclusion uses it); still open: the
-corridor-vs-masonry axis/saturation builder threshold and palette-channel
-role picks (falsifier 20), remaining role magics/material-form identity
-(falsifier 22), seed material/form calibration, and the Q2 720p fit
-validation. Those are recorded baselines only; §7 falsifiers 19–23
-make their replacement the migration target.
+`Hit.arch_role` carrier field (bevel exclusion uses it). The
+`axis_count/sat_sum` builder threshold and palette-hue role picks were
+removed: closure phase is set by the seed distinction p-sets
+(`enclosed = H_a < H_m * H_s`), and material roles come from spatial material
+p-sets (modal vertical p-set, orientation purity, mean material heat, p-set
+weight). The static lawful-projection gate
+(`scripts/lawful_projection_gate.py`) passes 21/21. Remaining: measured
+`FormSpec` micro-form scale fallback where the seed carries no measured form
+scale, and further Q2 fit refinement. Recorded baselines remain subject to
+§7 falsifiers 19–23.
 
 ### 3.2 `CliffordRadiance` $\hat{\mathcal{L}}$ and the Unified Radiance Cascade
 

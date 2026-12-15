@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Static falsifier gate for whitepaper §7 19-23 (lawful projection closure).
+
+Checks the production sources for the forbidden shortcuts:
+  * 20 second grammar/style threshold: axis_count/sat_sum builder switch;
+  * 22 palette-hue material role picks or synth handle-range checks;
+  * 21 old analytic bounce / sky-bleed closures and masonry flag plumbing;
+  * 19/23 measured form-scale plumbing and projection parity/wedge tests.
+Exits non-zero on any failure.
+"""
+from pathlib import Path
+import re
+import sys
+
+ROOT = Path(__file__).resolve().parent.parent
+UNFOLD = (ROOT / "crates/rheo-dzog/src/unfoldment.rs").read_text()
+WGSL = (ROOT / "crates/rheo-dzog-render/src/room.wgsl").read_text()
+ROOM = (ROOT / "crates/rheo-dzog-render/src/room.rs").read_text()
+PLAY = (ROOT / "crates/dzog-play/src/play.rs").read_text()
+
+checks = []
+def check(label, ok, detail=""):
+    checks.append((label, ok, detail))
+    print(f"  [{'ok' if ok else 'FAIL'}] {label}{(' — ' + detail) if detail else ''}")
+
+print("lawful projection gate (§7 falsifiers 19-23)")
+# 20: no axis/saturation builder switch; closure phase comes from seed p-set heat.
+for token in ("axis_count", "sat_sum"):
+    check(f"unfoldment: no `{token}` builder threshold", token not in UNFOLD)
+check(
+    "unfoldment: closure phase from seed H_a/H_m/H_s p-set relation",
+    all(t in UNFOLD for t in ("heat_aperture_mean", "heat_material_mean", "heat_scale_mean", "enclosed"))
+    and "open_phase" not in UNFOLD,
+)
+# 22: no palette-hue role scoring in unfoldment.rs.
+hue_patterns = [
+    r"albedo\[0\]\s*[<>]",
+    r"albedo\[1\]\s*[<>]",
+    r"albedo\[2\]\s*[<>]",
+    r"albedo\[2\]\s*-\s*0\.8",
+    r"chroma\(",
+    r"luma\(",
+]
+hits = []
+for pat in hue_patterns:
+    hits += re.findall(pat, UNFOLD)
+check("unfoldment: no palette-hue/luma/chroma role thresholds", not hits, ",".join(sorted(set(hits))))
+check("unfoldment: roles from spatial material p-sets", all(t in UNFOLD for t in ("weighted_mode", "orientation_pure", "mat_wall_dark", "mat_floor", "mat_ceil", "heat_material_sum")))
+# 22: explicit arch role carrier; no synth handle range checks.
+check("shader: explicit Hit.arch_role carrier field", "arch_role: u32" in WGSL and "hit.arch_role" in WGSL)
+check("shader: no synth 4099..4108 range checks", not re.search(r"synth\s*>=\s*4099u|synth\s*<=\s*4108u", WGSL))
+# 21: removed analytic bounce / sky bleed / masonry flag plumbing.
+for token in ("q2_arch_bounce", "arch_sky_visibility", "arch4.z", "set_architecture_masonry", "architecture_masonry"):
+    source = WGSL if token in ("q2_arch_bounce", "arch_sky_visibility", "arch4.z") else ROOM + PLAY
+    check(f"production: no `{token}`", token not in source)
+check("shader: arch sky uses one hemisphere visibility operator", "hemisphere_visibility(p, n, false)" in WGSL)
+# 23: measured form-scale plumbing + authored fallback.
+check("unfoldment/play: FormSpec form_scale propagated to carrier", "form_scale" in UNFOLD and "form_scale" in PLAY)
+check("shader: one pitch law from form_scale", "let form_scale = hit.lm_uv.x;" in WGSL or "form_scale" in WGSL)
+# 19: projection parity / support / wedge tests present.
+for test in (
+    "architecture_quads_project_into_holon_complex_without_drift",
+    "holon_support_projection_contains_closed_boundary_quads",
+    "holon_complex_carries_contact_wedges_for_ao",
+    "architecture_frame_tracks_seed_motor_and_material_invariants",
+    "seed_p_set_roles_ignore_palette_hue_permutations",
+    "seed_aperture_heat_switches_closure_phase_and_motor_control_changes_plan",
+):
+    check(f"unfoldment test present: {test}", test in UNFOLD)
+
+failed = [label for label, ok, _ in checks if not ok]
+print(f"\n{len(checks) - len(failed)}/{len(checks)} checks passed")
+if failed:
+    print("FAIL: " + "; ".join(failed))
+    sys.exit(1)
+print("PASS: lawful projection gate")

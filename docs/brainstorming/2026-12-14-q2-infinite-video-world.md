@@ -449,6 +449,12 @@ explicit.
 - **Streaming:** Wolf pose traversal x=0,20,40 m slides twice with 76,406 /
   76,000 inferred regions, 3/3 frames 0.0% black; room bounds update clears
   stale authored sector/portal boxes.
-- **Open:** style threshold + palette-hue role picks (falsifier 20), remaining
-  role magic/material-form identity (22), Q2 fit 720p validation, Wolf3D
-  showcase.
+- **P-set closure (2026-12-15):** removed `axis_count/sat_sum` threshold;
+  closure phase now `H_a < H_m * H_s` from seed distinction p-sets; roles from
+  spatial material p-sets (`weighted_mode`/`orientation_pure`/mean material
+  heat/p-set weight) with no RGB hue thresholds; hue-permutation and
+  motor-blind/closure-phase tests added; `scripts/lawful_projection_gate.py`
+  passes 21/21. Q2 amended fit 1280x720 ssaa2 MAE **42.94**; Rheo confirms
+  Wolf blue-brick corridors and Q2 corridor/courtyard coherent.
+- **Remaining:** measured FormSpec micro-form scale fallback (seed carries no
+  uniform micro-form scale), further Q2 fit refinement.
