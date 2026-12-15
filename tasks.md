@@ -142,6 +142,19 @@ materials and light as one Holon essence (not baked decals).
   void band), louver stacks visible; remaining: floor-grid perception,
   floor-wall contact shadow subtle in center, panel depth/repetition and
   compressed proportion.
+  **Grid/panel/contact pass (2026-12-15):** Replaced distance-only grout AA
+  with `fwidth(uv)` screen-derivative anisotropic AA (exact grazing-angle
+  footprint), softened grout contrast (0.82) and widened bay-boundary contact
+  AO (near_v 0.86, coeff 0.78). Facade panels now rotate three real styles by
+  bay/panel (horizontal tilted louvers, deep vertical fin banks, stone inset
+  panels with dark vent slots) so adjacent bays stop reading as one repeated
+  tile. Start 1280x720 ssaa2 mean `[58.4,44.2,31.5]`, masked-world MAE
+  **34.50**; bay-2 mean `[51.2,44.5,39.7]`; refreshed 06/07/08 stills and
+  re-rendered 96-frame 640x360 free-look/boundary/>200 m clips. Rheo bay-2
+  single-image review now identifies distinct horizontal louver and vertical
+  fin bays (repetition perceptual fix); remaining: gnarly grid perception at
+  thin lines, panels still read somewhat flat, base contact shadow; G4
+  withheld pending gates.
 - [ ] Re-render and Rheo-review start, free-look, boundary, >200 m clips;
   pass G1/G2/G3; then G4 720p AV1/AAC showcase.
   **Progress (2026-12-15):** physical start re-rendered + Rheo reviewed

@@ -2468,27 +2468,93 @@ pub fn planar_architecture_triangles(
                 }
                 let vp = court_v + court_dir * 0.016;
                 let panel_top = beam_top;
-                for (center, is_center) in [(-panel_off, false), (0.0, true), (panel_off, false)] {
+                for (pi, (center, is_center)) in
+                    [(-panel_off, false), (0.0, true), (panel_off, false)]
+                        .into_iter()
+                        .enumerate()
+                {
                     let pc = uc + center;
                     let p0 = if is_center {
                         base_y.max(y_floor + facade_door_h + 0.08)
                     } else {
                         base_y
                     };
-                    if panel_top > p0 + 0.12 {
-                        // Recessed dark backing plus real tilted louver blades.
-                        // Geometry casts self-depth and parallax across the
-                        // panel instead of a flat striped quad.
-                        let vback = court_v + court_dir * 0.008;
+                    if panel_top <= p0 + 0.12 {
+                        continue;
+                    }
+                    let style = (kv.rem_euclid(3) + pi as i32) % 3;
+                    let vback = court_v + court_dir * 0.008;
+                    if style == 2 {
+                        // Stone inset panel with three dark vertical vent slots.
+                        add_quad(
+                            [wp(pc - panel_half, vp, p0), wp(pc + panel_half, vp, p0),
+                             wp(pc + panel_half, vp, panel_top), wp(pc - panel_half, vp, panel_top)],
+                            n_v, 5, mat_stone, 0.0,
+                        );
+                        let ph = panel_top - p0;
+                        let slot_h = ph * 0.72;
+                        let y_mid = 0.5 * (p0 + panel_top);
+                        let slot_w = panel_half * 0.22;
+                        let v_slot = vp + court_dir * 0.004;
+                        for sf in [-0.46f32, 0.0, 0.46] {
+                            let su = pc + panel_half * sf;
+                            add_quad(
+                                [wp(su - slot_w, v_slot, y_mid - 0.5 * slot_h),
+                                 wp(su + slot_w, v_slot, y_mid - 0.5 * slot_h),
+                                 wp(su + slot_w, v_slot, y_mid + 0.5 * slot_h),
+                                 wp(su - slot_w, v_slot, y_mid + 0.5 * slot_h)],
+                                n_v, 7, mat_wall_dark, 0.0,
+                            );
+                        }
+                    } else if style == 1 {
+                        // Vertical fin bank: deep wood fins over dark backing.
                         add_quad(
                             [wp(pc - panel_half, vback, p0), wp(pc + panel_half, vback, p0),
                              wp(pc + panel_half, vback, panel_top), wp(pc - panel_half, vback, panel_top)],
                             n_v, 7, mat_wall_dark, 0.0,
                         );
-                        let spacing = if is_center { 0.166f32 } else { 0.204f32 };
+                        let width = panel_half * 2.0;
+                        let spacing = 0.17f32;
+                        let n_fins = (width / spacing).floor().max(4.0) as i32;
+                        let step = width / n_fins as f32;
+                        let fin_w = step * 0.58;
+                        let vf = court_v + court_dir * 0.158;
+                        let vf2 = court_v + court_dir * 0.142;
+                        let blade_norm = {
+                            let len = (n_v[0] * 0.95 * 0.95 + 0.065 + n_v[2] * 0.95 * 0.95).sqrt();
+                            [n_v[0] * 0.95 / len, 0.25 / len, n_v[2] * 0.95 / len]
+                        };
+                        for j in 0..n_fins {
+                            // Occasional weathered/absent fin varies the bank.
+                            if (j * 11 + pi as i32 * 5 + kv * 7) % 17 == 3 {
+                                continue;
+                            }
+                            let u0 = pc - panel_half + 0.5 * step + j as f32 * step - 0.5 * fin_w;
+                            let u1 = u0 + fin_w;
+                            add_quad(
+                                [wp(u0, vf, p0), wp(u1, vf2, p0),
+                                 wp(u1, vf2, panel_top), wp(u0, vf, panel_top)],
+                                blade_norm, 4, mat_facade, 0.0,
+                            );
+                        }
+                    } else {
+                        // Horizontal tilted louver blades with exposed lip.
+                        add_quad(
+                            [wp(pc - panel_half, vback, p0), wp(pc + panel_half, vback, p0),
+                             wp(pc + panel_half, vback, panel_top), wp(pc - panel_half, vback, panel_top)],
+                            n_v, 7, mat_wall_dark, 0.0,
+                        );
+                        let bay_factor = match kv.rem_euclid(5) {
+                            0 => 0.92f32,
+                            1 => 1.08,
+                            2 => 0.98,
+                            3 => 1.14,
+                            _ => 1.03,
+                        };
+                        let spacing = (if is_center { 0.166f32 } else { 0.204f32 }) * bay_factor;
                         let n_slats = ((panel_top - p0) / spacing).floor().max(4.0) as i32;
                         let step = (panel_top - p0) / n_slats as f32;
-                        let blade_h = step * 0.82;
+                        let blade_h = step * if is_center { 0.84 } else { 0.80 };
                         let margin = panel_half * 0.97;
                         let vtop = court_v + court_dir * 0.020;
                         let vbot = court_v + court_dir * 0.178;
@@ -2499,8 +2565,8 @@ pub fn planar_architecture_triangles(
                         let lip_h = 0.032f32;
                         let panel_tag = if center < -0.1 { 3i32 } else if center > 0.1 { 7i32 } else { 11i32 };
                         for k in 0..n_slats {
-                            // Deterministic sparse weather gaps vary the banks.
-                            if (k * 13 + panel_tag * 5 + (k / 4) * 7) % 19 == 4 {
+                            let gap_mod = 19 + kv.rem_euclid(4);
+                            if (k * 13 + panel_tag * 5 + (k / 4) * 7 + kv * 3) % gap_mod == 4 {
                                 continue;
                             }
                             let y0 = p0 + k as f32 * step + step * 0.09;
@@ -2510,8 +2576,6 @@ pub fn planar_architecture_triangles(
                                  wp(pc + margin, vtop, y1), wp(pc - margin, vtop, y1)],
                                 blade_norm, 4, mat_facade, 0.0,
                             );
-                            // Exposed blade lip gives the louver a readable
-                            // front thickness and dark under-edge from head-on.
                             add_quad(
                                 [wp(pc - margin, vbot, y0 - lip_h), wp(pc + margin, vbot, y0 - lip_h),
                                  wp(pc + margin, vbot, y0), wp(pc - margin, vbot, y0)],

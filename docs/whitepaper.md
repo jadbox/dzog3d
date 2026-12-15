@@ -710,10 +710,12 @@ pixel-footprint analytic grout anti-aliasing; courtyard vertical sky
 visibility is raised so open-bay walls receive the sky measure. Contact AO
 uses a narrow crease term with a 0.18 floor so floor seams read without going
 to black; wall/ceiling corner floors are lifted (0.32/0.44) and facade above
-the corridor ceiling is excluded from ceiling-corner AO. The hall above the louver bank is a dressed-stone dentil frieze, louver
-blades carry an exposed front lip, and panel spacing/weather gaps/patina vary
-per bay; courtyard sky visibility grades with height and a sky-bounce fill
-reaches facing walls. Full field-solved GI bounce from
+the corridor ceiling is excluded from ceiling-corner AO. The hall above the louver bank is a dressed-stone dentil frieze, and facade
+panels rotate three geometric styles per bay (tilted horizontal louver
+banks, deep vertical fin banks, and stone inset panels with dark vent
+slots) with varied pitch, weather gaps and patina; courtyard sky visibility
+grades with height and a sky-bounce fill reaches facing walls. Floor tile
+grout uses screen-derivative (`fwidth`) anisotropic anti-aliasing. Full field-solved GI bounce from
 these architecture lights is still to be added. Architecture triangles are regenerated on every stream slide from
 the certified progression frame, and the observed->inferred handoff is the
 two-frame cross-fade. The continuation frame is derived from the seed alone:

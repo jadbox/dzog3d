@@ -3468,11 +3468,11 @@ fn q2_contact_ao(p: vec3<f32>, n: vec3<f32>, role: u32) -> f32 {
     let has_cover = has_ceil && p.y <= ceil_y + 0.05;
     let near_ceil = select(0.0, exp(-d_ceil / 0.42), has_cover);
     let near_u = exp(-d_u / 0.68);
-    let near_v = exp(-d_v / 0.72);
+    let near_v = exp(-d_v / 0.86);
     var occ = 0.0;
     if (abs(n.y) > 0.65) {
         // Horizontal surfaces: contact shadow toward side walls and bay walls.
-        occ = 0.95 * near_u + 0.65 * near_v + 0.35 * near_u * near_v;
+        occ = 0.95 * near_u + 0.78 * near_v + 0.35 * near_u * near_v;
     } else {
         let along_v = abs(dot(n.xz, vec2<f32>(ax, az)));
         if (along_v > 0.7) {
@@ -3493,7 +3493,7 @@ fn q2_contact_ao(p: vec3<f32>, n: vec3<f32>, role: u32) -> f32 {
     } else {
         contact_d = min(d_floor, select(1.0e3, d_ceil, has_cover));
     }
-    let contact = exp(-contact_d / 0.32) * 0.90;
+    let contact = exp(-contact_d / 0.34) * 0.88;
     occ = clamp(max(occ, contact), 0.0, 1.0);
     // Floor seams keep deep contact; wall/ceiling corners stay legible rather
     // than collapsing to pure black voids.
@@ -3559,12 +3559,12 @@ fn q2_role_reflectance(
         let tu = fract(uv.x);
         let tv = fract(uv.y);
         let edge = min(min(tu, 1.0 - tu), min(tv, 1.0 - tv));
-        // Analytic pixel footprint in tile UV units anti-aliases diagonal grout.
-        let foot_m = length(p_hit - camera.position_time.xyz)
-            * 2.0 * camera.forward_tan.w / max(camera.resolution.y, 1.0);
-        let foot_uv = clamp(foot_m * 0.78 * 1.5, 0.0, 0.20);
+        // Screen-space derivatives give the exact anisotropic footprint of
+        // a floor tile at grazing angles (distance-only estimates under-filter
+        // near the horizon and leave jagged grout edges).
+        let fw = fwidth(uv);
+        let aa_px = clamp(max(fw.x, fw.y) * 0.85, 0.0025, 0.30);
         let half_line = 0.016;
-        let aa_px = max(foot_uv * 2.0, 0.003);
         let grout = smoothstep(half_line - aa_px, half_line + aa_px, edge);
         let tid = floor(uv);
         let tvar = 0.91 + 0.14 * hash21(tid);
@@ -3580,7 +3580,7 @@ fn q2_role_reflectance(
             vec3<f32>(0.85),
         );
         let tfade = mix(1.0, tvar, detail_fade);
-        let gmod = mix(1.0, mix(0.75, 1.0, grout), detail_fade);
+        let gmod = mix(1.0, mix(0.82, 1.0, grout), detail_fade);
         var c = base * (1.0 + 0.12 * (mottle - 0.5) + 0.09 * (grain - 0.5)) * tfade;
         c *= gmod;
         c = mix(c, c * vec3<f32>(1.02, 0.99, 0.94), 0.22);
