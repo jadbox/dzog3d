@@ -8788,9 +8788,13 @@ fn architecture_triangles_to_observed(
                     -(4100.0 + t.role as f32),
                 ],
                 albedo: [t.color[0], t.color[1], t.color[2], t.emission],
-                uv0: [0.0; 4],
-                uv1: [0.0; 4],
-                uv2: [0.0; 4],
+                // Arch primitives carry the seed Holon material record's
+                // reflectance roughness (z) and metallic weight (w) here;
+                // they have no texture UV. All corners carry the constant
+                // record so barycentric interpolation returns the material.
+                uv0: [0.0, 0.0, t.roughness, t.metallic],
+                uv1: [0.0, 0.0, t.roughness, t.metallic],
+                uv2: [0.0, 0.0, t.roughness, t.metallic],
                 corner_normals: [[t.normal[0], t.normal[1], t.normal[2], 0.0]; 3],
             });
         }
@@ -8950,6 +8954,10 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             if let Some(v) = get("facade_gain") { bundle_arch_fit.facade_gain = v; }
             if let Some(v) = get("stone_gain") { bundle_arch_fit.stone_gain = v; }
             if let Some(v) = get("lamp_y_offset") { bundle_arch_fit.lamp_y_offset = v; }
+            if let Some(v) = get("ambient_r") { bundle_arch_fit.ambient[0] = v; }
+            if let Some(v) = get("ambient_g") { bundle_arch_fit.ambient[1] = v; }
+            if let Some(v) = get("ambient_b") { bundle_arch_fit.ambient[2] = v; }
+            if let Some(v) = get("light_gain") { bundle_arch_fit.light_gain = v; }
             eprintln!("architecture fit loaded from {}", fit_path.display());
         }
         bundle_arch_fit.apply_env();
@@ -10137,6 +10145,15 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         }
         let frame_start = std::time::Instant::now();
         let mut scene = authored.clone();
+        // The exact architecture carrier is a reflectance world: its sky/sun,
+        // GI and derived luminaire records light every frame, with the fitted
+        // ambient fill unless a diagnostic env override is set.
+        if !stream_disabled && authored.options.holon_pack.is_some() {
+            scene.options.sky_emitter = true;
+            if std::env::var_os("RHEO_OPT_ambient").is_none() {
+                scene.options.ambient = bundle_arch_fit.ambient;
+            }
+        }
         // A leaf fills its aperture and lifts clear when opened. It is a slab of
         // the world -- a panel -- not a row of capsules, which reads as a pill.
         // Its colour is the room's own material, darkened: a door is made of what
@@ -10696,6 +10713,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                     0.0,
                 ],
             );
+            renderer.set_architecture_light_gain(bundle_arch_fit.light_gain);
             renderer.set_architecture_triangles(&queue, &architecture_triangles);
             architecture_uploaded = true;
         }

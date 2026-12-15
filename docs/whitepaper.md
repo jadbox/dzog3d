@@ -659,13 +659,16 @@ code.
 preserves the observed leaf (`evidence/mesh`) as the observed carrier at the
 first certified view and unfolds a **coplanar architectural continuation** of
 the same `HolonComplex` (`unfold_planar_continuation`, 0.125 m cells,
-160x96x160 support). The start frame is still observed-leaf-led in the current build; the target
-law is that the **generated Holon world is the primary start surface** (the
-observed leaf is fit evidence and valid observed-world radiance only, never
-observer weapon/HUD geometry; those are observer-domain). Pure-Holon start
-baseline is a coherent Q2 corridor/portal/facade (`out/q2_tech_demo/06_generated_holon_start_baseline.png`,
-masked-world MAE 38.4) and is the objective of the iterative fit loop, not
-yet the shipped start. The cell complex is the support/AO/GI projection only:
+160x96x160 support). The **generated Holon world is the default primary
+start surface** (`RHEO_OBSERVED_START=1` restores the capture carrier as a
+diagnostic); the observed leaf is fit evidence and valid observed-world
+radiance only, never observer weapon/HUD geometry (observer domain). The
+per-seed fitted parameters auto-load from `<bundle stem>.fit.json` /
+`RHEO_ARCH_FIT`; the iterative residual solver (`scripts/fit_q2_start.py`)
+coordinate-descents seed-derived architecture and lighting parameters against
+the masked source frame. Fitted pure-Holon start baseline
+(`out/q2_tech_demo/06_generated_holon_start_baseline.png`) reaches
+masked-world MAE 37.07. The cell complex is the support/AO/GI projection only:
 its cell-clipped planes are no longer the visible boundary. `dzog-play`
 derives **exact continuous architecture triangles**
 (`planar_architecture_triangles`, roles: corridor wall, ceiling, floor,
@@ -680,9 +683,20 @@ two-sided winding); the visibility pass draws only the observed leaf when
 `gi.w = 0` and only the architecture tail when `gi.w = 1`. The direct Holon
 DDA is disabled while the exact carrier is active (`HolonParams.arch.x`), so
 it remains the support/AO/GI authority without stair-stepping the image. The
-same `q2_role_radiance` material law shades both projections from the seed
-material essence; fine texture bands are distance-band-limited to avoid
-crawling. Architecture triangles are regenerated on every stream slide from
+same `q2_role_reflectance` material law supplies both projections from the
+seed material essence; fine texture bands are distance-band-limited to avoid
+crawling. On the exact architecture carrier that law is pure **reflectance**
+(seed albedo, contact AO, per-role roughness/metallic from the seed Holon
+material record encoded in the arch triangle UVs), and the renderer's one
+`shade()` transport lights it: fitted ambient fill, physical point lights
+derived from the emissive cross-luminaire triangles (offset into the corridor
+and nearest-selected to the active set), sun/sky flux, and the GI field.
+Sky visibility for exact architecture is evaluated analytically from the
+same metric frame (enclosed ceilinged corridor parity bays vs open courtyard
+bays), not from the coarse point-support occupancy lattice, so interior
+corridor bays do not leak sky. Emission remains the lamp role's own record;
+the same light and material are one Holon essence. Full physical GI bounce
+from these architecture lights is still to be added. Architecture triangles are regenerated on every stream slide from
 the certified progression frame, and the observed->inferred handoff is the
 two-frame cross-fade. The continuation frame is derived from the seed alone:
 the certified start camera forward gives the progression axis; floor/ceiling

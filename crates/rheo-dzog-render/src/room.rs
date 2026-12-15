@@ -4722,6 +4722,9 @@ pub struct RoomRenderer {
     architecture_triangles: usize,
     architecture_generation: u64,
     architecture_axis: [f32; 2],
+    architecture_center_u: f32,
+    architecture_light_gain: f32,
+    architecture_lights: Vec<RoomLight>,
     observed_nodes_len: usize,
     observed_hidden: bool,
     observed_lightmap_count: usize,
@@ -9089,6 +9092,9 @@ impl RoomRenderer {
             architecture_triangles: 0,
             architecture_generation: 0,
             architecture_axis: [0.0, 0.0],
+            architecture_center_u: 0.0,
+            architecture_light_gain: 1.0,
+            architecture_lights: Vec::new(),
             observed_nodes_len: 0,
             observed_hidden: false,
             observed_lightmap_count: 0,
@@ -11415,6 +11421,36 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
             active_lights.extend(self.observed_emitters.iter().copied());
             active_lights.truncate(MAX_LIGHTS);
         }
+        // Exact architecture emission enters the same active set. Pick the
+        // nearest sources to the camera so the per-pixel key-light bound sees
+        // the corridor luminaires that actually light the frame.
+        if !self.architecture_lights.is_empty() {
+            let cam = scene.camera.position;
+            let mut nearby: Vec<(f32, RoomLight)> = self
+                .architecture_lights
+                .iter()
+                .map(|light| {
+                    let dx = light.position[0] - cam[0];
+                    let dy = light.position[1] - cam[1];
+                    let dz = light.position[2] - cam[2];
+                    (dx * dx + dy * dy + dz * dz, *light)
+                })
+                .filter(|(d2, _)| *d2 < 45.0 * 45.0)
+                .collect();
+            nearby.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let budget = scene
+                .options
+                .pixel_lights
+                .max(1)
+                .saturating_sub(active_lights.len() as u32)
+                .min(16) as usize;
+            let near_n = nearby.len();
+            active_lights.extend(nearby.into_iter().take(budget).map(|(_, light)| light));
+            active_lights.truncate(MAX_LIGHTS);
+            if std::env::var_os("RHEO_DEBUG_LIGHTS").is_some() {
+                eprintln!("  active {} ({near_n} nearby, budget {budget})", active_lights.len());
+            }
+        }
         // The caustic stratum's two strongest sources depend only on the active
         // set: resolve them once, not sixteen times per pixel.
         let mut caustic_first = 0.0f32;
@@ -13260,8 +13296,13 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
 
     /// Publish the seed metric frame (floor/ceiling/width/bay phase) used by
     /// analytic contact AO and lighting on exact architecture surfaces.
+    /// Publish the fitted flux gain applied to architecture luminaire records.
+    pub fn set_architecture_light_gain(&mut self, gain: f32) {
+        self.architecture_light_gain = if gain.is_finite() { gain.max(0.0) } else { 1.0 };
+    }
+
     pub fn set_architecture_metrics(&mut self, queue: &wgpu::Queue, metrics: [f32; 8]) {
-        self.architecture_axis = self.architecture_axis;
+        self.architecture_center_u = metrics[4];
         for (index, value) in metrics.iter().enumerate() {
             queue.write_buffer(
                 &self.holons.params,
@@ -13287,6 +13328,180 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
         queue: &wgpu::Queue,
         triangles: &[ObservedTriangle],
     ) {
+        // Exact architecture is emitted in both windings; every emissive
+        // luminaire quad appears twice. Cluster emissive area (half-counted
+        // for the duplicate winding) into one physical source per luminaire
+        // record, so Holon emission is a real light in the same transport.
+        use std::collections::HashMap;
+        #[derive(Clone, Copy)]
+        struct Sample {
+            center: [f32; 3],
+            area: f32,
+            emission: f32,
+            color: [f32; 3],
+        }
+        let mut samples: Vec<Sample> = Vec::new();
+        for tri in triangles {
+            let emission = tri.albedo[3];
+            if emission <= 0.0 {
+                continue;
+            }
+            let e1 = [
+                tri.p1[0] - tri.p0[0],
+                tri.p1[1] - tri.p0[1],
+                tri.p1[2] - tri.p0[2],
+            ];
+            let e2 = [
+                tri.p2[0] - tri.p0[0],
+                tri.p2[1] - tri.p0[1],
+                tri.p2[2] - tri.p0[2],
+            ];
+            let cross = [
+                e1[1] * e2[2] - e1[2] * e2[1],
+                e1[2] * e2[0] - e1[0] * e2[2],
+                e1[0] * e2[1] - e1[1] * e2[0],
+            ];
+            // Exact architecture is emitted in both windings; half-count the
+            // duplicate so emitted area equals the geometric surface once.
+            let area = 0.5
+                * (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]).sqrt()
+                * 0.5;
+            if area <= 1.0e-9 {
+                continue;
+            }
+            samples.push(Sample {
+                center: [
+                    (tri.p0[0] + tri.p1[0] + tri.p2[0]) / 3.0,
+                    (tri.p0[1] + tri.p1[1] + tri.p2[1]) / 3.0,
+                    (tri.p0[2] + tri.p1[2] + tri.p2[2]) / 3.0,
+                ],
+                area,
+                emission,
+                color: [tri.albedo[0], tri.albedo[1], tri.albedo[2]],
+            });
+        }
+        // Single-linkage clusters within one luminaire (all cross arms and
+        // duplicate faces lie within ~0.12 m of its centre, while separate
+        // lamps are metres apart).
+        fn find(parent: &mut [usize], mut index: usize) -> usize {
+            while parent[index] != index {
+                parent[index] = parent[parent[index]];
+                index = parent[index];
+            }
+            index
+        }
+        let cell = 0.25f32;
+        let key_of = |c: [f32; 3]| -> [i32; 3] {
+            [
+                (c[0] / cell).floor() as i32,
+                (c[1] / cell).floor() as i32,
+                (c[2] / cell).floor() as i32,
+            ]
+        };
+        let mut parent: Vec<usize> = (0..samples.len()).collect();
+        let mut grid: HashMap<[i32; 3], Vec<usize>> = HashMap::new();
+        for index in 0..samples.len() {
+            let center = samples[index].center;
+            let key = key_of(center);
+            for dx in -1..=1 {
+                for dy in -1..=1 {
+                    for dz in -1..=1 {
+                        if let Some(neighbors) = grid.get(&[key[0] + dx, key[1] + dy, key[2] + dz]) {
+                            for &other in neighbors {
+                                let oc = samples[other].center;
+                                let d2 = (center[0] - oc[0]).powi(2)
+                                    + (center[1] - oc[1]).powi(2)
+                                    + (center[2] - oc[2]).powi(2);
+                                if d2 <= 0.22 * 0.22 {
+                                    let a = find(&mut parent, index);
+                                    let b = find(&mut parent, other);
+                                    if a != b {
+                                        parent[a] = b;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            grid.entry(key).or_default().push(index);
+        }
+        #[derive(Default)]
+        struct Acc {
+            area: f32,
+            center: [f64; 3],
+            color: [f64; 3],
+            emission: f32,
+            weight: f64,
+        }
+        let mut groups: HashMap<usize, Acc> = HashMap::new();
+        for (index, sample) in samples.iter().enumerate() {
+            let root = find(&mut parent, index);
+            let entry = groups.entry(root).or_default();
+            let w = f64::from(sample.area);
+            entry.area += sample.area;
+            entry.emission = entry.emission.max(sample.emission);
+            entry.weight += w;
+            for axis in 0..3 {
+                entry.center[axis] += f64::from(sample.center[axis]) * w;
+                entry.color[axis] += f64::from(sample.color[axis]) * w;
+            }
+        }
+        let source_gain: f32 = std::env::var("RHEO_ARCH_LIGHT_GAIN")
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok())
+            .filter(|v| v.is_finite())
+            .unwrap_or(self.architecture_light_gain);
+        let mut lights: Vec<RoomLight> = groups
+            .into_values()
+            .filter_map(|entry| {
+                let power = entry.area * entry.emission;
+                if power < EMISSIVE_LIGHT_FLOOR || entry.weight <= 0.0 {
+                    return None;
+                }
+                let inv = 1.0 / entry.weight;
+                let mut px = (entry.center[0] * inv) as f32;
+                let py = (entry.center[1] * inv) as f32;
+                let mut pz = (entry.center[2] * inv) as f32;
+                // A wall-mounted luminaire's cross is coplanar with the wall,
+                // so its centroid sits on the surface. Move the source a
+                // short distance toward the corridor centre along the seed
+                // metric frame's U axis so it lights the wall, floor and
+                // ceiling like a real fixture, not a plane emitter in the wall.
+                let ax = self.architecture_axis[0];
+                let az = self.architecture_axis[1];
+                if ax * ax + az * az > 0.5 {
+                    let ux = az;
+                    let uz = -ax;
+                    let u = px * ux + pz * uz - self.architecture_center_u;
+                    let inward = if u >= 0.0 { -1.0 } else { 1.0 };
+                    px += inward * ux * 0.22;
+                    pz += inward * uz * 0.22;
+                }
+                Some(RoomLight {
+                    position: [px, py, pz],
+                    color: [
+                        (entry.color[0] * inv) as f32,
+                        (entry.color[1] * inv) as f32,
+                        (entry.color[2] * inv) as f32,
+                    ],
+                    intensity: power * EMISSIVE_LIGHT_GAIN * source_gain,
+                    radius: (entry.area / std::f32::consts::PI).sqrt().max(1.0e-4),
+                    direction: [0.0; 3],
+                    outer_cos: -1.0,
+                    inner_cos: -1.0,
+                    shadows: false,
+                    caustics: false,
+                    room: 0,
+                })
+            })
+            .collect();
+        lights.sort_by(|a, b| b.intensity.total_cmp(&a.intensity));
+        if std::env::var_os("RHEO_DEBUG_LIGHTS").is_some() {
+            eprintln!("architecture lights: {} from {} tris", lights.len(), triangles.len());
+            if let Some(l) = lights.first() { eprintln!("  first: pos {:?} int {} col {:?}", l.position, l.intensity, l.color); }
+        }
+        self.architecture_lights = lights;
         let size = std::mem::size_of::<ObservedTriangle>() as u64;
         let offset = self.observed_leaf_triangles as u64 * size;
         if !triangles.is_empty() {

@@ -38,6 +38,10 @@ defaults = {
     "facade_gain": 1.0,
     "stone_gain": 1.0,
     "lamp_y_offset": 0.26,
+    "ambient_r": 0.045,
+    "ambient_g": 0.095,
+    "ambient_b": 0.17,
+    "light_gain": 0.75,
 }
 ENV = {
     "stage_fraction": "RHEO_FIT_STAGE_FRACTION",
@@ -53,6 +57,10 @@ ENV = {
     "facade_gain": "RHEO_FIT_FACADE_GAIN",
     "stone_gain": "RHEO_FIT_STONE_GAIN",
     "lamp_y_offset": "RHEO_FIT_LAMP_Y",
+    "ambient_r": "RHEO_FIT_AMBIENT_R",
+    "ambient_g": "RHEO_FIT_AMBIENT_G",
+    "ambient_b": "RHEO_FIT_AMBIENT_B",
+    "light_gain": "RHEO_FIT_LIGHT_GAIN",
 }
 steps = {
     "stage_fraction": 0.05,
@@ -68,6 +76,10 @@ steps = {
     "facade_gain": 0.12,
     "stone_gain": 0.12,
     "lamp_y_offset": 0.08,
+    "ambient_r": 0.02,
+    "ambient_g": 0.03,
+    "ambient_b": 0.04,
+    "light_gain": 0.12,
 }
 limits = {
     "stage_fraction": (-0.45, 0.05),
@@ -83,6 +95,10 @@ limits = {
     "facade_gain": (0.35, 1.8),
     "stone_gain": (0.35, 1.8),
     "lamp_y_offset": (0.02, 0.65),
+    "ambient_r": (0.0, 0.45),
+    "ambient_g": (0.0, 0.55),
+    "ambient_b": (0.0, 0.65),
+    "light_gain": (0.15, 2.0),
 }
 
 cache = {}
@@ -141,7 +157,7 @@ best_score, best_mae = evaluate(best)
 print(f"initial score={best_score:.3f} mae={best_mae:.2f}", flush=True)
 order = os.environ.get(
     "FIT_ORDER",
-    "stage_fraction,half_width,ceil_y,door_bottom,door_top,gain,wall_gain,floor_gain,facade_gain,stone_gain,lamp_y_offset,panel_offset,panel_half",
+    "ambient_r,ambient_g,ambient_b,light_gain,gain,wall_gain,floor_gain,facade_gain,stone_gain,stage_fraction,half_width,ceil_y,door_bottom,door_top,lamp_y_offset,panel_offset,panel_half",
 ).split(",")
 for rnd in range(2):
     improved_any = False

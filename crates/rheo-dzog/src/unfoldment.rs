@@ -1783,6 +1783,10 @@ pub struct ArchTriangle {
     pub color: [f32; 3],
     pub emission: f32,
     pub role: u32,
+    /// Reflectance roughness from the seed Holon material record.
+    pub roughness: f32,
+    /// Reflectance metallic weight from the seed Holon material record.
+    pub metallic: f32,
 }
 
 /// Seed-derived metric frame for analytic contact AO/lighting on exact
@@ -1817,6 +1821,10 @@ pub struct ArchFit {
     pub facade_gain: f32,
     pub stone_gain: f32,
     pub lamp_y_offset: f32,
+    /// Physical-lighting seed calibration: ambient fill wavelength mix and
+    /// the derived luminaire flux gain (same Holon emission record).
+    pub ambient: [f32; 3],
+    pub light_gain: f32,
 }
 impl Default for ArchFit {
     fn default() -> Self {
@@ -1834,6 +1842,8 @@ impl Default for ArchFit {
             facade_gain: 1.0,
             stone_gain: 1.0,
             lamp_y_offset: 0.26,
+            ambient: [0.085, 0.11, 0.07],
+            light_gain: 0.45,
         }
     }
 }
@@ -1861,6 +1871,10 @@ impl ArchFit {
         if let Some(v) = num("RHEO_FIT_FACADE_GAIN") { f.facade_gain = v; }
         if let Some(v) = num("RHEO_FIT_STONE_GAIN") { f.stone_gain = v; }
         if let Some(v) = num("RHEO_FIT_LAMP_Y") { f.lamp_y_offset = v; }
+        if let Some(v) = num("RHEO_FIT_AMBIENT_R") { f.ambient[0] = v; }
+        if let Some(v) = num("RHEO_FIT_AMBIENT_G") { f.ambient[1] = v; }
+        if let Some(v) = num("RHEO_FIT_AMBIENT_B") { f.ambient[2] = v; }
+        if let Some(v) = num("RHEO_FIT_LIGHT_GAIN") { f.light_gain = v; }
     }
 }
 
@@ -2197,6 +2211,21 @@ pub fn planar_architecture_triangles(
             let cz = x * v - y * u;
             0.5 * (cx * cx + cy * cy + cz * cz).sqrt()
         };
+        let seed_roughness = seed
+            .materials
+            .get(material as usize)
+            .map(|m| m.roughness)
+            .unwrap_or(0.75);
+        let roughness = match role {
+            8 => 0.40,
+            7 => seed_roughness.clamp(0.26, 0.42),
+            1 | 9 => seed_roughness.clamp(0.38, 0.52),
+            4 => seed_roughness.clamp(0.52, 0.72),
+            5 => seed_roughness.clamp(0.68, 0.88),
+            2 | 3 => seed_roughness.clamp(0.60, 0.80),
+            _ => seed_roughness.clamp(0.48, 0.68),
+        };
+        let metallic = if role == 7 || role == 6 { 0.65 } else { 0.0 };
         if area(c[0], c[1], c[2]) > 1.0e-8 {
             out.push(ArchTriangle {
                 positions: [c[0], c[1], c[2]],
@@ -2204,6 +2233,8 @@ pub fn planar_architecture_triangles(
                 color,
                 emission,
                 role,
+                roughness,
+                metallic,
             });
         }
         if area(c[0], c[2], c[3]) > 1.0e-8 {
@@ -2213,6 +2244,8 @@ pub fn planar_architecture_triangles(
                 color,
                 emission,
                 role,
+                roughness,
+                metallic,
             });
         }
     };

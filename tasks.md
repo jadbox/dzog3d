@@ -45,14 +45,30 @@ materials and light as one Holon essence (not baked decals).
   constraint; fit saved `out/q2_tech_demo/q2_fit.json`. Solver is generic over
   seed/bundle/pose/ref/mask via env; convergence still dominated by
   material/lighting/appearance mismatch (geometry-only fit).
-- [x] Generated Holon world can be primary start carrier via
-  `RHEO_HOLON_START=1` (observed leaf hidden from first frame; exact
-  architecture + AO/lamp pools rendered; `06_generated_holon_start_baseline.png`
-  updated from fitted parameters). Remaining: make default when fit quality
-  passes gate, and consume observed world pages only as valid texture.
+- [x] Generated Holon world is the default primary start carrier for unfolded
+  role-tagged worlds (`RHEO_OBSERVED_START=1` restores the capture carrier
+  for diagnostics); observer weapon/HUD/actor never enter generated geometry.
+  Fitted parameters auto-load from `<bundle stem>.fit.json` / `RHEO_ARCH_FIT`
+  (`out/q2_tech_demo/q2_fit.json`). Exact architecture, contact AO and
+  derived luminaire transport render; observed leaf remains fit evidence.
 - [ ] Same-essence material/light: reflectance/roughness/emission from Holon
   material records interacting with real lights/sky/GI, not only baked
   radiance.
+  **Progress (2026-12-15):** Exact architecture is now a pure reflectance
+  carrier: `q2_role_reflectance` returns seed-material albedo + micro-form
+  with per-role roughness/metallic from the seed material record (encoded in
+  arch triangle UVs), and the renderer's one `shade()` transport applies
+  ambient fill, physical point lights derived from emissive cross-luminaire
+  triangles (nearest 16 active, offset into corridor), sun/sky flux and GI.
+  Analytic contact AO remains geometric cavity; corridor/courtyard sky
+  visibility is evaluated from the exact architecture metric frame (parity
+  bays, ceiling), replacing occupancy-lattice sky leakage that produced dark
+  blob artifacts. Fixed barycentric roughness interpolation on arch
+  triangles. Fit solver calibrates ambient/light gain. Fitted pure-Holon
+  start masked-world MAE **37.07** (1280x720, ssaa2; previous baked baseline
+  39.33). Rheo review: soft lamp pools, walls dark, corner AO weak, minor
+  grid aliasing; full physical GI bounce (Holon GI field from arch lights)
+  still absent.
 - [ ] Re-render and Rheo-review start, free-look, boundary, >200 m clips;
   pass G1/G2/G3; then G4 720p AV1/AAC showcase.
 
