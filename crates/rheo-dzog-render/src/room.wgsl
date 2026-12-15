@@ -3327,14 +3327,14 @@ fn trace_holon_complex(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
                     if (dot(n, rd) > 0.0) {
                         n = -n;
                     }
-                    let ao = mix(0.60, 1.0, holon_wedge_ao(p_hit));
+                    let ao = mix(0.75, 1.0, holon_wedge_ao(p_hit));
                     // Trilinearly blend appearance across neighbouring occupied
                     // cells to eliminate 0.25 m voxel colour steps.
                     let app = holon_trilinear_appearance(p_hit, dims, base, cell, header.distinction);
                     // Mild chroma regularisation so harmonic outliers stay in
                     // natural stone/industrial gamut.
                     let luma = dot(app.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
-                    let seed_rgb = mix(vec3<f32>(luma), app.rgb, 0.72);
+                    let seed_rgb = mix(vec3<f32>(luma), app.rgb, 0.78);
                     let seed_rough = clamp(app.w, 0.30, 0.96);
 
                     // 4-octave world-space 3D stone/concrete fBm + bump gradient.
@@ -3347,20 +3347,22 @@ fn trace_holon_complex(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
                     let bump = vec3<f32>(gx, gy, gz);
 
                     let is_floor = abs(n.y) > 0.65;
-                    var tex_mod = 0.78 + 0.34 * macro_n + 0.16 * (micro_n - 0.5);
+                    // Mean-preserving micro-form modulation (~1.0 average so
+                    // inferred surfaces match the observed seed's brightness).
+                    var tex_mod = 0.92 + 0.22 * (macro_n - 0.5) + 0.14 * (micro_n - 0.5);
                     var n_bump = normalize(n + bump * 0.45);
                     var rough = seed_rough;
 
                     if (is_floor) {
-                        // Bevelled sandstone floor tiles with recessed grout lines.
+                        // Bevelled stone floor tiles with recessed grout lines.
                         let tu = fract(p_hit.x * 0.85);
                         let tv = fract(p_hit.z * 0.85);
                         let edge_u = min(tu, 1.0 - tu);
                         let edge_v = min(tv, 1.0 - tv);
                         let grout = smoothstep(0.015, 0.045, min(edge_u, edge_v));
                         let tile_id = floor(p_hit.xz * 0.85);
-                        let tile_var = 0.92 + 0.16 * holon_hash3(vec3<f32>(tile_id.x, 1.0, tile_id.y));
-                        tex_mod = tex_mod * tile_var * mix(0.45, 1.0, grout);
+                        let tile_var = 0.94 + 0.12 * holon_hash3(vec3<f32>(tile_id.x, 1.0, tile_id.y));
+                        tex_mod = tex_mod * tile_var * mix(0.62, 1.06, grout);
                         // Tilt normal into the tile bevel.
                         let bev_x = (smoothstep(0.05, 0.01, tu) - smoothstep(0.05, 0.01, 1.0 - tu)) * 0.35;
                         let bev_z = (smoothstep(0.05, 0.01, tv) - smoothstep(0.05, 0.01, 1.0 - tv)) * 0.35;
@@ -3372,19 +3374,25 @@ fn trace_holon_complex(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
                         let rib_groove = smoothstep(0.06, 0.18, min(rib_phase, 1.0 - rib_phase));
                         let panel_u = fract((p_hit.x + p_hit.z) * 0.5);
                         let seam = smoothstep(0.01, 0.03, min(panel_u, 1.0 - panel_u));
-                        tex_mod = tex_mod * mix(0.62, 1.0, rib_groove) * mix(0.55, 1.0, seam);
+                        tex_mod = tex_mod * mix(0.78, 1.08, rib_groove) * mix(0.76, 1.04, seam);
                         let rib_tilt = (rib_phase - 0.5) * 0.45;
                         n_bump = normalize(n_bump + vec3<f32>(0.0, rib_tilt, 0.0));
                     }
 
-                    let base_albedo = clamp(seed_rgb * tex_mod, vec3<f32>(0.02), vec3<f32>(1.0));
+                    // Keep inferred seed radiance faithful to the video's
+                    // observed materials without crushing dark walls to black.
+                    let lifted_rgb = max(seed_rgb, vec3<f32>(0.14, 0.11, 0.09));
+                    let base_albedo = clamp(lifted_rgb * tex_mod, vec3<f32>(0.02), vec3<f32>(1.0));
+                    let key_dir = normalize(vec3<f32>(0.35, 0.85, 0.40));
+                    let shade_mod = 0.86 + 0.18 * clamp(dot(n_bump, key_dir), -1.0, 1.0);
                     hit.valid = true;
                     hit.t = t_hit;
                     hit.p = p_hit;
                     hit.n = n_bump;
-                    hit.color = base_albedo * ao;
+                    hit.color = clamp(base_albedo * ao * shade_mod, vec3<f32>(0.0), vec3<f32>(1.0));
                     hit.roughness = rough;
                     hit.kind = 9u;
+                    hit.page = 0xFFFFFFFEu;
                     hit.synth = 4096u;
                     return hit;
                 }

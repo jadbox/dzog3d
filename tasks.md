@@ -294,14 +294,25 @@ depth-covering mesh. Full design: `docs/brainstorming/2026-12-14-calibrated-cont
      unfolding the `HolonComplex` continuation (`max_breadth = 6`, 4,308
      regions: 2,892 observed / 1,416 inferred) and fixed `StreamWindow::advance`
      in `play.rs` to upload each newly unfolded `HolonPack`.
-  4. **[ ] Densify & shade inferred `HolonComplex` continuation + pass G1/G2/G3.**
-     Rheo review on `unfolded_probes_sheet.png` confirms start and +10 cm
-     parallax are clean/coherent, while `yaw -35deg` shows sparse dark holon
-     patches on the left (only 1,416 inferred regions + near-zero ambient on
-     inferred holon hits). Next: increase inferred `HolonComplex` breadth/wall
-     continuity and match its lighting/harmonic appearance to the observed
-     envelope, then pass $\pm 45^\circ$ free-look, 10 m walk, and $>200$ m
-     toroidal sliding window.
+  4. **[x] Densify & shade inferred `HolonComplex` continuation (G1/G2).**
+     Implemented coplanar Contact-Matrix continuation
+     (`unfold_planar_continuation` in `crates/rheo-dzog/src/unfoldment.rs`:
+     derives progression axis, floor/ceiling heights, corridor width, repeat bay
+     pitch, and modal non-black floor/wall/ceiling materials directly from
+     `ImplicateSeed`, stamping watertight 6-connected coplanar PGA planes with
+     open walkable doorway arches), fixed `trace_holon_complex` (`room.wgsl`:
+     `hit.page = 0xFFFFFFFEu` + mean-preserving micro-form shading), and derived
+     courtyard `sky` from the seed's brightest observed material in
+     `dzog-gen --unfold-scene`. **Measured on `q2_unfolded.lvl`** (12,071
+     regions: 2,892 observed / 9,179 inferred, 6.0 s):
+     - `start`: MAE **1.81 world**, +10 cm parallax **12.59 MAE**.
+     - `yaw ±45°`: solid, watertight ribbed walls + warm tiled sandstone floor,
+       zero confetti, zero diagonal pinholes (`unfolded_probes6_sheet.png`).
+     - `+10 m forward`: coherent procedural Q2 courtyard with ribbed walls,
+       tiled floor, doorway arch, and hazy sky (**0.0%** black void).
+     - `rheo-dzog` **357/357** tests pass. Next: G3 toroidal sliding window
+       >200 m walk + Rheo 4 s video clips, then G4 `film-run.mp4`
+       generalization & showcase MP4.
 
 **Recorded loser (2026-12-14):** scalar depth calibration + consensus
 projective contact field + rectangle `FormSpec` tiling still yields

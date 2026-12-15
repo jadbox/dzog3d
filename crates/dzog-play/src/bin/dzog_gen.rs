@@ -536,6 +536,8 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
     let mut options = rheo_dzog::unfoldment::UnfoldOptions::default();
     options.dims = [128, 64, 128];
     options.cell = 0.25;
+    options.motor_min_scale = 0;
+    options.max_regions = 28_000;
     options.max_breadth = std::env::var("DZOG_UNFOLD_BREADTH")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -684,6 +686,26 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
         obj.insert("sectors".into(), serde_json::Value::Array(Vec::new()));
         obj.insert("lights".into(), serde_json::Value::Array(Vec::new()));
         obj.insert("room".into(), serde_json::json!({ "min": lo, "max": hi }));
+        // Derive open-courtyard sky from the seed's brightest observed material
+        // so outdoor apertures show the video's sky rather than black void.
+        let sky_rgb = seed
+            .materials
+            .iter()
+            .max_by(|a, b| {
+                (a.albedo[0] + a.albedo[1] + a.albedo[2])
+                    .total_cmp(&(b.albedo[0] + b.albedo[1] + b.albedo[2]))
+            })
+            .map(|m| [m.albedo[0].max(0.45), m.albedo[1].max(0.48), m.albedo[2].max(0.55)])
+            .unwrap_or([0.55, 0.62, 0.72]);
+        obj.insert(
+            "sky".into(),
+            serde_json::json!({
+                "zenith_color": sky_rgb,
+                "horizon_color": [sky_rgb[0] * 0.92, sky_rgb[1] * 0.90, sky_rgb[2] * 0.88],
+                "ground_color": [0.18, 0.15, 0.12],
+                "radiance_scale": 1.0,
+            }),
+        );
         if let Some(opts) = obj.get_mut("options").and_then(|v| v.as_object_mut()) {
             opts.insert("no_shell".into(), serde_json::json!(true));
             opts.insert("textures".into(), serde_json::json!(true));
