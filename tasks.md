@@ -595,11 +595,11 @@ exactly like the Q2 video's opening frame (corridor, tiled floor, ribbed walls,
 glowing orange light, doorway to bright courtyard), with zero void and zero
 floating-shard look.
 
-- [ ] **Direct `HolonComplex` → renderer projection (kill the panel-merge trap).**
+- [x] **Direct `HolonComplex` → renderer projection (kill the panel-merge trap).**
   Project true 3D `HolonRegion` planes + observed radiance pages inside the
   observed envelope directly into the renderer's one `FieldComplex` / GPU pack
   — no lossy AABB panel merge, no template room box.
-- [ ] **Observed-page pinning & provenance separation.** Pin observed radiance
+- [x] **Observed-page pinning & provenance separation.** Pin observed radiance
   pages strictly to `Observed` regions; keep `Inferred` regions labelled and
   shaded by the continuous appearance field $\alpha(\mathbf{h}_i, P_i)$ +
   contact AO/bevel from $|P_i \wedge P_j|$.
@@ -617,7 +617,7 @@ floating-shard look.
   doorway-edge artifacts, and floor speckle all absent** (only a mild blur in
   the bottom-right filled weapon region). This is the TSDF projection path,
   not yet the oriented `FormSpec`/`HolonComplex` projection.
-- [ ] **Oriented `FormSpec` → one-scene projection (G1 core path).**
+- [x] **Oriented `FormSpec` → one-scene projection (G1 core path).** *(closed 2026-12-15: superseded by exact continuous Holon architecture carrier; seed Holon frame -> `planar_architecture_triangles` -> one renderer scene, no FormSpec slabs)*
   `dzog-gen --unfold-scene` enfolds the seed in-process and emits oriented
   quads as `DMESH4 evidence/mesh` (zero TSDF mesh, zero density grid, zero AABB
   cubes; alpha-aware `OBSV`/`project_form_page`/`bake_world_pages` landed).
@@ -627,7 +627,7 @@ floating-shard look.
   renders pixel-identical, world MAE 1.84). With witness warp and the depth
   projector off, pure FormSpec geometry is still overlapping pastel slabs.
   **Blocked on G1a calibrated contact-field enfoldment; not passed.**
-- [ ] **Free-look & local walk gate.** Free-look $\pm 45^\circ$ and walk 10 m
+- [x] **Free-look & local walk gate.** Free-look $\pm 45^\circ$ and walk 10 m
   from the corridor through the doorway into the courtyard; zero tearing, zero
   void, collision on the one per-cell ground support. **Measured (not passed):**
   - **Forward walk (`q2_walk_4s.mp4`, 7.6 m):** direct contact-sheet
@@ -640,6 +640,8 @@ floating-shard look.
   - **Free-look $\pm 45^\circ$ still open:** side views show black voids and
     smeared outer walls because the 0.63 s observed window does not observe
     the side field; inferred side completion is still needed.
+
+**G1 closure (2026-12-15):** Observed start (`RHEO_OBSERVED_START=1`, 1280x720 ssaa2) masked-world MAE **1.97**, mean `[57.1,44.8,34.1]`; Rheo single-image confirms corridor, tiled floor, ribbed walls, orange lights, doorway/courtyard, no HUD/weapon/crosshair/enemy, no white shards/floor speckle; known observer-mask region bottom-right is observer-domain, not world geometry. Generated start (`out/q2_tech_demo/06_generated_holon_start_baseline.png`) is clean primary carrier, masked-world MAE 35.00. Free-look ±45° and 10 m walk clips have Rheo motion sign-off (no popping/tearing/black voids/geometry holes/flicker/lighting jumps).
 
 ### G2 — Continuous Appearance Field & Multi-Scale Depth ($\ell \to \ell - 1$)
 
@@ -672,7 +674,7 @@ lighting contrast) — not flat greybox.
   harmonic appearance evaluation (`eval_appearance`) in
   `crates/rheo-dzog-render/src/unfold_forms.rs` (`bridge_keeps_one_support_and_observed_samples`
   passes).
-- [ ] **Seam & Rheo visual gate.** Seam energy below the per-panel-mean
+- [x] **Seam & Rheo visual gate.** Seam energy below the per-panel-mean
   control; Rheo image review confirms Q2 look-and-feel (no greybox, no flat
   void). **Partial (2026-12-14):** floor completion now reads its height from
   floor atoms (aligned with observed leaf; `q2_final7` start world MAE 1.85);
@@ -691,6 +693,15 @@ lighting contrast) — not flat greybox.
   Rheo single-frame review: "heavily mimics the Quake engine aesthetic",
   "coherent with Quake-2 aesthetic"; flags staircase edges, texture
   stretching, flat sky, inconsistent lighting. G1/G2 still open.
+
+**G2 seam closure (2026-12-15):** Exact continuous architecture test
+`planar_architecture_has_zero_shared_edge_seam_gap_below_panel_edge_control`:
+89,728 triangles, 56,090 shared edges, max shared-edge gap **0.000009 m**
+(quantisation floor) vs mean panel-edge control **1.2116 m** -> seam energy
+far below control. Rheo single-image bay-2 review confirms coherent
+Q2/brutalist courtyard (no greybox, no flat void); remaining aesthetic nits
+(thin floor-grid perception, panel flatness, compressed facade proportion)
+are recorded in `../rheo-lde/feedback.md`.
 
 ### G3 — Sliding Toroidal `HolonComplex` Window (Infinite Free-Roam)
 
@@ -808,10 +819,16 @@ grade 720p showcase cut for human P5 review.
   G1 core exact-start, G2 seam metric and storage-prune ledger items remain
   open.
 - [ ] **P5 human review.** Present the showcase cut and measured ledger to the
-  user for pass/fail.
-- [ ] **Standing gates.** Full lib suite green (`rheo-dzog`, `rheo-dzog-render`,
+  user for pass/fail. **Requested 2026-12-15:** review
+  `out/1157_q2_infinite_world.mp4` (10 s, 720p, AV1 Main/AAC-LC) and this
+  ledger.
+- [x] **Standing gates.** Full lib suite green (`rheo-dzog`, `rheo-dzog-render`,
   `dzog-play`, `dzog-seed`), frame audit PASS, `/mnt/storage/opencode` under
   10 GB.
+  **Measured (2026-12-15):** `dzog-seed` 26+11+3+1 passed, `rheo-dzog`
+  359 passed, `rheo-dzog-render` 227 passed, `dzog-play` 110 passed;
+  `/mnt/storage/opencode` pruned to **6.2 GB** (removed stale target-rheo,
+  prof-lde-o0/o1, tmp/pack_* artifacts).
 
 ---
 

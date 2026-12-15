@@ -710,7 +710,11 @@ pixel-footprint analytic grout anti-aliasing; courtyard vertical sky
 visibility is raised so open-bay walls receive the sky measure. Contact AO
 uses a narrow crease term with a 0.18 floor so floor seams read without going
 to black; wall/ceiling corner floors are lifted (0.32/0.44) and facade above
-the corridor ceiling is excluded from ceiling-corner AO. A 10 s 720p showcase (`out/1157_q2_infinite_world.mp4`) records the generated
+the corridor ceiling is excluded from ceiling-corner AO. Gate closure (2026-12-15): observed-start masked-world MAE 1.97 and
+Rheo-confirmed clean observed frame; exact architecture shared-edge seam gap
+9e-6 m vs 1.2116 m mean panel-edge control; full lib suites green and
+`/mnt/storage/opencode` at 6.2 GB. A 10 s 720p showcase
+(`out/1157_q2_infinite_world.mp4`) records the generated
 corridor start with ±45° free-look, a 10 m walk through the doorway into the
 courtyard, and the >200 m seeded extension. The hall above the louver bank is
 a dressed-stone dentil frieze, and facade

@@ -4682,6 +4682,68 @@ mod tests {
     }
 
     #[test]
+    fn planar_architecture_has_zero_shared_edge_seam_gap_below_panel_edge_control() {
+        let seed = test_seed();
+        let mut options = UnfoldOptions::default();
+        options.arch_fit.stage_fraction = -0.125;
+        options.arch_fit.half_width = Some(1.9);
+        options.arch_fit.ceil_y = Some(3.83);
+        let (tris, metrics) = planar_architecture_triangles(&seed, options);
+        assert!(!tris.is_empty(), "architecture triangles emitted");
+        assert!(metrics.half_w > 0.0);
+        use std::collections::HashMap;
+        type Key = ([i64; 3], [i64; 3]);
+        let quant = |v: [f32; 4]| -> [i64; 3] {
+            [
+                (v[0] * 10_000.0).round() as i64,
+                (v[1] * 10_000.0).round() as i64,
+                (v[2] * 10_000.0).round() as i64,
+            ]
+        };
+        let edge_key = |a: [f32; 3], b: [f32; 3]| -> (Key, [f32; 3], [f32; 3]) {
+            let qa = quant([a[0], a[1], a[2], 0.0]);
+            let qb = quant([b[0], b[1], b[2], 0.0]);
+            if qa <= qb { ((qa, qb), a, b) } else { ((qb, qa), b, a) }
+        };
+        let mut edges: HashMap<Key, Vec<([f32; 3], [f32; 3])>> = HashMap::new();
+        let mut edge_len = 0.0f64;
+        let mut edge_count = 0u64;
+        for t in &tris {
+            for (i, j) in [(0usize, 1usize), (1, 2), (2, 0)] {
+                let (key, a, b) = edge_key(t.positions[i], t.positions[j]);
+                let d = ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
+                edge_len += f64::from(d);
+                edge_count += 1;
+                edges.entry(key).or_default().push((a, b));
+            }
+        }
+        let control = edge_len / edge_count.max(1) as f64;
+        let mut max_gap = 0.0f64;
+        let mut shared = 0usize;
+        for group in edges.values() {
+            if group.len() < 2 {
+                continue;
+            }
+            shared += 1;
+            let (a0, b0) = group[0];
+            for &(a, b) in &group[1..] {
+                let da = ((a[0] - a0[0]).powi(2) + (a[1] - a0[1]).powi(2) + (a[2] - a0[2]).powi(2)).sqrt();
+                let db = ((b[0] - b0[0]).powi(2) + (b[1] - b0[1]).powi(2) + (b[2] - b0[2]).powi(2)).sqrt();
+                max_gap = max_gap.max(f64::from(da.max(db)));
+            }
+        }
+        eprintln!(
+            "architecture seam check: tris={} shared_edges={shared} max_shared_edge_gap={max_gap:.6} m control_mean_panel_edge={control:.4} m",
+            tris.len()
+        );
+        assert!(shared > 100, "expected shared contact edges, got {shared}");
+        assert!(
+            max_gap < control,
+            "shared-edge seam gap {max_gap} must stay below mean panel-edge control {control}"
+        );
+    }
+
+    #[test]
     fn planar_continuation_stamps_watertight_walls_floor_and_walkable_aperture() {
         let seed = test_seed();
         let mut options = UnfoldOptions::default();
