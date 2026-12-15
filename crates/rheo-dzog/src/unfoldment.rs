@@ -1782,6 +1782,19 @@ pub struct ArchTriangle {
     pub role: u32,
 }
 
+/// Seed-derived metric frame for analytic contact AO/lighting on exact
+/// architecture surfaces.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ArchMetrics {
+    pub floor_y: f32,
+    pub ceil_y: f32,
+    pub half_w: f32,
+    pub has_ceiling: bool,
+    pub u_center: f32,
+    pub v_stage: f32,
+    pub pitch: f32,
+}
+
 /// Build the exact continuous architecture for one sliding window from the
 /// same seed-derived frame as `unfold_planar_continuation` (#[inline] roles:
 /// 1 corridor floor, 2 corridor wall, 3 ceiling, 4 facade panel, 5 stone,
@@ -1791,9 +1804,9 @@ pub struct ArchTriangle {
 pub fn planar_architecture_triangles(
     seed: &ImplicateSeed,
     options: UnfoldOptions,
-) -> Vec<ArchTriangle> {
+) -> (Vec<ArchTriangle>, ArchMetrics) {
     if seed.atoms.is_empty() {
-        return Vec::new();
+        return (Vec::new(), ArchMetrics::default());
     }
     let cell = options.cell;
     let dims = options.dims;
@@ -2359,7 +2372,16 @@ pub fn planar_architecture_triangles(
             }
         }
     }
-    out
+    let metrics = ArchMetrics {
+        floor_y: y_floor,
+        ceil_y: y_ceil,
+        half_w,
+        has_ceiling,
+        u_center,
+        v_stage,
+        pitch,
+    };
+    (out, metrics)
 }
 
 /// Periodic contact-matrix tiling: repeat the observed seed's own Holon

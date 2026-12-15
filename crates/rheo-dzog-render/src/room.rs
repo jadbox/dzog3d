@@ -13258,6 +13258,19 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
         );
     }
 
+    /// Publish the seed metric frame (floor/ceiling/width/bay phase) used by
+    /// analytic contact AO and lighting on exact architecture surfaces.
+    pub fn set_architecture_metrics(&mut self, queue: &wgpu::Queue, metrics: [f32; 8]) {
+        self.architecture_axis = self.architecture_axis;
+        for (index, value) in metrics.iter().enumerate() {
+            queue.write_buffer(
+                &self.holons.params,
+                64 + index as u64 * 4,
+                &value.to_le_bytes(),
+            );
+        }
+    }
+
     /// Publish the progression axis (world x/z) for floor-tile alignment.
     pub fn set_architecture_axis(&mut self, queue: &wgpu::Queue, axis: [f32; 2]) {
         self.architecture_axis = axis;

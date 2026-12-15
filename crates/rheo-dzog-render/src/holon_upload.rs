@@ -121,7 +121,7 @@ impl HolonTable {
         );
         let params = make(
             "dzog holon params",
-            64,
+            96,
             wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         );
         // Empty complex: zero index, zero region count.
@@ -130,7 +130,7 @@ impl HolonTable {
             0,
             &vec![0u8; MAX_HOLON_DIMS * MAX_HOLON_DIMS * MAX_HOLON_DIMS * 4],
         );
-        queue.write_buffer(&params, 0, &[0u8; 64]);
+        queue.write_buffer(&params, 0, &[0u8; 96]);
         Self {
             cells,
             headers,
@@ -186,7 +186,7 @@ impl HolonTable {
         if !index_bytes.is_empty() {
             queue.write_buffer(&self.index, 0, &index_bytes);
         }
-        let mut params = [0u8; 64];
+        let mut params = [0u8; 96];
         for (axis, value) in pack.support_origin.iter().enumerate() {
             params[axis * 4..axis * 4 + 4].copy_from_slice(&value.to_le_bytes());
         }

@@ -8925,7 +8925,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     let scene_base = authored.options.scene_base;
     let stream_disabled = std::env::var_os("RHEO_NO_STREAM").is_some()
         || std::env::var_os("RHEO_NO_HOLON").is_some();
-    let (mut stream_state, mut architecture_triangles) = if !stream_disabled
+    let (mut stream_state, mut architecture_triangles, mut architecture_metrics) = if !stream_disabled
         && authored.options.holon_pack.is_some()
         && let Ok(bytes) = std::fs::read(&options.bundle)
         && let Ok(seed_bytes) = read_section(&bytes, "implicate")
@@ -8978,7 +8978,8 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             "stream: toroidal HolonComplex window active (step {step:.1} m, dims {:?}, origin {:?})",
             pack.dims, pack.support_origin
         );
-        let arch = rheo_dzog::unfoldment::planar_architecture_triangles(&seed, win_options);
+        let (arch, arch_metrics) =
+            rheo_dzog::unfoldment::planar_architecture_triangles(&seed, win_options);
         let arch_tris = architecture_triangles_to_observed(&arch);
         eprintln!(
             "exact architecture carrier: {} triangles",
@@ -8993,9 +8994,10 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 slides: 0,
             }),
             arch_tris,
+            arch_metrics,
         )
     } else {
-        (None, Vec::new())
+        (None, Vec::new(), rheo_dzog::unfoldment::ArchMetrics::default())
     };
     let mut architecture_uploaded = false;
     let pulse_spec = load_pulse_spec(&options.bundle);
@@ -10298,11 +10300,13 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 ) {
                     Ok(brick) => {
                         stream.pack = Arc::new(brick.complex.pack());
-                        let arch = rheo_dzog::unfoldment::planar_architecture_triangles(
-                            &stream.seed,
-                            opts,
-                        );
+                        let (arch, metrics) =
+                            rheo_dzog::unfoldment::planar_architecture_triangles(
+                                &stream.seed,
+                                opts,
+                            );
                         architecture_triangles = architecture_triangles_to_observed(&arch);
+                        architecture_metrics = metrics;
                         architecture_uploaded = false;
                         stream.slides += 1;
                         eprintln!(
@@ -10645,6 +10649,19 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         renderer.update_with_frame(&queue, &scene, &level_frame.field)?;
         if !architecture_uploaded {
             renderer.set_architecture_axis(&queue, architecture_axis);
+            renderer.set_architecture_metrics(
+                &queue,
+                [
+                    architecture_metrics.floor_y,
+                    architecture_metrics.ceil_y,
+                    architecture_metrics.half_w,
+                    if architecture_metrics.has_ceiling { 1.0 } else { 0.0 },
+                    architecture_metrics.u_center,
+                    architecture_metrics.v_stage,
+                    architecture_metrics.pitch,
+                    0.0,
+                ],
+            );
             renderer.set_architecture_triangles(&queue, &architecture_triangles);
             architecture_uploaded = true;
         }

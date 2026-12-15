@@ -446,7 +446,9 @@ struct HolonParams {
     origin_cell: vec4<f32>,   // xyz origin, w cell size
     dims_counts: vec4<u32>,   // xyz dims, w direct DDA region count
     gi: vec4<u32>,            // x GI visibility active, y wedge, z role, w hidden
-    arch: vec4<u32>,          // x exact architecture carrier active
+    arch: vec4<u32>,          // x active, y/z progression-axis bits
+    arch2: vec4<f32>,         // floor_y, ceil_y, half_w, has_ceiling
+    arch3: vec4<f32>,         // u_center, v_stage, pitch, pad
 };
 
 struct HolonHeader {
@@ -3354,6 +3356,54 @@ fn role_luma_base(seed_rgb: vec3<f32>, level: f32) -> vec3<f32> {
     return clamp(seed_rgb * (level / seed_luma), vec3<f32>(0.015), vec3<f32>(0.85));
 }
 
+/// Analytic contact ambient occlusion for the exact continuous architecture:
+/// darkens wall/floor/ceiling junctions and bay/portal corners from the seed
+/// metric frame (floor/ceiling height, corridor half-width, bay pitch).
+fn q2_contact_ao(p: vec3<f32>, n: vec3<f32>, role: u32) -> f32 {
+    if (holon_params.arch.x == 0u || role == 8u) {
+        return 1.0;
+    }
+    let ax = bitcast<f32>(holon_params.arch.y);
+    let az = bitcast<f32>(holon_params.arch.z);
+    if (ax * ax + az * az < 0.5) {
+        return 1.0;
+    }
+    let floor_y = holon_params.arch2.x;
+    let ceil_y = holon_params.arch2.y;
+    let half_w = max(holon_params.arch2.z, 0.5);
+    let has_ceil = holon_params.arch2.w > 0.5;
+    let u = dot(p.xz, vec2<f32>(az, -ax)) - holon_params.arch3.x;
+    let v = dot(p.xz, vec2<f32>(ax, az));
+    let pitch = max(holon_params.arch3.z, 0.5);
+    let d_u = max(half_w - abs(u), 0.0);
+    let v_ph = fract((v - holon_params.arch3.y) / pitch);
+    let d_v = min(v_ph, 1.0 - v_ph) * pitch;
+    let d_floor = max(p.y - floor_y, 0.0);
+    let d_ceil = max(ceil_y - p.y, 0.0);
+    let near_floor = exp(-d_floor / 0.38);
+    let near_ceil = select(0.0, exp(-d_ceil / 0.38), has_ceil);
+    let near_u = exp(-d_u / 0.46);
+    let near_v = exp(-d_v / 0.52);
+    var occ = 0.0;
+    if (abs(n.y) > 0.65) {
+        // Horizontal surfaces: contact shadow toward side walls and bay walls.
+        occ = 0.58 * near_u + 0.42 * near_v + 0.28 * near_u * near_v;
+    } else {
+        let along_v = abs(dot(n.xz, vec2<f32>(ax, az)));
+        if (along_v > 0.7) {
+            // V-wall (portal/facade): floor, ceiling, and side-wall corners.
+            occ = max(0.52 * near_floor, max(0.38 * near_ceil, 0.46 * near_u));
+            occ += 0.22 * near_u * near_floor;
+        } else {
+            // U-wall (side wall): floor, ceiling, and bay-boundary corners.
+            occ = max(0.52 * near_floor, max(0.38 * near_ceil, 0.46 * near_v));
+            occ += 0.22 * near_v * near_floor;
+        }
+    }
+    occ = clamp(occ, 0.0, 1.0);
+    return clamp(1.0 - 0.72 * occ, 0.34, 1.0);
+}
+
 /// Q2-style material law shared by the Holon DDA and the exact continuous
 /// architecture triangles. `seed_rgb` is the Holon/seed material essence;
 /// `role` selects the architectural surface family. Returns final radiance.
@@ -3537,6 +3587,34 @@ fn q2_role_radiance(
             dot(page, vec3<f32>(0.299, 0.587, 0.114)) / 0.32, 0.82, 1.18,
         );
         radiance *= mix(1.0, detail, 0.35);
+    }
+    // Analytic warm light pools from the corridor cross luminaires on the
+    // side walls (same Holon metric frame; emitted light and material share
+    // one record, never a screen overlay).
+    if (holon_params.arch.x != 0u
+        && (role == 1u || role == 2u || role == 3u || role == 7u))
+    {
+        let ax = bitcast<f32>(holon_params.arch.y);
+        let az = bitcast<f32>(holon_params.arch.z);
+        if (ax * ax + az * az > 0.5) {
+            let half_w = max(holon_params.arch2.z, 0.5);
+            let u_rel = dot(p_hit.xz, vec2<f32>(az, -ax)) - holon_params.arch3.x;
+            let v = dot(p_hit.xz, vec2<f32>(ax, az));
+            let pitch = max(holon_params.arch3.z, 0.5);
+            let bay = floor((v - holon_params.arch3.y) / pitch);
+            let odd = i32(bay) - 2 * (i32(bay) / 2);
+            if (odd == 0) {
+                let phase = fract((u_rel + half_w) / (2.0 * half_w));
+                let d_wall = min(phase, 1.0 - phase) * 2.0 * half_w;
+                let v_lamp = holon_params.arch3.y + (bay + 1.0) * pitch - 0.62;
+                let y_lamp = holon_params.arch2.x + 0.26;
+                let dv = v - v_lamp;
+                let dy = p_hit.y - y_lamp;
+                let d2 = d_wall * d_wall + dv * dv + dy * dy;
+                let spill = exp(-d2 / (2.0 * 0.95 * 0.95));
+                radiance += vec3<f32>(1.0, 0.42, 0.07) * (0.34 * spill);
+            }
+        }
     }
     radiance = clamp(radiance * ao, vec3<f32>(0.0), vec3<f32>(1.0));
     return radiance;
@@ -5665,7 +5743,8 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
         let up = normal.y;
         if (hit.synth >= 4099u && hit.synth <= 4107u) {
             let arch_role = hit.synth - 4098u;
-            albedo = q2_role_radiance(arch_role, hit.color, hit.p, normal, 1.0);
+            let ao = q2_contact_ao(hit.p, normal, arch_role);
+            albedo = q2_role_radiance(arch_role, hit.color, hit.p, normal, ao);
             light = vec3<f32>(1.0);
         }
         // Video-derived radiance already carries its own floor/ceiling
