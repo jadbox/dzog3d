@@ -8925,6 +8925,35 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     let scene_base = authored.options.scene_base;
     let stream_disabled = std::env::var_os("RHEO_NO_STREAM").is_some()
         || std::env::var_os("RHEO_NO_HOLON").is_some();
+    // Per-seed solver result lives next to the bundle (`<stem>.fit.json`) or
+    // at RHEO_ARCH_FIT; env RHEO_FIT_* overrides still win for solver trials.
+    let mut bundle_arch_fit = rheo_dzog::unfoldment::ArchFit::default();
+    {
+        let fit_path = std::env::var_os("RHEO_ARCH_FIT")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| options.bundle.with_extension("fit.json"));
+        if let Ok(text) = std::fs::read_to_string(&fit_path)
+            && let Ok(value) = serde_json::from_str::<serde_json::Value>(&text)
+            && let Some(params) = value.get("params").and_then(|v| v.as_object())
+        {
+            let get = |k: &str| params.get(k).and_then(|v| v.as_f64()).map(|v| v as f32);
+            if let Some(v) = get("stage_fraction") { bundle_arch_fit.stage_fraction = v; }
+            if let Some(v) = get("half_width") { bundle_arch_fit.half_width = Some(v); }
+            if let Some(v) = get("ceil_y") { bundle_arch_fit.ceil_y = Some(v); }
+            if let Some(v) = get("door_bottom") { bundle_arch_fit.door_bottom = v; }
+            if let Some(v) = get("door_top") { bundle_arch_fit.door_top = v; }
+            if let Some(v) = get("panel_offset") { bundle_arch_fit.panel_offset = v; }
+            if let Some(v) = get("panel_half") { bundle_arch_fit.panel_half = v; }
+            if let Some(v) = get("gain") { bundle_arch_fit.gain = v; }
+            if let Some(v) = get("wall_gain") { bundle_arch_fit.wall_gain = v; }
+            if let Some(v) = get("floor_gain") { bundle_arch_fit.floor_gain = v; }
+            if let Some(v) = get("facade_gain") { bundle_arch_fit.facade_gain = v; }
+            if let Some(v) = get("stone_gain") { bundle_arch_fit.stone_gain = v; }
+            if let Some(v) = get("lamp_y_offset") { bundle_arch_fit.lamp_y_offset = v; }
+            eprintln!("architecture fit loaded from {}", fit_path.display());
+        }
+        bundle_arch_fit.apply_env();
+    }
     let (mut stream_state, mut architecture_triangles, mut architecture_metrics) = if !stream_disabled
         && authored.options.holon_pack.is_some()
         && let Ok(bytes) = std::fs::read(&options.bundle)
@@ -8970,7 +8999,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             progression_axis,
             progression_origin,
             periodic_tiling: std::env::var_os("RHEO_PERIODIC").is_some(),
-            arch_fit: rheo_dzog::unfoldment::ArchFit::from_env(),
+            arch_fit: bundle_arch_fit,
             origin: Some(pack.support_origin),
             floor,
             ..WindowOptions::default()
@@ -10607,7 +10636,10 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         const OBSERVED_FADE_START: f32 = 0.03;
         const OBSERVED_FADE_END: f32 = 0.30;
         let observed_inferred_world = stream_state.is_some();
-        let holon_start = std::env::var_os("RHEO_HOLON_START").is_some();
+        // The generated Holon world is the primary start-frame carrier for
+        // unfolded role-tagged worlds; observed leaf is diagnostic evidence
+        // only unless RHEO_OBSERVED_START=1 requests the capture carrier.
+        let holon_start = std::env::var_os("RHEO_OBSERVED_START").is_none();
         let observed_hidden = observed_inferred_world
             && (moved_distance >= OBSERVED_FADE_END || holon_start);
         let observed_transition = observed_inferred_world

@@ -33,6 +33,10 @@ defaults = {
     "panel_offset": 0.60,
     "panel_half": 0.23,
     "gain": 1.0,
+    "wall_gain": 1.0,
+    "floor_gain": 1.0,
+    "facade_gain": 1.0,
+    "stone_gain": 1.0,
     "lamp_y_offset": 0.26,
 }
 ENV = {
@@ -44,6 +48,10 @@ ENV = {
     "panel_offset": "RHEO_FIT_PANEL_OFFSET",
     "panel_half": "RHEO_FIT_PANEL_HALF",
     "gain": "RHEO_FIT_GAIN",
+    "wall_gain": "RHEO_FIT_WALL_GAIN",
+    "floor_gain": "RHEO_FIT_FLOOR_GAIN",
+    "facade_gain": "RHEO_FIT_FACADE_GAIN",
+    "stone_gain": "RHEO_FIT_STONE_GAIN",
     "lamp_y_offset": "RHEO_FIT_LAMP_Y",
 }
 steps = {
@@ -55,6 +63,10 @@ steps = {
     "panel_offset": 0.08,
     "panel_half": 0.03,
     "gain": 0.08,
+    "wall_gain": 0.12,
+    "floor_gain": 0.12,
+    "facade_gain": 0.12,
+    "stone_gain": 0.12,
     "lamp_y_offset": 0.08,
 }
 limits = {
@@ -66,6 +78,10 @@ limits = {
     "panel_offset": (0.38, 0.84),
     "panel_half": (0.13, 0.34),
     "gain": (0.5, 1.5),
+    "wall_gain": (0.35, 1.8),
+    "floor_gain": (0.35, 1.8),
+    "facade_gain": (0.35, 1.8),
+    "stone_gain": (0.35, 1.8),
     "lamp_y_offset": (0.02, 0.65),
 }
 
@@ -115,9 +131,18 @@ def evaluate(params):
     return cache[key]
 
 best = dict(defaults)
+init_path = os.environ.get("FIT_INIT")
+if init_path and Path(init_path).exists():
+    loaded = json.loads(Path(init_path).read_text()).get("params", {})
+    for k, v in loaded.items():
+        if k in best:
+            best[k] = float(v)
 best_score, best_mae = evaluate(best)
 print(f"initial score={best_score:.3f} mae={best_mae:.2f}", flush=True)
-order = ["stage_fraction", "half_width", "ceil_y", "door_bottom", "door_top", "gain", "lamp_y_offset", "panel_offset", "panel_half"]
+order = os.environ.get(
+    "FIT_ORDER",
+    "stage_fraction,half_width,ceil_y,door_bottom,door_top,gain,wall_gain,floor_gain,facade_gain,stone_gain,lamp_y_offset,panel_offset,panel_half",
+).split(",")
 for rnd in range(2):
     improved_any = False
     for k in order:

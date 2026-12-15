@@ -1812,6 +1812,10 @@ pub struct ArchFit {
     pub panel_offset: f32,
     pub panel_half: f32,
     pub gain: f32,
+    pub wall_gain: f32,
+    pub floor_gain: f32,
+    pub facade_gain: f32,
+    pub stone_gain: f32,
     pub lamp_y_offset: f32,
 }
 impl Default for ArchFit {
@@ -1825,6 +1829,10 @@ impl Default for ArchFit {
             panel_offset: 0.60,
             panel_half: 0.23,
             gain: 1.0,
+            wall_gain: 1.0,
+            floor_gain: 1.0,
+            facade_gain: 1.0,
+            stone_gain: 1.0,
             lamp_y_offset: 0.26,
         }
     }
@@ -1832,6 +1840,11 @@ impl Default for ArchFit {
 impl ArchFit {
     pub fn from_env() -> Self {
         let mut f = Self::default();
+        f.apply_env();
+        f
+    }
+    pub fn apply_env(&mut self) {
+        let f = self;
         let num = |name: &str| -> Option<f32> {
             std::env::var(name).ok()?.parse::<f32>().ok().filter(|v| v.is_finite())
         };
@@ -1843,8 +1856,11 @@ impl ArchFit {
         if let Some(v) = num("RHEO_FIT_PANEL_OFFSET") { f.panel_offset = v; }
         if let Some(v) = num("RHEO_FIT_PANEL_HALF") { f.panel_half = v; }
         if let Some(v) = num("RHEO_FIT_GAIN") { f.gain = v; }
+        if let Some(v) = num("RHEO_FIT_WALL_GAIN") { f.wall_gain = v; }
+        if let Some(v) = num("RHEO_FIT_FLOOR_GAIN") { f.floor_gain = v; }
+        if let Some(v) = num("RHEO_FIT_FACADE_GAIN") { f.facade_gain = v; }
+        if let Some(v) = num("RHEO_FIT_STONE_GAIN") { f.stone_gain = v; }
         if let Some(v) = num("RHEO_FIT_LAMP_Y") { f.lamp_y_offset = v; }
-        f
     }
 }
 
@@ -2157,8 +2173,15 @@ pub fn planar_architecture_triangles(
                     rgb[ch] = (rgb[ch] * gain).clamp(0.02, 1.0);
                 }
             }
+            let role_gain = match role {
+                1 | 9 => options.arch_fit.floor_gain,
+                2 | 3 | 7 => options.arch_fit.wall_gain,
+                4 => options.arch_fit.facade_gain,
+                5 | 6 => options.arch_fit.stone_gain,
+                _ => 1.0,
+            };
             for ch in 0..3 {
-                rgb[ch] = (rgb[ch] * options.arch_fit.gain).clamp(0.02, 1.0);
+                rgb[ch] = (rgb[ch] * options.arch_fit.gain * role_gain).clamp(0.02, 1.0);
             }
             rgb
         };

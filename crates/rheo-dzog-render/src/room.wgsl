@@ -3380,10 +3380,10 @@ fn q2_contact_ao(p: vec3<f32>, n: vec3<f32>, role: u32) -> f32 {
     let d_v = min(v_ph, 1.0 - v_ph) * pitch;
     let d_floor = max(p.y - floor_y, 0.0);
     let d_ceil = max(ceil_y - p.y, 0.0);
-    let near_floor = exp(-d_floor / 0.38);
-    let near_ceil = select(0.0, exp(-d_ceil / 0.38), has_ceil);
-    let near_u = exp(-d_u / 0.46);
-    let near_v = exp(-d_v / 0.52);
+    let near_floor = exp(-d_floor / 0.52);
+    let near_ceil = select(0.0, exp(-d_ceil / 0.52), has_ceil);
+    let near_u = exp(-d_u / 0.72);
+    let near_v = exp(-d_v / 0.78);
     var occ = 0.0;
     if (abs(n.y) > 0.65) {
         // Horizontal surfaces: contact shadow toward side walls and bay walls.
@@ -3401,7 +3401,7 @@ fn q2_contact_ao(p: vec3<f32>, n: vec3<f32>, role: u32) -> f32 {
         }
     }
     occ = clamp(occ, 0.0, 1.0);
-    return clamp(1.0 - 0.72 * occ, 0.34, 1.0);
+    return clamp(1.0 - 0.86 * occ, 0.22, 1.0);
 }
 
 /// Q2-style material law shared by the Holon DDA and the exact continuous
@@ -3517,9 +3517,15 @@ fn q2_role_radiance(
         let seam_h = smoothstep(0.015, 0.045, min(block_x, 1.0 - block_x));
         let seam = seam_v * seam_h;
         let base = role_luma_base(seed_rgb, 0.30);
-        var c = base * (1.0 + 0.20 * (mottle - 0.5) + 0.14 * (grain - 0.5))
+        let bid = vec2<f32>(floor(wall_coord * 0.95 + floor(p_hit.y * 2.1) * 0.5), floor(p_hit.y * 2.1));
+        let bvar = 0.86 + 0.26 * hash21(bid + vec2<f32>(7.0, 3.0));
+        let streak = value_noise2(vec2<f32>(wall_coord * 3.2, p_hit.y * 0.9));
+        var c = base * bvar
+            * (1.0 + 0.28 * (mottle - 0.5) + 0.18 * (grain - 0.5))
+            * (0.36 + 0.62 * streak)
             * (0.78 + 0.24 * mix(0.5, seam, detail_fade));
         c = mix(c, c * vec3<f32>(1.06, 0.98, 0.88), 0.35);
+        c *= 0.92 + 0.16 * hash21(bid * 1.7 + vec2<f32>(11.0, 5.0));
         radiance = c;
     } else if (role == 6u) {
         // Warm structural beam / ledge.
@@ -3553,7 +3559,10 @@ fn q2_role_radiance(
         let col_term = mix(0.96, 0.86 + 0.16 * col_seam, detail_fade);
         var c = base * rib_term * row_term * col_term
             * (0.90 + 0.20 * (mottle - 0.5) + 0.10 * (grain - 0.5));
-        c = mix(c, c * vec3<f32>(1.24, 0.90, 0.62), 0.34);
+        let pvar = 0.84 + 0.30 * hash21(vec2<f32>(floor(wall_coord * 0.86), floor(rel * 0.92)));
+        let patina = holon_fbm3(p_hit * 2.6);
+        c *= pvar * (0.88 + 0.24 * patina);
+        c = mix(c, c * vec3<f32>(1.24, 0.90, 0.62), 0.34 + 0.18 * (patina - 0.5));
         let band = 1.0 - smoothstep(0.0, 0.09, abs(rel - 0.26));
         let stripe = select(0.0, 1.0, fract((wall_coord + rel) * 2.4) >= 0.5);
         c = mix(
@@ -5745,6 +5754,10 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
             let arch_role = hit.synth - 4098u;
             let ao = q2_contact_ao(hit.p, normal, arch_role);
             albedo = q2_role_radiance(arch_role, hit.color, hit.p, normal, ao);
+            // Warm aerial haze accumulates with depth through the courtyard
+            // opening, giving the distant facade the source video's soft veil.
+            let haze = clamp(1.0 - exp(-max(hit.t - 1.5, 0.0) * 0.055), 0.0, 0.42);
+            albedo = mix(albedo, vec3<f32>(0.62, 0.52, 0.41), haze * 0.55);
             light = vec3<f32>(1.0);
         }
         // Video-derived radiance already carries its own floor/ceiling
