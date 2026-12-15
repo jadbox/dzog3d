@@ -1334,10 +1334,44 @@ pub fn unfold_brick(
     let mut observed_regions = 0u32;
 
     // Observed envelope: base atoms pin the complex. Coarse atoms are the
-    // motor grammar and are not visible surfaces.
-    for atom in seed.atoms.iter().filter(|atom| atom.scale == 0) {
-        if !inside(atom.position, origin, high) {
-            continue;
+    // motor grammar and are not visible surfaces. When continuous unfoldment
+    // will add inferred planes, reserve a budget for them so a dense observed
+    // seed cannot consume the entire region cap; observed atoms are ranked by
+    // support, residual, and proximity to the start so the retained leaf is
+    // the best-attested one.
+    let observed_budget = if options.max_breadth > 2 {
+        (options.max_regions * 55 / 100).max(1)
+    } else {
+        options.max_regions
+    };
+    let mut observed_atoms: Vec<&SeedAtom> = seed
+        .atoms
+        .iter()
+        .filter(|atom| atom.scale == 0 && inside(atom.position, origin, high))
+        .collect();
+    if options.max_breadth > 2 {
+        let anchor = options.progression_origin.unwrap_or([
+            0.5 * (origin[0] + high[0]),
+            0.5 * (origin[2] + high[2]),
+        ]);
+        let distance2 = |p: [f32; 3]| -> f32 {
+            let dx = p[0] - anchor[0];
+            let dz = p[2] - anchor[1];
+            dx * dx + dz * dz
+        };
+        observed_atoms.sort_by(|a, b| {
+            b.observations
+                .cmp(&a.observations)
+                .then_with(|| a.residual.total_cmp(&b.residual))
+                .then_with(|| distance2(a.position).total_cmp(&distance2(b.position)))
+                .then_with(|| a.position[2].total_cmp(&b.position[2]))
+                .then_with(|| a.position[1].total_cmp(&b.position[1]))
+                .then_with(|| a.position[0].total_cmp(&b.position[0]))
+        });
+    }
+    for atom in observed_atoms {
+        if complex.len() >= observed_budget {
+            break;
         }
         let cell = local_cell(atom.position, origin, options.cell, options.dims);
         if let Some(plane) = local_plane(&atom.plane, origin) {
@@ -3341,6 +3375,49 @@ mod tests {
             unfold_brick(&seed, BrickKey::new(50, 0, 50), UnfoldOptions::default()).unwrap();
         assert_eq!(brick.stats.regions, 0);
         assert!(brick.forms.is_empty());
+    }
+
+    #[test]
+    fn planar_continuation_budgets_observed_regions_for_inferred_extension() {
+        let mut seed = test_seed();
+        let wood = 0u16;
+        for i in 0..400 {
+            let x = 0.5 + (i % 16) as f32 * 0.35;
+            let z = 0.5 + ((i / 16) % 16) as f32 * 0.4;
+            seed.push_atom(SeedAtom {
+                position: [x, 1.0 + (i % 3) as f32 * 0.25, z],
+                plane: SeedPlane::new([0.0, 1.0, 0.0], -(1.0 + (i % 3) as f32 * 0.25), 1.0, 1.0)
+                    .unwrap(),
+                distinction: [1.0, 1.0, 0.0, 1.0],
+                heat: SeedHeat::new(0.2, 0.2, 0.0, 0.2).unwrap(),
+                scale: 0,
+                material: wood,
+                provenance: Origin::Observed,
+                observations: 4,
+                residual: 0.01,
+            })
+            .unwrap();
+        }
+        let mut options = UnfoldOptions::default();
+        options.dims = [32, 32, 32];
+        options.max_breadth = 6;
+        options.max_regions = 400;
+        options.motor_min_scale = 0;
+        options.origin = Some([-1.0, -1.0, -1.0]);
+        options.floor = Some(-1.0);
+        options.progression_origin = Some([0.0, 0.0]);
+        let brick = unfold_brick(&seed, BrickKey::new(0, 0, 0), options).unwrap();
+        assert!(brick.stats.regions <= 400);
+        assert!(
+            brick.stats.observed_regions <= 220,
+            "observed budget exceeded: {}",
+            brick.stats.observed_regions
+        );
+        assert!(
+            brick.stats.inferred_regions > 0,
+            "inferred extension starved: {:?}",
+            brick.stats
+        );
     }
 
     #[test]
