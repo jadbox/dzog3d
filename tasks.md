@@ -155,6 +155,13 @@ materials and light as one Holon essence (not baked decals).
   fin bays (repetition perceptual fix); remaining: gnarly grid perception at
   thin lines, panels still read somewhat flat, base contact shadow; G4
   withheld pending gates.
+  **Frame/randomization pass (2026-12-15):** Added deep frame reveals
+  (sill/lintel/jambs, 0.205 m depth) around each facade panel, randomized
+  panel style assignment per bay/panel (no fixed 3-cycle), and softened grout
+  further (contrast 0.84, half-line 0.014). Start `1280x720` ssaa2 mean
+  `[58.5,44.2,31.5]`, masked-world MAE **34.60**; bay-2 mean
+  `[51.0,44.3,39.6]`; refreshed 06/07/08 stills and 96-frame
+  free-look/boundary/>200 m clips (clip9).
 - [ ] Re-render and Rheo-review start, free-look, boundary, >200 m clips;
   pass G1/G2/G3; then G4 720p AV1/AAC showcase.
   **Progress (2026-12-15):** physical start re-rendered + Rheo reviewed

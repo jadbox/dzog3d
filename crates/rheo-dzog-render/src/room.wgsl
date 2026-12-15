@@ -3564,7 +3564,7 @@ fn q2_role_reflectance(
         // near the horizon and leave jagged grout edges).
         let fw = fwidth(uv);
         let aa_px = clamp(max(fw.x, fw.y) * 0.85, 0.0025, 0.30);
-        let half_line = 0.016;
+        let half_line = 0.014;
         let grout = smoothstep(half_line - aa_px, half_line + aa_px, edge);
         let tid = floor(uv);
         let tvar = 0.91 + 0.14 * hash21(tid);
@@ -3580,7 +3580,7 @@ fn q2_role_reflectance(
             vec3<f32>(0.85),
         );
         let tfade = mix(1.0, tvar, detail_fade);
-        let gmod = mix(1.0, mix(0.82, 1.0, grout), detail_fade);
+        let gmod = mix(1.0, mix(0.84, 1.0, grout), detail_fade);
         var c = base * (1.0 + 0.12 * (mottle - 0.5) + 0.09 * (grain - 0.5)) * tfade;
         c *= gmod;
         c = mix(c, c * vec3<f32>(1.02, 0.99, 0.94), 0.22);

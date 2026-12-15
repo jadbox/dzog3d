@@ -711,9 +711,10 @@ visibility is raised so open-bay walls receive the sky measure. Contact AO
 uses a narrow crease term with a 0.18 floor so floor seams read without going
 to black; wall/ceiling corner floors are lifted (0.32/0.44) and facade above
 the corridor ceiling is excluded from ceiling-corner AO. The hall above the louver bank is a dressed-stone dentil frieze, and facade
-panels rotate three geometric styles per bay (tilted horizontal louver
-banks, deep vertical fin banks, and stone inset panels with dark vent
-slots) with varied pitch, weather gaps and patina; courtyard sky visibility
+panels rotate three geometric styles by deterministic bay/panel hash
+(tilted horizontal louver banks, deep vertical fin banks, and stone inset
+panels with dark vent slots), each set in a deep beam frame reveal with
+varied pitch, weather gaps and patina; courtyard sky visibility
 grades with height and a sky-bounce fill reaches facing walls. Floor tile
 grout uses screen-derivative (`fwidth`) anisotropic anti-aliasing. Full field-solved GI bounce from
 these architecture lights is still to be added. Architecture triangles are regenerated on every stream slide from

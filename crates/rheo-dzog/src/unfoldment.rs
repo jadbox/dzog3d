@@ -2482,8 +2482,38 @@ pub fn planar_architecture_triangles(
                     if panel_top <= p0 + 0.12 {
                         continue;
                     }
-                    let style = (kv.rem_euclid(3) + pi as i32) % 3;
+                    // Deterministic pseudo-random style rotation so the
+                    // facade does not repeat a fixed 3-panel cycle.
+                    let style = (kv * 37 + pi as i32 * 17 + (kv / 2) * 11).rem_euclid(3);
                     let vback = court_v + court_dir * 0.008;
+                    // Deep frame reveal around each bank (sill, lintel, jambs)
+                    // catches light and gives the panel a real set-back.
+                    let vframe = court_v + court_dir * 0.205;
+                    let mframe = 0.045f32;
+                    add_quad(
+                        [wp(pc - panel_half - mframe, vframe, p0 - 0.06),
+                         wp(pc + panel_half + mframe, vframe, p0 - 0.06),
+                         wp(pc + panel_half + mframe, vframe, p0 + 0.015),
+                         wp(pc - panel_half - mframe, vframe, p0 + 0.015)],
+                        n_v, 6, mat_beam, 0.0,
+                    );
+                    add_quad(
+                        [wp(pc - panel_half - mframe, vframe, panel_top - 0.015),
+                         wp(pc + panel_half + mframe, vframe, panel_top - 0.015),
+                         wp(pc + panel_half + mframe, vframe, panel_top + 0.06),
+                         wp(pc - panel_half - mframe, vframe, panel_top + 0.06)],
+                        n_v, 6, mat_beam, 0.0,
+                    );
+                    for side in [-1.0f32, 1.0] {
+                        let uj = pc + side * (panel_half + 0.5 * mframe);
+                        add_quad(
+                            [wp(uj - 0.5 * mframe, vframe, p0 - 0.06),
+                             wp(uj + 0.5 * mframe, vframe, p0 - 0.06),
+                             wp(uj + 0.5 * mframe, vframe, panel_top + 0.06),
+                             wp(uj - 0.5 * mframe, vframe, panel_top + 0.06)],
+                            n_v, 6, mat_beam, 0.0,
+                        );
+                    }
                     if style == 2 {
                         // Stone inset panel with three dark vertical vent slots.
                         add_quad(
