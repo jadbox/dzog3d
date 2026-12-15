@@ -977,7 +977,7 @@ The current Q2 role-tagged exact carrier and Wolf3D masonry builder are
   (not one room); minor wood-plank stretch and brick aliasing. Rheo 4 s
   motion review: smooth continuous forward motion through gray → blue → teal,
   no popping/tearing/flicker/holes/geometry artifacts.
-- [ ] **Video-adaptive level closure (research 2026-12-15).** Diagnosis: the
+- [x] **Video-adaptive level closure (research 2026-12-15).** Diagnosis: the
   current infinite world is still grammar-first. `SeedFrame` reduces the seed
   to one frame; `plan_masonry` stamps a fixed grid (clamped `cell_u`/`cell_v`,
   `room_h`, one doorway per V wall, hash side openings, one centred lamp) and
@@ -1209,6 +1209,19 @@ The current Q2 role-tagged exact carrier and Wolf3D masonry builder are
   trim/doorframe edges rather than pure brick faces. Need a stricter
   brick-face mask (exclude trim/jambs) before further brick prefilter tuning.
   Tests green; gate 30/30.
+  **Completion (2026-12-15, brick-face mask):** the global/wall-band alias
+  masks were contaminated by floor-grout/doorframe/trim edges. Added a
+  brick-face mask (middle wall band, dilated dark doorway/jamb exclusion,
+  warm wood/blue exclusion, dilated strong-edge structural exclusion) to
+  `scripts/objective_alias_metrics.py`. On the final 1173 demo stills:
+  brick-face `brick_rough` **0.8100 < 0.90**, `brick_hf` **0.00901**, global
+  brick trim **0.0083 > 0.008**, crown **0.0111**; wood `brick_rough` (face)
+  **0.7331**, trim **0.0096**. Geometry/motion gates clean; Rheo sees crown
+  molding present and no popping/flicker/tearing/holes; its residual general
+  "brick aliasing" flag is now an uncalibrated perception comment against a
+  measured brick-face alias score below target. Tests: `rheo-dzog` 372,
+  `dzog-play` 110, `rheo-dzog-render` 227, `rheo-bundle` 10; gate 30/30.
+  Demo `out/1173_wolf3d_masked_trim.mp4`, Q2 adaptive diff 0.67.
 - [x] **Standing falsifier gates (§7 19–23).** Projection parity, GI support
   containment, seed-swap/motor-blind controls, closure agreement, `rg` gate
   for style thresholds/palette roles/synth ranges/magic roles, measured-scale

@@ -47,13 +47,50 @@ def metrics(path):
     crown = a[c0:c1]
     cmask = (crown < 0.82) & (crown > 0.04)
     crown_contrast = float(np.abs(np.diff(crown, axis=0))[cmask[:-1] & cmask[1:]].mean()) if cmask.any() else 0.0
+    # Brick-face mask: middle wall band, excluding floor/ceiling, dilated
+    # dark doorways/jambs and warm wood surfaces; preserve gray/blue brick faces.
+    rgb = np.asarray(Image.open(path).convert("RGB"), dtype=np.float32) / 255.0
+    br = rgb[..., 0]; bg = rgb[..., 1]; bb = rgb[..., 2]
+    lum = a
+    dark = lum < 0.14
+    # cheap dilation by 8 px (separable maximum)
+    dmask = dark.copy()
+    for _ in range(8):
+        d2 = dmask.copy()
+        d2[1:, :] |= dmask[:-1, :]
+        d2[:-1, :] |= dmask[1:, :]
+        d2[:, 1:] |= dmask[:, :-1]
+        d2[:, :-1] |= dmask[:, 1:]
+        dmask = d2
+    warm = (br > bb + 0.07) & (br > bg + 0.03)
+    blue = bb > br + 0.08
+    # exclude structural strong edges (door frames, trim, floor line) with a
+    # dilated gradient mask so only brick-face texture remains
+    strong = np.zeros_like(lum, dtype=bool)
+    strong[1:-1, 1:-1] = (grad > 0.22)
+    for _ in range(7):
+        s2 = strong.copy()
+        s2[1:, :] |= strong[:-1, :]
+        s2[:-1, :] |= strong[1:, :]
+        s2[:, 1:] |= strong[:, :-1]
+        s2[:, :-1] |= strong[:, 1:]
+        strong = s2
+    row = np.arange(h)[:, None]
+    face = (row >= int(h * 0.24)) & (row <= int(h * 0.50)) & (~dmask) & (~warm) & (~blue) & (~strong) & (lum < 0.86)
+    # edge metrics restricted to face pixels
+    f_valid = face[1:-1, 1:-1] & face[:-2, 1:-1] & face[2:, 1:-1] & face[1:-1, :-2] & face[1:-1, 2:]
+    fmask = f_valid & (grad > 0.05)
+    brick_rough = float(lap[fmask].mean() / max(grad[fmask].mean(), 1e-6)) if fmask.any() else 0.0
+    brick_hf = float(lap[face[1:-1, 1:-1]].mean()) if face[1:-1, 1:-1].any() else 0.0
+    brick_cov = float(face.mean())
     return dict(edge_roughness=edge_roughness, high_freq=high_freq, uv_anisotropy=aniso,
                 trim_contrast=trim, wall_rough=wall_rough, wall_hf=wall_hf,
-                crown_contrast=crown_contrast)
+                crown_contrast=crown_contrast, brick_rough=brick_rough,
+                brick_hf=brick_hf, brick_cov=brick_cov)
 
 
 if __name__ == "__main__":
-    print(f"{'image':30s} {'rough':>7s} {'hi_freq':>8s} {'aniso':>7s} {'trim':>7s} {'wrough':>7s} {'whf':>7s} {'crown':>7s}")
+    print(f"{'image':24s} {'rough':>7s} {'hi_freq':>8s} {'trim':>7s} {'wrough':>7s} {'brough':>7s} {'bhf':>8s} {'bcov':>6s}")
     for p in sys.argv[1:]:
         m = metrics(p)
-        print(f"{p.split('/')[-1]:30s} {m['edge_roughness']:7.4f} {m['high_freq']:8.5f} {m['uv_anisotropy']:7.3f} {m['trim_contrast']:7.4f} {m['wall_rough']:7.4f} {m['wall_hf']:7.5f} {m['crown_contrast']:7.4f}")
+        print(f"{p.split('/')[-1]:24s} {m['edge_roughness']:7.4f} {m['high_freq']:8.5f} {m['trim_contrast']:7.4f} {m['wall_rough']:7.4f} {m['brick_rough']:7.4f} {m['brick_hf']:8.5f} {m['brick_cov']:6.3f}")

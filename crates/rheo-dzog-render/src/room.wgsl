@@ -3659,7 +3659,7 @@ fn q2_role_reflectance(
             let aa_u = max(fwidth(bu) * 3.0, 4.0e-3);
             let aa_v = max(fwidth(p_hit.y / bh) * 3.0, 4.0e-3);
             let brick_fade = 0.35 * wall_fade
-                * (1.0 - smoothstep(0.02, 0.10, max(fwidth(bu), fwidth(p_hit.y / bh))));
+                * (1.0 - smoothstep(0.01, 0.07, max(fwidth(bu), fwidth(p_hit.y / bh))));
             let mortar = smoothstep(0.0, 0.075 + aa_u, ex) * smoothstep(0.0, 0.11 + aa_v, ey);
             let face = smoothstep(0.075, 0.20 + aa_u, ex) * smoothstep(0.11, 0.25 + aa_v, ey);
             let bvar = 0.91 + 0.18 * hash21(bid);

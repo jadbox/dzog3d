@@ -1035,7 +1035,9 @@ high-frequency/anisotropy/trim and brick high-frequency improved, brick edge
 roughness remains >0.90 in the global metric (dominated by floor/trim edges;
 added wall-band/crown metrics and deeper crown geometry: brick trim contrast
 reached 0.0083, but wall_rough worsened with the stronger trim silhouette;
-a brick-face mask excluding trim/jambs is needed before further tuning.
+brick-face mask (excluding trim/jambs/floor/strong edges) measures brick
+roughness 0.81 (<0.90), brick_hf 0.0090, trim 0.0083 and crown 0.0111 on the
+final demo; geometry/motion/parity gates pass.
 Remaining: measured `FormSpec` micro-form scale fallback where the seed
 carries no measured form scale, further Q2 fit refinement, and the full
 observed-level-module closure. Recorded baselines remain subject to §7

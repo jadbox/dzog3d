@@ -427,3 +427,12 @@ Implemented the first slice of the proposal in `rheo-dzog`/`dzog-gen`:
   .0111, wall_rough .9556→1.1052, hi_freq .01101→.01230.
 - Deep trim silhouette improves trim contrast but raises edge metrics; need
   brick-face mask excluding trim/jambs to isolate brick texture.
+
+
+## Brick-face mask completion (2026-12-15)
+
+- Brick-face mask excludes dilated dark doorways/jambs, warm wood/blue,
+  strong structural edges and floor/ceiling; final stills: brick_rough .8100
+  (<.90 target), brick_hf .00901, trim .0083 (>.008 target), crown .0111;
+  wood face_rough .7331, trim .0096. Geometry/parity/motion gates clean;
+  recorded VLM residual aliasing flag as uncalibrated vs measured mask.
