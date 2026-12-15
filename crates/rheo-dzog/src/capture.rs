@@ -1,0 +1,790 @@
+//! Projective geometric algebra capture assessment.
+//!
+//! One `Cℓ(3,0,1)` layer represents cameras, rays, contacts and motions for
+//! every capture family. A finite projection center is a perspective camera;
+//! an ideal center is a parallel/orthographic projection. Those are continuous
+//! distinctions in the same algebra (`center_w`), never a game-type branch.
+//!
+//! The assessor measures what the evidence supports:
+//! - Plücker ray incidence residual (`Line3::distance_to_point`);
+//! - perspective vs affine reprojection residuals and the continuous
+//!   `center_w` (1 = finite center, 0 = ideal center, 0.5 = ambiguous);
+//! - plane-normal span rank and point-geometry rank from symmetric
+//!   covariance eigen-decomposition;
+//! - camera motion rank/span and PGA motor chain closure;
+//! - explicit refusal when observations are insufficient.
+//!
+//! The model is a fitted relation over observed evidence (`Origin::Inferred`);
+//! it never upgrades or invents unknown inputs.
+
+use rheo_algebra::pga::{Line3, Pga3};
+use serde::{Deserialize, Serialize};
+
+use crate::provenance::Origin;
+
+/// Minimum observations before an assessment is attempted.
+pub const MIN_CAPTURE_OBSERVATIONS: usize = 6;
+/// Named prior for the incidence fit confidence (metres).
+pub const INCIDENCE_PRIOR_M: f32 = 0.05;
+/// Named prior for observation-count saturation.
+pub const OBSERVATION_PRIOR: f32 = 24.0;
+
+/// One observed camera in world space.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CaptureView {
+    pub center: [f32; 3],
+    pub right: [f32; 3],
+    pub up: [f32; 3],
+    pub forward: [f32; 3],
+    /// Full vertical field of view in radians.
+    pub fov_y: f32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl CaptureView {
+    pub fn validate(&self) -> Result<(), String> {
+        if !self.center.iter().all(|v| v.is_finite()) {
+            return Err("capture view center is not finite".into());
+        }
+        for (name, axis) in [
+            ("right", self.right),
+            ("up", self.up),
+            ("forward", self.forward),
+        ] {
+            if !axis.iter().all(|v| v.is_finite()) {
+                return Err(format!("capture view {name} basis is not finite"));
+            }
+            let len = axis.iter().map(|v| v * v).sum::<f32>().sqrt();
+            if (len - 1.0).abs() > 1.0e-2 {
+                return Err(format!("capture view {name} basis is not unit"));
+            }
+        }
+        if !self.fov_y.is_finite() || !(self.fov_y > 0.0 && self.fov_y < std::f32::consts::PI) {
+            return Err("capture view fov is invalid".into());
+        }
+        if self.width == 0 || self.height == 0 {
+            return Err("capture view extent is zero".into());
+        }
+        Ok(())
+    }
+
+    /// Normalized world ray for continuous pixel coordinates `(px, py)`.
+    pub fn pixel_ray(&self, uv: [f32; 2]) -> Option<[f32; 3]> {
+        let width = self.width as f32;
+        let height = self.height as f32;
+        let tan_half = (0.5 * self.fov_y).tan();
+        let aspect = width / height;
+        let sx = (2.0 * uv[0] / width - 1.0) * tan_half * aspect;
+        let sy = (1.0 - 2.0 * uv[1] / height) * tan_half;
+        let ray = [
+            self.forward[0] + sx * self.right[0] + sy * self.up[0],
+            self.forward[1] + sx * self.right[1] + sy * self.up[1],
+            self.forward[2] + sx * self.right[2] + sy * self.up[2],
+        ];
+        normalize(ray)
+    }
+
+    /// Perspective projection of a world point into continuous pixels.
+    pub fn project_perspective(&self, point: [f32; 3]) -> Option<[f32; 2]> {
+        let delta = sub(point, self.center);
+        let depth = dot(delta, self.forward);
+        if depth <= 1.0e-3 || !depth.is_finite() {
+            return None;
+        }
+        let width = self.width as f32;
+        let height = self.height as f32;
+        let tan_half = (0.5 * self.fov_y).tan();
+        let aspect = width / height;
+        let sx = dot(delta, self.right) / (depth * tan_half * aspect);
+        let sy = dot(delta, self.up) / (depth * tan_half);
+        Some([(sx * 0.5 + 0.5) * width, (0.5 - sy * 0.5) * height])
+    }
+}
+
+/// One 2D observation of a world point in a capture view.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CaptureObservation {
+    pub view: usize,
+    pub uv: [f32; 2],
+}
+
+/// One observed 3D point with optional unit normal and image observations.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CapturePoint {
+    pub xyz: [f32; 3],
+    #[serde(default)]
+    pub normal: Option<[f32; 3]>,
+    #[serde(default)]
+    pub observations: Vec<CaptureObservation>,
+}
+
+/// Observed capture evidence fed to the algebraic assessor.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CaptureEvidence {
+    pub views: Vec<CaptureView>,
+    pub points: Vec<CapturePoint>,
+}
+
+/// Algebraic capture model. No game/video type enum appears here: the
+/// continuous `center_w` and span ranks describe the projective capture.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CaptureModel {
+    pub views: usize,
+    pub points: usize,
+    pub observations: usize,
+    /// 1 = finite perspective center, 0 = ideal/parallel center.
+    pub center_w: f32,
+    pub perspective_rms_px: f32,
+    pub affine_rms_px: f32,
+    pub incidence_rms_m: f32,
+    pub plane_rank: usize,
+    pub normal_span: [f32; 3],
+    pub geometry_rank: usize,
+    pub geometry_span: [f32; 3],
+    pub motion_rank: usize,
+    pub motion_span: [f32; 3],
+    /// Sequential relative-motor composition error (should be near zero).
+    pub motor_closure: f32,
+    /// First-to-last camera motor distance (zero for a closed loop).
+    pub route_closure: f32,
+    pub depth_observability: f32,
+    pub confidence: f32,
+    pub provenance: Origin,
+    pub refusal: Option<String>,
+}
+
+impl CaptureModel {
+    fn refused(evidence: &CaptureEvidence, reason: impl Into<String>) -> Self {
+        let observations = evidence
+            .points
+            .iter()
+            .map(|point| point.observations.len())
+            .sum();
+        Self {
+            views: evidence.views.len(),
+            points: evidence.points.len(),
+            observations,
+            center_w: 0.5,
+            perspective_rms_px: 0.0,
+            affine_rms_px: 0.0,
+            incidence_rms_m: 0.0,
+            plane_rank: 0,
+            normal_span: [0.0; 3],
+            geometry_rank: 0,
+            geometry_span: [0.0; 3],
+            motion_rank: 0,
+            motion_span: [0.0; 3],
+            motor_closure: 0.0,
+            route_closure: 0.0,
+            depth_observability: 0.0,
+            confidence: 0.0,
+            provenance: Origin::Inferred,
+            refusal: Some(reason.into()),
+        }
+    }
+}
+
+/// Build the PGA motor mapping a canonical camera frame
+/// `(x=right, y=up, z=forward)` at the origin to the observed view.
+pub fn view_motor(view: &CaptureView) -> Option<Pga3> {
+    view.validate().ok()?;
+    let rotation = quaternion_from_axes(view.right, view.up, view.forward)?;
+    let rotor = rotor_from_quaternion(rotation)?;
+    let translator = Pga3::translator(view.center)?;
+    Some(translator.geo_mul(&rotor))
+}
+
+/// Assess one capture on the unified projective algebra path.
+pub fn assess_capture(evidence: &CaptureEvidence) -> Result<CaptureModel, String> {
+    for view in &evidence.views {
+        view.validate()?;
+    }
+    for point in &evidence.points {
+        if !point.xyz.iter().all(|v| v.is_finite()) {
+            return Err("capture point xyz is not finite".into());
+        }
+        if let Some(normal) = point.normal {
+            if !normal.iter().all(|v| v.is_finite()) {
+                return Err("capture point normal is not finite".into());
+            }
+            let len = norm(normal);
+            if (len - 1.0).abs() > 1.0e-2 {
+                return Err("capture point normal is not unit".into());
+            }
+        }
+        for observation in &point.observations {
+            if observation.view >= evidence.views.len() {
+                return Err("capture observation view index is out of range".into());
+            }
+            if !observation.uv.iter().all(|v| v.is_finite()) {
+                return Err("capture observation uv is not finite".into());
+            }
+        }
+    }
+
+    let observations: usize = evidence
+        .points
+        .iter()
+        .map(|point| point.observations.len())
+        .sum();
+    if evidence.views.is_empty() {
+        return Ok(CaptureModel::refused(evidence, "no observed views"));
+    }
+    if evidence.points.is_empty() || observations == 0 {
+        return Ok(CaptureModel::refused(evidence, "no observed points"));
+    }
+    if observations < MIN_CAPTURE_OBSERVATIONS {
+        return Ok(CaptureModel::refused(
+            evidence,
+            format!(
+                "insufficient observations: {observations} < {MIN_CAPTURE_OBSERVATIONS}"
+            ),
+        ));
+    }
+
+    // Plücker ray incidence and perspective reprojection residual.
+    let mut incidence_sq = 0.0f64;
+    let mut perspective_sq = 0.0f64;
+    let mut residual_count = 0usize;
+    let mut affine_obs: Vec<Vec<([f32; 2], [f32; 3])>> =
+        vec![Vec::new(); evidence.views.len()];
+    for point in &evidence.points {
+        for observation in &point.observations {
+            let view = &evidence.views[observation.view];
+            if let Some(direction) = view.pixel_ray(observation.uv) {
+                let origin = view.center;
+                let end = add(origin, direction);
+                if let Some(line) = Line3::through(origin, end) {
+                    let distance = line.distance_to_point(point.xyz) as f64;
+                    incidence_sq += distance * distance;
+                }
+            }
+            if let Some([u, v]) = view.project_perspective(point.xyz) {
+                let du = (u - observation.uv[0]) as f64;
+                let dv = (v - observation.uv[1]) as f64;
+                perspective_sq += du * du + dv * dv;
+                residual_count += 1;
+            }
+            let delta = sub(point.xyz, view.center);
+            affine_obs[observation.view].push((observation.uv, delta));
+        }
+    }
+
+    // Per-view affine (ideal center) fit: u = a0 + a1*ax, v = b0 + b1*ay.
+    let mut affine_sq = 0.0f64;
+    let mut affine_count = 0usize;
+    for (view_index, view) in evidence.views.iter().enumerate() {
+        let samples = &affine_obs[view_index];
+        if samples.len() < 2 {
+            continue;
+        }
+        let mut ax = Vec::with_capacity(samples.len());
+        let mut ay = Vec::with_capacity(samples.len());
+        let mut u_values = Vec::with_capacity(samples.len());
+        let mut v_values = Vec::with_capacity(samples.len());
+        for (uv, delta) in samples {
+            let rx = dot(*delta, view.right);
+            let uy = dot(*delta, view.up);
+            ax.push(rx);
+            ay.push(uy);
+            u_values.push(uv[0]);
+            v_values.push(uv[1]);
+        }
+        let (u0, u1) = fit_line(&ax, &u_values);
+        let (v0, v1) = fit_line(&ay, &v_values);
+        for index in 0..samples.len() {
+            let pu = u0 + u1 * ax[index];
+            let pv = v0 + v1 * ay[index];
+            let du = (pu - u_values[index]) as f64;
+            let dv = (pv - v_values[index]) as f64;
+            affine_sq += du * du + dv * dv;
+            affine_count += 1;
+        }
+    }
+
+    let incidence_rms_m = (incidence_sq / observations.max(1) as f64).sqrt() as f32;
+    let perspective_rms_px = (perspective_sq / residual_count.max(1) as f64).sqrt() as f32;
+    let affine_rms_px = (affine_sq / affine_count.max(1) as f64).sqrt() as f32;
+    let center_w = (affine_rms_px / (perspective_rms_px + affine_rms_px + 1.0e-6)).clamp(0.0, 1.0);
+
+    // Plane-normal span.
+    let mut normal_cov = [[0.0f32; 3]; 3];
+    let mut normal_count = 0usize;
+    for point in &evidence.points {
+        if let Some(normal) = point.normal {
+            let n = normalize(normal).unwrap_or(normal);
+            for i in 0..3 {
+                for j in 0..3 {
+                    normal_cov[i][j] += n[i] * n[j];
+                }
+            }
+            normal_count += 1;
+        }
+    }
+    if normal_count > 0 {
+        let inv = 1.0 / normal_count as f32;
+        for row in &mut normal_cov {
+            for value in row {
+                *value *= inv;
+            }
+        }
+    }
+    let normal_eigen = symmetric_eigen(normal_cov);
+    let normal_span = normal_eigen.0;
+    let plane_rank = eigen_rank(&normal_span);
+
+    // Geometry span of the observed points.
+    let mut centroid = [0.0f32; 3];
+    for point in &evidence.points {
+        centroid = add(centroid, point.xyz);
+    }
+    let inv_points = 1.0 / evidence.points.len() as f32;
+    centroid = scale(centroid, inv_points);
+    let mut geometry_cov = [[0.0f32; 3]; 3];
+    for point in &evidence.points {
+        let d = sub(point.xyz, centroid);
+        for i in 0..3 {
+            for j in 0..3 {
+                geometry_cov[i][j] += d[i] * d[j];
+            }
+        }
+    }
+    for row in &mut geometry_cov {
+        for value in row {
+            *value *= inv_points;
+        }
+    }
+    let geometry_eigen = symmetric_eigen(geometry_cov);
+    let geometry_span = geometry_eigen.0;
+    let geometry_rank = eigen_rank(&geometry_span);
+
+    // Camera motion span.
+    let mut motion_centroid = [0.0f32; 3];
+    for view in &evidence.views {
+        motion_centroid = add(motion_centroid, view.center);
+    }
+    motion_centroid = scale(motion_centroid, 1.0 / evidence.views.len() as f32);
+    let mut motion_cov = [[0.0f32; 3]; 3];
+    for view in &evidence.views {
+        let d = sub(view.center, motion_centroid);
+        for i in 0..3 {
+            for j in 0..3 {
+                motion_cov[i][j] += d[i] * d[j];
+            }
+        }
+    }
+    for row in &mut motion_cov {
+        for value in row {
+            *value *= 1.0 / evidence.views.len() as f32;
+        }
+    }
+    let motion_eigen = symmetric_eigen(motion_cov);
+    let motion_span = motion_eigen.0;
+    let motion_rank = eigen_rank(&motion_span);
+
+    // PGA motor chain closure.
+    let mut motors = Vec::with_capacity(evidence.views.len());
+    for view in &evidence.views {
+        if let Some(motor) = view_motor(view) {
+            motors.push(motor);
+        }
+    }
+    let (motor_closure, route_closure) = if motors.len() >= 2 {
+        let mut product = Pga3::identity();
+        for index in 0..motors.len() - 1 {
+            let relative = motors[index].reverse().geo_mul(&motors[index + 1]);
+            product = product.geo_mul(&relative);
+        }
+        let expected = motors[0].reverse().geo_mul(motors.last().unwrap());
+        let chain = (product - expected).norm();
+        let route = (motors[0].reverse().geo_mul(motors.last().unwrap()) - Pga3::identity()).norm();
+        (chain, route)
+    } else {
+        (0.0, 0.0)
+    };
+
+    let depth_observability = geometry_rank as f32 / 3.0;
+    let count_factor = (observations as f32 / (observations as f32 + OBSERVATION_PRIOR)).clamp(0.0, 1.0);
+    let fit_factor = 1.0 / (1.0 + incidence_rms_m / INCIDENCE_PRIOR_M);
+    let closure_factor = 1.0 / (1.0 + motor_closure.max(0.0));
+    let confidence = (count_factor * fit_factor * closure_factor).clamp(0.0, 1.0);
+
+    Ok(CaptureModel {
+        views: evidence.views.len(),
+        points: evidence.points.len(),
+        observations,
+        center_w,
+        perspective_rms_px,
+        affine_rms_px,
+        incidence_rms_m,
+        plane_rank,
+        normal_span,
+        geometry_rank,
+        geometry_span,
+        motion_rank,
+        motion_span,
+        motor_closure,
+        route_closure,
+        depth_observability,
+        confidence,
+        provenance: Origin::Inferred,
+        refusal: None,
+    })
+}
+
+/// Motor inverse check for a view pair: relative motor maps view-0 local rays
+/// into view-1 local rays.
+pub fn relative_view_motor(from: &CaptureView, to: &CaptureView) -> Option<Pga3> {
+    let a = view_motor(from)?;
+    let b = view_motor(to)?;
+    Some(a.reverse().geo_mul(&b))
+}
+
+fn fit_line(xs: &[f32], ys: &[f32]) -> (f32, f32) {
+    let n = xs.len() as f64;
+    if n < 1.0 {
+        return (0.0, 0.0);
+    }
+    let mx = xs.iter().map(|v| *v as f64).sum::<f64>() / n;
+    let my = ys.iter().map(|v| *v as f64).sum::<f64>() / n;
+    let mut num = 0.0;
+    let mut den = 0.0;
+    for (x, y) in xs.iter().zip(ys) {
+        let dx = *x as f64 - mx;
+        num += dx * (*y as f64 - my);
+        den += dx * dx;
+    }
+    let slope = if den > 1.0e-12 { num / den } else { 0.0 };
+    let intercept = my - slope * mx;
+    (intercept as f32, slope as f32)
+}
+
+fn eigen_rank(values: &[f32; 3]) -> usize {
+    let max = values[0].max(0.0);
+    let tolerance = (max * 1.0e-3).max(1.0e-6);
+    values.iter().filter(|value| **value > tolerance).count()
+}
+
+/// Jacobi eigen-decomposition of a symmetric 3x3 matrix. Returns eigenvalues
+/// descending and matching eigenvectors.
+fn symmetric_eigen(mut a: [[f32; 3]; 3]) -> ([f32; 3], [[f32; 3]; 3]) {
+    let mut v = [[1.0f32, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    for _ in 0..24 {
+        let (mut p, mut q) = (0usize, 1usize);
+        let mut max = a[0][1].abs();
+        for (i, j) in [(0, 2), (1, 2)] {
+            if a[i][j].abs() > max {
+                max = a[i][j].abs();
+                p = i;
+                q = j;
+            }
+        }
+        if max < 1.0e-9 {
+            break;
+        }
+        let theta = 0.5 * (2.0 * a[p][q]).atan2(a[q][q] - a[p][p]);
+        let (s, c) = theta.sin_cos();
+        let mut j = [[1.0f32, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        j[p][p] = c;
+        j[q][q] = c;
+        j[p][q] = s;
+        j[q][p] = -s;
+        let jt = transpose(j);
+        a = mat_mul(mat_mul(jt, a), j);
+        v = mat_mul(v, j);
+    }
+    let mut pairs = [
+        (a[0][0], [v[0][0], v[1][0], v[2][0]]),
+        (a[1][1], [v[0][1], v[1][1], v[2][1]]),
+        (a[2][2], [v[0][2], v[1][2], v[2][2]]),
+    ];
+    pairs.sort_by(|x, y| y.0.total_cmp(&x.0));
+    (
+        [pairs[0].0, pairs[1].0, pairs[2].0],
+        [pairs[0].1, pairs[1].1, pairs[2].1],
+    )
+}
+
+fn transpose(m: [[f32; 3]; 3]) -> [[f32; 3]; 3] {
+    [
+        [m[0][0], m[1][0], m[2][0]],
+        [m[0][1], m[1][1], m[2][1]],
+        [m[0][2], m[1][2], m[2][2]],
+    ]
+}
+
+fn mat_mul(a: [[f32; 3]; 3], b: [[f32; 3]; 3]) -> [[f32; 3]; 3] {
+    let mut out = [[0.0f32; 3]; 3];
+    for i in 0..3 {
+        for j in 0..3 {
+            out[i][j] = (0..3).map(|k| a[i][k] * b[k][j]).sum();
+        }
+    }
+    out
+}
+
+fn quaternion_from_axes(right: [f32; 3], up: [f32; 3], forward: [f32; 3]) -> Option<[f32; 4]> {
+    let m00 = right[0];
+    let m01 = up[0];
+    let m02 = forward[0];
+    let m10 = right[1];
+    let m11 = up[1];
+    let m12 = forward[1];
+    let m20 = right[2];
+    let m21 = up[2];
+    let m22 = forward[2];
+    let trace = m00 + m11 + m22;
+    let (w, x, y, z) = if trace > 0.0 {
+        let s = (trace + 1.0).sqrt() * 2.0;
+        (
+            0.25 * s,
+            (m21 - m12) / s,
+            (m02 - m20) / s,
+            (m10 - m01) / s,
+        )
+    } else if m00 > m11 && m00 > m22 {
+        let s = (1.0 + m00 - m11 - m22).sqrt() * 2.0;
+        (
+            (m21 - m12) / s,
+            0.25 * s,
+            (m01 + m10) / s,
+            (m02 + m20) / s,
+        )
+    } else if m11 > m22 {
+        let s = (1.0 + m11 - m00 - m22).sqrt() * 2.0;
+        (
+            (m02 - m20) / s,
+            (m01 + m10) / s,
+            0.25 * s,
+            (m12 + m21) / s,
+        )
+    } else {
+        let s = (1.0 + m22 - m00 - m11).sqrt() * 2.0;
+        (
+            (m10 - m01) / s,
+            (m02 + m20) / s,
+            (m12 + m21) / s,
+            0.25 * s,
+        )
+    };
+    let len = (w * w + x * x + y * y + z * z).sqrt();
+    if !len.is_finite() || len <= 1.0e-6 {
+        return None;
+    }
+    Some([w / len, x / len, y / len, z / len])
+}
+
+fn rotor_from_quaternion(q: [f32; 4]) -> Option<Pga3> {
+    let [w, x, y, z] = q;
+    if ![w, x, y, z].iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let mut blades = [0.0f32; 16];
+    blades[0] = w;
+    blades[8] = -x; // e23
+    blades[9] = y; // e13
+    blades[10] = -z; // e12
+    Some(Pga3 { blades })
+}
+
+fn normalize(v: [f32; 3]) -> Option<[f32; 3]> {
+    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    if !len.is_finite() || len <= 1.0e-8 {
+        return None;
+    }
+    Some([v[0] / len, v[1] / len, v[2] / len])
+}
+
+fn norm(v: [f32; 3]) -> f32 {
+    (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+}
+
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn add(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+
+fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn scale(v: [f32; 3], s: f32) -> [f32; 3] {
+    [v[0] * s, v[1] * s, v[2] * s]
+}
+
+#[cfg(test)]
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn look_at(center: [f32; 3], target: [f32; 3]) -> CaptureView {
+        let forward = normalize(sub(target, center)).unwrap();
+        let world_up = [0.0, 1.0, 0.0];
+        let right = normalize(cross(world_up, forward))
+            .unwrap_or_else(|| normalize(cross(forward, [1.0, 0.0, 0.0])).unwrap_or([1.0, 0.0, 0.0]));
+        let up = normalize(cross(forward, right)).unwrap();
+        CaptureView {
+            center,
+            right,
+            up,
+            forward,
+            fov_y: 70.0f32.to_radians(),
+            width: 640,
+            height: 360,
+        }
+    }
+
+    fn box_scene() -> CaptureEvidence {
+        let points = [
+            ([1.0, 1.0, 4.0], [0.0, 0.0, -1.0]),
+            ([2.0, 1.0, 4.0], [0.0, 0.0, -1.0]),
+            ([3.0, 1.0, 4.0], [0.0, 0.0, -1.0]),
+            ([1.0, 2.0, 4.0], [0.0, 1.0, 0.0]),
+            ([2.0, 2.0, 4.0], [0.0, 1.0, 0.0]),
+            ([3.0, 2.0, 4.0], [1.0, 0.0, 0.0]),
+            ([1.0, 1.0, 5.0], [1.0, 0.0, 0.0]),
+            ([2.0, 1.0, 5.0], [0.0, 0.0, 1.0]),
+            ([3.0, 1.0, 5.0], [0.0, 1.0, 0.0]),
+            ([1.0, 2.0, 5.0], [1.0, 0.0, 0.0]),
+            ([2.0, 2.0, 5.0], [0.0, 0.0, 1.0]),
+            ([3.0, 2.0, 5.0], [0.0, 1.0, 0.0]),
+        ];
+        let views = vec![
+            look_at([2.0, 1.5, 0.0], [2.0, 1.5, 4.5]),
+            look_at([0.0, 1.5, 1.0], [2.0, 1.5, 4.5]),
+            look_at([4.0, 1.5, 1.0], [2.0, 1.5, 4.5]),
+        ];
+        let mut out = Vec::new();
+        for (xyz, normal) in points {
+            let mut observations = Vec::new();
+            for (index, view) in views.iter().enumerate() {
+                if let Some(uv) = view.project_perspective(xyz) {
+                    observations.push(CaptureObservation { view: index, uv });
+                }
+            }
+            out.push(CapturePoint {
+                xyz,
+                normal: Some(normal),
+                observations,
+            });
+        }
+        CaptureEvidence {
+            views,
+            points: out,
+        }
+    }
+
+    fn orthographic_grid() -> CaptureEvidence {
+        let view = CaptureView {
+            center: [0.0, 0.0, 0.0],
+            right: [1.0, 0.0, 0.0],
+            up: [0.0, 1.0, 0.0],
+            forward: [0.0, 0.0, 1.0],
+            fov_y: 60.0f32.to_radians(),
+            width: 320,
+            height: 240,
+        };
+        // Parallel projection ignores depth: two planes with same xy project
+        // to the same uv, which a finite-center pinhole cannot fit.
+        let mut points = Vec::new();
+        for z in [2.0f32, 4.0] {
+            for ix in 0..4 {
+                for iy in 0..3 {
+                    let xyz = [ix as f32 - 1.5, iy as f32 - 1.0, z];
+                    let uv = [
+                        view.width as f32 * 0.5 + xyz[0] * 40.0,
+                        view.height as f32 * 0.5 - xyz[1] * 40.0,
+                    ];
+                    points.push(CapturePoint {
+                        xyz,
+                        normal: Some([0.0, 0.0, 1.0]),
+                        observations: vec![CaptureObservation { view: 0, uv }],
+                    });
+                }
+            }
+        }
+        CaptureEvidence {
+            views: vec![view],
+            points,
+        }
+    }
+
+    #[test]
+    fn perspective_box_has_finite_center_and_full_rank() {
+        let model = assess_capture(&box_scene()).unwrap();
+        assert!(model.refusal.is_none(), "{:?}", model.refusal);
+        assert!(model.center_w > 0.7, "center_w={}", model.center_w);
+        assert_eq!(model.plane_rank, 3);
+        assert_eq!(model.geometry_rank, 3);
+        assert!(model.motion_rank >= 2);
+        assert!(model.incidence_rms_m < 1.0e-2, "incidence={}", model.incidence_rms_m);
+        assert!(model.motor_closure < 1.0e-3, "closure={}", model.motor_closure);
+        assert!(model.confidence > 0.5, "confidence={}", model.confidence);
+        assert_eq!(model.provenance, Origin::Inferred);
+    }
+
+    #[test]
+    fn planar_orthographic_scene_prefers_ideal_center() {
+        let model = assess_capture(&orthographic_grid()).unwrap();
+        assert!(model.refusal.is_none(), "{:?}", model.refusal);
+        assert!(model.center_w < 0.3, "center_w={}", model.center_w);
+        assert_eq!(model.plane_rank, 1);
+        assert_eq!(model.geometry_rank, 3);
+        assert!(model.depth_observability > 0.9);
+    }
+
+    #[test]
+    fn insufficient_evidence_refuses() {
+        let evidence = CaptureEvidence::default();
+        let model = assess_capture(&evidence).unwrap();
+        assert!(model.refusal.is_some());
+        assert_eq!(model.confidence, 0.0);
+        let evidence = CaptureEvidence {
+            views: vec![CaptureView {
+                center: [0.0; 3],
+                right: [1.0, 0.0, 0.0],
+                up: [0.0, 1.0, 0.0],
+                forward: [0.0, 0.0, 1.0],
+                fov_y: 1.0,
+                width: 100,
+                height: 100,
+            }],
+            points: vec![CapturePoint {
+                xyz: [0.0, 0.0, 2.0],
+                normal: None,
+                observations: vec![CaptureObservation {
+                    view: 0,
+                    uv: [50.0, 50.0],
+                }],
+            }],
+        };
+        let model = assess_capture(&evidence).unwrap();
+        assert!(model.refusal.as_deref().unwrap().contains("insufficient"));
+    }
+
+    #[test]
+    fn motor_maps_canonical_ray_to_world_ray() {
+        let view = look_at([2.0, 1.5, 0.0], [2.0, 1.5, 4.5]);
+        let motor = view_motor(&view).unwrap();
+        let local_ray = Line3::through([0.0; 3], [0.0, 0.0, 1.0]).unwrap();
+        let world = motor.transform_line(&local_ray).unwrap();
+        let expected = Line3::through(view.center, add(view.center, view.forward)).unwrap();
+        assert!(world.distance_to_point(add(view.center, scale(view.forward, 3.0))) < 1.0e-3);
+        assert!(world.distance_to_point(add(view.center, scale(expected.unit_direction(), 2.0))) < 1.0e-3);
+        let u = world.unit_direction();
+        let dot = u[0] * view.forward[0] + u[1] * view.forward[1] + u[2] * view.forward[2];
+        assert!(dot.abs() > 0.999, "dot={dot}");
+    }
+}

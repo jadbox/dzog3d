@@ -20,6 +20,7 @@ pub mod brick_gpu;
 pub mod bulk;
 pub mod burn;
 pub mod calibrate;
+pub mod capture;
 pub mod continuum;
 pub mod corpus;
 pub mod coupling;

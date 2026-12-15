@@ -949,6 +949,27 @@ hue heuristic assigning semantic material roles is inadmissible. The same law
 must unfold Q2's open corridor/courtyard and a saturated-palette enclosed
 masonry seed by their seed invariants, not by different builders.
 
+**Unified PGA capture assessment (2026-12-15).** Every capture family is
+represented in the one projective algebra `Cℓ(3,0,1)` (`rheo-algebra::pga`)
+without a game- or projection-type enum branch. `rheo_dzog::capture` builds
+each camera as a PGA motor (rotor from right/up/forward plus translator),
+measures Plücker ray-point incidence (`Line3::distance_to_point`), compares
+perspective reprojection against an ideal-center affine fit to obtain the
+continuous `center_w` (1 finite center, 0 ideal/parallel, 0.5 ambiguous),
+extracts normal-span/geometry/motion ranks from symmetric eigen-decomposition,
+and measures sequential relative-motor and route closure. Insufficient
+evidence returns an explicit `refusal`; the model is labelled `Inferred`
+from observed evidence and never upgrades it. `dzog-seed::capture` adapts
+whole-bundle OBSV/DNSV evidence (observer/actor alpha excluded, local normals
+from depth gradients) and exposes `dzog-gen seed assess <bundle> [--json]`.
+Measured on the 2026-12-15 base bundles: Q2 `center_w 1.000`, perspective rms
+0.00 px (affine 182.71 px), incidence 0.0000 m, ranks 3/3/3, motor closure
+0.00000, confidence 0.952; Wolf `center_w 1.000`, perspective rms 0.00 px
+(affine 73.26 px), incidence 0.0000 m, ranks 3/3/3, motor closure 0.00000,
+route closure 0.04125, confidence 0.944. This assessment is not yet consumed
+by the unfoldment (A4) and does not yet certify an observed-contact
+projection; the production plan remains provisional.
+
 **Transport closures are labelled moments.** Analytic AO, bounce, sky and
 visibility approximations are admissible only as explicitly labelled
 limits/moments of the one transport operator `flux(p,n)` (§3.3.1) on the same

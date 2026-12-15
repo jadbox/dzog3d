@@ -5,6 +5,7 @@
 //! depend on the player.
 
 pub mod calibrate;
+pub mod capture;
 pub mod cli;
 pub mod contact_field;
 pub mod enfold;

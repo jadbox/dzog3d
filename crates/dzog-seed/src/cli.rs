@@ -14,8 +14,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
         [verb, path, rest @ ..] if verb == "inspect" => inspect(path, rest),
         [verb, bundle, seed, rest @ ..] if verb == "audit" => audit(bundle, seed, rest),
         [verb, seed, out] if verb == "shuffle" => shuffle(seed, out),
+        [verb, bundle, rest @ ..] if verb == "assess" => assess(bundle, rest),
         _ => Err(
-            "usage: dzog-gen seed <enfold <bundle> <out.seed> [options] | calibrate <bundle> [--scales] | inspect <seed> [--json] | audit <bundle> <seed> [options] | shuffle <seed> <out.seed>>"
+            "usage: dzog-gen seed <enfold <bundle> <out.seed> [options] | calibrate <bundle> [--scales] | inspect <seed> [--json] | audit <bundle> <seed> [options] | shuffle <seed> <out.seed> | assess <bundle> [--json] [--max-points N] [--no-calibrate]>"
                 .into(),
         ),
     }
@@ -201,6 +202,73 @@ fn calibrate(bundle: &str, rest: &[String]) -> Result<(), String> {
             .map(|(name, scale)| format!("{name}={scale:.4}"))
             .collect();
         println!("{}", scales.join(" "));
+    }
+    Ok(())
+}
+
+fn assess(bundle: &str, rest: &[String]) -> Result<(), String> {
+    let mut options = crate::capture::CaptureAssessOptions::default();
+    let mut json = false;
+    let mut index = 0;
+    while index < rest.len() {
+        match rest[index].as_str() {
+            "--json" => {
+                json = true;
+                index += 1;
+            }
+            "--no-calibrate" => {
+                options.calibrate = false;
+                index += 1;
+            }
+            "--max-points" => {
+                let value = rest
+                    .get(index + 1)
+                    .ok_or("--max-points needs a value")?;
+                options.max_points = parse(value, "--max-points")?;
+                index += 2;
+            }
+            other => return Err(format!("unknown assess option {other}")),
+        }
+    }
+    let bytes = std::fs::read(bundle).map_err(|error| error.to_string())?;
+    let model = crate::capture::assess_bundle(&bytes, &options)?;
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&model).map_err(|error| error.to_string())?
+        );
+    } else {
+        println!(
+            "capture: {} views, {} points, {} observations, provenance {}",
+            model.views,
+            model.points,
+            model.observations,
+            model.provenance.label()
+        );
+        println!(
+            "center_w {:.3} (1 finite, 0 ideal); perspective rms {:.2} px, affine rms {:.2} px",
+            model.center_w, model.perspective_rms_px, model.affine_rms_px
+        );
+        println!(
+            "incidence rms {:.4} m; plane rank {}/3 span [{:.3}, {:.3}, {:.3}]; geometry rank {}/3 span [{:.3}, {:.3}, {:.3}]; motion rank {}/3",
+            model.incidence_rms_m,
+            model.plane_rank,
+            model.normal_span[0],
+            model.normal_span[1],
+            model.normal_span[2],
+            model.geometry_rank,
+            model.geometry_span[0],
+            model.geometry_span[1],
+            model.geometry_span[2],
+            model.motion_rank
+        );
+        println!(
+            "motor closure {:.5}, route closure {:.5}; depth observability {:.3}; confidence {:.3}",
+            model.motor_closure, model.route_closure, model.depth_observability, model.confidence
+        );
+        if let Some(refusal) = &model.refusal {
+            println!("refusal: {refusal}");
+        }
     }
     Ok(())
 }
