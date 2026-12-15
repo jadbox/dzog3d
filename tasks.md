@@ -85,13 +85,30 @@ materials and light as one Holon essence (not baked decals).
   boundary/portal and >200 m (g3_200m) poses: continuous lighting, no
   popping/tearing/black voids; deep clip shows coherent sky/courtyard
   repetition.
+  **Multi-area polish (2026-12-15):** stopped single-room tuning and tested
+  alternate scene areas (bay-2 courtyard threshold, >200 m courtyard) after
+  Rheo flagged flat panels, floor bright/walls dark, seam AO and grid
+  aliasing. Added crisp contact-crease AO seams at floor/wall/ceiling
+  junctions, courtyard sky visibility boost (vertical 0.60, floor 0.85),
+  displayed-sky backdrop gain decoupled from surface sky flux
+  (`ArchFit.sky_visual_gain=2.0`), proper aerial in-scatter radiance instead
+  of albedo haze, floor reflectance desaturation/cool tint toward source
+  beige, analytic pixel-footprint grout anti-aliasing, and warmer two-term
+  wall/ceiling bounce. Fit saved `out/q2_tech_demo/q2_fit.json`; start
+  (`1280x720` ssaa2) mean `[68.8,50.9,34.5]`, masked-world MAE **35.64**
+  (vs 37.84 previous); bay-2/deep stills saved
+  (`07_courtyard_bay2_physical.png`, `08_deep_200m_physical.png`). Rheo
+  multi-area reviews: coherent Quake-2 courtyard read, bottom-frame portal,
+  bright flat sky, tiled floor/panel walls; remaining: flat repetitive wall
+  panels, subtle contact AO in wide courtyard, minor grid aliasing and
+  compressed facade proportion.
 - [ ] Re-render and Rheo-review start, free-look, boundary, >200 m clips;
   pass G1/G2/G3; then G4 720p AV1/AAC showcase.
   **Progress (2026-12-15):** physical start re-rendered + Rheo reviewed
   (corner AO now Present, clips visually continuous); free-look/boundary/
-  >200 m 12-frame clips rendered at 640x360 (means 58-103, no voids/tearing).
-  Remaining: fuller wall fill/GI bounce, final gate evidence, G4 showcase
-  MP4 not yet recorded.
+  >200 m 12-frame clips rendered at 640x360 (means 58-103, no voids/tearing);
+  alternate bay-2/deep stills reviewed. Remaining: fuller wall fill/field GI
+  bounce, final gate evidence, G4 showcase MP4 not yet recorded.
 
 ### Current plan — exact continuous Holon boundary projection (2026-12-14)
 

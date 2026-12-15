@@ -698,8 +698,14 @@ corridor bays do not leak sky. Emission remains the lamp role's own record;
 the same light and material are one Holon essence. A first analytic bounce
 term (`q2_arch_bounce`) re-emits lamp flux from the corridor metric frame
 and material record, weighted toward walls/ceiling and away from the floor
-source; stronger narrow contact AO darkens floor/wall/bay crevices. Full
-field-solved GI bounce from these architecture lights is still to be added. Architecture triangles are regenerated on every stream slide from
+source, with a second floor-to-ceiling term; crisp contact-crease AO seams
+darken floor/wall/ceiling junctions. Aerial perspective is in-scatter
+radiance along the view path (not albedo tint), and the displayed sky
+backdrop gain is decoupled from the surface sky flux (`sky_visual_gain`).
+Floor reflectance is desaturated toward source beige with pixel-footprint
+analytic grout anti-aliasing; courtyard vertical sky visibility is raised so
+open-bay walls receive the sky measure. Full field-solved GI bounce from
+these architecture lights is still to be added. Architecture triangles are regenerated on every stream slide from
 the certified progression frame, and the observed->inferred handoff is the
 two-frame cross-fade. The continuation frame is derived from the seed alone:
 the certified start camera forward gives the progression axis; floor/ceiling
