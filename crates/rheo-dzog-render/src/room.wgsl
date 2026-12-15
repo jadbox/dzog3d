@@ -3603,12 +3603,16 @@ fn q2_role_reflectance(
         let lamp = seed_rgb / max(lmax, 0.08);
         let bez = smoothstep(0.05, 0.22, abs(fract(p_hit.y * 3.4) - 0.5));
         radiance = lamp * (0.78 + 0.42 * bez);
+    } else if (role == 12u) {
+        // Dark reveal under crown molding: crisp shadow line increases trim
+        // contrast against light masonry walls.
+        radiance = role_luma_base(seed_rgb, 0.07);
     } else if (role == 11u) {
         // Crown molding / trim band: neutral-to-accent trim reflectance
         // bright enough to read as a distinct molding profile at the ceiling.
-        let base = role_luma_base(seed_rgb, 0.62);
+        let base = role_luma_base(seed_rgb, 0.86);
         let groove = smoothstep(0.02, 0.06, abs(fract(p_hit.y * 14.0) - 0.5));
-        var c = base * (0.72 + 0.28 * groove) * (0.94 + 0.10 * (mottle - 0.5));
+        var c = base * (0.76 + 0.24 * groove) * (0.94 + 0.10 * (mottle - 0.5));
         radiance = c;
     } else if (role == 10u) {
         // Observed room wall material. The wall micro-form comes from the
@@ -3654,15 +3658,15 @@ fn q2_role_reflectance(
             let ey = min(fy, 1.0 - fy);
             let aa_u = max(fwidth(bu) * 3.0, 4.0e-3);
             let aa_v = max(fwidth(p_hit.y / bh) * 3.0, 4.0e-3);
-            let brick_fade = wall_fade
-                * (1.0 - smoothstep(0.08, 0.26, max(fwidth(bu), fwidth(p_hit.y / bh))));
+            let brick_fade = 0.35 * wall_fade
+                * (1.0 - smoothstep(0.02, 0.10, max(fwidth(bu), fwidth(p_hit.y / bh))));
             let mortar = smoothstep(0.0, 0.075 + aa_u, ex) * smoothstep(0.0, 0.11 + aa_v, ey);
             let face = smoothstep(0.075, 0.20 + aa_u, ex) * smoothstep(0.11, 0.25 + aa_v, ey);
-            let bvar = 0.78 + 0.36 * hash21(bid);
-            var c = base * mix(0.88, bvar, brick_fade)
-                * mix(0.94, mix(0.76, 1.0, mortar), brick_fade)
-                * mix(0.985, 0.985 + 0.03 * face, brick_fade)
-                * (0.97 + 0.07 * (mottle - 0.5) + 0.04 * (grain - 0.5));
+            let bvar = 0.91 + 0.18 * hash21(bid);
+            var c = base * mix(0.92, bvar, brick_fade)
+                * mix(0.95, mix(0.82, 1.0, mortar), brick_fade)
+                * mix(0.99, 0.99 + 0.015 * face, brick_fade)
+                * (0.97 + 0.06 * (mottle - 0.5) + 0.03 * (grain - 0.5));
             radiance = c;
         }
     } else {

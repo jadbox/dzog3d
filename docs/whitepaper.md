@@ -1032,7 +1032,9 @@ added objective native-still alias/anisotropy/trim metrics
 (`scripts/objective_alias_metrics.py`), derivative-footprint texture
 prefiltering, and low-discrepancy anti-cluster room/feature placement; wood
 high-frequency/anisotropy/trim and brick high-frequency improved, brick edge
-roughness and reviewer texture/motion flags remain open.
+roughness remains >0.90 in the global metric (dominated by floor/trim edges;
+wall-masked metric needed next), while wood edge roughness cleared <0.90 and
+trim contrast improved.
 Remaining: measured `FormSpec` micro-form scale fallback where the seed
 carries no measured form scale, further Q2 fit refinement, and the full
 observed-level-module closure. Recorded baselines remain subject to §7

@@ -405,3 +405,14 @@ Implemented the first slice of the proposal in `rheo-dzog`/`dzog-gen`:
   flag aliasing/stretch and threshold transition popping/flicker/repeat.
   Brick edge roughness metric worsened slightly: next tune brick derivative
   prefilter/mortar contrast with this metric as the optimization target.
+
+
+## Eleventh slice (2026-12-15)
+
+- Brick fade 0.35, role-11 trim brightness .86, role-12 dark reveal strip,
+  0.26x0.16m crown. Demo out/1172_wolf3d_trim_reveal.mp4; Q2 diff .67.
+- Video-still metrics: wood rough .9046→.8995, hi_freq .00885→.00856, aniso
+  .252→.234, trim .0094→.0091; brick rough 1.0265→1.0078, hi_freq .01113→
+  .01101, aniso .500→.427, trim .0069→.0071 (still-render trim .0089).
+- Brick rough target <.90 not met; 0.35 fade barely changed global metric:
+  metric is dominated by floor/trim/doorframe edges. Need wall-masked metric.

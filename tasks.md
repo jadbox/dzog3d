@@ -1181,6 +1181,20 @@ The current Q2 role-tagged exact carrier and Wolf3D masonry builder are
   trim contrast on wood and high-frequency on brick, but brick edge roughness
   and reviewer texture/motion flags remain open. Tests: `rheo-dzog` 372,
   `dzog-play` 110, `rheo-dzog-render` 227; gate 30/30.
+  **Progress (2026-12-15, eleventh slice):** brick contrast tuned again with
+  stronger derivative fade (0.35 factor), role-11 trim brightened to 0.86 and
+  a role-12 dark reveal line added under crown trim; wider 0.26x0.16m
+  profile. Demo `out/1172_wolf3d_trim_reveal.mp4` (12 s, 1280x720, 24 fps,
+  AV1/AAC); Q2 bay0 diff **0.67**. Objective video-still metrics (native
+  1280x720): wood rough .9046→**.8995**, hi_freq .00885→**.00856**, aniso
+  .252→**.234**, trim .0094→.0091; brick rough 1.0265→**1.0078**, hi_freq
+  .01113→**.01101**, aniso .500→**.427**, trim .0069→**.0071** (still-render
+  brick trim reached .0089). Wood edge-roughness cleared <0.90; brick edge
+  roughness remains >0.90 and trim video-still contrast remains below .008.
+  The 0.35 brick fade barely moved roughness/hi_freq, indicating the global
+  metric is dominated by floor-grout/doorframe/trim edges rather than brick
+  wall pixels; next step is a wall-masked metric and region-specific tuning
+  instead of global thresholds. Tests green; gate 30/30.
 - [x] **Standing falsifier gates (§7 19–23).** Projection parity, GI support
   containment, seed-swap/motor-blind controls, closure agreement, `rg` gate
   for style thresholds/palette roles/synth ranges/magic roles, measured-scale
