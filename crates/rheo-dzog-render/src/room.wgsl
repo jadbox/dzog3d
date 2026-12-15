@@ -3393,11 +3393,21 @@ fn q2_role_radiance(
     if (is_floor || role == 1u || role == 9u) {
         // Q2 sandstone tile floor: large square tiles, recessed dark
         // grout, warm mottled face and a slight bevel.
-        let uv = p_hit.xz * 0.78;
+        var uv = p_hit.xz * 0.78;
+        if (holon_params.arch.x != 0u) {
+            let ax = bitcast<f32>(holon_params.arch.y);
+            let az = bitcast<f32>(holon_params.arch.z);
+            if (ax * ax + az * az > 0.5) {
+                uv = vec2<f32>(
+                    dot(p_hit.xz, vec2<f32>(ax, az)),
+                    dot(p_hit.xz, vec2<f32>(-az, ax)),
+                ) * 0.78;
+            }
+        }
         let tu = fract(uv.x);
         let tv = fract(uv.y);
         let edge = min(min(tu, 1.0 - tu), min(tv, 1.0 - tv));
-        let grout = smoothstep(0.010, 0.034, edge);
+        let grout = smoothstep(0.006, 0.024, edge);
         let tid = floor(uv);
         let tvar = 0.91 + 0.14 * hash21(tid);
         // Floor exposure comes from the continuously blended
@@ -3412,7 +3422,7 @@ fn q2_role_radiance(
             vec3<f32>(0.85),
         );
         let tfade = mix(1.0, tvar, detail_fade);
-        let gmod = mix(1.0, mix(0.42, 1.0, grout), detail_fade);
+        let gmod = mix(1.0, mix(0.52, 1.0, grout), detail_fade);
         var c = base * (1.0 + 0.20 * (mottle - 0.5) + 0.14 * (grain - 0.5)) * tfade;
         c *= gmod;
         c = mix(c, c * vec3<f32>(1.06, 0.97, 0.84), 0.35);

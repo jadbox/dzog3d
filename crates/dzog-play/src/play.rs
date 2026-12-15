@@ -9056,6 +9056,10 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         load_mesh_geometry(&options.bundle)
     };
     let observed_views = &observed_field.views;
+    let architecture_axis = observed_views
+        .first()
+        .map(|v| [v.yaw.sin(), v.yaw.cos()])
+        .unwrap_or([0.0, 1.0]);
     let anchors = load_mission(&options.bundle)?;
     if timing {
         eprintln!("startup: observed field loaded at {:.2} s", startup.elapsed().as_secs_f32());
@@ -10640,6 +10644,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         scene.capsules.clear();
         renderer.update_with_frame(&queue, &scene, &level_frame.field)?;
         if !architecture_uploaded {
+            renderer.set_architecture_axis(&queue, architecture_axis);
             renderer.set_architecture_triangles(&queue, &architecture_triangles);
             architecture_uploaded = true;
         }

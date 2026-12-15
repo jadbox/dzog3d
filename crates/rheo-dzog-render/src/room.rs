@@ -4721,6 +4721,7 @@ pub struct RoomRenderer {
     observed_leaf_triangles: usize,
     architecture_triangles: usize,
     architecture_generation: u64,
+    architecture_axis: [f32; 2],
     observed_nodes_len: usize,
     observed_hidden: bool,
     observed_lightmap_count: usize,
@@ -9087,6 +9088,7 @@ impl RoomRenderer {
             observed_leaf_triangles: 0,
             architecture_triangles: 0,
             architecture_generation: 0,
+            architecture_axis: [0.0, 0.0],
             observed_nodes_len: 0,
             observed_hidden: false,
             observed_lightmap_count: 0,
@@ -13256,6 +13258,13 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
         );
     }
 
+    /// Publish the progression axis (world x/z) for floor-tile alignment.
+    pub fn set_architecture_axis(&mut self, queue: &wgpu::Queue, axis: [f32; 2]) {
+        self.architecture_axis = axis;
+        queue.write_buffer(&self.holons.params, 52, &axis[0].to_bits().to_le_bytes());
+        queue.write_buffer(&self.holons.params, 56, &axis[1].to_bits().to_le_bytes());
+    }
+
     /// Upload the exact continuous architecture triangles as the inferred
     /// tail of the observed carrier buffer. They use the same 176-byte layout
     /// and hardware raster visibility path; role material handles and the
@@ -13281,6 +13290,16 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
             &self.holons.params,
             48,
             &u32::from(!triangles.is_empty()).to_le_bytes(),
+        );
+        queue.write_buffer(
+            &self.holons.params,
+            52,
+            &self.architecture_axis[0].to_bits().to_le_bytes(),
+        );
+        queue.write_buffer(
+            &self.holons.params,
+            56,
+            &self.architecture_axis[1].to_bits().to_le_bytes(),
         );
     }
 

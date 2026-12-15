@@ -2021,11 +2021,15 @@ pub fn planar_architecture_triangles(
     // doorway sightlines never reach the generated edge and a sliding-window
     // rebase cannot reveal an edge/pop within the ray budget.
     let halo_bays = 12;
+    // Stage the certified start camera 20% into the first corridor bay so the
+    // portal/facade framing matches the observed start view instead of
+    // placing the camera on the rear bay boundary.
+    let v_stage = v_anchor - pitch * 0.20;
     let ku_lo = ((u_min - bay_u0) / u_pitch).floor() as i32 - halo_bays;
     let ku_hi = ((u_max - bay_u0) / u_pitch).ceil() as i32 + halo_bays;
-    let kv_lo = ((v_min - v_anchor) / pitch).floor() as i32 - halo_bays;
-    let kv_hi = ((v_max - v_anchor) / pitch).ceil() as i32 + halo_bays;
-    let v_wall = |k: i32| -> f32 { v_anchor + k as f32 * pitch };
+    let kv_lo = ((v_min - v_stage) / pitch).floor() as i32 - halo_bays;
+    let kv_hi = ((v_max - v_stage) / pitch).ceil() as i32 + halo_bays;
+    let v_wall = |k: i32| -> f32 { v_stage + k as f32 * pitch };
     let u_wall = |k: i32| -> f32 { bay_u0 + k as f32 * u_pitch };
     let wp = |u: f32, v: f32, y: f32| -> [f32; 3] {
         [
@@ -2068,8 +2072,9 @@ pub fn planar_architecture_triangles(
                 .get(material as usize)
                 .map(|m| m.albedo)
                 .unwrap_or([0.5; 3]);
+            let band_mix = if role == 1 || role == 9 { 0.7 } else { 0.0 };
             for ch in 0..3 {
-                rgb[ch] = (base[ch] + 0.7 * (rgb[ch] - base[ch])).clamp(0.02, 1.0);
+                rgb[ch] = (base[ch] + band_mix * (rgb[ch] - base[ch])).clamp(0.02, 1.0);
             }
             let gain: f32 = match role {
                 1 => 0.78,
@@ -2182,6 +2187,29 @@ pub fn planar_architecture_triangles(
                         n_u, 2, mat_wall_dark, 0.0,
                     );
                 }
+                // Q2 corridor luminaires sit on the side walls flanking the
+                // portal, not on the portal jambs.
+                let vlamp = v1 - 0.62;
+                let ly = y_floor + 0.26;
+                for face_off in [-0.02f32, 0.02] {
+                    let uf = u + face_off;
+                    add_quad(
+                        [wp(uf, vlamp - 0.25, ly - 0.25), wp(uf, vlamp + 0.25, ly - 0.25),
+                         wp(uf, vlamp + 0.25, ly + 0.25), wp(uf, vlamp - 0.25, ly + 0.25)],
+                        n_u, 7, mat_wall_dark, 0.0,
+                    );
+                    let vc = u + face_off.signum() * 0.024;
+                    add_quad(
+                        [wp(vc, vlamp - 0.07, ly - 0.21), wp(vc, vlamp + 0.07, ly - 0.21),
+                         wp(vc, vlamp + 0.07, ly + 0.21), wp(vc, vlamp - 0.07, ly + 0.21)],
+                        n_u, 8, mat_accent, 0.65,
+                    );
+                    add_quad(
+                        [wp(vc, vlamp - 0.21, ly - 0.07), wp(vc, vlamp + 0.21, ly - 0.07),
+                         wp(vc, vlamp + 0.21, ly + 0.07), wp(vc, vlamp - 0.21, ly + 0.07)],
+                        n_u, 8, mat_accent, 0.65,
+                    );
+                }
             } else {
                 let (a, b) = (vm - side_half, vm + side_half);
                 let yp = y_floor + 0.78;
@@ -2209,7 +2237,6 @@ pub fn planar_architecture_triangles(
     let base_y = y_floor + 1.15;
     let panel_half = half_w * 0.23;
     let panel_off = half_w * 0.60;
-    let lamp_center = (door_half_u * 1.18 + 0.44).min((half_w - 0.30).max(0.8));
     for kv in kv_lo..=(kv_hi + 1) {
         let vw = v_wall(kv);
         let corridor_is_pos = is_corridor_bay(kv);
@@ -2221,8 +2248,8 @@ pub fn planar_architecture_triangles(
             let uc = bay_u0 + (ku as f32 + 0.5) * u_pitch;
             let ul = uc - 0.5 * u_pitch;
             let ur = uc + 0.5 * u_pitch;
-            let w_bot = door_half_u * 1.18;
-            let w_top = door_half_u * 0.76;
+            let w_bot = door_half_u * 1.32;
+            let w_top = door_half_u * 0.84;
             let yd = y_floor + door_h;
             // corridor portal wall
             add_quad(
@@ -2256,27 +2283,6 @@ pub fn planar_architecture_triangles(
                  wp(uc + w_top + fw_frame, vf, yd + fw_frame), wp(uc - w_top - fw_frame, vf, yd + fw_frame)],
                 n_v, 7, mat_wall_dark, 0.0,
             );
-            let vlamp = corridor_v + corr_dir * 0.02;
-            let ly = y_floor + 0.48;
-            for sgn in [-1.0f32, 1.0] {
-                let lu = uc + sgn * lamp_center;
-                add_quad(
-                    [wp(lu - 0.25, vlamp, ly - 0.25), wp(lu + 0.25, vlamp, ly - 0.25),
-                     wp(lu + 0.25, vlamp, ly + 0.25), wp(lu - 0.25, vlamp, ly + 0.25)],
-                    n_v, 7, mat_wall_dark, 0.0,
-                );
-                let vc = corridor_v + corr_dir * 0.024;
-                add_quad(
-                    [wp(lu - 0.07, vc, ly - 0.21), wp(lu + 0.07, vc, ly - 0.21),
-                     wp(lu + 0.07, vc, ly + 0.21), wp(lu - 0.07, vc, ly + 0.21)],
-                    n_v, 8, mat_accent, 0.65,
-                );
-                add_quad(
-                    [wp(lu - 0.21, vc, ly - 0.07), wp(lu + 0.21, vc, ly - 0.07),
-                     wp(lu + 0.21, vc, ly + 0.07), wp(lu - 0.21, vc, ly + 0.07)],
-                    n_v, 8, mat_accent, 0.65,
-                );
-            }
             if corridor_is_pos {
                 // far courtyard facade (negative side of this boundary)
                 add_quad(

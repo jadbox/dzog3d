@@ -4,6 +4,47 @@
 >
 > **Next start (do this first):** G1a step 1 (pose closure validation) is done: the 20° closure warning was an **unadmitted low-support direct estimate**, not real drift (rotation-average edge residual median **0.40°**, p90 **1.09°**, max **5.20°** over 111 supported edges; cycles CERTIFIED). **Recommended order continues at step 2/3:** (2) re-measure the projective TSDF contact field after the outlier-bounds fix (the field is the right game-agnostic substrate); (3) extract the smooth observed surface directly from the SDF zero crossing with observed pages for G1 start fidelity, keeping `HolonComplex`/`FormSpec` as the coarse structural/motor grammar for contact AO and G2/G3 unfoldment. Note for gates: `--unfold-scene` bundles carry a `holon` section whose fallback fills mesh gaps with slabs — set `RHEO_NO_HOLON=1` (new diagnostic) or pack without `holon` when judging pure observed surface.
 
+### Revive plan — generated Holon world as the start surface (2026-12-15)
+
+Principles to hold: one undivided pre-space, one generative pair, many lawful
+projections; observed where evidence exists, inferred where the world is
+generated; observer/actor domains are never static world geometry. Dzog-gen
+must iteratively solve a complete continuous Holon world from the masked
+video seed so the player's starting area looks most like the video, with
+materials and light as one Holon essence (not baked decals).
+
+- [x] Exact continuous architecture triangles replace cell-clipped visual
+  boundaries; cells are support/AO/GI authority only.
+- [x] Observer/actor mask identified in appearance alpha; diagnose start-frame
+  gun corruption as observed-leaf geometry, not a world surface. Naive
+  screen-space mask paste tested and rejected (hard seams/mismatched tiles).
+- [x] Pure-Holon start baseline isolated
+  (`out/q2_tech_demo/06_generated_holon_start_baseline.png`): coherent dark
+  corridor -> trapezoid portal -> slatted courtyard facade -> cross lamps,
+  no observer gun geometry; masked-world MAE 38.4 (observed leaf 2.2).
+- [ ] Start-bay architecture fit to masked source frame: portal distance and
+  trapezoid proportions, corridor width/height, side-wall lamps (not portal
+  lamps), floor tile grid aligned to progression frame, facade panel spacing,
+  exposure/contrast/haze.
+  **Progress (2026-12-15):** staged start camera 20% into bay (portal closer),
+  moved cross lamps to corridor side walls, aligned floor tile grid to
+  progression axis via `HolonParams.arch.y/z`, widened trapezoid, thinned
+  grout, kept architectural material color as seed base (no band drift).
+  Pure-Holon start now reads as dark corridor + side cross lamps + aligned
+  tile floor + widened portal + slatted facade; masked-world MAE ~39 (still
+  well above observed-leaf 2.2; exposure/haze/portal proportion fit remains).
+- [ ] Iterative residual solver: render generated Holon world at recorded
+  camera poses; score masked-world photometric/edge/depth residuals; refine
+  plane/aperture/motor/material/harmonic parameters; converge start first.
+- [ ] Make generated Holon world the primary start-frame carrier; use observed
+  leaf only as fit evidence and valid observed-world texture on unmasked
+  pixels; never include observer weapon/HUD or actor in static geometry.
+- [ ] Same-essence material/light: reflectance/roughness/emission from Holon
+  material records interacting with real lights/sky/GI, not only baked
+  radiance.
+- [ ] Re-render and Rheo-review start, free-look, boundary, >200 m clips;
+  pass G1/G2/G3; then G4 720p AV1/AAC showcase.
+
 ### Current plan — exact continuous Holon boundary projection (2026-12-14)
 
 Findings: cell-clipped Holon planes (even at 0.125 m) produce stair-stepped
