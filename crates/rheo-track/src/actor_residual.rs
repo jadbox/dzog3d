@@ -26,6 +26,200 @@ impl ActorMasks {
     }
 }
 
+/// 3D multi-view reprojection actor mask: back-project each unmasked pixel
+/// through its measured depth and certified camera pose `(center, R_w2c)` into
+/// temporally separated frames (`|i - j| >= 4`). Static 3D architecture
+/// (walls, doorways, floor, wall lights) reprojects with zero parallax error;
+/// moving/transient actors disagree across time and stand out as compact
+/// interior residual components.
+pub fn reprojected_actor_masks(
+    frames: &[RgbImage],
+    depths: &[Option<crate::observer::DepthField>],
+    poses: &[Option<([f32; 3], [[f32; 3]; 3])>],
+    hfov_deg: f32,
+    observer_masks: &[Vec<bool>],
+) -> Option<ActorMasks> {
+    let n = frames.len();
+    if n < 6 || depths.len() != n || poses.len() != n {
+        return None;
+    }
+    let width = frames[0].width() as usize;
+    let height = frames[0].height() as usize;
+    if width < 32 || height < 32 {
+        return None;
+    }
+    let scale = if width > 320 { 320.0 / width as f32 } else { 1.0 };
+    let aw = ((width as f32 * scale).round() as usize).max(32);
+    let ah = ((height as f32 * scale).round() as usize).max(24);
+    let fx = (aw as f32 * 0.5) / (0.5 * hfov_deg.to_radians()).tan().max(1.0e-4);
+    let fy = fx;
+    let cx = aw as f32 * 0.5;
+    let cy = ah as f32 * 0.5;
+
+    let small_rgb: Vec<Vec<[f32; 3]>> = frames.iter().map(|f| downscale_rgb(f, aw, ah)).collect();
+    let small_obs: Vec<Vec<bool>> = (0..n)
+        .map(|i| match observer_masks.get(i) {
+            Some(mask) if mask.len() == width * height => downscale_mask(mask, width, height, aw, ah),
+            _ => vec![false; aw * ah],
+        })
+        .collect();
+    let small_depth: Vec<Option<Vec<f32>>> = depths
+        .iter()
+        .map(|d| {
+            d.as_ref().map(|df| {
+                let mut out = vec![0.0f32; aw * ah];
+                for y in 0..ah {
+                    let sy = (y * df.height / ah).min(df.height - 1);
+                    for x in 0..aw {
+                        let sx = (x * df.width / aw).min(df.width - 1);
+                        let v = df.depth[sy * df.width + sx];
+                        out[y * aw + x] = if v.is_finite() && v > 0.05 { v } else { 0.0 };
+                    }
+                }
+                out
+            })
+        })
+        .collect();
+
+    let min_gap = 4usize.min(n / 3).max(2);
+    let max_gap = 18usize.min(n - 1).max(min_gap);
+    let mut out_frames = Vec::with_capacity(n);
+
+    for i in 0..n {
+        let (Some((ci, ri)), Some(di)) = (poses[i], small_depth[i].as_ref()) else {
+            out_frames.push(vec![false; width * height]);
+            continue;
+        };
+        let mut refs: Vec<usize> = (0..n)
+            .filter(|&j| {
+                let gap = i.abs_diff(j);
+                gap >= min_gap && gap <= max_gap && poses[j].is_some() && small_depth[j].is_some()
+            })
+            .collect();
+        if refs.len() > 6 {
+            let step = refs.len() as f32 / 6.0;
+            refs = (0..6)
+                .map(|k| refs[((k as f32 * step) as usize).min(refs.len() - 1)])
+                .collect();
+        }
+        if refs.len() < 2 {
+            out_frames.push(vec![false; width * height]);
+            continue;
+        }
+
+        let mut med = vec![0.0f32; aw * ah];
+        let mut scratch = Vec::with_capacity(refs.len());
+        for y in 0..ah {
+            for x in 0..aw {
+                let idx = y * aw + x;
+                if small_obs[i][idx] {
+                    continue;
+                }
+                let d = di[idx];
+                if d <= 0.1 || d > 40.0 {
+                    continue;
+                }
+                // Skip sharp depth discontinuities (silhouette edges bleed
+                // depth between foreground jamb and background courtyard).
+                if x > 0 && x + 1 < aw && y > 0 && y + 1 < ah {
+                    let dl = di[idx - 1];
+                    let dr = di[idx + 1];
+                    let du = di[idx - aw];
+                    let dd = di[idx + aw];
+                    let max_jump = (dl - d)
+                        .abs()
+                        .max((dr - d).abs())
+                        .max((du - d).abs())
+                        .max((dd - d).abs());
+                    if max_jump > d * 0.15 {
+                        continue;
+                    }
+                }
+                // Back-project in camera i -> world
+                let cam_i = [
+                    d * (x as f32 + 0.5 - cx) / fx,
+                    d * (y as f32 + 0.5 - cy) / fy,
+                    d,
+                ];
+                let world = [
+                    ri[0][0] * cam_i[0] + ri[1][0] * cam_i[1] + ri[2][0] * cam_i[2] + ci[0],
+                    ri[0][1] * cam_i[0] + ri[1][1] * cam_i[1] + ri[2][1] * cam_i[2] + ci[1],
+                    ri[0][2] * cam_i[0] + ri[1][2] * cam_i[1] + ri[2][2] * cam_i[2] + ci[2],
+                ];
+                let ca = small_rgb[i][idx];
+                scratch.clear();
+                for &j in &refs {
+                    let (Some((cj, rj)), Some(dj)) = (poses[j], small_depth[j].as_ref()) else {
+                        continue;
+                    };
+                    let rel = [world[0] - cj[0], world[1] - cj[1], world[2] - cj[2]];
+                    let cam_j = [
+                        rj[0][0] * rel[0] + rj[0][1] * rel[1] + rj[0][2] * rel[2],
+                        rj[1][0] * rel[0] + rj[1][1] * rel[1] + rj[1][2] * rel[2],
+                        rj[2][0] * rel[0] + rj[2][1] * rel[1] + rj[2][2] * rel[2],
+                    ];
+                    if cam_j[2] <= 0.1 {
+                        continue;
+                    }
+                    let u = (fx * cam_j[0] / cam_j[2] + cx).round() as i32;
+                    let v = (fy * cam_j[1] / cam_j[2] + cy).round() as i32;
+                    if u < 2 || v < 2 || u >= aw as i32 - 2 || v >= ah as i32 - 2 {
+                        continue;
+                    }
+                    let jidx = v as usize * aw + u as usize;
+                    if small_obs[j][jidx] {
+                        continue;
+                    }
+                    // Skip points occluded by a closer foreground surface in view j.
+                    let dj_val = dj[jidx];
+                    if dj_val > 0.1 && cam_j[2] > dj_val * 1.18 + 0.25 {
+                        continue;
+                    }
+                    // ±2 px local search absorbs small monocular depth/pose jitter.
+                    let mut best = f32::INFINITY;
+                    for ny in (v - 2)..=(v + 2) {
+                        let row = ny as usize * aw;
+                        for nx in (u - 2)..=(u + 2) {
+                            let nidx = row + nx as usize;
+                            if small_obs[j][nidx] {
+                                continue;
+                            }
+                            let cb = small_rgb[j][nidx];
+                            let diff = ((ca[0] - cb[0]).abs()
+                                + (ca[1] - cb[1]).abs()
+                                + (ca[2] - cb[2]).abs())
+                                / 3.0;
+                            if diff < best {
+                                best = diff;
+                            }
+                        }
+                    }
+                    if best.is_finite() {
+                        scratch.push(best);
+                    }
+                }
+                if scratch.len() >= 2 {
+                    scratch.sort_by(f32::total_cmp);
+                    med[idx] = scratch[scratch.len() / 2];
+                }
+            }
+        }
+
+        let smoothed = box_blur(&med, aw, ah, 2);
+        let cand: Vec<bool> = smoothed.iter().map(|&v| v > 18.0).collect();
+        let compact = select_actor_components(&cand, aw, ah);
+        let dilated = dilate(&compact, aw, ah, 3);
+        let full = upsample_mask(&dilated, aw, ah, width, height);
+        out_frames.push(full);
+    }
+
+    Some(ActorMasks {
+        width,
+        height,
+        frames: out_frames,
+    })
+}
+
 /// Detect moving/transient actors across a frame sequence by comparing each
 /// frame against temporally distant reference frames.
 ///
@@ -73,24 +267,31 @@ pub fn temporal_actor_masks(
         })
         .collect();
 
-    // Pick up to 5 temporally distant reference frames for each target frame
-    // (separated by at least n/3 frames).
-    let min_gap = (n / 3).max(2);
+    // Pick up to 5 temporally separated reference frames that still share the
+    // same viewpoint (overlap-gated). Using `n / 3` fails on longer clips where
+    // the camera walks into a new room before `n / 3` frames elapse.
+    let min_gap = 3usize.min(n / 3).max(2);
+    let max_gap = 16usize.min(n - 1).max(min_gap);
     let mut out_frames = Vec::with_capacity(n);
 
     for i in 0..n {
-        let mut refs: Vec<usize> = (0..n)
-            .filter(|&j| i.abs_diff(j) >= min_gap)
+        let mut candidates: Vec<usize> = (0..n)
+            .filter(|&j| {
+                let gap = i.abs_diff(j);
+                gap >= min_gap && gap <= max_gap
+            })
             .collect();
-        if refs.len() > 5 {
-            let step = refs.len() as f32 / 5.0;
-            refs = (0..5)
-                .map(|k| refs[((k as f32 * step) as usize).min(refs.len() - 1)])
+        if candidates.len() > 8 {
+            let step = candidates.len() as f32 / 8.0;
+            candidates = (0..8)
+                .map(|k| candidates[((k as f32 * step) as usize).min(candidates.len() - 1)])
                 .collect();
         }
 
-        let mut residuals: Vec<Vec<f32>> = Vec::with_capacity(refs.len());
-        for &j in &refs {
+        let unmasked_a = small_obs[i].iter().filter(|&&m| !m).count().max(1);
+        let mut scored: Vec<(f32, Vec<f32>)> = Vec::with_capacity(candidates.len());
+        let mut bg_scratch: Vec<f32> = Vec::with_capacity(aw * ah / 4);
+        for &j in &candidates {
             let Some(affine) = fit_affine(
                 &small_luma[i],
                 &small_luma[j],
@@ -110,8 +311,30 @@ pub fn temporal_actor_masks(
                 aw,
                 ah,
             );
-            residuals.push(res);
+            bg_scratch.clear();
+            let mut valid = 0usize;
+            for (idx, &v) in res.iter().enumerate() {
+                if v.is_finite() {
+                    valid += 1;
+                    if idx % 4 == 0 {
+                        bg_scratch.push(v);
+                    }
+                }
+            }
+            let valid_frac = valid as f32 / unmasked_a as f32;
+            if valid_frac < 0.45 || bg_scratch.is_empty() {
+                continue;
+            }
+            bg_scratch.sort_by(f32::total_cmp);
+            let bg_med = bg_scratch[bg_scratch.len() / 2];
+            if bg_med > 14.0 {
+                continue;
+            }
+            scored.push((bg_med, res));
         }
+        scored.sort_by(|a, b| a.0.total_cmp(&b.0));
+        scored.truncate(5);
+        let residuals: Vec<Vec<f32>> = scored.into_iter().map(|(_, r)| r).collect();
 
         if residuals.is_empty() {
             out_frames.push(vec![false; width * height]);
@@ -414,13 +637,35 @@ fn warped_residual(
             if bx < 0 || by < 0 || bx >= w as i32 || by >= h as i32 {
                 continue;
             }
-            let bidx = by as usize * w + bx as usize;
-            if mb[bidx] {
-                continue;
-            }
             let ca = rgb_a[idx];
-            let cb = rgb_b[bidx];
-            out[idx] = ((ca[0] - cb[0]).abs() + (ca[1] - cb[1]).abs() + (ca[2] - cb[2]).abs()) / 3.0;
+            // Local ±2 px search absorbs 3D parallax of static walls/lights
+            // under a 2D affine warp, while the interior of a moving/absent
+            // actor still has no nearby match and stays high-residual.
+            let mut best = f32::INFINITY;
+            let y0 = (by - 2).max(0) as usize;
+            let y1 = (by + 2).min(h as i32 - 1) as usize;
+            let x0 = (bx - 2).max(0) as usize;
+            let x1 = (bx + 2).min(w as i32 - 1) as usize;
+            for ny in y0..=y1 {
+                let row = ny * w;
+                for nx in x0..=x1 {
+                    let bidx = row + nx;
+                    if mb[bidx] {
+                        continue;
+                    }
+                    let cb = rgb_b[bidx];
+                    let diff = ((ca[0] - cb[0]).abs()
+                        + (ca[1] - cb[1]).abs()
+                        + (ca[2] - cb[2]).abs())
+                        / 3.0;
+                    if diff < best {
+                        best = diff;
+                    }
+                }
+            }
+            if best.is_finite() {
+                out[idx] = best;
+            }
         }
     }
     out
@@ -558,6 +803,94 @@ mod tests {
         assert!(
             !masks.frames[0][10 * w as usize + 10],
             "static background must not be masked"
+        );
+    }
+
+    #[test]
+    fn moving_actor_is_masked_in_long_clip_when_later_frames_change_scene() {
+        let (w, h) = (96u32, 64u32);
+        let frames: Vec<RgbImage> = (0..40)
+            .map(|t| {
+                let mut img = RgbImage::new(w, h);
+                for y in 0..h {
+                    for x in 0..w {
+                        if t < 15 {
+                            let v = (((x * 13 + y * 7) ^ (x * 3)) % 90 + 40) as u8;
+                            img.put_pixel(x, y, Rgb([v, v.saturating_sub(10), v / 2]));
+                        } else {
+                            // Camera walked into a completely different room.
+                            let v = (((x * 5 + y * 19) ^ (y * 11)) % 80 + 140) as u8;
+                            img.put_pixel(x, y, Rgb([v / 2, v, v.saturating_sub(20)]));
+                        }
+                    }
+                }
+                // Actor present in frames 0..6, gone by frames 7..14.
+                if t < 6 {
+                    for y in 24..38 {
+                        for x in (40 + t)..(52 + t) {
+                            img.put_pixel(x, y, Rgb([230, 60, 40]));
+                        }
+                    }
+                }
+                img
+            })
+            .collect();
+
+        let masks = temporal_actor_masks(&frames, &[]).expect("masks");
+        assert!(
+            masks.frames[0][30 * w as usize + 46],
+            "actor in frame 0 must still be masked when late frames show another room"
+        );
+        assert!(
+            !masks.frames[0][10 * w as usize + 10],
+            "static background must not be masked"
+        );
+    }
+
+    #[test]
+    fn reprojected_actor_masks_separates_moving_actor_without_masking_static_wall() {
+        let (w, h) = (96u32, 64u32);
+        let ident = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let frames: Vec<RgbImage> = (0..12)
+            .map(|t| {
+                let mut img = RgbImage::new(w, h);
+                for y in 0..h {
+                    for x in 0..w {
+                        let v = (((x * 11 + y * 7) ^ (x * 5)) % 80 + 40) as u8;
+                        img.put_pixel(x, y, Rgb([v, v, v]));
+                    }
+                }
+                if t < 4 {
+                    for y in 24..40 {
+                        for x in 40..56 {
+                            img.put_pixel(x, y, Rgb([230, 50, 40]));
+                        }
+                    }
+                }
+                img
+            })
+            .collect();
+        let depths: Vec<Option<crate::observer::DepthField>> = (0..12)
+            .map(|_| {
+                Some(crate::observer::DepthField {
+                    width: w as usize,
+                    height: h as usize,
+                    depth: vec![4.0; (w * h) as usize],
+                })
+            })
+            .collect();
+        let poses: Vec<Option<([f32; 3], [[f32; 3]; 3])>> = (0..12)
+            .map(|_| Some(([0.0, 0.0, 0.0], ident)))
+            .collect();
+
+        let masks = reprojected_actor_masks(&frames, &depths, &poses, 90.0, &[]).expect("masks");
+        assert!(
+            masks.frames[0][32 * w as usize + 48],
+            "moving actor must be masked in frame 0"
+        );
+        assert!(
+            !masks.frames[0][8 * w as usize + 8],
+            "static wall must not be masked"
         );
     }
 }

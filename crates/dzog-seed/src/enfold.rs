@@ -787,6 +787,9 @@ fn enfold_contact_sections(
         voxel: options.voxel / 4.0,
         min_depth: options.min_depth.max(0.05),
         max_depth: options.max_depth,
+        // DNSV depth in masked pixels is already filled from the world by
+        // the native front-end; RGB masking still governs appearance.
+        accept_masked_depth: true,
         ..ContactFieldOptions::default()
     };
     let field = ContactField::fuse_selected(views, depths, &cf_options, &|index, _| {

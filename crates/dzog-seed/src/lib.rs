@@ -21,4 +21,4 @@ pub use calibrate::{
 pub use contact_field::{
     ContactField, ContactFieldOptions, ContactFieldStats, SurfaceAtom,
 };
-pub use page::bake_world_pages;
+pub use page::{bake_world_pages, bake_world_pages_mask, diffuse_unobserved_colors};

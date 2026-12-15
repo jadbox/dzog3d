@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::evidence::{
     DepthView, ObservedView, alpha_observed_at, camera_basis, camera_ray_at,
 };
+use rheo_dzog::unfoldment::SeedMesh;
 
 /// Fine voxel edge in bricks: 4 fine voxels per support brick (brick world
 /// edge = 4 * voxel = the seed support cell when voxel = cell / 4).
@@ -42,6 +43,10 @@ pub struct ContactFieldOptions {
     /// Plausible SDF gradient magnitude at a zero crossing (unit slope).
     pub min_gradient: f32,
     pub max_gradient: f32,
+    /// Use depth in observer/actor-masked pixels (the native pipeline fills
+    /// masked depth from neighbouring world depth before packing DNSV; RGB
+    /// remains masked for appearance). Off = strict provenance control.
+    pub accept_masked_depth: bool,
 }
 
 impl Default for ContactFieldOptions {
@@ -60,6 +65,7 @@ impl Default for ContactFieldOptions {
             agreement_rel: 0.04,
             min_gradient: 0.35,
             max_gradient: 2.5,
+            accept_masked_depth: false,
         }
     }
 }
@@ -151,7 +157,7 @@ struct ProjView<'a> {
     fpx: f32,
 }
 
-fn sample_depth_bilinear(depth: &DepthView, fx: f32, fy: f32) -> Option<f32> {
+pub(crate) fn sample_depth_bilinear(depth: &DepthView, fx: f32, fy: f32) -> Option<f32> {
     let width = depth.width as usize;
     let height = depth.height as usize;
     if width == 0 || height == 0 || depth.depth.len() < width * height {
@@ -172,12 +178,16 @@ fn sample_depth_bilinear(depth: &DepthView, fx: f32, fy: f32) -> Option<f32> {
     (value.is_finite() && value > 0.0).then_some(value)
 }
 
-fn projection_agrees(
+/// `None` = the view has no valid measured depth at this point (behind,
+/// outside the frame, or masked); `Some(true/false)` = it sees the point and
+/// its measured range agrees / disagrees.
+fn projection_agreement(
     target: &ProjView<'_>,
     point: [f32; 3],
     base: f32,
     relative: f32,
-) -> bool {
+    accept_masked_depth: bool,
+) -> Option<bool> {
     let view = target.view;
     let depth = target.depth;
     let delta = [
@@ -187,22 +197,20 @@ fn projection_agrees(
     ];
     let z = dot(delta, target.fwd);
     if z <= 0.05 || !z.is_finite() {
-        return false;
+        return None;
     }
     let px = view.width as f32 * 0.5 + target.fpx * dot(delta, target.right) / z;
     let py = view.height as f32 * 0.5 - target.fpx * dot(delta, target.up) / z;
     if px < 0.0 || py < 0.0 || px >= view.width as f32 || py >= view.height as f32 {
-        return false;
+        return None;
     }
-    if !alpha_observed_at(view, px, py) {
-        return false;
+    if !accept_masked_depth && !alpha_observed_at(view, px, py) {
+        return None;
     }
     let fx = (px / view.width as f32) * depth.width as f32 - 0.5;
     let fy = (py / view.height as f32) * depth.height as f32 - 0.5;
-    let Some(measured) = sample_depth_bilinear(depth, fx, fy) else {
-        return false;
-    };
-    (measured - z).abs() <= base + relative * z.abs()
+    let measured = sample_depth_bilinear(depth, fx, fy)?;
+    Some((measured - z).abs() <= base + relative * z.abs())
 }
 
 fn compute_bounds(
@@ -225,6 +233,68 @@ fn compute_bounds(
         high[axis] = values[hi_i] + margin;
     }
     (low, high)
+}
+
+
+/// Projective TSDF value at one world point from all calibrated views: robust
+/// median of in-band signed distances. `None` = no view observed the point
+/// within the truncation band (`Unknown`).
+fn evaluate_voxel(
+    projections: &[ProjView<'_>],
+    center: [f32; 3],
+    options: &ContactFieldOptions,
+    trunc: f32,
+) -> Option<(f32, u32)> {
+    let mut values: Vec<f32> = Vec::new();
+    for projection in projections {
+        let view = projection.view;
+        let depth = projection.depth;
+        let dw = depth.width as usize;
+        let dh = depth.height as usize;
+        if dw == 0 || dh == 0 {
+            continue;
+        }
+        let delta = [
+            center[0] - view.position[0],
+            center[1] - view.position[1],
+            center[2] - view.position[2],
+        ];
+        let z = dot(delta, projection.fwd);
+        if z <= 0.05 || !z.is_finite() {
+            continue;
+        }
+        let px = view.width as f32 * 0.5 + projection.fpx * dot(delta, projection.right) / z;
+        let py = view.height as f32 * 0.5 - projection.fpx * dot(delta, projection.up) / z;
+        if px < 0.0 || py < 0.0 || px >= view.width as f32 || py >= view.height as f32 {
+            continue;
+        }
+        if !options.accept_masked_depth && !alpha_observed_at(view, px, py) {
+            continue;
+        }
+        let fx = (px / view.width as f32) * depth.width as f32 - 0.5;
+        let fy = (py / view.height as f32) * depth.height as f32 - 0.5;
+        let Some(measured) = sample_depth_bilinear(depth, fx, fy) else {
+            continue;
+        };
+        let diff = measured - z;
+        let distance = dot(delta, delta).sqrt().max(1.0e-6);
+        let cos = (z / distance).max(0.05);
+        let sdf = diff / cos;
+        if !sdf.is_finite() || sdf.abs() > trunc {
+            continue;
+        }
+        values.push(sdf);
+    }
+    if values.is_empty() {
+        return None;
+    }
+    values.sort_unstable_by(f32::total_cmp);
+    let fused = if values.len() >= 3 {
+        values[values.len() / 2]
+    } else {
+        values.iter().sum::<f32>() / values.len() as f32
+    };
+    Some((fused, values.len() as u32))
 }
 
 impl ContactField {
@@ -322,7 +392,7 @@ impl ContactField {
                 let py = (iy as f32 + 0.5) * view.height as f32 / dh_f;
                 for ix in (0..dw).step_by(stride) {
                     let px = (ix as f32 + 0.5) * view.width as f32 / dw_f;
-                    if !alpha_observed_at(view, px, py) {
+                    if !options.accept_masked_depth && !alpha_observed_at(view, px, py) {
                         continue;
                     }
                     let depth_value = depth.depth[iy * dw + ix];
@@ -344,23 +414,36 @@ impl ContactField {
                         continue;
                     }
                     let mut agreeing = 0usize;
+                    let mut witnesses = 0usize;
                     for &other in neighbour_list {
-                        if projection_agrees(
+                        match projection_agreement(
                             &projections[other],
                             surface_point,
                             options.agreement_base,
                             options.agreement_rel,
+                            options.accept_masked_depth,
                         ) {
-                            agreeing += 1;
+                            Some(true) => {
+                                witnesses += 1;
+                                agreeing += 1;
+                            }
+                            Some(false) => witnesses += 1,
+                            None => {}
                         }
                     }
-                    if required_agreement > 0 && agreeing < required_agreement {
-                        continue;
+                    if witnesses > 0 {
+                        let required = if options.min_agreement > 0 {
+                            options.min_agreement.min(witnesses)
+                        } else {
+                            required_agreement.max(1).min(witnesses)
+                        };
+                        if agreeing < required {
+                            continue;
+                        }
                     }
-                    samples += 1;
-                    if samples % 8 == 0 {
-                        bound_samples.push(surface_point);
-                    }
+                    // Accepted surface samples mark every brick in their narrow
+                    // band; the projective pass below decides the continuous
+                    // signed distance (and leaves untouched voxels Unknown).
                     let steps = ((trunc / step).ceil() as i32).max(1);
                     for k in -steps..=steps {
                         let ray_s = surface_s + k as f32 * step;
@@ -375,6 +458,10 @@ impl ContactField {
                         let (brick_key, _) = voxel_key(point, options.voxel);
                         candidates.insert(brick_key);
                     }
+                    samples += 1;
+                    if samples % 8 == 0 {
+                        bound_samples.push(surface_point);
+                    }
                 }
             }
         }
@@ -385,6 +472,12 @@ impl ContactField {
         // evaluation gives one continuous signed field whose gradient normals
         // are stable across views.
         let brick_edge_world = options.voxel * BRICK_EDGE as f32;
+        let debug_field = std::env::var_os("DZOG_FIELD_DEBUG").is_some();
+        let candidate_count = candidates.len();
+        let mut dropped_bricks = 0usize;
+        let mut zero_weight_voxels = 0usize;
+        let mut in_bricks_total = 0usize;
+        let mut weights_hist = [0usize; 8];
         let mut bricks: BTreeMap<[i32; 3], Brick> = BTreeMap::new();
         for brick_key in candidates {
             let origin = [
@@ -402,66 +495,121 @@ impl ContactField {
                             origin[1] + (ly as f32 + 0.5) * options.voxel,
                             origin[2] + (lz as f32 + 0.5) * options.voxel,
                         ];
-                        let mut sum = 0.0f32;
-                        let mut weight = 0u32;
-                        for projection in &projections {
-                            let view = projection.view;
-                            let depth = projection.depth;
-                            let dw = depth.width as usize;
-                            let dh = depth.height as usize;
-                            if dw == 0 || dh == 0 {
-                                continue;
-                            }
-                            let delta = [
-                                center[0] - view.position[0],
-                                center[1] - view.position[1],
-                                center[2] - view.position[2],
-                            ];
-                            let z = dot(delta, projection.fwd);
-                            if z <= 0.05 || !z.is_finite() {
-                                continue;
-                            }
-                            let px =
-                                view.width as f32 * 0.5 + projection.fpx * dot(delta, projection.right) / z;
-                            let py =
-                                view.height as f32 * 0.5 - projection.fpx * dot(delta, projection.up) / z;
-                            if px < 0.0
-                                || py < 0.0
-                                || px >= view.width as f32
-                                || py >= view.height as f32
-                            {
-                                continue;
-                            }
-                            if !alpha_observed_at(view, px, py) {
-                                continue;
-                            }
-                            let fx = (px / view.width as f32) * depth.width as f32 - 0.5;
-                            let fy = (py / view.height as f32) * depth.height as f32 - 0.5;
-                            let Some(measured) = sample_depth_bilinear(depth, fx, fy) else {
-                                continue;
-                            };
-                            let diff = measured - z;
-                            let distance = dot(delta, delta).sqrt().max(1.0e-6);
-                            let cos = (z / distance).max(0.05);
-                            let sdf = diff / cos;
-                            if !sdf.is_finite() || sdf.abs() > trunc {
-                                continue;
-                            }
-                            sum += sdf;
-                            weight += 1;
-                        }
-                        if weight > 0 {
+                        if let Some((fused, count)) =
+                            evaluate_voxel(&projections, center, options, trunc)
+                        {
                             let index = local_index(lx, ly, lz);
-                            brick.sum[index] = sum;
-                            brick.weight[index] = weight;
+                            brick.sum[index] = fused * count as f32;
+                            brick.weight[index] = count;
                             any = true;
+                            if debug_field {
+                                in_bricks_total += 1;
+                                weights_hist[(count as usize).min(7)] += 1;
+                            }
+                        } else if debug_field {
+                            zero_weight_voxels += 1;
                         }
                     }
                 }
             }
             if any {
                 bricks.insert(brick_key, brick);
+            } else if debug_field {
+                dropped_bricks += 1;
             }
+        }
+        // Narrow-band completion: an unknown voxel whose cube touches a known
+        // sign crossing is measured again projectively. Candidate rays can
+        // miss a neighbouring brick; the same view measurement law fills only
+        // observed support (still Unknown when no view has an in-band range).
+        for _pass in 0..4 {
+            let mut occupied: BTreeSet<[i32; 3]> = BTreeSet::new();
+            let edge = BRICK_EDGE as i32;
+            for (brick_key, brick) in &bricks {
+                for lz in 0..BRICK_EDGE {
+                    for ly in 0..BRICK_EDGE {
+                        for lx in 0..BRICK_EDGE {
+                            if brick.weight[local_index(lx, ly, lz)] > 0 {
+                                occupied.insert([
+                                    brick_key[0] * edge + lx as i32,
+                                    brick_key[1] * edge + ly as i32,
+                                    brick_key[2] * edge + lz as i32,
+                                ]);
+                            }
+                        }
+                    }
+                }
+            }
+            let mut cubes: BTreeSet<[i32; 3]> = BTreeSet::new();
+            for key in &occupied {
+                for dx in 0..=1 {
+                    for dy in 0..=1 {
+                        for dz in 0..=1 {
+                            cubes.insert([key[0] - dx, key[1] - dy, key[2] - dz]);
+                        }
+                    }
+                }
+            }
+            let mut to_fill: BTreeSet<[i32; 3]> = BTreeSet::new();
+            for cube in &cubes {
+                let mut has_pos = false;
+                let mut has_neg = false;
+                let mut unknown_keys: Vec<[i32; 3]> = Vec::new();
+                for index in 0..8 {
+                    let key = [
+                        cube[0] + (index & 1),
+                        cube[1] + ((index >> 1) & 1),
+                        cube[2] + ((index >> 2) & 1),
+                    ];
+                    match self_voxel_value_in(&bricks, key) {
+                        Some(value) => {
+                            if value >= 0.0 {
+                                has_pos = true;
+                            } else {
+                                has_neg = true;
+                            }
+                        }
+                        None => unknown_keys.push(key),
+                    }
+                }
+                if has_pos && has_neg {
+                    for key in unknown_keys {
+                        to_fill.insert(key);
+                    }
+                }
+            }
+            if to_fill.is_empty() {
+                break;
+            }
+            let mut added = 0usize;
+            for key in to_fill {
+                let center = [
+                    (key[0] as f32 + 0.5) * options.voxel,
+                    (key[1] as f32 + 0.5) * options.voxel,
+                    (key[2] as f32 + 0.5) * options.voxel,
+                ];
+                if let Some((fused, count)) = evaluate_voxel(&projections, center, options, trunc)
+                {
+                    let (brick_key, local) = voxel_key(center, options.voxel);
+                    let brick = bricks.entry(brick_key).or_insert_with(Brick::new);
+                    let index = local_index(local[0], local[1], local[2]);
+                    brick.sum[index] = fused * count as f32;
+                    brick.weight[index] = count;
+                    added += 1;
+                }
+            }
+            if debug_field {
+                eprintln!("field completion pass: filled {} voxels", added);
+            }
+            if added == 0 {
+                break;
+            }
+        }
+        if debug_field {
+            eprintln!(
+                "field fuse: candidates {} dropped {} voxels nonzero {} zero {} weight hist {:?}",
+                candidate_count, dropped_bricks, in_bricks_total, zero_weight_voxels, weights_hist
+            );
         }
         let (bounds_min, bounds_max) = compute_bounds(&bound_samples, options);
         let mut field = Self {
@@ -737,6 +885,208 @@ impl ContactField {
         atoms
     }
 
+    /// Extract one smooth connected observed surface from the SDF zero
+    /// crossing by marching tetrahedra over the narrow-band voxels. Vertices
+    /// lie on the zero set; normals are the trilinear SDF gradient; skipped
+    /// unknown corners keep unobserved space as holes instead of invented
+    /// surface. Colors start neutral (the enfolder bakes observed pages).
+    pub fn surface_mesh(&self) -> SeedMesh {
+        let mut mesh = SeedMesh::default();
+        if self.bricks.is_empty() {
+            return mesh;
+        }
+        let mut occupied: BTreeSet<[i32; 3]> = BTreeSet::new();
+        for (brick_key, brick) in &self.bricks {
+            let edge = BRICK_EDGE as i32;
+            for lz in 0..BRICK_EDGE {
+                for ly in 0..BRICK_EDGE {
+                    for lx in 0..BRICK_EDGE {
+                        let index = local_index(lx, ly, lz);
+                        if brick.weight[index] > 0 {
+                            occupied.insert([
+                                brick_key[0] * edge + lx as i32,
+                                brick_key[1] * edge + ly as i32,
+                                brick_key[2] * edge + lz as i32,
+                            ]);
+                        }
+                    }
+                }
+            }
+        }
+        if occupied.is_empty() {
+            return mesh;
+        }
+        let mut cubes: BTreeSet<[i32; 3]> = BTreeSet::new();
+        for key in &occupied {
+            for dx in 0..=1 {
+                for dy in 0..=1 {
+                    for dz in 0..=1 {
+                        cubes.insert([key[0] - dx, key[1] - dy, key[2] - dz]);
+                    }
+                }
+            }
+        }
+        const TETS: [[usize; 4]; 6] = [
+            [0, 1, 3, 7],
+            [0, 1, 5, 7],
+            [0, 2, 3, 7],
+            [0, 2, 6, 7],
+            [0, 4, 5, 7],
+            [0, 4, 6, 7],
+        ];
+        let mut vertex_map: BTreeMap<[i64; 3], u32> = BTreeMap::new();
+        let mut debug_cubes = 0usize;
+        let mut debug_cross_known = 0usize;
+        let mut debug_cross_unknown = 0usize;
+        let mut debug_skipped_tets = 0usize;
+        let mut debug_unknown_missing_brick = 0usize;
+        let mut debug_unknown_zero_weight = 0usize;
+        for cube in cubes {
+            debug_cubes += 1;
+            let mut keys = [[0i32; 3]; 8];
+            let mut values = [0.0f32; 8];
+            let mut positions = [[0.0f32; 3]; 8];
+            let mut known = [false; 8];
+            let mut any_known = false;
+            for index in 0..8 {
+                let ox = (index & 1) as i32;
+                let oy = ((index >> 1) & 1) as i32;
+                let oz = ((index >> 2) & 1) as i32;
+                let key = [cube[0] + ox, cube[1] + oy, cube[2] + oz];
+                keys[index] = key;
+                if let Some(value) = self.voxel_value(key) {
+                    known[index] = true;
+                    any_known = true;
+                    values[index] = value;
+                    positions[index] = [
+                        (key[0] as f32 + 0.5) * self.voxel,
+                        (key[1] as f32 + 0.5) * self.voxel,
+                        (key[2] as f32 + 0.5) * self.voxel,
+                    ];
+                }
+            }
+            if !any_known {
+                continue;
+            }
+            let grads: [[f32; 3]; 8] = keys.map(|key| self.gradient(key));
+            // Linear zero-crossing on one tetrahedron edge plus interpolated
+            // SDF gradient normal.
+            let edge_vertex = |ia: usize, ib: usize| -> Option<([f32; 3], [f32; 3])> {
+                let fa = values[ia];
+                let fb = values[ib];
+                if (fa >= 0.0) == (fb >= 0.0) {
+                    return None;
+                }
+                let denom = fa - fb;
+                if !denom.is_finite() || denom.abs() < 1.0e-9 {
+                    return None;
+                }
+                let t = (fa / denom).clamp(0.0, 1.0);
+                let pa = positions[ia];
+                let pb = positions[ib];
+                let position = [
+                    pa[0] + (pb[0] - pa[0]) * t,
+                    pa[1] + (pb[1] - pa[1]) * t,
+                    pa[2] + (pb[2] - pa[2]) * t,
+                ];
+                let ga = grads[ia];
+                let gb = grads[ib];
+                let normal = normalize([
+                    ga[0] + (gb[0] - ga[0]) * t,
+                    ga[1] + (gb[1] - ga[1]) * t,
+                    ga[2] + (gb[2] - ga[2]) * t,
+                ]);
+                Some((position, normal))
+            };
+            let all_known = known.iter().all(|k| *k);
+            let mut has_pos0 = false;
+            let mut has_neg0 = false;
+            for index in 0..8 {
+                if known[index] {
+                    if values[index] >= 0.0 { has_pos0 = true; } else { has_neg0 = true; }
+                }
+            }
+            if has_pos0 && has_neg0 {
+                if all_known { debug_cross_known += 1; } else {
+                    debug_cross_unknown += 1;
+                    let edge = BRICK_EDGE as i32;
+                    for index in 0..8 {
+                        if !known[index] {
+                            let key = keys[index];
+                            let bkey = [key[0].div_euclid(edge), key[1].div_euclid(edge), key[2].div_euclid(edge)];
+                            if self.bricks.contains_key(&bkey) {
+                                debug_unknown_zero_weight += 1;
+                            } else {
+                                debug_unknown_missing_brick += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            for tet in TETS {
+                if tet.iter().any(|&corner| !known[corner]) {
+                    debug_skipped_tets += 1;
+                    continue;
+                }
+                let mut neg = Vec::with_capacity(2);
+                let mut pos = Vec::with_capacity(2);
+                for &corner in &tet {
+                    if values[corner] < 0.0 {
+                        neg.push(corner);
+                    } else {
+                        pos.push(corner);
+                    }
+                }
+                if neg.is_empty() || pos.is_empty() {
+                    continue;
+                }
+                let mut tri_vertices: Vec<([f32; 3], [f32; 3])> = Vec::with_capacity(3);
+                if neg.len() == 1 || pos.len() == 1 {
+                    let (lone, others): (usize, Vec<usize>) = if neg.len() == 1 {
+                        (neg[0], pos)
+                    } else {
+                        (pos[0], neg)
+                    };
+                    for other in others {
+                        if let Some(vertex) = edge_vertex(lone, other) {
+                            tri_vertices.push(vertex);
+                        }
+                    }
+                    if tri_vertices.len() != 3 {
+                        continue;
+                    }
+                    emit_triangle(
+                        &mut mesh,
+                        &mut vertex_map,
+                        [tri_vertices[0], tri_vertices[1], tri_vertices[2]],
+                    );
+                } else {
+                    let (n0, n1) = (neg[0], neg[1]);
+                    let (p0, p1) = (pos[0], pos[1]);
+                    let (Some(a), Some(b), Some(c), Some(d)) = (
+                        edge_vertex(n0, p0),
+                        edge_vertex(n0, p1),
+                        edge_vertex(n1, p1),
+                        edge_vertex(n1, p0),
+                    ) else {
+                        continue;
+                    };
+                    emit_triangle(&mut mesh, &mut vertex_map, [a, d, c]);
+                    emit_triangle(&mut mesh, &mut vertex_map, [a, c, b]);
+                }
+            }
+        }
+        if std::env::var_os("DZOG_FIELD_DEBUG").is_some() {
+            eprintln!(
+                "surface_mesh: {} cubes, sign-cross all-known {}, with-unknown {}, skipped tets {}, unknown corners: missing brick {}, zero weight {}, tris {}, verts {}",
+                debug_cubes, debug_cross_known, debug_cross_unknown, debug_skipped_tets,
+                debug_unknown_missing_brick, debug_unknown_zero_weight,
+                mesh.indices.len(), mesh.positions.len()
+            );
+        }
+        mesh
+    }
+
     /// Stable digest of the fused field (bricks and sums), for determinism
     /// tests. Unknown cells are absent, so absence is part of the digest.
     pub fn digest(&self) -> [u8; 32] {
@@ -754,6 +1104,81 @@ impl ContactField {
         }
         hasher.finalize().into()
     }
+}
+
+
+fn self_voxel_value_in(bricks: &BTreeMap<[i32; 3], Brick>, key: [i32; 3]) -> Option<f32> {
+    let edge = BRICK_EDGE as i32;
+    let brick_key = [
+        key[0].div_euclid(edge),
+        key[1].div_euclid(edge),
+        key[2].div_euclid(edge),
+    ];
+    let local = [
+        key[0].rem_euclid(edge) as usize,
+        key[1].rem_euclid(edge) as usize,
+        key[2].rem_euclid(edge) as usize,
+    ];
+    let brick = bricks.get(&brick_key)?;
+    let index = local_index(local[0], local[1], local[2]);
+    let weight = brick.weight[index];
+    if weight == 0 {
+        None
+    } else {
+        Some(brick.sum[index] / weight as f32)
+    }
+}
+
+fn push_mesh_vertex(
+    mesh: &mut SeedMesh,
+    vertex_map: &mut BTreeMap<[i64; 3], u32>,
+    position: [f32; 3],
+    normal: [f32; 3],
+) -> u32 {
+    let key = [
+        (position[0] * 100_000.0).round() as i64,
+        (position[1] * 100_000.0).round() as i64,
+        (position[2] * 100_000.0).round() as i64,
+    ];
+    if let Some(&index) = vertex_map.get(&key) {
+        return index;
+    }
+    let index = mesh.positions.len() as u32;
+    mesh.positions.push(position);
+    mesh.normals.push(normal);
+    mesh.colors.push([0.5, 0.5, 0.5]);
+    vertex_map.insert(key, index);
+    index
+}
+
+fn emit_triangle(
+    mesh: &mut SeedMesh,
+    vertex_map: &mut BTreeMap<[i64; 3], u32>,
+    vertices: [([f32; 3], [f32; 3]); 3],
+) {
+    let [a, b, c] = vertices;
+    let e1 = [b.0[0] - a.0[0], b.0[1] - a.0[1], b.0[2] - a.0[2]];
+    let e2 = [c.0[0] - a.0[0], c.0[1] - a.0[1], c.0[2] - a.0[2]];
+    let face = [
+        e1[1] * e2[2] - e1[2] * e2[1],
+        e1[2] * e2[0] - e1[0] * e2[2],
+        e1[0] * e2[1] - e1[1] * e2[0],
+    ];
+    let length = dot(face, face).sqrt();
+    if !length.is_finite() || length <= 1.0e-12 {
+        return;
+    }
+    let avg_normal = [a.1[0] + b.1[0] + c.1[0], a.1[1] + b.1[1] + c.1[1], a.1[2] + b.1[2] + c.1[2]];
+    let flip = dot(face, avg_normal) < 0.0;
+    let ia = push_mesh_vertex(mesh, vertex_map, a.0, a.1);
+    let ib = push_mesh_vertex(mesh, vertex_map, b.0, b.1);
+    let ic = push_mesh_vertex(mesh, vertex_map, c.0, c.1);
+    if flip {
+        mesh.indices.push([ia, ic, ib]);
+    } else {
+        mesh.indices.push([ia, ib, ic]);
+    }
+    mesh.inferred.push(0);
 }
 
 #[cfg(test)]
@@ -880,6 +1305,53 @@ mod tests {
         let field = ContactField::fuse(&views, &depths, &options());
         assert_eq!(field.stats.samples, 0);
         assert!(field.bricks.is_empty());
+    }
+
+    #[test]
+    fn smooth_surface_mesh_covers_plane() {
+        let size = 24;
+        let views = vec![view("a", [0.0, 0.0, 0.0], size, 255)];
+        let mut depths = BTreeMap::new();
+        depths.insert("a".into(), plane_depth(size, 3.0));
+        let field = ContactField::fuse(&views, &depths, &options());
+        let mesh = field.surface_mesh();
+        assert!(!mesh.indices.is_empty(), "no triangles; stats {:?}", field.stats);
+        assert_eq!(mesh.indices.len(), mesh.inferred.len());
+        assert!(mesh.inferred.iter().all(|flag| *flag == 0));
+        let mut z_sum = 0.0;
+        let mut n_z = 0.0;
+        for vertex in 0..mesh.positions.len() {
+            let p = mesh.positions[vertex];
+            let n = mesh.normals[vertex];
+            assert!(p.iter().all(|value| value.is_finite()));
+            assert!(n.iter().all(|value| value.is_finite()));
+            z_sum += p[2];
+            n_z += n[2].abs();
+        }
+        let count = mesh.positions.len() as f32;
+        assert!((z_sum / count - 3.0).abs() < 0.25, "mean z {}", z_sum / count);
+        assert!(n_z / count > 0.9, "mean |nz| {}", n_z / count);
+        let again = field.surface_mesh();
+        assert_eq!(again.positions, mesh.positions);
+        assert_eq!(again.indices, mesh.indices);
+    }
+
+    #[test]
+    fn smooth_surface_mesh_is_connected_not_slabs() {
+        let size = 32;
+        let views = vec![
+            view("a", [0.0, 0.0, 0.0], size, 255),
+            view("b", [0.05, 0.0, 0.0], size, 255),
+        ];
+        let mut depths = BTreeMap::new();
+        depths.insert("a".into(), plane_depth(size, 2.5));
+        depths.insert("b".into(), plane_depth(size, 2.5));
+        let field = ContactField::fuse(&views, &depths, &options());
+        let mesh = field.surface_mesh();
+        assert!(!mesh.indices.is_empty());
+        // A plane patch should share vertices densely: vertex count much
+        // smaller than 3x triangle count.
+        assert!(mesh.positions.len() < mesh.indices.len() * 2);
     }
 
     #[test]

@@ -185,8 +185,22 @@ pub fn bake_world_pages(
     blend: f32,
     min_views: usize,
 ) {
+    let _ = bake_world_pages_mask(mesh, views, depths, frame, blend, min_views);
+}
+
+/// Bake observed page colors and return which vertices received observed
+/// samples (for diffusion fill of masked/occluded vertices).
+pub fn bake_world_pages_mask(
+    mesh: &mut SeedMesh,
+    views: &[ObservedView],
+    depths: &BTreeMap<String, DepthView>,
+    frame: &FrameVersor,
+    blend: f32,
+    min_views: usize,
+) -> Vec<bool> {
     let inverse = frame.inverse();
     let blend = blend.clamp(0.0, 1.0);
+    let mut observed = vec![false; mesh.positions.len()];
     for vertex in 0..mesh.positions.len() {
         let point = inverse.apply_point(mesh.positions[vertex]);
         let material = mesh.colors[vertex];
@@ -237,6 +251,68 @@ pub fn bake_world_pages(
             for axis in 0..3 {
                 mesh.colors[vertex][axis] = page[axis] * blend + material[axis] * (1.0 - blend);
             }
+            observed[vertex] = true;
+        }
+    }
+    observed
+}
+
+/// Fill unobserved vertex colors by diffusion from observed neighbours on
+/// the mesh graph (masked observer/actor regions behind the filled depth
+/// surface keep a continuous world colour, never a hard grey hole).
+pub fn diffuse_unobserved_colors(mesh: &mut SeedMesh, observed: &[bool], passes: usize) {
+    if observed.len() != mesh.positions.len() || mesh.positions.is_empty() {
+        return;
+    }
+    let mut adjacency: Vec<Vec<u32>> = vec![Vec::new(); mesh.positions.len()];
+    for triangle in &mesh.indices {
+        for (a, b) in [
+            (triangle[0], triangle[1]),
+            (triangle[1], triangle[0]),
+            (triangle[1], triangle[2]),
+            (triangle[2], triangle[1]),
+            (triangle[2], triangle[0]),
+            (triangle[0], triangle[2]),
+        ] {
+            if let Some(list) = adjacency.get_mut(a as usize) {
+                if !list.contains(&b) {
+                    list.push(b);
+                }
+            }
+        }
+    }
+    let mut known = observed.to_vec();
+    for _ in 0..passes.max(1) {
+        let mut next = mesh.colors.clone();
+        let mut next_known = known.clone();
+        let mut changed = false;
+        for vertex in 0..mesh.positions.len() {
+            if known[vertex] {
+                continue;
+            }
+            let mut sum = [0.0f32; 3];
+            let mut count = 0.0f32;
+            for &neighbor in &adjacency[vertex] {
+                let neighbor = neighbor as usize;
+                if known[neighbor] {
+                    for channel in 0..3 {
+                        sum[channel] += mesh.colors[neighbor][channel];
+                    }
+                    count += 1.0;
+                }
+            }
+            if count > 0.0 {
+                for channel in 0..3 {
+                    next[vertex][channel] = sum[channel] / count;
+                }
+                next_known[vertex] = true;
+                changed = true;
+            }
+        }
+        mesh.colors = next;
+        known = next_known;
+        if !changed {
+            break;
         }
     }
 }

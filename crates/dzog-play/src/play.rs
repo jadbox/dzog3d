@@ -10080,15 +10080,28 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             if scene.camera.position[2] + stream.offset[2] < stream.min_z {
                 stream.offset[2] += stream.step;
                 match stream.window.advance() {
-                    Ok(brick) => eprintln!(
-                        "stream leading slab: {} regions",
-                        brick.complex.len()
-                    ),
-                    Err(error) => eprintln!("stream advance: {error}"),
-                }
-                if std::env::var_os("RHEO_STREAM_NO_PACK").is_none() {
-                    let shifted = shift_pack(stream.pack.as_ref(), [0.0, 0.0, stream.step]);
-                    stream.pack = Arc::new(shifted);
+                    Ok(brick) => {
+                        eprintln!(
+                            "stream leading slab: {} regions ({} observed, {} inferred)",
+                            brick.complex.len(),
+                            brick.stats.observed_regions,
+                            brick.stats.inferred_regions,
+                        );
+                        if std::env::var_os("RHEO_STREAM_NO_PACK").is_none() {
+                            let mut next_pack = brick.complex.pack();
+                            next_pack.support_origin[0] += stream.offset[0];
+                            next_pack.support_origin[1] += stream.offset[1];
+                            next_pack.support_origin[2] += stream.offset[2];
+                            stream.pack = Arc::new(next_pack);
+                        }
+                    }
+                    Err(error) => {
+                        eprintln!("stream advance: {error}");
+                        if std::env::var_os("RHEO_STREAM_NO_PACK").is_none() {
+                            let shifted = shift_pack(stream.pack.as_ref(), [0.0, 0.0, stream.step]);
+                            stream.pack = Arc::new(shifted);
+                        }
+                    }
                 }
                 eprintln!(
                     "stream rebase at {{{:.2}, {:.2}, {:.2}}}: {} regions, offset z {:.2}",

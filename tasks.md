@@ -281,15 +281,27 @@ depth-covering mesh. Full design: `docs/brainstorming/2026-12-14-calibrated-cont
      contact-field atom/plane coherence and novel-pose render with holon
      fallback off; only if residual monocular shape warp remains after that,
      add photometric MVS depth refinement in Rust before fusion.
-  3. **[ ] Split observed surface fidelity from structural grammar (next concrete work).**
-     Do not force coarse `FormSpec` rectangles (median 0.13 m²) to carry the
-     exact observed start frame. Extract a smooth connected observed surface
-     directly from the contact field's SDF zero crossing with observed pages
-     for G1 start fidelity; keep `HolonComplex`/`FormSpec` as the coarse
-     contact/motor grammar for contact AO and G2/G3 infinite unfoldment.
-     Add `RHEO_NO_HOLON=1` pure-surface diagnostic gate (landed in `play.rs`).
-  4. **[ ] Re-run G1a pure-pose gate, free-look, and 10 m walk** on the one
-     support; then resume G1 appearance polish and G2/G3.
+  3. **[x] Split observed surface fidelity from structural grammar.**
+     Reverted the experimental `DMESH5` tri-planar tile-clipping detour (MAE
+     28.15; Rheo: cracks/floating shards). Kept confirmed fixes (`fxaa.wgsl`
+     `srgb_decode` on `display_identity`, `room.wgsl` video-radiance
+     class-factor guard, `contact_field` projective TSDF + `RHEO_NO_HOLON=1`).
+     Added 3D multi-view reprojection actor separation (`reprojected_actor_masks`
+     in `rheo-track`, 20/20 tests) post-`motor_chain` so static wall lights stay
+     unmasked (0 px) while the doorway enemy is excluded (4,128 px; start MAE
+     **1.81 world / 4.63 all**, +10 cm parallax **12.59 MAE**). Wired
+     `--unfold-scene` to preserve the observed leaf `evidence/mesh` while
+     unfolding the `HolonComplex` continuation (`max_breadth = 6`, 4,308
+     regions: 2,892 observed / 1,416 inferred) and fixed `StreamWindow::advance`
+     in `play.rs` to upload each newly unfolded `HolonPack`.
+  4. **[ ] Densify & shade inferred `HolonComplex` continuation + pass G1/G2/G3.**
+     Rheo review on `unfolded_probes_sheet.png` confirms start and +10 cm
+     parallax are clean/coherent, while `yaw -35deg` shows sparse dark holon
+     patches on the left (only 1,416 inferred regions + near-zero ambient on
+     inferred holon hits). Next: increase inferred `HolonComplex` breadth/wall
+     continuity and match its lighting/harmonic appearance to the observed
+     envelope, then pass $\pm 45^\circ$ free-look, 10 m walk, and $>200$ m
+     toroidal sliding window.
 
 **Recorded loser (2026-12-14):** scalar depth calibration + consensus
 projective contact field + rectangle `FormSpec` tiling still yields

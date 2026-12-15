@@ -184,7 +184,7 @@ fn real_main() -> Result<(), String> {
         // depth before the metric chain also keeps the held viewmodel out of
         // the translation baselines; the frames stay raw for the matcher and
         // are masked only after the evidence is certified.
-        let observer = observer_stage(&work)?;
+        let mut observer = observer_stage(&work)?;
         let chain = std::env::current_exe()
             .map_err(|e| e.to_string())?
             .parent()
@@ -216,6 +216,7 @@ fn real_main() -> Result<(), String> {
                  overlap, or take a contiguous span."
             ));
         }
+        reprojected_actor_stage(&work, &evidence_path, hfov as f32, observer.as_mut())?;
         apply_observer_frames(&work, observer.as_ref())?;
         eprintln!(
             "dzog-gen: native front-end ({:.1}s)",
@@ -529,75 +530,120 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
         t0.elapsed().as_secs_f64()
     );
 
-    // 2. Unfold HolonComplex + global FormSpec planes centred on the camera start
-    // (covers the full observed corridor + doorway + courtyard envelope).
+    // 2. Unfold HolonComplex centred on the observed bounds so the seed's
+    // repeat motors extend corridors, walls, floors, and apertures seamlessly
+    // beyond the observed envelope (`Inferred` provenance).
     let mut options = rheo_dzog::unfoldment::UnfoldOptions::default();
-    options.dims = [64, 64, 64];
+    options.dims = [128, 64, 128];
     options.cell = 0.25;
-    options.max_breadth = 0; // G1 observed scene: pin observed p-sets only
-    options.origin = Some([-8.0, -2.0, -8.0]);
+    options.max_breadth = std::env::var("DZOG_UNFOLD_BREADTH")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(6);
+    let cx = 0.5 * (seed.bounds.min[0] + seed.bounds.max[0]);
+    let cz = 0.5 * (seed.bounds.min[2] + seed.bounds.max[2]);
+    options.origin = Some([
+        cx - options.dims[0] as f32 * options.cell * 0.5,
+        seed.bounds.min[1] - 1.0,
+        cz - options.dims[2] as f32 * options.cell * 0.5,
+    ]);
+    options.floor = Some(seed.bounds.min[1]);
     let brick = rheo_dzog::unfoldment::unfold_brick(
         &seed,
         rheo_dzog::unfoldment::BrickKey::new(0, 0, 0),
         options,
     )?;
     eprintln!(
-        "dzog-gen unfold: {} regions, {} oriented FormSpec planes ({:.1}s)",
+        "dzog-gen unfold: {} regions ({} observed, {} inferred), {} FormSpec planes ({:.1}s)",
         brick.complex.len(),
+        brick.stats.observed_regions,
+        brick.stats.inferred_regions,
         brick.forms.len(),
         t0.elapsed().as_secs_f64()
     );
 
-    // 3. Emit ALL FormSpec planes as true oriented quads (DMESH4 `evidence/mesh`),
-    // never inflated axis-aligned AABB cubes, and bake observed video radiance
-    // onto vertices with `bake_world_pages`.
-    let views = dzog_seed::evidence::parse_obsv(&obs_bytes)?;
-    let mut depths = dzog_seed::evidence::parse_dnsv(&dns_bytes)?;
-    // DNSV ranges are in evidence units; scene.frame_scale maps them to world
-    // metres (the same similarity the camera poses use).
-    let frame_scale = scene
-        .get("frame_scale")
-        .and_then(|v| v.as_f64())
-        .map(|v| v as f32)
-        .filter(|v| v.is_finite() && *v > 0.0)
-        .unwrap_or(1.0);
-    dzog_seed::calibrate::scale_depth_views(&mut depths, frame_scale);
-    let calibration = dzog_seed::calibrate::calibrate_and_apply(&views, &mut depths);
-    eprintln!(
-        "dzog-gen unfold: depth calibration {} views, {} edges, scale {:.3}..{:.3}, residual {:.4} ({:.4} before)",
-        calibration.views,
-        calibration.edges_used,
-        calibration.scale_min,
-        calibration.scale_max,
-        calibration.median_abs_log_residual,
-        calibration.before_median_abs_log_ratio
-    );
-    let frame = rheo_dzog::frame::FrameVersor::identity();
-    // Drop degenerate sliver patches (< 12 cm half-extent) that cause grazing
-    // sky-edge strips while keeping all architectural planes intact.
-    let clean_forms: Vec<_> = brick
-        .forms
-        .iter()
-        .filter(|f| f.half_extent[0] >= 0.12 && f.half_extent[1] >= 0.12)
-        .cloned()
-        .collect();
-    let mut mesh = rheo_dzog::unfoldment::mesh_from_forms_with_bands(
-        &clean_forms,
-        &seed.materials,
-        &seed.appearance,
-    );
-    dzog_seed::page::bake_world_pages(&mut mesh, &views, &depths, &frame, 1.0, 1);
-    let dmesh4 = mesh.to_dmesh4();
-    eprintln!(
-        "dzog-gen unfold: oriented FormSpec DMESH4 {} verts, {} tris ({:.1} MB, {:.1}s)",
-        mesh.positions.len(),
-        mesh.indices.len(),
-        dmesh4.len() as f64 / 1.0e6,
-        t0.elapsed().as_secs_f64()
-    );
+    let use_forms = std::env::var_os("DZOG_UNFOLD_FORMS").is_some();
+    let replace_mesh = use_forms
+        || std::env::var_os("DZOG_REPLACE_MESH").is_some()
+        || rheo_bundle::read_section(&bundle_bytes, "evidence/mesh").is_err();
+    let replacement_dmesh: Option<(Vec<u8>, usize)> = if replace_mesh {
+        let views = dzog_seed::evidence::parse_obsv(&obs_bytes)?;
+        let mut depths = dzog_seed::evidence::parse_dnsv(&dns_bytes)?;
+        let frame_scale = scene
+            .get("frame_scale")
+            .and_then(|v| v.as_f64())
+            .map(|v| v as f32)
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(1.0);
+        dzog_seed::calibrate::scale_depth_views(&mut depths, frame_scale);
+        let calibration = dzog_seed::calibrate::calibrate_and_apply(&views, &mut depths);
+        eprintln!(
+            "dzog-gen unfold: depth calibration {} views, {} edges, scale {:.3}..{:.3}, residual {:.4} ({:.4} before)",
+            calibration.views,
+            calibration.edges_used,
+            calibration.scale_min,
+            calibration.scale_max,
+            calibration.median_abs_log_residual,
+            calibration.before_median_abs_log_ratio
+        );
+        let frame = rheo_dzog::frame::FrameVersor::identity();
+        let mesh = if use_forms {
+            let clean_forms: Vec<_> = brick
+                .forms
+                .iter()
+                .filter(|f| f.half_extent[0] >= 0.12 && f.half_extent[1] >= 0.12)
+                .cloned()
+                .collect();
+            let mut form_mesh = rheo_dzog::unfoldment::mesh_from_forms_with_bands(
+                &clean_forms,
+                &seed.materials,
+                &seed.appearance,
+            );
+            dzog_seed::page::bake_world_pages(&mut form_mesh, &views, &depths, &frame, 1.0, 1);
+            form_mesh
+        } else {
+            let cf_options = dzog_seed::contact_field::ContactFieldOptions {
+                voxel: 0.25 / 4.0,
+                min_depth: 0.3,
+                max_depth: 20.0,
+                truncate_voxels: 8.0,
+                accept_masked_depth: true,
+                ..dzog_seed::contact_field::ContactFieldOptions::default()
+            };
+            let surface_field =
+                dzog_seed::contact_field::ContactField::fuse(&views, &depths, &cf_options);
+            let mut smooth_mesh = surface_field.surface_mesh();
+            let observed_vertices = dzog_seed::page::bake_world_pages_mask(
+                &mut smooth_mesh,
+                &views,
+                &depths,
+                &frame,
+                1.0,
+                1,
+            );
+            dzog_seed::page::diffuse_unobserved_colors(&mut smooth_mesh, &observed_vertices, 48);
+            smooth_mesh
+        };
+        let dmesh = mesh.to_dmesh4();
+        let tris = mesh.indices.len();
+        eprintln!(
+            "dzog-gen unfold: replacement DMESH4 {} verts, {} tris ({:.1} MB, {:.1}s)",
+            mesh.positions.len(),
+            tris,
+            dmesh.len() as f64 / 1.0e6,
+            t0.elapsed().as_secs_f64()
+        );
+        Some((dmesh, tris))
+    } else {
+        eprintln!(
+            "dzog-gen unfold: preserving input observed leaf `evidence/mesh` + unfolding HolonComplex continuation"
+        );
+        None
+    };
 
     // Keep one tiny 1 cm anchor panel at room.min so FieldComplex initializes,
-    // letting 100% of camera rays intersect the oriented FormSpec DMESH4 planes.
+    // letting observed rays hit `evidence/mesh` and rays outside the observed
+    // envelope trace the unfolded `HolonComplex` (`Inferred` provenance).
     let lo = [
         seed.bounds.min[0] - 1.0,
         seed.bounds.min[1] - 1.0,
@@ -644,7 +690,8 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
         }
     }
 
-    // 4. Pack updated scene + oriented FormSpec DMESH4 + implicate seed + holon pack.
+    // 4. Pack updated scene + implicate seed + unfolded holon pack (and
+    // optional replacement DMESH4).
     let _ = texels;
     let tmp_dir = std::env::temp_dir().join(format!("dzog_unfold_{}", std::process::id()));
     std::fs::create_dir_all(&tmp_dir).map_err(|e| e.to_string())?;
@@ -654,18 +701,23 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
     let holon_path = tmp_dir.join("brick.holn");
     std::fs::write(&scene_path, serde_json::to_vec(&scene).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
-    std::fs::write(&mesh_path, &dmesh4).map_err(|e| e.to_string())?;
+    if let Some((ref dmesh, _)) = replacement_dmesh {
+        std::fs::write(&mesh_path, dmesh).map_err(|e| e.to_string())?;
+    }
     std::fs::write(&seed_path, seed.encode()?).map_err(|e| e.to_string())?;
     std::fs::write(&holon_path, brick.complex.pack().to_bytes()).map_err(|e| e.to_string())?;
 
     std::fs::copy(input, output).map_err(|e| format!("copy {}: {e}", output.display()))?;
     let repo = repo_root()?;
-    for (path, name) in [
+    let mut sections: Vec<(&PathBuf, &str)> = vec![
         (&scene_path, "scene"),
-        (&mesh_path, "evidence/mesh"),
         (&seed_path, "implicate"),
         (&holon_path, "holon"),
-    ] {
+    ];
+    if replacement_dmesh.is_some() {
+        sections.push((&mesh_path, "evidence/mesh"));
+    }
+    for (path, name) in sections {
         run_logged(
             "python3",
             &[
@@ -680,10 +732,10 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
     }
     let _ = std::fs::remove_dir_all(&tmp_dir);
     println!(
-        "dzog-gen unfold: wrote {} ({} oriented FormSpec planes -> {} tris, {:.1}s)",
+        "dzog-gen unfold: wrote {} ({} regions, {} FormSpec planes, {:.1}s)",
         output.display(),
+        brick.complex.len(),
         brick.forms.len(),
-        mesh.indices.len(),
         t0.elapsed().as_secs_f64()
     );
     Ok(())
@@ -775,22 +827,7 @@ fn observer_stage(
         }
     }
     if actor_pixels > 0 {
-        eprintln!("dzog-gen: actor masks excluded {actor_pixels} frame-pixels");
-    } else if std::env::var_os("DZOG_NO_ACTOR_MASK").is_none() {
-        if let Some(actors) = rheo_track::actor_residual::temporal_actor_masks(&images, &masks.frames) {
-            let mut auto_pixels = 0usize;
-            for (mask, actor) in masks.frames.iter_mut().zip(&actors.frames) {
-                for (pixel, &actor_mask) in mask.iter_mut().zip(actor) {
-                    if actor_mask && !*pixel {
-                        auto_pixels += 1;
-                        *pixel = true;
-                    }
-                }
-            }
-            if auto_pixels > 0 {
-                eprintln!("dzog-gen: automatic temporal-residual actor mask excluded {auto_pixels} frame-pixels");
-            }
-        }
+        eprintln!("dzog-gen: staged actor masks excluded {actor_pixels} frame-pixels");
     }
     let out = work.join("observer_masks");
     std::fs::create_dir_all(&out).map_err(|error| error.to_string())?;
@@ -825,6 +862,113 @@ fn observer_stage(
         masks.coverage() * 100.0
     );
     Ok(Some(masks))
+}
+
+/// 3D multi-view reprojection actor separation: runs after `motor_chain`
+/// certifies camera poses so static 3D walls/doorways/lights reproject with
+/// zero parallax error while moving actors stand out cleanly.
+fn reprojected_actor_stage(
+    work: &Path,
+    evidence_path: &Path,
+    hfov_deg: f32,
+    masks: Option<&mut rheo_track::observer::ObserverMasks>,
+) -> Result<(), String> {
+    if std::env::var_os("DZOG_NO_ACTOR_MASK").is_some() || work.join("actor_masks").exists() {
+        return Ok(());
+    }
+    let Some(masks) = masks else {
+        return Ok(());
+    };
+    let text = std::fs::read_to_string(evidence_path)
+        .map_err(|e| format!("{}: {e}", evidence_path.display()))?;
+    let evidence = Evidence::from_json(&text)
+        .map_err(|e| format!("{}: {e}", evidence_path.display()))?;
+    let frames = list_frames(&work.join("frames"))?;
+    if frames.len() != masks.frames.len() || frames.len() < 6 {
+        return Ok(());
+    }
+    let mut images = Vec::with_capacity(frames.len());
+    let mut fields = Vec::with_capacity(frames.len());
+    let mut poses = Vec::with_capacity(frames.len());
+    for path in &frames {
+        images.push(
+            image::open(path)
+                .map_err(|e| format!("{}: {e}", path.display()))?
+                .to_rgb8(),
+        );
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("");
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+        let depth_path = work.join("dp2_depth").join(format!("{stem}.npy"));
+        fields.push(if depth_path.exists() {
+            Some(
+                rheo_track::observer::read_depth_npy(&depth_path)
+                    .map_err(|e| format!("{}: {e}", depth_path.display()))?,
+            )
+        } else {
+            None
+        });
+        let pose = evidence
+            .cameras
+            .iter()
+            .find(|c| c.name == name)
+            .map(|c| (c.center, c.rotation()));
+        poses.push(pose);
+    }
+    let Some(actors) = rheo_track::actor_residual::reprojected_actor_masks(
+        &images,
+        &fields,
+        &poses,
+        hfov_deg,
+        &masks.frames,
+    ) else {
+        return Ok(());
+    };
+    let mut auto_pixels = 0usize;
+    let out = work.join("observer_masks");
+    for ((path, mask), actor) in frames.iter().zip(masks.frames.iter_mut()).zip(&actors.frames) {
+        let mut frame_added = 0usize;
+        for (pixel, &actor_mask) in mask.iter_mut().zip(actor) {
+            if actor_mask && !*pixel {
+                auto_pixels += 1;
+                frame_added += 1;
+                *pixel = true;
+            }
+        }
+        if frame_added > 0 {
+            let name = path
+                .file_name()
+                .ok_or("reprojected actor stage: frame has no name")?
+                .to_string_lossy()
+                .to_string();
+            rheo_track::observer::write_mask_png(
+                &out.join(format!("{name}.png")),
+                mask,
+                masks.width,
+                masks.height,
+            )?;
+            let stem = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .ok_or("reprojected actor stage: frame has no stem")?;
+            let depth_path = work.join("dp2_depth").join(format!("{stem}.npy"));
+            if depth_path.exists() {
+                rheo_track::observer::zero_masked_depth(
+                    &depth_path,
+                    mask,
+                    masks.width,
+                    masks.height,
+                )?;
+            }
+        }
+    }
+    eprintln!("dzog-gen: 3D reprojection actor mask excluded {auto_pixels} frame-pixels");
+    Ok(())
 }
 
 fn apply_observer_frames(
