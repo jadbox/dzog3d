@@ -659,7 +659,26 @@ code.
 preserves the observed leaf (`evidence/mesh`) as the observed carrier at the
 first certified view and unfolds a **coplanar architectural continuation** of
 the same `HolonComplex` (`unfold_planar_continuation`, 0.125 m cells,
-160x96x160 support). The continuation frame is derived from the seed alone:
+160x96x160 support). The cell complex is the support/AO/GI projection only:
+its cell-clipped planes are no longer the visible boundary. `dzog-play`
+derives **exact continuous architecture triangles**
+(`planar_architecture_triangles`, roles: corridor wall, ceiling, floor,
+facade panel, stone, beam, portal frame, lamp) from the same seed-derived
+frame over a wide halo (12 bays beyond the support window). Walls with
+trapezoidal portals, frames, cross luminaires, slatted panels, stone piers,
+beams and floor/ceiling strips are emitted as exact planar convex quads
+triangulated into hardware-rasterized triangles with straight edges at any
+resolution. They form the inferred tail of the observed triangle carrier
+(role handle encoded in `normal.w = -(4100+role)`, inferred page marker,
+two-sided winding); the visibility pass draws only the observed leaf when
+`gi.w = 0` and only the architecture tail when `gi.w = 1`. The direct Holon
+DDA is disabled while the exact carrier is active (`HolonParams.arch.x`), so
+it remains the support/AO/GI authority without stair-stepping the image. The
+same `q2_role_radiance` material law shades both projections from the seed
+material essence; fine texture bands are distance-band-limited to avoid
+crawling. Architecture triangles are regenerated on every stream slide from
+the certified progression frame, and the observed->inferred handoff is the
+two-frame cross-fade. The continuation frame is derived from the seed alone:
 the certified start camera forward gives the progression axis; floor/ceiling
 atom modes give the vertical bounds; horizontal motor lengths give the repeat
 bay pitch; the seed's material palette gives floor, dark corridor, warm stone,

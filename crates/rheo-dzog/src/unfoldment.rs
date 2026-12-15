@@ -1770,6 +1770,582 @@ fn complete_floor(
     Ok(())
 }
 
+/// One exact triangle of the continuous contact-matrix architecture: a
+/// lawful explicate projection of the unfolded Holon relations. Straight
+/// edges and apertures stay exact (no cell stair-stepping).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ArchTriangle {
+    pub positions: [[f32; 3]; 3],
+    pub normal: [f32; 3],
+    pub color: [f32; 3],
+    pub emission: f32,
+    pub role: u32,
+}
+
+/// Build the exact continuous architecture for one sliding window from the
+/// same seed-derived frame as `unfold_planar_continuation` (#[inline] roles:
+/// 1 corridor floor, 2 corridor wall, 3 ceiling, 4 facade panel, 5 stone,
+/// 6 beam, 7 portal frame, 8 lamp, 9 courtyard floor). The Holon cell complex
+/// remains the support/AO/GI projection; this is the continuous boundary
+/// projection rendered as hardware-rasterized triangles.
+pub fn planar_architecture_triangles(
+    seed: &ImplicateSeed,
+    options: UnfoldOptions,
+) -> Vec<ArchTriangle> {
+    if seed.atoms.is_empty() {
+        return Vec::new();
+    }
+    let cell = options.cell;
+    let dims = options.dims;
+    let origin = options.origin.unwrap_or([
+        seed.bounds.min[0],
+        seed.bounds.min[1],
+        seed.bounds.min[2],
+    ]);
+    let high = [
+        origin[0] + dims[0] as f32 * cell,
+        origin[1] + dims[1] as f32 * cell,
+        origin[2] + dims[2] as f32 * cell,
+    ];
+    let mut mean_x = 0.0f64;
+    let mut mean_z = 0.0f64;
+    for atom in &seed.atoms {
+        mean_x += atom.position[0] as f64;
+        mean_z += atom.position[2] as f64;
+    }
+    mean_x /= seed.atoms.len() as f64;
+    mean_z /= seed.atoms.len() as f64;
+    let mean_len = mean_x.hypot(mean_z);
+    let supplied = options.progression_axis.and_then(|axis| {
+        let len = axis[0].hypot(axis[2]);
+        (len > 1.0e-4).then_some([axis[0] / len, 0.0, axis[2] / len])
+    });
+    let axis_v = supplied.unwrap_or_else(|| {
+        if mean_len > 0.5 {
+            [(mean_x / mean_len) as f32, 0.0, (mean_z / mean_len) as f32]
+        } else {
+            let (mut cxx, mut cxz, mut czz) = (0.0f64, 0.0f64, 0.0f64);
+            for atom in &seed.atoms {
+                let dx = atom.position[0] as f64 - mean_x;
+                let dz = atom.position[2] as f64 - mean_z;
+                cxx += dx * dx;
+                cxz += dx * dz;
+                czz += dz * dz;
+            }
+            let theta = 0.5 * (2.0 * cxz).atan2(cxx - czz);
+            [theta.cos() as f32, 0.0, theta.sin() as f32]
+        }
+    });
+    let axis_u = [axis_v[2], 0.0, -axis_v[0]];
+    let start_xz = options.progression_origin.unwrap_or([0.0, 0.0]);
+    let u_center = start_xz[0] * axis_u[0] + start_xz[1] * axis_u[2];
+    let v_anchor = start_xz[0] * axis_v[0] + start_xz[1] * axis_v[2];
+
+    let mut floor_ys = Vec::new();
+    let mut ceil_ys = Vec::new();
+    let mut floor_mats: BTreeMap<u16, usize> = BTreeMap::new();
+    let mut wall_mats: BTreeMap<u16, usize> = BTreeMap::new();
+    let mut ceil_mats: BTreeMap<u16, usize> = BTreeMap::new();
+    for atom in &seed.atoms {
+        let n = atom.plane.normal;
+        if n[1] > 0.65 {
+            floor_ys.push(atom.position[1]);
+            *floor_mats.entry(atom.material).or_insert(0) += 1;
+        } else if n[1] < -0.65 {
+            ceil_ys.push(atom.position[1]);
+            *ceil_mats.entry(atom.material).or_insert(0) += 1;
+        } else if n[1].abs() < 0.35 {
+            *wall_mats.entry(atom.material).or_insert(0) += 1;
+        }
+    }
+    let modal_mat = |map: &BTreeMap<u16, usize>, min_luma: f32, fallback: u16| -> u16 {
+        map.iter()
+            .filter(|(m, _)| {
+                seed.materials.get(**m as usize).is_some_and(|mat| {
+                    let lum = 0.2126 * mat.albedo[0] + 0.7152 * mat.albedo[1] + 0.0722 * mat.albedo[2];
+                    lum >= min_luma
+                })
+            })
+            .max_by_key(|(_, c)| **c)
+            .map(|(m, _)| *m)
+            .or_else(|| map.iter().max_by_key(|(_, c)| **c).map(|(m, _)| *m))
+            .unwrap_or(fallback)
+    };
+    let default_mat = seed.atoms[0].material;
+    let mat_floor = modal_mat(&floor_mats, 0.20, default_mat);
+    let mat_wall_dark = modal_mat(&wall_mats, 0.0, default_mat);
+    let mat_ceil = modal_mat(&ceil_mats, 0.12, mat_wall_dark);
+    let luma_of = |m: u16| -> f32 {
+        seed.materials
+            .get(m as usize)
+            .map(|x| 0.2126 * x.albedo[0] + 0.7152 * x.albedo[1] + 0.0722 * x.albedo[2])
+            .unwrap_or(0.0)
+    };
+    let atom_count = |index: usize| -> usize {
+        seed.atoms.iter().filter(|a| a.material as usize == index).count()
+    };
+    let mat_wall_light = seed
+        .materials
+        .iter()
+        .enumerate()
+        .filter(|(i, m)| {
+            let l = luma_of(*i as u16);
+            atom_count(*i) >= 4 && l >= 0.22 && l <= 0.45 && m.albedo[0] > m.albedo[2] * 1.5
+        })
+        .max_by_key(|(i, _)| atom_count(*i))
+        .map(|(i, _)| i as u16)
+        .unwrap_or(mat_wall_dark);
+    let mat_facade = seed
+        .materials
+        .iter()
+        .enumerate()
+        .filter(|(i, m)| {
+            *i != mat_floor as usize
+                && atom_count(*i) >= 4
+                && luma_of(*i as u16) >= 0.42
+                && m.albedo[0] > m.albedo[2] * 1.5
+        })
+        .max_by_key(|(i, _)| atom_count(*i))
+        .map(|(i, _)| i as u16)
+        .unwrap_or(mat_wall_light);
+    let mat_stone = seed
+        .materials
+        .iter()
+        .enumerate()
+        .filter(|(i, m)| {
+            let l = luma_of(*i as u16);
+            *i != mat_floor as usize
+                && *i != mat_facade as usize
+                && atom_count(*i) >= 4
+                && (0.25..=0.55).contains(&l)
+                && (m.albedo.iter().copied().fold(f32::MIN, f32::max)
+                    - m.albedo.iter().copied().fold(f32::MAX, f32::min))
+                    < 0.25
+                && m.albedo[0] > m.albedo[2] * 0.85
+        })
+        .max_by_key(|(i, _)| atom_count(*i))
+        .map(|(i, _)| i as u16)
+        .unwrap_or(mat_wall_light);
+    let mat_beam = seed
+        .materials
+        .iter()
+        .enumerate()
+        .filter(|(i, m)| {
+            let l = luma_of(*i as u16);
+            *i != mat_floor as usize
+                && *i != mat_facade as usize
+                && *i != mat_stone as usize
+                && atom_count(*i) >= 4
+                && (0.22..=0.45).contains(&l)
+                && m.albedo[0] > m.albedo[2] * 1.4
+        })
+        .max_by_key(|(i, _)| atom_count(*i))
+        .map(|(i, _)| i as u16)
+        .unwrap_or(mat_wall_dark);
+    let mat_accent = seed
+        .materials
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| {
+            m.albedo[0] > 0.45 && m.albedo[0] > m.albedo[1] * 1.25 && m.albedo[0] > m.albedo[2] * 1.6
+        })
+        .max_by(|(_, a), (_, b)| (a.albedo[0] - a.albedo[2]).total_cmp(&(b.albedo[0] - b.albedo[2])))
+        .map(|(i, _)| i as u16)
+        .unwrap_or(default_mat);
+    let has_ceiling = !ceil_ys.is_empty();
+    let y_floor = options.floor.unwrap_or_else(|| {
+        if floor_ys.is_empty() {
+            seed.bounds.min[1]
+        } else {
+            floor_ys[(floor_ys.len() as f32 * 0.25) as usize]
+        }
+    });
+    let y_ceil_raw = if ceil_ys.is_empty() {
+        y_floor + 3.0
+    } else {
+        ceil_ys[(ceil_ys.len() as f32 * 0.85).min((ceil_ys.len() - 1) as f32) as usize]
+    };
+    let y_ceil = if has_ceiling {
+        y_floor + (y_ceil_raw - y_floor).clamp(1.8, 8.0)
+    } else {
+        y_floor + 3.0
+    };
+    let mut u_vals: Vec<f32> = seed
+        .atoms
+        .iter()
+        .map(|a| a.position[0] * axis_u[0] + a.position[2] * axis_u[2])
+        .collect();
+    u_vals.sort_by(f32::total_cmp);
+    let u_lo = u_vals[(u_vals.len() as f32 * 0.10) as usize];
+    let u_hi = u_vals[(u_vals.len() as f32 * 0.90).min((u_vals.len() - 1) as f32) as usize];
+    let half_w = (0.5 * (u_hi - u_lo)).clamp(1.0, 6.0);
+    let mut motor_lens: Vec<f32> = seed
+        .motors
+        .iter()
+        .map(|m| m.translation[0].hypot(m.translation[2]))
+        .filter(|&len| len >= 1.0 && len <= 20.0)
+        .collect();
+    motor_lens.sort_by(f32::total_cmp);
+    let pitch = if motor_lens.is_empty() {
+        (half_w * 2.0).clamp(3.0, 12.0)
+    } else {
+        (motor_lens[motor_lens.len() / 2] * 2.0).clamp(3.0, 12.0)
+    };
+    let u_pitch = (half_w * 2.0).max(3.0);
+    let bay_u0 = u_center - half_w;
+    let door_half_u = (u_pitch * 0.24).clamp(0.75, 1.35);
+    let door_h = ((y_ceil - y_floor) * 0.80).clamp(1.9, 2.55);
+    let y_facade_top = y_floor + ((y_ceil - y_floor) * 1.18).clamp(2.8, 6.0);
+    let is_corridor_bay = |bay: i32| -> bool { bay.rem_euclid(2) == 0 };
+    let door_half_at = |y: f32| -> f32 {
+        let t = ((y - y_floor) / door_h.max(0.1)).clamp(0.0, 1.0);
+        door_half_u * (1.18 - 0.42 * t)
+    };
+    let corners = [
+        [origin[0], origin[2]],
+        [high[0], origin[2]],
+        [origin[0], high[2]],
+        [high[0], high[2]],
+    ];
+    let (mut u_min, mut u_max) = (f32::INFINITY, f32::NEG_INFINITY);
+    let (mut v_min, mut v_max) = (f32::INFINITY, f32::NEG_INFINITY);
+    for c in corners {
+        let u = c[0] * axis_u[0] + c[1] * axis_u[2];
+        let v = c[0] * axis_v[0] + c[1] * axis_v[2];
+        u_min = u_min.min(u);
+        u_max = u_max.max(u);
+        v_min = v_min.min(v);
+        v_max = v_max.max(v);
+    }
+    // Generate a wide halo (12 bays ~ 50-60 m) beyond the support window so
+    // doorway sightlines never reach the generated edge and a sliding-window
+    // rebase cannot reveal an edge/pop within the ray budget.
+    let halo_bays = 12;
+    let ku_lo = ((u_min - bay_u0) / u_pitch).floor() as i32 - halo_bays;
+    let ku_hi = ((u_max - bay_u0) / u_pitch).ceil() as i32 + halo_bays;
+    let kv_lo = ((v_min - v_anchor) / pitch).floor() as i32 - halo_bays;
+    let kv_hi = ((v_max - v_anchor) / pitch).ceil() as i32 + halo_bays;
+    let v_wall = |k: i32| -> f32 { v_anchor + k as f32 * pitch };
+    let u_wall = |k: i32| -> f32 { bay_u0 + k as f32 * u_pitch };
+    let wp = |u: f32, v: f32, y: f32| -> [f32; 3] {
+        [
+            axis_u[0] * u + axis_v[0] * v,
+            y,
+            axis_u[2] * u + axis_v[2] * v,
+        ]
+    };
+    let n_u = [axis_u[0], 0.0, axis_u[2]];
+    let n_v = [axis_v[0], 0.0, axis_v[2]];
+    let n_up = [0.0, 1.0, 0.0];
+    let n_down = [0.0, -1.0, 0.0];
+    let mut out: Vec<ArchTriangle> = Vec::new();
+    let mut add_quad = |mut c: [[f32; 3]; 4],
+                        normal: [f32; 3],
+                        role: u32,
+                        material: u16,
+                        emission: f32| {
+        let e1 = [c[1][0] - c[0][0], c[1][1] - c[0][1], c[1][2] - c[0][2]];
+        let e2 = [c[2][0] - c[0][0], c[2][1] - c[0][1], c[2][2] - c[0][2]];
+        let cross = [
+            e1[1] * e2[2] - e1[2] * e2[1],
+            e1[2] * e2[0] - e1[0] * e2[2],
+            e1[0] * e2[1] - e1[1] * e2[0],
+        ];
+        if cross[0] * normal[0] + cross[1] * normal[1] + cross[2] * normal[2] < 0.0 {
+            c = [c[0], c[3], c[2], c[1]];
+        }
+        let center = [
+            (c[0][0] + c[1][0] + c[2][0] + c[3][0]) * 0.25,
+            (c[0][1] + c[1][1] + c[2][1] + c[3][1]) * 0.25,
+            (c[0][2] + c[1][2] + c[2][2] + c[3][2]) * 0.25,
+        ];
+        let color = if role == 8 {
+            [1.0, 0.46, 0.09]
+        } else {
+            let mut rgb = eval_appearance(&seed.materials, &seed.appearance, material, center);
+            let base = seed
+                .materials
+                .get(material as usize)
+                .map(|m| m.albedo)
+                .unwrap_or([0.5; 3]);
+            for ch in 0..3 {
+                rgb[ch] = (base[ch] + 0.7 * (rgb[ch] - base[ch])).clamp(0.02, 1.0);
+            }
+            let gain: f32 = match role {
+                1 => 0.78,
+                9 => 1.04,
+                _ => 1.0,
+            };
+            if (gain - 1.0).abs() > 1.0e-4 {
+                for ch in 0..3 {
+                    rgb[ch] = (rgb[ch] * gain).clamp(0.02, 1.0);
+                }
+            }
+            rgb
+        };
+        let area = |a: [f32; 3], b: [f32; 3], c0: [f32; 3]| -> f32 {
+            let x = b[0] - a[0];
+            let y = b[1] - a[1];
+            let z = b[2] - a[2];
+            let u = c0[0] - a[0];
+            let v = c0[1] - a[1];
+            let w = c0[2] - a[2];
+            let cx = y * w - z * v;
+            let cy = z * u - x * w;
+            let cz = x * v - y * u;
+            0.5 * (cx * cx + cy * cy + cz * cz).sqrt()
+        };
+        if area(c[0], c[1], c[2]) > 1.0e-8 {
+            out.push(ArchTriangle {
+                positions: [c[0], c[1], c[2]],
+                normal,
+                color,
+                emission,
+                role,
+            });
+        }
+        if area(c[0], c[2], c[3]) > 1.0e-8 {
+            out.push(ArchTriangle {
+                positions: [c[0], c[2], c[3]],
+                normal,
+                color,
+                emission,
+                role,
+            });
+        }
+    };
+
+    // Floor and corridor ceilings: exact strips in the progression frame.
+    let u0 = u_wall(ku_lo);
+    let u1 = u_wall(ku_hi + 1);
+    for kv in kv_lo..=kv_hi {
+        let v0 = v_wall(kv);
+        let v1 = v_wall(kv + 1);
+        let corridor = is_corridor_bay(kv);
+        add_quad(
+            [
+                wp(u0, v0, y_floor),
+                wp(u1, v0, y_floor),
+                wp(u1, v1, y_floor),
+                wp(u0, v1, y_floor),
+            ],
+            n_up,
+            if corridor { 1 } else { 9 },
+            mat_floor,
+            0.0,
+        );
+        if has_ceiling && corridor {
+            add_quad(
+                [
+                    wp(u0, v0, y_ceil),
+                    wp(u1, v0, y_ceil),
+                    wp(u1, v1, y_ceil),
+                    wp(u0, v1, y_ceil),
+                ],
+                n_down,
+                3,
+                mat_ceil,
+                0.0,
+            );
+        }
+    }
+
+    // Side U-walls.
+    let side_half = door_half_u * 0.85;
+    for ku in ku_lo..=ku_hi {
+        let u = u_wall(ku);
+        for kv in kv_lo..=kv_hi {
+            let v0 = v_wall(kv);
+            let v1 = v_wall(kv + 1);
+            let vm = 0.5 * (v0 + v1);
+            if is_corridor_bay(kv) {
+                let (a, b) = (vm - side_half, vm + side_half);
+                add_quad(
+                    [wp(u, v0, y_floor), wp(u, a, y_floor), wp(u, a, y_ceil), wp(u, v0, y_ceil)],
+                    n_u, 2, mat_wall_dark, 0.0,
+                );
+                add_quad(
+                    [wp(u, b, y_floor), wp(u, v1, y_floor), wp(u, v1, y_ceil), wp(u, b, y_ceil)],
+                    n_u, 2, mat_wall_dark, 0.0,
+                );
+                add_quad(
+                    [wp(u, a, y_floor + door_h), wp(u, b, y_floor + door_h), wp(u, b, y_ceil), wp(u, a, y_ceil)],
+                    n_u, 2, mat_wall_dark, 0.0,
+                );
+            } else {
+                let (a, b) = (vm - side_half, vm + side_half);
+                let yp = y_floor + 0.78;
+                let ycap = y_floor + 0.86;
+                for (lo, hi) in [(v0, a), (b, v1)] {
+                    add_quad(
+                        [wp(u, lo, y_floor), wp(u, hi, y_floor), wp(u, hi, yp), wp(u, lo, yp)],
+                        n_u, 5, mat_stone, 0.0,
+                    );
+                    add_quad(
+                        [wp(u, lo, yp), wp(u, hi, yp), wp(u, hi, ycap), wp(u, lo, ycap)],
+                        n_u, 6, mat_beam, 0.0,
+                    );
+                }
+            }
+        }
+    }
+
+    // Front V-walls: corridor portal face with trapezoid aperture and cross
+    // lamps; courtyard near-stone or far slatted facade face.
+    let fw_frame = 0.16;
+    let facade_door_h = ((y_ceil - y_floor) * 0.72).clamp(1.9, 2.3);
+    let facade_door_half = door_half_u * 0.74;
+    let beam_top = y_facade_top - 0.20;
+    let base_y = y_floor + 1.15;
+    let panel_half = half_w * 0.23;
+    let panel_off = half_w * 0.60;
+    let lamp_center = (door_half_u * 1.18 + 0.44).min((half_w - 0.30).max(0.8));
+    for kv in kv_lo..=(kv_hi + 1) {
+        let vw = v_wall(kv);
+        let corridor_is_pos = is_corridor_bay(kv);
+        let corridor_v = if corridor_is_pos { vw + 0.25 } else { vw - 0.25 };
+        let court_v = if corridor_is_pos { vw - 0.25 } else { vw + 0.25 };
+        let corr_dir = if corridor_is_pos { 1.0 } else { -1.0 };
+        let court_dir = -corr_dir;
+        for ku in ku_lo..=ku_hi {
+            let uc = bay_u0 + (ku as f32 + 0.5) * u_pitch;
+            let ul = uc - 0.5 * u_pitch;
+            let ur = uc + 0.5 * u_pitch;
+            let w_bot = door_half_u * 1.18;
+            let w_top = door_half_u * 0.76;
+            let yd = y_floor + door_h;
+            // corridor portal wall
+            add_quad(
+                [wp(ul, corridor_v, y_floor), wp(uc - w_bot, corridor_v, y_floor),
+                 wp(uc - w_top, corridor_v, yd), wp(ul, corridor_v, yd)],
+                n_v, 2, mat_wall_dark, 0.0,
+            );
+            add_quad(
+                [wp(uc + w_bot, corridor_v, y_floor), wp(ur, corridor_v, y_floor),
+                 wp(ur, corridor_v, yd), wp(uc + w_top, corridor_v, yd)],
+                n_v, 2, mat_wall_dark, 0.0,
+            );
+            add_quad(
+                [wp(ul, corridor_v, yd), wp(ur, corridor_v, yd),
+                 wp(ur, corridor_v, y_ceil), wp(ul, corridor_v, y_ceil)],
+                n_v, 2, mat_wall_dark, 0.0,
+            );
+            let vf = corridor_v + corr_dir * 0.012;
+            add_quad(
+                [wp(uc - w_bot, vf, y_floor), wp(uc - w_top, vf, yd),
+                 wp(uc - w_top - fw_frame, vf, yd), wp(uc - w_bot - fw_frame, vf, y_floor)],
+                n_v, 7, mat_wall_dark, 0.0,
+            );
+            add_quad(
+                [wp(uc + w_bot, vf, y_floor), wp(uc + w_top, vf, yd),
+                 wp(uc + w_top + fw_frame, vf, yd), wp(uc + w_bot + fw_frame, vf, y_floor)],
+                n_v, 7, mat_wall_dark, 0.0,
+            );
+            add_quad(
+                [wp(uc - w_top - fw_frame, vf, yd), wp(uc + w_top + fw_frame, vf, yd),
+                 wp(uc + w_top + fw_frame, vf, yd + fw_frame), wp(uc - w_top - fw_frame, vf, yd + fw_frame)],
+                n_v, 7, mat_wall_dark, 0.0,
+            );
+            let vlamp = corridor_v + corr_dir * 0.02;
+            let ly = y_floor + 0.48;
+            for sgn in [-1.0f32, 1.0] {
+                let lu = uc + sgn * lamp_center;
+                add_quad(
+                    [wp(lu - 0.25, vlamp, ly - 0.25), wp(lu + 0.25, vlamp, ly - 0.25),
+                     wp(lu + 0.25, vlamp, ly + 0.25), wp(lu - 0.25, vlamp, ly + 0.25)],
+                    n_v, 7, mat_wall_dark, 0.0,
+                );
+                let vc = corridor_v + corr_dir * 0.024;
+                add_quad(
+                    [wp(lu - 0.07, vc, ly - 0.21), wp(lu + 0.07, vc, ly - 0.21),
+                     wp(lu + 0.07, vc, ly + 0.21), wp(lu - 0.07, vc, ly + 0.21)],
+                    n_v, 8, mat_accent, 0.65,
+                );
+                add_quad(
+                    [wp(lu - 0.21, vc, ly - 0.07), wp(lu + 0.21, vc, ly - 0.07),
+                     wp(lu + 0.21, vc, ly + 0.07), wp(lu - 0.21, vc, ly + 0.07)],
+                    n_v, 8, mat_accent, 0.65,
+                );
+            }
+            if corridor_is_pos {
+                // far courtyard facade (negative side of this boundary)
+                add_quad(
+                    [wp(ul, court_v, y_floor), wp(uc - facade_door_half, court_v, y_floor),
+                     wp(uc - facade_door_half, court_v, beam_top), wp(ul, court_v, beam_top)],
+                    n_v, 5, mat_stone, 0.0,
+                );
+                add_quad(
+                    [wp(uc + facade_door_half, court_v, y_floor), wp(ur, court_v, y_floor),
+                     wp(ur, court_v, beam_top), wp(uc + facade_door_half, court_v, beam_top)],
+                    n_v, 5, mat_stone, 0.0,
+                );
+                add_quad(
+                    [wp(uc - facade_door_half, court_v, y_floor + facade_door_h),
+                     wp(uc + facade_door_half, court_v, y_floor + facade_door_h),
+                     wp(uc + facade_door_half, court_v, beam_top),
+                     wp(uc - facade_door_half, court_v, beam_top)],
+                    n_v, 5, mat_stone, 0.0,
+                );
+                let vbeam = court_v + court_dir * 0.012;
+                add_quad(
+                    [wp(ul, vbeam, beam_top), wp(ur, vbeam, beam_top),
+                     wp(ur, vbeam, y_facade_top), wp(ul, vbeam, y_facade_top)],
+                    n_v, 6, mat_beam, 0.0,
+                );
+                let vp = court_v + court_dir * 0.016;
+                let panel_top = beam_top;
+                for (center, is_center) in [(-panel_off, false), (0.0, true), (panel_off, false)] {
+                    let pc = uc + center;
+                    let p0 = if is_center {
+                        base_y.max(y_floor + facade_door_h + 0.08)
+                    } else {
+                        base_y
+                    };
+                    if panel_top > p0 + 1.0e-3 {
+                        add_quad(
+                            [wp(pc - panel_half, vp, p0), wp(pc + panel_half, vp, p0),
+                             wp(pc + panel_half, vp, panel_top), wp(pc - panel_half, vp, panel_top)],
+                            n_v, 4, mat_facade, 0.0,
+                        );
+                    }
+                }
+                let vled = court_v + court_dir * 0.014;
+                for (lo, hi) in [(ul, uc - facade_door_half), (uc + facade_door_half, ur)] {
+                    add_quad(
+                        [wp(lo, vled, base_y - 0.05), wp(hi, vled, base_y - 0.05),
+                         wp(hi, vled, base_y + 0.05), wp(lo, vled, base_y + 0.05)],
+                        n_v, 6, mat_beam, 0.0,
+                    );
+                }
+            } else {
+                // near dressed-stone face on the positive side of the boundary
+                add_quad(
+                    [wp(ul, court_v, y_floor), wp(uc - w_bot, court_v, y_floor),
+                     wp(uc - w_top, court_v, yd), wp(ul, court_v, yd)],
+                    n_v, 5, mat_stone, 0.0,
+                );
+                add_quad(
+                    [wp(uc + w_bot, court_v, y_floor), wp(ur, court_v, y_floor),
+                     wp(ur, court_v, yd), wp(uc + w_top, court_v, yd)],
+                    n_v, 5, mat_stone, 0.0,
+                );
+                add_quad(
+                    [wp(ul, court_v, yd), wp(ur, court_v, yd),
+                     wp(ur, court_v, y_facade_top), wp(ul, court_v, y_facade_top)],
+                    n_v, 5, mat_stone, 0.0,
+                );
+                let vcap = court_v + court_dir * 0.012;
+                add_quad(
+                    [wp(ul, vcap, y_facade_top - 0.20), wp(ur, vcap, y_facade_top - 0.20),
+                     wp(ur, vcap, y_facade_top), wp(ul, vcap, y_facade_top)],
+                    n_v, 6, mat_beam, 0.0,
+                );
+            }
+        }
+    }
+    out
+}
+
 /// Periodic contact-matrix tiling: repeat the observed seed's own Holon
 /// planes/materials (the captured corridor/doorway/courtyard module) along the
 /// progression axis by the seed's median horizontal motor pitch. Every copy is

@@ -4718,6 +4718,9 @@ pub struct RoomRenderer {
     observed_nodes: wgpu::Buffer,
     observed_lightmaps: wgpu::Texture,
     observed_triangles: usize,
+    observed_leaf_triangles: usize,
+    architecture_triangles: usize,
+    architecture_generation: u64,
     observed_nodes_len: usize,
     observed_hidden: bool,
     observed_lightmap_count: usize,
@@ -9081,6 +9084,9 @@ impl RoomRenderer {
             observed_nodes,
             observed_lightmaps,
             observed_triangles: 0,
+            observed_leaf_triangles: 0,
+            architecture_triangles: 0,
+            architecture_generation: 0,
             observed_nodes_len: 0,
             observed_hidden: false,
             observed_lightmap_count: 0,
@@ -10716,6 +10722,13 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
             &self.holons.params,
             44,
             &u32::from(self.observed_hidden).to_le_bytes(),
+        );
+        // arch.x tells the Holon DDA that exact continuous architecture
+        // triangles are the boundary carrier for this pack.
+        queue.write_buffer(
+            &self.holons.params,
+            48,
+            &u32::from(self.architecture_triangles > 0).to_le_bytes(),
         );
         let overflow = scene.observed.as_ref().is_some_and(|observed| {
             observed.triangles.len() > self.observed_tri_cap
@@ -12796,9 +12809,13 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                     0,
                     bytemuck::cast_slice(observed.triangles.as_slice()),
                 );
-                self.observed_triangles = observed.triangles.len();
+                self.observed_leaf_triangles = observed.triangles.len();
+                self.observed_triangles =
+                    observed.triangles.len() + self.architecture_triangles;
             } else if geometry_unchanged {
-                self.observed_triangles = observed.triangles.len();
+                self.observed_leaf_triangles = observed.triangles.len();
+                self.observed_triangles =
+                    observed.triangles.len() + self.architecture_triangles;
             }
             if !geometry_unchanged && !observed.nodes.is_empty() {
                 queue.write_buffer(
@@ -13236,6 +13253,34 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
             &self.holons.params,
             44,
             &u32::from(hidden).to_le_bytes(),
+        );
+    }
+
+    /// Upload the exact continuous architecture triangles as the inferred
+    /// tail of the observed carrier buffer. They use the same 176-byte layout
+    /// and hardware raster visibility path; role material handles and the
+    /// page sentinel keep them on inferred provenance (never observed pages).
+    pub fn set_architecture_triangles(
+        &mut self,
+        queue: &wgpu::Queue,
+        triangles: &[ObservedTriangle],
+    ) {
+        let size = std::mem::size_of::<ObservedTriangle>() as u64;
+        let offset = self.observed_leaf_triangles as u64 * size;
+        if !triangles.is_empty() {
+            queue.write_buffer(
+                &self.observed_tris,
+                offset,
+                bytemuck::cast_slice(triangles),
+            );
+        }
+        self.architecture_triangles = triangles.len();
+        self.architecture_generation = self.architecture_generation.wrapping_add(1);
+        self.observed_triangles = self.observed_leaf_triangles + self.architecture_triangles;
+        queue.write_buffer(
+            &self.holons.params,
+            48,
+            &u32::from(!triangles.is_empty()).to_le_bytes(),
         );
     }
 
@@ -15436,9 +15481,30 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                 });
                 pass.set_bind_group(0, &self.bind_group, &[]);
                 pass.set_bind_group(1, &self.extra_bind, &[]);
-                if self.observed_triangles > 0 && !self.observed_hidden {
+                if self.observed_leaf_triangles > 0 || self.architecture_triangles > 0 {
                     pass.set_pipeline(&self.gbuffer_pipeline);
-                    pass.draw(0..(self.observed_triangles as u32 * 3), 0..1);
+                    let arch_first = (self.observed_leaf_triangles * 3) as u32;
+                    let arch_end = ((self.observed_leaf_triangles
+                        + self.architecture_triangles)
+                        * 3) as u32;
+                    if self.observed_hidden {
+                        // Pure inferred exact architecture carrier.
+                        if arch_end > arch_first {
+                            pass.draw(arch_first..arch_end, 0..1);
+                        }
+                    } else {
+                        // Observed leaf plus inferred architecture behind it:
+                        // the leaf wins where it has a valid front face; the
+                        // architecture fills free-look/miss gaps instead of a
+                        // void.
+                        let leaf_end = arch_first;
+                        if leaf_end > 0 {
+                            pass.draw(0..leaf_end, 0..1);
+                        }
+                        if arch_end > arch_first {
+                            pass.draw(arch_first..arch_end, 0..1);
+                        }
+                    }
                 }
                 if self.dynamic_mesh_triangles > 0 {
                     pass.set_pipeline(&self.gbuffer_pipeline);

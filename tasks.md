@@ -4,6 +4,54 @@
 >
 > **Next start (do this first):** G1a step 1 (pose closure validation) is done: the 20° closure warning was an **unadmitted low-support direct estimate**, not real drift (rotation-average edge residual median **0.40°**, p90 **1.09°**, max **5.20°** over 111 supported edges; cycles CERTIFIED). **Recommended order continues at step 2/3:** (2) re-measure the projective TSDF contact field after the outlier-bounds fix (the field is the right game-agnostic substrate); (3) extract the smooth observed surface directly from the SDF zero crossing with observed pages for G1 start fidelity, keeping `HolonComplex`/`FormSpec` as the coarse structural/motor grammar for contact AO and G2/G3 unfoldment. Note for gates: `--unfold-scene` bundles carry a `holon` section whose fallback fills mesh gaps with slabs — set `RHEO_NO_HOLON=1` (new diagnostic) or pack without `holon` when judging pure observed surface.
 
+### Current plan — exact continuous Holon boundary projection (2026-12-14)
+
+Findings: cell-clipped Holon planes (even at 0.125 m) produce stair-stepped
+apertures/walls because architecture runs diagonally to the world cell grid;
+doorways are omitted cells, not analytic apertures. Resolution bumps only
+shrink the steps. Cells must become support/AO/GI only; visuals need exact
+continuous boundary primitives.
+
+- [x] True observed→inferred cross-fade (0.12–0.95 m, two-frame Holon
+  reference pass) — removes black/pop, leaves a short double-exposure ghost.
+- [x] 0.125 m cells (160×96×160), caps 131,072 regions/planes, floor/ceiling
+  cell-layer isolation, continuous Holon-distinction floor exposure, cross
+  lamps.
+- [x] Exact architecture triangle projection (`planar_architecture_triangles`
+  in `unfoldment.rs`): walls, trapezoid portal apertures, frame bands, cross
+  lamps, floor/ceiling strips, stone piers, facade panels, beams from the
+  same seed-derived frame (no cell clipping); 12-bay halo, 89,788 rendered
+  triangles (two-sided windings).
+- [x] Renderer: upload architecture triangles into the observed-mesh carrier
+  tail (inferred role-coded triangles, no observed pages), draw leaf-only vs
+  architecture-tail ranges by `gi.w`, add shared role-material shader branch,
+  skip dense observed projection on inferred triangles, disable direct
+  cell-clipped Holon trace when exact carrier active.
+- [x] Stream window: regenerate architecture triangles on every slide from
+  the certified first-view progression frame with wide halo; verify starts,
+  slides, no holes/tearing. `deep_exact2.mp4` Rheo: no recenter popping, no
+  tearing, no black voids, consistent Q2 architecture/materials.
+- [x] Material/light polish from the same Holon essence: shared
+  `q2_role_radiance` law, distance-band-limited floor/facade/stone/wall bands
+  to stop crawling, warm cross lamps, warm-gray stone, orange slats.
+- [ ] Re-render and Rheo-review 4 s start free-look, boundary transition,
+  and >200 m clips (SSAA2); pass G1/G2/G3 visual checks. Cross-fade shortened
+  to 0.03–0.30 m to minimize double-exposure ghosting.
+  **Review (2026-12-14):** `deep_exact.mp4` (SSAA2, 196->202 m, one slide,
+  89,788 exact arch triangles with 12-bay halo) Rheo: recenter popping not
+  visible, tearing not visible, black voids not visible, Q2 consistency
+  present, materials/lighting consistent. `boundary_exact.mp4` Rheo: Q2 look
+  present, tearing not visible, but flags popping/flicker and black voids at
+  the observed->inferred handoff (double-exposure ghost + masked actor blobs).
+  `freelook_exact.mp4` (+/-45 deg) now draws exact architecture behind the
+  observed leaf (backface culled observed leaf in visibility pass) so rotated
+  views show corridor/facade instead of void; remaining defects are observed
+  shell seams and black actor-mask blobs on the observed leaf. G1/G2/G3
+  visual gates remain open.
+- [ ] G4: 720p AV1 Main yuv420p + AAC-LC stereo MP4 in `out/` only after
+  visual gates pass; rerun zero-branch film seed and standing suites.
+
+
 Target: turn a **single gameplay video** (`sources/q2_capture_0_20.mp4` and the
 Q2 RTX captures in `sources/`, video-only — no `.pak`, no BSP, no templates)
 into a **free-roaming, infinite 3D world** whose starting view matches the

@@ -8762,6 +8762,42 @@ fn holon_field_support(
     Ok(support)
 }
 
+/// Convert neutral exact architecture triangles into the renderer's
+/// inferred carrier layout: p2.w marks inferred (skipped by observed
+/// projection), normal.w encodes the material role, albedo carries the
+/// seed-derived material essence, and lamp emission is preserved.
+fn architecture_triangles_to_observed(
+    tris: &[rheo_dzog::unfoldment::ArchTriangle],
+) -> Vec<rheo_dzog_render::room::ObservedTriangle> {
+    use rheo_dzog_render::room::ObservedTriangle;
+    // Raster visibility culls back faces, so every continuous planar
+    // primitive is emitted in both windings; shading orients the normal
+    // toward the ray (two-sided contact boundary).
+    let mut out = Vec::with_capacity(tris.len() * 2);
+    for t in tris {
+        for rev in [false, true] {
+            let (i0, i1, i2) = if rev { (2, 1, 0) } else { (0, 1, 2) };
+            out.push(ObservedTriangle {
+                p0: [t.positions[i0][0], t.positions[i0][1], t.positions[i0][2], 0.0],
+                p1: [t.positions[i1][0], t.positions[i1][1], t.positions[i1][2], 0.0],
+                p2: [t.positions[i2][0], t.positions[i2][1], t.positions[i2][2], -3.5],
+                normal: [
+                    t.normal[0],
+                    t.normal[1],
+                    t.normal[2],
+                    -(4100.0 + t.role as f32),
+                ],
+                albedo: [t.color[0], t.color[1], t.color[2], t.emission],
+                uv0: [0.0; 4],
+                uv1: [0.0; 4],
+                uv2: [0.0; 4],
+                corner_normals: [[t.normal[0], t.normal[1], t.normal[2], 0.0]; 3],
+            });
+        }
+    }
+    out
+}
+
 struct StreamState {
     step: f32,
     seed: ImplicateSeed,
@@ -8889,7 +8925,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     let scene_base = authored.options.scene_base;
     let stream_disabled = std::env::var_os("RHEO_NO_STREAM").is_some()
         || std::env::var_os("RHEO_NO_HOLON").is_some();
-    let mut stream_state = if !stream_disabled
+    let (mut stream_state, mut architecture_triangles) = if !stream_disabled
         && authored.options.holon_pack.is_some()
         && let Ok(bytes) = std::fs::read(&options.bundle)
         && let Ok(seed_bytes) = read_section(&bytes, "implicate")
@@ -8934,6 +8970,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             progression_axis,
             progression_origin,
             periodic_tiling: std::env::var_os("RHEO_PERIODIC").is_some(),
+            origin: Some(pack.support_origin),
             floor,
             ..WindowOptions::default()
         };
@@ -8941,16 +8978,26 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             "stream: toroidal HolonComplex window active (step {step:.1} m, dims {:?}, origin {:?})",
             pack.dims, pack.support_origin
         );
-        Some(StreamState {
-            step,
-            seed,
-            options: win_options,
-            pack,
-            slides: 0,
-        })
+        let arch = rheo_dzog::unfoldment::planar_architecture_triangles(&seed, win_options);
+        let arch_tris = architecture_triangles_to_observed(&arch);
+        eprintln!(
+            "exact architecture carrier: {} triangles",
+            arch_tris.len()
+        );
+        (
+            Some(StreamState {
+                step,
+                seed,
+                options: win_options,
+                pack,
+                slides: 0,
+            }),
+            arch_tris,
+        )
     } else {
-        None
+        (None, Vec::new())
     };
+    let mut architecture_uploaded = false;
     let pulse_spec = load_pulse_spec(&options.bundle);
     let cloth_spec = load_cloth_spec(&options.bundle);
     let wood_spec = load_wood_spec(&options.bundle);
@@ -10247,6 +10294,12 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 ) {
                     Ok(brick) => {
                         stream.pack = Arc::new(brick.complex.pack());
+                        let arch = rheo_dzog::unfoldment::planar_architecture_triangles(
+                            &stream.seed,
+                            opts,
+                        );
+                        architecture_triangles = architecture_triangles_to_observed(&arch);
+                        architecture_uploaded = false;
                         stream.slides += 1;
                         eprintln!(
                             "stream slide #{}: cam {{{:.1}, {:.1}, {:.1}}} -> origin {{{:.1}, {:.1}, {:.1}}}, {} regions ({} obs, {} inf)",
@@ -10542,8 +10595,8 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 let dz = scene.camera.position[2] - view.position[2];
                 (dx * dx + dy * dy + dz * dz).sqrt()
             });
-        const OBSERVED_FADE_START: f32 = 0.12;
-        const OBSERVED_FADE_END: f32 = 0.95;
+        const OBSERVED_FADE_START: f32 = 0.03;
+        const OBSERVED_FADE_END: f32 = 0.30;
         let observed_inferred_world = stream_state.is_some();
         let observed_hidden =
             observed_inferred_world && moved_distance >= OBSERVED_FADE_END;
@@ -10586,6 +10639,10 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         scene.spheres.clear();
         scene.capsules.clear();
         renderer.update_with_frame(&queue, &scene, &level_frame.field)?;
+        if !architecture_uploaded {
+            renderer.set_architecture_triangles(&queue, &architecture_triangles);
+            architecture_uploaded = true;
+        }
         // A sprite is an appearance; its support is what the world can take. Once
         // the support is taken the picture goes with it -- otherwise the object is
         // picked up and stays visible, which is a lie the frame tells.
@@ -10822,6 +10879,10 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                                     if tri.p2[3] < -2.5 {
                                         t = f32::NAN;
                                     }
+                                } else {
+                                    // Inferenced exact architecture carrier
+                                    // tail: never takes observed radiance.
+                                    t = f32::NAN;
                                 }
                             }
                         }

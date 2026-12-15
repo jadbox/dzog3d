@@ -131,6 +131,15 @@ fn vs_observed_gbuffer(@builtin(vertex_index) index: u32) -> ObservedVaryings {
     } else if (corner == 2u) {
         p = tri.p2.xyz;
     }
+    // Observed leaf is one-sided evidence: backfaces must not write depth or
+    // hide the inferred architecture behind them. Exact architecture
+    // triangles (normal.w <= -4100) are two-sided.
+    if (tri.normal.w > -4100.0) {
+        let ray_dir = normalize(p - camera.position_time.xyz);
+        if (dot(ray_dir, tri.normal.xyz) > 0.02) {
+            return ObservedVaryings(vec4<f32>(2.0, 2.0, 2.0, 1.0), index / 3u);
+        }
+    }
     let rel = p - camera.position_time.xyz;
     let view = world_to_cam(rel);
     let near = 0.05;
