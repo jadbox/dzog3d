@@ -475,7 +475,13 @@ grade 720p showcase cut for human P5 review.
 
 - [ ] **Generalization check.** Run the exact same G0–G3 pipeline with zero
   code changes on `sources/film-run.mp4`; verify no Q2-specific branches
-  (`rg` scan).
+  (`rg` scan). **Partial measured (2026-12-14):** zero-branch
+  `dzog-gen --unfold-scene` on `filmrun_allviews_mesh.rheob` succeeded (exit 0,
+  **131,072 atoms / 192 motors / 24 materials / 33 bands**; 31,000 regions /
+  1,259 FormSpec planes, 89 s). Negative: the fixed `max_regions = 31,000` cap
+  was consumed by observed atoms (31,000 observed / **0 inferred**), so the
+  inferred continuation was starved on a large all-views seed. Needs
+  observed-region budgeting/subdivision before G4 can pass.
 - [ ] **Showcase cut (`out/<idx>_q2_infinite_world.mp4`).** 720p, 24–30 fps,
   AV1 Main yuv420p, AAC-LC 44.1 kHz stereo: Q2 source video → exact observed
   start → free-look & walk through doorway → seamless infinite procedural Q2
