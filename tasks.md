@@ -1159,6 +1159,28 @@ The current Q2 role-tagged exact carrier and Wolf3D masonry builder are
   `dzog-play` 110, `rheo-dzog-render` 227, `rheo-bundle` 10; gate 30/30.
   Remaining work is blocked on stronger evaluation evidence rather than an
   unimplemented system slice.
+  **Progress (2026-12-15, tenth slice — objective metrics):** added
+  `scripts/objective_alias_metrics.py` (edge roughness, high-frequency
+  Laplacian energy, gradient anisotropy, upper-band trim contrast) and used it
+  on native 1280x720 stills before/after: wood high-frequency **0.00972 ->
+  0.00894**, anisotropy **0.590 -> 0.334**, trim contrast **0.0069 -> 0.0083**;
+  brick high-frequency **0.01028 -> 0.00984**, trim **0.0053 -> 0.0052**, edge
+  roughness **0.9035 -> 0.9347** (brick rough did not improve). Shader added
+  derivative-footprint prefiltering (`wood_fade`/`brick_fade` from `fwidth`)
+  and role-11 trim brightness 0.62, wider 0.26x0.16m molding; room sampler
+  changed to low-discrepancy phase+hash with anti-cluster features (survival
+  0.08–0.55, scale 0.70–1.30, anchor+v jitter), giving parity: theme TV
+  **0.017**, longest run **2** in 64 cells, transitions **55**, distinct
+  modules **64**, video-swap **6760** quads. Demo
+  `out/1170_wolf3d_objective_level.mp4` (12 s, 1280x720, 24 fps, SSAA2);
+  Q2 bay0 diff **0.67**. Rheo brick still now rates crown molding "present
+  (visible but low-detail)"; wood still still reports aliasing and no molding;
+  short 4s motion review now flags threshold texture transition
+  popping/flicker/rigid-repeat while denying tearing/holes/occluding/narrow
+  slit. Objective metrics show improvement in high-frequency energy/anisotropy/
+  trim contrast on wood and high-frequency on brick, but brick edge roughness
+  and reviewer texture/motion flags remain open. Tests: `rheo-dzog` 372,
+  `dzog-play` 110, `rheo-dzog-render` 227; gate 30/30.
 - [x] **Standing falsifier gates (§7 19–23).** Projection parity, GI support
   containment, seed-swap/motor-blind controls, closure agreement, `rg` gate
   for style thresholds/palette roles/synth ranges/magic roles, measured-scale

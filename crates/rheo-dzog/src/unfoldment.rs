@@ -2063,7 +2063,10 @@ fn room_theme_index(seed: &ImplicateSeed, i: i32, j: i32) -> Option<usize> {
     if n == 0 {
         return None;
     }
-    let unit = cell_hash01(seed, i, j, 0);
+    let phase = cell_hash01(seed, 0, 0, 99);
+    let sequence = phase + 0.618_034 * i as f32 + 0.414_214 * j as f32;
+    let jitter = 0.16 * (cell_hash01(seed, i, j, 0) - 0.5);
+    let unit = (sequence + jitter).rem_euclid(1.0);
     let total: f64 = seed
         .rooms
         .iter()
@@ -2507,15 +2510,17 @@ fn plan_masonry(
                     .enumerate()
                     .filter(|(_, f)| f.room as usize == room_index)
                 {
-                    let survive = (feature.weight * 10.0).clamp(0.18, 0.85);
+                    let survive = (feature.weight * 8.0).clamp(0.08, 0.55);
                     if cell_hash01(seed, i, j, 100 + feature_index as i32) > survive {
                         continue;
                     }
                     let colour = mat_albedo(feature.material);
-                    let du = feature.half_extent[0].clamp(0.015, 0.40) * cell_u * style.width_scale;
-                    let dv = feature.half_extent[1].clamp(0.015, 0.35) * room_h;
-                    let jitter_u = (cell_hash01(seed, i, j, 200 + feature_index as i32) - 0.5) * 0.16;
-                    let jitter_y = (cell_hash01(seed, i, j, 300 + feature_index as i32) - 0.5) * 0.12;
+                    let scale_var = 0.70 + 0.60 * cell_hash01(seed, i, j, 500 + feature_index as i32);
+                    let du = feature.half_extent[0].clamp(0.015, 0.40) * cell_u * style.width_scale * scale_var;
+                    let dv = feature.half_extent[1].clamp(0.015, 0.35) * room_h * scale_var;
+                    let jitter_u = (cell_hash01(seed, i, j, 200 + feature_index as i32) - 0.5) * 0.36;
+                    let jitter_y = (cell_hash01(seed, i, j, 300 + feature_index as i32) - 0.5) * 0.20;
+                    let jitter_v = (cell_hash01(seed, i, j, 400 + feature_index as i32) - 0.5) * 0.36;
                     let fu = (cu
                         + (feature.anchor[0].clamp(-0.42, 0.42) + jitter_u) * cell_u)
                         .clamp(u0 + du + inset, u1 - du - inset);
@@ -2557,7 +2562,7 @@ fn plan_masonry(
                         }
                         2 => {
                             // Ceiling fixture/panel.
-                            let fv = (cv + (feature.anchor[1] - 0.5).clamp(-0.35, 0.35)
+                            let fv = (cv + ((feature.anchor[1] - 0.5).clamp(-0.35, 0.35) + jitter_v)
                                 * cell_v
                                 * style.depth_scale)
                                 .clamp(v0 + dv + inset, v1 - dv - inset);
@@ -2583,7 +2588,7 @@ fn plan_masonry(
                         _ => {
                             // Floor prop slab: top + four sides from observed
                             // footprint, resting on the floor support.
-                            let fv = (cv + (feature.anchor[1] - 0.5).clamp(-0.38, 0.38)
+                            let fv = (cv + ((feature.anchor[1] - 0.5).clamp(-0.38, 0.38) + jitter_v)
                                 * cell_v
                                 * style.depth_scale)
                                 .clamp(v0 + dv + inset, v1 - dv - inset);
@@ -2650,8 +2655,8 @@ fn plan_masonry(
             }
             // Crown trim/cornice band around the ceiling-wall junction:
             // 3-band beveled molding in a brightened trim material.
-            let trim_h = (0.19f32).min((ceil_y - y_floor) * 0.16);
-            let trim_w = (0.11f32).min(cell_u * 0.075).max(0.04);
+            let trim_h = (0.26f32).min((ceil_y - y_floor) * 0.22);
+            let trim_w = (0.16f32).min(cell_u * 0.10).max(0.05);
             let accent_c = mat_albedo(style.accent_mat);
             let wall_c = style.wall_rgb;
             let trim_colour = [

@@ -3606,7 +3606,7 @@ fn q2_role_reflectance(
     } else if (role == 11u) {
         // Crown molding / trim band: neutral-to-accent trim reflectance
         // bright enough to read as a distinct molding profile at the ceiling.
-        let base = role_luma_base(seed_rgb, 0.52);
+        let base = role_luma_base(seed_rgb, 0.62);
         let groove = smoothstep(0.02, 0.06, abs(fract(p_hit.y * 14.0) - 0.5));
         var c = base * (0.72 + 0.28 * groove) * (0.94 + 0.10 * (mottle - 0.5));
         radiance = c;
@@ -3629,15 +3629,16 @@ fn q2_role_reflectance(
             let fv = fract(v + 0.5 * hash21(vec2<f32>(pid, 11.0)));
             let fw_u = max(fwidth(u), 1.0e-5);
             let fw_v = max(fwidth(v), 1.0e-5);
+            let wood_fade = wall_fade * (1.0 - smoothstep(0.06, 0.22, max(fw_u, fw_v)));
             let seam = smoothstep(0.0, 0.055 + 2.0 * fw_u, min(fu, 1.0 - fu));
             let end_seam = smoothstep(0.0, 0.035 + 2.0 * fw_v, min(fv, 1.0 - fv));
             let grain = value_noise2(vec2<f32>(u * 7.0, v * 5.0));
             let fine = value_noise2(vec2<f32>(u * 19.0 + pid, v * 17.0));
             let bevel = 0.86 + 0.14 * smoothstep(0.0, 0.22, min(fu, 1.0 - fu));
             let tone = 0.72 + 0.26 * hash21(vec2<f32>(pid, vid + 3.0));
-            var c = base * tone * bevel * (0.86 + (0.10 * (grain - 0.5) + 0.04 * (fine - 0.5)) * wall_fade)
-                * mix(0.94, mix(0.68, 1.0, seam), wall_fade)
-                * mix(0.92, mix(0.78, 1.0, end_seam), wall_fade)
+            var c = base * tone * bevel * (0.88 + (0.10 * (grain - 0.5) + 0.04 * (fine - 0.5)) * wood_fade)
+                * mix(0.95, mix(0.70, 1.0, seam), wood_fade)
+                * mix(0.93, mix(0.80, 1.0, end_seam), wood_fade)
                 * (0.94 + 0.12 * (mottle - 0.5));
             radiance = c;
         } else {
@@ -3653,12 +3654,14 @@ fn q2_role_reflectance(
             let ey = min(fy, 1.0 - fy);
             let aa_u = max(fwidth(bu) * 3.0, 4.0e-3);
             let aa_v = max(fwidth(p_hit.y / bh) * 3.0, 4.0e-3);
+            let brick_fade = wall_fade
+                * (1.0 - smoothstep(0.08, 0.26, max(fwidth(bu), fwidth(p_hit.y / bh))));
             let mortar = smoothstep(0.0, 0.075 + aa_u, ex) * smoothstep(0.0, 0.11 + aa_v, ey);
             let face = smoothstep(0.075, 0.20 + aa_u, ex) * smoothstep(0.11, 0.25 + aa_v, ey);
             let bvar = 0.78 + 0.36 * hash21(bid);
-            var c = base * mix(0.88, bvar, wall_fade)
-                * mix(0.93, mix(0.74, 1.0, mortar), wall_fade)
-                * mix(0.98, 0.98 + 0.04 * face, wall_fade)
+            var c = base * mix(0.88, bvar, brick_fade)
+                * mix(0.94, mix(0.76, 1.0, mortar), brick_fade)
+                * mix(0.985, 0.985 + 0.03 * face, brick_fade)
                 * (0.97 + 0.07 * (mottle - 0.5) + 0.04 * (grain - 0.5));
             radiance = c;
         }

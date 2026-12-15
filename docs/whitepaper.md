@@ -1028,9 +1028,11 @@ and gates side portals; wood/brick shader AA/grain landed. Long-sequence
 theme-run/module-distinctness parity metrics, staggered-board/2x-fwidth AA and
 recessed side-wall alcoves (non-rectangular room outlines) and beveled
 crown molding landed; physical-metre wood UVs and 3x-fwidth brick AA landed;
-close-range texture/molding claims now hit the local reviewer's low-fidelity
-resolution limit (recorded in tasks.md); objective edge metrics/human review
-needed next.
+added objective native-still alias/anisotropy/trim metrics
+(`scripts/objective_alias_metrics.py`), derivative-footprint texture
+prefiltering, and low-discrepancy anti-cluster room/feature placement; wood
+high-frequency/anisotropy/trim and brick high-frequency improved, brick edge
+roughness and reviewer texture/motion flags remain open.
 Remaining: measured `FormSpec` micro-form scale fallback where the seed
 carries no measured form scale, further Q2 fit refinement, and the full
 observed-level-module closure. Recorded baselines remain subject to §7

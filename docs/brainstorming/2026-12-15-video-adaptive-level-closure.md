@@ -389,3 +389,19 @@ Implemented the first slice of the proposal in `rheo-dzog`/`dzog-gen`:
   This is now a reviewer-resolution/retro-penalty limit; next evaluation should
   use objective edge/alias metrics or human full-res inspection rather than
   only local Gemma-4-12B flags.
+
+
+## Tenth slice — objective image metrics (2026-12-15)
+
+- `scripts/objective_alias_metrics.py`: native-still edge roughness, Laplacian
+  high-frequency energy, gradient anisotropy, trim contrast. Baseline→after:
+  wood hi_freq .00972→.00894, aniso .590→.334, trim .0069→.0083; brick
+  hi_freq .01028→.00984, rough .9035→.9347, trim .0053→.0052.
+- Derivative-footprint prefilter on wood/brick; room sampler low-discrepancy
+  phase+hash; anti-cluster feature survival/scale/position jitter. Parity:
+  theme TV .017, longest run 2, 55 transitions, 64 distinct modules,
+  video-swap 6760 quads. Demo out/1170_wolf3d_objective_level.mp4; Q2 diff .67.
+- Rheo still sees brick crown molding visible now; wood still/4s motion still
+  flag aliasing/stretch and threshold transition popping/flicker/repeat.
+  Brick edge roughness metric worsened slightly: next tune brick derivative
+  prefilter/mortar contrast with this metric as the optimization target.
