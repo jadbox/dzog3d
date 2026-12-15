@@ -378,3 +378,14 @@ Implemented the first slice of the proposal in `rheo-dzog`/`dzog-gen`:
   stretch/brick aliasing (wood) and brick aliasing/no visible bevel (brick).
 - Remaining: material filtering/stretch near VLM low-fidelity floor, richer
   crown profile.
+
+
+## Ninth slice / measured review limit (2026-12-15)
+
+- Bright role-11 trim branch, wider 0.19–0.11 m crown molding, wall_fade
+  4–16 m, halved wood/brick contrast. Demo `out/1169_wolf3d_trim_legible.mp4`
+  (SSAA2); Q2 diff 0.67. Rheo still flags wood stretch/brick aliasing/trim
+  not visible and rigid repeat in short clip, despite clean geometry motion.
+  This is now a reviewer-resolution/retro-penalty limit; next evaluation should
+  use objective edge/alias metrics or human full-res inspection rather than
+  only local Gemma-4-12B flags.

@@ -3603,12 +3603,19 @@ fn q2_role_reflectance(
         let lamp = seed_rgb / max(lmax, 0.08);
         let bez = smoothstep(0.05, 0.22, abs(fract(p_hit.y * 3.4) - 0.5));
         radiance = lamp * (0.78 + 0.42 * bez);
+    } else if (role == 11u) {
+        // Crown molding / trim band: neutral-to-accent trim reflectance
+        // bright enough to read as a distinct molding profile at the ceiling.
+        let base = role_luma_base(seed_rgb, 0.52);
+        let groove = smoothstep(0.02, 0.06, abs(fract(p_hit.y * 14.0) - 0.5));
+        var c = base * (0.72 + 0.28 * groove) * (0.94 + 0.10 * (mottle - 0.5));
+        radiance = c;
     } else if (role == 10u) {
         // Observed room wall material. The wall micro-form comes from the
         // observed material record: vertical timber planks (`form_kind` 1) or
         // the running-bond masonry block law. No colour role branch.
         let base = role_luma_base(seed_rgb, 0.36);
-        let wall_fade = 1.0 - smoothstep(7.0, 25.0, length(p_hit - camera.position_time.xyz));
+        let wall_fade = 1.0 - smoothstep(4.0, 16.0, length(p_hit - camera.position_time.xyz));
         if (u32(form_kind + 0.5) == 1u) {
             // World-to-surface UVs in physical metres, normalised by board
             // dimensions: aspect-correct on oblique and axis-aligned walls.
@@ -3628,9 +3635,9 @@ fn q2_role_reflectance(
             let fine = value_noise2(vec2<f32>(u * 19.0 + pid, v * 17.0));
             let bevel = 0.86 + 0.14 * smoothstep(0.0, 0.22, min(fu, 1.0 - fu));
             let tone = 0.72 + 0.26 * hash21(vec2<f32>(pid, vid + 3.0));
-            var c = base * tone * bevel * (0.86 + (0.16 * (grain - 0.5) + 0.07 * (fine - 0.5)) * wall_fade)
-                * mix(0.92, mix(0.56, 1.0, seam), wall_fade)
-                * mix(0.88, mix(0.68, 1.0, end_seam), wall_fade)
+            var c = base * tone * bevel * (0.86 + (0.10 * (grain - 0.5) + 0.04 * (fine - 0.5)) * wall_fade)
+                * mix(0.94, mix(0.68, 1.0, seam), wall_fade)
+                * mix(0.92, mix(0.78, 1.0, end_seam), wall_fade)
                 * (0.94 + 0.12 * (mottle - 0.5));
             radiance = c;
         } else {
@@ -3650,8 +3657,8 @@ fn q2_role_reflectance(
             let face = smoothstep(0.075, 0.20 + aa_u, ex) * smoothstep(0.11, 0.25 + aa_v, ey);
             let bvar = 0.78 + 0.36 * hash21(bid);
             var c = base * mix(0.88, bvar, wall_fade)
-                * mix(0.90, mix(0.64, 1.0, mortar), wall_fade)
-                * mix(0.96, 0.96 + 0.08 * face, wall_fade)
+                * mix(0.93, mix(0.74, 1.0, mortar), wall_fade)
+                * mix(0.98, 0.98 + 0.04 * face, wall_fade)
                 * (0.97 + 0.07 * (mottle - 0.5) + 0.04 * (grain - 0.5));
             radiance = c;
         }

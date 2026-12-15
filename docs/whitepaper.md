@@ -1028,7 +1028,9 @@ and gates side portals; wood/brick shader AA/grain landed. Long-sequence
 theme-run/module-distinctness parity metrics, staggered-board/2x-fwidth AA and
 recessed side-wall alcoves (non-rectangular room outlines) and beveled
 crown molding landed; physical-metre wood UVs and 3x-fwidth brick AA landed;
-close-range texture residual/richer molding remain open.
+close-range texture/molding claims now hit the local reviewer's low-fidelity
+resolution limit (recorded in tasks.md); objective edge metrics/human review
+needed next.
 Remaining: measured `FormSpec` micro-form scale fallback where the seed
 carries no measured form scale, further Q2 fit refinement, and the full
 observed-level-module closure. Recorded baselines remain subject to §7

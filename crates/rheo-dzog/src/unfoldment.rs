@@ -2648,10 +2648,17 @@ fn plan_masonry(
                     }
                 }
             }
-            // Crown trim/cornice band around the ceiling-wall junction.
-            let trim_h = (0.12f32).min((ceil_y - y_floor) * 0.12);
-            let trim_w = (0.055f32).min(cell_u * 0.04).max(0.02);
-            let trim_colour = mat_albedo(style.accent_mat);
+            // Crown trim/cornice band around the ceiling-wall junction:
+            // 3-band beveled molding in a brightened trim material.
+            let trim_h = (0.19f32).min((ceil_y - y_floor) * 0.16);
+            let trim_w = (0.11f32).min(cell_u * 0.075).max(0.04);
+            let accent_c = mat_albedo(style.accent_mat);
+            let wall_c = style.wall_rgb;
+            let trim_colour = [
+                (accent_c[0] * 0.45 + wall_c[0] * 0.35 + 0.20).clamp(0.05, 0.90),
+                (accent_c[1] * 0.45 + wall_c[1] * 0.35 + 0.20).clamp(0.05, 0.90),
+                (accent_c[2] * 0.45 + wall_c[2] * 0.35 + 0.20).clamp(0.05, 0.90),
+            ];
             let ty = ceil_y - 0.012;
             let (tu0, tu1) = (u0 + inset, u1 - inset);
             let (tv0, tv1) = (v0 + inset, v1 - inset);
@@ -2661,27 +2668,23 @@ fn plan_masonry(
                 (wp(tu0, tv0, ty), wp(tu1, tv0, ty), wp(tu1, tv0 + trim_w, ty), wp(tu0, tv0 + trim_w, ty)),
                 (wp(tu0, tv1 - trim_w, ty), wp(tu1, tv1 - trim_w, ty), wp(tu1, tv1, ty), wp(tu0, tv1, ty)),
             ] {
-                push_quad([a, b, c, d], n_down, 6, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
+                push_quad([a, b, c, d], n_down, 11, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
             }
             let ty0 = ceil_y - trim_h;
-            let tyc = ceil_y - 0.030;
-            let wall_face = 0.006f32;
-            // Beveled crown profile: wall fascia -> 45-degree cove bevel ->
-            // underside flange (three bands instead of a flat corner strip).
-            push_quad([wp(tu0 + wall_face, tv0, ty0), wp(tu0 + wall_face, tv1, ty0), wp(tu0 + wall_face, tv1, tyc), wp(tu0 + wall_face, tv0, tyc)], n_u, 6, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
-            push_quad([wp(tu1 - wall_face, tv0, ty0), wp(tu1 - wall_face, tv1, ty0), wp(tu1 - wall_face, tv1, tyc), wp(tu1 - wall_face, tv0, tyc)], n_u, 6, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
-            push_quad([wp(tu0, tv0 + wall_face, ty0), wp(tu1, tv0 + wall_face, ty0), wp(tu1, tv0 + wall_face, tyc), wp(tu0, tv0 + wall_face, tyc)], n_v, 6, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
-            push_quad([wp(tu0, tv1 - wall_face, ty0), wp(tu1, tv1 - wall_face, ty0), wp(tu1, tv1 - wall_face, tyc), wp(tu0, tv1 - wall_face, tyc)], n_v, 6, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
-            // cove bevels
-            push_quad([wp(tu0 + wall_face, tv0, tyc), wp(tu0 + trim_w, tv0, ty), wp(tu0 + trim_w, tv1, ty), wp(tu0 + wall_face, tv1, tyc)], n_down, 6, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
-            push_quad([wp(tu1 - trim_w, tv0, ty), wp(tu1 - wall_face, tv0, tyc), wp(tu1 - wall_face, tv1, tyc), wp(tu1 - trim_w, tv1, ty)], n_down, 6, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
-            push_quad([wp(tu0, tv0 + wall_face, tyc), wp(tu0, tv0 + trim_w, ty), wp(tu1, tv0 + trim_w, ty), wp(tu1, tv0 + wall_face, tyc)], n_down, 6, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
-            push_quad([wp(tu0, tv1 - trim_w, ty), wp(tu0, tv1 - wall_face, tyc), wp(tu1, tv1 - wall_face, tyc), wp(tu1, tv1 - trim_w, ty)], n_down, 6, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
-            // inner fascia drop between flange and cove
-            push_quad([wp(tu0 + trim_w, tv0, ty), wp(tu0 + trim_w, tv1, ty), wp(tu0 + trim_w, tv1, tyc), wp(tu0 + trim_w, tv0, tyc)], n_u, 6, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
-            push_quad([wp(tu1 - trim_w, tv0, ty), wp(tu1 - trim_w, tv1, ty), wp(tu1 - trim_w, tv1, tyc), wp(tu1 - trim_w, tv0, tyc)], n_u, 6, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
-            push_quad([wp(tu0, tv0 + trim_w, ty), wp(tu1, tv0 + trim_w, ty), wp(tu1, tv0 + trim_w, tyc), wp(tu0, tv0 + trim_w, tyc)], n_v, 6, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
-            push_quad([wp(tu0, tv1 - trim_w, ty), wp(tu1, tv1 - trim_w, ty), wp(tu1, tv1 - trim_w, tyc), wp(tu0, tv1 - trim_w, tyc)], n_v, 6, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
+            let tyc = ceil_y - 0.034;
+            let wall_face = 0.008f32;
+            push_quad([wp(tu0 + wall_face, tv0, ty0), wp(tu0 + wall_face, tv1, ty0), wp(tu0 + wall_face, tv1, tyc), wp(tu0 + wall_face, tv0, tyc)], n_u, 11, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
+            push_quad([wp(tu1 - wall_face, tv0, ty0), wp(tu1 - wall_face, tv1, ty0), wp(tu1 - wall_face, tv1, tyc), wp(tu1 - wall_face, tv0, tyc)], n_u, 11, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
+            push_quad([wp(tu0, tv0 + wall_face, ty0), wp(tu1, tv0 + wall_face, ty0), wp(tu1, tv0 + wall_face, tyc), wp(tu0, tv0 + wall_face, tyc)], n_v, 11, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
+            push_quad([wp(tu0, tv1 - wall_face, ty0), wp(tu1, tv1 - wall_face, ty0), wp(tu1, tv1 - wall_face, tyc), wp(tu0, tv1 - wall_face, tyc)], n_v, 11, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
+            push_quad([wp(tu0 + wall_face, tv0, tyc), wp(tu0 + trim_w, tv0, ty), wp(tu0 + trim_w, tv1, ty), wp(tu0 + wall_face, tv1, tyc)], n_down, 11, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
+            push_quad([wp(tu1 - trim_w, tv0, ty), wp(tu1 - wall_face, tv0, tyc), wp(tu1 - wall_face, tv1, tyc), wp(tu1 - trim_w, tv1, ty)], n_down, 11, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
+            push_quad([wp(tu0, tv0 + wall_face, tyc), wp(tu0, tv0 + trim_w, ty), wp(tu1, tv0 + trim_w, ty), wp(tu1, tv0 + wall_face, tyc)], n_down, 11, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
+            push_quad([wp(tu0, tv1 - trim_w, ty), wp(tu0, tv1 - wall_face, tyc), wp(tu1, tv1 - wall_face, tyc), wp(tu1, tv1 - trim_w, ty)], n_down, 11, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
+            push_quad([wp(tu0 + trim_w, tv0, ty), wp(tu0 + trim_w, tv1, ty), wp(tu0 + trim_w, tv1, tyc), wp(tu0 + trim_w, tv0, tyc)], n_u, 11, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
+            push_quad([wp(tu1 - trim_w, tv0, ty), wp(tu1 - trim_w, tv1, ty), wp(tu1 - trim_w, tv1, tyc), wp(tu1 - trim_w, tv0, tyc)], n_u, 11, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
+            push_quad([wp(tu0, tv0 + trim_w, ty), wp(tu1, tv0 + trim_w, ty), wp(tu1, tv0 + trim_w, tyc), wp(tu0, tv0 + trim_w, tyc)], n_v, 11, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
+            push_quad([wp(tu0, tv1 - trim_w, ty), wp(tu1, tv1 - trim_w, ty), wp(tu1, tv1 - trim_w, tyc), wp(tu0, tv1 - trim_w, tyc)], n_v, 11, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
         }
     }
     // Helper to emit a wall segment with optional centered doorway + accent

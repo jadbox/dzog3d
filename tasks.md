@@ -1142,6 +1142,23 @@ The current Q2 role-tagged exact carrier and Wolf3D masonry builder are
   Remaining: material texture AA/stretch is near the VLM's low-fidelity
   detection floor; richer profile geometry and higher-order filtering remain
   the main open polish.
+  **Progress (2026-12-15, ninth slice / measured limit):** brightened trim
+  material to a dedicated role-11 molding branch, widened crown trim to
+  0.19m x 0.11m, tightened wall band-limit `wall_fade` to 4–16 m and halved
+  grain/mortar contrast. Rebuilt Wolf demo `out/1169_wolf3d_trim_legible.mp4`
+  (12 s, 1280x720, 24 fps, SSAA2, AV1/AAC) and Q2 adaptive (bay0 diff
+  **0.67**). Rheo 4 s motion: geometry clean (no popping/flicker/tearing/
+  holes/occluding/narrow-slit) but again reports rigid repeat of room/block
+  placement; native stills still flag wood stretch/brick aliasing and rate
+  beveled crown molding **not visible** on both wood and brick stills, despite
+  dedicated bright role-11 molding geometry and SSAA2. This establishes a
+  measured VLM/evaluator limit: the local Gemma-4-12B reviewer continues to
+  apply a low-fidelity/retro penalty and does not resolve 0.11m crown trim at
+  these views; objective pixel/edge metrics and direct full-resolution human
+  inspection are needed before further shader tuning. Tests: `rheo-dzog` 372,
+  `dzog-play` 110, `rheo-dzog-render` 227, `rheo-bundle` 10; gate 30/30.
+  Remaining work is blocked on stronger evaluation evidence rather than an
+  unimplemented system slice.
 - [x] **Standing falsifier gates (§7 19–23).** Projection parity, GI support
   containment, seed-swap/motor-blind controls, closure agreement, `rg` gate
   for style thresholds/palette roles/synth ranges/magic roles, measured-scale
