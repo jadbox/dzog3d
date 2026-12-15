@@ -530,6 +530,12 @@ constant $O(1)$ GPU memory and zero recenter pop.
   reprojected shell blobs, so clean free-roam keeps the binary handoff for
   now. Hardened tests: `rheo-dzog` 358, `rheo-dzog-render` 227
   (`--test-threads=1`), `dzog-play` 110.
+  **Deep clip updated (2026-12-14):** 4 s 640x360 `deep_200m.mp4` travels
+  196->202 m across 2 slides (29,364 / 29,416 regions, 0 obs / all inferred)
+  with corrected certified-view progression basis; sampled frames 0.0%
+  dark<5. Rheo `inspect_media`: recenter popping not visible, tearing not
+  visible, black voids/holes not visible, architectural consistency present;
+  flags blocky/jagged geometry fragmentation around archway/floor edges.
 
 ### G4 — Generalization & Public Showcase Cut
 
