@@ -8279,7 +8279,15 @@ fn load_mesh_geometry_v3(
             p0: [p0[0], p0[1], p0[2], 0.0],
             p1: [p1[0], p1[1], p1[2], 0.0],
             p2: [p2[0], p2[1], p2[2], if inferred(i) { -3.0 } else { -1.0 }],
-            normal: [n[0] / len, n[1] / len, n[2] / len, -1.0],
+            // Sentinel material handle (-4100 -> synth 4098) marks an inferred
+            // leaf copy whose appearance is sampled from the source material
+            // swatch atlas in the shader, not from observed pages.
+            normal: [
+                n[0] / len,
+                n[1] / len,
+                n[2] / len,
+                if inferred(i) { -4100.0 } else { -1.0 },
+            ],
             albedo: [
                 (c0[0] + c1[0] + c2[0]) / 3.0,
                 (c0[1] + c1[1] + c2[1]) / 3.0,
@@ -8779,6 +8787,25 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             .unwrap_or(6.0);
         let pack = authored.options.holon_pack.as_ref().unwrap().clone();
         let floor = None;
+        // The progression frame is the certified first observed view's camera
+        // basis — the same basis `dzog-gen --unfold-scene` used to unfold the
+        // seed — not the authored scene camera (their yaw conventions differ).
+        let first_view = read_section(&bytes, "evidence/appearance")
+            .ok()
+            .and_then(|section| parse_observed_views(&section))
+            .and_then(|views| views.into_iter().next());
+        let progression_axis = Some(first_view.as_ref().map_or(
+            [
+                authored.camera.yaw.sin(),
+                0.0,
+                authored.camera.yaw.cos(),
+            ],
+            |view| [view.yaw.sin(), 0.0, view.yaw.cos()],
+        ));
+        let progression_origin = Some(first_view.as_ref().map_or(
+            [authored.camera.position[0], authored.camera.position[2]],
+            |view| [view.position[0], view.position[2]],
+        ));
         let win_options = WindowOptions {
             dims: [
                 pack.dims[0] as usize,
@@ -8787,17 +8814,10 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             ],
             cell: pack.support_cell,
             motor_min_scale: 0,
-            max_regions: 31_000,
+            max_regions: 45_000,
             max_breadth: 6,
-            progression_axis: Some([
-                authored.camera.yaw.sin(),
-                0.0,
-                authored.camera.yaw.cos(),
-            ]),
-            progression_origin: Some([
-                authored.camera.position[0],
-                authored.camera.position[2],
-            ]),
+            progression_axis,
+            progression_origin,
             periodic_tiling: std::env::var_os("RHEO_PERIODIC").is_some(),
             floor,
             ..WindowOptions::default()
@@ -9507,6 +9527,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     }
     // The observed material atlas, carried onto the generated surfaces.
     if let Some((texture, thresholds)) = load_field_texture(&options.bundle) {
+        eprintln!("field texture loaded: 640x128 rgba {} bytes thresholds {:?}", texture.len(), thresholds);
         renderer.set_field_texture(&queue, &texture, thresholds);
     }
     // The observed crops are drawn by the renderer's own depth-tested pass.
@@ -10392,17 +10413,34 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 complex.set_dynamic(&mut level_frame, &matter);
             }
         }
+        // The observed leaf is the capture's own projection around the first
+        // certified view; once the walker moves into the unfolded Holon world,
+        // the inferred architecture is the carrier and the shell is withheld
+        // (its near-camera blobs and reprojected fragments are not evidence
+        // for the new viewpoint).
+        let moved_distance = observed_field
+            .views
+            .first()
+            .map_or(0.0, |view| {
+                let dx = scene.camera.position[0] - view.position[0];
+                let dy = scene.camera.position[1] - view.position[1];
+                let dz = scene.camera.position[2] - view.position[2];
+                (dx * dx + dy * dy + dz * dz).sqrt()
+            });
+        let observed_hidden = stream_state.is_some() && moved_distance > 0.45;
         let observed = match &mesh_geometry {
             Some(mesh) => clone_mesh_geometry(mesh),
             None => complex.observed_geometry_pages(&level_frame),
         };
-        let base_scene = scene_base
+        let base_scene = observed_hidden
+            || scene_base
             || (std::env::var_os("RHEO_BASE_SCENE").is_some()
                 && scene.camera.position[2] < observed_far_z - 0.05);
         // The base scene's panels/capsules are the complex pages; only the
-        // observed mesh/field/density are disabled. Removing `observed`
-        // removes the fitted pavilion itself (the room shell remains).
+        // observed mesh/field/density are disabled. The renderer hides the
+        // observed leaf triangles when `observed_hidden` is set.
         scene.observed = Some(observed);
+        renderer.set_observed_hidden(observed_hidden);
         if witness_warp || mesh_geometry.is_some() {
             // The carrier is always radiance; the warp only adds per-pixel
             // witness selection on top (RHEO_NO_WITNESS_WARP empties slots).

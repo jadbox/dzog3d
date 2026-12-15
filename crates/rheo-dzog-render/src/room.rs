@@ -4719,6 +4719,7 @@ pub struct RoomRenderer {
     observed_lightmaps: wgpu::Texture,
     observed_triangles: usize,
     observed_nodes_len: usize,
+    observed_hidden: bool,
     observed_lightmap_count: usize,
     observed_lightmap_hash: u64,
     gi_albedo_hash: u64,
@@ -9081,6 +9082,7 @@ impl RoomRenderer {
             observed_lightmaps,
             observed_triangles: 0,
             observed_nodes_len: 0,
+            observed_hidden: false,
             observed_lightmap_count: 0,
             dynamic_mesh_generation: 0,
             dynamic_mesh_triangles: 0,
@@ -10709,6 +10711,12 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                 self.holons_source = Some(std::sync::Arc::clone(pack));
             }
         }
+        // gi.w carries the observed-leaf visibility flag for the direct trace.
+        queue.write_buffer(
+            &self.holons.params,
+            44,
+            &u32::from(self.observed_hidden).to_le_bytes(),
+        );
         let overflow = scene.observed.as_ref().is_some_and(|observed| {
             observed.triangles.len() > self.observed_tri_cap
                 || observed.nodes.len() > self.observed_node_cap
@@ -13213,6 +13221,13 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
         Ok(())
     }
 
+    /// Hide the observed leaf carrier for a frame (the unfolded inferred
+    /// Holon world is the carrier once the walker leaves the captured view).
+    pub fn set_observed_hidden(&mut self, hidden: bool) {
+        self.observed_hidden = hidden;
+    }
+
+
     pub fn upload_holons(
         &mut self,
         queue: &wgpu::Queue,
@@ -15409,7 +15424,7 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                 });
                 pass.set_bind_group(0, &self.bind_group, &[]);
                 pass.set_bind_group(1, &self.extra_bind, &[]);
-                if self.observed_triangles > 0 {
+                if self.observed_triangles > 0 && !self.observed_hidden {
                     pass.set_pipeline(&self.gbuffer_pipeline);
                     pass.draw(0..(self.observed_triangles as u32 * 3), 0..1);
                 }

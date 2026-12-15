@@ -656,44 +656,47 @@ reruns byte-identically. No film/game token appears in the seed or unfoldment
 code.
 
 **Continuous Contact-Matrix Continuation (2026-12-14).** `dzog-gen --unfold-scene`
-now preserves the observed leaf (`evidence/mesh`) inside the footprint and
-unfolds a **coplanar continuation** of the same `HolonComplex` outside it
-(`unfold_planar_continuation`). The continuation frame is derived from the
-seed alone: the certified start camera forward gives the progression axis;
-floor/ceiling atom modes give the vertical bounds; horizontal motor lengths
-give the repeat bay pitch; the seed's material palette gives floor, dark
-corridor stone, warm courtyard stone, trim, and warm accent (lamp) materials;
-and the seed's harmonic appearance bands `eval_appearance` set each inferred
-cell's distinction around its material base. Corridor and courtyard bays
-alternate by parity along the progression axis (covered dark ribbed bays with
-warm accents vs open sky-lit warm-stone bays), with 6-connected coplanar PGA
-planes and central walkable doorway apertures stamped at sub-cell resolution.
-The renderer tests every stored plane of a region and extends a non-hitting
-cell by one neighbor cell so planar lattice seams stay closed; inferred cells
-carry `hit.page = 0xFFFFFFFEu` (already-radiance) so the synthetic lightmap
-fallback does not crush them. Observed pages never appear on inferred
-provenance. The seed's warm lamp material also drives a clustered warm
-radiance contribution on inferred cells (inverse-square around each luminaire,
-added to the Holon distinction itself, so light and material are one record);
-fine micro-flute/stone grain and vertical ribs supply surface relief. Contact
-AO is the plane-wedge relation `|P_i ∧ P_j|` (open planes 1.0, corners down to
-0.55), never a screen-space halo. Observed atoms budget to 55% of the region
-cap when continuous unfoldment runs, ranked by support, residual, and proximity
-to start, so a large seed cannot starve the inferred continuation (16-view
-film seed: 17,050 observed + 13,950 inferred). Inferred material surfaces also
-sample source-video stone/tile swatches baked from the seed atoms' own
-projections in calibrated frames (5-tile field texture: floor, dark wall,
-ceiling, mid wall, light wall) through the same observed-texture binding, so
-material grain comes from the footage rather than only procedural noise. No
-game name or hand-authored template enters the law; a second video uses the
-same code path. The observed leaf mesh is also repeated forward by one motor
-period as **inferred** triangles (`append_periodic_inferred_copy` in
-`dzog-gen --unfold-scene`), recolored from the source-material swatch atlas
-(never observed pages), so near-field continuation carries the captured
-corridor/doorway/courtyard form rather than only an inferred bay lattice. Seed `SeedAppearanceBand`s are uploaded as one storage table
-(`holon_bands`, binding 63) and evaluated per pixel on inferred Holon hits as
-the sub-cell harmonic deviation around the cell-centre value, so material
-colour follows the seed's continuous harmonic field rather than 0.25 m steps.
+preserves the observed leaf (`evidence/mesh`) as the observed carrier at the
+first certified view and unfolds a **coplanar architectural continuation** of
+the same `HolonComplex` (`unfold_planar_continuation`, 0.2 m cells,
+100x60x100 support). The continuation frame is derived from the seed alone:
+the certified start camera forward gives the progression axis; floor/ceiling
+atom modes give the vertical bounds; horizontal motor lengths give the repeat
+bay pitch; the seed's material palette gives floor, dark corridor, warm stone,
+facade-panel, beam and amber-lamp materials; and the seed's harmonic
+appearance bands set each inferred cell's distinction around its material
+base. Corridor and courtyard bays alternate by parity along the progression
+axis: covered dark ribbed corridors with trapezoidal portal walls and amber
+lamps alternate with open courtyard bays carrying a taller dressed-stone
+facade with three tall warm slatted panels, a beam, a central walkable door,
+and open sky. The corridor face and courtyard face of each bay boundary are
+separate offset contact planes (0.5 m structural wall, 0.25 m either side)
+so each face owns one material role instead of two roles overwriting cells on
+a diagonal wall. Inferred regions carry their architectural role in the
+Holon region's `memory_slot` field (`header.counts.w`), which the renderer
+uses to select the Q2 material law (floor tile, corridor ribbed wall/coffered
+ceiling, slatted facade panels, dressed stone, beam, ribbed portal frame,
+amber luminaire) while keeping the seed material's chromaticity and harmonic
+tint. Observed atom cells overlapping stamped architecture are superseded by
+role-tagged Inferred regions; the observed evidence stays in the leaf mesh
+and on the observed provenance channel, never relabelled. The renderer's
+`gi.z` flag tells the direct Holon trace that a role-tagged pack is an
+architecture complex and skips leftover observed atom cells; `gi.w` hides the
+observed leaf once the walker moves further than 0.45 m from the first
+certified view (the shell is a capture projection, not a walkable corridor).
+The observed-leaf periodic mesh copy (`DZOG_LEAF_COPY`) is experimental and
+off by default: its interior is TSDF shell blobs, rejected for walkthrough.
+Role-tagged exact planes bypass PCA FormSpec regularization (`build_forms`
+excludes them and the appearance pass does not snap them), preventing cell-
+centre-fit planes from tilting diagonal walls. Contact AO is the plane-wedge relation `|P_i ∧ P_j|` (open
+planes 1.0, corners down to 0.55); warm lamps also add a clustered inverse-
+square received-light lift to the Holon distinction itself. The seed sky is
+scaled to cool hazy zenith / warm pale horizon daylight. No game name or
+hand-authored template enters the law; a second video uses the same code
+path. Seed `SeedAppearanceBand`s remain uploaded at `holon_bands` (binding 63)
+and evaluated per pixel on inferred Holon hits. `MAX_HOLON_REGIONS` is raised
+to 65,536 (renderer and stream window gate) so the 0.2 m unfolded window
+(34,173 regions / 2,695 FormSpecs on the Q2 seed) fits with headroom.
 
 **Infinity.** The GPU pack is a 48 m window ($192\times0.25$ m), not the world.
 A macro brick is $64\Delta = 16$ m; the resident window is the centre brick plus

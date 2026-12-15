@@ -453,8 +453,20 @@ lighting contrast) — not flat greybox.
   void). **Partial (2026-12-14):** floor completion now reads its height from
   floor atoms (aligned with observed leaf; `q2_final7` start world MAE 1.85);
   seed-derived sky brightened to display-referred hazy daylight. Still not
-  passed: observed-leaf jagged seam, blocky swatch grain, and stylised walls
-  remain.
+  passed: observed-leaf jagged seam, staircase cell edges, blocky swatch
+  grain, and stylised walls remain. **Follow-up (2026-12-14):** unfolded world
+  switched to role-tagged Q2 architectural materials and geometry: 0.2 m
+  cells (100x60x100), corridor/courtyard offset two-face walls (0.5 m),
+  trapezoidal portal apertures, taller facade with three tall slatted orange
+  panels on dressed stone piers and beam, amber luminaires, cool/warm hazy
+  sky, exact plane roles bypassing PCA FormSpec snap, observed atom cells
+  superseded, observed leaf hidden after 0.45 m from certified first view so
+  the walker is always on the inferred Holon carrier. Start MAE 1.81 world /
+  4.63 all at d=0; boundary walk d=0..10 m has 0.0% black pixels and a
+  coherent dark corridor -> slatted courtyard facade -> corridor sequence.
+  Rheo single-frame review: "heavily mimics the Quake engine aesthetic",
+  "coherent with Quake-2 aesthetic"; flags staircase edges, texture
+  stretching, flat sky, inconsistent lighting. G1/G2 still open.
 
 ### G3 — Sliding Toroidal `HolonComplex` Window (Infinite Free-Roam)
 
@@ -493,13 +505,31 @@ constant $O(1)$ GPU memory and zero recenter pop.
   until continuous observed-plane/mesh tiling is built. Showcase render
   segments A/B/C exist in `/tmp/opencode` but are withheld from `out/` per the
   rule not to upload a failing/fragmented render as a showcase pass.
-  **Follow-up (implemented):** observed leaf mesh periodic motor tiling
-  (`append_periodic_inferred_copy`, DMESH4 base + one inferred copy translated
-  one observed v-span along start camera forward, swatch-recolored, inferred
-  flag per tri; total 1,185,844 tris <= 1.4M cap). Q2 probe at +14 m inside the
-  inferred copy reads as a coherent Q2-style courtyard (tiled tan floor, ribbed
-  stone columns, arched openings, sky); Rheo confirms Q2-style courtyard
-  present, still flags blocky/stretched vertex-swatch grain and flat sky.
+  **Follow-up (implemented, then gated off):** observed leaf mesh periodic
+  motor tiling (`append_periodic_inferred_copy`, DMESH4 base + one inferred
+  copy translated one observed v-span along start camera forward, swatch-
+  recolored, inferred flag per tri; total 1,185,844 tris <= 1.4M cap). Probe
+  inside the copy at 8.5-11.5 m shows TSDF shell blobs (screen-filling tan
+  polygons), not a walkable corridor; rejected for walkthrough, kept behind
+  `DZOG_LEAF_COPY=1` experimental. **Streaming frame fix:** `StreamWindow`
+  slides now use the certified first observed view's yaw/position (same basis
+  as `dzog-gen --unfold-scene`) instead of the authored scene camera, removing
+  rotated/misplaced architecture after a slide. New Q2 bundle `q2_style.lvl`
+  is 34,173 regions / 2,695 FormSpecs; slide recomputes 32,375 regions.</br>
+  **Measured (2026-12-14, updated):** boundary walk d=0..10 m at pitch -0.166
+  has 0.0% black after the first observed frame; 0.45 m third-person distance
+  switches from observed leaf to inferred Holon architecture (dark ribbed
+  corridor, portal frame + lamps, orange slatted facade, sky). Deep >200 m
+  clip with the corrected progression basis still needs a fresh 4 s render
+  and Rheo review; start/boundary/G3 video gate not yet passed.
+  **Rheo boundary clip review (2026-12-14):** 4 s 640x360 `boundary_4s.mp4`
+  (walk 0->6 m) shows no black voids, but Rheo flags **popping at the
+  observed-to-inferred switch**, tearing/jagged geometry, and fragmenting
+  edges. Root cause: the shell is hidden at a 0.45 m threshold (binary
+  provenance handoff); a smooth per-triangle cull experiment exposed
+  reprojected shell blobs, so clean free-roam keeps the binary handoff for
+  now. Hardened tests: `rheo-dzog` 358, `rheo-dzog-render` 227
+  (`--test-threads=1`), `dzog-play` 110.
 
 ### G4 — Generalization & Public Showcase Cut
 

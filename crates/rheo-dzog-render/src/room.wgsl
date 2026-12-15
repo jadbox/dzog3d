@@ -729,6 +729,9 @@ fn observed_aabb(min_p: vec3<f32>, max_p: vec3<f32>, ro: vec3<f32>, inv: vec3<f3
 /// triangle test runs tens of times per ray, and copying the whole record in
 /// and out for every test is pure overhead.
 fn observed_intersect(hit: ptr<function, Hit>, tri: ObservedTri, ro: vec3<f32>, rd: vec3<f32>) {
+    if (holon_params.gi.w != 0u) {
+        return;
+    }
     // A sky surface is a boundary to the sky, not a black wall.
     if (tri.p1.w > 0.5) {
         return;
@@ -3252,6 +3255,7 @@ struct HolonPlaneHit {
     n: vec3<f32>,
     distinction: vec4<f32>,
     material: u32,
+    role: u32,
 };
 
 /// Test every stored plane of one HolonComplex cell against a ray. Returns
@@ -3272,6 +3276,7 @@ fn holon_region_hit(
         vec3<f32>(0.0, 1.0, 0.0),
         vec4<f32>(0.8, 0.8, 0.0, 1.0),
         0u,
+        0u,
     );
     let dims = holon_params.dims_counts.xyz;
     let dims_i = vec3<i32>(i32(dims.x), i32(dims.y), i32(dims.z));
@@ -3286,6 +3291,9 @@ fn holon_region_hit(
         return out;
     }
     let header = holon_headers[id - 1u];
+    if (holon_params.gi.z != 0u && header.counts.z == 0u) {
+        return out;
+    }
     let offset = header.aux.y;
     let plane_count = min(header.counts.x, 4u);
     let cell_lo = base + vec3<f32>(v) * cell;
@@ -3319,8 +3327,16 @@ fn holon_region_hit(
         out.n = n;
         out.distinction = header.distinction;
         out.material = header.counts.y;
+        out.role = header.counts.w;
     }
     return out;
+}
+
+/// Preserve the seed material's chromaticity while setting the display
+/// luminance for one architectural role.
+fn role_luma_base(seed_rgb: vec3<f32>, level: f32) -> vec3<f32> {
+    let seed_luma = max(dot(seed_rgb, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.04);
+    return clamp(seed_rgb * (level / seed_luma), vec3<f32>(0.015), vec3<f32>(0.85));
 }
 
 /// Direct primary-ray intersection against the uploaded `HolonComplex`
@@ -3446,101 +3462,157 @@ fn trace_holon_complex(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
                 let wall_tangent =
                     wall_tangent_raw / max(length(wall_tangent_raw), 1.0e-4);
                 let wall_coord = dot(p_hit, wall_tangent);
-                // Mean-preserving micro-form modulation (~1.0 average so
-                // inferred surfaces match the observed seed's brightness).
-                var tex_mod = 0.92 + 0.22 * (macro_n - 0.5) + 0.14 * (micro_n - 0.5);
-                var n_bump = normalize(n + bump * 0.45);
-                var rough = seed_rough;
-
-                if (is_floor) {
-                    // Bevelled stone floor tiles matching observed tile pitch
-                    // with warm sandstone mottle and subtle recessed grout.
-                    let tu = fract(p_hit.x * 0.85);
-                    let tv = fract(p_hit.z * 0.85);
-                    let edge_u = min(tu, 1.0 - tu);
-                    let edge_v = min(tv, 1.0 - tv);
-                    let grout = smoothstep(0.012, 0.036, min(edge_u, edge_v));
-                    let tile_id = floor(p_hit.xz * 0.85);
-                    let tile_var = 0.96 + 0.08 * holon_hash3(vec3<f32>(tile_id.x, 1.0, tile_id.y));
-                    let stone_mottle = holon_fbm3(p_hit * 24.0);
-                    tex_mod = tex_mod * tile_var * mix(0.78, 1.04, grout) * (0.86 + 0.28 * stone_mottle);
-                    // Tilt normal into the tile bevel.
-                    let bev_x = (smoothstep(0.04, 0.01, tu) - smoothstep(0.04, 0.01, 1.0 - tu)) * 0.25;
-                    let bev_z = (smoothstep(0.04, 0.01, tv) - smoothstep(0.04, 0.01, 1.0 - tv)) * 0.25;
-                    n_bump = normalize(n_bump + vec3<f32>(bev_x, 0.0, bev_z));
-                    rough = clamp(seed_rough - 0.12 * macro_n, 0.35, 0.92);
-                } else if (is_ceiling) {
-                    // Ceiling stone: isotropic grain, no floor grout/bevel and
-                    // no vertical wall ribs (the two were previously conflated
-                    // with the floor and ceiling paths respectively).
-                    let ceiling_mottle = holon_fbm3(p_hit * 9.0);
-                    let ceiling_grain = holon_fbm3(p_hit * 31.0);
-                    tex_mod = tex_mod
-                        * (0.84 + 0.24 * ceiling_mottle)
-                        * (0.90 + 0.18 * ceiling_grain);
-                    rough = clamp(seed_rough + 0.06, 0.35, 0.95);
+                let role = chosen.role;
+                let grain = holon_fbm3(p_hit * 41.0);
+                let mottle = holon_fbm3(p_hit * 9.0);
+                let s_eps = 0.015;
+                let s_gh = grain;
+                let s_gx = holon_fbm3((p_hit + vec3<f32>(s_eps, 0.0, 0.0)) * 41.0) - s_gh;
+                let s_gy = holon_fbm3((p_hit + vec3<f32>(0.0, s_eps, 0.0)) * 41.0) - s_gh;
+                let s_gz = holon_fbm3((p_hit + vec3<f32>(0.0, 0.0, s_eps)) * 41.0) - s_gh;
+                let grain_bump = vec3<f32>(s_gx, s_gy, s_gz);
+                var n_bump = n;
+                var radiance = vec3<f32>(0.0);
+                // Material essences come from the seed Holon appearance; each
+                // architectural role normalizes that chromaticity to its
+                // Q2-observed luminance so dark bunker surfaces stay dark and
+                // open-courtyard facades read sunlit.
+                if (is_floor || role == 1u || role == 9u) {
+                    // Q2 sandstone tile floor: large square tiles, recessed dark
+                    // grout, warm mottled face and a slight bevel.
+                    let uv = p_hit.xz * 0.78;
+                    let tu = fract(uv.x);
+                    let tv = fract(uv.y);
+                    let edge = min(min(tu, 1.0 - tu), min(tv, 1.0 - tv));
+                    let grout = smoothstep(0.010, 0.034, edge);
+                    let tid = floor(uv);
+                    let tvar = 0.91 + 0.14 * hash21(tid);
+                    let base = role_luma_base(seed_rgb, select(0.36, 0.48, role == 9u));
+                    var c = base * (1.0 + 0.20 * (mottle - 0.5) + 0.14 * (grain - 0.5)) * tvar;
+                    c *= mix(0.42, 1.0, grout);
+                    c = mix(c, c * vec3<f32>(1.06, 0.97, 0.84), 0.35);
+                    let bx = smoothstep(0.040, 0.008, tu) - smoothstep(0.040, 0.008, 1.0 - tu);
+                    let bz = smoothstep(0.040, 0.008, tv) - smoothstep(0.040, 0.008, 1.0 - tv);
+                    n_bump = normalize(n + vec3<f32>(bx, 0.0, bz) * 0.14 + grain_bump * 0.22);
+                    radiance = c;
+                } else if (is_ceiling || role == 3u) {
+                    // Dark coffered ceiling: ribbed panel grid with rust hints.
+                    let base = role_luma_base(seed_rgb, 0.085);
+                    let gx1 = fract(p_hit.x * 1.55);
+                    let gz1 = fract(p_hit.z * 1.55);
+                    let ex = min(gx1, 1.0 - gx1);
+                    let ez = min(gz1, 1.0 - gz1);
+                    let coffer = smoothstep(0.045, 0.11, min(ex, ez));
+                    let rib = 0.5 + 0.5 * sin(gz1 * 26.0);
+                    var c = base * (0.76 + 0.14 * coffer + 0.09 * rib)
+                        * (0.90 + 0.16 * (mottle - 0.5));
+                    c = mix(c, c * vec3<f32>(1.22, 0.88, 0.62), 0.30);
+                    radiance = c;
+                } else if (role == 4u) {
+                    // Courtyard facade panels: tall warm orange-brown slatted
+                    // louvers with dark horizontal grooves and vertical flutes.
+                    let slat = fract(p_hit.y * 8.5);
+                    let slat_face = smoothstep(0.20, 0.46, min(slat, 1.0 - slat));
+                    let flute = 0.5 + 0.5 * sin(wall_coord * 38.0);
+                    let base = role_luma_base(seed_rgb, 0.46);
+                    var c = base * (1.0 + 0.14 * (mottle - 0.5))
+                        * (0.64 + 0.42 * slat_face)
+                        * (0.95 + 0.09 * flute)
+                        * (0.94 + 0.12 * grain);
+                    c = mix(c, c * vec3<f32>(1.10, 0.93, 0.74), smoothstep(0.25, 0.85, slat));
+                    let tilt = (slat - 0.5) * 0.42;
+                    n_bump = normalize(n + vec3<f32>(0.0, tilt, 0.0) + grain_bump * 0.22);
+                    radiance = c;
+                } else if (role == 5u) {
+                    // Dressed warm-grey stone piers and base courses.
+                    let course = fract(p_hit.y * 2.1);
+                    let block_x = fract(wall_coord * 0.95 + floor(p_hit.y * 2.1) * 0.5);
+                    let seam_v = smoothstep(0.015, 0.045, min(course, 1.0 - course));
+                    let seam_h = smoothstep(0.015, 0.045, min(block_x, 1.0 - block_x));
+                    let seam = seam_v * seam_h;
+                    let base = role_luma_base(seed_rgb, 0.30);
+                    var c = base * (1.0 + 0.20 * (mottle - 0.5) + 0.14 * (grain - 0.5))
+                        * (0.78 + 0.24 * seam);
+                    c = mix(c, c * vec3<f32>(1.06, 0.98, 0.88), 0.35);
+                    radiance = c;
+                } else if (role == 6u) {
+                    // Warm structural beam / ledge.
+                    let base = role_luma_base(seed_rgb, 0.17);
+                    let streak = 0.5 + 0.5 * sin(p_hit.y * 68.0 + wall_coord * 6.0);
+                    radiance = base * (0.92 + 0.12 * streak + 0.12 * (mottle - 0.5));
+                } else if (role == 7u) {
+                    // Ribbed dark bronze portal frame around the trapezoid.
+                    let base = role_luma_base(seed_rgb, 0.085);
+                    let rib = 0.5 + 0.5 * sin(p_hit.y * 74.0 + wall_coord * 9.0);
+                    let c = base * (1.25 + 0.38 * rib) * (0.88 + 0.18 * (grain - 0.5));
+                    radiance = mix(c, c * vec3<f32>(1.22, 0.90, 0.64), 0.30);
+                } else if (role == 8u) {
+                    // Amber luminaire: a hot emissive core with a darker bezel.
+                    let amber = vec3<f32>(1.0, 0.56, 0.12);
+                    let bez = smoothstep(0.05, 0.22, abs(fract(p_hit.y * 3.4) - 0.5));
+                    radiance = amber * (0.78 + 0.42 * bez);
                 } else {
-                    // Vertical ribbed stone wall panels (real architecture,
-                    // not horizontal siding): ribs follow the wall tangent,
-                    // with a subtle stacked-panel seam.
-                    let rib_phase = fract(wall_coord * 2.4);
-                    let rib_groove = smoothstep(0.10, 0.26, min(rib_phase, 1.0 - rib_phase));
-                    let panel_v = fract(p_hit.y * 0.78);
-                    let seam = smoothstep(0.012, 0.035, min(panel_v, 1.0 - panel_v));
-                    tex_mod = tex_mod * mix(0.70, 1.06, rib_groove) * mix(0.82, 1.04, seam);
-                    let rib_tilt = (rib_phase - 0.5) * 0.30;
-                    n_bump = normalize(n_bump + wall_tangent * rib_tilt);
-                    // Fine weathered stone grain and a second micro-flute give
-                    // the wall tactile relief at close range.
-                    let stone_grain = holon_fbm3(p_hit * 37.0);
-                    let micro_flute = 0.5 + 0.5 * sin(wall_coord * 46.0 + 0.4 * macro_n);
-                    tex_mod = tex_mod * (0.88 + 0.22 * stone_grain) * mix(0.92, 1.04, micro_flute);
-                }
-
-                // Source-video material tiles: the inferred surface samples the
-                // same stone/tile grain that was observed on its material plane.
-                if (camera.field_tex.x > 0.5) {
-                    let mat_lum = dot(seed_rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
-                    var tile_idx = 1.0;
-                    if (is_floor) {
-                        tile_idx = 0.0;
-                    } else if (is_ceiling) {
-                        tile_idx = 2.0;
-                    } else if (mat_lum > camera.field_tex.w) {
-                        tile_idx = 4.0;
-                    } else if (mat_lum > camera.field_tex.z) {
-                        tile_idx = 3.0;
-                    }
-                    let uv = select(
-                        vec2<f32>(wall_coord, p_hit.y),
-                        p_hit.xz,
-                        is_floor || is_ceiling,
+                    // Corridor wall: dark ribbed industrial stone/metal panels
+                    // with horizontal panel courses, fine vertical flutes and
+                    // rusted hazard band near the floor.
+                    let rel = p_hit.y - camera.room_min.y;
+                    let row = fract(rel * 0.92);
+                    let row_seam = smoothstep(0.020, 0.060, min(row, 1.0 - row));
+                    let pcol = fract(wall_coord * 0.86);
+                    let col_seam = smoothstep(0.015, 0.045, min(pcol, 1.0 - pcol));
+                    let rib = 0.5 + 0.5 * sin(wall_coord * 46.0 + 0.4 * mottle);
+                    let base = role_luma_base(seed_rgb, 0.105);
+                    var c = base * (0.88 + 0.20 * rib) * (0.78 + 0.26 * row_seam)
+                        * (0.86 + 0.16 * col_seam)
+                        * (0.90 + 0.20 * (mottle - 0.5) + 0.10 * (grain - 0.5));
+                    c = mix(c, c * vec3<f32>(1.24, 0.90, 0.62), 0.34);
+                    let band = 1.0 - smoothstep(0.0, 0.09, abs(rel - 0.26));
+                    let stripe = select(0.0, 1.0, fract((wall_coord + rel) * 2.4) >= 0.5);
+                    c = mix(
+                        c,
+                        mix(vec3<f32>(0.15, 0.085, 0.035), vec3<f32>(0.035, 0.028, 0.024), stripe),
+                        0.40 * band,
                     );
-                    let tiled = fract(uv * 1.8);
-                    let atlas_uv = (vec2<f32>(tile_idx, 0.0)
-                        + (tiled * 126.0 + 1.0) / 128.0) / 16.0;
-                    let page = textureSampleLevel(observed_textures, samp, atlas_uv, 1.0).rgb;
-                    let page_lum = max(dot(page, vec3<f32>(0.299, 0.587, 0.114)), 0.05);
-                    let detail = clamp(page_lum / 0.30, 0.55, 1.55);
-                    tex_mod = tex_mod * mix(1.0, detail, 0.60);
-                    let chroma = page / page_lum;
-                    seed_rgb = mix(seed_rgb, seed_rgb * chroma, 0.25);
+                    n_bump = normalize(
+                        n + wall_tangent * (rib - 0.5) * 0.30 + grain_bump * 0.16,
+                    );
+                    radiance = c;
                 }
-                // Keep inferred seed radiance faithful to the video's
-                // observed materials without crushing dark walls to black.
-                let lifted_rgb = max(seed_rgb, vec3<f32>(0.14, 0.11, 0.09));
-                let base_albedo = clamp(lifted_rgb * tex_mod, vec3<f32>(0.02), vec3<f32>(1.0));
-                let key_dir = normalize(vec3<f32>(0.35, 0.85, 0.40));
-                let shade_mod = 0.86 + 0.18 * clamp(dot(n_bump, key_dir), -1.0, 1.0);
+                // Source-material harmonics tint the surface subtly so the
+                // seed's material colour stays present without blocky crop
+                // tiling.
+                if (camera.field_tex.x > 0.5
+                    && (role == 1u || role == 9u || role == 4u || role == 5u))
+                {
+                    let mat_lum = dot(radiance, vec3<f32>(0.2126, 0.7152, 0.0722));
+                    var tile_idx = 0.0;
+                    if (is_ceiling) {
+                        tile_idx = 2.0;
+                    } else if (!is_floor) {
+                        tile_idx = select(3.0, 4.0, mat_lum > camera.field_tex.w);
+                    }
+                    let fuv = select(vec2<f32>(wall_coord, p_hit.y), p_hit.xz, is_floor);
+                    let atlas_uv = (vec2<f32>(tile_idx, 0.0)
+                        + (fract(fuv * 0.35) * 126.0 + 1.0) / 128.0) / 16.0;
+                    let page = textureSampleLevel(observed_textures, samp, atlas_uv, 4.0).rgb;
+                    let detail = clamp(
+                        dot(page, vec3<f32>(0.299, 0.587, 0.114)) / 0.32, 0.82, 1.18,
+                    );
+                    radiance *= mix(1.0, detail, 0.35);
+                }
+                radiance = clamp(radiance * ao, vec3<f32>(0.0), vec3<f32>(1.0));
                 hit.valid = true;
                 hit.t = t_hit;
                 hit.p = p_hit;
                 hit.n = n_bump;
-                hit.color = clamp(base_albedo * ao * shade_mod, vec3<f32>(0.0), vec3<f32>(1.0));
-                hit.roughness = rough;
+                hit.color = radiance;
+                hit.roughness = seed_rough;
                 hit.kind = 9u;
                 hit.page = 0xFFFFFFFEu;
                 hit.synth = 4096u;
+                if (role == 8u) {
+                    hit.emission = 0.75;
+                }
                 return hit;
             }
         }
@@ -5535,12 +5607,37 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
         let up = normal.y;
         // Video-derived radiance already carries its own floor/ceiling
         // exposure; the class factor is for unlit synthetic room albedo.
-        if (hit.page != 0xFFFFFFFEu) {
+        if (hit.page != 0xFFFFFFFEu && hit.synth != 4098u) {
             if (up > 0.5) {
                 albedo = clamp(albedo * 3.25, vec3<f32>(0.0), vec3<f32>(1.0));
             } else if (up < -0.5) {
                 albedo = clamp(albedo * 1.60, vec3<f32>(0.0), vec3<f32>(1.0));
             }
+        }
+        // Inferred leaf copies carry source-material swatch pages at pixel
+        // resolution, so the copied Q2 geometry keeps sharp stone/tile grain.
+        if (hit.synth == 4098u && camera.field_tex.x > 0.5) {
+            let mat_lum = dot(hit.color, vec3<f32>(0.2126, 0.7152, 0.0722));
+            var tile_idx = 1.0;
+            if (up > 0.5) {
+                tile_idx = 0.0;
+            } else if (up < -0.5) {
+                tile_idx = 2.0;
+            } else if (mat_lum > camera.field_tex.w) {
+                tile_idx = 4.0;
+            } else if (mat_lum > camera.field_tex.z) {
+                tile_idx = 3.0;
+            }
+            let wc = select(hit.p.x, hit.p.z, abs(normal.x) > abs(normal.z));
+            let uv = select(vec2<f32>(wc, hit.p.y), hit.p.xz, abs(normal.y) > 0.5);
+            let tiled = fract(uv * 1.8);
+            let atlas_uv = (vec2<f32>(tile_idx, 0.0)
+                + (tiled * 126.0 + 1.0) / 128.0) / 16.0;
+            let dist = length(hit.p - camera.position_time.xyz);
+            let focal = camera.resolution.y * 0.5 / max(camera.forward_tan.w, 1.0e-4);
+            let lod = clamp(log2(max(dist / max(focal, 1.0) * 128.0 * 1.8, 1.0)), 0.0, 6.0);
+            let page = textureSampleLevel(observed_textures, samp, atlas_uv, lod).rgb;
+            albedo = page;
         }
         // The room obeys the same material rule as the bodies and the weapon,
         // with the class its own material record selects: a metal fitting is
@@ -5683,7 +5780,7 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
             sheen_weight,
             sheen_tangent,
             observed_light,
-            hit.page == 0xFFFFFFFEu,
+            hit.page == 0xFFFFFFFEu || hit.synth == 4098u,
             !cheap,
             hit.tex_uv,
         );

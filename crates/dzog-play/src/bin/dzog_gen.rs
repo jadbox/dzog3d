@@ -535,10 +535,10 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
     // beyond the observed envelope (`Inferred` provenance).
     let views = dzog_seed::evidence::parse_obsv(&obs_bytes)?;
     let mut options = rheo_dzog::unfoldment::UnfoldOptions::default();
-    options.dims = [80, 48, 80];
-    options.cell = 0.25;
+    options.dims = [100, 60, 100];
+    options.cell = 0.2;
     options.motor_min_scale = 0;
-    options.max_regions = 31_000;
+    options.max_regions = 45_000;
     options.progression_axis = views
         .first()
         .map(|view| [view.yaw.sin(), 0.0, view.yaw.cos()]);
@@ -695,7 +695,8 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
         .first()
         .map(|v| [v.position[0], v.position[2]])
         .unwrap_or([0.0, 0.0]);
-    if let Some((texture_rgba, thresholds)) = field_texture.as_ref() {
+    if std::env::var_os("DZOG_LEAF_COPY").is_some() {
+        if let Some((texture_rgba, thresholds)) = field_texture.as_ref() {
         let added = append_periodic_inferred_copy(
             &mut tiled_mesh,
             &base_mesh,
@@ -710,6 +711,7 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
                 "dzog-gen unfold: inferred motor-tiled leaf copy {} tris -> total {} tris (field-swatch recolored)",
                 added, tiled_mesh.indices.len()
             );
+        }
         }
     }
     let dmesh = tiled_mesh.to_dmesh4();
@@ -789,11 +791,23 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
             (sky_base[1] * 1.40 + 0.24).clamp(0.62, 0.94),
             (sky_base[2] * 1.35 + 0.24).clamp(0.70, 0.97),
         ];
+        // Hazy daylight: cool bright zenith fading to a warm pale horizon, the
+        // outdoor atmosphere read from the seed's bright sky material.
+        let zenith = [
+            (sky_rgb[0] * 0.86 + 0.06).clamp(0.55, 0.94),
+            (sky_rgb[1] * 0.92 + 0.06).clamp(0.62, 0.96),
+            (sky_rgb[2] * 1.00 + 0.04).clamp(0.70, 0.99),
+        ];
+        let horizon = [
+            (sky_rgb[0] * 0.85 + 0.20).clamp(0.72, 0.98),
+            (sky_rgb[1] * 0.84 + 0.18).clamp(0.74, 0.97),
+            (sky_rgb[2] * 0.78 + 0.15).clamp(0.72, 0.95),
+        ];
         obj.insert(
             "sky".into(),
             serde_json::json!({
-                "zenith_color": sky_rgb,
-                "horizon_color": [sky_rgb[0] * 0.96 + 0.04, sky_rgb[1] * 0.95 + 0.04, sky_rgb[2] * 0.94 + 0.03],
+                "zenith_color": zenith,
+                "horizon_color": horizon,
                 "ground_color": [0.18, 0.15, 0.12],
                 "radiance_scale": 1.0,
             }),

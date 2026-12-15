@@ -65,7 +65,7 @@ impl HolonBuffer {
 /// Fixed-capacity GPU table used by the product renderer. The bind group is
 /// created once; an upload rewrites the arrays and the params. A region is
 /// addressed by the dense cell index: 0 empty, `header + 1` otherwise.
-pub const MAX_HOLON_REGIONS: usize = 32768;
+pub const MAX_HOLON_REGIONS: usize = 65536;
 pub const MAX_HOLON_PLANES: usize = 65536;
 pub const MAX_HOLON_DIMS: usize = 192;
 
@@ -204,6 +204,13 @@ impl HolonTable {
             .chunks_exact(HOLON_HEADER_BYTES)
             .any(|header| u32::from_le_bytes(header[32..36].try_into().unwrap()) >= 2);
         params[36..40].copy_from_slice(&u32::from(wedges).to_le_bytes());
+        // Role-tagged unfolded packs carry a complete inferred architectural
+        // complex; the observed leaf mesh is their observed carrier, so the
+        // redundant observed atom cells are not rendered as direct Holon walls.
+        let role_tagged = pack.headers.chunks_exact(HOLON_HEADER_BYTES).any(|header| {
+            u32::from_le_bytes(header[44..48].try_into().unwrap()) != 0
+        });
+        params[40..44].copy_from_slice(&u32::from(role_tagged).to_le_bytes());
         queue.write_buffer(&self.params, 0, &params);
         self.region_count = pack.region_count;
         self.plane_count = pack.plane_count;
