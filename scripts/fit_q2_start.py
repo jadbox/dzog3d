@@ -27,6 +27,7 @@ world = mask.copy()
 defaults = {
     "stage_fraction": -0.20,
     "half_width": 2.14,
+    "floor_y": 1.41,
     "ceil_y": 4.07,
     "door_bottom": 1.32,
     "door_top": 0.84,
@@ -49,6 +50,7 @@ defaults = {
 ENV = {
     "stage_fraction": "RHEO_FIT_STAGE_FRACTION",
     "half_width": "RHEO_FIT_HALF_W",
+    "floor_y": "RHEO_FIT_FLOOR_Y",
     "ceil_y": "RHEO_FIT_CEIL_Y",
     "door_bottom": "RHEO_FIT_DOOR_BOTTOM",
     "door_top": "RHEO_FIT_DOOR_TOP",
@@ -71,6 +73,7 @@ ENV = {
 steps = {
     "stage_fraction": 0.05,
     "half_width": 0.16,
+    "floor_y": 0.06,
     "ceil_y": 0.16,
     "door_bottom": 0.08,
     "door_top": 0.06,
@@ -93,6 +96,7 @@ steps = {
 limits = {
     "stage_fraction": (-0.45, 0.05),
     "half_width": (1.5, 3.2),
+    "floor_y": (0.2, 2.2),
     "ceil_y": (3.2, 5.0),
     "door_bottom": (0.95, 1.75),
     "door_top": (0.58, 1.15),
@@ -169,7 +173,7 @@ best_score, best_mae = evaluate(best)
 print(f"initial score={best_score:.3f} mae={best_mae:.2f}", flush=True)
 order = os.environ.get(
     "FIT_ORDER",
-    "sky_visual_gain,sky_gain,bounce_gain,light_gain,ambient_r,ambient_g,ambient_b,gain,wall_gain,floor_gain,facade_gain,stone_gain,stage_fraction,half_width,ceil_y,door_bottom,door_top,lamp_y_offset,panel_offset,panel_half",
+    "sky_visual_gain,sky_gain,bounce_gain,light_gain,ambient_r,ambient_g,ambient_b,gain,wall_gain,floor_gain,facade_gain,stone_gain,stage_fraction,half_width,floor_y,ceil_y,door_bottom,door_top,lamp_y_offset,panel_offset,panel_half",
 ).split(",")
 for rnd in range(2):
     improved_any = False

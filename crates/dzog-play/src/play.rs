@@ -8792,9 +8792,11 @@ fn architecture_triangles_to_observed(
                 // reflectance roughness (z) and metallic weight (w) here;
                 // they have no texture UV. All corners carry the constant
                 // record so barycentric interpolation returns the material.
-                uv0: [0.0, 0.0, t.roughness, t.metallic],
-                uv1: [0.0, 0.0, t.roughness, t.metallic],
-                uv2: [0.0, 0.0, t.roughness, t.metallic],
+                // Texture uv carries (roughness, metallic); the arch lightmap
+                // slot carries the measured FormSpec micro-form scale.
+                uv0: [t.form_scale, 0.0, t.roughness, t.metallic],
+                uv1: [t.form_scale, 0.0, t.roughness, t.metallic],
+                uv2: [t.form_scale, 0.0, t.roughness, t.metallic],
                 corner_normals: [[t.normal[0], t.normal[1], t.normal[2], 0.0]; 3],
             });
         }
@@ -8943,6 +8945,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             let get = |k: &str| params.get(k).and_then(|v| v.as_f64()).map(|v| v as f32);
             if let Some(v) = get("stage_fraction") { bundle_arch_fit.stage_fraction = v; }
             if let Some(v) = get("half_width") { bundle_arch_fit.half_width = Some(v); }
+            if let Some(v) = get("floor_y") { bundle_arch_fit.floor_y = Some(v); }
             if let Some(v) = get("ceil_y") { bundle_arch_fit.ceil_y = Some(v); }
             if let Some(v) = get("door_bottom") { bundle_arch_fit.door_bottom = v; }
             if let Some(v) = get("door_top") { bundle_arch_fit.door_top = v; }
@@ -9015,9 +9018,19 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             floor,
             ..WindowOptions::default()
         };
+        // The resident Holon complex is the projection of the same
+        // seed-unfoldment plan as the exact carrier (one support authority).
+        let initial_unfold = rheo_dzog::unfoldment::unfold_brick(
+            &seed,
+            rheo_dzog::unfoldment::BrickKey::new(0, 0, 0),
+            win_options,
+        )?;
+        let pack = std::sync::Arc::new(initial_unfold.complex.pack());
         eprintln!(
-            "stream: toroidal HolonComplex window active (step {step:.1} m, dims {:?}, origin {:?})",
-            pack.dims, pack.support_origin
+            "stream: toroidal HolonComplex window active (step {step:.1} m, dims {:?}, origin {:?}, {} regions)",
+            pack.dims,
+            pack.support_origin,
+            initial_unfold.complex.len()
         );
         let (arch, arch_metrics) =
             rheo_dzog::unfoldment::planar_architecture_triangles(&seed, win_options);
@@ -10391,6 +10404,24 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 }
             }
             scene.options.holon_pack = Some(stream.pack.clone());
+            // The GI/shadow support grid is the projection of the same Holon
+            // window; align its bounds to the resident complex rather than the
+            // authored observed room box (the 7 m box left most of the world
+            // outside the cascade support).
+            let pack_cell = stream.pack.support_cell.max(1.0e-4);
+            let pack_dims = stream.pack.dims;
+            let pack_origin = stream.pack.support_origin;
+            scene.room_min = [pack_origin[0], pack_origin[1], pack_origin[2]];
+            scene.room_max = [
+                pack_origin[0] + pack_dims[0] as f32 * pack_cell,
+                pack_origin[1] + pack_dims[1] as f32 * pack_cell,
+                pack_origin[2] + pack_dims[2] as f32 * pack_cell,
+            ];
+            // Authored sector/portal boxes are the observed room's data; the
+            // resident Holon window is the support authority for the unfolded
+            // world, so stale boxes must not clip validation at a slide.
+            scene.sectors.clear();
+            scene.portals.clear();
         }
         // Confirmed bodies move along their observed world tracks: the capsule
         // is the body's own primitive, and the track is the footage's claim.

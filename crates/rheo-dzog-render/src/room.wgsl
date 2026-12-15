@@ -311,6 +311,9 @@ struct Hit {
     tex: u32,
     tex_uv: vec2<f32>,
     synth: u32,
+    /// Explicit exact-architecture role decoded from the carrier record
+    /// (0 = not exact architecture). Replaces synthetic handle-range tests.
+    arch_role: u32,
     emission: f32,
     base: u32,
     glass: u32,
@@ -449,7 +452,7 @@ struct HolonParams {
     arch: vec4<u32>,          // x active, y/z progression-axis bits
     arch2: vec4<f32>,         // floor_y, ceil_y, half_w, has_ceiling
     arch3: vec4<f32>,         // u_center, v_stage, pitch, lamp_y_offset
-    arch4: vec4<f32>,         // x one-bounce fill gain, y sky backdrop gain
+    arch4: vec4<f32>,         // x bounce gain, y sky backdrop gain, z reserved
 };
 
 struct HolonHeader {
@@ -807,6 +810,7 @@ fn observed_intersect(hit: ptr<function, Hit>, tri: ObservedTri, ro: vec3<f32>, 
     } else if (tri.normal.w <= -2.0) {
         (*hit).synth = u32(-tri.normal.w - 2.0);
     }
+    (*hit).arch_role = select(0u, u32(-tri.normal.w - 4100.0), is_arch_tri);
     (*hit).emission = tri.albedo.w;
     if (is_arch_tri) {
         (*hit).glass = 0u;
@@ -824,8 +828,9 @@ fn observed_intersect(hit: ptr<function, Hit>, tri: ObservedTri, ro: vec3<f32>, 
         w * tri.uv0.w + u * tri.uv1.w + v * tri.uv2.w,
     );
     // The dynamic section carries the one form's crease direction in its
-    // first uv pair. Static geometry keeps that pair as its lightmap uv.
-    if (tri.p2.w < 0.0) {
+    // first uv pair. Static geometry keeps that pair as its lightmap uv; the
+    // exact architecture carrier stores measured form scale there instead.
+    if (tri.p2.w < 0.0 && !is_arch_tri) {
         (*hit).crease = vec3<f32>(
             w * tri.uv0.x + u * tri.uv1.x + v * tri.uv2.x,
             w * tri.uv0.y + u * tri.uv1.y + v * tri.uv2.y,
@@ -963,6 +968,7 @@ fn empty_hit(tmax: f32) -> Hit {
     hit.tex = 0xFFFFFFFFu;
     hit.tex_uv = vec2<f32>(0.0);
     hit.synth = 0xFFFFFFFFu;
+    hit.arch_role = 0u;
     hit.emission = 0.0;
     hit.base = 0u;
     hit.glass = 0u;
@@ -1430,6 +1436,7 @@ fn trace_observed(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
     hit.tex = 0xFFFFFFFFu;
     hit.tex_uv = vec2<f32>(0.0);
     hit.synth = 0xFFFFFFFFu;
+    hit.arch_role = 0u;
     hit.emission = 0.0;
     hit.base = 0u;
     hit.glass = 0u;
@@ -1482,7 +1489,14 @@ fn trace_observed(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
     }
     // Inferred mesh triangles (page 0xFFFFFFFD) carry baked colour, not an
     // observed witness. The witness warp must not paint over them.
-    if (hit.valid && wit.control.z > 0.5 && hit.page != 0xFFFFFFFDu) {
+    if (hit.valid
+        && wit.control.z > 0.5
+        && hit.page != 0xFFFFFFFDu
+        && hit.arch_role == 0u)
+    {
+        // Exact architecture is inferred Holon geometry: its appearance is the
+        // seed material record, never a per-pixel reprojection of observed
+        // footage (provenance separation: observed pages stay on observed).
         // A fused-surface hit carries observed radiance, not reflectance:
         // the photo already holds the light it saw. The page sentinel tells
         // `surface_split_mode` to pass the base through unlit, exactly as a
@@ -3365,79 +3379,6 @@ fn role_luma_base(seed_rgb: vec3<f32>, level: f32) -> vec3<f32> {
     return clamp(neutral * (level / seed_luma), vec3<f32>(0.015), vec3<f32>(0.85));
 }
 
-/// One-bounce diffuse fill for the exact corridor: lamp luminaires light the
-/// floor and walls; that re-emitted flux is summed from the same seed metric
-/// frame (per corridor bay luminaire positions) with a height/wall weighting,
-/// lighting walls and ceiling that direct lamps only graze. It is a transport
-/// estimate derived from the same Holon record, not a second ambient rig.
-fn q2_arch_bounce(p: vec3<f32>, n: vec3<f32>, role: u32) -> vec3<f32> {
-    let gain = holon_params.arch4.x;
-    if (holon_params.arch.x == 0u || gain <= 0.0 || role == 8u) {
-        return vec3<f32>(0.0);
-    }
-    let ax = bitcast<f32>(holon_params.arch.y);
-    let az = bitcast<f32>(holon_params.arch.z);
-    if (ax * ax + az * az < 0.5) {
-        return vec3<f32>(0.0);
-    }
-    let floor_y = holon_params.arch2.x;
-    let ceil_y = holon_params.arch2.y;
-    let half_w = max(holon_params.arch2.z, 0.5);
-    let has_ceil = holon_params.arch2.w > 0.5;
-    let u_center = holon_params.arch3.x;
-    let v_stage = holon_params.arch3.y;
-    let pitch = max(holon_params.arch3.z, 0.5);
-    let lamp_y = floor_y + holon_params.arch3.w;
-    let v = dot(p.xz, vec2<f32>(ax, az));
-    let bay_f = (v - v_stage) / pitch;
-    let bay = floor(bay_f);
-    let height = clamp(p.y - floor_y, 0.0, max(ceil_y - floor_y, 0.1));
-    let h_t = height / max(ceil_y - floor_y, 0.5);
-    // Weight by surface orientation: walls receive the floor bounce most,
-    // ceiling receives the rising warm column, floor less (it is the source).
-    var weight = 1.50;
-    if (n.y > 0.65) {
-        weight = 0.26;
-    } else if (n.y < -0.65) {
-        weight = 1.75;
-    }
-    let vertical = 0.52 + 0.60 * exp(-height / 1.75)
-        + 0.30 * exp(-(max(ceil_y - p.y, 0.0)) / 1.35);
-    let ceiling_term = select(1.0, 0.75 * exp(-(1.0 - h_t) * 0.9), n.y < -0.5);
-    let ux = az;
-    let uz = -ax;
-    // Broad multi-bay interreflection floor plus local lamp proximity.
-    var flux = 0.24;
-    for (var k = -2; k <= 2; k = k + 1) {
-        let kv = i32(bay) + k;
-        let parity = f32(kv) * 0.5 - floor(f32(kv) * 0.5);
-        if (parity > 0.25) {
-            continue;
-        }
-        let v_lamp = v_stage + (f32(kv) + 1.0) * pitch - 0.62;
-        for (var side = -1; side <= 1; side = side + 2) {
-            let u = u_center + f32(side) * half_w;
-            let lx = ux * u + ax * v_lamp;
-            let lz = uz * u + az * v_lamp;
-            let dx = p.x - lx;
-            let dy = p.y - lamp_y;
-            let dz = p.z - lz;
-            let d2 = dx * dx + dy * dy + dz * dz;
-            flux += exp(-d2 / 24.0) / (1.2 + 0.20 * d2);
-        }
-    }
-    let amber = vec3<f32>(1.0, 0.52, 0.20);
-    // Open courtyard bay: sky-lit floor/walls re-radiate into facing walls.
-    var court_fill = vec3<f32>(0.0);
-    let parity_c = abs(fract(bay_f * 0.5) - 0.5);
-    if (parity_c < 0.25) {
-        let sky_mix = 0.55 * camera.sky_horizon.rgb + 0.45 * camera.sky_zenith.rgb;
-        let falloff = 0.55 + 0.45 * exp(-height / 2.8);
-        court_fill = sky_mix * (weight * falloff * ceiling_term * gain * 0.55);
-    }
-    return amber * (flux * weight * vertical * ceiling_term * gain * 0.78) + court_fill;
-}
-
 /// Analytic contact ambient occlusion for the exact continuous architecture:
 /// darkens wall/floor/ceiling junctions and bay/portal corners from the seed
 /// metric frame (floor/ceiling height, corridor half-width, bay pitch).
@@ -3457,7 +3398,9 @@ fn q2_contact_ao(p: vec3<f32>, n: vec3<f32>, role: u32) -> f32 {
     let u = dot(p.xz, vec2<f32>(az, -ax)) - holon_params.arch3.x;
     let v = dot(p.xz, vec2<f32>(ax, az));
     let pitch = max(holon_params.arch3.z, 0.5);
-    let d_u = max(half_w - abs(u), 0.0);
+    // Side-wall grid repeats every 2*half_w (corridor sides or room cells).
+    let u_phase = fract((u + half_w) / (2.0 * half_w));
+    let d_u = min(u_phase, 1.0 - u_phase) * (2.0 * half_w);
     let v_ph = fract((v - holon_params.arch3.y) / pitch);
     let d_v = min(v_ph, 1.0 - v_ph) * pitch;
     let d_floor = max(p.y - floor_y, 0.0);
@@ -3515,6 +3458,7 @@ fn q2_role_reflectance(
     p_hit: vec3<f32>,
     n: vec3<f32>,
     ao: f32,
+    form_scale: f32,
 ) -> vec3<f32> {
     // Distance band-limit: fine material bands fade to their mean before the
     // pixel footprint aliases, preventing texture crawling at depth.
@@ -3652,10 +3596,38 @@ fn q2_role_reflectance(
         let c = base * (1.25 + 0.38 * rib) * (0.88 + 0.18 * (grain - 0.5));
         radiance = mix(c, c * vec3<f32>(1.22, 0.90, 0.64), 0.30);
     } else if (role == 8u) {
-        // Amber luminaire: a hot emissive core with a darker bezel.
-        let amber = vec3<f32>(1.0, 0.56, 0.12);
+        // Seed-material luminaire: hot emissive core from the Holon material
+        // colour with a darker bezel.
+        let lmax = max(seed_rgb.r, max(seed_rgb.g, seed_rgb.b));
+        let lamp = seed_rgb / max(lmax, 0.08);
         let bez = smoothstep(0.05, 0.22, abs(fract(p_hit.y * 3.4) - 0.5));
-        radiance = amber * (0.78 + 0.42 * bez);
+        radiance = lamp * (0.78 + 0.42 * bez);
+    } else if (role == 10u) {
+        // Index-10 masonry brick wall from the seed palette: running-bond
+        // courses with recessed mortar, per-brick weather and cold stone cast.
+        // Measured FormSpec scale takes precedence; fallback pitch is the
+        // authored masonry datum (§3.4). One pitch law, no per-style branch.
+        let bw = clamp(select(0.52, 1.0 / max(form_scale, 1.0e-4), form_scale > 0.0), 0.08, 2.0);
+        let bh = bw * 0.4615;
+        let row_f = floor(p_hit.y / bh);
+        let odd = row_f - 2.0 * floor(row_f * 0.5);
+        let bu = wall_coord / bw + 0.5 * odd;
+        let bid = vec2<f32>(floor(bu), row_f);
+        let fx = fract(bu);
+        let fy = fract(p_hit.y / bh);
+        let ex = min(fx, 1.0 - fx);
+        let ey = min(fy, 1.0 - fy);
+        let mortar = smoothstep(0.0, 0.06, ex) * smoothstep(0.0, 0.085, ey);
+        let face = smoothstep(0.06, 0.16, ex) * smoothstep(0.085, 0.20, ey);
+        let bvar = 0.78 + 0.36 * hash21(bid);
+        // Blue masonry: weight the seed material toward its blue channel so
+        // the seed's teal chroma reads as blue brick, not cyan.
+        let base = role_luma_base(seed_rgb * vec3<f32>(0.88, 0.62, 1.35), 0.36);
+        var c = base * mix(0.88, bvar, detail_fade)
+            * mix(0.84, mix(0.42, 1.0, mortar), detail_fade)
+            * mix(0.94, 0.94 + 0.12 * face, detail_fade)
+            * (0.97 + 0.07 * (mottle - 0.5) + 0.04 * (grain - 0.5));
+        radiance = c;
     } else {
         // Corridor wall: dark ribbed industrial stone/metal panels
         // with horizontal panel courses, fine vertical flutes and
@@ -3832,7 +3804,7 @@ fn trace_holon_complex(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
                 let bump = vec3<f32>(gx, gy, gz);
 
                 let role = chosen.role;
-                let radiance = q2_role_reflectance(role, seed_rgb, p_hit, n, ao);
+                let radiance = q2_role_reflectance(role, seed_rgb, p_hit, n, ao, 0.0);
                 hit.valid = true;
                 hit.t = t_hit;
                 hit.p = p_hit;
@@ -4114,41 +4086,14 @@ fn hemisphere_visibility(p: vec3<f32>, n: vec3<f32>, occupied: bool) -> f32 {
 /// cache. When the host has published a field baked from the point support,
 /// that field is the operator's sampled value; otherwise the ray operator over
 /// the triangle support answers.
-/// Sky visibility against the exact architecture's metric frame: enclosed
-/// corridor bays (ceilinged, even parity) are dark; open courtyard bays and
-/// surfaces above the ceiling see the sky. This is the same wall/ceiling/slat
-/// boundary the architecture triangles project, not the coarse point-support
-/// occupancy lattice whose holes leak sky as blobs.
-fn arch_sky_visibility(p: vec3<f32>, n: vec3<f32>) -> f32 {
-    let ax = bitcast<f32>(holon_params.arch.y);
-    let az = bitcast<f32>(holon_params.arch.z);
-    if (ax * ax + az * az < 0.5) {
-        return 0.0;
-    }
-    let v = dot(p.xz, vec2<f32>(ax, az));
-    let pitch = max(holon_params.arch3.z, 0.5);
-    let bay_f = (v - holon_params.arch3.y) / pitch;
-    let parity = fract(bay_f * 0.5);
-    let corridor = parity < 0.25;
-    let has_ceiling = holon_params.arch2.w > 0.5;
-    let above = p.y > holon_params.arch2.y + 0.05;
-    let up = abs(n.y);
-    let floor_y = holon_params.arch2.x;
-    let ceil_y = holon_params.arch2.y;
-    let height_t = clamp((p.y - floor_y) / max(ceil_y - floor_y, 0.5), 0.0, 1.0);
-    var vis = select(mix(0.62, 0.96, height_t), 0.88, up > 0.5);
-    if (corridor && has_ceiling && !above) {
-        vis = 0.025;
-    }
-    return vis;
-}
-
 fn sky_occlusion(p: vec3<f32>, n: vec3<f32>) -> f32 {
     // One operator; the carrier is chosen by what the seed measured. Exact
     // architecture answers from its own continuous metric boundary; elsewhere
     // the occupancy (points) carries the slats and triangle rays answer.
     if (holon_params.arch.x != 0u) {
-        return arch_sky_visibility(p, n);
+        // One visibility operator: the sky measure is the same hemisphere
+        // integral over the unified Holon support/architecture boundary.
+        return hemisphere_visibility(p, n, false);
     }
     return hemisphere_visibility(p, n, camera.sky_params.z > 0.5);
 }
@@ -5699,7 +5644,7 @@ fn boundary_roughness(hit: Hit) -> f32 {
     if (hit.kind == 7u) {
         return clamp(spheres[hit.sphere].absorption.w, 0.02, 1.0);
     }
-    if (hit.kind == 9u && hit.synth >= 4099u && hit.synth <= 4107u) {
+    if (hit.kind == 9u && hit.arch_role > 0u) {
         // Exact architecture carries the seed Holon material's roughness in
         // tex_uv.x (its UVs are otherwise unused). Clamp to a physical lobe.
         return clamp(hit.tex_uv.x, 0.06, 1.0);
@@ -5754,7 +5699,7 @@ fn boundary_specular_weight(hit: Hit) -> f32 {
     if (hit.kind == 7u) {
         return 1.0 - clamp(spheres[hit.sphere].medium.w, 0.0, 1.0);
     }
-    if (hit.kind == 9u && hit.synth >= 4099u && hit.synth <= 4107u) {
+    if (hit.kind == 9u && hit.arch_role > 0u) {
         // tex_uv.y is the seed material's metallic weight; metals keep a
         // stronger specular lobe, matte stone stays mostly diffuse.
         return clamp(1.0 - 0.65 * hit.tex_uv.y, 0.15, 1.0);
@@ -5882,11 +5827,11 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
         // source's floor sits at 2.6x its walls and its ceiling at 1.3x. The
         // appearance carries the page; the class scales it. (Probe factors.)
         let up = normal.y;
-        let is_arch = hit.synth >= 4099u && hit.synth <= 4107u;
+        let is_arch = hit.arch_role > 0u;
         if (is_arch) {
-            let arch_role = hit.synth - 4098u;
+            let arch_role = hit.arch_role;
             let ao = q2_contact_ao(hit.p, normal, arch_role);
-            albedo = q2_role_reflectance(arch_role, hit.color, hit.p, normal, ao);
+            albedo = q2_role_reflectance(arch_role, hit.color, hit.p, normal, ao, hit.lm_uv.x);
         }
         // Video-derived radiance already carries its own floor/ceiling
         // exposure; the class factor is for unlit synthetic room albedo.
@@ -6071,18 +6016,17 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
             sheen_weight,
             sheen_tangent,
             observed_light,
-            (!(hit.synth >= 4099u && hit.synth <= 4107u))
+            (hit.arch_role == 0u)
                 && (hit.page == 0xFFFFFFFEu || hit.synth == 4098u),
             !cheap,
             hit.tex_uv,
         );
     }
-    if (hit.kind == 9u && hit.synth >= 4099u && hit.synth <= 4107u) {
-        split.base += albedo * q2_arch_bounce(hit.p, normal, hit.synth - 4098u);
+    if (hit.kind == 9u && hit.arch_role > 0u) {
         // Aerial in-scatter is radiance along the view path, not reflectance:
-        // the hazy daylight veil brightens distant courtyard/facade geometry.
+        // the seed sky emitter supplies the veil colour.
         let haze_t = clamp(1.0 - exp(-max(hit.t - 1.8, 0.0) * 0.070), 0.0, 0.62);
-        let haze_radiance = vec3<f32>(0.60, 0.59, 0.59);
+        let haze_radiance = 0.55 * camera.sky_horizon.rgb + 0.45 * camera.sky_zenith.rgb;
         split.base += haze_radiance * (haze_t * 0.42);
     }
     // Emission is a property of the boundary record, not of one shading kind:
@@ -6562,7 +6506,11 @@ fn glass_shade_for_hit(hit: Hit, dir: vec3<f32>) -> GlassShade {
 
 fn shade_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
     var hit = hit_in;
-    if (CONTACT_BEVEL == 1u && hit.valid && hit.kind != 7u && hit.kind != 3u) {
+    // Exact architecture carries true flat normals: beveling them across
+    // the coarse Holon lattice would warp the wall tangent and curl its
+    // brick courses.
+    if (CONTACT_BEVEL == 1u && hit.valid && hit.kind != 7u && hit.kind != 3u
+        && hit.arch_role == 0u) {
         hit.n = holon_bevel_normal(hit.p, hit.n);
     }
 
@@ -6849,7 +6797,11 @@ fn shade_primary_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
             hit = holon_hit;
         }
     }
-    if (CONTACT_BEVEL == 1u && hit.valid && hit.kind != 7u && hit.kind != 3u) {
+    // Exact architecture carries true flat normals: beveling them across
+    // the coarse Holon lattice would warp the wall tangent and curl its
+    // brick courses.
+    if (CONTACT_BEVEL == 1u && hit.valid && hit.kind != 7u && hit.kind != 3u
+        && hit.arch_role == 0u) {
         hit.n = holon_bevel_normal(hit.p, hit.n);
     }
     if (!hit.valid) {
@@ -7825,7 +7777,7 @@ fn primary_ray(frag: vec4<f32>) -> PrimaryRay {
         observed_intersect(&hit, observed_tris[id - 1u], ro, dir);
         if (hit.valid
             && wit.control.z > 0.5
-            && !(hit.synth >= 4099u && hit.synth <= 4107u))
+            && hit.arch_role == 0u)
         {
             hit.color = witness_color(hit.p, hit.color);
             hit.page = 0xFFFFFFFEu;

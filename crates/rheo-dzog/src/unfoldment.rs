@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::holon::{HolonComplex, HolonPlane, HolonRegion, HolonSupport};
+use crate::holon::{MAX_HOLON_PLANES, HolonComplex, HolonPlane, HolonRegion, HolonSupport};
 use crate::implicate::{ImplicateSeed, SeedAtom, SeedBounds, SeedMaterial, SeedMotor, SeedPlane};
 use crate::provenance::Origin;
 
@@ -1787,6 +1787,9 @@ pub struct ArchTriangle {
     pub roughness: f32,
     /// Reflectance metallic weight from the seed Holon material record.
     pub metallic: f32,
+    /// Measured FormSpec micro-form scale (cycles/m); 0 keeps the authored
+    /// fallback pitch per whitepaper §3.4.
+    pub form_scale: f32,
 }
 
 /// Seed-derived metric frame for analytic contact AO/lighting on exact
@@ -1801,6 +1804,10 @@ pub struct ArchMetrics {
     pub v_stage: f32,
     pub pitch: f32,
     pub lamp_y_offset: f32,
+    /// Seed's architectural grammar selected the enclosed masonry-maze
+    /// projection (axis-aligned saturated palette) rather than the open-bay
+    /// corridor/courtyard projection.
+    pub masonry: bool,
 }
 
 /// Parameters of the generated architecture that the iterative start-fit
@@ -1811,6 +1818,7 @@ pub struct ArchMetrics {
 pub struct ArchFit {
     pub stage_fraction: f32,
     pub half_width: Option<f32>,
+    pub floor_y: Option<f32>,
     pub ceil_y: Option<f32>,
     pub door_bottom: f32,
     pub door_top: f32,
@@ -1838,6 +1846,7 @@ impl Default for ArchFit {
         Self {
             stage_fraction: -0.20,
             half_width: None,
+            floor_y: None,
             ceil_y: None,
             door_bottom: 1.32,
             door_top: 0.84,
@@ -1870,6 +1879,7 @@ impl ArchFit {
         };
         if let Some(v) = num("RHEO_FIT_STAGE_FRACTION") { f.stage_fraction = v; }
         if let Some(v) = num("RHEO_FIT_HALF_W") { f.half_width = Some(v); }
+        if let Some(v) = num("RHEO_FIT_FLOOR_Y") { f.floor_y = Some(v); }
         if let Some(v) = num("RHEO_FIT_CEIL_Y") { f.ceil_y = Some(v); }
         if let Some(v) = num("RHEO_FIT_DOOR_BOTTOM") { f.door_bottom = v; }
         if let Some(v) = num("RHEO_FIT_DOOR_TOP") { f.door_top = v; }
@@ -1897,25 +1907,460 @@ impl ArchFit {
 /// 6 beam, 7 portal frame, 8 lamp, 9 courtyard floor). The Holon cell complex
 /// remains the support/AO/GI projection; this is the continuous boundary
 /// projection rendered as hardware-rasterized triangles.
-pub fn planar_architecture_triangles(
+/// One exact continuous boundary quad: the common primitive that projects to
+/// both the renderer's triangle carrier and the Holon support/contact complex
+/// (whitepaper §3.1.4).
+#[derive(Clone, Copy, Debug)]
+pub struct ArchQuad {
+    pub corners: [[f32; 3]; 4],
+    pub normal: [f32; 3],
+    pub color: [f32; 3],
+    pub emission: f32,
+    /// Material-family indexing hint; never a renderer type branch.
+    pub role: u32,
+    pub material: u16,
+    pub roughness: f32,
+    pub metallic: f32,
+    pub form_scale: f32,
+}
+
+/// Seed-derived metric frame shared by the Holon complex projection and the
+/// exact continuous boundary projection. One law, one frame.
+#[derive(Clone, Copy, Debug)]
+pub struct SeedFrame {
+    pub origin: [f32; 3],
+    pub high: [f32; 3],
+    pub axis_u: [f32; 3],
+    pub axis_v: [f32; 3],
+    pub u_center: f32,
+    pub v_anchor: f32,
+    pub floor_y: f32,
+    pub ceil_y: f32,
+    pub has_ceiling: bool,
+    pub half_w: f32,
+    pub pitch: f32,
+    pub u_pitch: f32,
+    pub bay_u0: f32,
+    pub u_min: f32,
+    pub u_max: f32,
+    pub v_min: f32,
+    pub v_max: f32,
+    pub door_half_u: f32,
+    pub door_h: f32,
+    pub y_facade_top: f32,
+    pub mat_floor: u16,
+    pub mat_wall_dark: u16,
+    pub mat_wall_light: u16,
+    pub mat_ceil: u16,
+    pub mat_facade: u16,
+    pub mat_stone: u16,
+    pub mat_beam: u16,
+    pub mat_accent: u16,
+    pub masonry: bool,
+}
+
+struct ArchPlan {
+    quads: Vec<ArchQuad>,
+    metrics: ArchMetrics,
+}
+
+/// Triangulate exact boundary quads for the raster/renderer carrier.
+fn triangulate_quads(quads: &[ArchQuad]) -> Vec<ArchTriangle> {
+    let area = |a: [f32; 3], b: [f32; 3], c0: [f32; 3]| -> f32 {
+        let x = b[0] - a[0];
+        let y = b[1] - a[1];
+        let z = b[2] - a[2];
+        let u = c0[0] - a[0];
+        let v = c0[1] - a[1];
+        let w = c0[2] - a[2];
+        let cx = y * w - z * v;
+        let cy = z * u - x * w;
+        let cz = x * v - y * u;
+        0.5 * (cx * cx + cy * cy + cz * cz).sqrt()
+    };
+    let mut out = Vec::with_capacity(quads.len() * 2);
+    for quad in quads {
+        let c = quad.corners;
+        for tri in [[c[0], c[1], c[2]], [c[0], c[2], c[3]]] {
+            if area(tri[0], tri[1], tri[2]) > 1.0e-8 {
+                out.push(ArchTriangle {
+                    positions: tri,
+                    normal: quad.normal,
+                    color: quad.color,
+                    emission: quad.emission,
+                    role: quad.role,
+                    roughness: quad.roughness,
+                    metallic: quad.metallic,
+                    form_scale: quad.form_scale,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Exact continuous orthogonal masonry-maze continuation derived from the
+/// seed's Holon frame and palette: enclosed brick rooms with doorways,
+/// gray stone floor/ceiling, ceiling luminaires and short connectors. This is
+/// the same contact-plane projection as the corridor/courtyard grammar,
+/// selected when the seed is axis-aligned masonry with a saturated palette
+/// (`seed_style`), never by a game name. It generates real 3-D Holon surfaces
+/// for the full renderer transport (AO, bounce, lights, shadows, GI).
+fn plan_masonry(
     seed: &ImplicateSeed,
     options: UnfoldOptions,
-) -> (Vec<ArchTriangle>, ArchMetrics) {
-    if seed.atoms.is_empty() {
-        return (Vec::new(), ArchMetrics::default());
+    frame: &SeedFrame,
+) -> (Vec<ArchQuad>, ArchMetrics) {
+    let SeedFrame {
+        floor_y: y_floor,
+        ceil_y: y_ceil,
+        half_w,
+        u_center,
+        v_anchor,
+        pitch,
+        axis_u,
+        axis_v,
+        u_min,
+        u_max,
+        v_min,
+        v_max,
+        ..
+    } = *frame;
+    let lamp_y_offset = options.arch_fit.lamp_y_offset;
+    let luma = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    let chroma = |c: [f32; 3]| {
+        c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2])
+    };
+    let fallback_mat = seed
+        .atoms
+        .first()
+        .map(|atom| atom.material)
+        .unwrap_or(0);
+    let pick = |score: &dyn Fn(&SeedMaterial) -> f32,
+                fallback: [f32; 3]|
+     -> (u16, [f32; 3]) {
+        seed.materials
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.weight > 0.0 || m.albedo.iter().any(|v| *v > 0.0))
+            .max_by(|(_, a), (_, b)| score(a).total_cmp(&score(b)))
+            .map(|(index, m)| (index as u16, m.albedo))
+            .unwrap_or((fallback_mat, fallback))
+    };
+    // Coolest high-blue material -> blue brick wall; neutral low-chroma
+    // material -> gray floor/ceiling; red-dominant material -> painted door
+    // reveals; green-dominant material -> ceiling luminaires. All are seed
+    // Holon material records; no authored game palette.
+    let (wall_mat, wall_rgb) = pick(
+        &|m| m.albedo[2] - 0.8 * m.albedo[1] - 1.2 * m.albedo[0],
+        [0.12, 0.28, 0.55],
+    );
+    let (neutral_mat, neutral_rgb) = seed
+        .materials
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| luma(m.albedo) > 0.15)
+        .min_by(|(_, a), (_, b)| chroma(a.albedo).total_cmp(&chroma(b.albedo)))
+        .map(|(index, m)| (index as u16, m.albedo))
+        .unwrap_or((fallback_mat, [0.42, 0.42, 0.42]));
+    // Door reveals use the neutral stone p-set from the seed (no palette-hue
+    // role pick); a painted red outline read as a screen annotation.
+    let (frame_mat, frame_rgb) = (neutral_mat, neutral_rgb);
+    let (lamp_mat, lamp_rgb) = {
+        let (index, c) = pick(
+            &|m| m.albedo[1] - 0.5 * m.albedo[0] - 0.5 * m.albedo[2],
+            [0.10, 0.85, 0.55],
+        );
+        let mx = c[0].max(c[1]).max(c[2]).max(0.08);
+        // Keep the seed's colour cast but mostly white light so blue masonry
+        // and neutral gray stone read true instead of becoming a green wash.
+        (
+            index,
+            [
+                0.90 + 0.10 * c[0] / mx,
+                0.90 + 0.10 * c[1] / mx,
+                0.90 + 0.10 * c[2] / mx,
+            ],
+        )
+    };
+    let wp = |u: f32, v: f32, y: f32| -> [f32; 3] {
+        [
+            axis_u[0] * u + axis_v[0] * v,
+            y,
+            axis_u[2] * u + axis_v[2] * v,
+        ]
+    };
+    let n_u = [axis_u[0], 0.0, axis_u[2]];
+    let n_v = [axis_v[0], 0.0, axis_v[2]];
+    let n_up = [0.0, 1.0, 0.0];
+    let n_down = [0.0, -1.0, 0.0];
+    let mut out: Vec<ArchQuad> = Vec::new();
+    let mut push_quad = |mut c: [[f32; 3]; 4],
+                         normal: [f32; 3],
+                         role: u32,
+                         color: [f32; 3],
+                         emission: f32,
+                         roughness: f32,
+                         metallic: f32| {
+        let e1 = [c[1][0] - c[0][0], c[1][1] - c[0][1], c[1][2] - c[0][2]];
+        let e2 = [c[2][0] - c[0][0], c[2][1] - c[0][1], c[2][2] - c[0][2]];
+        let cross = [
+            e1[1] * e2[2] - e1[2] * e2[1],
+            e1[2] * e2[0] - e1[0] * e2[2],
+            e1[0] * e2[1] - e1[1] * e2[0],
+        ];
+        if cross[0] * normal[0] + cross[1] * normal[1] + cross[2] * normal[2] < 0.0 {
+            c = [c[0], c[3], c[2], c[1]];
+        }
+        let material = match role {
+            1 | 3 => neutral_mat,
+            8 => lamp_mat,
+            10 => wall_mat,
+            5 => frame_mat,
+            _ => fallback_mat,
+        };
+        out.push(ArchQuad {
+            corners: c,
+            normal,
+            color,
+            emission,
+            role,
+            material,
+            roughness,
+            metallic,
+            form_scale: 0.0,
+        });
+    };
+    let hsh = |a: i32, b: i32, c: i32| -> f32 {
+        let mut x = (a as u32)
+            .wrapping_mul(0x9e37_79b1)
+            ^ (b as u32).wrapping_mul(0x85eb_ca6b)
+            ^ (c as u32).wrapping_mul(0xc2b2_ae35);
+        x ^= x >> 16;
+        x = x.wrapping_mul(0x7feb_352d);
+        x ^= x >> 15;
+        ((x & 0xffff) as f32) / 65535.0
+    };
+    let cell_u = (2.0 * half_w).clamp(2.6, 4.6);
+    let cell_v = pitch.clamp(2.6, 5.2);
+    // Door width from the seed motor bay pitch; luminaire size from the room
+    // cell area, not per-style constants.
+    let door_half = (pitch * 0.122).clamp(0.42, 0.85);
+    // Cell (0,0) is centred on the certified start (u_center, v_anchor).
+    let ub = |k: i32| u_center + (k as f32 - 0.5) * cell_u;
+    let vb = |k: i32| v_anchor + (k as f32 - 0.5) * cell_v;
+    let ku_lo = ((u_min - u_center) / cell_u + 0.5).floor() as i32 - 4;
+    let ku_hi = ((u_max - u_center) / cell_u + 0.5).ceil() as i32 + 4;
+    let kv_lo = ((v_min - v_anchor) / cell_v + 0.5).floor() as i32 - 4;
+    let kv_hi = ((v_max - v_anchor) / cell_v + 0.5).ceil() as i32 + 4;
+    let room_h = (y_ceil - y_floor).max(1.6);
+    let door_top = y_floor + (room_h * 0.78).clamp(1.85, 2.15).min(room_h - 0.35);
+    // Floors and ceilings: enclosed rooms, gray neutral Holon stone, no sky.
+    for i in ku_lo..=ku_hi {
+        for j in kv_lo..=kv_hi {
+            let (u0, u1) = (ub(i), ub(i + 1));
+            let (v0, v1) = (vb(j), vb(j + 1));
+            push_quad(
+                [
+                    wp(u0, v0, y_floor),
+                    wp(u1, v0, y_floor),
+                    wp(u1, v1, y_floor),
+                    wp(u0, v1, y_floor),
+                ],
+                n_up,
+                1,
+                neutral_rgb,
+                0.0,
+                0.78,
+                0.0,
+            );
+            push_quad(
+                [
+                    wp(u0, v0, y_ceil),
+                    wp(u1, v0, y_ceil),
+                    wp(u1, v1, y_ceil),
+                    wp(u0, v1, y_ceil),
+                ],
+                n_down,
+                3,
+                neutral_rgb,
+                0.0,
+                0.85,
+                0.0,
+            );
+            // Green-tinted ceiling luminaire from the seed's dominant green
+            // material; the architecture light derivation turns it into a
+            // real physical point light (no screen overlay).
+            let cu = 0.5 * (u0 + u1);
+            let cv = 0.5 * (v0 + v1);
+            let ly = y_ceil - 0.035;
+            let hs = (0.045 * cell_u).clamp(0.12, 0.24);
+            push_quad(
+                [
+                    wp(cu - hs, cv - hs, ly),
+                    wp(cu + hs, cv - hs, ly),
+                    wp(cu + hs, cv + hs, ly),
+                    wp(cu - hs, cv + hs, ly),
+                ],
+                n_down,
+                8,
+                lamp_rgb,
+                2.0,
+                0.45,
+                0.0,
+            );
+        }
     }
-    let cell = options.cell;
-    let dims = options.dims;
-    let origin = options.origin.unwrap_or([
-        seed.bounds.min[0],
-        seed.bounds.min[1],
-        seed.bounds.min[2],
-    ]);
-    let high = [
-        origin[0] + dims[0] as f32 * cell,
-        origin[1] + dims[1] as f32 * cell,
-        origin[2] + dims[2] as f32 * cell,
-    ];
+    // Helper to emit a wall segment with optional centered doorway + accent
+    // frame, in the projection axis U (u constant) or V (v constant).
+    let mut emit_wall = |is_u: bool, fixed: f32, l0: f32, l1: f32, open: bool, seed_id: (i32, i32)| {
+        let normal = if is_u { n_u } else { n_v };
+        let pt = |l: f32, y: f32| -> [f32; 3] {
+            if is_u { wp(fixed, l, y) } else { wp(l, fixed, y) }
+        };
+        let n_off = |s: f32| -> [f32; 3] {
+            if is_u {
+                wp(fixed + s * axis_u[0], 0.0, 0.0)
+            } else {
+                wp(0.0, fixed + s * axis_v[2], 0.0)
+            }
+        };
+        let _ = n_off;
+        let off = |d: f32| -> [f32; 3] {
+            if is_u {
+                [fixed + d * axis_u[0], 0.0, fixed * 0.0 + d * axis_u[2]]
+            } else {
+                [fixed * 0.0 + d * axis_v[0], 0.0, fixed + d * axis_v[2]]
+            }
+        };
+        let frame_pt = |l: f32, y: f32, d: f32| -> [f32; 3] {
+            let p = pt(l, y);
+            let o = off(d);
+            // off returns a world x/z delta only because fixed is a line
+            // coordinate; compute properly through wp instead.
+            let _ = p;
+            if is_u {
+                wp(fixed + d, l, y)
+            } else {
+                wp(l, fixed + d, y)
+            }
+        };
+        let _ = frame_pt;
+        let _ = seed_id;
+        if open && (l1 - l0) > 2.0 * door_half + 0.30 {
+            let lc = 0.5 * (l0 + l1);
+            let a = lc - door_half;
+            let b = lc + door_half;
+            // Brick wall segments around opening.
+            push_quad(
+                [pt(l0, y_floor), pt(a, y_floor), pt(a, y_ceil), pt(l0, y_ceil)],
+                normal,
+                10,
+                wall_rgb,
+                0.0,
+                0.82,
+                0.0,
+            );
+            push_quad(
+                [pt(b, y_floor), pt(l1, y_floor), pt(l1, y_ceil), pt(b, y_ceil)],
+                normal,
+                10,
+                wall_rgb,
+                0.0,
+                0.82,
+                0.0,
+            );
+            push_quad(
+                [pt(a, door_top), pt(b, door_top), pt(b, y_ceil), pt(a, y_ceil)],
+                normal,
+                10,
+                wall_rgb,
+                0.0,
+                0.82,
+                0.0,
+            );
+            // Painted accent reveals (red seed material) stand proud 1.5 cm.
+            let d = 0.018f32;
+            let fa = if is_u { wp(fixed + d, a - 0.07, y_floor) } else { wp(a - 0.07, fixed + d, y_floor) };
+            let _ = fa;
+            let qpt = |l: f32, y: f32| -> [f32; 3] {
+                if is_u { wp(fixed + d, l, y) } else { wp(l, fixed + d, y) }
+            };
+            for (x0, x1) in [(a - 0.07, a), (b, b + 0.07)] {
+                push_quad(
+                    [qpt(x0, y_floor), qpt(x1, y_floor), qpt(x1, door_top), qpt(x0, door_top)],
+                    normal,
+                    5,
+                    frame_rgb,
+                    0.0,
+                    0.55,
+                    0.0,
+                );
+            }
+            push_quad(
+                [qpt(a - 0.07, door_top), qpt(b + 0.07, door_top),
+                 qpt(b + 0.07, door_top + 0.07), qpt(a - 0.07, door_top + 0.07)],
+                normal,
+                5,
+                frame_rgb,
+                0.0,
+                0.55,
+                0.0,
+            );
+        } else {
+            push_quad(
+                [pt(l0, y_floor), pt(l1, y_floor), pt(l1, y_ceil), pt(l0, y_ceil)],
+                normal,
+                10,
+                wall_rgb,
+                0.0,
+                0.82,
+                0.0,
+            );
+        }
+    };
+    // V walls: separated along v; central doorways keep the progression route
+    // open (rooms connect along the seed's forward axis).
+    for kv in kv_lo..=kv_hi + 1 {
+        let v = vb(kv);
+        for i in ku_lo..=ku_hi {
+            emit_wall(false, v, ub(i), ub(i + 1), true, (kv, i));
+        }
+    }
+    // U walls: side walls; occasional side passages from deterministic hash,
+    // otherwise solid brick.
+    for ku in ku_lo..=ku_hi + 1 {
+        let u = ub(ku);
+        for j in kv_lo..=kv_hi {
+            let side_open = hsh(ku, j, 7) < 0.34 || (ku == 0 || ku == 1) && j == 0;
+            emit_wall(true, u, vb(j), vb(j + 1), side_open, (ku, j));
+        }
+    }
+    let metrics = ArchMetrics {
+        floor_y: y_floor,
+        ceil_y: y_ceil,
+        // The masonry room grid has U walls every cell_u and V walls every
+        // cell_v, with walls at v_anchor + (k - 0.5) * cell_v and
+        // u_center + (k - 0.5) * cell_u; align the contact-AO metric frame.
+        half_w: 0.5 * cell_u,
+        has_ceiling: true,
+        u_center,
+        v_stage: v_anchor - 0.5 * cell_v,
+        pitch: cell_v,
+        lamp_y_offset,
+        masonry: true,
+    };
+    (out, metrics)
+}
+
+/// Derive the one seed metric frame shared by exact boundary projection and
+/// Holon complex/support projection.
+fn derive_seed_frame(
+    seed: &ImplicateSeed,
+    options: UnfoldOptions,
+    origin: [f32; 3],
+    high: [f32; 3],
+) -> SeedFrame {
     let mut mean_x = 0.0f64;
     let mut mean_z = 0.0f64;
     for atom in &seed.atoms {
@@ -1967,6 +2412,8 @@ pub fn planar_architecture_triangles(
             *wall_mats.entry(atom.material).or_insert(0) += 1;
         }
     }
+    floor_ys.sort_by(f32::total_cmp);
+    ceil_ys.sort_by(f32::total_cmp);
     let modal_mat = |map: &BTreeMap<u16, usize>, min_luma: f32, fallback: u16| -> u16 {
         map.iter()
             .filter(|(m, _)| {
@@ -2062,12 +2509,14 @@ pub fn planar_architecture_triangles(
         .map(|(i, _)| i as u16)
         .unwrap_or(default_mat);
     let has_ceiling = !ceil_ys.is_empty();
-    let y_floor = options.floor.unwrap_or_else(|| {
-        if floor_ys.is_empty() {
-            seed.bounds.min[1]
-        } else {
-            floor_ys[(floor_ys.len() as f32 * 0.25) as usize]
-        }
+    let y_floor = options.arch_fit.floor_y.unwrap_or_else(|| {
+        options.floor.unwrap_or_else(|| {
+            if floor_ys.is_empty() {
+                seed.bounds.min[1]
+            } else {
+                floor_ys[(floor_ys.len() as f32 * 0.25) as usize]
+            }
+        })
     });
     let y_ceil_raw = if ceil_ys.is_empty() {
         y_floor + 3.0
@@ -2110,11 +2559,6 @@ pub fn planar_architecture_triangles(
     let door_half_u = (u_pitch * 0.24).clamp(0.75, 1.35);
     let door_h = ((y_ceil - y_floor) * 0.80).clamp(1.9, 2.55);
     let y_facade_top = y_floor + ((y_ceil - y_floor) * 1.18).clamp(2.8, 6.0);
-    let is_corridor_bay = |bay: i32| -> bool { bay.rem_euclid(2) == 0 };
-    let door_half_at = |y: f32| -> f32 {
-        let t = ((y - y_floor) / door_h.max(0.1)).clamp(0.0, 1.0);
-        door_half_u * (1.18 - 0.42 * t)
-    };
     let corners = [
         [origin[0], origin[2]],
         [high[0], origin[2]],
@@ -2131,32 +2575,58 @@ pub fn planar_architecture_triangles(
         v_min = v_min.min(v);
         v_max = v_max.max(v);
     }
-    // Generate a wide halo (12 bays ~ 50-60 m) beyond the support window so
-    // doorway sightlines never reach the generated edge and a sliding-window
-    // rebase cannot reveal an edge/pop within the ray budget.
-    let halo_bays = 12;
-    // Stage the certified start camera 20% into the first corridor bay so the
-    // portal/facade framing matches the observed start view instead of
-    // placing the camera on the rear bay boundary.
-    let v_stage = v_anchor + pitch * options.arch_fit.stage_fraction;
-    let ku_lo = ((u_min - bay_u0) / u_pitch).floor() as i32 - halo_bays;
-    let ku_hi = ((u_max - bay_u0) / u_pitch).ceil() as i32 + halo_bays;
-    let kv_lo = ((v_min - v_stage) / pitch).floor() as i32 - halo_bays;
-    let kv_hi = ((v_max - v_stage) / pitch).ceil() as i32 + halo_bays;
-    let v_wall = |k: i32| -> f32 { v_stage + k as f32 * pitch };
-    let u_wall = |k: i32| -> f32 { bay_u0 + k as f32 * u_pitch };
-    let wp = |u: f32, v: f32, y: f32| -> [f32; 3] {
-        [
-            axis_u[0] * u + axis_v[0] * v,
-            y,
-            axis_u[2] * u + axis_v[2] * v,
-        ]
-    };
-    let n_u = [axis_u[0], 0.0, axis_u[2]];
-    let n_v = [axis_v[0], 0.0, axis_v[2]];
-    let n_up = [0.0, 1.0, 0.0];
-    let n_down = [0.0, -1.0, 0.0];
-    let mut out: Vec<ArchTriangle> = Vec::new();
+
+    let n_atoms = seed.atoms.len().max(1) as f32;
+    let sat_sum: f32 = seed
+        .atoms
+        .iter()
+        .map(|a| {
+            let c = seed
+                .materials
+                .get(a.material as usize)
+                .map(|m| m.albedo)
+                .unwrap_or([0.0; 3]);
+            c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2])
+        })
+        .sum();
+    let axis_count = seed
+        .atoms
+        .iter()
+        .filter(|a| {
+            let n = a.plane.normal;
+            n[0].abs().max(n[1].abs()).max(n[2].abs()) > 0.85
+        })
+        .count() as f32;
+    let masonry = axis_count / n_atoms > 0.55 && sat_sum / n_atoms > 0.28;
+    SeedFrame {
+        origin, high, axis_u, axis_v, u_center, v_anchor,
+        floor_y: y_floor, ceil_y: y_ceil, has_ceiling,
+        half_w, pitch, u_pitch, bay_u0,
+        u_min, u_max, v_min, v_max,
+        door_half_u, door_h, y_facade_top,
+        mat_floor, mat_wall_dark, mat_wall_light, mat_ceil,
+        mat_facade, mat_stone, mat_beam,
+        mat_accent, masonry,
+    }
+}
+
+fn plan_corridor(
+    seed: &ImplicateSeed,
+    options: UnfoldOptions,
+    frame: &SeedFrame,
+    halo_bays: i32,
+) -> (Vec<ArchQuad>, ArchMetrics) {
+    let SeedFrame {
+        axis_u, axis_v, u_center, v_anchor,
+        floor_y: y_floor, ceil_y: y_ceil, has_ceiling,
+        half_w, pitch, u_pitch, bay_u0,
+        u_min, u_max, v_min, v_max,
+        door_half_u, door_h, y_facade_top,
+        mat_floor, mat_wall_dark, mat_ceil,
+        mat_facade, mat_stone, mat_beam, mat_accent, ..
+    } = *frame;
+    let is_corridor_bay = |bay: i32| -> bool { bay.rem_euclid(2) == 0 };
+    let mut out: Vec<ArchQuad> = Vec::new();
     let mut add_quad = |mut c: [[f32; 3]; 4],
                         normal: [f32; 3],
                         role: u32,
@@ -2181,24 +2651,14 @@ pub fn planar_architecture_triangles(
             [1.0, 0.46, 0.09]
         } else {
             let mut rgb = eval_appearance(&seed.materials, &seed.appearance, material, center);
-            let base = seed
-                .materials
-                .get(material as usize)
-                .map(|m| m.albedo)
-                .unwrap_or([0.5; 3]);
+            let base = seed.materials.get(material as usize).map(|m| m.albedo).unwrap_or([0.5; 3]);
             let band_mix = if role == 1 || role == 9 { 0.7 } else { 0.0 };
             for ch in 0..3 {
                 rgb[ch] = (base[ch] + band_mix * (rgb[ch] - base[ch])).clamp(0.02, 1.0);
             }
-            let gain: f32 = match role {
-                1 => 0.78,
-                9 => 1.04,
-                _ => 1.0,
-            };
+            let gain: f32 = match role { 1 => 0.78, 9 => 1.04, _ => 1.0 };
             if (gain - 1.0).abs() > 1.0e-4 {
-                for ch in 0..3 {
-                    rgb[ch] = (rgb[ch] * gain).clamp(0.02, 1.0);
-                }
+                for ch in 0..3 { rgb[ch] = (rgb[ch] * gain).clamp(0.02, 1.0); }
             }
             let role_gain = match role {
                 1 | 9 => options.arch_fit.floor_gain,
@@ -2212,23 +2672,7 @@ pub fn planar_architecture_triangles(
             }
             rgb
         };
-        let area = |a: [f32; 3], b: [f32; 3], c0: [f32; 3]| -> f32 {
-            let x = b[0] - a[0];
-            let y = b[1] - a[1];
-            let z = b[2] - a[2];
-            let u = c0[0] - a[0];
-            let v = c0[1] - a[1];
-            let w = c0[2] - a[2];
-            let cx = y * w - z * v;
-            let cy = z * u - x * w;
-            let cz = x * v - y * u;
-            0.5 * (cx * cx + cy * cy + cz * cz).sqrt()
-        };
-        let seed_roughness = seed
-            .materials
-            .get(material as usize)
-            .map(|m| m.roughness)
-            .unwrap_or(0.75);
+        let seed_roughness = seed.materials.get(material as usize).map(|m| m.roughness).unwrap_or(0.75);
         let roughness = match role {
             8 => 0.40,
             7 => seed_roughness.clamp(0.26, 0.42),
@@ -2239,30 +2683,29 @@ pub fn planar_architecture_triangles(
             _ => seed_roughness.clamp(0.48, 0.68),
         };
         let metallic = if role == 7 || role == 6 { 0.65 } else { 0.0 };
-        if area(c[0], c[1], c[2]) > 1.0e-8 {
-            out.push(ArchTriangle {
-                positions: [c[0], c[1], c[2]],
-                normal,
-                color,
-                emission,
-                role,
-                roughness,
-                metallic,
-            });
-        }
-        if area(c[0], c[2], c[3]) > 1.0e-8 {
-            out.push(ArchTriangle {
-                positions: [c[0], c[2], c[3]],
-                normal,
-                color,
-                emission,
-                role,
-                roughness,
-                metallic,
-            });
-        }
+        out.push(ArchQuad { corners: c, normal, color, emission, role, material, roughness, metallic, form_scale: 0.0 });
     };
-
+    // Stage the certified start camera 20% into the first corridor bay so the
+    // portal/facade framing matches the observed start view instead of
+    // placing the camera on the rear bay boundary.
+    let v_stage = v_anchor + pitch * options.arch_fit.stage_fraction;
+    let ku_lo = ((u_min - bay_u0) / u_pitch).floor() as i32 - halo_bays;
+    let ku_hi = ((u_max - bay_u0) / u_pitch).ceil() as i32 + halo_bays;
+    let kv_lo = ((v_min - v_stage) / pitch).floor() as i32 - halo_bays;
+    let kv_hi = ((v_max - v_stage) / pitch).ceil() as i32 + halo_bays;
+    let v_wall = |k: i32| -> f32 { v_stage + k as f32 * pitch };
+    let u_wall = |k: i32| -> f32 { bay_u0 + k as f32 * u_pitch };
+    let wp = |u: f32, v: f32, y: f32| -> [f32; 3] {
+        [
+            axis_u[0] * u + axis_v[0] * v,
+            y,
+            axis_u[2] * u + axis_v[2] * v,
+        ]
+    };
+    let n_u = [axis_u[0], 0.0, axis_u[2]];
+    let n_v = [axis_v[0], 0.0, axis_v[2]];
+    let n_up = [0.0, 1.0, 0.0];
+    let n_down = [0.0, -1.0, 0.0];
     // Floor and corridor ceilings: exact strips in the progression frame.
     let u0 = u_wall(ku_lo);
     let u1 = u_wall(ku_hi + 1);
@@ -2649,16 +3092,51 @@ pub fn planar_architecture_triangles(
         }
     }
     let metrics = ArchMetrics {
-        floor_y: y_floor,
-        ceil_y: y_ceil,
-        half_w,
-        has_ceiling,
-        u_center,
-        v_stage,
-        pitch,
-        lamp_y_offset: options.arch_fit.lamp_y_offset,
+        floor_y: y_floor, ceil_y: y_ceil, half_w, has_ceiling,
+        u_center, v_stage, pitch,
+        lamp_y_offset: options.arch_fit.lamp_y_offset, masonry: false,
     };
     (out, metrics)
+}
+
+/// Build one seed-unfoldment boundary plan: the same quads project to the
+/// exact renderer carrier and to the Holon complex support/contact field.
+fn architecture_plan(
+    seed: &ImplicateSeed,
+    options: UnfoldOptions,
+    origin: [f32; 3],
+    high: [f32; 3],
+    halo_bays: i32,
+) -> ArchPlan {
+    if seed.atoms.is_empty() {
+        return ArchPlan { quads: Vec::new(), metrics: ArchMetrics::default() };
+    }
+    let frame = derive_seed_frame(seed, options, origin, high);
+    let (quads, metrics) = if frame.masonry {
+        plan_masonry(seed, options, &frame)
+    } else {
+        plan_corridor(seed, options, &frame, halo_bays)
+    };
+    ArchPlan { quads, metrics }
+}
+
+pub fn planar_architecture_triangles(
+    seed: &ImplicateSeed,
+    options: UnfoldOptions,
+) -> (Vec<ArchTriangle>, ArchMetrics) {
+    if seed.atoms.is_empty() {
+        return (Vec::new(), ArchMetrics::default());
+    }
+    let cell = options.cell;
+    let dims = options.dims;
+    let origin = options.origin.unwrap_or(seed.bounds.min);
+    let high = [
+        origin[0] + dims[0] as f32 * cell,
+        origin[1] + dims[1] as f32 * cell,
+        origin[2] + dims[2] as f32 * cell,
+    ];
+    let plan = architecture_plan(seed, options, origin, high, 12);
+    (triangulate_quads(&plan.quads), plan.metrics)
 }
 
 /// Periodic contact-matrix tiling: repeat the observed seed's own Holon
@@ -2798,299 +3276,19 @@ fn unfold_planar_continuation(
     if seed.atoms.is_empty() {
         return Ok((0, Vec::new(), [0.0; 3]));
     }
+    // One seed-unfoldment plan: the exact boundary quads and the Holon complex
+    // support/contact field are projections of the same plan (§3.1.4).
+    let plan = architecture_plan(seed, options, origin, high, 1);
     let cell = options.cell;
     let dims = options.dims;
-
-    // 1. Derive progression axis `axis_v` from the capture's certified start
-    //    camera forward when supplied (the player's walking direction), else
-    //    from the observed envelope centre or its XZ covariance.
-    let mut mean_x = 0.0f64;
-    let mut mean_z = 0.0f64;
-    for atom in &seed.atoms {
-        mean_x += atom.position[0] as f64;
-        mean_z += atom.position[2] as f64;
-    }
-    mean_x /= seed.atoms.len() as f64;
-    mean_z /= seed.atoms.len() as f64;
-    let mean_len = mean_x.hypot(mean_z);
-    let supplied = options.progression_axis.and_then(|axis| {
-        let len = axis[0].hypot(axis[2]);
-        (len > 1.0e-4).then_some([axis[0] / len, 0.0, axis[2] / len])
-    });
-    let axis_v = supplied.unwrap_or_else(|| {
-        if mean_len > 0.5 {
-            [(mean_x / mean_len) as f32, 0.0, (mean_z / mean_len) as f32]
-        } else {
-            let (mut cxx, mut cxz, mut czz) = (0.0f64, 0.0f64, 0.0f64);
-            for atom in &seed.atoms {
-                let dx = atom.position[0] as f64 - mean_x;
-                let dz = atom.position[2] as f64 - mean_z;
-                cxx += dx * dx;
-                cxz += dx * dz;
-                czz += dz * dz;
-            }
-            let theta = 0.5 * (2.0 * cxz).atan2(cxx - czz);
-            [theta.cos() as f32, 0.0, theta.sin() as f32]
-        }
-    });
-    let axis_u = [axis_v[2], 0.0, -axis_v[0]];
-    let start_xz = options.progression_origin.unwrap_or([0.0, 0.0]);
-    let u_center = start_xz[0] * axis_u[0] + start_xz[1] * axis_u[2];
-    let v_anchor = start_xz[0] * axis_v[0] + start_xz[1] * axis_v[2];
-
-    let mut floor_ys = Vec::new();
-    let mut ceil_ys = Vec::new();
-    let mut floor_mats: BTreeMap<u16, usize> = BTreeMap::new();
-    let mut wall_mats: BTreeMap<u16, usize> = BTreeMap::new();
-    let mut ceil_mats: BTreeMap<u16, usize> = BTreeMap::new();
-    for atom in &seed.atoms {
-        let n = atom.plane.normal;
-        if n[1] > 0.65 {
-            floor_ys.push(atom.position[1]);
-            *floor_mats.entry(atom.material).or_insert(0) += 1;
-        } else if n[1] < -0.65 {
-            ceil_ys.push(atom.position[1]);
-            *ceil_mats.entry(atom.material).or_insert(0) += 1;
-        } else if n[1].abs() < 0.35 {
-            *wall_mats.entry(atom.material).or_insert(0) += 1;
-        }
-    }
-
-    // Pick modal non-black floor/wall/ceiling materials directly from observed
-    // surface atoms so inferred surfaces inherit the video's actual palette.
-    if std::env::var_os("DZOG_FIELD_DEBUG").is_some() {
-        let mut mats: Vec<(usize, u16, [f32; 3])> = seed
-            .materials
-            .iter()
-            .enumerate()
-            .map(|(i, m)| {
-                let count = seed.atoms.iter().filter(|a| a.material as usize == i).count();
-                (count, i as u16, m.albedo)
-            })
-            .collect();
-        mats.sort_by(|a, b| b.0.cmp(&a.0));
-        for (count, index, rgb) in mats.iter().take(20) {
-            eprintln!(
-                "  material {:2}: atoms {:4} rgb [{:.3}, {:.3}, {:.3}]",
-                index, count, rgb[0], rgb[1], rgb[2]
-            );
-        }
-    }
-    let modal_mat = |map: &BTreeMap<u16, usize>, min_luma: f32, fallback: u16| -> u16 {
-        map.iter()
-            .filter(|(m, _)| {
-                seed.materials
-                    .get(**m as usize)
-                    .is_some_and(|mat| {
-                        let lum = 0.2126 * mat.albedo[0] + 0.7152 * mat.albedo[1] + 0.0722 * mat.albedo[2];
-                        lum >= min_luma
-                    })
-            })
-            .max_by_key(|(_, c)| **c)
-            .map(|(m, _)| *m)
-            .or_else(|| map.iter().max_by_key(|(_, c)| **c).map(|(m, _)| *m))
-            .unwrap_or(fallback)
-    };
-    let default_mat = seed.atoms[0].material;
-    let mat_floor = modal_mat(&floor_mats, 0.20, default_mat);
-    let mat_wall = modal_mat(&wall_mats, 0.14, default_mat);
-    let mat_ceil = modal_mat(&ceil_mats, 0.12, mat_wall);
-    let luma_of = |m: u16| -> f32 {
-        seed.materials
-            .get(m as usize)
-            .map(|x| 0.2126 * x.albedo[0] + 0.7152 * x.albedo[1] + 0.0722 * x.albedo[2])
-            .unwrap_or(0.0)
-    };
-    let atom_count = |index: usize| -> usize {
-        seed.atoms.iter().filter(|a| a.material as usize == index).count()
-    };
-    let mat_wall_dark = wall_mats
-        .iter()
-        .filter(|(m, _)| luma_of(**m) < 0.22)
-        .max_by_key(|(_, c)| **c)
-        .map(|(m, _)| *m)
-        .unwrap_or(mat_wall);
-    // Courtyard wall: the seed's warm mid-value stone (not cool grey), and a
-    // brighter warm trim band. Derived from the palette, no game constant.
-    let mat_wall_light = seed
-        .materials
-        .iter()
-        .enumerate()
-        .filter(|(i, m)| {
-            let l = luma_of(*i as u16);
-            atom_count(*i) >= 4 && l >= 0.22 && l <= 0.45 && m.albedo[0] > m.albedo[2] * 1.5
-        })
-        .max_by_key(|(i, _)| atom_count(*i))
-        .map(|(i, _)| i as u16)
-        .unwrap_or(mat_wall);
-    let mat_trim = seed
-        .materials
-        .iter()
-        .enumerate()
-        .filter(|(i, m)| {
-            let l = luma_of(*i as u16);
-            *i != mat_floor as usize && atom_count(*i) >= 4 && l >= 0.30 && m.albedo[0] > m.albedo[2] * 1.5
-        })
-        .max_by_key(|(i, _)| atom_count(*i))
-        .map(|(i, _)| i as u16)
-        .unwrap_or(mat_wall_light);
-    // Warm accent (emissive lamp / vent colour) from the seed's own palette.
-    let mat_accent = seed
-        .materials
-        .iter()
-        .enumerate()
-        .filter(|(_, m)| {
-            m.albedo[0] > 0.45 && m.albedo[0] > m.albedo[1] * 1.25 && m.albedo[0] > m.albedo[2] * 1.6
-        })
-        .max_by(|(_, a), (_, b)| {
-            (a.albedo[0] - a.albedo[2]).total_cmp(&(b.albedo[0] - b.albedo[2]))
-        })
-        .map(|(index, _)| index as u16);
-
-    let has_ceiling = !ceil_ys.is_empty();
-    let y_floor = options.floor.unwrap_or_else(|| {
-        if floor_ys.is_empty() {
-            seed.bounds.min[1]
-        } else {
-            floor_ys[(floor_ys.len() as f32 * 0.25) as usize]
-        }
-    });
-    let y_ceil_raw = if ceil_ys.is_empty() {
-        y_floor + 3.0
-    } else {
-        ceil_ys[(ceil_ys.len() as f32 * 0.85).min((ceil_ys.len() - 1) as f32) as usize]
-    };
-    // A ceiling is only completed where the footage actually observed one;
-    // an outdoor capture stays open. Standard three-metre fallback is a
-    // structural prior, not a hard genre cap.
-    let y_ceil = if has_ceiling {
-        y_floor + (y_ceil_raw - y_floor).clamp(1.8, 8.0)
-    } else {
-        y_floor + 3.0
-    };
-
-    // 2. Lateral corridor centre and half-width along `axis_u`, anchored to
-    //    the observed start and corridor distribution.
-    let mut u_vals: Vec<f32> = seed
-        .atoms
-        .iter()
-        .map(|a| a.position[0] * axis_u[0] + a.position[2] * axis_u[2])
-        .collect();
-    u_vals.sort_by(f32::total_cmp);
-    let u_lo = u_vals[(u_vals.len() as f32 * 0.10) as usize];
-    let u_hi = u_vals[(u_vals.len() as f32 * 0.90).min((u_vals.len() - 1) as f32) as usize];
-    let half_w = (0.5 * (u_hi - u_lo)).clamp(1.0, 6.0);
-
-    // 3. Repeat bay pitch from the seed's median horizontal motor length,
-    //    falling back to a square structural bay when no motor exists.
-    let mut motor_lens: Vec<f32> = seed
-        .motors
-        .iter()
-        .map(|m| m.translation[0].hypot(m.translation[2]))
-        .filter(|&len| len >= 1.0 && len <= 20.0)
-        .collect();
-    motor_lens.sort_by(f32::total_cmp);
-    let pitch = if motor_lens.is_empty() {
-        (half_w * 2.0).clamp(3.0, 12.0)
-    } else {
-        (motor_lens[motor_lens.len() / 2] * 2.0).clamp(3.0, 12.0)
-    };
-
-    // Determine brick (u, v) ranges along `(axis_u, axis_v)`.
-    let corners = [
-        [origin[0], origin[2]],
-        [high[0], origin[2]],
-        [origin[0], high[2]],
-        [high[0], high[2]],
-    ];
-    let mut u_min = f32::INFINITY;
-    let mut u_max = f32::NEG_INFINITY;
-    let mut v_min = f32::INFINITY;
-    let mut v_max = f32::NEG_INFINITY;
-    for c in corners {
-        let u = c[0] * axis_u[0] + c[1] * axis_u[2];
-        let v = c[0] * axis_v[0] + c[1] * axis_v[2];
-        u_min = u_min.min(u);
-        u_max = u_max.max(u);
-        v_min = v_min.min(v);
-        v_max = v_max.max(v);
-    }
-
-    // Observed envelope (u, v) range so inferred walls never cut across the
-    // observed corridor interior.
-    let mut obs_u_min = f32::INFINITY;
-    let mut obs_u_max = f32::NEG_INFINITY;
-    let mut obs_v_min = f32::INFINITY;
-    let mut obs_v_max = f32::NEG_INFINITY;
-    for atom in &seed.atoms {
-        let u = atom.position[0] * axis_u[0] + atom.position[2] * axis_u[2];
-        let v = atom.position[0] * axis_v[0] + atom.position[2] * axis_v[2];
-        obs_u_min = obs_u_min.min(u);
-        obs_u_max = obs_u_max.max(u);
-        obs_v_min = obs_v_min.min(v);
-        obs_v_max = obs_v_max.max(v);
-    }
-
-    let mat_facade = seed
-        .materials
-        .iter()
-        .enumerate()
-        .filter(|(i, m)| {
-            *i != mat_floor as usize
-                && atom_count(*i) >= 4
-                && luma_of(*i as u16) >= 0.42
-                && m.albedo[0] > m.albedo[2] * 1.5
-        })
-        .max_by_key(|(i, _)| atom_count(*i))
-        .map(|(i, _)| i as u16)
-        .unwrap_or(mat_wall_light);
-    let mat_stone = seed
-        .materials
-        .iter()
-        .enumerate()
-        .filter(|(i, m)| {
-            let l = luma_of(*i as u16);
-            *i != mat_floor as usize
-                && *i != mat_facade as usize
-                && atom_count(*i) >= 4
-                && (0.25..=0.55).contains(&l)
-                && (m.albedo.iter().copied().fold(f32::MIN, f32::max)
-                    - m.albedo.iter().copied().fold(f32::MAX, f32::min))
-                    < 0.25
-                && m.albedo[0] > m.albedo[2] * 0.85
-        })
-        .max_by_key(|(i, _)| atom_count(*i))
-        .map(|(i, _)| i as u16)
-        .unwrap_or(mat_wall_light);
-    let mat_beam = seed
-        .materials
-        .iter()
-        .enumerate()
-        .filter(|(i, m)| {
-            let l = luma_of(*i as u16);
-            *i != mat_floor as usize
-                && *i != mat_facade as usize
-                && *i != mat_stone as usize
-                && atom_count(*i) >= 4
-                && (0.22..=0.45).contains(&l)
-                && m.albedo[0] > m.albedo[2] * 1.4
-        })
-        .max_by_key(|(i, _)| atom_count(*i))
-        .map(|(i, _)| i as u16)
-        .unwrap_or(mat_wall);
-
+    let floor_cell_y = ((plan.metrics.floor_y - origin[1]) / cell).floor() as i32;
+    let ceil_cell_y = ((plan.metrics.ceil_y - origin[1]) / cell).floor() as i32;
     const ROLE_FLOOR_COVERED: u32 = 1;
     const ROLE_CORRIDOR_WALL: u32 = 2;
     const ROLE_CORRIDOR_CEILING: u32 = 3;
-    const ROLE_FACADE_PANEL: u32 = 4;
-    const ROLE_FACADE_STONE: u32 = 5;
-    const ROLE_BEAM: u32 = 6;
     const ROLE_PORTAL_FRAME: u32 = 7;
     const ROLE_LAMP: u32 = 8;
     const ROLE_FLOOR_OPEN: u32 = 9;
-
-    let floor_cell_y = ((y_floor - origin[1]) / cell).floor() as i32;
-    let ceil_cell_y = ((y_ceil - origin[1]) / cell).floor() as i32;
     let mut inserted_count = 0u32;
     let mut stamp = |complex: &mut HolonComplex,
                      world_p: [f32; 3],
@@ -3106,27 +3304,9 @@ fn unfold_planar_continuation(
             return Ok(());
         }
         let cell_key = local_cell(world_p, origin, cell, dims);
-        // Keep the horizontal floor/ceiling cell layers single-role: walls
-        // are stored from the next row up and their plane margin reaches the
-        // floor/ceiling seam, so floor tiles keep the floor material without
-        // ragged wall-material patches at the base.
         let is_horizontal_role = role == ROLE_FLOOR_COVERED
             || role == ROLE_FLOOR_OPEN
             || role == ROLE_CORRIDOR_CEILING;
-        if !is_horizontal_role && cell_key[1] == floor_cell_y {
-            return Ok(());
-        }
-        if !is_horizontal_role
-            && cell_key[1] == ceil_cell_y
-            && (role == ROLE_CORRIDOR_WALL
-                || role == ROLE_PORTAL_FRAME
-                || role == ROLE_LAMP)
-        {
-            return Ok(());
-        }
-        // Observed cells keep their observed region and extended planes merge
-        // into it (up to the region cap); rays hit the observed leaf mesh first
-        // and these coplanar planes backstop any mesh hole instead of void.
         let d_local = world_d
             + world_n[0] * origin[0]
             + world_n[1] * origin[1]
@@ -3134,11 +3314,39 @@ fn unfold_planar_continuation(
         let Some(local) = HolonPlane::new(world_n, d_local, 1.0, 0.0) else {
             return Ok(());
         };
-        // In the unfolded window the observed leaf mesh is the observed
-        // carrier; noisy observed atom cells overlapping the inferred
-        // architecture are superseded by role-tagged Inferred regions rather
-        // than merged, so provenance stays pure and the walked world has no
-        // skipped-cell holes.
+        if !is_horizontal_role && (cell_key[1] == floor_cell_y || cell_key[1] == ceil_cell_y) {
+            // Keep the horizontal layer's material/role but append the wall
+            // plane so the cell carries the floor/ceiling-wall contact wedge
+            // that drives contact AO (holon_wedge_ao).
+            if let Some(existing) = complex.get(cell_key).copied() {
+                if existing.provenance == Origin::Inferred
+                    && matches!(existing.memory_slot, 1 | 2 | 3 | 9)
+                {
+                    let mut planes: Vec<HolonPlane> = existing.planes().to_vec();
+                    let duplicate = planes.iter().any(|other| {
+                        let dot = other.plane[0] * local.plane[0]
+                            + other.plane[1] * local.plane[1]
+                            + other.plane[2] * local.plane[2];
+                        dot.abs() > 0.999 && (other.plane[3] - local.plane[3]).abs() < 0.01
+                    });
+                    if !duplicate && planes.len() < MAX_HOLON_PLANES {
+                        planes.push(local);
+                        if let Ok(mut rebuilt) = HolonRegion::from_planes(
+                            &planes,
+                            existing.material,
+                            existing.provenance,
+                        ) {
+                            rebuilt.memory_slot = existing.memory_slot;
+                            rebuilt.distinction = existing.distinction;
+                            complex.insert(cell_key, rebuilt)?;
+                        }
+                    }
+                    return Ok(());
+                }
+            }
+            // No horizontal layer here (e.g. an open courtyard facade above
+            // the corridor ceiling): fall through to normal wall stamping.
+        }
         if complex
             .get(cell_key)
             .is_some_and(|existing| existing.provenance != Origin::Inferred)
@@ -3163,8 +3371,6 @@ fn unfold_planar_continuation(
         )? {
             inserted_count += 1;
         }
-        // The region's memory slot carries the architectural role tag for the
-        // renderer's material law. Observed regions are never touched.
         if let Some(mut region) = complex.get(cell_key).copied() {
             if region.provenance == Origin::Inferred && region.memory_slot != role {
                 region.memory_slot = role;
@@ -3173,311 +3379,130 @@ fn unfold_planar_continuation(
         }
         Ok(())
     };
-
-    // 2D-periodic contact-matrix lattice `(u_bay, v_bay)` so the player can
-    // walk infinitely in ANY horizontal direction and stay inside a connected
-    // Q2-like complex: alternating covered ribbed corridor bays (dark palace
-    // interior) and open courtyard bays with tall vertically-slatted facade
-    // panels and open sky.
-    let u_pitch = (half_w * 2.0).max(3.0);
-    let bay_u0 = u_center - half_w;
-    let door_half_u = (u_pitch * 0.24).clamp(0.75, 1.35);
-    let door_h = ((y_ceil - y_floor) * 0.80).clamp(1.9, 2.55);
-    let y_facade_top = y_floor + ((y_ceil - y_floor) * 1.18).clamp(2.8, 6.0);
-    let v_bay_of = |v: f32| -> i32 { ((v - v_anchor) / pitch).floor() as i32 };
-    let is_corridor_bay = |bay: i32| -> bool { bay.rem_euclid(2) == 0 };
-    let door_half_at = |y: f32| -> f32 {
-        let t = ((y - y_floor) / door_h.max(0.1)).clamp(0.0, 1.0);
-        door_half_u * (1.18 - 0.42 * t)
-    };
-
-    // 3. Continuous floor across the whole footprint: covered corridor tiles
-    //    are role 1, open courtyard tiles role 9. Corridor bays carry a
-    //    ribbed ceiling; courtyard bays leave the sky open.
-    let floor_n = [0.0, 1.0, 0.0];
-    let floor_d = -y_floor;
-    let ceil_n = [0.0, -1.0, 0.0];
-    let ceil_d = y_ceil;
-    for iz in 0..dims[2] {
-        let wz = origin[2] + (iz as f32 + 0.5) * cell;
-        for ix in 0..dims[0] {
-            let wx = origin[0] + (ix as f32 + 0.5) * cell;
-            let v = wx * axis_v[0] + wz * axis_v[2];
-            let corridor = is_corridor_bay(v_bay_of(v));
-            stamp(
-                complex,
-                [wx, y_floor, wz],
-                floor_n,
-                floor_d,
-                mat_floor,
-                if corridor { ROLE_FLOOR_COVERED } else { ROLE_FLOOR_OPEN },
-            )?;
-            if has_ceiling && corridor {
-                stamp(
-                    complex,
-                    [wx, y_ceil, wz],
-                    ceil_n,
-                    ceil_d,
-                    mat_ceil,
-                    ROLE_CORRIDOR_CEILING,
-                )?;
-            }
-        }
-    }
-
-    // Sub-cell sampling (0.30 * cell) guarantees 6-connected watertight walls
-    // even when `(axis_u, axis_v)` runs diagonally across the cell lattice.
-    let step = cell * 0.30;
-    let y_steps = (((y_ceil - y_floor) / step).ceil() as i32).max(2);
-
-    // 4. U-walls (parallel to `axis_v`): full-height dark ribbed corridor
-    //    walls; open courtyards get a low stone parapet so sky reads above it.
-    let u_wall_start = ((u_min - bay_u0) / u_pitch).floor() as i32;
-    let u_wall_end = ((u_max - bay_u0) / u_pitch).ceil() as i32;
-    let v_steps = (((v_max - v_min) / step).ceil() as i32).max(2);
-    for ku in u_wall_start..=u_wall_end {
-        let u_wall = bay_u0 + ku as f32 * u_pitch;
-        let wall_n = [axis_u[0], 0.0, axis_u[2]];
-        let wall_d = -u_wall;
-        for iv in 0..=v_steps {
-            let v = v_min + iv as f32 * step;
-            let corridor = is_corridor_bay(v_bay_of(v));
-            let v_in_bay = (v - v_anchor).rem_euclid(pitch);
-            for iy in 0..=y_steps {
-                let y = y_floor + (iy as f32 / y_steps.max(1) as f32) * (y_ceil - y_floor);
-                let u = u_wall;
-                let wx = axis_u[0] * u + axis_v[0] * v;
-                let wz = axis_u[2] * u + axis_v[2] * v;
-                let key = local_cell([wx, y, wz], origin, cell, dims);
-                let cc = [
-                    origin[0] + (key[0] as f32 + 0.5) * cell,
-                    origin[1] + (key[1] as f32 + 0.5) * cell,
-                    origin[2] + (key[2] as f32 + 0.5) * cell,
-                ];
-                let vc = (cc[0] * axis_v[0] + cc[2] * axis_v[2] - v_anchor).rem_euclid(pitch);
-                let yc = cc[1];
-                let side_gap = (vc - pitch * 0.5).abs() < door_half_u * 0.85;
-                if side_gap && !(v >= obs_v_min - 1.0 && v <= obs_v_max + 1.0) {
-                    if !corridor {
-                        continue;
-                    }
-                    if y < y_floor + door_h {
-                        continue;
-                    }
-                }
-                let (material, role) = if corridor {
-                    (mat_wall_dark, ROLE_CORRIDOR_WALL)
-                } else if yc > y_floor + 0.86 {
-                    (mat_beam, ROLE_BEAM)
-                } else {
-                    (mat_stone, ROLE_FACADE_STONE)
-                };
-                if !corridor && y > y_floor + 1.0 {
-                    continue;
-                }
-                stamp(complex, [wx, y, wz], wall_n, wall_d, material, role)?;
-            }
-        }
-    }
-
-    // 5. V-walls (portal / courtyard facades across `axis_v`) at each bay
-    //    boundary. On the corridor side they are dark ribbed portal walls with
-    //    a tall trapezoidal aperture and flanking amber lamps; on the courtyard
-    //    side the far facade carries three tall warm slatted panels on stone
-    //    piers with a top beam, and the near wall is dressed stone. Sky stays
-    //    open above the courtyard facade.
-    let v_wall_start = ((v_min - v_anchor) / pitch).floor() as i32;
-    let v_wall_end = ((v_max - v_anchor) / pitch).ceil() as i32;
-    let u_steps = (((u_max - u_min) / step).ceil() as i32).max(2);
-    let y_max = y_ceil.max(y_facade_top);
-    let y_steps_v = (((y_max - y_floor) / step).ceil() as i32).max(2);
-    #[derive(Clone, Copy, PartialEq)]
-    enum WallKind {
-        Corridor,
-        NearStone,
-        FarFacade,
-    }
-    for kv in v_wall_start..=v_wall_end {
-        let v_wall = v_anchor + kv as f32 * pitch;
-        let wall_n = [axis_v[0], 0.0, axis_v[2]];
-        // At every bay boundary one side is corridor and the other is the
-        // open courtyard (bays alternate). The corridor face and the courtyard
-        // face are separate offset contact planes (0.5 m structural wall), so
-        // each face keeps its own single material role without straddling
-        // cells flipping sides on a diagonal wall.
-        let corridor_is_pos = is_corridor_bay(kv);
-        let faces: [(f32, WallKind); 2] = if corridor_is_pos {
-            [
-                (v_wall + 0.25, WallKind::Corridor),
-                (v_wall - 0.25, WallKind::FarFacade),
-            ]
-        } else {
-            [
-                (v_wall - 0.25, WallKind::Corridor),
-                (v_wall + 0.25, WallKind::NearStone),
-            ]
-        };
-        for (v_plane, kind) in faces {
-            let wall_d = -v_plane;
-            for iu in 0..=u_steps {
-                let u = u_min + iu as f32 * step;
-                for iy in 0..=y_steps_v {
-                    let y = y_floor
-                        + (iy as f32 / y_steps_v.max(1) as f32) * (y_max - y_floor);
-                    for layer in [0.0f32] {
-                        let v = v_plane + layer;
-                        let wx = axis_u[0] * u + axis_v[0] * v;
-                        let wz = axis_u[2] * u + axis_v[2] * v;
-                        let key = local_cell([wx, y, wz], origin, cell, dims);
-                        let cc = [
-                            origin[0] + (key[0] as f32 + 0.5) * cell,
-                            origin[1] + (key[1] as f32 + 0.5) * cell,
-                            origin[2] + (key[2] as f32 + 0.5) * cell,
-                        ];
-                        let uc = cc[0] * axis_u[0] + cc[2] * axis_u[2];
-                        let uc_local =
-                            (uc - bay_u0).rem_euclid(u_pitch) - u_pitch * 0.5;
-                        let yc = cc[1];
-                        let side_top = match kind {
-                            WallKind::Corridor => y_ceil,
-                            WallKind::NearStone | WallKind::FarFacade => y_facade_top,
-                        };
-                        if yc < y_floor - 0.6 * cell || yc > side_top + 0.6 * cell {
-                            continue;
-                        }
-                        let in_aperture = match kind {
-                            WallKind::FarFacade => {
-                                // A smaller portal in the courtyard facade so
-                                // the three tall slatted panels dominate the
-                                // wall like the observed Q2 facade.
-                                let fh = ((y_ceil - y_floor) * 0.72).clamp(1.9, 2.3);
-                                let fw = door_half_u * 0.74;
-                                yc < y_floor + fh && uc_local.abs() < fw
-                            }
-                            _ => yc < y_floor + door_h && uc_local.abs() < door_half_at(yc),
-                        };
-                        if in_aperture {
-                            continue;
-                        }
-                        let (material, role) = match kind {
-                            WallKind::Corridor => {
-                                let aperture_half = door_half_at(yc);
-                                let edge_dist = (uc_local.abs() - aperture_half).abs();
-                                let header_dist = (y_floor + door_h - yc).abs();
-                                let near_frame = yc <= y_floor + door_h + 0.14
-                                    && (edge_dist < 0.20
-                                        || (yc > y_floor + door_h - 0.14
-                                            && header_dist <= 0.20));
-                                let lamp_center =
-                                    (door_half_u * 1.18 + 0.44).min((half_w - 0.30).max(0.8));
-                                // Q2-style glowing cross luminaire flanking the
-                                // portal: four short arms on a dark wall panel.
-                                let lx = uc_local.abs() - lamp_center;
-                                let ly = yc - (y_floor + 0.66);
-                                let lamp = mat_accent.is_some_and(|_| {
-                                    (lx.abs() < 0.10 && ly.abs() < 0.25)
-                                        || (ly.abs() < 0.10 && lx.abs() < 0.25)
-                                });
-                                if lamp {
-                                    (mat_accent.unwrap_or(mat_wall_dark), ROLE_LAMP)
-                                } else if near_frame {
-                                    (mat_wall_dark, ROLE_PORTAL_FRAME)
-                                } else {
-                                    (mat_wall_dark, ROLE_CORRIDOR_WALL)
-                                }
-                            }
-                            WallKind::NearStone => {
-                                if yc > y_facade_top - 0.20 {
-                                    (mat_beam, ROLE_BEAM)
-                                } else {
-                                    (mat_stone, ROLE_FACADE_STONE)
-                                }
-                            }
-                            WallKind::FarFacade => {
-                                let base_y = y_floor + 1.15;
-                                let beam_top = y_facade_top - 0.20;
-                                let facade_door_h = ((y_ceil - y_floor) * 0.72).clamp(1.9, 2.3);
-                                let panel_half = half_w * 0.23;
-                                let panel_off = half_w * 0.60;
-                                let in_panel_u = (uc_local - panel_off).abs() < panel_half
-                                    || (uc_local + panel_off).abs() < panel_half
-                                    || uc_local.abs() < panel_half;
-                                let center_panel = uc_local.abs() < panel_half * 1.06;
-                                let above_door = yc > y_floor + facade_door_h + 0.08;
-                                if yc > beam_top {
-                                    (mat_beam, ROLE_BEAM)
-                                } else if (yc - base_y).abs() < 0.06 {
-                                    (mat_beam, ROLE_BEAM)
-                                } else if yc >= base_y {
-                                    if in_panel_u && (!center_panel || above_door) {
-                                        (mat_facade, ROLE_FACADE_PANEL)
-                                    } else {
-                                        (mat_stone, ROLE_FACADE_STONE)
-                                    }
-                                } else {
-                                    (mat_stone, ROLE_FACADE_STONE)
-                                }
-                            }
-                        };
-                        stamp(complex, [wx, y, wz], wall_n, wall_d, material, role)?;
-                    }
-                }
-            }
-        }
-    }
-
-    if std::env::var_os("DZOG_FIELD_DEBUG").is_some() {
-        let lum = |m: u16| seed.materials.get(m as usize).map(|x| x.albedo).unwrap_or([0.5; 3]);
-        eprintln!(
-            "planar continuation: axis_v {:?}, pitch {:.2}, floor y {:.2}, ceil y {:.2} facade_top {:.2} (has {}) half_w {:.2}, mats floor {:?} {:?} wall_dark {:?} wall_light {:?} stone {:?} facade {:?} beam {:?} trim {:?} accent {:?}",
-            axis_v, pitch, y_floor, y_ceil, y_facade_top, has_ceiling, half_w, mat_floor, lum(mat_floor), mat_wall_dark, mat_wall_light, mat_stone, mat_facade, mat_beam, mat_trim, mat_accent
-        );
-    }
-    let mut lamps: Vec<[f32; 3]> = Vec::new();
-    let mut accent_rgb = [0.0f32; 3];
-    if let Some(accent) = mat_accent {
-        accent_rgb = seed
-            .materials
-            .get(accent as usize)
-            .map(|m| m.albedo)
-            .unwrap_or([0.0; 3]);
-        let mut lamp_cells: BTreeSet<[i32; 3]> = BTreeSet::new();
-        for cell in complex.cells() {
-            let Some(region) = complex.get(*cell).copied() else {
+    let point_in_quad_xz = |p: [f32; 2], c: &[[f32; 3]; 4]| -> bool {
+        let mut sign = 0.0f32;
+        for i in 0..4 {
+            let a = c[i];
+            let b = c[(i + 1) % 4];
+            let cross = (b[0] - a[0]) * (p[1] - a[2]) - (b[2] - a[2]) * (p[0] - a[0]);
+            if cross.abs() < 1.0e-7 {
                 continue;
-            };
-            if region.provenance == Origin::Inferred && region.material == accent as u32 {
-                lamp_cells.insert(*cell);
+            }
+            if sign == 0.0 {
+                sign = cross.signum();
+            } else if cross.signum() != sign {
+                return false;
             }
         }
-        // Cluster contiguous lamp cells into one luminaire each, so brightness
-        // is a physical source not a sum over overlapping cell stamps.
-        while let Some(&seed_cell) = lamp_cells.iter().next() {
-            let mut stack = vec![seed_cell];
-            lamp_cells.remove(&seed_cell);
-            let mut sum = [0.0f32; 3];
-            let mut count = 0.0f32;
-            while let Some(cell) = stack.pop() {
-                sum[0] += origin[0] + (cell[0] as f32 + 0.5) * options.cell;
-                sum[1] += origin[1] + (cell[1] as f32 + 0.5) * options.cell;
-                sum[2] += origin[2] + (cell[2] as f32 + 0.5) * options.cell;
-                count += 1.0;
-                for dx in -1..=1 {
-                    for dy in -1..=1 {
-                        for dz in -1..=1 {
-                            let neighbor = [cell[0] + dx, cell[1] + dy, cell[2] + dz];
-                            if lamp_cells.remove(&neighbor) {
-                                stack.push(neighbor);
-                            }
-                        }
+        true
+    };
+    let distance = |a: [f32; 3], b: [f32; 3]| -> f32 {
+        ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+    };
+    for quad in &plan.quads {
+        if complex.len() >= options.max_regions {
+            break;
+        }
+        let c = quad.corners;
+        let n = quad.normal;
+        let d = -(n[0] * c[0][0] + n[1] * c[0][1] + n[2] * c[0][2]);
+        if n[1].abs() > 0.65 {
+            // Horizontal floor/ceiling quad: iterate the window cells inside
+            // its xz extent and stamp the plane once per cell.
+            let min_x = c.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min);
+            let max_x = c.iter().map(|p| p[0]).fold(f32::NEG_INFINITY, f32::max);
+            let min_z = c.iter().map(|p| p[2]).fold(f32::INFINITY, f32::min);
+            let max_z = c.iter().map(|p| p[2]).fold(f32::NEG_INFINITY, f32::max);
+            let ix0 = ((min_x - origin[0]) / cell).floor() as i32 - 1;
+            let ix1 = ((max_x - origin[0]) / cell).ceil() as i32 + 1;
+            let iz0 = ((min_z - origin[2]) / cell).floor() as i32 - 1;
+            let iz1 = ((max_z - origin[2]) / cell).ceil() as i32 + 1;
+            for ix in ix0.max(0)..=ix1.min(dims[0] as i32 - 1) {
+                for iz in iz0.max(0)..=iz1.min(dims[2] as i32 - 1) {
+                    let wx = origin[0] + (ix as f32 + 0.5) * cell;
+                    let wz = origin[2] + (iz as f32 + 0.5) * cell;
+                    if !point_in_quad_xz([wx, wz], &c) {
+                        continue;
                     }
+                    let y = -(n[0] * wx + n[2] * wz + d) / n[1];
+                    let p = [wx, y, wz];
+                    if !inside(p, origin, high) {
+                        continue;
+                    }
+                    stamp(complex, p, n, d, quad.material, quad.role)?;
                 }
             }
-            if count > 0.0 {
-                lamps.push([sum[0] / count, sum[1] / count, sum[2] / count]);
+        } else {
+            // Vertical/tilted quad: dense sub-cell samples along both edges so
+            // diagonal/yawed walls stay watertight on the Holon lattice.
+            let step = (cell * 0.30).max(1.0e-4);
+            let n1 = (distance(c[0], c[1]) / step).ceil().max(1.0) as i32;
+            let n2 = (distance(c[0], c[3]) / step).ceil().max(1.0) as i32;
+            for i in 0..=n1 {
+                for j in 0..=n2 {
+                    let s = i as f32 / n1 as f32;
+                    let t = j as f32 / n2 as f32;
+                    let w0 = (1.0 - s) * (1.0 - t);
+                    let w1 = s * (1.0 - t);
+                    let w2 = s * t;
+                    let w3 = (1.0 - s) * t;
+                    let p = [
+                        w0 * c[0][0] + w1 * c[1][0] + w2 * c[2][0] + w3 * c[3][0],
+                        w0 * c[0][1] + w1 * c[1][1] + w2 * c[2][1] + w3 * c[3][1],
+                        w0 * c[0][2] + w1 * c[1][2] + w2 * c[2][2] + w3 * c[3][2],
+                    ];
+                    if !inside(p, origin, high) {
+                        continue;
+                    }
+                    stamp(complex, p, n, d, quad.material, quad.role)?;
+                    if complex.len() >= options.max_regions {
+                        break;
+                    }
+                }
+                if complex.len() >= options.max_regions {
+                    break;
+                }
             }
         }
     }
+    // Lamps derive from the plan's emissive quads (same primitives used by the
+    // renderer lights), clustered within one luminaire radius.
+    let mut centers: Vec<[f32; 3]> = Vec::new();
+    let mut accent_mat: Option<u16> = None;
+    for quad in &plan.quads {
+        if quad.emission > 0.0 {
+            let c = quad.corners;
+            centers.push([
+                (c[0][0] + c[1][0] + c[2][0] + c[3][0]) * 0.25,
+                (c[0][1] + c[1][1] + c[2][1] + c[3][1]) * 0.25,
+                (c[0][2] + c[1][2] + c[2][2] + c[3][2]) * 0.25,
+            ]);
+            accent_mat.get_or_insert(quad.material);
+        }
+    }
+    let mut used = vec![false; centers.len()];
+    let mut lamps: Vec<[f32; 3]> = Vec::new();
+    for i in 0..centers.len() {
+        if used[i] {
+            continue;
+        }
+        used[i] = true;
+        let mut sum = centers[i];
+        let mut count = 1.0f32;
+        for j in (i + 1)..centers.len() {
+            if !used[j] && distance(centers[i], centers[j]) < 0.55 {
+                used[j] = true;
+                sum[0] += centers[j][0];
+                sum[1] += centers[j][1];
+                sum[2] += centers[j][2];
+                count += 1.0;
+            }
+        }
+        lamps.push([sum[0] / count, sum[1] / count, sum[2] / count]);
+    }
+    let accent_rgb = accent_mat
+        .and_then(|m| seed.materials.get(m as usize).map(|m| m.albedo))
+        .unwrap_or([0.0; 3]);
     Ok((inserted_count, lamps, accent_rgb))
 }
 
@@ -4741,6 +4766,281 @@ mod tests {
             max_gap < control,
             "shared-edge seam gap {max_gap} must stay below mean panel-edge control {control}"
         );
+    }
+
+    fn masonry_test_seed() -> ImplicateSeed {
+        let bounds = SeedBounds::new([-1.0, -1.0, -1.0], [8.0, 4.0, 8.0]).unwrap();
+        let mut seed = ImplicateSeed::new(0.25, bounds, 4, [5u8; 32]).unwrap();
+        let cool = seed
+            .push_material(SeedMaterial {
+                albedo: [0.05, 0.65, 0.63],
+                roughness: 0.75,
+                form: 0,
+                weight: 1.0,
+            })
+            .unwrap();
+        let mut push = |pos: [f32; 3], normal: [f32; 3]| {
+            seed.push_atom(SeedAtom {
+                position: pos,
+                plane: SeedPlane::new(normal, -normal[0] * pos[0] - normal[1] * pos[1] - normal[2] * pos[2], 1.0, 1.0)
+                    .unwrap(),
+                distinction: [1.0, 1.0, 0.0, 1.0],
+                heat: SeedHeat::new(0.2, 0.5, 0.0, 0.2).unwrap(),
+                scale: 0,
+                material: cool,
+                provenance: Origin::Observed,
+                observations: 4,
+                residual: 0.01,
+            })
+            .unwrap();
+        };
+        for ix in 0..8 {
+            for iz in 0..8 {
+                let x = 0.5 + ix as f32 * 0.25;
+                let z = 0.5 + iz as f32 * 0.25;
+                push([x, 0.7, z], [0.0, 1.0, 0.0]);
+                push([x, 3.08, z], [0.0, -1.0, 0.0]);
+            }
+        }
+        for iy in 0..8 {
+            let y = 0.7 + iy as f32 * 0.25;
+            for iz in 0..8 {
+                push([0.5, y, 0.5 + iz as f32 * 0.25], [1.0, 0.0, 0.0]);
+            }
+            for ix in 0..8 {
+                push([0.5 + ix as f32 * 0.25, y, 0.5], [0.0, 0.0, 1.0]);
+            }
+        }
+        seed.push_motor(SeedMotor::new([0.0, 0.0, 3.0], [0.0, 0.0, 0.0, 1.0], 4.0, 2).unwrap())
+            .unwrap();
+        seed
+    }
+
+    fn plan_vs_complex_mismatches(seed: &ImplicateSeed, options: UnfoldOptions) -> (usize, usize) {
+        let brick = unfold_brick(seed, BrickKey::new(0, 0, 0), options).expect("unfold");
+        let origin = options.origin.unwrap_or(seed.bounds.min);
+        let high = [
+            origin[0] + options.dims[0] as f32 * options.cell,
+            origin[1] + options.dims[1] as f32 * options.cell,
+            origin[2] + options.dims[2] as f32 * options.cell,
+        ];
+        let plan = architecture_plan(seed, options, origin, high, 1);
+        let floor_row = ((plan.metrics.floor_y - origin[1]) / options.cell).floor() as i32;
+        let ceil_row = ((plan.metrics.ceil_y - origin[1]) / options.cell).floor() as i32;
+        let mut checked = 0usize;
+        let mut mismatches = 0usize;
+        for quad in &plan.quads {
+            let c = quad.corners;
+            let (n1, n2) = if quad.normal[1].abs() > 0.65 { (2, 2) } else { (2, 3) };
+            for i in 0..n1 {
+                for j in 0..n2 {
+                    let s = (i as f32 + 0.5) / n1 as f32;
+                    let t = (j as f32 + 0.5) / n2 as f32;
+                    let w0 = (1.0 - s) * (1.0 - t);
+                    let w1 = s * (1.0 - t);
+                    let w2 = s * t;
+                    let w3 = (1.0 - s) * t;
+                    let p = [
+                        w0 * c[0][0] + w1 * c[1][0] + w2 * c[2][0] + w3 * c[3][0],
+                        w0 * c[0][1] + w1 * c[1][1] + w2 * c[2][1] + w3 * c[3][1],
+                        w0 * c[0][2] + w1 * c[1][2] + w2 * c[2][2] + w3 * c[3][2],
+                    ];
+                    if !inside(p, origin, high) {
+                        continue;
+                    }
+                    let cell = local_cell(p, origin, options.cell, options.dims);
+                    let horizontal_role = matches!(quad.role, 1 | 3 | 9);
+                    if !horizontal_role && (cell[1] == floor_row || cell[1] == ceil_row) {
+                        continue;
+                    }
+                    let Some(region) = brick.complex.get(cell) else {
+                        mismatches += 1;
+                        checked += 1;
+                        continue;
+                    };
+                    checked += 1;
+                    // Primary structural families must store the exact plane;
+                    // sub-cell decorative blades may share a capped four-plane
+                    // region, so their cell only needs an opaque boundary.
+                    let primary = matches!(quad.role, 1 | 2 | 3 | 5 | 9 | 10);
+                    let plane_ok = |candidate: &HolonRegion| -> bool {
+                        candidate.planes().iter().any(|plane| {
+                            if !primary {
+                                return plane.transmission <= 0.02;
+                            }
+                            let n = plane.normal();
+                            let dot = n[0] * quad.normal[0]
+                                + n[1] * quad.normal[1]
+                                + n[2] * quad.normal[2];
+                            dot.abs() > 0.99
+                        })
+                    };
+                    let mut aligned = plane_ok(region);
+                    if !aligned {
+                        // A quad sliver touching a cell at its rim may land in
+                        // an adjacent cell within the quantisation bound.
+                        for (dx, dy, dz) in [(1,0,0),(-1,0,0),(0,1,0),(0,-1,0),(0,0,1),(0,0,-1)] {
+                            let nb = [cell[0] + dx, cell[1] + dy, cell[2] + dz];
+                            if let Some(found) = brick.complex.get(nb)
+                                && plane_ok(found)
+                            {
+                                aligned = true;
+                                break;
+                            }
+                        }
+                    }
+                    if !aligned {
+                        mismatches += 1;
+                    }
+                }
+            }
+        }
+        (checked, mismatches)
+    }
+
+    #[test]
+    fn holon_complex_carries_contact_wedges_for_ao() {
+        for seed in [test_seed(), masonry_test_seed()] {
+            let mut options = UnfoldOptions::default();
+            options.dims = [32, 32, 32];
+            options.cell = 0.25;
+            options.max_breadth = 6;
+            options.max_regions = 28_000;
+            options.origin = Some([-1.0, -1.0, -1.0]);
+            options.floor = Some(0.0);
+            let brick = unfold_brick(&seed, BrickKey::new(0, 0, 0), options).expect("unfold");
+            let wedged = brick
+                .complex
+                .cells()
+                .filter_map(|cell| brick.complex.get(*cell))
+                .filter(|region| region.planes().len() >= 2)
+                .count();
+            assert!(wedged > 0, "Holon complex must carry multi-plane contact wedges");
+            let floor_wall_contact = brick
+                .complex
+                .cells()
+                .filter_map(|cell| brick.complex.get(*cell))
+                .any(|region| {
+                    let planes = region.planes();
+                    planes.len() >= 2
+                        && planes.iter().any(|p| p.normal()[1].abs() > 0.65)
+                        && planes.iter().any(|p| p.normal()[1].abs() < 0.65)
+                });
+            assert!(
+                floor_wall_contact,
+                "floor/ceiling-wall seam cells must carry both planes for contact AO"
+            );
+            assert!(
+                !brick.complex.contacts().is_empty(),
+                "Holon complex must carry face contacts"
+            );
+        }
+    }
+
+    #[test]
+    fn architecture_quads_project_into_holon_complex_without_drift() {
+        let mut options = UnfoldOptions::default();
+        options.dims = [32, 32, 32];
+        options.cell = 0.25;
+        options.max_breadth = 6;
+        options.max_regions = 28_000;
+        options.origin = Some([-1.0, -1.0, -1.0]);
+        options.floor = Some(0.0);
+        let (checked, mismatches) = plan_vs_complex_mismatches(&test_seed(), options);
+        assert!(checked > 50, "expected sampled plan cells, got {checked}");
+        assert_eq!(mismatches, 0, "plan quads did not project into Holon support");
+
+        let masonry_seed = masonry_test_seed();
+        let mut mopts = options;
+        mopts.origin = Some([-1.0, -1.0, -1.0]);
+        let (checked, mismatches) = plan_vs_complex_mismatches(&masonry_seed, mopts);
+        assert!(checked > 50, "expected sampled masonry cells, got {checked}");
+        assert_eq!(mismatches, 0, "masonry quads did not project into Holon support");
+    }
+
+    #[test]
+    fn architecture_frame_tracks_seed_motor_and_material_invariants() {
+        let seed = masonry_test_seed();
+        let options = UnfoldOptions::default();
+        let origin = [-1.0, -1.0, -1.0];
+        let high = [7.0, 7.0, 7.0];
+        let frame_a = derive_seed_frame(&seed, options, origin, high);
+        assert!(frame_a.masonry);
+        let mut seed_longer = seed.clone();
+        seed_longer
+            .push_motor(SeedMotor::new([0.0, 0.0, 6.0], [0.0, 0.0, 0.0, 1.0], 100.0, 2).unwrap())
+            .unwrap();
+        let frame_b = derive_seed_frame(&seed_longer, options, origin, high);
+        assert_ne!(
+            frame_a.pitch, frame_b.pitch,
+            "motor lattice must set the seed frame pitch"
+        );
+        let corridor = derive_seed_frame(&test_seed(), options, origin, high);
+        assert!(!corridor.masonry, "muted seed keeps the open-bay closure");
+        assert_ne!(
+            corridor.floor_y, frame_a.floor_y,
+            "seed horizontal p-sets must shape the frame floor datum"
+        );
+    }
+
+    #[test]
+    fn holon_support_projection_contains_closed_boundary_quads() {
+        let seed = masonry_test_seed();
+        let mut options = UnfoldOptions::default();
+        options.dims = [32, 32, 32];
+        options.cell = 0.25;
+        options.max_breadth = 6;
+        options.max_regions = 28_000;
+        options.origin = Some([-1.0, -1.0, -1.0]);
+        options.floor = Some(0.7);
+        let brick = unfold_brick(&seed, BrickKey::new(0, 0, 0), options).expect("unfold");
+        let pack = brick.complex.pack();
+        let dims = [32, 24, 32];
+        let room_min = [-1.0, -1.0, -1.0];
+        let room_max = [7.0, 7.0, 7.0];
+        let cells = dims[0] * dims[1] * dims[2];
+        let mut support = vec![1u8; cells];
+        let mut aperture = vec![1.0f32; cells];
+        let touched = pack
+            .project_support(dims, room_min, room_max, &mut support, &mut aperture)
+            .expect("project support");
+        assert!(touched > 0, "projected Holon support must carry geometry");
+        let solid = support.iter().filter(|value| **value == 0).count();
+        assert!(
+            solid > dims[0] * dims[2],
+            "closed masonry must mark at least a floor layer solid, got {solid}"
+        );
+        // Every exact boundary quad center inside the grid must land on/lock a
+        // support cell: the visible carrier is contained by the cascade support.
+        let origin = [-1.0, -1.0, -1.0];
+        let high = [
+            origin[0] + options.dims[0] as f32 * options.cell,
+            origin[1] + options.dims[1] as f32 * options.cell,
+            origin[2] + options.dims[2] as f32 * options.cell,
+        ];
+        let plan = architecture_plan(&seed, options, origin, high, 1);
+        let mut checked = 0usize;
+        for quad in &plan.quads {
+            let c = quad.corners;
+            let p = [
+                (c[0][0] + c[1][0] + c[2][0] + c[3][0]) * 0.25,
+                (c[0][1] + c[1][1] + c[2][1] + c[3][1]) * 0.25,
+                (c[0][2] + c[1][2] + c[2][2] + c[3][2]) * 0.25,
+            ];
+            if p.iter().any(|v| *v < 0.3 || *v > 6.7) {
+                continue;
+            }
+            checked += 1;
+            let ix = (((p[0] - room_min[0]) / (room_max[0] - room_min[0]) * dims[0] as f32).floor() as usize)
+                .min(dims[0] - 1);
+            let iy = (((p[1] - room_min[1]) / (room_max[1] - room_min[1]) * dims[1] as f32).floor() as usize)
+                .min(dims[1] - 1);
+            let iz = (((p[2] - room_min[2]) / (room_max[2] - room_min[2]) * dims[2] as f32).floor() as usize)
+                .min(dims[2] - 1);
+            let index = (iz * dims[1] + iy) * dims[0] + ix;
+            assert_eq!(support[index], 0, "quad center {p:?} is not in projected support");
+        }
+        assert!(checked > 10, "expected interior boundary quads, got {checked}");
     }
 
     #[test]

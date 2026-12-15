@@ -857,6 +857,91 @@ grade 720p showcase cut for human P5 review.
 
 ---
 
+## Lawful Projection Closure (2026-12-15)
+
+Whitepaper amendments landed: §3.1.4 (Lawful Projections and Closures),
+§3.3.1 closure paragraph, §3.6 one-order paragraph, §7 falsifiers 19–23.
+The current Q2 role-tagged exact carrier and Wolf3D masonry builder are
+**provisional** and do not yet conform.
+
+- [x] **Single support authority.** Exact boundary primitives and the Holon
+  complex derive from one seed frame/primitives; GI/shadow/walk support
+  contains the closed rooms/luminaires. Gate: projection ↔ Holon support/
+  contact/aperture parity, GI support containment, compensation paths removed.
+  **Done (2026-12-15):** `ArchQuad` is now the single primitive: `architecture_plan`
+  builds `SeedFrame` + quads; `triangulate_quads` projects the renderer
+  carrier and `unfold_planar_continuation` stamps the same quads into the
+  Holon complex (sub-cell sampling). `dzog-play` unfolds the initial resident
+  complex from `unfold_brick` with the same options instead of trusting the
+  authored pack; scene bounds align to the resident pack; `room.rs` derives
+  active GI bricks from the projected support when a Holon pack is present
+  (Wolf sparse GI 5 → 270 bricks; Q2 0 → 270). New tests
+  `architecture_quads_project_into_holon_complex_without_drift` (corridor +
+  masonry, 0 mismatches) and
+  `holon_support_projection_contains_closed_boundary_quads` pass;
+  `rheo-dzog` 362/362. Analytic masonry bounce/sky compensation removed.
+  **Streaming validation (2026-12-15):** Wolf bundle posed at x=0,20,40 m
+  slides the resident window twice (76,406 / 76,000 inferred regions), updates
+  room bounds clears stale authored sectors/portals, renders 3/3 frames with
+  0.0% black and coherent blue-brick rooms/corridors; no validation errors.
+- [ ] **One seed-unfoldment law (`SeedFrame`).** Extract seed invariants
+  (plane families, motor lattice, aperture/material p-sets, FormSpec scales,
+  harmonic bands, enclosure/openness); one closure $U(\mathcal S,b)$ produces
+  Q2 and Wolf worlds without a style threshold or palette-hue role picks.
+  **Partial (2026-12-15):** `SeedFrame` is derived once in `unfoldment.rs`
+  and consumed by both corridor/courtyard and masonry projections (removed the
+  duplicated frame derivation). Still open: `axis_count/sat_sum` builder
+  threshold and palette-channel role picks remain provisional (falsifier 20).
+- [ ] **Exact refinement and identity cleanup.** Replace synth-handle ranges
+  (`4099..4108`), magic roles and hardcoded bevel exclusions with explicit
+  provenance/material-form records; renderer branches only on geometry,
+  appearance relation, provenance.
+  **Partial (2026-12-15):** exact quads + `SeedFrame` shared; `arch4.z`
+  masonry flag/`set_architecture_masonry` plumbing removed; synth handle-range
+  checks (`4099..4108`) replaced by explicit `Hit.arch_role` decoded once in
+  `observed_intersect`; bevel exclusion uses `arch_role`, no range magic;
+  remaining role-value/material-form identity and palette calibration open
+  (falsifier 22).
+- [x] **Transport closures as labelled moments.** Replace `q2_arch_bounce`
+  constants, `arch_sky_visibility` bleed and role-specific brick dimensions
+  with seed FormSpec/material/emissive-derived closures gated against GI;
+  brick pitch from `MaterialForm.scale`, door/lamp from seed p-sets.
+  **Done (2026-12-15):** deleted `q2_arch_bounce` and its masonry branch;
+  `arch_sky_visibility` analytic bleed replaced by `hemisphere_visibility`
+  over the unified support (one visibility operator); haze colour from seed
+  sky; role-10 brick pitch reads measured `form_scale` (`lm_uv.x`) with
+  authored 0.52 m fallback when no measured scale; masonry door/lamp scale
+  from pitch/cell; door reveals use the neutral stone p-set rather than a
+  red hue pick (Rheo no longer sees red selection-like outlines). Contact AO
+  is the smooth seed-metric wedge-distance closure `q2_contact_ao`, re-aligned
+  to the masonry room grid (`half_w = cell_u/2`, `v_stage = v_anchor -
+  cell_v/2`) with periodic U-wall distance; floor/ceiling layer cells also
+  store the wall contact plane preserving their material. Rheo Wolf review:
+  contact shadows smooth/natural, no harsh blobs; Rheo Q2 review: corridor,
+  doorway, courtyard, facade, contact shadows present. Q2 amended fit saved to
+  `out/q2_tech_demo/q2_fit.json`; 1280x720 ssaa2 MAE **43.01**, mean
+  `[20.9,16.9,14.2]` (320x180 fit MAE 41.56).
+- [x] **Resume Wolf3D on unified path.** Rebuild masonry through the unified
+  path; provisional masonry patch not landed as conformant. Validate amended
+  Q2 fit at 720p before adopting.
+  **Done (2026-12-15):** masonry renders through `architecture_plan` ->
+  `unfold_brick` complex + `triangulate_quads`; Q2 fit validated at 1280x720
+  ssaa2 (MAE 43.01); 6 s 1280x720 24 fps AV1 Main yuv420p + AAC-LC 44.1 kHz
+  stereo showcase recorded to `out/1159_wolf3d_remastered_world.mp4`.
+  Deep traversal x=0/20/40 m: 2 slides, 3/3 frames 0.0% black. Rheo motion
+  review (3.5 s clip): geometry continuity present, no popping/tearing/
+  artifacts, minor brick aliasing. Masonry identity/style closure still
+  provisional under items 2–3.
+- [ ] **Standing falsifier gates (§7 19–23).** Projection parity, GI support
+  containment, seed-swap/motor-blind controls, closure agreement, `rg` gate
+  for style thresholds/palette roles/synth ranges/magic roles, measured-scale
+  precedence; observed never upgrades; streaming seam parity.
+  **Partial (2026-12-15):** projection parity, GI-support containment,
+  contact-wedge seam and seed motor/material-frame invariant tests pass;
+  remaining gates pending until items 2–3 close.
+
+---
+
 ## 3. Do Not
 
 - No Perlin / WFC / L-system / heightmap / Minecraft-grid generator.
@@ -864,5 +949,9 @@ grade 720p showcase cut for human P5 review.
 - No `.pak`, BSP, or hand-authored template (`pavilion.rs`, `q2_field`) on the
   production path — **video in `sources/` is the only input**.
 - No per-game or per-video branch in the engine.
+- No second geometry grammar/template; no style-threshold builder switch; no
+  palette-hue semantic material roles (whitepaper §3.1.4, §7 19–23).
+- No synthetic handle ranges or magic role ids as renderer semantics; no
+  fixed per-style transport constants outside a labelled gated closure.
 - No observed page or `Observed` provenance on inferred geometry.
 - Do not call a prototype or a greybox room a pass.

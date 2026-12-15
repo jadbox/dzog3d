@@ -897,6 +897,98 @@ seeded 3-court window walks **85.5 m / 8,599 walkable / 19 apertures**, audit
 PASS. Those are the baseline the unfoldment must keep, not a claim that infinity
 is already shipped.
 
+#### 3.1.4 Lawful Projections and Closures (2026-12-15)
+
+The implicate order is undivided; it is not a grid. The `HolonComplex` is the
+subtle representation — the seed's p-sets, boundary planes $P_i$, contact
+matrix $C_{ij}$, apertures, motors and material records — and its cell lattice
+is an address/support sampling, not the world. The book's implicate/explicate
+relation permits many explicate forms from one order; it does not require
+every explicate projection to use the same discretization. This subsection
+states the projection law that keeps one authority while allowing exact,
+robust render carriers.
+
+**Authority and lawful projections.** The Implicate Seed $\mathcal{S}$ and its
+unfolded Holon complex $\mathcal{H}$ are the authority for support, contact,
+aperture, material and provenance. Every renderable carrier is a projection
+$\Pi_r(\mathcal{H})$ or $\Pi_r(\mathcal{S}, b)$: the canonical cell lattice,
+exact continuous boundary primitives (planes, convex quads, smooth manifolds),
+micro-forms, harmonic appearance bands, raster triangles, light records and GI
+probes. Resolution and representation are caches, not the law (§3.3.1). A
+projection is lawful only when:
+
+1. it is generated from seed/complex invariants by a pure, deterministic
+   function of $(\mathcal{S}, b)$ — no view-dependent state, no per-video
+   switch;
+2. its support/contact/aperture projection agrees with the complex: overlap
+   parity, shared-face contact and aperture open/closed parity match within
+   the quantisation bound, or the complex is rebuilt from the refined
+   primitives and re-verified;
+3. it preserves provenance and material/form identity (below); and
+4. visibility, shadow, GI, walk, acoustics and edits read the same support
+   authority — never a second coarser world.
+
+**Exact continuous refinement.** Exact continuous boundary quads derived from
+the seed's plane families, contact matrix, apertures and recurrent PGA motors
+are a lawful refinement $\Pi_{\mathrm{exact}}$ of the one complex, not a
+parallel grammar or template. Where an exact quad refines a cell boundary, its
+material/form record and provenance are inherited from the refined regions;
+where the complex carries role-tagged memory slots they are indexing hints only
+(§3.1.3), never the shading law.
+
+**Seed-consistent inference closure.** Geometry not fixed by observation is
+underdetermined; the inference law is a minimal-complexity (maximum-entropy)
+closure over the seed's invariants: recurrent motor lattice, dominant plane
+families, aperture histogram, spatial material p-sets, FormSpec scales and
+harmonic appearance bands. It is a pure function $U(\mathcal{S}, b)$ labelled
+`Inferred`, never overrides `Observed`, and may use only generic named priors
+(symmetry, minimality, smoothness). Seed magnitudes and relations determine
+sizes, proportions, pitch and material identity; a seed-statistic threshold
+selecting a hand-authored grammar, a square-grid/hash room template, or an RGB
+hue heuristic assigning semantic material roles is inadmissible. The same law
+must unfold Q2's open corridor/courtyard and a saturated-palette enclosed
+masonry seed by their seed invariants, not by different builders.
+
+**Transport closures are labelled moments.** Analytic AO, bounce, sky and
+visibility approximations are admissible only as explicitly labelled
+limits/moments of the one transport operator `flux(p,n)` (§3.3.1) on the same
+support, with a named measure and a convergence/agreement gate against the
+field solve wherever that measure is active. Fixed per-style constants
+(bounce colours, sky-visibility bleed, role-specific brick pitch or lamp size)
+are not law: they must be derived from the seed's material record, FormSpec
+scale and emissive measure, or disappear once the cascade carries the same
+measure. AO remains a projection of visibility, never a tint atlas.
+
+**Identity and provenance.** Every primitive and region carries an explicit
+provenance record (origin, producer relation, generation, material/form
+reference), not a synthetic handle range or magic role id. The renderer
+branches on geometry, appearance relation and provenance only; material/form
+semantics come from the seed's spatial material p-sets, FormSpec scales,
+emissive measure and harmonic bands, never RGB thresholds.
+
+**Current status (2026-12-15).** The Q2 role-tagged exact carrier and the
+masonry extension are **provisional implementations**, not conformance.
+Progress under this section: `ArchQuad` is the single projection primitive;
+`architecture_plan` builds `SeedFrame` + quads, `triangulate_quads` is the
+renderer carrier, and `unfold_planar_continuation` stamps the same quads into
+the Holon complex (projection-parity and GI-support-containment tests pass;
+Wolf/Q2 GI support now covers closed geometry); the masonry analytic bounce
+and sky-bleed constants are removed, sky uses the hemisphere operator over
+the unified support, brick pitch reads measured `form_scale` with the
+authored fallback, masonry door/lamp scale derives from seed pitch/cell, and
+exact-architecture contact AO is the smooth seed-metric wedge-distance closure
+(`q2_contact_ao`) aligned to the masonry room grid (`half_w = cell_u/2`,
+`v_stage = v_anchor - cell_v/2`) with periodic U-wall distance; wall planes
+are also appended to floor/ceiling layer cells (preserving the layer
+material) so the complex carries wall-floor/ceiling contact wedges.
+Synth handle-range checks were replaced by an explicit decoded
+`Hit.arch_role` carrier field (bevel exclusion uses it); still open: the
+corridor-vs-masonry axis/saturation builder threshold and palette-channel
+role picks (falsifier 20), remaining role magics/material-form identity
+(falsifier 22), seed material/form calibration, and the Q2 720p fit
+validation. Those are recorded baselines only; §7 falsifiers 19–23
+make their replacement the migration target.
+
 ### 3.2 `CliffordRadiance` $\hat{\mathcal{L}}$ and the Unified Radiance Cascade
 
 In Dzog v1, lighting failed to unify because `gi_tex` discarded angular momentum space. Following Hiley's **Clifford density element** (§7.1–7.2) and **symplectic space–direction duality** (§8), Dzog v2 stores light on every active `HolonRegion` as a **two-sided Clifford Radiance Element** (`CliffordRadiance`, 32 bytes per side):
@@ -1590,6 +1682,16 @@ excluded by measurement (16³ reads 0.77–0.86 against the surface's 0.15–0.4
 the quantity varies below the world cell, so the cache must be indexed by the
 receiver or by a fine occupancy, never by a coarse world cell.
 
+**Closure, not a second transport.** The exact-carrier and analytic closures
+used by generated worlds (architecture bounce, sky visibility, contact AO) are
+admissible only under §3.1.4: each must be a labelled moment of the same
+$\Phi(p,n)$ over the same support, derived from the seed's material record,
+FormSpec scale and emissive measure, with a gate against the GI cascade where
+active. A fixed per-style shader constant is a second transport in disguise;
+the triangle carrier is a render projection of the one support, never a second
+coarser world. AO remains the constant-measure projection of $V$; it is never
+a tint atlas.
+
 **The gauge is not observability.** SfM recovers a world only up to a similarity;
 the metric scale is a separate inference. The engine's prior is the camera's
 height above the dominant floor plane, which is an invariant only on a level
@@ -1961,7 +2063,8 @@ channel.
    not a voxel edit. With the complex as authority there is no second support
    table to desync from physics or lighting: the same relations project to GI,
    optics, and fine supports at their own resolutions. The grid is a view, not
-   the world.
+   the world; an exact continuous boundary is likewise a lawful explicate
+   projection of the complex, never a second authority (§3.1.4).
 2. **Unfold/enfold explicit.** The one generative pair (commutator /
    anticommutator) is the frame operator. The enfolded state is the observed
    pages + provenance + active set; the frame is its unfolding; the one clock is
@@ -2001,6 +2104,17 @@ channel.
    measures **24273** contacts, **64** blocked, **6008** coarse, provenance
    observed/inferred/other **24273/0/0**; outside-support, >4-plane and
    inferred→observed upgrades are rejected, while a weaker edit is accepted.
+
+**One order, many lawful projections.** The undivided whole is not a grid; the
+`HolonComplex` is its subtle address/contact representation, and the cell
+lattice is only one explicate sampling of it. Many representational projections
+may be derived from the same authority — exact continuous boundaries,
+micro-forms, harmonic appearance, triangle carriers, GI probes — provided each
+is generated from seed/complex invariants and its
+support/contact/aperture/provenance agrees with the complex (§3.1.4). This is
+the book's implicate/explicate relation applied to the generator: unity is in
+the whole and its order, not in forcing every explicate form through one
+discretization.
 
 **The unfold/enfold record.** `EnfoldedFrame` is the structural state of one
 moment: the one clock (`FieldFrame`), its cadence (`FrameMoment`: step and
@@ -4295,6 +4409,11 @@ Dzog v2 is rejected or must be revised if **any** of the following falsifiers tr
 16. **Density Parity Regression (v3):** Rendering dynamic bodies from field density regresses observed parity on any fixture.
 17. **Field Budget Miss (v3):** The field step exceeds budget at 1.5 M active cells, or holds quality only with a dense volume.
 18. **Clock Divergence (v3):** Windowed and headless runs diverge in scene state at equal steps (one clock, no exceptions — see P0).
+19. **Projection Drift:** Any exact continuous or triangle projection disagrees with the unfolded Holon complex's support/contact/aperture projection (overlap parity, shared-face contact, or aperture open/closed parity), or the GI/shadow/walk support omits the projected boundary geometry (e.g. an empty sparse GI cavity while the visible carrier is closed).
+20. **Second Grammar / Style Branch:** Extension or projection code selects a builder by a hand-set threshold on seed statistics (axis count, palette saturation), by video/style name, or emits a fixed grid/hash template; a seed swap or motor-blind control does not change continuation through the seed invariants. Palette-channel heuristics assign semantic material roles.
+21. **Unlabelled Transport Closure:** An analytic bounce, sky, visibility or AO term uses fixed per-style constants not derived from the seed material/FormSpec/emissive record and the one `flux(p,n)` measure, lacks a convergence/agreement gate against the field solve where that measure is active, or remains after the cascade carries it.
+22. **Synthetic Identity:** Renderer or generator semantics depend on synthetic handle ranges (`4099..4108`) or magic role values instead of explicit geometry, appearance relation, provenance and material/form records; material/form meaning is selected by RGB thresholds instead of spatial p-sets/FormSpec/emission.
+23. **Magnitude Authoring:** Door width, brick pitch, luminaire size or room cell size is fixed in code in place of the seed's FormSpec scale, motor lattice, aperture histogram or emissive area; measured scale precedence (§3.4) is bypassed.
 
 ---
 

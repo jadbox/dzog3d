@@ -11836,7 +11836,12 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
             scene.room_max,
             self.gi_dims,
         );
-        let (brick_table, brick_stats) = if let Some(frame) = frame {
+        // When the scene publishes a HolonPack, the support is its projection;
+        // derive the active GI bricks from that projected support, not from a
+        // previously prepared frame's active set (which can lag the pack).
+        let (brick_table, brick_stats) = if let Some(frame) = frame
+            && scene.options.holon_pack.is_none()
+        {
             (frame.active.bricks.clone(), frame.brick_stats)
         } else {
             build_gi_brick_table(&support_bytes, self.gi_dims)

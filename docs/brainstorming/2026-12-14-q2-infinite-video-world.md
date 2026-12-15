@@ -351,3 +351,104 @@ The first real projection of the Q2 capture is now measured, and it is a
   atomization, and a pure-geometry novel-pose gate. See
   [`2026-12-14-calibrated-contact-field-enfoldment.md`](./2026-12-14-calibrated-contact-field-enfoldment.md)
   and `tasks.md` G1a.
+
+---
+
+## Lawful projection closure plan (2026-12-15)
+
+*Amendment anchor: `docs/whitepaper.md` §3.1.4 (Lawful Projections and
+Closures), §3.3.1 (closure, not a second transport), §3.6 (one order, many
+lawful projections), and §7 falsifiers 19–23.*
+
+The Q2 exact carrier and the Wolf3D masonry extension exposed a Cartesian
+drift: exact boundary triangles are built by a separate authored grammar while
+`unfold_brick`/`unfold_planar_continuation` build a different Holon complex
+for support/GI/walk; shading branches on synthetic handles (`4099..4108`) and
+magic roles; analytic bounce/sky constants paper over a decoupled GI support;
+and masonry is chosen by an axis/saturation seed threshold using authored
+cell/door/lamp constants and palette-hue roles. The amendment keeps the hard
+rules (one authority, one provenance, observed never upgrades, no game
+branches, no WFC/Minecraft grid) and makes the lawful-projection rule
+explicit.
+
+### Milestone: one seed-unfoldment law → one Holon support authority
+
+1. **Single support authority**
+   - Generate exact continuous boundary primitives and the Holon complex from
+     the same derived seed frame/primitives, or rebuild the Holon support from
+     the exact primitives.
+   - Gate: projection ↔ Holon support/contact/aperture parity = 0 mismatches;
+     GI/shadow/walk support contains the closed rooms and luminaires, not an
+     empty sparse cavity.
+   - Remove compensation paths (analytic masonry bounce/sky constants) once
+     the one field cascade carries those rooms.
+
+2. **One seed-unfoldment law (`SeedFrame`)**
+   - Extract seed invariants from the seed's contact algebra: dominant plane
+     families, recurrent motor lattice, aperture histogram/statistics, spatial
+     material p-sets, FormSpec scales, harmonic appearance bands, enclosure/
+     openness metrics.
+   - One deterministic closure $U(\mathcal S, b)$ produces boundaries,
+     apertures, materials and lights; Q2 corridor/courtyard and Wolf enclosed
+     masonry emerge from invariants, not a seed-statistic threshold selecting
+     two builders.
+   - No palette-hue semantic role picks, no fixed grid/hash room template.
+
+3. **Exact refinement and identity cleanup**
+   - Exact boundary quads/micro-forms are projections of seed plane/contact/
+     motor/FormSpec relations; material/form and provenance are inherited
+     from the refined regions.
+   - Replace synth-handle ranges (`4099..4108`), magic `role` values and
+     hardcoded bevel exclusions with explicit per-primitive provenance and
+     material/form records.
+   - Renderer branches on geometry, appearance relation and provenance only.
+
+4. **Transport closures as labelled moments**
+   - Replace `q2_arch_bounce` constants, `arch_sky_visibility` bleed, masonry
+     fill colours and role-specific brick sizes with seed-derived material/
+     FormSpec/emissive values gated against the GI cascade where active.
+   - Brick pitch from `MaterialForm.scale`, door width from aperture p-set,
+     luminaire size from emissive area, room/bay pitch from motor lattice.
+
+5. **Then resume Wolf3D**
+   - Rebuild the masonry world through the unified path before showcase work;
+     keep the current masonry builder/shader patch provisional and do not land
+     it as conformant.
+   - Validate the amended Q2 fit at 720p before adopting it.
+
+6. **Standing falsifier gates (§7 19–23)**
+   - Projection parity, GI support containment, seed-swap/motor-blind controls,
+     closure agreement vs field solve, `rg` gate for style thresholds/palette
+     roles/synth-handle ranges/magic roles, measured-scale precedence.
+   - Keep observed never upgrades and streaming seam parity.
+
+### Measured progress (2026-12-15, lawful projection closure)
+
+- **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`
+  produces one quad set, `triangulate_quads` is the renderer carrier, and
+  `unfold_planar_continuation` stamps the same quads into the Holon complex.
+  `dzog-play` unfolds the initial resident complex with the same options and
+  aligns room bounds/GI support; room.rs derives GI bricks from projected
+  Holon support (Wolf 5 → 270 bricks, Q2 0 → 270).
+- **New tests:** corridor + masonry projection parity = 0 mismatches; closed
+  boundary quads land in projected Holon support; `rheo-dzog` 361/361.
+- **Transport closures:** `q2_arch_bounce` and masonry bounce/sky constants
+  removed; arch sky uses `hemisphere_visibility` over the unified support;
+  role-10 brick pitch reads measured `form_scale` with authored fallback;
+  masonry door/lamp scale from seed pitch/cell. Q2 old-fit MAE 42.05 → 40.68.
+- **Identity:** synth handle-range checks replaced by explicit `Hit.arch_role`
+  decoded once in `observed_intersect`; masonry flag/setter removed.
+- **Contact AO:** the Holon-wedge cell falloff read as harsh/blobby; restored
+  the smooth seed-metric wedge-distance closure (`q2_contact_ao`) and aligned
+  it to the masonry room grid with periodic U-wall distance; floor/ceiling
+  layer cells still carry wall contact planes preserving the layer material.
+  Rheo confirms smooth/natural wall-floor/ceil contact shadows and no red
+  outline artifact (door reveals use the neutral stone p-set).
+- **Demo:** `out/1159_wolf3d_remastered_world.mp4` (6 s, 1280x720, 24 fps AV1
+  Main/AAC 44.1 kHz stereo); Rheo motion review no popping/tearing/artifacts.
+- **Streaming:** Wolf pose traversal x=0,20,40 m slides twice with 76,406 /
+  76,000 inferred regions, 3/3 frames 0.0% black; room bounds update clears
+  stale authored sector/portal boxes.
+- **Open:** style threshold + palette-hue role picks (falsifier 20), remaining
+  role magic/material-form identity (22), Q2 fit 720p validation, Wolf3D
+  showcase.
