@@ -69,8 +69,29 @@ materials and light as one Holon essence (not baked decals).
   39.33). Rheo review: soft lamp pools, walls dark, corner AO weak, minor
   grid aliasing; full physical GI bounce (Holon GI field from arch lights)
   still absent.
+  **Bounce/AO (2026-12-15):** Added analytic one-bounce corridor fill from
+  the same luminaire + Holon material records (`q2_arch_bounce`,
+  `ArchFit.bounce_gain` via `HolonParams.arch4`, fitted
+  `out/q2_tech_demo/q2_fit.json`): warm floor/wall re-emission weights walls
+  and ceiling (floor is the source, weight 0.22) in the same metric frame;
+  strengthened narrow contact AO (`1.0 - occ`, floor/wall/bay crevices,
+  min 0.12). Fitted pure-Holon start baseline updated
+  (`06_generated_holon_start_baseline.png`): 1280x720 ssaa2 mean
+  `[67.2,42.0,24.8]`, masked-world MAE **37.84** (bounce+AO tradeoff vs 37.07;
+  walls visibly filled, corner AO visible in portal recesses). Rheo review of
+  start: corner AO Present, lamp pools Present, warm material hue Present,
+  deeper doorway AO visible; remaining: fill still subtle, walls dark, minor
+  floor-grid aliasing. 12-frame 640x360 clips rendered for free-look,
+  boundary/portal and >200 m (g3_200m) poses: continuous lighting, no
+  popping/tearing/black voids; deep clip shows coherent sky/courtyard
+  repetition.
 - [ ] Re-render and Rheo-review start, free-look, boundary, >200 m clips;
   pass G1/G2/G3; then G4 720p AV1/AAC showcase.
+  **Progress (2026-12-15):** physical start re-rendered + Rheo reviewed
+  (corner AO now Present, clips visually continuous); free-look/boundary/
+  >200 m 12-frame clips rendered at 640x360 (means 58-103, no voids/tearing).
+  Remaining: fuller wall fill/GI bounce, final gate evidence, G4 showcase
+  MP4 not yet recorded.
 
 ### Current plan — exact continuous Holon boundary projection (2026-12-14)
 

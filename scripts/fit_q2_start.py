@@ -42,6 +42,7 @@ defaults = {
     "ambient_g": 0.095,
     "ambient_b": 0.17,
     "light_gain": 0.75,
+    "bounce_gain": 1.0,
 }
 ENV = {
     "stage_fraction": "RHEO_FIT_STAGE_FRACTION",
@@ -61,6 +62,7 @@ ENV = {
     "ambient_g": "RHEO_FIT_AMBIENT_G",
     "ambient_b": "RHEO_FIT_AMBIENT_B",
     "light_gain": "RHEO_FIT_LIGHT_GAIN",
+    "bounce_gain": "RHEO_FIT_BOUNCE_GAIN",
 }
 steps = {
     "stage_fraction": 0.05,
@@ -80,6 +82,7 @@ steps = {
     "ambient_g": 0.03,
     "ambient_b": 0.04,
     "light_gain": 0.12,
+    "bounce_gain": 0.45,
 }
 limits = {
     "stage_fraction": (-0.45, 0.05),
@@ -99,6 +102,7 @@ limits = {
     "ambient_g": (0.0, 0.55),
     "ambient_b": (0.0, 0.65),
     "light_gain": (0.15, 2.0),
+    "bounce_gain": (0.0, 6.0),
 }
 
 cache = {}
@@ -157,7 +161,7 @@ best_score, best_mae = evaluate(best)
 print(f"initial score={best_score:.3f} mae={best_mae:.2f}", flush=True)
 order = os.environ.get(
     "FIT_ORDER",
-    "ambient_r,ambient_g,ambient_b,light_gain,gain,wall_gain,floor_gain,facade_gain,stone_gain,stage_fraction,half_width,ceil_y,door_bottom,door_top,lamp_y_offset,panel_offset,panel_half",
+    "bounce_gain,light_gain,ambient_r,ambient_g,ambient_b,gain,wall_gain,floor_gain,facade_gain,stone_gain,stage_fraction,half_width,ceil_y,door_bottom,door_top,lamp_y_offset,panel_offset,panel_half",
 ).split(",")
 for rnd in range(2):
     improved_any = False

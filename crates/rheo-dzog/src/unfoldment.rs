@@ -1800,6 +1800,7 @@ pub struct ArchMetrics {
     pub u_center: f32,
     pub v_stage: f32,
     pub pitch: f32,
+    pub lamp_y_offset: f32,
 }
 
 /// Parameters of the generated architecture that the iterative start-fit
@@ -1825,6 +1826,8 @@ pub struct ArchFit {
     /// the derived luminaire flux gain (same Holon emission record).
     pub ambient: [f32; 3],
     pub light_gain: f32,
+    /// One-bounce diffuse fill gain derived from the same luminaire records.
+    pub bounce_gain: f32,
 }
 impl Default for ArchFit {
     fn default() -> Self {
@@ -1844,6 +1847,7 @@ impl Default for ArchFit {
             lamp_y_offset: 0.26,
             ambient: [0.085, 0.11, 0.07],
             light_gain: 0.45,
+            bounce_gain: 1.0,
         }
     }
 }
@@ -1875,6 +1879,7 @@ impl ArchFit {
         if let Some(v) = num("RHEO_FIT_AMBIENT_G") { f.ambient[1] = v; }
         if let Some(v) = num("RHEO_FIT_AMBIENT_B") { f.ambient[2] = v; }
         if let Some(v) = num("RHEO_FIT_LIGHT_GAIN") { f.light_gain = v; }
+        if let Some(v) = num("RHEO_FIT_BOUNCE_GAIN") { f.bounce_gain = v; }
     }
 }
 
@@ -2497,6 +2502,7 @@ pub fn planar_architecture_triangles(
         u_center,
         v_stage,
         pitch,
+        lamp_y_offset: options.arch_fit.lamp_y_offset,
     };
     (out, metrics)
 }

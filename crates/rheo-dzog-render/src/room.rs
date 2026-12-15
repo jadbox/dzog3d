@@ -4723,7 +4723,9 @@ pub struct RoomRenderer {
     architecture_generation: u64,
     architecture_axis: [f32; 2],
     architecture_center_u: f32,
+    architecture_floor_y: f32,
     architecture_light_gain: f32,
+    architecture_bounce_gain: f32,
     architecture_lights: Vec<RoomLight>,
     observed_nodes_len: usize,
     observed_hidden: bool,
@@ -9093,7 +9095,9 @@ impl RoomRenderer {
             architecture_generation: 0,
             architecture_axis: [0.0, 0.0],
             architecture_center_u: 0.0,
+            architecture_floor_y: 0.0,
             architecture_light_gain: 1.0,
+            architecture_bounce_gain: 1.0,
             architecture_lights: Vec::new(),
             observed_nodes_len: 0,
             observed_hidden: false,
@@ -13301,8 +13305,14 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
         self.architecture_light_gain = if gain.is_finite() { gain.max(0.0) } else { 1.0 };
     }
 
+    /// Publish the fitted one-bounce diffuse fill gain.
+    pub fn set_architecture_bounce_gain(&mut self, gain: f32) {
+        self.architecture_bounce_gain = if gain.is_finite() { gain.max(0.0) } else { 1.0 };
+    }
+
     pub fn set_architecture_metrics(&mut self, queue: &wgpu::Queue, metrics: [f32; 8]) {
         self.architecture_center_u = metrics[4];
+        self.architecture_floor_y = metrics[0];
         for (index, value) in metrics.iter().enumerate() {
             queue.write_buffer(
                 &self.holons.params,
@@ -13497,6 +13507,11 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
             })
             .collect();
         lights.sort_by(|a, b| b.intensity.total_cmp(&a.intensity));
+        queue.write_buffer(
+            &self.holons.params,
+            96,
+            &self.architecture_bounce_gain.to_le_bytes(),
+        );
         if std::env::var_os("RHEO_DEBUG_LIGHTS").is_some() {
             eprintln!("architecture lights: {} from {} tris", lights.len(), triangles.len());
             if let Some(l) = lights.first() { eprintln!("  first: pos {:?} int {} col {:?}", l.position, l.intensity, l.color); }

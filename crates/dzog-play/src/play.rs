@@ -8958,6 +8958,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             if let Some(v) = get("ambient_g") { bundle_arch_fit.ambient[1] = v; }
             if let Some(v) = get("ambient_b") { bundle_arch_fit.ambient[2] = v; }
             if let Some(v) = get("light_gain") { bundle_arch_fit.light_gain = v; }
+            if let Some(v) = get("bounce_gain") { bundle_arch_fit.bounce_gain = v; }
             eprintln!("architecture fit loaded from {}", fit_path.display());
         }
         bundle_arch_fit.apply_env();
@@ -10710,10 +10711,11 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                     architecture_metrics.u_center,
                     architecture_metrics.v_stage,
                     architecture_metrics.pitch,
-                    0.0,
+                    architecture_metrics.lamp_y_offset,
                 ],
             );
             renderer.set_architecture_light_gain(bundle_arch_fit.light_gain);
+            renderer.set_architecture_bounce_gain(bundle_arch_fit.bounce_gain);
             renderer.set_architecture_triangles(&queue, &architecture_triangles);
             architecture_uploaded = true;
         }

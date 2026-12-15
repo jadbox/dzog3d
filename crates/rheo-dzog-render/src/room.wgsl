@@ -448,7 +448,8 @@ struct HolonParams {
     gi: vec4<u32>,            // x GI visibility active, y wedge, z role, w hidden
     arch: vec4<u32>,          // x active, y/z progression-axis bits
     arch2: vec4<f32>,         // floor_y, ceil_y, half_w, has_ceiling
-    arch3: vec4<f32>,         // u_center, v_stage, pitch, pad
+    arch3: vec4<f32>,         // u_center, v_stage, pitch, lamp_y_offset
+    arch4: vec4<f32>,         // x one-bounce fill gain
 };
 
 struct HolonHeader {
@@ -3364,6 +3365,70 @@ fn role_luma_base(seed_rgb: vec3<f32>, level: f32) -> vec3<f32> {
     return clamp(neutral * (level / seed_luma), vec3<f32>(0.015), vec3<f32>(0.85));
 }
 
+/// One-bounce diffuse fill for the exact corridor: lamp luminaires light the
+/// floor and walls; that re-emitted flux is summed from the same seed metric
+/// frame (per corridor bay luminaire positions) with a height/wall weighting,
+/// lighting walls and ceiling that direct lamps only graze. It is a transport
+/// estimate derived from the same Holon record, not a second ambient rig.
+fn q2_arch_bounce(p: vec3<f32>, n: vec3<f32>, role: u32) -> vec3<f32> {
+    let gain = holon_params.arch4.x;
+    if (holon_params.arch.x == 0u || gain <= 0.0 || role == 8u) {
+        return vec3<f32>(0.0);
+    }
+    let ax = bitcast<f32>(holon_params.arch.y);
+    let az = bitcast<f32>(holon_params.arch.z);
+    if (ax * ax + az * az < 0.5) {
+        return vec3<f32>(0.0);
+    }
+    let floor_y = holon_params.arch2.x;
+    let ceil_y = holon_params.arch2.y;
+    let half_w = max(holon_params.arch2.z, 0.5);
+    let has_ceil = holon_params.arch2.w > 0.5;
+    let u_center = holon_params.arch3.x;
+    let v_stage = holon_params.arch3.y;
+    let pitch = max(holon_params.arch3.z, 0.5);
+    let lamp_y = floor_y + holon_params.arch3.w;
+    let v = dot(p.xz, vec2<f32>(ax, az));
+    let bay_f = (v - v_stage) / pitch;
+    let bay = floor(bay_f);
+    let height = clamp(p.y - floor_y, 0.0, max(ceil_y - floor_y, 0.1));
+    let h_t = height / max(ceil_y - floor_y, 0.5);
+    // Weight by surface orientation: walls receive the floor bounce most,
+    // ceiling receives the rising warm column, floor less (it is the source).
+    var weight = 1.25;
+    if (n.y > 0.65) {
+        weight = 0.22;
+    } else if (n.y < -0.65) {
+        weight = 0.85;
+    }
+    let vertical = 0.55 + 0.55 * exp(-height / 1.6);
+    let ceiling_term = select(1.0, 0.75 * exp(-(1.0 - h_t) * 0.9), n.y < -0.5);
+    let ux = az;
+    let uz = -ax;
+    var flux = 0.0;
+    // Only the enclosed corridor bays (even parity) are lamp-recessed.
+    for (var k = -1; k <= 1; k = k + 1) {
+        let kv = i32(bay) + k;
+        let parity = f32(kv) * 0.5 - floor(f32(kv) * 0.5);
+        if (parity > 0.25) {
+            continue;
+        }
+        let v_lamp = v_stage + (f32(kv) + 1.0) * pitch - 0.62;
+        for (var side = -1; side <= 1; side = side + 2) {
+            let u = u_center + f32(side) * half_w;
+            let lx = ux * u + ax * v_lamp;
+            let lz = uz * u + az * v_lamp;
+            let dx = p.x - lx;
+            let dy = p.y - lamp_y;
+            let dz = p.z - lz;
+            let d2 = dx * dx + dy * dy + dz * dz;
+            flux += exp(-d2 / 11.0) / (1.1 + 0.32 * d2);
+        }
+    }
+    let amber = vec3<f32>(1.0, 0.58, 0.30);
+    return amber * (flux * weight * vertical * ceiling_term * gain * 0.55);
+}
+
 /// Analytic contact ambient occlusion for the exact continuous architecture:
 /// darkens wall/floor/ceiling junctions and bay/portal corners from the seed
 /// metric frame (floor/ceiling height, corridor half-width, bay pitch).
@@ -3388,28 +3453,28 @@ fn q2_contact_ao(p: vec3<f32>, n: vec3<f32>, role: u32) -> f32 {
     let d_v = min(v_ph, 1.0 - v_ph) * pitch;
     let d_floor = max(p.y - floor_y, 0.0);
     let d_ceil = max(ceil_y - p.y, 0.0);
-    let near_floor = exp(-d_floor / 0.52);
-    let near_ceil = select(0.0, exp(-d_ceil / 0.52), has_ceil);
-    let near_u = exp(-d_u / 0.72);
-    let near_v = exp(-d_v / 0.78);
+    let near_floor = exp(-d_floor / 0.42);
+    let near_ceil = select(0.0, exp(-d_ceil / 0.42), has_ceil);
+    let near_u = exp(-d_u / 0.56);
+    let near_v = exp(-d_v / 0.60);
     var occ = 0.0;
     if (abs(n.y) > 0.65) {
         // Horizontal surfaces: contact shadow toward side walls and bay walls.
-        occ = 0.58 * near_u + 0.42 * near_v + 0.28 * near_u * near_v;
+        occ = 0.72 * near_u + 0.48 * near_v + 0.30 * near_u * near_v;
     } else {
         let along_v = abs(dot(n.xz, vec2<f32>(ax, az)));
         if (along_v > 0.7) {
             // V-wall (portal/facade): floor, ceiling, and side-wall corners.
-            occ = max(0.52 * near_floor, max(0.38 * near_ceil, 0.46 * near_u));
-            occ += 0.22 * near_u * near_floor;
+            occ = max(0.70 * near_floor, max(0.50 * near_ceil, 0.60 * near_u));
+            occ += 0.25 * near_u * near_floor;
         } else {
             // U-wall (side wall): floor, ceiling, and bay-boundary corners.
-            occ = max(0.52 * near_floor, max(0.38 * near_ceil, 0.46 * near_v));
-            occ += 0.22 * near_v * near_floor;
+            occ = max(0.70 * near_floor, max(0.50 * near_ceil, 0.55 * near_v));
+            occ += 0.25 * near_v * near_floor;
         }
     }
     occ = clamp(occ, 0.0, 1.0);
-    return clamp(1.0 - 0.86 * occ, 0.22, 1.0);
+    return clamp(1.0 - 1.0 * occ, 0.12, 1.0);
 }
 
 /// Q2-style material law shared by the Holon DDA and the exact continuous
@@ -5969,6 +6034,9 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
             !cheap,
             hit.tex_uv,
         );
+    }
+    if (hit.kind == 9u && hit.synth >= 4099u && hit.synth <= 4107u) {
+        split.base += albedo * q2_arch_bounce(hit.p, normal, hit.synth - 4098u);
     }
     // Emission is a property of the boundary record, not of one shading kind:
     // an observed triangle and an implicit sphere section both carry it.
