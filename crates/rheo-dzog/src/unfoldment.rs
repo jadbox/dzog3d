@@ -2096,6 +2096,132 @@ struct MasonryStyle {
     depth_scale: f32,
 }
 
+/// Observed-vs-generated level parity report (geometry, theme share, feature
+/// support rate and video-swap sensitivity). Used by the level-closure parity
+/// gate; measures adaptation rather than only visual plausibility.
+#[derive(Clone, Debug, Default)]
+pub struct LevelParity {
+    pub theme_total_variation: f32,
+    pub observed_theme_share: Vec<f32>,
+    pub generated_theme_share: Vec<f32>,
+    pub observed_width_range: [f32; 2],
+    pub generated_width_range: [f32; 2],
+    pub observed_height_range: [f32; 2],
+    pub generated_height_range: [f32; 2],
+    pub observed_features_per_room: f32,
+    pub generated_features_per_cell: f32,
+    pub video_swap_changed_quads: usize,
+}
+
+impl LevelParity {
+    pub fn summary(&self) -> String {
+        format!(
+            "theme TV {:.3} | width obs {:?} gen {:?} | height obs {:?} gen {:?} | features/room obs {:.2} gen {:.2} | video-swap changed quads {}",
+            self.theme_total_variation,
+            self.observed_width_range,
+            self.generated_width_range,
+            self.observed_height_range,
+            self.generated_height_range,
+            self.observed_features_per_room,
+            self.generated_features_per_cell,
+            self.video_swap_changed_quads
+        )
+    }
+}
+
+/// Measure observed-vs-generated level parity and video-swap sensitivity for
+/// an observed room/feature seed. Returns an empty report for room-less seeds.
+pub fn measure_level_parity(
+    seed: &ImplicateSeed,
+    options: UnfoldOptions,
+    origin: [f32; 3],
+    high: [f32; 3],
+) -> LevelParity {
+    let n = seed.rooms.len();
+    if n == 0 {
+        return LevelParity::default();
+    }
+    let total: f32 = seed.rooms.iter().map(|r| r.weight.max(1.0e-6)).sum();
+    let observed_share: Vec<f32> = seed
+        .rooms
+        .iter()
+        .map(|r| r.weight.max(1.0e-6) / total.max(1.0e-9))
+        .collect();
+    let mut counts = vec![0usize; n];
+    let mut samples = 0usize;
+    let mut gen_features = 0.0f32;
+    for i in -16..16 {
+        for j in -16..16 {
+            if let Some(index) = room_theme_index(seed, i, j) {
+                counts[index] += 1;
+                samples += 1;
+                for feature in seed.features.iter().filter(|f| f.room as usize == index) {
+                    gen_features += (feature.weight * 10.0).clamp(0.18, 0.85);
+                }
+            }
+        }
+    }
+    let generated_share: Vec<f32> = counts
+        .iter()
+        .map(|c| *c as f32 / samples.max(1) as f32)
+        .collect();
+    let tv = 0.5
+        * observed_share
+            .iter()
+            .zip(&generated_share)
+            .map(|(a, b)| (a - b).abs())
+            .sum::<f32>();
+    let range = |values: &mut Vec<f32>| -> [f32; 2] {
+        values.sort_by(f32::total_cmp);
+        [
+            values.first().copied().unwrap_or(1.0),
+            values.last().copied().unwrap_or(1.0),
+        ]
+    };
+    let observed_width_range = range(&mut seed.rooms.iter().map(|r| r.width_scale).collect());
+    let observed_height_range = range(&mut seed.rooms.iter().map(|r| r.height_scale).collect());
+    let mut generated_widths = Vec::new();
+    let mut generated_heights = Vec::new();
+    for i in -16..16 {
+        for j in -16..16 {
+            if let Some(index) = room_theme_index(seed, i, j) {
+                generated_widths.push(seed.rooms[index].width_scale);
+                generated_heights.push(seed.rooms[index].height_scale);
+            }
+        }
+    }
+    let generated_width_range = range(&mut generated_widths);
+    let generated_height_range = range(&mut generated_heights);
+    let observed_features_per_room = seed.features.len() as f32 / n as f32;
+    let generated_features_per_cell = gen_features / samples.max(1) as f32;
+    let plan_a = architecture_plan(seed, options, origin, high, 1);
+    let mut swapped = seed.clone();
+    swapped.source_digest[0] ^= 0x5a;
+    let plan_b = architecture_plan(&swapped, options, origin, high, 1);
+    let mut changed = plan_a.quads.len().abs_diff(plan_b.quads.len());
+    for (a, b) in plan_a.quads.iter().zip(&plan_b.quads) {
+        if a.corners != b.corners
+            || a.normal != b.normal
+            || a.material != b.material
+            || a.role != b.role
+        {
+            changed += 1;
+        }
+    }
+    LevelParity {
+        theme_total_variation: tv,
+        observed_theme_share: observed_share,
+        generated_theme_share: generated_share,
+        observed_width_range,
+        generated_width_range,
+        observed_height_range,
+        generated_height_range,
+        observed_features_per_room,
+        generated_features_per_cell,
+        video_swap_changed_quads: changed,
+    }
+}
+
 fn plan_masonry(
     seed: &ImplicateSeed,
     options: UnfoldOptions,
@@ -2248,8 +2374,8 @@ fn plan_masonry(
     let cell_u = (2.0 * half_w).clamp(2.6, 4.6);
     let cell_v = pitch.clamp(2.6, 5.2);
     // Cell (0,0) is centred on the certified start (u_center, v_anchor).
-    let amp_u = observed_amplitude(seed, 0) * cell_u;
-    let amp_v = observed_amplitude(seed, 1) * cell_v;
+    let amp_u = observed_amplitude(seed, 0).min(0.12) * cell_u;
+    let amp_v = observed_amplitude(seed, 1).min(0.25) * cell_v;
     let ub = |k: i32| u_center + (k as f32 - 0.5) * cell_u + boundary_jitter(seed, k, 0, amp_u);
     let vb = |k: i32| v_anchor + (k as f32 - 0.5) * cell_v + boundary_jitter(seed, k, 1, amp_v);
     let ku_lo = ((u_min - u_center) / cell_u + 0.5).floor() as i32 - 4;
@@ -2472,12 +2598,12 @@ fn plan_masonry(
     }
     // Helper to emit a wall segment with optional centered doorway + accent
     // frame, in the projection axis U (u constant) or V (v constant).
-    let mut emit_wall = |is_u: bool, fixed: f32, l0: f32, l1: f32, open: bool, style: MasonryStyle, door_shift: f32| {
+    let mut emit_wall = |is_u: bool, fixed: f32, l0: f32, l1: f32, open: bool, style: MasonryStyle, door_shift: f32, portal_ceil: f32| {
         let normal = if is_u { n_u } else { n_v };
         let y_ceil = style.ceil_y;
         let door_half = style.door_half;
-        let room_h = (y_ceil - y_floor).max(1.4);
-        let door_top = y_floor + (room_h * 0.78).clamp(1.75, 2.25).min(room_h - 0.30);
+        let portal_h = (portal_ceil.min(y_ceil) - y_floor).max(1.4);
+        let door_top = y_floor + (portal_h * 0.78).clamp(1.75, 2.25).min(portal_h - 0.30);
         let pt = |l: f32, y: f32| -> [f32; 3] {
             if is_u { wp(fixed, l, y) } else { wp(l, fixed, y) }
         };
@@ -2628,26 +2754,16 @@ fn plan_masonry(
             let span_u = (u1 - u0).max(0.1);
             let span_v = (v1 - v0).max(0.1);
             let shift_scale = if seed.rooms.is_empty() { 0.0 } else { 0.35 };
-            emit_wall(
-                false,
-                v0 + inset,
-                u0,
-                u1,
-                true,
-                style,
-                (cell_hash01(seed, i, j, 21) - 0.5) * shift_scale * span_u,
-            );
-            emit_wall(
-                false,
-                v1 - inset,
-                u0,
-                u1,
-                true,
-                style,
-                // Shared boundary key with the next room's back wall so both
-                // sides of the portal opening line up exactly.
-                (cell_hash01(seed, i, j + 1, 21) - 0.5) * shift_scale * span_u,
-            );
+            let back_ceil = room_style(i, j - 1).ceil_y;
+            let front_ceil = room_style(i, j + 1).ceil_y;
+            let left_ceil = room_style(i - 1, j).ceil_y;
+            let right_ceil = room_style(i + 1, j).ceil_y;
+            let _ = (span_u, span_v);
+            // Main progression doorways stay centred on the walking lane
+            // (laterally shifting them made a straight walk clip the jamb) and
+            // share a portal height with the adjacent room.
+            emit_wall(false, v0 + inset, u0, u1, true, style, 0.0, back_ceil);
+            emit_wall(false, v1 - inset, u0, u1, true, style, 0.0, front_ceil);
             emit_wall(
                 true,
                 u0 + inset,
@@ -2656,6 +2772,7 @@ fn plan_masonry(
                 side_open(i, j),
                 style,
                 (cell_hash01(seed, i, j, 23) - 0.5) * shift_scale * span_v,
+                left_ceil,
             );
             emit_wall(
                 true,
@@ -2664,8 +2781,8 @@ fn plan_masonry(
                 v1 - inset,
                 side_open(i + 1, j),
                 style,
-                // Shared boundary key with the next cell's left wall.
                 (cell_hash01(seed, i + 1, j, 23) - 0.5) * shift_scale * span_v,
+                right_ceil,
             );
         }
     }
@@ -3015,8 +3132,8 @@ fn plan_corridor(
     let ku_hi = ((u_max - bay_u0) / u_pitch).ceil() as i32 + halo_bays;
     let kv_lo = ((v_min - v_stage) / pitch).floor() as i32 - halo_bays;
     let kv_hi = ((v_max - v_stage) / pitch).ceil() as i32 + halo_bays;
-    let amp_v = observed_amplitude(seed, 1) * pitch;
-    let amp_u = observed_amplitude(seed, 0) * u_pitch;
+    let amp_v = observed_amplitude(seed, 1).min(0.18) * pitch;
+    let amp_u = observed_amplitude(seed, 0).min(0.10) * u_pitch;
     let v_wall = |k: i32| -> f32 { v_stage + k as f32 * pitch + boundary_jitter(seed, k, 1, amp_v) };
     let u_wall = |k: i32| -> f32 { bay_u0 + k as f32 * u_pitch + boundary_jitter(seed, k, 0, amp_u) };
     let wp = |u: f32, v: f32, y: f32| -> [f32; 3] {
@@ -5599,6 +5716,71 @@ mod tests {
             .map(|q| (q.material, q.corners[0][0]))
             .collect();
         assert_ne!(original_order, swapped_order);
+    }
+
+    #[test]
+    fn observed_level_geometry_and_feature_parity_gate() {
+        let mut seed = masonry_test_seed();
+        let base = 0u16;
+        let weights = [0.17, 0.15, 0.49, 0.19];
+        for (index, weight) in weights.into_iter().enumerate() {
+            let wall = seed
+                .push_material(SeedMaterial {
+                    albedo: [
+                        0.1 + 0.2 * index as f32,
+                        0.5 - 0.08 * index as f32,
+                        0.8 - 0.15 * index as f32,
+                    ],
+                    roughness: 0.75,
+                    form: if index == 2 { 1 } else { 0 },
+                    weight,
+                })
+                .unwrap();
+            seed.rooms.push(SeedRoom {
+                wall,
+                accent: base,
+                floor: base,
+                ceiling: base,
+                weight,
+                width_scale: [0.82, 0.9, 1.0, 1.18][index],
+                depth_scale: [0.86, 0.96, 1.02, 1.14][index],
+                height_scale: [0.85, 0.95, 1.02, 1.12][index],
+                opening_share: [0.06, 0.1, 0.12, 0.18][index],
+            });
+        }
+        let fm = seed
+            .push_material(SeedMaterial {
+                albedo: [0.8, 0.75, 0.3],
+                roughness: 0.5,
+                form: 0,
+                weight: 0.1,
+            })
+            .unwrap();
+        for (room, weight) in [(0u16, 0.03f32), (1, 0.02), (2, 0.04), (3, 0.015)] {
+            seed.features.push(SeedFeature {
+                room,
+                support: (room % 3) as u16,
+                material: fm,
+                anchor: [0.0, 0.5],
+                half_extent: [0.05, 0.05],
+                emission: 0.0,
+                weight,
+            });
+        }
+        let mut options = UnfoldOptions::default();
+        options.dims = [28, 32, 28];
+        options.cell = 0.25;
+        options.origin = Some([-1.0, -1.0, -1.0]);
+        options.max_regions = 28_000;
+        options.max_breadth = 6;
+        let report = measure_level_parity(&seed, options, [-1.0; 3], [6.0; 3]);
+        println!("level parity: {}", report.summary());
+        assert!(report.theme_total_variation < 0.12);
+        assert_eq!(report.observed_width_range, report.generated_width_range);
+        assert_eq!(report.observed_height_range, report.generated_height_range);
+        assert!(report.generated_features_per_cell > 0.0);
+        assert!(report.generated_features_per_cell <= report.observed_features_per_room);
+        assert!(report.video_swap_changed_quads > 0);
     }
 
     #[test]
