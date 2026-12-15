@@ -486,6 +486,13 @@ constant $O(1)$ GPU memory and zero recenter pop.
   0 obs / all inferred). Rheo `inspect_media`: **no recenter popping, no
   tearing, no black voids, architecture consistent**; flags blocky/low-res
   texture stretching. Start/boundary clips still carry observed-seam defects.
+  **Negative follow-up:** raw periodic Holon atom tiling
+  (`unfold_periodic_seed`, `DZOG_PERIODIC=1`) produced 5,392 sparse fragments
+  and huge brown/black polygons — observed p-set atoms are not a continuous
+  tileable surface; rejected by inspection. Keep planar continuation default
+  until continuous observed-plane/mesh tiling is built. Showcase render
+  segments A/B/C exist in `/tmp/opencode` but are withheld from `out/` per the
+  rule not to upload a failing/fragmented render as a showcase pass.
 
 ### G4 — Generalization & Public Showcase Cut
 

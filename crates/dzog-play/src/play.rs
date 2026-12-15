@@ -8798,6 +8798,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 authored.camera.position[0],
                 authored.camera.position[2],
             ]),
+            periodic_tiling: std::env::var_os("RHEO_PERIODIC").is_some(),
             floor,
             ..WindowOptions::default()
         };

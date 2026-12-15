@@ -89,6 +89,10 @@ pub struct UnfoldOptions {
     /// Observed start position on the horizontal plane. The procedural lattice
     /// is anchored here so the observed corridor opens into an aligned bay.
     pub progression_origin: Option<[f32; 2]>,
+    /// Extend the window by periodic motor translations of the observed seed
+    /// module (true periodic contact-matrix tiling) instead of a planar bay
+    /// lattice.
+    pub periodic_tiling: bool,
 }
 
 impl Default for UnfoldOptions {
@@ -109,6 +113,7 @@ impl Default for UnfoldOptions {
             seed_shift: None,
             progression_axis: None,
             progression_origin: None,
+            periodic_tiling: false,
         }
     }
 }
@@ -1424,7 +1429,18 @@ pub fn unfold_brick(
     let mut inferred_regions = 0u32;
     let mut lamp_field: Vec<[f32; 3]> = Vec::new();
     let mut accent_rgb = [0.0f32; 3];
-    if options.max_breadth > 2 {
+    if options.max_breadth > 2 && options.periodic_tiling {
+        let (_, lamps, accent) = unfold_periodic_seed(
+            seed,
+            &mut complex,
+            &observed_cells,
+            origin,
+            high,
+            options,
+        )?;
+        lamp_field = lamps;
+        accent_rgb = accent;
+    } else if options.max_breadth > 2 {
         let (_, lamps, accent) = unfold_planar_continuation(
             seed,
             &mut complex,
@@ -1726,6 +1742,126 @@ fn complete_floor(
         complex.insert(cell_key, region)?;
     }
     Ok(())
+}
+
+/// Periodic contact-matrix tiling: repeat the observed seed's own Holon
+/// planes/materials (the captured corridor/doorway/courtyard module) along the
+/// progression axis by the seed's median horizontal motor pitch. Every copy is
+/// labelled `Inferred`; observed cells are never touched.
+fn unfold_periodic_seed(
+    seed: &ImplicateSeed,
+    complex: &mut HolonComplex,
+    observed_cells: &BTreeSet<[i32; 3]>,
+    origin: [f32; 3],
+    high: [f32; 3],
+    options: UnfoldOptions,
+) -> Result<(u32, Vec<[f32; 3]>, [f32; 3]), String> {
+    if seed.atoms.is_empty() {
+        return Ok((0, Vec::new(), [0.0; 3]));
+    }
+    let axis_v = options
+        .progression_axis
+        .and_then(|axis| {
+            let len = axis[0].hypot(axis[2]);
+            (len > 1.0e-4).then_some([axis[0] / len, 0.0, axis[2] / len])
+        })
+        .unwrap_or([0.0, 0.0, 1.0]);
+    let anchor = options.progression_origin.unwrap_or([
+        0.5 * (origin[0] + high[0]),
+        0.5 * (origin[2] + high[2]),
+    ]);
+    let v_anchor = anchor[0] * axis_v[0] + anchor[1] * axis_v[2];
+    let mut motor_lens: Vec<f32> = seed
+        .motors
+        .iter()
+        .map(|m| m.translation[0].hypot(m.translation[2]))
+        .filter(|&len| len >= 1.0 && len <= 20.0)
+        .collect();
+    motor_lens.sort_by(f32::total_cmp);
+    let pitch = if motor_lens.is_empty() {
+        6.0
+    } else {
+        (motor_lens[motor_lens.len() / 2] * 2.0).clamp(3.0, 12.0)
+    };
+    let v_of = |p: [f32; 3]| p[0] * axis_v[0] + p[2] * axis_v[2];
+    let corners = [
+        [origin[0], origin[2]],
+        [high[0], origin[2]],
+        [origin[0], high[2]],
+        [high[0], high[2]],
+    ];
+    let mut v_min = f32::INFINITY;
+    let mut v_max = f32::NEG_INFINITY;
+    for c in corners {
+        let v = c[0] * axis_v[0] + c[1] * axis_v[2];
+        v_min = v_min.min(v);
+        v_max = v_max.max(v);
+    }
+    // One module: the observed slice from just behind the start camera through
+    // one motor pitch ahead (corridor walls/floor, doorway and first facade).
+    let module_lo = v_anchor - pitch * 0.15;
+    let module_hi = module_lo + pitch;
+    let module: Vec<&SeedAtom> = seed
+        .atoms
+        .iter()
+        .filter(|atom| {
+            atom.scale == 0 && {
+                let v = v_of(atom.position);
+                v >= module_lo && v <= module_hi
+            }
+        })
+        .collect();
+    if module.is_empty() {
+        return Ok((0, Vec::new(), [0.0; 3]));
+    }
+    let k_min = ((v_min - v_anchor) / pitch).floor() as i32 - 1;
+    let k_max = ((v_max - v_anchor) / pitch).ceil() as i32 + 1;
+    let mut inserted_count = 0u32;
+    for k in k_min..=k_max {
+        if k == 0 {
+            continue;
+        }
+        let shift = [axis_v[0] * pitch * k as f32, 0.0, axis_v[2] * pitch * k as f32];
+        for atom in &module {
+            if complex.len() >= options.max_regions {
+                break;
+            }
+            let position = [
+                atom.position[0] + shift[0],
+                atom.position[1] + shift[1],
+                atom.position[2] + shift[2],
+            ];
+            if !inside(position, origin, high) {
+                continue;
+            }
+            let cell = local_cell(position, origin, options.cell, options.dims);
+            if observed_cells.contains(&cell) {
+                continue;
+            }
+            let normal = atom.plane.normal;
+            let offset = atom.plane.offset
+                - (normal[0] * shift[0] + normal[1] * shift[1] + normal[2] * shift[2]);
+            let Ok(plane) = SeedPlane::new(normal, offset, atom.plane.aperture, atom.plane.transmission)
+            else {
+                continue;
+            };
+            let Some(local) = local_plane(&plane, origin) else {
+                continue;
+            };
+            if insert_region(
+                complex,
+                cell,
+                local,
+                atom.material,
+                Origin::Inferred,
+                atom.distinction,
+                options.max_regions,
+            )? {
+                inserted_count += 1;
+            }
+        }
+    }
+    Ok((inserted_count, Vec::new(), [0.0; 3]))
 }
 
 /// Coplanar Contact-Matrix continuation for infinite-world unfoldment: derives

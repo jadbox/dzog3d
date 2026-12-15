@@ -545,6 +545,7 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
     options.progression_origin = views
         .first()
         .map(|view| [view.position[0], view.position[2]]);
+    options.periodic_tiling = std::env::var_os("DZOG_PERIODIC").is_some();
     options.max_breadth = std::env::var("DZOG_UNFOLD_BREADTH")
         .ok()
         .and_then(|v| v.parse().ok())
