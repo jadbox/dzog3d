@@ -2652,7 +2652,7 @@ fn plan_masonry(
     }
     // Helper to emit a wall segment with optional centered doorway + accent
     // frame, in the projection axis U (u constant) or V (v constant).
-    let mut emit_wall = |is_u: bool, fixed: f32, l0: f32, l1: f32, open: bool, style: MasonryStyle, door_shift: f32, portal_ceil: f32| {
+    let mut emit_wall = |is_u: bool, fixed: f32, l0: f32, l1: f32, open: bool, style: MasonryStyle, door_shift: f32, portal_ceil: f32, inward: f32, alcove: Option<(f32, f32, f32)>| {
         let normal = if is_u { n_u } else { n_v };
         // Extend wall ends 1-2 cm into floor/ceiling slabs so oblique junction
         // pixels never show a gap or clip through the ceiling plane.
@@ -2763,6 +2763,37 @@ fn plan_masonry(
                 0.0,
                 0,
             );
+        } else if let Some((recess, centre, width_frac)) = alcove {
+            let span = l1 - l0;
+            let w = (span * width_frac).clamp(0.35, span * 0.62);
+            let mid = l0 + span * centre.clamp(0.25, 0.75);
+            let a = (mid - 0.5 * w).max(l0 + 0.12);
+            let b = (mid + 0.5 * w).min(l1 - 0.12);
+            let fixed2 = fixed - inward * recess;
+            let p = |pos: f32, l: f32, y: f32| -> [f32; 3] {
+                if is_u { wp(pos, l, y) } else { wp(l, pos, y) }
+            };
+            let side_normal = if is_u { n_v } else { n_u };
+            push_quad(
+                [p(fixed, l0, y_floor), p(fixed, a, y_floor), p(fixed, a, y_ceil), p(fixed, l0, y_ceil)],
+                normal, 10, style.wall_mat, style.wall_rgb, 0.0, 0.82, 0.0, style.wall_form,
+            );
+            push_quad(
+                [p(fixed, b, y_floor), p(fixed, l1, y_floor), p(fixed, l1, y_ceil), p(fixed, b, y_ceil)],
+                normal, 10, style.wall_mat, style.wall_rgb, 0.0, 0.82, 0.0, style.wall_form,
+            );
+            push_quad(
+                [p(fixed2, a, y_floor), p(fixed2, b, y_floor), p(fixed2, b, y_ceil), p(fixed2, a, y_ceil)],
+                normal, 10, style.wall_mat, style.wall_rgb, 0.0, 0.82, 0.0, style.wall_form,
+            );
+            push_quad(
+                [p(fixed, a, y_floor), p(fixed2, a, y_floor), p(fixed2, a, y_ceil), p(fixed, a, y_ceil)],
+                side_normal, 10, style.wall_mat, style.wall_rgb, 0.0, 0.82, 0.0, style.wall_form,
+            );
+            push_quad(
+                [p(fixed, b, y_floor), p(fixed2, b, y_floor), p(fixed2, b, y_ceil), p(fixed, b, y_ceil)],
+                side_normal, 10, style.wall_mat, style.wall_rgb, 0.0, 0.82, 0.0, style.wall_form,
+            );
         } else {
             push_quad(
                 [pt(l0, y_floor), pt(l1, y_floor), pt(l1, y_ceil), pt(l0, y_ceil)],
@@ -2833,27 +2864,49 @@ fn plan_masonry(
             // Main progression doorways stay centred on the walking lane
             // (laterally shifting them made a straight walk clip the jamb) and
             // share a portal height with the adjacent room.
-            emit_wall(false, v0 + inset, u0, u1, true, style, 0.0, back_ceil);
-            emit_wall(false, v1 - inset, u0, u1, true, style, 0.0, front_ceil);
+            emit_wall(false, v0 + inset, u0, u1, true, style, 0.0, back_ceil, 0.0, None);
+            emit_wall(false, v1 - inset, u0, u1, true, style, 0.0, front_ceil, 0.0, None);
+            let left_open = side_open(i, j);
+            let right_open = side_open(i + 1, j);
+            let alcove = |salt: i32| -> Option<(f32, f32, f32)> {
+                if seed.rooms.is_empty() || cell_hash01(seed, i, j, salt) > 0.62 {
+                    return None;
+                }
+                let recess = ((0.09 + 0.18 * cell_hash01(seed, i, j, salt + 1))
+                    * cell_u
+                    * style.width_scale)
+                    .clamp(0.05, 0.24 * cell_u);
+                Some((
+                    recess,
+                    0.34 + 0.32 * cell_hash01(seed, i, j, salt + 2),
+                    0.30 + 0.18 * cell_hash01(seed, i, j, salt + 3),
+                ))
+            };
+            let left_alcove = if left_open { None } else { alcove(51) };
+            let right_alcove = if right_open { None } else { alcove(61) };
             emit_wall(
                 true,
                 u0 + inset,
                 v0 + inset,
                 v1 - inset,
-                side_open(i, j),
+                left_open,
                 style,
                 (cell_hash01(seed, i, j, 23) - 0.5) * shift_scale * span_v,
                 left_ceil,
+                1.0,
+                left_alcove,
             );
             emit_wall(
                 true,
                 u1 - inset,
                 v0 + inset,
                 v1 - inset,
-                side_open(i + 1, j),
+                right_open,
                 style,
                 (cell_hash01(seed, i + 1, j, 23) - 0.5) * shift_scale * span_v,
                 right_ceil,
+                -1.0,
+                right_alcove,
             );
         }
     }

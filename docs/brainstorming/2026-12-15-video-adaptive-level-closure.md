@@ -343,3 +343,16 @@ Implemented the first slice of the proposal in `rheo-dzog`/`dzog-gen`:
   6 fps motion clip flags possible texture shimmer/popping (geometry clean).
   Next: native-resolution still review, material band-limit/AA tuning, richer
   room footprint signatures instead of same grid silhouette.
+
+
+## Sixth slice (2026-12-15)
+
+- Native 1280x720 stills confirmed residual material issues; added isotropic
+  value-noise wood grain/bevel/board seams, softer/wider brick AA, and
+  recessed side-wall alcoves (non-rectangular room outlines) driven by
+  observed room width scale + counter keys.
+- Demo `out/1166_wolf3d_alcove_ssaa.mp4` recorded at `--ssaa 2`; Rheo motion
+  still clean, stills recognize alcoves/pillars/decals; still flags wood
+  stretch at corners, brick edge aliasing and unadorned wall/ceiling junction.
+  Q2 adaptive diff 0.67. Remaining: ceiling/wall trim geometry and final
+  material grain/AA tuning.

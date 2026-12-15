@@ -1096,9 +1096,24 @@ The current Q2 role-tagged exact carrier and Wolf3D masonry builder are
   aliasing, wall/ceiling trim appearance and repeated frames 2/3/5/6; motion
   review at 6 fps flags possible brick texture shimmer/popping at frame
   transitions (geometry checks clean: no flicker/tearing/holes/occluding/
-  narrow-slit/rigid-repeat). Remaining: texture/filtering law likely also
-  affected by contact-sheet downscale and 6 fps review sampling; need native
-  resolution still review and close-range material/micro-form polish.
+  narrow-slit/rigid-repeat).
+  **Progress (2026-12-15, sixth slice):** native 1280x720 SSAA2 still review
+  confirmed residual wood stretch/brick aliasing was not only thumbnail
+  downscale. Shader wood changed from long sine grain to isotropic 2-D value
+  noise grain + bevel tonal gradient + staggered board ends; brick mortar
+  contrast softened and 2x-fwidth AA widened. Added genuinely non-rectangular
+  room outlines in masonry closure: deterministic recessed side-wall alcoves
+  (depth/centre/width from observed room width scale + cell counter, solid
+  walls only, shared portal keys intact). Demo recorded with `--ssaa 2`:
+  `out/1166_wolf3d_alcove_ssaa.mp4` (12 s, 1280x720, 24 fps, AV1/AAC); Q2
+  adaptive rebuilt/rendered (bay0 diff **0.67**). Rheo native stills now
+  recognize room outline/alcoves and pillars/decals; motion review remains
+  clean (no popping/flicker/tearing/holes/occluding/narrow-slit/rigid-repeat).
+  Still-sheet/SSAA2 still flags wood vertical stretch at walls/corners, brick
+  edge aliasing and sharp unadorned wall/ceiling junction (no trim molding).
+  Tests: `rheo-dzog` 372, `dzog-play` 110, `rheo-dzog-render` 227,
+  `rheo-bundle` 10; gate 30/30. Remaining: ceiling/wall trim + final
+  material band-limit/stretch tuning.
 - [x] **Standing falsifier gates (§7 19–23).** Projection parity, GI support
   containment, seed-swap/motor-blind controls, closure agreement, `rg` gate
   for style thresholds/palette roles/synth ranges/magic roles, measured-scale

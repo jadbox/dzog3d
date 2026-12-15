@@ -3623,12 +3623,14 @@ fn q2_role_reflectance(
             let fw_v = max(fwidth(pv), 1.0e-5);
             let seam = smoothstep(0.0, 0.05 + 2.0 * fw_u, min(fu, 1.0 - fu));
             let end_seam = smoothstep(0.0, 0.035 + 2.0 * fw_v, min(fv, 1.0 - fv));
-            let grain = 0.5 + 0.5 * sin(p_hit.y * 29.0 + wall_coord * 11.0
-                    + hash21(vec2<f32>(pid, vid)) * 6.0)
-                + 0.25 * sin(p_hit.y * 11.0 - wall_coord * 7.0 + pid * 1.7);
+            // Isotropic wood grain from 2-D value noise (no long vertical
+            // sine streaks); board face gets a subtle bevel tonal gradient.
+            let grain = value_noise2(vec2<f32>(pid * 9.0 + fu * 2.0, p_hit.y * 4.0 + pid * 3.0));
+            let fine = value_noise2(vec2<f32>(pid * 23.0, p_hit.y * 11.0 + vid));
+            let bevel = 0.86 + 0.14 * smoothstep(0.0, 0.22, min(fu, 1.0 - fu));
             let tone = 0.72 + 0.26 * hash21(vec2<f32>(pid, vid + 3.0));
-            var c = base * tone * (0.78 + 0.22 * clamp(grain, 0.0, 1.5))
-                * mix(0.48, 1.0, seam) * mix(0.62, 1.0, end_seam)
+            var c = base * tone * bevel * (0.84 + 0.22 * (grain - 0.5) + 0.10 * (fine - 0.5))
+                * mix(0.52, 1.0, seam) * mix(0.68, 1.0, end_seam)
                 * (0.94 + 0.12 * (mottle - 0.5));
             radiance = c;
         } else {
@@ -3650,7 +3652,7 @@ fn q2_role_reflectance(
             let face = smoothstep(0.07, 0.19 + aa_u, ex) * smoothstep(0.10, 0.24 + aa_v, ey);
             let bvar = 0.78 + 0.36 * hash21(bid);
             var c = base * mix(0.88, bvar, detail_fade)
-                * mix(0.84, mix(0.42, 1.0, mortar), detail_fade)
+                * mix(0.86, mix(0.54, 1.0, mortar), detail_fade)
                 * mix(0.94, 0.94 + 0.12 * face, detail_fade)
                 * (0.97 + 0.07 * (mottle - 0.5) + 0.04 * (grain - 0.5));
             radiance = c;
