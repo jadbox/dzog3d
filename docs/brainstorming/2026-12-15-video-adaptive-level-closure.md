@@ -301,3 +301,19 @@ Implemented the first slice of the proposal in `rheo-dzog`/`dzog-gen`:
   threshold transition/popping and rigid repeat in the short clip. Next:
   smooth shared-room threshold/ceiling transitions and quantitative
   geometry/feature parity against observed distributions.
+
+
+## Third slice (2026-12-15)
+
+- Progress portals stay centred on the walking lane (bounded lateral
+  footprint jitter); both wall layers share min-ceiling portal headers and
+  shared boundary keys; corridor bay jitter capped. This removed the
+  6–9.8 s transition popping/flicker: Rheo 4 s motion review reports no
+  popping/flicker/tearing/holes/occluding/narrow-slit/rigid-repeat.
+- Added `measure_level_parity`/`LevelParity` and
+  `observed_level_geometry_and_feature_parity_gate`: theme TV 0.032, matching
+  width/height ranges, feature rate 1.00 obs/room vs 0.31 gen/cell,
+  video-swap 3357 changed quads; gate 30/30.
+- Demo `out/1163_wolf3d_smooth_level.mp4`; Q2 adaptive rebuilt/re-rendered
+  (diff 0.67 with fit). Remaining: richer room adjacency/feature observation
+  and longer-sequence repetition/texture stretch.

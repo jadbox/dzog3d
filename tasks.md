@@ -1053,9 +1053,24 @@ The current Q2 role-tagged exact carrier and Wolf3D masonry builder are
   repetition); 4 s motion review confirms no narrow slit/holes/tearing/
   occluding geometry after shared portal keying, but still reports abrupt
   wall transition/popping and modest flicker at a wood→brick threshold and
-  rigid repeat in that short clip. Remaining: smooth shared-room height/
-  portal transitions, richer room/adjacency/feature observation, and
-  geometry/feature parity metrics beyond the control test.
+  rigid repeat in that short clip.
+  **Progress (2026-12-15, third slice):** progression V portals stay centred
+  on the walking lane (bounded lateral footprint jitter); both wall layers
+  share min-ceiling portal headers and shared boundary keys; corridor bay
+  jitter capped. Added `measure_level_parity`/`LevelParity` and test
+  `observed_level_geometry_and_feature_parity_gate`: theme TV **0.032**,
+  width range `[0.82,1.18]` and height range `[0.85,1.12]` observed/generated
+  match, feature rate obs/room **1.00** vs gen/cell **0.31**, video-swap
+  changed **3357** quads; gate **30/30**. Rebuilt Wolf demo
+  `out/1163_wolf3d_smooth_level.mp4` (12 s, 1280x720, 24 fps, AV1/AAC):
+  Rheo 4 s motion review (6–9.8 s, crossing rooms and a stream slide) reports
+  **no popping, flicker, tearing, holes, occluding geometry, narrow slit
+  openings, or rigid repeat**; still sheet notes two similar panels, vertical
+  texture stretch and brick aliasing. Q2 adaptive rebuilt/re-rendered at
+  bay0 (`[22.1,17.8,15.3]`, diff **0.67** from `q2_style` with fit).
+  Tests: `rheo-dzog` 372, `dzog-play` 110, `rheo-dzog-render` 227,
+  `rheo-bundle` 10; gate 30/30. Remaining: richer room adjacency/feature
+  observation and longer-sequence repeated footprint/texture-stretch polish.
 - [x] **Standing falsifier gates (§7 19–23).** Projection parity, GI support
   containment, seed-swap/motor-blind controls, closure agreement, `rg` gate
   for style thresholds/palette roles/synth ranges/magic roles, measured-scale

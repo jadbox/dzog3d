@@ -1020,9 +1020,11 @@ carrier. Both `plan_masonry` and `plan_corridor` now consume observed room scale
 openness and support-anchored features: counter-keyed boundary jitter varies
 footprints/portals while shared boundary keys keep openings aligned, and
 features place by observed-weight survival + per-cell jitter. The video-swap
-digest control and variable-footprint/feature test are in place; observed
-geometry/feature parity metrics and smooth shared-room threshold transitions
-remain open.
+digest control and `measure_level_parity`/`LevelParity` parity gate are in
+place (theme TV, width/height range, feature support rate, video-swap changed
+quads); shared-centre progression portals with min-ceiling headers removed the
+threshold popping/flicker in the Rheo motion gate. Richer room adjacency/
+feature observation and longer-sequence repetition remain open.
 Remaining: measured `FormSpec` micro-form scale fallback where the seed
 carries no measured form scale, further Q2 fit refinement, and the full
 observed-level-module closure. Recorded baselines remain subject to §7
