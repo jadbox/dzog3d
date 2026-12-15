@@ -2111,12 +2111,15 @@ pub struct LevelParity {
     pub observed_features_per_room: f32,
     pub generated_features_per_cell: f32,
     pub video_swap_changed_quads: usize,
+    pub long_sequence_longest_theme_run: usize,
+    pub long_sequence_theme_transitions: usize,
+    pub long_sequence_distinct_modules: usize,
 }
 
 impl LevelParity {
     pub fn summary(&self) -> String {
         format!(
-            "theme TV {:.3} | width obs {:?} gen {:?} | height obs {:?} gen {:?} | features/room obs {:.2} gen {:.2} | video-swap changed quads {}",
+            "theme TV {:.3} | width obs {:?} gen {:?} | height obs {:?} gen {:?} | features/room obs {:.2} gen {:.2} | video-swap changed quads {} | long-seq longest run {} transitions {} distinct modules {}",
             self.theme_total_variation,
             self.observed_width_range,
             self.generated_width_range,
@@ -2124,7 +2127,10 @@ impl LevelParity {
             self.generated_height_range,
             self.observed_features_per_room,
             self.generated_features_per_cell,
-            self.video_swap_changed_quads
+            self.video_swap_changed_quads,
+            self.long_sequence_longest_theme_run,
+            self.long_sequence_theme_transitions,
+            self.long_sequence_distinct_modules
         )
     }
 }
@@ -2208,6 +2214,51 @@ pub fn measure_level_parity(
             changed += 1;
         }
     }
+    // Longer-sequence repetition check: walk 64 cells along the progression
+    // axis and count theme runs/transitions and distinct room modules
+    // (theme + footprint jitter + feature survival signature).
+    let mut last_theme: Option<usize> = None;
+    let mut run = 0usize;
+    let mut longest_run = 0usize;
+    let mut transitions_count = 0usize;
+    let mut modules: BTreeSet<(usize, i32, i32, u64)> = BTreeSet::new();
+    let amp_u = observed_amplitude(seed, 0).min(0.12);
+    let amp_v = observed_amplitude(seed, 1).min(0.25);
+    for j in 0..64 {
+        if let Some(index) = room_theme_index(seed, 0, j) {
+            if last_theme == Some(index) {
+                run += 1;
+            } else {
+                if last_theme.is_some() {
+                    transitions_count += 1;
+                }
+                last_theme = Some(index);
+                run = 1;
+            }
+            longest_run = longest_run.max(run);
+            let du = (boundary_jitter(seed, j + 1, 0, amp_u)
+                - boundary_jitter(seed, j, 0, amp_u))
+                .mul_add(100.0, 0.5)
+                .round() as i32;
+            let dv = (boundary_jitter(seed, j + 1, 1, amp_v)
+                - boundary_jitter(seed, j, 1, amp_v))
+                .mul_add(100.0, 0.5)
+                .round() as i32;
+            let mut feature_mask = 0u64;
+            for (fi, feature) in seed
+                .features
+                .iter()
+                .enumerate()
+                .filter(|(_, f)| f.room as usize == index)
+            {
+                let survive = (feature.weight * 10.0).clamp(0.18, 0.85);
+                if cell_hash01(seed, 0, j, 100 + fi as i32) <= survive {
+                    feature_mask |= 1u64 << (fi.min(63));
+                }
+            }
+            modules.insert((index, du, dv, feature_mask));
+        }
+    }
     LevelParity {
         theme_total_variation: tv,
         observed_theme_share: observed_share,
@@ -2219,6 +2270,9 @@ pub fn measure_level_parity(
         observed_features_per_room,
         generated_features_per_cell,
         video_swap_changed_quads: changed,
+        long_sequence_longest_theme_run: longest_run,
+        long_sequence_theme_transitions: transitions_count,
+        long_sequence_distinct_modules: modules.len(),
     }
 }
 
@@ -2600,7 +2654,10 @@ fn plan_masonry(
     // frame, in the projection axis U (u constant) or V (v constant).
     let mut emit_wall = |is_u: bool, fixed: f32, l0: f32, l1: f32, open: bool, style: MasonryStyle, door_shift: f32, portal_ceil: f32| {
         let normal = if is_u { n_u } else { n_v };
-        let y_ceil = style.ceil_y;
+        // Extend wall ends 1-2 cm into floor/ceiling slabs so oblique junction
+        // pixels never show a gap or clip through the ceiling plane.
+        let y_floor = y_floor - 0.012;
+        let y_ceil = style.ceil_y + 0.018;
         let door_half = style.door_half;
         let portal_h = (portal_ceil.min(y_ceil) - y_floor).max(1.4);
         let door_top = y_floor + (portal_h * 0.78).clamp(1.75, 2.25).min(portal_h - 0.30);
@@ -5803,6 +5860,9 @@ mod tests {
         assert!(report.generated_features_per_cell > 0.0);
         assert!(report.generated_features_per_cell <= report.observed_features_per_room);
         assert!(report.video_swap_changed_quads > 0);
+        assert!(report.long_sequence_longest_theme_run <= 8);
+        assert!(report.long_sequence_theme_transitions >= 12);
+        assert!(report.long_sequence_distinct_modules >= seed.rooms.len());
     }
 
     #[test]

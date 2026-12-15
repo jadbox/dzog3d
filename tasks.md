@@ -1081,8 +1081,24 @@ The current Q2 role-tagged exact carrier and Wolf3D masonry builder are
   motion review remains clean (no popping/flicker/tearing/holes/occluding/
   narrow-slit/rigid-repeat); still-sheet review still notes vertical wood
   texture stretching, brick aliasing, clipping at a wood/ceiling junction and
-  two similar panels (2 and 5). Remaining: wood/brick close-range texture
-  law and longer-sequence room/footprint repetition polish.
+  two similar panels (2 and 5).
+  **Progress (2026-12-15, fifth slice):** longer-sequence repetition parity
+  metrics added to `LevelParity` (longest theme run, transitions, distinct
+  module signatures including footprint jitter + feature survival): test seed
+  reports longest run **5** in 64 cells, **44** transitions, **64** distinct
+  modules; video-swap **3470** changed quads; gate 30/30. Shader wood board
+  law changed to narrow staggered boards with 2-D grain, brick mortar/face AA
+  widened by 2x fwidth, masonry wall ends extended 1–2 cm into floor/ceiling
+  slabs to close junction seams. Rebuilt `out/1165_wolf3d_polished_level.mp4`
+  and Q2 adaptive (bay0 diff **0.67**, mean `[22.1,17.8,15.3]`). Tests:
+  `rheo-dzog` 372, `dzog-play` 110, `rheo-dzog-render` 227, `rheo-bundle` 10.
+  Rheo still review (320x180 thumbnail sheet) still flags wood stretch, brick
+  aliasing, wall/ceiling trim appearance and repeated frames 2/3/5/6; motion
+  review at 6 fps flags possible brick texture shimmer/popping at frame
+  transitions (geometry checks clean: no flicker/tearing/holes/occluding/
+  narrow-slit/rigid-repeat). Remaining: texture/filtering law likely also
+  affected by contact-sheet downscale and 6 fps review sampling; need native
+  resolution still review and close-range material/micro-form polish.
 - [x] **Standing falsifier gates (§7 19–23).** Projection parity, GI support
   containment, seed-swap/motor-blind controls, closure agreement, `rg` gate
   for style thresholds/palette roles/synth ranges/magic roles, measured-scale

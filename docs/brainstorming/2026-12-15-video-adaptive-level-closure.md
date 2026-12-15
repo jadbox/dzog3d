@@ -329,3 +329,17 @@ Implemented the first slice of the proposal in `rheo-dzog`/`dzog-gen`:
   and panels 2/5 similarity. Q2 adaptive rebuilt (diff 0.67 with fit).
 - Remaining polish: close-range wood/brick texture law and longer-sequence
   footprint/feature distribution parity.
+
+
+## Fifth slice (2026-12-15)
+
+- Long-sequence parity added to `LevelParity`: longest theme run 5 over 64
+  cells, 44 transitions, 64 distinct modules (theme+footprint+feature
+  signature), video-swap 3470 changed quads.
+- Wood/brick shader law: staggered narrow boards/2D grain; broader 2x-fwidth
+  mortar/face AA; wall ends extended into floor/ceiling slabs.
+- Demo `out/1165_wolf3d_polished_level.mp4`; Q2 adaptive diff 0.67. Rheo
+  320x180 sheet still flags wood stretch/brick aliasing/repeated panels;
+  6 fps motion clip flags possible texture shimmer/popping (geometry clean).
+  Next: native-resolution still review, material band-limit/AA tuning, richer
+  room footprint signatures instead of same grid silhouette.
