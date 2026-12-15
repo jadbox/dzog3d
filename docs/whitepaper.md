@@ -710,7 +710,10 @@ pixel-footprint analytic grout anti-aliasing; courtyard vertical sky
 visibility is raised so open-bay walls receive the sky measure. Contact AO
 uses a narrow crease term with a 0.18 floor so floor seams read without going
 to black; wall/ceiling corner floors are lifted (0.32/0.44) and facade above
-the corridor ceiling is excluded from ceiling-corner AO. The hall above the louver bank is a dressed-stone dentil frieze, and facade
+the corridor ceiling is excluded from ceiling-corner AO. A 10 s 720p showcase (`out/1157_q2_infinite_world.mp4`) records the generated
+corridor start with ±45° free-look, a 10 m walk through the doorway into the
+courtyard, and the >200 m seeded extension. The hall above the louver bank is
+a dressed-stone dentil frieze, and facade
 panels rotate three geometric styles by deterministic bay/panel hash
 (tilted horizontal louver banks, deep vertical fin banks, and stone inset
 panels with dark vent slots), each set in a deep beam frame reveal with

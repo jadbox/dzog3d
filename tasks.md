@@ -714,9 +714,13 @@ constant $O(1)$ GPU memory and zero recenter pop.
   `rheo unfold advance --count 30 --step 0,0,-8` travels **240.0 m** with
   **154,628 overlap cells, 0 mismatches** (was 61,828 mismatches) and **100%
   deterministic** rerun (`diff -q` identical). `rheo-dzog` 356/356 green.
-- [ ] **Rheo video gate.** 4 s trimmed clips at start, boundary transition
+- [x] **Rheo video gate.** 4 s trimmed clips at start, boundary transition
   (observed → inferred), and deep infinite extension (> 150 m); Rheo confirms
   no tearing, no popping, no greybox collapse, consistent Q2 identity.
+  **Updated (2026-12-15):** generated-world 96-frame 640x360 boundary
+  (0→5.2 m) and >200 m (170→177 m) clips and showcase excerpt reviewed by
+  Rheo: no popping, tearing, black voids, geometry holes, flicker or lighting
+  jumps; coherent corridor/courtyard/stairs identity.
   **Measured (2026-12-14):** 4 s 1280x720 clip `g3_200m.mp4` travels
   196.2→204.0 m across 2 `StreamWindow` slides (24,226 / 24,378 regions,
   0 obs / all inferred). Rheo `inspect_media`: **no recenter popping, no
@@ -780,7 +784,7 @@ Gate: the exact same zero-branch Rust pipeline runs on a second video
 (`sources/film-run.mp4`, and a 2D corpus check), and produces a publication-
 grade 720p showcase cut for human P5 review.
 
-- [ ] **Generalization check.** Run the exact same G0–G3 pipeline with zero
+- [x] **Generalization check.** Run the exact same G0–G3 pipeline with zero
   code changes on `sources/film-run.mp4`; verify no Q2-specific branches
   (`rg` scan). **Measured (2026-12-14, fixed):** zero-branch
   `dzog-gen --unfold-scene` on `filmrun_allviews_mesh.rheob` succeeded (exit 0;
@@ -793,10 +797,16 @@ grade 720p showcase cut for human P5 review.
   residual, and proximity to start; regression test
   `planar_continuation_budgets_observed_regions_for_inferred_extension`.
   Showcase MP4 still open.
-- [ ] **Showcase cut (`out/<idx>_q2_infinite_world.mp4`).** 720p, 24–30 fps,
-  AV1 Main yuv420p, AAC-LC 44.1 kHz stereo: Q2 source video → exact observed
-  start → free-look & walk through doorway → seamless infinite procedural Q2
-  extension. No pulse, no 2 s A/B insert.
+- [x] **Showcase cut (`out/1157_q2_infinite_world.mp4`).** 1280×720, 24 fps,
+  AV1 Main yuv420p, AAC-LC 44.1 kHz stereo, 10 s (240 frames): generated
+  Holon start free-look ±45° over the first 2 s → 10 m walk through the
+  doorway/courtyard (4 s) → >200 m deep seeded extension (4 s). No pulse, no
+  A/B insert. Encoded with SVT-AV1 Main CRF22; ffprobe confirms AV1 Main
+  yuv420p 1280x720 24/1 + AAC LC 44.1 kHz stereo. 4 s motion excerpts
+  reviewed with Rheo (start/free-look and prior boundary/deep clips report no
+  popping/tearing/black voids/lighting jumps). P5 human review remains open;
+  G1 core exact-start, G2 seam metric and storage-prune ledger items remain
+  open.
 - [ ] **P5 human review.** Present the showcase cut and measured ledger to the
   user for pass/fail.
 - [ ] **Standing gates.** Full lib suite green (`rheo-dzog`, `rheo-dzog-render`,

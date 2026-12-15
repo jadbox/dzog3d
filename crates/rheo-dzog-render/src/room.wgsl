@@ -3406,9 +3406,9 @@ fn q2_arch_bounce(p: vec3<f32>, n: vec3<f32>, role: u32) -> vec3<f32> {
     let ceiling_term = select(1.0, 0.75 * exp(-(1.0 - h_t) * 0.9), n.y < -0.5);
     let ux = az;
     let uz = -ax;
-    var flux = 0.0;
-    // Only the enclosed corridor bays (even parity) are lamp-recessed.
-    for (var k = -1; k <= 1; k = k + 1) {
+    // Broad multi-bay interreflection floor plus local lamp proximity.
+    var flux = 0.24;
+    for (var k = -2; k <= 2; k = k + 1) {
         let kv = i32(bay) + k;
         let parity = f32(kv) * 0.5 - floor(f32(kv) * 0.5);
         if (parity > 0.25) {
@@ -3423,7 +3423,7 @@ fn q2_arch_bounce(p: vec3<f32>, n: vec3<f32>, role: u32) -> vec3<f32> {
             let dy = p.y - lamp_y;
             let dz = p.z - lz;
             let d2 = dx * dx + dy * dy + dz * dz;
-            flux += exp(-d2 / 11.0) / (1.1 + 0.32 * d2);
+            flux += exp(-d2 / 24.0) / (1.2 + 0.20 * d2);
         }
     }
     let amber = vec3<f32>(1.0, 0.52, 0.20);
