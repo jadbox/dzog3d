@@ -708,8 +708,10 @@ backdrop gain is decoupled from the surface sky flux (`sky_visual_gain`).
 Floor reflectance is desaturated toward source beige with symmetric
 pixel-footprint analytic grout anti-aliasing; courtyard vertical sky
 visibility is raised so open-bay walls receive the sky measure. Contact AO
-uses a narrow crease term with a 0.18 floor so seams read without going to
-black. Full field-solved GI bounce from
+uses a narrow crease term with a 0.18 floor so floor seams read without going
+to black; wall/ceiling corner floors are lifted (0.32/0.44) and facade above
+the corridor ceiling is excluded from ceiling-corner AO. The facade frieze is
+dressed stone, and louver blades carry an exposed front lip. Full field-solved GI bounce from
 these architecture lights is still to be added. Architecture triangles are regenerated on every stream slide from
 the certified progression frame, and the observed->inferred handoff is the
 two-frame cross-fade. The continuation frame is derived from the seed alone:

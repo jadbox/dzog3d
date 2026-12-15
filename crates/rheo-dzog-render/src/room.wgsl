@@ -3395,14 +3395,14 @@ fn q2_arch_bounce(p: vec3<f32>, n: vec3<f32>, role: u32) -> vec3<f32> {
     let h_t = height / max(ceil_y - floor_y, 0.5);
     // Weight by surface orientation: walls receive the floor bounce most,
     // ceiling receives the rising warm column, floor less (it is the source).
-    var weight = 1.40;
+    var weight = 1.50;
     if (n.y > 0.65) {
-        weight = 0.24;
+        weight = 0.26;
     } else if (n.y < -0.65) {
-        weight = 1.15;
+        weight = 1.75;
     }
-    let vertical = 0.50 + 0.60 * exp(-height / 1.75)
-        + 0.18 * exp(-(max(ceil_y - p.y, 0.0)) / 1.25);
+    let vertical = 0.52 + 0.60 * exp(-height / 1.75)
+        + 0.30 * exp(-(max(ceil_y - p.y, 0.0)) / 1.35);
     let ceiling_term = select(1.0, 0.75 * exp(-(1.0 - h_t) * 0.9), n.y < -0.5);
     let ux = az;
     let uz = -ax;
@@ -3455,7 +3455,10 @@ fn q2_contact_ao(p: vec3<f32>, n: vec3<f32>, role: u32) -> f32 {
     let d_floor = max(p.y - floor_y, 0.0);
     let d_ceil = max(ceil_y - p.y, 0.0);
     let near_floor = exp(-d_floor / 0.42);
-    let near_ceil = select(0.0, exp(-d_ceil / 0.42), has_ceil);
+    // A facade rising above the corridor ceiling is open to the sky; it does
+    // not touch a ceiling plane, so no ceiling corner AO applies there.
+    let has_cover = has_ceil && p.y <= ceil_y + 0.05;
+    let near_ceil = select(0.0, exp(-d_ceil / 0.42), has_cover);
     let near_u = exp(-d_u / 0.68);
     let near_v = exp(-d_v / 0.72);
     var occ = 0.0;
@@ -3480,11 +3483,19 @@ fn q2_contact_ao(p: vec3<f32>, n: vec3<f32>, role: u32) -> f32 {
     if (abs(n.y) > 0.65) {
         contact_d = min(d_u, d_v);
     } else {
-        contact_d = min(d_floor, select(1.0e3, d_ceil, has_ceil));
+        contact_d = min(d_floor, select(1.0e3, d_ceil, has_cover));
     }
     let contact = exp(-contact_d / 0.32) * 0.90;
     occ = clamp(max(occ, contact), 0.0, 1.0);
-    return clamp(1.0 - 1.0 * occ, 0.18, 1.0);
+    // Floor seams keep deep contact; wall/ceiling corners stay legible rather
+    // than collapsing to pure black voids.
+    var min_ao = 0.32;
+    if (abs(n.y) > 0.65) {
+        min_ao = 0.18;
+    } else if (n.y < -0.65) {
+        min_ao = 0.44;
+    }
+    return clamp(1.0 - occ, min_ao, 1.0);
 }
 
 /// Q2-style material law shared by the Holon DDA and the exact continuous
@@ -3561,7 +3572,7 @@ fn q2_role_reflectance(
             vec3<f32>(0.85),
         );
         let tfade = mix(1.0, tvar, detail_fade);
-        let gmod = mix(1.0, mix(0.62, 1.0, grout), detail_fade);
+        let gmod = mix(1.0, mix(0.68, 1.0, grout), detail_fade);
         var c = base * (1.0 + 0.12 * (mottle - 0.5) + 0.09 * (grain - 0.5)) * tfade;
         c *= gmod;
         c = mix(c, c * vec3<f32>(1.02, 0.99, 0.94), 0.22);
@@ -3571,7 +3582,7 @@ fn q2_role_reflectance(
         radiance = c;
     } else if (is_ceiling || role == 3u) {
         // Dark coffered ceiling: ribbed panel grid with rust hints.
-        let base = role_luma_base(seed_rgb, 0.085);
+        let base = role_luma_base(seed_rgb, 0.125);
         let gx1 = fract(p_hit.x * 1.55);
         let gz1 = fract(p_hit.z * 1.55);
         let ex = min(gx1, 1.0 - gx1);
@@ -3619,7 +3630,7 @@ fn q2_role_reflectance(
         radiance = c;
     } else if (role == 6u) {
         // Warm structural beam / ledge.
-        let base = role_luma_base(seed_rgb, 0.17);
+        let base = role_luma_base(seed_rgb, 0.22);
         let streak = 0.5 + 0.5 * sin(p_hit.y * 68.0 + wall_coord * 6.0);
         radiance = base * (0.92 + 0.12 * streak + 0.12 * (mottle - 0.5));
     } else if (role == 7u) {
@@ -4110,7 +4121,7 @@ fn arch_sky_visibility(p: vec3<f32>, n: vec3<f32>) -> f32 {
     let has_ceiling = holon_params.arch2.w > 0.5;
     let above = p.y > holon_params.arch2.y + 0.05;
     let up = abs(n.y);
-    var vis = select(0.78, 0.88, up > 0.5);
+    var vis = select(0.86, 0.88, up > 0.5);
     if (corridor && has_ceiling && !above) {
         vis = 0.025;
     }

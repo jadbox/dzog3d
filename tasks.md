@@ -116,6 +116,19 @@ materials and light as one Holon essence (not baked decals).
   AO now visible; remaining: upper corner/ceiling fill still dark, floor
   grid perceived jagged at 640 review, facade panel repetition, compressed
   proportion. G4 showcase still withheld until gates pass.
+  **Scene switch / ceiling-fill pass (2026-12-15):** per user, moved primary
+  evaluation to bay-2 courtyard (frame-20 pose in other reconstruction does
+  not align to generated frame: masked MAE 43.6; bay-2 uses same certified
+  frame). Lifted wall/ceiling corner AO floors (0.32 / 0.44; floor seams stay
+  0.18), brightened ceiling/beam reflectance, boosted ceiling bounce and
+  courtyard wall sky visibility (0.86), added louver blade lips + deeper
+  0.178 m tilt, changed dark facade beam band to dressed-stone frieze, and
+  excluded above-ceiling facade from fake ceiling-corner AO. Start
+  `1280x720` ssaa2 mean `[61.0,45.8,32.0]`, masked-world MAE **34.02**;
+  bay-2 mean `[54.7,46.8,40.9]`, ceiling-band mean raised 22->36 (no black
+  void band); deep still refreshed. Remaining Rheo bay-2 defects: dark
+  horizontal band still contrasty vs sky, floor grid perception at 640,
+  panel repetition, compressed proportion.
 - [ ] Re-render and Rheo-review start, free-look, boundary, >200 m clips;
   pass G1/G2/G3; then G4 720p AV1/AAC showcase.
   **Progress (2026-12-15):** physical start re-rendered + Rheo reviewed

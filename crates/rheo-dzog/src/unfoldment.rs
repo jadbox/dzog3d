@@ -2446,10 +2446,12 @@ pub fn planar_architecture_triangles(
                     n_v, 5, mat_stone, 0.0,
                 );
                 let vbeam = court_v + court_dir * 0.012;
+                // Pale dressed-stone frieze over the louver bank; a dark beam
+                // here read as a void band between the facade and the sky.
                 add_quad(
                     [wp(ul, vbeam, beam_top), wp(ur, vbeam, beam_top),
                      wp(ur, vbeam, y_facade_top), wp(ul, vbeam, y_facade_top)],
-                    n_v, 6, mat_beam, 0.0,
+                    n_v, 5, mat_stone, 0.0,
                 );
                 let vp = court_v + court_dir * 0.016;
                 let panel_top = beam_top;
@@ -2476,11 +2478,12 @@ pub fn planar_architecture_triangles(
                         let blade_h = step * 0.82;
                         let margin = panel_half * 0.97;
                         let vtop = court_v + court_dir * 0.020;
-                        let vbot = court_v + court_dir * 0.152;
+                        let vbot = court_v + court_dir * 0.178;
                         let blade_norm = {
-                            let len = (n_v[0] * n_v[0] * 0.9216 + 0.0784 + n_v[2] * n_v[2] * 0.9216).sqrt();
-                            [n_v[0] * 0.96 / len, 0.28 / len, n_v[2] * 0.96 / len]
+                            let len = (n_v[0] * n_v[0] * 0.9025 + 0.0975 + n_v[2] * n_v[2] * 0.9025).sqrt();
+                            [n_v[0] * 0.95 / len, 0.32 / len, n_v[2] * 0.95 / len]
                         };
+                        let lip_h = 0.032f32;
                         for k in 0..n_slats {
                             let y0 = p0 + k as f32 * step + step * 0.09;
                             let y1 = y0 + blade_h;
@@ -2488,6 +2491,13 @@ pub fn planar_architecture_triangles(
                                 [wp(pc - margin, vbot, y0), wp(pc + margin, vbot, y0),
                                  wp(pc + margin, vtop, y1), wp(pc - margin, vtop, y1)],
                                 blade_norm, 4, mat_facade, 0.0,
+                            );
+                            // Exposed blade lip gives the louver a readable
+                            // front thickness and dark under-edge from head-on.
+                            add_quad(
+                                [wp(pc - margin, vbot, y0 - lip_h), wp(pc + margin, vbot, y0 - lip_h),
+                                 wp(pc + margin, vbot, y0), wp(pc - margin, vbot, y0)],
+                                n_v, 6, mat_beam, 0.0,
                             );
                         }
                     }
