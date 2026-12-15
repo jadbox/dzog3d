@@ -1388,8 +1388,10 @@ pub fn unfold_brick(
     // point-motor frontier for existing unit gates.
     let motors = structural_motors(seed, options);
     let mut inferred_regions = 0u32;
+    let mut lamp_field: Vec<[f32; 3]> = Vec::new();
+    let mut accent_rgb = [0.0f32; 3];
     if options.max_breadth > 2 {
-        let _ = unfold_planar_continuation(
+        let (_, lamps, accent) = unfold_planar_continuation(
             seed,
             &mut complex,
             &observed_cells,
@@ -1397,6 +1399,8 @@ pub fn unfold_brick(
             high,
             options,
         )?;
+        lamp_field = lamps;
+        accent_rgb = accent;
     } else if options.max_breadth > 0 && !motors.is_empty() {
         let mut frontier: Vec<SeedAtom> = seed
             .atoms
@@ -1588,6 +1592,45 @@ pub fn unfold_brick(
         region.distinction = [rgb[0], rgb[1], rgb[2], rough];
         let _ = complex.insert(cell, region);
     }
+    // Warm light field from the seed's lamp material: the Holon appearance is
+    // the same essence that emits, so inferred surfaces around lamps receive a
+    // smooth inverse-square warm contribution (single support, no extra lights).
+    if !lamp_field.is_empty() && accent_rgb[0] > 0.0 {
+        let warm = [
+            accent_rgb[0] / accent_rgb[0].max(accent_rgb[1]).max(accent_rgb[2]).max(1.0e-4),
+            accent_rgb[1] / accent_rgb[0].max(accent_rgb[1]).max(accent_rgb[2]).max(1.0e-4),
+            accent_rgb[2] / accent_rgb[0].max(accent_rgb[1]).max(accent_rgb[2]).max(1.0e-4),
+        ];
+        let cells: Vec<[i32; 3]> = complex.cells().copied().collect();
+        for cell in cells {
+            let Some(mut region) = complex.get(cell).copied() else {
+                continue;
+            };
+            if region.provenance != Origin::Inferred {
+                continue;
+            }
+            let p = [
+                origin[0] + (cell[0] as f32 + 0.5) * options.cell,
+                origin[1] + (cell[1] as f32 + 0.5) * options.cell,
+                origin[2] + (cell[2] as f32 + 0.5) * options.cell,
+            ];
+            let mut acc = 0.0f32;
+            for lamp in &lamp_field {
+                let dx = p[0] - lamp[0];
+                let dy = p[1] - lamp[1];
+                let dz = p[2] - lamp[2];
+                acc += 1.0 / (1.0 + (dx * dx + dy * dy + dz * dz) / 4.2);
+            }
+            acc = (acc * 0.30).min(0.55);
+            if acc > 0.001 {
+                for ch in 0..3 {
+                    region.distinction[ch] =
+                        (region.distinction[ch] + warm[ch] * acc).clamp(0.0, 1.0);
+                }
+                let _ = complex.insert(cell, region);
+            }
+        }
+    }
     let contacts = complex.contacts();
     let blocked = contacts.iter().filter(|contact| contact.boundary).count();
     let inferred_regions = complex.len() as u32 - observed_regions;
@@ -1664,9 +1707,9 @@ fn unfold_planar_continuation(
     origin: [f32; 3],
     high: [f32; 3],
     options: UnfoldOptions,
-) -> Result<u32, String> {
+) -> Result<(u32, Vec<[f32; 3]>, [f32; 3]), String> {
     if seed.atoms.is_empty() {
-        return Ok(0);
+        return Ok((0, Vec::new(), [0.0; 3]));
     }
     let cell = options.cell;
     let dims = options.dims;
@@ -2095,7 +2138,52 @@ fn unfold_planar_continuation(
             axis_v, pitch, y_floor, y_ceil, has_ceiling, half_w, mat_floor, lum(mat_floor), mat_wall_dark, mat_wall_light, mat_trim, mat_accent
         );
     }
-    Ok(inserted_count)
+    let mut lamps: Vec<[f32; 3]> = Vec::new();
+    let mut accent_rgb = [0.0f32; 3];
+    if let Some(accent) = mat_accent {
+        accent_rgb = seed
+            .materials
+            .get(accent as usize)
+            .map(|m| m.albedo)
+            .unwrap_or([0.0; 3]);
+        let mut lamp_cells: BTreeSet<[i32; 3]> = BTreeSet::new();
+        for cell in complex.cells() {
+            let Some(region) = complex.get(*cell).copied() else {
+                continue;
+            };
+            if region.provenance == Origin::Inferred && region.material == accent as u32 {
+                lamp_cells.insert(*cell);
+            }
+        }
+        // Cluster contiguous lamp cells into one luminaire each, so brightness
+        // is a physical source not a sum over overlapping cell stamps.
+        while let Some(&seed_cell) = lamp_cells.iter().next() {
+            let mut stack = vec![seed_cell];
+            lamp_cells.remove(&seed_cell);
+            let mut sum = [0.0f32; 3];
+            let mut count = 0.0f32;
+            while let Some(cell) = stack.pop() {
+                sum[0] += origin[0] + (cell[0] as f32 + 0.5) * options.cell;
+                sum[1] += origin[1] + (cell[1] as f32 + 0.5) * options.cell;
+                sum[2] += origin[2] + (cell[2] as f32 + 0.5) * options.cell;
+                count += 1.0;
+                for dx in -1..=1 {
+                    for dy in -1..=1 {
+                        for dz in -1..=1 {
+                            let neighbor = [cell[0] + dx, cell[1] + dy, cell[2] + dz];
+                            if lamp_cells.remove(&neighbor) {
+                                stack.push(neighbor);
+                            }
+                        }
+                    }
+                }
+            }
+            if count > 0.0 {
+                lamps.push([sum[0] / count, sum[1] / count, sum[2] / count]);
+            }
+        }
+    }
+    Ok((inserted_count, lamps, accent_rgb))
 }
 
 /// Add the registered room's floor, ceiling and four walls as inferred regions

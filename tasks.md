@@ -320,7 +320,12 @@ depth-covering mesh. Full design: `docs/brainstorming/2026-12-14-calibrated-cont
      void and consistent architecture; clip1/clip2 still flag observed-leaf
      edge/dark-shadow tearing and stylized/flat inferred walls, and the inferred
      extension is still visually simpler than the source Q2 palette/ornament.
-     Next: improve observed-to-inferred seam fidelity and material richness,
+     Follow-up: clustered lamp glow is now baked into inferred Holon
+     distinction from the seed's warm lamp material (inverse-square, one
+     luminaire per contiguous lamp cell cluster), plus vertical ribs, micro-
+     flute and stone grain in `room.wgsl`. Warm-golden corridor/courtyard bays
+     now read as one lit stone material; observed floor gets a small bounce
+     floor rather than a global lift. Next: observed-to-inferred seam polish,
      then G4 `film-run.mp4` generalization & showcase MP4.
 
 **Recorded loser (2026-12-14):** scalar depth calibration + consensus

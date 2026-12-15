@@ -3426,7 +3426,8 @@ fn trace_holon_complex(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
                     let grout = smoothstep(0.012, 0.036, min(edge_u, edge_v));
                     let tile_id = floor(p_hit.xz * 0.85);
                     let tile_var = 0.96 + 0.08 * holon_hash3(vec3<f32>(tile_id.x, 1.0, tile_id.y));
-                    tex_mod = tex_mod * tile_var * mix(0.76, 1.04, grout);
+                    let stone_mottle = holon_fbm3(p_hit * 24.0);
+                    tex_mod = tex_mod * tile_var * mix(0.78, 1.04, grout) * (0.86 + 0.28 * stone_mottle);
                     // Tilt normal into the tile bevel.
                     let bev_x = (smoothstep(0.04, 0.01, tu) - smoothstep(0.04, 0.01, 1.0 - tu)) * 0.25;
                     let bev_z = (smoothstep(0.04, 0.01, tv) - smoothstep(0.04, 0.01, 1.0 - tv)) * 0.25;
@@ -3445,6 +3446,11 @@ fn trace_holon_complex(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
                     let tangent = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), n) + vec3<f32>(1.0e-4, 0.0, 0.0));
                     let rib_tilt = (rib_phase - 0.5) * 0.30;
                     n_bump = normalize(n_bump + tangent * rib_tilt);
+                    // Fine weathered stone grain and a second micro-flute give
+                    // the wall tactile relief at close range.
+                    let stone_grain = holon_fbm3(p_hit * 37.0);
+                    let micro_flute = 0.5 + 0.5 * sin(wall_coord * 46.0 + 0.4 * macro_n);
+                    tex_mod = tex_mod * (0.88 + 0.22 * stone_grain) * mix(0.92, 1.04, micro_flute);
                 }
 
                 // Keep inferred seed radiance faithful to the video's

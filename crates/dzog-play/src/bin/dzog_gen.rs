@@ -653,12 +653,19 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
                 }
             }
             dzog_seed::page::diffuse_unobserved_colors(&mut smooth_mesh, &observed_vertices, 24);
-            // A masked/under-exposed page sample is not a black void; lift the
-            // inferred dark floor so observed and inferred surfaces meet as one
-            // continuous radiance field.
-            for color in &mut smooth_mesh.colors {
-                for channel in color.iter_mut() {
-                    *channel = channel.max(0.04);
+            // Keep walls/shadows dark as observed, but give the horizontal
+            // support (floor/ceiling) a small bounce floor so the seam between
+            // the observed leaf and inferred floor does not read as a black void.
+            for (index, color) in smooth_mesh.colors.iter_mut().enumerate() {
+                let up = smooth_mesh.normals.get(index).map(|n| n[1]).unwrap_or(0.0);
+                if up > 0.5 {
+                    for (channel, base) in color.iter_mut().zip([0.07f32, 0.045, 0.025]) {
+                        *channel = channel.max(base);
+                    }
+                } else {
+                    for channel in color.iter_mut() {
+                        *channel = channel.max(0.015);
+                    }
                 }
             }
             smooth_mesh

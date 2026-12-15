@@ -672,8 +672,12 @@ The renderer tests every stored plane of a region and extends a non-hitting
 cell by one neighbor cell so planar lattice seams stay closed; inferred cells
 carry `hit.page = 0xFFFFFFFEu` (already-radiance) so the synthetic lightmap
 fallback does not crush them. Observed pages never appear on inferred
-provenance. No game name or hand-authored template enters the law; a second
-video uses the same code path.
+provenance. The seed's warm lamp material also drives a clustered warm
+radiance contribution on inferred cells (inverse-square around each luminaire,
+added to the Holon distinction itself, so light and material are one record);
+fine micro-flute/stone grain and vertical ribs supply surface relief. No game
+name or hand-authored template enters the law; a second video uses the same
+code path.
 
 **Infinity.** The GPU pack is a 48 m window ($192\times0.25$ m), not the world.
 A macro brick is $64\Delta = 16$ m; the resident window is the centre brick plus
