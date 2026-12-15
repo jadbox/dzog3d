@@ -4,6 +4,145 @@
 take the Q2 video capture from an exact observed start to an infinite,
 free-roaming Q2 world without becoming a Minecraft grid or a Q2 level port?*
 
+## Formal 2026-12-15 foundation reset (authoritative plan)
+
+**Status.** The 2026-12-15 audit
+(`docs/brainstorming/2026-12-15-holon-foundation-audit.md`) found the current
+Wolf/Q2 demo to be a provisional hybrid: hand-authored room grammars
+(`plan_masonry`/`plan_corridor`) stamped into a derived `HolonComplex`,
+2D image-heuristic room/feature records, weak Wolf observation, and un-gated
+analytic transport moments. The visual demo is kept as a diagnostic, not as
+the foundation. This section replaces the "2.5D profile" and grammar-first
+shortcuts with one formal program grounded in the holomovement and lawful
+projections.
+
+### Governing laws
+
+1. One undivided pre-space; one generative pair; many lawful projections. The
+   implicate seed $\mathcal S$ and unfolded `HolonComplex` are primary; cells
+   and triangles are support/render caches.
+2. **The observer is the measurer of the holomovement.** The source video is
+   one continuous process whose order/biome is enfolded in the observer's
+   dynamics. A perfect observer faithfully records poses/projection, masks,
+   actors, contacts, motion, appearance, objects/supports, long-range cycles
+   and uncertainty with provenance; it never bakes the observer/HUD/actors
+   into world surfaces and never substitutes frame-local color heuristics for
+   the whole.
+3. Observed never upgrades; inference is labelled. Geometry is projected from
+   observed p-sets/planes/contacts/apertures/motors/FormSpec/bands; only
+   underdetermined slots use a pure maximum-entropy closure over seed
+   invariants.
+4. One support authority for visibility, shadow, GI, walk, edits and
+   transport. Analytic fast moments are allowed when labelled, seed-derived
+   and agreement-gated against the field transport; visual quality work is not
+   discarded.
+
+### Workstream 0 — Make the observed Holon order primary
+
+- Enfold the source video into one seed carrying observed boundary planes
+  $P_i$, contact matrix $C_{ij}$, PGA motors $M_{ij}$, apertures, heat
+  distinctions $\mathbf h_i$, spatial material p-sets, FormSpec scales,
+  harmonic appearance bands and explicit provenance.
+- Exact boundary quads/features are projections $\Pi_{\rm exact}(\mathcal
+  S,b)$ derived from those records (no independent grammar). Replace
+  `plan_masonry`/`plan_corridor` on the production path; retain old plans only
+  as A/B fixtures.
+- Add explicit provenance to every primitive/carrier; never upload inferred
+  geometry through an observed-provenance path. Replace the static token gate
+  with falsifiers that reject a hand-authored cell/tile grammar and require
+  observed-seed-only projection parity.
+
+### Workstream A — Clifford/PGA unified capture assessment across 100+ games
+
+Do not introduce per-game or per-genre "2D/2.5D/3D profiles" into `dzog-gen`.
+Use one projective geometric algebra (PGA3 / Cl(3,0,1)) assessment layer for
+all capture families:
+
+- Represent points, rays, image planes, world planes, lines, cameras,
+  motions, contacts and projections as blades/motors. Perspective, orthographic,
+  isometric, cylindrical/raycast and planar captures are distinctions by
+  finite vs ideal centers/lines/planes and subgroup/rank degeneracy in the same
+  algebra — not named branches.
+- Estimate the capture model from video evidence using PGA projective
+  incidence/projection residuals, dihedral/contact residuals, motor cycle
+  closure, rank/nullity of plane-normal and motor spans, and uncertainty
+  intervals. Emit an algebraic `CaptureModel` + confidence/observability
+  record instead of a game-type enum.
+- Use the same PGA invariants to assess all corpus captures (2D, 2.5D, 3D,
+  isometric, raycast, modern 3D): view/motion/depth observability, contact
+  sign, closure, degeneracy and uncertainty. Run the assessor over a
+  representative sample of the 100+ games and require refusal/diagnostic
+  reasons where evidence is insufficient (e.g. stationary fragmented clips).
+- The unfolding closure reads the algebraic capture model and chooses the
+  minimal lawful projection/inference subspace (planar slice, orthogonal
+  extrusion, full 3D) from measured algebra, preserving one seed/complex/
+  provenance chain.
+
+### Workstream B — One field transport with retained analytic moments
+
+AO, haze, role/material-form shading and micro-form filtering look good and
+must be kept during the one-field-transport experiment:
+
+- Register them as named `TransportMoment`s (contact AO, aerial haze/medium,
+  material/form/decal reflectance, sky/ambient, luminaire flux) with measure,
+  inputs and provenance. Keep the current code active by default.
+- They must read the same Holon support, seed material/form/emission/sky/medium
+  records and lights; convert semantic role branches to material/form/decal
+  descriptors where possible. Seed-derived scales replace constants when
+  measured; remaining constants are labelled priors.
+- Provide a reference `flux(p,n)`/cascade path on the same support and gate
+  each moment against it by image/energy/visibility/temporal/perf comparisons.
+  Retain a moment if the field experiment is worse on quality or cost; never
+  maintain two divergent physics/support worlds.
+
+### Workstream C — Holomovement observer and world-biome seed
+
+The observer is the key to seeding the world's biome from the source video:
+
+- **Observer record:** one continuous projective/temporal measurement process
+  — PGA camera motor + projection model, time base, uncertainty, coverage,
+  masks/occlusion, actor/world separation, gaze/attention and global cycle
+  closure. It must be deterministic, idempotent, and refuse when unobservable.
+- **Wholeness channels:** fuse geometry/contacts, motion/parallax/optical
+  dynamics, appearance/material/form/harmonic bands, actor/object/support
+  tracks and long-range temporal/structural recurrences on one support.
+  Nothing is learned from a single frame's palette alone.
+- **World-biome seed:** extract compact observed/inferred invariants of the
+  scene's order/biome across the whole video — spatial region/biome structure,
+  terrain/architecture relations, apertures/contacts, material/light
+  distributions, support/object ecology, recurring dynamics/transitions and
+  probability laws — with contact/motor relations and provenance. Biomes come
+  from the observed whole, not hand-authored templates or game categories.
+- **Observer-perfect gates:** per-view pose/projection residuals, global cycle
+  closure, mask/actor provenance, coverage/observability, held-out view/time
+  prediction, biome-statistics parity, frame-shuffle/static/different-game
+  controls. Infinite continuation unfolds this biome seed through the same
+  Holon closure and is judged by held-out source order, not visual plausibility
+  alone.
+
+### Phasing and gates
+
+1. **P0 (plan):** archive pre-reset tasks; accept audit; freeze foundation
+   blockers. *(done with this plan)*
+2. **P1 (observer + PGA assessor):** implement `CaptureModel`/observer record
+   and PGA invariants; validate Q2, Wolf3D and 2D/2.5D/3D samples; no branches.
+3. **P2 (biome seed):** implement `SeedBiome`/HolomovementSeed extraction and
+   observer-perfect gates; holdout/time/biome parity on corpus sample.
+4. **P3 (observed projection):** replace production grammar plans with
+   observed-contact projections + provenance/falsifier gates; Q2/Wolf/2D
+   rebuilds.
+5. **P4 (transport moments):** moment registry + field-reference gates, retain
+   AO/haze/material quality; one support/one clock/one provenance.
+6. **P5 (showcase):** final rebuilds, Rheo/human review, whitepaper update.
+
+**Hard falsifiers.** A named game-type/profile branch; a grammar/cell template
+selecting production geometry; inferred geometry on observed provenance;
+frame-local color heuristics posing as the biome seed; two transport/support
+worlds; or a demonstration that passes while a held-out/source-order or
+video-swap control fails.
+
+---
+
 ## Context (measured and observed)
 
 - The Q2 video sources are in `sources/`: `q2_capture_0_20.mp4`,
