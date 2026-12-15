@@ -2648,6 +2648,26 @@ fn plan_masonry(
                     }
                 }
             }
+            // Crown trim/cornice band around the ceiling-wall junction.
+            let trim_h = (0.12f32).min((ceil_y - y_floor) * 0.12);
+            let trim_w = (0.055f32).min(cell_u * 0.04).max(0.02);
+            let trim_colour = mat_albedo(style.accent_mat);
+            let ty = ceil_y - 0.012;
+            let (tu0, tu1) = (u0 + inset, u1 - inset);
+            let (tv0, tv1) = (v0 + inset, v1 - inset);
+            for (a, b, c, d) in [
+                (wp(tu0, tv0, ty), wp(tu0 + trim_w, tv0, ty), wp(tu0 + trim_w, tv1, ty), wp(tu0, tv1, ty)),
+                (wp(tu1 - trim_w, tv0, ty), wp(tu1, tv0, ty), wp(tu1, tv1, ty), wp(tu1 - trim_w, tv1, ty)),
+                (wp(tu0, tv0, ty), wp(tu1, tv0, ty), wp(tu1, tv0 + trim_w, ty), wp(tu0, tv0 + trim_w, ty)),
+                (wp(tu0, tv1 - trim_w, ty), wp(tu1, tv1 - trim_w, ty), wp(tu1, tv1, ty), wp(tu0, tv1, ty)),
+            ] {
+                push_quad([a, b, c, d], n_down, 6, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
+            }
+            let ty0 = ceil_y - trim_h;
+            push_quad([wp(tu0 + 0.006, tv0, ty0), wp(tu0 + 0.006, tv1, ty0), wp(tu0 + 0.006, tv1, ceil_y), wp(tu0 + 0.006, tv0, ceil_y)], n_u, 6, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
+            push_quad([wp(tu1 - 0.006, tv0, ty0), wp(tu1 - 0.006, tv1, ty0), wp(tu1 - 0.006, tv1, ceil_y), wp(tu1 - 0.006, tv0, ceil_y)], n_u, 6, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
+            push_quad([wp(tu0, tv0 + 0.006, ty0), wp(tu1, tv0 + 0.006, ty0), wp(tu1, tv0 + 0.006, ceil_y), wp(tu0, tv0 + 0.006, ceil_y)], n_v, 6, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
+            push_quad([wp(tu0, tv1 - 0.006, ty0), wp(tu1, tv1 - 0.006, ty0), wp(tu1, tv1 - 0.006, ceil_y), wp(tu0, tv1 - 0.006, ceil_y)], n_v, 6, style.accent_mat, trim_colour, 0.0, 0.55, 0.0, 0);
         }
     }
     // Helper to emit a wall segment with optional centered doorway + accent

@@ -356,3 +356,13 @@ Implemented the first slice of the proposal in `rheo-dzog`/`dzog-gen`:
   stretch at corners, brick edge aliasing and unadorned wall/ceiling junction.
   Q2 adaptive diff 0.67. Remaining: ceiling/wall trim geometry and final
   material grain/AA tuning.
+
+
+## Seventh slice (2026-12-15)
+
+- Added crown trim geometry (inward ceiling flange + vertical fascia in room
+  accent material) and earlier wall micro-pattern band-limit (`wall_fade`)
+  with softer wood/brick seams. Demo `out/1167_wolf3d_trim_level.mp4` (SSAA2);
+  Q2 diff 0.67. Rheo motion clean; native stills rate wood "Good" and see
+  trim bands/alcoves/decals but still flag wood stretch, brick edge aliasing
+  and simple trim profile.

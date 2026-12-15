@@ -3608,6 +3608,7 @@ fn q2_role_reflectance(
         // observed material record: vertical timber planks (`form_kind` 1) or
         // the running-bond masonry block law. No colour role branch.
         let base = role_luma_base(seed_rgb, 0.36);
+        let wall_fade = 1.0 - smoothstep(7.0, 25.0, length(p_hit - camera.position_time.xyz));
         if (u32(form_kind + 0.5) == 1u) {
             // Narrow boards with staggered short board-end seams and
             // aspect-correct 2-D grain: no vertical streak stretching.
@@ -3629,8 +3630,9 @@ fn q2_role_reflectance(
             let fine = value_noise2(vec2<f32>(pid * 23.0, p_hit.y * 11.0 + vid));
             let bevel = 0.86 + 0.14 * smoothstep(0.0, 0.22, min(fu, 1.0 - fu));
             let tone = 0.72 + 0.26 * hash21(vec2<f32>(pid, vid + 3.0));
-            var c = base * tone * bevel * (0.84 + 0.22 * (grain - 0.5) + 0.10 * (fine - 0.5))
-                * mix(0.52, 1.0, seam) * mix(0.68, 1.0, end_seam)
+            var c = base * tone * bevel * (0.86 + (0.18 * (grain - 0.5) + 0.08 * (fine - 0.5)) * wall_fade)
+                * mix(0.90, mix(0.56, 1.0, seam), wall_fade)
+                * mix(0.86, mix(0.68, 1.0, end_seam), wall_fade)
                 * (0.94 + 0.12 * (mottle - 0.5));
             radiance = c;
         } else {
@@ -3651,9 +3653,9 @@ fn q2_role_reflectance(
             let mortar = smoothstep(0.0, 0.07 + aa_u, ex) * smoothstep(0.0, 0.10 + aa_v, ey);
             let face = smoothstep(0.07, 0.19 + aa_u, ex) * smoothstep(0.10, 0.24 + aa_v, ey);
             let bvar = 0.78 + 0.36 * hash21(bid);
-            var c = base * mix(0.88, bvar, detail_fade)
-                * mix(0.86, mix(0.54, 1.0, mortar), detail_fade)
-                * mix(0.94, 0.94 + 0.12 * face, detail_fade)
+            var c = base * mix(0.88, bvar, wall_fade)
+                * mix(0.88, mix(0.58, 1.0, mortar), wall_fade)
+                * mix(0.95, 0.95 + 0.10 * face, wall_fade)
                 * (0.97 + 0.07 * (mottle - 0.5) + 0.04 * (grain - 0.5));
             radiance = c;
         }

@@ -1112,8 +1112,20 @@ The current Q2 role-tagged exact carrier and Wolf3D masonry builder are
   Still-sheet/SSAA2 still flags wood vertical stretch at walls/corners, brick
   edge aliasing and sharp unadorned wall/ceiling junction (no trim molding).
   Tests: `rheo-dzog` 372, `dzog-play` 110, `rheo-dzog-render` 227,
-  `rheo-bundle` 10; gate 30/30. Remaining: ceiling/wall trim + final
-  material band-limit/stretch tuning.
+  `rheo-bundle` 10; gate 30/30.
+  **Progress (2026-12-15, seventh slice):** added crown trim/cornice geometry
+  around every room's ceiling-wall junction (inward underside flange +
+  vertical fascia in room accent material) and role-10 wall band-limit fade
+  (`wall_fade` 7–25 m) with softer wood plank seams/grain and brick mortar
+  contrast; rebuilt Wolf/Q2 bundles. Demo
+  `out/1167_wolf3d_trim_level.mp4` (12 s, 1280x720, 24 fps, SSAA2, AV1/AAC);
+  Q2 adaptive bay0 diff **0.67**. Rheo native stills rate wood still "Good"
+  and recognise alcoves/pillars/decals/ceiling trim bands; still motion review
+  clean (no popping/flicker/tearing/holes/occluding/narrow-slit/rigid-repeat).
+  Rheo stills still note wood vertical stretch on back planks, brick edge
+  aliasing and simple/sharp wall-ceiling trim. Remaining: material texture
+  stretch/AA at close range and richer molding/profile trim (current trim is
+  a simple flange+fascia).
 - [x] **Standing falsifier gates (§7 19–23).** Projection parity, GI support
   containment, seed-swap/motor-blind controls, closure agreement, `rg` gate
   for style thresholds/palette roles/synth ranges/magic roles, measured-scale
