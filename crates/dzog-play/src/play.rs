@@ -8770,6 +8770,121 @@ struct StreamState {
     slides: usize,
 }
 
+/// Copy the rendered color texture into a readback buffer and resample it to
+/// the recorded resolution. Used once per visible pass; the observed->inferred
+/// cross-fade renders the inferred carrier into a second reference frame.
+fn readback_rgba(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    readback: &wgpu::Buffer,
+    render_w: u32,
+    render_h: u32,
+    padded: u32,
+    options: &PlayOptions,
+    ssaa: u32,
+) -> Result<Vec<u8>, String> {
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("dzog-play copy"),
+            });
+            encoder.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &readback,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(padded),
+                        rows_per_image: Some(render_h),
+                    },
+                },
+                wgpu::Extent3d {
+                    width: render_w,
+                    height: render_h,
+                    depth_or_array_layers: 1,
+                },
+            );
+            queue.submit(Some(encoder.finish()));
+            let slice = readback.slice(..);
+            let (sender, receiver) = std::sync::mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |result| {
+                let _ = sender.send(result);
+            });
+            device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .map_err(|error| format!("GPU poll: {error}"))?;
+            receiver
+                .recv()
+                .map_err(|error| format!("map channel: {error}"))?
+                .map_err(|error| format!("map: {error}"))?;
+            let mapped = slice
+                .get_mapped_range()
+                .map_err(|error| format!("map range: {error}"))?;
+            // Box filter the supersampled image down to the recorded size. The HUD
+            // and the palette quantiser run after this, so text stays crisp.
+            let mut rgba = Vec::with_capacity((options.width * options.height * 4) as usize);
+            let resampled = render_w != options.width * ssaa || render_h != options.height * ssaa;
+            if resampled {
+                // Internal render scale: bilinear resolve to the recorded size.
+                // This is presentation, not a second geometry pass.
+                for y in 0..options.height {
+                    let fy = ((y as f32 + 0.5) * render_h as f32 / options.height as f32 - 0.5)
+                        .clamp(0.0, (render_h - 1) as f32);
+                    let y0 = fy.floor() as usize;
+                    let y1 = (y0 + 1).min(render_h as usize - 1);
+                    let ty = fy - y0 as f32;
+                    for x in 0..options.width {
+                        let fx = ((x as f32 + 0.5) * render_w as f32 / options.width as f32 - 0.5)
+                            .clamp(0.0, (render_w - 1) as f32);
+                        let x0 = fx.floor() as usize;
+                        let x1 = (x0 + 1).min(render_w as usize - 1);
+                        let tx = fx - x0 as f32;
+                        let at = |px: usize, py: usize, c: usize| {
+                            mapped[py * padded as usize + px * 4 + c] as f32
+                        };
+                        for c in 0..4 {
+                            let top = at(x0, y0, c) * (1.0 - tx) + at(x1, y0, c) * tx;
+                            let bottom = at(x0, y1, c) * (1.0 - tx) + at(x1, y1, c) * tx;
+                            rgba.push((top * (1.0 - ty) + bottom * ty).round().clamp(0.0, 255.0) as u8);
+                        }
+                    }
+                }
+            } else if ssaa == 1 {
+                for row in 0..options.height {
+                    let start = (row * padded) as usize;
+                    rgba.extend_from_slice(&mapped[start..start + (options.width * 4) as usize]);
+                }
+            } else {
+                let n = (ssaa * ssaa) as u32;
+                for y in 0..options.height {
+                    for x in 0..options.width {
+                        let mut acc = [0u32; 4];
+                        for sy in 0..ssaa {
+                            let row = (y * ssaa + sy) as usize;
+                            let base = row * padded as usize;
+                            for sx in 0..ssaa {
+                                let col = ((x * ssaa + sx) * 4) as usize;
+                                let p = base + col;
+                                for c in 0..4 {
+                                    acc[c] += mapped[p + c] as u32;
+                                }
+                            }
+                        }
+                        for c in 0..4 {
+                            rgba.push((acc[c] / n) as u8);
+                        }
+                    }
+                }
+            }
+            drop(mapped);
+            readback.unmap();
+    Ok(rgba)
+}
+
 fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> Result<(), String> {
     let scene_base = authored.options.scene_base;
     let stream_disabled = std::env::var_os("RHEO_NO_STREAM").is_some()
@@ -8814,7 +8929,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             ],
             cell: pack.support_cell,
             motor_min_scale: 0,
-            max_regions: 45_000,
+            max_regions: 120_000,
             max_breadth: 6,
             progression_axis,
             progression_origin,
@@ -10427,7 +10542,14 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 let dz = scene.camera.position[2] - view.position[2];
                 (dx * dx + dy * dy + dz * dz).sqrt()
             });
-        let observed_hidden = stream_state.is_some() && moved_distance > 0.45;
+        const OBSERVED_FADE_START: f32 = 0.12;
+        const OBSERVED_FADE_END: f32 = 0.95;
+        let observed_inferred_world = stream_state.is_some();
+        let observed_hidden =
+            observed_inferred_world && moved_distance >= OBSERVED_FADE_END;
+        let observed_transition = observed_inferred_world
+            && moved_distance > OBSERVED_FADE_START
+            && moved_distance < OBSERVED_FADE_END;
         let observed = match &mesh_geometry {
             Some(mesh) => clone_mesh_geometry(mesh),
             None => complex.observed_geometry_pages(&level_frame),
@@ -10506,6 +10628,28 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         renderer.set_pulse(spec.frame(time));
     }
     let render_start = std::time::Instant::now();
+    // Cross-fade reference: during the observed->inferred handoff, render the
+    // pure inferred Holon carrier into a second frame so the observed frame
+    // can dissolve into it over the transition interval instead of popping.
+    let holon_reference = if observed_transition {
+        renderer.set_observed_hidden_now(&queue, true);
+        let _ = renderer.render(&device, &queue, &view, render_w, render_h, &scene)?;
+        let base = readback_rgba(
+            &device,
+            &queue,
+            &texture,
+            &readback,
+            render_w,
+            render_h,
+            padded,
+            options,
+            ssaa,
+        )?;
+        renderer.set_observed_hidden_now(&queue, false);
+        Some(base)
+    } else {
+        None
+    };
     let report = renderer.render(&device, &queue, &view, render_w, render_h, &scene)?;
     // One-hit provenance lens: the base field already resolved the closest
     // hit's page state. Product pixels with base/outside (3/4) are not
@@ -10585,107 +10729,17 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             distance: actor.as_ref().map_or(0.0, |actor| actor.distance),
             style: style.hud,
         };
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("dzog-play copy"),
-        });
-        encoder.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo {
-                texture: &texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::TexelCopyBufferInfo {
-                buffer: &readback,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(padded),
-                    rows_per_image: Some(render_h),
-                },
-            },
-            wgpu::Extent3d {
-                width: render_w,
-                height: render_h,
-                depth_or_array_layers: 1,
-            },
-        );
-        queue.submit(Some(encoder.finish()));
-        let slice = readback.slice(..);
-        let (sender, receiver) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |result| {
-            let _ = sender.send(result);
-        });
-        device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(|error| format!("GPU poll: {error}"))?;
-        receiver
-            .recv()
-            .map_err(|error| format!("map channel: {error}"))?
-            .map_err(|error| format!("map: {error}"))?;
-        if frame >= warmup {
-            render_times.push(render_start.elapsed().as_secs_f32() * 1000.0);
-        }
-        let mapped = slice
-            .get_mapped_range()
-            .map_err(|error| format!("map range: {error}"))?;
-        // Box filter the supersampled image down to the recorded size. The HUD
-        // and the palette quantiser run after this, so text stays crisp.
-        let mut rgba = Vec::with_capacity((options.width * options.height * 4) as usize);
-        let resampled = render_w != options.width * ssaa || render_h != options.height * ssaa;
-        if resampled {
-            // Internal render scale: bilinear resolve to the recorded size.
-            // This is presentation, not a second geometry pass.
-            for y in 0..options.height {
-                let fy = ((y as f32 + 0.5) * render_h as f32 / options.height as f32 - 0.5)
-                    .clamp(0.0, (render_h - 1) as f32);
-                let y0 = fy.floor() as usize;
-                let y1 = (y0 + 1).min(render_h as usize - 1);
-                let ty = fy - y0 as f32;
-                for x in 0..options.width {
-                    let fx = ((x as f32 + 0.5) * render_w as f32 / options.width as f32 - 0.5)
-                        .clamp(0.0, (render_w - 1) as f32);
-                    let x0 = fx.floor() as usize;
-                    let x1 = (x0 + 1).min(render_w as usize - 1);
-                    let tx = fx - x0 as f32;
-                    let at = |px: usize, py: usize, c: usize| {
-                        mapped[py * padded as usize + px * 4 + c] as f32
-                    };
-                    for c in 0..4 {
-                        let top = at(x0, y0, c) * (1.0 - tx) + at(x1, y0, c) * tx;
-                        let bottom = at(x0, y1, c) * (1.0 - tx) + at(x1, y1, c) * tx;
-                        rgba.push((top * (1.0 - ty) + bottom * ty).round().clamp(0.0, 255.0) as u8);
-                    }
-                }
-            }
-        } else if ssaa == 1 {
-            for row in 0..options.height {
-                let start = (row * padded) as usize;
-                rgba.extend_from_slice(&mapped[start..start + (options.width * 4) as usize]);
-            }
-        } else {
-            let n = (ssaa * ssaa) as u32;
-            for y in 0..options.height {
-                for x in 0..options.width {
-                    let mut acc = [0u32; 4];
-                    for sy in 0..ssaa {
-                        let row = (y * ssaa + sy) as usize;
-                        let base = row * padded as usize;
-                        for sx in 0..ssaa {
-                            let col = ((x * ssaa + sx) * 4) as usize;
-                            let p = base + col;
-                            for c in 0..4 {
-                                acc[c] += mapped[p + c] as u32;
-                            }
-                        }
-                    }
-                    for c in 0..4 {
-                        rgba.push((acc[c] / n) as u8);
-                    }
-                }
-            }
-        }
-        drop(mapped);
-        readback.unmap();
+        let mut rgba = readback_rgba(
+            &device,
+            &queue,
+            &texture,
+            &readback,
+            render_w,
+            render_h,
+            padded,
+            options,
+            ssaa,
+        )?;
         // The field's own surface, textured by the footage: every ray that met
         // the density crossing gets its radiance projected from the observed
         // views. This is the appearance law (surface from the field, light from
@@ -11013,6 +11067,18 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 &observed_field.surfels,
                 observed_field.cell,
             );
+        }
+        if let Some(base) = holon_reference.as_ref() {
+            let t = ((moved_distance - OBSERVED_FADE_START)
+                / (OBSERVED_FADE_END - OBSERVED_FADE_START))
+                .clamp(0.0, 1.0);
+            if base.len() == rgba.len() {
+                for i in 0..rgba.len() {
+                    rgba[i] = (rgba[i] as f32 * (1.0 - t) + base[i] as f32 * t)
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
+                }
+            }
         }
         if roll.abs() > 1.0e-5 && std::env::var("RHEO_NO_ROLL_ROT").is_err() {
             rotate_rgba(&mut rgba, options.width as usize, options.height as usize, roll);

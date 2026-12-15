@@ -1653,6 +1653,18 @@ pub fn unfold_brick(
                 rgb[channel] = (base[channel] + 0.7 * (rgb[channel] - base[channel])).clamp(0.02, 1.0);
             }
         }
+        // Covered corridor floor and open courtyard floor share the floor
+        // material; their exposure difference is carried in the continuous
+        // Holon distinction (trilinearly blended per pixel) rather than a
+        // binary cell role, which showed as a stair-stepped sawtooth seam.
+        let role_gain = match region.memory_slot {
+            1 => 0.78,
+            9 => 1.04,
+            _ => 1.0,
+        };
+        for channel in 0..3 {
+            rgb[channel] = (rgb[channel] * role_gain).clamp(0.02, 1.0);
+        }
         region.distinction = [rgb[0], rgb[1], rgb[2], rough];
         let _ = complex.insert(cell, region);
     }
@@ -2186,6 +2198,8 @@ fn unfold_planar_continuation(
     const ROLE_LAMP: u32 = 8;
     const ROLE_FLOOR_OPEN: u32 = 9;
 
+    let floor_cell_y = ((y_floor - origin[1]) / cell).floor() as i32;
+    let ceil_cell_y = ((y_ceil - origin[1]) / cell).floor() as i32;
     let mut inserted_count = 0u32;
     let mut stamp = |complex: &mut HolonComplex,
                      world_p: [f32; 3],
@@ -2201,6 +2215,24 @@ fn unfold_planar_continuation(
             return Ok(());
         }
         let cell_key = local_cell(world_p, origin, cell, dims);
+        // Keep the horizontal floor/ceiling cell layers single-role: walls
+        // are stored from the next row up and their plane margin reaches the
+        // floor/ceiling seam, so floor tiles keep the floor material without
+        // ragged wall-material patches at the base.
+        let is_horizontal_role = role == ROLE_FLOOR_COVERED
+            || role == ROLE_FLOOR_OPEN
+            || role == ROLE_CORRIDOR_CEILING;
+        if !is_horizontal_role && cell_key[1] == floor_cell_y {
+            return Ok(());
+        }
+        if !is_horizontal_role
+            && cell_key[1] == ceil_cell_y
+            && (role == ROLE_CORRIDOR_WALL
+                || role == ROLE_PORTAL_FRAME
+                || role == ROLE_LAMP)
+        {
+            return Ok(());
+        }
         // Observed cells keep their observed region and extended planes merge
         // into it (up to the region cap); rays hit the observed leaf mesh first
         // and these coplanar planes backstop any mesh hole instead of void.
@@ -2447,10 +2479,13 @@ fn unfold_planar_continuation(
                                             && header_dist <= 0.20));
                                 let lamp_center =
                                     (door_half_u * 1.18 + 0.44).min((half_w - 0.30).max(0.8));
+                                // Q2-style glowing cross luminaire flanking the
+                                // portal: four short arms on a dark wall panel.
+                                let lx = uc_local.abs() - lamp_center;
+                                let ly = yc - (y_floor + 0.66);
                                 let lamp = mat_accent.is_some_and(|_| {
-                                    yc >= y_floor + 0.42
-                                        && yc <= y_floor + 0.86
-                                        && (uc_local.abs() - lamp_center).abs() < 0.18
+                                    (lx.abs() < 0.10 && ly.abs() < 0.25)
+                                        || (ly.abs() < 0.10 && lx.abs() < 0.25)
                                 });
                                 if lamp {
                                     (mat_accent.unwrap_or(mat_wall_dark), ROLE_LAMP)

@@ -13227,6 +13227,18 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
         self.observed_hidden = hidden;
     }
 
+    /// Set the observed-leaf visibility and publish the flag immediately so a
+    /// second render within the same frame (the transition reference pass)
+    /// sees it without another scene update.
+    pub fn set_observed_hidden_now(&mut self, queue: &wgpu::Queue, hidden: bool) {
+        self.observed_hidden = hidden;
+        queue.write_buffer(
+            &self.holons.params,
+            44,
+            &u32::from(hidden).to_le_bytes(),
+        );
+    }
+
 
     pub fn upload_holons(
         &mut self,

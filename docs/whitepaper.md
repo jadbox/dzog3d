@@ -658,8 +658,8 @@ code.
 **Continuous Contact-Matrix Continuation (2026-12-14).** `dzog-gen --unfold-scene`
 preserves the observed leaf (`evidence/mesh`) as the observed carrier at the
 first certified view and unfolds a **coplanar architectural continuation** of
-the same `HolonComplex` (`unfold_planar_continuation`, 0.2 m cells,
-100x60x100 support). The continuation frame is derived from the seed alone:
+the same `HolonComplex` (`unfold_planar_continuation`, 0.125 m cells,
+160x96x160 support). The continuation frame is derived from the seed alone:
 the certified start camera forward gives the progression axis; floor/ceiling
 atom modes give the vertical bounds; horizontal motor lengths give the repeat
 bay pitch; the seed's material palette gives floor, dark corridor, warm stone,
@@ -682,8 +682,18 @@ role-tagged Inferred regions; the observed evidence stays in the leaf mesh
 and on the observed provenance channel, never relabelled. The renderer's
 `gi.z` flag tells the direct Holon trace that a role-tagged pack is an
 architecture complex and skips leftover observed atom cells; `gi.w` hides the
-observed leaf once the walker moves further than 0.45 m from the first
-certified view (the shell is a capture projection, not a walkable corridor).
+observed leaf once the walker leaves the handoff interval. The handoff is a
+true dissolve, not a pop: while the camera moves 0.12-0.95 m from the first
+certified view, `dzog-play` renders the pure inferred Holon carrier into a
+second reference frame (`set_observed_hidden_now` + readback) and blends the
+observed-projected frame with it by distance, so the observed shell gives way
+continuously to the world. Floor and ceiling cell layers are kept single-role:
+walls start from the next vertical cell row, their plane margin still reaching
+the seam, so floor tiles never pick up wall-material patches; covered vs open
+floor exposure lives in the continuously trilinearly-blended Holon
+distinction, eliminating the stair-stepped bay seam. The portal lamps are
+cross-shaped cells (Q2 luminaire silhouette) with amber emission and a
+clustered light field.
 The observed-leaf periodic mesh copy (`DZOG_LEAF_COPY`) is experimental and
 off by default: its interior is TSDF shell blobs, rejected for walkthrough.
 Role-tagged exact planes bypass PCA FormSpec regularization (`build_forms`
@@ -694,9 +704,11 @@ square received-light lift to the Holon distinction itself. The seed sky is
 scaled to cool hazy zenith / warm pale horizon daylight. No game name or
 hand-authored template enters the law; a second video uses the same code
 path. Seed `SeedAppearanceBand`s remain uploaded at `holon_bands` (binding 63)
-and evaluated per pixel on inferred Holon hits. `MAX_HOLON_REGIONS` is raised
-to 65,536 (renderer and stream window gate) so the 0.2 m unfolded window
-(34,173 regions / 2,695 FormSpecs on the Q2 seed) fits with headroom.
+and evaluated per pixel on inferred Holon hits. `MAX_HOLON_REGIONS` and
+`MAX_HOLON_PLANES` are raised to 131,072 (renderer and stream window gate,
+512-step DDA) so the 0.125 m unfolded window (82,959 regions / 2,191
+FormSpecs on the Q2 seed) fits with headroom and portal/aperture edges step
+at half the previous cell size.
 
 **Infinity.** The GPU pack is a 48 m window ($192\times0.25$ m), not the world.
 A macro brick is $64\Delta = 16$ m; the resident window is the centre brick plus

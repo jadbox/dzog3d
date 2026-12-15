@@ -1141,7 +1141,7 @@ impl WindowState {
             });
         let stream_pack = scene.options.holon_pack.clone();
         if let Some(pack) = scene.options.holon_pack.as_ref()
-            && (pack.dims.iter().any(|dim| *dim as usize > 192) || pack.region_count > 65536)
+            && (pack.dims.iter().any(|dim| *dim as usize > 192) || pack.region_count > 131072)
         {
             eprintln!(
                 "window: pack {:?} / {} regions is support-only; render falls back to the scene",

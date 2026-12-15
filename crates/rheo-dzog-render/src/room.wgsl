@@ -3369,7 +3369,7 @@ fn trace_holon_complex(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
     var t = t_enter;
     var last = vec3<i32>(-1);
     let step = cell * 0.35;
-    for (var i = 0u; i < 256u; i = i + 1u) {
+    for (var i = 0u; i < 512u; i = i + 1u) {
         if (t >= t_exit) {
             break;
         }
@@ -3487,7 +3487,17 @@ fn trace_holon_complex(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
                     let grout = smoothstep(0.010, 0.034, edge);
                     let tid = floor(uv);
                     let tvar = 0.91 + 0.14 * hash21(tid);
-                    let base = role_luma_base(seed_rgb, select(0.36, 0.48, role == 9u));
+                    // Floor exposure comes from the continuously blended
+                    // Holon distinction (covered corridor darker, open
+                    // courtyard brighter), so the bay transition is smooth.
+                    let raw_floor = seed_rgb * 1.12;
+                    let floor_l = dot(raw_floor, vec3<f32>(0.2126, 0.7152, 0.0722));
+                    let base = clamp(
+                        mix(raw_floor, vec3<f32>(floor_l), 0.28)
+                            * vec3<f32>(1.0, 1.04, 1.12),
+                        vec3<f32>(0.16, 0.11, 0.05),
+                        vec3<f32>(0.85),
+                    );
                     var c = base * (1.0 + 0.20 * (mottle - 0.5) + 0.14 * (grain - 0.5)) * tvar;
                     c *= mix(0.42, 1.0, grout);
                     c = mix(c, c * vec3<f32>(1.06, 0.97, 0.84), 0.35);

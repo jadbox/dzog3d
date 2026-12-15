@@ -535,10 +535,10 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
     // beyond the observed envelope (`Inferred` provenance).
     let views = dzog_seed::evidence::parse_obsv(&obs_bytes)?;
     let mut options = rheo_dzog::unfoldment::UnfoldOptions::default();
-    options.dims = [100, 60, 100];
-    options.cell = 0.2;
+    options.dims = [160, 96, 160];
+    options.cell = 0.125;
     options.motor_min_scale = 0;
-    options.max_regions = 45_000;
+    options.max_regions = 120_000;
     options.progression_axis = views
         .first()
         .map(|view| [view.yaw.sin(), 0.0, view.yaw.cos()]);

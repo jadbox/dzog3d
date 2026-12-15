@@ -536,6 +536,19 @@ constant $O(1)$ GPU memory and zero recenter pop.
   dark<5. Rheo `inspect_media`: recenter popping not visible, tearing not
   visible, black voids/holes not visible, architectural consistency present;
   flags blocky/jagged geometry fragmentation around archway/floor edges.
+  **Follow-up (2026-12-14):** 0.125 m cells (160x96x160, 82,959 regions,
+  cross lamps, floor/ceiling cell layers isolated from walls, continuous Holon
+  distinction floor exposure) + true two-frame observed->inferred cross-fade
+  over 0.12-0.95 m. `boundary_xfade2.mp4` (0->6 m) has 0.0% black after the
+  first observed frame; Rheo still flags popping/flicker of wall textures and
+  light fixtures during the cross-fade, plus jagged edges. `deep_200m2.mp4`
+  (196->202 m, 1 slide, 74,796 inferred regions) has 0.0% black; Rheo reports
+  no recenter popping, no tearing, no black voids, consistent materials/
+  lighting and architecture; flags jagged blocky edges. Root cause of the
+  remaining geometry defects: Holon boundaries are still rendered as
+  cell-clipped planes on an axis-aligned voxel lattice, not continuous contact
+  primitives/CSG surfaces. Tests: rheo-dzog 358, rheo-dzog-render 227,
+  dzog-play 110.
 
 ### G4 — Generalization & Public Showcase Cut
 
