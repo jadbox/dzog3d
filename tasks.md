@@ -943,19 +943,56 @@ The current Q2 role-tagged exact carrier and Wolf3D masonry builder are
   review (3.5 s clip): geometry continuity present, no popping/tearing/
   artifacts, minor brick aliasing. Masonry identity/style closure still
   provisional under items 2–3.
+- [x] **Observed level motif, not one room repeated (2026-12-15).** The
+  source video observes a level, not one room; scan the whole source and
+  carry the ordered set of observed room material themes into the seed, then
+  repeat that whole level motif across the infinite lattice.
+  **Done (2026-12-15):** new `rheo-dzog::observed_level` scans the full
+  source video at 1 fps (`dzog-gen --observe-rooms` and the video→world
+  build path), filters screen-border/UI cards (`border_fraction > 0.25`),
+  clusters world frames in temporal order by wall-band material TV distance
+  (4-level RGB p-sets, radius 0.55), and emits `ObservedRoomSet` (4 observed
+  room themes / 16 materials for `sources/wolf3d.mp4`: blue brick, teal
+  panel, wood plank, gray stone; floor/ceiling support p-sets excluded from
+  the wall pick). Materials are reflectance-normalised with the enfolder law;
+  wall micro-form is measured from wall gradient anisotropy (`form=WOOD`
+  for the timber room) and carried through `ArchQuad`/`ArchTriangle.form` ->
+  `uv0.y` -> shader; fixed role-10 blue hue weighting removed. `SeedRoom`
+  records live in `ImplicateSeed.rooms` (SEED2 flags=room_count, backwards-
+  compatible with old seeds) and in bundle section `observed/rooms`.
+  `architecture_plan` cycles `room_theme_index = (i + j) mod N` across the
+  room lattice (seed-swap changes plan); each cell emits its own four inset
+  wall faces plus floor/ceiling/lamp from the room's observed material
+  p-sets, so every room reads as one coherent observed theme and the motif
+  repeats forever. New tests: `room_set_round_trips_and_is_validated`,
+  `observes_ordered_room_set_from_frames_and_round_trips`,
+  `vertical_plank_wall_observes_wood_form`,
+  `observed_room_set_repeats_as_the_whole_level_motif`; gate now **27/27**.
+  Full-video scan: 253 world frames -> 4 room themes (weights 0.269 / 0.119 /
+  0.190 / 0.415). Demo recorded to `out/1160_wolf3d_observed_level.mp4`
+  (12.0 s, 1280×720, 24 fps, AV1 Main yuv420p, AAC-LC stereo 44.1 kHz): walk
+  crosses the room motif blue → teal → wood → gray → blue → teal with 3
+  streaming slides (80,319 / 79,667 / 78,938 regions). Rheo still review:
+  blue brick, teal panel, wood plank, gray stone themes present and cycling
+  (not one room); minor wood-plank stretch and brick aliasing. Rheo 4 s
+  motion review: smooth continuous forward motion through gray → blue → teal,
+  no popping/tearing/flicker/holes/geometry artifacts.
 - [x] **Standing falsifier gates (§7 19–23).** Projection parity, GI support
   containment, seed-swap/motor-blind controls, closure agreement, `rg` gate
   for style thresholds/palette roles/synth ranges/magic roles, measured-scale
   precedence; observed never upgrades; streaming seam parity.
-  **Done (2026-12-15):** new `scripts/lawful_projection_gate.py` — **21/21
+  **Done (2026-12-15):** new `scripts/lawful_projection_gate.py` — **27/27
   checks pass** (no axis/sat threshold, closure phase from H_a/H_m/H_s p-sets,
   no palette-hue/luma/chroma role thresholds, explicit `Hit.arch_role`, no
   synth 4099..4108 ranges, no q2_arch_bounce/arch_sky_visibility/arch4.z/
-  masonry plumbing, hemisphere sky operator, form_scale plumbing, parity/
-  support/wedge/seed-control tests present). Rust tests cover projection
-  parity (corridor+masonry 0 mismatches), GI support containment, contact
-  wedges, palette-hue permutation invariance, seed aperture closure switch and
-  motor-blind plan change.
+  masonry plumbing, hemisphere sky operator, form_scale + observed-form
+  plumbing, observed/rooms in bundle/schema and seed, no fixed role-10 blue
+  tint, parity/support/wedge/seed-control/observed-level tests present).
+  Rust tests cover projection parity (corridor+masonry 0 mismatches), GI
+  support containment, contact wedges, palette-hue permutation invariance,
+  seed aperture closure switch, motor-blind plan change, observed room set
+  round-trip/order/motif repetition, room seed-swap control and observed wood
+  plank form.
 
 ---
 

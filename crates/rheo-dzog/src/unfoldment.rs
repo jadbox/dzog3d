@@ -1790,6 +1790,9 @@ pub struct ArchTriangle {
     /// Measured FormSpec micro-form scale (cycles/m); 0 keeps the authored
     /// fallback pitch per whitepaper §3.4.
     pub form_scale: f32,
+    /// Observed wall micro-form kind (MaterialForm::WOOD etc.); 0 falls back
+    /// to the running-bond masonry law.
+    pub form: u32,
 }
 
 /// Seed-derived metric frame for analytic contact AO/lighting on exact
@@ -1804,9 +1807,9 @@ pub struct ArchMetrics {
     pub v_stage: f32,
     pub pitch: f32,
     pub lamp_y_offset: f32,
-    /// Seed's architectural grammar selected the enclosed masonry-maze
-    /// projection (axis-aligned saturated palette) rather than the open-bay
-    /// corridor/courtyard projection.
+    /// Seed closure phase selected the enclosed room-level projection
+    /// (`H_a < H_m * H_s`) rather than the open-bay corridor/courtyard
+    /// projection.
     pub masonry: bool,
 }
 
@@ -1922,6 +1925,8 @@ pub struct ArchQuad {
     pub roughness: f32,
     pub metallic: f32,
     pub form_scale: f32,
+    /// Observed wall micro-form kind; 0 falls back to the masonry wall law.
+    pub form: u32,
 }
 
 /// Seed-derived metric frame shared by the Holon complex projection and the
@@ -1992,6 +1997,7 @@ fn triangulate_quads(quads: &[ArchQuad]) -> Vec<ArchTriangle> {
                     roughness: quad.roughness,
                     metallic: quad.metallic,
                     form_scale: quad.form_scale,
+                    form: quad.form,
                 });
             }
         }
@@ -1999,13 +2005,38 @@ fn triangulate_quads(quads: &[ArchQuad]) -> Vec<ArchTriangle> {
     out
 }
 
-/// Exact continuous orthogonal masonry-maze continuation derived from the
-/// seed's Holon frame and palette: enclosed brick rooms with doorways,
-/// gray stone floor/ceiling, ceiling luminaires and short connectors. This is
-/// the same contact-plane projection as the corridor/courtyard grammar,
-/// selected when the seed is axis-aligned masonry with a saturated palette
-/// (`seed_style`), never by a game name. It generates real 3-D Holon surfaces
-/// for the full renderer transport (AO, bounce, lights, shadows, GI).
+/// Exact continuous orthogonal room-level continuation derived from the
+/// seed's Holon frame and observed room set: enclosed rooms with doorways,
+/// ceiling luminaires and connectors. When the seed carries observed rooms the
+/// whole ordered room set (`SeedRoom`) repeats as the level motif across the
+/// cell lattice, each cell with its own wall/accent/floor/ceiling materials;
+/// otherwise the seed frame's single role palette is used. Purely a contact-
+/// plane projection of the seed, never selected by a game name.
+/// Observed level motif: cycle the seed's ordered room set across the level
+/// lattice. Walking along either grid axis visits the observed rooms in order
+/// and repeats the whole observed level (rather than one room forever).
+fn room_theme_index(seed: &ImplicateSeed, i: i32, j: i32) -> Option<usize> {
+    let n = seed.rooms.len();
+    if n == 0 {
+        return None;
+    }
+    let n = n as i64;
+    Some((i as i64).wrapping_add(j as i64).rem_euclid(n) as usize)
+}
+
+#[derive(Clone, Copy)]
+struct MasonryStyle {
+    wall_mat: u16,
+    accent_mat: u16,
+    floor_mat: u16,
+    ceil_mat: u16,
+    wall_rgb: [f32; 3],
+    accent_rgb: [f32; 3],
+    floor_rgb: [f32; 3],
+    ceil_rgb: [f32; 3],
+    wall_form: u32,
+}
+
 fn plan_masonry(
     seed: &ImplicateSeed,
     options: UnfoldOptions,
@@ -2030,19 +2061,36 @@ fn plan_masonry(
     // Roles come from the seed's spatial material p-sets: modal vertical
     // p-set -> wall; upward/downward p-set -> floor/ceiling; material heat
     // p-set -> luminaire (and reflectances); no palette-hue thresholds.
-    let fallback_mat = seed.atoms.first().map(|atom| atom.material).unwrap_or(0);
     let mat_albedo = |index: u16| {
         seed.materials
             .get(index as usize)
             .map(|m| m.albedo)
             .unwrap_or([0.42, 0.42, 0.42])
     };
+    // Fallback single-room style for seeds without an observed level motif
+    // (e.g. the Q2 corridor seed). A seed carrying `rooms` cycles the whole
+    // observed room set across the level lattice.
     let wall_mat = frame.mat_wall_dark;
     let wall_rgb = mat_albedo(wall_mat);
     let neutral_mat = frame.mat_floor;
     let neutral_rgb = mat_albedo(neutral_mat);
     let frame_mat = frame.mat_floor;
     let frame_rgb = neutral_rgb;
+    let fallback_style = MasonryStyle {
+        wall_mat,
+        accent_mat: frame_mat,
+        floor_mat: neutral_mat,
+        ceil_mat: neutral_mat,
+        wall_rgb,
+        accent_rgb: frame_rgb,
+        floor_rgb: neutral_rgb,
+        ceil_rgb: neutral_rgb,
+        wall_form: seed
+            .materials
+            .get(wall_mat as usize)
+            .map(|m| m.form)
+            .unwrap_or(0),
+    };
     let lamp_mat = frame.mat_accent;
     let lamp_rgb = {
         let c = mat_albedo(lamp_mat);
@@ -2052,6 +2100,27 @@ fn plan_masonry(
             0.90 + 0.10 * c[1] / mx,
             0.90 + 0.10 * c[2] / mx,
         ]
+    };
+    let room_style = |i: i32, j: i32| -> MasonryStyle {
+        let Some(index) = room_theme_index(seed, i, j) else {
+            return fallback_style;
+        };
+        let room = seed.rooms[index];
+        MasonryStyle {
+            wall_mat: room.wall,
+            accent_mat: room.accent,
+            floor_mat: room.floor,
+            ceil_mat: room.ceiling,
+            wall_rgb: mat_albedo(room.wall),
+            accent_rgb: mat_albedo(room.accent),
+            floor_rgb: mat_albedo(room.floor),
+            ceil_rgb: mat_albedo(room.ceiling),
+            wall_form: seed
+                .materials
+                .get(room.wall as usize)
+                .map(|m| m.form)
+                .unwrap_or(0),
+        }
     };
     let wp = |u: f32, v: f32, y: f32| -> [f32; 3] {
         [
@@ -2068,10 +2137,12 @@ fn plan_masonry(
     let mut push_quad = |mut c: [[f32; 3]; 4],
                          normal: [f32; 3],
                          role: u32,
+                         material: u16,
                          color: [f32; 3],
                          emission: f32,
                          roughness: f32,
-                         metallic: f32| {
+                         metallic: f32,
+                         form: u32| {
         let e1 = [c[1][0] - c[0][0], c[1][1] - c[0][1], c[1][2] - c[0][2]];
         let e2 = [c[2][0] - c[0][0], c[2][1] - c[0][1], c[2][2] - c[0][2]];
         let cross = [
@@ -2082,13 +2153,6 @@ fn plan_masonry(
         if cross[0] * normal[0] + cross[1] * normal[1] + cross[2] * normal[2] < 0.0 {
             c = [c[0], c[3], c[2], c[1]];
         }
-        let material = match role {
-            1 | 3 => neutral_mat,
-            8 => lamp_mat,
-            10 => wall_mat,
-            5 => frame_mat,
-            _ => fallback_mat,
-        };
         out.push(ArchQuad {
             corners: c,
             normal,
@@ -2099,6 +2163,7 @@ fn plan_masonry(
             roughness,
             metallic,
             form_scale: 0.0,
+            form,
         });
     };
     let hsh = |a: i32, b: i32, c: i32| -> f32 {
@@ -2125,9 +2190,11 @@ fn plan_masonry(
     let kv_hi = ((v_max - v_anchor) / cell_v + 0.5).ceil() as i32 + 4;
     let room_h = (y_ceil - y_floor).max(1.6);
     let door_top = y_floor + (room_h * 0.78).clamp(1.85, 2.15).min(room_h - 0.35);
-    // Floors and ceilings: enclosed rooms, gray neutral Holon stone, no sky.
+    // Floors, ceilings and ceiling luminaires take each cell's observed room
+    // theme; the room lattice repeats the whole observed room set.
     for i in ku_lo..=ku_hi {
         for j in kv_lo..=kv_hi {
+            let style = room_style(i, j);
             let (u0, u1) = (ub(i), ub(i + 1));
             let (v0, v1) = (vb(j), vb(j + 1));
             push_quad(
@@ -2139,10 +2206,12 @@ fn plan_masonry(
                 ],
                 n_up,
                 1,
-                neutral_rgb,
+                style.floor_mat,
+                style.floor_rgb,
                 0.0,
                 0.78,
                 0.0,
+                0,
             );
             push_quad(
                 [
@@ -2153,14 +2222,13 @@ fn plan_masonry(
                 ],
                 n_down,
                 3,
-                neutral_rgb,
+                style.ceil_mat,
+                style.ceil_rgb,
                 0.0,
                 0.85,
                 0.0,
+                0,
             );
-            // Green-tinted ceiling luminaire from the seed's dominant green
-            // material; the architecture light derivation turns it into a
-            // real physical point light (no screen overlay).
             let cu = 0.5 * (u0 + u1);
             let cv = 0.5 * (v0 + v1);
             let ly = y_ceil - 0.035;
@@ -2174,16 +2242,18 @@ fn plan_masonry(
                 ],
                 n_down,
                 8,
+                lamp_mat,
                 lamp_rgb,
                 2.0,
                 0.45,
                 0.0,
+                0,
             );
         }
     }
     // Helper to emit a wall segment with optional centered doorway + accent
     // frame, in the projection axis U (u constant) or V (v constant).
-    let mut emit_wall = |is_u: bool, fixed: f32, l0: f32, l1: f32, open: bool, seed_id: (i32, i32)| {
+    let mut emit_wall = |is_u: bool, fixed: f32, l0: f32, l1: f32, open: bool, style: MasonryStyle| {
         let normal = if is_u { n_u } else { n_v };
         let pt = |l: f32, y: f32| -> [f32; 3] {
             if is_u { wp(fixed, l, y) } else { wp(l, fixed, y) }
@@ -2216,7 +2286,6 @@ fn plan_masonry(
             }
         };
         let _ = frame_pt;
-        let _ = seed_id;
         if open && (l1 - l0) > 2.0 * door_half + 0.30 {
             let lc = 0.5 * (l0 + l1);
             let a = lc - door_half;
@@ -2226,28 +2295,34 @@ fn plan_masonry(
                 [pt(l0, y_floor), pt(a, y_floor), pt(a, y_ceil), pt(l0, y_ceil)],
                 normal,
                 10,
-                wall_rgb,
+                style.wall_mat,
+                style.wall_rgb,
                 0.0,
                 0.82,
                 0.0,
+                style.wall_form,
             );
             push_quad(
                 [pt(b, y_floor), pt(l1, y_floor), pt(l1, y_ceil), pt(b, y_ceil)],
                 normal,
                 10,
-                wall_rgb,
+                style.wall_mat,
+                style.wall_rgb,
                 0.0,
                 0.82,
                 0.0,
+                style.wall_form,
             );
             push_quad(
                 [pt(a, door_top), pt(b, door_top), pt(b, y_ceil), pt(a, y_ceil)],
                 normal,
                 10,
-                wall_rgb,
+                style.wall_mat,
+                style.wall_rgb,
                 0.0,
                 0.82,
                 0.0,
+                style.wall_form,
             );
             // Painted accent reveals (red seed material) stand proud 1.5 cm.
             let d = 0.018f32;
@@ -2261,10 +2336,12 @@ fn plan_masonry(
                     [qpt(x0, y_floor), qpt(x1, y_floor), qpt(x1, door_top), qpt(x0, door_top)],
                     normal,
                     5,
-                    frame_rgb,
+                    style.accent_mat,
+                    style.accent_rgb,
                     0.0,
                     0.55,
                     0.0,
+                    0,
                 );
             }
             push_quad(
@@ -2272,38 +2349,55 @@ fn plan_masonry(
                  qpt(b + 0.07, door_top + 0.07), qpt(a - 0.07, door_top + 0.07)],
                 normal,
                 5,
-                frame_rgb,
+                style.accent_mat,
+                style.accent_rgb,
                 0.0,
                 0.55,
                 0.0,
+                0,
             );
         } else {
             push_quad(
                 [pt(l0, y_floor), pt(l1, y_floor), pt(l1, y_ceil), pt(l0, y_ceil)],
                 normal,
                 10,
-                wall_rgb,
+                style.wall_mat,
+                style.wall_rgb,
                 0.0,
                 0.82,
                 0.0,
+                style.wall_form,
             );
         }
     };
-    // V walls: separated along v; central doorways keep the progression route
-    // open (rooms connect along the seed's forward axis).
-    for kv in kv_lo..=kv_hi + 1 {
-        let v = vb(kv);
-        for i in ku_lo..=ku_hi {
-            emit_wall(false, v, ub(i), ub(i + 1), true, (kv, i));
-        }
-    }
-    // U walls: side walls; occasional side passages from deterministic hash,
-    // otherwise solid brick.
-    for ku in ku_lo..=ku_hi + 1 {
-        let u = ub(ku);
+    // Every room cell emits its own four faces (inset by a hairline from the
+    // shared grid line), so each observed room keeps one coherent material
+    // theme on all walls as well as floor/ceiling/lamp. Doorways stay aligned
+    // on the cell boundaries.
+    let side_open = |ku: i32, j: i32| -> bool {
+        hsh(ku, j, 7) < 0.34 || (ku == 0 || ku == 1) && j == 0
+    };
+    let inset = 0.006f32;
+    for i in ku_lo..=ku_hi {
         for j in kv_lo..=kv_hi {
-            let side_open = hsh(ku, j, 7) < 0.34 || (ku == 0 || ku == 1) && j == 0;
-            emit_wall(true, u, vb(j), vb(j + 1), side_open, (ku, j));
+            let style = room_style(i, j);
+            let (u0, u1) = (ub(i), ub(i + 1));
+            let (v0, v1) = (vb(j), vb(j + 1));
+            // V walls at the back and front of the cell, each with the room's
+            // own doorway opening (central) around the progression route.
+            emit_wall(false, v0 + inset, u0, u1, true, style);
+            emit_wall(false, v1 - inset, u0, u1, true, style);
+            // U side walls: the opening is a boundary relation shared by both
+            // cells, while each side carries its own room theme.
+            emit_wall(true, u0 + inset, v0 + inset, v1 - inset, side_open(i, j), style);
+            emit_wall(
+                true,
+                u1 - inset,
+                v0 + inset,
+                v1 - inset,
+                side_open(i + 1, j),
+                style,
+            );
         }
     }
     let metrics = ArchMetrics {
@@ -2637,7 +2731,12 @@ fn plan_corridor(
             _ => seed_roughness.clamp(0.48, 0.68),
         };
         let metallic = if role == 7 || role == 6 { 0.65 } else { 0.0 };
-        out.push(ArchQuad { corners: c, normal, color, emission, role, material, roughness, metallic, form_scale: 0.0 });
+        let form = seed
+            .materials
+            .get(material as usize)
+            .map(|m| m.form)
+            .unwrap_or(0);
+        out.push(ArchQuad { corners: c, normal, color, emission, role, material, roughness, metallic, form_scale: 0.0, form });
     };
     // Stage the certified start camera 20% into the first corridor bay so the
     // portal/facade framing matches the observed start view instead of
@@ -4349,7 +4448,7 @@ fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::implicate::{SeedBounds, SeedHeat, SeedMaterial};
+    use crate::implicate::{SeedBounds, SeedHeat, SeedMaterial, SeedRoom};
 
     fn test_seed() -> ImplicateSeed {
         let bounds = SeedBounds::new([-1.0, -1.0, -1.0], [8.0, 4.0, 8.0]).unwrap();
@@ -4935,6 +5034,97 @@ mod tests {
             corridor.floor_y, frame_a.floor_y,
             "seed horizontal p-sets must shape the frame floor datum"
         );
+    }
+
+    #[test]
+    fn observed_room_set_repeats_as_the_whole_level_motif() {
+        let mut seed = masonry_test_seed();
+        let base = 0u16;
+        let mut walls = Vec::new();
+        for albedo in [
+            [0.03, 0.03, 0.85],
+            [0.82, 0.42, 0.03],
+            [0.42, 0.42, 0.42],
+        ] {
+            walls.push(
+                seed.push_material(SeedMaterial {
+                    albedo,
+                    roughness: 0.75,
+                    form: 0,
+                    weight: 0.25,
+                })
+                .unwrap(),
+            );
+        }
+        for wall in &walls {
+            seed.rooms.push(SeedRoom {
+                wall: *wall,
+                accent: base,
+                floor: base,
+                ceiling: base,
+                weight: 0.25,
+            });
+        }
+        // Walking the progression axis visits every observed room in order and
+        // repeats the whole level, not one room.
+        let forward: Vec<usize> = (0..7)
+            .map(|j| room_theme_index(&seed, 0, j).unwrap())
+            .collect();
+        assert_eq!(forward, vec![0, 1, 2, 0, 1, 2, 0]);
+        let side: Vec<usize> = (0..5)
+            .map(|i| room_theme_index(&seed, i, 0).unwrap())
+            .collect();
+        assert_eq!(side, vec![0, 1, 2, 0, 1]);
+
+        let mut options = UnfoldOptions::default();
+        options.dims = [32, 32, 32];
+        options.cell = 0.25;
+        options.origin = Some([-1.0, -1.0, -1.0]);
+        options.max_regions = 28_000;
+        options.max_breadth = 6;
+        let plan = architecture_plan(&seed, options, [-1.0; 3], [7.0; 3], 1);
+        let wall_materials: BTreeSet<u16> = plan
+            .quads
+            .iter()
+            .filter(|q| q.role == 10)
+            .map(|q| q.material)
+            .collect();
+        for wall in &walls {
+            assert!(
+                wall_materials.contains(wall),
+                "plan must render every observed room material"
+            );
+        }
+        let brick = unfold_brick(&seed, BrickKey::new(0, 0, 0), options).unwrap();
+        let complex_walls: BTreeSet<u16> = brick
+            .complex
+            .cells()
+            .filter_map(|cell| brick.complex.get(*cell))
+            .filter(|region| region.memory_slot == 10 || region.memory_slot == 0)
+            .map(|region| region.material as u16)
+            .collect();
+        assert!(
+            complex_walls.is_superset(&wall_materials),
+            "Holon support projection must carry all observed room themes"
+        );
+
+        // Seed-swap control: reordering the observed room set changes the plan.
+        let mut swapped = seed.clone();
+        swapped.rooms.reverse();
+        let swapped_plan = architecture_plan(&swapped, options, [-1.0; 3], [7.0; 3], 1);
+        let original_wall_order: Vec<u16> = plan
+            .quads
+            .iter()
+            .filter(|q| q.role == 10)
+            .map(|q| q.material)
+            .collect();
+        let swapped_wall_order: Vec<u16> = swapped_plan
+            .quads
+            .iter()
+            .filter(|q| q.role == 10)
+            .map(|q| q.material)
+            .collect();
+        assert_ne!(original_wall_order, swapped_wall_order);
     }
 
     #[test]

@@ -31,6 +31,26 @@ fn real_main() -> Result<(), String> {
     if args.first().map(String::as_str) == Some("seed") {
         return dzog_seed::cli::run(&args[1..]);
     }
+    if args.first().map(String::as_str) == Some("--observe-rooms") {
+        let video = args
+            .get(1)
+            .ok_or("usage: dzog-gen --observe-rooms <video.mp4> <out.bin>")?;
+        let out = args
+            .get(2)
+            .ok_or("usage: dzog-gen --observe-rooms <video.mp4> <out.bin>")?;
+        let work = std::env::temp_dir().join(format!("dzog_observe_{}", std::process::id()));
+        std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
+        let set = observe_video_room_set(Path::new(video), &work, 320)?;
+        std::fs::write(out, set.encode()?).map_err(|e| format!("{out}: {e}"))?;
+        println!(
+            "dzog-gen observe-rooms: {} room themes, {} materials -> {}",
+            set.rooms.len(),
+            set.materials.len(),
+            out
+        );
+        let _ = std::fs::remove_dir_all(&work);
+        return Ok(());
+    }
     if args.first().map(String::as_str) == Some("--unfold-scene") {
         let input = args
             .get(1)
@@ -495,6 +515,36 @@ fn real_main() -> Result<(), String> {
             stage.elapsed().as_secs_f64()
         );
     }
+    // Observe the whole source video's room set (not just the seed window)
+    // and pack it as `observed/rooms`; `--unfold-scene`/`dzog-play` carry it
+    // into the seed so the infinite level repeats the observed room motif.
+    {
+        let stage = std::time::Instant::now();
+        let scan_width = width.min(320).max(64);
+        let set = observe_video_room_set(&video, &work, scan_width)?;
+        let rooms_path = work.join("observed_rooms.bin");
+        std::fs::write(&rooms_path, set.encode()?)
+            .map_err(|e| format!("{}: {e}", rooms_path.display()))?;
+        run_logged(
+            "python3",
+            &[
+                repo.join("scripts/pack_section.py")
+                    .to_string_lossy()
+                    .into_owned(),
+                rooms_path.to_string_lossy().into_owned(),
+                "observed/rooms".into(),
+                out.to_string_lossy().into_owned(),
+                out.to_string_lossy().into_owned(),
+            ],
+            &repo,
+        )?;
+        eprintln!(
+            "dzog-gen: observed level motif {} rooms / {} materials ({:.1}s)",
+            set.rooms.len(),
+            set.materials.len(),
+            stage.elapsed().as_secs_f64()
+        );
+    }
     println!(
         "dzog-gen: wrote {} from {}",
         out.display(),
@@ -517,16 +567,37 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
         serde_json::from_slice(&scene_bytes).map_err(|e| format!("scene json: {e}"))?;
 
     // 1. Enfold ImplicateSeed (4 heat channels, repeat motors, materials, harmonic bands).
-    let seed = dzog_seed::enfold::enfold_bundle(
+    let mut seed = dzog_seed::enfold::enfold_bundle(
         &bundle_bytes,
         &dzog_seed::enfold::EnfoldOptions::default(),
     )?;
+    if let Ok(room_bytes) = rheo_bundle::read_section(&bundle_bytes, "observed/rooms") {
+        let set = rheo_dzog::observed_level::ObservedRoomSet::decode(&room_bytes)?;
+        let base = seed.materials.len() as u16;
+        if seed.materials.len() + set.materials.len() > rheo_dzog::MAX_SEED_MATERIALS {
+            return Err("observed rooms exceed the seed material bound".into());
+        }
+        for material in set.materials {
+            seed.push_material(material)?;
+        }
+        for mut room in set.rooms {
+            room.wall += base;
+            room.accent += base;
+            room.floor += base;
+            room.ceiling += base;
+            if seed.rooms.len() >= rheo_dzog::MAX_SEED_ROOMS {
+                return Err("observed rooms exceed the seed room bound".into());
+            }
+            seed.rooms.push(room);
+        }
+    }
     eprintln!(
-        "dzog-gen unfold: enfolded {} atoms, {} motors, {} materials, {} bands ({:.1}s)",
+        "dzog-gen unfold: enfolded {} atoms, {} motors, {} materials, {} bands, {} observed rooms ({:.1}s)",
         seed.atoms.len(),
         seed.motors.len(),
         seed.materials.len(),
         seed.appearance.len(),
+        seed.rooms.len(),
         t0.elapsed().as_secs_f64()
     );
 
@@ -1213,6 +1284,60 @@ fn build_material_tiles(
         return None;
     }
     Some((out, [0.20, 0.36]))
+}
+
+/// Observe the full source video's ordered room set at 1 fps. The section is
+/// written into every video->world bundle and consumed by `--unfold-scene` and
+/// `dzog-play` so the infinite continuation repeats the observed level motif.
+fn observe_video_room_set(
+    video: &Path,
+    work: &Path,
+    scan_width: usize,
+) -> Result<rheo_dzog::observed_level::ObservedRoomSet, String> {
+    let frames_dir = work.join("level_frames");
+    std::fs::create_dir_all(&frames_dir)
+        .map_err(|e| format!("{}: {e}", frames_dir.display()))?;
+    let have_frames = std::fs::read_dir(&frames_dir)
+        .map(|mut it| it.any(|e| e.is_ok()))
+        .unwrap_or(false);
+    if !have_frames {
+        let status = Command::new("ffmpeg")
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-i",
+                &video.to_string_lossy(),
+                "-vf",
+                &format!("fps=1,scale={scan_width}:-2"),
+                "-start_number",
+                "1",
+                &frames_dir.join("%04d.png").to_string_lossy(),
+            ])
+            .status()
+            .map_err(|e| format!("ffmpeg level scan: {e}"))?;
+        if !status.success() {
+            return Err(format!("ffmpeg level scan failed: {status}"));
+        }
+    }
+    let paths = list_frames(&frames_dir)?;
+    if paths.is_empty() {
+        return Err("level scan produced no frames".into());
+    }
+    let mut frames = Vec::with_capacity(paths.len());
+    for path in paths {
+        let image = image::open(&path)
+            .map_err(|e| format!("{}: {e}", path.display()))?
+            .to_rgb8();
+        let (width, height) = image.dimensions();
+        frames.push(rheo_dzog::observed_level::RoomFrame {
+            width: width as usize,
+            height: height as usize,
+            rgb: image.pixels().map(|p| [p[0], p[1], p[2]]).collect(),
+        });
+    }
+    rheo_dzog::observed_level::observe_room_set(&frames)
 }
 
 fn list_frames(dir: &Path) -> Result<Vec<PathBuf>, String> {

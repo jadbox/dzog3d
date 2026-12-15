@@ -8794,9 +8794,9 @@ fn architecture_triangles_to_observed(
                 // record so barycentric interpolation returns the material.
                 // Texture uv carries (roughness, metallic); the arch lightmap
                 // slot carries the measured FormSpec micro-form scale.
-                uv0: [t.form_scale, 0.0, t.roughness, t.metallic],
-                uv1: [t.form_scale, 0.0, t.roughness, t.metallic],
-                uv2: [t.form_scale, 0.0, t.roughness, t.metallic],
+                uv0: [t.form_scale, t.form as f32, t.roughness, t.metallic],
+                uv1: [t.form_scale, t.form as f32, t.roughness, t.metallic],
+                uv2: [t.form_scale, t.form as f32, t.roughness, t.metallic],
                 corner_normals: [[t.normal[0], t.normal[1], t.normal[2], 0.0]; 3],
             });
         }

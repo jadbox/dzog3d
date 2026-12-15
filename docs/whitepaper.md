@@ -987,8 +987,18 @@ Synth handle-range checks were replaced by an explicit decoded
 removed: closure phase is set by the seed distinction p-sets
 (`enclosed = H_a < H_m * H_s`), and material roles come from spatial material
 p-sets (modal vertical p-set, orientation purity, mean material heat, p-set
-weight). The static lawful-projection gate
-(`scripts/lawful_projection_gate.py`) passes 21/21. Remaining: measured
+weight). The observed level is carried as an ordered `SeedRoom` set: a full-
+source, 1 fps observation pass (`rheo-dzog::observed_level`) filters screen-
+border UI cards, clusters world frames by wall-band material total variation,
+and records each room's spatial material p-sets (wall, accent, floor,
+ceiling) in `ImplicateSeed.rooms` and bundle section `observed/rooms`. The
+inference closure repeats that whole observed room motif across the lattice
+(`room_theme_index = (i + j) mod N`), emits each cell's own inset wall faces
+plus floor/ceiling/lamp from its room theme, and carries the observed wall
+micro-form (`form`) via the carrier `uv0.y` into the shader (timber planks
+measured from wall gradient anisotropy vs running-bond block masonry); the
+fixed role-10 blue hue weighting is removed. The static lawful-projection
+gate (`scripts/lawful_projection_gate.py`) passes 27/27. Remaining: measured
 `FormSpec` micro-form scale fallback where the seed carries no measured form
 scale, and further Q2 fit refinement. Recorded baselines remain subject to
 §7 falsifiers 19–23.

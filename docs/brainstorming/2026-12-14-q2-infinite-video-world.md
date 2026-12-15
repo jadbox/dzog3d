@@ -456,5 +456,24 @@ explicit.
   motor-blind/closure-phase tests added; `scripts/lawful_projection_gate.py`
   passes 21/21. Q2 amended fit 1280x720 ssaa2 MAE **42.94**; Rheo confirms
   Wolf blue-brick corridors and Q2 corridor/courtyard coherent.
+- **Observed level motif (2026-12-15):** the world is no longer one room
+  repeated. `dzog-gen --observe-rooms` (and the video→world build path) scans
+  the full source at 1 fps into `observed/rooms`; world frames are clustered in
+  time by wall-band material TV distance after screen-border/UI filtering.
+  `sources/wolf3d.mp4` yields 4 observed room themes / 16 materials (blue
+  brick, teal panel, wood plank, gray stone; 253 valid world frames, weights
+  0.269/0.119/0.190/0.415). `SeedRoom` records live in `ImplicateSeed.rooms`
+  and `architecture_plan` cycles the whole set across the lattice
+  (`(i+j) mod N`), each cell emitting its own inset wall faces plus
+  floor/ceiling/lamp from its observed material p-sets; observed wall form
+  (`MaterialForm::WOOD` measured by gradient anisotropy) rides
+  `ArchTriangle.form` -> `uv0.y` -> shader, and the fixed blue hue weight is
+  removed. Tests cover room ordering, round-trip, seed-swap plan change, wood
+  form and Holon support parity; gate 27/27. Demo
+  `out/1160_wolf3d_observed_level.mp4`: 12 s, 1280x720, 24 fps AV1/AAC,
+  blue → teal → wood → gray → blue → teal with 3 streaming slides. Rheo:
+  multiple room themes cycling, wood planks recognised; 4 s motion review no
+  popping/tearing/flicker/holes/geometry artifacts (minor plank stretch and
+  brick aliasing).
 - **Remaining:** measured FormSpec micro-form scale fallback (seed carries no
   uniform micro-form scale), further Q2 fit refinement.

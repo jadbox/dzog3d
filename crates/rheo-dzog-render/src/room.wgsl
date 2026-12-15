@@ -3459,6 +3459,7 @@ fn q2_role_reflectance(
     n: vec3<f32>,
     ao: f32,
     form_scale: f32,
+    form_kind: f32,
 ) -> vec3<f32> {
     // Distance band-limit: fine material bands fade to their mean before the
     // pixel footprint aliases, preventing texture crawling at depth.
@@ -3603,31 +3604,42 @@ fn q2_role_reflectance(
         let bez = smoothstep(0.05, 0.22, abs(fract(p_hit.y * 3.4) - 0.5));
         radiance = lamp * (0.78 + 0.42 * bez);
     } else if (role == 10u) {
-        // Index-10 masonry brick wall from the seed palette: running-bond
-        // courses with recessed mortar, per-brick weather and cold stone cast.
-        // Measured FormSpec scale takes precedence; fallback pitch is the
-        // authored masonry datum (§3.4). One pitch law, no per-style branch.
-        let bw = clamp(select(0.52, 1.0 / max(form_scale, 1.0e-4), form_scale > 0.0), 0.08, 2.0);
-        let bh = bw * 0.4615;
-        let row_f = floor(p_hit.y / bh);
-        let odd = row_f - 2.0 * floor(row_f * 0.5);
-        let bu = wall_coord / bw + 0.5 * odd;
-        let bid = vec2<f32>(floor(bu), row_f);
-        let fx = fract(bu);
-        let fy = fract(p_hit.y / bh);
-        let ex = min(fx, 1.0 - fx);
-        let ey = min(fy, 1.0 - fy);
-        let mortar = smoothstep(0.0, 0.06, ex) * smoothstep(0.0, 0.085, ey);
-        let face = smoothstep(0.06, 0.16, ex) * smoothstep(0.085, 0.20, ey);
-        let bvar = 0.78 + 0.36 * hash21(bid);
-        // Blue masonry: weight the seed material toward its blue channel so
-        // the seed's teal chroma reads as blue brick, not cyan.
-        let base = role_luma_base(seed_rgb * vec3<f32>(0.88, 0.62, 1.35), 0.36);
-        var c = base * mix(0.88, bvar, detail_fade)
-            * mix(0.84, mix(0.42, 1.0, mortar), detail_fade)
-            * mix(0.94, 0.94 + 0.12 * face, detail_fade)
-            * (0.97 + 0.07 * (mottle - 0.5) + 0.04 * (grain - 0.5));
-        radiance = c;
+        // Observed room wall material. The wall micro-form comes from the
+        // observed material record: vertical timber planks (`form_kind` 1) or
+        // the running-bond masonry block law. No colour role branch.
+        let base = role_luma_base(seed_rgb, 0.36);
+        if (u32(form_kind + 0.5) == 1u) {
+            let pw = clamp(select(0.46, 1.0 / max(form_scale, 1.0e-4), form_scale > 0.0), 0.08, 1.4);
+            let pu = wall_coord / pw;
+            let pid = floor(pu);
+            let fu = fract(pu);
+            let seam = smoothstep(0.0, 0.055, min(fu, 1.0 - fu));
+            let grain = 0.5 + 0.5 * sin(p_hit.y * 17.0 + hash21(vec2<f32>(pid, 4.0)) * 6.0);
+            let tone = 0.74 + 0.24 * hash21(vec2<f32>(pid, 9.0));
+            var c = base * tone * (0.84 + 0.20 * grain)
+                * mix(0.52, 1.0, seam)
+                * (0.95 + 0.10 * (mottle - 0.5));
+            radiance = c;
+        } else {
+            let bw = clamp(select(0.52, 1.0 / max(form_scale, 1.0e-4), form_scale > 0.0), 0.08, 2.0);
+            let bh = bw * 0.4615;
+            let row_f = floor(p_hit.y / bh);
+            let odd = row_f - 2.0 * floor(row_f * 0.5);
+            let bu = wall_coord / bw + 0.5 * odd;
+            let bid = vec2<f32>(floor(bu), row_f);
+            let fx = fract(bu);
+            let fy = fract(p_hit.y / bh);
+            let ex = min(fx, 1.0 - fx);
+            let ey = min(fy, 1.0 - fy);
+            let mortar = smoothstep(0.0, 0.06, ex) * smoothstep(0.0, 0.085, ey);
+            let face = smoothstep(0.06, 0.16, ex) * smoothstep(0.085, 0.20, ey);
+            let bvar = 0.78 + 0.36 * hash21(bid);
+            var c = base * mix(0.88, bvar, detail_fade)
+                * mix(0.84, mix(0.42, 1.0, mortar), detail_fade)
+                * mix(0.94, 0.94 + 0.12 * face, detail_fade)
+                * (0.97 + 0.07 * (mottle - 0.5) + 0.04 * (grain - 0.5));
+            radiance = c;
+        }
     } else {
         // Corridor wall: dark ribbed industrial stone/metal panels
         // with horizontal panel courses, fine vertical flutes and
@@ -3804,7 +3816,7 @@ fn trace_holon_complex(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
                 let bump = vec3<f32>(gx, gy, gz);
 
                 let role = chosen.role;
-                let radiance = q2_role_reflectance(role, seed_rgb, p_hit, n, ao, 0.0);
+                let radiance = q2_role_reflectance(role, seed_rgb, p_hit, n, ao, 0.0, 0.0);
                 hit.valid = true;
                 hit.t = t_hit;
                 hit.p = p_hit;
@@ -5831,7 +5843,7 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
         if (is_arch) {
             let arch_role = hit.arch_role;
             let ao = q2_contact_ao(hit.p, normal, arch_role);
-            albedo = q2_role_reflectance(arch_role, hit.color, hit.p, normal, ao, hit.lm_uv.x);
+            albedo = q2_role_reflectance(arch_role, hit.color, hit.p, normal, ao, hit.lm_uv.x, hit.lm_uv.y);
         }
         // Video-derived radiance already carries its own floor/ceiling
         // exposure; the class factor is for unlit synthetic room albedo.

@@ -14,9 +14,13 @@ import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 UNFOLD = (ROOT / "crates/rheo-dzog/src/unfoldment.rs").read_text()
+IMPLICATE = (ROOT / "crates/rheo-dzog/src/implicate.rs").read_text()
+OBSERVED = (ROOT / "crates/rheo-dzog/src/observed_level.rs").read_text()
 WGSL = (ROOT / "crates/rheo-dzog-render/src/room.wgsl").read_text()
 ROOM = (ROOT / "crates/rheo-dzog-render/src/room.rs").read_text()
 PLAY = (ROOT / "crates/dzog-play/src/play.rs").read_text()
+GEN = (ROOT / "crates/dzog-play/src/bin/dzog_gen.rs").read_text()
+BUNDLE = (ROOT / "crates/rheo-bundle/src/lib.rs").read_text()
 
 checks = []
 def check(label, ok, detail=""):
@@ -57,16 +61,41 @@ check("shader: arch sky uses one hemisphere visibility operator", "hemisphere_vi
 # 23: measured form-scale plumbing + authored fallback.
 check("unfoldment/play: FormSpec form_scale propagated to carrier", "form_scale" in UNFOLD and "form_scale" in PLAY)
 check("shader: one pitch law from form_scale", "let form_scale = hit.lm_uv.x;" in WGSL or "form_scale" in WGSL)
+check(
+    "observed level: seed carries ordered room set; no one-room level",
+    all(
+        t in IMPLICATE
+        for t in ("pub struct SeedRoom", "pub rooms: Vec<SeedRoom>", "room.validate(self.materials.len())")
+    )
+    and all(
+        t in OBSERVED
+        for t in ("observe_room_set", "SeedRoom", "ROOM_SECTION_MAGIC", "WALL_PLANK_ANISOTROPY")
+    )
+    and "room_theme_index" in UNFOLD
+    and "observed/rooms" in GEN
+    and '"observed/rooms"' in BUNDLE,
+)
+check(
+    "shader: room wall hue is the observed material record, not a fixed tint",
+    "0.88, 0.62, 1.35" not in WGSL
+    and "Observed room wall material" in WGSL
+    and "Observed wall micro-form" in UNFOLD
+    and "MaterialForm::WOOD" in OBSERVED,
+)
 # 19: projection parity / support / wedge tests present.
-for test in (
-    "architecture_quads_project_into_holon_complex_without_drift",
-    "holon_support_projection_contains_closed_boundary_quads",
-    "holon_complex_carries_contact_wedges_for_ao",
-    "architecture_frame_tracks_seed_motor_and_material_invariants",
-    "seed_p_set_roles_ignore_palette_hue_permutations",
-    "seed_aperture_heat_switches_closure_phase_and_motor_control_changes_plan",
+for test, source in (
+    ("architecture_quads_project_into_holon_complex_without_drift", UNFOLD),
+    ("holon_support_projection_contains_closed_boundary_quads", UNFOLD),
+    ("holon_complex_carries_contact_wedges_for_ao", UNFOLD),
+    ("architecture_frame_tracks_seed_motor_and_material_invariants", UNFOLD),
+    ("seed_p_set_roles_ignore_palette_hue_permutations", UNFOLD),
+    ("seed_aperture_heat_switches_closure_phase_and_motor_control_changes_plan", UNFOLD),
+    ("observed_room_set_repeats_as_the_whole_level_motif", UNFOLD),
+    ("room_set_round_trips_and_is_validated", IMPLICATE),
+    ("vertical_plank_wall_observes_wood_form", OBSERVED),
+    ("observes_ordered_room_set_from_frames_and_round_trips", OBSERVED),
 ):
-    check(f"unfoldment test present: {test}", test in UNFOLD)
+    check(f"test present: {test}", test in source)
 
 failed = [label for label, ok, _ in checks if not ok]
 print(f"\n{len(checks) - len(failed)}/{len(checks)} checks passed")

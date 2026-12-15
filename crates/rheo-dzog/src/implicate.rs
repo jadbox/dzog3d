@@ -27,6 +27,7 @@ pub const MAX_SEED_ATOMS: usize = 131_072;
 pub const MAX_SEED_MOTORS: usize = 4_096;
 pub const MAX_SEED_MATERIALS: usize = 256;
 pub const MAX_SEED_APPEARANCE: usize = 4_096;
+pub const MAX_SEED_ROOMS: usize = 256;
 /// The unfoldment supports up to eight scales (ℓ = 0 is the support cell).
 pub const MAX_SEED_LEVELS: u8 = 8;
 
@@ -378,6 +379,40 @@ pub struct SeedStats {
     pub plane_rms_median: f32,
 }
 
+/// One observed room archetype in the seed's level motif: the spatial
+/// material p-sets measured for wall, accent (door/trim), floor and ceiling.
+/// Indices refer to `ImplicateSeed::materials`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SeedRoom {
+    pub wall: u16,
+    pub accent: u16,
+    pub floor: u16,
+    pub ceiling: u16,
+    /// Fraction of the observed level sample carrying this room theme.
+    pub weight: f32,
+}
+
+impl SeedRoom {
+    pub fn validate(&self, materials: usize) -> Result<(), String> {
+        for (name, index) in [
+            ("wall", self.wall),
+            ("accent", self.accent),
+            ("floor", self.floor),
+            ("ceiling", self.ceiling),
+        ] {
+            if index as usize >= materials {
+                return Err(format!(
+                    "seed room {name} material {index} is outside 0..{materials}"
+                ));
+            }
+        }
+        if !self.weight.is_finite() || self.weight < 0.0 {
+            return Err("seed room weight is negative or not finite".into());
+        }
+        Ok(())
+    }
+}
+
 /// The enfolded invariants of one observed world.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ImplicateSeed {
@@ -391,6 +426,11 @@ pub struct ImplicateSeed {
     pub motors: Vec<SeedMotor>,
     pub materials: Vec<SeedMaterial>,
     pub appearance: Vec<SeedAppearanceBand>,
+    /// Ordered observed room set of the source level. Empty for seeds that did
+    /// not observe a level motif (e.g. the Q2 corridor seed); when present, the
+    /// inference closure repeats this whole level motif rather than one room.
+    #[serde(default)]
+    pub rooms: Vec<SeedRoom>,
 }
 
 impl ImplicateSeed {
@@ -417,6 +457,7 @@ impl ImplicateSeed {
             motors: Vec::new(),
             materials: Vec::new(),
             appearance: Vec::new(),
+            rooms: Vec::new(),
         })
     }
 
@@ -554,6 +595,7 @@ impl ImplicateSeed {
             || self.motors.len() > MAX_SEED_MOTORS
             || self.materials.len() > MAX_SEED_MATERIALS
             || self.appearance.len() > MAX_SEED_APPEARANCE
+            || self.rooms.len() > MAX_SEED_ROOMS
         {
             return Err("seed exceeds one of its record bounds".into());
         }
@@ -589,6 +631,9 @@ impl ImplicateSeed {
         for band in &self.appearance {
             band.validate(self.materials.len())?;
         }
+        for room in &self.rooms {
+            room.validate(self.materials.len())?;
+        }
         Ok(())
     }
 
@@ -601,22 +646,25 @@ impl ImplicateSeed {
             self.materials.iter().map(material_record).collect();
         let appearance_records: Vec<AppearanceRecord> =
             self.appearance.iter().map(appearance_record).collect();
+        let room_records: Vec<RoomRecord> = self.rooms.iter().map(room_record).collect();
         let atom_bytes: &[u8] = bytemuck::cast_slice(&atom_records);
         let motor_bytes: &[u8] = bytemuck::cast_slice(&motor_records);
         let material_bytes: &[u8] = bytemuck::cast_slice(&material_records);
         let appearance_bytes: &[u8] = bytemuck::cast_slice(&appearance_records);
+        let room_bytes: &[u8] = bytemuck::cast_slice(&room_records);
         let mut out = Vec::with_capacity(
             SEED_HEADER_BYTES
                 + atom_bytes.len()
                 + motor_bytes.len()
                 + material_bytes.len()
-                + appearance_bytes.len(),
+                + appearance_bytes.len()
+                + room_bytes.len(),
         );
         let mut header = SeedHeader {
             magic: SEED_MAGIC,
             version: SEED_VERSION,
             header_bytes: SEED_HEADER_BYTES as u16,
-            flags: 0,
+            flags: self.rooms.len() as u32,
             atom_count: self.atoms.len() as u32,
             motor_count: self.motors.len() as u32,
             material_count: self.materials.len() as u32,
@@ -634,6 +682,7 @@ impl ImplicateSeed {
         out.extend_from_slice(motor_bytes);
         out.extend_from_slice(material_bytes);
         out.extend_from_slice(appearance_bytes);
+        out.extend_from_slice(room_bytes);
         let digest = payload_digest(&out[SEED_HEADER_BYTES..]);
         header.payload_digest = digest;
         out[..SEED_HEADER_BYTES].copy_from_slice(bytemuck::bytes_of(&header));
@@ -665,10 +714,12 @@ impl ImplicateSeed {
         let motors = header.motor_count as usize;
         let materials = header.material_count as usize;
         let appearance = header.appearance_count as usize;
+        let rooms = header.flags as usize;
         if atoms > MAX_SEED_ATOMS
             || motors > MAX_SEED_MOTORS
             || materials > MAX_SEED_MATERIALS
             || appearance > MAX_SEED_APPEARANCE
+            || rooms > MAX_SEED_ROOMS
         {
             return Err("seed section exceeds one of its record bounds".into());
         }
@@ -676,7 +727,8 @@ impl ImplicateSeed {
             + atoms * std::mem::size_of::<AtomRecord>()
             + motors * std::mem::size_of::<MotorRecord>()
             + materials * std::mem::size_of::<MaterialRecord>()
-            + appearance * std::mem::size_of::<AppearanceRecord>();
+            + appearance * std::mem::size_of::<AppearanceRecord>()
+            + rooms * std::mem::size_of::<RoomRecord>();
         if bytes.len() != expected {
             return Err(format!(
                 "seed payload is {} bytes, expected {expected}",
@@ -697,6 +749,8 @@ impl ImplicateSeed {
         offset += materials * std::mem::size_of::<MaterialRecord>();
         let appearance_slice =
             &bytes[offset..offset + appearance * std::mem::size_of::<AppearanceRecord>()];
+        offset += appearance * std::mem::size_of::<AppearanceRecord>();
+        let room_slice = &bytes[offset..offset + rooms * std::mem::size_of::<RoomRecord>()];
         let bounds = SeedBounds::new(header.bounds_min, header.bounds_max)?;
         let mut seed = Self::new(
             header.support_cell,
@@ -719,6 +773,10 @@ impl ImplicateSeed {
         seed.appearance = bytemuck::cast_slice::<u8, AppearanceRecord>(appearance_slice)
             .iter()
             .map(appearance_from)
+            .collect();
+        seed.rooms = bytemuck::cast_slice::<u8, RoomRecord>(room_slice)
+            .iter()
+            .map(room_from)
             .collect();
         seed.validate()?;
         Ok(seed)
@@ -901,6 +959,36 @@ fn material_from(record: &MaterialRecord) -> SeedMaterial {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct RoomRecord {
+    wall: u16,
+    accent: u16,
+    floor: u16,
+    ceiling: u16,
+    weight: f32,
+}
+
+fn room_record(room: &SeedRoom) -> RoomRecord {
+    RoomRecord {
+        wall: room.wall,
+        accent: room.accent,
+        floor: room.floor,
+        ceiling: room.ceiling,
+        weight: room.weight,
+    }
+}
+
+fn room_from(record: &RoomRecord) -> SeedRoom {
+    SeedRoom {
+        wall: record.wall,
+        accent: record.accent,
+        floor: record.floor,
+        ceiling: record.ceiling,
+        weight: record.weight,
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
 struct AppearanceRecord {
     material: u16,
     pad: u16,
@@ -984,6 +1072,13 @@ mod tests {
             coefficient: [0.02, 0.01, 0.005],
         })
         .unwrap();
+        seed.rooms.push(SeedRoom {
+            wall: wood,
+            accent: stone,
+            floor: stone,
+            ceiling: wood,
+            weight: 0.75,
+        });
         seed
     }
 
@@ -994,6 +1089,20 @@ mod tests {
         let decoded = ImplicateSeed::decode(&bytes).unwrap();
         assert_eq!(seed, decoded);
         assert_eq!(seed.stats(), decoded.stats());
+    }
+
+    #[test]
+    fn room_set_round_trips_and_is_validated() {
+        let seed = sample_seed();
+        let bytes = seed.encode().unwrap();
+        let decoded = ImplicateSeed::decode(&bytes).unwrap();
+        assert_eq!(decoded.rooms.len(), 1);
+        assert_eq!(decoded.rooms, seed.rooms);
+        assert_eq!(decoded, seed);
+        let mut bad = seed.clone();
+        bad.rooms[0].wall = 999;
+        assert!(bad.validate().is_err());
+        assert!(bad.encode().is_err());
     }
 
     #[test]
