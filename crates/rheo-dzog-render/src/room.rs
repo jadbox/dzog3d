@@ -4791,6 +4791,8 @@ pub struct RoomRenderer {
     field_texture_enabled: bool,
     /// The wall-material albedo splits, in the deconvolved albedo space.
     field_thresholds: [f32; 2],
+    /// Seed appearance bands as vec4 sides: metadata + 3 vec4 per band.
+    holon_bands: wgpu::Buffer,
     textures_active: usize,
     textures_evicted: usize,
     textures_uploaded: usize,
@@ -5658,6 +5660,7 @@ impl RoomRenderer {
                         min_binding_size: None,
                     },
                 ),
+                entry(63, storage(true)),
             ],
         });
         let extra_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -8062,6 +8065,12 @@ impl RoomRenderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let holon_bands = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog holon appearance bands"),
+            size: 16384,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("dzog room bind"),
             layout: &layout,
@@ -8097,6 +8106,10 @@ impl RoomRenderer {
                 wgpu::BindGroupEntry {
                     binding: 54,
                     resource: holons.params.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 63,
+                    resource: holon_bands.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 55,
@@ -9129,6 +9142,7 @@ impl RoomRenderer {
             material_tile_base: Vec::new(),
             field_texture_enabled: false,
             field_thresholds: [0.08, 0.16],
+            holon_bands,
             textures_active: 0,
             textures_evicted: 0,
             textures_uploaded: 0,
@@ -10102,6 +10116,33 @@ impl RoomRenderer {
         }
         self.field_texture_enabled = true;
         self.field_thresholds = thresholds;
+    }
+
+    /// Upload the seed's continuous appearance bands for per-pixel evaluation
+    /// on inferred Holon surfaces. Layout: `[count,0,0,0]` then per band
+    /// `[frequency.xyz, material]`, `[phase.xyz, 0]`, `[coefficient.xyz, 0]`.
+    pub fn set_holon_bands(
+        &mut self,
+        queue: &wgpu::Queue,
+        bands: &[rheo_dzog::implicate::SeedAppearanceBand],
+    ) {
+        const MAX_BANDS: usize = 340;
+        let mut data = vec![0.0f32; (1 + MAX_BANDS * 3) * 4];
+        let count = bands.len().min(MAX_BANDS);
+        data[0] = count as f32;
+        for (index, band) in bands.iter().take(count).enumerate() {
+            let base = (1 + index * 3) * 4;
+            data[base..base + 4].copy_from_slice(&[
+                band.frequency[0],
+                band.frequency[1],
+                band.frequency[2],
+                band.material as f32,
+            ]);
+            data[base + 4..base + 8].copy_from_slice(&[band.phase[0], band.phase[1], band.phase[2], 0.0]);
+            data[base + 8..base + 12]
+                .copy_from_slice(&[band.coefficient[0], band.coefficient[1], band.coefficient[2], 0.0]);
+        }
+        queue.write_buffer(&self.holon_bands, 0, bytemuck::cast_slice(&data));
     }
 
     /// Consume the one active set prepared by `FieldScene`; the renderer does

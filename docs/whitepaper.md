@@ -686,7 +686,10 @@ projections in calibrated frames (5-tile field texture: floor, dark wall,
 ceiling, mid wall, light wall) through the same observed-texture binding, so
 material grain comes from the footage rather than only procedural noise. No
 game name or hand-authored template enters the law; a second video uses the
-same code path.
+same code path. Seed `SeedAppearanceBand`s are uploaded as one storage table
+(`holon_bands`, binding 63) and evaluated per pixel on inferred Holon hits as
+the sub-cell harmonic deviation around the cell-centre value, so material
+colour follows the seed's continuous harmonic field rather than 0.25 m steps.
 
 **Infinity.** The GPU pack is a 48 m window ($192\times0.25$ m), not the world.
 A macro brick is $64\Delta = 16$ m; the resident window is the centre brick plus

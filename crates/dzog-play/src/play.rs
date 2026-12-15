@@ -9495,6 +9495,15 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             eprintln!("density carrier: in-renderer march active");
         }
     }
+    // Seed harmonic appearance bands: per-pixel evaluation on inferred Holon
+    // surfaces through the same seed that drove unfoldment.
+    if let Ok(bytes) = std::fs::read(&options.bundle) {
+        if let Ok(section) = read_section(&bytes, "implicate") {
+            if let Ok(seed) = ImplicateSeed::decode(&section) {
+                renderer.set_holon_bands(&queue, &seed.appearance);
+            }
+        }
+    }
     // The observed material atlas, carried onto the generated surfaces.
     if let Some((texture, thresholds)) = load_field_texture(&options.bundle) {
         renderer.set_field_texture(&queue, &texture, thresholds);

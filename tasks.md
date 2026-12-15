@@ -338,7 +338,12 @@ depth-covering mesh. Full design: `docs/brainstorming/2026-12-14-calibrated-cont
      [109,73,41], open courtyard bay [116,78,38], Rhone single-frame review
      confirms ribbed walls, tiled floor, warm lamp glow, and source-derived
      stone grain, while still flagging blocky/jagged geometry and flat blue
-     doorway sky. Next: observed-to-inferred seam polish, then G4 showcase MP4.
+     doorway sky. Per-pixel `SeedAppearanceBand` evaluation landed: play
+     decodes the seed and uploads bands into binding 63 (`holon_bands`);
+     `trace_holon_complex` evaluates the sub-cell harmonic deviation at `p_hit`
+     versus the cell centre, so inferred colour follows the seed's continuous
+     harmonic field. `q2_final6b` start MAE 1.87 world. Next: observed-to-inferred
+     seam polish, then G3 >200 m video + G4 showcase MP4.
 
 **Recorded loser (2026-12-14):** scalar depth calibration + consensus
 projective contact field + rectangle `FormSpec` tiling still yields

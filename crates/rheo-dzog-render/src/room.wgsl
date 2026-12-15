@@ -471,6 +471,7 @@ struct HolonPlaneGpu {
 @group(0) @binding(52) var<storage, read> holon_planes: array<HolonPlaneGpu>;
 @group(0) @binding(53) var<storage, read> holon_index: array<u32>;
 @group(0) @binding(54) var<uniform> holon_params: HolonParams;
+@group(0) @binding(63) var<storage, read> holon_bands: array<vec4<f32>>;
 @group(0) @binding(38) var observed_lightmaps: texture_2d_array<f32>;
 @group(0) @binding(39) var caustic_chart: texture_2d_array<f32>;
 
@@ -3250,6 +3251,7 @@ struct HolonPlaneHit {
     p: vec3<f32>,
     n: vec3<f32>,
     distinction: vec4<f32>,
+    material: u32,
 };
 
 /// Test every stored plane of one HolonComplex cell against a ray. Returns
@@ -3269,6 +3271,7 @@ fn holon_region_hit(
         vec3<f32>(0.0),
         vec3<f32>(0.0, 1.0, 0.0),
         vec4<f32>(0.8, 0.8, 0.0, 1.0),
+        0u,
     );
     let dims = holon_params.dims_counts.xyz;
     let dims_i = vec3<i32>(i32(dims.x), i32(dims.y), i32(dims.z));
@@ -3315,6 +3318,7 @@ fn holon_region_hit(
         out.p = p_plane;
         out.n = n;
         out.distinction = header.distinction;
+        out.material = header.counts.y;
     }
     return out;
 }
@@ -3400,6 +3404,29 @@ fn trace_holon_complex(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
                 // natural stone/industrial gamut.
                 let luma = dot(app.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
                 var seed_rgb = mix(vec3<f32>(luma), app.rgb, 0.78);
+                // Per-pixel seed appearance bands: recover the sub-cell
+                // harmonic deviation around the cell-centre value already
+                // stored in the Holon distinction.
+                let band_count = min(u32(holon_bands[0].x), 340u);
+                if (band_count > 0u) {
+                    let cell_center = base
+                        + (vec3<f32>(floor((p_hit - base) / cell)) + vec3<f32>(0.5)) * cell;
+                    var delta_p = vec3<f32>(0.0);
+                    var delta_c = vec3<f32>(0.0);
+                    for (var bi = 0u; bi < band_count; bi = bi + 1u) {
+                        let b0 = holon_bands[1u + bi * 3u];
+                        if (u32(b0.w + 0.5) != chosen.material) {
+                            continue;
+                        }
+                        let b1 = holon_bands[2u + bi * 3u];
+                        let b2 = holon_bands[3u + bi * 3u];
+                        let tp = 6.2831853 * dot(b0.xyz, p_hit);
+                        let tc = 6.2831853 * dot(b0.xyz, cell_center);
+                        delta_p += b2.xyz * cos(tp + b1.xyz);
+                        delta_c += b2.xyz * cos(tc + b1.xyz);
+                    }
+                    seed_rgb = clamp(seed_rgb + 0.70 * (delta_p - delta_c), vec3<f32>(0.02), vec3<f32>(1.0));
+                }
                 let seed_rough = clamp(app.w, 0.30, 0.96);
 
                 // 4-octave world-space 3D stone/concrete fBm + bump gradient.
