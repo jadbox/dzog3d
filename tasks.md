@@ -977,7 +977,7 @@ The current Q2 role-tagged exact carrier and Wolf3D masonry builder are
   (not one room); minor wood-plank stretch and brick aliasing. Rheo 4 s
   motion review: smooth continuous forward motion through gray → blue → teal,
   no popping/tearing/flicker/holes/geometry artifacts.
-- [x] **Video-adaptive level closure (research 2026-12-15).** Diagnosis: the
+- [ ] **Video-adaptive level closure (research 2026-12-15) — PROVISIONAL / NON-CONFORMANT (audit 2026-12-15).** Diagnosis: the
   current infinite world is still grammar-first. `SeedFrame` reduces the seed
   to one frame; `plan_masonry` stamps a fixed grid (clamped `cell_u`/`cell_v`,
   `room_h`, one doorway per V wall, hash side openings, one centred lamp) and
@@ -1222,6 +1222,19 @@ The current Q2 role-tagged exact carrier and Wolf3D masonry builder are
   measured brick-face alias score below target. Tests: `rheo-dzog` 372,
   `dzog-play` 110, `rheo-dzog-render` 227, `rheo-bundle` 10; gate 30/30.
   Demo `out/1173_wolf3d_masked_trim.mp4`, Q2 adaptive diff 0.67.
+- [ ] **Holon-foundation conformance audit (2026-12-15).** Audit verdict:
+  current Wolf/Q2 demo is a **provisional hybrid, not a pure Holon system**.
+  It preserves projection parity/support tests, GI brick support, deterministic
+  streaming, hemisphere sky and no game-name branch, but room geometry is
+  still `plan_masonry`/`plan_corridor` hand-authored parametric grids (fixed
+  cells/doors/alcoves/trim/panel hashes), the `HolonComplex` is stamped from
+  that grammar (order reversed), `SeedRoom`/`SeedFeature`/`observed_level` are
+  2D image heuristics rather than 3D contact-matrix/PGA-motor/FormSpec/p-set
+  records, Wolf evidence is HUD-broken/weak-depth, analytic AO/haze/role
+  shading lacks field-solve gates, carrier provenance is implicit, and the
+  static gate cannot detect grammar drift. Details/remediation:
+  `docs/brainstorming/2026-12-15-holon-foundation-audit.md`.
+  **This item blocks calling the demo conformant.**
 - [x] **Standing falsifier gates (§7 19–23).** Projection parity, GI support
   containment, seed-swap/motor-blind controls, closure agreement, `rg` gate
   for style thresholds/palette roles/synth ranges/magic roles, measured-scale
