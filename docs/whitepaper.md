@@ -2221,6 +2221,26 @@ zero-contribution frame clean with **921600** field-provenance pixels and
 **108784** stale pixels. The record is current-generation; parent chains and
 residual decay on return are the next refinement.
 
+**Observer-attached substructures.** The HUD and the held viewmodel are
+not world geometry and not mere cutout masks. They are observer-attached
+Holomovement substructures carried by the same p-set/contact/material/page/
+projection machinery as the world: viewport-attached UI regions and
+camera-local held-item regions, each with its own observed/inferred invariants,
+local motor/animation and alpha/coverage distinction, linked to the observer
+frame by an explicit attachment relation (screen projection or camera-local
+motor composed with the camera motor). One frame, one clock, one provenance
+channel; they are composed by support transform and inferred occlusion order,
+never by a renderer branch on UI/weapon type. Layer assignment (world-static,
+HUD, viewmodel, dynamic-world, unknown) comes from a temporally linked
+multi-cue observer model—motion hypotheses (including viewport identity and
+camera-local motion), occlusion ordering, screen-space structure/alpha and
+calibrated depth evidence—not from a single homography residual plus
+temporal variance. The latter is a useful candidate generator only: it fails
+under parallax, dominant moving content, animated/transparent HUD, viewmodel
+sway/bob, and static cameras. Labels and confidence are preserved; ambiguity
+is emitted as `unknown`, and observer-attached pixels never enter the world
+seed geometry or pages.
+
 **Falsifiers.** Each principle carries a gate. (1) The support renders
 bit-exactly when derived from the complex vs the authored support (**0** of
 921,600 pixels differ, 0 aperture cells; temporal history isolated per pass); a

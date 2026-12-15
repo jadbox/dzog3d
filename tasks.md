@@ -223,6 +223,59 @@ whole scene's biome/order, not a single-frame palette heuristic.
   events, and long-range temporal/structural recurrences. No single-frame
   palette/room heuristic may feed the world seed. Gate: channel ablations
   change the biome seed; frame-shuffle control breaks the seed.
+- [ ] **C2b — Observer-attached Holomovement substructures: HUD and held viewmodel (P2).**
+  Represent HUD and first-person viewmodel with the same Holon components as
+  the world, but as separate observer-attached supports, never baked into the
+  world seed:
+  - **Representation.** `ObserverViewport` (screen-space/projective 2D support)
+    and `ObserverHeld` (camera-local 3D/2.5D support with its own local
+    animation motor) carry p-sets/plane families, contact matrix, materials,
+    harmonic appearance bands, alpha/coverage distinction, observed pages and
+    provenance through the same `SeedBiome`/`HolonComplex`/`ArchQuad`/
+    `FormSpec` carrier. They attach via an explicit relation: viewport
+    identity/projective transform, or camera-local motor composed with the
+    observer camera motor. One clock, one frame, one support authority, one
+    provenance channel; the renderer composes via explicit support transform,
+    alpha and inferred occlusion order—no `if HUD`/`if weapon` branch.
+  - **HUD substructure.** Own seed of widget/part p-sets, screen contacts and
+    layout, glyph/icon/bar appearance, alpha, and UI animation/transition
+    motors over time; fixed, animated, fading, flashing, counter and
+    world-marker behaviour are all temporal modes of its own holomovement, not
+    "low variance" exceptions. Observed stays observed; inferred animations
+    labelled inferred.
+  - **Held-item substructure.** Own seed of local geometry/material/lighting/
+    appearance, camera-relative bob/sway/recoil/reload/idle motor, and
+    occlusion relation to the world. Can be generated/replicated through the
+    same FormSpec/material/moment path as world content, in the held frame.
+  - **Layered observer segmentation replaces hard masks.** Replace direct
+    luma-stability-band/near-depth decisions with: bidirectional optical flow
+    and feature tracks; a hypothesis bank (viewport identity/affine,
+    camera-relative viewmodel motor, world homography/affine/epipolar/depth-
+    aware); robust MLESAC/multi-model (J-Linkage/T-Linkage) + temporal linking
+    + occlusion ordering; screen-space persistence/shape/text/alpha as weak
+    evidence; measured-depth foreground only where depth uncertainty is low;
+    matte/alpha refinement only in the uncertain boundary band. Emit a
+    posterior/confidence per pixel/region over `world-static`, `HUD`,
+    `viewmodel`, `dynamic-world`, `unknown`; preserve ambiguity on
+    static-camera/static-world clips. "RANSAC ego-motion compensation
+    (homography/flow residual) + temporal variance" is only one candidate
+    generator/feature, not the decision rule: a single homography fails under
+    parallax/depth variation, dynamic content can dominate inliers, HUD
+    animation/transparency has high variance, viewmodel bob/sway is not a
+    homography, and static cameras make world and HUD indistinguishable by
+    motion alone.
+  - **Validation gates.** Instrumented render controls export per-pixel render
+    IDs, depth, HUD/viewmodel masks/alpha, and camera/viewmodel transforms;
+    counterfactuals toggle HUD on/off, show/hide viewmodel, freeze/move camera,
+    animate viewmodel with static world, animate HUD transparency/counters, and
+    move actors. Metrics: mask/boundary/alpha error, layer-order/occlusion
+    accuracy, confidence calibration; held-out whole games/UI layouts stratified
+    across 2D/2.5D/3D/static-camera/transparency/animation. Leakage checks:
+    HUD/viewmodel pixels never enter world seed geometry/pages/contact/GI and
+    world never occludes HUD or relabels observer-attached supports;
+    cross-frame consistency holds (HUD viewport-attached under camera motion;
+    viewmodel camera-attached with its own residual motion). Ablate current
+    stability/near-depth rules vs single-model residual vs full hybrid.
 - [ ] **C3 — `SeedBiome` / `HolomovementSeed` (P2).**
   Extend `crates/rheo-dzog/src/implicate.rs` with a compact biome record and
   a new seed codec version that decodes legacy `SEED2` bundles unchanged:
