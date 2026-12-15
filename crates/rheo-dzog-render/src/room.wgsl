@@ -3399,7 +3399,7 @@ fn trace_holon_complex(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
                 // Mild chroma regularisation so harmonic outliers stay in
                 // natural stone/industrial gamut.
                 let luma = dot(app.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
-                let seed_rgb = mix(vec3<f32>(luma), app.rgb, 0.78);
+                var seed_rgb = mix(vec3<f32>(luma), app.rgb, 0.78);
                 let seed_rough = clamp(app.w, 0.30, 0.96);
 
                 // 4-octave world-space 3D stone/concrete fBm + bump gradient.
@@ -3455,6 +3455,36 @@ fn trace_holon_complex(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
                     tex_mod = tex_mod * (0.88 + 0.22 * stone_grain) * mix(0.92, 1.04, micro_flute);
                 }
 
+                // Source-video material tiles: the inferred surface samples the
+                // same stone/tile grain that was observed on its material plane.
+                if (camera.field_tex.x > 0.5) {
+                    let mat_lum = dot(seed_rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+                    var tile_idx = 1.0;
+                    if (is_floor) {
+                        tile_idx = 0.0;
+                    } else if (n.y < -0.65) {
+                        tile_idx = 2.0;
+                    } else if (mat_lum > camera.field_tex.w) {
+                        tile_idx = 4.0;
+                    } else if (mat_lum > camera.field_tex.z) {
+                        tile_idx = 3.0;
+                    }
+                    let wall_coord = select(p_hit.x, p_hit.z, abs(n.x) > abs(n.z));
+                    let uv = select(
+                        vec2<f32>(wall_coord, p_hit.y),
+                        p_hit.xz,
+                        is_floor || abs(n.y) > 0.65,
+                    );
+                    let tiled = fract(uv * 1.8);
+                    let atlas_uv = (vec2<f32>(tile_idx, 0.0)
+                        + (tiled * 126.0 + 1.0) / 128.0) / 16.0;
+                    let page = textureSampleLevel(observed_textures, samp, atlas_uv, 1.0).rgb;
+                    let page_lum = max(dot(page, vec3<f32>(0.299, 0.587, 0.114)), 0.05);
+                    let detail = clamp(page_lum / 0.30, 0.55, 1.55);
+                    tex_mod = tex_mod * mix(1.0, detail, 0.60);
+                    let chroma = page / page_lum;
+                    seed_rgb = mix(seed_rgb, seed_rgb * chroma, 0.25);
+                }
                 // Keep inferred seed radiance faithful to the video's
                 // observed materials without crushing dark walls to black.
                 let lifted_rgb = max(seed_rgb, vec3<f32>(0.14, 0.11, 0.09));

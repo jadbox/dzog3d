@@ -680,8 +680,13 @@ AO is the plane-wedge relation `|P_i ∧ P_j|` (open planes 1.0, corners down to
 0.55), never a screen-space halo. Observed atoms budget to 55% of the region
 cap when continuous unfoldment runs, ranked by support, residual, and proximity
 to start, so a large seed cannot starve the inferred continuation (16-view
-film seed: 17,050 observed + 13,950 inferred). No game name or hand-authored
-template enters the law; a second video uses the same code path.
+film seed: 17,050 observed + 13,950 inferred). Inferred material surfaces also
+sample source-video stone/tile swatches baked from the seed atoms' own
+projections in calibrated frames (5-tile field texture: floor, dark wall,
+ceiling, mid wall, light wall) through the same observed-texture binding, so
+material grain comes from the footage rather than only procedural noise. No
+game name or hand-authored template enters the law; a second video uses the
+same code path.
 
 **Infinity.** The GPU pack is a 48 m window ($192\times0.25$ m), not the world.
 A macro brick is $64\Delta = 16$ m; the resident window is the centre brick plus

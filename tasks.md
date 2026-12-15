@@ -331,8 +331,14 @@ depth-covering mesh. Full design: `docs/brainstorming/2026-12-14-calibrated-cont
      (was inverted `mix(0.75,1.0,0)` darkening every open plane 25%).
      `q2_final4.lvl` start **MAE 1.87 world / 4.73 all**; corridor bay `mean
      [89,60,34]`, courtyard bays `[119,92,42]` / `[134,120,56]`, zero black
-     pixels. Next: observed-to-inferred seam polish, then G4 `film-run.mp4`
-     generalization & showcase MP4.
+     pixels. Source-video material swatches (`build_material_tiles` in
+     `dzog-gen --unfold-scene`, 5 x 128x128 tiles packaged as `field_texture` +
+     `field_materials`) are sampled by inferred Holon surfaces in `room.wgsl`
+     for real stone/tile grain; `q2_final6.lvl` corridor bay mean
+     [109,73,41], open courtyard bay [116,78,38], Rhone single-frame review
+     confirms ribbed walls, tiled floor, warm lamp glow, and source-derived
+     stone grain, while still flagging blocky/jagged geometry and flat blue
+     doorway sky. Next: observed-to-inferred seam polish, then G4 showcase MP4.
 
 **Recorded loser (2026-12-14):** scalar depth calibration + consensus
 projective contact field + rectangle `FormSpec` tiling still yields

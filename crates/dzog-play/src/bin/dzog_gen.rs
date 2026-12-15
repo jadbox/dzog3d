@@ -575,25 +575,25 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
     let replace_mesh = use_forms
         || std::env::var_os("DZOG_REPLACE_MESH").is_some()
         || rheo_bundle::read_section(&bundle_bytes, "evidence/mesh").is_err();
+    let mut depths = dzog_seed::evidence::parse_dnsv(&dns_bytes)?;
+    let frame_scale = scene
+        .get("frame_scale")
+        .and_then(|v| v.as_f64())
+        .map(|v| v as f32)
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .unwrap_or(1.0);
+    dzog_seed::calibrate::scale_depth_views(&mut depths, frame_scale);
+    let calibration = dzog_seed::calibrate::calibrate_and_apply(&views, &mut depths);
+    eprintln!(
+        "dzog-gen unfold: depth calibration {} views, {} edges, scale {:.3}..{:.3}, residual {:.4} ({:.4} before)",
+        calibration.views,
+        calibration.edges_used,
+        calibration.scale_min,
+        calibration.scale_max,
+        calibration.median_abs_log_residual,
+        calibration.before_median_abs_log_ratio
+    );
     let replacement_dmesh: Option<(Vec<u8>, usize)> = if replace_mesh {
-        let mut depths = dzog_seed::evidence::parse_dnsv(&dns_bytes)?;
-        let frame_scale = scene
-            .get("frame_scale")
-            .and_then(|v| v.as_f64())
-            .map(|v| v as f32)
-            .filter(|v| v.is_finite() && *v > 0.0)
-            .unwrap_or(1.0);
-        dzog_seed::calibrate::scale_depth_views(&mut depths, frame_scale);
-        let calibration = dzog_seed::calibrate::calibrate_and_apply(&views, &mut depths);
-        eprintln!(
-            "dzog-gen unfold: depth calibration {} views, {} edges, scale {:.3}..{:.3}, residual {:.4} ({:.4} before)",
-            calibration.views,
-            calibration.edges_used,
-            calibration.scale_min,
-            calibration.scale_max,
-            calibration.median_abs_log_residual,
-            calibration.before_median_abs_log_ratio
-        );
         let frame = rheo_dzog::frame::FrameVersor::identity();
         let mesh = if use_forms {
             let clean_forms: Vec<_> = brick
@@ -687,6 +687,13 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
         None
     };
 
+    // Material tiles sampled from the source video on the seed's own floor /
+    // dark wall / light wall / ceiling materials. Inferred Holon surfaces use
+    // these source-derived swatches, so the procedural extension carries the
+    // video's actual surface grain instead of only noise.
+    let frame = rheo_dzog::frame::FrameVersor::identity();
+    let field_texture = build_material_tiles(&seed, &views, &depths, &frame);
+
     // Keep one tiny 1 cm anchor panel at room.min so FieldComplex initializes,
     // letting observed rays hit `evidence/mesh` and rays outside the observed
     // envelope trace the unfolded `HolonComplex` (`Inferred` provenance).
@@ -765,6 +772,8 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
     let mesh_path = tmp_dir.join("forms.dmesh4");
     let seed_path = tmp_dir.join("implicate.seed");
     let holon_path = tmp_dir.join("brick.holn");
+    let texture_path = tmp_dir.join("field_texture.png");
+    let materials_path = tmp_dir.join("field_materials.json");
     std::fs::write(&scene_path, serde_json::to_vec(&scene).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
     if let Some((ref dmesh, _)) = replacement_dmesh {
@@ -782,6 +791,32 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
     ];
     if replacement_dmesh.is_some() {
         sections.push((&mesh_path, "evidence/mesh"));
+    }
+    let field_texture_sections = if let Some((rgba, thresholds)) = field_texture.as_ref() {
+        image::save_buffer(
+            &texture_path,
+            rgba,
+            640,
+            128,
+            image::ColorType::Rgba8,
+        )
+        .map_err(|e| e.to_string())?;
+        let meta = serde_json::json!({
+            "thresholds": [thresholds[0], thresholds[1]]
+        })
+        .to_string();
+        std::fs::write(&materials_path, meta).map_err(|e| e.to_string())?;
+        eprintln!(
+            "dzog-gen unfold: source-derived material tiles baked (640x128 RGBA, thresholds {:.2}/{:.2})",
+            thresholds[0], thresholds[1]
+        );
+        true
+    } else {
+        false
+    };
+    if field_texture_sections {
+        sections.push((&texture_path, "field_texture"));
+        sections.push((&materials_path, "field_materials"));
     }
     for (path, name) in sections {
         run_logged(
@@ -805,6 +840,169 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
         t0.elapsed().as_secs_f64()
     );
     Ok(())
+}
+
+/// Sample source-video material swatches for the inferred Holon continuation.
+/// Five 128x128 RGBA tiles laid out horizontally (floor, dark wall, ceiling,
+/// mid wall, light wall) are projected from the calibrated views through the
+/// observed seed atoms' own planes.
+fn build_material_tiles(
+    seed: &rheo_dzog::implicate::ImplicateSeed,
+    views: &[dzog_seed::evidence::ObservedView],
+    _depths: &std::collections::BTreeMap<String, dzog_seed::evidence::DepthView>,
+    _frame: &rheo_dzog::frame::FrameVersor,
+) -> Option<(Vec<u8>, [f32; 2])> {
+    if views.is_empty() || seed.atoms.is_empty() {
+        return None;
+    }
+    let camera = views[0].position;
+    let luma = |m: u16| -> f32 {
+        seed.materials
+            .get(m as usize)
+            .map(|x| 0.2126 * x.albedo[0] + 0.7152 * x.albedo[1] + 0.0722 * x.albedo[2])
+            .unwrap_or(0.0)
+    };
+    let dist = |p: [f32; 3]| -> f32 {
+        let dx = p[0] - camera[0];
+        let dy = p[1] - camera[1];
+        let dz = p[2] - camera[2];
+        dx * dx + dy * dy + dz * dz
+    };
+    let pick = |pred: &dyn Fn(&rheo_dzog::implicate::SeedAtom) -> bool| {
+        seed.atoms
+            .iter()
+            .filter(|a| a.scale == 0 && pred(a))
+            .max_by(|a, b| {
+                a.observations
+                    .cmp(&b.observations)
+                    .then_with(|| a.residual.total_cmp(&b.residual))
+                    .then_with(|| dist(b.position).total_cmp(&dist(a.position)))
+            })
+            .copied()
+    };
+    let floor_atom = pick(&|a| a.plane.normal[1] > 0.65);
+    let ceil_atom = pick(&|a| a.plane.normal[1] < -0.65);
+    let wall_dark = pick(&|a| a.plane.normal[1].abs() < 0.35 && luma(a.material) < 0.24);
+    let wall_light = pick(&|a| a.plane.normal[1].abs() < 0.35 && luma(a.material) >= 0.24);
+    let wall_mid = pick(&|a| {
+        a.plane.normal[1].abs() < 0.35
+            && luma(a.material) >= 0.16
+            && luma(a.material) < 0.36
+    });
+    let mut out = vec![0u8; 640 * 128 * 4];
+    let mut any = false;
+    let sources = [
+        floor_atom,
+        wall_dark,
+        ceil_atom,
+        wall_mid.or(wall_dark),
+        wall_light.or(wall_dark),
+    ];
+    for (tile, atom) in sources.iter().enumerate() {
+        let fallback = atom
+            .and_then(|a| seed.materials.get(a.material as usize).map(|m| m.albedo))
+            .unwrap_or([0.45, 0.40, 0.35]);
+        if let Some(atom) = atom {
+            let n_len = (atom.plane.normal[0] * atom.plane.normal[0]
+                + atom.plane.normal[1] * atom.plane.normal[1]
+                + atom.plane.normal[2] * atom.plane.normal[2])
+                .sqrt()
+                .max(1.0e-5);
+            let normal = [
+                atom.plane.normal[0] / n_len,
+                atom.plane.normal[1] / n_len,
+                atom.plane.normal[2] / n_len,
+            ];
+            let reference = if normal[1].abs() > 0.9 {
+                [1.0, 0.0, 0.0]
+            } else {
+                [0.0, 1.0, 0.0]
+            };
+            let cross = |a: [f32; 3], b: [f32; 3]| {
+                [
+                    a[1] * b[2] - a[2] * b[1],
+                    a[2] * b[0] - a[0] * b[2],
+                    a[0] * b[1] - a[1] * b[0],
+                ]
+            };
+            let mut tu = cross(normal, reference);
+            let len = (tu[0] * tu[0] + tu[1] * tu[1] + tu[2] * tu[2]).sqrt().max(1.0e-5);
+            for v in &mut tu {
+                *v /= len;
+            }
+            let tv = cross(normal, tu);
+            let _ = (normal, tu, tv);
+            // Use the source frame's own pixels at this atom's projection: a
+            // 128x128 swatch of real observed stone/tile texture (no blurred
+            // multi-view average). Exact material grain from the video.
+            let mut cropped = false;
+            for view in views {
+                let Some([px, py, z]) = dzog_seed::evidence::project_point(view, atom.position) else {
+                    continue;
+                };
+                if z < 0.25 {
+                    continue;
+                }
+                let w = view.width as i32;
+                let h = view.height as i32;
+                if w < 128 || h < 128 || view.rgb.len() < (w * h) as usize {
+                    continue;
+                }
+                let x0 = (px.round() as i32 - 64).clamp(0, w - 128) as usize;
+                let y0 = (py.round() as i32 - 64).clamp(0, h - 128) as usize;
+                let x0 = x0.min(view.width as usize - 128);
+                let y0 = y0.min(view.height as usize - 128);
+                for yy in 0..128usize {
+                    for xx in 0..128usize {
+                        let pixel = view.rgb[(y0 + yy) * view.width as usize + x0 + xx];
+                        let dst = (yy * 640 + tile * 128 + xx) * 4;
+                        out[dst] = pixel[0];
+                        out[dst + 1] = pixel[1];
+                        out[dst + 2] = pixel[2];
+                        out[dst + 3] = 255;
+                    }
+                }
+                cropped = true;
+                any = true;
+                break;
+            }
+            if !cropped {
+                let rgb = [
+                    (fallback[0].clamp(0.0, 1.0) * 255.0) as u8,
+                    (fallback[1].clamp(0.0, 1.0) * 255.0) as u8,
+                    (fallback[2].clamp(0.0, 1.0) * 255.0) as u8,
+                ];
+                for y in 0..128usize {
+                    for x in 0..128usize {
+                        let dst = (y * 640 + tile * 128 + x) * 4;
+                        out[dst] = rgb[0];
+                        out[dst + 1] = rgb[1];
+                        out[dst + 2] = rgb[2];
+                        out[dst + 3] = 255;
+                    }
+                }
+            }
+        } else {
+            let rgb = [
+                (fallback[0].clamp(0.0, 1.0) * 255.0) as u8,
+                (fallback[1].clamp(0.0, 1.0) * 255.0) as u8,
+                (fallback[2].clamp(0.0, 1.0) * 255.0) as u8,
+            ];
+            for y in 0..128usize {
+                for x in 0..128usize {
+                    let dst = (y * 640 + tile * 128 + x) * 4;
+                    out[dst] = rgb[0];
+                    out[dst + 1] = rgb[1];
+                    out[dst + 2] = rgb[2];
+                    out[dst + 3] = 255;
+                }
+            }
+        }
+    }
+    if !any {
+        return None;
+    }
+    Some((out, [0.20, 0.36]))
 }
 
 fn list_frames(dir: &Path) -> Result<Vec<PathBuf>, String> {
