@@ -533,11 +533,18 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
     // 2. Unfold HolonComplex centred on the observed bounds so the seed's
     // repeat motors extend corridors, walls, floors, and apertures seamlessly
     // beyond the observed envelope (`Inferred` provenance).
+    let views = dzog_seed::evidence::parse_obsv(&obs_bytes)?;
     let mut options = rheo_dzog::unfoldment::UnfoldOptions::default();
-    options.dims = [128, 64, 128];
+    options.dims = [80, 48, 80];
     options.cell = 0.25;
     options.motor_min_scale = 0;
-    options.max_regions = 28_000;
+    options.max_regions = 31_000;
+    options.progression_axis = views
+        .first()
+        .map(|view| [view.yaw.sin(), 0.0, view.yaw.cos()]);
+    options.progression_origin = views
+        .first()
+        .map(|view| [view.position[0], view.position[2]]);
     options.max_breadth = std::env::var("DZOG_UNFOLD_BREADTH")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -569,7 +576,6 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
         || std::env::var_os("DZOG_REPLACE_MESH").is_some()
         || rheo_bundle::read_section(&bundle_bytes, "evidence/mesh").is_err();
     let replacement_dmesh: Option<(Vec<u8>, usize)> = if replace_mesh {
-        let views = dzog_seed::evidence::parse_obsv(&obs_bytes)?;
         let mut depths = dzog_seed::evidence::parse_dnsv(&dns_bytes)?;
         let frame_scale = scene
             .get("frame_scale")
@@ -609,7 +615,7 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
                 min_depth: 0.3,
                 max_depth: 20.0,
                 truncate_voxels: 8.0,
-                accept_masked_depth: true,
+                accept_masked_depth: false,
                 ..dzog_seed::contact_field::ContactFieldOptions::default()
             };
             let surface_field =
@@ -623,7 +629,38 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
                 1.0,
                 1,
             );
-            dzog_seed::page::diffuse_unobserved_colors(&mut smooth_mesh, &observed_vertices, 48);
+            // Masked observer/actor regions have no page sample: seed the
+            // inferred fill with the mean observed radiance instead of letting
+            // a dark shadow neighbour diffuse black into the hole.
+            let mut mean = [0.0f32; 3];
+            let mut count = 0.0f32;
+            for (index, &seen) in observed_vertices.iter().enumerate() {
+                if seen {
+                    for axis in 0..3 {
+                        mean[axis] += smooth_mesh.colors[index][axis];
+                    }
+                    count += 1.0;
+                }
+            }
+            if count > 0.0 {
+                for axis in 0..3 {
+                    mean[axis] /= count;
+                }
+                for (index, &seen) in observed_vertices.iter().enumerate() {
+                    if !seen {
+                        smooth_mesh.colors[index] = mean;
+                    }
+                }
+            }
+            dzog_seed::page::diffuse_unobserved_colors(&mut smooth_mesh, &observed_vertices, 24);
+            // A masked/under-exposed page sample is not a black void; lift the
+            // inferred dark floor so observed and inferred surfaces meet as one
+            // continuous radiance field.
+            for color in &mut smooth_mesh.colors {
+                for channel in color.iter_mut() {
+                    *channel = channel.max(0.04);
+                }
+            }
             smooth_mesh
         };
         let dmesh = mesh.to_dmesh4();

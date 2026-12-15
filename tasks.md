@@ -297,22 +297,31 @@ depth-covering mesh. Full design: `docs/brainstorming/2026-12-14-calibrated-cont
   4. **[x] Densify & shade inferred `HolonComplex` continuation (G1/G2).**
      Implemented coplanar Contact-Matrix continuation
      (`unfold_planar_continuation` in `crates/rheo-dzog/src/unfoldment.rs`:
-     derives progression axis, floor/ceiling heights, corridor width, repeat bay
-     pitch, and modal non-black floor/wall/ceiling materials directly from
-     `ImplicateSeed`, stamping watertight 6-connected coplanar PGA planes with
-     open walkable doorway arches), fixed `trace_holon_complex` (`room.wgsl`:
-     `hit.page = 0xFFFFFFFEu` + mean-preserving micro-form shading), and derived
-     courtyard `sky` from the seed's brightest observed material in
-     `dzog-gen --unfold-scene`. **Measured on `q2_unfolded.lvl`** (12,071
-     regions: 2,892 observed / 9,179 inferred, 6.0 s):
-     - `start`: MAE **1.81 world**, +10 cm parallax **12.59 MAE**.
-     - `yaw ±45°`: solid, watertight ribbed walls + warm tiled sandstone floor,
-       zero confetti, zero diagonal pinholes (`unfolded_probes6_sheet.png`).
-     - `+10 m forward`: coherent procedural Q2 courtyard with ribbed walls,
-       tiled floor, doorway arch, and hazy sky (**0.0%** black void).
-     - `rheo-dzog` **357/357** tests pass. Next: G3 toroidal sliding window
-       >200 m walk + Rheo 4 s video clips, then G4 `film-run.mp4`
-       generalization & showcase MP4.
+     derives progression axis from certified start camera forward, floor/ceiling
+     heights, corridor width, median motor bay pitch, and seed-derived material
+     palette [floor, dark corridor stone, warm courtyard stone, trim, warm lamp
+     accent]; stamps watertight sub-cell coplanar PGA planes with walkable
+     doorway apertures and alternating covered/warm-open bays). Inferred cell
+     distinctions carry the seed's harmonic bands `eval_appearance` around the
+     material essence (70% harmonic deviation). Fixed `trace_holon_complex`
+     (`room.wgsl`: loops every stored region plane, one-cell neighbor plane
+     extension closes lattice corner seams, `hit.page = 0xFFFFFFFEu` +
+     mean-preserving micro-form shading) and derived courtyard `sky` from the
+     seed's brightest observed material in `dzog-gen --unfold-scene`.
+     **Measured on Q2 bundle (`q2_rust7.lvl`, 30,489 regions: 2,892 observed /
+     27,597 inferred, 2,239 FormSpec planes, 14.7 s; Rust contact-field leaf
+     replacement):** start pose **MAE 1.88 world / 4.62 all**, +10 cm parallax
+     **12.59 MAE**; `yaw ±45°` and `+10 m`/`+160 m`/`+210 m` renders show
+     continuous ribbed walls, tiled floor, doorway apertures, warm lamp accents,
+     and sky (**0.0% black void** at +10/+160 m); `StreamWindow` slides in
+     `dzog-play` now re-unfold the toroidal Holon pack at every 6 m cell
+     crossing (verified 4 slides over 160→184 m with 0 black void). **Partial
+     pass:** Rheo video review of clip3 (160→184 m) reports no popping/tearing/
+     void and consistent architecture; clip1/clip2 still flag observed-leaf
+     edge/dark-shadow tearing and stylized/flat inferred walls, and the inferred
+     extension is still visually simpler than the source Q2 palette/ornament.
+     Next: improve observed-to-inferred seam fidelity and material richness,
+     then G4 `film-run.mp4` generalization & showcase MP4.
 
 **Recorded loser (2026-12-14):** scalar depth calibration + consensus
 projective contact field + rectangle `FormSpec` tiling still yields

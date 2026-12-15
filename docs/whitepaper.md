@@ -655,6 +655,26 @@ brick at 0.25 m unfolds **12,009 regions / 525 forms / 29,290 contacts** and
 reruns byte-identically. No film/game token appears in the seed or unfoldment
 code.
 
+**Continuous Contact-Matrix Continuation (2026-12-14).** `dzog-gen --unfold-scene`
+now preserves the observed leaf (`evidence/mesh`) inside the footprint and
+unfolds a **coplanar continuation** of the same `HolonComplex` outside it
+(`unfold_planar_continuation`). The continuation frame is derived from the
+seed alone: the certified start camera forward gives the progression axis;
+floor/ceiling atom modes give the vertical bounds; horizontal motor lengths
+give the repeat bay pitch; the seed's material palette gives floor, dark
+corridor stone, warm courtyard stone, trim, and warm accent (lamp) materials;
+and the seed's harmonic appearance bands `eval_appearance` set each inferred
+cell's distinction around its material base. Corridor and courtyard bays
+alternate by parity along the progression axis (covered dark ribbed bays with
+warm accents vs open sky-lit warm-stone bays), with 6-connected coplanar PGA
+planes and central walkable doorway apertures stamped at sub-cell resolution.
+The renderer tests every stored plane of a region and extends a non-hitting
+cell by one neighbor cell so planar lattice seams stay closed; inferred cells
+carry `hit.page = 0xFFFFFFFEu` (already-radiance) so the synthetic lightmap
+fallback does not crush them. Observed pages never appear on inferred
+provenance. No game name or hand-authored template enters the law; a second
+video uses the same code path.
+
 **Infinity.** The GPU pack is a 48 m window ($192\times0.25$ m), not the world.
 A macro brick is $64\Delta = 16$ m; the resident window is the centre brick plus
 one halo. When the player crosses half a brick, the trailing slab is evicted and

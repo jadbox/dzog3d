@@ -754,9 +754,6 @@ fn observed_intersect(hit: ptr<function, Hit>, tri: ObservedTri, ro: vec3<f32>, 
     if (t <= 1.0e-4 || t >= (*hit).t) {
         return;
     }
-    (*hit).valid = true;
-    (*hit).t = t;
-    (*hit).p = ro + rd * t;
     let w = 1.0 - u - v;
     var normal = tri.normal.xyz;
     if (tri.corner0.w != 0.0) {
@@ -767,9 +764,15 @@ fn observed_intersect(hit: ptr<function, Hit>, tri: ObservedTri, ro: vec3<f32>, 
             normal = normalize(blended);
         }
     }
-    if (dot(rd, normal) > 0.0) {
-        normal = -normal;
+    // A video-derived leaf is one-sided evidence: the footage observed its
+    // front face only. A backface hit is not an observed radiance sample; let
+    // the inference (HolonComplex / sky) stand behind it.
+    if (dot(rd, normal) > 0.02) {
+        return;
     }
+    (*hit).valid = true;
+    (*hit).t = t;
+    (*hit).p = ro + rd * t;
     (*hit).n = normal;
     (*hit).kind = 9u;
     (*hit).color = tri.albedo.rgb;
@@ -3241,6 +3244,81 @@ fn holon_trilinear_appearance(
     return fallback;
 }
 
+struct HolonPlaneHit {
+    valid: bool,
+    t: f32,
+    p: vec3<f32>,
+    n: vec3<f32>,
+    distinction: vec4<f32>,
+};
+
+/// Test every stored plane of one HolonComplex cell against a ray. Returns
+/// the nearest valid intersection; `max_t` clips against an already closer hit.
+fn holon_region_hit(
+    v: vec3<i32>,
+    ro: vec3<f32>,
+    rd: vec3<f32>,
+    t_enter: f32,
+    t_exit: f32,
+    margin: f32,
+    max_t: f32,
+) -> HolonPlaneHit {
+    var out = HolonPlaneHit(
+        false,
+        max_t,
+        vec3<f32>(0.0),
+        vec3<f32>(0.0, 1.0, 0.0),
+        vec4<f32>(0.8, 0.8, 0.0, 1.0),
+    );
+    let dims = holon_params.dims_counts.xyz;
+    let dims_i = vec3<i32>(i32(dims.x), i32(dims.y), i32(dims.z));
+    if (any(v < vec3<i32>(0)) || any(v >= dims_i)) {
+        return out;
+    }
+    let base = holon_params.origin_cell.xyz;
+    let cell = max(holon_params.origin_cell.w, 1.0e-4);
+    let linear = u32(v.z) * dims.x * dims.y + u32(v.y) * dims.x + u32(v.x);
+    let id = holon_index[linear];
+    if (id == 0u) {
+        return out;
+    }
+    let header = holon_headers[id - 1u];
+    let offset = header.aux.y;
+    let plane_count = min(header.counts.x, 4u);
+    let cell_lo = base + vec3<f32>(v) * cell;
+    let cell_hi = cell_lo + vec3<f32>(cell);
+    let local_ro = ro - base;
+    for (var pi = 0u; pi < plane_count; pi = pi + 1u) {
+        let plane = holon_planes[offset + pi];
+        var n = plane.plane.xyz;
+        let nlen = length(n);
+        if (nlen <= 1.0e-5) {
+            continue;
+        }
+        n = n / nlen;
+        let denom = dot(n, rd);
+        if (abs(denom) <= 1.0e-4) {
+            continue;
+        }
+        let t_plane = -(dot(n, local_ro) + plane.plane.w / nlen) / denom;
+        if (t_plane < t_enter || t_plane > t_exit + margin || t_plane >= out.t) {
+            continue;
+        }
+        let p_plane = ro + rd * t_plane;
+        if (any(p_plane < cell_lo - vec3<f32>(margin))
+            || any(p_plane > cell_hi + vec3<f32>(margin)))
+        {
+            continue;
+        }
+        out.valid = true;
+        out.t = t_plane;
+        out.p = p_plane;
+        out.n = n;
+        out.distinction = header.distinction;
+    }
+    return out;
+}
+
 /// Direct primary-ray intersection against the uploaded `HolonComplex`
 /// (`holon_index` / `holon_headers` / `holon_planes`). Rays that miss the
 /// observed TSDF mesh enter the unfolded complex directly — no panel merge,
@@ -3270,8 +3348,8 @@ fn trace_holon_complex(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
     }
     var t = t_enter;
     var last = vec3<i32>(-1);
-    let step = cell * 0.5;
-    for (var i = 0u; i < 192u; i = i + 1u) {
+    let step = cell * 0.35;
+    for (var i = 0u; i < 256u; i = i + 1u) {
         if (t >= t_exit) {
             break;
         }
@@ -3286,116 +3364,105 @@ fn trace_holon_complex(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
             last = v;
             let linear = u32(v.z) * dims.x * dims.y + u32(v.y) * dims.x + u32(v.x);
             let id = holon_index[linear];
-            if (id != 0u) {
-                let header = holon_headers[id - 1u];
-                let offset = header.aux.y;
-                let plane_count = header.counts.x;
-                if (plane_count > 0u) {
-                    // Exact ray-plane intersection against the region's PGA
-                    // plane inside this cell so angled jambs, floors and walls
-                    // are crisp continuous planes rather than stepped voxels.
-                    let cell_lo = base + vec3<f32>(v) * cell;
-                    let cell_hi = cell_lo + vec3<f32>(cell);
-                    let plane = holon_planes[offset];
-                    var n = plane.plane.xyz;
-                    let nlen = length(n);
-                    if (nlen > 1.0e-5) {
-                        n = n / nlen;
-                    } else {
-                        n = vec3<f32>(0.0, 1.0, 0.0);
+            last = v;
+            var chosen = holon_region_hit(v, ro, rd, t_enter, t_exit, cell * 1.5, 1.0e30);
+            if (!chosen.valid) {
+                // One-cell plane extension closes the lattice corner seams
+                // without filling wide doorway apertures.
+                let offsets = array<vec3<i32>, 6>(
+                    vec3<i32>(1, 0, 0), vec3<i32>(-1, 0, 0),
+                    vec3<i32>(0, 1, 0), vec3<i32>(0, -1, 0),
+                    vec3<i32>(0, 0, 1), vec3<i32>(0, 0, -1),
+                );
+                for (var k = 0u; k < 6u; k = k + 1u) {
+                    let candidate = holon_region_hit(
+                        v + offsets[k], ro, rd, t_enter, t_exit, cell * 2.5, chosen.t,
+                    );
+                    if (candidate.valid && candidate.t < chosen.t) {
+                        chosen = candidate;
                     }
-                    let denom = dot(n, rd);
-                    if (abs(denom) <= 1.0e-4) {
-                        t += step;
-                        continue;
-                    }
-                    // Local plane equation relative to complex origin `base`.
-                    let local_ro = ro - base;
-                    let t_plane = -(dot(n, local_ro) + plane.plane.w / nlen) / denom;
-                    let p_plane = ro + rd * t_plane;
-                    let margin = cell * 0.65;
-                    if (t_plane < t_enter
-                        || t_plane > t_exit
-                        || any(p_plane < cell_lo - vec3<f32>(margin))
-                        || any(p_plane > cell_hi + vec3<f32>(margin)))
-                    {
-                        t += step;
-                        continue;
-                    }
-                    let t_hit = t_plane;
-                    let p_hit = p_plane;
-                    if (dot(n, rd) > 0.0) {
-                        n = -n;
-                    }
-                    let ao = mix(0.75, 1.0, holon_wedge_ao(p_hit));
-                    // Trilinearly blend appearance across neighbouring occupied
-                    // cells to eliminate 0.25 m voxel colour steps.
-                    let app = holon_trilinear_appearance(p_hit, dims, base, cell, header.distinction);
-                    // Mild chroma regularisation so harmonic outliers stay in
-                    // natural stone/industrial gamut.
-                    let luma = dot(app.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
-                    let seed_rgb = mix(vec3<f32>(luma), app.rgb, 0.78);
-                    let seed_rough = clamp(app.w, 0.30, 0.96);
-
-                    // 4-octave world-space 3D stone/concrete fBm + bump gradient.
-                    let macro_n = holon_fbm3(p_hit * 2.2);
-                    let micro_n = holon_fbm3(p_hit * 14.0);
-                    let eps = 0.018;
-                    let gx = holon_fbm3((p_hit + vec3<f32>(eps, 0.0, 0.0)) * 11.0) - micro_n;
-                    let gy = holon_fbm3((p_hit + vec3<f32>(0.0, eps, 0.0)) * 11.0) - micro_n;
-                    let gz = holon_fbm3((p_hit + vec3<f32>(0.0, 0.0, eps)) * 11.0) - micro_n;
-                    let bump = vec3<f32>(gx, gy, gz);
-
-                    let is_floor = abs(n.y) > 0.65;
-                    // Mean-preserving micro-form modulation (~1.0 average so
-                    // inferred surfaces match the observed seed's brightness).
-                    var tex_mod = 0.92 + 0.22 * (macro_n - 0.5) + 0.14 * (micro_n - 0.5);
-                    var n_bump = normalize(n + bump * 0.45);
-                    var rough = seed_rough;
-
-                    if (is_floor) {
-                        // Bevelled stone floor tiles with recessed grout lines.
-                        let tu = fract(p_hit.x * 0.85);
-                        let tv = fract(p_hit.z * 0.85);
-                        let edge_u = min(tu, 1.0 - tu);
-                        let edge_v = min(tv, 1.0 - tv);
-                        let grout = smoothstep(0.015, 0.045, min(edge_u, edge_v));
-                        let tile_id = floor(p_hit.xz * 0.85);
-                        let tile_var = 0.94 + 0.12 * holon_hash3(vec3<f32>(tile_id.x, 1.0, tile_id.y));
-                        tex_mod = tex_mod * tile_var * mix(0.62, 1.06, grout);
-                        // Tilt normal into the tile bevel.
-                        let bev_x = (smoothstep(0.05, 0.01, tu) - smoothstep(0.05, 0.01, 1.0 - tu)) * 0.35;
-                        let bev_z = (smoothstep(0.05, 0.01, tv) - smoothstep(0.05, 0.01, 1.0 - tv)) * 0.35;
-                        n_bump = normalize(n_bump + vec3<f32>(bev_x, 0.0, bev_z));
-                        rough = clamp(seed_rough - 0.12 * macro_n, 0.35, 0.92);
-                    } else {
-                        // Industrial ribbed / panelled stone walls.
-                        let rib_phase = fract(p_hit.y * 4.0);
-                        let rib_groove = smoothstep(0.06, 0.18, min(rib_phase, 1.0 - rib_phase));
-                        let panel_u = fract((p_hit.x + p_hit.z) * 0.5);
-                        let seam = smoothstep(0.01, 0.03, min(panel_u, 1.0 - panel_u));
-                        tex_mod = tex_mod * mix(0.78, 1.08, rib_groove) * mix(0.76, 1.04, seam);
-                        let rib_tilt = (rib_phase - 0.5) * 0.45;
-                        n_bump = normalize(n_bump + vec3<f32>(0.0, rib_tilt, 0.0));
-                    }
-
-                    // Keep inferred seed radiance faithful to the video's
-                    // observed materials without crushing dark walls to black.
-                    let lifted_rgb = max(seed_rgb, vec3<f32>(0.14, 0.11, 0.09));
-                    let base_albedo = clamp(lifted_rgb * tex_mod, vec3<f32>(0.02), vec3<f32>(1.0));
-                    let key_dir = normalize(vec3<f32>(0.35, 0.85, 0.40));
-                    let shade_mod = 0.86 + 0.18 * clamp(dot(n_bump, key_dir), -1.0, 1.0);
-                    hit.valid = true;
-                    hit.t = t_hit;
-                    hit.p = p_hit;
-                    hit.n = n_bump;
-                    hit.color = clamp(base_albedo * ao * shade_mod, vec3<f32>(0.0), vec3<f32>(1.0));
-                    hit.roughness = rough;
-                    hit.kind = 9u;
-                    hit.page = 0xFFFFFFFEu;
-                    hit.synth = 4096u;
-                    return hit;
                 }
+            }
+            if (chosen.valid) {
+                let t_hit = chosen.t;
+                let p_hit = chosen.p;
+                var n = chosen.n;
+                if (dot(n, rd) > 0.0) {
+                    n = -n;
+                }
+                let ao = mix(0.75, 1.0, holon_wedge_ao(p_hit));
+                // Trilinearly blend appearance across neighbouring occupied
+                // cells to eliminate 0.25 m voxel colour steps.
+                let app = holon_trilinear_appearance(p_hit, dims, base, cell, chosen.distinction);
+                // Mild chroma regularisation so harmonic outliers stay in
+                // natural stone/industrial gamut.
+                let luma = dot(app.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+                let seed_rgb = mix(vec3<f32>(luma), app.rgb, 0.78);
+                let seed_rough = clamp(app.w, 0.30, 0.96);
+
+                // 4-octave world-space 3D stone/concrete fBm + bump gradient.
+                let macro_n = holon_fbm3(p_hit * 2.2);
+                let micro_n = holon_fbm3(p_hit * 14.0);
+                let eps = 0.018;
+                let gx = holon_fbm3((p_hit + vec3<f32>(eps, 0.0, 0.0)) * 11.0) - micro_n;
+                let gy = holon_fbm3((p_hit + vec3<f32>(0.0, eps, 0.0)) * 11.0) - micro_n;
+                let gz = holon_fbm3((p_hit + vec3<f32>(0.0, 0.0, eps)) * 11.0) - micro_n;
+                let bump = vec3<f32>(gx, gy, gz);
+
+                let is_floor = abs(n.y) > 0.65;
+                // Mean-preserving micro-form modulation (~1.0 average so
+                // inferred surfaces match the observed seed's brightness).
+                var tex_mod = 0.92 + 0.22 * (macro_n - 0.5) + 0.14 * (micro_n - 0.5);
+                var n_bump = normalize(n + bump * 0.45);
+                var rough = seed_rough;
+
+                if (is_floor) {
+                    // Bevelled stone floor tiles matching observed tile pitch
+                    // with warm sandstone mottle and subtle recessed grout.
+                    let tu = fract(p_hit.x * 0.85);
+                    let tv = fract(p_hit.z * 0.85);
+                    let edge_u = min(tu, 1.0 - tu);
+                    let edge_v = min(tv, 1.0 - tv);
+                    let grout = smoothstep(0.012, 0.036, min(edge_u, edge_v));
+                    let tile_id = floor(p_hit.xz * 0.85);
+                    let tile_var = 0.96 + 0.08 * holon_hash3(vec3<f32>(tile_id.x, 1.0, tile_id.y));
+                    tex_mod = tex_mod * tile_var * mix(0.76, 1.04, grout);
+                    // Tilt normal into the tile bevel.
+                    let bev_x = (smoothstep(0.04, 0.01, tu) - smoothstep(0.04, 0.01, 1.0 - tu)) * 0.25;
+                    let bev_z = (smoothstep(0.04, 0.01, tv) - smoothstep(0.04, 0.01, 1.0 - tv)) * 0.25;
+                    n_bump = normalize(n_bump + vec3<f32>(bev_x, 0.0, bev_z));
+                    rough = clamp(seed_rough - 0.12 * macro_n, 0.35, 0.92);
+                } else {
+                    // Vertical ribbed stone wall panels (real architecture,
+                    // not horizontal siding): ribs follow the wall tangent,
+                    // with a subtle stacked-panel seam.
+                    let wall_coord = select(p_hit.x, p_hit.z, abs(n.x) > abs(n.z));
+                    let rib_phase = fract(wall_coord * 2.4);
+                    let rib_groove = smoothstep(0.10, 0.26, min(rib_phase, 1.0 - rib_phase));
+                    let panel_v = fract(p_hit.y * 0.78);
+                    let seam = smoothstep(0.012, 0.035, min(panel_v, 1.0 - panel_v));
+                    tex_mod = tex_mod * mix(0.70, 1.06, rib_groove) * mix(0.82, 1.04, seam);
+                    let tangent = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), n) + vec3<f32>(1.0e-4, 0.0, 0.0));
+                    let rib_tilt = (rib_phase - 0.5) * 0.30;
+                    n_bump = normalize(n_bump + tangent * rib_tilt);
+                }
+
+                // Keep inferred seed radiance faithful to the video's
+                // observed materials without crushing dark walls to black.
+                let lifted_rgb = max(seed_rgb, vec3<f32>(0.14, 0.11, 0.09));
+                let base_albedo = clamp(lifted_rgb * tex_mod, vec3<f32>(0.02), vec3<f32>(1.0));
+                let key_dir = normalize(vec3<f32>(0.35, 0.85, 0.40));
+                let shade_mod = 0.86 + 0.18 * clamp(dot(n_bump, key_dir), -1.0, 1.0);
+                hit.valid = true;
+                hit.t = t_hit;
+                hit.p = p_hit;
+                hit.n = n_bump;
+                hit.color = clamp(base_albedo * ao * shade_mod, vec3<f32>(0.0), vec3<f32>(1.0));
+                hit.roughness = rough;
+                hit.kind = 9u;
+                hit.page = 0xFFFFFFFEu;
+                hit.synth = 4096u;
+                return hit;
             }
         }
         t += step;

@@ -8756,56 +8756,61 @@ fn holon_field_support(
 
 struct StreamState {
     step: f32,
-    min_z: f32,
-    offset: [f32; 3],
-    window: StreamWindow,
+    seed: ImplicateSeed,
+    options: WindowOptions,
     pack: Arc<rheo_dzog::holon::HolonPack>,
+    slides: usize,
 }
 
 fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> Result<(), String> {
     let scene_base = authored.options.scene_base;
-    let mut stream_state = if let Ok(value) = std::env::var("RHEO_STREAM_STEP") {
-        let step: f32 = value
-            .parse()
-            .map_err(|_| format!("RHEO_STREAM_STEP {value:?} is not a number"))?;
-        let bytes = std::fs::read(&options.bundle)
-            .map_err(|error| format!("{}: {error}", options.bundle.display()))?;
-        let seed_bytes = read_section(&bytes, "implicate")
-            .map_err(|error| format!("stream: no implicate section: {error}"))?;
-        let seed = ImplicateSeed::decode(&seed_bytes)?;
-        let pack = authored
-            .options
-            .holon_pack
-            .as_ref()
-            .ok_or("stream: no holon pack")?
-            .clone();
-        let floor = ground_plane_y(authored).unwrap_or(authored.room_min[1]);
-        let options = WindowOptions {
+    let stream_disabled = std::env::var_os("RHEO_NO_STREAM").is_some()
+        || std::env::var_os("RHEO_NO_HOLON").is_some();
+    let mut stream_state = if !stream_disabled
+        && authored.options.holon_pack.is_some()
+        && let Ok(bytes) = std::fs::read(&options.bundle)
+        && let Ok(seed_bytes) = read_section(&bytes, "implicate")
+        && let Ok(seed) = ImplicateSeed::decode(&seed_bytes)
+    {
+        let step: f32 = std::env::var("RHEO_STREAM_STEP")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .filter(|v: &f32| v.is_finite() && *v >= 1.0)
+            .unwrap_or(6.0);
+        let pack = authored.options.holon_pack.as_ref().unwrap().clone();
+        let floor = Some(seed.bounds.min[1]);
+        let win_options = WindowOptions {
             dims: [
                 pack.dims[0] as usize,
                 pack.dims[1] as usize,
                 pack.dims[2] as usize,
             ],
             cell: pack.support_cell,
-            max_breadth: 2,
-            floor: Some(floor),
+            motor_min_scale: 0,
+            max_regions: 31_000,
+            max_breadth: 6,
+            progression_axis: Some([
+                authored.camera.yaw.sin(),
+                0.0,
+                authored.camera.yaw.cos(),
+            ]),
+            progression_origin: Some([
+                authored.camera.position[0],
+                authored.camera.position[2],
+            ]),
+            floor,
             ..WindowOptions::default()
         };
-        let min_z = std::env::var("RHEO_STREAM_MIN_Z")
-            .ok()
-            .and_then(|value| value.parse().ok())
-            .unwrap_or(pack.support_origin[2] + step);
-        let window = StreamWindow::new(seed, pack.support_origin, [0.0, 0.0, step], options);
         eprintln!(
-            "stream: step {step:.2} m, min z {min_z:.2}, origin {:?}",
-            pack.support_origin
+            "stream: toroidal HolonComplex window active (step {step:.1} m, dims {:?}, origin {:?})",
+            pack.dims, pack.support_origin
         );
         Some(StreamState {
             step,
-            min_z,
-            offset: [0.0; 3],
-            window,
+            seed,
+            options: win_options,
             pack,
+            slides: 0,
         })
     } else {
         None
@@ -10077,51 +10082,44 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             scene.camera = pose.clone();
         }
         if let Some(stream) = stream_state.as_mut() {
-            if scene.camera.position[2] + stream.offset[2] < stream.min_z {
-                stream.offset[2] += stream.step;
-                match stream.window.advance() {
+            let cell = stream.pack.support_cell.max(1.0e-4);
+            let half_x = stream.pack.dims[0] as f32 * cell * 0.5;
+            let half_z = stream.pack.dims[2] as f32 * cell * 0.5;
+            let cx = stream.pack.support_origin[0] + half_x;
+            let cz = stream.pack.support_origin[2] + half_z;
+            let dx = scene.camera.position[0] - cx;
+            let dz = scene.camera.position[2] - cz;
+            if dx.hypot(dz) >= stream.step {
+                let qx = (scene.camera.position[0] / cell).round() * cell - half_x;
+                let qz = (scene.camera.position[2] / cell).round() * cell - half_z;
+                let mut opts = stream.options;
+                opts.origin = Some([qx, stream.pack.support_origin[1], qz]);
+                match rheo_dzog::unfoldment::unfold_brick(
+                    &stream.seed,
+                    rheo_dzog::unfoldment::BrickKey::new(0, 0, 0),
+                    opts,
+                ) {
                     Ok(brick) => {
+                        stream.pack = Arc::new(brick.complex.pack());
+                        stream.slides += 1;
                         eprintln!(
-                            "stream leading slab: {} regions ({} observed, {} inferred)",
+                            "stream slide #{}: cam {{{:.1}, {:.1}, {:.1}}} -> origin {{{:.1}, {:.1}, {:.1}}}, {} regions ({} obs, {} inf)",
+                            stream.slides,
+                            scene.camera.position[0],
+                            scene.camera.position[1],
+                            scene.camera.position[2],
+                            stream.pack.support_origin[0],
+                            stream.pack.support_origin[1],
+                            stream.pack.support_origin[2],
                             brick.complex.len(),
                             brick.stats.observed_regions,
                             brick.stats.inferred_regions,
                         );
-                        if std::env::var_os("RHEO_STREAM_NO_PACK").is_none() {
-                            let mut next_pack = brick.complex.pack();
-                            next_pack.support_origin[0] += stream.offset[0];
-                            next_pack.support_origin[1] += stream.offset[1];
-                            next_pack.support_origin[2] += stream.offset[2];
-                            stream.pack = Arc::new(next_pack);
-                        }
                     }
-                    Err(error) => {
-                        eprintln!("stream advance: {error}");
-                        if std::env::var_os("RHEO_STREAM_NO_PACK").is_none() {
-                            let shifted = shift_pack(stream.pack.as_ref(), [0.0, 0.0, stream.step]);
-                            stream.pack = Arc::new(shifted);
-                        }
-                    }
+                    Err(error) => eprintln!("stream unfold: {error}"),
                 }
-                eprintln!(
-                    "stream rebase at {{{:.2}, {:.2}, {:.2}}}: {} regions, offset z {:.2}",
-                    scene.camera.position[0],
-                    scene.camera.position[1],
-                    scene.camera.position[2],
-                    stream.pack.region_count,
-                    stream.offset[2]
-                );
             }
-            let offset = stream.offset;
-            shift_scene(&mut scene, offset);
-            scene.camera.position[2] += offset[2];
-            if std::env::var_os("RHEO_STREAM_NO_PACK").is_none() {
-                scene.options.holon_pack = Some(stream.pack.clone());
-            }
-            match FieldComplex::from_scene_sections(&scene, 16.0, 24, GI_DIMS) {
-                Ok(rebuilt) => complex = rebuilt,
-                Err(error) => eprintln!("stream complex: {error}"),
-            }
+            scene.options.holon_pack = Some(stream.pack.clone());
         }
         // Confirmed bodies move along their observed world tracks: the capsule
         // is the body's own primitive, and the track is the footage's claim.
