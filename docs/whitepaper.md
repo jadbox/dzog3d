@@ -659,7 +659,13 @@ code.
 preserves the observed leaf (`evidence/mesh`) as the observed carrier at the
 first certified view and unfolds a **coplanar architectural continuation** of
 the same `HolonComplex` (`unfold_planar_continuation`, 0.125 m cells,
-160x96x160 support). The cell complex is the support/AO/GI projection only:
+160x96x160 support). The start frame is still observed-leaf-led in the current build; the target
+law is that the **generated Holon world is the primary start surface** (the
+observed leaf is fit evidence and valid observed-world radiance only, never
+observer weapon/HUD geometry; those are observer-domain). Pure-Holon start
+baseline is a coherent Q2 corridor/portal/facade (`out/q2_tech_demo/06_generated_holon_start_baseline.png`,
+masked-world MAE 38.4) and is the objective of the iterative fit loop, not
+yet the shipped start. The cell complex is the support/AO/GI projection only:
 its cell-clipped planes are no longer the visible boundary. `dzog-play`
 derives **exact continuous architecture triangles**
 (`planar_architecture_triangles`, roles: corridor wall, ceiling, floor,

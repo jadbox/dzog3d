@@ -34,6 +34,15 @@ continuous boundary primitives.
 - [x] Material/light polish from the same Holon essence: shared
   `q2_role_radiance` law, distance-band-limited floor/facade/stone/wall bands
   to stop crawling, warm cross lamps, warm-gray stone, orange slats.
+- [ ] Make the **generated Holon world** the primary start-frame surface
+  (observed leaf only fit evidence/valid radiance, never weapon/HUD geometry);
+  solve architecture parameters against masked observed views iteratively.
+  Baseline pure-Holon start (`out/q2_tech_demo/06_generated_holon_start_baseline.png`,
+  side apertures removed from observed start bay): coherent dark corridor +
+  portal + slatted courtyard facade + cross lamps, masked-world MAE 38.4 vs
+  observed-leaf 2.2; tile grid/lighting/portal framing still need fitting.
+  `RHEO_NO_MESH=1 RHEO_NO_REPROJECT=1 RHEO_NO_DENSE_APPEARANCE=1` isolates the
+  generated carrier.
 - [ ] Re-render and Rheo-review 4 s start free-look, boundary transition,
   and >200 m clips (SSAA2); pass G1/G2/G3 visual checks. Cross-fade shortened
   to 0.03–0.30 m to minimize double-exposure ghosting.

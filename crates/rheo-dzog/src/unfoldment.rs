@@ -2159,19 +2159,29 @@ pub fn planar_architecture_triangles(
             let v1 = v_wall(kv + 1);
             let vm = 0.5 * (v0 + v1);
             if is_corridor_bay(kv) {
-                let (a, b) = (vm - side_half, vm + side_half);
-                add_quad(
-                    [wp(u, v0, y_floor), wp(u, a, y_floor), wp(u, a, y_ceil), wp(u, v0, y_ceil)],
-                    n_u, 2, mat_wall_dark, 0.0,
-                );
-                add_quad(
-                    [wp(u, b, y_floor), wp(u, v1, y_floor), wp(u, v1, y_ceil), wp(u, b, y_ceil)],
-                    n_u, 2, mat_wall_dark, 0.0,
-                );
-                add_quad(
-                    [wp(u, a, y_floor + door_h), wp(u, b, y_floor + door_h), wp(u, b, y_ceil), wp(u, a, y_ceil)],
-                    n_u, 2, mat_wall_dark, 0.0,
-                );
+                // The observed start corridor bay is solid dark wall; side
+                // apertures belong to later motor bays only.
+                let has_side_gap = kv != 0;
+                if has_side_gap {
+                    let (a, b) = (vm - side_half, vm + side_half);
+                    add_quad(
+                        [wp(u, v0, y_floor), wp(u, a, y_floor), wp(u, a, y_ceil), wp(u, v0, y_ceil)],
+                        n_u, 2, mat_wall_dark, 0.0,
+                    );
+                    add_quad(
+                        [wp(u, b, y_floor), wp(u, v1, y_floor), wp(u, v1, y_ceil), wp(u, b, y_ceil)],
+                        n_u, 2, mat_wall_dark, 0.0,
+                    );
+                    add_quad(
+                        [wp(u, a, y_floor + door_h), wp(u, b, y_floor + door_h), wp(u, b, y_ceil), wp(u, a, y_ceil)],
+                        n_u, 2, mat_wall_dark, 0.0,
+                    );
+                } else {
+                    add_quad(
+                        [wp(u, v0, y_floor), wp(u, v1, y_floor), wp(u, v1, y_ceil), wp(u, v0, y_ceil)],
+                        n_u, 2, mat_wall_dark, 0.0,
+                    );
+                }
             } else {
                 let (a, b) = (vm - side_half, vm + side_half);
                 let yp = y_floor + 0.78;
