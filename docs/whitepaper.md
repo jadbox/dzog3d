@@ -686,7 +686,11 @@ projections in calibrated frames (5-tile field texture: floor, dark wall,
 ceiling, mid wall, light wall) through the same observed-texture binding, so
 material grain comes from the footage rather than only procedural noise. No
 game name or hand-authored template enters the law; a second video uses the
-same code path. Seed `SeedAppearanceBand`s are uploaded as one storage table
+same code path. The observed leaf mesh is also repeated forward by one motor
+period as **inferred** triangles (`append_periodic_inferred_copy` in
+`dzog-gen --unfold-scene`), recolored from the source-material swatch atlas
+(never observed pages), so near-field continuation carries the captured
+corridor/doorway/courtyard form rather than only an inferred bay lattice. Seed `SeedAppearanceBand`s are uploaded as one storage table
 (`holon_bands`, binding 63) and evaluated per pixel on inferred Holon hits as
 the sub-cell harmonic deviation around the cell-centre value, so material
 colour follows the seed's continuous harmonic field rather than 0.25 m steps.

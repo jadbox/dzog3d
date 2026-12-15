@@ -493,6 +493,13 @@ constant $O(1)$ GPU memory and zero recenter pop.
   until continuous observed-plane/mesh tiling is built. Showcase render
   segments A/B/C exist in `/tmp/opencode` but are withheld from `out/` per the
   rule not to upload a failing/fragmented render as a showcase pass.
+  **Follow-up (implemented):** observed leaf mesh periodic motor tiling
+  (`append_periodic_inferred_copy`, DMESH4 base + one inferred copy translated
+  one observed v-span along start camera forward, swatch-recolored, inferred
+  flag per tri; total 1,185,844 tris <= 1.4M cap). Q2 probe at +14 m inside the
+  inferred copy reads as a coherent Q2-style courtyard (tiled tan floor, ribbed
+  stone columns, arched openings, sky); Rheo confirms Q2-style courtyard
+  present, still flags blocky/stretched vertex-swatch grain and flat sky.
 
 ### G4 — Generalization & Public Showcase Cut
 

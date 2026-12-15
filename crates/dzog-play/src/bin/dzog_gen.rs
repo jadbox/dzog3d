@@ -597,8 +597,9 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
         calibration.median_abs_log_residual,
         calibration.before_median_abs_log_ratio
     );
-    let replacement_dmesh: Option<(Vec<u8>, usize)> = if replace_mesh {
-        let frame = rheo_dzog::frame::FrameVersor::identity();
+    let frame = rheo_dzog::frame::FrameVersor::identity();
+    let field_texture = build_material_tiles(&seed, &views, &depths, &frame);
+    let base_mesh: rheo_dzog::unfoldment::SeedMesh = if replace_mesh {
         let mesh = if use_forms {
             let clean_forms: Vec<_> = brick
                 .forms
@@ -674,29 +675,55 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
             }
             smooth_mesh
         };
-        let dmesh = mesh.to_dmesh4();
-        let tris = mesh.indices.len();
-        eprintln!(
-            "dzog-gen unfold: replacement DMESH4 {} verts, {} tris ({:.1} MB, {:.1}s)",
-            mesh.positions.len(),
-            tris,
-            dmesh.len() as f64 / 1.0e6,
-            t0.elapsed().as_secs_f64()
-        );
-        Some((dmesh, tris))
+        mesh
     } else {
         eprintln!(
-            "dzog-gen unfold: preserving input observed leaf `evidence/mesh` + unfolding HolonComplex continuation"
+            "dzog-gen unfold: preserving input observed leaf `evidence/mesh` + repeating its motor module as inferred copies"
         );
-        None
+        rheo_bundle::read_section(&bundle_bytes, "evidence/mesh")
+            .ok()
+            .and_then(|raw| parse_dmesh_leaf(&raw))
+            .unwrap_or_else(|| surface_field_mesh_fallback(&views, &depths, &frame))
     };
-
-    // Material tiles sampled from the source video on the seed's own floor /
-    // dark wall / light wall / ceiling materials. Inferred Holon surfaces use
-    // these source-derived swatches, so the procedural extension carries the
-    // video's actual surface grain instead of only noise.
-    let frame = rheo_dzog::frame::FrameVersor::identity();
-    let field_texture = build_material_tiles(&seed, &views, &depths, &frame);
+    let base_tris = base_mesh.indices.len();
+    let mut tiled_mesh = base_mesh.clone();
+    let axis_v = views
+        .first()
+        .map(|v| [v.yaw.sin(), 0.0, v.yaw.cos()])
+        .unwrap_or([0.0, 0.0, 1.0]);
+    let start = views
+        .first()
+        .map(|v| [v.position[0], v.position[2]])
+        .unwrap_or([0.0, 0.0]);
+    if let Some((texture_rgba, thresholds)) = field_texture.as_ref() {
+        let added = append_periodic_inferred_copy(
+            &mut tiled_mesh,
+            &base_mesh,
+            axis_v,
+            start,
+            texture_rgba,
+            *thresholds,
+            1_400_000,
+        );
+        if added > 0 {
+            eprintln!(
+                "dzog-gen unfold: inferred motor-tiled leaf copy {} tris -> total {} tris (field-swatch recolored)",
+                added, tiled_mesh.indices.len()
+            );
+        }
+    }
+    let dmesh = tiled_mesh.to_dmesh4();
+    let tris = tiled_mesh.indices.len();
+    eprintln!(
+        "dzog-gen unfold: DMESH4 carrier {} verts, {} tris ({} observed base + {} periodic copy; {:.1} MB, {:.1}s)",
+        tiled_mesh.positions.len(),
+        tris,
+        base_tris,
+        tris.saturating_sub(base_tris),
+        dmesh.len() as f64 / 1.0e6,
+        t0.elapsed().as_secs_f64()
+    );
+    let replacement_dmesh: Option<(Vec<u8>, usize)> = Some((dmesh, tris));
 
     // Keep one tiny 1 cm anchor panel at room.min so FieldComplex initializes,
     // letting observed rays hit `evidence/mesh` and rays outside the observed
@@ -854,6 +881,161 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
         t0.elapsed().as_secs_f64()
     );
     Ok(())
+}
+
+/// Parse a `DMESH3` / `DMESH4` section back into a `SeedMesh` so its motor
+/// copies can be appended with inferred provenance.
+fn parse_dmesh_leaf(raw: &[u8]) -> Option<rheo_dzog::unfoldment::SeedMesh> {
+    if raw.len() < 14 || (&raw[0..6] != b"DMESH3" && &raw[0..6] != b"DMESH4") {
+        return None;
+    }
+    let vcount = u32::from_le_bytes(raw[6..10].try_into().ok()?) as usize;
+    let tcount = u32::from_le_bytes(raw[10..14].try_into().ok()?) as usize;
+    let vbytes = vcount * 36;
+    let ibytes = tcount * 12;
+    let flag_bytes = if &raw[0..6] == b"DMESH4" { tcount } else { 0 };
+    if raw.len() < 14 + vbytes + ibytes + flag_bytes {
+        return None;
+    }
+    let fv = |o: usize, k: usize| -> f32 {
+        f32::from_le_bytes(raw[o + 4 * k..o + 4 * k + 4].try_into().unwrap())
+    };
+    let mut mesh = rheo_dzog::unfoldment::SeedMesh::default();
+    mesh.positions.reserve(vcount);
+    mesh.colors.reserve(vcount);
+    mesh.normals.reserve(vcount);
+    for i in 0..vcount {
+        let o = 14 + i * 36;
+        mesh.positions.push([fv(o, 0), fv(o, 1), fv(o, 2)]);
+        mesh.colors.push([fv(o, 3), fv(o, 4), fv(o, 5)]);
+        mesh.normals.push([fv(o, 6), fv(o, 7), fv(o, 8)]);
+    }
+    let ibase = 14 + vbytes;
+    for i in 0..tcount {
+        let o = ibase + i * 12;
+        let a = u32::from_le_bytes(raw[o..o + 4].try_into().ok()?);
+        let b = u32::from_le_bytes(raw[o + 4..o + 8].try_into().ok()?);
+        let c = u32::from_le_bytes(raw[o + 8..o + 12].try_into().ok()?);
+        mesh.indices.push([a, b, c]);
+        mesh.inferred.push(
+            if flag_bytes > 0 {
+                raw[ibase + ibytes + i]
+            } else {
+                0
+            },
+        );
+    }
+    Some(mesh)
+}
+
+fn surface_field_mesh_fallback(
+    views: &[dzog_seed::evidence::ObservedView],
+    depths: &std::collections::BTreeMap<String, dzog_seed::evidence::DepthView>,
+    frame: &rheo_dzog::frame::FrameVersor,
+) -> rheo_dzog::unfoldment::SeedMesh {
+    let cf_options = dzog_seed::contact_field::ContactFieldOptions {
+        voxel: 0.25 / 4.0,
+        min_depth: 0.3,
+        max_depth: 20.0,
+        truncate_voxels: 8.0,
+        accept_masked_depth: false,
+        ..dzog_seed::contact_field::ContactFieldOptions::default()
+    };
+    let field = dzog_seed::contact_field::ContactField::fuse(views, depths, &cf_options);
+    let mut mesh = field.surface_mesh();
+    let observed = dzog_seed::page::bake_world_pages_mask(&mut mesh, views, depths, frame, 1.0, 1);
+    dzog_seed::page::diffuse_unobserved_colors(&mut mesh, &observed, 24);
+    mesh
+}
+
+/// Append one forward motor-period copy of the observed leaf mesh, labelled
+/// inferred and recolored from the source material swatch atlas (never from
+/// observed pages). Returns the number of appended triangles.
+fn append_periodic_inferred_copy(
+    out: &mut rheo_dzog::unfoldment::SeedMesh,
+    base: &rheo_dzog::unfoldment::SeedMesh,
+    axis_v: [f32; 3],
+    start: [f32; 2],
+    swatches: &[u8],
+    thresholds: [f32; 2],
+    max_tris: usize,
+) -> usize {
+    if base.positions.is_empty() || base.indices.is_empty() {
+        return 0;
+    }
+    let budget = max_tris.saturating_sub(out.indices.len());
+    if base.indices.len() > budget {
+        return 0;
+    }
+    let mut v_min = f32::INFINITY;
+    let mut v_max = f32::NEG_INFINITY;
+    for p in &base.positions {
+        let v = (p[0] - start[0]) * axis_v[0] + (p[2] - start[1]) * axis_v[2];
+        v_min = v_min.min(v);
+        v_max = v_max.max(v);
+    }
+    let period = (v_max - v_min).max(2.0);
+    let shift = [axis_v[0] * period, 0.0, axis_v[2] * period];
+    let offset = out.positions.len() as u32;
+    let frac = |x: f32| -> f32 { x - x.floor() };
+    for (index, p) in base.positions.iter().enumerate() {
+        let wp = [p[0] + shift[0], p[1] + shift[1], p[2] + shift[2]];
+        let n = base.normals.get(index).copied().unwrap_or([0.0, 1.0, 0.0]);
+        let lum = base
+            .colors
+            .get(index)
+            .map(|c| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2])
+            .unwrap_or(0.3);
+        let tile: usize = if n[1] > 0.5 {
+            0
+        } else if n[1] < -0.5 {
+            2
+        } else if lum > thresholds[1] {
+            4
+        } else if lum > thresholds[0] {
+            3
+        } else {
+            1
+        };
+        let wc = if n[0].abs() > n[2].abs() { wp[2] } else { wp[0] };
+        let (u, v) = if n[1].abs() > 0.5 {
+            (wp[0], wp[2])
+        } else {
+            (wc, wp[1])
+        };
+        let sx = (frac(u * 1.8) * 128.0).floor().clamp(0.0, 127.0) as usize;
+        let sy = (frac(v * 1.8) * 128.0).floor().clamp(0.0, 127.0) as usize;
+        let px = (sy * 640 + tile * 128 + sx) * 4;
+        let color = if px + 3 < swatches.len() {
+            [
+                swatches[px] as f32 / 255.0,
+                swatches[px + 1] as f32 / 255.0,
+                swatches[px + 2] as f32 / 255.0,
+            ]
+        } else {
+            [0.35, 0.3, 0.25]
+        };
+        out.positions.push(wp);
+        out.normals.push(n);
+        out.colors.push(color);
+    }
+    let mut added = 0usize;
+    for (index, tri) in base.indices.iter().enumerate() {
+        if let Some(&flag) = base.inferred.get(index) {
+            // Copy only observed leaf triangles as inferred extension.
+            if flag != 0 {
+                continue;
+            }
+        }
+        out.indices.push([
+            tri[0] + offset,
+            tri[1] + offset,
+            tri[2] + offset,
+        ]);
+        out.inferred.push(1);
+        added += 1;
+    }
+    added
 }
 
 /// Sample source-video material swatches for the inferred Holon continuation.
