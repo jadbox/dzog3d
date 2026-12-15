@@ -15,8 +15,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
         [verb, bundle, seed, rest @ ..] if verb == "audit" => audit(bundle, seed, rest),
         [verb, seed, out] if verb == "shuffle" => shuffle(seed, out),
         [verb, bundle, rest @ ..] if verb == "assess" => assess(bundle, rest),
+        [verb, bundle, rest @ ..] if verb == "observe" => observe(bundle, rest),
         _ => Err(
-            "usage: dzog-gen seed <enfold <bundle> <out.seed> [options] | calibrate <bundle> [--scales] | inspect <seed> [--json] | audit <bundle> <seed> [options] | shuffle <seed> <out.seed> | assess <bundle> [--json] [--max-points N] [--no-calibrate]>"
+            "usage: dzog-gen seed <enfold <bundle> <out.seed> [options] | calibrate <bundle> [--scales] | inspect <seed> [--json] | audit <bundle> <seed> [options] | shuffle <seed> <out.seed> | assess <bundle> [--json] [--max-points N] [--no-calibrate] | observe <bundle> [--json] [--fps F] [--max-points N] [--no-calibrate]>"
                 .into(),
         ),
     }
@@ -268,6 +269,97 @@ fn assess(bundle: &str, rest: &[String]) -> Result<(), String> {
         );
         if let Some(refusal) = &model.refusal {
             println!("refusal: {refusal}");
+        }
+    }
+    Ok(())
+}
+
+fn observe(bundle: &str, rest: &[String]) -> Result<(), String> {
+    let mut options = crate::observer::ObserverOptions::default();
+    let mut json = false;
+    let mut index = 0;
+    while index < rest.len() {
+        match rest[index].as_str() {
+            "--json" => {
+                json = true;
+                index += 1;
+            }
+            "--no-calibrate" => {
+                options.capture.calibrate = false;
+                index += 1;
+            }
+            "--fps" => {
+                let value = rest.get(index + 1).ok_or("--fps needs a value")?;
+                options.fps = parse(value, "--fps")?;
+                index += 2;
+            }
+            "--max-points" => {
+                let value = rest.get(index + 1).ok_or("--max-points needs a value")?;
+                options.capture.max_points = parse(value, "--max-points")?;
+                index += 2;
+            }
+            other => return Err(format!("unknown observe option {other}")),
+        }
+    }
+    let bytes = std::fs::read(bundle).map_err(|error| error.to_string())?;
+    let record = crate::observer::observe_bundle(&bytes, &options)?;
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&record).map_err(|error| error.to_string())?
+        );
+    } else {
+        println!(
+            "observer: {} frames, schema {}, coverage {:.4}, mask coverage {}, observability {:.3}, provenance {}",
+            record.frames.len(),
+            record.schema,
+            record.coverage,
+            record
+                .mask_coverage
+                .map(|value| format!("{value:.4}"))
+                .unwrap_or_else(|| "none".into()),
+            record.observability,
+            record.provenance.label()
+        );
+        println!(
+            "capture: {} views, {} points, center_w {:.3}, confidence {:.3}, refusal {}",
+            record.capture.views,
+            record.capture.points,
+            record.capture.center_w,
+            record.capture.confidence,
+            record.refusal.as_deref().unwrap_or("none")
+        );
+        println!(
+            "route closure {:.5}, cycle detected {}, cycle closure {}",
+            record.route_closure,
+            record.cycle_detected,
+            record
+                .cycle_closure
+                .map(|value| format!("{value:.5}"))
+                .unwrap_or_else(|| "none".into())
+        );
+        let continuous = record.intervals.iter().filter(|interval| interval.continuous).count();
+        println!(
+            "intervals: {} total, {} continuous, {} missing masks",
+            record.intervals.len(),
+            continuous,
+            record
+                .intervals
+                .iter()
+                .filter(|interval| interval.mask_provenance.is_none())
+                .count()
+        );
+        if let Some(frame) = record.frames.first() {
+            println!(
+                "first frame: t {:.3}s step {:.3}s, center [{:.2}, {:.2}, {:.2}], attention {:?}, mask {:?}",
+                frame.time_s,
+                frame.step_s,
+                frame.view.center[0],
+                frame.view.center[1],
+                frame.view.center[2],
+                frame.attention,
+                frame.mask.as_ref().map(|mask| mask.coverage)
+            );
         }
     }
     Ok(())

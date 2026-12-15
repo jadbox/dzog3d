@@ -59,6 +59,19 @@ pub fn assess_bundle(
     assess_views(&views, &depths, options)
 }
 
+pub(crate) fn capture_view(view: &ObservedView) -> CaptureView {
+    let (forward, right, up) = camera_basis(view);
+    CaptureView {
+        center: view.position,
+        right,
+        up,
+        forward,
+        fov_y: view.fov_deg.to_radians(),
+        width: view.width,
+        height: view.height,
+    }
+}
+
 /// Assess already-parsed views and depths.
 pub fn assess_views(
     views: &[ObservedView],
@@ -75,19 +88,7 @@ pub fn assess_views(
     {
         return Err("capture: depth interval is invalid".into());
     }
-    let mut capture_views = Vec::with_capacity(views.len());
-    for view in views {
-        let (forward, right, up) = camera_basis(view);
-        capture_views.push(CaptureView {
-            center: view.position,
-            right,
-            up,
-            forward,
-            fov_y: view.fov_deg.to_radians(),
-            width: view.width,
-            height: view.height,
-        });
-    }
+    let capture_views: Vec<CaptureView> = views.iter().map(capture_view).collect();
     let per_view_budget = (options.max_points / views.len().max(1)).max(1);
     let mut points = Vec::new();
     for (view_index, view) in views.iter().enumerate() {

@@ -1,0 +1,510 @@
+//! Deterministic observer record of a source capture.
+//!
+//! The observer is the measurer of the holomovement: it carries the per-view
+//! projective camera motor, coverage/uncertainty, observer/HUD mask summary,
+//! attention and optical-motion summary, plus cross-frame route/cycle closure,
+//! causal intervals and explicit refusal. It is pure, deterministic and
+//! idempotent; missing inputs stay `None` and are never invented.
+//!
+//! Observer-attached supports (HUD/viewmodel) are represented separately from
+//! world geometry and never enter the world seed. This record is the shared
+//! time base on which the later wholeness and biome phases build.
+
+use rheo_algebra::pga::Pga3;
+use serde::{Deserialize, Serialize};
+
+use crate::capture::{CaptureModel, CaptureView, view_motor};
+use crate::provenance::Origin;
+
+/// Schema tag of an observer record.
+pub const OBSERVER_SCHEMA: &str = "dzog.observer/1";
+/// Endpoint distance fraction of path length below which a route is treated
+/// as a closed cycle candidate. Named prior; the closure residual is always
+/// reported even when a cycle is not detected.
+pub const LOOP_EXTENT_FRACTION: f32 = 0.15;
+/// Minimum traveled extent (metres) before a returning route is considered a
+/// cycle rather than a stationary/jittering camera. Named prior.
+pub const LOOP_MIN_EXTENT_M: f32 = 0.5;
+/// Minimum world coverage below which an observer record refuses to claim an
+/// observed world.
+pub const MIN_OBSERVER_COVERAGE: f32 = 1.0e-4;
+
+/// Summary of a screen-attached observer/HUD/actor mask (never world pixels).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ObserverMaskSummary {
+    /// Fraction of frame pixels covered by the mask.
+    pub coverage: f32,
+    /// Masked fraction of masked pixels lying in the bottom third of the frame.
+    pub bottom_share: f32,
+    /// Masked fraction of masked pixels lying in the central third.
+    pub center_share: f32,
+    /// Normalized half-open bounding box `[x0, y0, x1, y1]`.
+    pub bbox: Option<[f32; 4]>,
+    /// Provenance of the mask (typically `Inferred` from observed frames).
+    pub provenance: Origin,
+}
+
+impl ObserverMaskSummary {
+    /// Summarize a row-major boolean mask. Returns `None` for a malformed mask.
+    pub fn from_mask(width: usize, height: usize, mask: &[bool]) -> Option<Self> {
+        if width == 0 || height == 0 || mask.len() != width * height {
+            return None;
+        }
+        let mut count = 0usize;
+        let mut bottom = 0usize;
+        let mut center = 0usize;
+        let mut x0 = width;
+        let mut y0 = height;
+        let mut x1 = 0usize;
+        let mut y1 = 0usize;
+        for y in 0..height {
+            for x in 0..width {
+                if !mask[y * width + x] {
+                    continue;
+                }
+                count += 1;
+                if y >= (2 * height) / 3 {
+                    bottom += 1;
+                }
+                if x >= width / 3 && x < (2 * width) / 3 && y >= height / 3 && y < (2 * height) / 3 {
+                    center += 1;
+                }
+                x0 = x0.min(x);
+                y0 = y0.min(y);
+                x1 = x1.max(x + 1);
+                y1 = y1.max(y + 1);
+            }
+        }
+        let coverage = count as f32 / (width * height) as f32;
+        let bbox = if count == 0 {
+            None
+        } else {
+            Some([
+                x0 as f32 / width as f32,
+                y0 as f32 / height as f32,
+                x1 as f32 / width as f32,
+                y1 as f32 / height as f32,
+            ])
+        };
+        let denom = count.max(1) as f32;
+        Some(Self {
+            coverage,
+            bottom_share: bottom as f32 / denom,
+            center_share: center as f32 / denom,
+            bbox,
+            provenance: Origin::Inferred,
+        })
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        for (name, value) in [
+            ("coverage", self.coverage),
+            ("bottom_share", self.bottom_share),
+            ("center_share", self.center_share),
+        ] {
+            if !value.is_finite() || !(0.0..=1.0).contains(&value) {
+                return Err(format!("observer mask {name} is invalid"));
+            }
+        }
+        if let Some(bbox) = self.bbox {
+            if bbox.iter().any(|v| !v.is_finite()) {
+                return Err("observer mask bbox is not finite".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Coarse observed optical-motion summary between consecutive frames.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ObserverMotionSummary {
+    /// Mean block displacement in pixels per frame `(u right, v down)`.
+    pub mean_flow: [f32; 2],
+    /// Mean normalized appearance residual at the best block match.
+    pub residual: f32,
+    /// Fraction of blocks whose flow differs from the mean by more than the
+    /// block search radius/2 (a coarse dynamic-content indicator).
+    pub dynamic_fraction: f32,
+    /// Confidence in `[0, 1]`.
+    pub confidence: f32,
+}
+
+impl ObserverMotionSummary {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.mean_flow.iter().any(|v| !v.is_finite())
+            || !self.residual.is_finite()
+            || !self.confidence.is_finite()
+            || !(0.0..=1.0).contains(&self.confidence)
+            || !self.dynamic_fraction.is_finite()
+            || !(0.0..=1.0).contains(&self.dynamic_fraction)
+        {
+            return Err("observer motion summary is invalid".into());
+        }
+        Ok(())
+    }
+}
+
+/// Per-view observed input before motor/frame construction.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ObserverFrameInput {
+    pub time_s: f32,
+    pub step_s: f32,
+    pub view: CaptureView,
+    /// Fraction of observed world pixels in the frame (in `[0, 1]`).
+    pub coverage: f32,
+    pub mask: Option<ObserverMaskSummary>,
+    pub attention: Option<[f32; 2]>,
+    pub flow: Option<ObserverMotionSummary>,
+    pub pose_sigma: Option<[f32; 6]>,
+}
+
+impl ObserverFrameInput {
+    pub fn validate(&self) -> Result<(), String> {
+        self.view.validate()?;
+        if !self.time_s.is_finite() || !self.step_s.is_finite() || self.step_s < 0.0 {
+            return Err("observer frame time/step is invalid".into());
+        }
+        if !self.coverage.is_finite() || !(0.0..=1.0).contains(&self.coverage) {
+            return Err("observer frame coverage is invalid".into());
+        }
+        if let Some(mask) = &self.mask {
+            mask.validate()?;
+        }
+        if let Some(attention) = self.attention {
+            if attention.iter().any(|v| !v.is_finite()) {
+                return Err("observer attention is not finite".into());
+            }
+        }
+        if let Some(flow) = &self.flow {
+            flow.validate()?;
+        }
+        if let Some(sigma) = self.pose_sigma {
+            if sigma.iter().any(|v| !v.is_finite()) {
+                return Err("observer pose sigma is not finite".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// One unfolded observer frame of the capture process.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ObserverFrame {
+    pub index: usize,
+    pub time_s: f32,
+    pub step_s: f32,
+    pub view: CaptureView,
+    /// PGA motor mapping the canonical camera frame to the world.
+    pub motor: Pga3,
+    pub coverage: f32,
+    /// `capture.confidence * coverage` (documented product, no hidden term).
+    pub confidence: f32,
+    pub mask: Option<ObserverMaskSummary>,
+    pub attention: Option<[f32; 2]>,
+    pub flow: Option<ObserverMotionSummary>,
+    pub pose_sigma: Option<[f32; 6]>,
+}
+
+/// One consecutive-frame interval carrying mask/actor provenance and
+/// continuity status (missing masks stay `None`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ObserverInterval {
+    pub from: usize,
+    pub to: usize,
+    pub step_s: f32,
+    pub world_coverage: f32,
+    pub mask_provenance: Option<Origin>,
+    pub continuous: bool,
+}
+
+/// Complete deterministic observer record of one video capture.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ObserverRecord {
+    pub schema: String,
+    pub frames: Vec<ObserverFrame>,
+    pub capture: CaptureModel,
+    pub coverage: f32,
+    pub mask_coverage: Option<f32>,
+    pub observability: f32,
+    /// First-to-last camera motor distance.
+    pub route_closure: f32,
+    pub cycle_detected: bool,
+    pub cycle_closure: Option<f32>,
+    pub intervals: Vec<ObserverInterval>,
+    pub refusal: Option<String>,
+    pub provenance: Origin,
+}
+
+/// Build the deterministic observer record from per-view inputs and one
+/// capture model. Idempotent: the same inputs always give an equal record.
+pub fn build_observer_record(
+    inputs: &[ObserverFrameInput],
+    capture: CaptureModel,
+) -> Result<ObserverRecord, String> {
+    for input in inputs {
+        input.validate()?;
+    }
+    if inputs.is_empty() {
+        return Ok(ObserverRecord {
+            schema: OBSERVER_SCHEMA.into(),
+            frames: Vec::new(),
+            capture,
+            coverage: 0.0,
+            mask_coverage: None,
+            observability: 0.0,
+            route_closure: 0.0,
+            cycle_detected: false,
+            cycle_closure: None,
+            intervals: Vec::new(),
+            refusal: Some("no observer frames".into()),
+            provenance: Origin::Inferred,
+        });
+    }
+
+    let mut frames = Vec::with_capacity(inputs.len());
+    for (index, input) in inputs.iter().enumerate() {
+        let motor = view_motor(&input.view)
+            .ok_or_else(|| format!("observer frame {index}: camera motor is invalid"))?;
+        let confidence = (capture.confidence * input.coverage).clamp(0.0, 1.0);
+        frames.push(ObserverFrame {
+            index,
+            time_s: input.time_s,
+            step_s: input.step_s,
+            view: input.view.clone(),
+            motor,
+            coverage: input.coverage,
+            confidence,
+            mask: input.mask.clone(),
+            attention: input.attention,
+            flow: input.flow.clone(),
+            pose_sigma: input.pose_sigma,
+        });
+    }
+
+    let coverage = frames.iter().map(|frame| frame.coverage).sum::<f32>() / frames.len() as f32;
+    let masked: Vec<f32> = frames
+        .iter()
+        .filter_map(|frame| frame.mask.as_ref().map(|mask| mask.coverage))
+        .collect();
+    let mask_coverage = if masked.is_empty() {
+        None
+    } else {
+        Some(masked.iter().sum::<f32>() / masked.len() as f32)
+    };
+    let observability = (capture.confidence * coverage).clamp(0.0, 1.0);
+
+    let route_closure = if frames.len() >= 2 {
+        (frames[0].motor.reverse().geo_mul(&frames.last().unwrap().motor) - Pga3::identity()).norm()
+    } else {
+        0.0
+    };
+    let mut path_length = 0.0f32;
+    for pair in frames.windows(2) {
+        let delta = [
+            pair[1].view.center[0] - pair[0].view.center[0],
+            pair[1].view.center[1] - pair[0].view.center[1],
+            pair[1].view.center[2] - pair[0].view.center[2],
+        ];
+        path_length += (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt();
+    }
+    let endpoint = {
+        let first = frames[0].view.center;
+        let last = frames.last().unwrap().view.center;
+        let delta = [last[0] - first[0], last[1] - first[1], last[2] - first[2]];
+        (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt()
+    };
+    let mut extent = 0.0f32;
+    for a in &frames {
+        for b in &frames {
+            let delta = [
+                a.view.center[0] - b.view.center[0],
+                a.view.center[1] - b.view.center[1],
+                a.view.center[2] - b.view.center[2],
+            ];
+            extent = extent.max((delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt());
+        }
+    }
+    let cycle_detected = frames.len() >= 3
+        && path_length > LOOP_MIN_EXTENT_M
+        && extent >= LOOP_MIN_EXTENT_M
+        && endpoint <= LOOP_EXTENT_FRACTION * path_length;
+    let cycle_closure = cycle_detected.then_some(route_closure);
+
+    let mut intervals = Vec::with_capacity(frames.len().saturating_sub(1));
+    for pair in frames.windows(2) {
+        let mask_provenance = match (&pair[0].mask, &pair[1].mask) {
+            (Some(a), Some(b)) => Some(a.provenance.join(b.provenance)),
+            _ => None,
+        };
+        let continuous = pair[1].index == pair[0].index + 1
+            && pair[1].time_s > pair[0].time_s
+            && pair[0].step_s > 0.0
+            && pair[1].step_s > 0.0
+            && pair[0].coverage > MIN_OBSERVER_COVERAGE
+            && pair[1].coverage > MIN_OBSERVER_COVERAGE;
+        intervals.push(ObserverInterval {
+            from: pair[0].index,
+            to: pair[1].index,
+            step_s: pair[1].step_s,
+            world_coverage: pair[0].coverage.min(pair[1].coverage),
+            mask_provenance,
+            continuous,
+        });
+    }
+
+    let refusal = if let Some(reason) = &capture.refusal {
+        Some(reason.clone())
+    } else if coverage <= MIN_OBSERVER_COVERAGE {
+        Some("no observed world coverage".into())
+    } else {
+        None
+    };
+
+    Ok(ObserverRecord {
+        schema: OBSERVER_SCHEMA.into(),
+        frames,
+        capture,
+        coverage,
+        mask_coverage,
+        observability,
+        route_closure,
+        cycle_detected,
+        cycle_closure,
+        intervals,
+        refusal,
+        provenance: Origin::Inferred,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn view(center: [f32; 3]) -> CaptureView {
+        CaptureView {
+            center,
+            right: [1.0, 0.0, 0.0],
+            up: [0.0, 1.0, 0.0],
+            forward: [0.0, 0.0, 1.0],
+            fov_y: 70.0f32.to_radians(),
+            width: 64,
+            height: 48,
+        }
+    }
+
+    fn input(index: usize, center: [f32; 3], coverage: f32) -> ObserverFrameInput {
+        ObserverFrameInput {
+            time_s: index as f32 * 0.1,
+            step_s: 0.1,
+            view: view(center),
+            coverage,
+            mask: Some(ObserverMaskSummary {
+                coverage: 0.1,
+                bottom_share: 0.5,
+                center_share: 0.1,
+                bbox: Some([0.0, 0.8, 1.0, 1.0]),
+                provenance: Origin::Inferred,
+            }),
+            attention: Some([0.5, 0.5]),
+            flow: (index > 0).then_some(ObserverMotionSummary {
+                mean_flow: [0.5, 0.0],
+                residual: 0.2,
+                dynamic_fraction: 0.1,
+                confidence: 0.7,
+            }),
+            pose_sigma: None,
+        }
+    }
+
+    fn capture() -> CaptureModel {
+        CaptureModel {
+            views: 3,
+            points: 12,
+            observations: 36,
+            center_w: 1.0,
+            perspective_rms_px: 0.0,
+            affine_rms_px: 1.0,
+            incidence_rms_m: 0.0,
+            plane_rank: 3,
+            normal_span: [0.5, 0.3, 0.2],
+            geometry_rank: 3,
+            geometry_span: [1.0, 0.5, 0.25],
+            motion_rank: 2,
+            motion_span: [1.0, 0.5, 0.0],
+            motor_closure: 0.0,
+            route_closure: 0.0,
+            depth_observability: 1.0,
+            confidence: 0.9,
+            provenance: Origin::Inferred,
+            refusal: None,
+        }
+    }
+
+    #[test]
+    fn record_is_deterministic_and_idempotent() {
+        let inputs = vec![
+            input(0, [0.0, 1.6, 0.0], 0.9),
+            input(1, [0.2, 1.6, 0.0], 0.8),
+            input(2, [0.4, 1.6, 0.0], 0.95),
+        ];
+        let record = build_observer_record(&inputs, capture()).unwrap();
+        let again = build_observer_record(&inputs, capture()).unwrap();
+        assert_eq!(record, again);
+        assert_eq!(record.frames.len(), 3);
+        assert_eq!(record.frames[1].motor.blades.len(), 16);
+        assert_eq!(record.intervals.len(), 2);
+        assert!(record.intervals.iter().all(|interval| interval.continuous));
+        assert_eq!(record.schema, OBSERVER_SCHEMA);
+        assert!(record.mask_coverage.is_some());
+    }
+
+    #[test]
+    fn open_path_has_no_cycle_but_loop_detects_cycle() {
+        let open = vec![
+            input(0, [0.0, 1.6, 0.0], 1.0),
+            input(1, [1.0, 1.6, 0.0], 1.0),
+            input(2, [2.0, 1.6, 0.0], 1.0),
+        ];
+        let record = build_observer_record(&open, capture()).unwrap();
+        assert!(!record.cycle_detected);
+        assert!(record.cycle_closure.is_none());
+        assert!(record.route_closure > 0.5);
+
+        let closed = vec![
+            input(0, [0.0, 1.6, 0.0], 1.0),
+            input(1, [1.0, 1.6, 0.0], 1.0),
+            input(2, [1.0, 1.6, 1.0], 1.0),
+            input(3, [0.0, 1.6, 1.0], 1.0),
+            input(4, [0.0, 1.6, 0.0], 1.0),
+        ];
+        let loop_record = build_observer_record(&closed, capture()).unwrap();
+        assert!(loop_record.cycle_detected);
+        assert!(loop_record.cycle_closure.is_some());
+        assert!(loop_record.cycle_closure.unwrap() < 1.0e-4);
+    }
+
+    #[test]
+    fn empty_or_uncovered_observer_refuses() {
+        let empty = build_observer_record(&[], capture()).unwrap();
+        assert!(empty.refusal.as_deref().unwrap().contains("no observer"));
+        let dark = vec![input(0, [0.0; 3], 0.0)];
+        let record = build_observer_record(&dark, capture()).unwrap();
+        assert!(record.refusal.as_deref().unwrap().contains("coverage"));
+        assert_eq!(record.observability, 0.0);
+    }
+
+    #[test]
+    fn mask_summary_tracks_bbox_and_bands() {
+        let mut mask = vec![false; 10 * 6];
+        for y in 4..6 {
+            for x in 7..9 {
+                mask[y * 10 + x] = true;
+            }
+        }
+        let summary = ObserverMaskSummary::from_mask(10, 6, &mask).unwrap();
+        assert!((summary.coverage - 4.0 / 60.0).abs() < 1.0e-5);
+        assert!((summary.bottom_share - 1.0).abs() < 1.0e-5);
+        assert_eq!(summary.bbox, Some([0.7, 4.0 / 6.0, 0.9, 1.0]));
+        assert_eq!(summary.provenance, Origin::Inferred);
+    }
+}

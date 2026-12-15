@@ -2241,6 +2241,26 @@ sway/bob, and static cameras. Labels and confidence are preserved; ambiguity
 is emitted as `unknown`, and observer-attached pixels never enter the world
 seed geometry or pages.
 
+**Observer record (2026-12-15).** `rheo_dzog::observer` materializes the
+deterministic, idempotent `ObserverRecord`: ordered `ObserverFrame`s with the
+PGA camera motor, coverage, capture-derived confidence, observer/HUD mask
+summary, attention centroid and coarse optical-motion summary; consecutive
+`ObserverInterval`s with mask provenance and continuity; route/cycle closure
+with an explicit minimum-extent prior so a stationary jittering camera is not
+mislabeled a loop; and refusal when capture evidence or world coverage is
+absent. `dzog-seed::observer` adapts bundle OBSV/DNSV evidence (alpha mask,
+observed frames, calibrated depth) and exposes `dzog-gen seed observe <bundle>
+[--json] [--fps F]`. Measured: Q2 base 36 frames, coverage 0.8861, mask
+coverage 0.1139, observability 0.844, route closure 1.04128, 35/35 continuous
+intervals, refusal none; Wolf base 16 frames, coverage 0.7205, mask coverage
+0.2795, observability 0.680, route closure 0.04125, cycle rejected (path
+jitter 0.22 m extent), 15/15 continuous, refusal none; JSON deterministic.
+This record currently carries a single observer/actor mask; C2b layer
+inference and HUD/viewmodel substructures refine its masks without changing
+the one-clock/one-provenance contract. The P1 refinement queue (non-tautological
+projection-model hypothesis selection, whitened-Jacobian observability,
+gauge-invariant loop residual and robust plane fitting) remains open.
+
 **Falsifiers.** Each principle carries a gate. (1) The support renders
 bit-exactly when derived from the complex vs the authored support (**0** of
 921,600 pixels differ, 0 aperture cells; temporal history isolated per pass); a

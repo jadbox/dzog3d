@@ -45,6 +45,7 @@ pub mod implicate;
 pub mod material;
 pub mod multi_view;
 pub mod observed_level;
+pub mod observer;
 pub mod optics;
 pub mod pilot;
 pub mod portal;

@@ -30,8 +30,9 @@
 
 ## Phase order (start here)
 
-1. **P1 — Observer + PGA assessor:** A1–A2 landed; next C1 observer record
-   and A3 corpus validation.
+1. **P1 — Observer + PGA assessor:** A1–A2 and C1 landed; next A3 corpus
+   validation and the P1 refinement queue (hypothesis model selection,
+   whitened Jacobian, gauge-invariant closure, robust planes).
 2. **P2 — Biome seed:** C2–C4.
 3. **P3 — Observed projection:** Workstream 0, A4.
 4. **P4 — Transport moments:** Workstream B.
@@ -200,7 +201,7 @@ measured gate, not prose.
 The observer is the measurer of the holomovement; the seed must carry the
 whole scene's biome/order, not a single-frame palette heuristic.
 
-- [ ] **C1 — Observer record (P1).**
+- [x] **C1 — Observer record (P1, landed 2026-12-15).**
   New `crates/rheo-dzog/src/observer.rs` (+ adapter in
   `crates/dzog-seed/src/observer.rs` reading `OBSV`/`DNSV` and
   `rheo_track::observer::{ObserverMasks, observer_masks}`).
@@ -215,6 +216,19 @@ whole scene's biome/order, not a single-frame palette heuristic.
     record); missing inputs stay `None`, never invented.
   - Gate: round-trip/equality/idempotence tests; Q2 and Wolf record summary
     with mask coverage, pose residual, loop closure, refusal reasons.
+  **Evidence:** `crates/rheo-dzog/src/observer.rs` (`ObserverFrameInput`,
+  `ObserverFrame`, `ObserverMaskSummary`, `ObserverMotionSummary`,
+  `ObserverInterval`, `ObserverRecord`, `build_observer_record`,
+  `OBSERVER_SCHEMA`) and `crates/dzog-seed/src/observer.rs` adapter + CLI
+  `dzog-gen seed observe <bundle> [--json] [--fps F]`. 5 core + 2 adapter
+  tests pass; deterministic/idempotent. Q2 base: 36 frames, coverage 0.8861,
+  mask coverage 0.1139, observability 0.844, route closure 1.04128, cycle
+  none, 35/35 continuous intervals, refusal none. Wolf base: 16 frames,
+  coverage 0.7205, mask coverage 0.2795, observability 0.680, route closure
+  0.04125, cycle false (jitter path 1.04 m, extent 0.22 m below the 0.5 m
+  cycle prior), 15/15 continuous, refusal none. JSON byte-identical repeat.
+  C1 is mask-level observer/actor separation; C2b still splits HUD, viewmodel
+  and dynamic supports into their own Holomovement substructures.
 - [ ] **C2 — Wholeness observation channels (P2).**
   Fuse on one support (`rheo-dzog::observer` + `observed_level` replacement):
   geometry/contacts (planes, dihedrals, apertures), motion/parallax/flow,

@@ -10,6 +10,7 @@ pub mod cli;
 pub mod contact_field;
 pub mod enfold;
 pub mod evidence;
+pub mod observer;
 pub mod page;
 
 pub use enfold::{
