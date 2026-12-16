@@ -130,6 +130,7 @@ for test, source in (
     ("observed_room_set_repeats_as_the_whole_level_motif", UNFOLD),
     ("observed_level_closure_adapts_footprints_features_and_source_swap", UNFOLD),
     ("observed_level_geometry_and_feature_parity_gate", UNFOLD),
+    ("observed_seed_subspace_projection_parity_matches_holon_complex", UNFOLD),
     ("room_set_round_trips_and_is_validated", IMPLICATE),
     ("vertical_plank_wall_observes_wood_form", OBSERVED),
     ("observes_ordered_room_set_from_frames_and_round_trips", OBSERVED),

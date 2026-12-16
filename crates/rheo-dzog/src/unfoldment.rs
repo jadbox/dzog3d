@@ -4495,6 +4495,8 @@ pub struct ObservedProjectionParity {
     pub form_mismatch: usize,
     pub provenance_mismatch: usize,
     pub inferred_leak: usize,
+    /// Quads inconsistent with the selected capture projection subspace.
+    pub subspace_mismatch: usize,
 }
 
 /// Measure observed-projection coverage, plane residual and provenance/material
@@ -4503,6 +4505,20 @@ pub struct ObservedProjectionParity {
 pub fn observed_projection_gate(
     seed: &ImplicateSeed,
     quads: &[ArchQuad],
+) -> Result<ObservedProjectionParity, String> {
+    observed_projection_gate_with_subspace(seed, quads, None)
+}
+
+/// Observed-seed projection parity gated against the measured capture
+/// projection subspace: `Planar` requires all observed contact quads to share
+/// the assessed plane normal; `OrthogonalExtrusion` requires each normal to
+/// be either orthogonal to the extrusion span or aligned with the base plane
+/// normal; `Full3D` imposes no orientation restriction; `Refused` rejects any
+/// observed projection.
+pub fn observed_projection_gate_with_subspace(
+    seed: &ImplicateSeed,
+    quads: &[ArchQuad],
+    subspace: Option<&ProjectionSubspace>,
 ) -> Result<ObservedProjectionParity, String> {
     let scale = seed.support_cell.max(1.0e-4);
     let plane_tol = (scale * 0.05).max(seed.stats().plane_rms_median.max(0.0) * 1.5);
@@ -4516,7 +4532,59 @@ pub fn observed_projection_gate(
         form_mismatch: 0,
         provenance_mismatch: 0,
         inferred_leak: 0,
+        subspace_mismatch: 0,
     };
+    if let Some(subspace) = subspace {
+        let normal = subspace.plane_normal;
+        let normal_len = (normal[0] * normal[0]
+            + normal[1] * normal[1]
+            + normal[2] * normal[2])
+            .sqrt();
+        let normal = if normal_len > 1.0e-6 {
+            [normal[0] / normal_len, normal[1] / normal_len, normal[2] / normal_len]
+        } else {
+            [0.0, 0.0, 1.0]
+        };
+        let axis = subspace.extrusion_axis;
+        let axis_len = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
+        let axis = if axis_len > 1.0e-6 {
+            [axis[0] / axis_len, axis[1] / axis_len, axis[2] / axis_len]
+        } else {
+            normal
+        };
+        match subspace.kind {
+            ProjectionSubspaceKind::Refused => {
+                parity.subspace_mismatch = quads.len();
+            }
+            ProjectionSubspaceKind::Planar => {
+                for quad in quads {
+                    let facing = (quad.normal[0] * normal[0]
+                        + quad.normal[1] * normal[1]
+                        + quad.normal[2] * normal[2])
+                        .abs();
+                    if facing < 0.98 {
+                        parity.subspace_mismatch += 1;
+                    }
+                }
+            }
+            ProjectionSubspaceKind::OrthogonalExtrusion => {
+                for quad in quads {
+                    let along_axis = (quad.normal[0] * axis[0]
+                        + quad.normal[1] * axis[1]
+                        + quad.normal[2] * axis[2])
+                        .abs();
+                    let along_normal = (quad.normal[0] * normal[0]
+                        + quad.normal[1] * normal[1]
+                        + quad.normal[2] * normal[2])
+                        .abs();
+                    if along_axis > 0.05 && along_normal < 0.98 {
+                        parity.subspace_mismatch += 1;
+                    }
+                }
+            }
+            ProjectionSubspaceKind::Full3D => {}
+        }
+    }
     for quad in quads {
         let valid_provenance = quad.provenance.validate().is_ok()
             && quad.provenance.origin == Origin::Observed
@@ -4624,6 +4692,12 @@ pub fn observed_projection_gate(
         return Err(format!(
             "observed projection leaks {} inferred/origin-mismatched quads",
             parity.inferred_leak
+        ));
+    }
+    if parity.subspace_mismatch > 0 {
+        return Err(format!(
+            "observed projection has {} quads inconsistent with the capture subspace",
+            parity.subspace_mismatch
         ));
     }
     if parity.provenance_mismatch > 0 {
@@ -5014,7 +5088,11 @@ fn architecture_plan(
         // 0.3), never a TemplateGrammar claim.
         let (contact_quads, _contact_ok) =
             match observed_contact_projection_plan(seed).and_then(|contact| {
-                observed_projection_gate(seed, &contact)?;
+                observed_projection_gate_with_subspace(
+                    seed,
+                    &contact,
+                    options.capture_subspace.as_ref(),
+                )?;
                 Ok(contact)
             }) {
                 Ok(contact) => (contact, true),
@@ -7613,6 +7691,81 @@ mod tests {
         let mut bad_form = quads.clone();
         bad_form[0].form = 9;
         assert!(observed_projection_gate(&seed, &bad_form).is_err());
+
+        // Projection subspace parity: planar normal z accepts the z-facing
+        // observed contact; a rotated plane normal and a refused subspace fail.
+        let planar = ProjectionSubspace {
+            kind: ProjectionSubspaceKind::Planar,
+            confidence: 0.9,
+            plane_normal: [0.0, 0.0, 1.0],
+            extrusion_axis: [0.0, 0.0, 1.0],
+            plane_rank: 1,
+            geometry_rank: 2,
+            motion_rank: 0,
+        };
+        let parity = observed_projection_gate_with_subspace(&seed, &quads, Some(&planar)).unwrap();
+        assert_eq!(parity.subspace_mismatch, 0);
+        let wrong_plane = ProjectionSubspace {
+            plane_normal: [1.0, 0.0, 0.0],
+            extrusion_axis: [1.0, 0.0, 0.0],
+            ..planar
+        };
+        assert!(
+            observed_projection_gate_with_subspace(&seed, &quads, Some(&wrong_plane)).is_err()
+        );
+        let extrusion = ProjectionSubspace {
+            kind: ProjectionSubspaceKind::OrthogonalExtrusion,
+            plane_normal: [0.0, 0.0, 1.0],
+            extrusion_axis: [1.0, 0.0, 0.0],
+            motion_rank: 1,
+            ..planar
+        };
+        let parity =
+            observed_projection_gate_with_subspace(&seed, &quads, Some(&extrusion)).unwrap();
+        assert_eq!(parity.subspace_mismatch, 0);
+        let full = ProjectionSubspace {
+            kind: ProjectionSubspaceKind::Full3D,
+            plane_rank: 3,
+            geometry_rank: 3,
+            motion_rank: 2,
+            ..planar
+        };
+        let parity = observed_projection_gate_with_subspace(&seed, &quads, Some(&full)).unwrap();
+        assert_eq!(parity.subspace_mismatch, 0);
+        let refused = ProjectionSubspace {
+            kind: ProjectionSubspaceKind::Refused,
+            confidence: 0.0,
+            ..planar
+        };
+        assert!(
+            observed_projection_gate_with_subspace(&seed, &quads, Some(&refused)).is_err()
+        );
+    }
+
+    #[test]
+    fn observed_seed_subspace_projection_parity_matches_holon_complex() {
+        let (seed, _) = observed_projection_seed();
+        let planar = ProjectionSubspace {
+            kind: ProjectionSubspaceKind::Planar,
+            confidence: 0.9,
+            plane_normal: [0.0, 0.0, 1.0],
+            extrusion_axis: [0.0, 0.0, 1.0],
+            plane_rank: 1,
+            geometry_rank: 3,
+            motion_rank: 0,
+        };
+        let options = UnfoldOptions {
+            capture_subspace: Some(planar),
+            dims: [16, 16, 16],
+            max_regions: 4096,
+            max_breadth: 3,
+            origin: Some([-2.0, -2.0, -2.0]),
+            observed_projection: true,
+            ..UnfoldOptions::default()
+        };
+        let (checked, mismatches) = plan_vs_complex_mismatches(&seed, options);
+        assert!(checked > 0, "observed projection must hit complex cells");
+        assert_eq!(mismatches, 0, "subspace-gated plan must match the Holon complex");
     }
 
     #[test]
