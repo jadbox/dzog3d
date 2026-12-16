@@ -1104,6 +1104,14 @@ explicit.
   closed observed surface; production keeps the labelled inferred envelope.
   Honest 0.1 status: numeric density threshold cleared, surface coherence not.
 
+### Bounded observed-contact patches (2026-12-15)
+
+- Observed-contact merging now caps cluster spatial span
+  (`OBSERVED_PATCH_MAX_SPAN_CELLS=8`, max diagonal >=1 m): Wolf 484 patches /
+  3176 atoms (6.56 atoms/patch), max patch area 17.42 -> 2.31 m2, total 334
+  m2 still above 136.5 m2 bounds reference -> coherence rejects and production
+  keeps inferred envelope. Openings preserved by construction/test.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

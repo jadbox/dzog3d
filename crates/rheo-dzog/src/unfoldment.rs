@@ -3807,6 +3807,11 @@ fn plan_corridor(
 /// connected observed support extent. Produces `ArchQuad`s labelled
 /// `Observed` + `SeedContact`; production grammar selection is not switched
 /// yet (A/B diagnostic path for Workstream 0.1).
+/// Named prior: maximal spatial span of one observed-contact patch in units
+/// of the seed support cell. Bounds clusters into local connected patches so
+/// scattered atoms cannot form oversized projective planes that fill openings.
+pub const OBSERVED_PATCH_MAX_SPAN_CELLS: f32 = 8.0;
+
 pub fn observed_contact_projection_plan(
     seed: &ImplicateSeed,
 ) -> Result<Vec<ArchQuad>, String> {
@@ -3854,6 +3859,7 @@ pub fn observed_contact_projection_plan(
         center_sum: [f64; 3],
     }
     let merge_radius = (scale * 2.0).max(0.25);
+    let max_patch_span = (scale * OBSERVED_PATCH_MAX_SPAN_CELLS).max(1.0);
     let grid_cell = merge_radius;
     let key_of = |p: [f32; 3]| -> (i32, i32, i32) {
         (
@@ -3930,6 +3936,26 @@ pub fn observed_contact_projection_plan(
             ];
             let mut members = cluster.members.clone();
             members.push(i);
+            // Bound the patch spatial span: chain merging beyond this would
+            // cover openings and produce projective overshoot.
+            let mut min_pos = [f32::INFINITY; 3];
+            let mut max_pos = [f32::NEG_INFINITY; 3];
+            for &member in &members {
+                let p = planes[member].position;
+                for axis in 0..3 {
+                    min_pos[axis] = min_pos[axis].min(p[axis]);
+                    max_pos[axis] = max_pos[axis].max(p[axis]);
+                }
+            }
+            let span_sq: f32 = (0..3)
+                .map(|axis| {
+                    let extent = max_pos[axis] - min_pos[axis];
+                    extent * extent
+                })
+                .sum();
+            if span_sq > max_patch_span * max_patch_span {
+                continue;
+            }
             let Some((normal, offset, center)) =
                 fit_members(&members, cluster_normal)
             else {
@@ -8103,5 +8129,65 @@ mod tests {
             !coherent && max_area > reference * 0.05,
             "oversized projective patch must reject closed observed claim"
         );
+    }
+
+    #[test]
+    fn observed_contact_patches_are_spatially_bounded_and_preserve_gaps() {
+        let (mut seed, material) = observed_projection_seed();
+        // Clear the base four atoms' coplanar chain by using distant points:
+        // two short chains separated by a gap larger than max_patch_span.
+        seed.bounds = SeedBounds::new([-2.0, -2.0, -2.0], [8.0, 2.0, 2.0]).unwrap();
+        seed.atoms.clear();
+        let mut add = |x: f32, y: f32| {
+            seed.push_atom(SeedAtom {
+                position: [x, y, 1.0],
+                plane: SeedPlane::new([0.0, 0.0, 1.0], -1.0, 1.0, 0.0).unwrap(),
+                distinction: [0.8, 0.4, 0.2, 0.8],
+                heat: SeedHeat::new(0.7, 0.5, 0.2, 0.4).unwrap(),
+                scale: 0,
+                material,
+                provenance: Origin::Observed,
+                observations: 3,
+                residual: 0.01,
+            })
+            .unwrap();
+        };
+        // Long chain of 7 atoms at 0.4 m spacing (2.4 m overall) must split
+        // into bounded patches, while an isolated pair across a 2.6 m gap
+        // stays a separate patch (opening preserved).
+        for i in 0..7 {
+            add(i as f32 * 0.4, 0.0);
+        }
+        add(5.0, 0.0);
+        add(5.2, 0.0);
+        let quads = observed_contact_projection_plan(&seed).unwrap();
+        let max_span = (seed.support_cell * OBSERVED_PATCH_MAX_SPAN_CELLS).max(1.0);
+        assert!(quads.len() >= 3, "expected bounded split patches, got {}", quads.len());
+        for quad in &quads {
+            let c = quad.corners;
+            let mut min_c = [f32::INFINITY; 3];
+            let mut max_c = [f32::NEG_INFINITY; 3];
+            for corner in c {
+                for axis in 0..3 {
+                    min_c[axis] = min_c[axis].min(corner[axis]);
+                    max_c[axis] = max_c[axis].max(corner[axis]);
+                }
+            }
+            let diagonal = (0..3)
+                .map(|axis| {
+                    let extent = max_c[axis] - min_c[axis];
+                    extent * extent
+                })
+                .sum::<f32>()
+                .sqrt();
+            // Padding adds at most 2 * pad per axis (pad = support_cell*0.25).
+            let tolerance = max_span + seed.support_cell;
+            assert!(
+                diagonal <= tolerance,
+                "patch diagonal {diagonal} exceeds bounded span {tolerance}"
+            );
+        }
+        let parity = observed_projection_gate(&seed, &quads).unwrap();
+        assert_eq!(parity.covered_atoms, 9);
     }
 }

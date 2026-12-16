@@ -922,6 +922,23 @@ second shading world.
   9/9, moment agreement PASS, capture corpus gate PASS. 0.1 still open:
   observed atoms need a coherent closed surface fit (not just >=4 atoms/
   patch) before replacing inferred closure.
+  **Bounded observed-contact patches slice (2026-12-15):** added named prior
+  `OBSERVED_PATCH_MAX_SPAN_CELLS = 8.0` (max patch diagonal
+  `(support_cell*8).max(1.0)`) to candidate cluster growth so chained merges
+  cannot span across openings or form oversized projective planes. On Wolf
+  the observed contact plan now yields **484 patches / 3176 atoms (6.56
+  atoms/patch)** with **max patch area 2.31 m2** (was 17.42 m2) and total
+  334.21 m2 vs bounds reference 136.53 m2; coherence still rejects the
+  scattered cloud (`coherent false`) and production keeps the labelled
+  inferred envelope (328 triangles). Added test
+  `observed_contact_patches_are_spatially_bounded_and_preserve_gaps`: a 7-atom
+  0.4 m chain splits into bounded patches, an isolated pair across a >2 m gap
+  stays separate, all quad diagonals stay within bound+padding and parity
+  covers all 9 atoms. Tests: `rheo-dzog` **415**, `rheo-dzog-render` 229,
+  `dzog-seed` 39, `dzog-play` 111, `rheo-bundle` 10, lawful 32/32, holon 9/9,
+  single-world 9/9, moment agreement PASS, capture corpus gate PASS. 0.1
+  still open: closed coherent observed surfaces remain underdetermined by the
+  sparse/scattered atom cloud.
   **A4 projection-subspace slice (2026-12-15, partial):** `capture.rs` now
   exposes `ProjectionSubspace`/`ProjectionSubspaceKind` derived from the
   unified `CaptureModel` (`plane_normal`, `motion_axis`, ranks, confidence;
@@ -1397,6 +1414,14 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 - Rheo clip: no popping, flicker, tearing, holes, occlusion errors or camera
   artifacts; static floor-tile/wall-sign pixelation noted on identical bytes
   (advisory model noise).
+
+### Fresh Rheo after bounded observed-contact patches (2026-12-15)
+
+- Recorded `out/1211_wolf3d_bounded_patches.mp4` (4.0 s, 1280x720, 24 fps,
+  SSAA4, 96 frames); byte-identical to 1210 (`md5 789290b2...`).
+- Rheo clip: no popping, tearing, aliasing/crawl, holes, occlusion errors or
+  camera artifacts; reports minor flicker on light strips although the
+  identical bytes were reviewed clean in 1210 (advisory model noise).
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

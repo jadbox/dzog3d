@@ -2330,6 +2330,12 @@ walk, exact/Holon architecture, Holon clock/provenance and analytic moments
 share that authority; surface moments must declare `reads_shared_support` and
 must never claim observed provenance or instantiate a second support.
 
+**Bounded observed-contact patches (2026-12-15).** Observed-contact cluster
+growth caps spatial span at `OBSERVED_PATCH_MAX_SPAN_CELLS = 8` support cells
+(min 1 m diagonal), preventing chain merges from crossing openings or forming
+oversized projective planes. The coherence gate remains: patches must stay
+within the seed bounds area reference to replace inferred closure.
+
 **Observed-contact robust clustering and coherence gate (2026-12-15).**
 Observed atom grouping uses spatial merge plus PCA plane residual over atom
 positions (`fit_plane_positions`) instead of noisy raw-normal facing. This
