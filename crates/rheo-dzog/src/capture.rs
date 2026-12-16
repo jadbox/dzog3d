@@ -1175,6 +1175,13 @@ pub struct ProjectionHypothesis {
 /// observed points (Zhang constraints on centered image coordinates). Returns
 /// `Ok(None)` when no view has enough planar correspondences or the constraints
 /// are degenerate (e.g. rank-3 geometry / pure affine capture).
+/// Named pinhole sanity bounds relative to image width: focal below 2% of
+/// width is a >177 deg lens, above 12x width is a <4.8 deg lens. Rejects
+/// near-affine/degenerate homography solves (e.g. flat depth Wolf evidence
+/// returned 28925 px instead of None).
+pub const FOCAL_ESTIMATE_MIN_WIDTH_FRAC: f32 = 0.02;
+pub const FOCAL_ESTIMATE_MAX_WIDTH_FRAC: f32 = 12.0;
+
 pub fn estimate_focal_from_homographies(
     evidence: &CaptureEvidence,
 ) -> Result<Option<f32>, String> {
@@ -1259,7 +1266,16 @@ pub fn estimate_focal_from_homographies(
     if w <= 1.0e-9 || !w.is_finite() {
         return Ok(None);
     }
-    Ok(Some((1.0 / w.sqrt()) as f32))
+    let focal = (1.0 / w.sqrt()) as f32;
+    let min_width = evidence.views.iter().map(|v| v.width as f32).fold(f32::INFINITY, f32::min);
+    let max_width = evidence.views.iter().map(|v| v.width as f32).fold(0.0f32, f32::max);
+    if !focal.is_finite()
+        || focal < min_width * FOCAL_ESTIMATE_MIN_WIDTH_FRAC
+        || focal > max_width * FOCAL_ESTIMATE_MAX_WIDTH_FRAC
+    {
+        return Ok(None);
+    }
+    Ok(Some(focal))
 }
 
 /// Named prior: default 3D association radius for merging depth-lifted
@@ -1535,6 +1551,10 @@ pub const FACTOR_GRAPH_MAX_OUTLIER_FRACTION: f32 = 0.35;
 /// Named prior: nominal frame interval for rolling-shutter row-time
 /// interpolation between consecutive observed views.
 pub const FACTOR_GRAPH_DEFAULT_FRAME_S: f32 = 1.0 / 24.0;
+/// Named prior: Cauchy switch scale (combined rotation-rad + translation-m
+/// residual norm) for switchable loop-closure factors. A false loop beyond
+/// sqrt(19) scale gets <5% weight; consistent loops keep full weight.
+pub const FACTOR_GRAPH_LOOP_SWITCH_SCALE: f32 = 0.05;
 
 /// Options for the joint pose-landmark factor graph refinement.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -1598,6 +1618,10 @@ pub struct FactorGraphLoopFactor {
     pub relative_rotation: [f32; 3],
     pub relative_translation: [f32; 3],
     pub weight: f32,
+    /// Cauchy switchable constraint: inconsistent loop factors are downweighted
+    /// toward zero instead of corrupting the pose graph.
+    #[serde(default)]
+    pub switchable: bool,
 }
 
 /// Deterministic, provenance-labelled report from the Schur-complement
@@ -1620,6 +1644,9 @@ pub struct FactorGraphSummary {
     pub initial_cost: f64,
     pub final_cost: f64,
     pub loop_cost: f64,
+    /// Number of switchable loop factors whose residual exceeded the switch prior.
+    #[serde(default)]
+    pub loops_switched_off: usize,
     pub initial_rms_px: f32,
     pub final_rms_px: f32,
     pub pose_rank: usize,
@@ -1841,6 +1868,25 @@ fn fg_loop_residual(
     ]
 }
 
+fn fg_loop_residual_sq(view_a: &CaptureView, view_b: &CaptureView, factor: &FactorGraphLoopFactor) -> f64 {
+    let residual = fg_loop_residual(view_a, view_b, factor);
+    residual.iter().map(|v| v * v).sum()
+}
+
+fn fg_count_switched_off_loops(views: &[CaptureView], loops: &[FactorGraphLoopFactor]) -> usize {
+    let threshold = 19.0 * (FACTOR_GRAPH_LOOP_SWITCH_SCALE as f64).powi(2);
+    loops
+        .iter()
+        .filter(|factor| {
+            factor.switchable
+                && views
+                    .get(factor.view_a)
+                    .zip(views.get(factor.view_b))
+                    .is_some_and(|(a, b)| fg_loop_residual_sq(a, b, factor) > threshold)
+        })
+        .count()
+}
+
 fn fg_add_loop_factors(
     blocks: &mut FgBlocks,
     views: &[CaptureView],
@@ -1890,18 +1936,24 @@ fn fg_add_loop_factors(
             }
         }
         let weight = loop_factor.weight as f64;
-        blocks.loop_cost += weight
-            * base_residual
-                .iter()
-                .map(|v| v * v)
-                .sum::<f64>();
+        let r2 = base_residual.iter().map(|v| v * v).sum::<f64>();
+        let (effective_weight, loop_cost) = if loop_factor.switchable {
+            let scale_sq = (FACTOR_GRAPH_LOOP_SWITCH_SCALE as f64).powi(2);
+            (
+                weight / (1.0 + r2 / scale_sq),
+                weight * scale_sq * (1.0 + r2 / scale_sq).ln(),
+            )
+        } else {
+            (weight, weight * r2)
+        };
+        blocks.loop_cost += loop_cost;
         let mut local_h = [[0.0f64; 12]; 12];
         let mut local_g = [0.0f64; 12];
         for i in 0..12 {
             for row in 0..6 {
-                local_g[i] += jac[row][i] * base_residual[row] * weight;
+                local_g[i] += jac[row][i] * base_residual[row] * effective_weight;
                 for j in 0..12 {
-                    local_h[i][j] += jac[row][i] * jac[row][j] * weight;
+                    local_h[i][j] += jac[row][i] * jac[row][j] * effective_weight;
                 }
             }
         }
@@ -3102,6 +3154,7 @@ pub fn factor_graph_refine_with_loops(
             initial_cost: original_blocks.cost,
             final_cost: original_blocks.cost,
             loop_cost: original_blocks.loop_cost,
+            loops_switched_off: 0,
             initial_rms_px: rms_px(original_blocks.cost, observations_original),
             final_rms_px: rms_px(original_blocks.cost, observations_original),
             pose_rank: 0,
@@ -3251,6 +3304,7 @@ pub fn factor_graph_refine_with_loops(
         initial_cost,
         final_cost,
         loop_cost: final_blocks.loop_cost,
+        loops_switched_off: fg_count_switched_off_loops(&current.views, loops),
         initial_rms_px: rms_px(initial_cost, working_observations),
         final_rms_px,
         pose_rank,
@@ -4339,6 +4393,7 @@ pub fn bootstrap_projection_hypotheses(
         ProjectionModelKind::AffineOrthographic,
         ProjectionModelKind::PlanarHomography,
         ProjectionModelKind::Fundamental,
+        ProjectionModelKind::Essential,
     ];
     let mut out = Vec::new();
     for kind in kinds {
@@ -6086,7 +6141,11 @@ mod tests {
         // Orthographic parallel observations are not a calibrated perspective
         // planar capture: either no estimate or far from finite pinhole.
         let ortho = estimate_focal_from_homographies(&orthographic_grid()).unwrap();
-        assert!(ortho.is_none() || ortho.unwrap().is_finite());
+        assert!(ortho.is_none(), "near-affine capture must not publish a focal");
+        // Plausible estimates must stay inside the declared pinhole bounds.
+        let planar_view_width = evidence.views[0].width as f32;
+        assert!(focal >= planar_view_width * FOCAL_ESTIMATE_MIN_WIDTH_FRAC);
+        assert!(focal <= planar_view_width * FOCAL_ESTIMATE_MAX_WIDTH_FRAC);
     }
 
     #[test]
@@ -6774,6 +6833,7 @@ mod tests {
             relative_rotation: [rot[0] as f32, rot[1] as f32, rot[2] as f32],
             relative_translation: [local[0] as f32, local[1] as f32, local[2] as f32],
             weight: 1000.0,
+            switchable: false,
         };
         let mut dirty = truth.clone();
         dirty.views[2] = fg_apply_pose(
@@ -6808,6 +6868,43 @@ mod tests {
         invalid = loop_factor;
         invalid.weight = -1.0;
         assert!(factor_graph_refine_with_loops(&dirty, &options, &[invalid]).is_err());
+    }
+
+    #[test]
+    fn switchable_loop_factor_rejects_false_closure_constraint() {
+        let truth = box_scene();
+        let mut dirty = truth.clone();
+        dirty.views[2] = fg_apply_pose(
+            &truth.views[2],
+            &[0.03, -0.02, 0.01, 0.08, -0.05, 0.04],
+        );
+        let options = FactorGraphOptions {
+            outlier_threshold_px: 0.0,
+            ..Default::default()
+        };
+        let false_loop = FactorGraphLoopFactor {
+            view_a: 0,
+            view_b: 2,
+            relative_rotation: [0.0, 0.0, 0.0],
+            relative_translation: [4.0, -3.0, 2.0],
+            weight: 1000.0,
+            switchable: true,
+        };
+        let (no_loop, base) = factor_graph_refine(&dirty, &options).unwrap();
+        let (with_false, summary) = factor_graph_refine_with_loops(
+            &dirty,
+            &options,
+            &[false_loop],
+        )
+        .unwrap();
+        assert_eq!(summary.loops_switched_off, 1);
+        assert!(base.final_rms_px < 0.1, "base final rms {}", base.final_rms_px);
+        assert!(summary.final_rms_px < base.final_rms_px + 0.05);
+        let drift = ((with_false.views[2].center[0] - no_loop.views[2].center[0]).powi(2)
+            + (with_false.views[2].center[1] - no_loop.views[2].center[1]).powi(2)
+            + (with_false.views[2].center[2] - no_loop.views[2].center[2]).powi(2))
+        .sqrt();
+        assert!(drift < 0.02, "false switchable loop shifted pose by {drift}");
     }
 
     #[test]
@@ -7176,6 +7273,8 @@ mod tests {
         assert_eq!(pb.resamples, 8);
         assert!(pb.mean_heldout_rms_px.is_finite());
         assert!(pb.ci95_low_px <= pb.ci95_high_px);
+        assert_eq!(boots.len(), 5, "bootstrap must cover all five hypothesis kinds");
+        assert!(boots.iter().any(|b| b.kind == ProjectionModelKind::Essential));
         let again_boots = bootstrap_projection_hypotheses(&box_scene(), 8, 7).unwrap();
         assert_eq!(boots, again_boots);
         assert!(bootstrap_projection_hypotheses(&CaptureEvidence::default(), 4, 1).is_err());

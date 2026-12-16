@@ -971,10 +971,21 @@ whitened reprojection Jacobian (`J^T J` over 6 DOF, weakest-view rank/
 condition) now reports Q2 rank 6/6, min singular 297.672, condition 11.600,
 route 2.063 m / 0.282 rad; Wolf rank 6/6, min singular 183.439, condition
 6.955, route 0.082 m / 0.001 rad; a repeated-point fixture drops rank and
-forces condition 0. This assessment is not yet consumed by the unfoldment
-(A4); hypothesis-bank projection selection, profile-likelihood/bootstrap
-covariance, pose-graph/switchable loop constraints and robust plane fitting
-remain open; the production plan remains provisional.
+forces condition 0. It is consumed by unfoldment (A4).
+The P1 refinement bank now scores five families (Perspective,
+AffineOrthographic, PlanarHomography, Fundamental, Essential) with train/
+held-out BIC and deterministic bootstrap CIs; a named pinhole sanity bound
+rejects near-affine focal estimates (Wolf degenerate planar evidence returns
+`None` instead of 28,925 px), and planar homography focal calibration runs
+only on rank-2 geometry. The pose graph uses SE(3) tangent loop residual
+factors with Huber weighting, incremental Schur smoothing, and switchable
+Cauchy loop constraints (`FACTOR_GRAPH_LOOP_SWITCH_SCALE=0.05`) that reject
+false closures without shifting poses (test drift <0.02 m). Whitened-Jacobian
+observability, joint focal/radial/rolling-shutter factors and held-out
+whole-view localization are exposed in CLI/report. `scripts/p1_refinement_gate.py`
+passes 16/16 on Q2/Wolf/2D and synthetic controls; profile-likelihood
+covariance over every parameter and the 100+ corpus remain carried research
+items; the production plan remains provisional.
 
 **Transport closures are labelled moments.** Analytic AO, bounce, sky and
 visibility approximations are admissible only as explicitly labelled
@@ -2324,19 +2335,22 @@ provenance into the carrier sentinel. All production grammar primitives
 validate as `Inferred` + `TemplateGrammar`; HolonRegion producer/generation
 remains open.
 
-**GPU cascade parity (2026-12-15).** `examples/gpu_cascade_parity.rs`
+**GPU cascade parity (2026-12-15; B3/B4 closed 2026-12-16).** `examples/gpu_cascade_parity.rs`
 renders a fixed `16x10x20` GI room fixture through `RoomRenderer::new_reference`
 + `read_gi` and compares every supported cell against the CPU Neumann cascade
 on the same support/aperture/albedo/lights (including Rgba16Float storage
 quantization): 1991 cells, relative error `0.001042`, max abs `0.015625`
 (tolerance `0.020`/`0.25`) -> PASS. `scripts/moment_agreement_gate.py` validates
-this GPU parity check by default alongside the CPU moment gates.
+this GPU parity check by default alongside the CPU moment gates. Together with
+the fixed-seed `flux`/`flux_cascade` oracle this closes B3; analytic moments
+remain labelled fast closures because the reference solve is slower.
 
 **Full-resolution fixture image diff (2026-12-15).** The agreement gate
 raycasts a fixed `96x54` camera through the same packed Holon support (DDA
 occlusion, fixture lights, nearest-probe bounce) and records per-moment
 normalized MAE and max pixel diff alongside probe-image and temporal metrics.
-GPU cascade parity remains open.
+GPU cascade parity is closed by the separate 1991-cell fixture below (relative
+error 0.001042 PASS).
 
 **Moment agreement temporal/probe-image extension (2026-12-15).** The
 same-support agreement gate now projects probes on a deterministic `4x3` image
@@ -2344,7 +2358,8 @@ lattice, records normalized max probe-image diff, and measures temporal drift of
 the analytic/reference energy ratio over four flickered-light samples with a
 declared temporal tolerance; a moment agrees only when both spatial and temporal
 errors fit. Verdicts stay labelled (`agrees` / `retain_analytic`); full-size
-image diff and GPU cascade parity remain open.
+image diff and GPU cascade parity later landed in `moment_agreement_gate.py`
+(PASS; reference solve retained as the slower comparison oracle).
 
 **Observer two-model world-flow hypotheses (C2b2, 2026-12-15).** The observer
 layers fit an MLESAC-style two-model affine flow bank by residual-cluster
@@ -5303,6 +5318,7 @@ Dzog v2 is rejected or must be revised if **any** of the following falsifiers tr
 | 21 Unlabelled transport closure | `moment_agreement_gate.py` + GPU cascade parity; `single_world_gate.py` 9/9 | PASS |
 | 22 Synthetic identity | role 10/11/12 branches replaced by `ARCH_FORM_*` descriptors; `architecture_role_10_11_12_branches_are_material_descriptors`; `lawful_projection_gate` 33/33 | PASS |
 | 23 Magnitude authoring | luminaire/trim/lighting/feature scales derived from seed records or named in registry; `MaterialClosure`/`LightingClosure` tests | PASS (waveform/scale priors remain listed) |
+| P1/B3 refinement | `p1_refinement_gate.py` 16/16 (5-family hypothesis bank, bootstrap, whitened observability, controls); capture tests 31/31 incl. switchable loop; `moment_agreement_gate.py` PASS incl. GPU parity | PASS |
 | 4/8 Magnitude/empty metaphor | agreement tolerance gates + objective alias metrics; D1 baseline report 18/18 including 31-pose mid-pose check | measured, demo still provisional |
 | 5/7 Observed parity & 2D | capture corpus 7/7 controls, 36/39 bundles; single-view 2D holdout unfolds/renders framed plane; full 100+ corpus and 2D content layout open | partial |
 
