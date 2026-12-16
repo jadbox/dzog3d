@@ -23,5 +23,5 @@ fetch() {
 }
 fetch quake2_rtx_no_commentary zd_V9iE2Zmk 128
 fetch wolf3d_no_commentary 2d9wVg797KI 17
-fetch doom2_no_commentary LQRouOB0VYM
+fetch doom2_no_commentary LQRouOB0VYM 6
 fetch doom3_no_commentary 9ayh1BRtrW4
