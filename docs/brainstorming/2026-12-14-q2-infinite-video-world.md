@@ -754,10 +754,14 @@ explicit.
 - `ArchQuad`/`ArchTriangle` carry explicit `provenance: Origin`; production
   grammar quads are labelled `Inferred`; triangulation preserves origin; new
   test asserts every production plan primitive is explicitly inferred.
-  Remaining: carrier `ObservedTriangle`, feature/SeedFeature provenance and
-  carrier-boundary rejection tests.
-- Fresh Rheo after slice: 1175 1.5 s still crown molding present, aliasing/flat
-  lighting still flagged; 3.8 s clip clean forward motion. Render unchanged.
+- `SeedFeature` carries explicit provenance with legacy-compatible feature
+  pad encoding; `ObservedTriangle` architecture carriers encode provenance in
+  `p2.w` with all-origin round-trip; `architecture_triangles_to_observed`
+  writes the sentinel; shader shadow intersection no longer treats exact
+  architecture as glass. Remaining: producer relation/generation fields and
+  rejection test for inferred riding observed provenance.
+- Fresh Rheo after slice: 1176 still crown molding present, aliasing/harsh
+  lighting still flagged; 4.0 s clip clean forward motion.
 
 ### Measured progress (2026-12-15, lawful projection closure)
 

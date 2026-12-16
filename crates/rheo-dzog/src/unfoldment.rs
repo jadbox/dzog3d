@@ -5711,6 +5711,7 @@ mod tests {
             half_extent: [0.12, 0.16],
             emission: 0.2,
             weight: 0.2,
+            provenance: Origin::Inferred,
         });
         // Deterministic weighted sampling: repeated queries are stable, every
         // observed room occurs across the lattice, and the sequence is not a
@@ -5833,6 +5834,7 @@ mod tests {
             half_extent: [0.06, 0.06],
             emission: 0.0,
             weight: 0.05,
+            provenance: Origin::Inferred,
         });
         let mut options = UnfoldOptions::default();
         options.dims = [32, 32, 32];
@@ -5953,6 +5955,7 @@ mod tests {
                 half_extent: [0.05, 0.05],
                 emission: 0.0,
                 weight,
+            provenance: Origin::Inferred,
             });
         }
         let mut options = UnfoldOptions::default();

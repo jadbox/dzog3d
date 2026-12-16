@@ -453,9 +453,19 @@ whole scene's biome/order, not a single-frame palette heuristic.
   `Inferred`; `triangulate_quads` preserves it; test
   `architecture_primitives_carry_explicit_inferred_provenance` asserts every
   production plan quad/triangle is explicitly `Inferred` (`rheo-dzog` **383**,
-  `rheo-dzog-render` 227, `dzog-seed` 35, gate 30/30). Remaining: propagate
-  provenance into `ObservedTriangle`/carrier boundary, feature carriers and
-  `SeedFeature`; add carrier rejection tests.
+  `rheo-dzog-render` 227, `dzog-seed` 35, gate 30/30).
+  **Second progress (carrier/feature provenance):** `SeedFeature` now carries
+  explicit `provenance: Origin`, encoded losslessly in the legacy feature
+  `pad` field (`feature_provenance_code` / legacy pad 0 -> `Inferred`), with
+  observed-room section encode/decode and round-trip tests;
+  `ObservedTriangle` architecture carriers encode/decode origin in `p2.w` via
+  `encode_architecture_provenance`/`decode_architecture_provenance` with an
+  all-origin round-trip test; `architecture_triangles_to_observed` writes the
+  explicit provenance sentinel; shader shadow intersection no longer treats
+  exact architecture as glass. Tests: `rheo-dzog` **384**,
+  `rheo-dzog-render` **228**, `dzog-seed` 35, gate 30/30. Remaining: explicit
+  producer relation/generation fields and a carrier-boundary rejection test
+  for inferred geometry attempting observed provenance.
 - [ ] **0.5 — Conformance gates replace token checks.**
   New `scripts/holon_conformance_gate.py` (keep `lawful_projection_gate.py`
   as regression): falsifiers that fail on a hand-authored cell/tile grammar,
@@ -530,6 +540,15 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   antialiasing that satisfy both objective metrics and Rheo; directional lamp
   cone experiment (`pitch/cone` isotropic vs hemisphere) was evaluated and
   reverted because it reduced crown legibility in the sampled poses.
+
+### Fresh Rheo after carrier provenance (2026-12-15)
+
+- Recorded `out/1176_wolf3d_carrier_provenance.mp4` (4.0 s, 1280x720, 24 fps,
+  SSAA4, pitch +0.10, FOV 62, 96 frames). Still
+  `1176_wolf3d_carrier_provenance_still.png`: coherent corridor, crown molding
+  present above blue wall; still flags aliasing on door frames/ceiling strips
+  and harsh/flat blue lighting; 4.0 s clip clean with forward camera motion,
+  no popping/flicker/tearing/holes/occlusion errors/camera artifacts.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

@@ -701,6 +701,7 @@ fn build_support(
             ],
             emission: 0.0,
             weight: mean_coverage.max(1.0e-6),
+            provenance: Origin::Inferred,
         })
     };
 
