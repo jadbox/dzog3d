@@ -1119,6 +1119,14 @@ explicit.
   slanted-wall test recovers normal dot >0.995 and model `plane_rank=1`.
   Corpus report refreshed; production clip clean.
 
+### B2 architecture material descriptors (2026-12-15)
+
+- Quads carry explicit surface descriptors 34-37 for masonry/timber walls,
+  crown trim and dark reveal; shader role 10/11/12 branches replaced by
+  descriptor dispatch, legacy DDA role mapped at call site. Trim reflectance
+  gain 1.16 named and registered. Preview pixels unchanged; fresh Rheo 1213
+  clip clean.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

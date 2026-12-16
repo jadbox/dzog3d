@@ -3471,6 +3471,24 @@ fn resolved_wave(phase: f32) -> f32 {
 /// Q2-style material law shared by the Holon DDA and the exact continuous
 /// architecture triangles. `seed_rgb` is the Holon/seed material essence;
 /// `role` selects the architectural surface family. Returns final radiance.
+// Explicit architecture material-form descriptors (mirror of
+// rheo_dzog::unfoldment::ARCH_FORM_*). Role 10/11/12 shading branches are
+// replaced by these material descriptors.
+const ARCH_FORM_WALL_MASONRY: u32 = 34u;
+const ARCH_FORM_WALL_TIMBER: u32 = 35u;
+const ARCH_FORM_CROWN_TRIM: u32 = 36u;
+const ARCH_FORM_DARK_REVEAL: u32 = 37u;
+const TRIM_REFLECTANCE_GAIN: f32 = 1.16;
+
+/// Legacy DDA role fallback to the explicit material descriptor when only a
+/// role index is available (continuous architecture triangles carry form).
+fn arch_role_form_descriptor(role: u32) -> f32 {
+    if (role == 10u) { return f32(ARCH_FORM_WALL_MASONRY); }
+    if (role == 11u) { return f32(ARCH_FORM_CROWN_TRIM); }
+    if (role == 12u) { return f32(ARCH_FORM_DARK_REVEAL); }
+    return 0.0;
+}
+
 fn q2_role_reflectance(
     role: u32,
     seed_rgb: vec3<f32>,
@@ -3483,6 +3501,7 @@ fn q2_role_reflectance(
     // Distance band-limit: fine material bands fade to their mean before the
     // pixel footprint aliases, preventing texture crawling at depth.
     let detail_fade = 1.0 - smoothstep(10.0, 36.0, length(p_hit - camera.position_time.xyz));
+    let descriptor = u32(form_kind + 0.5);
     let is_floor = n.y > 0.65;
     let is_ceiling = n.y < -0.65;
     // Horizontal tangent of a vertical boundary: constant world
@@ -3634,11 +3653,11 @@ fn q2_role_reflectance(
         let tint = seed_rgb / max(lmax, 0.08);
         let lamp = mix(vec3<f32>(1.0), tint, holon_params.arch6.x);
         radiance = lamp * holon_params.arch6.y;
-    } else if (role == 12u) {
+    } else if (descriptor == ARCH_FORM_DARK_REVEAL) {
         // Dark reveal under crown molding: crisp shadow line increases trim
         // contrast against light masonry walls.
         radiance = role_luma_base(seed_rgb, 0.07);
-    } else if (role == 11u) {
+    } else if (descriptor == ARCH_FORM_CROWN_TRIM) {
         // Crown molding / trim band: bright warm-neutral painted profile that
         // separates clearly from both masonry walls and the dark ceiling.
         let base = role_luma_base(seed_rgb, holon_params.arch6.z);
@@ -3646,15 +3665,16 @@ fn q2_role_reflectance(
         let groove_keep = 1.0 - smoothstep(0.8, 2.4, fwidth(p_hit.y * 14.0));
         let groove = mix(0.5, smoothstep(0.02, 0.06, abs(fract(p_hit.y * 14.0) - 0.5)), groove_keep);
         let bevel = 0.70 + 0.30 * groove;
-        var c = clamp(trim_tint * bevel * (0.94 + 0.10 * (mottle - 0.5)) * 1.16, vec3<f32>(0.0), vec3<f32>(1.25));
+        var c = clamp(trim_tint * bevel * (0.94 + 0.10 * (mottle - 0.5)) * TRIM_REFLECTANCE_GAIN, vec3<f32>(0.0), vec3<f32>(1.25));
         radiance = c;
-    } else if (role == 10u) {
+    } else if (descriptor == ARCH_FORM_WALL_MASONRY || descriptor == ARCH_FORM_WALL_TIMBER) {
         // Observed room wall material. The wall micro-form comes from the
-        // observed material record: vertical timber planks (`form_kind` 1) or
-        // the running-bond masonry block law. No colour role branch.
+        // observed material descriptor: vertical timber planks
+        // (`ARCH_FORM_WALL_TIMBER`) or the running-bond masonry block law. No
+        // colour role branch.
         let base = role_luma_base(seed_rgb, 0.36);
         let wall_fade = 1.0 - smoothstep(4.0, 16.0, length(p_hit - camera.position_time.xyz));
-        if (u32(form_kind + 0.5) == 1u) {
+        if (descriptor == ARCH_FORM_WALL_TIMBER) {
             // World-to-surface UVs in physical metres, normalised by board
             // dimensions: aspect-correct on oblique and axis-aligned walls.
             let pw = clamp(select(0.26, 1.0 / max(form_scale, 1.0e-4), form_scale > 0.0), 0.08, 1.4);
@@ -3894,7 +3914,9 @@ fn trace_holon_complex(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
                 let bump = vec3<f32>(gx, gy, gz);
 
                 let role = chosen.role;
-                let radiance = q2_role_reflectance(role, seed_rgb, p_hit, n, ao, 0.0, 0.0);
+                let radiance = q2_role_reflectance(
+                    role, seed_rgb, p_hit, n, ao, 0.0, arch_role_form_descriptor(role),
+                );
                 hit.valid = true;
                 hit.t = t_hit;
                 hit.p = p_hit;

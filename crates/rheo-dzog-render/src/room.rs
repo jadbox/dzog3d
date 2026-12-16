@@ -19125,6 +19125,24 @@ mod architecture_closure_tests {
     use super::*;
 
     #[test]
+    fn architecture_role_10_11_12_branches_are_material_descriptors() {
+        let source = include_str!("room.wgsl");
+        assert!(source.contains("ARCH_FORM_WALL_MASONRY"));
+        assert!(source.contains("ARCH_FORM_WALL_TIMBER"));
+        assert!(source.contains("ARCH_FORM_CROWN_TRIM"));
+        assert!(source.contains("ARCH_FORM_DARK_REVEAL"));
+        assert!(source.contains("TRIM_REFLECTANCE_GAIN"));
+        assert!(source.contains("descriptor == ARCH_FORM_CROWN_TRIM"));
+        assert!(source.contains("descriptor == ARCH_FORM_DARK_REVEAL"));
+        assert!(source.contains("descriptor == ARCH_FORM_WALL_MASONRY || descriptor == ARCH_FORM_WALL_TIMBER"));
+        assert!(!source.contains("else if (role == 12u)"));
+        assert!(!source.contains("else if (role == 11u)"));
+        assert!(!source.contains("else if (role == 10u)"));
+        assert!(!source.contains("* 1.16, vec3<f32>(0.0), vec3<f32>(1.25)"));
+        assert!(!source.contains("u32(form_kind + 0.5) == 1u"));
+    }
+
+    #[test]
     fn architecture_luminaire_and_trim_read_seed_closure_uniform() {
         let source = include_str!("room.wgsl");
         assert!(source.contains("arch6: vec4<f32>"));

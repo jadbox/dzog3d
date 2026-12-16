@@ -2345,6 +2345,13 @@ patch area is within the seed bounds surface reference and no single patch
 exceeds 5% of it. Otherwise the labelled inferred envelope closure remains
 the production carrier.
 
+**Architecture material descriptors (2026-12-15).** Architecture quads carry
+explicit material/form descriptors (`ARCH_FORM_WALL_MASONRY/TIMBER`,
+`ARCH_FORM_CROWN_TRIM`, `ARCH_FORM_DARK_REVEAL`) instead of renderer role
+10/11/12 semantic branches; projection parity validates the descriptor
+relation and the legacy DDA path maps its role once at the call site. The
+trim reflectance gain is a named prior in the moment registry.
+
 **Robust capture normals from depth neighborhoods (2026-12-15).** Bundle
 capture normal estimation fits a local PCA plane over the depth-lifted sample
 neighborhood inside a depth band (rejecting discontinuities) instead of only

@@ -780,6 +780,24 @@ second shading world.
   gate 30/30, holon conformance gate 9/9, single-world gate 9/9, moment
   agreement gate PASS. Still open: role-10/11/12 semantic branches and
   remaining material waveform/scale priors.
+  **Material descriptor slice (2026-12-15):** added explicit architecture
+  surface descriptors in `unfoldment.rs` (`ARCH_FORM_WALL_MASONRY=34`,
+  `ARCH_FORM_WALL_TIMBER=35`, `ARCH_FORM_CROWN_TRIM=36`,
+  `ARCH_FORM_DARK_REVEAL=37`) and `surface_form_descriptor(role,
+  material_form)`, applied to grammar/inferred/observed-contact quads;
+  observed/feature projection parity gates validate the descriptor relation.
+  `room.wgsl::q2_role_reflectance` now dispatches trim/reveal/wall branches
+  on these descriptors instead of `role == 10/11/12`; the DDA legacy path maps
+  its role through `arch_role_form_descriptor`. The role-11 brightness
+  `1.16` is now `TRIM_REFLECTANCE_GAIN` and recorded in the
+  `material_form_reflectance` registry priors; brick/wood constants remain
+  listed named priors there. Added shader gate test
+  `architecture_role_10_11_12_branches_are_material_descriptors` and lawful
+  phrase check (33/33). Preview pixels are byte-identical to the pre-cleanup
+  baseline. Tests: `rheo-dzog` 415, `rheo-dzog-render` **230**, `dzog-seed`
+  40, `dzog-play` 111, `rheo-bundle` 10, holon 9/9, single-world 9/9, moment
+  agreement PASS, capture corpus gate PASS. Remaining B2: remaining shader
+  waveform/scale priors and non-wall semantic roles.
 - [ ] **B3 — Reference field transport (first CPU oracle slice landed 2026-12-15).**
   Implement one `flux(p,n)` / cascade reference path on the same support
   (CPU oracle + existing GPU cascade where available) that computes
@@ -1443,6 +1461,13 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 
 - Recorded `out/1212_wolf3d_p1_robust_normals.mp4` (4.0 s, 1280x720, 24 fps,
   SSAA4, 96 frames); byte-identical default clip.
+- Rheo clip: **clean** — no popping, flicker, tearing, aliasing/crawl, holes,
+  occlusion errors or camera artifacts.
+
+### Fresh Rheo after B2 material descriptor cleanup (2026-12-15)
+
+- Recorded `out/1213_wolf3d_b2_material_descriptors.mp4` (4.0 s, 1280x720,
+  24 fps, SSAA4, 96 frames); byte-identical default clip (`md5 789290b2...`).
 - Rheo clip: **clean** — no popping, flicker, tearing, aliasing/crawl, holes,
   occlusion errors or camera artifacts.
 

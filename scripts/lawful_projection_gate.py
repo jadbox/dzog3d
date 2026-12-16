@@ -106,6 +106,25 @@ check(
     and ("fwidth(u)" in WGSL or "fwidth(pu)" in WGSL),
 )
 check(
+    "shader: role 10/11/12 branches use explicit material descriptors",
+    all(
+        token in WGSL
+        for token in (
+            "ARCH_FORM_WALL_MASONRY",
+            "ARCH_FORM_WALL_TIMBER",
+            "ARCH_FORM_CROWN_TRIM",
+            "ARCH_FORM_DARK_REVEAL",
+            "TRIM_REFLECTANCE_GAIN",
+            "descriptor == ARCH_FORM_CROWN_TRIM",
+            "descriptor == ARCH_FORM_DARK_REVEAL",
+        )
+    )
+    and "else if (role == 12u)" not in WGSL
+    and "else if (role == 11u)" not in WGSL
+    and "else if (role == 10u)" not in WGSL
+    and "surface_form_descriptor" in UNFOLD,
+)
+check(
     "capture assessment: observed/assessment persisted and consumed by unfoldment",
     "observed/assessment" in GEN
     and '"observed/assessment"' in BUNDLE

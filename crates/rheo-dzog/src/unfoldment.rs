@@ -1946,6 +1946,26 @@ pub struct ArchQuad {
     pub provenance: ProvenanceRecord,
 }
 
+/// Explicit material/surface form descriptors carried by architecture quads
+/// (replaces renderer semantic role branches for role 10/11/12 walls/trim).
+pub const ARCH_FORM_WALL_MASONRY: u32 = 34;
+pub const ARCH_FORM_WALL_TIMBER: u32 = 35;
+pub const ARCH_FORM_CROWN_TRIM: u32 = 36;
+pub const ARCH_FORM_DARK_REVEAL: u32 = 37;
+
+/// Map an architecture surface role + seed material form to its explicit
+/// material-form descriptor. Roles 10/11/12 become descriptors; all other
+/// role forms pass through unchanged.
+pub fn surface_form_descriptor(role: u32, material_form: u32) -> u32 {
+    match role {
+        10 if material_form == 1 => ARCH_FORM_WALL_TIMBER,
+        10 => ARCH_FORM_WALL_MASONRY,
+        11 => ARCH_FORM_CROWN_TRIM,
+        12 => ARCH_FORM_DARK_REVEAL,
+        _ => material_form,
+    }
+}
+
 /// Seed-derived metric frame shared by the Holon complex projection and the
 /// exact continuous boundary projection. One law, one frame.
 #[derive(Clone, Copy, Debug)]
@@ -2434,7 +2454,7 @@ fn plan_masonry(
             roughness,
             metallic,
             form_scale: 0.0,
-            form,
+            form: surface_form_descriptor(role, form),
             provenance: ProvenanceRecord::template_grammar(0),
         });
     };
@@ -3325,7 +3345,7 @@ fn plan_corridor(
             .get(material as usize)
             .map(|m| m.form)
             .unwrap_or(0);
-        out.push(ArchQuad { corners: c, normal, color, emission, role, material, roughness, metallic, form_scale: 0.0, form, provenance: ProvenanceRecord::template_grammar(0) });
+        out.push(ArchQuad { corners: c, normal, color, emission, role, material, roughness, metallic, form_scale: 0.0, form: surface_form_descriptor(role, form), provenance: ProvenanceRecord::template_grammar(0) });
     };
     // Stage the certified start camera 20% into the first corridor bay so the
     // portal/facade framing matches the observed start view instead of
@@ -4127,7 +4147,7 @@ pub fn observed_contact_projection_plan(
             roughness: material_record.roughness,
             metallic: 0.0,
             form_scale: 0.0,
-            form: material_record.form,
+            form: surface_form_descriptor(role, material_record.form),
             provenance: ProvenanceRecord::new(
                 Origin::Observed,
                 ProducerRelation::SeedContact,
@@ -4388,7 +4408,7 @@ pub fn observed_feature_projection_gate(
         }
         match seed.materials.get(quad.material as usize) {
             Some(material) => {
-                if quad.form != material.form {
+                if quad.form != surface_form_descriptor(quad.role, material.form) {
                     parity.form_mismatch += 1;
                 }
             }
@@ -4645,7 +4665,7 @@ pub fn observed_projection_gate_with_subspace(
         }
         match seed.materials.get(quad.material as usize) {
             Some(material) => {
-                if quad.form != material.form {
+                if quad.form != surface_form_descriptor(quad.role, material.form) {
                     parity.form_mismatch += 1;
                 }
             }
@@ -4872,7 +4892,7 @@ fn inferred_surface_closure(
             roughness: mat_roughness(material),
             metallic: 0.0,
             form_scale: 0.0,
-            form: mat_form(material),
+            form: surface_form_descriptor(role, mat_form(material)),
             provenance: ProvenanceRecord::inferred_closure(0),
         });
     };
@@ -7895,7 +7915,7 @@ mod tests {
         assert!(quad.provenance.validate().is_ok());
         assert_eq!(quad.material, material);
         assert_eq!(quad.role, 10);
-        assert_eq!(quad.form, 1);
+        assert_eq!(quad.form, ARCH_FORM_WALL_TIMBER);
         for corner in quad.corners {
             assert!((corner[2] - 1.0).abs() < 1.0e-4, "corner off observed plane: {corner:?}");
         }
