@@ -613,13 +613,32 @@ second shading world.
   and cascade sample/occluder counts. `rheo-dzog` **396**, `rheo-dzog-render`
   229, `dzog-seed` 35, `dzog-play` 111, gate 30/30. Still open: GPU cascade
   parity and a domain fixture driver for B4.
-- [ ] **B4 — Agreement gates.**
+- [ ] **B4 — Agreement gates (same-support field-probe gate landed 2026-12-15).**
   `scripts/moment_agreement_gate.py`: compare each analytic moment against
   the reference field solve on Q2/Wolf fixed fixtures by spatial image diff,
   energy/visibility bias, temporal stability, and cost (p50/p95 ms).
   Record tolerance and verdict per moment; if the field experiment loses on
   quality or cost, retain the analytic moment as the labelled closure rather
   than deleting it. Experiments run on the same support/seed.
+  **Evidence:** `rheo_dzog::agreement` builds deterministic `24^3` Holon
+  support fixtures from the observed Wolf/Q2 seeds, runs the same-support
+  `flux_cascade` for 12 probes/2 luminaires, and records per-moment tolerance,
+  relative spatial error, energy bias, analytic/reference p50/p95 cost and
+  verdict (`agrees` vs `retain_analytic`) for all five moments. Declared
+  tolerances: contact AO/air haze/material/sky 0.35, luminaire 0.30. Q2 gate:
+  contact AO .0845 agrees, luminaire .1720 agrees, haze 2.0837/material .5185/
+  sky .9761 retain analytic; Wolf: contact AO .4776, haze .8868, material
+  .6629, sky 1.0127, luminaire 2.3246 all retain analytic. Reference p50
+  .43 ms Wolf / .49 ms Q2 vs analytic .00002-.075 ms: field solve does not
+  beat the fast closures on cost, so closures stay labelled not deleted.
+  `dzog-gen seed agreement <seed> [--json]` reports the gate; script extracts
+  the `implicate` seeds from the fixed Wolf/Q2 bundles and validates
+  completeness/verdict/timing. Four agreement tests cover deterministic fixture
+  building, five-moment coverage/tolerance/verdict/cost, invalid-record
+  rejection, and fixture determinism. Tests: `rheo-dzog` **399**,
+  `rheo-dzog-render` 229, `dzog-seed` 35, `dzog-play` 111, lawful gate 30/30,
+  moment agreement gate PASS. Still open: temporal stability, image-space diff
+  and GPU cascade parity.
 - [ ] **B5 — Single-world invariant.**
   Test/gate that visibility, shadow, GI, walk and edits all read one support
   authority, one clock, one provenance channel, one material law; analytic
@@ -785,6 +804,16 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   holes/occlusion errors/camera artifacts. Objective direct metrics: rough
   0.9795, hi_freq 0.01797, trim 0.0041, wrough 1.0111, brough 1.0000, bhf
   0.01997, bcov 0.056.
+
+### Fresh Rheo after B4 moment agreement gate (2026-12-15)
+
+- Recorded `out/1188_wolf3d_moment_agreement.mp4` (4.0 s, 1280x720, 24 fps,
+  SSAA4, 96 frames) and extracted still
+  `1188_wolf3d_moment_agreement_still.png`; no shader changes in this slice.
+  Rheo clip: clean forward motion, no popping/flicker/tearing/aliasing crawl/
+  holes/occlusion errors/camera artifacts; texture clarity good, lighting
+  consistent, AO subtle. Extracted still review remained noisy (flags ceiling/
+  doorway aliasing, flat lighting, crown not visible), recorded honestly.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

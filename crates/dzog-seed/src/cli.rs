@@ -17,8 +17,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
         [verb, bundle, rest @ ..] if verb == "assess" => assess(bundle, rest),
         [verb, bundle, rest @ ..] if verb == "observe" => observe(bundle, rest),
         [verb, rest @ ..] if verb == "moments" => moments(rest),
+        [verb, seed, rest @ ..] if verb == "agreement" => agreement(seed, rest),
         _ => Err(
-            "usage: dzog-gen seed <enfold <bundle> <out.seed> [options] | calibrate <bundle> [--scales] | inspect <seed> [--json] | audit <bundle> <seed> [options] | shuffle <seed> <out.seed> | assess <bundle> [--json] [--max-points N] [--no-calibrate] | observe <bundle> [--json] [--fps F] [--max-points N] [--no-calibrate] | moments [--json] [--seed <path>]>"
+            "usage: dzog-gen seed <enfold <bundle> <out.seed> [options] | calibrate <bundle> [--scales] | inspect <seed> [--json] | audit <bundle> <seed> [options] | shuffle <seed> <out.seed> | assess <bundle> [--json] [--max-points N] [--no-calibrate] | observe <bundle> [--json] [--fps F] [--max-points N] [--no-calibrate] | moments [--json] [--seed <path>] | agreement <seed> [--json]>"
                 .into(),
         ),
     }
@@ -204,6 +205,43 @@ fn calibrate(bundle: &str, rest: &[String]) -> Result<(), String> {
             .map(|(name, scale)| format!("{name}={scale:.4}"))
             .collect();
         println!("{}", scales.join(" "));
+    }
+    Ok(())
+}
+
+fn agreement(seed_path: &str, rest: &[String]) -> Result<(), String> {
+    let bytes = std::fs::read(seed_path).map_err(|error| error.to_string())?;
+    let seed = ImplicateSeed::decode(&bytes)?;
+    let name = Path::new(seed_path)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("seed");
+    let gate = rheo_dzog::agreement::moment_agreement_gate(name, &seed)?;
+    gate.validate()?;
+    if rest.iter().any(|arg| arg == "--json") {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&gate).map_err(|error| error.to_string())?
+        );
+        return Ok(());
+    }
+    println!(
+        "fixture {}: {} probes, {} lights, {} regions, {} occluders",
+        gate.fixture, gate.probes, gate.lights, gate.regions, gate.occluders
+    );
+    for moment in &gate.moments {
+        println!(
+            "  {:?}: error {:.4} (tol {:.3}) bias {:+.4} verdict {:?} | analytic p50 {:.4} ms p95 {:.4} ms ref p50 {:.4} ms p95 {:.4} ms",
+            moment.kind,
+            moment.error,
+            moment.tolerance,
+            moment.energy_bias,
+            moment.verdict,
+            moment.analytic_ms_p50,
+            moment.analytic_ms_p95,
+            moment.reference_ms_p50,
+            moment.reference_ms_p95
+        );
     }
     Ok(())
 }

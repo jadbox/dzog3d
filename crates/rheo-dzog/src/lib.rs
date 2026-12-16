@@ -4,6 +4,7 @@
 //! or wgpu code yet; the GPU pipeline and `DzogRenderer` arrive in P1. The CPU
 //! reference kernel is a fixture, not a runtime pipeline.
 
+pub mod agreement;
 pub mod appearance;
 pub mod audio;
 pub mod bohm;

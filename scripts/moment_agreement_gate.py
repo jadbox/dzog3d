@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""B4 moment agreement gate against the same-support reference flux oracle.
+
+Runs `dzog-gen seed agreement <seed> --json` on the fixed Wolf and Q2 seeds,
+extracting the `implicate` seed section from their bundles when needed. Fails
+on incomplete/non-finite measurement, missing moments, or a verdict that does
+not match its declared tolerance. Retained analytic moments are a lawful
+verdict: they are recorded in the report, never silently dropped.
+"""
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import struct
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def extract_seed(source: Path, destination: Path) -> None:
+    data = source.read_bytes()
+    if data[:4] == b"SEED":
+        destination.write_bytes(data)
+        return
+    if data[:4] != b"RHEB":
+        raise SystemExit(f"{source}: not a SEED or RHEB container")
+    manifest_len = struct.unpack_from("<I", data, 8)[0]
+    manifest_offset = struct.unpack_from("<Q", data, 12)[0]
+    manifest = json.loads(data[manifest_offset : manifest_offset + manifest_len])
+    sections = manifest.get("sections", [])
+    section = next((s for s in sections if s.get("name") == "implicate"), None)
+    if section is None:
+        raise SystemExit(f"{source}: no `implicate` seed section")
+    offset = int(section["offset"])
+    length = int(section["length"])
+    stored = int(section.get("stored_length", length))
+    payload = data[offset : offset + stored]
+    if section.get("codec") == "zstd":
+        import zstandard
+
+        with zstandard.ZstdDecompressor().stream_reader(io.BytesIO(payload)) as reader:
+            payload = reader.read()
+    destination.write_bytes(payload)
+
+
+def run_fixture(gen: Path, name: str, source: Path, temp: Path) -> dict:
+    if not source.exists():
+        raise SystemExit(f"{name}: fixed fixture not found at {source}")
+    seed_path = temp / f"{name}.seed"
+    extract_seed(source, seed_path)
+    result = subprocess.run(
+        [str(gen), "seed", "agreement", str(seed_path), "--json"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        raise SystemExit(f"{name}: dzog-gen failed: {result.stderr.strip()}")
+    report = json.loads(result.stdout)
+    moments = report.get("moments", [])
+    kinds = {moment.get("kind") for moment in moments}
+    expected = {
+        "contact_ao",
+        "aerial_haze",
+        "material_form_reflectance",
+        "sky_ambient",
+        "luminaire_flux",
+    }
+    if kinds != expected or len(moments) != len(expected):
+        raise SystemExit(f"{name}: incomplete moment records: {sorted(kinds)}")
+    if not report.get("probes") or report.get("probes") != len(report.get("reference_samples", [])):
+        raise SystemExit(f"{name}: probe/reference sample mismatch")
+    for moment in moments:
+        tolerance = moment.get("tolerance")
+        error = moment.get("error")
+        bias = moment.get("energy_bias")
+        if not isinstance(tolerance, (int, float)) or not (tolerance > 0):
+            raise SystemExit(f"{name}: bad tolerance for {moment.get('kind')}")
+        if not isinstance(error, (int, float)) or not (error >= 0):
+            raise SystemExit(f"{name}: bad error for {moment.get('kind')}")
+        if not isinstance(bias, (int, float)):
+            raise SystemExit(f"{name}: bad bias for {moment.get('kind')}")
+        expected_verdict = "agrees" if error <= tolerance else "retain_analytic"
+        if moment.get("verdict") != expected_verdict:
+            raise SystemExit(f"{name}: verdict/tolerance mismatch for {moment.get('kind')}")
+        for key in (
+            "analytic_ms_p50",
+            "analytic_ms_p95",
+            "reference_ms_p50",
+            "reference_ms_p95",
+        ):
+            value = moment.get(key)
+            if not isinstance(value, (int, float)) or not (value >= 0):
+                raise SystemExit(f"{name}: bad timing {key} for {moment.get('kind')}")
+    return report
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--wolf", default="/mnt/storage/opencode/wolf_level.lvl")
+    parser.add_argument("--q2", default="/mnt/storage/opencode/q2_style.lvl")
+    parser.add_argument("--gen", default=str(ROOT / "target/fast/dzog-gen"))
+    args = parser.parse_args()
+    gen = Path(args.gen)
+    if not gen.exists():
+        raise SystemExit(f"dzog-gen not built at {gen}; run cargo build -p dzog-play --bin dzog-gen")
+    fixtures = [("wolf", Path(args.wolf)), ("q2", Path(args.q2))]
+    with tempfile.TemporaryDirectory(prefix="moment_gate_") as temp_dir:
+        temp = Path(temp_dir)
+        for name, source in fixtures:
+            report = run_fixture(gen, name, source, temp)
+            print(
+                f"fixture {report['fixture']}: {report['probes']} probes, "
+                f"{report['lights']} lights, {report['regions']} regions, "
+                f"{report['occluders']} occluders"
+            )
+            for moment in report["moments"]:
+                print(
+                    f"  {moment['kind']}: error {moment['error']:.4f} "
+                    f"(tol {moment['tolerance']:.3f}) bias {moment['energy_bias']:+.4f} "
+                    f"verdict {moment['verdict']} | analytic p50 "
+                    f"{moment['analytic_ms_p50']:.5f} ms p95 {moment['analytic_ms_p95']:.5f} ms "
+                    f"ref p50 {moment['reference_ms_p50']:.4f} ms p95 "
+                    f"{moment['reference_ms_p95']:.4f} ms"
+                )
+    print("PASS: moment agreement gate")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

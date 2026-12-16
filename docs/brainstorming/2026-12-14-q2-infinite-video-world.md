@@ -890,6 +890,17 @@ explicit.
 - This is the CPU oracle slice; B4 agreement gate and GPU cascade parity remain
   open.
 
+### Workstream B4 moment agreement gate (2026-12-15)
+
+- `agreement.rs` builds fixed `24^3` Holon support fixtures from Wolf/Q2
+  observed seeds and compares all five analytic moments to the same-support
+  `flux_cascade` with per-moment tolerances, spatial error, energy bias,
+  analytic/reference p50/p95 cost and verdicts. `dzog-gen seed agreement` and
+  `scripts/moment_agreement_gate.py` report/validate both fixtures.
+- Gate PASS: Q2 contact AO/luminaire agree; Wolf all retain analytic; reference
+  costs .43-.49 ms vs analytic .00002-.075 ms, so closures stay labelled.
+- Fresh Rheo 1188 clip clean motion/aliasing; extracted still noisy.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

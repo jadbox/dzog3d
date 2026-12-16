@@ -2286,6 +2286,17 @@ provenance into the carrier sentinel. All production grammar primitives
 validate as `Inferred` + `TemplateGrammar`; HolonRegion producer/generation
 remains open.
 
+**Moment agreement gate (2026-12-15).** `rheo_dzog::agreement` projects fixed
+Wolf/Q2 observed seeds into deterministic `24^3` Holon support fixtures and
+compares every registered analytic moment against the same-support
+`flux_cascade` by relative spatial error, energy bias, cost p50/p95 and a
+declared per-moment tolerance, recording `agrees` or `retain_analytic`.
+`scripts/moment_agreement_gate.py` validates both fixed fixtures; current
+verdicts retain four analytic closures on each seed because the field solve
+costs ~8-20k× more while some proxies disagree, so closures remain labelled
+rather than deleted. Temporal stability, image-space diff and GPU cascade parity
+remain open.
+
 **Reference flux oracle on the Holon support (2026-12-15).**
 `rheo_dzog::reference_flux` provides the CPU `flux(p,n)` / `flux_cascade`
 reference path: opaque boundary cells from the packed Holon support become

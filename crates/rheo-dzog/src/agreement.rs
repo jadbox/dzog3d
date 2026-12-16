@@ -1,0 +1,613 @@
+//! B4 moment agreement gate.
+//!
+//! Builds a deterministic small Holon support fixture from an `ImplicateSeed`
+//! (the fixed Wolf/Q2 fixtures are the observed seeds themselves), runs the
+//! same-support CPU reference `flux_cascade`, and measures each registered
+//! analytic moment's spatial error, energy bias and cost against it. A moment
+//! either agrees within its declared tolerance or is explicitly retained as a
+//! labelled analytic closure; the gate never deletes useful visual code.
+
+use std::time::Instant;
+
+use serde::{Deserialize, Serialize};
+
+use crate::gi::{direct_radiance, PointLight, Probe};
+use crate::holon::{
+    HolonComplex, HolonPlane, HolonPack, HolonRegion, HolonSupport,
+};
+use crate::implicate::ImplicateSeed;
+use crate::reference_flux::{flux_cascade, holon_occluders, ReferenceFlux};
+use crate::transport_moment::{
+    transport_moment_registry, AerialHazeClosure, MaterialClosure,
+    TransportMomentKind,
+};
+
+/// Fixture support resolution per axis (fixed; the seed bounds set the cell
+/// size, so Wolf/Q2 fixtures keep the same topology across runs).
+pub const FIXTURE_DIMS: usize = 24;
+/// Probe and fixture light counts (fixed for deterministic gates).
+pub const FIXTURE_PROBES: usize = 12;
+pub const FIXTURE_LIGHTS: usize = 2;
+
+/// Per-moment spatial tolerance (relative MAE against the reference flux).
+pub const CONTACT_AO_TOLERANCE: f32 = 0.35;
+pub const AERIAL_HAZE_TOLERANCE: f32 = 0.35;
+pub const MATERIAL_FORM_TOLERANCE: f32 = 0.35;
+pub const SKY_AMBIENT_TOLERANCE: f32 = 0.35;
+pub const LUMINAIRE_FLUX_TOLERANCE: f32 = 0.30;
+
+/// Declared tolerance for each registered analytic moment.
+pub fn moment_tolerance(kind: TransportMomentKind) -> f32 {
+    match kind {
+        TransportMomentKind::ContactAo => CONTACT_AO_TOLERANCE,
+        TransportMomentKind::AerialHaze => AERIAL_HAZE_TOLERANCE,
+        TransportMomentKind::MaterialFormReflectance => MATERIAL_FORM_TOLERANCE,
+        TransportMomentKind::SkyAmbient => SKY_AMBIENT_TOLERANCE,
+        TransportMomentKind::LuminaireFlux => LUMINAIRE_FLUX_TOLERANCE,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgreementVerdict {
+    Agrees,
+    RetainAnalytic,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MomentAgreement {
+    pub kind: TransportMomentKind,
+    pub tolerance: f32,
+    /// Relative MAE of analytic vs reference fields over fixture probes.
+    pub error: f32,
+    /// Relative mean energy bias `(mean_analytic - mean_reference) / scale`.
+    pub energy_bias: f32,
+    pub analytic_ms_p50: f32,
+    pub analytic_ms_p95: f32,
+    pub reference_ms_p50: f32,
+    pub reference_ms_p95: f32,
+    pub verdict: AgreementVerdict,
+    pub comparator: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FixtureAgreement {
+    pub fixture: String,
+    pub probes: usize,
+    pub lights: usize,
+    pub regions: u32,
+    pub occluders: usize,
+    pub reference_samples: Vec<ReferenceFlux>,
+    pub moments: Vec<MomentAgreement>,
+}
+
+impl FixtureAgreement {
+    /// A fixture gate can pass with retained analytic moments; it fails if
+    /// the measurement itself is incomplete, non-finite or inconsistent.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.probes == 0 || self.lights == 0 || self.probes != self.reference_samples.len() {
+            return Err("agreement fixture measurement is incomplete".into());
+        }
+        let registry = transport_moment_registry();
+        for kind in registry.iter().map(|moment| moment.kind) {
+            let count = self.moments.iter().filter(|m| m.kind == kind).count();
+            if count != 1 {
+                return Err(format!(
+                    "agreement gate expected one record for {kind:?}, found {count}"
+                ));
+            }
+        }
+        for moment in &self.moments {
+            if !moment.tolerance.is_finite() || moment.tolerance <= 0.0 {
+                return Err(format!("moment {:?} has invalid tolerance", moment.kind));
+            }
+            if !moment.error.is_finite()
+                || moment.error < 0.0
+                || !moment.energy_bias.is_finite()
+            {
+                return Err(format!("moment {:?} has invalid error/bias", moment.kind));
+            }
+            for value in [
+                moment.analytic_ms_p50,
+                moment.analytic_ms_p95,
+                moment.reference_ms_p50,
+                moment.reference_ms_p95,
+            ] {
+                if !value.is_finite() || value < 0.0 {
+                    return Err(format!("moment {:?} has invalid timing", moment.kind));
+                }
+            }
+            let expected = if moment.error <= moment.tolerance {
+                AgreementVerdict::Agrees
+            } else {
+                AgreementVerdict::RetainAnalytic
+            };
+            if moment.verdict != expected {
+                return Err(format!("moment {:?} verdict disagrees with tolerance", moment.kind));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn percentile(sorted: &[f32], fraction: f32) -> f32 {
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    let index = ((sorted.len() - 1) as f32 * fraction.clamp(0.0, 1.0))
+        .round() as usize;
+    sorted[index.min(sorted.len() - 1)]
+}
+
+fn timing_stats(mut samples: Vec<f32>) -> (f32, f32) {
+    samples.sort_by(f32::total_cmp);
+    (percentile(&samples, 0.50), percentile(&samples, 0.95))
+}
+
+fn cell_center(origin: [f32; 3], dims: [usize; 3], cell: f32, linear: usize) -> [f32; 3] {
+    let x = linear % dims[0];
+    let y = (linear / dims[0]) % dims[1];
+    let z = linear / (dims[0] * dims[1]);
+    [
+        origin[0] + (x as f32 + 0.5) * cell,
+        origin[1] + (y as f32 + 0.5) * cell,
+        origin[2] + (z as f32 + 0.5) * cell,
+    ]
+}
+
+/// Build the deterministic same-support fixture for one seed.
+///
+/// Observed seed atoms are projected into a fixed `24^3` Holon support;
+/// boundary regions with transmission < 0.5 are opaque occluders. Probes and
+/// lights live on the centers of free cells of that same support.
+pub fn build_fixture(
+    name: &str,
+    seed: &ImplicateSeed,
+) -> Result<(String, HolonPack, Vec<Probe>, Vec<PointLight>), String> {
+    let bounds = seed.bounds;
+    let size = bounds.size();
+    let extent = size[0].max(size[1]).max(size[2]).max(seed.support_cell * 2.0);
+    let cell = extent / FIXTURE_DIMS as f32;
+    let dims = [FIXTURE_DIMS; 3];
+    let origin = bounds.min;
+    let support = HolonSupport::new(dims, origin, cell)?;
+    let mut complex = HolonComplex::new(support);
+    for atom in &seed.atoms {
+        if atom.plane.is_free_space() || atom.plane.normal == [0.0; 3] {
+            continue;
+        }
+        let offset = atom.plane.offset
+            + atom.plane.normal[0] * origin[0]
+            + atom.plane.normal[1] * origin[1]
+            + atom.plane.normal[2] * origin[2];
+        let Some(plane) = HolonPlane::new(
+            atom.plane.normal,
+            offset,
+            atom.plane.aperture,
+            atom.plane.transmission,
+        ) else {
+            continue;
+        };
+        let region = HolonRegion::from_planes(&[plane], atom.material as u32, atom.provenance)?;
+        let mut c = [0i32; 3];
+        for axis in 0..3 {
+            let index = ((atom.position[axis] - origin[axis]) / cell).floor() as i32;
+            c[axis] = index.clamp(0, dims[axis] as i32 - 1);
+        }
+        complex.insert(c, region)?;
+    }
+    let pack = complex.pack();
+    // Choose interior free cells for probes, deterministically spread across z.
+    let mut free_interior = Vec::new();
+    let dims_u = [dims[0] as usize, dims[1] as usize, dims[2] as usize];
+    for z in 2..dims_u[2].saturating_sub(2) {
+        for y in 2..dims_u[1].saturating_sub(2) {
+            for x in 2..dims_u[0].saturating_sub(2) {
+                let linear = (z * dims_u[1] + y) * dims_u[0] + x;
+                if pack.index.get(linear).copied().unwrap_or(1) == 0 {
+                    free_interior.push(linear);
+                }
+            }
+        }
+    }
+    if free_interior.is_empty() {
+        return Err(format!("fixture {name}: no free interior cells for probes"));
+    }
+    let albedo = MaterialClosure::from_seed(seed).material_luma.clamp(0.05, 0.95);
+    let center = [
+        origin[0] + 0.5 * extent,
+        origin[1] + 0.5 * extent,
+        origin[2] + 0.5 * extent,
+    ];
+    let mut probes = Vec::with_capacity(FIXTURE_PROBES);
+    for sample in 0..FIXTURE_PROBES {
+        let pick = sample * free_interior.len() / FIXTURE_PROBES;
+        let position = cell_center(origin, dims, cell, free_interior[pick.min(free_interior.len() - 1)]);
+        // Interior probes face the fixture center so probes exchange bounce
+        // (all-up normals would make a one-bounce coupling identically zero).
+        let offset = [
+            center[0] - position[0],
+            center[1] - position[1],
+            center[2] - position[2],
+        ];
+        let length = (offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]).sqrt();
+        let normal = if length > 1.0e-6 {
+            [offset[0] / length, offset[1] / length, offset[2] / length]
+        } else {
+            [0.0, 1.0, 0.0]
+        };
+        probes.push(Probe {
+            position,
+            normal,
+            area: cell * cell,
+            albedo,
+        });
+    }
+    // Highest free cells give deterministic luminaire positions.
+    let mut free_sorted = Vec::new();
+    for z in 0..dims_u[2] {
+        for y in 0..dims_u[1] {
+            for x in 0..dims_u[0] {
+                let linear = (z * dims_u[1] + y) * dims_u[0] + x;
+                if pack.index.get(linear).copied().unwrap_or(1) == 0 {
+                    free_sorted.push((y, linear));
+                }
+            }
+        }
+    }
+    free_sorted.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    let material = MaterialClosure::from_seed(seed);
+    let mut lights = Vec::with_capacity(FIXTURE_LIGHTS);
+    for sample in 0..FIXTURE_LIGHTS {
+        let (_, linear) = free_sorted[(sample * free_sorted.len() / FIXTURE_LIGHTS)
+            .min(free_sorted.len() - 1)];
+        lights.push(PointLight {
+            position: cell_center(origin, dims, cell, linear),
+            intensity: 200.0 * material.lamp_radiance,
+            range: extent * 4.0,
+        });
+    }
+    Ok((name.to_string(), pack, probes, lights))
+}
+
+fn relative_error(analytic: &[f32], reference: &[f32]) -> (f32, f32) {
+    if analytic.is_empty() || analytic.len() != reference.len() {
+        return (f32::INFINITY, 0.0);
+    }
+    let reference_mean = reference.iter().sum::<f32>() / reference.len() as f32;
+    let analytic_mean = analytic.iter().sum::<f32>() / analytic.len() as f32;
+    let scale = reference_mean.abs().max(0.05);
+    let mae = analytic
+        .iter()
+        .zip(reference)
+        .map(|(a, r)| (a - r).abs())
+        .sum::<f32>()
+        / analytic.len() as f32;
+    (mae / scale, (analytic_mean - reference_mean) / scale)
+}
+
+fn nearest_boundary_distance(pack: &HolonPack, position: [f32; 3]) -> f32 {
+    let cell = pack.support_cell.max(1.0e-6);
+    let dims = pack.dims;
+    let mut best = f32::INFINITY;
+    for region in 0..pack.region_count as usize {
+        let header = region * crate::holon::HOLON_HEADER_BYTES;
+        let plane_count = u32::from_le_bytes(
+            pack.headers[header + 32..header + 36]
+                .try_into()
+                .unwrap_or([0; 4]),
+        );
+        if plane_count == 0 {
+            continue;
+        }
+        let cell_bytes = region * crate::holon::HOLON_CELL_BYTES;
+        let cx = i32::from_le_bytes(
+            pack.cells[cell_bytes..cell_bytes + 4].try_into().unwrap_or([0; 4]),
+        );
+        let cy = i32::from_le_bytes(
+            pack.cells[cell_bytes + 4..cell_bytes + 8].try_into().unwrap_or([0; 4]),
+        );
+        let cz = i32::from_le_bytes(
+            pack.cells[cell_bytes + 8..cell_bytes + 12].try_into().unwrap_or([0; 4]),
+        );
+        if cx < 0 || cy < 0 || cz < 0 {
+            continue;
+        }
+        let min = [
+            pack.support_origin[0] + cx as f32 * cell,
+            pack.support_origin[1] + cy as f32 * cell,
+            pack.support_origin[2] + cz as f32 * cell,
+        ];
+        let max = [min[0] + cell, min[1] + cell, min[2] + cell];
+        let mut dist2 = 0.0f32;
+        for axis in 0..3 {
+            if position[axis] < min[axis] {
+                let d = min[axis] - position[axis];
+                dist2 += d * d;
+            } else if position[axis] > max[axis] {
+                let d = position[axis] - max[axis];
+                dist2 += d * d;
+            }
+        }
+        if dist2 < best {
+            best = dist2;
+        }
+    }
+    if best.is_finite() {
+        best.sqrt()
+    } else {
+        // No boundary: far from any seam.
+        dims[0].max(dims[1]).max(dims[2]) as f32 * cell
+    }
+}
+
+/// Run the B4 agreement gate against the same-support reference flux.
+pub fn moment_agreement_gate(name: &str, seed: &ImplicateSeed) -> Result<FixtureAgreement, String> {
+    let (fixture, pack, probes, lights) = build_fixture(name, seed)?;
+    let haze = AerialHazeClosure::from_seed(seed);
+    let material = MaterialClosure::from_seed(seed);
+    let amb_luma = 0.2126 * 0.04 + 0.7152 * 0.05 + 0.0722 * 0.035;
+
+    // Reference field solve timed (5 sample runs keep Pareto p50/p95 stable).
+    let mut reference_times = Vec::with_capacity(5);
+    let mut reference = None;
+    for _ in 0..5 {
+        let start = Instant::now();
+        let cascade = flux_cascade(&pack, &probes, &lights, 6, 1.0e-4)?;
+        reference_times.push(start.elapsed().as_secs_f32() * 1000.0);
+        reference = Some(cascade);
+    }
+    let (reference_p50, reference_p95) = timing_stats(reference_times);
+    let cascade = reference.ok_or_else(|| "reference flux did not run".to_string())?;
+    let samples = &cascade.samples;
+    let occluders = holon_occluders(&pack).len();
+
+    // Reference fields on the fixture probes.
+    let ref_total: Vec<f32> = samples.iter().map(|s| s.total).collect();
+    let ref_direct: Vec<f32> = samples.iter().map(|s| s.direct).collect();
+    let ref_indirect: Vec<f32> = samples.iter().map(|s| s.indirect).collect();
+    let ref_visibility: Vec<f32> = samples.iter().map(|s| s.visibility).collect();
+
+    type FieldFn<'a> = Box<dyn Fn() -> Vec<f32> + 'a>;
+    let mut analytic_fields: Vec<(TransportMomentKind, FieldFn, String, Vec<f32>)> = Vec::new();
+
+    // Contact AO: analytic distance-to-occluder falloff vs reference shadow
+    // visibility proxy (same metric frame prior scale 0.42 m).
+    let ref_ao: Vec<f32> = ref_visibility
+        .iter()
+        .map(|v| 0.5 + 0.5 * v)
+        .collect();
+    analytic_fields.push((
+        TransportMomentKind::ContactAo,
+        Box::new(|| {
+            probes
+                .iter()
+                .map(|probe| {
+                    let d = nearest_boundary_distance(&pack, probe.position);
+                    (1.0 - 0.5 * (-d / 0.42).exp()).clamp(0.22, 1.0)
+                })
+                .collect()
+        }),
+        "analytic seam contact AO (exp falloff 0.42 m) vs reference shadow visibility proxy".into(),
+        ref_ao,
+    ));
+
+    // Aerial haze: analytic in-scatter over probe->viewpoint path vs
+    // reference visibility-loss proxy (1 - visibility).
+    let bounds = seed.bounds;
+    let size = bounds.size();
+    let viewpoint = [
+        bounds.min[0] + 0.5 * size[0],
+        bounds.min[1] + 0.5 * size[1],
+        bounds.min[2] - 0.5 * size[2],
+    ];
+    let ref_haze: Vec<f32> = ref_visibility.iter().map(|v| (1.0 - v).clamp(0.0, 1.0)).collect();
+    analytic_fields.push((
+        TransportMomentKind::AerialHaze,
+        Box::new(|| {
+            probes
+                .iter()
+                .map(|probe| {
+                    let dx = probe.position[0] - viewpoint[0];
+                    let dy = probe.position[1] - viewpoint[1];
+                    let dz = probe.position[2] - viewpoint[2];
+                    let path = (dx * dx + dy * dy + dz * dz).sqrt();
+                    haze.scatter_fraction(path) * haze.gain
+                })
+                .collect()
+        }),
+        "analytic AerialHazeClosure scatter*gain vs reference visibility-loss proxy".into(),
+        ref_haze,
+    ));
+
+    // Material/form reflectance: seed material luma closure vs reference
+    // diffuse bounce share indirect/total.
+    let ref_material: Vec<f32> = samples
+        .iter()
+        .map(|s| (s.indirect / s.total.max(1.0e-6)).clamp(0.0, 1.0))
+        .collect();
+    analytic_fields.push((
+        TransportMomentKind::MaterialFormReflectance,
+        Box::new(|| vec![material.material_luma.clamp(0.05, 0.95); probes.len()]),
+        "analytic MaterialClosure material_luma vs reference bounce share indirect/total".into(),
+        ref_material,
+    ));
+
+    // Sky/ambient: analytic ambient fill hemisphere vs reference visibility
+    // (the probe's open-sky proxy on this support).
+    let ref_sky: Vec<f32> = ref_visibility.clone();
+    analytic_fields.push((
+        TransportMomentKind::SkyAmbient,
+        Box::new(|| {
+            probes
+                .iter()
+                .map(|probe| amb_luma * (0.5 + 0.5 * probe.normal[1]).clamp(0.0, 1.0))
+                .collect()
+        }),
+        "analytic ambient fill [0.04,0.05,0.035] hemisphere vs reference visibility proxy".into(),
+        ref_sky,
+    ));
+
+    // Luminaire flux: analytic unoccluded direct + ambient fill vs reference
+    // total (occluded direct + one-bounce diffuse).
+    analytic_fields.push((
+        TransportMomentKind::LuminaireFlux,
+        Box::new(|| {
+            direct_radiance(&probes, &lights, &[])
+                .unwrap_or_else(|_| vec![0.0; probes.len()])
+                .iter()
+                .map(|direct| direct + amb_luma)
+                .collect()
+        }),
+        "analytic unoccluded luminaire direct + ambient fill vs reference total flux".into(),
+        ref_total,
+    ));
+
+    let mut moments = Vec::with_capacity(analytic_fields.len());
+    for (kind, compute, comparator, reference_field) in analytic_fields {
+        let analytic = compute();
+        let mut times = Vec::with_capacity(30);
+        for _ in 0..30 {
+            let start = Instant::now();
+            let mut checksum = 0.0f32;
+            for _ in 0..128 {
+                checksum += std::hint::black_box(compute()).iter().sum::<f32>();
+            }
+            times.push(start.elapsed().as_secs_f32() * 1000.0 / 128.0);
+            std::hint::black_box(checksum);
+        }
+        let (adaptive_p50, adaptive_p95) = timing_stats(times);
+        let (error, bias) = relative_error(&analytic, &reference_field);
+        let tolerance = moment_tolerance(kind);
+        let verdict = if error <= tolerance {
+            AgreementVerdict::Agrees
+        } else {
+            AgreementVerdict::RetainAnalytic
+        };
+        moments.push(MomentAgreement {
+            kind,
+            tolerance,
+            error,
+            energy_bias: bias,
+            analytic_ms_p50: adaptive_p50,
+            analytic_ms_p95: adaptive_p95,
+            reference_ms_p50: reference_p50,
+            reference_ms_p95: reference_p95,
+            verdict,
+            comparator,
+        });
+    }
+    let _ = (ref_direct, ref_indirect);
+    let agreement = FixtureAgreement {
+        fixture,
+        probes: probes.len(),
+        lights: lights.len(),
+        regions: pack.region_count,
+        occluders,
+        reference_samples: samples.clone(),
+        moments,
+    };
+    agreement.validate()?;
+    Ok(agreement)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::implicate::{SeedBounds, SeedHeat, SeedMotor, SeedPlane, SeedRoom};
+    use crate::provenance::Origin;
+
+    fn fixture_seed() -> ImplicateSeed {
+        let mut seed = ImplicateSeed::new(
+            0.25,
+            SeedBounds { min: [0.0; 3], max: [6.0, 4.0, 6.0] },
+            4,
+            [7u8; 32],
+        )
+        .unwrap();
+        let normal = [0.0, 1.0, 0.0];
+        let offset = -1.2;
+        for i in 0..12 {
+            let position = [0.25 + i as f32 * 0.05, 1.8 + (i % 3) as f32 * 0.1, 0.3 + (i % 4) as f32 * 0.04];
+            seed.atoms.push(crate::implicate::SeedAtom {
+                position,
+                plane: SeedPlane::new(normal, offset, 1.0, 0.0).unwrap(),
+                distinction: [0.0; 4],
+                heat: SeedHeat::new(0.1, 0.2, 0.05, 0.1).unwrap(),
+                scale: 0,
+                material: 0,
+                provenance: Origin::Observed,
+                observations: 2,
+                residual: 0.01,
+            });
+        }
+        seed.motors.push(SeedMotor {
+            translation: [3.0, 0.0, 0.0],
+            rotor: [0.0, 0.0, 0.0, 1.0],
+            weight: 10.0,
+            scale: 1,
+        });
+        seed.rooms.push(SeedRoom {
+            wall: 0,
+            accent: 0,
+            floor: 0,
+            ceiling: 0,
+            weight: 1.0,
+            width_scale: 1.0,
+            depth_scale: 1.0,
+            height_scale: 1.0,
+            opening_share: 0.12,
+            neighbors: [u16::MAX; 4],
+        });
+        seed
+    }
+
+    #[test]
+    fn fixture_is_deterministic_and_builds_free_probes_and_lights() {
+        let seed = fixture_seed();
+        let (name_a, pack_a, probes_a, lights_a) = build_fixture("wolf", &seed).unwrap();
+        let (name_b, pack_b, probes_b, lights_b) = build_fixture("wolf", &seed).unwrap();
+        assert_eq!(name_a, "wolf");
+        assert_eq!(name_a, name_b);
+        assert_eq!(pack_a.cells, pack_b.cells);
+        assert_eq!(pack_a.planes, pack_b.planes);
+        assert_eq!(probes_a, probes_b);
+        assert_eq!(lights_a, lights_b);
+        assert_eq!(probes_a.len(), FIXTURE_PROBES);
+        assert_eq!(lights_a.len(), FIXTURE_LIGHTS);
+        assert!(pack_a.region_count > 0);
+    }
+
+    #[test]
+    fn agreement_gate_records_every_moment_tolerance_verdict_and_cost() {
+        let seed = fixture_seed();
+        let gate = moment_agreement_gate("wolf", &seed).unwrap();
+        gate.validate().unwrap();
+        assert_eq!(gate.moments.len(), 5);
+        assert_eq!(gate.probes, FIXTURE_PROBES);
+        assert_eq!(gate.reference_samples.len(), FIXTURE_PROBES);
+        for moment in &gate.moments {
+            assert_eq!(moment.tolerance, moment_tolerance(moment.kind));
+            assert!(moment.error.is_finite() && moment.error >= 0.0);
+            assert!(moment.energy_bias.is_finite());
+            assert!(moment.analytic_ms_p50 <= moment.analytic_ms_p95);
+            assert!(moment.reference_ms_p50 <= moment.reference_ms_p95);
+            match moment.verdict {
+                AgreementVerdict::Agrees => assert!(moment.error <= moment.tolerance),
+                AgreementVerdict::RetainAnalytic => assert!(moment.error > moment.tolerance),
+            }
+            assert!(!moment.comparator.is_empty());
+        }
+    }
+
+    #[test]
+    fn gate_validation_rejects_missing_or_invalid_moment_records() {
+        let seed = fixture_seed();
+        let mut gate = moment_agreement_gate("wolf", &seed).unwrap();
+        let removed = gate.moments.pop().unwrap();
+        assert!(gate.validate().is_err());
+        gate.moments.push(removed);
+        gate.moments[0].error = f32::NAN;
+        assert!(gate.validate().is_err());
+    }
+}
