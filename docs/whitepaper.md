@@ -2635,6 +2635,38 @@ screens/vents (seed-derived Q2 industrial base, not exact source-level
 architecture); observed-room source fidelity remains 1307. Pending user
 review before P1.
 
+**Thick arched architecture, curved columns and shadowed spot lighting (W7
+P0, 2026-12-16).** User review of 1310 found the lighting flat for the GI
+system, walls paper-thin, and geometry all blocky. Fixed in P0: partition
+walls are thick slabs (≈0.37 m) with front/back faces, vertical jamb reveals
+and an 8-segment segmental arch intrados in the dark structural p-set; side
+walls carry 0.42 m outer slabs; the square posts are replaced by 12-facet
+ribbed cylindrical columns; ceiling cross-beams remain. Ceiling luminaires
+moved into the open mid-bay (two per bay flanking the beam; side lamps off
+the wall/partition junction) and emit as downward spots
+(`ARCH_CEILING_SPOT_GAIN=5.0`, outer/inner cos 0.42/0.78). `holon_transmission`
+now steps 512 half-cell steps instead of 96 (the 6 m cap never reached 8 m
+ceiling lights, so architecture could not occlude them); exact-architecture
+lighting applies named contrast priors around the seed LightingClosure
+(ambient ×0.15, direct ×1.9), and screen emitter quads use emission 0.20.
+Holon GPU/window capacity is raised to 262,144 regions / 524,288 planes
+(`play_window` aligned). Canonical Q2 bundle rebuilt
+(`q2_rtx/gen_1280c/q2rtx_1280.lvl`, SHA `72cd595bd5dd`, 136,183 regions =
+20,192 observed + 115,991 inferred, 1,397 FormSpec planes; backups
+`q2rtx_1280_holon_arch.lvl` and 1310's `q2rtx_1280_holon_panel.lvl`).
+Recorded `out/1311_q2_holon_free_6s.mp4` (1280×720, 144 f, 24 fps, 6 s,
+SSAA2, same ~19.3 m free path): luma 75.7–101.0 mean 87.3, all-channel
+clipped max 1.10%, frame-delta mean 14.35 / max 23.75; Rheo clean —
+lighting depth present (arch shadows, pillar highlights), wall thickness
+visible at arches, angled/curved geometry present (arches, cylindrical
+pillars), no motion artifacts. Gates: observer-perfect 18/18,
+observed-contact 8/8 (Q2 residual 0.282, mixed 18 quads / 0.17% envelope;
+Wolf refused), p1 refinement PASS, D1 baseline PASS, lawful projection 33/33,
+holon conformance 9/9; Rust rheo-dzog 450, rheo-dzog-render 231, dzog-seed 50,
+dzog-play 114 pass. Residual: plan remains repeated orthogonal bays (curves
+come from arched portals and faceted columns, not a fully varied floorplan);
+bright display materials can clip highlights. Pending user review before P1.
+
 **Held-out raw outlier coverage reporting (2026-12-16).** Holdout audits
 separate raw uncovered-cell outliers and envelope-excluded cells (outside seed
 views/bounds) from envelope-gated coverage, and the D1 baseline gate records

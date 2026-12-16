@@ -5779,6 +5779,29 @@ fn inferred_surface_closure(
     let u_lo = u_center - half_w;
     let u_hi = u_center + half_w;
     let bay_pitch = pitch.max(1.0);
+    let height = (ceil_y - floor_y).max(1.0);
+    let normalize3 = |v: [f32; 3]| -> [f32; 3] {
+        let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1.0e-5);
+        [v[0] / len, v[1] / len, v[2] / len]
+    };
+    let cross3 = |a: [f32; 3], b: [f32; 3]| -> [f32; 3] {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    // Structural members use the observed wall material p-set (spatial mode,
+    // no colour threshold). Display panels are an underdetermined colour slot:
+    // sample the seed's material p-sets uniformly by deterministic hash; no
+    // palette-hue selection.
+    let rib_material = mat_wall_dark;
+    let material_count = seed.materials.len().max(1);
+    let screen_material = |ordinal: usize| -> u16 {
+        let pick = (cell_hash01(seed, ordinal as i32, 29, 73) * material_count as f32)
+            .floor() as usize;
+        pick.min(material_count - 1) as u16
+    };
     let margin = (u_max - u_min).abs().max((v_max - v_min).abs()) * 0.02;
     // Carry the closure two seed bays beyond the active window so nested
     // doorway sightlines terminate in continuation, not open sky.
@@ -5859,6 +5882,13 @@ fn inferred_surface_closure(
             continue;
         }
         let wall_mat = theme_for(k).wall;
+        let side_thickness = 0.42f32;
+        let outer_lo = u_lo - side_thickness;
+        let outer_hi = u_hi + side_thickness;
+        let neg_u_dir = [-n_u[0], 0.0, -n_u[2]];
+        // Inner and outer side-wall faces form a thick wall slab; the depth
+        // shows at portals, carries solid-shadow volume and removes the
+        // paper-thin plane read.
         push(
             [
                 wp(u_lo, v0, floor_y),
@@ -5878,7 +5908,31 @@ fn inferred_surface_closure(
                 wp(u_hi, v1, ceil_y),
                 wp(u_hi, v0, ceil_y),
             ],
-            [-n_u[0], 0.0, -n_u[2]],
+            neg_u_dir,
+            10,
+            wall_mat,
+            0.0,
+        );
+        push(
+            [
+                wp(outer_lo, v0, floor_y),
+                wp(outer_lo, v1, floor_y),
+                wp(outer_lo, v1, ceil_y),
+                wp(outer_lo, v0, ceil_y),
+            ],
+            neg_u_dir,
+            10,
+            wall_mat,
+            0.0,
+        );
+        push(
+            [
+                wp(outer_hi, v0, floor_y),
+                wp(outer_hi, v1, floor_y),
+                wp(outer_hi, v1, ceil_y),
+                wp(outer_hi, v0, ceil_y),
+            ],
+            n_u,
             10,
             wall_mat,
             0.0,
@@ -5973,6 +6027,9 @@ fn inferred_surface_closure(
     }
     // Portal/bay walls at seed-frame pitch intervals with openings derived
     // from the observed opening share (no fixed template door constants).
+    // Each partition is a thick slab with a segmental arched opening, splayed
+    // angled reveals and a metal intrados, so doorways have real depth and
+    // curved/angled geometry instead of zero-thickness rectangles.
     let door_half = (half_w * (2.0 * opening_share).sqrt().clamp(0.25, 0.75))
         .clamp(0.35, half_w * 0.65);
     let door_top = floor_y
@@ -5980,54 +6037,123 @@ fn inferred_surface_closure(
     let portal_normal = [-n_v[0], 0.0, -n_v[2]];
     let door_l = u_center - door_half;
     let door_r = u_center + door_half;
+    let wall_thickness = (bay_pitch * 0.065).clamp(0.34, 0.48);
+    let arch_rise = (height * 0.105).clamp(0.45, 0.95);
+    let shoulder = (door_top - arch_rise).max(floor_y + height * 0.50);
+    let arch_segments = 8usize;
+    let arch_points: Vec<[f32; 2]> = (0..=arch_segments)
+        .map(|index| {
+            let theta = std::f32::consts::PI
+                * (1.0 - index as f32 / arch_segments as f32);
+            [
+                u_center + door_half * theta.cos(),
+                shoulder + arch_rise * theta.sin(),
+            ]
+        })
+        .collect();
     for k in k_min..=k_max {
-        let v = v_anchor + k as f32 * bay_pitch;
-        if v < v_lo || v > v_hi {
+        let v_wall = v_anchor + k as f32 * bay_pitch;
+        if v_wall < v_lo || v_wall > v_hi {
             continue;
         }
         let bay_wall = theme_for(k).wall;
-        // Left wall strip, right wall strip, and lintel above the opening.
-        if door_l > u_lo + 1.0e-4 {
-            push(
-                [
-                    wp(u_lo, v, floor_y),
-                    wp(door_l, v, floor_y),
-                    wp(door_l, v, ceil_y),
-                    wp(u_lo, v, ceil_y),
-                ],
-                portal_normal,
-                10,
-                bay_wall,
-                0.0,
-            );
+        let v_front = v_wall - wall_thickness * 0.5;
+        let v_back = v_wall + wall_thickness * 0.5;
+        for (v_face, face_normal) in [(v_front, portal_normal), (v_back, n_v)] {
+            if door_l > u_lo + 1.0e-4 {
+                push(
+                    [
+                        wp(u_lo, v_face, floor_y),
+                        wp(door_l, v_face, floor_y),
+                        wp(door_l, v_face, ceil_y),
+                        wp(u_lo, v_face, ceil_y),
+                    ],
+                    face_normal,
+                    10,
+                    bay_wall,
+                    0.0,
+                );
+            }
+            if door_r < u_hi - 1.0e-4 {
+                push(
+                    [
+                        wp(door_r, v_face, floor_y),
+                        wp(u_hi, v_face, floor_y),
+                        wp(u_hi, v_face, ceil_y),
+                        wp(door_r, v_face, ceil_y),
+                    ],
+                    face_normal,
+                    10,
+                    bay_wall,
+                    0.0,
+                );
+            }
+            for i in 0..arch_segments {
+                let [u0, y0] = arch_points[i];
+                let [u1, y1] = arch_points[i + 1];
+                if ceil_y - y0.max(y1) > 1.0e-4 {
+                    push(
+                        [
+                            wp(u0, v_face, y0),
+                            wp(u1, v_face, y1),
+                            wp(u1, v_face, ceil_y),
+                            wp(u0, v_face, ceil_y),
+                        ],
+                        face_normal,
+                        10,
+                        bay_wall,
+                        0.0,
+                    );
+                }
+            }
         }
-        if door_r < u_hi - 1.0e-4 {
-            push(
-                [
-                    wp(door_r, v, floor_y),
-                    wp(u_hi, v, floor_y),
-                    wp(u_hi, v, ceil_y),
-                    wp(door_r, v, ceil_y),
-                ],
-                portal_normal,
-                10,
-                bay_wall,
-                0.0,
-            );
-        }
-        if door_top < ceil_y - 1.0e-4 {
-            push(
-                [
-                    wp(door_l, v, door_top),
-                    wp(door_r, v, door_top),
-                    wp(door_r, v, ceil_y),
-                    wp(door_l, v, ceil_y),
-                ],
-                portal_normal,
-                10,
-                bay_wall,
-                0.0,
-            );
+        // Vertical jamb reveals and curved arch intrados across the wall
+        // thickness, in the dark structural metal p-set.
+        push(
+            [
+                wp(door_l, v_front, floor_y),
+                wp(door_l, v_front, shoulder),
+                wp(door_l, v_back, shoulder),
+                wp(door_l, v_back, floor_y),
+            ],
+            n_u,
+            14,
+            rib_material,
+            0.0,
+        );
+        push(
+            [
+                wp(door_r, v_front, floor_y),
+                wp(door_r, v_front, shoulder),
+                wp(door_r, v_back, shoulder),
+                wp(door_r, v_back, floor_y),
+            ],
+            [-n_u[0], 0.0, -n_u[2]],
+            14,
+            rib_material,
+            0.0,
+        );
+        for i in 0..arch_segments {
+            let [u0, y0] = arch_points[i];
+            let [u1, y1] = arch_points[i + 1];
+            let p0 = wp(u0, v_front, y0);
+            let p1 = wp(u1, v_front, y1);
+            let p2 = wp(u1, v_back, y1);
+            let p3 = wp(u0, v_back, y0);
+            let edge = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+            let thick = [p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]];
+            let mut normal = normalize3(cross3(edge, thick));
+            let mid_u = 0.5 * (u0 + u1);
+            let mid_y = 0.5 * (y0 + y1);
+            let inward = [
+                axis_u[0] * (u_center - mid_u),
+                shoulder - mid_y,
+                axis_u[2] * (u_center - mid_u),
+            ];
+            if normal[0] * inward[0] + normal[1] * inward[1] + normal[2] * inward[2] < 0.0 {
+                normal = [-normal[0], -normal[1], -normal[2]];
+            }
+            push([p0, p1, p2, p3], normal, 14, rib_material, 0.0);
         }
     }
     // Structural rhythm and surface dressing from the seed's own material
@@ -6038,13 +6164,6 @@ fn inferred_surface_closure(
     // no colour threshold). Display panels are an underdetermined colour slot:
     // sample the seed's material p-sets uniformly by deterministic hash; no
     // palette-hue selection.
-    let rib_material = mat_wall_dark;
-    let material_count = seed.materials.len().max(1);
-    let screen_material = |ordinal: usize| -> u16 {
-        let pick = (cell_hash01(seed, ordinal as i32, 29, 73) * material_count as f32)
-            .floor() as usize;
-        pick.min(material_count - 1) as u16
-    };
     let banner_material = seed
         .features
         .iter()
@@ -6053,12 +6172,11 @@ fn inferred_surface_closure(
         .map(|feature| feature.material)
         .filter(|material| (*material as usize) < seed.materials.len())
         .unwrap_or(trim_material);
-    let height = (ceil_y - floor_y).max(1.0);
-    let column_half_u = (half_w * 0.075).clamp(0.20, 0.42);
-    let column_half_v = (bay_pitch * 0.060).clamp(0.20, 0.38);
-    let column_inset = (half_w * 0.20).clamp(0.75, 1.45);
-    let column_u_l = u_lo + column_inset + column_half_u;
-    let column_u_r = u_hi - column_inset - column_half_u;
+    let column_radius = (bay_pitch * 0.050).clamp(0.26, 0.38);
+    let column_inset = (half_w * 0.22).clamp(0.95, 1.35);
+    let column_u_l = u_lo + column_inset;
+    let column_u_r = u_hi - column_inset;
+    let column_sides = 12usize;
     let beam_half_v = (bay_pitch * 0.055).clamp(0.18, 0.34);
     let beam_depth = (height * 0.045).clamp(0.18, 0.36);
     let beam_y_bot = ceil_y - beam_depth;
@@ -6079,39 +6197,35 @@ fn inferred_surface_closure(
         let v_mid = v_wall + bay_pitch * 0.5;
         // Mid-bay ribbed columns and ceiling cross-beams.
         if v_mid >= v_lo && v_mid <= v_hi {
+            // Twelve-sided ribbed columns: faceted cylindrical geometry with
+            // real curved silhouette instead of square box posts.
             for center_u in [column_u_l, column_u_r] {
-                let u0 = center_u - column_half_u;
-                let u1 = center_u + column_half_u;
-                let v0 = v_mid - column_half_v;
-                let v1 = v_mid + column_half_v;
-                push(
-                    [wp(u0, v0, floor_y), wp(u1, v0, floor_y), wp(u1, v0, ceil_y), wp(u0, v0, ceil_y)],
-                    neg_v,
-                    14,
-                    rib_material,
-                    0.0,
-                );
-                push(
-                    [wp(u0, v1, floor_y), wp(u1, v1, floor_y), wp(u1, v1, ceil_y), wp(u0, v1, ceil_y)],
-                    n_v,
-                    14,
-                    rib_material,
-                    0.0,
-                );
-                push(
-                    [wp(u0, v0, floor_y), wp(u0, v1, floor_y), wp(u0, v1, ceil_y), wp(u0, v0, ceil_y)],
-                    neg_u,
-                    14,
-                    rib_material,
-                    0.0,
-                );
-                push(
-                    [wp(u1, v0, floor_y), wp(u1, v1, floor_y), wp(u1, v1, ceil_y), wp(u1, v0, ceil_y)],
-                    n_u,
-                    14,
-                    rib_material,
-                    0.0,
-                );
+                for side in 0..column_sides {
+                    let a0 = std::f32::consts::TAU * side as f32 / column_sides as f32;
+                    let a1 = std::f32::consts::TAU * (side + 1) as f32 / column_sides as f32;
+                    let u0 = center_u + column_radius * a0.cos();
+                    let v0 = v_mid + column_radius * a0.sin();
+                    let u1 = center_u + column_radius * a1.cos();
+                    let v1 = v_mid + column_radius * a1.sin();
+                    let amid = 0.5 * (a0 + a1);
+                    let normal = normalize3([
+                        n_u[0] * amid.cos() + n_v[0] * amid.sin(),
+                        0.0,
+                        n_u[2] * amid.cos() + n_v[2] * amid.sin(),
+                    ]);
+                    push(
+                        [
+                            wp(u0, v0, floor_y),
+                            wp(u1, v1, floor_y),
+                            wp(u1, v1, ceil_y),
+                            wp(u0, v0, ceil_y),
+                        ],
+                        normal,
+                        14,
+                        rib_material,
+                        0.0,
+                    );
+                }
             }
             if has_ceiling && beam_y_bot > floor_y + 0.5 {
                 let bv0 = v_mid - beam_half_v;
@@ -6170,15 +6284,15 @@ fn inferred_surface_closure(
                     normal,
                     13,
                     mat,
-                    0.32,
+                    0.20,
                 );
             }
         }
         // Partition-wall display panels and hanging accent banners (forward
         // face, so they read during forward motion through the portals).
         if v_wall >= v_lo && v_wall <= v_hi && door_l > u_lo + 0.5 && door_r < u_hi - 0.5 {
-            let vb = v_wall - 0.035;
-            let vf = v_wall - 0.022;
+            let vb = v_wall - wall_thickness * 0.5 - 0.035;
+            let vf = v_wall - wall_thickness * 0.5 - 0.022;
             for (strip, center_u) in [
                 (0usize, 0.5 * (u_lo + door_l)),
                 (1usize, 0.5 * (door_r + u_hi)),
@@ -6208,7 +6322,7 @@ fn inferred_surface_closure(
                         neg_v,
                         13,
                         mat,
-                        0.32,
+                        0.20,
                     );
                 }
                 // High hanging accent banner.
@@ -6259,49 +6373,64 @@ fn inferred_surface_closure(
             if v < v_lo || v > v_hi {
                 continue;
             }
-            let v0 = v - lamp_half_w;
-            let v1 = v + lamp_half_w;
-            let y0 = lamp_y - lamp_half_h;
-            let y1 = lamp_y + lamp_half_h;
-            push(
-                [
-                    wp(u_lo + inset, v0, y0),
-                    wp(u_lo + inset, v1, y0),
-                    wp(u_lo + inset, v1, y1),
-                    wp(u_lo + inset, v0, y1),
-                ],
-                n_u,
-                8,
-                lamp_material,
-                INFERRED_LUMINAIRE_EMISSION,
-            );
-            push(
-                [
-                    wp(u_hi - inset, v0, y0),
-                    wp(u_hi - inset, v1, y0),
-                    wp(u_hi - inset, v1, y1),
-                    wp(u_hi - inset, v0, y1),
-                ],
-                [-n_u[0], 0.0, -n_u[2]],
-                8,
-                lamp_material,
-                INFERRED_LUMINAIRE_EMISSION,
-            );
+            // Side-wall luminaires sit mid-bay away from the partition slabs;
+            // placing them on the bay boundary buried half the fixture inside
+            // the thick wall.
+            let v_side = v + bay_pitch * 0.74;
+            if v_side >= v_lo + lamp_half_w && v_side <= v_hi - lamp_half_w {
+                let v0 = v_side - lamp_half_w;
+                let v1 = v_side + lamp_half_w;
+                let y0 = lamp_y - lamp_half_h;
+                let y1 = lamp_y + lamp_half_h;
+                push(
+                    [
+                        wp(u_lo + inset, v0, y0),
+                        wp(u_lo + inset, v1, y0),
+                        wp(u_lo + inset, v1, y1),
+                        wp(u_lo + inset, v0, y1),
+                    ],
+                    n_u,
+                    8,
+                    lamp_material,
+                    INFERRED_LUMINAIRE_EMISSION,
+                );
+                push(
+                    [
+                        wp(u_hi - inset, v0, y0),
+                        wp(u_hi - inset, v1, y0),
+                        wp(u_hi - inset, v1, y1),
+                        wp(u_hi - inset, v0, y1),
+                    ],
+                    [-n_u[0], 0.0, -n_u[2]],
+                    8,
+                    lamp_material,
+                    INFERRED_LUMINAIRE_EMISSION,
+                );
+            }
             if has_ceiling {
                 let ceil_half_u = (half_w * INFERRED_CEILING_WIDTH_FRAC).clamp(0.18, 0.5);
                 let ceil_half_v = (bay_pitch * INFERRED_CEILING_PITCH_FRAC).clamp(0.18, 0.5);
-                push(
-                    [
-                        wp(u_center - ceil_half_u, v - ceil_half_v, ceil_y - 0.02),
-                        wp(u_center + ceil_half_u, v - ceil_half_v, ceil_y - 0.02),
-                        wp(u_center + ceil_half_u, v + ceil_half_v, ceil_y - 0.02),
-                        wp(u_center - ceil_half_u, v + ceil_half_v, ceil_y - 0.02),
-                    ],
-                    [0.0, -1.0, 0.0],
-                    8,
-                    lamp_material,
-                    INFERRED_CEILING_LUMINAIRE_EMISSION,
-                );
+                // Two ceiling fixtures per bay flank the cross-beam and clear
+                // both the beam and the thick partition slabs; each becomes a
+                // shadowed downward spotlight in the shared transport.
+                for frac in [0.28f32, 0.72f32] {
+                    let v_lamp = v + bay_pitch * frac;
+                    if v_lamp < v_lo + ceil_half_v || v_lamp > v_hi - ceil_half_v {
+                        continue;
+                    }
+                    push(
+                        [
+                            wp(u_center - ceil_half_u, v_lamp - ceil_half_v, ceil_y - 0.02),
+                            wp(u_center + ceil_half_u, v_lamp - ceil_half_v, ceil_y - 0.02),
+                            wp(u_center + ceil_half_u, v_lamp + ceil_half_v, ceil_y - 0.02),
+                            wp(u_center - ceil_half_u, v_lamp + ceil_half_v, ceil_y - 0.02),
+                        ],
+                        [0.0, -1.0, 0.0],
+                        8,
+                        lamp_material,
+                        INFERRED_CEILING_LUMINAIRE_EMISSION,
+                    );
+                }
             }
         }
     }
@@ -9780,5 +9909,27 @@ mod tests {
         assert!(screens.iter().all(|q| q.emission > 0.0 && q.form == ARCH_FORM_SCREEN));
         assert!(closure.iter().any(|q| q.role == 14 && q.form == ARCH_FORM_RIB));
         assert!(closure.iter().any(|q| q.role == 15 && q.form == ARCH_FORM_ACCENT));
+        // Thick arched portals and faceted circular columns carry sloped and
+        // varied-direction normals, not axis-aligned box faces only.
+        let angled = closure
+            .iter()
+            .filter(|q| q.role == 14 && q.normal[1].abs() > 0.08)
+            .count();
+        assert!(angled > 0, "arch intrados carries sloped reveal normals");
+        let mut horizontal_dirs: Vec<u32> = closure
+            .iter()
+            .filter(|q| q.role == 14 && q.normal[1].abs() <= 0.08)
+            .map(|q| {
+                let angle = q.normal[2].atan2(q.normal[0]);
+                ((angle + std::f32::consts::PI) * 1.0e3) as u32
+            })
+            .collect();
+        horizontal_dirs.sort_unstable();
+        horizontal_dirs.dedup_by(|a, b| a.abs_diff(*b) <= 8);
+        assert!(
+            horizontal_dirs.len() > 6,
+            "faceted columns provide non-axis horizontal normals: {}",
+            horizontal_dirs.len()
+        );
     }
 }

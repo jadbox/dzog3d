@@ -4072,7 +4072,10 @@ fn holon_transmission(origin: vec3<f32>, dir: vec3<f32>, sealed: bool) -> f32 {
     var t = 0.0;
     var last = vec3<i32>(-1);
     var transmission = 1.0;
-    for (var i = 0u; i < 96u; i = i + 1u) {
+    // Dense half-cell stepping over the whole room diagonal: the original
+    // 96-step cap stopped at 6 m, so ceiling lamps 8 m above the floor were
+    // never occluded by walls, columns or arches and the lighting read flat.
+    for (var i = 0u; i < 512u; i = i + 1u) {
         let q = (origin + rd * t - base) / cell;
         if (any(q < vec3<f32>(0.0)) || any(q >= vec3<f32>(dims))) {
             return select(transmission, 0.0, sealed);

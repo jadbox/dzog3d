@@ -136,6 +136,15 @@ pub struct PlayOptions {
     pub export_plan: Option<PathBuf>,
 }
 
+/// Inferred exact-architecture lighting contrast calibration. The seed
+/// LightingClosure gives a broad ambient/direct balance for the flat analytic
+/// room; with shadowed ceiling spots and thick architecture the same seed
+/// closure needs the ambient lowered and the direct luminaires raised to keep
+/// the same exposure while restoring pools and crevice contrast. Named
+/// priors (recorded in the transport-moment registry).
+const ARCH_AMBIENT_CONTRAST: f32 = 0.15;
+const ARCH_LIGHT_CONTRAST: f32 = 1.9;
+
 /// One excitation read from the scene record. The radius is the canonical
 /// `rheo_dzog::pulse::FieldPulse::radius` value on the delivered-frame clock.
 #[derive(Clone, Copy, Debug)]
@@ -9592,7 +9601,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             ],
             cell: pack.support_cell,
             motor_min_scale: 0,
-            max_regions: 120_000,
+            max_regions: 250_000,
             max_breadth: 6,
             progression_axis,
             progression_origin,
@@ -10827,7 +10836,11 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         if !stream_disabled && authored.options.holon_pack.is_some() {
             scene.options.sky_emitter = true;
             if std::env::var_os("RHEO_OPT_ambient").is_none() {
-                scene.options.ambient = bundle_arch_fit.ambient;
+                scene.options.ambient = [
+                    bundle_arch_fit.ambient[0] * ARCH_AMBIENT_CONTRAST,
+                    bundle_arch_fit.ambient[1] * ARCH_AMBIENT_CONTRAST,
+                    bundle_arch_fit.ambient[2] * ARCH_AMBIENT_CONTRAST,
+                ];
             }
             if let Some(sky) = scene.sky.as_mut() {
                 let gain = bundle_arch_fit.sky_gain;
@@ -11464,7 +11477,9 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                     architecture_metrics.lamp_y_offset,
                 ],
             );
-            renderer.set_architecture_light_gain(bundle_arch_fit.light_gain);
+            renderer.set_architecture_light_gain(
+                bundle_arch_fit.light_gain * ARCH_LIGHT_CONTRAST,
+            );
             renderer.set_architecture_bounce_gain(bundle_arch_fit.bounce_gain);
             renderer.set_architecture_sky_visual_gain(bundle_arch_fit.sky_visual_gain);
             renderer.set_architecture_haze(architecture_haze);

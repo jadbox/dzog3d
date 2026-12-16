@@ -3039,6 +3039,12 @@ impl GiReadback {
 /// Emitted power below which a glowing boundary is shading-only. A trail bead
 /// stays in `shade`; the ball becomes a real source.
 pub const EMISSIVE_LIGHT_FLOOR: f32 = 0.10;
+/// Ceiling luminaires in the inferred architecture are downward spots: the
+/// cone bounds the pool, boosts the direct-to-ambient contrast and lets the
+/// shared structural shadow stratum throw real column/portal shadows.
+pub const ARCH_CEILING_SPOT_GAIN: f32 = 5.0;
+pub const ARCH_CEILING_OUTER_COS: f32 = 0.42;
+pub const ARCH_CEILING_INNER_COS: f32 = 0.78;
 /// Radiance-to-light calibration: emitted power × this is the light intensity
 /// at unit falloff. Derived once, from the same record.
 pub const EMISSIVE_LIGHT_GAIN: f32 = 12.0;
@@ -4769,6 +4775,7 @@ pub struct RoomRenderer {
     architecture_axis: [f32; 2],
     architecture_center_u: f32,
     architecture_floor_y: f32,
+    architecture_ceil_y: f32,
     architecture_light_gain: f32,
     architecture_bounce_gain: f32,
     architecture_sky_visual_gain: f32,
@@ -9148,6 +9155,7 @@ impl RoomRenderer {
             architecture_axis: [0.0, 0.0],
             architecture_center_u: 0.0,
             architecture_floor_y: 0.0,
+            architecture_ceil_y: 0.0,
             architecture_light_gain: 1.0,
             architecture_bounce_gain: 1.0,
             architecture_sky_visual_gain: 1.0,
@@ -13414,6 +13422,7 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
     pub fn set_architecture_metrics(&mut self, queue: &wgpu::Queue, metrics: [f32; 8]) {
         self.architecture_center_u = metrics[4];
         self.architecture_floor_y = metrics[0];
+        self.architecture_ceil_y = metrics[1];
         for (index, value) in metrics.iter().enumerate() {
             queue.write_buffer(
                 &self.holons.params,
@@ -13589,6 +13598,19 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                     px += inward * ux * 0.22;
                     pz += inward * uz * 0.22;
                 }
+                let height = (self.architecture_ceil_y - self.architecture_floor_y).max(0.5);
+                let ceiling_lamp = self.architecture_ceil_y > self.architecture_floor_y + 0.2
+                    && py > self.architecture_floor_y + 0.72 * height;
+                let (direction, outer_cos, inner_cos, spot_gain) = if ceiling_lamp {
+                    (
+                        [0.0, -1.0, 0.0],
+                        ARCH_CEILING_OUTER_COS,
+                        ARCH_CEILING_INNER_COS,
+                        ARCH_CEILING_SPOT_GAIN,
+                    )
+                } else {
+                    ([0.0, 0.0, 0.0], -1.0, -1.0, 1.0)
+                };
                 Some(RoomLight {
                     position: [px, py, pz],
                     color: [
@@ -13596,11 +13618,11 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                         (entry.color[1] * inv) as f32,
                         (entry.color[2] * inv) as f32,
                     ],
-                    intensity: power * EMISSIVE_LIGHT_GAIN * source_gain,
+                    intensity: power * EMISSIVE_LIGHT_GAIN * source_gain * spot_gain,
                     radius: (entry.area / std::f32::consts::PI).sqrt().max(1.0e-4),
-                    direction: [0.0; 3],
-                    outer_cos: -1.0,
-                    inner_cos: -1.0,
+                    direction,
+                    outer_cos,
+                    inner_cos,
                     // Architecture luminaires are real emitters in the active
                     // set: they must participate in the structural shadow
                     // stratum so ceiling light is blocked by walls/doorways

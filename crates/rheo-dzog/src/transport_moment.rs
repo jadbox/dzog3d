@@ -383,7 +383,7 @@ pub fn transport_moment_registry() -> Vec<TransportMoment> {
             seed_derived: true,
             reads_shared_support: true,
             fixed_priors: vec![
-                "named shader consts ROLE_LUMA_*: floor 1.12, ceiling 0.125, facade 0.50, stone 0.30, beam 0.22, portal frame 0.085, reveal 0.07, corridor wall 0.105, wall 0.36, decal 0.42; trim level/tint and trim reflectance gain 1.16 seed-closed via MaterialClosure; arch surface descriptors 34-38 (decal panel)".into(),
+                "named shader consts ROLE_LUMA_*: floor 1.12, ceiling 0.125, facade 0.50, stone 0.30, beam 0.22, portal frame 0.085, reveal 0.07, corridor wall 0.105, wall 0.36, wall panel 0.56, decal 0.42; trim level/tint and trim reflectance gain 1.16 seed-closed via MaterialClosure; arch surface descriptors 34-42 (panel/screen/rib/accent)".into(),
                 "named shader consts BRICK_BASE_WIDTH 0.52 / BRICK_ROW_ASPECT 0.4615 / BRICK_JOINT_U 0.030 / BRICK_JOINT_V 0.035; WOOD_PLANK_WIDTH 0.26 / WOOD_BOARD_ASPECT 2.2 / WOOD_SEAM 0.014 / WOOD_END_SEAM 0.010".into(),
                 "MaterialClosure seed normalisation 0.80/0.48/0.55/0.35 and clamps".into(),
             ],
@@ -427,6 +427,8 @@ pub fn transport_moment_registry() -> Vec<TransportMoment> {
                 "emissive light gain 12.0".into(),
                 "default ambient [0.04,0.05,0.035] / light gain 0.75 fallback when no fit override; LightingClosure seed default 0.35/0.20/0.35 etc".into(),
                 "arch luminaire quad emission 2.0; observed ceiling-feature emission gain 4.0; lamp white mix/radiance seed-closed via MaterialClosure".into(),
+                "architecture ceiling spots: gain 5.0, outer_cos 0.42, inner_cos 0.78 (downward cone; structural shadows shared)".into(),
+                "architecture contrast calibration: ambient scale 0.15, direct light scale 1.9 around seed LightingClosure (ceiling-spot/thick-wall exposure balance)".into(),
             ],
             agreement_tolerance: None,
         },

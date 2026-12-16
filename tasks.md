@@ -373,6 +373,38 @@ source-like observed room, with concrete engine bugs. Address before P1.
    procedural screens/vents (seed-derived Q2 industrial base, not exact
    source-level architecture); observed-room source fidelity remains 1307.
    Pending user review before P1.
+   **Progress (2026-12-16, P0 thickness/curve/lighting pass for 1311):**
+   user review of 1310: much better, but lighting flat, walls paper-thin,
+   no angled/curved geometry. Addressed in P0 (not deferred): partitions are
+   now thick slabs (`wall_thickness` ≈0.37 m) with front/back faces, vertical
+   jamb reveals and an 8-segment segmental arch intrados in the dark
+   structural p-set; side walls carry 0.42 m outer slabs; columns are
+   12-facet ribbed cylinders; ceiling cross-beams remain. Ceiling luminaires
+   moved into the open mid-bay (two per bay flanking the beam; side lamps
+   off the wall/partition junction) and become downward spots
+   (`ARCH_CEILING_SPOT_GAIN=5.0`, outer/inner cos 0.42/0.78). The Holon
+   transmission ray cap was raised 96→512 half-cell steps (the old 6 m cap
+   never reached 8 m ceiling lights, so architecture cast no occlusion);
+   architecture lighting uses seed LightingClosure scaled by named contrast
+   priors (`ARCH_AMBIENT_CONTRAST=0.15`, `ARCH_LIGHT_CONTRAST=1.9`), and
+   screen emitter quads use emission 0.20. Holon capacity raised to 262,144
+   regions / 524,288 planes (play window max 250,000; `play_window` gate
+   aligned). Canonical Q2 bundle rebuilt
+   (`q2_rtx/gen_1280c/q2rtx_1280.lvl`, SHA `72cd595bd5dd`, 136,183 regions =
+   20,192 observed + 115,991 inferred, 1,397 FormSpec planes; backup
+   `q2rtx_1280_holon_arch.lvl`; 1310 bundle `q2rtx_1280_holon_panel.lvl`).
+   Recorded `out/1311_q2_holon_free_6s.mp4` (1280×720, 144 f, 24 fps, 6 s,
+   SSAA2, same ~19.3 m free path): luma 75.7–101.0 mean 87.3, all-channel
+   clipped max 1.10%, frame-delta mean 14.35 / max 23.75. Rheo: clean —
+   lighting depth present (arch shadows, pillar highlights), wall thickness
+   visible at arches, angled/curved geometry present (arches, cylindrical
+   pillars), no motion artifacts. Gates: observer-perfect 18/18,
+   observed-contact 8/8, p1 refinement PASS, D1 baseline PASS, lawful projection 33/33,
+   holon conformance 9/9; Rust rheo-dzog 450, rheo-dzog-render 231, dzog-seed 50,
+   dzog-play 114 pass. Residual: plan is still repeated orthogonal bays
+   (curves come from arched portals and faceted columns, not a fully
+   organic/varied floorplan); screen brightness can clip on bright display
+   materials. Pending user review before P1.
 
 ## Phase order (start here)
 
