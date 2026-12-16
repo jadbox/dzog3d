@@ -673,6 +673,21 @@ whole scene's biome/order, not a single-frame palette heuristic.
   holon 9/9, single-world 9/9, moment agreement PASS, capture corpus PASS,
   D1 gate PASS. Remaining C2b2: calibration against real multi-video series
   and temporal linking of homography/depth models.
+  **C2b2 homography/depth temporal linking slice (2026-12-16):** added
+  `blend_homography`/`blend_depth_aware` and `link_homography_track`/
+  `link_depth_track`: observed homography and depth-flow models blend
+  exponentially toward each frame's fit (`FLOW_TRACK_BLEND_PRIOR`), coast for
+  up to `FLOW_TRACK_MAX_MISSED_PRIOR` occluded frames, and retire afterward;
+  wired into the layered posterior alongside the affine tracker. Test
+  `temporal_homography_and_depth_tracks_blend_and_coast` checks first-fit,
+  blend value, 2-frame coast, retirement on third miss and empty track.
+  Fresh `out/1231_wolf3d_c2b2_model_tracks.mp4` byte-identical to 1230
+  (`md5 2a3df12d...`); Rheo clip call fluctuated again on identical bytes
+  (minor panel popping claimed; prior identical calls clean). Tests:
+  `rheo-dzog` 419, `dzog-seed` **46**, `dzog-play` 111, `rheo-dzog-render`
+  231, `rheo-bundle` 10, lawful 33/33, holon 9/9, single-world 9/9, moment
+  agreement PASS, capture corpus PASS, D1 gate PASS. Remaining C2b2:
+  calibration against real multi-video series.
   **Visible crown/lamp projection + brick edge AA slice (2026-12-15):**
   `observed_feature_projection_plan_in_frame` now gives emissive lamps a
   seed-tinted warm-white core and a distinct fixture depth/room-slot offset
@@ -1824,6 +1839,13 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   SSAA4, 96 frames); byte-identical to 1229/1228.
 - Rheo clip: reported panel smear/warping on identical bytes called clean or
   differently flagged in prior calls; recorded as advisory model noise.
+
+### Fresh Rheo after C2b2 homography/depth temporal tracks (2026-12-16)
+
+- Recorded `out/1231_wolf3d_c2b2_model_tracks.mp4` (4.0 s, 1280x720, 24 fps,
+  SSAA4, 96 frames); byte-identical to 1230/1228.
+- Rheo clip: reported minor right-wall panel popping on identical bytes that
+  prior calls called clean; recorded as advisory model noise.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

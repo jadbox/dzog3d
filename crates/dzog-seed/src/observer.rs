@@ -481,6 +481,8 @@ fn extract_layers_and_attachments(
     let mut any_viewport = false;
     let mut any_held = false;
     let mut flow_tracks: Vec<FlowTrack> = Vec::new();
+    let mut homography_track: Option<(HomographyFlow, u32)> = None;
+    let mut depth_track: Option<(DepthAwareFlow, u32)> = None;
 
     for frame in 0..frames {
         let mut class = vec![LAYER_WORLD_STATIC; cells];
@@ -499,11 +501,13 @@ fn extract_layers_and_attachments(
             .unwrap_or_default();
         let hypotheses =
             link_world_flow_hypotheses(&mut flow_tracks, &observed_hypotheses);
-        let homography_model = flow_fields[frame]
+        let observed_homography = flow_fields[frame]
             .as_ref()
             .and_then(|flow| fit_homography_flow(flow, &mask_grids[frame]));
+        let homography_model =
+            link_homography_track(&mut homography_track, observed_homography);
         let depth_median = depth_medians[frame];
-        let depth_model = match (
+        let observed_depth = match (
             flow_fields[frame].as_ref(),
             depth_grids[frame].as_deref(),
             depth_median,
@@ -513,6 +517,7 @@ fn extract_layers_and_attachments(
             }
             _ => None,
         };
+        let depth_model = link_depth_track(&mut depth_track, observed_depth);
         let refined_matte = refine_matte_boundary(
             &alpha_grids[frame],
             &mask_grids[frame],
@@ -1603,6 +1608,82 @@ fn fit_depth_aware_flow(
     Some(DepthAwareFlow { a, b })
 }
 
+fn blend_homography(previous: &HomographyFlow, observed: &HomographyFlow, blend: f32) -> HomographyFlow {
+    let mut out = *observed;
+    for index in 0..8 {
+        out.h[index] = previous.h[index] * (1.0 - blend) as f64
+            + observed.h[index] * blend as f64;
+    }
+    out
+}
+
+fn blend_depth_aware(previous: &DepthAwareFlow, observed: &DepthAwareFlow, blend: f32) -> DepthAwareFlow {
+    let mut out = *observed;
+    for index in 0..4 {
+        out.a[index] = previous.a[index] * (1.0 - blend) as f64
+            + observed.a[index] * blend as f64;
+        out.b[index] = previous.b[index] * (1.0 - blend) as f64
+            + observed.b[index] * blend as f64;
+    }
+    out
+}
+
+fn link_homography_track(
+    track: &mut Option<(HomographyFlow, u32)>,
+    observed: Option<HomographyFlow>,
+) -> Option<HomographyFlow> {
+    let previous = track.take();
+    match (previous, observed) {
+        (Some((mut model, _)), Some(obs)) => {
+            model = blend_homography(&model, &obs, FLOW_TRACK_BLEND_PRIOR);
+            *track = Some((model, 0));
+            Some(model)
+        }
+        (Some((model, missed)), None) => {
+            let missed = missed + 1;
+            if missed <= FLOW_TRACK_MAX_MISSED_PRIOR {
+                *track = Some((model, missed));
+                Some(model)
+            } else {
+                None
+            }
+        }
+        (None, Some(obs)) => {
+            *track = Some((obs, 0));
+            Some(obs)
+        }
+        (None, None) => None,
+    }
+}
+
+fn link_depth_track(
+    track: &mut Option<(DepthAwareFlow, u32)>,
+    observed: Option<DepthAwareFlow>,
+) -> Option<DepthAwareFlow> {
+    let previous = track.take();
+    match (previous, observed) {
+        (Some((mut model, _)), Some(obs)) => {
+            model = blend_depth_aware(&model, &obs, FLOW_TRACK_BLEND_PRIOR);
+            *track = Some((model, 0));
+            Some(model)
+        }
+        (Some((model, missed)), None) => {
+            let missed = missed + 1;
+            if missed <= FLOW_TRACK_MAX_MISSED_PRIOR {
+                *track = Some((model, missed));
+                Some(model)
+            } else {
+                None
+            }
+        }
+        (None, Some(obs)) => {
+            *track = Some((obs, 0));
+            Some(obs)
+        }
+        (None, None) => None,
+    }
+}
+
 /// Multi-model world-flow hypothesis selection by deterministic MLESAC
 /// scoring followed by T-Linkage preference clustering. Minimal affine
 /// hypotheses are sampled from valid background cells, scored by a Gaussian+
@@ -2553,6 +2634,32 @@ mod tests {
         assert!(max_residual < 1.0e-3, "depth flow residual {max_residual}");
         assert!(fit_depth_aware_flow(&flow, &vec![true; cells], &depths, median).is_none());
         assert!(fit_depth_aware_flow(&flow, &mask, &depths, 0.0).is_none());
+    }
+
+    #[test]
+    fn temporal_homography_and_depth_tracks_blend_and_coast() {
+        let h1 = HomographyFlow { h: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0] };
+        let h2 = HomographyFlow { h: [1.1, 0.02, 0.01, -0.01, 1.05, 0.02, 0.01, -0.02] };
+        let mut track = None;
+        let first = link_homography_track(&mut track, Some(h1)).unwrap();
+        assert_eq!(first.h, h1.h);
+        let blended = link_homography_track(&mut track, Some(h2)).unwrap();
+        assert!((blended.h[0] - (0.65 * 1.0 + 0.35 * 1.1)).abs() < 1.0e-6);
+        // Coasts for two missing frames, retires on third.
+        assert!(link_homography_track(&mut track, None).is_some());
+        assert!(link_homography_track(&mut track, None).is_some());
+        assert!(link_homography_track(&mut track, None).is_none());
+        assert!(track.is_none());
+
+        let d1 = DepthAwareFlow { a: [0.0; 4], b: [0.0; 4] };
+        let d2 = DepthAwareFlow { a: [1.0, 0.2, 0.1, 0.4], b: [-1.0, 0.1, 0.3, -0.2] };
+        let mut dtrack = None;
+        assert!(link_depth_track(&mut dtrack, Some(d1)).is_some());
+        let dblend = link_depth_track(&mut dtrack, Some(d2)).unwrap();
+        assert!((dblend.a[0] - 0.35).abs() < 1.0e-6);
+        assert!(link_depth_track(&mut dtrack, None).is_some());
+        assert!(link_depth_track(&mut dtrack, None).is_some());
+        assert!(link_depth_track(&mut dtrack, None).is_none());
     }
 
     #[test]

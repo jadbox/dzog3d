@@ -2477,6 +2477,11 @@ synthetic 2D/2.5D/3D, frame-shuffle, static-clip and refusal controls; reports
 land under `/mnt/storage/opencode/capture_model/`. Controls and 34 local
 bundles pass; the 100+ game-source corpus remains open.
 
+**Temporal linking of homography and depth-aware models (2026-12-16).**
+Projective homography and inverse-depth affine flow fits join the temporal
+tracker: each blends exponentially toward new observations and coasts for a
+bounded number of occluded frames before retiring.
+
 **Depth-aware parallax flow family (2026-12-16).** The layered observer
 posterior also fits an affine-plus-inverse-depth flow model
 (`median_depth / depth - 1`) per frame from measured depth, capturing

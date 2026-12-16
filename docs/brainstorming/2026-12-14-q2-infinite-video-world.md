@@ -1236,6 +1236,12 @@ explicit.
   min-residual; synthetic depth parallax field residual <1e-3. 1230 clip
   byte-identical to 1229.
 
+### C2b2 homography/depth temporal linking (2026-12-16)
+
+- Homography and depth-aware flow models now blend and coast across frames
+  via dedicated trackers; synthetic blend/coast/retire test passes. 1231 clip
+  byte-identical to 1230.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`
