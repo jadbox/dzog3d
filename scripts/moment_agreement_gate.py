@@ -81,10 +81,23 @@ def run_fixture(gen: Path, name: str, source: Path, temp: Path) -> dict:
         or image_dims[0] * image_dims[1] != report.get("probes")
     ):
         raise SystemExit(f"{name}: probe image dims do not match probes")
+    full_dims = report.get("full_image_dims")
+    full_hits = report.get("full_image_hits")
+    if (
+        not isinstance(full_dims, list)
+        or len(full_dims) != 2
+        or full_dims[0] <= 0
+        or full_dims[1] <= 0
+        or not isinstance(full_hits, int)
+        or not (0 < full_hits <= full_dims[0] * full_dims[1])
+    ):
+        raise SystemExit(f"{name}: invalid full-resolution image measurement")
     for moment in moments:
         tolerance = moment.get("tolerance")
         error = moment.get("error")
         image_max = moment.get("image_max_error")
+        full_mae = moment.get("full_image_mae")
+        full_max = moment.get("full_image_max_error")
         temporal = moment.get("temporal_error")
         temporal_tolerance = moment.get("temporal_tolerance")
         bias = moment.get("energy_bias")
@@ -94,6 +107,10 @@ def run_fixture(gen: Path, name: str, source: Path, temp: Path) -> dict:
             raise SystemExit(f"{name}: bad error for {moment.get('kind')}")
         if not isinstance(image_max, (int, float)) or not (image_max >= 0):
             raise SystemExit(f"{name}: bad image_max_error for {moment.get('kind')}")
+        if not isinstance(full_mae, (int, float)) or not (full_mae >= 0):
+            raise SystemExit(f"{name}: bad full_image_mae for {moment.get('kind')}")
+        if not isinstance(full_max, (int, float)) or not (full_max >= 0):
+            raise SystemExit(f"{name}: bad full_image_max_error for {moment.get('kind')}")
         if not isinstance(temporal, (int, float)) or not (temporal >= 0):
             raise SystemExit(f"{name}: bad temporal_error for {moment.get('kind')}")
         if not isinstance(temporal_tolerance, (int, float)) or not (temporal_tolerance > 0):
@@ -136,13 +153,16 @@ def main() -> int:
             print(
                 f"fixture {report['fixture']}: {report['probes']} probes, "
                 f"{report['lights']} lights, {report['regions']} regions, "
-                f"{report['occluders']} occluders"
+                f"{report['occluders']} occluders, full image "
+                f"{report['full_image_dims'][0]}x{report['full_image_dims'][1]} "
+                f"hits {report['full_image_hits']}"
             )
             for moment in report["moments"]:
                 print(
                     f"  {moment['kind']}: error {moment['error']:.4f} "
                     f"(tol {moment['tolerance']:.3f}) image_max "
-                    f"{moment['image_max_error']:.4f} temporal "
+                    f"{moment['image_max_error']:.4f} full_image "
+                    f"{moment['full_image_mae']:.4f}/{moment['full_image_max_error']:.4f} temporal "
                     f"{moment['temporal_error']:.4f} (tol {moment['temporal_tolerance']:.3f}) "
                     f"bias {moment['energy_bias']:+.4f} verdict {moment['verdict']} | "
                     f"analytic p50 {moment['analytic_ms_p50']:.5f} ms p95 "

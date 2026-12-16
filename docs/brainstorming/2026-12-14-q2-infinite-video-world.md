@@ -910,6 +910,15 @@ explicit.
 - Current verdicts: Wolf all retain analytic; Q2 contact AO and luminaire agree.
   Full-resolution image diff and GPU cascade parity remain open.
 
+### Workstream B4 full-resolution image-diff slice (2026-12-15)
+
+- Agreement gate adds a fixed `96x54` CPU DDA raycast image of the same Holon
+  support (same lights/visibility/probe cascade) and records per-moment full
+  image normalized MAE/max diff; Wolf 4334 hits, Q2 2995 hits. CLI/script
+  validate and report probe-image, full-image and temporal columns together.
+- Fresh Rheo 1190 clip clean motion/aliasing; extracted still remained noisy.
+  GPU cascade parity remains open.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

@@ -653,8 +653,16 @@ second shading world.
   1.2323/3.6633/.0071, material .7700/2.6688/.0071, sky .9829/1.3009/.0023
   retain analytic. Tests: `rheo-dzog` **399**, `rheo-dzog-render` **229**
   (one cold-run flake passed on immediate rerun), `dzog-seed` 35,
-  `dzog-play` 111, lawful gate 30/30, moment agreement gate PASS. Still open:
-  full-resolution image diff and GPU cascade parity.
+  `dzog-play` 111, lawful gate 30/30, moment agreement gate PASS.
+  **Full-resolution image-diff slice (2026-12-15):** the agreement gate now
+  raycasts a fixed `96x54` CPU camera through the same packed Holon support
+  using DDA/shadow rays and the same probe cascade (nearest-probe indirect),
+  recording per-moment normalized MAE and max difference over all hit pixels
+  (`full_image_dims`, `full_image_hits`; Wolf 4334 hits, Q2 2995 hits). Current
+  full-image MAE/max: Wolf contact AO .4289/.5711, haze .9987/4.0182, material
+  1.1898/2.3448, sky .9709/1.3002, luminaire .4231/7.9424; Q2 contact AO
+  .4270/.5730 (rest see gate JSON/CLI). Script/CLI validate and report both
+  probe-image and full-resolution columns. Still open: GPU cascade parity.
 - [ ] **B5 — Single-world invariant.**
   Test/gate that visibility, shadow, GI, walk and edits all read one support
   authority, one clock, one provenance channel, one material law; analytic
@@ -840,6 +848,16 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   holes/occlusion errors/camera artifacts; texture clarity consistent, soft
   lighting/AO. Extracted still review remained inconsistent (flags ceiling/
   brick aliasing, flat lighting, crown not visible), recorded honestly.
+
+### Fresh Rheo after B4 full-resolution image-diff slice (2026-12-15)
+
+- Recorded `out/1190_wolf3d_b4_full_image.mp4` (4.0 s, 1280x720, 24 fps,
+  SSAA4, 96 frames; extracted still `1190_wolf3d_b4_full_image_still.png`). No
+  shader changes in this slice. Rheo clip: clean forward motion, no popping/
+  flicker/tearing/aliasing crawl/holes/occlusion errors/camera artifacts;
+  texture clarity consistent, lighting consistent, clear focus check.
+  Extracted still review remained inconsistent (flags ceiling/brick aliasing,
+  flat lighting, crown not visible), recorded honestly.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

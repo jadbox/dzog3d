@@ -226,16 +226,25 @@ fn agreement(seed_path: &str, rest: &[String]) -> Result<(), String> {
         return Ok(());
     }
     println!(
-        "fixture {}: {} probes, {} lights, {} regions, {} occluders",
-        gate.fixture, gate.probes, gate.lights, gate.regions, gate.occluders
+        "fixture {}: {} probes, {} lights, {} regions, {} occluders, full image {}x{} hits {}",
+        gate.fixture,
+        gate.probes,
+        gate.lights,
+        gate.regions,
+        gate.occluders,
+        gate.full_image_dims[0],
+        gate.full_image_dims[1],
+        gate.full_image_hits
     );
     for moment in &gate.moments {
         println!(
-            "  {:?}: error {:.4} (tol {:.3}) image_max {:.4} temporal {:.4} (tol {:.3}) bias {:+.4} verdict {:?} | analytic p50 {:.5} ms p95 {:.5} ms ref p50 {:.4} ms p95 {:.4} ms",
+            "  {:?}: error {:.4} (tol {:.3}) image_max {:.4} full_image {:.4}/{:.4} temporal {:.4} (tol {:.3}) bias {:+.4} verdict {:?} | analytic p50 {:.5} ms p95 {:.5} ms ref p50 {:.4} ms p95 {:.4} ms",
             moment.kind,
             moment.error,
             moment.tolerance,
             moment.image_max_error,
+            moment.full_image_mae,
+            moment.full_image_max_error,
             moment.temporal_error,
             moment.temporal_tolerance,
             moment.energy_bias,

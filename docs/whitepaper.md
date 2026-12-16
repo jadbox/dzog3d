@@ -2286,6 +2286,12 @@ provenance into the carrier sentinel. All production grammar primitives
 validate as `Inferred` + `TemplateGrammar`; HolonRegion producer/generation
 remains open.
 
+**Full-resolution fixture image diff (2026-12-15).** The agreement gate
+raycasts a fixed `96x54` camera through the same packed Holon support (DDA
+occlusion, fixture lights, nearest-probe bounce) and records per-moment
+normalized MAE and max pixel diff alongside probe-image and temporal metrics.
+GPU cascade parity remains open.
+
 **Moment agreement temporal/probe-image extension (2026-12-15).** The
 same-support agreement gate now projects probes on a deterministic `4x3` image
 lattice, records normalized max probe-image diff, and measures temporal drift of
