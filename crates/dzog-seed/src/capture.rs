@@ -10,12 +10,22 @@ use std::collections::BTreeMap;
 use rheo_dzog::capture::{
     CaptureEvidence, CaptureModel, CaptureObservation, CapturePoint, CaptureView, assess_capture,
 };
+use rheo_dzog::plane_fit::fit_plane_positions;
 
 use crate::calibrate::{bundle_depth_scale, calibrate_and_apply, scale_depth_views};
 use crate::evidence::{
     DepthView, ObservedView, alpha_observed_at, camera_basis, camera_ray_at, parse_dnsv,
     parse_obsv,
 };
+
+/// Named prior: neighborhood radius (pixels) for robust local plane normal
+/// fitting on depth-lifted samples.
+pub const ROBUST_NORMAL_RADIUS: i32 = 2;
+/// Named prior: minimum valid neighborhood samples before PCA plane fit.
+pub const ROBUST_NORMAL_MIN_SAMPLES: usize = 6;
+/// Named prior: relative depth band around the center sample that excludes
+/// foreground/background discontinuities from one local plane normal.
+pub const ROBUST_NORMAL_DEPTH_BAND: f32 = 0.15;
 
 /// Sampling options for one bundle assessment.
 #[derive(Clone, Debug)]
@@ -150,6 +160,48 @@ fn local_normal(
 ) -> Option<[f32; 3]> {
     let dw = depth.width.max(1) as usize;
     let dh = depth.height.max(1) as usize;
+    let center_z = depth.at((x * dw / width).min(dw - 1), (y * dh / height).min(dh - 1));
+    // Robust local PCA plane over the depth neighborhood (P1): raw neighbour
+    // crosses amplify depth quantization/noise; the covariance-fit plane is
+    // stable and rejects depth-discontinuity samples outside the local band.
+    if center_z.is_finite() && center_z > 0.05 {
+        let band = (center_z * ROBUST_NORMAL_DEPTH_BAND).max(0.02);
+        let mut points = Vec::new();
+        for dy in -ROBUST_NORMAL_RADIUS..=ROBUST_NORMAL_RADIUS {
+            let ny = y as i32 + dy;
+            if ny < 0 || ny >= height as i32 {
+                continue;
+            }
+            for dx in -ROBUST_NORMAL_RADIUS..=ROBUST_NORMAL_RADIUS {
+                let nx = x as i32 + dx;
+                if nx < 0 || nx >= width as i32 {
+                    continue;
+                }
+                let z = depth.at(
+                    ((nx as usize) * dw / width).min(dw - 1),
+                    ((ny as usize) * dh / height).min(dh - 1),
+                );
+                if !z.is_finite() || z <= 0.05 || (z - center_z).abs() > band {
+                    continue;
+                }
+                let ray = camera_ray_at(view, nx as f32 + 0.5, ny as f32 + 0.5);
+                points.push([
+                    view.position[0] + ray[0] * z,
+                    view.position[1] + ray[1] * z,
+                    view.position[2] + ray[2] * z,
+                ]);
+            }
+        }
+        if points.len() >= ROBUST_NORMAL_MIN_SAMPLES {
+            let ray = camera_ray_at(view, x as f32 + 0.5, y as f32 + 0.5);
+            let (normal, _, _) = fit_plane_positions(&points, Some(ray))?;
+            if normal.iter().all(|v| v.is_finite()) {
+                return Some(normal);
+            }
+        }
+    }
+    // Fallback to the raw neighbour cross normal when the neighborhood is
+    // degenerate or too small.
     let sx = ((x + 1).min(width - 1) * dw / width).min(dw - 1);
     let sy = ((y + 1).min(height - 1) * dh / height).min(dh - 1);
     let zx = depth.at(sx, (y * dh / height).min(dh - 1));
@@ -251,6 +303,86 @@ mod tests {
         // Deterministic repeat.
         let again = assess_views(&views, &depths, &options).unwrap();
         assert_eq!(model, again);
+    }
+
+    #[test]
+    fn robust_local_normal_filters_depth_noise_on_slanted_plane() {
+        let view = view("slanted", [0.0, 0.0, 0.0]);
+        let width = view.width as usize;
+        let height = view.height as usize;
+        let true_normal_raw = [0.18f32, -0.12, 1.0];
+        let len = (true_normal_raw[0] * true_normal_raw[0]
+            + true_normal_raw[1] * true_normal_raw[1]
+            + true_normal_raw[2] * true_normal_raw[2])
+            .sqrt();
+        let true_normal = [
+            true_normal_raw[0] / len,
+            true_normal_raw[1] / len,
+            true_normal_raw[2] / len,
+        ];
+        let plane_distance = 3.0f32;
+        let mut state = 0xabcdef01u64;
+        let mut next = || {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            ((state >> 33) as f32 / (1u64 << 31) as f32) * 2.0 - 1.0
+        };
+        let mut values = Vec::with_capacity(width * height);
+        for y in 0..height {
+            for x in 0..width {
+                let ray = camera_ray_at(&view, x as f32 + 0.5, y as f32 + 0.5);
+                let along = ray[0] * true_normal[0]
+                    + ray[1] * true_normal[1]
+                    + ray[2] * true_normal[2];
+                let depth = (plane_distance / along + next() * 0.03).max(0.1);
+                values.push(depth);
+            }
+        }
+        let depth_view = DepthView {
+            width: view.width,
+            height: view.height,
+            depth: values,
+        };
+        let cx = width / 2;
+        let cy = height / 2;
+        let ray = camera_ray_at(&view, cx as f32 + 0.5, cy as f32 + 0.5);
+        let z = depth_view.at(cx, cy);
+        let point = [ray[0] * z, ray[1] * z, ray[2] * z];
+        let normal = local_normal(&view, &depth_view, cx, cy, width, height, point)
+            .expect("robust normal");
+        let dot = (normal[0] * true_normal[0]
+            + normal[1] * true_normal[1]
+            + normal[2] * true_normal[2])
+            .abs();
+        assert!(dot > 0.995, "robust normal dot {dot}, normal {normal:?}");
+        // A single noisy depth outlier inside the band must not destroy the
+        // local plane fit (median-like least-squares stability).
+        let mut perturbed = depth_view.clone();
+        perturbed.depth[cy * width + cx + 1] += 0.015;
+        let normal2 = local_normal(&view, &perturbed, cx, cy, width, height, point)
+            .expect("perturbed normal");
+        let dot2 = (normal2[0] * true_normal[0]
+            + normal2[1] * true_normal[1]
+            + normal2[2] * true_normal[2])
+            .abs();
+        assert!(dot2 > 0.995, "perturbed robust normal dot {dot2}");
+        // Assessor consumes the robust normal path with one algebraic model.
+        let mut depths = BTreeMap::new();
+        depths.insert("slanted".into(), depth_view);
+        let options = CaptureAssessOptions {
+            max_points: 300,
+            calibrate: false,
+            ..CaptureAssessOptions::default()
+        };
+        let mut visible = view.clone();
+        visible.name = "slanted".into();
+        let model = assess_views(&[visible], &depths, &options).unwrap();
+        assert!(model.refusal.is_none(), "{:?}", model.refusal);
+        assert_eq!(model.plane_rank, 1, "planar noisy wall rank");
+        let axis_dot = (model.plane_normal[0] * true_normal[0]
+            + model.plane_normal[1] * true_normal[1]
+            + model.plane_normal[2] * true_normal[2])
+            .abs();
+        assert!(axis_dot > 0.98, "model plane normal dot {axis_dot}");
     }
 
     #[test]

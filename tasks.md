@@ -232,6 +232,22 @@ measured gate, not prose.
   two-plane corner (dihedral pi/2, contact sign matches centroid side).
   `rheo-dzog` **414** tests (3 new plane_fit tests); still open: wiring into
   observer/capture normal estimation and full P1 factor graph.
+  **Robust plane wiring into capture normal estimation (2026-12-15):**
+  `crates/dzog-seed/src/capture.rs::local_normal` now fits a robust local PCA
+  plane over the depth-lifted 5x5 neighborhood (`ROBUST_NORMAL_RADIUS=2`,
+  `ROBUST_NORMAL_MIN_SAMPLES=6`, `ROBUST_NORMAL_DEPTH_BAND=0.15`) via
+  `fit_plane_positions`, excluding depth-discontinuity samples outside the
+  local band and orienting the normal along the camera ray; raw neighbour
+  cross remains only the degenerate/small-neighborhood fallback. Added
+  `robust_local_normal_filters_depth_noise_on_slanted_plane`: noisy slanted
+  plane (sigma 0.03 m, deterministic noise) recovers normal dot >0.995, an
+  in-band depth outlier still recovers dot >0.995, and `assess_views` returns
+  `plane_rank == 1` with model plane normal dot >0.98. Tests: `rheo-dzog`
+  415, `rheo-dzog-render` 229, `dzog-seed` **40**, `dzog-play` 111,
+  `rheo-bundle` 10, lawful 32/32, holon 9/9, single-world 9/9, moment
+  agreement PASS, capture corpus gate PASS (reports refreshed under
+  `/mnt/storage/opencode/capture_model/`). Remaining P1: full factor graph /
+  whitened Jacobian / model-hypothesis selection.
 - [ ] **Observer P1 perfection (C1) as model selection, not a frame classifier.**
   Build one factor graph over camera intrinsics/poses, static-world depth/
   landmarks and loop factors. Separate static world from dynamic actors via
@@ -1422,6 +1438,13 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 - Rheo clip: no popping, tearing, aliasing/crawl, holes, occlusion errors or
   camera artifacts; reports minor flicker on light strips although the
   identical bytes were reviewed clean in 1210 (advisory model noise).
+
+### Fresh Rheo after robust capture normals (2026-12-15)
+
+- Recorded `out/1212_wolf3d_p1_robust_normals.mp4` (4.0 s, 1280x720, 24 fps,
+  SSAA4, 96 frames); byte-identical default clip.
+- Rheo clip: **clean** — no popping, flicker, tearing, aliasing/crawl, holes,
+  occlusion errors or camera artifacts.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

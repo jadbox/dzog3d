@@ -2345,6 +2345,12 @@ patch area is within the seed bounds surface reference and no single patch
 exceeds 5% of it. Otherwise the labelled inferred envelope closure remains
 the production carrier.
 
+**Robust capture normals from depth neighborhoods (2026-12-15).** Bundle
+capture normal estimation fits a local PCA plane over the depth-lifted sample
+neighborhood inside a depth band (rejecting discontinuities) instead of only
+a raw neighbor cross; degenerate neighborhoods fall back to the cross. The
+same capture model and subspace selector consume the fitted normals.
+
 **Robust plane/contact estimation from noisy depth (2026-12-15).**
 `rheo_dzog::plane_fit` fits planes deterministically by RANSAC and
 covariance-weighted PCA over depth samples with per-sample sigma inliers and

@@ -1112,6 +1112,13 @@ explicit.
   m2 still above 136.5 m2 bounds reference -> coherence rejects and production
   keeps inferred envelope. Openings preserved by construction/test.
 
+### P1 robust capture normals (2026-12-15)
+
+- `dzog-seed` capture normal estimation now uses 5x5 depth-neighborhood PCA
+  plane fits with depth-band outlier exclusion and raw-cross fallback. Noisy
+  slanted-wall test recovers normal dot >0.995 and model `plane_rank=1`.
+  Corpus report refreshed; production clip clean.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`
