@@ -1295,6 +1295,14 @@ explicit.
   Wolf/Q2/Raptor evidence each has single-view landmarks only -> refused
   (pose rank 0). CLI factor-graph added.
 
+### P1 multi-view landmark association (2026-12-16)
+
+- Centroid-proximity association with disjoint-view constraint merges
+  depth-lifted points into multi-view landmarks. Factor graph adds depth
+  observability and rank/residual refusal. Wolf association links 165
+  landmarks but refuses (pose rank 81/90, depth-observable 2/165); Q2 links
+  157 but refuses (179/210, 136/157, residual 14.1 px). Synthetic tests pass.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

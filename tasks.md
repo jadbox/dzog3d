@@ -284,8 +284,37 @@ measured gate, not prose.
   lawful 33/33, holon 9/9, single-world 9/9, moment agreement PASS, capture
   corpus PASS, D1 gate PASS. Remaining P1: true minimal 5-pt solver,
   non-planar intrinsics, multi-view landmark correspondence so real bundles
-  can feed the factor graph, held-out localize-only evaluation, incremental
-  smoothing, loop factors and rolling-shutter/radial-distortion opt-in.
+  **P1 multi-view landmark association slice (2026-12-16):** added
+  `LandmarkAssociationOptions`/`LandmarkAssociationSummary` and
+  `associate_capture_landmarks` in `crates/rheo-dzog/src/capture.rs`:
+  deterministic 3D centroid-proximity merging of per-view depth-lifted points
+  into landmarks with at most one observation per view per landmark
+  (`LANDMARK_ASSOCIATION_RADIUS_M=0.25`, `LANDMARK_ASSOCIATION_MAX_MEMBERS=16`,
+  averaging normals and preserving observations). Factor graph now reports
+  `expected_pose_rank`, `multiview_landmarks`, `depth_observable_landmarks`,
+  `observability_ok`, and refuses rank-deficient or high-residual claims
+  (`FACTOR_GRAPH_MAX_SUPPORTED_RMS_PX=1.0`) while returning refined evidence.
+  CLI `factor-graph` adds `--associate [--association-radius M]` and JSON
+  association/factor-graph report. Real measurements: Wolf association
+  757 points -> 340 landmarks, 165 linked (max 12 views, max distance 0.250 m);
+  refinement 3.413 -> 0.033 px, but observability refused (pose rank 81/90
+  expected >=89, depth-observable landmarks 2/165) because views are nearly
+  static; Q2 909 -> 232 landmarks, 157 linked (max 16 views), residual
+  31.189 -> 14.057 px, refused (pose rank 179/210 expected >=209,
+  depth-observable 136/157) showing noisy depth associations/weak parallax.
+  Tests: `landmark_association_merges_across_views_without_duplicate_views`
+  (12 -> 6 landmarks, 2 disjoint views each, factor graph initial/final RMS
+  improves), `factor_graph_refuses_rank_deficient_duplicate_views` (depth
+  rank deficiency caught), plus prior synthetic box/refusal tests. Fresh
+  `out/1242_wolf3d_p1_association.mp4` and
+  `out/1243_q2_p1_association.mp4` byte-identical to 1240/1241; Rheo clips
+  clean. Tests: `rheo-dzog` **425**, `dzog-seed` 47, `dzog-play` 111,
+  `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33, holon 9/9,
+  single-world 9/9, moment agreement PASS, capture corpus PASS, D1 gate PASS.
+  Remaining P1: true minimal 5-pt solver, non-planar intrinsics, more accurate
+  observed tracks (e.g. direct pixel feature tracks instead of depth-point
+  proximity), held-out localize-only evaluation, incremental smoothing, loop
+  factors and rolling-shutter/radial-distortion opt-in.
   **Q2/Wolf3D default-path validation + seed lighting priority (2026-12-16):**
   production now applies seed-derived `LightingClosure` even when a bundle
   `.fit.json` exists; stale fit lighting values are opt-in only via
@@ -2033,6 +2062,15 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   shadow, while a still at 1 s of the same frame reported floor evenly lit /
   no floor shadow and coherent architecture with visible lamps — recorded as
   advisory inconsistency.
+
+### Fresh Rheo after P1 landmark association (2026-12-16)
+
+- Recorded `out/1242_wolf3d_p1_association.mp4` and
+  `out/1243_q2_p1_association.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames); byte-identical to 1240/1241.
+- Rheo clip: Wolf clean (no glitches/flicker/corruption/popping/tearing/
+  holes/occlusion/camera artifacts); Q2 clean, consistent lighting, coherent
+  architecture, lamps visible (noted flat plane-like lamps), no defects.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

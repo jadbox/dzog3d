@@ -22,7 +22,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         [verb, rest @ ..] if verb == "capture-controls" => capture_controls(rest),
         [verb, seed, rest @ ..] if verb == "agreement" => agreement(seed, rest),
         _ => Err(
-            "usage: dzog-gen seed <enfold <bundle> <out.seed> [options] | calibrate <bundle> [--scales] | inspect <seed> [--json] | audit <bundle> <seed> [options] | shuffle <seed> <out.seed> | assess <bundle> [--json] [--max-points N] [--no-calibrate] | factor-graph <bundle> [--json] [--sigma PX] [--max-iterations N] [--max-points N] [--no-calibrate] | observe <bundle> [--json] [--fps F] [--max-points N] [--no-calibrate] | observe-calibrate <bundle>... [--split F] [--json] [--fps F] [--max-points N] [--no-calibrate] | moments [--json] [--seed <path>] | agreement <seed> [--json] | capture-controls [--json]>"
+            "usage: dzog-gen seed <enfold <bundle> <out.seed> [options] | calibrate <bundle> [--scales] | inspect <seed> [--json] | audit <bundle> <seed> [options] | shuffle <seed> <out.seed> | assess <bundle> [--json] [--max-points N] [--no-calibrate] | factor-graph <bundle> [--json] [--sigma PX] [--max-iterations N] [--associate] [--association-radius M] [--max-points N] [--no-calibrate] | observe <bundle> [--json] [--fps F] [--max-points N] [--no-calibrate] | observe-calibrate <bundle>... [--split F] [--json] [--fps F] [--max-points N] [--no-calibrate] | moments [--json] [--seed <path>] | agreement <seed> [--json] | capture-controls [--json]>"
                 .into(),
         ),
     }
@@ -414,6 +414,8 @@ fn moments(rest: &[String]) -> Result<(), String> {
 fn factor_graph(bundle: &str, rest: &[String]) -> Result<(), String> {
     let mut capture = crate::capture::CaptureAssessOptions::default();
     let mut options = rheo_dzog::capture::FactorGraphOptions::default();
+    let mut associate = false;
+    let mut association = rheo_dzog::capture::LandmarkAssociationOptions::default();
     let mut json = false;
     let mut index = 0usize;
     while index < rest.len() {
@@ -421,6 +423,17 @@ fn factor_graph(bundle: &str, rest: &[String]) -> Result<(), String> {
             "--json" => {
                 json = true;
                 index += 1;
+            }
+            "--associate" => {
+                associate = true;
+                index += 1;
+            }
+            "--association-radius" => {
+                let value = rest
+                    .get(index + 1)
+                    .ok_or("--association-radius needs a value")?;
+                association.radius_m = parse(value, "--association-radius")?;
+                index += 2;
             }
             "--no-calibrate" => {
                 capture.calibrate = false;
@@ -445,15 +458,37 @@ fn factor_graph(bundle: &str, rest: &[String]) -> Result<(), String> {
         }
     }
     let bytes = std::fs::read(bundle).map_err(|error| error.to_string())?;
-    let evidence = crate::capture::evidence_bundle(&bytes, &capture)?;
+    let mut evidence = crate::capture::evidence_bundle(&bytes, &capture)?;
+    let association_summary = if associate {
+        let (associated, summary) =
+            rheo_dzog::capture::associate_capture_landmarks(&evidence, &association)?;
+        evidence = associated;
+        Some(summary)
+    } else {
+        None
+    };
     let (_refined, summary) =
         rheo_dzog::capture::factor_graph_refine(&evidence, &options)?;
     if json {
         println!(
             "{}",
-            serde_json::to_string_pretty(&summary).map_err(|error| error.to_string())?
+            serde_json::to_string_pretty(&serde_json::json!({
+                "association": association_summary,
+                "factor_graph": summary,
+            }))
+            .map_err(|error| error.to_string())?
         );
     } else {
+        if let Some(assoc) = &association_summary {
+            println!(
+                "association: {} points -> {} landmarks ({} linked >=2 views, max {} views, max distance {:.3} m)",
+                assoc.input_points,
+                assoc.output_landmarks,
+                assoc.linked_landmarks,
+                assoc.max_views_per_landmark,
+                assoc.max_association_distance_m
+            );
+        }
         println!(
             "factor graph: {} iterations, {} observations, {} pose vars, {} landmark vars, gauge {} (pinned view {})",
             summary.iterations,

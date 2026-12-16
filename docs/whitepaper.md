@@ -2454,6 +2454,13 @@ calibration across real capture bundles rather than only synthetic grids;
 `dzog-gen seed observe-calibrate` aggregates held-out P/R and leak checks
 over multiple series with contiguous train/held-out splits.
 
+**Multi-view landmark association and observability refusal (2026-12-16).**
+Depth-lifted per-view capture points are deterministically associated into
+multi-view landmarks by centroid proximity with at most one observation per
+view per landmark; the factor graph reports pose rank and depth-observable
+landmark counts and refuses underconstrained or high-residual claims rather
+than promoting them.
+
 **Joint pose-landmark factor graph (2026-12-16).** Capture evidence can be
 refined by a joint Schur-complement graph over view poses and landmark
 positions with shared intrinsics, pinned first-view and monocular scale gauge

@@ -1262,6 +1262,195 @@ pub fn estimate_focal_from_homographies(
     Ok(Some((1.0 / w.sqrt()) as f32))
 }
 
+/// Named prior: default 3D association radius for merging depth-lifted
+/// per-view observations into multi-view landmarks (metres).
+pub const LANDMARK_ASSOCIATION_RADIUS_M: f32 = 0.25;
+/// Named prior: maximum number of points a landmark may average without
+/// collapsing dense surface samples (bounds chain merging).
+pub const LANDMARK_ASSOCIATION_MAX_MEMBERS: usize = 16;
+
+/// Options for deterministic multi-view landmark association.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LandmarkAssociationOptions {
+    pub radius_m: f32,
+    pub max_members: usize,
+}
+
+impl Default for LandmarkAssociationOptions {
+    fn default() -> Self {
+        Self {
+            radius_m: LANDMARK_ASSOCIATION_RADIUS_M,
+            max_members: LANDMARK_ASSOCIATION_MAX_MEMBERS,
+        }
+    }
+}
+
+/// Summary of depth-lifted point association into multi-view landmarks.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LandmarkAssociationSummary {
+    pub input_points: usize,
+    pub output_landmarks: usize,
+    pub linked_landmarks: usize,
+    pub max_views_per_landmark: usize,
+    pub max_association_distance_m: f32,
+    pub provenance: Origin,
+}
+
+/// Merge observed points from disjoint views into multi-view landmarks by
+/// deterministic 3D centroid proximity. Each landmark holds at most one
+/// point per view; all observations and provenance remain observed inputs.
+pub fn associate_capture_landmarks(
+    evidence: &CaptureEvidence,
+    options: &LandmarkAssociationOptions,
+) -> Result<(CaptureEvidence, LandmarkAssociationSummary), String> {
+    if !options.radius_m.is_finite() || options.radius_m <= 0.0 {
+        return Err("landmark association: radius_m must be finite and positive".into());
+    }
+    if options.max_members == 0 {
+        return Err("landmark association: max_members must be non-zero".into());
+    }
+    for (idx, view) in evidence.views.iter().enumerate() {
+        view.validate()
+            .map_err(|error| format!("landmark association: view {idx}: {error}"))?;
+    }
+    struct Group {
+        points: Vec<usize>,
+        views: Vec<usize>,
+        sum: [f64; 3],
+        centroid: [f32; 3],
+    }
+    let mut groups: Vec<Group> = Vec::new();
+    let mut max_distance = 0.0f32;
+    for (point_index, point) in evidence.points.iter().enumerate() {
+        if !point.xyz.iter().all(|v| v.is_finite()) {
+            return Err(format!("landmark association: point {point_index} is not finite"));
+        }
+        let mut point_views = Vec::new();
+        for obs in &point.observations {
+            if obs.view >= evidence.views.len() {
+                return Err(format!(
+                    "landmark association: point {point_index} references missing view {}",
+                    obs.view
+                ));
+            }
+            if !obs.uv.iter().all(|v| v.is_finite()) {
+                return Err(format!("landmark association: point {point_index} uv is not finite"));
+            }
+            if !point_views.contains(&obs.view) {
+                point_views.push(obs.view);
+            }
+        }
+        let mut best: Option<(usize, f32)> = None;
+        for (group_index, group) in groups.iter().enumerate() {
+            if group.points.len() >= options.max_members {
+                continue;
+            }
+            if point_views.iter().any(|view| group.views.contains(view)) {
+                continue;
+            }
+            let dx = point.xyz[0] - group.centroid[0];
+            let dy = point.xyz[1] - group.centroid[1];
+            let dz = point.xyz[2] - group.centroid[2];
+            let distance = (dx * dx + dy * dy + dz * dz).sqrt();
+            if distance <= options.radius_m
+                && best.is_none_or(|(_, best_distance)| distance < best_distance)
+            {
+                best = Some((group_index, distance));
+            }
+        }
+        if let Some((group_index, distance)) = best {
+            let group = &mut groups[group_index];
+            group.points.push(point_index);
+            for view in point_views {
+                if !group.views.contains(&view) {
+                    group.views.push(view);
+                }
+            }
+            for axis in 0..3 {
+                group.sum[axis] += point.xyz[axis] as f64;
+            }
+            let inv = 1.0 / group.points.len() as f64;
+            group.centroid = [
+                (group.sum[0] * inv) as f32,
+                (group.sum[1] * inv) as f32,
+                (group.sum[2] * inv) as f32,
+            ];
+            max_distance = max_distance.max(distance);
+        } else {
+            groups.push(Group {
+                points: vec![point_index],
+                views: point_views,
+                sum: [
+                    point.xyz[0] as f64,
+                    point.xyz[1] as f64,
+                    point.xyz[2] as f64,
+                ],
+                centroid: point.xyz,
+            });
+        }
+    }
+    let mut output = Vec::with_capacity(groups.len());
+    let mut linked = 0usize;
+    let mut max_views = 0usize;
+    for group in &groups {
+        let mut observations = Vec::new();
+        let mut normal_sum = [0.0f32; 3];
+        let mut normal_count = 0usize;
+        for &index in &group.points {
+            let point = &evidence.points[index];
+            observations.extend(point.observations.iter().copied());
+            if let Some(normal) = point.normal {
+                normal_sum[0] += normal[0];
+                normal_sum[1] += normal[1];
+                normal_sum[2] += normal[2];
+                normal_count += 1;
+            }
+        }
+        let normal = if normal_count > 0 {
+            let len = (normal_sum[0] * normal_sum[0]
+                + normal_sum[1] * normal_sum[1]
+                + normal_sum[2] * normal_sum[2])
+                .sqrt();
+            if len > 1.0e-6 {
+                Some([
+                    normal_sum[0] / len,
+                    normal_sum[1] / len,
+                    normal_sum[2] / len,
+                ])
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let views = group.views.len();
+        if views >= 2 {
+            linked += 1;
+        }
+        max_views = max_views.max(views);
+        output.push(CapturePoint {
+            xyz: group.centroid,
+            normal,
+            observations,
+        });
+    }
+    let summary = LandmarkAssociationSummary {
+        input_points: evidence.points.len(),
+        output_landmarks: output.len(),
+        linked_landmarks: linked,
+        max_views_per_landmark: max_views,
+        max_association_distance_m: max_distance,
+        provenance: Origin::Inferred,
+    };
+    Ok((
+        CaptureEvidence {
+            views: evidence.views.clone(),
+            points: output,
+        },
+        summary,
+    ))
+}
+
 /// Named priors for the joint pose-landmark factor graph (P1).
 pub const FACTOR_GRAPH_SIGMA_PX: f32 = 1.0;
 pub const FACTOR_GRAPH_MAX_ITERATIONS: usize = 12;
@@ -1271,6 +1460,9 @@ pub const FACTOR_GRAPH_MIN_MULTIVIEW_POINTS: usize = 1;
 pub const FACTOR_GRAPH_EIGEN_REL_TOL: f64 = 1.0e-6;
 /// Residual floor (pixels) treated as convergence at f32 measurement noise.
 pub const FACTOR_GRAPH_RMS_FLOOR_PX: f32 = 1.0e-4;
+/// Named prior: maximum final RMS (pixels) for which the graph still claims
+/// support; larger residuals are reported as partial refinement/refusal.
+pub const FACTOR_GRAPH_MAX_SUPPORTED_RMS_PX: f32 = 1.0;
 
 /// Options for the joint pose-landmark factor graph refinement.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -1309,7 +1501,13 @@ pub struct FactorGraphSummary {
     pub initial_rms_px: f32,
     pub final_rms_px: f32,
     pub pose_rank: usize,
+    /// Observable pose rank expected after pinning the first-view pose (6)
+    /// and removing the monocular scale gauge (1): `6*(views-1) - 1`.
+    pub expected_pose_rank: usize,
     pub pose_condition_number: f32,
+    pub multiview_landmarks: usize,
+    pub depth_observable_landmarks: usize,
+    pub observability_ok: bool,
     pub converged: bool,
     pub refused: Option<String>,
     pub provenance: Origin,
@@ -1928,7 +2126,11 @@ pub fn factor_graph_refine(
             initial_rms_px: rms_px(initial_blocks.cost),
             final_rms_px: rms_px(initial_blocks.cost),
             pose_rank: 0,
+            expected_pose_rank: pose_vars.saturating_sub(1),
             pose_condition_number: 0.0,
+            multiview_landmarks: multiview_points,
+            depth_observable_landmarks: 0,
+            observability_ok: false,
             converged: false,
             refused: Some(
                 "no landmark observed from >=2 views; pose graph is gauge-unobservable".into(),
@@ -2009,6 +2211,35 @@ pub fn factor_graph_refine(
         converged = true;
     }
     let (pose_rank, pose_condition_number) = fg_pose_observability(&final_blocks, &current);
+    let expected_pose_rank = pose_vars.saturating_sub(1);
+    let mut depth_observable_landmarks = 0usize;
+    for (index, point) in current.points.iter().enumerate() {
+        let mut distinct_views: Vec<usize> =
+            point.observations.iter().map(|obs| obs.view).collect();
+        distinct_views.sort_unstable();
+        distinct_views.dedup();
+        if distinct_views.len() < 2 {
+            continue;
+        }
+        let eigen = fg_eigen3_sym(final_blocks.h_ll[index]).0;
+        let largest = eigen[0].max(0.0);
+        if largest > 0.0 && eigen[2] > largest * FACTOR_GRAPH_EIGEN_REL_TOL {
+            depth_observable_landmarks += 1;
+        }
+    }
+    let pose_ok = pose_vars == 0 || pose_rank >= expected_pose_rank;
+    let depth_ok = depth_observable_landmarks >= multiview_points;
+    let observability_ok = pose_ok && depth_ok;
+    let mut refused = None;
+    if !observability_ok {
+        refused = Some(format!(
+            "observability refused: pose rank {pose_rank}/{pose_vars} (expected >={expected_pose_rank}), depth-observable landmarks {depth_observable_landmarks}/{multiview_points}; weak parallax or inconsistent associations"
+        ));
+    } else if final_rms_px > FACTOR_GRAPH_MAX_SUPPORTED_RMS_PX {
+        refused = Some(format!(
+            "final rms {final_rms_px:.3} px exceeds support prior {FACTOR_GRAPH_MAX_SUPPORTED_RMS_PX:.3} px"
+        ));
+    }
     let summary = FactorGraphSummary {
         iterations,
         observations,
@@ -2019,11 +2250,15 @@ pub fn factor_graph_refine(
         initial_cost,
         final_cost: current_cost,
         initial_rms_px: rms_px(initial_cost),
-        final_rms_px: rms_px(current_cost),
+        final_rms_px,
         pose_rank,
+        expected_pose_rank,
         pose_condition_number,
+        multiview_landmarks: multiview_points,
+        depth_observable_landmarks,
+        observability_ok,
         converged,
-        refused: None,
+        refused,
         provenance: Origin::Inferred,
     };
     Ok((current, summary))
@@ -3327,6 +3562,96 @@ mod tests {
             }
         )
         .is_err());
+    }
+
+    #[test]
+    fn landmark_association_merges_across_views_without_duplicate_views() {
+        let view = CaptureView {
+            center: [0.0, 0.0, 0.0],
+            right: [1.0, 0.0, 0.0],
+            up: [0.0, 1.0, 0.0],
+            forward: [0.0, 0.0, 1.0],
+            fov_y: 60.0f32.to_radians(),
+            width: 320,
+            height: 240,
+        };
+        let mut view1 = view.clone();
+        view1.center = [0.2, 0.0, 0.0];
+        let views = vec![view.clone(), view1.clone()];
+        let landmarks = [
+            [-0.5f32, -0.3, 3.0],
+            [0.5, -0.3, 3.0],
+            [-0.5, 0.3, 3.0],
+            [0.5, 0.3, 3.0],
+            [0.0, 0.0, 4.0],
+            [0.5, 0.0, 4.5],
+        ];
+        let mut points = Vec::new();
+        for (v, capture_view) in views.iter().enumerate() {
+            for (index, xyz) in landmarks.iter().enumerate() {
+                let uv = capture_view.project_perspective(*xyz).unwrap();
+                let jitter = if (index + v) % 2 == 0 { 0.01 } else { -0.01 };
+                points.push(CapturePoint {
+                    xyz: [xyz[0] + jitter, xyz[1] - jitter * 0.5, xyz[2] + jitter],
+                    normal: Some([0.0, 0.0, 1.0]),
+                    observations: vec![CaptureObservation { view: v, uv }],
+                });
+            }
+        }
+        let evidence = CaptureEvidence { views, points };
+        let (associated, summary) =
+            associate_capture_landmarks(&evidence, &LandmarkAssociationOptions::default())
+                .unwrap();
+        assert_eq!(summary.input_points, 12);
+        assert_eq!(summary.output_landmarks, 6);
+        assert_eq!(summary.linked_landmarks, 6);
+        assert_eq!(summary.max_views_per_landmark, 2);
+        assert!(summary.max_association_distance_m > 0.0);
+        for point in &associated.points {
+            assert_eq!(point.observations.len(), 2);
+            let mut views: Vec<usize> = point.observations.iter().map(|o| o.view).collect();
+            views.sort_unstable();
+            assert_eq!(views, vec![0, 1], "one point per view per landmark");
+        }
+        let (_refined, report) =
+            factor_graph_refine(&associated, &FactorGraphOptions::default()).unwrap();
+        assert_eq!(report.pose_variables, 6);
+        assert_eq!(report.expected_pose_rank, 5);
+        assert!(report.final_rms_px < report.initial_rms_px);
+        assert!(associate_capture_landmarks(
+            &evidence,
+            &LandmarkAssociationOptions {
+                radius_m: 0.0,
+                ..Default::default()
+            }
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn factor_graph_refuses_rank_deficient_duplicate_views() {
+        let base = box_scene();
+        let view0 = base.views[0].clone();
+        let views = vec![view0.clone(), view0.clone(), view0.clone()];
+        let mut points = Vec::new();
+        for point in &base.points {
+            let uv = view0.project_perspective(point.xyz).unwrap();
+            points.push(CapturePoint {
+                xyz: point.xyz,
+                normal: point.normal,
+                observations: vec![
+                    CaptureObservation { view: 0, uv },
+                    CaptureObservation { view: 1, uv },
+                    CaptureObservation { view: 2, uv },
+                ],
+            });
+        }
+        let evidence = CaptureEvidence { views, points };
+        let (_refined, report) =
+            factor_graph_refine(&evidence, &FactorGraphOptions::default()).unwrap();
+        assert!(!report.observability_ok, "report {report:?}");
+        assert!(report.refused.as_deref().is_some_and(|reason| reason.contains("observability refused")));
+        assert!(report.depth_observable_landmarks < report.multiview_landmarks);
     }
 
     #[test]
