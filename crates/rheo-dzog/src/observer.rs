@@ -67,6 +67,214 @@ pub fn class_occlusion_order(class: u8) -> u8 {
     }
 }
 
+/// Held-out calibration and leak-check report for one observer record.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ObserverHoldoutReport {
+    pub split_frame: usize,
+    pub train_frames: usize,
+    pub heldout_frames: usize,
+    /// Page confidence threshold calibrated on the train block.
+    pub confidence_threshold: f32,
+    /// Page alpha threshold calibrated on the train block.
+    pub alpha_threshold: f32,
+    pub train_precision: f32,
+    pub train_recall: f32,
+    pub heldout_precision: f32,
+    pub heldout_recall: f32,
+    pub heldout_page_leaks: usize,
+    pub heldout_world_leaks: usize,
+    pub heldout_provenance_mismatches: usize,
+    pub heldout_occlusion_mismatches: usize,
+    pub provenance: Origin,
+}
+
+fn page_scores(
+    pages: &[AttachmentPage],
+    confidence_threshold: f32,
+    alpha_threshold: f32,
+) -> (usize, usize, usize) {
+    let mut true_positive = 0usize;
+    let mut false_positive = 0usize;
+    let mut false_negative = 0usize;
+    for page in pages {
+        let expected = page.coverage > 0.0;
+        let predicted = page.confidence >= confidence_threshold
+            && page.alpha.unwrap_or(1.0) >= alpha_threshold;
+        match (predicted, expected) {
+            (true, true) => true_positive += 1,
+            (true, false) => false_positive += 1,
+            (false, true) => false_negative += 1,
+            (false, false) => {}
+        }
+    }
+    (true_positive, false_positive, false_negative)
+}
+
+fn precision_recall(tp: usize, fp: usize, fneg: usize) -> (f32, f32) {
+    let precision = if tp + fp == 0 {
+        1.0
+    } else {
+        tp as f32 / (tp + fp) as f32
+    };
+    let recall = if tp + fneg == 0 {
+        1.0
+    } else {
+        tp as f32 / (tp + fneg) as f32
+    };
+    (precision, recall)
+}
+
+/// Calibrate attachment-page confidence/alpha thresholds on a contiguous train
+/// block of frames and evaluate them on a contiguous held-out block. Also
+/// reports held-out leaks: attachment pages claiming absent coverage, world
+/// cells with mismatched observed provenance, and invalid occlusion ordering.
+/// No random split is used (held-out is a contiguous temporal block).
+pub fn evaluate_observer_holdout(
+    record: &ObserverRecord,
+    split_frame: usize,
+) -> Result<ObserverHoldoutReport, String> {
+    for layer in &record.layers {
+        layer.validate()?;
+    }
+    for attachment in &record.attachments {
+        attachment.validate()?;
+    }
+    let frames = record.layers.len();
+    if frames < 2 || split_frame == 0 || split_frame >= frames {
+        return Err("observer holdout needs at least one train and one held-out frame".into());
+    }
+    if record.frames.len() != frames {
+        return Err("observer holdout layer/frame counts differ".into());
+    }
+    // Grid search thresholds maximizing train F1 (deterministic lexicographic).
+    let mut best = (0.0f32, 0.0f32, -1.0f32, 1.0f32, 1.0f32);
+    for ci in 0..=20 {
+        for ai in 0..=20 {
+            let ct = ci as f32 * 0.05;
+            let at = ai as f32 * 0.05;
+            let mut tp = 0usize;
+            let mut fp = 0usize;
+            let mut fneg = 0usize;
+            for attachment in &record.attachments {
+                let end = attachment.pages.len().min(split_frame);
+                let (t, f, n) = page_scores(&attachment.pages[..end], ct, at);
+                tp += t;
+                fp += f;
+                fneg += n;
+            }
+            let (precision, recall) = precision_recall(tp, fp, fneg);
+            let f1 = if precision + recall > 0.0 {
+                2.0 * precision * recall / (precision + recall)
+            } else {
+                0.0
+            };
+            if f1 > best.2
+                || ((f1 - best.2).abs() < 1.0e-6 && (ct + at) < (best.0 + best.1))
+            {
+                best = (ct, at, f1, precision, recall);
+            }
+        }
+    }
+    let (confidence_threshold, alpha_threshold, _, train_precision, train_recall) = best;
+    let mut train_tp = 0usize;
+    let mut train_fp = 0usize;
+    let mut train_fn = 0usize;
+    let mut held_tp = 0usize;
+    let mut held_fp = 0usize;
+    let mut held_fn = 0usize;
+    for attachment in &record.attachments {
+        let split = attachment.pages.len().min(split_frame);
+        let (t, f, n) = page_scores(
+            &attachment.pages[..split],
+            confidence_threshold,
+            alpha_threshold,
+        );
+        train_tp += t;
+        train_fp += f;
+        train_fn += n;
+        let (t, f, n) = page_scores(
+            &attachment.pages[split..],
+            confidence_threshold,
+            alpha_threshold,
+        );
+        held_tp += t;
+        held_fp += f;
+        held_fn += n;
+    }
+    let (train_precision, train_recall) = precision_recall(train_tp, train_fp, train_fn);
+    let (heldout_precision, heldout_recall) = precision_recall(held_tp, held_fp, held_fn);
+    let mut page_leaks = 0usize;
+    let mut world_leaks = 0usize;
+    let mut provenance_mismatches = 0usize;
+    let mut occlusion_mismatches = 0usize;
+    for frame_index in split_frame..frames {
+        let layer = &record.layers[frame_index];
+        let cells = layer.class.len();
+        let tolerance = 1.0 / cells.max(1) as f32 + 1.0e-4;
+        let mut counts = [0usize; LAYER_CLASSES];
+        for cell in 0..cells {
+            let class = layer.class[cell];
+            if class as usize >= LAYER_CLASSES {
+                continue;
+            }
+            counts[class as usize] += 1;
+            let observed = layer.provenance[cell] == LAYER_ORIGIN_OBSERVED;
+            if observed != (class == LAYER_WORLD_STATIC) {
+                world_leaks += 1;
+            }
+            if !layer.occlusion.is_empty()
+                && layer.occlusion[cell] != class_occlusion_order(class)
+            {
+                occlusion_mismatches += 1;
+            }
+        }
+        for index in 0..LAYER_CLASSES {
+            let coverage = counts[index] as f32 / cells.max(1) as f32;
+            if !layer.occlusion.is_empty() && (layer.coverage[index] - coverage).abs() > tolerance {
+                provenance_mismatches += 1;
+            }
+        }
+        for attachment in &record.attachments {
+            if let Some(page) = attachment.pages.get(frame_index) {
+                let class_code = if attachment.id == VIEWPORT_ATTACHMENT_ID {
+                    LAYER_VIEWPORT
+                } else {
+                    LAYER_HELD
+                };
+                if !layer.occlusion.is_empty()
+                    && (page.coverage - layer.coverage[class_code as usize]).abs() > tolerance
+                {
+                    page_leaks += 1;
+                }
+                if page.coverage > 0.0 {
+                    match &page.observed_page {
+                        Some(page_ref)
+                            if page_ref.view_index as usize == frame_index
+                                && page.alpha.is_some() => {}
+                        _ => page_leaks += 1,
+                    }
+                }
+            }
+        }
+    }
+    Ok(ObserverHoldoutReport {
+        split_frame,
+        train_frames: split_frame,
+        heldout_frames: frames - split_frame,
+        confidence_threshold,
+        alpha_threshold,
+        train_precision,
+        train_recall,
+        heldout_precision,
+        heldout_recall,
+        heldout_page_leaks: page_leaks,
+        heldout_world_leaks: world_leaks,
+        heldout_provenance_mismatches: provenance_mismatches,
+        heldout_occlusion_mismatches: occlusion_mismatches,
+        provenance: Origin::Inferred,
+    })
+}
+
 /// Explicit relation attaching a support to the observer frame. Viewport
 /// supports use `viewport_transform`; camera-local held supports use
 /// `local_motor` (composed with the observer camera motor). Renderers compose

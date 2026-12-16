@@ -627,6 +627,25 @@ fn observe(bundle: &str, rest: &[String]) -> Result<(), String> {
                 attachment.support.bands.len()
             );
         }
+        if record.layers.len() >= 2 {
+            let split = (record.layers.len() / 2).max(1);
+            let report = rheo_dzog::observer::evaluate_observer_holdout(&record, split)?;
+            println!(
+                "holdout: train {} / heldout {} frames, thresholds conf {:.2} alpha {:.2}, train P/R {:.3}/{:.3}, heldout P/R {:.3}/{:.3}, leaks world {} page {} provenance {} occlusion {}",
+                report.train_frames,
+                report.heldout_frames,
+                report.confidence_threshold,
+                report.alpha_threshold,
+                report.train_precision,
+                report.train_recall,
+                report.heldout_precision,
+                report.heldout_recall,
+                report.heldout_world_leaks,
+                report.heldout_page_leaks,
+                report.heldout_provenance_mismatches,
+                report.heldout_occlusion_mismatches
+            );
+        }
         if let Some(layer) = record.layers.first() {
             use rheo_dzog::observer::{
                 LAYER_DYNAMIC_WORLD, LAYER_HELD, LAYER_UNKNOWN, LAYER_VIEWPORT,

@@ -2097,6 +2097,36 @@ mod tests {
     }
 
     #[test]
+    fn observer_holdout_calibrates_page_cues_and_counts_leaks() {
+        let (views, depths) = toggle_fixture(true, true, true);
+        let record = observe_views(&views, &depths, &test_options()).unwrap();
+        let report = rheo_dzog::observer::evaluate_observer_holdout(&record, 1).unwrap();
+        assert_eq!(report.train_frames, 1);
+        assert_eq!(report.heldout_frames, 1);
+        assert!(report.confidence_threshold.is_finite());
+        assert!(report.alpha_threshold.is_finite());
+        assert!((0.0..=1.0).contains(&report.heldout_precision));
+        assert!((0.0..=1.0).contains(&report.heldout_recall));
+        assert_eq!(report.heldout_world_leaks, 0);
+        assert_eq!(report.heldout_page_leaks, 0);
+        assert_eq!(report.heldout_provenance_mismatches, 0);
+        assert_eq!(report.heldout_occlusion_mismatches, 0);
+        // Deterministic repeat.
+        let again = rheo_dzog::observer::evaluate_observer_holdout(&record, 1).unwrap();
+        assert_eq!(report, again);
+        // Tampered held-out frame must expose world-provenance and occlusion leaks.
+        let mut tampered = record.clone();
+        tampered.layers[1].provenance[0] = LAYER_ORIGIN_INFERRED;
+        tampered.layers[1].occlusion[0] = (tampered.layers[1].occlusion[0] + 1) % 5;
+        let leaked = rheo_dzog::observer::evaluate_observer_holdout(&tampered, 1).unwrap();
+        assert!(leaked.heldout_world_leaks > 0);
+        assert!(leaked.heldout_occlusion_mismatches > 0);
+        // Split must leave at least one train and one held-out frame.
+        assert!(rheo_dzog::observer::evaluate_observer_holdout(&record, 0).is_err());
+        assert!(rheo_dzog::observer::evaluate_observer_holdout(&record, 2).is_err());
+    }
+
+    #[test]
     fn per_cell_flow_recovers_screen_translation_and_affine_world_model() {
         let width = 48usize;
         let height = 32usize;

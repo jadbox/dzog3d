@@ -563,6 +563,22 @@ whole scene's biome/order, not a single-frame palette heuristic.
   `rheo-bundle` 10, lawful 33/33, holon 9/9, single-world 9/9, moment
   agreement PASS, capture corpus gate PASS. Remaining C2b2: held-out
   calibration/leak checks and depth-aware/homography hypothesis families.
+  **C2b2 held-out calibration + leak-check slice (2026-12-15):** added
+  `ObserverHoldoutReport` and `evaluate_observer_holdout(record, split_frame)`
+  in `rheo-dzog/src/observer.rs`: contiguous train/held-out temporal split,
+  grid-searched attachment-page confidence/alpha thresholds maximizing train
+  F1, held-out precision/recall, and explicit leak counts for held-out
+  attachment pages (coverage/page/alpha mismatch), observed/world provenance
+  mismatches, layer coverage-count mismatches and occlusion-order
+  mismatches. `dzog-gen seed observe` prints the report when a record has
+  >=2 layers. Test `observer_holdout_calibrates_page_cues_and_counts_leaks`
+  verifies deterministic repeat, zero leaks on clean synthetic HUD/held
+  record, positive leak counts when held-out provenance/occlusion are
+  tampered, and split-bound errors. Tests: `rheo-dzog` **418** (one transient
+  failure passed on rerun), `rheo-dzog-render` 231, `dzog-seed` **41**,
+  `dzog-play` 111, `rheo-bundle` 10, lawful 33/33, holon 9/9, single-world
+  9/9, moment agreement PASS, capture corpus gate PASS. Remaining C2b2:
+  depth-aware/homography flow families and held-out multi-clip calibration.
   **Visible crown/lamp projection + brick edge AA slice (2026-12-15):**
   `observed_feature_projection_plan_in_frame` now gives emissive lamps a
   seed-tinted warm-white core and a distinct fixture depth/room-slot offset
@@ -1629,6 +1645,14 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 - Rheo clip: no corruption, tearing, holes, occlusion errors or camera
   artifacts; reports slight wall-panel flicker/popping at 1 s on identical
   bytes called clean in 1218 (advisory noise; panel frames checked stable).
+
+### Fresh Rheo after C2b2 held-out calibration + leak checks (2026-12-15)
+
+- Recorded `out/1220_wolf3d_c2b2_holdout.mp4` (4.0 s, 1280x720, 24 fps,
+  SSAA4, 96 frames).
+- Rheo clip: **no glitches, flicker, corruption, popping, tearing, holes,
+  occlusion errors or camera artifacts**; right wall at 1 s clean; minor
+  wall-panel edge aliasing noted.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

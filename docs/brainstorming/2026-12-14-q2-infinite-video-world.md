@@ -1168,6 +1168,13 @@ explicit.
   ranks all three deterministically. Wired into CaptureModel/CLI; essential/
   fundamental hypotheses remain open.
 
+### C2b2 held-out calibration + leak checks (2026-12-15)
+
+- `evaluate_observer_holdout` calibrates attachment-page confidence/alpha
+  thresholds on a contiguous train block, scores held-out frames, and counts
+  page/world/provenance/occlusion leaks. Synthetic tamper test proves leaks
+  are detected; CLI observe prints the report. Fresh Rheo 1220 clip clean.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

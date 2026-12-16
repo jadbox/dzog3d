@@ -2410,6 +2410,12 @@ scored by a Gaussian+outlier mixture log-likelihood, deduplicated, clustered by
 complete-linkage Jaccard preference distance, and refit by least squares on
 each cluster's inliers, yielding up to three temporally linked models.
 
+**Observer held-out calibration and leak checks (2026-12-15).** Observer
+records evaluate a contiguous held-out temporal block: attachment-page
+confidence/alpha thresholds are calibrated on the train block, held-out
+precision/recall is reported, and page, world-provenance, layer-coverage and
+occlusion-order leaks are counted explicitly.
+
 **Temporal world-flow linking and occlusion ordering (2026-12-15).** The
 two-model world-flow hypothesis bank is linked across frames: observed affine
 models associate to nearest unmatched tracks within a coefficient prior, blend
