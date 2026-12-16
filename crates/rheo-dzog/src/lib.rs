@@ -55,6 +55,7 @@ pub mod provenance;
 pub mod pulse;
 pub mod radiance;
 pub mod ref_kernel;
+pub mod reference_flux;
 pub mod residual;
 pub mod rom;
 pub mod rrt_fit;

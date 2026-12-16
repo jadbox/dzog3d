@@ -2286,6 +2286,14 @@ provenance into the carrier sentinel. All production grammar primitives
 validate as `Inferred` + `TemplateGrammar`; HolonRegion producer/generation
 remains open.
 
+**Reference flux oracle on the Holon support (2026-12-15).**
+`rheo_dzog::reference_flux` provides the CPU `flux(p,n)` / `flux_cascade`
+reference path: opaque boundary cells from the packed Holon support become
+occluders and the existing direct + one-bounce diffuse probe solver computes
+visibility/direct/indirect/total with provenance. It shares the renderer's one
+support and never creates a second geometry world; GPU cascade parity and the
+B4 agreement gate are still open.
+
 **Seed-derived luminaire/trim closure (2026-12-15).** `MaterialClosure::
 from_seed` closes shader lamp white mix/radiance and crown trim level/neutral
 tint from seed material albedo luma/chroma and observed feature emission, passed

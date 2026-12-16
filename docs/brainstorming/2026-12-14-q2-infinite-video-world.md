@@ -880,6 +880,16 @@ explicit.
   .100/.780/.889/.520. Fresh 1187 clip clean; direct/video-still Rheo calls
   inconsistent on residual aliasing/lighting.
 
+### Workstream B3 CPU reference flux slice (2026-12-15)
+
+- New `rheo_dzog::reference_flux`: extracts opaque boundary-cell occluders
+  from the packed Holon support, solves `flux(p,n)` / `flux_cascade` over
+  probes with the existing direct + one-bounce probe solver, and reports
+  direct/indirect/total, visibility and provenance. Three tests cover
+  same-support occlusion, visibility/bounce and deterministic zero-light.
+- This is the CPU oracle slice; B4 agreement gate and GPU cascade parity remain
+  open.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

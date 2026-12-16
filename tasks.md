@@ -597,11 +597,22 @@ second shading world.
   `rheo-dzog-render` **229**, `dzog-seed` 35, `dzog-play` 111, gate 30/30.
   Still open: role-10/11/12 semantic branches, fit/ambient default closure and
   remaining material waveform/scale priors.
-- [ ] **B3 — Reference field transport.**
+- [ ] **B3 — Reference field transport (first CPU oracle slice landed 2026-12-15).**
   Implement one `flux(p,n)` / cascade reference path on the same support
   (CPU oracle + existing GPU cascade where available) that computes
   visibility/direct/bounce response to compare against moments. It shares
   support/clock/provenance, never a second geometry world.
+  **Evidence:** `rheo_dzog::reference_flux` adds `holon_occluders(pack)`,
+  `flux(pack, probe, lights, iterations, tolerance)` and `flux_cascade(...)`.
+  Opaque boundary cells are read from the packed `HolonPack` headers/cells/
+  planes (same support uploaded to the renderer), then solved with the
+  existing `solve_probes` direct + one-bounce diffuse exchange; each sample
+  reports direct/indirect/total, shadowed/unshadowed visibility ratio and
+  provenance. Three tests cover occluder extraction, blocked-vs-unblocked
+  visibility/direct/bounce on the same pack, deterministic zero-light behavior,
+  and cascade sample/occluder counts. `rheo-dzog` **396**, `rheo-dzog-render`
+  229, `dzog-seed` 35, `dzog-play` 111, gate 30/30. Still open: GPU cascade
+  parity and a domain fixture driver for B4.
 - [ ] **B4 — Agreement gates.**
   `scripts/moment_agreement_gate.py`: compare each analytic moment against
   the reference field solve on Q2/Wolf fixed fixtures by spatial image diff,
