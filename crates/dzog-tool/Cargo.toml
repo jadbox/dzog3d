@@ -1,14 +1,14 @@
 [package]
-name = "rheo-cli"
+name = "dzog-tool"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "Thin bundle/ingest/fit/evaluate commands for the ECRS generator"
+description = "Dzog low-level bundle/ingest/fit/evaluate tool for the ECRS generator"
 
 [[bin]]
-name = "dzog"
+name = "dzog-tool"
 path = "src/main.rs"
 
 [dependencies]

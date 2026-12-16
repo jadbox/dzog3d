@@ -20,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
-RHEO = "target/fast/dzog"
+RHEO = "target/fast/dzog-tool"
 
 
 def main() -> None:

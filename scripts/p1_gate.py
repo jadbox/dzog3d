@@ -27,7 +27,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-RHEO = "target/fast/dzog"
+RHEO = "target/fast/dzog-tool"
 SHUFFLE_SEED = 2654435769
 
 

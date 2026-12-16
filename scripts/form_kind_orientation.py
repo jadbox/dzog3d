@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import v2_form_metric as E
 import v2_panel_form as O
 
-RHEO = "target/fast/dzog"
+RHEO = "target/fast/dzog-tool"
 
 
 def pack(unpacked: Path, out: Path) -> None:

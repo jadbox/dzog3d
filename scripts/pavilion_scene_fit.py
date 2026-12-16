@@ -15,7 +15,7 @@ import subprocess
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-RHEO = REPO / "target/fast/dzog"
+RHEO = REPO / "target/fast/dzog-tool"
 WORK = Path("/tmp/opencode/pavilion_scene_fit")
 
 ap = argparse.ArgumentParser()

@@ -27,7 +27,7 @@ def srgb_to_linear(value):
     return np.where(value <= 0.04045, value / 12.92, ((value + 0.055) / 1.055) ** 2.4)
 
 REPO = Path(__file__).resolve().parent.parent
-RHEO = REPO / "target/fast/dzog"
+RHEO = REPO / "target/fast/dzog-tool"
 BUNDLE = Path(sys.argv[1])
 OUT = Path(sys.argv[2])
 

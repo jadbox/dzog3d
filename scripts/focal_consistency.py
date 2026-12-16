@@ -24,7 +24,7 @@ PAIRS = int(arg("--pairs", 6, int))
 UNPACK = Path("/tmp/opencode/focal_unpack")
 import shutil
 shutil.rmtree(UNPACK, ignore_errors=True)
-subprocess.run(["./target/fast/dzog", "bundle", "unpack", BUNDLE, str(UNPACK)],
+subprocess.run(["./target/fast/dzog-tool", "bundle", "unpack", BUNDLE, str(UNPACK)],
                check=True, capture_output=True)
 SEC = UNPACK / "sections"
 

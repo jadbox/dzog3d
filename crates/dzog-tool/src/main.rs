@@ -19,7 +19,7 @@ fn main() -> ExitCode {
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("dzog: {error}");
+            eprintln!("dzog-tool: {error}");
             ExitCode::FAILURE
         }
     }
@@ -96,7 +96,7 @@ fn evaluate(args: &[String]) -> Result<(), String> {
         [verb, rest @ ..] if verb == "surface-material" => evaluate_surface_material(rest),
         [verb, rest @ ..] if verb == "sfm-health" => evaluate_sfm_health(rest),
         _ => {
-            Err("usage: dzog evaluate reprojection --evidence <json> [--split fit|holdout]".into())
+            Err("usage: dzog-tool evaluate reprojection --evidence <json> [--split fit|holdout]".into())
         }
     }
 }
@@ -1335,12 +1335,12 @@ fn evaluate_active_views(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// `dzog evaluate holo-split --report R.json --id N --holdout K --fit-out A.json --hold-out B.json`
+/// `dzog-tool evaluate holo-split --report R.json --id N --holdout K --fit-out A.json --hold-out B.json`
 ///
 /// Compose two holograms from one entity's own samples, so a sample is withheld
 /// without re-running discovery. Identity is printed for both compositions: if
 /// they disagree, they are not the same body and the split is meaningless.
-/// `dzog evaluate mover --trace movers.jsonl [--fps 60]`
+/// `dzog-tool evaluate mover --trace movers.jsonl [--fps 60]`
 ///
 /// Score the agency rule on a measured mover: classify the track, then report
 /// both readings — with the interventions the run recorded, and without them
@@ -2690,7 +2690,7 @@ fn evaluate_stable_primitives(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// `dzog evaluate floor --evidence <json> [--out <json>]`
+/// `dzog-tool evaluate floor --evidence <json> [--out <json>]`
 ///
 /// The horizontal-constrained floor: the normal is the observer's own image-up
 /// (observed from the camera quaternions), so only the offset is fitted. The
@@ -2871,7 +2871,7 @@ fn evaluate_floor(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// `dzog evaluate floor-cue --evidence <json> --frame <name> --bbox x0,y0,x1,y1
+/// `dzog-tool evaluate floor-cue --evidence <json> --frame <name> --bbox x0,y0,x1,y1
 ///                           [--camera-height 1.6]`
 ///
 /// The in-shot known-size cue: a body standing on the floor has its feet on the
@@ -3772,11 +3772,11 @@ fn evaluate_covariance(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// `dzog ingest hud-mask --frames <dir> --out <dir> [--json <path>]`
+/// `dzog-tool ingest hud-mask --frames <dir> --out <dir> [--json <path>]`
 ///
 /// Writes one ignore-mask PNG per frame (black = screen-locked, exclude) using
 /// the measured screen-locked region, then reports its coverage.
-/// `dzog ingest panel --frames <dir> --out <json> [--tiles CxR] [--search N]
+/// `dzog-tool ingest panel --frames <dir> --out <json> [--tiles CxR] [--search N]
 /// [--stable F] [--px-per-metre N]`
 ///
 /// The non-SfM capture instrument: panels are the quotient of the observed
@@ -4082,7 +4082,7 @@ fn ingest(args: &[String]) -> Result<(), String> {
         [verb, rest @ ..] if verb == "observer-mask" => ingest_observer_mask(rest),
         [verb, rest @ ..] if verb == "panel" => ingest_panel(rest),
         [verb, rest @ ..] if verb == "report" => ingest_report(rest),
-        _ => Err("usage: dzog ingest panel --frames <dir> --out <json> [--tiles CxR] | dzog ingest hud-mask --frames <dir> --out <dir> | dzog ingest observer-mask --frames <dir> [--depth <dir>] --out <dir> [--apply-depth] [--apply-frames]".into()),
+        _ => Err("usage: dzog-tool ingest panel --frames <dir> --out <json> [--tiles CxR] | dzog-tool ingest hud-mask --frames <dir> --out <dir> | dzog-tool ingest observer-mask --frames <dir> [--depth <dir>] --out <dir> [--apply-depth] [--apply-frames]".into()),
     }
 }
 
@@ -4113,7 +4113,7 @@ fn generate(args: &[String]) -> Result<(), String> {
         [verb, rest @ ..] if verb == "field" => generate_field(rest),
         [verb, rest @ ..] if verb == "verify" => generate_verify(rest),
         [verb, rest @ ..] if verb == "novelty" => generate_novelty(rest),
-        _ => Err("usage: dzog generate field --bundle <rheob> --seed <n> --out <rheob>".into()),
+        _ => Err("usage: dzog-tool generate field --bundle <rheob> --seed <n> --out <rheob>".into()),
     }
 }
 
@@ -6322,7 +6322,7 @@ fn bundle(args: &[String]) -> Result<(), String> {
             bundle_set(&read(path)?, name, role, &read(file)?, Path::new(out))
         }
         [verb, rest @ ..] if verb == "pack" => pack(rest),
-        _ => Err("usage: dzog bundle <manifest|inspect|unpack|pack|set> ...".into()),
+        _ => Err("usage: dzog-tool bundle <manifest|inspect|unpack|pack|set> ...".into()),
     }
 }
 
@@ -6464,7 +6464,7 @@ fn pack(args: &[String]) -> Result<(), String> {
 }
 
 
-/// `dzog bundle set <bundle> <section> <role> <file> <out>`
+/// `dzog-tool bundle set <bundle> <section> <role> <file> <out>`
 ///
 /// Replace one section and repack. The experiment loop dominated by whole
 /// bundle unpack/repack (232 MB plus a 1.1 GB density section) becomes one
@@ -6510,12 +6510,12 @@ fn read(path: &str) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|error| format!("{path}: {error}"))
 }
 
-/// `dzog theme fit --bundle B.rheob --image frame.png --out B_fit.rheob`
+/// `dzog-tool theme fit --bundle B.rheob --image frame.png --out B_fit.rheob`
 ///
 /// Fits procedural surface materials from one observed frame and binds them to
 /// the bundle's own scene panels. Panels with no observed pixels are left
 /// unchanged and reported `Unknown`.
-/// `dzog scene from-evidence --evidence <json> --primitives <json> --out <rheob>`
+/// `dzog-tool scene from-evidence --evidence <json> --primitives <json> --out <rheob>`
 ///
 /// Builds a procedural seed whose room, panels and camera come from a metric
 /// reconstruction. The pose is `observed`; the completed room is `inferred`.
@@ -6523,11 +6523,11 @@ fn scene_command(args: &[String]) -> Result<(), String> {
     match args {
         [verb, rest @ ..] if verb == "from-evidence" => scene_from_evidence(rest),
         [verb, rest @ ..] if verb == "from-panels" => scene_from_panels(rest),
-        _ => Err("usage: dzog scene from-evidence --evidence <json> --primitives <json> --out <rheob> [--trim 0.02] | dzog scene from-panels --seed <panel.json> --out <rheob>".into()),
+        _ => Err("usage: dzog-tool scene from-evidence --evidence <json> --primitives <json> --out <rheob> [--trim 0.02] | dzog-tool scene from-panels --seed <panel.json> --out <rheob>".into()),
     }
 }
 
-/// `dzog scene from-panels --seed <panel.json> --out <rheob>`
+/// `dzog-tool scene from-panels --seed <panel.json> --out <rheob>`
 ///
 /// The S2D path: a seed whose panels the footage observed directly. Depth is
 /// unobservable there, so the room's depth is the observed field's own extent,
@@ -7722,18 +7722,18 @@ fn theme_command(args: &[String]) -> Result<(), String> {
         [verb, rest @ ..] if verb == "relations" => theme_relations(rest),
         [verb, rest @ ..] if verb == "stats" => theme_stats(rest),
         _ => Err(
-            "usage: dzog theme fit|score --bundle <rheob> --view <png>[@<pose.json>] --out <rheob> [--evidence <json>] [--px-per-m 64]"
+            "usage: dzog-tool theme fit|score --bundle <rheob> --view <png>[@<pose.json>] --out <rheob> [--evidence <json>] [--px-per-m 64]"
                 .into(),
         ),
     }
 }
 
-/// `dzog theme relations --bundle B --evidence E [--split holdout|fit|all]`
+/// `dzog-tool theme relations --bundle B --evidence E [--split holdout|fit|all]`
 ///
 /// P1's texture-free gate: how often the seed's panels are the first surface
 /// along the rays a camera actually observed. Prints per camera so the result can
 /// be paired against a wrong-session control.
-/// `dzog theme stats --bundle B --view <png> [--evidence E]`
+/// `dzog-tool theme stats --bundle B --view <png> [--evidence E]`
 ///
 /// Print the fit's own per-panel structure tensor and its `ReliefClass` beside
 /// the kind the seed recorded. The fit's kind choice is render-free; this is the
@@ -7922,7 +7922,7 @@ fn theme_relations(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// `dzog theme place --bundle B --evidence E --frame <name>`
+/// `dzog-tool theme place --bundle B --evidence E --frame <name>`
 ///
 /// Print where a camera from the reconstruction lands in the bundle, beside the
 /// bundle's own camera. A diagnostic for the frame relation: placing the frame
@@ -8249,37 +8249,37 @@ fn theme_fit(args: &[String]) -> Result<(), String> {
 fn usage() {
     eprintln!(
         "usage:\n  \
-         dzog scene from-evidence --evidence <json> [--primitives <json>] --out <rheob> [--trim 0.02]\n  \
-         dzog theme fit --bundle <rheob> --image <png> --out <rheob> [--px-per-m 64]\n  \
-         dzog bundle manifest <file.rheob>\n  \
-         dzog bundle inspect <file.rheob>\n  \
-         dzog bundle unpack <file.rheob> <dir>\n  \
-         dzog bundle pack --manifest <json> --out <file.rheob> [--seed] --section <name>=<role>=<path> ...\n  \
-         dzog evaluate reprojection --evidence <json> [--split fit|holdout]\n  \
-         dzog evaluate calibration --evidence <json>\n  \
-         dzog evaluate scale --evidence <json> [--primitives <json> --plane 1] [--camera-height 1.6]\n  \
-         dzog evaluate scale-segments --evidence <json> --primitives <json> [--plane 1] [--segments 4]\n  \
-         dzog evaluate scale-local --evidence <json> --primitives <json> [--plane 1] [--neighbors 8]\n  dzog evaluate scale-extrapolation --evidence <json> --primitives <json> [--plane 1] [--neighbors 8]\n  \
-         dzog evaluate scale-robust --evidence <json> --primitives <json> [--plane 1] [--neighbors 8] [--nu 4]\n  \
-         dzog evaluate scale-covariate --evidence <json> --primitives <json> [--plane 1] [--neighbors 8]\n  \
-         dzog evaluate scale-residual --evidence <json> --primitives <json> [--plane 1] [--neighbors 8]\n  \
-         dzog evaluate scale-interval --evidence <json> --primitives <json> [--plane 1] [--neighbors 8] [--nu 4]\n  \
-         dzog evaluate scale-holdout-interval --evidence <json> --primitives <json> [--plane 1]\n  dzog evaluate scale-hierarchical-interval --evidence <json> --primitives <json> [--plane 1] [--neighbors 8]\n  \
-         dzog evaluate covariance --evidence <json> [--camera <name> | --split fit|holdout]\n  \
-         dzog evaluate ba-covariance --evidence <json>\n  \
-         dzog evaluate primitives --evidence <json> [--tolerance 0.05] [--normal-cos 0] [--out <json>]\n  \
-         dzog evaluate stable-primitives --evidence <json> [--seeds 5] [--quorum 3] [--out <json>]\n  dzog evaluate mdl-planes --evidence <json> [--tolerance 0.05] [--max-planes 10] [--out <json>]\n  dzog evaluate mdl-cylinders --evidence <json> [--tolerance 0.04] [--max-cylinders 8] [--out <json>]\n  \
-         dzog evaluate cylinders --evidence <json> [--tolerance 0.05] [--min-support 48] \\n       [--radius-min 0.05] [--radius-max 0.5] [--max-height 6] [--out <json>]\n  \
-         dzog evaluate cylinder-control --evidence <json> [--shuffles 5] [--surface] [--band 0.1]\n  \
-         dzog evaluate relations --evidence <json> [--primitives <json> [--reference <labels.json>]] [--residual-scale 0.03] [--out <json>]\n           dzog evaluate image --source <png> --render <png> [--rows <n>]\n  \
-         dzog evaluate apertures --evidence <json> --primitives <json> \\n       [--bin 0.25] [--min-points 3] [--min-aperture 1.0] [--out <json>]\n  \
-         dzog evaluate regions --evidence <json> --primitives <json> \\n       [--voxel 0.25] [--support 0.08] [--margin 8] [--out <json>]\n  \
-         dzog evaluate tracks --frames <dir> [--fps 10] [--flow] [--inject none|pan|patch] [--out <json>]\n  \
-         dzog evaluate active-views --evidence <json> [--count 5] [--out <json>]\n  dzog evaluate active-views-real --evidence <json> [--count 5] [--directions 8] [--radius 8] [--range 12]\n  \
-         dzog evaluate active-views --synthetic\n  \
-         dzog evaluate relation-control --evidence <json> [--tolerance 0.05] [--normal-cos 0] [--shuffles 5]\n  \
-         dzog evaluate surface-material --image <png> [--px-per-m 64] [--region left-wall|right-wall|floor|all]\n  \
-         dzog evaluate sfm-health --evidence <json> [--frames <n>]"
+         dzog-tool scene from-evidence --evidence <json> [--primitives <json>] --out <rheob> [--trim 0.02]\n  \
+         dzog-tool theme fit --bundle <rheob> --image <png> --out <rheob> [--px-per-m 64]\n  \
+         dzog-tool bundle manifest <file.rheob>\n  \
+         dzog-tool bundle inspect <file.rheob>\n  \
+         dzog-tool bundle unpack <file.rheob> <dir>\n  \
+         dzog-tool bundle pack --manifest <json> --out <file.rheob> [--seed] --section <name>=<role>=<path> ...\n  \
+         dzog-tool evaluate reprojection --evidence <json> [--split fit|holdout]\n  \
+         dzog-tool evaluate calibration --evidence <json>\n  \
+         dzog-tool evaluate scale --evidence <json> [--primitives <json> --plane 1] [--camera-height 1.6]\n  \
+         dzog-tool evaluate scale-segments --evidence <json> --primitives <json> [--plane 1] [--segments 4]\n  \
+         dzog-tool evaluate scale-local --evidence <json> --primitives <json> [--plane 1] [--neighbors 8]\n  dzog-tool evaluate scale-extrapolation --evidence <json> --primitives <json> [--plane 1] [--neighbors 8]\n  \
+         dzog-tool evaluate scale-robust --evidence <json> --primitives <json> [--plane 1] [--neighbors 8] [--nu 4]\n  \
+         dzog-tool evaluate scale-covariate --evidence <json> --primitives <json> [--plane 1] [--neighbors 8]\n  \
+         dzog-tool evaluate scale-residual --evidence <json> --primitives <json> [--plane 1] [--neighbors 8]\n  \
+         dzog-tool evaluate scale-interval --evidence <json> --primitives <json> [--plane 1] [--neighbors 8] [--nu 4]\n  \
+         dzog-tool evaluate scale-holdout-interval --evidence <json> --primitives <json> [--plane 1]\n  dzog-tool evaluate scale-hierarchical-interval --evidence <json> --primitives <json> [--plane 1] [--neighbors 8]\n  \
+         dzog-tool evaluate covariance --evidence <json> [--camera <name> | --split fit|holdout]\n  \
+         dzog-tool evaluate ba-covariance --evidence <json>\n  \
+         dzog-tool evaluate primitives --evidence <json> [--tolerance 0.05] [--normal-cos 0] [--out <json>]\n  \
+         dzog-tool evaluate stable-primitives --evidence <json> [--seeds 5] [--quorum 3] [--out <json>]\n  dzog-tool evaluate mdl-planes --evidence <json> [--tolerance 0.05] [--max-planes 10] [--out <json>]\n  dzog-tool evaluate mdl-cylinders --evidence <json> [--tolerance 0.04] [--max-cylinders 8] [--out <json>]\n  \
+         dzog-tool evaluate cylinders --evidence <json> [--tolerance 0.05] [--min-support 48] \\n       [--radius-min 0.05] [--radius-max 0.5] [--max-height 6] [--out <json>]\n  \
+         dzog-tool evaluate cylinder-control --evidence <json> [--shuffles 5] [--surface] [--band 0.1]\n  \
+         dzog-tool evaluate relations --evidence <json> [--primitives <json> [--reference <labels.json>]] [--residual-scale 0.03] [--out <json>]\n           dzog-tool evaluate image --source <png> --render <png> [--rows <n>]\n  \
+         dzog-tool evaluate apertures --evidence <json> --primitives <json> \\n       [--bin 0.25] [--min-points 3] [--min-aperture 1.0] [--out <json>]\n  \
+         dzog-tool evaluate regions --evidence <json> --primitives <json> \\n       [--voxel 0.25] [--support 0.08] [--margin 8] [--out <json>]\n  \
+         dzog-tool evaluate tracks --frames <dir> [--fps 10] [--flow] [--inject none|pan|patch] [--out <json>]\n  \
+         dzog-tool evaluate active-views --evidence <json> [--count 5] [--out <json>]\n  dzog-tool evaluate active-views-real --evidence <json> [--count 5] [--directions 8] [--radius 8] [--range 12]\n  \
+         dzog-tool evaluate active-views --synthetic\n  \
+         dzog-tool evaluate relation-control --evidence <json> [--tolerance 0.05] [--normal-cos 0] [--shuffles 5]\n  \
+         dzog-tool evaluate surface-material --image <png> [--px-per-m 64] [--region left-wall|right-wall|floor|all]\n  \
+         dzog-tool evaluate sfm-health --evidence <json> [--frames <n>]"
     );
 }
 

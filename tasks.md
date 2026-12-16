@@ -22,7 +22,7 @@ Grouped active phase; work in this order before fine-grain Q2 RTX tuning.
    1.000` / ranks 3/3/3 / confidence 0.969 / `Full3D` / Perspective
    heldout 5.12e-5 px; audit envelope 0.9902 PASS, contact-sign 0.9994 PASS,
    plane rms 0.1437 m; observed-start render vs source MAE **1.41** (960×540,
-   `--poses evidence`). Side polish: dzog `rheo` binary renamed `dzog`
+   `--poses evidence`). Side polish: dzog `rheo` binary/crate renamed `dzog-tool`
    (34 scripts updated; 19+3+1 tests pass), separate from `../rheo-lde`.
 2. [ ] **A3 — Corpus assessment harness.** Cost/registration/seed metrics on
    the four downloaded sources via one concise harness before tuning.
@@ -1507,7 +1507,7 @@ whole scene's biome/order, not a single-frame palette heuristic.
   production builder call sites, wrong default, or TemplateGrammar fallback.
   Tests: `rheo-dzog` **402**, `rheo-dzog-render` 229, `dzog-seed` 35,
   `dzog-play` 111, lawful gate 30/30, holon conformance gate 9/9, moment
-  agreement gate PASS; `rheo-cli` check passes. Remaining Workstream 0.1
+  agreement gate PASS; `dzog-tool` check passes. Remaining Workstream 0.1
   open item is raising observed atom surface connectivity.
 - [ ] **0.3 — Inference closure only where underdetermined.**
   Implement $U(\mathcal S,b)$ as a deterministic maximum-entropy closure over

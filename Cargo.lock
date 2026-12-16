@@ -2624,6 +2624,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "dzog-tool"
+version = "0.2.0"
+dependencies = [
+ "dzog-seed",
+ "image",
+ "rheo-algebra 0.2.0",
+ "rheo-bundle",
+ "rheo-dzog",
+ "rheo-dzog-render",
+ "rheo-evidence",
+ "rheo-geometry",
+ "rheo-ingest",
+ "rheo-metrics",
+ "rheo-motion",
+ "rheo-relations",
+ "rheo-track",
+ "serde_json",
+]
+
+[[package]]
 name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4967,26 +4987,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "zstd",
-]
-
-[[package]]
-name = "rheo-cli"
-version = "0.2.0"
-dependencies = [
- "dzog-seed",
- "image",
- "rheo-algebra 0.2.0",
- "rheo-bundle",
- "rheo-dzog",
- "rheo-dzog-render",
- "rheo-evidence",
- "rheo-geometry",
- "rheo-ingest",
- "rheo-metrics",
- "rheo-motion",
- "rheo-relations",
- "rheo-track",
- "serde_json",
 ]
 
 [[package]]

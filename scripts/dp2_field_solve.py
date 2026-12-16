@@ -42,7 +42,7 @@ def run(cmd, cwd=ROOT):
 def pack_mesh(tag):
     unpacked = Path(f"/tmp/opencode/{PREFIX}pack_{tag}")
     shutil.rmtree(unpacked, ignore_errors=True)
-    run(["./target/fast/dzog", "bundle", "unpack", str(BASE), str(unpacked)])
+    run(["./target/fast/dzog-tool", "bundle", "unpack", str(BASE), str(unpacked)])
     shutil.copyfile(WORK / "mesh_section.bin", unpacked / "sections/evidence__mesh.bin")
     manifest = json.loads((unpacked / "manifest.json").read_text())
     spec = []
@@ -52,7 +52,7 @@ def pack_mesh(tag):
         spec += ["--section", f"{s['name']}={s['role']}={unpacked/'sections'/(s['name'].replace('/','__')+'.bin')}"]
     spec += ["--section", f"evidence/mesh=inferred={unpacked/'sections'/'evidence__mesh.bin'}"]
     out = WORK / f"{PREFIX}_{tag}.rheob"
-    run(["./target/fast/dzog", "bundle", "pack", "--manifest", str(unpacked / "manifest.json"),
+    run(["./target/fast/dzog-tool", "bundle", "pack", "--manifest", str(unpacked / "manifest.json"),
          "--seed", *spec, "--out", str(out)])
     return out
 

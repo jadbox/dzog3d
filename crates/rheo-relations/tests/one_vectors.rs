@@ -1,9 +1,9 @@
 //! One vector definition: `dot`/`cross` were duplicated in `rheo-relations` and
-//! `rheo-cli/src/scene.rs`. The `rheo-cli` uses the `rheo-relations` functions;
+//! `dzog-tool/src/scene.rs`. The `dzog-tool` uses the `rheo-relations` functions;
 //! the one-definition gate is red before (2 each) and green after (1 each).
 
 const REL: &str = include_str!("../src/lib.rs");
-const CLI: &str = include_str!("../../rheo-cli/src/scene.rs");
+const CLI: &str = include_str!("../../dzog-tool/src/scene.rs");
 
 #[test]
 fn one_vector_definition() {

@@ -15,7 +15,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 GEN = ROOT / "target/fast/dzog-gen"
 PLAY = ROOT / "target/fast/dzog-play"
-RHEO = ROOT / "target/fast/dzog"
+RHEO = ROOT / "target/fast/dzog-tool"
 OUT = Path(os.environ.get("D1_BASELINE_DIR", "/mnt/storage/opencode/d1_baseline"))
 TMP = Path("/tmp/opencode/d1_baseline")
 WOLF_BUNDLE = Path("/mnt/storage/opencode/wolf_level.lvl")

@@ -6,7 +6,7 @@ members = [
     "crates/dzog-play",
     "crates/rheo-bundle",
     "crates/rheo-metrics",
-    "crates/rheo-cli",
+    "crates/dzog-tool",
     "crates/rheo-evidence",
     "crates/rheo-ingest",
     "crates/rheo-bench",

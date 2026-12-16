@@ -19,7 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
-RHEO = "target/fast/dzog"
+RHEO = "target/fast/dzog-tool"
 FIELDS = ("form", "form_depth", "form_scale", "form_anisotropy")
 
 

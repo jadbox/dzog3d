@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import v2_form_metric as V
 import v2_panel_form as P
 
-RHEO = "target/fast/dzog"
+RHEO = "target/fast/dzog-tool"
 CANDIDATES = [0, 3, 5, 6]  # none, brick, corrugated, concrete
 
 

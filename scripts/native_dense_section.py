@@ -18,7 +18,7 @@ WORK = Path(sys.argv[1]); BUNDLE = Path(sys.argv[2]); OUT = Path(sys.argv[3])
 STRIDE = int(sys.argv[sys.argv.index("--stride") + 1]) if "--stride" in sys.argv else 4
 UNPACK = Path("/tmp/opencode/native_dense_unpack")
 
-subprocess.run([str(Path(__file__).resolve().parent.parent / "target/fast/dzog"),
+subprocess.run([str(Path(__file__).resolve().parent.parent / "target/fast/dzog-tool"),
                 "bundle", "unpack", str(BUNDLE), str(UNPACK)], check=True,
                capture_output=True)
 raw = (UNPACK / "sections" / "evidence__appearance.bin").read_bytes()

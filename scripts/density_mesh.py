@@ -22,7 +22,7 @@ SMOOTH = arg("--smooth", 1, int)
 WITNESS = "--witness" in sys.argv
 
 UNPACK = Path("/tmp/opencode/density_mesh_unpack")
-subprocess.run(["./target/fast/dzog", "bundle", "unpack", BUNDLE, str(UNPACK)],
+subprocess.run(["./target/fast/dzog-tool", "bundle", "unpack", BUNDLE, str(UNPACK)],
                check=True, capture_output=True)
 raw = (UNPACK / "sections" / "evidence__density.bin").read_bytes()
 assert raw[:6] == b"DDENS2", raw[:6]

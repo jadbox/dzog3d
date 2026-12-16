@@ -36,7 +36,7 @@ def qmat(q):
     ])
 
 unpacked = Path("/tmp/opencode/appearance_rewrite")
-subprocess.run([str(Path(__file__).resolve().parent.parent / "target/fast/dzog"),
+subprocess.run([str(Path(__file__).resolve().parent.parent / "target/fast/dzog-tool"),
                 "bundle", "unpack", str(BUNDLE), str(unpacked)], check=True,
                capture_output=True)
 section = unpacked / "sections" / "evidence__appearance.bin"

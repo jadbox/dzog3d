@@ -125,7 +125,7 @@ def audit(evidence, planes, train, test, fit_views, tolerance, radius, patches):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('evidence', type=Path)
-    parser.add_argument('--rheo', default='target/fast/dzog')
+    parser.add_argument('--rheo', default='target/fast/dzog-tool')
     parser.add_argument('--seed', type=int, action='append', required=True)
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--patches', type=Path)

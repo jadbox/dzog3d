@@ -902,7 +902,7 @@ rheo-bundle           procedural seed container: evidence/relations/family/const
 rheo-metrics          RGB/edge IoU, SSIM, NLL, coverage, AUSE, ECE
 rheo-bench            synthetic ground truth + film-run annotations + harness
 dzog-play             existing Bevy player; absorbs RheoPlay menu/config/load/record
-rheo-cli              thin ingest/bundle/fit/evaluate commands;
+dzog-tool             thin ingest/bundle/fit/evaluate commands;
                       `theme fit|score` (observed style) and `evaluate sfm-health`
 archived               `docs/archive/dzog-generators-2026-11-22` (M5); modules migrated
 rheo-dzog-render      the one renderer

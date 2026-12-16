@@ -2,11 +2,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn bin() -> &'static str {
-    env!("CARGO_BIN_EXE_dzog")
+    env!("CARGO_BIN_EXE_dzog-tool")
 }
 
 fn temp_dir(name: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!("rheo-cli-{}-{name}", std::process::id()));
+    let path = std::env::temp_dir().join(format!("dzog-tool-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&path);
     std::fs::create_dir_all(&path).unwrap();
     path

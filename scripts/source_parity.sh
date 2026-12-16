@@ -7,7 +7,7 @@
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SIBLING="${SIBLING:-$ROOT/../implicatemodel}"
-RHEO="${RHEO:-$SIBLING/target/fast/dzog}"
+RHEO="${RHEO:-$SIBLING/target/fast/dzog-tool}"
 BUNDLE="${BUNDLE:-$SIBLING/out/290_pacman_bot_20s.rheob}"
 SOURCE="${SOURCE:-$SIBLING/sources/pacman_level1_cherry.mp4}"
 OUT="${1:-/tmp/opencode/pacman_parity}"
