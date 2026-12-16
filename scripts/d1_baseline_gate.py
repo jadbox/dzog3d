@@ -7,7 +7,7 @@ Writes `/mnt/storage/opencode/d1_baseline/{report.json,summary.md}`.
 No game/profile branch: all inputs use the same assess/render path.
 """
 from __future__ import annotations
-import json, os, subprocess, sys, time
+import io, json, os, struct, subprocess, sys, time
 from pathlib import Path
 from PIL import Image
 import numpy as np
@@ -21,6 +21,7 @@ TMP = Path("/tmp/opencode/d1_baseline")
 WOLF_BUNDLE = Path("/mnt/storage/opencode/wolf_level.lvl")
 Q2_BUNDLE = Path("/mnt/storage/opencode/q2_style.lvl")
 RAPTOR_2D = ROOT / "out/916_raptor_onefield_standalone.rheob"
+RAPTOR_2D_VIDEO = ROOT / "sources/raptor_320x240.mp4"
 WOLF_CLIP = ROOT / "out/1220_wolf3d_c2b2_holdout.mp4"
 Q2_CLIP = ROOT / "out/1234_q2_ceiling_lamps_4s.mp4"
 Q2_ARCHIVE = ROOT / "out/1157_q2_infinite_world.mp4"
@@ -166,6 +167,59 @@ def audit_holdout(label: str, bundle: Path) -> dict:
         "thresholds_passed": "PASS" in text,
     }
 
+def build_2d_temporal_bundle() -> Path | None:
+    """Build a two-frame 2D temporal holdout capture from the source video."""
+    if not RAPTOR_2D_VIDEO.exists() or not RAPTOR_2D.exists():
+        return None
+    TMP.mkdir(parents=True, exist_ok=True)
+    frames = []
+    for index, time_s in enumerate((0.0, 0.5)):
+        png = TMP / f"raptor_temporal_{index}.png"
+        proc = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+             "-ss", str(time_s), "-i", str(RAPTOR_2D_VIDEO),
+             "-frames:v", "1", str(png)],
+            capture_output=True, text=True, timeout=60, cwd=ROOT,
+        )
+        if proc.returncode != 0 or not png.exists():
+            return None
+        frames.append(Image.open(png).convert("RGB"))
+    width, height = frames[0].size
+    obsv = bytearray(b"OBSV")
+    obsv += struct.pack("<I", len(frames))
+    dnsv = bytearray(b"DNSV")
+    dnsv += struct.pack("<I", len(frames))
+    for index, frame in enumerate(frames):
+        bio = io.BytesIO()
+        frame.save(bio, format="PNG")
+        png = bio.getvalue()
+        name = f"r{index:02d}.png".encode()
+        obsv += struct.pack("<7f", 0.0, 0.0, 4.0, 0.0, 0.0, 60.0, 0.0)
+        obsv += struct.pack("<I", len(name)) + name
+        obsv += struct.pack("<III", width, height, len(png)) + png
+        dnsv += struct.pack("<I", len(name)) + name
+        dnsv += struct.pack("<II", width, height)
+        dnsv += np.full(width * height, 4.0, dtype="<f4").tobytes()
+    obsv_path = TMP / "raptor_2d_temporal_obsv.bin"
+    dnsv_path = TMP / "raptor_2d_temporal_dnsv.bin"
+    obsv_path.write_bytes(obsv)
+    dnsv_path.write_bytes(dnsv)
+    step_a = TMP / "raptor_2d_temporal_a.rheob"
+    bundle = TMP / "raptor_2d_temporal.rheob"
+    pack = ROOT / "scripts/pack_section.py"
+    for section, base, out in [
+        (obsv_path, RAPTOR_2D, step_a),
+        (dnsv_path, step_a, bundle),
+    ]:
+        name = "evidence/appearance" if section == obsv_path else "evidence/dense"
+        proc = subprocess.run(
+            [sys.executable, str(pack), str(section), name, str(base), str(out)],
+            capture_output=True, text=True, timeout=120, cwd=ROOT,
+        )
+        if proc.returncode != 0 or not out.exists():
+            return None
+    return bundle
+
 def main() -> int:
     if not GEN.exists() or not PLAY.exists():
         print("missing binaries; build dzog-gen and dzog-play first", file=sys.stderr)
@@ -231,11 +285,14 @@ def main() -> int:
             render_2d_ok = True
     unfold_2d["render_ok"] = render_2d_ok
     unfold_2d["still"] = str(two_d_still) if render_2d_ok else None
+    two_d_temporal = build_2d_temporal_bundle()
     audits = [
         audit_holdout("wolf3d", WOLF_BUNDLE),
         audit_holdout("q2", Q2_BUNDLE),
     ]
-    if two_d_bundle.exists():
+    if two_d_temporal is not None:
+        audits.append(audit_holdout("raptor_2d", two_d_temporal))
+    elif two_d_bundle.exists():
         audits.append(audit_holdout("raptor_2d", two_d_bundle))
     checks = []
     def check(label, ok, detail=""):
@@ -265,11 +322,16 @@ def main() -> int:
           f"{unfold_2d['seconds']}s -> {unfold_2d['bundle']}")
     check("2D Raptor unfolded bundle renders a still", unfold_2d["render_ok"], str(unfold_2d.get("still")))
     check("holdout audits measured for Wolf3D/Q2/2D",
-          all(a.get("status") == "measured" for a in audits[:2]),
+          len(audits) >= 3 and all(a.get("status") == "measured" for a in audits[:3]),
           "; ".join(
               f"{a['label']}: env {a.get('coverage_envelope')} sign {a.get('contact_sign_agreement')} rms {a.get('plane_rms_m')}"
               for a in audits
           ))
+    two_d_audit = next((a for a in audits if a.get("label") == "raptor_2d"), {})
+    check("2D temporal holdout audit passes envelope and contact-sign priors",
+          (two_d_audit.get("coverage_envelope") or 0.0) >= 0.99
+          and (two_d_audit.get("contact_sign_agreement") or 0.0) >= 0.95,
+          f"env={two_d_audit.get('coverage_envelope')} sign={two_d_audit.get('contact_sign_agreement')}")
     clip_map = {c["label"]: c for c in clips}
     for label in ("wolf3d_current", "q2_current"):
         c = clip_map[label]
@@ -292,6 +354,7 @@ def main() -> int:
         "timings": timings,
         "two_d_holdout": unfold_2d,
         "holdout_audits": audits,
+        "two_d_temporal_bundle": str(two_d_temporal) if two_d_temporal else None,
         "checks": checks,
         "pass": all(c["ok"] for c in checks),
     }

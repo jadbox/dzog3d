@@ -2454,6 +2454,11 @@ calibration across real capture bundles rather than only synthetic grids;
 `dzog-gen seed observe-calibrate` aggregates held-out P/R and leak checks
 over multiple series with contiguous train/held-out splits.
 
+**2D temporal holdout audit (2026-12-16).** The D1 gate constructs a
+two-frame temporal 2D capture from source video and applies the same fresh-seed
+whole-view audit; envelope coverage and contact-sign priors pass (1.0/1.0),
+while single-view 2D unfold/render content layout remains separate.
+
 **Audit seed-bounds envelope (2026-12-16).** Held-out envelope visibility is
 evaluated inside the seed's observed field support bounds, excluding outlier
 depth samples outside fused field bounds that no seed atom could own; Wolf/Q2

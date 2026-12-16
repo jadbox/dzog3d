@@ -1415,6 +1415,12 @@ explicit.
   3229/3229; raw 0.7686/0.7794), contact-sign 0.9999/0.9961 PASS; 2D
   single-view audit still 0/0/0 (no heldout phase views).
 
+### D1 2D temporal holdout audit (2026-12-16)
+
+- D1 gate builds a 2-frame temporal 2D capture from raptor_320x240.mp4 and
+  audits it: envelope 1.0 (475/475), contact-sign 1.0 (1674/1674), plane rms
+  0.0001 m. Gate now 15/15 PASS; Wolf/Q2 envelope/sign pass.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

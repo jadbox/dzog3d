@@ -2524,6 +2524,15 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   coherent architecture; flat floor lighting and high-contrast end bloom
   noted.
 
+### Fresh Rheo after D1 2D temporal holdout audit (2026-12-16)
+
+- Recorded `out/1274_wolf3d_d1_temporal2d.mp4` and
+  `out/1275_q2_d1_temporal2d.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames); byte-identical to 1272/1273.
+- Rheo clip: Wolf clean (no defects); Q2 lighting/exposure present, lamps
+  visible, coherent architecture, no defects, minor side-sconce asymmetry and
+  floor texture blur noted.
+
 ## 5. Workstream D — Integration, validation, communication (P5)
 
 - [ ] **D1 — Rebuild Q2, Wolf3D, and a 2D holdout** on the new seed/closure
@@ -2647,8 +2656,24 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   `rheo-dzog` 431, `dzog-seed` 48, `dzog-play` 111, `rheo-dzog-render` 231,
   `rheo-bundle` 10, lawful 33/33, holon 9/9, single-world 9/9, moment
   agreement PASS, capture corpus PASS, D1 gate PASS. Remaining D1: 2D holdout
-  audit support (single-view source), raw outlier coverage reporting,
-  full-source corpus comparison.
+  **2D temporal holdout audit slice (2026-12-16):** `d1_baseline_gate.py`
+  now builds a two-frame 2D temporal capture from
+  `sources/raptor_320x240.mp4` (frames at 0.0 s and 0.5 s, fixed camera,
+  plane forward depth 4 m) into a temporary bundle and audits it with the
+  whole-view split. Measured audit: **2D Raptor envelope coverage 1.0000 PASS
+  (475/475 cells), contact-sign 1.0000 PASS (1674/1674), plane RMS 0.0001 m**
+  (detail coverage 1.0, normal agreement 1.0). D1 gate now **15/15 PASS**
+  including `2D temporal holdout audit passes envelope and contact-sign
+  priors`; Wolf/Q2 remain env 1.0000/sign PASS. The single-view
+  `out/916_raptor_onefield_standalone.rheob` still drives the 2D unfold/render
+  still check (0/0/0 audit avoided by temporal source). Fresh
+  `out/1274_wolf3d_d1_temporal2d.mp4` and `out/1275_q2_d1_temporal2d.mp4`
+  byte-identical to 1272/1273; Rheo clips clean. Tests: `rheo-dzog` 431,
+  `dzog-seed` 48, `dzog-play` 111, `rheo-dzog-render` 231, `rheo-bundle` 10,
+  lawful 33/33, holon 9/9, single-world 9/9, moment agreement PASS, capture
+  corpus PASS (7 controls, 36/39 bundles), D1 gate **15/15 PASS**.
+  Remaining D1: full-source corpus comparison, raw outlier coverage
+  reporting, 2D single-view source layout/content overlap.
   **Q2 inferred ceiling luminaire slice (2026-12-16):** underdetermined
   no-room/no-feature closures now also place inferred ceiling luminaire panels
   per bay (`INFERRED_CEILING_LUMINAIRE_EMISSION=0.8`,
