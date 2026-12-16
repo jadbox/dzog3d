@@ -3850,6 +3850,11 @@ pub const OBSERVED_RESIDUAL_QUAD_HALF_SCALE: f32 = 0.25;
 /// of the labelled inferred closure (coherent closed observed surfaces must
 /// explain the delivered observation cloud, not sprinkle small residuals).
 pub const OBSERVED_SURFACE_MAX_RESIDUAL_FRACTION: f32 = 0.05;
+/// Named prior for mixed observed + inferred closure: minimum support-atom
+/// fraction of observed atoms required to keep a planar observed support.
+pub const MIXED_SUPPORT_MIN_FRACTION: f32 = 0.05;
+/// Named prior: observed support area budget relative to seed envelope area.
+pub const MIXED_OBSERVED_AREA_BUDGET: f32 = 1.0;
 /// Named priors for inferred side-wall luminaires in the underdetermined
 /// no-room/no-feature closure (geometry/emission labelled InferredClosure).
 pub const INFERRED_LUMINAIRE_WIDTH_FRAC: f32 = 0.07;
@@ -4203,6 +4208,9 @@ fn observed_contact_projection_plan_filtered(
 /// remain `Observed` + `SeedContact`; no grammar or inferred geometry enters.
 pub struct ObservedSurfacePlan {
     pub quads: Vec<ArchQuad>,
+    /// Number of leading quads that are planar support quads (the rest are
+    /// residual per-atom cell quads).
+    pub support_quads: usize,
     pub supports: usize,
     pub observed_atoms: usize,
     pub residual_atoms: usize,
@@ -4221,6 +4229,13 @@ impl ObservedSurfacePlan {
 
 pub fn observed_planar_surface_projection_plan(
     seed: &ImplicateSeed,
+) -> Result<ObservedSurfacePlan, String> {
+    observed_planar_surface_projection_plan_with_threshold(seed, 0.0)
+}
+
+fn observed_planar_surface_projection_plan_with_threshold(
+    seed: &ImplicateSeed,
+    min_support_fraction: f32,
 ) -> Result<ObservedSurfacePlan, String> {
     use std::collections::{BTreeMap, BTreeSet, HashSet};
     let scale = seed.support_cell.max(1.0e-4);
@@ -4247,8 +4262,11 @@ pub fn observed_planar_surface_projection_plan(
         });
     }
     if samples.len() < OBSERVED_SURFACE_MIN_INLIERS {
+        let quads = observed_contact_projection_plan_filtered(seed, None)?;
+        let support_quads = quads.len();
         return Ok(ObservedSurfacePlan {
-            quads: observed_contact_projection_plan_filtered(seed, None)?,
+            quads,
+            support_quads,
             supports: 0,
             observed_atoms: samples.len(),
             residual_atoms: 0,
@@ -4263,9 +4281,26 @@ pub fn observed_planar_surface_projection_plan(
         seed: OBSERVED_SURFACE_RANSAC_SEED,
     };
     let supports = crate::plane_fit::fit_planes(&samples, &options)?;
+    let min_support_count = if min_support_fraction > 0.0 {
+        ((samples.len() as f32 * min_support_fraction).ceil() as usize).max(1)
+    } else {
+        0
+    };
     let mut covered = HashSet::new();
     let mut out: Vec<ArchQuad> = Vec::new();
     for support in &supports {
+        // Count unclaimed atoms for this support before tiling; mixed closure
+        // keeps only supports with substantial observed-atom backing.
+        let mut proposed = HashSet::new();
+        for &sample_index in &support.inliers {
+            let atom_index = atom_indices[sample_index];
+            if !covered.contains(&atom_index) {
+                proposed.insert(atom_index);
+            }
+        }
+        if proposed.len() < min_support_count {
+            continue;
+        }
         let mut normal = support.normal;
         let mut offset = support.offset;
         let nlen = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
@@ -4304,8 +4339,7 @@ pub fn observed_planar_surface_projection_plan(
         ];
         let p0 = [-normal[0] * offset, -normal[1] * offset, -normal[2] * offset];
         let mut rows: BTreeMap<u16, BTreeMap<i32, BTreeSet<i32>>> = BTreeMap::new();
-        for &sample_index in &support.inliers {
-            let atom_index = atom_indices[sample_index];
+        for atom_index in proposed {
             if !covered.insert(atom_index) {
                 continue;
             }
@@ -4421,6 +4455,7 @@ pub fn observed_planar_surface_projection_plan(
         .copied()
         .filter(|index| !covered.contains(index))
         .collect();
+    let support_quads = out.len();
     let half = (scale * OBSERVED_RESIDUAL_QUAD_HALF_SCALE).max(1.0e-3);
     let mut residual_quads = 0usize;
     for &atom_index in &residual {
@@ -4517,10 +4552,150 @@ pub fn observed_planar_surface_projection_plan(
     }
     Ok(ObservedSurfacePlan {
         quads: out,
+        support_quads,
         supports: supports.len(),
         observed_atoms,
         residual_atoms: residual.len(),
     })
+}
+
+/// Summary of the mixed observed-support + inferred-gap closure plan.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MixedClosureSummary {
+    pub observed_quads: usize,
+    pub inferred_quads: usize,
+    pub observed_supports: usize,
+    pub observed_atoms: usize,
+    pub residual_atoms: usize,
+    pub observed_area: f32,
+    pub inferred_area: f32,
+    pub envelope_area: f32,
+    pub gate_ok: bool,
+    pub provenance: Origin,
+}
+
+/// Mixed closure plan: coherent observed planar supports where available,
+/// labelled InferredClosure envelope quads filling the remaining gaps.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MixedClosurePlan {
+    pub quads: Vec<ArchQuad>,
+    pub summary: MixedClosureSummary,
+}
+
+/// Provenance/material/form/area parity gate for mixed close plans. Accepts
+/// only `Observed`+`SeedContact` observed supports and
+/// `Inferred`+`InferredClosure` gap quads (never TemplateGrammar/observer
+/// geometry), requires both classes present, and enforces the observed-area
+/// budget relative to the seed envelope.
+pub fn mixed_closure_parity(
+    seed: &ImplicateSeed,
+    quads: &[ArchQuad],
+) -> Result<(usize, usize, f32, f32, f32), String> {
+    let size = seed.bounds.size();
+    let envelope_area = (2.0
+        * ((size[0] * size[1]).max(0.0)
+            + (size[1] * size[2]).max(0.0)
+            + (size[0] * size[2]).max(0.0)))
+    .max(1.0e-3);
+    let mut observed_quads = 0usize;
+    let mut inferred_quads = 0usize;
+    let mut observed_area = 0.0f32;
+    let mut inferred_area = 0.0f32;
+    for quad in quads {
+        let valid_provenance = quad.provenance.validate().is_ok();
+        if !valid_provenance {
+            return Err("mixed closure parity: invalid provenance record".into());
+        }
+        let is_observed = quad.provenance.origin == Origin::Observed
+            && quad.provenance.producer == ProducerRelation::SeedContact;
+        let is_inferred = quad.provenance.origin == Origin::Inferred
+            && quad.provenance.producer == ProducerRelation::InferredClosure;
+        if !is_observed && !is_inferred {
+            return Err(format!(
+                "mixed closure parity: illegal provenance {:?}/{:?}",
+                quad.provenance.origin,
+                quad.provenance.producer
+            ));
+        }
+        let Some(material) = seed.materials.get(quad.material as usize) else {
+            return Err("mixed closure parity: unknown material".into());
+        };
+        if quad.form != surface_form_descriptor(quad.role, material.form) {
+            return Err("mixed closure parity: material/form descriptor mismatch".into());
+        }
+        let c = quad.corners;
+        let e1 = [c[1][0] - c[0][0], c[1][1] - c[0][1], c[1][2] - c[0][2]];
+        let e2 = [c[3][0] - c[0][0], c[3][1] - c[0][1], c[3][2] - c[0][2]];
+        let cross = [
+            e1[1] * e2[2] - e1[2] * e2[1],
+            e1[2] * e2[0] - e1[0] * e2[2],
+            e1[0] * e2[1] - e1[1] * e2[0],
+        ];
+        let area = (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]).sqrt();
+        if !area.is_finite() || area <= 0.0 {
+            return Err("mixed closure parity: non-finite/zero quad area".into());
+        }
+        if is_observed {
+            observed_quads += 1;
+            observed_area += area;
+        } else {
+            inferred_quads += 1;
+            inferred_area += area;
+        }
+    }
+    if observed_quads == 0 {
+        return Err("mixed closure parity: no observed planar supports".into());
+    }
+    if inferred_quads == 0 {
+        return Err("mixed closure parity: no inferred gap quads".into());
+    }
+    if observed_area > envelope_area * MIXED_OBSERVED_AREA_BUDGET {
+        return Err(format!(
+            "mixed closure parity: observed area {observed_area:.2} exceeds envelope budget {:.2}",
+            envelope_area * MIXED_OBSERVED_AREA_BUDGET
+        ));
+    }
+    Ok((
+        observed_quads,
+        inferred_quads,
+        observed_area,
+        inferred_area,
+        envelope_area,
+    ))
+}
+
+/// Build the mixed observed + labelled-inferred closure plan: coherent planar
+/// observed supports above `MIXED_SUPPORT_MIN_FRACTION`, with inferred
+/// envelope quads supplying the gaps. Gate failures return an error (callers
+/// fall back to the labelled inferred envelope).
+pub fn mixed_surface_closure_plan(
+    seed: &ImplicateSeed,
+    options: UnfoldOptions,
+    frame: &SeedFrame,
+) -> Result<MixedClosurePlan, String> {
+    let observed_plan =
+        observed_planar_surface_projection_plan_with_threshold(seed, MIXED_SUPPORT_MIN_FRACTION)?;
+    let support_end = observed_plan.support_quads.min(observed_plan.quads.len());
+    let observed_quads = observed_plan.quads[..support_end].to_vec();
+    let inferred_quads = inferred_surface_closure(seed, options, frame);
+    let mut quads = Vec::with_capacity(observed_quads.len() + inferred_quads.len());
+    quads.extend(observed_quads.iter().copied());
+    quads.extend(inferred_quads.iter().copied());
+    let (observed_count, inferred_count, observed_area, inferred_area, envelope_area) =
+        mixed_closure_parity(seed, &quads)?;
+    let summary = MixedClosureSummary {
+        observed_quads: observed_count,
+        inferred_quads: inferred_count,
+        observed_supports: observed_plan.supports,
+        observed_atoms: observed_plan.observed_atoms,
+        residual_atoms: observed_plan.residual_atoms,
+        observed_area,
+        inferred_area,
+        envelope_area,
+        gate_ok: true,
+        provenance: Origin::Inferred,
+    };
+    Ok(MixedClosurePlan { quads, summary })
 }
 
 /// Parity metrics for the seed feature/lamp projection (observed feature/// Parity metrics for the seed feature/lamp projection (observed feature
@@ -5707,7 +5882,32 @@ fn architecture_plan(
             }
             observed
         } else {
-            let mut surfaces = inferred_surface_closure(seed, options, &frame);
+            let mut surfaces = if std::env::var_os("RHEO_MIXED_CLOSURE").is_some() {
+                match mixed_surface_closure_plan(seed, options, &frame) {
+                    Ok(plan) => {
+                        if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
+                            eprintln!(
+                                "mixed closure: {} observed + {} inferred quads, observed area {:.2} / envelope {:.2}, residual atoms {} / {}",
+                                plan.summary.observed_quads,
+                                plan.summary.inferred_quads,
+                                plan.summary.observed_area,
+                                plan.summary.envelope_area,
+                                plan.summary.residual_atoms,
+                                plan.summary.observed_atoms
+                            );
+                        }
+                        plan.quads
+                    }
+                    Err(error) => {
+                        if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
+                            eprintln!("mixed closure refused: {error}");
+                        }
+                        inferred_surface_closure(seed, options, &frame)
+                    }
+                }
+            } else {
+                inferred_surface_closure(seed, options, &frame)
+            };
             let tiled_features = tile_observed_quads(
                 &[],
                 &feature_quads,
@@ -8759,6 +8959,38 @@ mod tests {
             quad.provenance.origin == Origin::Observed
                 && quad.provenance.producer == ProducerRelation::SeedContact
         }));
+        let options = default_options();
+        let origin = [-1.0, -1.0, -1.0];
+        let high = [2.0, 2.0, 2.0];
+        let frame = derive_seed_frame(&seed, options, origin, high);
+        let mixed = mixed_surface_closure_plan(&seed, options, &frame).unwrap();
+        assert!(mixed.summary.gate_ok);
+        assert!(mixed.summary.observed_quads > 0);
+        assert!(mixed.summary.inferred_quads > 0);
+        assert!(mixed.summary.observed_area <= mixed.summary.envelope_area);
+        let mut observed_seen = false;
+        let mut inferred_seen = false;
+        for quad in &mixed.quads {
+            match (quad.provenance.origin, quad.provenance.producer) {
+                (Origin::Observed, ProducerRelation::SeedContact) => observed_seen = true,
+                (Origin::Inferred, ProducerRelation::InferredClosure) => inferred_seen = true,
+                other => panic!("unexpected mixed provenance {other:?}"),
+            }
+        }
+        assert!(observed_seen && inferred_seen);
+        // Tampered provenance is rejected by the mixed parity gate.
+        let mut tampered = mixed.quads.clone();
+        tampered[0].provenance =
+            ProvenanceRecord::new(Origin::Inferred, ProducerRelation::SeedContact, 1);
+        assert!(mixed_closure_parity(&seed, &tampered).is_err());
+        // Inflated observed geometry violates envelope area budget.
+        let mut inflated = mixed.quads.clone();
+        for corner in &mut inflated[0].corners {
+            for axis in 0..3 {
+                corner[axis] *= 100.0;
+            }
+        }
+        assert!(mixed_closure_parity(&seed, &inflated).is_err());
     }
 
     #[test]

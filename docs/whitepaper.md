@@ -2523,6 +2523,12 @@ positions with shared intrinsics, pinned first-view and monocular scale gauge
 without multi-view landmarks are refused with unchanged evidence rather than
 claiming pose refinement.
 
+**Mixed observed+inferred closure (2026-12-16).** Coherent observed planar
+supports above the support-atom floor can be combined with labelled
+InferredClosure gap quads under a provenance/material/form/area parity gate;
+real seeds currently reach only ~20-23% observed envelope area and remain
+opt-in pending coverage/visual qualification.
+
 **Observed planar-support closure gate (2026-12-16).** Observed contact
 authority extracts deterministic RANSAC plane supports over atom positions
 only, tiles each support's occupied in-plane cells into material-preserving

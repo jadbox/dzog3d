@@ -1631,8 +1631,37 @@ second shading world.
   lawful 33/33, holon 9/9, single-world 9/9, moment agreement PASS, capture
   corpus PASS, D1 gate PASS. 0.1 remains open: real captures need either
   lower-noise observed surfaces/agreement or a mixed observed+labelled
-  inferred closure; observed planar quads are also still in seed-local
-  coordinates relative to the streamed window.
+  **Mixed observed+inferred closure slice (2026-12-16):** added
+  `MixedClosurePlan`/`MixedClosureSummary`, `mixed_closure_parity` and
+  `mixed_surface_closure_plan` in `unfoldment.rs`: coherent planar observed
+  supports passing `MIXED_SUPPORT_MIN_FRACTION=0.05` are combined with
+  `inferred_surface_closure` gap quads; observed support quads are sliced via
+  new `ObservedSurfacePlan.support_quads` (residual per-atom cells excluded).
+  Parity gate accepts only `Observed`+`SeedContact` and
+  `Inferred`+`InferredClosure` records with valid material/form descriptors,
+  requires both classes present, and enforces observed area <=
+  `MIXED_OBSERVED_AREA_BUDGET=1.0 * envelope_area`; illegal provenance,
+  unknown material/form mismatch, empty class and inflated geometry are
+  rejected. Extended test
+  `observed_planar_surface_plan_tiles_noisy_walls_with_bounded_area` verifies
+  mixed plan has both observed/inferred quads, valid provenance mix, area
+  budget, tampered provenance rejection and inflated-area rejection.
+  Opt-in `RHEO_MIXED_CLOSURE=1` debug path in `architecture_plan` measures
+  real seeds:
+  - Wolf: 551 observed + 34 inferred quads; observed area 29.18 m2 vs
+    envelope 136.53 m2; residual atoms 2111/3176; carrier 2556 triangles.
+  - Q2: 671 observed + 58 inferred quads; observed area 44.75 m2 vs envelope
+    192.69 m2; residual atoms 4343/6186; carrier 2916 triangles.
+  Both pass the parity gate, but observed supports still cover only ~20-23%
+  of envelope area and leave large residual atom sets, so production remains
+  on the labelled inferred closure until visual/coverage QA clears promotion.
+  Fresh `out/1262_wolf3d_mixed_closure.mp4` and
+  `out/1263_q2_mixed_closure.mp4` byte-identical to 1260/1261; Rheo clips
+  clean/no geometry defects. Tests: `rheo-dzog` **431**, `dzog-seed` 48,
+  `dzog-play` 111, `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33,
+  holon 9/9, single-world 9/9, moment agreement PASS, capture corpus PASS, D1
+  gate PASS. Remaining 0.1: promote/QA mixed closure or raise coherent
+  observed coverage before replacing inferred envelope.
   **A4 projection-subspace slice (2026-12-15, partial):** `capture.rs` now
   exposes `ProjectionSubspace`/`ProjectionSubspaceKind` derived from the
   unified `CaptureModel` (`plane_normal`, `motion_axis`, ranks, confidence;
@@ -2415,6 +2444,15 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   96 frames); byte-identical to 1258/1259.
 - Rheo clip: Wolf clean (no defects); Q2 no defects, consistent lighting,
   lamps visible, coherent architecture, low-res textures noted.
+
+### Fresh Rheo after Workstream 0.1 mixed closure (2026-12-16)
+
+- Recorded `out/1262_wolf3d_mixed_closure.mp4` and
+  `out/1263_q2_mixed_closure.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames); byte-identical to 1260/1261.
+- Rheo clip: Wolf clean (no defects); Q2 no geometry defects, lamps visible,
+  coherent architecture; flat/low-res textures and high-contrast end light
+  noted.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

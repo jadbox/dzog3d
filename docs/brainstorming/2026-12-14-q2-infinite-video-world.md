@@ -1373,6 +1373,14 @@ explicit.
   18 train views, 5/5 heldout views localized from 753 obs, median 2.525 px,
   rms 8.131 px, max 61.27 px -> refused by 1 px prior; train rms 1.953.
 
+### Workstream 0.1 mixed observed+inferred closure (2026-12-16)
+
+- Added mixed closure plan + parity gate (observed supports >=5% atoms +
+  inferred gap quads, area budget, legal provenance/material/form).
+  Real opt-in metrics: Wolf 551 observed+34 inferred, area 29.18/136.53,
+  residual 2111/3176; Q2 671+58, 44.75/192.69, residual 4343/6186. Production
+  remains inferred pending coverage/visual QA.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`
