@@ -93,6 +93,10 @@ pub struct UnfoldOptions {
     /// module (true periodic contact-matrix tiling) instead of a planar bay
     /// lattice.
     pub periodic_tiling: bool,
+    /// A/B production path: project exact boundary quads from observed seed
+    /// plane atoms (`Observed` + `SeedContact`) instead of the grammar plans;
+    /// rejected by the observed-projection parity gate if inconsistent.
+    pub observed_projection: bool,
     /// Iterative start-fit overrides for exact continuous architecture.
     pub arch_fit: ArchFit,
 }
@@ -116,6 +120,7 @@ impl Default for UnfoldOptions {
             progression_axis: None,
             progression_origin: None,
             periodic_tiling: false,
+            observed_projection: false,
             arch_fit: ArchFit::default(),
         }
     }
@@ -1917,7 +1922,7 @@ impl ArchFit {
 /// One exact continuous boundary quad: the common primitive that projects to
 /// both the renderer's triangle carrier and the Holon support/contact complex
 /// (whitepaper §3.1.4).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ArchQuad {
     pub corners: [[f32; 3]; 4],
     pub normal: [f32; 3],
@@ -4149,6 +4154,26 @@ fn architecture_plan(
         return ArchPlan { quads: Vec::new(), metrics: ArchMetrics::default() };
     }
     let frame = derive_seed_frame(seed, options, origin, high);
+    if options.observed_projection {
+        let quads = observed_contact_projection_plan(seed)
+            .and_then(|quads| {
+                observed_projection_gate(seed, &quads)?;
+                Ok(quads)
+            })
+            .unwrap_or_default();
+        let metrics = ArchMetrics {
+            floor_y: frame.floor_y,
+            ceil_y: frame.ceil_y,
+            half_w: frame.half_w,
+            has_ceiling: frame.has_ceiling,
+            u_center: frame.u_center,
+            v_stage: frame.v_anchor,
+            pitch: frame.pitch,
+            lamp_y_offset: options.arch_fit.lamp_y_offset,
+            masonry: frame.enclosed,
+        };
+        return ArchPlan { quads, metrics };
+    }
     let (quads, metrics) = if frame.enclosed {
         plan_masonry(seed, options, &frame)
     } else {
@@ -6652,5 +6677,29 @@ mod tests {
         for corner in quad.corners {
             assert!((corner[2] - 1.0).abs() < 1.0e-4, "corner off observed plane: {corner:?}");
         }
+    }
+    #[test]
+    fn observed_projection_ab_path_uses_gated_observed_quads() {
+        let (seed, _) = observed_projection_seed();
+        let mut options = UnfoldOptions::default();
+        options.dims = [16, 16, 16];
+        options.cell = 0.25;
+        options.max_regions = 4096;
+        options.max_breadth = 3;
+        options.origin = Some([-2.0, -2.0, -2.0]);
+        options.observed_projection = true;
+        let origin = options.origin.unwrap();
+        let high = [origin[0] + 4.0, origin[1] + 4.0, origin[2] + 4.0];
+        let plan = architecture_plan(&seed, options, origin, high, 1);
+        let expected = observed_contact_projection_plan(&seed).unwrap();
+        assert_eq!(plan.quads, expected);
+        assert_eq!(plan.quads.len(), 1);
+        assert_eq!(plan.quads[0].provenance.origin, Origin::Observed);
+        assert_eq!(plan.quads[0].provenance.producer, ProducerRelation::SeedContact);
+        let brick = unfold_brick(&seed, BrickKey::new(0, 0, 0), options).unwrap();
+        assert!(brick.complex.len() > 0, "observed quads must stamp Holon support");
+        let (checked, mismatches) = plan_vs_complex_mismatches(&seed, options);
+        assert!(checked > 0, "observed A/B projection must hit complex cells");
+        assert_eq!(mismatches, 0, "observed projection must agree with complex planes");
     }
 }

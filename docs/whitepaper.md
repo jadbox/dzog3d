@@ -2286,6 +2286,16 @@ provenance into the carrier sentinel. All production grammar primitives
 validate as `Inferred` + `TemplateGrammar`; HolonRegion producer/generation
 remains open.
 
+**Observed-projection A/B production path (2026-12-15).**
+`UnfoldOptions.observed_projection` selects the gated observed-contact
+projection in `architecture_plan`; the parity gate rejects inconsistent
+quads, and the same quads stamp Holon support. `RHEO_OBSERVED_PROJECTION=1`
+exposes the A/B path in `dzog-play`; a Wolf A/B render exits 0 with 1042
+observed / 0 inferred regions and zero plan-vs-complex plane mismatches.
+It remains opt-in until observed projection covers the full architectural
+feature/lamp closure; the default production/demo path is still the grammar
+plan.
+
 **Observed-projection parity gate (2026-12-15).** `ObservedProjectionParity`
 and `observed_projection_gate(seed, quads)` certify the first observed-contact
 projection slice against the observed seed: atom coverage, projected quad

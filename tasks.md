@@ -447,6 +447,18 @@ whole scene's biome/order, not a single-frame palette heuristic.
   `dzog-seed` 35, `dzog-play` 111, gate 30/30. Still not wired into
   production selection; next slice is A/B promotion with observed-contact
   parity against the Holon complex.
+  **A/B production promotion (2026-12-15):** added
+  `UnfoldOptions.observed_projection` (default false) selecting the gated
+  `observed_contact_projection_plan` quads in `architecture_plan` and rejecting
+  a projection that fails `observed_projection_gate`; wired
+  `RHEO_OBSERVED_PROJECTION=1` in `dzog-play` as the A/B production path.
+  `observed_projection_ab_path_uses_gated_observed_quads` verifies gated
+  observed quads, Holon support stamping and zero plan-vs-complex plane
+  mismatches; default grammar path unchanged. A/B render of the Wolf bundle at
+  640x360 exit 0 (`1042 regions: 1042 observed, 0 inferred`). Tests:
+  `rheo-dzog` **389**, `rheo-dzog-render` 228, `dzog-seed` 35, `dzog-play`
+  111, gate 30/30. Still opt-in until observed projection covers the full
+  architectural feature/lamp closure; default demo remains grammar path.
 - [ ] **0.2 — Retire grammar-first production path.**
   Quarantine `plan_masonry`/`plan_corridor` as test/diagnostic fixtures only
   (module-gated or moved), remove their use from `architecture_plan`,
@@ -642,6 +654,17 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   blur/smearing (texture read), ceiling-strip/door-frame aliasing, and
   flat/soft lighting/AO; 4.0 s clip clean forward motion, no popping/flicker/
   tearing/holes/occlusion errors/camera artifacts.
+
+### Fresh Rheo after observed-projection A/B promotion (2026-12-15)
+
+- Recorded `out/1182_wolf3d_observed_ab.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames; default path unchanged). Still `1182_wolf3d_observed_ab_still.png`:
+  coherent corridor, crown molding present; flags door-frame/ceiling-strip
+  aliasing and flat/inconsistent blue-wall lighting; 4.0 s clip clean forward
+  motion, no popping/flicker/tearing/holes/occlusion errors/camera artifacts.
+- A/B observed-projection diagnostic still
+  `1182_wolf3d_observed_ab_projection.png` (640x360) confirms the opt-in
+  observed-contact carrier renders (1042 observed regions, 0 inferred).
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

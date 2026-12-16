@@ -815,6 +815,16 @@ explicit.
   smearing/motion blur, ceiling/door aliasing, flat/soft lighting; 4.0 s clip
   clean forward motion.
 
+### Observed-projection A/B production promotion (2026-12-15)
+
+- `UnfoldOptions.observed_projection` selects gated observed-contact quads in
+  `architecture_plan`; `RHEO_OBSERVED_PROJECTION=1` wires the A/B path in
+  `dzog-play`. Test verifies observed quads, Holon stamping and zero
+  plan-vs-complex mismatches; Wolf A/B render exits 0 with 1042 observed / 0
+  inferred regions. Default grammar path unchanged.
+- Fresh Rheo 1182 default demo: crown present; flags door/ceiling aliasing and
+  flat blue lighting; 4.0 s clip clean forward motion.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`
