@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""D1 baseline/validation report for Wolf3D, Q2, and 2D holdout assessment.
+
+Collects capture-model metrics from `dzog-gen seed assess`, render clip
+luma/contrast from current and archived 4 s clips, and single-frame timing.
+Writes `/mnt/storage/opencode/d1_baseline/{report.json,summary.md}`.
+No game/profile branch: all inputs use the same assess/render path.
+"""
+from __future__ import annotations
+import json, os, subprocess, sys, time
+from pathlib import Path
+from PIL import Image
+import numpy as np
+
+ROOT = Path(__file__).resolve().parent.parent
+GEN = ROOT / "target/fast/dzog-gen"
+PLAY = ROOT / "target/fast/dzog-play"
+OUT = Path(os.environ.get("D1_BASELINE_DIR", "/mnt/storage/opencode/d1_baseline"))
+TMP = Path("/tmp/opencode/d1_baseline")
+WOLF_BUNDLE = Path("/mnt/storage/opencode/wolf_level.lvl")
+Q2_BUNDLE = Path("/mnt/storage/opencode/q2_style.lvl")
+RAPTOR_2D = ROOT / "out/916_raptor_onefield_standalone.rheob"
+WOLF_CLIP = ROOT / "out/1220_wolf3d_c2b2_holdout.mp4"
+Q2_CLIP = ROOT / "out/1224_q2_inferred_lamps_4s.mp4"
+Q2_ARCHIVE = ROOT / "out/1157_q2_infinite_world.mp4"
+WOLF_ARCHIVE = ROOT / "out/1159_wolf3d_remastered_world.mp4"
+POSE_WOLF = Path("/tmp/opencode/pose_1178_t05.json")
+POSE_Q2 = Path("/mnt/storage/opencode/q2_start_video/q2_poses.json")
+
+
+def run_json(args: list[str]) -> dict:
+    proc = subprocess.run([str(GEN), *args], capture_output=True, text=True, timeout=120, cwd=ROOT)
+    if proc.returncode != 0:
+        return {"_error": (proc.stderr or proc.stdout).strip()[:400]}
+    try:
+        return json.loads(proc.stdout)
+    except json.JSONDecodeError as error:
+        return {"_error": f"json: {error}"}
+
+
+def subspace_kind(model: dict) -> str:
+    if model.get("refusal") or float(model.get("confidence", 0.0)) < 0.02:
+        return "Refused"
+    geom = int(model.get("geometry_rank", 0))
+    plane = int(model.get("plane_rank", 0))
+    motion = int(model.get("motion_rank", 0))
+    if geom <= 2:
+        if motion == 1:
+            n = model.get("plane_normal", [0, 0, 1])
+            m = model.get("motion_axis", [0, 0, 0])
+            d = sum(a * b for a, b in zip(n, m))
+            t = [m[i] - n[i] * d for i in range(3)]
+            return "OrthogonalExtrusion" if sum(v * v for v in t) ** 0.5 >= 0.25 else "Planar"
+        return "Planar"
+    if plane <= 1:
+        return "OrthogonalExtrusion"
+    return "Full3D"
+
+
+def model_row(label: str, bundle: Path) -> dict:
+    result = run_json(["seed", "assess", str(bundle), "--json"])
+    if "_error" in result:
+        return {"label": label, "bundle": str(bundle), "status": "error", "error": result["_error"]}
+    top = (result.get("projection_hypotheses") or [{}])[0]
+    return {
+        "label": label,
+        "bundle": str(bundle),
+        "status": "assessed",
+        "views": result.get("views"),
+        "points": result.get("points"),
+        "center_w": result.get("center_w"),
+        "plane_rank": result.get("plane_rank"),
+        "geometry_rank": result.get("geometry_rank"),
+        "motion_rank": result.get("motion_rank"),
+        "confidence": result.get("confidence"),
+        "refusal": result.get("refusal"),
+        "subspace": subspace_kind(result),
+        "top_hypothesis": top.get("kind"),
+        "heldout_rms_px": top.get("heldout_rms_px"),
+        "train_rms_px": top.get("train_rms_px"),
+        "whitened_rank": (result.get("whitened_observability") or {}).get("rank"),
+    }
+
+
+def clip_metrics(label: str, path: Path) -> dict:
+    if not path.exists():
+        return {"label": label, "path": str(path), "status": "missing"}
+    TMP.mkdir(parents=True, exist_ok=True)
+    frame = TMP / f"{label}.png"
+    subprocess.run(
+        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", "1", "-i", str(path),
+         "-frames:v", "1", str(frame)],
+        check=True,
+    )
+    im = np.asarray(Image.open(frame).convert("RGB"), dtype=np.float32)
+    luma = 0.2126 * im[:, :, 0] + 0.7152 * im[:, :, 1] + 0.0722 * im[:, :, 2]
+    return {
+        "label": label,
+        "path": str(path),
+        "status": "measured",
+        "mean_rgb": [round(float(v), 1) for v in im.mean(axis=(0, 1))],
+        "mean_luma": round(float(luma.mean()), 2),
+        "luma_std": round(float(luma.std()), 2),
+        "dark_fraction": round(float((luma < 16.0).mean()), 3),
+    }
+
+
+def time_play_once(bundle: Path, poses: Path, name: str) -> dict:
+    TMP.mkdir(parents=True, exist_ok=True)
+    out_dir = TMP / f"one_{name}"
+    if out_dir.exists():
+        import shutil
+        shutil.rmtree(out_dir)
+    env = os.environ.copy()
+    env.update({
+        "RHEO_NO_MESH": "1", "RHEO_NO_REPROJECT": "1", "RHEO_NO_DENSE_APPEARANCE": "1",
+        "RHEO_FIELD_AT_OBSERVED": "1", "RHEO_NO_OBSERVED_DEPTH": "1", "RHEO_NO_DENSITY": "1",
+        "RHEO_NO_OVERLAY": "1", "RHEO_WARMUP": "2",
+    })
+    t0 = time.perf_counter()
+    proc = subprocess.run(
+        [str(PLAY), "--bundle", str(bundle), "--play", "--width", "1280", "--height", "720",
+         "--ssaa", "1", "--frames", "1", "--poses", str(poses), "--record", str(out_dir)],
+        capture_output=True, text=True, timeout=180, cwd=ROOT, env=env,
+    )
+    elapsed = time.perf_counter() - t0
+    return {"name": name, "ok": proc.returncode == 0, "seconds_720p_1frame_ssaa1": round(elapsed, 2)}
+
+
+def main() -> int:
+    if not GEN.exists() or not PLAY.exists():
+        print("missing binaries; build dzog-gen and dzog-play first", file=sys.stderr)
+        return 2
+    OUT.mkdir(parents=True, exist_ok=True)
+    models = [
+        model_row("wolf3d", WOLF_BUNDLE),
+        model_row("q2", Q2_BUNDLE),
+        model_row("raptor_2d_capture", RAPTOR_2D),
+    ]
+    controls = run_json(["seed", "capture-controls", "--json"])
+    controls_ok = isinstance(controls, list)
+    control_map = {row.get("label"): row for row in controls if isinstance(row, dict)} if controls_ok else {}
+    clips = [
+        clip_metrics("wolf3d_current", WOLF_CLIP),
+        clip_metrics("wolf3d_archive", WOLF_ARCHIVE),
+        clip_metrics("q2_current", Q2_CLIP),
+        clip_metrics("q2_archive", Q2_ARCHIVE),
+    ]
+    timings = [
+        time_play_once(WOLF_BUNDLE, POSE_WOLF, "wolf3d"),
+        time_play_once(Q2_BUNDLE, POSE_Q2, "q2"),
+    ]
+    checks = []
+    def check(label, ok, detail=""):
+        checks.append({"label": label, "ok": bool(ok), "detail": detail})
+        print(f"  [{'ok' if ok else 'FAIL'}] {label}" + (f" — {detail}" if detail else ""))
+
+    wm = models[0]
+    qm = models[1]
+    check("Wolf3D capture assessed", wm.get("status") == "assessed" and not wm.get("refusal"),
+          str(wm.get("subspace")))
+    check("Q2 capture assessed", qm.get("status") == "assessed" and not qm.get("refusal"),
+          str(qm.get("subspace")))
+    check("Wolf3D top projection hypothesis is calibrated perspective",
+          wm.get("top_hypothesis") == "Perspective" and float(wm.get("heldout_rms_px") or 99) < 0.1,
+          f"heldout={wm.get('heldout_rms_px')}")
+    check("Q2 top projection hypothesis is calibrated perspective",
+          qm.get("top_hypothesis") == "Perspective" and float(qm.get("heldout_rms_px") or 99) < 0.1,
+          f"heldout={qm.get('heldout_rms_px')}")
+    check("2D synthetic planar control selects Planar",
+          controls_ok and control_map.get("synthetic_2d_planar", {}).get("subspace", {}).get("kind") == "Planar")
+    check("2D/2.5D moving planar control selects OrthogonalExtrusion",
+          controls_ok and control_map.get("synthetic_2d_2p5d_moving", {}).get("subspace", {}).get("kind") == "OrthogonalExtrusion")
+    check("2D Raptor observed capture assesses without refusal",
+          models[2].get("status") == "assessed" and not models[2].get("refusal"),
+          f"views={models[2].get('views')} points={models[2].get('points')}")
+    clip_map = {c["label"]: c for c in clips}
+    for label in ("wolf3d_current", "q2_current"):
+        c = clip_map[label]
+        check(f"{label} clip present and not dark", c.get("status") == "measured" and c.get("mean_luma", 0) > 35.0,
+              f"luma={c.get('mean_luma')} dark={c.get('dark_fraction')}")
+    check("Q2 seed-lighting current is brighter than archived old-fit baseline",
+          clip_map["q2_current"].get("mean_luma", 0) > clip_map["q2_archive"].get("mean_luma", 999),
+          f"current={clip_map['q2_current'].get('mean_luma')} archive={clip_map['q2_archive'].get('mean_luma')}")
+    check("Wolf3D/Q2 single-frame timing measured", all(t["ok"] and t["seconds_720p_1frame_ssaa1"] > 0 for t in timings),
+          ", ".join(f"{t['name']}={t['seconds_720p_1frame_ssaa1']}s" for t in timings))
+
+    report = {
+        "schema": "d1-baseline/1",
+        "models": models,
+        "controls": [
+            {"label": k, "subspace": v.get("subspace", {}).get("kind")}
+            for k, v in control_map.items()
+        ],
+        "clips": clips,
+        "timings": timings,
+        "checks": checks,
+        "pass": all(c["ok"] for c in checks),
+    }
+    (OUT / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+    lines = ["# D1 default-path baseline / validation", ""]
+    lines.append("| source | status | views | points | subspace | top hyp | heldout px | whitened rank | confidence |")
+    lines.append("|---|---|---:|---:|---|---|---:|---:|---:|")
+    for row in models:
+        lines.append(
+            f"| {row['label']} | {row.get('status')} | {row.get('views','')} | {row.get('points','')} | "
+            f"{row.get('subspace','')} | {row.get('top_hypothesis','')} | {row.get('heldout_rms_px','')} | "
+            f"{row.get('whitened_rank','')} | {row.get('confidence','')} |"
+        )
+    lines += ["", "| clip | mean luma | luma std | dark frac | mean rgb |", "|---|---:|---:|---:|---|"]
+    for c in clips:
+        lines.append(
+            f"| {c['label']} | {c.get('mean_luma','')} | {c.get('luma_std','')} | "
+            f"{c.get('dark_fraction','')} | {c.get('mean_rgb','')} |"
+        )
+    lines += ["", "Timing (720p 1 frame SSAA1): " + ", ".join(
+        f"{t['name']}={t['seconds_720p_1frame_ssaa1']}s" for t in timings)]
+    lines += ["", "## Checks", ""]
+    for c in checks:
+        lines.append(f"- [{'ok' if c['ok'] else 'FAIL'}] {c['label']}" + (f" — {c['detail']}" if c['detail'] else ""))
+    lines += ["", f"RESULT: {'PASS' if report['pass'] else 'FAIL'}"]
+    (OUT / "summary.md").write_text("\n".join(lines) + "\n")
+    print(f"report: {OUT / 'report.json'}")
+    print(f"summary: {OUT / 'summary.md'}")
+    return 0 if report["pass"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

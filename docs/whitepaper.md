@@ -2350,6 +2350,11 @@ room features project into distinct longitudinal slots within the motif pitch
 instead of stacking at one v, and non-emissive feature quads carry
 `ARCH_FORM_DECAL` matte panel shading rather than the beam streak law.
 
+**D1 baseline/validation report (2026-12-16).** `scripts/d1_baseline_gate.py`
+records one-path capture metrics, current-vs-archived clip luma, planar 2D
+controls and single-frame timings for Wolf3D, Q2 and a 2D observed capture
+under `/mnt/storage/opencode/d1_baseline/`.
+
 **Inferred side luminaires in underdetermined closures (2026-12-16).** When
 a seed has no observed rooms or features, the labelled inferred surface
 closure places seed-derived side-wall luminaire panels at each bay using

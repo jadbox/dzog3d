@@ -1187,6 +1187,13 @@ explicit.
   luminaires from frame geometry and brightest seed material; Q2 gains 32
   lights and visible warm lamps. Fresh 1224 clip/still clean under Rheo.
 
+### D1 baseline/validation table (2026-12-16)
+
+- `scripts/d1_baseline_gate.py` 11/11 PASS: Wolf/Q2 Full3D, Perspective
+  heldout ~1e-5 px; Q2 current luma 66.3 vs archive 47.2; 2D Raptor capture
+  assessed (1 view/975 pts); timings Wolf 1.77 s / Q2 4.15 s. Reports under
+  `/mnt/storage/opencode/d1_baseline/`.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

@@ -1705,6 +1705,15 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 - Rheo clip: no glitches, flicker, popping, tearing, aliasing/crawl, holes,
   occlusion errors or camera artifacts; lamps stable.
 
+### D1 baseline/validation table (2026-12-16)
+
+- Added `scripts/d1_baseline_gate.py` (11/11 PASS) generating
+  `/mnt/storage/opencode/d1_baseline/summary.md`: Wolf3D/Q2/2D Raptor
+  capture assessments, current vs archived clip luma, 2D planar controls,
+  and timings (Wolf 1.77 s, Q2 4.15 s at 720p 1 frame SSAA1). 2D Raptor
+  observed capture assesses (Full3D, 1 view/975 pts) but its unfold refuses
+  no base atom; real 2D video rebuild remains open.
+
 ## 5. Workstream D — Integration, validation, communication (P5)
 
 - [ ] **D1 — Rebuild Q2, Wolf3D, and a 2D holdout** on the new seed/closure
@@ -1714,8 +1723,20 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   **Progress (2026-12-16):** Wolf3D default-path 4 s clip `out/1220` / `1219`
   clean under Rheo; Q2 default-path 4 s clip `out/1222_q2_seed_lighting_4s.mp4`
   recorded with seed LightingClosure, coherent corridor, clean motion under
-  Rheo; old-fit 1221 documented too dark. Still open: 2D holdout, archived
-  baseline timing/quality table, held-out prediction comparison.
+  Rheo; old-fit 1221 documented too dark.
+  **Baseline/validation table slice (2026-12-16):** added
+  `scripts/d1_baseline_gate.py` writing
+  `/mnt/storage/opencode/d1_baseline/{report.json,summary.md}`. It runs the
+  one assessor on Wolf3D, Q2 and the 2D Raptor observed capture
+  (`out/916_raptor_onefield_standalone.rheob`, 1 view / 975 points, assessed
+  without refusal), checks 2D/2.5D synthetic planar controls, compares current
+  vs archived 4 s clips, and times 720p 1-frame SSAA1 play: Wolf3D 1.77 s,
+  Q2 4.15 s. Current metrics: Wolf3D luma 111.31 (dark frac .047), Q2 luma
+  66.27 (dark frac .014) vs archived Q2 47.19; both top hypothesis
+  Perspective with heldout RMS ~1.5e-5 / 6.8e-5 px; both Full3D capture
+  confidence ~0.97. D1 gate **11/11 PASS**. Remaining D1: actual 2D video
+  holdout rebuild/unfold (Raptor capture unfolds refuse no-base-atom) and
+  held-out prediction comparison across full source corpus.
 - [ ] **D2 — Whitepaper sync:** update §3.1.4/§3.3.1/§3.6/§7 with each landed
   law, measured gate, and remaining uncertainty; keep book law primary and
   demo labelled provisional until conformance gates close.
