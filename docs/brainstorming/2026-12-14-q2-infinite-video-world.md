@@ -1095,6 +1095,15 @@ explicit.
   Noisy wall, 6-face box and two-plane corner fixtures pass; observer/capture
   wiring remains open.
 
+### Observed-contact robust clustering + coherence gate (2026-12-15)
+
+- PCA-position clustering replaces noisy normal-facing grouping and reaches
+  460 patches / 3176 atoms (6.9 atoms/patch) with parity passing, but the
+  scattered atoms yield oversized projective patches (403.6 m2 total vs
+  136.5 m2 bounds reference), so a coherence gate rejects them from claiming a
+  closed observed surface; production keeps the labelled inferred envelope.
+  Honest 0.1 status: numeric density threshold cleared, surface coherence not.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

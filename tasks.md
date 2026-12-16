@@ -900,6 +900,28 @@ second shading world.
   111, lawful gate 30/30, holon conformance gate 9/9, moment agreement gate
   PASS (GPU parity PASS). Remaining 0.1 gap: reach >=4 atoms/patch / closed
   observed surface support without inferred envelope.
+  **Robust observed-contact clustering + coherence gate slice (2026-12-15):**
+  `plane_fit::fit_plane_positions` added (PCA plane through positions, two-
+  point pair uses orientation-hint perpendicular). `observed_contact_projection_plan`
+  now clusters observed atoms by spatial merge + PCA plane residual rather
+  than noisy per-atom normal facing; on the real Wolf seed this yields **460
+  patches / 3176 observed atoms (6.9 atoms/patch)** and passes
+  `observed_projection_gate` (all observed atoms covered, 0 material/form/
+  provenance mismatches), clearing the old 4-atoms/patch numeric threshold.
+  However those scattered atoms also form oversized projective patches
+  (total quad area 403.62 m2, max 17.42 m2 vs bounds reference 136.53 m2);
+  rendering the raw connected carrier produced nonsensical giant planes in a
+  preview, so `observed_contact_coherence` now requires total area <= bounds
+  reference and max patch <= 5% reference. Wolf contact is therefore honestly
+  rejected (`coherent false`) and production retains the labelled inferred
+  envelope closure (328 triangles, clean render). Test
+  `observed_contact_projection_clusters_adjacent_coplanar_atoms` now includes
+  an off-plane orthogonal patch and coherence accept/reject assertions.
+  Tests: `rheo-dzog` **414**, `rheo-dzog-render` 229, `dzog-seed` 39,
+  `dzog-play` 111, `rheo-bundle` 10, lawful 32/32, holon 9/9, single-world
+  9/9, moment agreement PASS, capture corpus gate PASS. 0.1 still open:
+  observed atoms need a coherent closed surface fit (not just >=4 atoms/
+  patch) before replacing inferred closure.
   **A4 projection-subspace slice (2026-12-15, partial):** `capture.rs` now
   exposes `ProjectionSubspace`/`ProjectionSubspaceKind` derived from the
   unified `CaptureModel` (`plane_normal`, `motion_axis`, ranks, confidence;
@@ -1367,6 +1389,14 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   SSAA4, 96 frames).
 - Rheo clip: **clean** — no popping, flicker, tearing, aliasing/crawl, holes,
   occlusion errors or camera artifacts.
+
+### Fresh Rheo after robust observed-contact clustering + coherence gate (2026-12-15)
+
+- Recorded `out/1210_wolf3d_p1_observed_cluster.mp4` (4.0 s, 1280x720,
+  24 fps, SSAA4, 96 frames); byte-identical default clip.
+- Rheo clip: no popping, flicker, tearing, holes, occlusion errors or camera
+  artifacts; static floor-tile/wall-sign pixelation noted on identical bytes
+  (advisory model noise).
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

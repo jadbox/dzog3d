@@ -2330,6 +2330,15 @@ walk, exact/Holon architecture, Holon clock/provenance and analytic moments
 share that authority; surface moments must declare `reads_shared_support` and
 must never claim observed provenance or instantiate a second support.
 
+**Observed-contact robust clustering and coherence gate (2026-12-15).**
+Observed atom grouping uses spatial merge plus PCA plane residual over atom
+positions (`fit_plane_positions`) instead of noisy raw-normal facing. This
+covers observed atoms with multi-atom patches, but scattered atoms can form
+oversized projective planes; the contact carrier is accepted only when total
+patch area is within the seed bounds surface reference and no single patch
+exceeds 5% of it. Otherwise the labelled inferred envelope closure remains
+the production carrier.
+
 **Robust plane/contact estimation from noisy depth (2026-12-15).**
 `rheo_dzog::plane_fit` fits planes deterministically by RANSAC and
 covariance-weighted PCA over depth samples with per-sample sigma inliers and
