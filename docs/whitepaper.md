@@ -2454,6 +2454,12 @@ calibration across real capture bundles rather than only synthetic grids;
 `dzog-gen seed observe-calibrate` aggregates held-out P/R and leak checks
 over multiple series with contiguous train/held-out splits.
 
+**Seed normal orientation and fresh-seed audit (2026-12-16).** Contact-field
+atoms orient their surface normals toward the agreeing observed-view
+directions; D1 audits rebuild the seed from each bundle before scoring.
+Wolf/Q2 contact-sign agreement now pass 0.95 (0.9999/0.9961), while envelope
+coverage remains below the 0.99 prior.
+
 **Held-out audit nearest-atom ownership (2026-12-16).** Seed holdout audit
 assigns each held-out sample to the nearest atom by reach-normalized distance
 across scales rather than smallest scale priority; real contact-sign agreement

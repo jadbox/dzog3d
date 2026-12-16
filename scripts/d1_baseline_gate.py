@@ -129,21 +129,22 @@ def time_play_once(bundle: Path, poses: Path, name: str) -> dict:
 
 
 def audit_holdout(label: str, bundle: Path) -> dict:
-    """Extract the bundle's implicate seed and run the seed holdout audit."""
-    if not RHEO.exists():
-        return {"label": label, "status": "error", "error": "missing rheo binary"}
+    """Build a fresh implicate seed from the bundle and audit its holdout."""
+    if not GEN.exists():
+        return {"label": label, "status": "error", "error": "missing dzog-gen binary"}
     work = TMP / f"audit_{label}"
     if work.exists():
         import shutil
         shutil.rmtree(work)
     work.mkdir(parents=True, exist_ok=True)
+    seed = work / f"{label}.seed"
     proc = subprocess.run(
-        [str(RHEO), "bundle", "unpack", str(bundle), str(work)],
-        capture_output=True, text=True, timeout=120, cwd=ROOT,
+        [str(GEN), "seed", "enfold", str(bundle), str(seed)],
+        capture_output=True, text=True, timeout=180, cwd=ROOT,
     )
-    seed = work / "sections" / "implicate.bin"
     if proc.returncode != 0 or not seed.exists():
-        return {"label": label, "status": "no_implicate_section"}
+        return {"label": label, "status": "seed_build_failed",
+                "error": (proc.stderr or proc.stdout)[:300]}
     aud = subprocess.run(
         [str(GEN), "seed", "audit", str(bundle), str(seed)],
         capture_output=True, text=True, timeout=180, cwd=ROOT,

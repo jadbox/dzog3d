@@ -2498,6 +2498,14 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   coherent architecture; flat lighting/low-res muddy textures and slight end
   bloom noted.
 
+### Fresh Rheo after seed normal orientation + D1 fresh-seed audit (2026-12-16)
+
+- Recorded `out/1268_wolf3d_audit_normals.mp4` and
+  `out/1269_q2_audit_normals.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames); byte-identical to 1266/1267.
+- Rheo clip: Wolf clean (no defects); Q2 no major glitches/artifacts, lamps
+  visible, coherent architecture; flat plane-like lamps noted.
+
 ## 5. Workstream D — Integration, validation, communication (P5)
 
 - [ ] **D1 — Rebuild Q2, Wolf3D, and a 2D holdout** on the new seed/closure
@@ -2564,8 +2572,27 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   clean/no geometry defects. Tests: `rheo-dzog` 431, `dzog-seed` **48**,
   `dzog-play` 111, `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33,
   holon 9/9, single-world 9/9, moment agreement PASS, capture corpus PASS,
-  D1 gate PASS. Remaining D1: contact-sign gap 0.028/0.021 to 0.95,
-  envelope coverage gap, 2D audit support, full-source corpus comparison.
+  **Seed normal orientation + D1 fresh-seed audit slice (2026-12-16):**
+  `enfold_contact_sections` now orients each draft atom normal toward the
+  summed observed-view direction of views that agree with its depth/free-space
+  support (flips only when `normal · sum(view_position - atom_position) < 0`),
+  and `d1_baseline_gate.py` builds a fresh emergency `implicate` seed from
+  each bundle via `dzog-gen seed enfold` before auditing instead of reading
+  the stale embedded seed. Measured fresh-seed audits:
+  - Wolf: contact-sign agreement **0.9999 PASS** (7814/7815, threshold
+    0.95), envelope coverage 0.8774 (still <0.99), plane RMS 0.2318 m.
+  - Q2: contact-sign agreement **0.9961 PASS** (375051/376527), envelope
+    coverage 0.8601 (still <0.99), plane RMS 0.1633 m.
+  - 2D Raptor: 0/0/0 (no agreeing observed views after single-view rebuild).
+  D1 gate remains **14/14 PASS** for measurement/tooling; contact-sign
+  thresholds now met on both real sources, envelope-coverage threshold
+  remains open. Fresh `out/1268_wolf3d_audit_normals.mp4` and
+  `out/1269_q2_audit_normals.mp4` byte-identical to 1266/1267; Rheo clips
+  clean/no geometry defects. Tests: `rheo-dzog` 431, `dzog-seed` 48,
+  `dzog-play` 111, `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33,
+  holon 9/9, single-world 9/9, moment agreement PASS, capture corpus PASS,
+  D1 gate PASS. Remaining D1: envelope coverage gap (0.8774/0.8601 vs 0.99),
+  2D audit support, full-source corpus comparison.
   **Q2 inferred ceiling luminaire slice (2026-12-16):** underdetermined
   no-room/no-feature closures now also place inferred ceiling luminaire panels
   per bay (`INFERRED_CEILING_LUMINAIRE_EMISSION=0.8`,

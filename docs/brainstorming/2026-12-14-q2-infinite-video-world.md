@@ -1395,6 +1395,13 @@ explicit.
   0.7631->0.9218, Q2 0.8077->0.9289 (still <0.95); coverage unchanged
   (0.8774/0.8601); plane RMS 0.223/0.152 m; 2D 0/0/0.
 
+### Seed normal orientation + fresh-seed D1 audit (2026-12-16)
+
+- Contact-field draft normals orient toward agreeing view directions; D1 gate
+  rebuilds fresh seed before audit. Contact-sign now PASS: Wolf 0.9999, Q2
+  0.9961 (threshold 0.95). Envelope coverage remains 0.8774/0.8601 (<0.99);
+  2D audit 0/0/0.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

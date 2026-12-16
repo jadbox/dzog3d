@@ -836,6 +836,7 @@ fn enfold_contact_sections(
     for atom in surface_atoms {
         let mut color_sum = [0.0f32; 3];
         let mut heat_sum = [0.0f32; 4];
+        let mut view_dir_sum = [0.0f32; 3];
         let mut agree = 0u32;
         for view in &selected_views {
             let Some([px, py, z]) = project_point(view, atom.position) else {
@@ -859,6 +860,9 @@ fn enfold_contact_sections(
             for channel in 0..3 {
                 color_sum[channel] += rgb[channel];
             }
+            view_dir_sum[0] += view.position[0] - atom.position[0];
+            view_dir_sum[1] += view.position[1] - atom.position[1];
+            view_dir_sum[2] += view.position[2] - atom.position[2];
             if !options.flat_heat {
                 if let Some(heat) = heats.get(&view.name) {
                     heat_sum[0] +=
@@ -876,9 +880,17 @@ fn enfold_contact_sections(
             continue;
         }
         let inv = 1.0 / agree as f32;
+        let mut normal = atom.normal;
+        if normal[0] * view_dir_sum[0]
+            + normal[1] * view_dir_sum[1]
+            + normal[2] * view_dir_sum[2]
+            < 0.0
+        {
+            normal = [-normal[0], -normal[1], -normal[2]];
+        }
         drafts.push(Draft {
             position: atom.position,
-            normal: atom.normal,
+            normal,
             residual: atom.residual,
             color: [
                 color_sum[0] * inv,
