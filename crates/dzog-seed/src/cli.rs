@@ -641,7 +641,7 @@ fn factor_graph(bundle: &str, rest: &[String]) -> Result<(), String> {
     } else {
         if let Some(report) = &holdout_report {
             println!(
-                "holdout: {} train views, {} heldout views localized {}/{} ({} obs), rms {:.3} px median {:.3} max {:.3}, leaks {}",
+                "holdout: {} train views, {} heldout views localized {}/{} ({} obs), rms {:.3} px median {:.3} max {:.3}; inliers {} (frac {:.3}, inlier rms {:.3}, median {:.3}) outliers {}, leaks {}",
                 report.train_views,
                 report.heldout_views,
                 report.heldout_localized,
@@ -650,6 +650,11 @@ fn factor_graph(bundle: &str, rest: &[String]) -> Result<(), String> {
                 report.heldout_rms_px,
                 report.heldout_median_px,
                 report.heldout_max_px,
+                report.heldout_inlier_observations,
+                report.heldout_inlier_fraction,
+                report.heldout_inlier_rms_px,
+                report.heldout_inlier_median_px,
+                report.heldout_outlier_observations,
                 report.leak_observations
             );
             if let Some(refusal) = &report.refused {

@@ -1441,6 +1441,12 @@ explicit.
   radial k1 over factor-graph reprojection cost. Synthetic box distorted with
   focal 1.12/k1 0.08 recovers both within 0.03, cost <1% initial, deterministic.
 
+### P1 robust held-out PnP localization (2026-12-16)
+
+- Iterative inlier-gated 6-DOF PnP with inlier/outlier reporting. Q2 holdout
+  train supported (RMS .995, outlier .308); heldout 4/5 localized, inlier RMS
+  1.249 px but outlier fraction .644 > .35 -> refused honestly.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

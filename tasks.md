@@ -626,7 +626,26 @@ measured gate, not prose.
   clips clean. Tests: `rheo-dzog` **434**, `dzog-seed` 48, `dzog-play` 111,
   `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33, holon 9/9,
   single-world 9/9, moment agreement PASS, capture corpus PASS, D1 gate PASS.
-  Remaining P1: held-out real Q2 localization quality (8.13 px RMS), Wolf
+  **P1 robust held-out PnP localization slice (2026-12-16):** extended
+  `FactorGraphHoldoutReport` with inlier/outlier localization counts,
+  `heldout_inlier_fraction`, `heldout_inlier_rms_px`,
+  `heldout_inlier_median_px`, and added `fg_localize_view_robust` (iterative
+  2 px inlier gate around 6-DOF LM PnP, up to 4 passes, >=6 inliers, refusal
+  when outlier fraction > `max_outlier_fraction` or inlier RMS >1 px).
+  Measured Q2 whole-view holdout (`--pixel-tracks --prune-view-support 20
+  --holdout-mod 4 --holdout-phase 3`): train supported (18 views, 524
+  landmarks, train RMS 0.995 px, outlier 0.308); held-out 5 views -> 4/5
+  localized (1 skipped), 725 obs with **258 inliers (fraction 0.356), 467
+  outliers (0.644)**, all-obs RMS 12.276 / median 2.836 / max 73.224 px;
+  robust inlier RMS **1.249 px** (median 1.188) but outlier fraction 0.644
+  exceeds 0.35 prior -> refused honestly. Synthetic holdout test now also
+  asserts all clean inliers fraction 1.0 and zero outliers. Fresh
+  `out/1282_wolf3d_p1_robust_holdout.mp4` and
+  `out/1283_q2_p1_robust_holdout.mp4` byte-identical to 1280/1281; Rheo clips
+  clean. Tests: `rheo-dzog` **434**, `dzog-seed` 48, `dzog-play` 111,
+  `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33, holon 9/9,
+  single-world 9/9, moment agreement PASS, capture corpus PASS, D1 gate PASS.
+  Remaining P1: real Q2 held-out track quality (64% outlier tracks), Wolf
   near-static refusal, rolling-shutter opt-in, closed-form 5-pt, and joint
   in-Schur intrinsics refinement.
   **Q2/Wolf3D default-path validation + seed lighting priority (2026-12-16):**
@@ -2607,6 +2626,14 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   96 frames); byte-identical to 1278/1279.
 - Rheo clip: Wolf clean (no defects); Q2 no significant artifacts/geometry
   breaks, consistent lighting, lamps visible, coherent architecture.
+
+### Fresh Rheo after P1 robust held-out PnP (2026-12-16)
+
+- Recorded `out/1282_wolf3d_p1_robust_holdout.mp4` and
+  `out/1283_q2_p1_robust_holdout.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames); byte-identical to 1280/1281.
+- Rheo clip: Wolf clean (no defects); Q2 no defects/geometry breaks,
+  consistent lighting, coherent architecture, low lamp visibility noted.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

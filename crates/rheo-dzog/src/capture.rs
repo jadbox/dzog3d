@@ -3096,6 +3096,11 @@ pub struct FactorGraphHoldoutReport {
     pub heldout_rms_px: f32,
     pub heldout_median_px: f32,
     pub heldout_max_px: f32,
+    pub heldout_inlier_observations: usize,
+    pub heldout_outlier_observations: usize,
+    pub heldout_inlier_fraction: f32,
+    pub heldout_inlier_rms_px: f32,
+    pub heldout_inlier_median_px: f32,
     /// Observations from held-out views used in training (must be zero).
     pub leak_observations: usize,
     pub train_refused: Option<String>,
@@ -3199,7 +3204,84 @@ fn fg_localize_view(
     Some((current, residuals))
 }
 
-/// Contiguous whole-view held-out evaluation: train the factor graph only on
+fn fg_view_residuals(
+    view: &CaptureView,
+    correspondences: &[([f64; 3], [f64; 2])],
+    focal_scale: f64,
+    radial_k1: f64,
+) -> Option<Vec<f32>> {
+    let mut out = Vec::with_capacity(correspondences.len());
+    for (xyz, uv) in correspondences {
+        let (r, _, _) = fg_factor(view, *xyz, *uv, 1.0, focal_scale, radial_k1)?;
+        out.push(((r[0] * r[0] + r[1] * r[1]) * 0.5).sqrt() as f32);
+    }
+    Some(out)
+}
+
+fn fg_localize_view_robust(
+    initial: &CaptureView,
+    correspondences: &[([f64; 3], [f64; 2])],
+    focal_scale: f64,
+    radial_k1: f64,
+    outlier_threshold_px: f64,
+) -> Option<(CaptureView, Vec<f32>, Vec<f32>)> {
+    if correspondences.len() < 6 {
+        return None;
+    }
+    let (mut view, mut all_residuals) =
+        fg_localize_view(initial, correspondences, focal_scale, radial_k1)?;
+    let mut active: Vec<bool> = all_residuals
+        .iter()
+        .map(|r| *r as f64 <= outlier_threshold_px)
+        .collect();
+    let mut changed = true;
+    for _ in 0..4 {
+        let filtered: Vec<([f64; 3], [f64; 2])> = correspondences
+            .iter()
+            .zip(&active)
+            .filter_map(|(corr, keep)| keep.then_some(*corr))
+            .collect();
+        if filtered.len() < 6 {
+            return None;
+        }
+        let (next_view, _) =
+            fg_localize_view(&view, &filtered, focal_scale, radial_k1)?;
+        let residuals =
+            fg_view_residuals(&next_view, correspondences, focal_scale, radial_k1)?;
+        let next_active: Vec<bool> = residuals
+            .iter()
+            .map(|r| *r as f64 <= outlier_threshold_px)
+            .collect();
+        let next_count = next_active.iter().filter(|v| **v).count();
+        if next_count < 6 {
+            return None;
+        }
+        let diff = next_active
+            .iter()
+            .zip(&active)
+            .filter(|(a, b)| a != b)
+            .count();
+        view = next_view;
+        all_residuals = residuals;
+        active = next_active;
+        changed = diff > 0;
+        if !changed {
+            break;
+        }
+    }
+    let mut inlier_residuals = Vec::new();
+    for (residual, keep) in all_residuals.iter().zip(&active) {
+        if *keep {
+            inlier_residuals.push(*residual);
+        }
+    }
+    if inlier_residuals.len() < 6 {
+        return None;
+    }
+    Some((view, all_residuals, inlier_residuals))
+}
+
+/// Contiguous whole-view held-out evaluation: train the factor graph only on/// Contiguous whole-view held-out evaluation: train the factor graph only on
 /// views not matching `(view_mod, view_phase)`, then localize each held-out
 /// camera pose from that view's observations against fixed refined landmarks.
 pub fn evaluate_factor_graph_holdout(
@@ -3278,6 +3360,11 @@ pub fn evaluate_factor_graph_holdout(
     let mut localized = 0usize;
     let mut skipped = 0usize;
     let mut residuals = Vec::new();
+    let mut inlier_residuals = Vec::new();
+    let mut inlier_observations = 0usize;
+    let mut outlier_observations = 0usize;
+    let outlier_threshold =
+        (FACTOR_GRAPH_OUTLIER_PX * options.sigma_px.max(1.0e-3)) as f64;
     for &held in &heldout_views {
         let mut correspondences = Vec::new();
         for (original_index, point) in evidence.points.iter().enumerate() {
@@ -3296,14 +3383,18 @@ pub fn evaluate_factor_graph_holdout(
                 }
             }
         }
-        if let Some((_, view_residuals)) = fg_localize_view(
+        if let Some((_, view_residuals, view_inliers)) = fg_localize_view_robust(
             &evidence.views[held],
             &correspondences,
             focal_scale,
             radial_k1,
+            outlier_threshold,
         ) {
             localized += 1;
+            inlier_observations += view_inliers.len();
+            outlier_observations += view_residuals.len().saturating_sub(view_inliers.len());
             residuals.extend(view_residuals);
+            inlier_residuals.extend(view_inliers);
         } else {
             skipped += 1;
         }
@@ -3323,12 +3414,41 @@ pub fn evaluate_factor_graph_holdout(
             / residuals.len() as f64)
             .sqrt() as f32
     };
+    let mut inlier_sorted = inlier_residuals.clone();
+    inlier_sorted.sort_by(f32::total_cmp);
+    let inlier_median = if inlier_sorted.is_empty() {
+        0.0
+    } else {
+        inlier_sorted[inlier_sorted.len() / 2]
+    };
+    let inlier_rms = if inlier_residuals.is_empty() {
+        0.0
+    } else {
+        (inlier_residuals
+            .iter()
+            .map(|v| (*v as f64) * (*v as f64))
+            .sum::<f64>()
+            / inlier_residuals.len() as f64)
+            .sqrt() as f32
+    };
+    let total_obs = inlier_observations + outlier_observations;
+    let inlier_fraction = if total_obs == 0 {
+        0.0
+    } else {
+        inlier_observations as f32 / total_obs as f32
+    };
     let mut refused = None;
     if localized == 0 {
         refused = Some("no held-out view had >=6 localized correspondences".into());
-    } else if rms > FACTOR_GRAPH_MAX_SUPPORTED_RMS_PX {
+    } else if (1.0 - inlier_fraction) > options.max_outlier_fraction {
         refused = Some(format!(
-            "held-out localize rms {rms:.3} px exceeds support prior {FACTOR_GRAPH_MAX_SUPPORTED_RMS_PX:.3} px"
+            "held-out outlier fraction {:.3} exceeds prior {:.3}",
+            1.0 - inlier_fraction,
+            options.max_outlier_fraction
+        ));
+    } else if inlier_rms > FACTOR_GRAPH_MAX_SUPPORTED_RMS_PX {
+        refused = Some(format!(
+            "held-out inlier rms {inlier_rms:.3} px exceeds support prior {FACTOR_GRAPH_MAX_SUPPORTED_RMS_PX:.3} px"
         ));
     }
     Ok(FactorGraphHoldoutReport {
@@ -3343,6 +3463,11 @@ pub fn evaluate_factor_graph_holdout(
         heldout_rms_px: rms,
         heldout_median_px: median,
         heldout_max_px: max,
+        heldout_inlier_observations: inlier_observations,
+        heldout_outlier_observations: outlier_observations,
+        heldout_inlier_fraction: inlier_fraction,
+        heldout_inlier_rms_px: inlier_rms,
+        heldout_inlier_median_px: inlier_median,
         leak_observations: 0,
         train_refused: train_summary.refused,
         refused,
@@ -5342,6 +5467,17 @@ mod tests {
         assert_eq!(report.heldout_skipped, 0);
         assert_eq!(report.leak_observations, 0);
         assert!(report.heldout_observations >= 6);
+        assert_eq!(
+            report.heldout_inlier_observations,
+            report.heldout_observations
+        );
+        assert_eq!(report.heldout_outlier_observations, 0);
+        assert_eq!(report.heldout_inlier_fraction, 1.0);
+        assert!(
+            report.heldout_inlier_rms_px < 0.1,
+            "inlier rms {}",
+            report.heldout_inlier_rms_px
+        );
         assert!(
             report.heldout_rms_px < 0.1,
             "heldout rms {} train {:?}",
