@@ -2406,6 +2406,11 @@ records one-path capture metrics, current-vs-archived clip luma, planar 2D
 controls and single-frame timings for Wolf3D, Q2 and a 2D observed capture
 under `/mnt/storage/opencode/d1_baseline/`.
 
+**Inferred ceiling luminaires (2026-12-16).** Underdetermined closures add
+ceiling luminaire panels per bay beside side-wall luminaires, all labelled
+InferredClosure; Q2 renders visible warm ceiling/side fixtures with coherent
+low-key lighting accepted by Rheo.
+
 **Inferred side luminaires in underdetermined closures (2026-12-16).** When
 a seed has no observed rooms or features, the labelled inferred surface
 closure places seed-derived side-wall luminaire panels at each bay using

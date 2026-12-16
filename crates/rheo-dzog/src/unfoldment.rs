@@ -3838,6 +3838,9 @@ pub const OBSERVED_PATCH_MAX_SPAN_CELLS: f32 = 8.0;
 pub const INFERRED_LUMINAIRE_WIDTH_FRAC: f32 = 0.07;
 pub const INFERRED_LUMINAIRE_HEIGHT_FRAC: f32 = 0.10;
 pub const INFERRED_LUMINAIRE_EMISSION: f32 = 1.5;
+pub const INFERRED_CEILING_LUMINAIRE_EMISSION: f32 = 0.8;
+pub const INFERRED_CEILING_WIDTH_FRAC: f32 = 0.14;
+pub const INFERRED_CEILING_PITCH_FRAC: f32 = 0.10;
 
 pub fn observed_contact_projection_plan(
     seed: &ImplicateSeed,
@@ -5194,6 +5197,22 @@ fn inferred_surface_closure(
                 lamp_material,
                 INFERRED_LUMINAIRE_EMISSION,
             );
+            if has_ceiling {
+                let ceil_half_u = (half_w * INFERRED_CEILING_WIDTH_FRAC).clamp(0.18, 0.5);
+                let ceil_half_v = (bay_pitch * INFERRED_CEILING_PITCH_FRAC).clamp(0.18, 0.5);
+                push(
+                    [
+                        wp(u_center - ceil_half_u, v - ceil_half_v, ceil_y - 0.02),
+                        wp(u_center + ceil_half_u, v - ceil_half_v, ceil_y - 0.02),
+                        wp(u_center + ceil_half_u, v + ceil_half_v, ceil_y - 0.02),
+                        wp(u_center - ceil_half_u, v + ceil_half_v, ceil_y - 0.02),
+                    ],
+                    [0.0, -1.0, 0.0],
+                    8,
+                    lamp_material,
+                    INFERRED_CEILING_LUMINAIRE_EMISSION,
+                );
+            }
         }
     }
     out

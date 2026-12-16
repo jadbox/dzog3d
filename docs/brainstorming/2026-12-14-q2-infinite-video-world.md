@@ -1259,6 +1259,12 @@ explicit.
   normalized Sampson, 5-param BIC); bank now 5 families. 1233 clip
   byte-identical to 1232.
 
+### Q2 inferred ceiling luminaires (2026-12-16)
+
+- Added ceiling luminaire panels to underdetermined closure; Q2 232 tris,
+  visible warm ceiling/side lamps, mean luma 68.4. Fresh 1234 clip/still
+  accepted by Rheo as satisfactory lighting/lamps/coherence/clean.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

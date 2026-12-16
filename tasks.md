@@ -1895,6 +1895,14 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 - Rheo clip: reported slight right-wall panel flicker/popping on identical
   bytes previously called clean; recorded as advisory model noise.
 
+### Q2 inferred ceiling luminaires (2026-12-16)
+
+- Recorded `out/1234_q2_ceiling_lamps_4s.mp4` (4.0 s, 1280x720, 24 fps,
+  SSAA4, 96 frames); Rheo still: lighting/exposure satisfactory, side and
+  ceiling lamps clearly visible, architecture coherent, no artifacts. Rheo
+  clip: coherent low-key hallway, no flicker/glitches/popping/tearing/
+  aliasing/holes/occlusion/camera artifacts.
+
 ## 5. Workstream D — Integration, validation, communication (P5)
 
 - [ ] **D1 — Rebuild Q2, Wolf3D, and a 2D holdout** on the new seed/closure
@@ -1944,6 +1952,18 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   audit 0.0/0.0/0.0 (no agreeing observed views after single-view rebuild).
   These are now explicit D1 baseline gaps rather than hidden; improving
   held-out geometric coverage/agreement remains open.
+  **Q2 inferred ceiling luminaire slice (2026-12-16):** underdetermined
+  no-room/no-feature closures now also place inferred ceiling luminaire panels
+  per bay (`INFERRED_CEILING_LUMINAIRE_EMISSION=0.8`,
+  `INFERRED_CEILING_WIDTH_FRAC=0.14`,
+  `INFERRED_CEILING_PITCH_FRAC=0.10`, role 8, InferredClosure), producing Q2
+  232 triangles and visible warm ceiling fixtures alongside side lamps
+  (mean luma ~68.4). Fresh `out/1234_q2_ceiling_lamps_4s.mp4` (4.0 s,
+  1280x720, 24 fps, SSAA4, 96 frames): Rheo still at 1 s: lighting/exposure
+  satisfactory (consistent low-light mood), side and ceiling lamps clearly
+  visible, architecture coherent, no artifacts; Rheo clip: coherent low-key
+  hallway, no flicker/glitches/popping/tearing/aliasing/holes/occlusion/camera
+  artifacts. Updated D1 baseline gate to current 1234 clip; D1 gate PASS.
 - [x] **D2 — Whitepaper sync (synced 2026-12-16; keep updating):** updated
   §3.1.4/§3.3.1/§3.6/§7 with landed laws (observed-contact authority and
   coherence, seed lighting/material closures, stable material pages, capture
