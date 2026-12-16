@@ -2454,6 +2454,11 @@ calibration across real capture bundles rather than only synthetic grids;
 `dzog-gen seed observe-calibrate` aggregates held-out P/R and leak checks
 over multiple series with contiguous train/held-out splits.
 
+**Audit per-cell OR coverage (2026-12-16).** Held-out audit aggregates cell
+coverage with logical OR across all samples in a cell (rather than first
+sample only); real Wolf/Q2 envelope coverage rises to 0.8790/0.8774 while
+contact-sign remains passing and the 0.99 envelope prior remains open.
+
 **Seed normal orientation and fresh-seed audit (2026-12-16).** Contact-field
 atoms orient their surface normals toward the agreeing observed-view
 directions; D1 audits rebuild the seed from each bundle before scoring.

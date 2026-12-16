@@ -2053,9 +2053,15 @@ pub fn audit_sections(
                     }
                 }
                 let covered = atom.is_some();
-                cells.entry(key).or_insert(covered);
+                cells
+                    .entry(key)
+                    .and_modify(|seen| *seen |= covered)
+                    .or_insert(covered);
                 if sees(point) {
-                    envelope.entry(key).or_insert(covered);
+                    envelope
+                        .entry(key)
+                        .and_modify(|seen| *seen |= covered)
+                        .or_insert(covered);
                 }
                 if geometry[index] >= detail_threshold {
                     report.detail_samples += 1;

@@ -1402,6 +1402,12 @@ explicit.
   0.9961 (threshold 0.95). Envelope coverage remains 0.8774/0.8601 (<0.99);
   2D audit 0/0/0.
 
+### Audit per-cell OR coverage (2026-12-16)
+
+- Fixed audit cell coverage to OR any covered sample in the cell rather than
+  first-sample only. Envelope coverage improves Wolf 0.8774->0.8790, Q2
+  0.8601->0.8774; contact-sign stays PASS 0.9999/0.9961; 2D unchanged 0/0/0.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

@@ -2506,6 +2506,15 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 - Rheo clip: Wolf clean (no defects); Q2 no major glitches/artifacts, lamps
   visible, coherent architecture; flat plane-like lamps noted.
 
+### Fresh Rheo after audit per-cell OR coverage fix (2026-12-16)
+
+- Recorded `out/1270_wolf3d_audit_cell_or.mp4` and
+  `out/1271_q2_audit_cell_or.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames); byte-identical to 1268/1269.
+- Rheo clip: Wolf clean (no defects); Q2 no geometry defects, lamps visible,
+  coherent architecture; flat side-wall lighting, high foreground/background
+  contrast and low-resolution brick textures noted.
+
 ## 5. Workstream D — Integration, validation, communication (P5)
 
 - [ ] **D1 — Rebuild Q2, Wolf3D, and a 2D holdout** on the new seed/closure
@@ -2591,8 +2600,25 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   clean/no geometry defects. Tests: `rheo-dzog` 431, `dzog-seed` 48,
   `dzog-play` 111, `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33,
   holon 9/9, single-world 9/9, moment agreement PASS, capture corpus PASS,
-  D1 gate PASS. Remaining D1: envelope coverage gap (0.8774/0.8601 vs 0.99),
-  2D audit support, full-source corpus comparison.
+  **Audit per-cell OR-coverage slice (2026-12-16):** fixed held-out audit
+  cell aggregation: cells/envelope maps now OR `covered` across all samples
+  landing in the same cell (`and_modify(|seen| *seen |= covered)`) instead of
+  keeping only the first sample's coverage (`or_insert`), so a cell with any
+  covered held-out sample counts covered. Fresh-seed D1 metrics:
+  - Wolf: envelope coverage **0.8774 -> 0.8790**, contact-sign 0.9999 PASS,
+    plane RMS 0.2318 m.
+  - Q2: envelope coverage **0.8601 -> 0.8774** (+0.0173), contact-sign 0.9961
+    PASS, plane RMS 0.1633 m.
+  - 2D Raptor unchanged 0/0/0.
+  D1 gate remains **14/14 PASS** measurement; contact-sign thresholds PASS,
+  envelope coverage still below 0.99. Fresh
+  `out/1270_wolf3d_audit_cell_or.mp4` and `out/1271_q2_audit_cell_or.mp4`
+  byte-identical to 1268/1269; Rheo clips clean/no geometry artifacts. Tests:
+  `rheo-dzog` 431, `dzog-seed` 48, `dzog-play` 111, `rheo-dzog-render` 231,
+  `rheo-bundle` 10, lawful 33/33, holon 9/9, single-world 9/9, moment
+  agreement PASS, capture corpus PASS, D1 gate PASS. Remaining D1: envelope
+  coverage gap (0.8790/0.8774 vs 0.99), 2D audit support, full-source corpus
+  comparison.
   **Q2 inferred ceiling luminaire slice (2026-12-16):** underdetermined
   no-room/no-feature closures now also place inferred ceiling luminaire panels
   per bay (`INFERRED_CEILING_LUMINAIRE_EMISSION=0.8`,
