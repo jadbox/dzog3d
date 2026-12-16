@@ -676,7 +676,7 @@ def build(profile_path: Path, out: Path, skip_pages=False, skip_exposure=False) 
             and [i for i, p in enumerate(scene["panels"]) if p.get("sample")],
             "exposure_passes": profile.get("exposure_passes", 0),
             "sky_present": "sky" in scene,
-            "sky_radiance_scale": scene.get("sky", {}).get("radiance_scale"),
+            "sky_radiance_scale": (scene.get("sky") or {}).get("radiance_scale"),
             "kinds": [p.get("form") for p in scene["panels"]],
             "floor": scene.get("floor"),
             "layers": [bool(p.get("sample")) for p in scene["panels"]],

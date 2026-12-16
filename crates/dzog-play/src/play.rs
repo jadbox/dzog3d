@@ -1068,7 +1068,7 @@ impl ObservedView {
                 let x1 = (x0 + 1).min(self.width - 1);
                 let tx = (fx - x0 as f32).clamp(0.0, 1.0);
                 let target = (y * width + x) * 4;
-                for c in 0..4 {
+                for c in 0..3 {
                     let at = |px: usize, py: usize| {
                         self.rgba[(py * self.width + px) * 4 + c] as f32
                     };
@@ -1077,6 +1077,10 @@ impl ObservedView {
                     rgba[target + c] =
                         (top * (1.0 - ty) + bottom * ty).round().clamp(0.0, 255.0) as u8;
                 }
+                // The observer mask lives in OBSV alpha for world projection;
+                // a direct observed-pose playback is the whole recorded frame,
+                // opaque, including the observer's own face.
+                rgba[target + 3] = 255;
             }
         }
     }
@@ -1092,6 +1096,79 @@ pub fn nearest_matching_view(
         .filter_map(|(index, view)| view.match_distance(camera).map(|distance| (distance, index)))
         .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
         .map(|(_, index)| index)
+}
+
+/// Nearest recorded observer face for a continuous camera path. The face is
+/// screen-fixed (weapon/HUD), not world geometry: at a pose between recorded
+/// views the nearest view's masked pixels are composited after the world so
+/// the observer's own appearance stays exact rather than being reprojected
+/// onto a surface.
+fn nearest_observer_view(
+    views: &[ObservedView],
+    camera: &rheo_dzog_render::room::RoomCamera,
+) -> Option<usize> {
+    views
+        .iter()
+        .enumerate()
+        .filter(|(_, view)| !view.rgba.is_empty())
+        .min_by(|(_, a), (_, b)| {
+            let score = |view: &ObservedView| -> f32 {
+                let dx = view.position[0] - camera.position[0];
+                let dy = view.position[1] - camera.position[1];
+                let dz = view.position[2] - camera.position[2];
+                let yaw = (view.yaw - camera.yaw + std::f32::consts::PI)
+                    .rem_euclid(std::f32::consts::TAU)
+                    - std::f32::consts::PI;
+                let pitch = view.pitch - camera.pitch;
+                dx * dx + dy * dy + dz * dz + 0.25 * (yaw * yaw + pitch * pitch)
+            };
+            score(a).total_cmp(&score(b))
+        })
+        .map(|(index, _)| index)
+}
+
+/// Composite the observer's own masked pixels (source alpha < 128) from one
+/// recorded view, opaque and screen-fixed, bilinear-resampled to the output.
+fn composite_observer_face(
+    rgba: &mut [u8],
+    width: usize,
+    height: usize,
+    view: &ObservedView,
+) {
+    if width == 0 || height == 0 || view.width == 0 || view.height == 0 {
+        return;
+    }
+    let sx_scale = view.width as f32 / width as f32;
+    let sy_scale = view.height as f32 / height as f32;
+    let at = |px: usize, py: usize, c: usize| -> f32 {
+        view.rgba[(py.min(view.height - 1) * view.width + px.min(view.width - 1)) * 4 + c] as f32
+    };
+    for y in 0..height {
+        let fy = (y as f32 + 0.5) * sy_scale - 0.5;
+        let y0 = fy.floor().max(0.0) as usize;
+        let y1 = (y0 + 1).min(view.height - 1);
+        let ty = (fy - y0 as f32).clamp(0.0, 1.0);
+        for x in 0..width {
+            let fx = (x as f32 + 0.5) * sx_scale - 0.5;
+            let x0 = fx.floor().max(0.0) as usize;
+            let x1 = (x0 + 1).min(view.width - 1);
+            let tx = (fx - x0 as f32).clamp(0.0, 1.0);
+            let sample = |c: usize| -> f32 {
+                let top = at(x0, y0, c) * (1.0 - tx) + at(x1, y0, c) * tx;
+                let bottom = at(x0, y1, c) * (1.0 - tx) + at(x1, y1, c) * tx;
+                top * (1.0 - ty) + bottom * ty
+            };
+            let alpha = sample(3);
+            if alpha >= 128.0 {
+                continue;
+            }
+            let target = (y * width + x) * 4;
+            for c in 0..3 {
+                rgba[target + c] = sample(c).round().clamp(0.0, 255.0) as u8;
+            }
+            rgba[target + 3] = 255;
+        }
+    }
 }
 
 fn parse_observed_views(bytes: &[u8]) -> Option<Vec<ObservedView>> {
@@ -8443,6 +8520,48 @@ fn load_mesh_geometry_v3(
     })
 }
 
+/// Fill alpha-0 observer pixels from the nearest alpha-1 observed neighbour,
+/// then mark them opaque for the witness texture (inferred continuation of
+/// surrounding measured radiance; direct playback keeps the source frame).
+fn fill_observer_mask_rgb(img: &mut image::RgbaImage) {
+    let width = img.width() as usize;
+    let height = img.height() as usize;
+    let count = width * height;
+    let mut filled = vec![false; count];
+    let mut queue = std::collections::VecDeque::new();
+    for y in 0..height {
+        for x in 0..width {
+            let index = y * width + x;
+            let pixel = img.get_pixel(x as u32, y as u32);
+            if pixel[3] >= 128 {
+                filled[index] = true;
+                queue.push_back(index);
+            }
+        }
+    }
+    // Multi-source BFS gives each masked pixel the nearest observed world
+    // colour; distance ties resolve by the source pixel's row-major order.
+    while let Some(index) = queue.pop_front() {
+        let x = index % width;
+        let y = index / width;
+        let color = *img.get_pixel(x as u32, y as u32);
+        for (dx, dy) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)] {
+            let nx = x as i32 + dx;
+            let ny = y as i32 + dy;
+            if nx < 0 || ny < 0 || nx >= width as i32 || ny >= height as i32 {
+                continue;
+            }
+            let ni = ny as usize * width + nx as usize;
+            if filled[ni] {
+                continue;
+            }
+            filled[ni] = true;
+            img.put_pixel(nx as u32, ny as u32, image::Rgba([color[0], color[1], color[2], 255]));
+            queue.push_back(ni);
+        }
+    }
+}
+
 /// Upload the bundle's depth-carrying views into the renderer's witness
 /// arrays (colour resampled to the fixed dims, depth nearest-resampled).
 /// Layer order is bundle order over depth-carrying views, capped at the
@@ -8468,12 +8587,17 @@ pub fn upload_witness_views(
         {
             continue;
         }
-        let img = image::RgbaImage::from_raw(
+        let mut img = image::RgbaImage::from_raw(
             view.width as u32,
             view.height as u32,
             view.rgba.clone(),
         );
-        let Some(img) = img else { continue };
+        let Some(mut img) = img.take() else { continue };
+        // The witness texture carries world radiance only. Observer-masked
+        // pixels (alpha 0) are filled from their nearest unmasked observed
+        // neighbour so the measured surface does not punch a hole through the
+        // room; the original source RGB stays untouched for direct playback.
+        fill_observer_mask_rgb(&mut img);
         let resized = image::imageops::resize(
             &img,
             WITNESS_COLOR_W,
@@ -8695,7 +8819,12 @@ pub(crate) fn apply_holon_support(
         pack.support_origin[2] + dims[2] as f32 * pack.support_cell,
     ];
     pack.project_support(dims, pack.support_origin, max, &mut open, &mut aperture)?;
-    let iy0 = ((floor_y - pack.support_origin[1]) / pack.support_cell).floor() as i32;
+    // Headroom band starts above the floor plane's own support layer: the
+    // measured floor can sit a fraction of a cell below the pack's floor
+    // surface, so +2 still included the floor and blocked every cell. Start
+    // 0.5 m above the measured floor so the floor slab and low thresholds
+    // are below the headroom band while walls and props still block.
+    let iy0 = ((floor_y + 0.5 - pack.support_origin[1]) / pack.support_cell).ceil() as i32;
     let iy1 = iy0 + 3;
     // Walk at the pack's own resolution. A 0.5 m walk grid over a 0.25 m
     // complex merged the post/bench cells into the path and eroded the
@@ -9014,6 +9143,87 @@ fn readback_rgba(
     Ok(rgba)
 }
 
+/// Mean luma change between two observed world images (alpha>=128 only).
+fn observed_world_change(
+    a: &dzog_seed::evidence::ObservedView,
+    b: &dzog_seed::evidence::ObservedView,
+) -> f32 {
+    let width = a.width.min(b.width) as usize;
+    let height = a.height.min(b.height) as usize;
+    if width == 0 || height == 0 {
+        return f32::INFINITY;
+    }
+    let (mut sum, mut count) = (0.0f32, 0usize);
+    let luma = |view: &dzog_seed::evidence::ObservedView, index: usize| -> f32 {
+        let rgb = view.rgb[index];
+        0.2126 * rgb[0] as f32 + 0.7152 * rgb[1] as f32 + 0.0722 * rgb[2] as f32
+    };
+    for y in (0..height).step_by(4) {
+        for x in (0..width).step_by(4) {
+            let ia = y * a.width as usize + x;
+            let ib = y * b.width as usize + x;
+            if a.alpha[ia] < 128 || b.alpha[ib] < 128 {
+                continue;
+            }
+            sum += (luma(a, ia) - luma(b, ib)).abs();
+            count += 1;
+        }
+    }
+    if count == 0 { f32::INFINITY } else { sum / count as f32 }
+}
+
+/// Stabilize near-static observed runs: when the camera barely moves, the
+/// monocular baseline solver is noise-dominated and both position and small
+/// rotation jitter while the image stays still. Replace that run with its
+/// median observed pose; moving runs keep their measured path.
+fn stabilize_evidence_positions(views: &mut [dzog_seed::evidence::ObservedView]) {
+    const QUIESCENT_LUMA: f32 = 8.0;
+    let n = views.len();
+    if n < 2 {
+        return;
+    }
+    let mut start = 0usize;
+    while start < n {
+        let mut end = start;
+        while end + 1 < n
+            && observed_world_change(&views[end], &views[end + 1]) < QUIESCENT_LUMA
+        {
+            end += 1;
+        }
+        if end > start {
+            let mut xs: Vec<f32> = (start..=end).map(|i| views[i].position[0]).collect();
+            let mut ys: Vec<f32> = (start..=end).map(|i| views[i].position[1]).collect();
+            let mut zs: Vec<f32> = (start..=end).map(|i| views[i].position[2]).collect();
+            let yaw0 = views[start].yaw;
+            let mut yaws: Vec<f32> = (start..=end)
+                .map(|i| {
+                    yaw0 + (views[i].yaw - yaw0 + std::f32::consts::PI)
+                        .rem_euclid(std::f32::consts::TAU)
+                        - std::f32::consts::PI
+                })
+                .collect();
+            let mut pitches: Vec<f32> = (start..=end).map(|i| views[i].pitch).collect();
+            let mut rolls: Vec<f32> = (start..=end).map(|i| views[i].roll).collect();
+            xs.sort_by(f32::total_cmp);
+            ys.sort_by(f32::total_cmp);
+            zs.sort_by(f32::total_cmp);
+            yaws.sort_by(f32::total_cmp);
+            pitches.sort_by(f32::total_cmp);
+            rolls.sort_by(f32::total_cmp);
+            let mid = (end - start) / 2;
+            let anchor = [xs[mid], ys[mid], zs[mid]];
+            let (yaw, pitch, roll) = (yaws[mid], pitches[mid], rolls[mid]);
+            for view in &mut views[start..=end] {
+                view.position = anchor;
+                view.yaw = yaw;
+                view.pitch = pitch;
+                view.roll = roll;
+            }
+        }
+        start = end + 1;
+    }
+}
+
 fn interpolate_evidence_poses(
     views: &[dzog_seed::evidence::ObservedView],
     frames: usize,
@@ -9059,8 +9269,11 @@ fn evidence_pose_sequence(
     let bytes = std::fs::read(bundle).map_err(|error| format!("evidence poses: {error}"))?;
     let raw = read_section(&bytes, "evidence/appearance")
         .map_err(|error| format!("evidence poses: no evidence/appearance section: {error}"))?;
-    let views = dzog_seed::evidence::parse_obsv(&raw)
+    let mut views = dzog_seed::evidence::parse_obsv(&raw)
         .map_err(|error| format!("evidence poses: {error}"))?;
+    if std::env::var_os("RHEO_STABILIZE_EVIDENCE").is_some() {
+        stabilize_evidence_positions(&mut views);
+    }
     let poses = interpolate_evidence_poses(&views, frames);
     if poses.is_empty() {
         return Err("evidence poses: bundle has no observed views".into());
@@ -11170,7 +11383,12 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         // inferred start remains an explicit diagnostic opt-in.
         let inferred_start = std::env::var_os("RHEO_HOLON_START").is_some()
             && std::env::var_os("RHEO_OBSERVED_START").is_none();
-        let observed_hidden = observed_inferred_world
+        // Evidence poses are observed traffic: never replace the observed
+        // carrier with an inferred tube there (flat-depth 2D captures have
+        // no 3-D continuation to offer).
+        let observed_playback = options.poses.is_some() && !options.walk;
+        let observed_hidden = !observed_playback
+            && observed_inferred_world
             && (moved_distance >= OBSERVED_FADE_END
                 || inferred_start
                 || (flat_depth && moved_distance > 0.001));
@@ -11205,15 +11423,14 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             } else {
                 Vec::new()
             };
-            // Dense depth sections are already world metres (DP2 metric
-            // depth); the scene frame_scale belongs to the reconstruction
-            // frame, not to the depth map. Keep an explicit override for
-            // A/B measurement on legacy ranges.
+            // Measured ranges live in the capture's metric frame; the scene's
+            // one gauge converts them to world units (same law as the seeds,
+            // mesh and density). RHEO_OBSERVED_GAUGE is the A/B override.
             let gauge = std::env::var("RHEO_OBSERVED_GAUGE")
                 .ok()
                 .and_then(|value| value.parse::<f32>().ok())
                 .filter(|value| value.is_finite() && *value > 0.0)
-                .unwrap_or(1.0);
+                .unwrap_or_else(|| bundle_frame_scale(&options.bundle).unwrap_or(1.0));
             renderer.set_witness_slots(
                 &queue,
                 &slots,
@@ -11751,12 +11968,27 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         if roll.abs() > 1.0e-5 && std::env::var("RHEO_NO_ROLL_ROT").is_err() {
             rotate_rgba(&mut rgba, options.width as usize, options.height as usize, roll);
         }
+        let mut observed_blitted = false;
         if let Some(view) = observed {
             // The blit is the identity control (a recorded pose shows its own
             // frame). RHEO_FIELD_AT_OBSERVED=1 removes it so the projection law
             // itself can be scored at an observed pose.
-            if std::env::var("RHEO_FIELD_AT_OBSERVED").is_err() {
+            if !observed_hidden && std::env::var("RHEO_FIELD_AT_OBSERVED").is_err() {
                 view.blit(&mut rgba, options.width as usize, options.height as usize);
+                observed_blitted = true;
+            }
+        }
+        // Between recorded poses the world is the projected measured surface;
+        // the observer's own masked face is screen-fixed and stays the exact
+        // nearest recorded appearance, never reprojected onto the floor.
+        if !observed_blitted && !observed_hidden {
+            if let Some(index) = nearest_observer_view(observed_views, &scene.camera) {
+                composite_observer_face(
+                    &mut rgba,
+                    options.width as usize,
+                    options.height as usize,
+                    &observed_views[index],
+                );
             }
         }
         // The observer's own appearance is screen-fixed, so it composites after

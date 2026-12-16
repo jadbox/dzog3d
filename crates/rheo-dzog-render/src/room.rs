@@ -15994,18 +15994,26 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                     ));
                 }
                 if need_secondary && self.deferred_secondary_pipeline.is_none() {
-                    // The secondary pass has two forms, one switch apart: the full
-                    // law draws reflected metal and the caustic that follows it, but
-                    // the NVIDIA compiler does not finish it (169 s, 637 s, never);
-                    // the primary-hit path compiles in ~170 ms and loses that
-                    // reflection. DZOG_FULL_SECONDARY=1 selects the full law so the
-                    // cost stays measurable instead of being folklore.
+                    // The secondary pass has two forms: the full law draws
+                    // reflected metal and caustics, but the NVIDIA compiler can
+                    // take minutes to never on a fresh shader hash; the
+                    // primary-hit path compiles in ~170 ms and keeps the primary
+                    // shading (no secondary reflection). Default to the fast path
+                    // so a cold-cache scene cannot stall; DZOG_DEFERRED_SECONDARY=1
+                    // opts into the full secondary entry, DZOG_FULL_SECONDARY=1
+                    // into the full deferred law for measurement.
                     let full = std::env::var("DZOG_FULL_SECONDARY").is_ok();
-                    let entry = if full { "fs_deferred" } else if std::env::var("DZOG_PRIMARY_SECONDARY").is_ok() { "fs_deferred_primary" } else { "fs_deferred_secondary" };
-                    let module: &wgpu::ShaderModule =
-                        if std::env::var("DZOG_PRIMARY_SECONDARY").is_ok() && !full {
-                            &self.resolve_module
-                        } else {
+                    let fast = !full && std::env::var_os("DZOG_DEFERRED_SECONDARY").is_none();
+                    let entry: &str = if full {
+                        "fs_deferred"
+                    } else if fast {
+                        "fs_deferred_primary"
+                    } else {
+                        "fs_deferred_secondary"
+                    };
+                    let module: &wgpu::ShaderModule = if fast {
+                        &self.resolve_module
+                    } else {
                         self.secondary_module.get_or_insert_with(|| {
                             let shader = shader_text("room.wgsl", SHADER);
                             let source = secondary_shader_source(shader.as_ref());
@@ -16017,7 +16025,7 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                                 source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(source)),
                             })
                         })
-                        };
+                    };
                     self.deferred_secondary_pipeline = Some(timed_render(
                         &device,
                         &wgpu::RenderPipelineDescriptor {

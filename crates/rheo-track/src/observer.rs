@@ -93,9 +93,22 @@ pub fn observer_masks(frames: &[RgbImage], depth: &[Option<DepthField>]) -> Opti
     let band_y = (height as f32 * 0.88) as usize;
     let mut stable_hud = vec![false; width * height];
     for y in band_y..height {
+        let up = y.saturating_sub(1) * width;
+        let down = (y + 1).min(height - 1) * width;
+        let row = y * width;
         for x in 0..width {
-            let index = y * width + x;
-            stable_hud[index] = deviation[index] < 6.0 && mean[index] > 30.0;
+            let index = row + x;
+            // A status glyph is temporally fixed AND has a spatial edge. A
+            // low-texture floor under a slow pan is also nearly static; its
+            // luma gradient is near zero and it is world, not UI. Requiring
+            // the measured gradient keeps the mask on readable icons/glyphs
+            // instead of the whole bottom band.
+            let gx = 0.5
+                * (mean[row + (x + 1).min(width - 1)] - mean[row + x.saturating_sub(1)]);
+            let gy = 0.5 * (mean[down + x] - mean[up + x]);
+            let gradient = (gx * gx + gy * gy).sqrt();
+            stable_hud[index] =
+                deviation[index] < 6.0 && mean[index] > 30.0 && gradient > 15.0;
         }
     }
     let hud = hud_rect(&stable_hud, width, height);
@@ -625,6 +638,33 @@ pub fn fill_masked_depth(
         .map(|(&masked, &value)| masked || value <= 0.0)
         .collect();
     fill_rows(&mut inverse, &invalid, width, height, 1);
+    // A fully masked row has no horizontal boundary; fill it from the nearest
+    // valid rows along its column (floor depth continues behind a status strip).
+    for x in 0..width {
+        let valid: Vec<usize> = (0..height)
+            .filter(|&y| inverse[y * width + x] > 0.0)
+            .collect();
+        if valid.is_empty() {
+            continue;
+        }
+        for y in 0..height {
+            if inverse[y * width + x] > 0.0 {
+                continue;
+            }
+            let at = valid.partition_point(|&vy| vy < y);
+            let value = if at == 0 {
+                inverse[valid[0] * width + x]
+            } else if at == valid.len() {
+                inverse[valid[valid.len() - 1] * width + x]
+            } else {
+                let a = valid[at - 1];
+                let b = valid[at];
+                let t = (y - a) as f32 / (b - a) as f32;
+                inverse[a * width + x] * (1.0 - t) + inverse[b * width + x] * t
+            };
+            inverse[y * width + x] = value;
+        }
+    }
     blur_masked(&mut inverse, &invalid, width, height, 1, 2);
     for (index, value) in inverse.iter().enumerate() {
         let d = if *value > 1.0e-6 { 1.0 / *value } else { 0.0 };
@@ -894,21 +934,28 @@ mod tests {
     fn screen_stable_hud_is_masked_and_world_is_not() {
         let frames: Vec<RgbImage> = (0..12)
             .map(|index| {
-                let mut image = frame(64, 48, 200, 40);
-                // The world below the HUD changes each frame; the HUD does not.
-                for y in 0..30 {
+                let mut image = frame(64, 48, 40, 40);
+                // The world changes each frame (including the bottom band,
+                // like a pan over a floor); the HUD glyphs do not.
+                for y in 0..48 {
                     for x in 0..64 {
                         let value = ((x + index * 3 + y) % 80) as u8;
                         image.put_pixel(x, y, Rgb([value, value / 2, 0]));
+                    }
+                }
+                for y in 43..48 {
+                    for x in 4..12 {
+                        image.put_pixel(x, y, Rgb([220, 220, 220]));
                     }
                 }
                 image
             })
             .collect();
         let masks = observer_masks(&frames, &[]).expect("mask");
-        let hud_y = 46usize;
-        let hud_x = 4usize;
-        assert!(masks.frames[0][hud_y * 64 + hud_x], "the status strip is observer");
+        let hud_y = 45usize;
+        let hud_x = 6usize;
+        assert!(masks.frames[0][hud_y * 64 + hud_x], "the status glyphs are observer");
+        assert!(!masks.frames[0][46 * 64 + 40], "static floor is world, not HUD");
         assert!(!masks.frames[0][10 * 64 + 32], "moving world is not masked");
     }
 
@@ -931,6 +978,28 @@ mod tests {
         let masks = observer_masks(&[image], &[Some(field)]).expect("mask");
         assert!(masks.frames[0][40 * 64 + 48], "the near weapon is observer");
         assert!(!masks.frames[0][10 * 64 + 10], "the floor is world");
+    }
+
+    #[test]
+    fn fully_masked_row_fills_depth_vertically() {
+        let dir = std::env::temp_dir().join(format!("rheo_observer_row_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("depth.npy");
+        let depth = DepthField::new(2, 3, vec![1.0, 1.0, 2.0, 2.0, 0.0, 0.0]).unwrap();
+        let header = "{'descr': '<f4', 'fortran_order': False, 'shape': (3, 2), }";
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"\x93NUMPY\x01\x00");
+        bytes.extend_from_slice(&(header.len() as u16).to_le_bytes());
+        bytes.extend_from_slice(header.as_bytes());
+        for value in &depth.depth {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        std::fs::write(&path, &bytes).unwrap();
+        fill_masked_depth(&path, &[false, false, false, false, true, true], 2, 3).unwrap();
+        let read = read_depth_npy(&path).unwrap();
+        assert!((read.depth[4] - 2.0).abs() < 1.0e-3);
+        assert!((read.depth[5] - 2.0).abs() < 1.0e-3);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

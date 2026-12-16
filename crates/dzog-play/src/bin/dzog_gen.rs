@@ -690,10 +690,40 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
         .filter(|y| y.is_finite());
     let views = dzog_seed::evidence::parse_obsv(&obs_bytes)?;
     let mut options = rheo_dzog::unfoldment::UnfoldOptions::default();
-    options.dims = [160, 96, 160];
+    // Window covers both the observed camera envelope and the metric seed
+    // bounds. Metric DP2 depths put Q2's room ~12 m ahead of the camera;
+    // centring only on seed bounds excluded the observer and clipped the
+    // architecture behind the start pose.
     options.cell = 0.125;
+    let mut bound_min = seed.bounds.min;
+    let mut bound_max = seed.bounds.max;
+    for view in &views {
+        for axis in 0..3 {
+            bound_min[axis] = bound_min[axis].min(view.position[axis]);
+            bound_max[axis] = bound_max[axis].max(view.position[axis]);
+        }
+    }
+    let margin = 2.0f32;
+    let span = [
+        (bound_max[0] - bound_min[0] + 2.0 * margin).max(4.0),
+        (bound_max[1] - bound_min[1] + 2.0 * margin).max(4.0),
+        (bound_max[2] - bound_min[2] + 2.0 * margin).max(4.0),
+    ];
+    let mut needed = [
+        (span[0] / options.cell).ceil() as usize,
+        (span[1] / options.cell).ceil() as usize,
+        (span[2] / options.cell).ceil() as usize,
+    ];
+    options.dims = [
+        needed[0].clamp(160, 192),
+        96,
+        needed[2].clamp(160, 192),
+    ];
+    // Keep grid extents modest while covering the observed envelope.
+    needed = options.dims;
+    let _ = needed;
     options.motor_min_scale = 0;
-    options.max_regions = 120_000;
+    options.max_regions = 320_000;
     options.progression_axis = views
         .first()
         .map(|view| [view.yaw.sin(), 0.0, view.yaw.cos()]);
@@ -706,12 +736,10 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(6);
-    let cx = 0.5 * (seed.bounds.min[0] + seed.bounds.max[0]);
-    let cz = 0.5 * (seed.bounds.min[2] + seed.bounds.max[2]);
     options.origin = Some([
-        cx - options.dims[0] as f32 * options.cell * 0.5,
-        seed.bounds.min[1] - 1.0,
-        cz - options.dims[2] as f32 * options.cell * 0.5,
+        bound_min[0] - margin,
+        bound_min[1] - 1.0,
+        bound_min[2] - margin,
     ]);
     // Derive the completed floor height from the observed floor atoms so the
     // inferred support joins the observed leaf without a step; the runtime
@@ -886,15 +914,17 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
     // Keep one tiny 1 cm anchor panel at room.min so FieldComplex initializes,
     // letting observed rays hit `evidence/mesh` and rays outside the observed
     // envelope trace the unfolded `HolonComplex` (`Inferred` provenance).
+    // Scene bounds match the unfolded window, which covers both the metric
+    // seed bounds and the observed camera envelope.
     let lo = [
-        seed.bounds.min[0] - 1.0,
-        seed.bounds.min[1] - 1.0,
-        seed.bounds.min[2] - 1.0,
+        bound_min[0] - margin,
+        bound_min[1] - 1.0,
+        bound_min[2] - margin,
     ];
     let hi = [
-        seed.bounds.max[0] + 1.0,
-        seed.bounds.max[1] + 1.0,
-        seed.bounds.max[2] + 1.0,
+        options.origin.unwrap_or(lo)[0] + options.dims[0] as f32 * options.cell,
+        bound_max[1] + 1.0,
+        options.origin.unwrap_or(lo)[2] + options.dims[2] as f32 * options.cell,
     ];
     let anchor = serde_json::json!({
         "min": [lo[0] + 0.01, lo[1] + 0.01, lo[2] + 0.01],

@@ -106,6 +106,37 @@ pub fn reprojected_actor_masks(
         lo.is_finite() && (hi - lo) > 0.05 * lo.max(0.1)
     });
 
+    // A flat/screen-space depth field has no 3-D structure to reproject:
+    // lifting pixels onto a constant sheet under camera motion smears static
+    // walls and classifies them as moving actors. With no depth witness and a
+    // moving camera there is no lawful 3-D actor test, so keep the world.
+    let mut max_rotation = 0.0f32;
+    let mut max_translation = 0.0f32;
+    let mut first_pose: Option<([f32; 3], [[f32; 3]; 3])> = None;
+    for pose in poses.iter().flatten() {
+        if let Some((c0, r0)) = first_pose {
+            let d = [pose.0[0] - c0[0], pose.0[1] - c0[1], pose.0[2] - c0[2]];
+            max_translation = max_translation.max((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt());
+            // Frobenius distance of the rotation difference bounds the angle.
+            let mut sq = 0.0f32;
+            for row in 0..3 {
+                for col in 0..3 {
+                    let v = r0[row][col] - pose.1[row][col];
+                    sq += v * v;
+                }
+            }
+            max_rotation = max_rotation.max(sq.sqrt());
+        } else {
+            first_pose = Some(*pose);
+        }
+    }
+    if !depth_informative && (max_translation > 1.0e-3 || max_rotation > 1.0e-3) {
+        return Some(ActorMasks {
+            width,
+            height,
+            frames: vec![vec![false; width * height]; n],
+        });
+    }
     let min_gap = 4usize.min(n / 3).max(2);
     let max_gap = 18usize.min(n - 1).max(min_gap);
     let mut out_frames = Vec::with_capacity(n);

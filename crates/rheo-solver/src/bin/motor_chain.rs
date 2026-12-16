@@ -279,6 +279,14 @@ fn export_certified(
     let frames_dir = depth_root.parent().map(|w| w.join("frames"));
     let mut points: Vec<serde_json::Value> = Vec::new();
     let per_view = 3000usize;
+    // Intrinsics above are in the working (flow) frame; depth fields and the
+    // exported evidence intrinsics are in full-frame pixels. Back-project the
+    // depth samples through the normalized camera basis so the two resolutions
+    // cannot be mixed (mixing them sheared the cloud and fit gravity 7x too far
+    // below the camera: Q2 frame_scale 0.141).
+    let (work_w, work_h) = frame_size;
+    let full_w = work_w as f64 / scale_used.max(1.0e-9);
+    let full_h = work_h as f64 / scale_used.max(1.0e-9);
     for index in 0..count {
         let Some(depth) = depths[index].as_ref() else { continue };
         let (dw, dh) = (depth.width, depth.height);
@@ -296,9 +304,13 @@ fn export_certified(
                 if d > DEPTH_CAP {
                     continue;
                 }
+                // Normalized image coordinates mapped into the working frame,
+                // projected with the working intrinsics.
+                let uw = (u as f64 + 0.5) / dw as f64 * work_w as f64;
+                let vw = (v as f64 + 0.5) / dh as f64 * work_h as f64;
                 let ray = [
-                    (u as f64 + 0.5 - cx) / fx,
-                    (v as f64 + 0.5 - cy) / fy,
+                    (uw - cx) / fx,
+                    (vw - cy) / fy,
                     1.0,
                 ];
                 let scale = depth_gauge * d as f64;
@@ -319,13 +331,19 @@ fn export_certified(
                         [p[0], p[1], p[2]]
                     })
                     .unwrap_or([128, 128, 128]);
+                // Observations are exported in full-frame pixel coordinates,
+                // matching the exported intrinsics.
+                let uv_full = [
+                    (u as f64 + 0.5) / dw as f64 * full_w - 0.5,
+                    (v as f64 + 0.5) / dh as f64 * full_h - 0.5,
+                ];
                 points.push(serde_json::json!({
                     "xyz": xyz,
                     "rgb": rgb,
                     "covariance": null,
                     "observations": [{
                         "camera": cameras_list[index].0,
-                        "uv": [u as f64, v as f64],
+                        "uv": uv_full,
                     }],
                     "reprojection_error": null,
                     "provenance": "observed",

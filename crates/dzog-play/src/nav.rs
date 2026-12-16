@@ -1628,10 +1628,24 @@ pub fn field_walk(support: &FieldSupport, seed: [f32; 3], goal: [f32; 3]) -> Opt
                     // bearing instead of drifting to an arbitrary side cell.
                     along - 0.25 * lateral
                 };
+                // Do not run past the requested goal distance when the exact
+                // goal cell is blocked/unreachable: cap forward progress to
+                // the requested span and prefer the bearing.
                 (0..n)
                     .filter(|&i| dist[i] != u32::MAX && clear[i] >= 2)
-                    .map(|i| (i, forward(i)))
-                    .filter(|(_, score)| *score > 0.15)
+                    .map(|i| {
+                        let ix = i % w;
+                        let iz = i / w;
+                        let x = support.min_x + (ix as f32 + 0.5) * support.cell;
+                        let z = support.min_z + (iz as f32 + 0.5) * support.cell;
+                        let px = x - seed[0];
+                        let pz = z - seed[2];
+                        let along = px * ux + pz * uz;
+                        let lateral = (px * uz - pz * ux).abs();
+                        (i, along, lateral)
+                    })
+                    .filter(|(_, along, _)| *along > 0.15 && *along <= len + 0.5)
+                    .map(|(i, along, lateral)| (i, along - 0.25 * lateral))
                     .max_by(|a, b| a.1.total_cmp(&b.1))
                     .map(|(best, _)| best)
             } else {

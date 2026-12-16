@@ -153,11 +153,18 @@ def main() -> int:
         d = row["default"]
         m = row["mixed"]
         mixed_candidate = m.get("mixed") or {}
+        residual = d.get("support_residual_fraction")
+        supports = d.get("support_supports")
+        stays_inferred = (d.get("production") or {}).get("path") == "inferred surface closure"
+        # When no observed planar support survives (flat/2D capture), there is
+        # no contact candidate to promote; production is still InferredClosure
+        # and the mixed-closure refusal check below records the reason.
+        no_supports = supports in (None, 0)
         check(
-            f"{label}: production default stays inferred closure (observed residual > {RESIDUAL_LIMIT})",
-            d.get("support_residual_fraction", 0.0) > RESIDUAL_LIMIT
-            and (d.get("production") or {}).get("path") == "inferred surface closure",
-            f"residual={d.get('support_residual_fraction')} supports={d.get('support_supports')} "
+            f"{label}: production default stays inferred closure (observed residual > {RESIDUAL_LIMIT} or no planar supports)",
+            stays_inferred
+            and (no_supports or (residual is not None and residual > RESIDUAL_LIMIT)),
+            f"residual={residual} supports={supports} "
             f"path={(d.get('production') or {}).get('path')} coherent={d.get('coherent')}",
         )
         mixed_range_ok = (

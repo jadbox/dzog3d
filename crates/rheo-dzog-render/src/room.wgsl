@@ -2787,17 +2787,15 @@ fn observed_depth_crossing(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> f32 {
     return select(0.0, sum / weight, weight > 0.0);
 }
 
-/// The product's primary hit. The fused mesh/field answers the ray; where a
-/// recorded view's measured depth crosses it (within the support's own
-/// quantisation) that crossing is the surface instead. The crossing carries
+/// The product's primary hit. A recorded view's measured depth crossing is
+/// observed geometry: it is authoritative over any inferred mesh/field hit,
+/// because a hypothesis never occludes a measurement. The crossing carries
 /// its own texel as radiance and the observed-radiance sentinel as page, so
-/// shading passes it through unchanged. `wit.control2.y` is the mesh/fragment
-/// quantisation: a crossing farther than it behind the mesh is a different,
-/// nearer surface (a thin occluder the march stepped past) and does not win.
+/// shading passes it through unchanged. Outside observed support the crossing
+/// is absent and the inferred hit stands.
 fn observed_depth_hit(ro: vec3<f32>, rd: vec3<f32>, mesh: Hit) -> Hit {
     var hit = empty_hit(1.0e4);
-    let slack = wit.control2.y;
-    let limit = select(1.0e4, mesh.t + slack, mesh.valid);
+    let limit = 1.0e4;
     let t = observed_depth_crossing(ro, rd, limit);
     if (!(t > 0.0) || t >= limit) {
         return hit;
@@ -2820,7 +2818,7 @@ fn observed_depth_hit(ro: vec3<f32>, rd: vec3<f32>, mesh: Hit) -> Hit {
     // floating depth-map shards from arbitrary distances.
     let tau_rad = select(
         0.25,
-        min(length(wit.slots[7u * 5u].xyz - ro), 0.25),
+        max(length(wit.slots[7u * 5u].xyz - ro), 0.05),
         wit.control.x > 7.5,
     );
     if (count == 0u || length(wit.slots[0].xyz - ro) >= tau_rad) {

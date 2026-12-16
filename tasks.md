@@ -255,7 +255,7 @@ source-like observed room, with concrete engine bugs. Address before P1.
    0.56 of 76.35 envelope (0.73%, below 1% budget; support residual 0.111 >
    0.05); Wolf refused (no observed planar supports; residual 0.062). Default
    stays labelled inferred closure, deterministic repeat byte-identical.
-5. [x] **W5 — Re-render Q2/Wolf walk showcases and Neon source-clip review.**
+5. [ ] **W5 — Re-render Q2/Wolf walk showcases and Neon source-clip review (REOPENED 2026-12-16 after user review; v3/v4 rejected).**
    Record updated clips with full production mesh/density path, compare
    source vs render stills/frames, confirm fixes with Neon against the source
    clips, and leave honest residuals.
@@ -285,6 +285,60 @@ source-like observed room, with concrete engine bugs. Address before P1.
    non-blocking notes: inferred corridor similarity (holon_bands/form_scale
    differentiation deferred), Wolf 1.2 m forward creep, minor Q2 f2–f3 bottom
    viewmodel sliver and crisp f3→f4 handoff cut (no-crossfade law).
+
+6. [ ] **W6 — User-review fix: Q2/Wolf wall differentiation + coherent opening (before P1).**
+   User rejected v3: Q2 still read as Wolf (same running-bond brick
+   corridor) and the first second was observed source footage with reprojection
+   slivers then a hard cut. Decide and fix before P1 rather than deferring as
+   non-blocking.
+   **Status (2026-12-16):** v4 was rejected by user: Q2 inferred world remained a procedural corridor with the same template as Wolf. The provisional frequency-threshold panel selector was removed (non-lawful under §3.1.4 falsifiers 20/22/23). Source-faithful observed-room replacement clips recorded under W7 (`out/1307`/`out/1308`); pending user/Neon review. Do not proceed to P1 until source-like world/biome prerequisites are confirmed.
+
+7. [ ] **W7 — P0 metric scale + source-faithful observed-room/world quality (blocking P1).**
+   Direct source-vs-render reads show P0 visual quality is not ideal: Q2
+   lacks the Q2 RTX console room/machinery/textures/shapes/level design
+   (inferred closure is a fixed corridor template), and Wolf is a generic
+   gray brick corridor rather than the source's irregular stone maze/doors.
+   Root bug fixed: `motor_chain` back-projected full-resolution depth pixels
+   through working-resolution intrinsics (480×270), shearing the evidence
+   point cloud; `scene from-evidence` then fitted the floor 7× too low and
+   produced Q2 `frame_scale 0.141` (room ~2 m instead of ~11 m). The
+   projection now maps normalized coordinates into the working frame and
+   exports observations in full-frame pixels; Q2 gauge is 0.775 with room
+   ~11×3×10 m and camera path span ~1.8 m. Additional fixes in progress:
+   observer mask no longer paints the whole bottom floor strip (gradient-
+   qualified screen-stable glyphs; Q2 mask 14.8%→7.3%; depth fills masked
+   rows vertically), observed depth is primary over inferred geometry inside
+   observed support, observed-pose blit writes opaque source RGB, witness
+   texture fills masked pixels from nearest observed radiance, and flat-depth
+   evidence poses stay on observed playback (no inferred tube).
+   **Progress (2026-12-16, second pass):** fixed `motor_chain` back-projection
+   (full-res depth pixels through working-res intrinsics sheared the cloud and
+   forced Q2 `frame_scale 0.141`); Q2 gauge 0.775, room ~11×3×10 m. Observer
+   mask requires spatial luma edge for stable glyphs (Q2 14.8%→7.3%, Wolf
+   11.8%→11.6%), fully masked depth rows fill vertically, planar moving-camera
+   captures skip 3-D actor masks (Wolf 1.56M→0). Observed depth is primary
+   over inferred geometry; witness support is not clamped to 0.25 m; observed
+   blit is opaque; witness texture fills masked pixels from nearest observed
+   radiance; nearest observed face (weapon/HUD) composites screen-fixed
+   between poses; evidence playback skips inferred handoff; near-static
+   observed runs stabilize to median pose under `RHEO_STABILIZE_EVIDENCE=1`;
+   default secondary entry uses the fast primary-hit path to avoid NVIDIA
+   cold-cache compile stalls; `seed_build` handles dropped sky (`None`).
+   Rebuilt canonical Q2/Wolf bundles. Clips: `out/1307_q2_rtx_observed_walk.mp4`
+   (1280×720 24f 8fps SSAA2 Q2 field projection: luma 41.5–47.3, clipped
+   0.0003%, source MAE 6.85/6.15 mean/median, brough 0.31–0.34, temporal
+   top-region delta 0 after move) and `out/1308_wolf3d_observed_walk.mp4`
+   (1280×720 16f 6fps exact observed playback: source MAE 1.59, clipped
+   0.056%). Rheo MCP clean/stable both (Wolf scan flags source action/turn).
+   Gates: observer-perfect **18/18**, observed-contact **8/8** (NOT PROMOTED:
+   Q2 29 supports residual 0.282, mixed 18 quads/0.17%; Wolf no planar
+   supports refused), D1 baseline **PASS**, p1 refinement **PASS**, Rust
+   suites rheo-track/dzog-seed/dzog-play pass. Honest residuals: inferred
+   continuation beyond observed envelope remains provisional generic
+   architecture; Wolf is planar 2D observed playback; unfolded Q2 frame audit
+   still reports scene/walk floor datum mismatch and narrow default-path
+   clearance (8.5 m path reached, 0.12 m). Pending user/Neon confirmation
+   before P1.
 
 ## Phase order (start here)
 
