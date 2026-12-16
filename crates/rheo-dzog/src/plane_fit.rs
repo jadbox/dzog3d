@@ -328,6 +328,74 @@ fn refit_plane(
     })
 }
 
+/// Unweighted PCA plane through positions, returning `(normal, offset,
+/// centroid)`. For two points the normal is the component of `orient_hint`
+/// perpendicular to the segment; for fewer than two points returns `None`.
+pub fn fit_plane_positions(
+    points: &[[f32; 3]],
+    orient_hint: Option<[f32; 3]>,
+) -> Option<([f32; 3], f32, [f32; 3])> {
+    if points.len() < 2 {
+        return None;
+    }
+    let mut centroid = [0.0f64; 3];
+    for point in points {
+        for axis in 0..3 {
+            centroid[axis] += point[axis] as f64;
+        }
+    }
+    for value in &mut centroid {
+        *value /= points.len() as f64;
+    }
+    let centroid32 = [centroid[0] as f32, centroid[1] as f32, centroid[2] as f32];
+    let normal = if points.len() == 2 {
+        let segment = normalize(sub(points[1], points[0]))?;
+        let hint = normalize(orient_hint?).unwrap_or([0.0, 0.0, 1.0]);
+        let along = dot(hint, segment);
+        let perpendicular = [
+            hint[0] - segment[0] * along,
+            hint[1] - segment[1] * along,
+            hint[2] - segment[2] * along,
+        ];
+        normalize(perpendicular).or_else(|| {
+            let helper = if segment[1].abs() < 0.8 {
+                [0.0, 1.0, 0.0]
+            } else {
+                [1.0, 0.0, 0.0]
+            };
+            normalize(cross(segment, helper))
+        })?
+    } else {
+        let mut cov = [[0.0f64; 3]; 3];
+        for point in points {
+            let d = [
+                point[0] as f64 - centroid[0],
+                point[1] as f64 - centroid[1],
+                point[2] as f64 - centroid[2],
+            ];
+            for i in 0..3 {
+                for j in 0..3 {
+                    cov[i][j] += d[i] * d[j];
+                }
+            }
+        }
+        let (_, eigenvectors) = eigen3_symmetric(cov);
+        let mut normal = normalize([
+            eigenvectors[2][0] as f32,
+            eigenvectors[2][1] as f32,
+            eigenvectors[2][2] as f32,
+        ])?;
+        if let Some(hint) = orient_hint.and_then(normalize) {
+            if dot(normal, hint) < 0.0 {
+                normal = [-normal[0], -normal[1], -normal[2]];
+            }
+        }
+        normal
+    };
+    let offset = -dot(normal, centroid32);
+    Some((normal, offset, centroid32))
+}
+
 /// Fit up to `options.max_planes` planes deterministically from noisy samples.
 pub fn fit_planes(
     samples: &[PlaneSample],

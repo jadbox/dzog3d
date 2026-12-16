@@ -3862,6 +3862,32 @@ pub fn observed_contact_projection_plan(
             (p[2] / grid_cell).floor() as i32,
         )
     };
+    // Robust local plane clustering: raw per-atom normals are noisy, so
+    // candidate merges are checked by a PCA plane fit over member positions
+    // (two-point pairs use the existing cluster normal projected perpendicular
+    // to the segment). Plane residual, not raw normal similarity, decides.
+    let fit_members = |members: &[usize], fallback: [f32; 3]| -> Option<([f32; 3], f32, [f32; 3])> {
+        let points: Vec<[f32; 3]> = members.iter().map(|m| planes[*m].position).collect();
+        let hint = if members.len() == 2 {
+            fallback
+        } else {
+            let mut sum = [0.0f32; 3];
+            for point in &points {
+                let _ = point;
+            }
+            for &m in members {
+                sum[0] += planes[m].normal[0];
+                sum[1] += planes[m].normal[1];
+                sum[2] += planes[m].normal[2];
+            }
+            if sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2] > 1.0e-6 {
+                sum
+            } else {
+                fallback
+            }
+        };
+        crate::plane_fit::fit_plane_positions(&points, Some(hint))
+    };
     let mut clusters: Vec<Cluster> = Vec::new();
     let mut grid: HashMap<(i32, i32, i32), Vec<usize>> = HashMap::new();
     for i in 0..planes.len() {
@@ -3882,75 +3908,71 @@ pub fn observed_contact_projection_plan(
             }
         }
         let mut best: Option<usize> = None;
+        let mut best_center = [0.0f64; 3];
+        let mut best_normal = [0.0f32; 3];
         for cid in candidates {
             let cluster = &clusters[cid];
             if cluster.material != point.material {
                 continue;
             }
             let m = cluster.members.len() as f64;
-            let nsum = [
-                cluster.normal_sum[0] + point.normal[0] as f64,
-                cluster.normal_sum[1] + point.normal[1] as f64,
-                cluster.normal_sum[2] + point.normal[2] as f64,
-            ];
-            let nlen = (nsum[0] * nsum[0] + nsum[1] * nsum[1] + nsum[2] * nsum[2]).sqrt();
-            if nlen <= 1.0e-6 {
+            let normal_len = (cluster.normal_sum[0] * cluster.normal_sum[0]
+                + cluster.normal_sum[1] * cluster.normal_sum[1]
+                + cluster.normal_sum[2] * cluster.normal_sum[2])
+                .sqrt();
+            if normal_len <= 1.0e-6 {
                 continue;
             }
-            let n = [nsum[0] / nlen, nsum[1] / nlen, nsum[2] / nlen];
-            if (n[0] * point.normal[0] as f64
-                + n[1] * point.normal[1] as f64
-                + n[2] * point.normal[2] as f64)
-                < 0.85
-            {
-                continue;
-            }
-            let center = [
-                (cluster.center_sum[0] + point.position[0] as f64) / (m + 1.0),
-                (cluster.center_sum[1] + point.position[1] as f64) / (m + 1.0),
-                (cluster.center_sum[2] + point.position[2] as f64) / (m + 1.0),
+            let cluster_normal = [
+                (cluster.normal_sum[0] / normal_len) as f32,
+                (cluster.normal_sum[1] / normal_len) as f32,
+                (cluster.normal_sum[2] / normal_len) as f32,
             ];
+            let mut members = cluster.members.clone();
+            members.push(i);
+            let Some((normal, offset, center)) =
+                fit_members(&members, cluster_normal)
+            else {
+                continue;
+            };
             let mut compatible = true;
-            let self_distance = ((point.position[0] as f64 - center[0]) * n[0]
-                + (point.position[1] as f64 - center[1]) * n[1]
-                + (point.position[2] as f64 - center[2]) * n[2])
-                .abs() as f32;
-            if self_distance > plane_tol {
-                compatible = false;
-            }
-            for &member in &cluster.members {
-                if !compatible {
-                    break;
-                }
+            for &member in &members {
                 let q = &planes[member];
-                let d = ((q.position[0] as f64 - center[0]) * n[0]
-                    + (q.position[1] as f64 - center[1]) * n[1]
-                    + (q.position[2] as f64 - center[2]) * n[2])
+                let d = ((q.position[0] as f64 - center[0] as f64) * normal[0] as f64
+                    + (q.position[1] as f64 - center[1] as f64) * normal[1] as f64
+                    + (q.position[2] as f64 - center[2] as f64) * normal[2] as f64)
                     .abs() as f32;
-                let facing = (q.normal[0] as f64 * n[0]
-                    + q.normal[1] as f64 * n[1]
-                    + q.normal[2] as f64 * n[2])
-                    .abs();
-                if d > plane_tol || facing < 0.85 {
+                if d > plane_tol {
                     compatible = false;
                     break;
                 }
             }
+            let _ = offset;
             if !compatible {
                 continue;
             }
             match best {
                 Some(existing) if clusters[existing].members.len() >= cluster.members.len() => {}
-                _ => best = Some(cid),
+                _ => {
+                    best = Some(cid);
+                    best_center = [center[0] as f64, center[1] as f64, center[2] as f64];
+                    best_normal = normal;
+                }
             }
         }
         if let Some(cid) = best {
             let cluster = &mut clusters[cid];
             cluster.members.push(i);
-            for axis in 0..3 {
-                cluster.normal_sum[axis] += point.normal[axis] as f64;
-                cluster.center_sum[axis] += point.position[axis] as f64;
-            }
+            cluster.center_sum = [
+                best_center[0] * cluster.members.len() as f64,
+                best_center[1] * cluster.members.len() as f64,
+                best_center[2] * cluster.members.len() as f64,
+            ];
+            cluster.normal_sum = [
+                best_normal[0] as f64 * cluster.members.len() as f64,
+                best_normal[1] as f64 * cluster.members.len() as f64,
+                best_normal[2] as f64 * cluster.members.len() as f64,
+            ];
             let bucket = grid.entry(key).or_default();
             if !bucket.contains(&cid) {
                 bucket.push(cid);
@@ -4615,18 +4637,10 @@ pub fn observed_projection_gate_with_subspace(
             continue;
         }
         observed += 1;
-        let atom_normal = atom.plane.normal;
         let mut best_distance = f32::INFINITY;
         let mut hit = false;
         for quad in quads {
             if quad.material != atom.material {
-                continue;
-            }
-            let facing = (quad.normal[0] * atom_normal[0]
-                + quad.normal[1] * atom_normal[1]
-                + quad.normal[2] * atom_normal[2])
-                .abs();
-            if facing < 0.8 {
                 continue;
             }
             let offset = -(quad.normal[0] * quad.corners[0][0]
@@ -4725,6 +4739,37 @@ pub fn observed_projection_gate_with_subspace(
         ));
     }
     Ok(parity)
+}
+
+/// Coherence check for observed contact patches: a valid closed observed
+/// surface carrier has bounded total/maximum quad area relative to the seed
+/// bounding envelope. Scattered noisy atoms can cluster into large projective
+/// planes that cover empty space; those are rejected to the labelled inferred
+/// envelope instead of claiming a closed observed surface.
+fn observed_contact_coherence(seed: &ImplicateSeed, quads: &[ArchQuad]) -> (bool, f32, f32, f32) {
+    let size = seed.bounds.size();
+    let reference = 2.0
+        * ((size[0] * size[1]).max(0.0)
+            + (size[1] * size[2]).max(0.0)
+            + (size[0] * size[2]).max(0.0));
+    let reference = reference.max(1.0e-3);
+    let mut total_area = 0.0f32;
+    let mut max_area = 0.0f32;
+    for quad in quads {
+        let c = quad.corners;
+        let e1 = [c[1][0] - c[0][0], c[1][1] - c[0][1], c[1][2] - c[0][2]];
+        let e2 = [c[3][0] - c[0][0], c[3][1] - c[0][1], c[3][2] - c[0][2]];
+        let cross = [
+            e1[1] * e2[2] - e1[2] * e2[1],
+            e1[2] * e2[0] - e1[0] * e2[2],
+            e1[0] * e2[1] - e1[1] * e2[0],
+        ];
+        let area = (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]).sqrt();
+        total_area += area;
+        max_area = max_area.max(area);
+    }
+    let coherent = total_area <= reference && max_area <= reference * 0.05;
+    (coherent, total_area, max_area, reference)
 }
 
 /// Explicit seed-invariant surface envelope closure used when observed atom
@@ -5120,9 +5165,18 @@ fn architecture_plan(
         // (>=4 atoms/patch) before replacing the closed inferred envelope;
         // sparse atom clouds remain certified support records but still need
         // the envelope closure for walls/floor/ceiling.
+        let (contact_coherent, contact_area, contact_max, contact_ref) =
+            observed_contact_coherence(seed, &contact_quads);
+        if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
+            eprintln!(
+                "observed contact coherence: total {:.2} max {:.2} ref {:.2} coherent {}",
+                contact_area, contact_max, contact_ref, contact_coherent
+            );
+        }
         let contact_connected = feature_ok
             && !contact_quads.is_empty()
-            && contact_quads.len() * 4 <= seed.atoms.len().max(1);
+            && contact_quads.len() * 4 <= seed.atoms.len().max(1)
+            && contact_coherent;
         let quads = if contact_connected {
             let tiled = tile_observed_quads(
                 &contact_quads,
@@ -8019,7 +8073,7 @@ mod tests {
             }).unwrap_or_else(|e| panic!("atom {index}: {e}"));
         }
         seed.push_atom(SeedAtom {
-            position: [0.5, 0.5, 1.0],
+            position: [0.5, 0.5, 1.5],
             plane: SeedPlane::new([1.0, 0.0, 0.0], -0.5, 1.0, 0.0).unwrap(),
             distinction: [0.8, 0.4, 0.2, 0.8],
             heat: SeedHeat::new(0.7, 0.5, 0.2, 0.4).unwrap(),
@@ -8030,10 +8084,24 @@ mod tests {
             residual: 0.01,
         }).unwrap();
         let quads = observed_contact_projection_plan(&seed).unwrap();
-        assert_eq!(quads.len(), 2, "coplanar cluster + orthogonal patch");
+        assert_eq!(quads.len(), 2, "coplanar cluster + off-plane patch");
         let parity = observed_projection_gate(&seed, &quads).unwrap();
         assert_eq!(parity.observed_atoms, 11);
         assert_eq!(parity.covered_atoms, 11);
         assert!(parity.plane_rms < 0.05);
+        let (coherent, _, _, _) = observed_contact_coherence(&seed, &quads);
+        assert!(coherent, "small coherent observed patches pass coherence");
+        let mut inflated = quads.clone();
+        for corner in &mut inflated[0].corners {
+            for axis in 0..3 {
+                corner[axis] *= 8.0;
+            }
+        }
+        let (coherent, _, max_area, reference) =
+            observed_contact_coherence(&seed, &inflated);
+        assert!(
+            !coherent && max_area > reference * 0.05,
+            "oversized projective patch must reject closed observed claim"
+        );
     }
 }
