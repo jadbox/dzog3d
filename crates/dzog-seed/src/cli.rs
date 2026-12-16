@@ -108,6 +108,17 @@ fn audit(bundle: &str, seed: &str, rest: &[String]) -> Result<(), String> {
         if envelope >= 0.99 { "PASS" } else { "FAIL" }
     );
     println!(
+        "raw outliers: {} / {} cells uncovered ({:.4}); envelope-excluded {} / {} cells ({:.4}); envelope uncovered {}; raw coverage {:.4}",
+        report.raw_outlier_cells(),
+        report.cells,
+        report.raw_outlier_fraction(),
+        report.envelope_excluded_cells(),
+        report.cells,
+        report.envelope_excluded_fraction(),
+        report.envelope_outlier_cells(),
+        coverage
+    );
+    println!(
         "contact-sign agreement {:.4} ({} / {}) {}",
         sign,
         report.sign_agree,

@@ -2482,6 +2482,11 @@ across scales rather than smallest scale priority; real contact-sign agreement
 rises to ~0.92 (threshold 0.95), envelope coverage remains ~0.86-0.88, and 2D
 holdout still has no agreeing observed views.
 
+**Held-out raw outlier coverage reporting (2026-12-16).** Holdout audits
+separate raw uncovered-cell outliers and envelope-excluded cells (outside seed
+views/bounds) from envelope-gated coverage, and the D1 baseline gate records
+and validates these raw coverage identities per source.
+
 **Mixed-closure support consolidation (2026-12-16).** Mixed observed supports
 consolidate to one dominant material per support and close one-cell occupied
 gaps, with envelope consonance requiring all four corners inside an inferred

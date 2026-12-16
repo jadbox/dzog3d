@@ -2886,6 +2886,14 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   architecture/lamps visible; flat floor lighting and slight wall texture
   stretching noted.
 
+### Fresh Rheo after D1 raw outlier coverage reporting (2026-12-16)
+
+- Recorded `out/1300_wolf3d_d1_raw_outliers.mp4` and
+  `out/1301_q2_d1_raw_outliers.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames); byte-identical to 1298/1299.
+- Rheo clip: Wolf clean/no defects; Q2 no geometry glitches, coherent
+  architecture and lamps visible, high-contrast end doorway noted.
+
 ## 5. Workstream D — Integration, validation, communication (P5)
 
 - [ ] **D1 — Rebuild Q2, Wolf3D, and a 2D holdout** on the new seed/closure
@@ -3025,8 +3033,28 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   `dzog-seed` 48, `dzog-play` 111, `rheo-dzog-render` 231, `rheo-bundle` 10,
   lawful 33/33, holon 9/9, single-world 9/9, moment agreement PASS, capture
   corpus PASS (7 controls, 36/39 bundles), D1 gate **15/15 PASS**.
-  Remaining D1: full-source corpus comparison, raw outlier coverage
-  reporting, 2D single-view source layout/content overlap.
+  **D1 raw outlier coverage reporting slice (2026-12-16):** added
+  `HoldoutAudit` raw-outlier metrics (`raw_outlier_cells/fraction`,
+  `envelope_excluded_cells/fraction`, `envelope_outlier_cells`) and CLI
+  `seed audit` reporting of raw coverage/outlier counts; extended existing
+  audit test to assert count/fraction identities. `d1_baseline_gate.py` now
+  parses and records `cells_covered/total`,
+  `cells_envelope_covered/total`, raw outlier and envelope-excluded cells
+  fractions, adds a 16th gate check
+  `holdout raw outlier coverage reported for all sources`, and shows raw
+  coverage/outlier/excluded columns in `summary.md`. Measured (D1 gate now
+  **16/16 PASS**): Wolf raw coverage **0.7686** (1893/2463 cells), raw
+  outlier fraction **0.2314** (570 cells), envelope-excluded **0.3898**
+  (960 cells), envelope coverage 1.0000 (1503/1503); Q2 raw coverage
+  **0.7794** (5496/7052), raw outlier **0.2206** (1556), envelope-excluded
+  **0.5421** (3823), envelope 1.0000 (3229/3229); 2D Raptor raw 1.0000
+  (475/475), outlier 0. Fresh `out/1300_wolf3d_d1_raw_outliers.mp4` and
+  `out/1301_q2_d1_raw_outliers.mp4` byte-identical to 1298/1299; Rheo clips
+  clean. Tests: `rheo-dzog` 441, `dzog-seed` 49, `dzog-play` 111,
+  `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33, holon 9/9,
+  single-world 9/9, moment agreement PASS, capture corpus PASS, D1 gate PASS.
+  Remaining D1: full-source corpus comparison, 2D single-view source
+  layout/content overlap.
   **Q2 inferred ceiling luminaire slice (2026-12-16):** underdetermined
   no-room/no-feature closures now also place inferred ceiling luminaire panels
   per bay (`INFERRED_CEILING_LUMINAIRE_EMISSION=0.8`,

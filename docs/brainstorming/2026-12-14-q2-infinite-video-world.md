@@ -1505,6 +1505,13 @@ explicit.
   (2.18 -> 0.91 m2); standalone observed plan unchanged; still opt-in because
   coverage <1% envelope and visual parity not cleared.
 
+### D1 raw outlier coverage reporting (2026-12-16)
+
+- Exposed raw cell outlier/envelope-excluded metrics in seed audit and D1
+  report/summary. Wolf raw coverage .7686 (570/2463 outlier cells), excluded
+  .3898; Q2 raw .7794 (1556/7052 outlier), excluded .5421; 2D raw 1.0.
+  D1 gate 16/16 PASS.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

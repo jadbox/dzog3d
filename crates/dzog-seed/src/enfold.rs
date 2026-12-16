@@ -1753,6 +1753,39 @@ impl HoldoutAudit {
         }
     }
 
+    /// Raw held-out cells with no owning seed atom (includes cells outside the
+    /// seed's observed envelope, e.g. outlier depth samples).
+    pub fn raw_outlier_cells(&self) -> usize {
+        self.cells.saturating_sub(self.covered_cells)
+    }
+
+    pub fn raw_outlier_fraction(&self) -> f32 {
+        if self.cells == 0 {
+            0.0
+        } else {
+            self.raw_outlier_cells() as f32 / self.cells as f32
+        }
+    }
+
+    /// Raw cells excluded from the envelope coverage gate because they lie
+    /// outside the seed views' observed bounds/visibility.
+    pub fn envelope_excluded_cells(&self) -> usize {
+        self.cells.saturating_sub(self.envelope_cells)
+    }
+
+    pub fn envelope_excluded_fraction(&self) -> f32 {
+        if self.cells == 0 {
+            0.0
+        } else {
+            self.envelope_excluded_cells() as f32 / self.cells as f32
+        }
+    }
+
+    pub fn envelope_outlier_cells(&self) -> usize {
+        self.envelope_cells
+            .saturating_sub(self.covered_envelope_cells)
+    }
+
     /// Coverage of the observed envelope: cells that are also seen by the
     /// seed's own views. A disoccluded cell (only the holdout sees it) is not
     /// a seed miss, so it is excluded from this gate.
@@ -2251,6 +2284,17 @@ mod tests {
             "sign {}",
             report.sign_agreement()
         );
+        assert_eq!(report.raw_outlier_cells(), report.cells - report.covered_cells);
+        assert_eq!(
+            report.envelope_excluded_cells(),
+            report.cells - report.envelope_cells
+        );
+        assert_eq!(
+            report.envelope_outlier_cells(),
+            report.envelope_cells - report.covered_envelope_cells
+        );
+        assert!((report.raw_outlier_fraction() + report.coverage() - 1.0).abs() < 1.0e-6);
+        assert!((report.envelope_excluded_fraction() - report.envelope_excluded_cells() as f32 / report.cells.max(1) as f32).abs() < 1.0e-6);
     }
 
     #[test]

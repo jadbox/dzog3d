@@ -155,6 +155,11 @@ def audit_holdout(label: str, bundle: Path) -> dict:
     import re
     text = aud.stdout
     cov = re.search(r"coverage\s+([0-9.]+)\s+raw.*?envelope\s+([0-9.]+)", text)
+    counts = re.search(r"coverage\s+[0-9.]+\s+raw\s+\((\d+)\s*/\s*(\d+)\s+cells\);\s+envelope\s+[0-9.]+\s+\((\d+)\s*/\s*(\d+)\)", text)
+    raw = re.search(
+        r"raw outliers:\s+(\d+)\s*/\s*(\d+)\s+cells uncovered\s+\(([0-9.]+)\);\s+envelope-excluded\s+(\d+)\s*/\s*(\d+)\s+cells\s+\(([0-9.]+)\);\s+envelope uncovered\s+(\d+);\s+raw coverage\s+([0-9.]+)",
+        text,
+    )
     sign = re.search(r"contact-sign agreement\s+([0-9.]+)", text)
     rms = re.search(r"plane rms\s+([0-9.]+)", text)
     return {
@@ -162,6 +167,21 @@ def audit_holdout(label: str, bundle: Path) -> dict:
         "status": "measured",
         "coverage_raw": float(cov.group(1)) if cov else None,
         "coverage_envelope": float(cov.group(2)) if cov else None,
+        "cells_covered": int(counts.group(1)) if counts else None,
+        "cells_total": int(counts.group(2)) if counts else None,
+        "cells_envelope_covered": int(counts.group(3)) if counts else None,
+        "cells_envelope_total": int(counts.group(4)) if counts else None,
+        "raw_outlier_cells": int(raw.group(1)) if raw else None,
+        "raw_outlier_fraction": float(raw.group(3)) if raw else None,
+        "envelope_excluded_cells": int(raw.group(4)) if raw else None,
+        "envelope_excluded_fraction": float(raw.group(6)) if raw else None,
+        "envelope_uncovered_cells": int(raw.group(7)) if raw else None,
+        "envelope_outlier_fraction": (
+            int(raw.group(7)) / int(counts.group(4))
+            if raw and counts and int(counts.group(4)) > 0
+            else None
+        ),
+        "raw_outlier_coverage_reported": raw is not None and counts is not None,
         "contact_sign_agreement": float(sign.group(1)) if sign else None,
         "plane_rms_m": float(rms.group(1)) if rms else None,
         "thresholds_passed": "PASS" in text,
@@ -332,6 +352,37 @@ def main() -> int:
           (two_d_audit.get("coverage_envelope") or 0.0) >= 0.99
           and (two_d_audit.get("contact_sign_agreement") or 0.0) >= 0.95,
           f"env={two_d_audit.get('coverage_envelope')} sign={two_d_audit.get('contact_sign_agreement')}")
+    raw_ok = all(
+        a.get("raw_outlier_coverage_reported")
+        and a.get("raw_outlier_cells") == a.get("cells_total", 0) - a.get("cells_covered", 0)
+        and (
+            abs(
+                (a.get("raw_outlier_fraction") or 0.0)
+                + (a.get("coverage_raw") or 0.0)
+                - 1.0
+            )
+            < 1.0e-4
+        )
+        and a.get("envelope_excluded_cells")
+        == a.get("cells_total", 0) - a.get("cells_envelope_total", 0)
+        and a.get("envelope_uncovered_cells")
+        == a.get("cells_envelope_total", 0) - a.get("cells_envelope_covered", 0)
+        and abs(
+            (a.get("envelope_outlier_fraction") or 0.0)
+            + (a.get("coverage_envelope") or 0.0)
+            - 1.0
+        )
+        < 1.0e-4
+        for a in audits
+    )
+    check(
+        "holdout raw outlier coverage reported for all sources",
+        raw_ok,
+        "; ".join(
+            f"{a['label']}: raw {a.get('coverage_raw')} outlier {a.get('raw_outlier_fraction')} excluded {a.get('envelope_excluded_fraction')}"
+            for a in audits
+        ),
+    )
     clip_map = {c["label"]: c for c in clips}
     for label in ("wolf3d_current", "q2_current"):
         c = clip_map[label]
@@ -378,11 +429,13 @@ def main() -> int:
         f"{t['name']}={t['seconds_720p_1frame_ssaa1']}s" for t in timings)]
     lines += ["", f"2D holdout unfold: ok={unfold_2d['ok']} render={unfold_2d['render_ok']} "
               f"{unfold_2d['seconds']}s `{unfold_2d['bundle']}`"]
-    lines += ["", "| holdout audit | status | coverage envelope | contact sign | plane rms m | thresholds |",
-              "|---|---|---:|---:|---:|---|"]
+    lines += ["", "| holdout audit | status | coverage raw | raw outlier frac | coverage envelope | envelope excluded | envelope uncovered | contact sign | plane rms m | thresholds |",
+              "|---|---|---:|---:|---:|---:|---:|---:|---:|---|"]
     for a in audits:
         lines.append(
-            f"| {a['label']} | {a['status']} | {a.get('coverage_envelope','')} | "
+            f"| {a['label']} | {a['status']} | {a.get('coverage_raw','')} | "
+            f"{a.get('raw_outlier_fraction','')} | {a.get('coverage_envelope','')} | "
+            f"{a.get('envelope_excluded_fraction','')} | {a.get('envelope_uncovered_cells','')} | "
             f"{a.get('contact_sign_agreement','')} | {a.get('plane_rms_m','')} | "
             f"{'PASS' if a.get('thresholds_passed') else 'open/FAIL'} |"
         )
