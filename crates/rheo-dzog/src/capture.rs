@@ -1553,6 +1553,9 @@ pub struct FactorGraphOptions {
     pub outlier_threshold_px: f32,
     /// Maximum allowed outlier observation fraction for support.
     pub max_outlier_fraction: f32,
+    /// Jointly refine one shared log-focal-scale variable in the Schur system
+    /// starting from `focal_scale` (default false keeps intrinsics fixed).
+    pub optimize_focal_scale: bool,
 }
 
 impl Default for FactorGraphOptions {
@@ -1566,6 +1569,7 @@ impl Default for FactorGraphOptions {
             huber_delta_px: FACTOR_GRAPH_HUBER_DELTA_PX,
             outlier_threshold_px: FACTOR_GRAPH_OUTLIER_PX,
             max_outlier_fraction: FACTOR_GRAPH_MAX_OUTLIER_FRACTION,
+            optimize_focal_scale: false,
         }
     }
 }
@@ -1595,6 +1599,8 @@ pub struct FactorGraphSummary {
     pub landmark_variables: usize,
     pub pinned_view: usize,
     pub gauge_dimensions: usize,
+    pub intrinsics_variables: usize,
+    pub calibrated_focal_scale: f32,
     pub initial_cost: f64,
     pub final_cost: f64,
     pub loop_cost: f64,
@@ -1655,7 +1661,7 @@ fn fg_factor(
     sigma: f64,
     focal_scale: f64,
     radial_k1: f64,
-) -> Option<([f64; 2], [[f64; 6]; 2], [[f64; 3]; 2])> {
+) -> Option<([f64; 2], [[f64; 6]; 2], [[f64; 3]; 2], [f64; 2])> {
     let center = [
         view.center[0] as f64,
         view.center[1] as f64,
@@ -1700,6 +1706,10 @@ fn fg_factor(
         (px - uv[0] as f64) / sigma,
         (py - uv[1] as f64) / sigma,
     ];
+    let jf = [
+        (px - 0.5 * view.width as f64) / sigma,
+        (py - 0.5 * view.height as f64) / sigma,
+    ];
     let rxd = fg_cross(right, delta);
     let uxd = fg_cross(up, delta);
     let fxd = fg_cross(forward, delta);
@@ -1721,7 +1731,7 @@ fn fg_factor(
         jl[0][i] = dpx_ddelta / sigma;
         jl[1][i] = dpy_ddelta / sigma;
     }
-    Some((r, jp, jl))
+    Some((r, jp, jl, jf))
 }
 
 struct FgBlocks {
@@ -1731,6 +1741,8 @@ struct FgBlocks {
     h_ll: Vec<[[f64; 3]; 3]>,
     g_l: Vec<[f64; 3]>,
     b: Vec<std::collections::BTreeMap<usize, [[f64; 3]; 6]>>,
+    b_focal: Vec<[f64; 3]>,
+    intrinsics: usize,
     cost: f64,
     loop_cost: f64,
     observations: usize,
@@ -1901,13 +1913,15 @@ fn fg_blocks(
     sigma: f64,
     focal_scale: f64,
     radial_k1: f64,
+    optimize_focal: bool,
     weights: Option<&[f64]>,
     loops: &[FactorGraphLoopFactor],
 ) -> Result<FgBlocks, String> {
     let views = evidence.views.len();
     let points = evidence.points.len();
     let pose_blocks = views.saturating_sub(1);
-    let n = pose_blocks * 6;
+    let intrinsics = if optimize_focal { 1 } else { 0 };
+    let n = pose_blocks * 6 + intrinsics;
     let mut blocks = FgBlocks {
         pose_blocks,
         h_pp: vec![vec![0.0f64; n]; n],
@@ -1915,6 +1929,8 @@ fn fg_blocks(
         h_ll: vec![[[0.0f64; 3]; 3]; points],
         g_l: vec![[0.0f64; 3]; points],
         b: vec![std::collections::BTreeMap::new(); points],
+        b_focal: vec![[0.0f64; 3]; points],
+        intrinsics,
         cost: 0.0,
         loop_cost: 0.0,
         observations: 0,
@@ -1938,7 +1954,7 @@ fn fg_blocks(
                     obs.view
                 ));
             };
-            let Some((mut r, mut jp, mut jl)) = fg_factor(
+            let Some((mut r, mut jp, mut jl, mut jf)) = fg_factor(
                 view,
                 xyz,
                 [obs.uv[0] as f64, obs.uv[1] as f64],
@@ -1955,6 +1971,8 @@ fn fg_blocks(
                 let scale = weight.sqrt();
                 r[0] *= scale;
                 r[1] *= scale;
+                jf[0] *= scale;
+                jf[1] *= scale;
                 for row in 0..2 {
                     for col in 0..6 {
                         jp[row][col] *= scale;
@@ -1971,6 +1989,14 @@ fn fg_blocks(
                 for c in 0..3 {
                     blocks.h_ll[point_index][a][c] += jl[0][a] * jl[0][c] + jl[1][a] * jl[1][c];
                 }
+                if optimize_focal {
+                    blocks.b_focal[point_index][a] += jf[0] * jl[0][a] + jf[1] * jl[1][a];
+                }
+            }
+            if optimize_focal {
+                let gidx = pose_blocks * 6;
+                blocks.g_p[gidx] += jf[0] * r[0] + jf[1] * r[1];
+                blocks.h_pp[gidx][gidx] += jf[0] * jf[0] + jf[1] * jf[1];
             }
             if obs.view == 0 {
                 continue;
@@ -1990,6 +2016,14 @@ fn fg_blocks(
             for a in 0..6 {
                 for c in 0..3 {
                     block[a][c] += jp[0][a] * jl[0][c] + jp[1][a] * jl[1][c];
+                }
+            }
+            if optimize_focal {
+                let gidx = pose_blocks * 6;
+                for a in 0..6 {
+                    let cross = jp[0][a] * jf[0] + jp[1][a] * jf[1];
+                    blocks.h_pp[base + a][gidx] += cross;
+                    blocks.h_pp[gidx][base + a] += cross;
                 }
             }
         }
@@ -2095,7 +2129,8 @@ struct FgStep {
 }
 
 fn fg_solve_step(blocks: &FgBlocks, lambda: f64) -> Option<FgStep> {
-    let n = blocks.pose_blocks * 6;
+    let n_pose = blocks.pose_blocks * 6;
+    let n = n_pose + blocks.intrinsics;
     let points = blocks.h_ll.len();
     let mut inv_ll = Vec::with_capacity(points);
     for j in 0..points {
@@ -2143,6 +2178,29 @@ fn fg_solve_step(blocks: &FgBlocks, lambda: f64) -> Option<FgStep> {
                 }
             }
         }
+        if blocks.intrinsics == 1 {
+            let bf = blocks.b_focal[j];
+            let mut inv_bf = [0.0f64; 3];
+            for r in 0..3 {
+                for c in 0..3 {
+                    inv_bf[r] += inv[r][c] * bf[c];
+                }
+            }
+            rhs[n_pose] += bf[0] * inv_gl[0] + bf[1] * inv_gl[1] + bf[2] * inv_gl[2];
+            for (&pi, bi) in &blocks.b[j] {
+                let base_i = pi * 6;
+                for a in 0..6 {
+                    let mut sum = 0.0;
+                    for r in 0..3 {
+                        sum += bi[a][r] * inv_bf[r];
+                    }
+                    schur[base_i + a][n_pose] -= sum;
+                    schur[n_pose][base_i + a] -= sum;
+                }
+            }
+            schur[n_pose][n_pose] -=
+                bf[0] * inv_bf[0] + bf[1] * inv_bf[1] + bf[2] * inv_bf[2];
+        }
     }
     for i in 0..n {
         schur[i][i] += lambda;
@@ -2168,6 +2226,11 @@ fn fg_solve_step(blocks: &FgBlocks, lambda: f64) -> Option<FgStep> {
                     sum += bi[a][r] * delta_p[base + a];
                 }
                 local[r] += sum;
+            }
+        }
+        if blocks.intrinsics == 1 {
+            for r in 0..3 {
+                local[r] += blocks.b_focal[j][r] * delta_p[n_pose];
             }
         }
         for r in 0..3 {
@@ -2257,7 +2320,8 @@ fn fg_apply_step(
 }
 
 fn fg_pose_observability(blocks: &FgBlocks, evidence: &CaptureEvidence) -> (usize, f32) {
-    let n = blocks.pose_blocks * 6;
+    let n_pose = blocks.pose_blocks * 6;
+    let n = n_pose + blocks.intrinsics;
     if n == 0 {
         return (0, 0.0);
     }
@@ -2286,6 +2350,28 @@ fn fg_pose_observability(blocks: &FgBlocks, evidence: &CaptureEvidence) -> (usiz
                         }
                         schur[base_i + a][base_k + c] -= sum;
                     }
+                }
+            }
+        }
+        if blocks.intrinsics == 1 {
+            let bf = blocks.b_focal[j];
+            let mut inv_bf = [0.0f64; 3];
+            for r in 0..3 {
+                for c in 0..3 {
+                    inv_bf[r] += inv[r][c] * bf[c];
+                }
+            }
+            schur[n_pose][n_pose] -=
+                bf[0] * inv_bf[0] + bf[1] * inv_bf[1] + bf[2] * inv_bf[2];
+            for (&pi, bi) in &blocks.b[j] {
+                let base_i = pi * 6;
+                for a in 0..6 {
+                    let mut sum = 0.0;
+                    for r in 0..3 {
+                        sum += bi[a][r] * inv_bf[r];
+                    }
+                    schur[base_i + a][n_pose] -= sum;
+                    schur[n_pose][base_i + a] -= sum;
                 }
             }
         }
@@ -2380,7 +2466,7 @@ fn fg_observation_residuals(
                 out.push(f32::INFINITY);
                 continue;
             };
-            if let Some((r, _, _)) = fg_factor(
+            if let Some((r, _, _, _)) = fg_factor(
                 view,
                 xyz,
                 [obs.uv[0] as f64, obs.uv[1] as f64],
@@ -2453,7 +2539,7 @@ fn fg_prune_singular_landmarks(
     focal_scale: f64,
     radial_k1: f64,
 ) -> Result<(CaptureEvidence, usize), String> {
-    let blocks = fg_blocks(evidence, sigma, focal_scale, radial_k1, None, &[])?;
+    let blocks = fg_blocks(evidence, sigma, focal_scale, radial_k1, false, None, &[])?;
     let mut kept = Vec::new();
     let mut pruned = 0usize;
     for (index, point) in evidence.points.iter().enumerate() {
@@ -2540,6 +2626,7 @@ struct FgLmResult {
     initial_observations: usize,
     final_cost: f64,
     final_loop_cost: f64,
+    final_focal_scale: f64,
     converged: bool,
 }
 
@@ -2550,8 +2637,18 @@ fn fg_lm_pass(
     focal_scale: f64,
     loops: &[FactorGraphLoopFactor],
 ) -> Result<FgLmResult, String> {
+    let mut focal_scale = focal_scale;
     let radial_k1 = options.radial_k1 as f64;
-    let initial_blocks = fg_blocks(evidence, sigma, focal_scale, radial_k1, None, loops)?;
+    let optimize_focal = options.optimize_focal_scale;
+    let initial_blocks = fg_blocks(
+        evidence,
+        sigma,
+        focal_scale,
+        radial_k1,
+        optimize_focal,
+        None,
+        loops,
+    )?;
     let initial_observations = initial_blocks.observations;
     let initial_cost = initial_blocks.cost;
     let gauge_center = [
@@ -2581,7 +2678,15 @@ fn fg_lm_pass(
             radial_k1,
             options.huber_delta_px as f64,
         );
-        let blocks = fg_blocks(&current, sigma, focal_scale, radial_k1, Some(&weights), loops)?;
+        let blocks = fg_blocks(
+            &current,
+            sigma,
+            focal_scale,
+            radial_k1,
+            optimize_focal,
+            Some(&weights),
+            loops,
+        )?;
         let Some(step) = fg_solve_step(&blocks, lambda) else {
             lambda *= 10.0;
             if lambda > FACTOR_GRAPH_LAMBDA_MAX {
@@ -2590,9 +2695,26 @@ fn fg_lm_pass(
             continue;
         };
         let candidate = fg_apply_step(&current, &step, gauge_center, gauge_radius);
-        let Ok(candidate_blocks) =
-            fg_blocks(&candidate, sigma, focal_scale, radial_k1, Some(&weights), loops)
-        else {
+        let candidate_focal = if optimize_focal && blocks.intrinsics == 1 {
+            let n_pose = blocks.pose_blocks * 6;
+            let delta_log = step.delta_p[n_pose];
+            if delta_log.is_finite() {
+                (focal_scale * delta_log.exp()).clamp(0.2, 5.0)
+            } else {
+                focal_scale
+            }
+        } else {
+            focal_scale
+        };
+        let Ok(candidate_blocks) = fg_blocks(
+            &candidate,
+            sigma,
+            candidate_focal,
+            radial_k1,
+            optimize_focal,
+            Some(&weights),
+            loops,
+        ) else {
             lambda *= 10.0;
             if lambda > FACTOR_GRAPH_LAMBDA_MAX {
                 break;
@@ -2615,6 +2737,7 @@ fn fg_lm_pass(
                         .fold(0.0f64, |acc, v| acc.max(v.abs())),
                 );
             current = candidate;
+            focal_scale = candidate_focal;
             iterations += 1;
             lambda = (lambda * 0.3).max(1.0e-9);
             if rel_drop < 1.0e-10 || step_norm < 1.0e-8 {
@@ -2628,7 +2751,15 @@ fn fg_lm_pass(
             }
         }
     }
-    let final_blocks = fg_blocks(&current, sigma, focal_scale, radial_k1, None, loops)?;
+    let final_blocks = fg_blocks(
+        &current,
+        sigma,
+        focal_scale,
+        radial_k1,
+        optimize_focal,
+        None,
+        loops,
+    )?;
     Ok(FgLmResult {
         evidence: current,
         iterations,
@@ -2636,6 +2767,7 @@ fn fg_lm_pass(
         initial_observations,
         final_cost: final_blocks.cost,
         final_loop_cost: final_blocks.loop_cost,
+        final_focal_scale: focal_scale,
         converged,
     })
 }
@@ -2710,9 +2842,19 @@ pub fn factor_graph_refine_with_loops(
         return Err("factor graph: radial_k1 must be finite".into());
     }
     let sigma = options.sigma_px as f64;
-    let focal_scale = options.focal_scale as f64;
+    let mut focal_scale = options.focal_scale as f64;
     let radial_k1 = options.radial_k1 as f64;
-    let original_blocks = fg_blocks(evidence, sigma, focal_scale, radial_k1, None, loops)?;
+    let optimize_focal = options.optimize_focal_scale;
+    let intrinsics_variables = if optimize_focal { 1usize } else { 0usize };
+    let original_blocks = fg_blocks(
+        evidence,
+        sigma,
+        focal_scale,
+        radial_k1,
+        optimize_focal,
+        None,
+        loops,
+    )?;
     let observations_original = original_blocks.observations;
     if observations_original == 0 {
         return Err("factor graph: no observations".into());
@@ -2735,6 +2877,8 @@ pub fn factor_graph_refine_with_loops(
             landmark_variables: landmark_vars,
             pinned_view: 0,
             gauge_dimensions: 7,
+            intrinsics_variables,
+            calibrated_focal_scale: focal_scale as f32,
             initial_cost: original_blocks.cost,
             final_cost: original_blocks.cost,
             loop_cost: original_blocks.loop_cost,
@@ -2761,7 +2905,15 @@ pub fn factor_graph_refine_with_loops(
     }
     let (mut working, pruned_landmarks) =
         fg_prune_singular_landmarks(evidence, sigma, focal_scale, radial_k1)?;
-    let working_blocks = fg_blocks(&working, sigma, focal_scale, radial_k1, None, loops)?;
+    let working_blocks = fg_blocks(
+        &working,
+        sigma,
+        focal_scale,
+        radial_k1,
+        optimize_focal,
+        None,
+        loops,
+    )?;
     let working_observations = working_blocks.observations;
     if working_observations == 0 {
         return Err("factor graph: no observations after singular landmark pruning".into());
@@ -2773,6 +2925,7 @@ pub fn factor_graph_refine_with_loops(
     let mut final_result: Option<FgLmResult> = None;
     for pass in 0..3 {
         let result = fg_lm_pass(&working, options, sigma, focal_scale, loops)?;
+        focal_scale = result.final_focal_scale;
         if !had_initial {
             initial_cost = result.initial_cost;
             had_initial = true;
@@ -2798,7 +2951,15 @@ pub fn factor_graph_refine_with_loops(
     }
     let result = final_result.ok_or("factor graph: no refinement pass completed")?;
     let mut current = result.evidence;
-    let final_blocks = fg_blocks(&current, sigma, focal_scale, radial_k1, None, loops)?;
+    let final_blocks = fg_blocks(
+        &current,
+        sigma,
+        focal_scale,
+        radial_k1,
+        optimize_focal,
+        None,
+        loops,
+    )?;
     let observations = final_blocks.observations;
     let final_cost = final_blocks.cost;
     let final_rms_px = rms_px(final_cost, observations);
@@ -2819,7 +2980,7 @@ pub fn factor_graph_refine_with_loops(
         .filter(|point| fg_distinct_views(point) >= 2)
         .count();
     let (pose_rank, pose_condition_number) = fg_pose_observability(&final_blocks, &current);
-    let expected_pose_rank = pose_vars.saturating_sub(1);
+    let expected_pose_rank = (pose_vars + intrinsics_variables).saturating_sub(1);
     let mut depth_observable_landmarks = 0usize;
     for (index, point) in current.points.iter().enumerate() {
         if fg_distinct_views(point) < 2 {
@@ -2831,7 +2992,7 @@ pub fn factor_graph_refine_with_loops(
             depth_observable_landmarks += 1;
         }
     }
-    let pose_ok = pose_vars == 0 || pose_rank >= expected_pose_rank;
+    let pose_ok = (pose_vars + intrinsics_variables) == 0 || pose_rank >= expected_pose_rank;
     let depth_ok = depth_observable_landmarks >= multiview_points;
     let observability_ok = pose_ok && depth_ok;
     let mut refused = None;
@@ -2856,6 +3017,8 @@ pub fn factor_graph_refine_with_loops(
         landmark_variables: current.points.len() * 3,
         pinned_view: 0,
         gauge_dimensions: 7,
+        intrinsics_variables,
+        calibrated_focal_scale: focal_scale as f32,
         initial_cost,
         final_cost,
         loop_cost: final_blocks.loop_cost,
@@ -3143,7 +3306,7 @@ fn fg_localize_view(
         let mut total = 0.0f64;
         let mut out = Vec::with_capacity(correspondences.len());
         for (xyz, uv) in correspondences {
-            let (r, _, _) =
+            let (r, _, _, _) =
                 fg_factor(view, *xyz, *uv, 1.0, focal_scale, radial_k1)?;
             total += r[0] * r[0] + r[1] * r[1];
             out.push(((r[0] * r[0] + r[1] * r[1]) * 0.5).sqrt() as f32);
@@ -3157,7 +3320,7 @@ fn fg_localize_view(
         let mut normal = [[0.0f64; 6]; 6];
         let mut rhs = [0.0f64; 6];
         for (xyz, uv) in correspondences {
-            let (r, jp, _) =
+            let (r, jp, _, _) =
                 fg_factor(&current, *xyz, *uv, 1.0, focal_scale, radial_k1)?;
             for a in 0..6 {
                 rhs[a] += jp[0][a] * r[0] + jp[1][a] * r[1];
@@ -3212,7 +3375,7 @@ fn fg_view_residuals(
 ) -> Option<Vec<f32>> {
     let mut out = Vec::with_capacity(correspondences.len());
     for (xyz, uv) in correspondences {
-        let (r, _, _) = fg_factor(view, *xyz, *uv, 1.0, focal_scale, radial_k1)?;
+        let (r, _, _, _) = fg_factor(view, *xyz, *uv, 1.0, focal_scale, radial_k1)?;
         out.push(((r[0] * r[0] + r[1] * r[1]) * 0.5).sqrt() as f32);
     }
     Some(out)
@@ -5305,6 +5468,57 @@ mod tests {
             }
         )
         .is_err());
+    }
+
+    #[test]
+    fn factor_graph_joint_focal_variable_recovers_scale_in_schur() {
+        let base = box_scene();
+        let focal_truth = 1.12f64;
+        let k1 = 0.08f64;
+        let mut distorted = base.clone();
+        for point in &mut distorted.points {
+            for obs in &mut point.observations {
+                let view = &base.views[obs.view];
+                let k = camera_intrinsics(view);
+                let cx = 0.5 * view.width as f64;
+                let cy = 0.5 * view.height as f64;
+                let nx = (obs.uv[0] as f64 - cx) / k[0][0];
+                let ny = (obs.uv[1] as f64 - cy) / k[1][1];
+                let factor = focal_truth * (1.0 + k1 * (nx * nx + ny * ny));
+                obs.uv = [
+                    (cx + (obs.uv[0] as f64 - cx) * factor) as f32,
+                    (cy + (obs.uv[1] as f64 - cy) * factor) as f32,
+                ];
+            }
+        }
+        let options = FactorGraphOptions {
+            focal_scale: 1.0,
+            radial_k1: k1 as f32,
+            optimize_focal_scale: true,
+            outlier_threshold_px: 0.0,
+            huber_delta_px: 0.0,
+            max_iterations: 20,
+            ..Default::default()
+        };
+        let (_, summary) = factor_graph_refine(&distorted, &options).unwrap();
+        assert_eq!(summary.intrinsics_variables, 1);
+        assert_eq!(summary.expected_pose_rank, 12);
+        assert_eq!(summary.pose_rank, 12, "joint focal Schur rank");
+        assert!(
+            (summary.calibrated_focal_scale - focal_truth as f32).abs() < 0.05,
+            "joint focal {} vs {focal_truth}",
+            summary.calibrated_focal_scale
+        );
+        assert!(summary.final_rms_px < 0.1, "joint focal rms {}", summary.final_rms_px);
+        assert!(summary.refused.is_none(), "refused: {:?}", summary.refused);
+        let fixed = FactorGraphOptions {
+            optimize_focal_scale: false,
+            ..options
+        };
+        let (_, fixed_summary) = factor_graph_refine(&distorted, &fixed).unwrap();
+        assert_eq!(fixed_summary.intrinsics_variables, 0);
+        assert_eq!(fixed_summary.calibrated_focal_scale, 1.0);
+        assert!(fixed_summary.final_rms_px > summary.final_rms_px * 5.0);
     }
 
     #[test]

@@ -645,9 +645,26 @@ measured gate, not prose.
   clean. Tests: `rheo-dzog` **434**, `dzog-seed` 48, `dzog-play` 111,
   `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33, holon 9/9,
   single-world 9/9, moment agreement PASS, capture corpus PASS, D1 gate PASS.
+  **P1 joint in-Schur focal-scale intrinsics slice (2026-12-16):** extended
+  factor-graph normal equations with a joint shared log-focal-scale variable
+  (`FactorGraphOptions.optimize_focal_scale`, default false; global log-focal
+  derivative `(px-cx, py-cy)` per observation, pose/intrinsics/landmark cross
+  blocks, Schur elimination and delta recovery including intrinsic update and
+  observability rank with focal variable). Added summary fields
+  `intrinsics_variables` and `calibrated_focal_scale`; default `factor_graph_refine`
+  behavior unchanged when false. Test
+  `factor_graph_joint_focal_variable_recovers_scale_in_schur` distorts the
+  box with focal 1.12 + radial k1 0.08 and jointly refines focal from 1.0:
+  recovers within 0.05, final RMS <0.1 px, pose rank 12/expected 12,
+  observability/refusal passed, fixed-focal RMS >5x higher. Fresh
+  `out/1284_wolf3d_p1_joint_focal.mp4` and
+  `out/1285_q2_p1_joint_focal.mp4` byte-identical to 1282/1283; Rheo clips
+  clean. Tests: `rheo-dzog` **435**, `dzog-seed` 48, `dzog-play` 111,
+  `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33, holon 9/9,
+  single-world 9/9, moment agreement PASS, capture corpus PASS, D1 gate PASS.
   Remaining P1: real Q2 held-out track quality (64% outlier tracks), Wolf
-  near-static refusal, rolling-shutter opt-in, closed-form 5-pt, and joint
-  in-Schur intrinsics refinement.
+  near-static refusal, rolling-shutter opt-in, closed-form 5-pt, and radial
+  k1 joint variable (outer calibration currently).
   **Q2/Wolf3D default-path validation + seed lighting priority (2026-12-16):**
   production now applies seed-derived `LightingClosure` even when a bundle
   `.fit.json` exists; stale fit lighting values are opt-in only via
@@ -2634,6 +2651,15 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   96 frames); byte-identical to 1280/1281.
 - Rheo clip: Wolf clean (no defects); Q2 no defects/geometry breaks,
   consistent lighting, coherent architecture, low lamp visibility noted.
+
+### Fresh Rheo after P1 joint in-Schur focal scale (2026-12-16)
+
+- Recorded `out/1284_wolf3d_p1_joint_focal.mp4` and
+  `out/1285_q2_p1_joint_focal.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames); byte-identical to 1282/1283.
+- Rheo clip: Wolf clean (no defects); Q2 no artifacts/geometry issues, lamps
+  visible, coherent architecture; flat lighting and low-resolution muddy
+  textures noted.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

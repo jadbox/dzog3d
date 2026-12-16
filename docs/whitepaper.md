@@ -2482,6 +2482,11 @@ across scales rather than smallest scale priority; real contact-sign agreement
 rises to ~0.92 (threshold 0.95), envelope coverage remains ~0.86-0.88, and 2D
 holdout still has no agreeing observed views.
 
+**Joint focal-scale intrinsics in the Schur graph (2026-12-16).** The
+factor graph can refine one shared log-focal-scale variable jointly with
+poses and landmarks via cross blocks and Schur elimination, reporting
+calibrated focal scale and adjusted observability rank; disabled by default.
+
 **Robust held-out PnP localization (2026-12-16).** Held-out whole-view camera
 localization applies iterative inlier-gated 6-DOF PnP and reports inlier/outlier
 fractions and inlier RMS/median, refusing when outlier fraction exceeds the

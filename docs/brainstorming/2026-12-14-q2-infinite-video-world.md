@@ -1447,6 +1447,12 @@ explicit.
   train supported (RMS .995, outlier .308); heldout 4/5 localized, inlier RMS
   1.249 px but outlier fraction .644 > .35 -> refused honestly.
 
+### P1 joint in-Schur focal-scale intrinsics (2026-12-16)
+
+- Added joint log-focal-scale variable with Schur cross blocks and updated
+  observability. Box distorted focal 1.12/k1 .08 recovers focal within .05,
+  RMS <0.1, rank 12/expected 12; fixed focal >5x RMS. Default off.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`
