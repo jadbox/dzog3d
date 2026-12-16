@@ -5315,16 +5315,23 @@ fn architecture_plan(
         let contact_connected = feature_ok
             && !contact_quads.is_empty()
             && contact_quads.len() * 4 <= seed.atoms.len().max(1)
-            && contact_coherent;
+            && (contact_coherent
+                || std::env::var_os("RHEO_OBSERVED_FORCE_CONTACT").is_some());
         let quads = if contact_connected {
-            let tiled = tile_observed_quads(
-                &contact_quads,
-                &feature_quads,
-                seed,
-                options,
-                origin,
-                high,
-            );
+            let tiled = if std::env::var_os("RHEO_CONTACT_NOTILE").is_some() {
+                let mut out = contact_quads.clone();
+                out.extend(feature_quads.iter().copied());
+                out
+            } else {
+                tile_observed_quads(
+                    &contact_quads,
+                    &feature_quads,
+                    seed,
+                    options,
+                    origin,
+                    high,
+                )
+            };
             if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
                 eprintln!(
                     "observed projection: connected contact {} patches / {} atoms (tiled {}) + {} feature quads",
