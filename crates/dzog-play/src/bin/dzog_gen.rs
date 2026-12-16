@@ -1371,6 +1371,29 @@ fn build_material_tiles(
 /// Observe the full source video's ordered room set at 1 fps. The section is
 /// written into every video->world bundle and consumed by `--unfold-scene` and
 /// `dzog-play` so the infinite continuation repeats the observed level motif.
+fn video_duration_seconds(video: &Path) -> Option<f64> {
+    let output = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=nw=1:nk=1",
+            &video.to_string_lossy(),
+        ])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|value| value.is_finite() && *value > 0.0)
+}
+
 fn observe_video_room_set(
     video: &Path,
     work: &Path,
@@ -1383,6 +1406,13 @@ fn observe_video_room_set(
         .map(|mut it| it.any(|e| e.is_ok()))
         .unwrap_or(false);
     if !have_frames {
+        // Whole-video 1 fps motif scan, capped at ~300 frames for long
+        // captures (short clips keep the 6 fps training cadence). Previously
+        // this always decoded at 6 fps and wrote every PNG for a 40 min
+        // source before decimating, making the seed scan scale with duration.
+        const MAX_SCAN_FRAMES: f64 = 300.0;
+        let duration = video_duration_seconds(video).unwrap_or(60.0);
+        let scan_fps = (MAX_SCAN_FRAMES / duration.max(0.1)).clamp(0.05, 6.0);
         let status = Command::new("ffmpeg")
             .args([
                 "-hide_banner",
@@ -1392,7 +1422,7 @@ fn observe_video_room_set(
                 "-i",
                 &video.to_string_lossy(),
                 "-vf",
-                &format!("fps=6,scale={scan_width}:-2"),
+                &format!("fps={scan_fps:.6},scale={scan_width}:-2"),
                 "-start_number",
                 "1",
                 &frames_dir.join("%04d.png").to_string_lossy(),

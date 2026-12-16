@@ -24,8 +24,23 @@ Grouped active phase; work in this order before fine-grain Q2 RTX tuning.
    plane rms 0.1437 m; observed-start render vs source MAE **1.41** (960×540,
    `--poses evidence`). Side polish: dzog `rheo` binary/crate renamed `dzog-tool`
    (34 scripts updated; 19+3+1 tests pass), separate from `../rheo-lde`.
-2. [ ] **A3 — Corpus assessment harness.** Cost/registration/seed metrics on
+2. [x] **A3 — Corpus assessment harness.** Cost/registration/seed metrics on
    the four downloaded sources via one concise harness before tuning.
+   **Progress:** added `scripts/source_corpus_gate.py` (whole-video motion
+   scan, native `motor_chain --certify`, `dzog-gen --observe-rooms`, static
+   and cross-source frame-shuffle controls) reporting under
+   `/mnt/storage/opencode/capture_model/source_corpus/`. Checks **8/8 PASS**;
+   registration **3/4** (Doom2 20/20 p90 0.53 deg ACCEPT; Wolf3D 20/20 p90
+   0.27 deg ACCEPT; Q2 RTX 20/20 p90 0.12 deg INCONCLUSIVE weak closure;
+   Doom3 refused across 12 attempted windows, largest 11 views, p90 1.79 deg);
+   observed-room motifs **4 distinct** records (Doom2 1/7, Doom3 2/14, Q2
+   2/14, Wolf3D 4/28 rooms/materials). Static control refused (1/20);
+   cross-source shuffle refused (5/20). Diagnostic limitation: same-window
+   shuffle of repetitive-texture Doom2 frames (20/20, closure ACCEPT,
+   cheirality 0.87) still certifies — rotation-graph order invariance; record
+   in P1 queue. `observe-video-room-set` now caps scan rates to ~300 frames
+   (was 6 fps full decode before decimating); observed scan costs 8–72 s
+   across 9.6–40.6 min sources.
 3. [ ] **C3 + C5 — SeedBiome / HolomovementSeed + biome unfold.** Compact
    biome record/codec (BiomeRegion/Contact/Motor) and biome-driven
    continuation; no palette/grammar fallback.
@@ -202,6 +217,16 @@ renderer.
   dominant plane. Fix native scene gauge/alignment and upright plane selection
   before fine-grain Q2 RTX tests; then build A3 cost/registration/seed harness
   and C3/C4/C5 biome seed/gates.
+  **A3 four-source assessment harness (2026-12-16):** added
+  `scripts/source_corpus_gate.py` and report under
+  `/mnt/storage/opencode/capture_model/source_corpus/{report.json,summary.md}`.
+  Generic motion scan -> local window search -> native motor-chain
+  certification -> whole-video observed-room scan; controls static,
+  cross-source shuffle, same-window shuffle diagnostic. **8/8 checks PASS**;
+  registration 3/4 (Doom2/Wolf/Q2 RTX certify, Doom3 refused with explicit
+  failure/refusal reasons); seed motifs distinct across four sources. Same-
+  window shuffle remains order-insensitive under repetitive texture; logged
+  for P1. Remaining A3 gap: representative 100+ corpus.
 - [x] **A4 — Feed capture model into unfoldment (landed 2026-12-15).**
   Persist `CaptureModel` as bundle section `observed/assessment` (JSON or
   compact binary) and carry it into `ImplicateSeed`/`UnfoldOptions`. Select
