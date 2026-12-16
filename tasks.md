@@ -570,8 +570,19 @@ second shading world.
   Wolf path 2.974 m/openness 0.086 -> start 1.636 m, extinction 0.0726/m, max
   0.630, gain 0.440; Q2 path 2.813 m/openness 0.076 -> start 1.547 m,
   extinction 0.0673/m, max 0.614, gain 0.417. Tests: `rheo-dzog` **392**,
-  `rheo-dzog-render` 228, `dzog-seed` 35, `dzog-play` 111, gate 30/30. Still
-  open: role branches, luminaire/fit constants and material shader priors.
+  `rheo-dzog-render` 228, `dzog-seed` 35, `dzog-play` 111, gate 30/30.
+  **Material/edge AA slice (2026-12-15):** `room.wgsl` now band-limits every
+  procedural wave/groove with `resolved_wave` (screen-space `fwidth`), removes
+  the discontinuous `fract(cell)*26` ceiling rib phase (continuous world phase),
+  band-limits grain/mottle by pixel footprint, antialiases stone/trim/brick
+  joints by true derivative width, and sharpens brick faces/joints plus wood
+  seams. Fresh direct-still Rheo: foreground wall texture softness **not
+  visible**, ceiling-strip/door-frame aliasing **not visible**, crown/AO
+  present; objective `brough` 1.2833→1.0069, `bhf` 0.00750→0.01994, `rough`
+  0.9889→0.9803, `hi_freq` 0.01324→0.01796. Video-extracted still review
+  remained noisy; 4.0 s clip clean with no aliasing/crawl.
+  Still open: role-10/11/12 semantic branches, luminaire/fit default constants
+  and formal registry naming of remaining material constants.
 - [ ] **B3 — Reference field transport.**
   Implement one `flux(p,n)` / cascade reference path on the same support
   (CPU oracle + existing GPU cascade where available) that computes
@@ -722,6 +733,20 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   popping/flicker/tearing/holes/occlusion errors/camera artifacts.
 - Objective metrics on the direct still: rough 0.9889, hi_freq 0.01324,
   trim 0.0026, wrough 1.0154, brough 1.2833, bhf 0.00750, bcov 0.073.
+
+### Fresh Rheo after material/edge AA (2026-12-15)
+
+- Recorded `out/1186_wolf3d_material_aa.mp4` (4.0 s, 1280x720, 24 fps,
+  SSAA4, 96 frames; direct still `1186_wolf3d_material_aa_direct.png`). Rheo
+  direct still: brick joints clean, no visible noise/grain, ceiling ribs
+  smooth; foreground wall texture softness not visible, ceiling-strip/door-frame
+  aliasing not visible, crown/AO present. Video-extracted still inconsistent
+  (flagged aliasing/flat lighting); 4.0 s clip clean forward motion, no
+  popping/flicker/tearing/aliasing crawl/holes/occlusion errors/camera
+  artifacts.
+- Objective direct-still metrics: rough 0.9803, hi_freq 0.01796, trim 0.0041,
+  wrough 1.0114, brough 1.0069, bhf 0.01994, bcov 0.055 (previous 1185:
+  0.9889 / 0.01324 / 0.0026 / 1.0154 / 1.2833 / 0.00750 / 0.073).
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

@@ -859,6 +859,16 @@ explicit.
   vanishing point; flags ceiling-line/door-frame aliasing and foreground texture
   softness. 4.0 s clip clean motion.
 
+### Procedural material/edge AA (2026-12-15)
+
+- `room.wgsl` band-limits procedural sines/grooves/grain by screen-space
+  derivatives, fixes the discontinuous ceiling rib phase, antialiases joints
+  by true derivative width, and sharpens brick faces/wood seams.
+- Fresh Rheo 1186 direct still: foreground texture softness and
+  ceiling-strip/door-frame aliasing not visible; crown/AO present. Clip 4.0 s
+  clean with no aliasing/crawl. Objective brough 1.2833→1.0069, bhf
+  0.00750→0.01994. Video-extracted still review remained noisy.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

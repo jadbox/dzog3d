@@ -2286,6 +2286,13 @@ provenance into the carrier sentinel. All production grammar primitives
 validate as `Inferred` + `TemplateGrammar`; HolonRegion producer/generation
 remains open.
 
+**Procedural material/edge AA (2026-12-15).** Analytic role material waves,
+grooves and grain are band-limited by screen-space derivatives; the ceiling
+rib phase is continuous in world space (no per-panel discontinuity), joint and
+seam AA widths derive from the pixel footprint, and brick faces/seams stay
+crisp near while fading smoothly at range. Fresh direct-still and 4 s clip
+reviews report clean edges/motion.
+
 **Seed-derived aerial-haze closure (2026-12-15).** `AerialHazeClosure::from_seed`
 replaces the four fixed aerial-haze shader literals with values measured from
 the seed's recurrent motor path scale and aperture/opening share; the closure
