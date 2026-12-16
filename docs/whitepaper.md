@@ -2454,6 +2454,12 @@ calibration across real capture bundles rather than only synthetic grids;
 `dzog-gen seed observe-calibrate` aggregates held-out P/R and leak checks
 over multiple series with contiguous train/held-out splits.
 
+**Reprojection-gated observed tracks (2026-12-16).** Landmark association
+requires bidirectional reprojection consistency within a pixel prior before
+depth-lifted observations from disjoint views may merge, rejecting false 3D
+neighbors; the factor graph still refuses weak-parallax/underconstrained
+real graphs rather than promoting them.
+
 **Multi-view landmark association and observability refusal (2026-12-16).**
 Depth-lifted per-view capture points are deterministically associated into
 multi-view landmarks by centroid proximity with at most one observation per

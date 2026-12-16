@@ -312,9 +312,35 @@ measured gate, not prose.
   `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33, holon 9/9,
   single-world 9/9, moment agreement PASS, capture corpus PASS, D1 gate PASS.
   Remaining P1: true minimal 5-pt solver, non-planar intrinsics, more accurate
-  observed tracks (e.g. direct pixel feature tracks instead of depth-point
-  proximity), held-out localize-only evaluation, incremental smoothing, loop
-  factors and rolling-shutter/radial-distortion opt-in.
+  **P1 reprojection-gated observed-track slice (2026-12-16):** extended
+  landmark association with bidirectional reprojection consistency
+  (`LANDMARK_ASSOCIATION_REPROJECTION_PX=12.0`, CLI
+  `--association-reprojection PX`, `reprojection_rejections` counter): two
+  depth-lifted observations may merge only if each point projects into the
+  other's view within the pixel prior of the recorded observation. This
+  rejects false 3D-neighbor merges. Measured default threshold:
+  - Wolf: 757 points -> 366 landmarks, 176 linked (max 10 views, 263
+    rejections); factor graph cost 2739 -> 2.3e-8, rms 1.345 -> 0.000 px,
+    pose rank 90/90, but depth-observable 0/176 -> refused weak parallax
+    (near-static views), not promoted.
+  - Q2: 909 -> 729 landmarks, 148 linked (max 4 views, 2738 rejections);
+    rms 1.696 -> 0.000 px, pose rank 136/210, depth-observable 10/148 ->
+    refused (underconstrained graph); at repulsion threshold 24 px, 210
+    linked, rms 4.299 -> 0.031 px, pose rank 89/210, depth-observable 27/210
+    -> still refused.
+  Added test `landmark_association_rejects_reprojection_inconsistent_pairs`
+  (offset 80 px pair rejected by default, merged only with tol 0, negative
+  tol errors); existing association/rank-deficiency tests still pass. Fresh
+  `out/1244_wolf3d_p1_reprojection_tracks.mp4` and
+  `out/1245_q2_p1_reprojection_tracks.mp4` byte-identical to 1242/1243;
+  Rheo clips clean. Tests: `rheo-dzog` **426**, `dzog-seed` 47, `dzog-play`
+  111, `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33, holon 9/9,
+  single-world 9/9, moment agreement PASS, capture corpus PASS, D1 gate PASS.
+  Remaining P1: true minimal 5-pt solver, non-planar intrinsics, direct
+  dense pixel-feature tracks to link enough real views (current real links
+  still leave pose/depth underconstrained), held-out localize-only
+  evaluation, incremental smoothing, loop factors and rolling-shutter/
+  radial-distortion opt-in.
   **Q2/Wolf3D default-path validation + seed lighting priority (2026-12-16):**
   production now applies seed-derived `LightingClosure` even when a bundle
   `.fit.json` exists; stale fit lighting values are opt-in only via
@@ -2071,6 +2097,15 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 - Rheo clip: Wolf clean (no glitches/flicker/corruption/popping/tearing/
   holes/occlusion/camera artifacts); Q2 clean, consistent lighting, coherent
   architecture, lamps visible (noted flat plane-like lamps), no defects.
+
+### Fresh Rheo after P1 reprojection-gated tracks (2026-12-16)
+
+- Recorded `out/1244_wolf3d_p1_reprojection_tracks.mp4` and
+  `out/1245_q2_p1_reprojection_tracks.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames); byte-identical to 1242/1243.
+- Rheo clip: Wolf clean (no glitches/flicker/corruption/popping/tearing/
+  holes/occlusion/camera artifacts); Q2 clean, consistent lighting,
+  coherent architecture, lamps visible, no defects/clipping.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

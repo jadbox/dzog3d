@@ -22,7 +22,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         [verb, rest @ ..] if verb == "capture-controls" => capture_controls(rest),
         [verb, seed, rest @ ..] if verb == "agreement" => agreement(seed, rest),
         _ => Err(
-            "usage: dzog-gen seed <enfold <bundle> <out.seed> [options] | calibrate <bundle> [--scales] | inspect <seed> [--json] | audit <bundle> <seed> [options] | shuffle <seed> <out.seed> | assess <bundle> [--json] [--max-points N] [--no-calibrate] | factor-graph <bundle> [--json] [--sigma PX] [--max-iterations N] [--associate] [--association-radius M] [--max-points N] [--no-calibrate] | observe <bundle> [--json] [--fps F] [--max-points N] [--no-calibrate] | observe-calibrate <bundle>... [--split F] [--json] [--fps F] [--max-points N] [--no-calibrate] | moments [--json] [--seed <path>] | agreement <seed> [--json] | capture-controls [--json]>"
+            "usage: dzog-gen seed <enfold <bundle> <out.seed> [options] | calibrate <bundle> [--scales] | inspect <seed> [--json] | audit <bundle> <seed> [options] | shuffle <seed> <out.seed> | assess <bundle> [--json] [--max-points N] [--no-calibrate] | factor-graph <bundle> [--json] [--sigma PX] [--max-iterations N] [--associate] [--association-radius M] [--association-reprojection PX] [--max-points N] [--no-calibrate] | observe <bundle> [--json] [--fps F] [--max-points N] [--no-calibrate] | observe-calibrate <bundle>... [--split F] [--json] [--fps F] [--max-points N] [--no-calibrate] | moments [--json] [--seed <path>] | agreement <seed> [--json] | capture-controls [--json]>"
                 .into(),
         ),
     }
@@ -435,6 +435,14 @@ fn factor_graph(bundle: &str, rest: &[String]) -> Result<(), String> {
                 association.radius_m = parse(value, "--association-radius")?;
                 index += 2;
             }
+            "--association-reprojection" => {
+                let value = rest
+                    .get(index + 1)
+                    .ok_or("--association-reprojection needs a value")?;
+                association.reprojection_tol_px =
+                    parse(value, "--association-reprojection")?;
+                index += 2;
+            }
             "--no-calibrate" => {
                 capture.calibrate = false;
                 index += 1;
@@ -481,12 +489,13 @@ fn factor_graph(bundle: &str, rest: &[String]) -> Result<(), String> {
     } else {
         if let Some(assoc) = &association_summary {
             println!(
-                "association: {} points -> {} landmarks ({} linked >=2 views, max {} views, max distance {:.3} m)",
+                "association: {} points -> {} landmarks ({} linked >=2 views, max {} views, max distance {:.3} m, {} reprojection rejections)",
                 assoc.input_points,
                 assoc.output_landmarks,
                 assoc.linked_landmarks,
                 assoc.max_views_per_landmark,
-                assoc.max_association_distance_m
+                assoc.max_association_distance_m,
+                assoc.reprojection_rejections
             );
         }
         println!(

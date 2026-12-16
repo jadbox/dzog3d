@@ -1268,12 +1268,16 @@ pub const LANDMARK_ASSOCIATION_RADIUS_M: f32 = 0.25;
 /// Named prior: maximum number of points a landmark may average without
 /// collapsing dense surface samples (bounds chain merging).
 pub const LANDMARK_ASSOCIATION_MAX_MEMBERS: usize = 16;
+/// Named prior: maximum bidirectional reprojection error (pixels) for two
+/// depth-lifted observations to join the same landmark track.
+pub const LANDMARK_ASSOCIATION_REPROJECTION_PX: f32 = 12.0;
 
 /// Options for deterministic multi-view landmark association.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LandmarkAssociationOptions {
     pub radius_m: f32,
     pub max_members: usize,
+    pub reprojection_tol_px: f32,
 }
 
 impl Default for LandmarkAssociationOptions {
@@ -1281,6 +1285,7 @@ impl Default for LandmarkAssociationOptions {
         Self {
             radius_m: LANDMARK_ASSOCIATION_RADIUS_M,
             max_members: LANDMARK_ASSOCIATION_MAX_MEMBERS,
+            reprojection_tol_px: LANDMARK_ASSOCIATION_REPROJECTION_PX,
         }
     }
 }
@@ -1293,6 +1298,7 @@ pub struct LandmarkAssociationSummary {
     pub linked_landmarks: usize,
     pub max_views_per_landmark: usize,
     pub max_association_distance_m: f32,
+    pub reprojection_rejections: usize,
     pub provenance: Origin,
 }
 
@@ -1309,6 +1315,11 @@ pub fn associate_capture_landmarks(
     if options.max_members == 0 {
         return Err("landmark association: max_members must be non-zero".into());
     }
+    if !options.reprojection_tol_px.is_finite() || options.reprojection_tol_px < 0.0 {
+        return Err(
+            "landmark association: reprojection_tol_px must be finite and non-negative".into(),
+        );
+    }
     for (idx, view) in evidence.views.iter().enumerate() {
         view.validate()
             .map_err(|error| format!("landmark association: view {idx}: {error}"))?;
@@ -1321,6 +1332,7 @@ pub fn associate_capture_landmarks(
     }
     let mut groups: Vec<Group> = Vec::new();
     let mut max_distance = 0.0f32;
+    let mut reprojection_rejections = 0usize;
     for (point_index, point) in evidence.points.iter().enumerate() {
         if !point.xyz.iter().all(|v| v.is_finite()) {
             return Err(format!("landmark association: point {point_index} is not finite"));
@@ -1352,11 +1364,60 @@ pub fn associate_capture_landmarks(
             let dy = point.xyz[1] - group.centroid[1];
             let dz = point.xyz[2] - group.centroid[2];
             let distance = (dx * dx + dy * dy + dz * dz).sqrt();
-            if distance <= options.radius_m
-                && best.is_none_or(|(_, best_distance)| distance < best_distance)
+            if distance > options.radius_m
+                || !best.is_none_or(|(_, best_distance)| distance < best_distance)
             {
-                best = Some((group_index, distance));
+                continue;
             }
+            if options.reprojection_tol_px > 0.0 {
+                let mut consistent = true;
+                'views: for obs in &point.observations {
+                    let Some(view_new) = evidence.views.get(obs.view) else {
+                        consistent = false;
+                        break;
+                    };
+                    for &member in &group.points {
+                        let other = &evidence.points[member];
+                        let Some(other_xyz) = Some(other.xyz) else {
+                            continue;
+                        };
+                        for other_obs in &other.observations {
+                            if other_obs.view == obs.view {
+                                continue;
+                            }
+                            let Some(view_other) = evidence.views.get(other_obs.view) else {
+                                consistent = false;
+                                break 'views;
+                            };
+                            let Some(pred_new) = view_new.project_perspective(other_xyz) else {
+                                consistent = false;
+                                break 'views;
+                            };
+                            let Some(pred_other) = view_other.project_perspective(point.xyz) else {
+                                consistent = false;
+                                break 'views;
+                            };
+                            let err_new = ((pred_new[0] - obs.uv[0]).powi(2)
+                                + (pred_new[1] - obs.uv[1]).powi(2))
+                            .sqrt();
+                            let err_other = ((pred_other[0] - other_obs.uv[0]).powi(2)
+                                + (pred_other[1] - other_obs.uv[1]).powi(2))
+                            .sqrt();
+                            if err_new > options.reprojection_tol_px
+                                || err_other > options.reprojection_tol_px
+                            {
+                                consistent = false;
+                                break 'views;
+                            }
+                        }
+                    }
+                }
+                if !consistent {
+                    reprojection_rejections += 1;
+                    continue;
+                }
+            }
+            best = Some((group_index, distance));
         }
         if let Some((group_index, distance)) = best {
             let group = &mut groups[group_index];
@@ -1440,6 +1501,7 @@ pub fn associate_capture_landmarks(
         linked_landmarks: linked,
         max_views_per_landmark: max_views,
         max_association_distance_m: max_distance,
+        reprojection_rejections,
         provenance: Origin::Inferred,
     };
     Ok((
@@ -3622,6 +3684,69 @@ mod tests {
             &evidence,
             &LandmarkAssociationOptions {
                 radius_m: 0.0,
+                ..Default::default()
+            }
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn landmark_association_rejects_reprojection_inconsistent_pairs() {
+        let view = CaptureView {
+            center: [0.0, 0.0, 0.0],
+            right: [1.0, 0.0, 0.0],
+            up: [0.0, 1.0, 0.0],
+            forward: [0.0, 0.0, 1.0],
+            fov_y: 60.0f32.to_radians(),
+            width: 320,
+            height: 240,
+        };
+        let mut view1 = view.clone();
+        view1.center = [0.1, 0.0, 0.0];
+        let xyz = [0.0f32, 0.0, 3.0];
+        let uv0 = view.project_perspective(xyz).unwrap();
+        let uv1 = view1.project_perspective(xyz).unwrap();
+        let evidence = CaptureEvidence {
+            views: vec![view, view1],
+            points: vec![
+                CapturePoint {
+                    xyz,
+                    normal: Some([0.0, 0.0, 1.0]),
+                    observations: vec![CaptureObservation { view: 0, uv: uv0 }],
+                },
+                CapturePoint {
+                    xyz: [xyz[0] + 0.005, xyz[1], xyz[2]],
+                    normal: Some([0.0, 0.0, 1.0]),
+                    observations: vec![CaptureObservation {
+                        view: 1,
+                        uv: [uv1[0] + 80.0, uv1[1]],
+                    }],
+                },
+            ],
+        };
+        let (strict, strict_summary) = associate_capture_landmarks(
+            &evidence,
+            &LandmarkAssociationOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(strict.points.len(), 2, "inconsistent pixel pair must not merge");
+        assert_eq!(strict_summary.linked_landmarks, 0);
+        assert!(strict_summary.reprojection_rejections > 0);
+        let (permissive, permissive_summary) = associate_capture_landmarks(
+            &evidence,
+            &LandmarkAssociationOptions {
+                reprojection_tol_px: 0.0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(permissive.points.len(), 1);
+        assert_eq!(permissive_summary.linked_landmarks, 1);
+        assert_eq!(permissive_summary.reprojection_rejections, 0);
+        assert!(associate_capture_landmarks(
+            &evidence,
+            &LandmarkAssociationOptions {
+                reprojection_tol_px: -1.0,
                 ..Default::default()
             }
         )

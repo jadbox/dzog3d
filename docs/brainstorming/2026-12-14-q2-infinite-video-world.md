@@ -1303,6 +1303,14 @@ explicit.
   landmarks but refuses (pose rank 81/90, depth-observable 2/165); Q2 links
   157 but refuses (179/210, 136/157, residual 14.1 px). Synthetic tests pass.
 
+### P1 reprojection-gated observed tracks (2026-12-16)
+
+- Association now requires bidirectional reprojection consistency (12 px
+  prior). Wolf links 176 landmarks with 0.000 px residual but 0/176
+  depth-observable -> refused; Q2 links 148 with 0.000 px but rank 136/210
+  and depth 10/148 -> refused. False 3D-neighbor merges filtered; direct
+  dense pixel tracks still needed for enough real links.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`
