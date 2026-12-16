@@ -294,7 +294,7 @@ measured gate, not prose.
   Tomasi–Kanade; Triggs et al. BA uncertainty; Torr et al. GRIC/degeneracy;
   Barfoot & Furgale SE(3) uncertainty; Kaess et al. iSAM2; Sünderhauf &
   Protzel switchable constraints; Oth et al. rolling shutter.
-- [ ] **Robust plane/contact estimation from noisy depth.**
+- [x] **Robust plane/contact estimation from noisy depth (landed 2026-12-15).**
   Raw neighbor-cross normals + covariance rank are noise-sensitive. Replace
   with covariance-weighted robust plane fitting/region growing (RANSAC/MDL)
   over depth samples, oriented consistently, with propagated uncertainty;
