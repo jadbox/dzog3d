@@ -135,6 +135,20 @@ renderer.
   single-world 9/9, moment agreement PASS, capture corpus gate PASS.
   Remaining A3 gap: representative 100+ game-source corpus (currently only
   the 37 local reconstruction bundles).
+  **A3 source acquisition slice (2026-12-16):** added reproducible
+  `scripts/fetch_sources.sh` (yt-dlp, <=720p MP4, no-playlist) and downloaded
+  four no-commentary gameplay-only sources under `sources/` (git-ignored):
+  `quake2_rtx_no_commentary.mp4` (Quake 2 RTX Remaster Gameplay (No Comments).
+  RTX ON., WINLOCKER., 22:22, 407 MB, 1280x720 H.264),
+  `wolf3d_no_commentary.mp4` (Wolfenstein 3d | gameplay //no commentary//,
+  MGames, 27:31, 300 MB, 1280x720 H.264),
+  `doom2_no_commentary.mp4` (Doom II Hell On Earth 01 No commentary,
+  Butterbread, 9:48, 95 MB, 1280x720 AV1),
+  `doom3_no_commentary.mp4` (Doom 3 silentgameplays Ending,
+  silentgameplays, description "Doom 3 Silent Gameplay, No Commentary",
+  40:35, 429 MB, 1280x720 VP9). `sources/manifest.json` records ids/titles/
+  URLs/ffprobe metadata. Next: cost/registration/seed assessment on these
+  four sources via one concise analysis harness before any engine tuning.
 - [x] **A4 — Feed capture model into unfoldment (landed 2026-12-15).**
   Persist `CaptureModel` as bundle section `observed/assessment` (JSON or
   compact binary) and carry it into `ImplicateSeed`/`UnfoldOptions`. Select
