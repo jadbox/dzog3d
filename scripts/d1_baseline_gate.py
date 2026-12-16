@@ -26,13 +26,14 @@ def first_existing(*paths: Path) -> Path:
 
 
 WOLF_BUNDLE = first_existing(
-    Path(os.environ.get("D1_WOLF_BUNDLE", "/mnt/storage/opencode/wolf_level.lvl")),
+    Path(os.environ.get("D1_WOLF_BUNDLE", "/mnt/storage/opencode/wolf_1280c/wolf3d_1280.lvl")),
+    Path("/mnt/storage/opencode/wolf_1280c/wolf3d_1280.lvl"),
     Path("/mnt/storage/opencode/wolf_level.lvl"),
 )
 Q2_BUNDLE = first_existing(
-    Path(os.environ.get("D1_Q2_BUNDLE", "/mnt/storage/opencode/q2_rtx/gen_fresh/q2rtx.lvl")),
+    Path(os.environ.get("D1_Q2_BUNDLE", "/mnt/storage/opencode/q2_rtx/gen_1280c/q2rtx_1280.lvl")),
+    Path("/mnt/storage/opencode/q2_rtx/gen_1280c/q2rtx_1280.lvl"),
     Path("/mnt/storage/opencode/q2_rtx/gen_fresh/q2rtx.lvl"),
-    Path("/mnt/storage/opencode/q2_style.lvl"),
 )
 RAPTOR_2D = first_existing(
     Path(os.environ.get("D1_2D_BUNDLE", "/mnt/storage/opencode/d1_baseline/raptor_2d_holdout.lvl")),
@@ -127,13 +128,36 @@ def clip_metrics(label: str, path: Path) -> dict:
     }
 
 
+def clip_stamp(bundle: Path) -> str:
+    stat = bundle.stat()
+    return json.dumps({
+        "version": 3,
+        "bundle": str(bundle.resolve()),
+        "size": stat.st_size,
+        "mtime_ns": stat.st_mtime_ns,
+        "width": 1280,
+        "height": 720,
+        "ssaa": 1,
+        "frames": 16,
+        "fps": 4,
+        "poses": "evidence",
+    }, sort_keys=True)
+
+
 def ensure_clip(bundle: Path, out_path: Path, name: str) -> dict:
-    """Render a fresh 4 s observed-pose baseline clip if absent."""
-    if out_path.exists() and out_path.stat().st_size > 0:
+    """Render a fresh 4 s observed-pose baseline clip if absent or stale."""
+    stamp_path = out_path.with_suffix(out_path.suffix + ".stamp")
+    stamp = clip_stamp(bundle)
+    if (
+        out_path.exists()
+        and out_path.stat().st_size > 0
+        and stamp_path.exists()
+        and stamp_path.read_text() == stamp
+    ):
         return {"name": name, "rendered": False, "path": str(out_path)}
     out_path.parent.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
-    env.update({"RHEO_NO_MESH": "1", "RHEO_WARMUP": "2"})
+    env.update({"RHEO_WARMUP": "2"})
     t0 = time.perf_counter()
     proc = subprocess.run(
         [str(PLAY), "--bundle", str(bundle), "--play", "--width", "1280", "--height", "720",
@@ -141,15 +165,64 @@ def ensure_clip(bundle: Path, out_path: Path, name: str) -> dict:
          "--record-video", str(out_path)],
         capture_output=True, text=True, timeout=300, cwd=ROOT, env=env,
     )
+    ok = proc.returncode == 0 and out_path.exists() and out_path.stat().st_size > 0
+    if ok:
+        stamp_path.write_text(stamp)
     return {
         "name": name,
         "rendered": True,
-        "ok": proc.returncode == 0 and out_path.exists(),
+        "ok": ok,
         "seconds": round(time.perf_counter() - t0, 2),
         "path": str(out_path),
         "error": None if proc.returncode == 0 else (proc.stderr or proc.stdout)[-300:],
     }
 
+
+
+def midpose_brightness(bundle: Path) -> dict:
+    """Render 31 poses along the OBSV path: even frames are exact views, odd
+    frames are interpolated midpoints. A dark midpoint means the field fallback
+    failed while the exact-view blit masks it. Production path (mesh loaded)."""
+    work = TMP / "midpose"
+    if work.exists():
+        import shutil
+        shutil.rmtree(work)
+    env = os.environ.copy()
+    env.update({"RHEO_WARMUP": "2"})
+    t0 = time.perf_counter()
+    proc = subprocess.run(
+        [str(PLAY), "--bundle", str(bundle), "--play", "--width", "640", "--height", "360",
+         "--ssaa", "1", "--frames", "31", "--fps", "8", "--poses", "evidence",
+         "--record", str(work)],
+        capture_output=True, text=True, timeout=180, cwd=ROOT, env=env,
+    )
+    lumas = []
+    darks = []
+    for index in range(31):
+        path = work / f"frame_{index:04d}.png"
+        if not path.exists():
+            return {"status": "error", "error": f"missing {path.name}",
+                    "seconds": round(time.perf_counter() - t0, 2)}
+        rgb = np.asarray(Image.open(path).convert("RGB"), dtype=np.float32)
+        luma = 0.2126 * rgb[:, :, 0] + 0.7152 * rgb[:, :, 1] + 0.0722 * rgb[:, :, 2]
+        lumas.append(float(luma.mean()))
+        darks.append(float((luma < 16.0).mean()))
+    ratios = []
+    for pair in range(15):
+        even = 0.5 * (lumas[2 * pair] + lumas[2 * pair + 2])
+        ratios.append(lumas[2 * pair + 1] / max(even, 1.0e-6))
+    return {
+        "status": "measured",
+        "seconds": round(time.perf_counter() - t0, 2),
+        "frames": 31,
+        "exact_luma_min": round(min(lumas[0::2]), 2),
+        "exact_luma_max": round(max(lumas[0::2]), 2),
+        "mid_luma_min": round(min(lumas[1::2]), 2),
+        "mid_luma_max": round(max(lumas[1::2]), 2),
+        "mid_luma_ratio_min": round(min(ratios), 3),
+        "mid_luma_ratio_mean": round(float(np.mean(ratios)), 3),
+        "mid_dark_fraction_max": round(max(darks[1::2]), 3),
+    }
 
 def time_play_once(bundle: Path, poses: Path, name: str) -> dict:
     TMP.mkdir(parents=True, exist_ok=True)
@@ -307,6 +380,7 @@ def main() -> int:
         clip_metrics("q2_archive", Q2_ARCHIVE),
         clip_metrics("wolf3d_archive", WOLF_ARCHIVE),
     ]
+    midpose = midpose_brightness(Q2_BUNDLE)
     timings = [
         time_play_once(WOLF_BUNDLE, POSE_WOLF, "wolf3d"),
         time_play_once(Q2_BUNDLE, POSE_Q2, "q2"),
@@ -455,6 +529,16 @@ def main() -> int:
           f"archive_clip={'present' if clip_map['q2_archive'].get('status') == 'measured' else 'missing'}")
     check("Wolf3D/Q2 single-frame timing measured", all(t["ok"] and t["seconds_720p_1frame_ssaa1"] > 0 for t in timings),
           ", ".join(f"{t['name']}={t['seconds_720p_1frame_ssaa1']}s" for t in timings))
+    check(
+        "Q2 interpolated mid-pose brightness matches adjacent observed views",
+        midpose.get("status") == "measured"
+        and midpose.get("mid_luma_ratio_min", 0.0) >= 0.80
+        and midpose.get("mid_dark_fraction_max", 1.0) <= 0.35,
+        f"mid luma {midpose.get('mid_luma_min')}..{midpose.get('mid_luma_max')} vs "
+        f"exact {midpose.get('exact_luma_min')}..{midpose.get('exact_luma_max')}; "
+        f"min ratio {midpose.get('mid_luma_ratio_min')}, "
+        f"max dark {midpose.get('mid_dark_fraction_max')}",
+    )
 
     report = {
         "schema": "d1-baseline/1",
@@ -467,6 +551,7 @@ def main() -> int:
         "clip_renders": clip_renders,
         "archived_reference": {"q2_luma": ARCHIVED_Q2_LUMA, "source": ARCHIVED_SOURCE},
         "timings": timings,
+        "interpolated_midpose": midpose,
         "two_d_holdout": unfold_2d,
         "holdout_audits": audits,
         "two_d_temporal_bundle": str(two_d_temporal) if two_d_temporal else None,
@@ -491,6 +576,11 @@ def main() -> int:
         )
     lines += ["", "Timing (720p 1 frame SSAA1): " + ", ".join(
         f"{t['name']}={t['seconds_720p_1frame_ssaa1']}s" for t in timings)]
+    lines += ["", f"Q2 interpolated mid-pose check: {midpose.get('status')} "
+              f"mid luma {midpose.get('mid_luma_min')}..{midpose.get('mid_luma_max')} "
+              f"(exact {midpose.get('exact_luma_min')}..{midpose.get('exact_luma_max')}), "
+              f"min ratio {midpose.get('mid_luma_ratio_min')}, "
+              f"max dark {midpose.get('mid_dark_fraction_max')}"]
     lines += ["", f"2D holdout unfold: ok={unfold_2d['ok']} render={unfold_2d['render_ok']} "
               f"{unfold_2d['seconds']}s `{unfold_2d['bundle']}`"]
     lines += ["", "| holdout audit | status | coverage raw | raw outlier frac | coverage envelope | envelope excluded | envelope uncovered | contact sign | plane rms m | thresholds |",

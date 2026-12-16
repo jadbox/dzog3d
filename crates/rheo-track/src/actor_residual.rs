@@ -81,6 +81,21 @@ pub fn reprojected_actor_masks(
         })
         .collect();
 
+    // Depth only separates actors from animated world textures when the
+    // field actually carries geometry. A constant depth field is uninformative
+    // (synthetic 2D actor tests), so appearance residual remains the witness.
+    let depth_informative = small_depth.iter().flatten().any(|depth| {
+        let mut lo = f32::INFINITY;
+        let mut hi = 0.0f32;
+        for &v in depth {
+            if v > 0.1 {
+                lo = lo.min(v);
+                hi = hi.max(v);
+            }
+        }
+        lo.is_finite() && (hi - lo) > 0.05 * lo.max(0.1)
+    });
+
     let min_gap = 4usize.min(n / 3).max(2);
     let max_gap = 18usize.min(n - 1).max(min_gap);
     let mut out_frames = Vec::with_capacity(n);
@@ -135,10 +150,13 @@ pub fn reprojected_actor_masks(
                         continue;
                     }
                 }
-                // Back-project in camera i -> world
+                // Evidence camera frames are y-up (motor_chain exports the
+                // y-up camera convention matching camera_basis/renderer).
+                // Image rows increase downward, so the camera y component is
+                // negated when lifting a pixel ray into the y-up camera frame.
                 let cam_i = [
                     d * (x as f32 + 0.5 - cx) / fx,
-                    d * (y as f32 + 0.5 - cy) / fy,
+                    -d * (y as f32 + 0.5 - cy) / fy,
                     d,
                 ];
                 let world = [
@@ -148,6 +166,8 @@ pub fn reprojected_actor_masks(
                 ];
                 let ca = small_rgb[i][idx];
                 scratch.clear();
+                let mut depth_tested = 0usize;
+                let mut depth_agree = 0usize;
                 for &j in &refs {
                     let (Some((cj, rj)), Some(dj)) = (poses[j], small_depth[j].as_ref()) else {
                         continue;
@@ -162,7 +182,7 @@ pub fn reprojected_actor_masks(
                         continue;
                     }
                     let u = (fx * cam_j[0] / cam_j[2] + cx).round() as i32;
-                    let v = (fy * cam_j[1] / cam_j[2] + cy).round() as i32;
+                    let v = (cy - fy * cam_j[1] / cam_j[2]).round() as i32;
                     if u < 2 || v < 2 || u >= aw as i32 - 2 || v >= ah as i32 - 2 {
                         continue;
                     }
@@ -174,6 +194,12 @@ pub fn reprojected_actor_masks(
                     let dj_val = dj[jidx];
                     if dj_val > 0.1 && cam_j[2] > dj_val * 1.18 + 0.25 {
                         continue;
+                    }
+                    if dj_val > 0.1 {
+                        depth_tested += 1;
+                        if (cam_j[2] - dj_val).abs() <= dj_val * 0.18 + 0.25 {
+                            depth_agree += 1;
+                        }
                     }
                     // ±2 px local search absorbs small monocular depth/pose jitter.
                     let mut best = f32::INFINITY;
@@ -198,7 +224,13 @@ pub fn reprojected_actor_masks(
                         scratch.push(best);
                     }
                 }
-                if scratch.len() >= 2 {
+                // A moving actor changes depth relative to the reprojected
+                // static world. Appearance-only world changes (animated
+                // computer screens, panel lights) keep the same depth and
+                // belong to the world surface, not to an actor mask.
+                let static_geometry =
+                    depth_informative && depth_tested >= 2 && depth_agree * 2 >= depth_tested;
+                if !static_geometry && scratch.len() >= 2 {
                     scratch.sort_by(f32::total_cmp);
                     med[idx] = scratch[scratch.len() / 2];
                 }
@@ -891,6 +923,69 @@ mod tests {
         assert!(
             !masks.frames[0][8 * w as usize + 8],
             "static wall must not be masked"
+        );
+    }
+
+    #[test]
+    fn reprojected_actor_masks_keeps_animated_static_surface_out_of_actor_mask() {
+        let (w, h) = (96u32, 64u32);
+        let ident = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let frames: Vec<RgbImage> = (0..12)
+            .map(|t| {
+                let mut img = RgbImage::new(w, h);
+                for y in 0..h {
+                    for x in 0..w {
+                        let v = (((x * 11 + y * 7) ^ (x * 5)) % 80 + 40) as u8;
+                        img.put_pixel(x, y, Rgb([v, v, v]));
+                    }
+                }
+                // Animated screen texture on fixed geometry.
+                for y in 12..24 {
+                    for x in 20..36 {
+                        let v = ((t * 37 + x * 9 + y * 5) % 200 + 40) as u8;
+                        img.put_pixel(x, y, Rgb([v, (v / 2).wrapping_add(30), 255 - v]));
+                    }
+                }
+                // Moving actor in front of the static surface for frames 0..4.
+                if t < 4 {
+                    for y in 36..48 {
+                        for x in 48..64 {
+                            img.put_pixel(x, y, Rgb([230, 50, 40]));
+                        }
+                    }
+                }
+                img
+            })
+            .collect();
+        let depths: Vec<Option<crate::observer::DepthField>> = (0..12)
+            .map(|t| {
+                let mut depth = vec![4.0f32; (w * h) as usize];
+                if t < 4 {
+                    for y in 36..48 {
+                        for x in 48..64 {
+                            depth[y * w as usize + x] = 3.0;
+                        }
+                    }
+                }
+                Some(crate::observer::DepthField {
+                    width: w as usize,
+                    height: h as usize,
+                    depth,
+                })
+            })
+            .collect();
+        let poses: Vec<Option<([f32; 3], [[f32; 3]; 3])>> = (0..12)
+            .map(|_| Some(([0.0, 0.0, 0.0], ident)))
+            .collect();
+
+        let masks = reprojected_actor_masks(&frames, &depths, &poses, 90.0, &[]).expect("masks");
+        assert!(
+            masks.frames[0][42 * w as usize + 56],
+            "moving actor must be masked"
+        );
+        assert!(
+            !masks.frames[0][18 * w as usize + 28],
+            "animated static screen must not be masked as an actor"
         );
     }
 }

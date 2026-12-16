@@ -235,8 +235,8 @@ def inspect_world(label: str, bundle: Path, work: Path) -> tuple[dict, bytes]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--q2", default="/mnt/storage/opencode/q2_rtx/gen_fresh/q2rtx.lvl")
-    parser.add_argument("--wolf", default="/mnt/storage/opencode/wolf_level.lvl")
+    parser.add_argument("--q2", default="/mnt/storage/opencode/q2_rtx/gen_1280c/q2rtx_1280.lvl")
+    parser.add_argument("--wolf", default="/mnt/storage/opencode/wolf_1280c/wolf3d_1280.lvl")
     parser.add_argument("--out", default=str(OUT))
     args = parser.parse_args()
     out = Path(args.out)

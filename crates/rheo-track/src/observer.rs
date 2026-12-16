@@ -644,6 +644,7 @@ pub fn fill_masked_depth(
 /// interpolation, then runs 16 Gauss-Seidel relaxation passes inside the mask.
 /// This eliminates horizontal scanline streaks on bottom-edge viewmodels by
 /// pulling the unoccluded floor colour smoothly downward from above.
+#[allow(dead_code)]
 fn fill_2d_harmonic(data: &mut [f32], mask: &[bool], width: usize, height: usize, channels: usize) {
     let mut horiz = data.to_vec();
     fill_rows(&mut horiz, mask, width, height, channels);
@@ -795,11 +796,11 @@ fn half_to_f32(bits: u16) -> f32 {
 }
 
 /// Mask the observer pixels of a frame: alpha 0 for observed-page provenance,
-/// RGB filled from the surrounding world as a labelled inference fill. The
-/// original filename is preserved; the file is written as RGBA PNG (format is
-/// explicit, extension is only a label), so observed views can carry the mask
-/// without renaming evidence. A black RGB replacement produced black holes;
-/// retaining weapon/HUD RGB while depth became valid polluted the density.
+/// measured RGB kept intact. The original filename is preserved; the file is
+/// written as RGBA PNG (format is explicit, extension is only a label), so
+/// observed views can carry the mask without renaming evidence. Filling the
+/// masked RGB harmonically smeared HUD/viewmodel and actor masks into every
+/// observed-pose render; depth continuity is filled separately.
 pub fn mask_frame_file(path: &Path, mask: &[bool], width: usize, height: usize) -> Result<(), String> {
     if mask.len() != width * height {
         return Err(format!("{}: mask size", path.display()));
@@ -808,31 +809,16 @@ pub fn mask_frame_file(path: &Path, mask: &[bool], width: usize, height: usize) 
     if image.width() as usize != width || image.height() as usize != height {
         return Err(format!("{}: frame size", path.display()));
     }
-    let source = image.to_rgb8();
-    let count = width * height;
-    let mut rgb = vec![0.0f32; count * 3];
-    for (index, pixel) in source.pixels().enumerate() {
-        rgb[index * 3] = pixel[0] as f32;
-        rgb[index * 3 + 1] = pixel[1] as f32;
-        rgb[index * 3 + 2] = pixel[2] as f32;
-    }
-    fill_2d_harmonic(&mut rgb, mask, width, height, 3);
-    let mut rgba = image::RgbaImage::new(width as u32, height as u32);
-    for y in 0..height {
-        for x in 0..width {
-            let index = y * width + x;
-            let pixel = if mask[index] {
-                image::Rgba([
-                    rgb[index * 3].round().clamp(0.0, 255.0) as u8,
-                    rgb[index * 3 + 1].round().clamp(0.0, 255.0) as u8,
-                    rgb[index * 3 + 2].round().clamp(0.0, 255.0) as u8,
-                    0,
-                ])
-            } else {
-                let p = source.get_pixel(x as u32, y as u32);
-                image::Rgba([p[0], p[1], p[2], 255])
-            };
-            rgba.put_pixel(x as u32, y as u32, pixel);
+    // Alpha is the evidence gate: masked pixels are not observed world.
+    // Keep their measured RGB intact in the observed frame; harmonic filling
+    // here blurred the HUD/viewmodel and actor false positives into every
+    // direct observed-pose blit. Depth continuity is filled separately.
+    let mut rgba = image.to_rgba8();
+    for (index, &masked) in mask.iter().enumerate() {
+        if masked {
+            let x = (index % width) as u32;
+            let y = (index / width) as u32;
+            rgba.get_pixel_mut(x, y)[3] = 0;
         }
     }
     rgba.save_with_format(path, image::ImageFormat::Png)

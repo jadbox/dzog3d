@@ -64,7 +64,8 @@ for cam in ev["cameras"]:
     if not ok.any():
         continue
     uu, vv, d = uu[ok], vv[ok], d[ok]
-    ray = np.stack([(uu + 0.5 - cx) / fx, (vv + 0.5 - cy) / fy, np.ones_like(d)], axis=1)
+    # Evidence camera frames are y-up; image rows increase downward.
+    ray = np.stack([(uu + 0.5 - cx) / fx, -(vv + 0.5 - cy) / fy, np.ones_like(d)], axis=1)
     cam_pts = ray * d[:, None]
     world_ev = (R.T @ cam_pts.T).T + c          # evidence frame (world->camera rotor)
     points.append(world_ev)

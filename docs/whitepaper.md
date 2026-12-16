@@ -1715,7 +1715,10 @@ Two consequences are laws, not preferences:
    measure the record already carries — never all light. Measured: declaring a
    page pure radiance and not relighting it at all is **falsified** (V1 68.85,
    5/20; edges 0/20) because the page is a smooth multi-view average and the
-   form supplies the edge.
+   form supplies the edge. Video-derived radiance is display-referred: its
+   material texels are gamma-encoded raw bytes and its exposure is identity;
+   adding a seed exposure or a second sRGB decode darkens interpolated
+   observed poses even when exact-view blits look correct.
 
 **Doubling is impossible by construction**, not avoided by a predicate: the
 emitter set is summed once, and the face decides whether a given emitter has
@@ -2489,6 +2492,21 @@ explicit opt-in (`RHEO_FIT_GEOMETRY` / `RHEO_FIT_LIGHTING`, or explicit
 `RHEO_ARCH_FIT`). Architecture floor height derives from the lower envelope of
 observed horizontal support planes, keeping camera eye height coherent with
 source footage and avoiding stale fit floor overrides.
+
+**Observed playback law (2026-12-16).** An observed view's alpha is its
+provenance gate: masked observer/actor pixels keep their measured RGB and
+alpha 0 (harmonic RGB fill smeared the mask into observed blits). Exact
+observed-pose playback selects the nearest matching view when near-static
+poses share matching tolerance, so each recorded frame replays in order
+instead of borrowing the first tolerant view. Interpolated poses use
+display-referred observed radiance: witness color texels are raw
+`Rgba8Unorm` footage bytes and exposure is identity, avoiding a second
+transfer curve. Actor separation uses the y-up backprojection and geometry
+depth disagreement only when the depth field is informative, leaving animated
+world surfaces (computer screens/panel lights) in the world. Measured Q2/Wolf
+1280 clips match source per frame (MAE 2.15/1.59, all 16 own frames; D1
+18/18 including 31-pose Q2 mid-pose brightness 42.14–49.64 vs exact
+42.97–49.74).
 
 **Held-out raw outlier coverage reporting (2026-12-16).** Holdout audits
 separate raw uncovered-cell outliers and envelope-excluded cells (outside seed
@@ -5285,7 +5303,7 @@ Dzog v2 is rejected or must be revised if **any** of the following falsifiers tr
 | 21 Unlabelled transport closure | `moment_agreement_gate.py` + GPU cascade parity; `single_world_gate.py` 9/9 | PASS |
 | 22 Synthetic identity | role 10/11/12 branches replaced by `ARCH_FORM_*` descriptors; `architecture_role_10_11_12_branches_are_material_descriptors`; `lawful_projection_gate` 33/33 | PASS |
 | 23 Magnitude authoring | luminaire/trim/lighting/feature scales derived from seed records or named in registry; `MaterialClosure`/`LightingClosure` tests | PASS (waveform/scale priors remain listed) |
-| 4/8 Magnitude/empty metaphor | agreement tolerance gates + objective alias metrics; D1 baseline report 13/13 | measured, demo still provisional |
+| 4/8 Magnitude/empty metaphor | agreement tolerance gates + objective alias metrics; D1 baseline report 18/18 including 31-pose mid-pose check | measured, demo still provisional |
 | 5/7 Observed parity & 2D | capture corpus 7/7 controls, 36/39 bundles; single-view 2D holdout unfolds/renders framed plane; full 100+ corpus and 2D content layout open | partial |
 
 Remaining demo uncertainty: closed coherent observed surfaces remain rejected

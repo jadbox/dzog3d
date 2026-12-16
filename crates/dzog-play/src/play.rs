@@ -1017,13 +1017,35 @@ impl ObservedView {
     /// A pose match is exact within float round-trip, not a nearest neighbour:
     /// an observed frame may not be borrowed by a pose the footage did not take.
     pub fn matches(&self, camera: &rheo_dzog_render::room::RoomCamera) -> bool {
-        let near = |a: f32, b: f32| (a - b).abs() <= 2.0e-3;
-        near(self.position[0], camera.position[0])
+        self.match_distance(camera).is_some()
+    }
+
+    /// Distance to `camera` when it lies inside the observed tolerance, else
+    /// `None`. Several recorded views can share a near-static camera pose
+    /// (small baselines); ranking the matches keeps the exact view instead of
+    /// borrowing the first one in file order.
+    pub fn match_distance(&self, camera: &rheo_dzog_render::room::RoomCamera) -> Option<f32> {
+        let tolerance = 2.0e-3;
+        let near = |a: f32, b: f32| (a - b).abs() <= tolerance;
+        let yaw_delta = (self.yaw - camera.yaw + std::f32::consts::PI)
+            .rem_euclid(std::f32::consts::TAU)
+            - std::f32::consts::PI;
+        if !(near(self.position[0], camera.position[0])
             && near(self.position[1], camera.position[1])
             && near(self.position[2], camera.position[2])
-            && near(self.yaw, camera.yaw)
+            && near(yaw_delta, 0.0)
             && near(self.pitch, camera.pitch)
-            && near(self.fov_deg, camera.fov_deg)
+            && near(self.fov_deg, camera.fov_deg))
+        {
+            return None;
+        }
+        let dx = self.position[0] - camera.position[0];
+        let dy = self.position[1] - camera.position[1];
+        let dz = self.position[2] - camera.position[2];
+        let dyaw = yaw_delta;
+        let dpitch = self.pitch - camera.pitch;
+        let dfov = self.fov_deg - camera.fov_deg;
+        Some(dx * dx + dy * dy + dz * dz + dyaw * dyaw + dpitch * dpitch + dfov * dfov)
     }
 
     pub fn blit(&self, rgba: &mut [u8], width: usize, height: usize) {
@@ -1058,6 +1080,18 @@ impl ObservedView {
             }
         }
     }
+}
+
+pub fn nearest_matching_view(
+    views: &[ObservedView],
+    camera: &rheo_dzog_render::room::RoomCamera,
+) -> Option<usize> {
+    views
+        .iter()
+        .enumerate()
+        .filter_map(|(index, view)| view.match_distance(camera).map(|distance| (distance, index)))
+        .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+        .map(|(_, index)| index)
 }
 
 fn parse_observed_views(bytes: &[u8]) -> Option<Vec<ObservedView>> {
@@ -10303,6 +10337,13 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         }
         let frame_start = std::time::Instant::now();
         let mut scene = authored.clone();
+        if !observed_field.views.is_empty() {
+            // Video-derived radiance is display-referred: the seed exposure
+            // belongs to inferred shading, not to the footage. Applying it in
+            // the renderer darkened non-blitted (interpolated) poses (mid-pose
+            // mean 31.9 vs source 44.5 at seed exposure 0.78).
+            scene.options.exposure = 1.0;
+        }
         // The exact architecture carrier is a reflectance world: its sky/sun,
         // GI and derived luminaire records light every frame, with the fitted
         // ambient fill unless a diagnostic env override is set.
@@ -11371,9 +11412,8 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         // proxy render as the inferred fill. The source radiance already carries
         // its own weapon and HUD, so the synthetic faces are skipped when the
         // observation is used directly.
-        let observed = observed_views
-            .iter()
-            .find(|view| view.matches(&scene.camera));
+        let observed_idx = crate::play::nearest_matching_view(observed_views, &scene.camera);
+        let observed = observed_idx.map(|index| &observed_views[index]);
         // A/B control for the mesh carrier: the surfel/panel reprojector is
         // the legacy appearance path and it paints over whatever the renderer
         // resolved. Measured: two different meshes (TSDF 481k tris, density
@@ -13130,5 +13170,46 @@ mod overlay_tests {
         assert!((poses[2].yaw.abs() - std::f32::consts::PI).abs() < 0.03);
         assert!(crate::play::interpolate_evidence_poses(&[], 5).is_empty());
         assert!(crate::play::interpolate_evidence_poses(&views, 0).is_empty());
+    }
+
+    #[test]
+    fn nearest_observed_view_wins_when_near_static_poses_share_tolerance() {
+        let view = |x: f32, dyaw: f32| crate::play::ObservedView {
+            name: format!("v{x}"),
+            position: [x, 1.6, 0.0],
+            yaw: 1.5 + dyaw,
+            pitch: 0.0,
+            fov_deg: 90.0,
+            roll: 0.0,
+            width: 1,
+            height: 1,
+            rgba: vec![0, 0, 0, 255],
+            depth_width: 0,
+            depth_height: 0,
+            depth: Vec::new(),
+            excitation: Vec::new(),
+            excitation_width: 0,
+            excitation_height: 0,
+        };
+        let views = vec![view(0.0, 0.0), view(0.001, 0.0008), view(0.003, 0.0)];
+        let camera = rheo_dzog_render::room::RoomCamera {
+            position: [0.001, 1.6, 0.0],
+            yaw: 1.5 + 0.0008,
+            pitch: 0.0,
+            fov_deg: 90.0,
+        };
+        assert_eq!(
+            crate::play::nearest_matching_view(&views, &camera),
+            Some(1)
+        );
+        let third = rheo_dzog_render::room::RoomCamera {
+            position: [0.003, 1.6, 0.0],
+            yaw: 1.5,
+            ..camera
+        };
+        assert_eq!(
+            crate::play::nearest_matching_view(&views, &third),
+            Some(2)
+        );
     }
 }

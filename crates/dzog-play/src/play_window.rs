@@ -991,6 +991,7 @@ impl WindowState {
         let has_mesh = mesh_geometry.is_some();
         if has_mesh {
             renderer.set_display_identity(true);
+            scene.options.exposure = 1.0;
         }
         let mesh_collider = mesh_geometry.as_ref().map(MeshCollider::build);
         if let Some(mesh) = mesh_geometry {
@@ -2175,7 +2176,7 @@ impl WindowState {
                     }
                 }
                 let cam = self.scene.camera;
-                let matched_idx = self.observed.views.iter().position(|v| v.matches(&cam));
+                let matched_idx = crate::play::nearest_matching_view(&self.observed.views, &cam);
                 if let Some(vi) = matched_idx {
                     let view = &self.observed.views[vi];
                     view.blit(&mut rgba, w as usize, h as usize);
@@ -2532,6 +2533,9 @@ impl WindowState {
         let mesh_geometry = crate::play::load_mesh_geometry(path);
         let has_mesh = mesh_geometry.is_some();
         self.renderer.set_display_identity(has_mesh);
+        if has_mesh {
+            scene.options.exposure = 1.0;
+        }
         let mesh_collider = mesh_geometry.as_ref().map(MeshCollider::build);
         if let Some(mesh) = mesh_geometry {
             scene.observed = Some(mesh);

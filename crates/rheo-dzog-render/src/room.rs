@@ -8103,7 +8103,11 @@ impl RoomRenderer {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            // Raw footage texels, display-referred like `observed_textures`:
+            // sRGB decoding here darkened witness-warp pixels by a second
+            // transfer curve (mid-pose field mean 6.8 vs 50 for the CPU
+            // projector). Display identity expects the gamma-encoded bytes.
+            format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });

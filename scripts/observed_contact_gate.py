@@ -79,6 +79,19 @@ def parse_log(text: str) -> dict:
             "residual_atoms": int(m.group(5)),
             "observed_atoms": int(m.group(6)),
         }
+    refused = re.search(r"mixed closure refused: (.+)", text)
+    if refused and "mixed" not in out:
+        envelope = max(out.get("reference_envelope_area") or out.get("coherence_area") or 1.0, 1e-9)
+        out["mixed"] = {
+            "observed_quads": 0,
+            "inferred_quads": 0,
+            "observed_area": 0.0,
+            "envelope_area": envelope,
+            "observed_area_fraction": 0.0,
+            "residual_atoms": out.get("support_residual_atoms", 0),
+            "observed_atoms": out.get("support_observed_atoms", 0),
+            "refused": refused.group(1).strip(),
+        }
     m = re.search(
         r"observed projection: contact (\d+) patches / (\d+) atoms -> (inferred surface closure|observed contact) (\d+) \+ (\d+) feature/lamp quads",
         text,
@@ -101,8 +114,8 @@ def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
     TMP.mkdir(parents=True, exist_ok=True)
     bundles = [
-        ("q2_rtx", Path(os.environ.get("Q2_BUNDLE", "/mnt/storage/opencode/q2_rtx/gen_fresh/q2rtx.lvl"))),
-        ("wolf3d", Path(os.environ.get("WOLF_BUNDLE", "/mnt/storage/opencode/wolf_level.lvl"))),
+        ("q2_rtx", Path(os.environ.get("Q2_BUNDLE", "/mnt/storage/opencode/q2_rtx/gen_1280c/q2rtx_1280.lvl"))),
+        ("wolf3d", Path(os.environ.get("WOLF_BUNDLE", "/mnt/storage/opencode/wolf_1280c/wolf3d_1280.lvl"))),
     ]
     rows = []
     for label, bundle in bundles:
@@ -147,12 +160,20 @@ def main() -> int:
             f"residual={d.get('support_residual_fraction')} supports={d.get('support_supports')} "
             f"path={(d.get('production') or {}).get('path')} coherent={d.get('coherent')}",
         )
+        mixed_range_ok = (
+            0.0 < mixed_candidate.get("observed_area_fraction", 1.0) < MIXED_AREA_FRACTION_LIMIT
+            or (
+                mixed_candidate.get("refused") is not None
+                and mixed_candidate.get("observed_area_fraction", 1.0) == 0.0
+            )
+        )
         check(
-            f"{label}: mixed-closure candidate observed area stays below {MIXED_AREA_FRACTION_LIMIT:.0%} envelope",
-            0.0 < mixed_candidate.get("observed_area_fraction", 1.0) < MIXED_AREA_FRACTION_LIMIT,
+            f"{label}: mixed-closure candidate observed area stays below {MIXED_AREA_FRACTION_LIMIT:.0%} envelope or is refused",
+            mixed_range_ok,
             f"observed {mixed_candidate.get('observed_quads')} quads / area "
-            f"{mixed_candidate.get('observed_area'):.2f} of {mixed_candidate.get('envelope_area'):.2f} "
-            f"({100.0 * mixed_candidate.get('observed_area_fraction', 0.0):.2f}%)",
+            f"{mixed_candidate.get('observed_area', 0.0):.2f} of {mixed_candidate.get('envelope_area', 0.0):.2f} "
+            f"({100.0 * mixed_candidate.get('observed_area_fraction', 0.0):.2f}%)"
+            + (f"; refused: {mixed_candidate['refused']}" if mixed_candidate.get("refused") else ""),
         )
         check(
             f"{label}: mixed candidate refuses promotion and default output recorded",
@@ -205,8 +226,9 @@ def main() -> int:
             f"| {row['label']} | {d.get('support_supports')} | "
             f"{d.get('support_residual_atoms')}/{d.get('support_observed_atoms')} "
             f"({d.get('support_residual_fraction')}) | {d.get('coherent')} | "
-            f"{mc.get('observed_quads')} | {mc.get('observed_area'):.2f} / {mc.get('envelope_area'):.2f} "
-            f"({100.0 * mc.get('observed_area_fraction', 0):.2f}%) | "
+            f"{mc.get('observed_quads', 0)} | {mc.get('observed_area', 0.0):.2f} / {mc.get('envelope_area', 0.0):.2f} "
+            f"({100.0 * mc.get('observed_area_fraction', 0):.2f}%)"
+            + (" (refused)" if mc.get("refused") else "") + " | "
             f"{(d.get('production') or {}).get('path')} |"
         )
     lines += ["", "## Checks", ""]

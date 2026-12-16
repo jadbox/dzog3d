@@ -102,8 +102,30 @@ Grouped active phase; work in this order before fine-grain Q2 RTX tuning.
    0.1437, Wolf 1.0/0.9999/0.2318, 2D explicit 0-coverage single-view gap
    recorded; clips in `out/1304_q2_rtx_native_observed.mp4`,
    `out/1305_wolf3d_baseline.mp4` and `/mnt/storage/opencode/d1_baseline/`.
-   Open render gap: interpolated mid-pose Q2 field frame renders dark (~luma
-   9) while exact OBSV poses match source; recorded for D3 visual slice.
+   Open render gap (closed by the 1280 fidelity slice below): interpolated
+   mid-pose Q2 field frame rendered dark (~luma 9) while exact OBSV poses match
+   source.
+   **1280 native rebuild + visual fidelity slice (2026-12-16):** rebuilt Q2/Wolf
+   at 1280×720 (`q2_rtx/gen_1280c/q2rtx_1280.lvl`,
+   `wolf_1280c/wolf3d_1280.lvl`) and fixed the reported glitches: (1)
+   `mask_frame_file` now keeps measured RGB and only clears alpha 0 (harmonic
+   RGB fill was blurring masked regions into OBSV blits); (2) actor mask uses
+   y-up backprojection and requires informative-depth disagreement, so animated
+   world screens stay world (Q2 actor-masked frame-pixels 1,866,367 ->
+   234,240; Wolf 0); (3) observed playback selects the nearest matching view
+   (`match_distance`/`nearest_matching_view`), so Wolf near-static pose
+   collisions no longer replay earlier frames (old frames 6–9/14 repeated
+   source 2/4/1; all 16 now match their own frame); (4) witness color texture
+   is raw `Rgba8Unorm` and observed playback uses exposure identity, removing
+   a double transfer curve. Final clips: Q2 MAE **2.15** (1.59–2.49), sharpness
+   76.2 vs source 97.2; Wolf MAE **1.59** (1.25–2.00), sharpness 224.4 vs
+   236.0; no frame repeats. D1 gate renders production mesh path, adds the
+   31-pose Q2 interpolated mid-pose brightness check (mid luma 42.14–49.64 vs
+   exact 42.97–49.74, min ratio 0.898, max dark 0.201) and passes **18/18**;
+   observer gate 17/17; observed-contact gate 8/8. Clips:
+   `out/1304_q2_rtx_native_observed.mp4`,
+   `out/1305_wolf3d_baseline.mp4`. D1 remaining: full 100+ corpus, 2D
+   single-view source layout.
 7. [ ] **P1/B2/B3 — Remaining lower-priority refinement queue** after the
    above Q2 RTX blockers are measured.
 
@@ -3273,7 +3295,8 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   rebuild/render recorded with explicit zero-coverage audit gap. Clips:
   `out/1304_q2_rtx_native_observed.mp4`, `out/1305_wolf3d_baseline.mp4`.
   Remaining D1: full-source 100+ corpus comparison, 2D single-view source
-  video recovery/content layout, interpolated-pose Q2 field brightness gap.
+  video recovery/content layout. Interpolated-pose Q2 field brightness gap
+  closed by the 1280 fidelity slice (D1 gate now 18/18).
 - [ ] **D3 — Final showcase + human review** only after foundation gates pass.
   Prefer `dzog-play --record-video`; MP4 next index in `out/`; Rheo visual
   second opinion recorded honestly.
