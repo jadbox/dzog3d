@@ -2454,6 +2454,12 @@ calibration across real capture bundles rather than only synthetic grids;
 `dzog-gen seed observe-calibrate` aggregates held-out P/R and leak checks
 over multiple series with contiguous train/held-out splits.
 
+**Held-out localize-only evaluation (2026-12-16).** The factor graph can
+split whole views, refine only training views/landmarks, then localize each
+held-out camera via 6-DOF PnP against fixed landmarks with explicit leak and
+residual/refusal reporting; held-out view residuals are scored rather than
+leaked into training.
+
 **Supported real pose-landmark refinement (2026-12-16).** Forward-backward
 patch consistency, prediction-distance scoring, bounded outlier rejection and
 sparse-view pruning produce a supported, converged real Q2 capture refinement

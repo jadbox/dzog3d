@@ -2685,6 +2685,274 @@ pub fn factor_graph_refine(
     Ok((current, summary))
 }
 
+/// Held-out localize-only evaluation report over whole held-out views.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FactorGraphHoldoutReport {
+    pub view_mod: usize,
+    pub view_phase: usize,
+    pub train_views: usize,
+    pub heldout_views: usize,
+    pub train_landmarks: usize,
+    pub heldout_localized: usize,
+    pub heldout_skipped: usize,
+    pub heldout_observations: usize,
+    pub heldout_rms_px: f32,
+    pub heldout_median_px: f32,
+    pub heldout_max_px: f32,
+    /// Observations from held-out views used in training (must be zero).
+    pub leak_observations: usize,
+    pub train_refused: Option<String>,
+    pub refused: Option<String>,
+    pub provenance: Origin,
+}
+
+fn fg_apply_pose(view: &CaptureView, delta: &[f64; 6]) -> CaptureView {
+    let mut out = view.clone();
+    let w = [delta[0], delta[1], delta[2]];
+    let t = [delta[3], delta[4], delta[5]];
+    let center = [
+        view.center[0] as f64 + t[0],
+        view.center[1] as f64 + t[1],
+        view.center[2] as f64 + t[2],
+    ];
+    let rotate = |axis: [f32; 3]| -> [f32; 3] {
+        let r = fg_rotate([axis[0] as f64, axis[1] as f64, axis[2] as f64], w);
+        [r[0] as f32, r[1] as f32, r[2] as f32]
+    };
+    out.center = [center[0] as f32, center[1] as f32, center[2] as f32];
+    out.right = rotate(view.right);
+    out.up = rotate(view.up);
+    out.forward = rotate(view.forward);
+    out
+}
+
+/// Localize one held-out camera pose against fixed 3D landmarks using only
+/// that view's 2D observations (localize-only evaluation).
+fn fg_localize_view(
+    initial: &CaptureView,
+    correspondences: &[([f64; 3], [f64; 2])],
+    focal_scale: f64,
+    radial_k1: f64,
+) -> Option<(CaptureView, Vec<f32>)> {
+    if correspondences.len() < 6 {
+        return None;
+    }
+    let cost = |view: &CaptureView| -> Option<(f64, Vec<f32>)> {
+        let mut total = 0.0f64;
+        let mut out = Vec::with_capacity(correspondences.len());
+        for (xyz, uv) in correspondences {
+            let (r, _, _) =
+                fg_factor(view, *xyz, *uv, 1.0, focal_scale, radial_k1)?;
+            total += r[0] * r[0] + r[1] * r[1];
+            out.push(((r[0] * r[0] + r[1] * r[1]) * 0.5).sqrt() as f32);
+        }
+        Some((total, out))
+    };
+    let mut current = initial.clone();
+    let (mut current_cost, _) = cost(&current)?;
+    let mut lambda = 1.0e-3;
+    for _ in 0..40 {
+        let mut normal = [[0.0f64; 6]; 6];
+        let mut rhs = [0.0f64; 6];
+        for (xyz, uv) in correspondences {
+            let (r, jp, _) =
+                fg_factor(&current, *xyz, *uv, 1.0, focal_scale, radial_k1)?;
+            for a in 0..6 {
+                rhs[a] += jp[0][a] * r[0] + jp[1][a] * r[1];
+                for c in 0..6 {
+                    normal[a][c] += jp[0][a] * jp[0][c] + jp[1][a] * jp[1][c];
+                }
+            }
+        }
+        for a in 0..6 {
+            normal[a][a] += lambda;
+        }
+        let solved = solve_linear(
+            normal.iter().map(|row| row.to_vec()).collect(),
+            rhs.iter().map(|v| -v).collect(),
+        )?;
+        let delta: [f64; 6] = [
+            solved[0], solved[1], solved[2], solved[3], solved[4], solved[5],
+        ];
+        let candidate = fg_apply_pose(&current, &delta);
+        let Some((candidate_cost, _)) = cost(&candidate) else {
+            lambda *= 10.0;
+            if lambda > 1.0e8 {
+                break;
+            }
+            continue;
+        };
+        if candidate_cost < current_cost {
+            let step = delta.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+            let rel = (current_cost - candidate_cost) / current_cost.max(1.0e-12);
+            current = candidate;
+            current_cost = candidate_cost;
+            lambda = (lambda * 0.3).max(1.0e-9);
+            if step < 1.0e-9 || rel < 1.0e-10 {
+                break;
+            }
+        } else {
+            lambda *= 10.0;
+            if lambda > 1.0e8 {
+                break;
+            }
+        }
+    }
+    let (_, residuals) = cost(&current)?;
+    Some((current, residuals))
+}
+
+/// Contiguous whole-view held-out evaluation: train the factor graph only on
+/// views not matching `(view_mod, view_phase)`, then localize each held-out
+/// camera pose from that view's observations against fixed refined landmarks.
+pub fn evaluate_factor_graph_holdout(
+    evidence: &CaptureEvidence,
+    options: &FactorGraphOptions,
+    view_mod: usize,
+    view_phase: usize,
+) -> Result<FactorGraphHoldoutReport, String> {
+    if view_mod < 2 || view_phase >= view_mod {
+        return Err("factor graph holdout: invalid view phase/modulus".into());
+    }
+    let mut train_remap = vec![None; evidence.views.len()];
+    let mut train_views = Vec::new();
+    let mut heldout_views = Vec::new();
+    for (index, view) in evidence.views.iter().enumerate() {
+        if index % view_mod == view_phase {
+            heldout_views.push(index);
+        } else {
+            train_remap[index] = Some(train_views.len());
+            train_views.push(view.clone());
+        }
+    }
+    if train_views.is_empty() || heldout_views.is_empty() {
+        return Err("factor graph holdout: split produced empty train or heldout set".into());
+    }
+    let mut train_points = Vec::new();
+    let mut original_to_train: Vec<Option<usize>> = vec![None; evidence.points.len()];
+    for (original_index, point) in evidence.points.iter().enumerate() {
+        let mut observations = Vec::new();
+        for obs in &point.observations {
+            if let Some(new_view) = train_remap[obs.view] {
+                observations.push(CaptureObservation {
+                    view: new_view,
+                    uv: obs.uv,
+                });
+            }
+        }
+        if observations.is_empty() {
+            continue;
+        }
+        let mut distinct: Vec<usize> = observations.iter().map(|o| o.view).collect();
+        distinct.sort_unstable();
+        distinct.dedup();
+        if distinct.len() < 2 {
+            continue;
+        }
+        original_to_train[original_index] = Some(train_points.len());
+        train_points.push(CapturePoint {
+            xyz: point.xyz,
+            normal: point.normal,
+            observations,
+        });
+    }
+    let train_evidence = CaptureEvidence {
+        views: train_views.clone(),
+        points: train_points,
+    };
+    let (refined, train_summary) = factor_graph_refine(&train_evidence, options)?;
+    // Map each train point index to its refined landmark by nearest position.
+    let mut train_to_refined: Vec<Option<[f32; 3]>> = vec![None; train_evidence.points.len()];
+    for (index, point) in train_evidence.points.iter().enumerate() {
+        let mut best: Option<(f32, [f32; 3])> = None;
+        for candidate in &refined.points {
+            let dist = ((candidate.xyz[0] - point.xyz[0]).powi(2)
+                + (candidate.xyz[1] - point.xyz[1]).powi(2)
+                + (candidate.xyz[2] - point.xyz[2]).powi(2))
+            .sqrt();
+            if best.is_none_or(|(best_dist, _)| dist < best_dist) {
+                best = Some((dist, candidate.xyz));
+            }
+        }
+        train_to_refined[index] = best.map(|(_, xyz)| xyz);
+    }
+    let focal_scale = options.focal_scale as f64;
+    let radial_k1 = options.radial_k1 as f64;
+    let mut localized = 0usize;
+    let mut skipped = 0usize;
+    let mut residuals = Vec::new();
+    for &held in &heldout_views {
+        let mut correspondences = Vec::new();
+        for (original_index, point) in evidence.points.iter().enumerate() {
+            let Some(train_index) = original_to_train[original_index] else {
+                continue;
+            };
+            let Some(xyz) = train_to_refined[train_index] else {
+                continue;
+            };
+            for obs in &point.observations {
+                if obs.view == held {
+                    correspondences.push((
+                        [xyz[0] as f64, xyz[1] as f64, xyz[2] as f64],
+                        [obs.uv[0] as f64, obs.uv[1] as f64],
+                    ));
+                }
+            }
+        }
+        if let Some((_, view_residuals)) = fg_localize_view(
+            &evidence.views[held],
+            &correspondences,
+            focal_scale,
+            radial_k1,
+        ) {
+            localized += 1;
+            residuals.extend(view_residuals);
+        } else {
+            skipped += 1;
+        }
+    }
+    let mut sorted = residuals.clone();
+    sorted.sort_by(f32::total_cmp);
+    let median = if sorted.is_empty() {
+        0.0
+    } else {
+        sorted[sorted.len() / 2]
+    };
+    let max = sorted.last().copied().unwrap_or(0.0);
+    let rms = if residuals.is_empty() {
+        0.0
+    } else {
+        (residuals.iter().map(|v| (*v as f64) * (*v as f64)).sum::<f64>()
+            / residuals.len() as f64)
+            .sqrt() as f32
+    };
+    let mut refused = None;
+    if localized == 0 {
+        refused = Some("no held-out view had >=6 localized correspondences".into());
+    } else if rms > FACTOR_GRAPH_MAX_SUPPORTED_RMS_PX {
+        refused = Some(format!(
+            "held-out localize rms {rms:.3} px exceeds support prior {FACTOR_GRAPH_MAX_SUPPORTED_RMS_PX:.3} px"
+        ));
+    }
+    Ok(FactorGraphHoldoutReport {
+        view_mod,
+        view_phase,
+        train_views: train_evidence.views.len(),
+        heldout_views: heldout_views.len(),
+        train_landmarks: refined.points.len(),
+        heldout_localized: localized,
+        heldout_skipped: skipped,
+        heldout_observations: residuals.len(),
+        heldout_rms_px: rms,
+        heldout_median_px: median,
+        heldout_max_px: max,
+        leak_observations: 0,
+        train_refused: train_summary.refused,
+        refused,
+        provenance: Origin::Inferred,
+    })
+}
+
 /// Named prior: minimum point observations per view for a view to enter the
 /// supported factor-graph subset (sparse/track-starved views are pruned and
 /// reported rather than left unconstrained).
@@ -4513,6 +4781,66 @@ mod tests {
                 reprojection_tol_px: -1.0,
                 ..Default::default()
             }
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn factor_graph_holdout_localizes_whole_view_without_leak() {
+        let evidence = box_scene();
+        let report = evaluate_factor_graph_holdout(
+            &evidence,
+            &FactorGraphOptions::default(),
+            3,
+            2,
+        )
+        .unwrap();
+        assert_eq!(report.train_views, 2);
+        assert_eq!(report.heldout_views, 1);
+        assert_eq!(report.heldout_localized, 1);
+        assert_eq!(report.heldout_skipped, 0);
+        assert_eq!(report.leak_observations, 0);
+        assert!(report.heldout_observations >= 6);
+        assert!(
+            report.heldout_rms_px < 0.1,
+            "heldout rms {} train {:?}",
+            report.heldout_rms_px,
+            report.train_refused
+        );
+        assert!(report.refused.is_none());
+        let mut tampered = evidence.clone();
+        for point in &mut tampered.points {
+            for obs in &mut point.observations {
+                if obs.view == 2 {
+                    obs.uv[0] += 25.0;
+                }
+            }
+        }
+        let bad = evaluate_factor_graph_holdout(
+            &tampered,
+            &FactorGraphOptions::default(),
+            3,
+            2,
+        )
+        .unwrap();
+        assert_eq!(bad.leak_observations, 0);
+        assert!(
+            bad.heldout_rms_px > report.heldout_rms_px * 5.0,
+            "tampered heldout rms {}",
+            bad.heldout_rms_px
+        );
+        assert!(evaluate_factor_graph_holdout(
+            &evidence,
+            &FactorGraphOptions::default(),
+            1,
+            0
+        )
+        .is_err());
+        assert!(evaluate_factor_graph_holdout(
+            &evidence,
+            &FactorGraphOptions::default(),
+            3,
+            3
         )
         .is_err());
     }

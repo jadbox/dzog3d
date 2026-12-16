@@ -1366,6 +1366,13 @@ explicit.
   131/132 (expected 131), depth 559/559, refused=null, converged. Wolf remains
   refused for near-static weak parallax.
 
+### P1 held-out localize-only evaluation (2026-12-16)
+
+- Whole-view split + 6-DOF LM PnP localization with zero held-out leak;
+  synthetic box heldout <0.1 px; tamper detection passes. Real Q2 mod4/phase3:
+  18 train views, 5/5 heldout views localized from 753 obs, median 2.525 px,
+  rms 8.131 px, max 61.27 px -> refused by 1 px prior; train rms 1.953.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

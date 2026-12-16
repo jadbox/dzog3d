@@ -22,7 +22,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         [verb, rest @ ..] if verb == "capture-controls" => capture_controls(rest),
         [verb, seed, rest @ ..] if verb == "agreement" => agreement(seed, rest),
         _ => Err(
-            "usage: dzog-gen seed <enfold <bundle> <out.seed> [options] | calibrate <bundle> [--scales] | inspect <seed> [--json] | audit <bundle> <seed> [options] | shuffle <seed> <out.seed> | assess <bundle> [--json] [--max-points N] [--no-calibrate] | factor-graph <bundle> [--json] [--sigma PX] [--max-iterations N] [--associate] [--association-radius M] [--association-reprojection PX] | --pixel-tracks [--pixel-min-ncc F] [--pixel-search-radius N] [--pixel-grid-stride N] [--pixel-max-tracks N] [--pixel-max-new N] [--prune-view-support N] [--max-points N] [--no-calibrate] | observe <bundle> [--json] [--fps F] [--max-points N] [--no-calibrate] | observe-calibrate <bundle>... [--split F] [--json] [--fps F] [--max-points N] [--no-calibrate] | moments [--json] [--seed <path>] | agreement <seed> [--json] | capture-controls [--json]>"
+            "usage: dzog-gen seed <enfold <bundle> <out.seed> [options] | calibrate <bundle> [--scales] | inspect <seed> [--json] | audit <bundle> <seed> [options] | shuffle <seed> <out.seed> | assess <bundle> [--json] [--max-points N] [--no-calibrate] | factor-graph <bundle> [--json] [--sigma PX] [--max-iterations N] [--associate] [--association-radius M] [--association-reprojection PX] | --pixel-tracks [--pixel-min-ncc F] [--pixel-search-radius N] [--pixel-grid-stride N] [--pixel-max-tracks N] [--pixel-max-new N] [--prune-view-support N] [--holdout-mod N --holdout-phase P] [--max-points N] [--no-calibrate] | observe <bundle> [--json] [--fps F] [--max-points N] [--no-calibrate] | observe-calibrate <bundle>... [--split F] [--json] [--fps F] [--max-points N] [--no-calibrate] | moments [--json] [--seed <path>] | agreement <seed> [--json] | capture-controls [--json]>"
                 .into(),
         ),
     }
@@ -419,6 +419,7 @@ fn factor_graph(bundle: &str, rest: &[String]) -> Result<(), String> {
     let mut pixel_tracks = false;
     let mut tracks = crate::tracks::PixelTrackOptions::default();
     let mut prune_views: Option<usize> = None;
+    let mut holdout: Option<(usize, usize)> = None;
     let mut json = false;
     let mut index = 0usize;
     while index < rest.len() {
@@ -457,6 +458,23 @@ fn factor_graph(bundle: &str, rest: &[String]) -> Result<(), String> {
                     .get(index + 1)
                     .ok_or("--factor-focal-scale needs a value")?;
                 options.focal_scale = parse(value, "--factor-focal-scale")?;
+                index += 2;
+            }
+            "--holdout-mod" => {
+                let value = rest
+                    .get(index + 1)
+                    .ok_or("--holdout-mod needs a value")?;
+                let modulus = parse(value, "--holdout-mod")?;
+                holdout = Some((modulus, 0));
+                index += 2;
+            }
+            "--holdout-phase" => {
+                let value = rest
+                    .get(index + 1)
+                    .ok_or("--holdout-phase needs a value")?;
+                let phase = parse(value, "--holdout-phase")?;
+                let modulus = holdout.map(|(m, _)| m).unwrap_or(2);
+                holdout = Some((modulus, phase));
                 index += 2;
             }
             "--prune-view-support" => {
@@ -596,6 +614,16 @@ fn factor_graph(bundle: &str, rest: &[String]) -> Result<(), String> {
     } else {
         None
     };
+    let holdout_report = if let Some((modulus, phase)) = holdout {
+        Some(rheo_dzog::capture::evaluate_factor_graph_holdout(
+            &evidence,
+            &options,
+            modulus,
+            phase,
+        )?)
+    } else {
+        None
+    };
     let (_refined, summary) =
         rheo_dzog::capture::factor_graph_refine(&evidence, &options)?;
     if json {
@@ -606,10 +634,28 @@ fn factor_graph(bundle: &str, rest: &[String]) -> Result<(), String> {
                 "pixel_tracks": track_summary,
                 "view_prune": prune_summary,
                 "factor_graph": summary,
+                "holdout": holdout_report,
             }))
             .map_err(|error| error.to_string())?
         );
     } else {
+        if let Some(report) = &holdout_report {
+            println!(
+                "holdout: {} train views, {} heldout views localized {}/{} ({} obs), rms {:.3} px median {:.3} max {:.3}, leaks {}",
+                report.train_views,
+                report.heldout_views,
+                report.heldout_localized,
+                report.heldout_views,
+                report.heldout_observations,
+                report.heldout_rms_px,
+                report.heldout_median_px,
+                report.heldout_max_px,
+                report.leak_observations
+            );
+            if let Some(refusal) = &report.refused {
+                println!("holdout refusal: {refusal}");
+            }
+        }
         if let Some(prune) = &prune_summary {
             println!(
                 "view prune: kept {}/{} views (dropped {}), kept {}/{} landmarks above {} obs/view",

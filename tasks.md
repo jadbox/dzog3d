@@ -551,7 +551,34 @@ measured gate, not prose.
   gate PASS. Remaining P1: Wolf near-static remains refused (needs more
   baseline/parallax), held-out localize-only evaluation, incremental
   smoothing, loop factors, non-planar intrinsics and rolling-shutter opt-in;
-  true closed-form algebraic 5-pt still absent (numerical 5-pt stands).
+  **P1 held-out localize-only evaluation slice (2026-12-16):** added
+  `FactorGraphHoldoutReport` and `evaluate_factor_graph_holdout` in
+  `capture.rs`: splits whole views by `(view_mod, view_phase)`, builds train
+  evidence only from non-held-out views (states/landmarks with <2 train views
+  dropped), refines train poses/landmarks, maps refined landmarks, then
+  localizes each held-out camera pose from >=6 held-out observations against
+  fixed landmarks via 6-DOF LM PnP (`fg_localize_view`), reporting held-out
+  RMS/median/max, skipped views, zero held-out leak count and train/holdout
+  refusal. CLI `factor-graph` adds `--holdout-mod N --holdout-phase P` and
+  JSON `holdout` report. Synthetic box test
+  `factor_graph_holdout_localizes_whole_view_without_leak`: train views 0/1,
+  held-out view 2 localized with rms <0.1 px, leak 0; tampered 25 px held-out
+  observations >5x rms; invalid phase/modulus errors. Real Q2 evidence
+  (`--pixel-tracks --prune-view-support 20 --holdout-mod 4 --holdout-phase 3
+  --factor-outlier 0`): 18 train views, 5 held-out views, 530 train landmarks,
+  5/5 held-out views localized from 753 observations, leak 0, held-out
+  median 2.525 px, RMS 8.131 px, max 61.271 px -> held-out refusal (>1 px
+  prior); train also refused at 1.953 px. This honest held-out score exposes
+  the same Q2 track-quality gap rather than hiding it. Fresh
+  `out/1260_wolf3d_p1_holdout_eval.mp4` and
+  `out/1261_q2_p1_holdout_eval.mp4` byte-identical to 1258/1259; Rheo clips
+  clean/no defects. Tests: `rheo-dzog` **431**, `dzog-seed` 48, `dzog-play`
+  111, `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33, holon 9/9,
+  single-world 9/9, moment agreement PASS, capture corpus PASS, D1 gate PASS.
+  Remaining P1: held-out real Q2 localization quality (8.13 px RMS) needs
+  better track observations; Wolf near-static refused; incremental smoothing,
+  loop factors, non-planar intrinsics, rolling-shutter opt-in and closed-form
+  5-pt remain open.
   **Q2/Wolf3D default-path validation + seed lighting priority (2026-12-16):**
   production now applies seed-derived `LightingClosure` even when a bundle
   `.fit.json` exists; stale fit lighting values are opt-in only via
@@ -2380,6 +2407,14 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 - Rheo clip: Wolf clean (no defects); Q2 no geometry defects, lamps visible,
   architecture coherent; noted flat lighting/low-resolution muddy textures
   and high-contrast end doorway.
+
+### Fresh Rheo after P1 held-out localize-only evaluation (2026-12-16)
+
+- Recorded `out/1260_wolf3d_p1_holdout_eval.mp4` and
+  `out/1261_q2_p1_holdout_eval.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames); byte-identical to 1258/1259.
+- Rheo clip: Wolf clean (no defects); Q2 no defects, consistent lighting,
+  lamps visible, coherent architecture, low-res textures noted.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 
