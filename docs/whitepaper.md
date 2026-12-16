@@ -2308,6 +2308,14 @@ declared temporal tolerance; a moment agrees only when both spatial and temporal
 errors fit. Verdicts stay labelled (`agrees` / `retain_analytic`); full-size
 image diff and GPU cascade parity remain open.
 
+**Grammar quarantine (2026-12-15).** `plan_masonry` and `plan_corridor` are
+`#[cfg(test)]` only; production `architecture_plan` always uses observed
+contact/feature projection plus `inferred_surface_closure`, and
+`UnfoldOptions` defaults to the observed path. `scripts/holon_conformance_gate.py`
+enforces the quarantine and default, failing on production grammar call sites
+or TemplateGrammar fallback. Full observed atom surface connectivity remains
+open.
+
 **Inferred surface envelope closure (2026-12-15).** The observed production
 branch no longer calls the archived `plan_masonry`/`plan_corridor` builders for
 underdetermined surfaces; `inferred_surface_closure` derives floor/ceiling/side

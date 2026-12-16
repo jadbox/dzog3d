@@ -959,6 +959,18 @@ explicit.
 - Default Wolf demo 348 triangles, coherent corridor/nested doorways, clean
   4.0 s clip; Rheo still notes no crown/lamps and residual aliasing/glow.
 
+### Workstream 0.2 grammar quarantine (2026-12-15)
+
+- `plan_masonry`/`plan_corridor` are `#[cfg(test)]`; only test helper
+  `architecture_plan_grammar` calls them. Production `architecture_plan`
+  always uses observed contact/feature + seed-invariant inferred closure;
+  `UnfoldOptions::default().observed_projection = true`; `dzog-gen` has no
+  grammar reference; `play.rs` retains `RHEO_GRAMMAR_BASELINE=1` only as
+  explicit baseline opt-in.
+- Added `scripts/holon_conformance_gate.py` (9/9 PASS) checking quarantine,
+  production call sites, default path, no TemplateGrammar fallback. Fresh
+  Rheo 1194 clip clean; extracted still coherent with residual aliasing/light.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

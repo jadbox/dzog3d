@@ -459,13 +459,25 @@ whole scene's biome/order, not a single-frame palette heuristic.
   `rheo-dzog` **389**, `rheo-dzog-render` 228, `dzog-seed` 35, `dzog-play`
   111, gate 30/30. Still opt-in until observed projection covers the full
   architectural feature/lamp closure; default demo remains grammar path.
-- [ ] **0.2 — Retire grammar-first production path.**
+- [x] **0.2 — Retire grammar-first production path (landed 2026-12-15).**
   Quarantine `plan_masonry`/`plan_corridor` as test/diagnostic fixtures only
   (module-gated or moved), remove their use from `architecture_plan`,
   `unfold_brick` production path, and `dzog-gen`. No style-threshold builder
   selection and no per-video profile.
   - Gate: `scripts/holon_conformance_gate.py` fails if production references
     the quarantined builders; source diff shows only projection path.
+  **Evidence:** `plan_masonry`/`plan_corridor` are `#[cfg(test)]`; their only
+  callers are the test-only `architecture_plan_grammar` helper. Production
+  `architecture_plan` always runs the observed contact/feature + seed-invariant
+  inferred closure path; `UnfoldOptions::default().observed_projection` is
+  `true`, `dzog-play` defaults to observed production (`RHEO_GRAMMAR_BASELINE=1`
+  is explicit archived baseline opt-in), and `dzog-gen` has no grammar
+  reference. New `scripts/holon_conformance_gate.py` (9/9 PASS) fails on
+  production builder call sites, wrong default, or TemplateGrammar fallback.
+  Tests: `rheo-dzog` **402**, `rheo-dzog-render` 229, `dzog-seed` 35,
+  `dzog-play` 111, lawful gate 30/30, holon conformance gate 9/9, moment
+  agreement gate PASS; `rheo-cli` check passes. Remaining Workstream 0.1
+  open item is raising observed atom surface connectivity.
 - [ ] **0.3 — Inference closure only where underdetermined.**
   Implement $U(\mathcal S,b)$ as a deterministic maximum-entropy closure over
   seed invariants for unobserved cells/slots: sample from observed room/
@@ -953,6 +965,18 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   popping/flicker/tearing/aliasing crawl/holes/occlusion errors/camera
   artifacts. Direct metrics: rough 0.9196, hi_freq 0.00707, trim 0.0015,
   wrough 0.8846, brough 0.7960, bhf 0.00610, bcov 0.098.
+
+### Fresh Rheo after Workstream 0.2 grammar quarantine (2026-12-15)
+
+- Recorded `out/1194_wolf3d_quarantined_grammar.mp4` (4.0 s, 1280x720,
+  24 fps, SSAA4, 96 frames) and extracted still
+  `1194_wolf3d_quarantined_grammar_still.png` from the default production
+  path (`UnfoldOptions::default().observed_projection = true`, grammar
+  builders `cfg(test)` only).
+- Rheo clip: clean forward motion, no popping/flicker/tearing/aliasing crawl/
+  holes/occlusion errors/camera artifacts. Extracted still: coherent
+  corridor/nested doorways present; flags residual brick/door aliasing and
+  flat/uneven lighting; no crown/lamps visible in this view.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

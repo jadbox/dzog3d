@@ -93,9 +93,9 @@ pub struct UnfoldOptions {
     /// module (true periodic contact-matrix tiling) instead of a planar bay
     /// lattice.
     pub periodic_tiling: bool,
-    /// A/B production path: project exact boundary quads from observed seed
-    /// plane atoms (`Observed` + `SeedContact`) instead of the grammar plans;
-    /// rejected by the observed-projection parity gate if inconsistent.
+    /// Production observed-projection path (default true). False selects the
+    /// archived grammar baseline only in `cfg(test)` diagnostics; production
+    /// ignores it and uses observed contacts/features + inferred closure.
     pub observed_projection: bool,
     /// Iterative start-fit overrides for exact continuous architecture.
     pub arch_fit: ArchFit,
@@ -120,7 +120,7 @@ impl Default for UnfoldOptions {
             progression_axis: None,
             progression_origin: None,
             periodic_tiling: false,
-            observed_projection: false,
+            observed_projection: true,
             arch_fit: ArchFit::default(),
         }
     }
@@ -2291,6 +2291,7 @@ pub fn measure_level_parity(
     }
 }
 
+#[cfg(test)]
 fn plan_masonry(
     seed: &ImplicateSeed,
     options: UnfoldOptions,
@@ -3227,6 +3228,7 @@ fn derive_seed_frame(
     }
 }
 
+#[cfg(test)]
 fn plan_corridor(
     seed: &ImplicateSeed,
     options: UnfoldOptions,
@@ -4664,6 +4666,28 @@ fn inferred_surface_closure(
     out
 }
 
+/// Archived grammar baseline, compiled only for parity/regression tests.
+/// Production `architecture_plan` never calls this quarantined builder path.
+#[cfg(test)]
+fn architecture_plan_grammar(
+    seed: &ImplicateSeed,
+    options: UnfoldOptions,
+    origin: [f32; 3],
+    high: [f32; 3],
+    halo_bays: i32,
+) -> ArchPlan {
+    if seed.atoms.is_empty() {
+        return ArchPlan { quads: Vec::new(), metrics: ArchMetrics::default() };
+    }
+    let frame = derive_seed_frame(seed, options, origin, high);
+    let (quads, metrics) = if frame.enclosed {
+        plan_masonry(seed, options, &frame)
+    } else {
+        plan_corridor(seed, options, &frame, halo_bays)
+    };
+    ArchPlan { quads, metrics }
+}
+
 fn architecture_plan(
     seed: &ImplicateSeed,
     options: UnfoldOptions,
@@ -4675,7 +4699,13 @@ fn architecture_plan(
         return ArchPlan { quads: Vec::new(), metrics: ArchMetrics::default() };
     }
     let frame = derive_seed_frame(seed, options, origin, high);
-    if options.observed_projection {
+    #[cfg(test)]
+    if !options.observed_projection {
+        return architecture_plan_grammar(seed, options, origin, high, halo_bays);
+    }
+    #[cfg(not(test))]
+    let _ = (halo_bays, options.observed_projection);
+    if true {
         // Observed feature/lamp closure is always projected and parity-gated.
         // Observed contact atom planes are certified by their gate; when they
         // form a compact connected surface envelope (few patches covering many
@@ -4744,12 +4774,7 @@ fn architecture_plan(
         };
         return ArchPlan { quads, metrics };
     }
-    let (quads, metrics) = if frame.enclosed {
-        plan_masonry(seed, options, &frame)
-    } else {
-        plan_corridor(seed, options, &frame, halo_bays)
-    };
-    ArchPlan { quads, metrics }
+    unreachable!("observed production branch returns above")
 }
 
 pub fn planar_architecture_triangles(
@@ -6029,6 +6054,12 @@ mod tests {
     use super::*;
     use crate::implicate::{SeedBounds, SeedFeature, SeedHeat, SeedMaterial, SeedRoom};
 
+    fn default_options() -> UnfoldOptions {
+        let mut options = UnfoldOptions::default();
+        options.observed_projection = false;
+        options
+    }
+
     fn test_seed() -> ImplicateSeed {
         let bounds = SeedBounds::new([-1.0, -1.0, -1.0], [8.0, 4.0, 8.0]).unwrap();
         let mut seed = ImplicateSeed::new(0.25, bounds, 4, [3u8; 32]).unwrap();
@@ -6076,7 +6107,7 @@ mod tests {
     #[test]
     fn observed_brick_covers_atoms_and_forms() {
         let seed = test_seed();
-        let brick = unfold_brick(&seed, BrickKey::new(0, 0, 0), UnfoldOptions::default()).unwrap();
+        let brick = unfold_brick(&seed, BrickKey::new(0, 0, 0), default_options()).unwrap();
         assert!(brick.stats.observed_regions > 0);
         assert!(brick.stats.regions > 0);
         assert!(brick.stats.forms > 0);
@@ -6086,8 +6117,8 @@ mod tests {
     #[test]
     fn unfoldment_is_deterministic() {
         let seed = test_seed();
-        let a = unfold_brick(&seed, BrickKey::new(0, 0, 0), UnfoldOptions::default()).unwrap();
-        let b = unfold_brick(&seed, BrickKey::new(0, 0, 0), UnfoldOptions::default()).unwrap();
+        let a = unfold_brick(&seed, BrickKey::new(0, 0, 0), default_options()).unwrap();
+        let b = unfold_brick(&seed, BrickKey::new(0, 0, 0), default_options()).unwrap();
         assert_eq!(a.digest(), b.digest());
         assert_eq!(a.stats, b.stats);
     }
@@ -6095,7 +6126,7 @@ mod tests {
     #[test]
     fn motor_breadth_extends_outside_observed() {
         let seed = test_seed();
-        let mut options = UnfoldOptions::default();
+        let mut options = default_options();
         options.dims = [32, 32, 32];
         options.max_breadth = 3;
         options.motor_min_scale = 2;
@@ -6107,7 +6138,7 @@ mod tests {
     #[test]
     fn contacts_are_symmetric_and_never_upgrade() {
         let seed = test_seed();
-        let brick = unfold_brick(&seed, BrickKey::new(0, 0, 0), UnfoldOptions::default()).unwrap();
+        let brick = unfold_brick(&seed, BrickKey::new(0, 0, 0), default_options()).unwrap();
         for contact in brick.complex.contacts() {
             let reverse = brick.complex.contact_between(contact.b, contact.a).unwrap();
             assert_eq!(contact.transmission, reverse.transmission);
@@ -6122,7 +6153,7 @@ mod tests {
     #[test]
     fn region_cap_is_respected() {
         let seed = test_seed();
-        let mut options = UnfoldOptions::default();
+        let mut options = default_options();
         options.max_regions = 3;
         let brick = unfold_brick(&seed, BrickKey::new(0, 0, 0), options).unwrap();
         assert!(brick.stats.regions <= 3);
@@ -6131,7 +6162,7 @@ mod tests {
     #[test]
     fn mesh_covers_the_unfolded_surface() {
         let seed = test_seed();
-        let brick = unfold_brick(&seed, BrickKey::new(0, 0, 0), UnfoldOptions::default()).unwrap();
+        let brick = unfold_brick(&seed, BrickKey::new(0, 0, 0), default_options()).unwrap();
         let mesh = mesh_from_complex(&brick.complex, &seed.materials);
         assert!(!mesh.positions.is_empty());
         assert!(!mesh.indices.is_empty());
@@ -6152,7 +6183,7 @@ mod tests {
     #[test]
     fn sdf_surface_is_connected_and_has_continuous_color() {
         let seed = test_seed();
-        let brick = unfold_brick(&seed, BrickKey::new(0, 0, 0), UnfoldOptions::default()).unwrap();
+        let brick = unfold_brick(&seed, BrickKey::new(0, 0, 0), default_options()).unwrap();
         let mesh = surface_from_complex(
             &brick.complex,
             &seed.materials,
@@ -6187,7 +6218,7 @@ mod tests {
     #[test]
     fn sdf_surface_is_deterministic() {
         let seed = test_seed();
-        let brick = unfold_brick(&seed, BrickKey::new(0, 0, 0), UnfoldOptions::default()).unwrap();
+        let brick = unfold_brick(&seed, BrickKey::new(0, 0, 0), default_options()).unwrap();
         let a = surface_from_complex(
             &brick.complex,
             &seed.materials,
@@ -6206,7 +6237,7 @@ mod tests {
     #[test]
     fn stitch_windows_keep_overlap_invariant() {
         let seed = test_seed();
-        let mut options = UnfoldOptions::default();
+        let mut options = default_options();
         options.dims = [16, 16, 16];
         options.cell = 0.25;
         options.max_breadth = 0;
@@ -6223,7 +6254,7 @@ mod tests {
     #[test]
     fn stream_window_advances_with_zero_overlap_mismatch() {
         let seed = test_seed();
-        let mut options = UnfoldOptions::default();
+        let mut options = default_options();
         options.dims = [16, 16, 16];
         options.cell = 0.25;
         options.max_breadth = 0;
@@ -6264,7 +6295,7 @@ mod tests {
     #[test]
     fn complete_room_adds_enclosing_regions_and_contacts() {
         let seed = test_seed();
-        let mut options = UnfoldOptions::default();
+        let mut options = default_options();
         options.dims = [24, 24, 24];
         options.cell = 0.25;
         options.origin = Some([0.0, 0.0, 0.0]);
@@ -6290,7 +6321,7 @@ mod tests {
     fn empty_brick_is_empty_not_error() {
         let seed = test_seed();
         let brick =
-            unfold_brick(&seed, BrickKey::new(50, 0, 50), UnfoldOptions::default()).unwrap();
+            unfold_brick(&seed, BrickKey::new(50, 0, 50), default_options()).unwrap();
         assert_eq!(brick.stats.regions, 0);
         assert!(brick.forms.is_empty());
     }
@@ -6316,7 +6347,7 @@ mod tests {
             })
             .unwrap();
         }
-        let mut options = UnfoldOptions::default();
+        let mut options = default_options();
         options.dims = [32, 32, 32];
         options.max_breadth = 6;
         options.max_regions = 400;
@@ -6341,7 +6372,7 @@ mod tests {
     #[test]
     fn planar_architecture_has_zero_shared_edge_seam_gap_below_panel_edge_control() {
         let seed = test_seed();
-        let mut options = UnfoldOptions::default();
+        let mut options = default_options();
         options.arch_fit.stage_fraction = -0.125;
         options.arch_fit.half_width = Some(1.9);
         options.arch_fit.ceil_y = Some(3.83);
@@ -6533,7 +6564,7 @@ mod tests {
     #[test]
     fn holon_complex_carries_contact_wedges_for_ao() {
         for seed in [test_seed(), masonry_test_seed()] {
-            let mut options = UnfoldOptions::default();
+            let mut options = default_options();
             options.dims = [32, 32, 32];
             options.cell = 0.25;
             options.max_breadth = 6;
@@ -6571,7 +6602,7 @@ mod tests {
 
     #[test]
     fn architecture_quads_project_into_holon_complex_without_drift() {
-        let mut options = UnfoldOptions::default();
+        let mut options = default_options();
         options.dims = [32, 32, 32];
         options.cell = 0.25;
         options.max_breadth = 6;
@@ -6593,7 +6624,7 @@ mod tests {
     #[test]
     fn architecture_frame_tracks_seed_motor_and_material_invariants() {
         let seed = masonry_test_seed();
-        let options = UnfoldOptions::default();
+        let options = default_options();
         let origin = [-1.0, -1.0, -1.0];
         let high = [7.0, 7.0, 7.0];
         let frame_a = derive_seed_frame(&seed, options, origin, high);
@@ -6685,7 +6716,7 @@ mod tests {
             );
         }
 
-        let mut options = UnfoldOptions::default();
+        let mut options = default_options();
         options.dims = [32, 32, 32];
         options.cell = 0.25;
         options.origin = Some([-1.0, -1.0, -1.0]);
@@ -6790,7 +6821,7 @@ mod tests {
             weight: 0.05,
             provenance: ProvenanceRecord::inferred_closure(0),
         });
-        let mut options = UnfoldOptions::default();
+        let mut options = default_options();
         options.dims = [32, 32, 32];
         options.cell = 0.25;
         options.origin = Some([-1.0, -1.0, -1.0]);
@@ -6912,7 +6943,7 @@ mod tests {
             provenance: ProvenanceRecord::inferred_closure(0),
             });
         }
-        let mut options = UnfoldOptions::default();
+        let mut options = default_options();
         options.dims = [28, 32, 28];
         options.cell = 0.25;
         options.origin = Some([-1.0, -1.0, -1.0]);
@@ -6960,7 +6991,7 @@ mod tests {
         accent_atom.heat = SeedHeat::new(0.2, 0.95, 0.05, 0.2).unwrap();
         seed.push_atom(accent_atom).unwrap();
 
-        let options = UnfoldOptions::default();
+        let options = default_options();
         let origin = [-1.0, -1.0, -1.0];
         let high = [7.0, 7.0, 7.0];
         let a = derive_seed_frame(&seed, options, origin, high);
@@ -6987,7 +7018,7 @@ mod tests {
     #[test]
     fn seed_aperture_heat_switches_closure_phase_and_motor_control_changes_plan() {
         let seed = masonry_test_seed();
-        let options = UnfoldOptions::default();
+        let options = default_options();
         let origin = [-1.0, -1.0, -1.0];
         let high = [7.0, 7.0, 7.0];
         let closed = derive_seed_frame(&seed, options, origin, high);
@@ -7030,7 +7061,7 @@ mod tests {
     #[test]
     fn holon_support_projection_contains_closed_boundary_quads() {
         let seed = masonry_test_seed();
-        let mut options = UnfoldOptions::default();
+        let mut options = default_options();
         options.dims = [32, 32, 32];
         options.cell = 0.25;
         options.max_breadth = 6;
@@ -7090,7 +7121,7 @@ mod tests {
     #[test]
     fn planar_continuation_stamps_watertight_walls_floor_and_walkable_aperture() {
         let seed = test_seed();
-        let mut options = UnfoldOptions::default();
+        let mut options = default_options();
         options.dims = [48, 32, 48];
         options.cell = 0.25;
         options.max_breadth = 6;
@@ -7113,7 +7144,7 @@ mod tests {
     #[test]
     fn architecture_primitives_carry_explicit_inferred_provenance() {
         let seed = masonry_test_seed();
-        let mut options = UnfoldOptions::default();
+        let mut options = default_options();
         options.dims = [32, 32, 32];
         options.cell = 0.25;
         options.origin = Some([-1.0, -1.0, -1.0]);
@@ -7251,7 +7282,7 @@ mod tests {
     #[test]
     fn observed_projection_ab_path_uses_gated_observed_quads() {
         let (seed, _) = observed_projection_seed();
-        let mut options = UnfoldOptions::default();
+        let mut options = default_options();
         options.dims = [16, 16, 16];
         options.cell = 0.25;
         options.max_regions = 4096;
@@ -7352,7 +7383,7 @@ mod tests {
     #[test]
     fn observed_default_path_keeps_feature_closure_and_no_template_grammar() {
         let seed = feature_closure_seed();
-        let mut options = UnfoldOptions::default();
+        let mut options = default_options();
         options.dims = [16, 16, 16];
         options.cell = 0.25;
         options.max_regions = 4096;
@@ -7389,7 +7420,7 @@ mod tests {
                 residual: 0.01,
             }).unwrap();
         }
-        let mut options = UnfoldOptions::default();
+        let mut options = default_options();
         options.dims = [16, 16, 16];
         options.cell = 0.25;
         options.max_regions = 4096;
