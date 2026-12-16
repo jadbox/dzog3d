@@ -503,6 +503,16 @@ fn assess(bundle: &str, rest: &[String]) -> Result<(), String> {
                 model.projection_hypotheses.len()
             );
         }
+        if let Some(boot) = model
+            .projection_hypothesis_bootstrap
+            .iter()
+            .find(|b| model.projection_hypotheses.first().map(|h| h.kind) == Some(b.kind))
+        {
+            println!(
+                "hypothesis bootstrap: {:?} n={} mean {:.4} px ci95 [{:.4}, {:.4}]",
+                boot.kind, boot.resamples, boot.mean_heldout_rms_px, boot.ci95_low_px, boot.ci95_high_px
+            );
+        }
         if let Some(observability) = &model.whitened_observability {
             println!(
                 "whitened observability: rank {}/6, sigma {:.3} px, singular [{:.3} .. {:.3}], condition {:.3}, gauge_dim {}, obs_cov[0][0] {:.4}",

@@ -1242,6 +1242,12 @@ explicit.
   via dedicated trackers; synthetic blend/coast/retire test passes. 1231 clip
   byte-identical to 1230.
 
+### P1 bootstrap hypothesis uncertainty (2026-12-16)
+
+- Added deterministic point-track bootstrap for held-out RMS CIs on the four
+  projection hypotheses, wired into CaptureModel/CLI. Wolf Perspective CI
+  [0,0] px. Fresh 1232 clip clean.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

@@ -2432,6 +2432,11 @@ explicit material/form descriptors (`ARCH_FORM_WALL_MASONRY/TIMBER`,
 relation and the legacy DDA path maps its role once at the call site. The
 trim reflectance gain is a named prior in the moment registry.
 
+**Bootstrap uncertainty for projection hypotheses (2026-12-16).** Held-out
+RMS uncertainty is estimated by deterministic point-track bootstrap with
+replacement over the capture evidence, reporting per-hypothesis mean and
+central 95% intervals in `CaptureModel` and the assess CLI.
+
 **Uncalibrated fundamental hypothesis (2026-12-16).** The capture
 hypothesis bank adds a normalized 8-point fundamental matrix per view pair,
 scored by Sampson distance on held-out correspondences; calibrated essential

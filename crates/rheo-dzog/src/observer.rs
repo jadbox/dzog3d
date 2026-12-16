@@ -1110,6 +1110,7 @@ mod tests {
             depth_observability: 1.0,
             whitened_observability: None,
             projection_hypotheses: Vec::new(),
+            projection_hypothesis_bootstrap: Vec::new(),
             confidence: 0.9,
             provenance: Origin::Inferred,
             refusal: None,

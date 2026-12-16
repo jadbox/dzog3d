@@ -288,6 +288,9 @@ pub struct CaptureModel {
     /// homography) over the same observations with held-out scoring.
     #[serde(default)]
     pub projection_hypotheses: Vec<ProjectionHypothesis>,
+    /// Deterministic bootstrap CIs for held-out projection hypothesis RMS.
+    #[serde(default)]
+    pub projection_hypothesis_bootstrap: Vec<ProjectionHypothesisBootstrap>,
     pub confidence: f32,
     pub provenance: Origin,
     pub refusal: Option<String>,
@@ -326,6 +329,7 @@ impl CaptureModel {
             depth_observability: 0.0,
             whitened_observability: None,
             projection_hypotheses: Vec::new(),
+            projection_hypothesis_bootstrap: Vec::new(),
             confidence: 0.0,
             provenance: Origin::Inferred,
             refusal: Some(reason.into()),
@@ -689,6 +693,12 @@ pub fn assess_capture(evidence: &CaptureEvidence) -> Result<CaptureModel, String
     let whitened_observability =
         Some(observability_from_reprojection(evidence, OBSERVATION_SIGMA_PRIOR_PX)?);
     let projection_hypotheses = rank_projection_hypotheses(evidence).unwrap_or_default();
+    let projection_hypothesis_bootstrap = bootstrap_projection_hypotheses(
+        evidence,
+        HYPOTHESIS_BOOTSTRAP_RESAMPLES,
+        0x51ed_270b_9a3c_4d11,
+    )
+    .unwrap_or_default();
 
     Ok(CaptureModel {
         views: evidence.views.len(),
@@ -716,6 +726,7 @@ pub fn assess_capture(evidence: &CaptureEvidence) -> Result<CaptureModel, String
         depth_observability,
         whitened_observability,
         projection_hypotheses,
+        projection_hypothesis_bootstrap,
         confidence,
         provenance: Origin::Inferred,
         refusal: None,
@@ -1356,6 +1367,85 @@ fn fit_fundamental_pair(
         result[1][0], result[1][1], result[1][2],
         result[2][0], result[2][1], result[2][2],
     ])
+}
+
+/// Named prior: deterministic bootstrap resamples for projection-hypothesis
+/// held-out RMS uncertainty.
+pub const HYPOTHESIS_BOOTSTRAP_RESAMPLES: usize = 8;
+
+/// Bootstrap uncertainty of one projection hypothesis's held-out RMS.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProjectionHypothesisBootstrap {
+    pub kind: ProjectionModelKind,
+    pub resamples: usize,
+    pub mean_heldout_rms_px: f32,
+    pub ci95_low_px: f32,
+    pub ci95_high_px: f32,
+    pub provenance: Origin,
+}
+
+/// Deterministic bootstrap over point tracks: resamples the evidence points
+/// with replacement, reruns the ranked hypothesis bank, and reports the
+/// held-out RMS mean and central 95% interval per hypothesis kind.
+pub fn bootstrap_projection_hypotheses(
+    evidence: &CaptureEvidence,
+    resamples: usize,
+    seed: u64,
+) -> Result<Vec<ProjectionHypothesisBootstrap>, String> {
+    if evidence.points.len() < 4 || evidence.views.is_empty() {
+        return Err("bootstrap hypotheses need views and >=4 points".into());
+    }
+    let resamples = resamples.max(1);
+    let mut state = seed ^ 0x9e37_79b9_7f4a_7c15;
+    let mut samples: std::collections::BTreeMap<u8, Vec<f32>> = std::collections::BTreeMap::new();
+    for _ in 0..resamples {
+        let mut points = Vec::with_capacity(evidence.points.len());
+        for _ in 0..evidence.points.len() {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let index = (state % evidence.points.len() as u64) as usize;
+            points.push(evidence.points[index].clone());
+        }
+        let replicate = CaptureEvidence {
+            views: evidence.views.clone(),
+            points,
+        };
+        for hypothesis in rank_projection_hypotheses(&replicate)? {
+            samples
+                .entry(hypothesis.kind as u8)
+                .or_default()
+                .push(hypothesis.heldout_rms_px);
+        }
+    }
+    let kinds = [
+        ProjectionModelKind::Perspective,
+        ProjectionModelKind::AffineOrthographic,
+        ProjectionModelKind::PlanarHomography,
+        ProjectionModelKind::Fundamental,
+    ];
+    let mut out = Vec::new();
+    for kind in kinds {
+        let Some(values) = samples.get(&(kind as u8)) else {
+            continue;
+        };
+        let mut sorted = values.clone();
+        sorted.sort_by(f32::total_cmp);
+        let mean = sorted.iter().sum::<f32>() / sorted.len() as f32;
+        let low_index = ((sorted.len() as f32) * 0.025).floor() as usize;
+        let high_index = (((sorted.len() as f32) * 0.975).ceil() as usize)
+            .saturating_sub(1)
+            .min(sorted.len() - 1);
+        out.push(ProjectionHypothesisBootstrap {
+            kind,
+            resamples,
+            mean_heldout_rms_px: mean,
+            ci95_low_px: sorted[low_index.min(sorted.len() - 1)],
+            ci95_high_px: sorted[high_index],
+            provenance: Origin::Inferred,
+        });
+    }
+    Ok(out)
 }
 
 /// Rank projection hypotheses over the same observations with held-out points
@@ -2165,6 +2255,17 @@ mod tests {
         assert!(homography.train_rms_px < 0.1, "h train={}", homography.train_rms_px);
         let again = rank_projection_hypotheses(&planar_scene(true)).unwrap();
         assert_eq!(planar, again);
+        let boots = bootstrap_projection_hypotheses(&box_scene(), 8, 7).unwrap();
+        let pb = boots
+            .iter()
+            .find(|b| b.kind == ProjectionModelKind::Perspective)
+            .expect("perspective bootstrap");
+        assert_eq!(pb.resamples, 8);
+        assert!(pb.mean_heldout_rms_px.is_finite());
+        assert!(pb.ci95_low_px <= pb.ci95_high_px);
+        let again_boots = bootstrap_projection_hypotheses(&box_scene(), 8, 7).unwrap();
+        assert_eq!(boots, again_boots);
+        assert!(bootstrap_projection_hypotheses(&CaptureEvidence::default(), 4, 1).is_err());
         assert!(rank_projection_hypotheses(&CaptureEvidence::default()).is_err());
     }
 

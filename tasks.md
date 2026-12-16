@@ -215,6 +215,21 @@ measured gate, not prose.
   lawful 33/33, holon 9/9, single-world 9/9, moment agreement PASS, capture
   corpus PASS, D1 gate PASS. Remaining: calibrated essential (5-pt),
   intrinsic estimation, covariance-weighted refinement and bootstrap.
+  **P1 parametric-bootstrap hypothesis uncertainty slice (2026-12-16):** added
+  `ProjectionHypothesisBootstrap` and `bootstrap_projection_hypotheses`
+  (deterministic point-track resampling with replacement, `resamples=8`
+  default prior `HYPOTHESIS_BOOTSTRAP_RESAMPLES`), reporting per-kind mean
+  held-out RMS and central 95% interval; wired into
+  `CaptureModel.projection_hypothesis_bootstrap` and printed by
+  `dzog-gen seed assess` (`Perspective n=8 mean 0.0000 px ci95 [0,0]` on
+  Wolf). Test covers deterministic repeat, CI ordering and invalid input.
+  Fresh `out/1232_wolf3d_p1_bootstrap.mp4` byte-identical to 1231; Rheo clip
+  clean (no glitches/flicker/corruption/popping/tearing/holes/occlusion/
+  camera artifacts). Tests: `rheo-dzog` 419, `dzog-seed` 46, `dzog-play` 111,
+  `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33, holon 9/9,
+  single-world 9/9, moment agreement PASS, capture corpus PASS, D1 gate PASS.
+  Remaining P1: calibrated essential 5-pt, intrinsic estimation, covariance-
+  weighted refinement and full joint factor graph.
   **Q2/Wolf3D default-path validation + seed lighting priority (2026-12-16):**
   production now applies seed-derived `LightingClosure` even when a bundle
   `.fit.json` exists; stale fit lighting values are opt-in only via
@@ -1846,6 +1861,13 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   SSAA4, 96 frames); byte-identical to 1230/1228.
 - Rheo clip: reported minor right-wall panel popping on identical bytes that
   prior calls called clean; recorded as advisory model noise.
+
+### Fresh Rheo after P1 bootstrap uncertainty (2026-12-16)
+
+- Recorded `out/1232_wolf3d_p1_bootstrap.mp4` (4.0 s, 1280x720, 24 fps,
+  SSAA4, 96 frames); byte-identical to 1231.
+- Rheo clip: no glitches, flicker, corruption, popping, tearing, holes,
+  occlusion errors or camera artifacts; minor static panel-edge aliasing.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 
