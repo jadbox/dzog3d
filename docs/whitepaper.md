@@ -2350,6 +2350,12 @@ room features project into distinct longitudinal slots within the motif pitch
 instead of stacking at one v, and non-emissive feature quads carry
 `ARCH_FORM_DECAL` matte panel shading rather than the beam streak law.
 
+**Single-view planar capture enfoldment (2026-12-16).** The contact-field
+seed builder caps the agreeing-view minimum by available observed views, so
+single-view 2D planar captures enfold instead of refusing no-base-atom; the
+same `--unfold-scene` path unfolds the Raptor observed capture to a labelled
+inferred world.
+
 **D1 baseline/validation report (2026-12-16).** `scripts/d1_baseline_gate.py`
 records one-path capture metrics, current-vs-archived clip luma, planar 2D
 controls and single-frame timings for Wolf3D, Q2 and a 2D observed capture

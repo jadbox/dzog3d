@@ -1714,6 +1714,13 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   observed capture assesses (Full3D, 1 view/975 pts) but its unfold refuses
   no base atom; real 2D video rebuild remains open.
 
+### 2D holdout unfold slice (2026-12-16)
+
+- Single-view capture min-observation capped by available views; Raptor 2D
+  observed capture now unfolds (1069 regions, 87 FormSpec planes, 1.3 s) and
+  renders a still; D1 gate 13/13 PASS. Rheo still flags narrow planar strip /
+  clipping layout; planar framing remains open.
+
 ## 5. Workstream D — Integration, validation, communication (P5)
 
 - [ ] **D1 — Rebuild Q2, Wolf3D, and a 2D holdout** on the new seed/closure
@@ -1737,6 +1744,17 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   confidence ~0.97. D1 gate **11/11 PASS**. Remaining D1: actual 2D video
   holdout rebuild/unfold (Raptor capture unfolds refuse no-base-atom) and
   held-out prediction comparison across full source corpus.
+  **Single-view 2D holdout unfold slice (2026-12-16):** `finish_contact_seed`
+  now caps the agreeing-view minimum by available observed views
+  (`min(min_observations, selected_views)`), so single-view/2D planar
+  captures can enfold instead of refusing no-base-atom. Added test
+  `single_view_2d_capture_enfolds_with_default_observation_minimum`.
+  Rebuilt `out/916_raptor_onefield_standalone.rheob` through the same
+  `dzog-gen --unfold-scene` path in 1.3 s -> 1069 regions / 87 FormSpec planes
+  and rendered `/mnt/storage/opencode/d1_baseline/raptor_2d_still.png`;
+  D1 gate now **13/13 PASS**. Rheo on the 2D still: planar strip visible but
+  narrow/fragmented layout (vertical strip in void with clipping artifacts),
+  so 2D holdout still needs planar framing/layout work before final D1 sign-off.
 - [ ] **D2 — Whitepaper sync:** update §3.1.4/§3.3.1/§3.6/§7 with each landed
   law, measured gate, and remaining uncertainty; keep book law primary and
   demo labelled provisional until conformance gates close.

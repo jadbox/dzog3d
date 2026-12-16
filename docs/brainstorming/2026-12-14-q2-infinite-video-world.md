@@ -1194,6 +1194,12 @@ explicit.
   assessed (1 view/975 pts); timings Wolf 1.77 s / Q2 4.15 s. Reports under
   `/mnt/storage/opencode/d1_baseline/`.
 
+### Single-view 2D holdout unfold (2026-12-16)
+
+- Enfold caps agreement minimum by available views; Raptor 2D capture
+  unfolds through --unfold-scene in 1.3s (1069 regions, 87 planes) and renders
+  a still. Narrow planar layout still needs framing work; D1 gate 13/13.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

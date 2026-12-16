@@ -827,7 +827,11 @@ fn enfold_contact_sections(
         observations: u16,
         support: u32,
     }
-    let min_views = options.min_observations.max(1) as u32;
+    // A single-view / 2D planar capture can only ever provide one agreeing
+    // view; cap the agreement minimum by the available observed views while
+    // preserving the configured minimum for multi-view captures.
+    let available_views = selected_views.len().max(1) as u32;
+    let min_views = (options.min_observations.max(1) as u32).min(available_views);
     let mut drafts: Vec<Draft> = Vec::new();
     for atom in surface_atoms {
         let mut color_sum = [0.0f32; 3];
@@ -2193,6 +2197,18 @@ mod tests {
         let bytes = seed.encode().unwrap();
         let decoded = ImplicateSeed::decode(&bytes).unwrap();
         assert_eq!(seed, decoded);
+    }
+
+    #[test]
+    fn single_view_2d_capture_enfolds_with_default_observation_minimum() {
+        let (obsv, dnsv) = synthetic_sections();
+        let mut opts = options();
+        opts.min_observations = 2;
+        opts.view_mod = 2;
+        opts.view_phase = 0;
+        let seed = enfold_sections(&obsv, &dnsv, &opts).unwrap();
+        assert!(!seed.atoms.is_empty(), "single selected view must enfold");
+        assert!(seed.atoms.iter().all(|a| a.observations >= 1));
     }
 
     #[test]

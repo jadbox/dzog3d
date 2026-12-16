@@ -150,6 +150,48 @@ def main() -> int:
         time_play_once(WOLF_BUNDLE, POSE_WOLF, "wolf3d"),
         time_play_once(Q2_BUNDLE, POSE_Q2, "q2"),
     ]
+    # 2D holdout rebuild: same --unfold-scene path on the observed 2D Raptor
+    # capture (single view), then a rendered still from the resulting bundle.
+    two_d_bundle = OUT / "raptor_2d_holdout.lvl"
+    two_d_still = OUT / "raptor_2d_still.png"
+    t0 = time.perf_counter()
+    unfold_log = TMP / "raptor_unfold.log"
+    TMP.mkdir(parents=True, exist_ok=True)
+    with unfold_log.open("w") as log_file:
+        proc = subprocess.run(
+            [str(GEN), "--unfold-scene", str(RAPTOR_2D), str(two_d_bundle)],
+            stdout=log_file, stderr=subprocess.STDOUT, text=True, timeout=180, cwd=ROOT,
+        )
+    unfold_2d = {
+        "ok": proc.returncode == 0 and two_d_bundle.exists(),
+        "seconds": round(time.perf_counter() - t0, 2),
+        "bundle": str(two_d_bundle),
+    }
+    render_2d_ok = False
+    if unfold_2d["ok"]:
+        pose_path = TMP / "raptor_pose.json"
+        pose_path.write_text(json.dumps([{"position": [0.0, 0.0, 2.5], "yaw": 0.0, "pitch": 0.0, "fov_deg": 49.5}]))
+        out_dir = TMP / "raptor_still"
+        if out_dir.exists():
+            import shutil
+            shutil.rmtree(out_dir)
+        env = os.environ.copy()
+        env.update({
+            "RHEO_NO_MESH": "1", "RHEO_NO_REPROJECT": "1", "RHEO_NO_DENSE_APPEARANCE": "1",
+            "RHEO_FIELD_AT_OBSERVED": "1", "RHEO_NO_OBSERVED_DEPTH": "1", "RHEO_NO_DENSITY": "1",
+            "RHEO_NO_OVERLAY": "1", "RHEO_WARMUP": "2",
+        })
+        p2 = subprocess.run(
+            [str(PLAY), "--bundle", str(two_d_bundle), "--play", "--width", "640", "--height", "480",
+             "--ssaa", "1", "--frames", "1", "--poses", str(pose_path), "--record", str(out_dir)],
+            capture_output=True, text=True, timeout=120, cwd=ROOT, env=env,
+        )
+        frame = out_dir / "frame_0000.png"
+        if p2.returncode == 0 and frame.exists():
+            Image.open(frame).save(two_d_still)
+            render_2d_ok = True
+    unfold_2d["render_ok"] = render_2d_ok
+    unfold_2d["still"] = str(two_d_still) if render_2d_ok else None
     checks = []
     def check(label, ok, detail=""):
         checks.append({"label": label, "ok": bool(ok), "detail": detail})
@@ -174,6 +216,9 @@ def main() -> int:
     check("2D Raptor observed capture assesses without refusal",
           models[2].get("status") == "assessed" and not models[2].get("refusal"),
           f"views={models[2].get('views')} points={models[2].get('points')}")
+    check("2D Raptor observed capture unfolds through --unfold-scene", unfold_2d["ok"],
+          f"{unfold_2d['seconds']}s -> {unfold_2d['bundle']}")
+    check("2D Raptor unfolded bundle renders a still", unfold_2d["render_ok"], str(unfold_2d.get("still")))
     clip_map = {c["label"]: c for c in clips}
     for label in ("wolf3d_current", "q2_current"):
         c = clip_map[label]
@@ -194,6 +239,7 @@ def main() -> int:
         ],
         "clips": clips,
         "timings": timings,
+        "two_d_holdout": unfold_2d,
         "checks": checks,
         "pass": all(c["ok"] for c in checks),
     }
@@ -215,6 +261,8 @@ def main() -> int:
         )
     lines += ["", "Timing (720p 1 frame SSAA1): " + ", ".join(
         f"{t['name']}={t['seconds_720p_1frame_ssaa1']}s" for t in timings)]
+    lines += ["", f"2D holdout unfold: ok={unfold_2d['ok']} render={unfold_2d['render_ok']} "
+              f"{unfold_2d['seconds']}s `{unfold_2d['bundle']}`"]
     lines += ["", "## Checks", ""]
     for c in checks:
         lines.append(f"- [{'ok' if c['ok'] else 'FAIL'}] {c['label']}" + (f" — {c['detail']}" if c['detail'] else ""))
