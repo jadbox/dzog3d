@@ -2330,6 +2330,15 @@ walk, exact/Holon architecture, Holon clock/provenance and analytic moments
 share that authority; surface moments must declare `reads_shared_support` and
 must never claim observed provenance or instantiate a second support.
 
+**Feature frame placement and crown trim (2026-12-15).** Observed feature/lamp
+quads are placed on the derived seed frame (corridor walls/floor/ceiling) so
+fixtures/decor land inside the inferred surface envelope instead of raw seed
+bounds. The inferred closure adds a seed-invariant crown/trim band (role 11,
+accent material) with height derived from frame height × observed opening
+share. Default Wolf now shows ceiling fixtures/wall signs/floor features and
+remains clean in motion; residual texture/edge aliasing and lighting contrast
+stay on the visual closure list.
+
 **Observed-atom connectivity (2026-12-15).** Observed contact projection
 clusters same-material atoms in a spatial grid when a fitted mean plane keeps
 every member within a seed-residual-scaled tolerance, turning per-atom patches

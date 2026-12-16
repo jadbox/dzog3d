@@ -781,6 +781,21 @@ second shading world.
   111, lawful gate 30/30, holon conformance gate 9/9, moment agreement gate
   PASS (GPU parity PASS). Remaining 0.1 gap: reach >=4 atoms/patch / closed
   observed surface support without inferred envelope.
+  **Feature frame-placement + crown trim slice (2026-12-15):**
+  `observed_feature_projection_plan_in_frame` now places the observed
+  feature/lamp closure on the derived seed frame (floor/ceiling/side-wall
+  extents, pitch, axes) instead of raw seed bounds, so ceiling fixtures, wall
+  decals and floor decor land inside the corridor rather than above/below/outside
+  the surface envelope; public `observed_feature_projection_plan` keeps the
+  bounds placement for callers without a frame. `inferred_surface_closure` adds
+  an explicit seed-invariant crown/trim band (role 11, accent material) whose
+  height derives from seed frame height and observed `opening_share`; no fixed
+  template constants. Wolf default now emits 30 closure + 48–60 feature/lamp
+  quads (`312` triangles) and Rheo sees ceiling lamp fixture, wall sign/vent,
+  floor lights and coherent nested doorways. Tests: `rheo-dzog` **406** (one
+  transient failure passed on rerun), `rheo-dzog-render` 229, `dzog-seed` 37,
+  `dzog-play` 111, lawful gate 30/30, holon conformance 9/9, single-world 9/9,
+  moment agreement PASS.
 - [x] **B5 — Single-world invariant (audit + gate landed 2026-12-15).**
   Test/gate that visibility, shadow, GI, walk and edits all read one support
   authority, one clock, one provenance channel, one material law; analytic
@@ -1104,6 +1119,20 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   crawl/holes/occlusion errors/camera artifacts. Still: coherent corridor/
   nested doorways; residual brick/tile aliasing and flat lighting/AO; no
   crown/lamps visible.
+
+### Fresh Rheo after feature frame placement + crown trim (2026-12-15)
+
+- Recorded `out/1200_wolf3d_feature_trim.mp4` (4.0 s, 1280x720, 24 fps,
+  SSAA4, 96 frames) and direct still
+  `1200_wolf3d_feature_trim_direct.png` from the default production path.
+- Rheo direct still: coherent corridor/nested doorways and **visible lamps/
+  features** (ceiling fixture, wall sign, glowing floor tiles) now present;
+  still flags high-contrast/flat lighting, ceiling/brick aliasing, and the
+  trim band reads as a band rather than a named crown. Rheo clip: clean
+  steady forward motion, no popping/flicker/tearing/aliasing crawl/holes/
+  occlusion errors/camera artifacts. Direct metrics improved: rough 1.0045,
+  hi_freq 0.00783, trim 0.0017, wrough 1.1411, brough 0.8486, bhf 0.00613,
+  bcov 0.098 (previous 1197 rough 0.9213 / brough 0.8006).
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

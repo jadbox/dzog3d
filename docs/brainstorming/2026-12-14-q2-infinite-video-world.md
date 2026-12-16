@@ -1019,6 +1019,16 @@ explicit.
   one-model collapse. Fresh Rheo 1199 clip clean; still retains known aliasing/
   flat-lighting/no-crown notes (observer-only slice).
 
+### Workstream 0.1 feature frame placement + crown trim (2026-12-15)
+
+- Feature/lamp closure now placed on the derived seed frame (inside corridor
+  walls/floor/ceiling); inferred surface closure adds seed-invariant crown/
+  trim band from frame height × opening share. Wolf default emits 30 closure +
+  48–60 feature/lamp quads (312 triangles).
+- Fresh Rheo 1200: visible ceiling lamp fixture/wall sign/glowing floor tiles,
+  coherent nested doorways, clean 4.0 s clip; still flags residual aliasing and
+  high-contrast/flat lighting; metrics rough 1.0045 / brough 0.8486.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`
