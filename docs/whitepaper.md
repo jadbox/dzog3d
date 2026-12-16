@@ -2330,6 +2330,14 @@ walk, exact/Holon architecture, Holon clock/provenance and analytic moments
 share that authority; surface moments must declare `reads_shared_support` and
 must never claim observed provenance or instantiate a second support.
 
+**Robust plane/contact estimation from noisy depth (2026-12-15).**
+`rheo_dzog::plane_fit` fits planes deterministically by RANSAC and
+covariance-weighted PCA over depth samples with per-sample sigma inliers and
+coherent measured-normal orientation, then propagates normal/offset
+uncertainty, span and confidence; plane pairs score acute dihedral angle,
+contact side sign and confidence. Noisy planar wall, box and two-plane corner
+fixtures certify the estimator; observer/capture wiring remains open.
+
 **Unified capture corpus assessment (2026-12-15, partial).** One
 `assess_capture` path reports the algebraic model, residuals, confidence,
 selected subspace and refusal reasons over local reconstruction bundles and

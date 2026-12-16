@@ -217,6 +217,21 @@ measured gate, not prose.
   over depth samples, oriented consistently, with propagated uncertainty;
   score dihedral/contact signs and plane spans with confidence. Gate:
   noisy planar wall, box, and two-plane corner fixtures.
+  **P1 robust plane/contact slice landed (2026-12-15):** added
+  `crates/rheo-dzog/src/plane_fit.rs` (`rheo_dzog::plane_fit`) with
+  deterministic RANSAC + covariance-weighted PCA plane fitting over
+  `PlaneSample { xyz, normal, sigma }`, inlier tolerance scaled by per-sample
+  sigma (`PLANE_INLIER_TOL_M=0.04`, `PLANE_SIGMA_SCALE=2.5`,
+  `PLANE_MIN_INLIERS=6`, `PLANE_RANSAC_TRIALS=320`), measured-normal
+  orientation when coherent, duplicate-plane rejection, and propagated
+  `normal_sigma_rad`, `offset_sigma_m`, `rms_m`, `span_m` and confidence.
+  `plane_contact` scores acute dihedral angle, contact side sign (`+1/-1/0`)
+  and confidence between fitted planes. Fixtures: noisy planar wall (1 plane,
+  dot >0.995, rms <0.03 m, span >1.5 m, confidence >0.6), noisy unit box
+  (all 6 faces, 3 parallel opposite-face pairs, high confidence) and
+  two-plane corner (dihedral pi/2, contact sign matches centroid side).
+  `rheo-dzog` **414** tests (3 new plane_fit tests); still open: wiring into
+  observer/capture normal estimation and full P1 factor graph.
 - [ ] **Observer P1 perfection (C1) as model selection, not a frame classifier.**
   Build one factor graph over camera intrinsics/poses, static-world depth/
   landmarks and loop factors. Separate static world from dynamic actors via
@@ -1345,6 +1360,13 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 - Rheo clip: no popping, flicker, tearing, holes, occlusion errors or camera
   artifacts; reports static floor-tile/wall-sign pixelation (same bytes
   previously clean — advisory model noise).
+
+### Fresh Rheo after P1 robust plane/contact slice (2026-12-15)
+
+- Recorded `out/1209_wolf3d_p1_robust_planes.mp4` (4.0 s, 1280x720, 24 fps,
+  SSAA4, 96 frames).
+- Rheo clip: **clean** — no popping, flicker, tearing, aliasing/crawl, holes,
+  occlusion errors or camera artifacts.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

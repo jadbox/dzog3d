@@ -1087,6 +1087,14 @@ explicit.
   Wolf/Q2/filmrun/lake all Full3D confidence 0.97+. Remaining: 100+ game
   corpus.
 
+### P1 robust plane/contact estimation (2026-12-15, partial)
+
+- New `rheo_dzog::plane_fit`: deterministic RANSAC + covariance-weighted PCA
+  planes with per-sample sigma inliers, propagated normal/offset uncertainty,
+  span/confidence, duplicate rejection and dihedral/contact-side scoring.
+  Noisy wall, 6-face box and two-plane corner fixtures pass; observer/capture
+  wiring remains open.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`
