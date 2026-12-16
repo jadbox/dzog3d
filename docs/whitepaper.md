@@ -2454,6 +2454,12 @@ calibration across real capture bundles rather than only synthetic grids;
 `dzog-gen seed observe-calibrate` aggregates held-out P/R and leak checks
 over multiple series with contiguous train/held-out splits.
 
+**Direct observed pixel-feature tracks (2026-12-16).** Observed RGB frames
+yield normalized-cross-correlation patch tracks with parabolic subpixel
+peaks, depth-initialized landmarks and multi-view linear triangulation; sparse
+views can be pruned with remapped landmarks, and the factor graph still
+refuses partial-support real graphs until pose/depth observability is full.
+
 **Reprojection-gated observed tracks (2026-12-16).** Landmark association
 requires bidirectional reprojection consistency within a pixel prior before
 depth-lifted observations from disjoint views may merge, rejecting false 3D

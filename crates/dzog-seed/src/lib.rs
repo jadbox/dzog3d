@@ -12,6 +12,7 @@ pub mod enfold;
 pub mod evidence;
 pub mod observer;
 pub mod page;
+pub mod tracks;
 
 pub use enfold::{
     EnfoldOptions, HoldoutAudit, audit_holdout, audit_sections, enfold_bundle, enfold_sections,

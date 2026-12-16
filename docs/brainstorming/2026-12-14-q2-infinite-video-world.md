@@ -1311,6 +1311,15 @@ explicit.
   and depth 10/148 -> refused. False 3D-neighbor merges filtered; direct
   dense pixel tracks still needed for enough real links.
 
+### P1 direct pixel-feature tracks (2026-12-16)
+
+- Added NCC patch tracker with subpixel peaks, depth initialization and
+  multi-view triangulation plus sparse-view pruning. Q2 links 183 tracks
+  (mean NCC 0.942, 183 depth-observable) but rank 175/210 -> refused; pruning
+  to 22 views gives rank 123/126 and still refuses (deficit 2 pose DOF).
+  Wolf 196 linked, rank 84/90, depth 131/196 -> refused. Synthetic two-view
+  plane test passes.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

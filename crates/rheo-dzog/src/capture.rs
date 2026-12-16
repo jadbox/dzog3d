@@ -2326,6 +2326,90 @@ pub fn factor_graph_refine(
     Ok((current, summary))
 }
 
+/// Named prior: minimum point observations per view for a view to enter the
+/// supported factor-graph subset (sparse/track-starved views are pruned and
+/// reported rather than left unconstrained).
+pub const FACTOR_GRAPH_VIEW_SUPPORT_PRIOR: usize = 8;
+
+/// Summary of pruning views below an observation-support threshold.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ViewPruneSummary {
+    pub input_views: usize,
+    pub kept_views: usize,
+    pub dropped_views: usize,
+    pub input_points: usize,
+    pub kept_points: usize,
+    pub min_observations: usize,
+}
+
+/// Keep only views with at least `min_observations` point observations and
+/// remap landmark observations; landmarks with <2 remaining distinct-view
+/// observations are dropped. Returns the pruned evidence and summary.
+pub fn prune_sparse_views(
+    evidence: &CaptureEvidence,
+    min_observations: usize,
+) -> Result<(CaptureEvidence, ViewPruneSummary), String> {
+    let mut counts = vec![0usize; evidence.views.len()];
+    for point in &evidence.points {
+        for obs in &point.observations {
+            if obs.view >= evidence.views.len() {
+                return Err(format!(
+                    "prune sparse views: point references missing view {}",
+                    obs.view
+                ));
+            }
+            counts[obs.view] += 1;
+        }
+    }
+    let mut remap = vec![None; evidence.views.len()];
+    let mut views = Vec::new();
+    for (index, view) in evidence.views.iter().enumerate() {
+        if min_observations == 0 || counts[index] >= min_observations {
+            remap[index] = Some(views.len());
+            views.push(view.clone());
+        }
+    }
+    let mut points = Vec::new();
+    for point in &evidence.points {
+        let mut observations = Vec::new();
+        for obs in &point.observations {
+            if let Some(new_view) = remap[obs.view] {
+                observations.push(CaptureObservation {
+                    view: new_view,
+                    uv: obs.uv,
+                });
+            }
+        }
+        let mut distinct_views: Vec<usize> =
+            observations.iter().map(|obs| obs.view).collect();
+        distinct_views.sort_unstable();
+        distinct_views.dedup();
+        if distinct_views.len() < 2 {
+            continue;
+        }
+        points.push(CapturePoint {
+            xyz: point.xyz,
+            normal: point.normal,
+            observations,
+        });
+    }
+    let summary = ViewPruneSummary {
+        input_views: evidence.views.len(),
+        kept_views: views.len(),
+        dropped_views: evidence.views.len() - views.len(),
+        input_points: evidence.points.len(),
+        kept_points: points.len(),
+        min_observations,
+    };
+    Ok((
+        CaptureEvidence {
+            views,
+            points,
+        },
+        summary,
+    ))
+}
+
 /// Named prior: held-out point stride (every 4th point is held out).
 pub const HYPOTHESIS_HOLDOUT_STRIDE: usize = 4;
 /// Named prior: minimum RMS gap (pixels) below which two hypotheses are
@@ -3751,6 +3835,25 @@ mod tests {
             }
         )
         .is_err());
+    }
+
+    #[test]
+    fn prune_sparse_views_drops_unsupported_views_and_remaps() {
+        let mut evidence = box_scene();
+        let orphan = evidence.views[0].clone();
+        evidence.views.push(orphan);
+        let (pruned, summary) = prune_sparse_views(&evidence, 1).unwrap();
+        assert_eq!(summary.input_views, 4);
+        assert_eq!(summary.kept_views, 3);
+        assert_eq!(summary.dropped_views, 1);
+        assert_eq!(summary.kept_points, evidence.points.len());
+        assert!(pruned
+            .points
+            .iter()
+            .all(|point| point.observations.iter().all(|obs| obs.view < 3)));
+        let (_, coarse) = prune_sparse_views(&evidence, 100).unwrap();
+        assert_eq!(coarse.kept_views, 0);
+        assert_eq!(coarse.kept_points, 0);
     }
 
     #[test]

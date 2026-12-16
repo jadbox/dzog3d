@@ -341,6 +341,39 @@ measured gate, not prose.
   still leave pose/depth underconstrained), held-out localize-only
   evaluation, incremental smoothing, loop factors and rolling-shutter/
   radial-distortion opt-in.
+  **P1 direct observed pixel-feature tracks slice (2026-12-16):** added
+  `crates/dzog-seed/src/tracks.rs`: textured-grid feature selection from
+  observed alpha-valid pixels, normalized cross-correlation patch matching
+  (`PIXEL_TRACK_PATCH_RADIUS=2`, `PIXEL_TRACK_SEARCH_RADIUS=8`,
+  `PIXEL_TRACK_MIN_NCC=0.75`), parabolic subpixel peak refinement, depth-lifted
+  landmark initialization, multi-view linear ray triangulation (rejects
+  behind-camera solutions), track coasting, and
+  `track_pixel_features`/`track_bundle` outputting `CaptureEvidence` plus
+  `PixelTrackSummary` (`observations_per_view`, NCC stats, triangulation
+  count). CLI `factor-graph --pixel-tracks [--pixel-min-ncc F]
+  [--pixel-search-radius N] [--pixel-grid-stride N] [--pixel-max-tracks N]
+  [--pixel-max-new N]` added. Also added `prune_sparse_views`
+  (`FACTOR_GRAPH_VIEW_SUPPORT_PRIOR=8`) + CLI `--prune-view-support N` to keep
+  supported views and remap landmarks. Real measurements: Wolf 196 linked
+  tracks (1094 obs, mean NCC 0.940, max 16 views) -> factor graph rms
+  20.569 -> 3.836 px, pose rank 84/90, depth-observable 131/196 -> refused;
+  Q2 183 linked (1687 obs, mean NCC 0.942, max 33 views, all 183
+  triangulated) -> rms 4.845 -> 4.170 px, pose rank 175/210, depth-observable
+  183/183 -> refused (early views have 1-2 tracks; per-view counts ramp
+  1..163); with `--prune-view-support 8` keeping 22/36 views, 126 pose vars,
+  rms 4.843 -> 4.195 px, pose rank 123/126 (expected >=125),
+  depth-observable 182/183 -> still refused (deficit 2 pose DOF / weak
+  parallax). Synthetic textured two-view plane test links >=5 tracks,
+  triangulates mean z within 0.25 m of the z=4 plane, and passes; prune test
+  covers dropped/remapped views. Fresh `out/1246_wolf3d_p1_pixel_tracks.mp4`
+  and `out/1247_q2_p1_pixel_tracks.mp4` byte-identical to 1244/1245; Rheo
+  clips clean. Tests: `rheo-dzog` **427**, `dzog-seed` **48**, `dzog-play`
+  111, `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33, holon 9/9,
+  single-world 9/9, moment agreement PASS, capture corpus PASS, D1 gate PASS.
+  Remaining P1: true minimal 5-pt solver, non-planar intrinsics, guide
+  matching/search or denser early-view tracks to reach full pose rank on real
+  Q2, held-out localize-only evaluation, incremental smoothing, loop factors
+  and rolling-shutter/radial-distortion opt-in.
   **Q2/Wolf3D default-path validation + seed lighting priority (2026-12-16):**
   production now applies seed-derived `LightingClosure` even when a bundle
   `.fit.json` exists; stale fit lighting values are opt-in only via
@@ -2106,6 +2139,15 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 - Rheo clip: Wolf clean (no glitches/flicker/corruption/popping/tearing/
   holes/occlusion/camera artifacts); Q2 clean, consistent lighting,
   coherent architecture, lamps visible, no defects/clipping.
+
+### Fresh Rheo after P1 direct pixel-feature tracks (2026-12-16)
+
+- Recorded `out/1246_wolf3d_p1_pixel_tracks.mp4` and
+  `out/1247_q2_p1_pixel_tracks.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames); byte-identical to 1244/1245.
+- Rheo clip: Wolf clean (no glitches/flicker/corruption/popping/tearing/
+  holes/occlusion/camera artifacts); Q2 clean, consistent lighting/lamps,
+  coherent architecture, no defects.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

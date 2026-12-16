@@ -22,7 +22,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         [verb, rest @ ..] if verb == "capture-controls" => capture_controls(rest),
         [verb, seed, rest @ ..] if verb == "agreement" => agreement(seed, rest),
         _ => Err(
-            "usage: dzog-gen seed <enfold <bundle> <out.seed> [options] | calibrate <bundle> [--scales] | inspect <seed> [--json] | audit <bundle> <seed> [options] | shuffle <seed> <out.seed> | assess <bundle> [--json] [--max-points N] [--no-calibrate] | factor-graph <bundle> [--json] [--sigma PX] [--max-iterations N] [--associate] [--association-radius M] [--association-reprojection PX] [--max-points N] [--no-calibrate] | observe <bundle> [--json] [--fps F] [--max-points N] [--no-calibrate] | observe-calibrate <bundle>... [--split F] [--json] [--fps F] [--max-points N] [--no-calibrate] | moments [--json] [--seed <path>] | agreement <seed> [--json] | capture-controls [--json]>"
+            "usage: dzog-gen seed <enfold <bundle> <out.seed> [options] | calibrate <bundle> [--scales] | inspect <seed> [--json] | audit <bundle> <seed> [options] | shuffle <seed> <out.seed> | assess <bundle> [--json] [--max-points N] [--no-calibrate] | factor-graph <bundle> [--json] [--sigma PX] [--max-iterations N] [--associate] [--association-radius M] [--association-reprojection PX] | --pixel-tracks [--pixel-min-ncc F] [--pixel-search-radius N] [--pixel-grid-stride N] [--pixel-max-tracks N] [--pixel-max-new N] [--prune-view-support N] [--max-points N] [--no-calibrate] | observe <bundle> [--json] [--fps F] [--max-points N] [--no-calibrate] | observe-calibrate <bundle>... [--split F] [--json] [--fps F] [--max-points N] [--no-calibrate] | moments [--json] [--seed <path>] | agreement <seed> [--json] | capture-controls [--json]>"
                 .into(),
         ),
     }
@@ -416,6 +416,9 @@ fn factor_graph(bundle: &str, rest: &[String]) -> Result<(), String> {
     let mut options = rheo_dzog::capture::FactorGraphOptions::default();
     let mut associate = false;
     let mut association = rheo_dzog::capture::LandmarkAssociationOptions::default();
+    let mut pixel_tracks = false;
+    let mut tracks = crate::tracks::PixelTrackOptions::default();
+    let mut prune_views: Option<usize> = None;
     let mut json = false;
     let mut index = 0usize;
     while index < rest.len() {
@@ -427,6 +430,50 @@ fn factor_graph(bundle: &str, rest: &[String]) -> Result<(), String> {
             "--associate" => {
                 associate = true;
                 index += 1;
+            }
+            "--pixel-tracks" => {
+                pixel_tracks = true;
+                index += 1;
+            }
+            "--prune-view-support" => {
+                let value = rest
+                    .get(index + 1)
+                    .ok_or("--prune-view-support needs a value")?;
+                prune_views = Some(parse(value, "--prune-view-support")?);
+                index += 2;
+            }
+            "--pixel-min-ncc" => {
+                let value = rest.get(index + 1).ok_or("--pixel-min-ncc needs a value")?;
+                tracks.min_ncc = parse(value, "--pixel-min-ncc")?;
+                index += 2;
+            }
+            "--pixel-search-radius" => {
+                let value = rest
+                    .get(index + 1)
+                    .ok_or("--pixel-search-radius needs a value")?;
+                tracks.search_radius = parse(value, "--pixel-search-radius")?;
+                index += 2;
+            }
+            "--pixel-grid-stride" => {
+                let value = rest
+                    .get(index + 1)
+                    .ok_or("--pixel-grid-stride needs a value")?;
+                tracks.grid_stride = parse(value, "--pixel-grid-stride")?;
+                index += 2;
+            }
+            "--pixel-max-tracks" => {
+                let value = rest
+                    .get(index + 1)
+                    .ok_or("--pixel-max-tracks needs a value")?;
+                tracks.max_tracks = parse(value, "--pixel-max-tracks")?;
+                index += 2;
+            }
+            "--pixel-max-new" => {
+                let value = rest
+                    .get(index + 1)
+                    .ok_or("--pixel-max-new needs a value")?;
+                tracks.max_new_per_view = parse(value, "--pixel-max-new")?;
+                index += 2;
             }
             "--association-radius" => {
                 let value = rest
@@ -465,12 +512,27 @@ fn factor_graph(bundle: &str, rest: &[String]) -> Result<(), String> {
             other => return Err(format!("unknown factor-graph option {other}")),
         }
     }
+    if associate && pixel_tracks {
+        return Err("factor-graph: choose --associate or --pixel-tracks, not both".into());
+    }
     let bytes = std::fs::read(bundle).map_err(|error| error.to_string())?;
     let mut evidence = crate::capture::evidence_bundle(&bytes, &capture)?;
-    let association_summary = if associate {
+    let mut association_summary = None;
+    let mut track_summary = None;
+    if pixel_tracks {
+        let (tracked, summary) = crate::tracks::track_bundle(&bytes, &capture, &tracks)?;
+        evidence = tracked;
+        track_summary = Some(summary);
+    } else if associate {
         let (associated, summary) =
             rheo_dzog::capture::associate_capture_landmarks(&evidence, &association)?;
         evidence = associated;
+        association_summary = Some(summary);
+    }
+    let prune_summary = if let Some(min_observations) = prune_views {
+        let (pruned, summary) =
+            rheo_dzog::capture::prune_sparse_views(&evidence, min_observations)?;
+        evidence = pruned;
         Some(summary)
     } else {
         None
@@ -482,11 +544,39 @@ fn factor_graph(bundle: &str, rest: &[String]) -> Result<(), String> {
             "{}",
             serde_json::to_string_pretty(&serde_json::json!({
                 "association": association_summary,
+                "pixel_tracks": track_summary,
+                "view_prune": prune_summary,
                 "factor_graph": summary,
             }))
             .map_err(|error| error.to_string())?
         );
     } else {
+        if let Some(prune) = &prune_summary {
+            println!(
+                "view prune: kept {}/{} views (dropped {}), kept {}/{} landmarks above {} obs/view",
+                prune.kept_views,
+                prune.input_views,
+                prune.dropped_views,
+                prune.kept_points,
+                prune.input_points,
+                prune.min_observations
+            );
+        }
+        if let Some(tracked) = &track_summary {
+            println!(
+                "pixel tracks: {} started, {} linked ({} obs, max {} views, mean ncc {:.3}, min {:.3}, triangulated {}, rejected {}, per-view min {} max {})",
+                tracked.tracks_started,
+                tracked.linked_tracks,
+                tracked.observations,
+                tracked.max_views_per_track,
+                tracked.mean_ncc,
+                tracked.min_ncc,
+                tracked.triangulated_tracks,
+                tracked.rejected_matches,
+                tracked.observations_per_view.iter().copied().min().unwrap_or(0),
+                tracked.observations_per_view.iter().copied().max().unwrap_or(0)
+            );
+        }
         if let Some(assoc) = &association_summary {
             println!(
                 "association: {} points -> {} landmarks ({} linked >=2 views, max {} views, max distance {:.3} m, {} reprojection rejections)",
