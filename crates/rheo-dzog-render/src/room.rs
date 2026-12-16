@@ -14740,13 +14740,24 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                 },
             ],
         );
+        // A hidden observed leaf is fit evidence, not a world surface: raster
+        // skips its leaf draw range, so shader trace/shadow rays must not walk
+        // its BVH either (the 627k-tri Q2 leaf cost seconds per frame at
+        // 640x360 while contributing no pixels). Exact architecture triangles
+        // are rasterized by id and are not part of this BVH.
+        let hidden_leaf_bvh =
+            self.observed_hidden && self.dynamic_mesh_triangles == 0;
         let triangle_limit = if self.dynamic_mesh_triangles > 0 {
             DYNAMIC_TRI_BASE as f32 + self.dynamic_next_tri as f32
+        } else if hidden_leaf_bvh {
+            0.0
         } else {
             self.observed_triangles as f32
         };
         let node_limit = if self.dynamic_mesh_triangles > 0 {
             DYNAMIC_NODE_BASE as f32 + 1.0
+        } else if hidden_leaf_bvh {
+            0.0
         } else {
             self.observed_nodes_len as f32
         };

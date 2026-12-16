@@ -3402,6 +3402,24 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   lighting, whole-clip Rheo required). Remaining D3: pick clean showcase
   route/cadence, resolve seam/lighting artifacts, record final MP4 next index
   + human review.
+  **Progress (2026-12-16, final candidate):** hidden observed-leaf BVH fix
+  (`room.rs`: when `observed_hidden`, trace triangle/node limits are zero;
+  architecture triangles still rasterize by id). Full production mesh walk
+  path now runs without `RHEO_NO_MESH`/`DZOG_NO_SECONDARY`: Q2 24 frames
+  640x360 median **57.3 ms/frame**, 16 frames 1280x720 median **93.2
+  ms/frame** (total 5.58 s; was >240 s stall). Selected route/cadence: Q2
+  goal `-2,0`, outbound 16 poses @ 8 fps, 1280x720, full mesh + density
+  production path (stops before the x<-2.3 dark seam/void region; all 16
+  frames zero `dark<12` pixels). Recorded
+  `out/1306_q2_infinite_world.mp4`. Whole-clip Rheo second opinion: coherent
+  forward walk, **no flicker, popping, holes, tearing, seam artifacts, or
+  camera glitches**; remaining honest gaps are flat lighting, low-res
+  brick/floor aliasing and texture shimmer. Wolf route goal `-3,0` restored
+  the 6 m roundtrip path (auto first-last near-static gave 0 m) and runs
+  fast, but preview still shows dark ceiling cutouts/flat lighting/texture
+  stretch, so it is not promoted to final (`/tmp/opencode/wolf_walk_goal.mp4`
+  retained as preview). Human review of `out/1306_q2_infinite_world.mp4`
+  pending.
 
 ## Carried open items (detail in archived tasks)
 

@@ -2526,6 +2526,20 @@ match source per frame (nearest-source MAE 2.11/1.59, all 16 own frames; D1
 18/18 including 31-pose Q2 mid-pose brightness 41.5–49.53 vs exact
 43.04–49.72).
 
+**Infinite-world walk showcase + hidden-leaf trace gating (2026-12-16).**
+Walk playback with the production mesh carrier stalled because a hidden
+observed leaf still traversed its 627k-triangle BVH in shader trace/shadow
+rays even though raster skipped it; zeroing the shader trace triangle/node
+limits when `observed_hidden` leaves exact architecture raster intact and
+restores full-mesh walk (Q2 24 frames 640x360 median 57.3 ms/frame; 16 frames
+1280x720 median 93.2 ms/frame, total 5.58 s). Clean route goal `-2,0` (16
+poses @ 8 fps, 1280x720, before the x<-2.3 dark-seam region) recorded
+`out/1306_q2_infinite_world.mp4`; whole-clip Rheo reports no flicker,
+popping, holes, tearing, seam artifacts or camera glitches, with flat
+lighting and low-res brick/floor aliasing/shimmer remaining honestly. Wolf
+goal `-3,0` restores its 6 m roundtrip path but retains dark ceiling
+cutouts/flat lighting, kept as preview only.
+
 **Held-out raw outlier coverage reporting (2026-12-16).** Holdout audits
 separate raw uncovered-cell outliers and envelope-excluded cells (outside seed
 views/bounds) from envelope-gated coverage, and the D1 baseline gate records
