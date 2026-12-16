@@ -30,6 +30,121 @@ pub const INCIDENCE_PRIOR_M: f32 = 0.05;
 pub const OBSERVATION_PRIOR: f32 = 24.0;
 /// Relative eigenvalue tolerance for pose-information observability rank.
 pub const OBSERVABILITY_REL_TOL: f32 = 1.0e-6;
+/// Named prior: minimum capture confidence for a lawful projection subspace;
+/// below it the assessor refuses rather than selecting a subspace.
+pub const SUBSPACE_CONFIDENCE_PRIOR: f32 = 0.02;
+/// Named prior: minimum plane-tangent motion component for orthogonal
+/// extrusion selection (otherwise the capture is treated as planar).
+pub const EXTRUSION_TANGENT_PRIOR: f32 = 0.25;
+
+/// Minimal lawful projection/inference subspace selected from assessed
+/// capture algebra. One path for 2D, 2.5D and 3D; no genre/game branch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProjectionSubspaceKind {
+    /// Coplanar observed geometry with no out-of-plane motion span.
+    Planar,
+    /// Coplanar/parallel-plane geometry with a motion/excursion axis to
+    /// extrude along (orthogonal to the observed plane normal).
+    OrthogonalExtrusion,
+    /// Rank-3 geometry/plane capture; full 3D inference.
+    Full3D,
+    /// Assessment refused or confidence below the named prior.
+    Refused,
+}
+
+/// Selected projection subspace with continuous confidence and refusal
+/// reason, derived from the unified PGA `CaptureModel`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProjectionSubspace {
+    pub kind: ProjectionSubspaceKind,
+    pub confidence: f32,
+    /// Dominant observed plane normal (unit, fallback z).
+    pub plane_normal: [f32; 3],
+    /// Orthogonal extrusion axis when `OrthogonalExtrusion`; for planar /
+    /// full 3D this equals the plane normal as the neutral axis.
+    pub extrusion_axis: [f32; 3],
+    pub plane_rank: usize,
+    pub geometry_rank: usize,
+    pub motion_rank: usize,
+}
+
+impl ProjectionSubspace {
+    pub fn refused(model: &CaptureModel) -> Self {
+        let plane_normal = normalize(model.plane_normal).unwrap_or([0.0, 0.0, 1.0]);
+        Self {
+            kind: ProjectionSubspaceKind::Refused,
+            confidence: 0.0,
+            plane_normal,
+            extrusion_axis: plane_normal,
+            plane_rank: model.plane_rank,
+            geometry_rank: model.geometry_rank,
+            motion_rank: model.motion_rank,
+        }
+    }
+
+    /// Select the minimal lawful projection/inference subspace from the
+    /// measured capture algebra. Uses only rank/span/confidence and the
+    /// named priors above; no game/video-type condition.
+    pub fn from_model(model: &CaptureModel) -> Self {
+        if model.refusal.is_some() {
+            return Self::refused(model);
+        }
+        if !model.confidence.is_finite() || model.confidence < SUBSPACE_CONFIDENCE_PRIOR {
+            return Self::refused(model);
+        }
+        let plane_normal = normalize(model.plane_normal).unwrap_or([0.0, 0.0, 1.0]);
+        let base = Self {
+            kind: ProjectionSubspaceKind::Planar,
+            confidence: model.confidence.clamp(0.0, 1.0),
+            plane_normal,
+            extrusion_axis: plane_normal,
+            plane_rank: model.plane_rank,
+            geometry_rank: model.geometry_rank,
+            motion_rank: model.motion_rank,
+        };
+        if model.geometry_rank <= 2 {
+            if model.motion_rank == 1 {
+                if let Some(motion) = normalize(model.motion_axis) {
+                    let along = motion[0] * plane_normal[0]
+                        + motion[1] * plane_normal[1]
+                        + motion[2] * plane_normal[2];
+                    let tangent = [
+                        motion[0] - plane_normal[0] * along,
+                        motion[1] - plane_normal[1] * along,
+                        motion[2] - plane_normal[2] * along,
+                    ];
+                    let tangent_len = (tangent[0] * tangent[0]
+                        + tangent[1] * tangent[1]
+                        + tangent[2] * tangent[2])
+                        .sqrt();
+                    if tangent_len >= EXTRUSION_TANGENT_PRIOR {
+                        if let Some(axis) = normalize(tangent) {
+                            return Self {
+                                kind: ProjectionSubspaceKind::OrthogonalExtrusion,
+                                extrusion_axis: axis,
+                                ..base
+                            };
+                        }
+                    }
+                }
+            }
+            return base;
+        }
+        if model.plane_rank <= 1 {
+            // Parallel-plane (layered) capture: extrude orthogonally to the
+            // shared plane normal rather than inferring full 3D structure.
+            return Self {
+                kind: ProjectionSubspaceKind::OrthogonalExtrusion,
+                extrusion_axis: plane_normal,
+                ..base
+            };
+        }
+        Self {
+            kind: ProjectionSubspaceKind::Full3D,
+            ..base
+        }
+    }
+}
 
 /// One observed camera in world space.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -142,10 +257,16 @@ pub struct CaptureModel {
     pub incidence_rms_m: f32,
     pub plane_rank: usize,
     pub normal_span: [f32; 3],
+    /// Dominant normal eigenvector (unit) supporting the plane-normal span.
+    #[serde(default)]
+    pub plane_normal: [f32; 3],
     pub geometry_rank: usize,
     pub geometry_span: [f32; 3],
     pub motion_rank: usize,
     pub motion_span: [f32; 3],
+    /// Dominant camera-motion eigenvector (unit).
+    #[serde(default)]
+    pub motion_axis: [f32; 3],
     /// Sequential relative-motor composition error (should be near zero).
     pub motor_closure: f32,
     /// First-to-last camera motor distance (zero for a closed loop).
@@ -181,10 +302,12 @@ impl CaptureModel {
             incidence_rms_m: 0.0,
             plane_rank: 0,
             normal_span: [0.0; 3],
+            plane_normal: [0.0, 0.0, 1.0],
             geometry_rank: 0,
             geometry_span: [0.0; 3],
             motion_rank: 0,
             motion_span: [0.0; 3],
+            motion_axis: [0.0; 3],
             motor_closure: 0.0,
             route_closure: 0.0,
             route_translation_m: 0.0,
@@ -348,6 +471,7 @@ pub fn assess_capture(evidence: &CaptureEvidence) -> Result<CaptureModel, String
     let normal_eigen = symmetric_eigen(normal_cov);
     let normal_span = normal_eigen.0;
     let plane_rank = eigen_rank(&normal_span);
+    let dominant_normal = normalize(normal_eigen.1[0]).unwrap_or([0.0, 0.0, 1.0]);
 
     // Geometry span of the observed points.
     let mut centroid = [0.0f32; 3];
@@ -373,6 +497,13 @@ pub fn assess_capture(evidence: &CaptureEvidence) -> Result<CaptureModel, String
     let geometry_eigen = symmetric_eigen(geometry_cov);
     let geometry_span = geometry_eigen.0;
     let geometry_rank = eigen_rank(&geometry_span);
+    // The least-variance geometry eigenvector is the plane normal of a
+    // coplanar capture; for full-3D captures it is the neutral thinnest axis.
+    let plane_normal = if geometry_rank <= 2 {
+        normalize(geometry_eigen.1[2]).unwrap_or(dominant_normal)
+    } else {
+        dominant_normal
+    };
 
     // Camera motion span.
     let mut motion_centroid = [0.0f32; 3];
@@ -397,6 +528,7 @@ pub fn assess_capture(evidence: &CaptureEvidence) -> Result<CaptureModel, String
     let motion_eigen = symmetric_eigen(motion_cov);
     let motion_span = motion_eigen.0;
     let motion_rank = eigen_rank(&motion_span);
+    let motion_axis = normalize(motion_eigen.1[0]).unwrap_or([0.0; 3]);
 
     // PGA motor chain closure.
     let mut motors = Vec::with_capacity(evidence.views.len());
@@ -542,10 +674,12 @@ pub fn assess_capture(evidence: &CaptureEvidence) -> Result<CaptureModel, String
         incidence_rms_m,
         plane_rank,
         normal_span,
+        plane_normal,
         geometry_rank,
         geometry_span,
         motion_rank,
         motion_span,
+        motion_axis,
         motor_closure,
         route_closure,
         route_translation_m,
@@ -891,6 +1025,72 @@ mod tests {
             views: vec![view],
             points,
         }
+    }
+
+    fn planar_scene(moving: bool) -> CaptureEvidence {
+        let views = if moving {
+            vec![
+                look_at([0.0, 1.5, 0.0], [0.0, 1.5, 4.0]),
+                look_at([1.0, 1.5, 0.0], [0.0, 1.5, 4.0]),
+                look_at([2.0, 1.5, 0.0], [0.0, 1.5, 4.0]),
+            ]
+        } else {
+            vec![look_at([0.0, 1.5, 0.0], [0.0, 1.5, 4.0])]
+        };
+        let mut points = Vec::new();
+        for ix in 0..4 {
+            for iy in 0..3 {
+                let xyz = [ix as f32 - 1.5, iy as f32 * 0.8 - 0.5, 4.0];
+                let mut observations = Vec::new();
+                for (index, view) in views.iter().enumerate() {
+                    if let Some(uv) = view.project_perspective(xyz) {
+                        observations.push(CaptureObservation { view: index, uv });
+                    }
+                }
+                points.push(CapturePoint {
+                    xyz,
+                    normal: Some([0.0, 0.0, 1.0]),
+                    observations,
+                });
+            }
+        }
+        CaptureEvidence { views, points }
+    }
+
+    #[test]
+    fn projection_subspace_selects_planar_extrusion_and_full_3d() {
+        let planar = assess_capture(&planar_scene(false)).unwrap();
+        let planar_sub = ProjectionSubspace::from_model(&planar);
+        assert_eq!(planar_sub.kind, ProjectionSubspaceKind::Planar, "{planar:?}");
+        assert!(planar_sub.plane_normal[2].abs() > 0.9, "{:?}", planar_sub.plane_normal);
+        assert_ne!(planar_sub.kind, ProjectionSubspaceKind::Refused);
+
+        let moving = assess_capture(&planar_scene(true)).unwrap();
+        let extrusion = ProjectionSubspace::from_model(&moving);
+        assert_eq!(
+            extrusion.kind,
+            ProjectionSubspaceKind::OrthogonalExtrusion,
+            "{moving:?}"
+        );
+        assert!(extrusion.extrusion_axis[0].abs() > 0.9, "{:?}", extrusion.extrusion_axis);
+        assert!(extrusion.extrusion_axis[2].abs() < 0.2, "{:?}", extrusion.extrusion_axis);
+
+        let ortho = assess_capture(&orthographic_grid()).unwrap();
+        let layered = ProjectionSubspace::from_model(&ortho);
+        assert_eq!(
+            layered.kind,
+            ProjectionSubspaceKind::OrthogonalExtrusion,
+            "{ortho:?}"
+        );
+
+        let boxed = assess_capture(&box_scene()).unwrap();
+        let full = ProjectionSubspace::from_model(&boxed);
+        assert_eq!(full.kind, ProjectionSubspaceKind::Full3D, "{boxed:?}");
+
+        let empty = assess_capture(&CaptureEvidence::default()).unwrap();
+        let refused = ProjectionSubspace::from_model(&empty);
+        assert_eq!(refused.kind, ProjectionSubspaceKind::Refused);
+        assert_eq!(refused.confidence, 0.0);
     }
 
     #[test]

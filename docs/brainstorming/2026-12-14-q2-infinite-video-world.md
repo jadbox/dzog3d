@@ -1037,7 +1037,18 @@ explicit.
 - Fresh Rheo 1201: visible crown/lamps and coherent corridor; clean 4.0 s clip;
   residual floor/door aliasing and localized lamp shadow/AO still open.
 
-### Workstream 0.1 localized seed-lamp transport + floor AO (2026-12-15)\n\n- Observed ceiling-lamp emission gain 4.0 (named prior) lets seed-placed\n  fixtures cast localized light/shadows; floor contact AO drops the doorway-V\n  band and fades tile variation into grout.\n- Fresh Rheo 1202: localized lamp lighting/AO present, visible crown/lamp,\n  clean 4.0 s clip; residual minor brick texture shimmer / edge aliasing.\n\n## Measured progress (2026-12-15, lawful projection closure)
+### Workstream 0.1 localized seed-lamp transport + floor AO (2026-12-15)\n\n- Observed ceiling-lamp emission gain 4.0 (named prior) lets seed-placed\n  fixtures cast localized light/shadows; floor contact AO drops the doorway-V\n  band and fades tile variation into grout.\n- Fresh Rheo 1202: localized lamp lighting/AO present, visible crown/lamp,\n  clean 4.0 s clip; residual minor brick texture shimmer / edge aliasing.\n\n### A4 projection-subspace slice (2026-12-15, partial)
+
+- `ProjectionSubspace::from_model` selects `Planar` / `OrthogonalExtrusion` /
+  `Full3D` / `Refused` from measured capture algebra (plane/motion axes,
+  ranks, confidence) with named priors; `UnfoldOptions.capture_subspace`
+  carries it into one unfoldment path (extrusion drives frame axis, refusal
+  suppresses inferred closure).
+- Real bundles assess to `Full3D` (Wolf conf 0.969, Q2 start conf 0.976).
+- Fresh Rheo 1203 clip: clean motion, no aliasing/crawl, popping, holes or
+  occlusion errors.
+
+## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`
   produces one quad set, `triangulate_quads` is the renderer carrier, and

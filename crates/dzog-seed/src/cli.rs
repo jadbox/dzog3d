@@ -375,6 +375,7 @@ fn assess(bundle: &str, rest: &[String]) -> Result<(), String> {
     }
     let bytes = std::fs::read(bundle).map_err(|error| error.to_string())?;
     let model = crate::capture::assess_bundle(&bytes, &options)?;
+    let subspace = rheo_dzog::capture::ProjectionSubspace::from_model(&model);
     if json {
         println!(
             "{}",
@@ -419,6 +420,17 @@ fn assess(bundle: &str, rest: &[String]) -> Result<(), String> {
             model.pose_observability_rank,
             model.pose_min_singular_value,
             model.pose_condition_number
+        );
+        println!(
+            "subspace {:?} confidence {:.3} plane_normal [{:.3}, {:.3}, {:.3}] extrusion_axis [{:.3}, {:.3}, {:.3}]",
+            subspace.kind,
+            subspace.confidence,
+            subspace.plane_normal[0],
+            subspace.plane_normal[1],
+            subspace.plane_normal[2],
+            subspace.extrusion_axis[0],
+            subspace.extrusion_axis[1],
+            subspace.extrusion_axis[2]
         );
         if let Some(refusal) = &model.refusal {
             println!("refusal: {refusal}");

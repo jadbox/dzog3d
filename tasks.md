@@ -813,6 +813,24 @@ second shading world.
   111, lawful gate 30/30, holon conformance gate 9/9, moment agreement gate
   PASS (GPU parity PASS). Remaining 0.1 gap: reach >=4 atoms/patch / closed
   observed surface support without inferred envelope.
+  **A4 projection-subspace slice (2026-12-15, partial):** `capture.rs` now
+  exposes `ProjectionSubspace`/`ProjectionSubspaceKind` derived from the
+  unified `CaptureModel` (`plane_normal`, `motion_axis`, ranks, confidence;
+  named priors `SUBSPACE_CONFIDENCE_PRIOR = 0.02`,
+  `EXTRUSION_TANGENT_PRIOR = 0.25`): coplanar captures select `Planar`;
+  coplanar/layered captures with a motion tangent or parallel-plane normal
+  select `OrthogonalExtrusion`; rank-3 geometry/plane captures select
+  `Full3D`; refused/low-confidence assessment selects `Refused`.
+  `UnfoldOptions.capture_subspace` carries it into the same unfoldment path:
+  `OrthogonalExtrusion` drives the derived frame continuation axis and
+  `Refused` suppresses the inferred architecture closure. CLI
+  `dzog-gen seed assess <bundle>` prints the selected subspace. Synthetic
+  tests cover single-view planar, moving planar extrusion, orthographic
+  layered grid, perspective box, refused capture, and one-function unfoldment
+  for 2D/2.5D/3D + refused. Measured on real bundles: Wolf `Full3D`
+  confidence 0.969; Q2 start `Full3D` confidence 0.976. Still open: persist
+  `CaptureModel` as `observed/assessment` bundle section and feed the
+  assessed model end-to-end during bundle generation.
   **Feature frame-placement + crown trim slice (2026-12-15):**
   `observed_feature_projection_plan_in_frame` now places the observed
   feature/lamp closure on the derived seed frame (floor/ceiling/side-wall
@@ -1178,7 +1196,26 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   popping/flicker/tearing/aliasing crawl/holes/occlusion errors/camera
   artifacts.
 
-### Fresh Rheo after localized seed-lamp transport + floor AO (2026-12-15)\n\n- Recorded `out/1202_wolf3d_lamp_transport.mp4` (4.0 s, 1280x720, 24 fps,\n  SSAA4, 96 frames) and direct still\n  `1202_wolf3d_lamp_transport_direct.png` from the default production path.\n- Rheo direct still: **localized lamp lighting/AO present** (overhead\n  lamp + distant doorway glow), visible crown/lamps, coherent corridor; still\n  notes minor floor/door edge aliasing. Rheo clip: clean motion, no popping/\n  flicker/tearing/holes/occlusion errors/camera artifacts; minor brick texture\n  shimmer.\n\n## 5. Workstream D — Integration, validation, communication (P5)
+### Fresh Rheo after localized seed-lamp transport + floor AO (2026-12-15)
+
+- Recorded `out/1202_wolf3d_lamp_transport.mp4` (4.0 s, 1280x720, 24 fps,
+  SSAA4, 96 frames) and direct still
+  `1202_wolf3d_lamp_transport_direct.png` from the default production path.
+- Rheo direct still: **localized lamp lighting/AO present** (overhead
+  lamp + distant doorway glow), visible crown/lamps, coherent corridor; still
+  notes minor floor/door edge aliasing. Rheo clip: clean motion, no popping/
+  flicker/tearing/holes/occlusion errors/camera artifacts; minor brick texture
+  shimmer.
+
+### Fresh Rheo after A4 projection-subspace slice (2026-12-15)
+
+- Recorded `out/1203_wolf3d_a4_subspace.mp4` (4.0 s, 1280x720, 24 fps,
+  SSAA4, 96 frames) from the default production path.
+- Rheo clip: clean steady motion, **no popping, flicker, tearing,
+  aliasing/crawl, holes, occlusion errors or camera artifacts**; notes brick
+  textures remain painterly/low-resolution (style, not temporal artifact).
+
+## 5. Workstream D — Integration, validation, communication (P5)
 
 - [ ] **D1 — Rebuild Q2, Wolf3D, and a 2D holdout** on the new seed/closure
   path; compare against archived baselines for quality, timing and held-out

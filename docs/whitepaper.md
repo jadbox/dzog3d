@@ -2330,6 +2330,19 @@ walk, exact/Holon architecture, Holon clock/provenance and analytic moments
 share that authority; surface moments must declare `reads_shared_support` and
 must never claim observed provenance or instantiate a second support.
 
+**Projection subspace selection from capture algebra (2026-12-15).**
+`ProjectionSubspace::from_model` turns the measured `CaptureModel` into the
+minimal lawful unfoldment subspace: `Planar` for coplanar geometry,
+`OrthogonalExtrusion` for coplanar/layered captures with motion tangent or
+parallel-plane normal, `Full3D` where rank supports it, and `Refused` on
+assessment refusal or confidence below the named prior
+(`SUBSPACE_CONFIDENCE_PRIOR = 0.02`, `EXTRUSION_TANGENT_PRIOR = 0.25`).
+`UnfoldOptions.capture_subspace` carries the selection into the same
+unfoldment/closure path (extrusion sets the continuation axis; refusal
+suppresses inferred architecture closure). No game-type branch appears.
+Remaining A4: persist the assessment in `observed/assessment` and consume it
+end-to-end during bundle generation.
+
 **Localized seed-lamp transport + floor contact AO (2026-12-15).** Observed
 ceiling-feature emission carries a named luminaire flux gain
 (`OBSERVED_LUMINAIRE_EMISSION_GAIN = 4.0`) so seed-placed fixtures participate

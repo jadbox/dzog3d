@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::capture::{ProjectionSubspace, ProjectionSubspaceKind};
 use crate::holon::{MAX_HOLON_PLANES, HolonComplex, HolonPlane, HolonRegion, HolonSupport};
 use crate::implicate::{ImplicateSeed, SeedAtom, SeedBounds, SeedFeature, SeedMaterial, SeedMotor, SeedPlane};
 use crate::provenance::{Origin, ProducerRelation, ProvenanceRecord};
@@ -99,6 +100,10 @@ pub struct UnfoldOptions {
     pub observed_projection: bool,
     /// Iterative start-fit overrides for exact continuous architecture.
     pub arch_fit: ArchFit,
+    /// Optional measured capture subspace (A4). `None` keeps the seed-derived
+    /// frame; `OrthogonalExtrusion` aligns the continuation axis to the
+    /// measured extrusion span; `Refused` suppresses inferred closure.
+    pub capture_subspace: Option<ProjectionSubspace>,
 }
 
 impl Default for UnfoldOptions {
@@ -122,6 +127,7 @@ impl Default for UnfoldOptions {
             periodic_tiling: false,
             observed_projection: true,
             arch_fit: ArchFit::default(),
+            capture_subspace: None,
         }
     }
 }
@@ -3006,9 +3012,19 @@ fn derive_seed_frame(
     mean_x /= seed.atoms.len() as f64;
     mean_z /= seed.atoms.len() as f64;
     let mean_len = mean_x.hypot(mean_z);
-    let supplied = options.progression_axis.and_then(|axis| {
+    let subspace_axis = options.capture_subspace.as_ref().and_then(|subspace| {
+        if subspace.kind != ProjectionSubspaceKind::OrthogonalExtrusion {
+            return None;
+        }
+        let axis = subspace.extrusion_axis;
         let len = axis[0].hypot(axis[2]);
         (len > 1.0e-4).then_some([axis[0] / len, 0.0, axis[2] / len])
+    });
+    let supplied = subspace_axis.or_else(|| {
+        options.progression_axis.and_then(|axis| {
+            let len = axis[0].hypot(axis[2]);
+            (len > 1.0e-4).then_some([axis[0] / len, 0.0, axis[2] / len])
+        })
     });
     let axis_v = supplied.unwrap_or_else(|| {
         if mean_len > 0.5 {
@@ -4973,7 +4989,12 @@ fn architecture_plan(
     high: [f32; 3],
     halo_bays: i32,
 ) -> ArchPlan {
-    if seed.atoms.is_empty() {
+    if seed.atoms.is_empty()
+        || options
+            .capture_subspace
+            .as_ref()
+            .is_some_and(|subspace| subspace.kind == ProjectionSubspaceKind::Refused)
+    {
         return ArchPlan { quads: Vec::new(), metrics: ArchMetrics::default() };
     }
     let frame = derive_seed_frame(seed, options, origin, high);
@@ -6406,6 +6427,69 @@ mod tests {
         seed.push_motor(SeedMotor::new([0.0, 0.0, 2.0], [0.0, 0.0, 0.0, 1.0], 8.0, 2).unwrap())
             .unwrap();
         seed
+    }
+
+    #[test]
+    fn synthetic_2d_2p5d_3d_captures_unfold_through_one_function() {
+        let seed = test_seed();
+        let origin = [-1.0, -1.0, -1.0];
+        let high = [8.0, 4.0, 8.0];
+        let reference = ProjectionSubspace {
+            kind: ProjectionSubspaceKind::Planar,
+            confidence: 0.9,
+            plane_normal: [0.0, 0.0, 1.0],
+            extrusion_axis: [0.0, 0.0, 1.0],
+            plane_rank: 1,
+            geometry_rank: 2,
+            motion_rank: 0,
+        };
+        let extrusion = ProjectionSubspace {
+            kind: ProjectionSubspaceKind::OrthogonalExtrusion,
+            extrusion_axis: [1.0, 0.0, 0.0],
+            motion_rank: 1,
+            ..reference.clone()
+        };
+        let full = ProjectionSubspace {
+            kind: ProjectionSubspaceKind::Full3D,
+            geometry_rank: 3,
+            plane_rank: 3,
+            motion_rank: 2,
+            ..reference.clone()
+        };
+        let refused = ProjectionSubspace {
+            kind: ProjectionSubspaceKind::Refused,
+            confidence: 0.0,
+            ..reference
+        };
+
+        let mut non_empty = 0usize;
+        for subspace in [reference, extrusion, full, refused] {
+            let options = UnfoldOptions {
+                capture_subspace: Some(subspace.clone()),
+                ..UnfoldOptions::default()
+            };
+            let plan = architecture_plan(&seed, options, origin, high, 0);
+            if subspace.kind == ProjectionSubspaceKind::Refused {
+                assert!(plan.quads.is_empty());
+            } else {
+                assert!(!plan.quads.is_empty(), "subspace {:?}", subspace.kind);
+                non_empty += 1;
+            }
+            let brick = unfold_brick(&seed, BrickKey::new(0, 0, 0), options).unwrap();
+            assert!(!brick.complex.is_empty());
+        }
+        assert_eq!(non_empty, 3);
+        // The extrusion subspace drives the same seed frame axis.
+        let options = UnfoldOptions {
+            capture_subspace: Some(ProjectionSubspace {
+                kind: ProjectionSubspaceKind::OrthogonalExtrusion,
+                extrusion_axis: [1.0, 0.0, 0.0],
+                ..reference
+            }),
+            ..UnfoldOptions::default()
+        };
+        let frame = derive_seed_frame(&seed, options, origin, high);
+        assert!(frame.axis_v[0].abs() > 0.99, "{:?}", frame.axis_v);
     }
 
     #[test]
