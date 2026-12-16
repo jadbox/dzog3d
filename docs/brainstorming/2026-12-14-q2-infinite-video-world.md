@@ -1327,6 +1327,13 @@ explicit.
   125/126 (observable) but RMS 4.242 px and one singular landmark still block
   support -> refused honestly.
 
+### P1 robust weighting + singular-landmark pruning (2026-12-16)
+
+- Huber IRLS weights, singular-landmark pruning and bounded outlier rejection
+  added with residual diagnostics. Q2 prune20 outlier 2 gives retained rms
+  0.889 px but rejects 77.6% obs (>0.35 prior) -> refused; focal-scale sweep
+  leaves 4.24 px floor unchanged. Synthetic outlier/singular test passes.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

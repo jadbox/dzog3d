@@ -2454,6 +2454,13 @@ calibration across real capture bundles rather than only synthetic grids;
 `dzog-gen seed observe-calibrate` aggregates held-out P/R and leak checks
 over multiple series with contiguous train/held-out splits.
 
+**Robust factor-graph weighting and outlier bounds (2026-12-16).** Pose-
+landmark refinement uses Huber IRLS per-observation weights, prunes singular
+landmarks before refinement, reports median/p90 residual and bounded outlier
+removal with an explicit maximum outlier fraction; retained inlier RMS below
+the support prior is still refused when too many observations must be
+rejected or observability falls short.
+
 **Dense pixel-track priors and support floor (2026-12-16).** Tracker priors
 lower NCC acceptance to 0.5 with denser per-view features, reaching full
 pose observability on a pruned real Q2 subset; the graph still refuses claims

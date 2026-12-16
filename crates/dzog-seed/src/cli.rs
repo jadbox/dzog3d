@@ -435,11 +435,35 @@ fn factor_graph(bundle: &str, rest: &[String]) -> Result<(), String> {
                 pixel_tracks = true;
                 index += 1;
             }
+            "--factor-huber" => {
+                let value = rest.get(index + 1).ok_or("--factor-huber needs a value")?;
+                options.huber_delta_px = parse(value, "--factor-huber")?;
+                index += 2;
+            }
+            "--factor-outlier" => {
+                let value = rest.get(index + 1).ok_or("--factor-outlier needs a value")?;
+                options.outlier_threshold_px = parse(value, "--factor-outlier")?;
+                index += 2;
+            }
+            "--factor-focal-scale" => {
+                let value = rest
+                    .get(index + 1)
+                    .ok_or("--factor-focal-scale needs a value")?;
+                options.focal_scale = parse(value, "--factor-focal-scale")?;
+                index += 2;
+            }
             "--prune-view-support" => {
                 let value = rest
                     .get(index + 1)
                     .ok_or("--prune-view-support needs a value")?;
                 prune_views = Some(parse(value, "--prune-view-support")?);
+                index += 2;
+            }
+            "--pixel-patch-radius" => {
+                let value = rest
+                    .get(index + 1)
+                    .ok_or("--pixel-patch-radius needs a value")?;
+                tracks.patch_radius = parse(value, "--pixel-patch-radius")?;
                 index += 2;
             }
             "--pixel-min-ncc" => {
@@ -598,11 +622,13 @@ fn factor_graph(bundle: &str, rest: &[String]) -> Result<(), String> {
             summary.pinned_view
         );
         println!(
-            "cost {:.3e} -> {:.3e}; rms {:.3} -> {:.3} px; pose rank {}/{}; condition {:.3}; converged {}",
+            "cost {:.3e} -> {:.3e}; rms {:.3} -> {:.3} px (median {:.3}, p90 {:.3}); pose rank {}/{}; condition {:.3}; converged {}",
             summary.initial_cost,
             summary.final_cost,
             summary.initial_rms_px,
             summary.final_rms_px,
+            summary.median_axis_residual_px,
+            summary.p90_axis_residual_px,
             summary.pose_rank,
             summary.pose_variables,
             summary.pose_condition_number,

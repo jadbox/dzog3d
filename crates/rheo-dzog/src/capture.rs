@@ -1525,6 +1525,13 @@ pub const FACTOR_GRAPH_RMS_FLOOR_PX: f32 = 1.0e-4;
 /// Named prior: maximum final RMS (pixels) for which the graph still claims
 /// support; larger residuals are reported as partial refinement/refusal.
 pub const FACTOR_GRAPH_MAX_SUPPORTED_RMS_PX: f32 = 1.0;
+/// Named prior: Huber robust kernel knee (pixels) for per-observation IRLS.
+pub const FACTOR_GRAPH_HUBER_DELTA_PX: f32 = 1.5;
+/// Named prior: post-fit track outlier gate (pixels); 0 disables pruning.
+pub const FACTOR_GRAPH_OUTLIER_PX: f32 = 3.0;
+/// Named prior: maximum fraction of observations that may be rejected as
+/// track outliers before the graph refuses to claim support.
+pub const FACTOR_GRAPH_MAX_OUTLIER_FRACTION: f32 = 0.35;
 
 /// Options for the joint pose-landmark factor graph refinement.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -1533,6 +1540,16 @@ pub struct FactorGraphOptions {
     pub sigma_px: f32,
     pub max_iterations: usize,
     pub lambda_init: f64,
+    /// Shared focal-length scale applied to every view's pinhole intrinsics
+    /// (1.0 keeps the capture intrinsics; other values are calibration probes).
+    pub focal_scale: f32,
+    /// Huber kernel knee in pixels for per-observation IRLS weights (0 =
+    /// uniform weights).
+    pub huber_delta_px: f32,
+    /// Post-fit observation outlier gate in pixels (0 disables pruning).
+    pub outlier_threshold_px: f32,
+    /// Maximum allowed outlier observation fraction for support.
+    pub max_outlier_fraction: f32,
 }
 
 impl Default for FactorGraphOptions {
@@ -1541,6 +1558,10 @@ impl Default for FactorGraphOptions {
             sigma_px: FACTOR_GRAPH_SIGMA_PX,
             max_iterations: FACTOR_GRAPH_MAX_ITERATIONS,
             lambda_init: FACTOR_GRAPH_LAMBDA_INIT,
+            focal_scale: 1.0,
+            huber_delta_px: FACTOR_GRAPH_HUBER_DELTA_PX,
+            outlier_threshold_px: FACTOR_GRAPH_OUTLIER_PX,
+            max_outlier_fraction: FACTOR_GRAPH_MAX_OUTLIER_FRACTION,
         }
     }
 }
@@ -1567,6 +1588,11 @@ pub struct FactorGraphSummary {
     /// and removing the monocular scale gauge (1): `6*(views-1) - 1`.
     pub expected_pose_rank: usize,
     pub pose_condition_number: f32,
+    pub median_axis_residual_px: f32,
+    pub p90_axis_residual_px: f32,
+    pub pruned_landmarks: usize,
+    pub outlier_observations: usize,
+    pub outlier_fraction: f32,
     pub multiview_landmarks: usize,
     pub depth_observable_landmarks: usize,
     pub observability_ok: bool,
@@ -1610,6 +1636,7 @@ fn fg_factor(
     point: [f64; 3],
     uv: [f64; 2],
     sigma: f64,
+    focal_scale: f64,
 ) -> Option<([f64; 2], [[f64; 6]; 2], [[f64; 3]; 2])> {
     let center = [
         view.center[0] as f64,
@@ -1638,7 +1665,7 @@ fn fg_factor(
     }
     let a = fg_dot(delta, right);
     let b = fg_dot(delta, up);
-    let fx = 0.5 * view.height as f64 / (0.5 * view.fov_y as f64).tan();
+    let fx = focal_scale * 0.5 * view.height as f64 / (0.5 * view.fov_y as f64).tan();
     let fy = fx;
     let px = 0.5 * view.width as f64 + fx * a / z;
     let py = 0.5 * view.height as f64 - fy * b / z;
@@ -1679,7 +1706,12 @@ struct FgBlocks {
     observations: usize,
 }
 
-fn fg_blocks(evidence: &CaptureEvidence, sigma: f64) -> Result<FgBlocks, String> {
+fn fg_blocks(
+    evidence: &CaptureEvidence,
+    sigma: f64,
+    focal_scale: f64,
+    weights: Option<&[f64]>,
+) -> Result<FgBlocks, String> {
     let views = evidence.views.len();
     let points = evidence.points.len();
     let pose_blocks = views.saturating_sub(1);
@@ -1694,6 +1726,7 @@ fn fg_blocks(evidence: &CaptureEvidence, sigma: f64) -> Result<FgBlocks, String>
         cost: 0.0,
         observations: 0,
     };
+    let mut obs_index = 0usize;
     for (point_index, point) in evidence.points.iter().enumerate() {
         let xyz = [
             point.xyz[0] as f64,
@@ -1701,20 +1734,42 @@ fn fg_blocks(evidence: &CaptureEvidence, sigma: f64) -> Result<FgBlocks, String>
             point.xyz[2] as f64,
         ];
         for obs in &point.observations {
+            let weight = weights
+                .and_then(|w| w.get(obs_index).copied())
+                .unwrap_or(1.0)
+                .max(0.0);
+            obs_index += 1;
             let Some(view) = evidence.views.get(obs.view) else {
                 return Err(format!(
                     "factor graph: point {point_index} references missing view {}",
                     obs.view
                 ));
             };
-            let Some((r, jp, jl)) =
-                fg_factor(view, xyz, [obs.uv[0] as f64, obs.uv[1] as f64], sigma)
-            else {
+            let Some((mut r, mut jp, mut jl)) = fg_factor(
+                view,
+                xyz,
+                [obs.uv[0] as f64, obs.uv[1] as f64],
+                sigma,
+                focal_scale,
+            ) else {
                 return Err(format!(
                     "factor graph: point {point_index} is not projectable in view {}",
                     obs.view
                 ));
             };
+            if weight != 1.0 {
+                let scale = weight.sqrt();
+                r[0] *= scale;
+                r[1] *= scale;
+                for row in 0..2 {
+                    for col in 0..6 {
+                        jp[row][col] *= scale;
+                    }
+                    for col in 0..3 {
+                        jl[row][col] *= scale;
+                    }
+                }
+            }
             blocks.cost += r[0] * r[0] + r[1] * r[1];
             blocks.observations += 1;
             for a in 0..3 {
@@ -2112,11 +2167,274 @@ fn fg_pose_observability(blocks: &FgBlocks, evidence: &CaptureEvidence) -> (usiz
     (rank, condition)
 }
 
+fn fg_observation_residuals(
+    evidence: &CaptureEvidence,
+    sigma: f64,
+    focal_scale: f64,
+) -> Vec<f32> {
+    let mut out = Vec::new();
+    for point in &evidence.points {
+        let xyz = [
+            point.xyz[0] as f64,
+            point.xyz[1] as f64,
+            point.xyz[2] as f64,
+        ];
+        for obs in &point.observations {
+            let Some(view) = evidence.views.get(obs.view) else {
+                out.push(f32::INFINITY);
+                continue;
+            };
+            if let Some((r, _, _)) = fg_factor(
+                view,
+                xyz,
+                [obs.uv[0] as f64, obs.uv[1] as f64],
+                sigma,
+                focal_scale,
+            ) {
+                let ax = ((r[0] * r[0] + r[1] * r[1]) * 0.5).sqrt();
+                out.push((ax * sigma) as f32);
+            } else {
+                out.push(f32::INFINITY);
+            }
+        }
+    }
+    out
+}
+
+fn fg_residual_stats(
+    evidence: &CaptureEvidence,
+    sigma: f64,
+    focal_scale: f64,
+) -> (f32, f32) {
+    let mut residuals = fg_observation_residuals(evidence, sigma, focal_scale);
+    if residuals.is_empty() {
+        return (0.0, 0.0);
+    }
+    residuals.sort_by(f32::total_cmp);
+    let median = residuals[residuals.len() / 2];
+    let p90_index = ((residuals.len() as f32 * 0.90).ceil() as usize)
+        .saturating_sub(1)
+        .min(residuals.len() - 1);
+    (median, residuals[p90_index])
+}
+
+fn fg_observation_weights(
+    evidence: &CaptureEvidence,
+    sigma: f64,
+    focal_scale: f64,
+    huber_delta_px: f64,
+) -> Vec<f64> {
+    if huber_delta_px <= 0.0 {
+        return vec![1.0; evidence.points.iter().map(|p| p.observations.len()).sum()];
+    }
+    fg_observation_residuals(evidence, sigma, focal_scale)
+        .into_iter()
+        .map(|residual| {
+            if !residual.is_finite() {
+                0.0
+            } else if residual as f64 <= huber_delta_px {
+                1.0
+            } else {
+                (huber_delta_px / residual as f64).max(0.0)
+            }
+        })
+        .collect()
+}
+
+fn fg_distinct_views(point: &CapturePoint) -> usize {
+    let mut views: Vec<usize> = point.observations.iter().map(|obs| obs.view).collect();
+    views.sort_unstable();
+    views.dedup();
+    views.len()
+}
+
+fn fg_prune_singular_landmarks(
+    evidence: &CaptureEvidence,
+    sigma: f64,
+    focal_scale: f64,
+) -> Result<(CaptureEvidence, usize), String> {
+    let blocks = fg_blocks(evidence, sigma, focal_scale, None)?;
+    let mut kept = Vec::new();
+    let mut pruned = 0usize;
+    for (index, point) in evidence.points.iter().enumerate() {
+        if fg_distinct_views(point) < 2 {
+            pruned += 1;
+            continue;
+        }
+        let eigen = fg_eigen3_sym(blocks.h_ll[index]).0;
+        let largest = eigen[0].max(0.0);
+        if largest <= 0.0 || eigen[2] <= largest * FACTOR_GRAPH_EIGEN_REL_TOL {
+            pruned += 1;
+            continue;
+        }
+        kept.push(point.clone());
+    }
+    if kept.is_empty() || pruned == 0 {
+        return Ok((evidence.clone(), 0));
+    }
+    Ok((
+        CaptureEvidence {
+            views: evidence.views.clone(),
+            points: kept,
+        },
+        pruned,
+    ))
+}
+
+fn fg_filter_outliers(
+    evidence: &CaptureEvidence,
+    sigma: f64,
+    focal_scale: f64,
+    threshold_px: f64,
+) -> Result<(CaptureEvidence, usize, usize), String> {
+    let residues = fg_observation_residuals(evidence, sigma, focal_scale);
+    let mut cursor = 0usize;
+    let mut points = Vec::new();
+    let mut dropped_observations = 0usize;
+    let mut dropped_landmarks = 0usize;
+    for point in &evidence.points {
+        let mut observations = Vec::new();
+        for obs in &point.observations {
+            let residual = residues.get(cursor).copied().unwrap_or(f32::INFINITY);
+            cursor += 1;
+            if residual.is_finite() && residual as f64 <= threshold_px {
+                observations.push(*obs);
+            } else {
+                dropped_observations += 1;
+            }
+        }
+        let mut views: Vec<usize> = observations.iter().map(|o| o.view).collect();
+        views.sort_unstable();
+        views.dedup();
+        if views.len() < 2 {
+            if !observations.is_empty() {
+                dropped_observations += observations.len();
+            }
+            dropped_landmarks += 1;
+            continue;
+        }
+        points.push(CapturePoint {
+            xyz: point.xyz,
+            normal: point.normal,
+            observations,
+        });
+    }
+    if points.is_empty() || dropped_observations == 0 {
+        return Ok((evidence.clone(), 0, 0));
+    }
+    Ok((
+        CaptureEvidence {
+            views: evidence.views.clone(),
+            points,
+        },
+        dropped_observations,
+        dropped_landmarks,
+    ))
+}
+
+struct FgLmResult {
+    evidence: CaptureEvidence,
+    iterations: usize,
+    initial_cost: f64,
+    initial_observations: usize,
+    final_cost: f64,
+    converged: bool,
+}
+
+fn fg_lm_pass(
+    evidence: &CaptureEvidence,
+    options: &FactorGraphOptions,
+    sigma: f64,
+    focal_scale: f64,
+) -> Result<FgLmResult, String> {
+    let initial_blocks = fg_blocks(evidence, sigma, focal_scale, None)?;
+    let initial_observations = initial_blocks.observations;
+    let initial_cost = initial_blocks.cost;
+    let gauge_center = [
+        evidence.views[0].center[0] as f64,
+        evidence.views[0].center[1] as f64,
+        evidence.views[0].center[2] as f64,
+    ];
+    let gauge_radius = {
+        let mut sum_sq = 0.0f64;
+        for point in &evidence.points {
+            for axis in 0..3 {
+                let d = point.xyz[axis] as f64 - gauge_center[axis];
+                sum_sq += d * d;
+            }
+        }
+        (sum_sq / evidence.points.len().max(1) as f64).sqrt().max(1.0e-9)
+    };
+    let mut current = evidence.clone();
+    let mut lambda = options.lambda_init.max(1.0e-12);
+    let mut iterations = 0usize;
+    let mut converged = false;
+    for _ in 0..options.max_iterations {
+        let weights = fg_observation_weights(
+            &current,
+            sigma,
+            focal_scale,
+            options.huber_delta_px as f64,
+        );
+        let blocks = fg_blocks(&current, sigma, focal_scale, Some(&weights))?;
+        let Some(step) = fg_solve_step(&blocks, lambda) else {
+            lambda *= 10.0;
+            if lambda > FACTOR_GRAPH_LAMBDA_MAX {
+                break;
+            }
+            continue;
+        };
+        let candidate = fg_apply_step(&current, &step, gauge_center, gauge_radius);
+        let Ok(candidate_blocks) = fg_blocks(&candidate, sigma, focal_scale, Some(&weights))
+        else {
+            lambda *= 10.0;
+            if lambda > FACTOR_GRAPH_LAMBDA_MAX {
+                break;
+            }
+            continue;
+        };
+        if candidate_blocks.cost < blocks.cost {
+            let rel_drop =
+                (blocks.cost - candidate_blocks.cost) / blocks.cost.max(1.0e-12);
+            let step_norm = step
+                .delta_p
+                .iter()
+                .fold(0.0f64, |acc, v| acc.max(v.abs()))
+                .max(
+                    step.delta_l
+                        .iter()
+                        .flat_map(|v| v.iter())
+                        .fold(0.0f64, |acc, v| acc.max(v.abs())),
+                );
+            current = candidate;
+            iterations += 1;
+            lambda = (lambda * 0.3).max(1.0e-9);
+            if rel_drop < 1.0e-10 || step_norm < 1.0e-8 {
+                converged = true;
+                break;
+            }
+        } else {
+            lambda *= 10.0;
+            if lambda > FACTOR_GRAPH_LAMBDA_MAX {
+                break;
+            }
+        }
+    }
+    let final_blocks = fg_blocks(&current, sigma, focal_scale, None)?;
+    Ok(FgLmResult {
+        evidence: current,
+        iterations,
+        initial_cost,
+        initial_observations,
+        final_cost: final_blocks.cost,
+        converged,
+    })
+}
+
 /// Joint pose-landmark factor graph refinement with Schur-complement
-/// elimination of per-landmark blocks, Levenberg damping, pinned first-view
-/// gauge, and whitened reprojection factors. Returns refined evidence and a
-/// summary; refuses (with the original evidence unchanged) when no landmark
-/// is observed from at least two views.
+/// elimination, Levenberg damping, pinned first-view gauge, Huber IRLS
+/// observation weights, singular-landmark pruning, bounded outlier removal
+/// and whitened reprojection support checks.
 pub fn factor_graph_refine(
     evidence: &CaptureEvidence,
     options: &FactorGraphOptions,
@@ -2129,6 +2447,22 @@ pub fn factor_graph_refine(
     }
     if !options.lambda_init.is_finite() || options.lambda_init <= 0.0 {
         return Err("factor graph: lambda_init must be finite and positive".into());
+    }
+    if !options.focal_scale.is_finite() || options.focal_scale <= 0.0 {
+        return Err("factor graph: focal_scale must be finite and positive".into());
+    }
+    if !options.huber_delta_px.is_finite() || options.huber_delta_px < 0.0 {
+        return Err("factor graph: huber_delta_px must be finite and non-negative".into());
+    }
+    if !options.outlier_threshold_px.is_finite() || options.outlier_threshold_px < 0.0 {
+        return Err(
+            "factor graph: outlier_threshold_px must be finite and non-negative".into(),
+        );
+    }
+    if !options.max_outlier_fraction.is_finite()
+        || !(0.0..=1.0).contains(&options.max_outlier_fraction)
+    {
+        return Err("factor graph: max_outlier_fraction must be in [0,1]".into());
     }
     for (idx, view) in evidence.views.iter().enumerate() {
         view.validate()
@@ -2154,43 +2488,43 @@ pub fn factor_graph_refine(
         }
     }
     let sigma = options.sigma_px as f64;
-    let initial_blocks = fg_blocks(evidence, sigma)?;
-    let observations = initial_blocks.observations;
-    if observations == 0 {
+    let focal_scale = options.focal_scale as f64;
+    let original_blocks = fg_blocks(evidence, sigma, focal_scale, None)?;
+    let observations_original = original_blocks.observations;
+    if observations_original == 0 {
         return Err("factor graph: no observations".into());
     }
-    let rms_px = |cost: f64| -> f32 {
+    let rms_px = |cost: f64, observations: usize| -> f32 {
         ((cost.max(0.0) / (2.0 * observations.max(1) as f64)).sqrt() * sigma) as f32
     };
     let pose_vars = evidence.views.len().saturating_sub(1) * 6;
     let landmark_vars = evidence.points.len() * 3;
-    let multiview_points = evidence
+    let original_multiview = evidence
         .points
         .iter()
-        .filter(|point| {
-            let mut views: Vec<usize> =
-                point.observations.iter().map(|obs| obs.view).collect();
-            views.sort_unstable();
-            views.dedup();
-            views.len() >= 2
-        })
+        .filter(|point| fg_distinct_views(point) >= 2)
         .count();
-    if evidence.views.len() < 2 || multiview_points < FACTOR_GRAPH_MIN_MULTIVIEW_POINTS {
+    if evidence.views.len() < 2 || original_multiview < FACTOR_GRAPH_MIN_MULTIVIEW_POINTS {
         let summary = FactorGraphSummary {
             iterations: 0,
-            observations,
+            observations: observations_original,
             pose_variables: pose_vars,
             landmark_variables: landmark_vars,
             pinned_view: 0,
             gauge_dimensions: 7,
-            initial_cost: initial_blocks.cost,
-            final_cost: initial_blocks.cost,
-            initial_rms_px: rms_px(initial_blocks.cost),
-            final_rms_px: rms_px(initial_blocks.cost),
+            initial_cost: original_blocks.cost,
+            final_cost: original_blocks.cost,
+            initial_rms_px: rms_px(original_blocks.cost, observations_original),
+            final_rms_px: rms_px(original_blocks.cost, observations_original),
             pose_rank: 0,
             expected_pose_rank: pose_vars.saturating_sub(1),
             pose_condition_number: 0.0,
-            multiview_landmarks: multiview_points,
+            median_axis_residual_px: rms_px(original_blocks.cost, observations_original),
+            p90_axis_residual_px: rms_px(original_blocks.cost, observations_original),
+            pruned_landmarks: 0,
+            outlier_observations: 0,
+            outlier_fraction: 0.0,
+            multiview_landmarks: original_multiview,
             depth_observable_landmarks: 0,
             observability_ok: false,
             converged: false,
@@ -2201,86 +2535,69 @@ pub fn factor_graph_refine(
         };
         return Ok((evidence.clone(), summary));
     }
-    let initial_cost = initial_blocks.cost;
-    let gauge_center = [
-        evidence.views[0].center[0] as f64,
-        evidence.views[0].center[1] as f64,
-        evidence.views[0].center[2] as f64,
-    ];
-    let gauge_radius = {
-        let mut sum_sq = 0.0f64;
-        for point in &evidence.points {
-            for axis in 0..3 {
-                let d = point.xyz[axis] as f64 - gauge_center[axis];
-                sum_sq += d * d;
-            }
-        }
-        (sum_sq / evidence.points.len().max(1) as f64).sqrt().max(1.0e-9)
-    };
-    let mut current = evidence.clone();
-    let mut current_cost = initial_cost;
-    let mut lambda = options.lambda_init.max(1.0e-12);
+    let (mut working, pruned_landmarks) =
+        fg_prune_singular_landmarks(evidence, sigma, focal_scale)?;
+    let working_blocks = fg_blocks(&working, sigma, focal_scale, None)?;
+    let working_observations = working_blocks.observations;
+    if working_observations == 0 {
+        return Err("factor graph: no observations after singular landmark pruning".into());
+    }
     let mut iterations = 0usize;
     let mut converged = false;
-    for _ in 0..options.max_iterations {
-        let blocks = fg_blocks(&current, sigma)?;
-        let Some(step) = fg_solve_step(&blocks, lambda) else {
-            lambda *= 10.0;
-            if lambda > FACTOR_GRAPH_LAMBDA_MAX {
-                break;
-            }
-            continue;
-        };
-        let candidate = fg_apply_step(&current, &step, gauge_center, gauge_radius);
-        let Ok(candidate_blocks) = fg_blocks(&candidate, sigma) else {
-            lambda *= 10.0;
-            if lambda > FACTOR_GRAPH_LAMBDA_MAX {
-                break;
-            }
-            continue;
-        };
-        if candidate_blocks.cost < current_cost {
-            let rel_drop =
-                (current_cost - candidate_blocks.cost) / current_cost.max(1.0e-12);
-            let step_norm = step
-                .delta_p
-                .iter()
-                .fold(0.0f64, |acc, v| acc.max(v.abs()))
-                .max(
-                    step.delta_l
-                        .iter()
-                        .flat_map(|v| v.iter())
-                        .fold(0.0f64, |acc, v| acc.max(v.abs())),
-                );
-            current = candidate;
-            current_cost = candidate_blocks.cost;
-            iterations += 1;
-            lambda = (lambda * 0.3).max(1.0e-9);
-            if rel_drop < 1.0e-10 || step_norm < 1.0e-8 {
-                converged = true;
-                break;
-            }
-        } else {
-            lambda *= 10.0;
-            if lambda > FACTOR_GRAPH_LAMBDA_MAX {
-                break;
+    let mut initial_cost = working_blocks.cost;
+    let mut had_initial = false;
+    let mut final_result: Option<FgLmResult> = None;
+    for pass in 0..3 {
+        let result = fg_lm_pass(&working, options, sigma, focal_scale)?;
+        if !had_initial {
+            initial_cost = result.initial_cost;
+            had_initial = true;
+        }
+        iterations += result.iterations;
+        converged = result.converged;
+        if options.outlier_threshold_px > 0.0 && pass < 2 {
+            let (filtered, dropped_observations, _dropped_landmarks) = fg_filter_outliers(
+                &result.evidence,
+                sigma,
+                focal_scale,
+                options.outlier_threshold_px as f64,
+            )?;
+            if dropped_observations > 0 {
+                working = filtered;
+                final_result = Some(result);
+                continue;
             }
         }
+        final_result = Some(result);
+        break;
     }
-    let final_blocks = fg_blocks(&current, sigma)?;
-    let final_rms_px = rms_px(current_cost);
+    let result = final_result.ok_or("factor graph: no refinement pass completed")?;
+    let mut current = result.evidence;
+    let final_blocks = fg_blocks(&current, sigma, focal_scale, None)?;
+    let observations = final_blocks.observations;
+    let final_cost = final_blocks.cost;
+    let final_rms_px = rms_px(final_cost, observations);
+    let (median_axis_residual_px, p90_axis_residual_px) =
+        fg_residual_stats(&current, sigma, focal_scale);
     if final_rms_px <= FACTOR_GRAPH_RMS_FLOOR_PX {
         converged = true;
     }
+    let outlier_observations = working_observations.saturating_sub(observations);
+    let outlier_fraction = if working_observations == 0 {
+        0.0
+    } else {
+        outlier_observations as f32 / working_observations as f32
+    };
+    let multiview_points = current
+        .points
+        .iter()
+        .filter(|point| fg_distinct_views(point) >= 2)
+        .count();
     let (pose_rank, pose_condition_number) = fg_pose_observability(&final_blocks, &current);
     let expected_pose_rank = pose_vars.saturating_sub(1);
     let mut depth_observable_landmarks = 0usize;
     for (index, point) in current.points.iter().enumerate() {
-        let mut distinct_views: Vec<usize> =
-            point.observations.iter().map(|obs| obs.view).collect();
-        distinct_views.sort_unstable();
-        distinct_views.dedup();
-        if distinct_views.len() < 2 {
+        if fg_distinct_views(point) < 2 {
             continue;
         }
         let eigen = fg_eigen3_sym(final_blocks.h_ll[index]).0;
@@ -2297,6 +2614,11 @@ pub fn factor_graph_refine(
         refused = Some(format!(
             "observability refused: pose rank {pose_rank}/{pose_vars} (expected >={expected_pose_rank}), depth-observable landmarks {depth_observable_landmarks}/{multiview_points}; weak parallax or inconsistent associations"
         ));
+    } else if outlier_fraction > options.max_outlier_fraction {
+        refused = Some(format!(
+            "outlier fraction {outlier_fraction:.3} ({outlier_observations}/{working_observations}) exceeds prior {:.3}",
+            options.max_outlier_fraction
+        ));
     } else if final_rms_px > FACTOR_GRAPH_MAX_SUPPORTED_RMS_PX {
         refused = Some(format!(
             "final rms {final_rms_px:.3} px exceeds support prior {FACTOR_GRAPH_MAX_SUPPORTED_RMS_PX:.3} px"
@@ -2306,16 +2628,21 @@ pub fn factor_graph_refine(
         iterations,
         observations,
         pose_variables: pose_vars,
-        landmark_variables: landmark_vars,
+        landmark_variables: current.points.len() * 3,
         pinned_view: 0,
         gauge_dimensions: 7,
         initial_cost,
-        final_cost: current_cost,
-        initial_rms_px: rms_px(initial_cost),
+        final_cost,
+        initial_rms_px: rms_px(initial_cost, working_observations),
         final_rms_px,
         pose_rank,
         expected_pose_rank,
         pose_condition_number,
+        median_axis_residual_px,
+        p90_axis_residual_px,
+        pruned_landmarks,
+        outlier_observations,
+        outlier_fraction,
         multiview_landmarks: multiview_points,
         depth_observable_landmarks,
         observability_ok,
@@ -3831,6 +4158,58 @@ mod tests {
             &evidence,
             &LandmarkAssociationOptions {
                 reprojection_tol_px: -1.0,
+                ..Default::default()
+            }
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn factor_graph_prunes_singular_landmarks_and_track_outliers() {
+        let mut evidence = box_scene();
+        let uv = evidence.views[0].project_perspective([2.0, 1.0, 3.5]).unwrap();
+        evidence.points.push(CapturePoint {
+            xyz: [2.0, 1.0, 3.5],
+            normal: None,
+            observations: vec![CaptureObservation { view: 0, uv }],
+        });
+        let bad = evidence.points[0]
+            .observations
+            .iter_mut()
+            .find(|obs| obs.view == 1)
+            .unwrap();
+        bad.uv[0] += 60.0;
+        let options = FactorGraphOptions {
+            outlier_threshold_px: 2.0,
+            max_outlier_fraction: 0.3,
+            ..Default::default()
+        };
+        let (refined, summary) = factor_graph_refine(&evidence, &options).unwrap();
+        assert!(summary.pruned_landmarks >= 1, "single-view landmark dropped");
+        assert!(refined.points.len() < evidence.points.len());
+        assert!(summary.outlier_observations >= 1);
+        assert!(
+            summary.final_rms_px < 0.5,
+            "retained inlier rms {}",
+            summary.final_rms_px
+        );
+        assert!(
+            summary.refused.is_none(),
+            "refused after outlier removal: {:?}",
+            summary.refused
+        );
+        assert!(factor_graph_refine(
+            &evidence,
+            &FactorGraphOptions {
+                huber_delta_px: -1.0,
+                ..Default::default()
+            }
+        )
+        .is_err());
+        assert!(factor_graph_refine(
+            &evidence,
+            &FactorGraphOptions {
+                outlier_threshold_px: -1.0,
                 ..Default::default()
             }
         )

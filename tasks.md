@@ -397,7 +397,39 @@ measured gate, not prose.
   Remaining P1: true minimal 5-pt solver, non-planar intrinsics, subpixel/pixel
   residual model to bring real Q2 RMS under the 1 px support prior and drop
   the single singular landmark, held-out localize-only evaluation, incremental
-  smoothing, loop factors and rolling-shutter/radial-distortion opt-in.
+  **P1 robust weighting + singular-landmark pruning slice (2026-12-16):**
+  added Huber IRLS per-observation weights (`FACTOR_GRAPH_HUBER_DELTA_PX=1.5`),
+  singular-landmark pruning (drops single-view/rank-deficient
+  H_ll landmarks before refinement), bounded post-fit observation outlier
+  removal (`FACTOR_GRAPH_OUTLIER_PX=3.0`,
+  `FACTOR_GRAPH_MAX_OUTLIER_FRACTION=0.35`), residual median/p90 diagnostics,
+  `pruned_landmarks`/`outlier_observations`/`outlier_fraction` summary fields,
+  and `--factor-huber`/`--factor-outlier`/`--factor-focal-scale` CLI options.
+  Measured:
+  - Wolf default tracks: 4232 obs -> 2025 retained, rms 46.900 -> 1.244 px
+    (median 0.815, p90 2.139), pose rank 88/90, depth 393/461 -> refused.
+  - Q2 default tracks: 6622 -> 2596 retained, rms 4.586 -> 1.486 px (median
+    1.173, p90 2.456), pose rank 158/210, depth 600/601 -> refused.
+  - Q2 `--prune-view-support 20 --factor-outlier 2`: retained rms **0.889 px**
+    (median 0.721) with pose rank 125/126 (expected >=125), but rejected
+    5027/6476 observations = **0.776 outlier fraction > 0.35 prior** -> refused
+    (did not cherry-pick); at outlier 3 retained rms 1.488 px with pose rank
+    117/126 -> refused.
+  - Focal-scale probe 0.96/0.98/1.00/1.02/1.04 left Q2 optimized rms
+    unchanged at 4.24 px (no lens-focal explanation for track residual).
+  Added test `factor_graph_prunes_singular_landmarks_and_track_outliers`
+  (single-view landmark removed, injected 60 px outlier dropped, retained rms
+  <0.5 px, negative option errors); all prior synthetic/refusal/prune tests
+  pass. Fresh `out/1250_wolf3d_p1_robust_tracks.mp4` and
+  `out/1251_q2_p1_robust_tracks.mp4` byte-identical to 1248/1249; Rheo Wolf
+  clean, Q2 clean with flat/lo-fi textures noted. Tests: `rheo-dzog` **428**,
+  `dzog-seed` 48, `dzog-play` 111, `rheo-dzog-render` 231, `rheo-bundle` 10,
+  lawful 33/33, holon 9/9, single-world 9/9, moment agreement PASS, capture
+  corpus PASS, D1 gate PASS. Remaining P1: real Q2 residual floor requires
+  either rejecting majority tracks (exceeds outlier prior) or better feature
+  observations/lens/rolling model; true minimal 5-pt solver, non-planar
+  intrinsics, held-out localize-only evaluation, incremental smoothing, loop
+  factors and distortion opt-in remain open.
   **Q2/Wolf3D default-path validation + seed lighting priority (2026-12-16):**
   production now applies seed-derived `LightingClosure` even when a bundle
   `.fit.json` exists; stale fit lighting values are opt-in only via
@@ -2181,6 +2213,15 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 - Rheo clip: Wolf clean (no glitches/flicker/corruption/popping/tearing/
   holes/occlusion/camera artifacts); Q2 clean, lamps visible/coherent
   architecture, noted flat lighting and low-resolution textures.
+
+### Fresh Rheo after P1 robust weighting/pruning (2026-12-16)
+
+- Recorded `out/1250_wolf3d_p1_robust_tracks.mp4` and
+  `out/1251_q2_p1_robust_tracks.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames); byte-identical to 1248/1249.
+- Rheo clip: Wolf clean (no glitches/flicker/corruption/popping/tearing/
+  holes/occlusion/camera artifacts); Q2 no defects, lamps visible/coherent
+  architecture, noted flat lighting/lo-fi low-resolution textures.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 
