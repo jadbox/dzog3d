@@ -15,6 +15,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 GEN = ROOT / "target/fast/dzog-gen"
 PLAY = ROOT / "target/fast/dzog-play"
+RHEO = ROOT / "target/fast/rheo"
 OUT = Path(os.environ.get("D1_BASELINE_DIR", "/mnt/storage/opencode/d1_baseline"))
 TMP = Path("/tmp/opencode/d1_baseline")
 WOLF_BUNDLE = Path("/mnt/storage/opencode/wolf_level.lvl")
@@ -127,6 +128,43 @@ def time_play_once(bundle: Path, poses: Path, name: str) -> dict:
     return {"name": name, "ok": proc.returncode == 0, "seconds_720p_1frame_ssaa1": round(elapsed, 2)}
 
 
+def audit_holdout(label: str, bundle: Path) -> dict:
+    """Extract the bundle's implicate seed and run the seed holdout audit."""
+    if not RHEO.exists():
+        return {"label": label, "status": "error", "error": "missing rheo binary"}
+    work = TMP / f"audit_{label}"
+    if work.exists():
+        import shutil
+        shutil.rmtree(work)
+    work.mkdir(parents=True, exist_ok=True)
+    proc = subprocess.run(
+        [str(RHEO), "bundle", "unpack", str(bundle), str(work)],
+        capture_output=True, text=True, timeout=120, cwd=ROOT,
+    )
+    seed = work / "sections" / "implicate.bin"
+    if proc.returncode != 0 or not seed.exists():
+        return {"label": label, "status": "no_implicate_section"}
+    aud = subprocess.run(
+        [str(GEN), "seed", "audit", str(bundle), str(seed)],
+        capture_output=True, text=True, timeout=180, cwd=ROOT,
+    )
+    if aud.returncode != 0:
+        return {"label": label, "status": "error", "error": (aud.stderr or aud.stdout)[:300]}
+    import re
+    text = aud.stdout
+    cov = re.search(r"coverage\s+([0-9.]+)\s+raw.*?envelope\s+([0-9.]+)", text)
+    sign = re.search(r"contact-sign agreement\s+([0-9.]+)", text)
+    rms = re.search(r"plane rms\s+([0-9.]+)", text)
+    return {
+        "label": label,
+        "status": "measured",
+        "coverage_raw": float(cov.group(1)) if cov else None,
+        "coverage_envelope": float(cov.group(2)) if cov else None,
+        "contact_sign_agreement": float(sign.group(1)) if sign else None,
+        "plane_rms_m": float(rms.group(1)) if rms else None,
+        "thresholds_passed": "PASS" in text,
+    }
+
 def main() -> int:
     if not GEN.exists() or not PLAY.exists():
         print("missing binaries; build dzog-gen and dzog-play first", file=sys.stderr)
@@ -192,6 +230,12 @@ def main() -> int:
             render_2d_ok = True
     unfold_2d["render_ok"] = render_2d_ok
     unfold_2d["still"] = str(two_d_still) if render_2d_ok else None
+    audits = [
+        audit_holdout("wolf3d", WOLF_BUNDLE),
+        audit_holdout("q2", Q2_BUNDLE),
+    ]
+    if two_d_bundle.exists():
+        audits.append(audit_holdout("raptor_2d", two_d_bundle))
     checks = []
     def check(label, ok, detail=""):
         checks.append({"label": label, "ok": bool(ok), "detail": detail})
@@ -219,6 +263,12 @@ def main() -> int:
     check("2D Raptor observed capture unfolds through --unfold-scene", unfold_2d["ok"],
           f"{unfold_2d['seconds']}s -> {unfold_2d['bundle']}")
     check("2D Raptor unfolded bundle renders a still", unfold_2d["render_ok"], str(unfold_2d.get("still")))
+    check("holdout audits measured for Wolf3D/Q2/2D",
+          all(a.get("status") == "measured" for a in audits[:2]),
+          "; ".join(
+              f"{a['label']}: env {a.get('coverage_envelope')} sign {a.get('contact_sign_agreement')} rms {a.get('plane_rms_m')}"
+              for a in audits
+          ))
     clip_map = {c["label"]: c for c in clips}
     for label in ("wolf3d_current", "q2_current"):
         c = clip_map[label]
@@ -240,6 +290,7 @@ def main() -> int:
         "clips": clips,
         "timings": timings,
         "two_d_holdout": unfold_2d,
+        "holdout_audits": audits,
         "checks": checks,
         "pass": all(c["ok"] for c in checks),
     }
@@ -263,6 +314,14 @@ def main() -> int:
         f"{t['name']}={t['seconds_720p_1frame_ssaa1']}s" for t in timings)]
     lines += ["", f"2D holdout unfold: ok={unfold_2d['ok']} render={unfold_2d['render_ok']} "
               f"{unfold_2d['seconds']}s `{unfold_2d['bundle']}`"]
+    lines += ["", "| holdout audit | status | coverage envelope | contact sign | plane rms m | thresholds |",
+              "|---|---|---:|---:|---:|---|"]
+    for a in audits:
+        lines.append(
+            f"| {a['label']} | {a['status']} | {a.get('coverage_envelope','')} | "
+            f"{a.get('contact_sign_agreement','')} | {a.get('plane_rms_m','')} | "
+            f"{'PASS' if a.get('thresholds_passed') else 'open/FAIL'} |"
+        )
     lines += ["", "## Checks", ""]
     for c in checks:
         lines.append(f"- [{'ok' if c['ok'] else 'FAIL'}] {c['label']}" + (f" — {c['detail']}" if c['detail'] else ""))

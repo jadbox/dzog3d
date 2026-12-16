@@ -1248,6 +1248,11 @@ explicit.
   projection hypotheses, wired into CaptureModel/CLI. Wolf Perspective CI
   [0,0] px. Fresh 1232 clip clean.
 
+### D1 held-out audit comparison (2026-12-16)
+
+- D1 report now measures seed holdout audits for Wolf/Q2/2D; Wolf 0.877/0.763/
+  0.122, Q2 0.860/0.808/0.081, 2D 0/0/0; gaps explicit.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

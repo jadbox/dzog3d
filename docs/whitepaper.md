@@ -2396,6 +2396,11 @@ single-view 2D planar captures enfold instead of refusing no-base-atom; the
 same `--unfold-scene` path unfolds the Raptor observed capture to a labelled
 inferred world.
 
+**D1 held-out audit measurements (2026-12-16).** The D1 report records
+seed holdout audits for Wolf3D, Q2 and the 2D rebuild (envelope coverage,
+contact-sign agreement, plane RMS); current values are below the strict
+thresholds and are tracked as explicit baseline gaps.
+
 **D1 baseline/validation report (2026-12-16).** `scripts/d1_baseline_gate.py`
 records one-path capture metrics, current-vs-archived clip luma, planar 2D
 controls and single-frame timings for Wolf3D, Q2 and a 2D observed capture

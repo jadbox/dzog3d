@@ -1869,6 +1869,12 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 - Rheo clip: no glitches, flicker, corruption, popping, tearing, holes,
   occlusion errors or camera artifacts; minor static panel-edge aliasing.
 
+### D1 held-out audit comparison (2026-12-16)
+
+- D1 gate 14/14 PASS including measured holdout audits: Wolf envelope
+  0.8774/sign 0.7631/rms 0.1218; Q2 0.8601/0.8077/0.0806; 2D Raptor 0/0/0.
+  Thresholds not yet met; recorded as explicit baseline gaps.
+
 ## 5. Workstream D — Integration, validation, communication (P5)
 
 - [ ] **D1 — Rebuild Q2, Wolf3D, and a 2D holdout** on the new seed/closure
@@ -1908,6 +1914,16 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   artifacts are source content overlap/clipping). Remaining D1: baseline/
   held-out prediction comparison across the full source corpus and final 2D
   content layout.
+  **Held-out audit comparison slice (2026-12-16):** `d1_baseline_gate.py` now
+  unpacks each bundle's `implicate` seed and runs `dzog-gen seed audit` for
+  Wolf3D, Q2 and the rebuilt 2D holdout, recording coverage/envelope,
+  contact-sign agreement and plane RMS in the report (D1 gate now **14/14
+  PASS** for tool execution/measurement). Measured holdout gaps: Wolf3D
+  envelope coverage 0.8774 (<0.99), contact sign 0.7631 (<0.95), plane rms
+  0.1218 m; Q2 envelope 0.8601, sign 0.8077, plane rms 0.0806 m; 2D Raptor
+  audit 0.0/0.0/0.0 (no agreeing observed views after single-view rebuild).
+  These are now explicit D1 baseline gaps rather than hidden; improving
+  held-out geometric coverage/agreement remains open.
 - [x] **D2 — Whitepaper sync (synced 2026-12-16; keep updating):** updated
   §3.1.4/§3.3.1/§3.6/§7 with landed laws (observed-contact authority and
   coherence, seed lighting/material closures, stable material pages, capture
