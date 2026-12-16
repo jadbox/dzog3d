@@ -825,6 +825,17 @@ explicit.
 - Fresh Rheo 1182 default demo: crown present; flags door/ceiling aliasing and
   flat blue lighting; 4.0 s clip clean forward motion.
 
+### Floor AO removal + lighting contrast (2026-12-15)
+
+- Follow-up user feedback: 1182 still read as shadows under doorways. Removed
+  horizontal floor contact AO entirely in `q2_contact_ao` (periodic floor masks
+  cannot distinguish open doorway thresholds from walls), strengthened
+  wall/ceiling seam AO, lowered default ambient `[0.04,0.05,0.035]`, raised
+  lamp gain `0.75`, muted chroma ratio `[0.55,1.38]`/mix 0.40, warmed lamps.
+- Fresh 1183 direct still: Rheo reports natural wall/ceiling AO, clean floor
+  with no doorway bands, high lighting contrast, crown visible; video-extracted
+  still review was inconsistent; 4.0 s clip clean motion/geometry.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

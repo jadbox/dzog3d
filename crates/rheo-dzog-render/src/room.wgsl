@@ -3377,8 +3377,8 @@ fn role_luma_base(seed_rgb: vec3<f32>, level: f32) -> vec3<f32> {
     // Architectural reflectance is a muted tint of the seed material: clamp
     // extreme chromatic ratios before scaling to the requested luminance so
     // saturated seed accents stay accents instead of neon wall paint.
-    let ratio = clamp(seed_rgb / max(seed_luma, 0.04), vec3<f32>(0.45), vec3<f32>(1.55));
-    let tint = mix(vec3<f32>(1.0), ratio, 0.55);
+    let ratio = clamp(seed_rgb / max(seed_luma, 0.04), vec3<f32>(0.55), vec3<f32>(1.38));
+    let tint = mix(vec3<f32>(1.0), ratio, 0.40);
     return clamp(tint * level, vec3<f32>(0.015), vec3<f32>(0.90));
 }
 
@@ -3387,6 +3387,12 @@ fn role_luma_base(seed_rgb: vec3<f32>, level: f32) -> vec3<f32> {
 /// metric frame (floor/ceiling height, corridor half-width, bay pitch).
 fn q2_contact_ao(p: vec3<f32>, n: vec3<f32>, role: u32) -> f32 {
     if (holon_params.arch.x == 0u || role == 8u) {
+        return 1.0;
+    }
+    // Floor tiles stay clean: periodic floor contact masks cannot distinguish
+    // an open doorway from a solid wall segment and produced dark bands under
+    // doorways. Wall/ceiling seams carry the contact shading instead.
+    if (n.y > 0.65) {
         return 1.0;
     }
     let ax = bitcast<f32>(holon_params.arch.y);
@@ -3425,17 +3431,17 @@ fn q2_contact_ao(p: vec3<f32>, n: vec3<f32>, role: u32) -> f32 {
         occ = 0.95 * near_u;
     } else if (n.y < -0.65) {
         // Ceiling: side-wall contact plus soft header/portal falloff.
-        occ = 0.95 * near_u + 0.35 * near_v + 0.12 * near_u * near_v;
+        occ = 0.90 * near_u + 0.45 * near_v + 0.14 * near_u * near_v;
     } else {
         let along_v = abs(dot(n.xz, vec2<f32>(ax, az)));
         if (along_v > 0.7) {
             // V-wall (portal/facade): floor, ceiling, and side-wall corners.
-            occ = max(0.70 * near_floor, max(0.50 * near_ceil, 0.60 * near_u));
-            occ += 0.25 * near_u * near_floor;
+            occ = max(0.84 * near_floor, max(0.64 * near_ceil, 0.68 * near_u));
+            occ += 0.28 * near_u * near_floor;
         } else {
             // U-wall (side wall): floor, ceiling, and bay-boundary corners.
-            occ = max(0.70 * near_floor, max(0.50 * near_ceil, 0.55 * near_v));
-            occ += 0.25 * near_v * near_floor;
+            occ = max(0.84 * near_floor, max(0.64 * near_ceil, 0.62 * near_v));
+            occ += 0.28 * near_v * near_floor;
         }
     }
     // Crisp contact crease at the exact floor/wall/ceiling seam, independent
@@ -3452,11 +3458,11 @@ fn q2_contact_ao(p: vec3<f32>, n: vec3<f32>, role: u32) -> f32 {
     occ = clamp(max(occ, contact), 0.0, 1.0);
     // Floor seams keep deep contact; wall/ceiling corners stay legible rather
     // than collapsing to pure black voids.
-    var min_ao = 0.32;
+    var min_ao = 0.22;
     if (abs(n.y) > 0.65) {
         min_ao = 0.18;
     } else if (n.y < -0.65) {
-        min_ao = 0.44;
+        min_ao = 0.38;
     }
     return clamp(1.0 - occ, min_ao, 1.0);
 }

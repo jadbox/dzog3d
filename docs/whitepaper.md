@@ -2286,6 +2286,16 @@ provenance into the carrier sentinel. All production grammar primitives
 validate as `Inferred` + `TemplateGrammar`; HolonRegion producer/generation
 remains open.
 
+**Floor contact AO removal (2026-12-15).** Horizontal floor contact AO is
+removed in `q2_contact_ao`: periodic floor masks cannot distinguish open
+doorway thresholds from solid walls and produce artificial bands. Wall and
+ceiling seams retain strengthened contact AO; architectural default ambient
+is lowered to `[0.04, 0.05, 0.035]` with luminaire gain `0.75`, restrained
+seed-chroma ratio `[0.55, 1.38]`/tint mix 0.40, and warm-white lamp cores.
+Demo `out/1183_wolf3d_floor_ao_clean.mp4` (4 s SSAA4) is clean motion; direct
+still review reports natural AO/clean floor and crown visible, while aliasing
+on thin ceiling strips/door edges and lighting calibration remain open.
+
 **Observed-projection A/B production path (2026-12-15).**
 `UnfoldOptions.observed_projection` selects the gated observed-contact
 projection in `architecture_plan`; the parity gate rejects inconsistent

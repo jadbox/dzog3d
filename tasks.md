@@ -615,7 +615,22 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   96 frames); 4.0 s clip clean motion/geometry (no popping/flicker/tearing/
   holes/occlusion/camera artifacts; advisory notes only abrupt blue→brown
   texture transition and edge aliasing).
-  Remaining D0: geometric/texture AA and localized shadow/light falloff.
+  **Floor-AO removal (2026-12-15, follow-up feedback):** horizontal floor
+  contact AO is now disabled entirely in `q2_contact_ao` (returns `1.0` for
+  `n.y > 0.65`) because periodic floor contact masks cannot distinguish open
+  doorway thresholds from solid wall segments; wall/ceiling seam contact AO
+  is strengthened instead (V/U-wall near-floor 0.84/near-ceil 0.64, ceiling
+  side contact 0.90, min AO walls 0.22/ceiling 0.38). `ArchFit::default`
+  ambient lowered to `[0.04, 0.05, 0.035]` and lamp gain raised to `0.75` for
+  stronger localized contrast; chroma ratio clamp `[0.55, 1.38]` with tint mix
+  0.40; lamp core warm-white tint 0.12/radiance 0.88.
+  Recorded `out/1183_wolf3d_floor_ao_clean.mp4` (4.0 s, 1280x720, 24 fps,
+  SSAA4, 96 frames). Fresh Rheo direct still: AO natural/no dark doorway
+  floor bands, high lighting contrast, crown visible; video-extracted still
+  review is noisy/inconsistent (flags flat lighting/no crown). 4.0 s clip
+  clean forward motion — no popping/flicker/tearing/holes/occlusion/camera
+  artifacts. Remaining D0: aliasing on thin ceiling strips/door edges and
+  stable lighting calibration.
 
 ### Fresh Rheo after carrier provenance (2026-12-15)
 
