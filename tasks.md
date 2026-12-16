@@ -495,6 +495,34 @@ second shading world.
   authority, one clock, one provenance channel, one material law; analytic
   fallback moments never create a divergent physics/transport world.
 
+### Demo visual closure slice (2026-12-15, partial)
+
+Addresses the latest Rheo-flagged demo issues while foundation work continues:
+- `crates/rheo-dzog-render/src/room.rs`: architecture luminaires now declare
+  `shadows: true` so they enter the structural shadow stratum; debug under
+  `RHEO_DEBUG_LIGHTS` reports the selected shadow slots.
+- `crates/rheo-dzog/src/unfoldment.rs`: crown profile deepened to
+  `0.42 m × 0.28 m` with `0.12 m` dark reveal.
+- `crates/rheo-dzog-render/src/room.wgsl`: role-11 trim now a brighter warm-
+  neutral painted profile (`trim_tint` mixed toward `(0.96, 0.92, 0.84)`).
+- Recorded `out/1174_wolf3d_shadow_crown.mp4` and
+  `out/1175_wolf3d_shadow_crown_wide.mp4` (1280x720, 24 fps, 144 frames = 6 s,
+  SSAA4, pitch +0.10, FOV 62, AV1/AAC). 1175 path traverses wood/brick rooms so
+  the crown junction stays in frame.
+- **Fresh Rheo on 1175 still** (`1175_wolf3d_shadow_crown_still.png`):
+  coherent corridor, **crown molding present** at the blue-wall ceiling
+  junction; still flags **aliasing** on ceiling strips/door-frame edges and
+  **flat lighting/minimal shadow depth**; 3.8 s clip
+  (`1175_wolf3d_shadow_crown_4s.mp4`, verified forward motion by frame diff
+  41.87 mean) clean: no popping, flicker, tearing, holes, occlusion errors or
+  camera artifacts. Objective metric on this still: rough 1.028, hi_freq
+  0.0106, trim 0.0023 (band does not align with the blue-wall trim at this
+  pose); earlier wood/brick poses measure trim 0.0053/0.0076.
+- Remaining D0: stronger localized shadows/light falloff and texture/edge
+  antialiasing that satisfy both objective metrics and Rheo; directional lamp
+  cone experiment (`pitch/cone` isotropic vs hemisphere) was evaluated and
+  reverted because it reduced crown legibility in the sampled poses.
+
 ## 5. Workstream D — Integration, validation, communication (P5)
 
 - [ ] **D1 — Rebuild Q2, Wolf3D, and a 2D holdout** on the new seed/closure

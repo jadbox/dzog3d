@@ -2267,6 +2267,17 @@ the one-clock/one-provenance contract. The P1 refinement queue (non-tautological
 projection-model hypothesis selection, whitened-Jacobian observability,
 gauge-invariant loop residual and robust plane fitting) remains open.
 
+**Demo rendering slice (2026-12-15, provisional).** Exact-architecture
+emissive luminaires now declare themselves shadow casters (`shadows: true`)
+so ceiling fixtures enter the structural shadow stratum instead of filling the
+corridor as unshadowed ambient. The crown profile is deepened to 0.42 x 0.28 m
+with a 0.12 m dark reveal and role-11 trim is a brighter warm-neutral painted
+profile. Demo `out/1175_wolf3d_shadow_crown_wide.mp4` (6 s, 1280x720, 24 fps,
+SSAA4, pitch +0.10, FOV 62) shows the crown molding as present in a fresh Rheo
+review with clean motion; aliasing and flat lighting remain flagged and are
+tracked in `tasks.md` Demo visual closure. No new foundation law is claimed
+from this provisional rendering work.
+
 **Observer-attached layered substructures (2026-12-15).** `ObserverRecord`
 now carries `ObserverLayerFrame`s (per-cell class over world-static/viewport/
 held/dynamic-world/unknown, quantized max posterior, per-cell provenance and

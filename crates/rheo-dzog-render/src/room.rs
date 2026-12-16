@@ -12737,6 +12737,12 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
             [scene.room_max[0], scene.room_max[1], scene.room_max[2], 0.0],
         );
         self.shadow_lights = shadow_ids;
+        if std::env::var_os("RHEO_DEBUG_LIGHTS").is_some() {
+            eprintln!(
+                "  shadow selection {:?} (enabled {} structural {})",
+                shadow_selection, self.shadow_field_enabled, scene.options.structural_shadows
+            );
+        }
         for (slot, light) in shadow_selection.iter().enumerate() {
             self.shadow_positions[slot] = light
                 .map(|index| active_lights[index as usize].position)
@@ -13512,7 +13518,11 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                     direction: [0.0; 3],
                     outer_cos: -1.0,
                     inner_cos: -1.0,
-                    shadows: false,
+                    // Architecture luminaires are real emitters in the active
+                    // set: they must participate in the structural shadow
+                    // stratum so ceiling light is blocked by walls/doorways
+                    // and does not read as flat ambient fill.
+                    shadows: true,
                     caustics: false,
                     room: 0,
                 })

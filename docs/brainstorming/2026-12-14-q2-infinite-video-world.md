@@ -736,6 +736,19 @@ explicit.
   refusal none; JSON repeat byte-identical. Still mask-level observer/actor
   separation; C2b splits HUD/viewmodel/dynamic substructures.
 
+### Demo visual closure slice (2026-12-15, partial)
+
+- Rendering/demo work in parallel with foundation: architecture luminaires now
+  participate in the structural shadow stratum (`shadows: true`); crown profile
+  deepened to 0.42 x 0.28 m with 0.12 m reveal; role-11 trim brightened to a
+  warm-neutral painted profile.
+- Recorded `out/1175_wolf3d_shadow_crown_wide.mp4` (6 s, 1280x720, 24 fps,
+  SSAA4, pitch +0.10, FOV 62) on a wood/brick path. Fresh Rheo still: crown
+  molding present, coherent corridor, but still flags aliasing and flat
+  lighting; 3.8 s motion clip clean. Directional luminaire cone experiment was
+  reverted because it hurt crown legibility. Remaining demo issues tracked
+  under Demo visual closure in tasks.md.
+
 ### Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

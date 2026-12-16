@@ -3608,11 +3608,13 @@ fn q2_role_reflectance(
         // contrast against light masonry walls.
         radiance = role_luma_base(seed_rgb, 0.07);
     } else if (role == 11u) {
-        // Crown molding / trim band: neutral-to-accent trim reflectance
-        // bright enough to read as a distinct molding profile at the ceiling.
-        let base = role_luma_base(seed_rgb, 0.95);
+        // Crown molding / trim band: bright warm-neutral painted profile that
+        // separates clearly from both masonry walls and the dark ceiling.
+        let base = role_luma_base(seed_rgb, 1.0);
+        let trim_tint = mix(base, vec3<f32>(0.96, 0.92, 0.84), 0.38);
         let groove = smoothstep(0.02, 0.06, abs(fract(p_hit.y * 14.0) - 0.5));
-        var c = base * (0.76 + 0.24 * groove) * (0.94 + 0.10 * (mottle - 0.5));
+        let bevel = 0.70 + 0.30 * groove;
+        var c = clamp(trim_tint * bevel * (0.94 + 0.10 * (mottle - 0.5)) * 1.16, vec3<f32>(0.0), vec3<f32>(1.25));
         radiance = c;
     } else if (role == 10u) {
         // Observed room wall material. The wall micro-form comes from the
