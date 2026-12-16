@@ -1265,6 +1265,13 @@ explicit.
   visible warm ceiling/side lamps, mean luma 68.4. Fresh 1234 clip/still
   accepted by Rheo as satisfactory lighting/lamps/coherence/clean.
 
+### P1 planar-homography focal calibration (2026-12-16)
+
+- Added shared pinhole focal estimation from planar homographies (Zhang
+  constraints, least squares across views, planarity-gated). Planar control
+  recovers focal within 8%; rank-3 Wolf/Q2 leave estimated_focal_px None.
+  Fresh 1235 clip clean; default rendering unchanged.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

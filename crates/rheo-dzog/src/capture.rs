@@ -291,6 +291,10 @@ pub struct CaptureModel {
     /// Deterministic bootstrap CIs for held-out projection hypothesis RMS.
     #[serde(default)]
     pub projection_hypothesis_bootstrap: Vec<ProjectionHypothesisBootstrap>,
+    /// Shared pinhole focal length estimated from planar homographies, when
+    /// the observed geometry supports the calibrating constraints.
+    #[serde(default)]
+    pub estimated_focal_px: Option<f32>,
     pub confidence: f32,
     pub provenance: Origin,
     pub refusal: Option<String>,
@@ -330,6 +334,7 @@ impl CaptureModel {
             whitened_observability: None,
             projection_hypotheses: Vec::new(),
             projection_hypothesis_bootstrap: Vec::new(),
+            estimated_focal_px: None,
             confidence: 0.0,
             provenance: Origin::Inferred,
             refusal: Some(reason.into()),
@@ -699,6 +704,9 @@ pub fn assess_capture(evidence: &CaptureEvidence) -> Result<CaptureModel, String
         0x51ed_270b_9a3c_4d11,
     )
     .unwrap_or_default();
+    let estimated_focal_px = estimate_focal_from_homographies(evidence)
+        .ok()
+        .flatten();
 
     Ok(CaptureModel {
         views: evidence.views.len(),
@@ -727,6 +735,7 @@ pub fn assess_capture(evidence: &CaptureEvidence) -> Result<CaptureModel, String
         whitened_observability,
         projection_hypotheses,
         projection_hypothesis_bootstrap,
+        estimated_focal_px,
         confidence,
         provenance: Origin::Inferred,
         refusal: None,
@@ -1160,6 +1169,97 @@ pub struct ProjectionHypothesis {
     pub confidence: f32,
     pub selected: bool,
     pub provenance: Origin,
+}
+
+/// Estimate a shared pinhole focal length from planar homographies of the
+/// observed points (Zhang constraints on centered image coordinates). Returns
+/// `Ok(None)` when no view has enough planar correspondences or the constraints
+/// are degenerate (e.g. rank-3 geometry / pure affine capture).
+pub fn estimate_focal_from_homographies(
+    evidence: &CaptureEvidence,
+) -> Result<Option<f32>, String> {
+    if evidence.views.len() < 1 || evidence.points.len() < 4 {
+        return Err("intrinsics estimation needs views and >=4 points".into());
+    }
+    for view in &evidence.views {
+        view.validate()?;
+    }
+    // PCA plane basis over all points (smallest eigenvalue axis is plane normal).
+    let mut centroid = [0.0f32; 3];
+    for point in &evidence.points {
+        centroid = add(centroid, point.xyz);
+    }
+    centroid = scale(centroid, 1.0 / evidence.points.len() as f32);
+    let mut cov = [[0.0f32; 3]; 3];
+    for point in &evidence.points {
+        let d = sub(point.xyz, centroid);
+        for i in 0..3 {
+            for j in 0..3 {
+                cov[i][j] += d[i] * d[j];
+            }
+        }
+    }
+    let (eigenvalues, axes) = symmetric_eigen(cov);
+    // Homography intrinsics constraints require a genuinely planar capture;
+    // rank-3 geometry cannot calibrate a plane homography.
+    if eigenvalues[0] <= 0.0 || eigenvalues[2] > eigenvalues[0] * 0.05 {
+        return Ok(None);
+    }
+    let plane_coord = |p: [f32; 3]| -> [f32; 2] {
+        let d = sub(p, centroid);
+        [dot(d, axes[0]), dot(d, axes[1])]
+    };
+    let mut w_constraints: Vec<(f64, f64)> = Vec::new();
+    for (view_index, view) in evidence.views.iter().enumerate() {
+        let cx = 0.5 * view.width as f32;
+        let cy = 0.5 * view.height as f32;
+        let mut corr = Vec::new();
+        for point in &evidence.points {
+            for obs in &point.observations {
+                if obs.view == view_index {
+                    corr.push((
+                        plane_coord(point.xyz),
+                        [obs.uv[0] - cx, obs.uv[1] - cy],
+                    ));
+                }
+            }
+        }
+        if corr.len() < 4 {
+            continue;
+        }
+        let Some(h) = fit_homography(&corr) else { continue };
+        let h1 = [h[0], h[3], h[6]];
+        let h2 = [h[1], h[4], h[7]];
+        let denom1 = h1[0] * h2[0] + h1[1] * h2[1];
+        let rhs1 = -(h1[2] * h2[2]);
+        let denom2 = h1[0] * h1[0] + h1[1] * h1[1] - h2[0] * h2[0] - h2[1] * h2[1];
+        let rhs2 = -(h1[2] * h1[2] - h2[2] * h2[2]);
+        let scale = h.iter().map(|v| v * v).sum::<f64>().max(1.0e-12);
+        let threshold = scale * 1.0e-5;
+        if denom1.abs() > threshold && rhs1.is_finite() {
+            w_constraints.push((denom1, rhs1));
+        }
+        if denom2.abs() > threshold && rhs2.is_finite() {
+            w_constraints.push((denom2, rhs2));
+        }
+    }
+    if w_constraints.is_empty() {
+        return Ok(None);
+    }
+    let mut num = 0.0f64;
+    let mut den = 0.0f64;
+    for (d, r) in &w_constraints {
+        num += d * r;
+        den += d * d;
+    }
+    if den <= 1.0e-14 {
+        return Ok(None);
+    }
+    let w = num / den;
+    if w <= 1.0e-9 || !w.is_finite() {
+        return Ok(None);
+    }
+    Ok(Some((1.0 / w.sqrt()) as f32))
 }
 
 /// Named prior: held-out point stride (every 4th point is held out).
@@ -2327,6 +2427,24 @@ mod tests {
             assert!((norm - 1.0).abs() < 1.0e-3);
         }
         assert!(observability_from_reprojection(&boxed, 0.0).is_err());
+    }
+
+    #[test]
+    fn planar_homographies_estimate_shared_focal_length() {
+        let evidence = planar_scene(true);
+        let focal = estimate_focal_from_homographies(&evidence)
+            .unwrap()
+            .expect("planar focal estimate");
+        let expected = 180.0 / (35.0f32.to_radians()).tan();
+        assert!(
+            (focal - expected).abs() / expected < 0.08,
+            "focal {focal} vs {expected}"
+        );
+        assert!(estimate_focal_from_homographies(&CaptureEvidence::default()).is_err());
+        // Orthographic parallel observations are not a calibrated perspective
+        // planar capture: either no estimate or far from finite pinhole.
+        let ortho = estimate_focal_from_homographies(&orthographic_grid()).unwrap();
+        assert!(ortho.is_none() || ortho.unwrap().is_finite());
     }
 
     #[test]

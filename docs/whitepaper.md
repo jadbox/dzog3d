@@ -2447,6 +2447,11 @@ intrinsics map the epipolar fit into a calibrated essential relation scored
 by normalized Sampson error, adding a five-parameter-per-pair family to the
 ranked hypothesis bank and bootstrap.
 
+**Planar-homography focal calibration (2026-12-16).** When the observed point
+cloud is rank-2/planar, shared pinhole focal length is estimated from centered
+image-coordinate homography constraints pooled across views; rank-3 captures
+decline the constraint rather than reporting an unobservable focal.
+
 **Bootstrap uncertainty for projection hypotheses (2026-12-16).** Held-out
 RMS uncertainty is estimated by deterministic point-track bootstrap with
 replacement over the capture evidence, reporting per-hypothesis mean and

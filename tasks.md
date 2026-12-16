@@ -241,8 +241,24 @@ measured gate, not prose.
   previous identical clip clean), advisory noise noted. Tests: `rheo-dzog`
   419, `dzog-seed` 46, `dzog-play` 111, `rheo-dzog-render` 231, `rheo-bundle`
   10, lawful 33/33, holon 9/9, single-world 9/9, moment agreement PASS,
-  capture corpus PASS, D1 gate PASS. Remaining P1: true minimal 5-pt solver,
-  intrinsic estimation, covariance-weighted refinement and full factor graph.
+  **P1 planar-homography focal calibration slice (2026-12-16):** added
+  `estimate_focal_from_homographies` (Zhang orthogonality constraints over
+  centered image coordinates with least-squares pooling across views, gated on
+  a genuinely planar point cloud) plus `CaptureModel.estimated_focal_px` and
+  `dzog-gen seed assess` output. Planar control recovers the known focal
+  within 8% (`planar_homographies_estimate_shared_focal_length`); rank-3
+  captures (Wolf, Q2) refuse the planar constraint and leave
+  `estimated_focal_px = None` (printed only when present). Also added opt-in
+  diagnostic env probes `RHEO_OBSERVED_FORCE_CONTACT`/`RHEO_CONTACT_NOTILE`
+  for inspecting Workstream 0.1 contact patches without changing default
+  gating. Fresh `out/1235_wolf3d_p1_intrinsics.mp4` byte-identical to 1234
+  Wolf lineage (`md5 2a3df12d...`); Rheo clip: clean, no visible glitches,
+  flicker, corruption, popping, tearing, holes, occlusion or camera artifacts.
+  Tests: `rheo-dzog` **420**, `dzog-seed` 46, `dzog-play` 111,
+  `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33, holon 9/9,
+  single-world 9/9, moment agreement PASS, capture corpus PASS, D1 gate PASS.
+  Remaining P1: true minimal 5-pt solver, non-planar intrinsics, covariance-
+  weighted refinement and full factor graph.
   **Q2/Wolf3D default-path validation + seed lighting priority (2026-12-16):**
   production now applies seed-derived `LightingClosure` even when a bundle
   `.fit.json` exists; stale fit lighting values are opt-in only via
@@ -1902,6 +1918,13 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   ceiling lamps clearly visible, architecture coherent, no artifacts. Rheo
   clip: coherent low-key hallway, no flicker/glitches/popping/tearing/
   aliasing/holes/occlusion/camera artifacts.
+
+### Fresh Rheo after P1 planar-homography focal calibration (2026-12-16)
+
+- Recorded `out/1235_wolf3d_p1_intrinsics.mp4` (4.0 s, 1280x720, 24 fps,
+  SSAA4, 96 frames); byte-identical to 1233.
+- Rheo clip: clean (no glitches, flicker, corruption, popping, tearing,
+  holes, occlusion errors, camera artifacts, or right-wall artifacts).
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

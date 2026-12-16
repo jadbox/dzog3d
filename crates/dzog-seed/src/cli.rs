@@ -513,6 +513,9 @@ fn assess(bundle: &str, rest: &[String]) -> Result<(), String> {
                 boot.kind, boot.resamples, boot.mean_heldout_rms_px, boot.ci95_low_px, boot.ci95_high_px
             );
         }
+        if let Some(focal) = model.estimated_focal_px {
+            println!("estimated focal: {:.2} px (planar homography calibration)", focal);
+        }
         if let Some(observability) = &model.whitened_observability {
             println!(
                 "whitened observability: rank {}/6, sigma {:.3} px, singular [{:.3} .. {:.3}], condition {:.3}, gauge_dim {}, obs_cov[0][0] {:.4}",

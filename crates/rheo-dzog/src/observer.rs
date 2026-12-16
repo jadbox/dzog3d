@@ -1111,6 +1111,7 @@ mod tests {
             whitened_observability: None,
             projection_hypotheses: Vec::new(),
             projection_hypothesis_bootstrap: Vec::new(),
+            estimated_focal_px: None,
             confidence: 0.9,
             provenance: Origin::Inferred,
             refusal: None,
