@@ -2523,6 +2523,12 @@ positions with shared intrinsics, pinned first-view and monocular scale gauge
 without multi-view landmarks are refused with unchanged evidence rather than
 claiming pose refinement.
 
+**Mixed-closure envelope consonance qualification (2026-12-16).** Observed
+support quads in a mixed closure must lie on an inferred envelope surface
+(normal alignment, plane distance and in-plane pad priors); visual validation
+still finds floating fragments on real seeds, so the mixed closure remains
+opt-in and production stays on the labelled inferred envelope.
+
 **Mixed observed+inferred closure (2026-12-16).** Coherent observed planar
 supports above the support-atom floor can be combined with labelled
 InferredClosure gap quads under a provenance/material/form/area parity gate;

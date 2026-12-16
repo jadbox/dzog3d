@@ -3855,6 +3855,12 @@ pub const OBSERVED_SURFACE_MAX_RESIDUAL_FRACTION: f32 = 0.05;
 pub const MIXED_SUPPORT_MIN_FRACTION: f32 = 0.05;
 /// Named prior: observed support area budget relative to seed envelope area.
 pub const MIXED_OBSERVED_AREA_BUDGET: f32 = 1.0;
+/// Named priors for mixed-closure envelope consonance: observed support quads
+/// must lie on an inferred envelope surface (normal alignment cosine, plane
+/// distance budget in support cells, and in-plane extent pad in support cells).
+pub const MIXED_ENVELOPE_ALIGN_COS: f32 = 0.95;
+pub const MIXED_ENVELOPE_PLANE_TOL_CELLS: f32 = 0.3;
+pub const MIXED_ENVELOPE_EXTENT_PAD_CELLS: f32 = 0.5;
 /// Named priors for inferred side-wall luminaires in the underdetermined
 /// no-room/no-feature closure (geometry/emission labelled InferredClosure).
 pub const INFERRED_LUMINAIRE_WIDTH_FRAC: f32 = 0.07;
@@ -4664,7 +4670,65 @@ pub fn mixed_closure_parity(
     ))
 }
 
-/// Build the mixed observed + labelled-inferred closure plan: coherent planar
+fn mixed_observed_support_conforms(
+    scale: f32,
+    observed: &ArchQuad,
+    inferred: &[ArchQuad],
+) -> bool {
+    let center = [
+        (observed.corners[0][0] + observed.corners[1][0] + observed.corners[2][0] + observed.corners[3][0]) * 0.25,
+        (observed.corners[0][1] + observed.corners[1][1] + observed.corners[2][1] + observed.corners[3][1]) * 0.25,
+        (observed.corners[0][2] + observed.corners[1][2] + observed.corners[2][2] + observed.corners[3][2]) * 0.25,
+    ];
+    let plane_tol = scale * MIXED_ENVELOPE_PLANE_TOL_CELLS;
+    let pad = scale * MIXED_ENVELOPE_EXTENT_PAD_CELLS;
+    for base in inferred {
+        let dot_n = observed.normal[0] * base.normal[0]
+            + observed.normal[1] * base.normal[1]
+            + observed.normal[2] * base.normal[2];
+        if dot_n.abs() < MIXED_ENVELOPE_ALIGN_COS {
+            continue;
+        }
+        let base_offset = -(base.normal[0] * base.corners[0][0]
+            + base.normal[1] * base.corners[0][1]
+            + base.normal[2] * base.corners[0][2]);
+        let plane_distance =
+            (base.normal[0] * center[0] + base.normal[1] * center[1] + base.normal[2] * center[2] + base_offset).abs();
+        if plane_distance > plane_tol {
+            continue;
+        }
+        let edge_u = [
+            base.corners[1][0] - base.corners[0][0],
+            base.corners[1][1] - base.corners[0][1],
+            base.corners[1][2] - base.corners[0][2],
+        ];
+        let edge_v = [
+            base.corners[3][0] - base.corners[0][0],
+            base.corners[3][1] - base.corners[0][1],
+            base.corners[3][2] - base.corners[0][2],
+        ];
+        let len_u = (edge_u[0] * edge_u[0] + edge_u[1] * edge_u[1] + edge_u[2] * edge_u[2]).sqrt();
+        let len_v = (edge_v[0] * edge_v[0] + edge_v[1] * edge_v[1] + edge_v[2] * edge_v[2]).sqrt();
+        if len_u <= 1.0e-6 || len_v <= 1.0e-6 {
+            continue;
+        }
+        let u = [edge_u[0] / len_u, edge_u[1] / len_u, edge_u[2] / len_u];
+        let v = [edge_v[0] / len_v, edge_v[1] / len_v, edge_v[2] / len_v];
+        let rel = [
+            center[0] - base.corners[0][0],
+            center[1] - base.corners[0][1],
+            center[2] - base.corners[0][2],
+        ];
+        let cu = rel[0] * u[0] + rel[1] * u[1] + rel[2] * u[2];
+        let cv = rel[0] * v[0] + rel[1] * v[1] + rel[2] * v[2];
+        if cu >= -pad && cu <= len_u + pad && cv >= -pad && cv <= len_v + pad {
+            return true;
+        }
+    }
+    false
+}
+
+/// Build the mixed observed + labelled-inferred closure plan: coherent planar/// Build the mixed observed + labelled-inferred closure plan: coherent planar
 /// observed supports above `MIXED_SUPPORT_MIN_FRACTION`, with inferred
 /// envelope quads supplying the gaps. Gate failures return an error (callers
 /// fall back to the labelled inferred envelope).
@@ -4676,8 +4740,13 @@ pub fn mixed_surface_closure_plan(
     let observed_plan =
         observed_planar_surface_projection_plan_with_threshold(seed, MIXED_SUPPORT_MIN_FRACTION)?;
     let support_end = observed_plan.support_quads.min(observed_plan.quads.len());
-    let observed_quads = observed_plan.quads[..support_end].to_vec();
     let inferred_quads = inferred_surface_closure(seed, options, frame);
+    let scale = seed.support_cell.max(1.0e-4);
+    let observed_quads: Vec<ArchQuad> = observed_plan.quads[..support_end]
+        .iter()
+        .copied()
+        .filter(|quad| mixed_observed_support_conforms(scale, quad, &inferred_quads))
+        .collect();
     let mut quads = Vec::with_capacity(observed_quads.len() + inferred_quads.len());
     quads.extend(observed_quads.iter().copied());
     quads.extend(inferred_quads.iter().copied());

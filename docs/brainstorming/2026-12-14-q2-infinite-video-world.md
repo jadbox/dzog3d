@@ -1381,6 +1381,13 @@ explicit.
   residual 2111/3176; Q2 671+58, 44.75/192.69, residual 4343/6186. Production
   remains inferred pending coverage/visual QA.
 
+### Mixed-closure envelope filter + visual validation (2026-12-16)
+
+- Tight envelope consonance filter (align .95, plane tol .3 cell, pad .5):
+  Wolf 56 observed+34 inferred (3.27/136.53 m2), Q2 39+58 (2.18/192.69 m2).
+  Opt-in preview still has floating cyan fragments/lines per Rheo; not
+  promoted; production stays inferred. Default clips clean.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

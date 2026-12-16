@@ -1662,6 +1662,30 @@ second shading world.
   holon 9/9, single-world 9/9, moment agreement PASS, capture corpus PASS, D1
   gate PASS. Remaining 0.1: promote/QA mixed closure or raise coherent
   observed coverage before replacing inferred envelope.
+  **Mixed-closure envelope consonance + visual validation slice (2026-12-16):**
+  added `mixed_observed_support_conforms` filter requiring observed support
+  quads to lie on an inferred envelope quad: material-unconstrained, normal
+  alignment `MIXED_ENVELOPE_ALIGN_COS=0.95`, plane distance
+  `MIXED_ENVELOPE_PLANE_TOL_CELLS=0.3`, in-plane center pad
+  `MIXED_ENVELOPE_EXTENT_PAD_CELLS=0.5`. Tight-filter real metrics:
+  Wolf 56 observed + 34 inferred quads, observed area 3.27/136.53 m2,
+  residual 2111/3176; Q2 39 observed + 58 inferred, area 2.18/192.69 m2,
+  residual 4343/6186. Visual validation at authored Wolf camera pose
+  (`RHEO_MIXED_CLOSURE=1`, preview
+  `/mnt/storage/opencode/1264_mixed_wolf_tight.png`): still shows floating
+  cyan/yellow wall fragments, thin cyan floor lines and floating debris; Rheo
+  still inspection confirmed floating panels/cyan fragments/broken floating
+  floor geometry. Decision: **not promoted**; production remains on labelled
+  inferred closure. (Requiring material equality to base envelope rejected all
+  Wolf observed supports, so was not kept.) Fresh
+  `out/1264_wolf3d_mixed_filtered.mp4` and
+  `out/1265_q2_mixed_filtered.mp4` byte-identical to 1262/1263 (default
+  inferred path); Rheo clips clean/no geometry defects. Tests: `rheo-dzog`
+  **431**, `dzog-seed` 48, `dzog-play` 111, `rheo-dzog-render` 231,
+  `rheo-bundle` 10, lawful 33/33, holon 9/9, single-world 9/9, moment
+  agreement PASS, capture corpus PASS, D1 gate PASS. Remaining 0.1: observed
+  supports need cleaner plane clustering/coverage and visual parity before
+  mixed closure can replace inferred envelope.
   **A4 projection-subspace slice (2026-12-15, partial):** `capture.rs` now
   exposes `ProjectionSubspace`/`ProjectionSubspaceKind` derived from the
   unified `CaptureModel` (`plane_normal`, `motion_axis`, ranks, confidence;
@@ -2453,6 +2477,17 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 - Rheo clip: Wolf clean (no defects); Q2 no geometry defects, lamps visible,
   coherent architecture; flat/low-res textures and high-contrast end light
   noted.
+
+### Fresh Rheo after mixed-closure envelope filter/visual validation (2026-12-16)
+
+- Recorded `out/1264_wolf3d_mixed_filtered.mp4` and
+  `out/1265_q2_mixed_filtered.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames); byte-identical to 1262/1263 (default inferred production).
+- Opt-in mixed preview at Wolf authored camera: Rheo still found floating
+  panels/cyan fragments/broken floating floor geometry -> mixed closure kept
+  non-default.
+- Default clips Rheo: Wolf clean; Q2 no major artifacts/clipping, consistent
+  lighting, coherent architecture, low-res floor texture noted.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 
