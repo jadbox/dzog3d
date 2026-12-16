@@ -866,6 +866,27 @@ second shading world.
   `rheo-dzog-render` **231**, `dzog-seed` 40, `dzog-play` 111, `rheo-bundle`
   10, lawful 33/33, holon 9/9, single-world 9/9, moment agreement PASS,
   capture corpus gate PASS.
+  **Right-wall feature-tile glitch fix + room-slot feature separation
+  (2026-12-15):** the 1217 "wall tile" glitch at 1 s was overlapping wall
+  feature quads: `observed_feature_projection_plan_in_frame` placed every
+  room's wall feature (`support == 1`) at the same longitudinal v, so four
+  room materials (blue/cyan/yellow/red) z-fought into a striped mosaic. Room
+  support-0/1/2 features now receive distinct longitudinal slots within the
+  motif pitch (`room_v = (room/(rooms-1)-0.5)*pitch*0.8`), and non-emissive
+  feature quads carry `ARCH_FORM_DECAL = 38` with a clean matte panel law in
+  `q2_role_reflectance` instead of the beam streak law. Feature parity gate
+  updated; regression test
+  `room_feature_decals_separate_longitudinally_and_use_panel_descriptor`
+  asserts four room wall decals separate by >0.2 pitch and use decal
+  descriptor. Fresh `out/1218_wolf3d_feature_room_tiles.mp4` (4.0 s, 1280x720,
+  24 fps, SSAA4, 96 frames): Rheo frame at 1 s reports right-wall tiles clean
+  (no glitches/overlap/flicker/corruption/holes/geometry errors), clip clean.
+  The visible colored floor squares in 1218 are the seed's four support-0
+  floor-feature panels (materials 41/44 cyan, 47 emissive white, 50 red) now
+  separated per room instead of stacked. Tests: `rheo-dzog` **417**,
+  `rheo-dzog-render` 231, `dzog-seed` 40, `dzog-play` 111, `rheo-bundle` 10,
+  lawful 33/33, holon 9/9, single-world 9/9, moment agreement PASS, capture
+  corpus gate PASS.
 - [ ] **B3 — Reference field transport (first CPU oracle slice landed 2026-12-15).**
   Implement one `flux(p,n)` / cascade reference path on the same support
   (CPU oracle + existing GPU cascade where available) that computes
@@ -1571,6 +1592,15 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   occlusion errors or camera artifacts**; minor brick crawl/floor grout
   aliasing noted. Rheo still (frame 60): right wall coherent, no pink/blue
   corruption patches, flicker, holes or geometry errors.
+
+### Right-wall feature-tile glitch fix (2026-12-15)
+
+- Root cause: per-room wall feature quads overlapped at one v slot and
+  z-fought; fixed by room-slot separation and matte decal panel descriptor.
+- Fresh `out/1218_wolf3d_feature_room_tiles.mp4`; Rheo frame 1 s: right wall
+  clean, no glitch/overlap/flicker/corruption/holes/geometry errors; clip
+  clean. Colored floor squares are seed support-0 floor-feature panels
+  (materials 41/44/47/50) now separated per room.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

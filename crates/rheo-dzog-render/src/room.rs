@@ -19135,6 +19135,8 @@ mod architecture_closure_tests {
         assert!(source.contains("ARCH_FORM_WALL_TIMBER"));
         assert!(source.contains("ARCH_FORM_CROWN_TRIM"));
         assert!(source.contains("ARCH_FORM_DARK_REVEAL"));
+        assert!(source.contains("ARCH_FORM_DECAL"));
+        assert!(source.contains("descriptor == ARCH_FORM_DECAL"));
         assert!(source.contains("TRIM_REFLECTANCE_GAIN"));
         assert!(source.contains("descriptor == ARCH_FORM_CROWN_TRIM"));
         assert!(source.contains("descriptor == ARCH_FORM_DARK_REVEAL"));

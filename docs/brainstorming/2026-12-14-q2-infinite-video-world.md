@@ -1154,6 +1154,12 @@ explicit.
   uses stable seed material luminance; shader helper BFS ignores comments.
   Fresh Rheo 1217 clip/still confirm right wall coherent, no flicker.
 
+### Right-wall feature tile overlap fix (2026-12-15)
+
+- Wall features from all rooms shared one v slot and z-fought; now room
+  features get longitudinal slots in the motif pitch and non-emissive decals
+  use `ARCH_FORM_DECAL` matte panel law. Fresh 1218 Rheo frame/clip clean.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

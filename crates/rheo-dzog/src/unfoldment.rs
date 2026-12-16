@@ -1952,6 +1952,8 @@ pub const ARCH_FORM_WALL_MASONRY: u32 = 34;
 pub const ARCH_FORM_WALL_TIMBER: u32 = 35;
 pub const ARCH_FORM_CROWN_TRIM: u32 = 36;
 pub const ARCH_FORM_DARK_REVEAL: u32 = 37;
+/// Non-emissive observed feature decal/plaque panel descriptor.
+pub const ARCH_FORM_DECAL: u32 = 38;
 
 /// Map an architecture surface role + seed material form to its explicit
 /// material-form descriptor. Roles 10/11/12 become descriptors; all other
@@ -4251,10 +4253,19 @@ fn observed_feature_projection_plan_in_frame(
             };
             let width = (2.0 * frame.half_w).max(0.5);
             let height = (frame.ceil_y - frame.floor_y).max(0.5);
+            // Distinct rooms of the observed motif own distinct longitudinal
+            // slots within the motif pitch; otherwise wall decals/lamps from
+            // every room overlap at the same v and z-fight into a mosaic.
+            let rooms = seed.rooms.len().max(1) as f32;
+            let room_v = if seed.rooms.len() > 1 {
+                (feature.room as f32 / (rooms - 1.0) - 0.5) * frame.pitch * 0.8
+            } else {
+                0.0
+            };
             match feature.support {
                 0 => {
                     let u = frame.u_center + anchor_x * width * 0.8;
-                    let v = frame.v_anchor + (anchor_v - 0.5) * frame.pitch;
+                    let v = frame.v_anchor + room_v + (anchor_v - 0.5) * frame.pitch * 0.5;
                     (
                         wp(u, v, frame.floor_y + 0.02),
                         [0.0, 1.0, 0.0],
@@ -4270,7 +4281,7 @@ fn observed_feature_projection_plan_in_frame(
                     let u = frame.u_center
                         + (if positive { 1.0 } else { -1.0 })
                             * (frame.half_w - 0.025).max(0.05);
-                    let v = frame.v_anchor + anchor_x * frame.pitch;
+                    let v = frame.v_anchor + room_v + anchor_x * frame.pitch * 0.5;
                     let y = frame.floor_y
                         + anchor_v.clamp(0.05, 0.95) * height;
                     let normal = if positive {
@@ -4284,10 +4295,8 @@ fn observed_feature_projection_plan_in_frame(
                 }
                 _ => {
                     let emissive = feature.emission > 0.1;
-                    let rooms = seed.rooms.len().max(1) as f32;
-                    let room_shift = ((feature.room as f32 + 0.5) / rooms - 0.5) * 0.45;
-                    let u = frame.u_center + (anchor_x + room_shift) * width * 0.8;
-                    let v = frame.v_anchor + (anchor_v - 0.5) * frame.pitch;
+                    let u = frame.u_center + anchor_x * width * 0.8;
+                    let v = frame.v_anchor + room_v + (anchor_v - 0.5) * frame.pitch * 0.5;
                     let role = if emissive { 8 } else { 6 };
                     let y = if emissive {
                         frame.ceil_y - 0.10
@@ -4380,7 +4389,7 @@ fn observed_feature_projection_plan_in_frame(
             roughness: material.roughness,
             metallic: 0.0,
             form_scale: 0.0,
-            form: material.form,
+            form: if role == 6 { ARCH_FORM_DECAL } else { material.form },
             provenance,
         });
     }
@@ -4408,7 +4417,12 @@ pub fn observed_feature_projection_gate(
         }
         match seed.materials.get(quad.material as usize) {
             Some(material) => {
-                if quad.form != surface_form_descriptor(quad.role, material.form) {
+                let expected = if quad.role == 6 {
+                    ARCH_FORM_DECAL
+                } else {
+                    surface_form_descriptor(quad.role, material.form)
+                };
+                if quad.form != expected {
                     parity.form_mismatch += 1;
                 }
             }
@@ -7991,6 +8005,58 @@ mod tests {
             provenance: ProvenanceRecord::inferred_closure(0),
         });
         seed
+    }
+
+    #[test]
+    fn room_feature_decals_separate_longitudinally_and_use_panel_descriptor() {
+        let mut seed = feature_closure_seed();
+        let base_room = seed.rooms[0].clone();
+        for _ in 1..4 {
+            seed.rooms.push(base_room.clone());
+        }
+        // Four rooms with overlapping wall-decal anchors must project to
+        // distinct longitudinal slots and use the decal panel descriptor.
+        seed.features.clear();
+        for room in 0..4u16 {
+            seed.features.push(SeedFeature {
+                room,
+                support: 1,
+                material: 0,
+                anchor: [0.08, 0.5],
+                half_extent: [0.05, 0.08],
+                emission: 0.0,
+                weight: 1.0,
+                provenance: ProvenanceRecord::inferred_closure(0),
+            });
+        }
+        let options = default_options();
+        let origin = [-2.0, -2.0, -2.0];
+        let high = [2.0, 5.0, 3.0];
+        let frame = derive_seed_frame(&seed, options, origin, high);
+        let quads = observed_feature_projection_plan_in_frame(&seed, Some(&frame)).unwrap();
+        assert_eq!(quads.len(), 4);
+        assert!(quads.iter().all(|quad| quad.form == ARCH_FORM_DECAL));
+        let v_of = |center: [f32; 3]| -> f32 {
+            center[0] * frame.axis_v[0] + center[2] * frame.axis_v[2]
+        };
+        let mut v_slots: Vec<f32> = quads
+            .iter()
+            .map(|quad| {
+                let c = quad.corners;
+                v_of([
+                    (c[0][0] + c[1][0] + c[2][0] + c[3][0]) * 0.25,
+                    0.0,
+                    (c[0][2] + c[1][2] + c[2][2] + c[3][2]) * 0.25,
+                ])
+            })
+            .collect();
+        v_slots.sort_by(f32::total_cmp);
+        for pair in v_slots.windows(2) {
+            assert!(
+                pair[1] - pair[0] > 0.2 * frame.pitch,
+                "room decals overlap: {v_slots:?}"
+            );
+        }
     }
 
     #[test]

@@ -2345,6 +2345,11 @@ patch area is within the seed bounds surface reference and no single patch
 exceeds 5% of it. Otherwise the labelled inferred envelope closure remains
 the production carrier.
 
+**Room-slot feature separation and decal panels (2026-12-15).** Observed
+room features project into distinct longitudinal slots within the motif pitch
+instead of stacking at one v, and non-emissive feature quads carry
+`ARCH_FORM_DECAL` matte panel shading rather than the beam streak law.
+
 **Stable material-page selection on architecture (2026-12-15).** The
 field-texture material page for architecture surfaces is selected from the
 stable seed material luminance, not per-pixel procedural shading, so brick

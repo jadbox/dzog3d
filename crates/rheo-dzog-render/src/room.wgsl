@@ -3478,6 +3478,7 @@ const ARCH_FORM_WALL_MASONRY: u32 = 34u;
 const ARCH_FORM_WALL_TIMBER: u32 = 35u;
 const ARCH_FORM_CROWN_TRIM: u32 = 36u;
 const ARCH_FORM_DARK_REVEAL: u32 = 37u;
+const ARCH_FORM_DECAL: u32 = 38u;
 const TRIM_REFLECTANCE_GAIN: f32 = 1.16;
 
 /// Legacy DDA role fallback to the explicit material descriptor when only a
@@ -3635,6 +3636,13 @@ fn q2_role_reflectance(
         c = mix(c, c * vec3<f32>(1.06, 0.98, 0.88), 0.35);
         c *= 0.92 + 0.16 * hash21(bid * 1.7 + vec2<f32>(11.0, 5.0));
         radiance = c;
+    } else if (descriptor == ARCH_FORM_DECAL) {
+        // Observed feature wall/floor decal panel: clean matte seed-material
+        // plaque, not the beam streak law (which read as a corrupt tile).
+        let base = role_luma_base(seed_rgb, 0.42);
+        radiance = base
+            * (0.96 + 0.08 * (mottle - 0.5))
+            * (0.98 + 0.04 * (grain - 0.5));
     } else if (role == 6u) {
         // Warm structural beam / ledge.
         let base = role_luma_base(seed_rgb, 0.22);
