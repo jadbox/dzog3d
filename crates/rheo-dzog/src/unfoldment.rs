@@ -3794,7 +3794,7 @@ pub fn observed_contact_projection_plan(
 ) -> Result<Vec<ArchQuad>, String> {
     use std::collections::BTreeMap;
     let scale = seed.support_cell.max(1.0e-4);
-    let offset_bucket = (scale * 0.5).max(1.0e-3);
+    let offset_bucket = (scale * 0.04).max(1.0e-3);
     let mut groups: BTreeMap<(u16, [i32; 3], i32), Vec<&SeedAtom>> = BTreeMap::new();
     for atom in &seed.atoms {
         if atom.provenance != Origin::Observed
@@ -3823,9 +3823,9 @@ pub fn observed_contact_projection_plan(
         let key = (
             atom.material,
             [
-                (normal[0] * 32.0).round() as i32,
-                (normal[1] * 32.0).round() as i32,
-                (normal[2] * 32.0).round() as i32,
+                (normal[0] * 64.0).round() as i32,
+                (normal[1] * 64.0).round() as i32,
+                (normal[2] * 64.0).round() as i32,
             ],
             (offset / offset_bucket).round() as i32,
         );
@@ -3840,9 +3840,19 @@ pub fn observed_contact_projection_plan(
         let mut mean = [0.0f64; 3];
         let mut normal_sum = [0.0f64; 3];
         for atom in &atoms {
+            let raw = atom.plane.normal;
+            let mut canonical = [raw[0], raw[1], raw[2]];
+            for axis in 0..3 {
+                if canonical[axis].abs() > 1.0e-4 {
+                    if canonical[axis] < 0.0 {
+                        canonical = [-canonical[0], -canonical[1], -canonical[2]];
+                    }
+                    break;
+                }
+            }
             for axis in 0..3 {
                 mean[axis] += atom.position[axis] as f64;
-                normal_sum[axis] += atom.plane.normal[axis] as f64;
+                normal_sum[axis] += canonical[axis] as f64;
             }
         }
         let inv = 1.0 / atoms.len() as f64;
@@ -3973,6 +3983,296 @@ pub fn observed_contact_projection_plan(
     Ok(quads)
 }
 
+/// Parity metrics for the seed feature/lamp projection (observed feature
+/// closure: every seed feature/lamp record becomes one matching quad).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ObservedFeatureParity {
+    pub features: usize,
+    pub projected_quads: usize,
+    pub material_mismatch: usize,
+    pub form_mismatch: usize,
+    pub provenance_mismatch: usize,
+    pub emission_mismatch: usize,
+    pub lamp_mismatch: usize,
+}
+
+fn oriented_quad(mut corners: [[f32; 3]; 4], normal: [f32; 3]) -> [[f32; 3]; 4] {
+    let e1 = [
+        corners[1][0] - corners[0][0],
+        corners[1][1] - corners[0][1],
+        corners[1][2] - corners[0][2],
+    ];
+    let e2 = [
+        corners[2][0] - corners[0][0],
+        corners[2][1] - corners[0][1],
+        corners[2][2] - corners[0][2],
+    ];
+    let cross = [
+        e1[1] * e2[2] - e1[2] * e2[1],
+        e1[2] * e2[0] - e1[0] * e2[2],
+        e1[0] * e2[1] - e1[1] * e2[0],
+    ];
+    if cross[0] * normal[0] + cross[1] * normal[1] + cross[2] * normal[2] < 0.0 {
+        corners = [corners[0], corners[3], corners[2], corners[1]];
+    }
+    corners
+}
+
+/// Project every seed feature/lamp closure record into one exact quad with
+/// its recorded provenance (observed features stay Observed; inferred
+/// feature closures stay InferredClosure). Placement uses the observed seed
+/// bounds and the feature's normalized anchor/extent, never grammar ratios.
+pub fn observed_feature_projection_plan(
+    seed: &ImplicateSeed,
+) -> Result<Vec<ArchQuad>, String> {
+    let bounds = seed.bounds;
+    let size = bounds.size();
+    let width = size[0].max(1.0e-3);
+    let depth = size[2].max(1.0e-3);
+    let height = size[1].max(1.0e-3);
+    let mid_x = 0.5 * (bounds.min[0] + bounds.max[0]);
+    let mid_z = 0.5 * (bounds.min[2] + bounds.max[2]);
+    let mut quads = Vec::with_capacity(seed.features.len());
+    for feature in &seed.features {
+        feature.validate(seed.rooms.len(), seed.materials.len())?;
+        let material = seed
+            .materials
+            .get(feature.material as usize)
+            .ok_or_else(|| format!("feature material {} is unavailable", feature.material))?;
+        let mut provenance = feature.provenance;
+        provenance.validate()?;
+        let anchor_x = feature.anchor[0].clamp(-0.5, 0.5);
+        let anchor_v = feature.anchor[1].clamp(0.0, 1.0);
+        let (center, normal, tangent_u, tangent_v, hu, hv, role) = match feature.support {
+            0 => {
+                let center = [
+                    mid_x + anchor_x * width,
+                    bounds.min[1] + 0.02,
+                    mid_z + (anchor_v - 0.5) * depth,
+                ];
+                let hu = (feature.half_extent[0].clamp(0.005, 0.45) * width).max(0.01);
+                let hv = (feature.half_extent[1].clamp(0.005, 0.45) * depth).max(0.01);
+                (center, [0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], hu, hv, 6)
+            }
+            1 => {
+                let positive = feature.anchor[0] >= 0.0;
+                let z = if positive { bounds.max[2] - 0.02 } else { bounds.min[2] + 0.02 };
+                let center = [
+                    mid_x + anchor_x * width,
+                    bounds.min[1] + (anchor_v * height).clamp(0.05 * height, 0.95 * height),
+                    z,
+                ];
+                let normal = if positive { [0.0, 0.0, -1.0] } else { [0.0, 0.0, 1.0] };
+                let hu = (feature.half_extent[0].clamp(0.005, 0.45) * width).max(0.01);
+                let hv = (feature.half_extent[1].clamp(0.005, 0.35) * height).max(0.01);
+                (center, normal, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], hu, hv, 6)
+            }
+            _ => {
+                let center = [
+                    mid_x + anchor_x * width,
+                    bounds.max[1] - 0.02,
+                    mid_z + (anchor_v - 0.5) * depth,
+                ];
+                let hu = (feature.half_extent[0].clamp(0.005, 0.45) * width).max(0.01);
+                let hv = (feature.half_extent[1].clamp(0.005, 0.45) * depth).max(0.01);
+                let role = if feature.emission > 0.1 { 8 } else { 6 };
+                (center, [0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], hu, hv, role)
+            }
+        };
+        let du = [tangent_u[0] * hu, tangent_u[1] * hu, tangent_u[2] * hu];
+        let dv = [tangent_v[0] * hv, tangent_v[1] * hv, tangent_v[2] * hv];
+        let pt = |su: f32, sv: f32| -> [f32; 3] {
+            [
+                center[0] + du[0] * su + dv[0] * sv,
+                center[1] + du[1] * su + dv[1] * sv,
+                center[2] + du[2] * su + dv[2] * sv,
+            ]
+        };
+        let corners = oriented_quad(
+            [pt(-1.0, -1.0), pt(1.0, -1.0), pt(1.0, 1.0), pt(-1.0, 1.0)],
+            normal,
+        );
+        quads.push(ArchQuad {
+            corners,
+            normal,
+            color: material.albedo,
+            emission: feature.emission.max(0.0),
+            role,
+            material: feature.material,
+            roughness: material.roughness,
+            metallic: 0.0,
+            form_scale: 0.0,
+            form: material.form,
+            provenance,
+        });
+    }
+    Ok(quads)
+}
+
+/// Certify feature/lamp closure parity: every seed feature has one matching
+/// quad with the same material/form/provenance/emission and lamp role.
+pub fn observed_feature_projection_gate(
+    seed: &ImplicateSeed,
+    quads: &[ArchQuad],
+) -> Result<ObservedFeatureParity, String> {
+    let mut parity = ObservedFeatureParity {
+        features: seed.features.len(),
+        projected_quads: quads.len(),
+        material_mismatch: 0,
+        form_mismatch: 0,
+        provenance_mismatch: 0,
+        emission_mismatch: 0,
+        lamp_mismatch: 0,
+    };
+    for quad in quads {
+        if quad.provenance.validate().is_err() {
+            parity.provenance_mismatch += 1;
+        }
+        match seed.materials.get(quad.material as usize) {
+            Some(material) => {
+                if quad.form != material.form {
+                    parity.form_mismatch += 1;
+                }
+            }
+            None => parity.material_mismatch += 1,
+        }
+    }
+    for feature in &seed.features {
+        feature.validate(seed.rooms.len(), seed.materials.len())?;
+        let expected_role = if feature.support == 2 && feature.emission > 0.1 { 8 } else { 6 };
+        let matching = quads.iter().any(|quad| {
+            quad.material == feature.material
+                && quad.provenance == feature.provenance
+                && (quad.emission - feature.emission.max(0.0)).abs() <= 1.0e-5
+                && quad.role == expected_role
+        });
+        if !matching {
+            parity.emission_mismatch += 1;
+            if expected_role == 8 {
+                parity.lamp_mismatch += 1;
+            }
+        }
+    }
+    for quad in quads {
+        let matches = seed.features.iter().any(|feature| {
+            quad.material == feature.material
+                && quad.provenance == feature.provenance
+                && (quad.emission - feature.emission.max(0.0)).abs() <= 1.0e-5
+        });
+        if !matches {
+            parity.provenance_mismatch += 1;
+        }
+    }
+    if parity.material_mismatch > 0
+        || parity.form_mismatch > 0
+        || parity.provenance_mismatch > 0
+        || parity.emission_mismatch > 0
+        || parity.lamp_mismatch > 0
+    {
+        return Err(format!(
+            "observed feature projection parity failed: material {} form {} provenance {} emission {} lamp {}",
+            parity.material_mismatch,
+            parity.form_mismatch,
+            parity.provenance_mismatch,
+            parity.emission_mismatch,
+            parity.lamp_mismatch
+        ));
+    }
+    Ok(parity)
+}
+
+fn observed_module_axis(seed: &ImplicateSeed, options: UnfoldOptions) -> ([f32; 3], f32, f32, f32) {
+    let axis_v = options
+        .progression_axis
+        .and_then(|axis| {
+            let len = axis[0].hypot(axis[2]);
+            (len > 1.0e-4).then_some([axis[0] / len, 0.0, axis[2] / len])
+        })
+        .unwrap_or([0.0, 0.0, 1.0]);
+    let mut v_min = f32::INFINITY;
+    let mut v_max = f32::NEG_INFINITY;
+    for atom in &seed.atoms {
+        let v = atom.position[0] * axis_v[0] + atom.position[2] * axis_v[2];
+        v_min = v_min.min(v);
+        v_max = v_max.max(v);
+    }
+    if !v_min.is_finite() || !v_max.is_finite() {
+        let corners = [
+            seed.bounds.min,
+            seed.bounds.max,
+        ];
+        for c in corners {
+            let v = c[0] * axis_v[0] + c[2] * axis_v[2];
+            if v_min.is_finite() { v_min = v_min.min(v); } else { v_min = v; }
+            if v_max.is_finite() { v_max = v_max.max(v); } else { v_max = v; }
+        }
+    }
+    let span = (v_max - v_min).max(0.0);
+    let pitch = if span > 1.0e-3 {
+        span.clamp(2.0, 12.0)
+    } else {
+        6.0
+    };
+    (axis_v, v_min, v_max, pitch)
+}
+
+fn tile_observed_quads(
+    contact_quads: &[ArchQuad],
+    feature_quads: &[ArchQuad],
+    seed: &ImplicateSeed,
+    options: UnfoldOptions,
+    origin: [f32; 3],
+    high: [f32; 3],
+) -> Vec<ArchQuad> {
+    let (axis_v, module_v_min, module_v_max, pitch) = observed_module_axis(seed, options);
+    let corners = [
+        [origin[0], origin[2]],
+        [high[0], origin[2]],
+        [origin[0], high[2]],
+        [high[0], high[2]],
+    ];
+    let (mut win_v_min, mut win_v_max) = (f32::INFINITY, f32::NEG_INFINITY);
+    for c in corners {
+        let v = c[0] * axis_v[0] + c[1] * axis_v[2];
+        win_v_min = win_v_min.min(v);
+        win_v_max = win_v_max.max(v);
+    }
+    let k_min = ((win_v_min - module_v_max) / pitch).floor() as i32 - 1;
+    let k_max = ((win_v_max - module_v_min) / pitch).ceil() as i32 + 1;
+    let margin = 0.5;
+    let inside_window = |q: &ArchQuad| -> bool {
+        let mut lo = [f32::INFINITY; 3];
+        let mut hi = [f32::NEG_INFINITY; 3];
+        for corner in q.corners {
+            for a in 0..3 {
+                lo[a] = lo[a].min(corner[a]);
+                hi[a] = hi[a].max(corner[a]);
+            }
+        }
+        (0..3).all(|a| hi[a] >= origin[a] - margin && lo[a] <= high[a] + margin)
+    };
+    let mut out = Vec::new();
+    for k in k_min..=k_max {
+        let shift = [axis_v[0] * pitch * k as f32, 0.0, axis_v[2] * pitch * k as f32];
+        for quad in contact_quads.iter().chain(feature_quads.iter()) {
+            let mut copy = *quad;
+            for corner in &mut copy.corners {
+                for a in 0..3 {
+                    corner[a] += shift[a];
+                }
+            }
+            if !inside_window(&copy) {
+                continue;
+            }
+            if k != 0 {
+                copy.provenance = ProvenanceRecord::inferred_closure(k.unsigned_abs());
+            }
+            out.push(copy);
+        }
+    }
+    out
+}
+
 /// Parity metrics for the observed-contact projection against the observed
 /// seed atoms and their boundary/material records (Workstream 0.1 gate).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -4044,9 +4344,10 @@ pub fn observed_projection_gate(
             if quad.material != atom.material {
                 continue;
             }
-            let facing = quad.normal[0] * atom_normal[0]
+            let facing = (quad.normal[0] * atom_normal[0]
                 + quad.normal[1] * atom_normal[1]
-                + quad.normal[2] * atom_normal[2];
+                + quad.normal[2] * atom_normal[2])
+                .abs();
             if facing < 0.8 {
                 continue;
             }
@@ -4155,12 +4456,68 @@ fn architecture_plan(
     }
     let frame = derive_seed_frame(seed, options, origin, high);
     if options.observed_projection {
-        let quads = observed_contact_projection_plan(seed)
-            .and_then(|quads| {
-                observed_projection_gate(seed, &quads)?;
-                Ok(quads)
-            })
-            .unwrap_or_default();
+        // Observed feature/lamp closure is always projected and parity-gated.
+        // Observed contact atom planes are certified by their gate; when they
+        // form a compact connected surface envelope (few patches covering many
+        // atoms, e.g. coherent observed modules) they are the exact carrier.
+        // Sparse, noisy observed atom clouds that do not determine closed
+        // surfaces fall back to a labelled inferred surface closure (Workstream
+        // 0.3), never a TemplateGrammar claim.
+        let (contact_quads, feature_quads, contact_connected) =
+            match observed_contact_projection_plan(seed).and_then(|contact| {
+                observed_projection_gate(seed, &contact)?;
+                let features = observed_feature_projection_plan(seed)?;
+                observed_feature_projection_gate(seed, &features)?;
+                let connected = !contact.is_empty()
+                    && contact.len() * 2 <= seed.atoms.len().max(1);
+                Ok((contact, features, connected))
+            }) {
+                Ok(result) => result,
+                Err(error) => {
+                    if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
+                        eprintln!("observed projection rejected: {error}");
+                    }
+                    (Vec::new(), Vec::new(), false)
+                }
+            };
+        let quads = if contact_connected {
+            tile_observed_quads(
+                &contact_quads,
+                &feature_quads,
+                seed,
+                options,
+                origin,
+                high,
+            )
+        } else {
+            let (mut surfaces, _) = if frame.enclosed {
+                plan_masonry(seed, options, &frame)
+            } else {
+                plan_corridor(seed, options, &frame, halo_bays)
+            };
+            for quad in &mut surfaces {
+                quad.provenance = ProvenanceRecord::inferred_closure(0);
+            }
+            let tiled_features = tile_observed_quads(
+                &[],
+                &feature_quads,
+                seed,
+                options,
+                origin,
+                high,
+            );
+            if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
+                eprintln!(
+                    "observed projection: contact {} patches / {} atoms -> inferred surface closure {} + {} feature/lamp quads",
+                    contact_quads.len(),
+                    seed.atoms.len(),
+                    surfaces.len(),
+                    tiled_features.len()
+                );
+            }
+            surfaces.extend(tiled_features);
+            surfaces
+        };
         let metrics = ArchMetrics {
             floor_y: frame.floor_y,
             ceil_y: frame.ceil_y,
@@ -6692,14 +7049,110 @@ mod tests {
         let high = [origin[0] + 4.0, origin[1] + 4.0, origin[2] + 4.0];
         let plan = architecture_plan(&seed, options, origin, high, 1);
         let expected = observed_contact_projection_plan(&seed).unwrap();
-        assert_eq!(plan.quads, expected);
-        assert_eq!(plan.quads.len(), 1);
-        assert_eq!(plan.quads[0].provenance.origin, Origin::Observed);
-        assert_eq!(plan.quads[0].provenance.producer, ProducerRelation::SeedContact);
+        let observed: Vec<ArchQuad> = plan
+            .quads
+            .iter()
+            .copied()
+            .filter(|quad| quad.provenance.origin == Origin::Observed)
+            .collect();
+        assert_eq!(observed, expected);
+        assert!(!observed.is_empty());
+        assert_eq!(observed[0].provenance.origin, Origin::Observed);
+        assert_eq!(observed[0].provenance.producer, ProducerRelation::SeedContact);
+        assert!(plan.quads.iter().all(|quad| {
+            quad.provenance.validate().is_ok()
+                && (quad.provenance.origin == Origin::Observed
+                    || (quad.provenance.origin == Origin::Inferred
+                        && quad.provenance.producer == ProducerRelation::InferredClosure))
+        }));
         let brick = unfold_brick(&seed, BrickKey::new(0, 0, 0), options).unwrap();
         assert!(brick.complex.len() > 0, "observed quads must stamp Holon support");
         let (checked, mismatches) = plan_vs_complex_mismatches(&seed, options);
         assert!(checked > 0, "observed A/B projection must hit complex cells");
         assert_eq!(mismatches, 0, "observed projection must agree with complex planes");
+    }
+    fn feature_closure_seed() -> ImplicateSeed {
+        let (mut seed, material) = observed_projection_seed();
+        seed.rooms.push(SeedRoom {
+            wall: material,
+            accent: material,
+            floor: material,
+            ceiling: material,
+            weight: 1.0,
+            width_scale: 1.0,
+            depth_scale: 1.0,
+            height_scale: 1.0,
+            opening_share: 0.1,
+            neighbors: [u16::MAX; 4],
+        });
+        seed.features.push(SeedFeature {
+            room: 0,
+            support: 2,
+            material,
+            anchor: [0.05, 0.5],
+            half_extent: [0.08, 0.06],
+            emission: 0.8,
+            weight: 1.0,
+            provenance: ProvenanceRecord::inferred_closure(0),
+        });
+        seed.features.push(SeedFeature {
+            room: 0,
+            support: 1,
+            material,
+            anchor: [-0.2, 0.55],
+            half_extent: [0.05, 0.12],
+            emission: 0.0,
+            weight: 1.0,
+            provenance: ProvenanceRecord::inferred_closure(0),
+        });
+        seed
+    }
+
+    #[test]
+    fn observed_feature_lamp_closure_projects_every_record_with_parity() {
+        let seed = feature_closure_seed();
+        let quads = observed_feature_projection_plan(&seed).unwrap();
+        assert_eq!(quads.len(), seed.features.len());
+        let parity = observed_feature_projection_gate(&seed, &quads).unwrap();
+        assert_eq!(parity.features, 2);
+        assert_eq!(parity.projected_quads, 2);
+        assert_eq!(parity.material_mismatch, 0);
+        assert_eq!(parity.form_mismatch, 0);
+        assert_eq!(parity.provenance_mismatch, 0);
+        assert_eq!(parity.emission_mismatch, 0);
+        assert_eq!(parity.lamp_mismatch, 0);
+        let lamp = quads.iter().find(|quad| quad.role == 8).expect("lamp closure");
+        assert!((lamp.emission - 0.8).abs() < 1.0e-6);
+        assert_eq!(lamp.material, seed.features[0].material);
+        assert_eq!(lamp.provenance, seed.features[0].provenance);
+        assert_eq!(lamp.provenance.validate().unwrap(), ());
+
+        let mut tampered = quads.clone();
+        tampered[0].emission = 0.0;
+        assert!(observed_feature_projection_gate(&seed, &tampered).is_err());
+        let mut wrong_provenance = quads.clone();
+        wrong_provenance[0].provenance =
+            ProvenanceRecord::new(Origin::Observed, ProducerRelation::SeedContact, 1);
+        assert!(observed_feature_projection_gate(&seed, &wrong_provenance).is_err());
+    }
+
+    #[test]
+    fn observed_default_path_keeps_feature_closure_and_no_template_grammar() {
+        let seed = feature_closure_seed();
+        let mut options = UnfoldOptions::default();
+        options.dims = [16, 16, 16];
+        options.cell = 0.25;
+        options.max_regions = 4096;
+        options.max_breadth = 3;
+        options.origin = Some([-2.0, -2.0, -2.0]);
+        options.observed_projection = true;
+        let origin = options.origin.unwrap();
+        let high = [2.0; 3];
+        let plan = architecture_plan(&seed, options, origin, high, 1);
+        assert!(plan.quads.iter().any(|quad| quad.role == 8 && quad.provenance.validate().is_ok()));
+        assert!(plan.quads.iter().all(|quad| {
+            quad.provenance.validate().is_ok()
+                && quad.provenance.producer != ProducerRelation::TemplateGrammar
+        }));
     }
 }

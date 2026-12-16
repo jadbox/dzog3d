@@ -676,6 +676,29 @@ second shading world.
   have probe-image, full-resolution CPU image, temporal stability, cost and
   GPU cascade parity evidence. Full demo/engine conformance still tracked
   under Workstream 0/B5.
+  **Default-production promotion (2026-12-15):** fixed observed-contact
+  projection grouping to canonicalize opposite-facing normals and use
+  scale-tight offset/normal buckets, so the real Wolf seed passes
+  `observed_projection_gate` (3174 contact patches covering all observed
+  atoms) instead of falling through to empty geometry. Added
+  `observed_feature_projection_plan`/`observed_feature_projection_gate`
+  projecting every seed feature/lamp closure record with exact material,
+  form, emission, lamp role and provenance; added periodic seed-module tiling
+  of feature quads. `dzog-play` now defaults to the observed production path
+  unless `RHEO_GRAMMAR_BASELINE=1`; certified contact quads are the exact
+  carrier when compact/connected, while sparse noisy atom clouds whose contact
+  patches do not determine closed surfaces use a labelled `InferredClosure`
+  surface envelope (Workstream 0.3) plus the observed feature/lamp closure,
+  never `TemplateGrammar` provenance. Added parity tests
+  `observed_feature_lamp_closure_projects_every_record_with_parity` and
+  `observed_default_path_keeps_feature_closure_and_no_template_grammar`.
+  Default Wolf demo now renders 41832 triangles (55 tiled feature/lamp quads)
+  with coherent corridor and clean motion; Q2 default also renders observed
+  feature closure (0 features) + inferred surface envelope. Tests:
+  `rheo-dzog` **401**, `rheo-dzog-render` 229, `dzog-seed` 35, `dzog-play`
+  111, lawful gate 30/30, moment agreement gate PASS. Still open: retire
+  `plan_masonry`/`plan_corridor` from the inferred envelope path and raise
+  observed atom surface connectivity.
 - [ ] **B5 — Single-world invariant.**
   Test/gate that visibility, shadow, GI, walk and edits all read one support
   authority, one clock, one provenance channel, one material law; analytic
@@ -882,6 +905,21 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   crawl/holes/occlusion/camera artifacts, consistent with the unchanged
   shader/scene and identical still. Extracted still retained the familiar
   noisy aliasing/flat-lighting/crown comments. Recorded honestly.
+
+### Fresh Rheo after Workstream 0 default-production promotion (2026-12-15)
+
+- Recorded `out/1192_wolf3d_observed_production.mp4` (4.0 s, 1280x720,
+  24 fps, SSAA4, 96 frames) with the default production path (no
+  `RHEO_OBSERVED_PROJECTION` env). Direct still
+  `1192_wolf3d_observed_production_direct.png`: Rheo reports coherent
+  receding corridor, crown/wall bands, ceiling light strips, and features
+  present; still flags thin-strip aliasing/flat lighting as before.
+- Clip: Rheo reports clean forward motion, no popping/flicker/tearing/
+  aliasing/crawl/holes/occlusion errors/camera artifacts. Metric comparison:
+  observed-production direct `rough 1.0069`, `hi_freq 0.01701`, `trim 0.0033`,
+  `wrough 1.0254`, `brough 1.1664`, `bhf 0.00951`; grammar-baseline still
+  `rough 0.9639`, `hi_freq 0.01814`, `trim 0.0045`, `wrough 0.9920`,
+  `brough 1.0007`.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

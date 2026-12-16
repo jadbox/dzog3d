@@ -9019,7 +9019,11 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             progression_axis,
             progression_origin,
             periodic_tiling: std::env::var_os("RHEO_PERIODIC").is_some(),
-            observed_projection: std::env::var_os("RHEO_OBSERVED_PROJECTION").is_some(),
+            // Production default: observed-contact projection (with observed
+            // feature/lamp closure and periodic seed-motor continuation) is
+            // the exact architecture path; RHEO_GRAMMAR_BASELINE=1 keeps the
+            // archived grammar plan for A/B comparison.
+            observed_projection: std::env::var_os("RHEO_GRAMMAR_BASELINE").is_none(),
             arch_fit: bundle_arch_fit,
             origin: Some(pack.support_origin),
             floor,

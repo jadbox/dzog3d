@@ -66,7 +66,7 @@ impl HolonBuffer {
 /// created once; an upload rewrites the arrays and the params. A region is
 /// addressed by the dense cell index: 0 empty, `header + 1` otherwise.
 pub const MAX_HOLON_REGIONS: usize = 131072;
-pub const MAX_HOLON_PLANES: usize = 131072;
+pub const MAX_HOLON_PLANES: usize = 262144;
 pub const MAX_HOLON_DIMS: usize = 192;
 
 pub struct HolonTable {

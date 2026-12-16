@@ -936,6 +936,19 @@ explicit.
   (no popping/flicker/tearing/aliasing/holes), `1191` still pixel-identical to
   `1190` (diff 0.0), shader/scene unchanged. Extracted still noisy as before.
 
+### Workstream 0 default-production promotion (2026-12-15)
+
+- Observed-contact grouping fixed (canonical opposite normals, tight
+  offset/normal buckets); Wolf gate covers all observed atoms with 3174
+  contact patches. Added seed feature/lamp projection + parity gate and
+  periodic feature tiling.
+- `dzog-play` defaults to observed production unless `RHEO_GRAMMAR_BASELINE=1`.
+  Compact/connected contact projections are the exact carrier; sparse noisy
+  atom clouds use labelled `InferredClosure` surface envelope (0.3) plus the
+  observed feature/lamp closure, never `TemplateGrammar`.
+- Default Wolf demo: 41832 triangles, coherent corridor, clean 4.0 s clip;
+  Q2 default also renders (0 feature closure records + inferred envelope).
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

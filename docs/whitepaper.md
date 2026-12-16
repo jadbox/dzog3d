@@ -2308,6 +2308,19 @@ declared temporal tolerance; a moment agrees only when both spatial and temporal
 errors fit. Verdicts stay labelled (`agrees` / `retain_analytic`); full-size
 image diff and GPU cascade parity remain open.
 
+**Observed production promotion (2026-12-15).** Observed-contact projection
+now canonicalizes two-sided plane orientation and clusters with tight
+normal/offset buckets; real Wolf seals cover all observed atoms (3174 contact
+patches). Seed feature/lamp closure projection and parity gate certify every
+feature record (material/form/emission/lamp role/provenance), and periodic
+module tiling carries the closure into the render window. `dzog-play` defaults
+to this production path (opt out with `RHEO_GRAMMAR_BASELINE=1`); connected
+compact contact quads are the exact carrier, while sparse atom clouds whose
+contacts do not determine closed surfaces use a labelled `InferredClosure`
+surface envelope (0.3) plus observed feature/lamp closure rather than
+`TemplateGrammar`. Full retirement of the archived grammar builders remains
+open.
+
 **Moment agreement gate (2026-12-15).** `rheo_dzog::agreement` projects fixed
 Wolf/Q2 observed seeds into deterministic `24^3` Holon support fixtures and
 compares every registered analytic moment against the same-support
