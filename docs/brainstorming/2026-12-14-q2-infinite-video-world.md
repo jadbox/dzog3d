@@ -1058,6 +1058,12 @@ explicit.
   328 architecture triangles; fresh Rheo 1204 clip clean with no
   aliasing/crawl or temporal artifacts.
 
+### A4 subspace-gated observed projection parity (2026-12-15)
+
+- `observed_projection_gate_with_subspace` enforces the selected capture
+  subspace on observed contact quads; observed-seed-only plan matches the
+  Holon complex with 0 mismatches. A4 closed.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

@@ -112,7 +112,7 @@ renderer.
   under `/mnt/storage/opencode/capture_model/`. Include frame-shuffle, static
   clip, and different-game controls; 2D/2.5D/3D use one code path. No
   per-genre tuning.
-- [ ] **A4 — Feed capture model into unfoldment.**
+- [x] **A4 — Feed capture model into unfoldment (landed 2026-12-15).**
   Persist `CaptureModel` as bundle section `observed/assessment` (JSON or
   compact binary) and carry it into `ImplicateSeed`/`UnfoldOptions`. Select
   the minimal lawful projection/inference subspace from measured algebra:
@@ -122,6 +122,21 @@ renderer.
   provenance channel. Gate: synthetic 2D/2.5D/3D captures each unfold through
   the same function without a game branch; observed-seed-only projection
   parity matches `HolonComplex`.
+  **A4 subspace-gated observed projection parity (2026-12-15):**
+  added `observed_projection_gate_with_subspace` and field
+  `ObservedProjectionParity.subspace_mismatch`; the observed-contact gate in
+  `architecture_plan` now enforces the selected `UnfoldOptions.capture_subspace`:
+  `Planar` requires all observed contact quads to share the assessed plane
+  normal, `OrthogonalExtrusion` requires normals orthogonal to the extrusion
+  span or aligned with the base plane normal, `Full3D` has no orientation
+  restriction, `Refused` rejects any observed projection. Extended test
+  `observed_projection_gate_passes_and_rejects_tampered_provenance` covers
+  matching/mismatching planar, extrusion, full and refused subspaces. Added
+  `observed_seed_subspace_projection_parity_matches_holon_complex`: a
+  subspace-gated observed-seed plan matches the `HolonComplex` with 0 cell
+  mismatches. Lawful gate test list updated (32/32). Tests: `rheo-dzog` **410**,
+  `rheo-dzog-render` 229, `dzog-seed` 37, `dzog-play` 111, `rheo-bundle` 10,
+  holon 9/9, single-world 9/9, moment agreement PASS. A4 closed.
 
 ### P1 algorithmic refinement queue (research 2026-12-15)
 
@@ -1242,6 +1257,14 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   aliasing/crawl, holes, occlusion errors or camera artifacts**; notes brick
   textures remain soft/low-resolution and a minor foreground floor/wall
   junction artifact (static, not temporal).
+
+### Fresh Rheo after A4 subspace-gated observed parity (2026-12-15)
+
+- Recorded `out/1205_wolf3d_a4_subspace_gate.mp4` (4.0 s, 1280x720, 24 fps,
+  SSAA4, 96 frames) from assessed bundle; byte-identical to `out/1204`.
+- Rheo clip: clean motion except a reported minor floor reflection flicker;
+  the same bytes were called clean in 1204, so this is advisory model noise;
+  no popping/tearing/aliasing/holes/occlusion/camera artifacts.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

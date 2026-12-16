@@ -2330,6 +2330,15 @@ walk, exact/Holon architecture, Holon clock/provenance and analytic moments
 share that authority; surface moments must declare `reads_shared_support` and
 must never claim observed provenance or instantiate a second support.
 
+**Subspace-gated observed projection parity (2026-12-15).** The
+observed-contact gate validates the selected `ProjectionSubspace` against the
+projected seed support: planar captures require quads parallel to the assessed
+plane normal; orthogonal-extrusion captures require normals orthogonal to the
+extrusion span or aligned with the base plane normal; full-3D imposes no
+orientation restriction; refused subspaces reject observed projection. A
+subspace-gated observed-seed plan matches the `HolonComplex` with zero cell
+mismatches.
+
 **Capture assessment persistence and consumption (2026-12-15).** The bundle
 schema includes `observed/assessment` carrying the serialized `CaptureModel`.
 The generator assesses the finished bundle and persists the section;
