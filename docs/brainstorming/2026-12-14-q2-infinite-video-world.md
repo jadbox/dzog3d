@@ -1497,6 +1497,14 @@ explicit.
   readout 0.000 ms over 12 evals (global-shutter). Wolf near-static bundle
   centers span ~0.2 m; depth observability 126/157 keeps refusal honest.
 
+### Workstream 0.1 mixed-closure consolidation + gap closing (2026-12-16)
+
+- Mixed observed supports now use dominant material per support and close
+  1-cell gaps; consonance requires all corners inside an inferred quad.
+  Wolf mixed observed quads 56 -> 8 (area 3.27 -> 1.12 m2), Q2 39 -> 6
+  (2.18 -> 0.91 m2); standalone observed plan unchanged; still opt-in because
+  coverage <1% envelope and visual parity not cleared.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

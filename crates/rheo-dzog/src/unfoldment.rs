@@ -3861,6 +3861,10 @@ pub const MIXED_OBSERVED_AREA_BUDGET: f32 = 1.0;
 pub const MIXED_ENVELOPE_ALIGN_COS: f32 = 0.95;
 pub const MIXED_ENVELOPE_PLANE_TOL_CELLS: f32 = 0.3;
 pub const MIXED_ENVELOPE_EXTENT_PAD_CELLS: f32 = 0.5;
+/// Named prior: whether planar support tiling closes 1-cell gaps between
+/// occupied cells on the same plane so coherent observed surfaces stay
+/// rectangular instead of speckled fragments.
+pub const OBSERVED_SURFACE_CLOSE_1_CELL_GAPS: bool = true;
 /// Named priors for inferred side-wall luminaires in the underdetermined
 /// no-room/no-feature closure (geometry/emission labelled InferredClosure).
 pub const INFERRED_LUMINAIRE_WIDTH_FRAC: f32 = 0.07;
@@ -4236,12 +4240,13 @@ impl ObservedSurfacePlan {
 pub fn observed_planar_surface_projection_plan(
     seed: &ImplicateSeed,
 ) -> Result<ObservedSurfacePlan, String> {
-    observed_planar_surface_projection_plan_with_threshold(seed, 0.0)
+    observed_planar_surface_projection_plan_with_threshold(seed, 0.0, false)
 }
 
 fn observed_planar_surface_projection_plan_with_threshold(
     seed: &ImplicateSeed,
     min_support_fraction: f32,
+    consolidate_support_material: bool,
 ) -> Result<ObservedSurfacePlan, String> {
     use std::collections::{BTreeMap, BTreeSet, HashSet};
     let scale = seed.support_cell.max(1.0e-4);
@@ -4345,25 +4350,88 @@ fn observed_planar_surface_projection_plan_with_threshold(
         ];
         let p0 = [-normal[0] * offset, -normal[1] * offset, -normal[2] * offset];
         let mut rows: BTreeMap<u16, BTreeMap<i32, BTreeSet<i32>>> = BTreeMap::new();
-        for atom_index in proposed {
-            if !covered.insert(atom_index) {
-                continue;
+        if consolidate_support_material {
+            let mut material_counts: BTreeMap<u16, usize> = BTreeMap::new();
+            for &atom_index in &proposed {
+                if let Some(atom) = seed.atoms.get(atom_index) {
+                    *material_counts.entry(atom.material).or_default() += 1;
+                }
             }
-            let atom = &seed.atoms[atom_index];
-            let rel = [
-                atom.position[0] - p0[0],
-                atom.position[1] - p0[1],
-                atom.position[2] - p0[2],
-            ];
-            let cu = rel[0] * u[0] + rel[1] * u[1] + rel[2] * u[2];
-            let cv = rel[0] * v[0] + rel[1] * v[1] + rel[2] * v[2];
-            let ci = (cu / cell).floor() as i32;
-            let cj = (cv / cell).floor() as i32;
-            rows.entry(atom.material)
-                .or_default()
-                .entry(cj)
-                .or_default()
-                .insert(ci);
+            let Some(support_material) = material_counts
+                .iter()
+                .max_by(|a, b| a.1.cmp(b.1).then_with(|| b.0.cmp(a.0)))
+                .map(|(material, _)| *material)
+            else {
+                continue;
+            };
+            let mut cells: BTreeSet<(i32, i32)> = BTreeSet::new();
+            for atom_index in proposed {
+                if !covered.insert(atom_index) {
+                    continue;
+                }
+                let atom = &seed.atoms[atom_index];
+                let rel = [
+                    atom.position[0] - p0[0],
+                    atom.position[1] - p0[1],
+                    atom.position[2] - p0[2],
+                ];
+                let cu = rel[0] * u[0] + rel[1] * u[1] + rel[2] * u[2];
+                let cv = rel[0] * v[0] + rel[1] * v[1] + rel[2] * v[2];
+                cells.insert(((cu / cell).floor() as i32, (cv / cell).floor() as i32));
+            }
+            if OBSERVED_SURFACE_CLOSE_1_CELL_GAPS {
+                let mut fill = Vec::new();
+                let mut by_row: BTreeMap<i32, Vec<i32>> = BTreeMap::new();
+                let mut by_col: BTreeMap<i32, Vec<i32>> = BTreeMap::new();
+                for &(ci, cj) in &cells {
+                    by_row.entry(cj).or_default().push(ci);
+                    by_col.entry(ci).or_default().push(cj);
+                }
+                for (cj, mut cols) in by_row {
+                    cols.sort_unstable();
+                    for pair in cols.windows(2) {
+                        if pair[1] - pair[0] == 2 {
+                            fill.push((pair[0] + 1, cj));
+                        }
+                    }
+                }
+                for (ci, mut rows_y) in by_col {
+                    rows_y.sort_unstable();
+                    for pair in rows_y.windows(2) {
+                        if pair[1] - pair[0] == 2 {
+                            fill.push((ci, pair[0] + 1));
+                        }
+                    }
+                }
+                for cell in fill {
+                    cells.insert(cell);
+                }
+            }
+            let row_map = rows.entry(support_material).or_default();
+            for (ci, cj) in cells {
+                row_map.entry(cj).or_default().insert(ci);
+            }
+        } else {
+            for atom_index in proposed {
+                if !covered.insert(atom_index) {
+                    continue;
+                }
+                let atom = &seed.atoms[atom_index];
+                let rel = [
+                    atom.position[0] - p0[0],
+                    atom.position[1] - p0[1],
+                    atom.position[2] - p0[2],
+                ];
+                let cu = rel[0] * u[0] + rel[1] * u[1] + rel[2] * u[2];
+                let cv = rel[0] * v[0] + rel[1] * v[1] + rel[2] * v[2];
+                let ci = (cu / cell).floor() as i32;
+                let cj = (cv / cell).floor() as i32;
+                rows.entry(atom.material)
+                    .or_default()
+                    .entry(cj)
+                    .or_default()
+                    .insert(ci);
+            }
         }
         let mut rects: Vec<(u16, i32, i32, i32, i32)> = Vec::new();
         for (material, rowmap) in rows {
@@ -4675,11 +4743,6 @@ fn mixed_observed_support_conforms(
     observed: &ArchQuad,
     inferred: &[ArchQuad],
 ) -> bool {
-    let center = [
-        (observed.corners[0][0] + observed.corners[1][0] + observed.corners[2][0] + observed.corners[3][0]) * 0.25,
-        (observed.corners[0][1] + observed.corners[1][1] + observed.corners[2][1] + observed.corners[3][1]) * 0.25,
-        (observed.corners[0][2] + observed.corners[1][2] + observed.corners[2][2] + observed.corners[3][2]) * 0.25,
-    ];
     let plane_tol = scale * MIXED_ENVELOPE_PLANE_TOL_CELLS;
     let pad = scale * MIXED_ENVELOPE_EXTENT_PAD_CELLS;
     for base in inferred {
@@ -4692,11 +4755,6 @@ fn mixed_observed_support_conforms(
         let base_offset = -(base.normal[0] * base.corners[0][0]
             + base.normal[1] * base.corners[0][1]
             + base.normal[2] * base.corners[0][2]);
-        let plane_distance =
-            (base.normal[0] * center[0] + base.normal[1] * center[1] + base.normal[2] * center[2] + base_offset).abs();
-        if plane_distance > plane_tol {
-            continue;
-        }
         let edge_u = [
             base.corners[1][0] - base.corners[0][0],
             base.corners[1][1] - base.corners[0][1],
@@ -4714,14 +4772,25 @@ fn mixed_observed_support_conforms(
         }
         let u = [edge_u[0] / len_u, edge_u[1] / len_u, edge_u[2] / len_u];
         let v = [edge_v[0] / len_v, edge_v[1] / len_v, edge_v[2] / len_v];
-        let rel = [
-            center[0] - base.corners[0][0],
-            center[1] - base.corners[0][1],
-            center[2] - base.corners[0][2],
-        ];
-        let cu = rel[0] * u[0] + rel[1] * u[1] + rel[2] * u[2];
-        let cv = rel[0] * v[0] + rel[1] * v[1] + rel[2] * v[2];
-        if cu >= -pad && cu <= len_u + pad && cv >= -pad && cv <= len_v + pad {
+        let all_inside = observed.corners.iter().all(|corner| {
+            let plane_distance = (base.normal[0] * corner[0]
+                + base.normal[1] * corner[1]
+                + base.normal[2] * corner[2]
+                + base_offset)
+                .abs();
+            if plane_distance > plane_tol {
+                return false;
+            }
+            let rel = [
+                corner[0] - base.corners[0][0],
+                corner[1] - base.corners[0][1],
+                corner[2] - base.corners[0][2],
+            ];
+            let cu = rel[0] * u[0] + rel[1] * u[1] + rel[2] * u[2];
+            let cv = rel[0] * v[0] + rel[1] * v[1] + rel[2] * v[2];
+            cu >= -pad && cu <= len_u + pad && cv >= -pad && cv <= len_v + pad
+        });
+        if all_inside {
             return true;
         }
     }
@@ -4738,7 +4807,7 @@ pub fn mixed_surface_closure_plan(
     frame: &SeedFrame,
 ) -> Result<MixedClosurePlan, String> {
     let observed_plan =
-        observed_planar_surface_projection_plan_with_threshold(seed, MIXED_SUPPORT_MIN_FRACTION)?;
+        observed_planar_surface_projection_plan_with_threshold(seed, MIXED_SUPPORT_MIN_FRACTION, true)?;
     let support_end = observed_plan.support_quads.min(observed_plan.quads.len());
     let inferred_quads = inferred_surface_closure(seed, options, frame);
     let scale = seed.support_cell.max(1.0e-4);
@@ -8956,6 +9025,95 @@ mod tests {
             !coherent && max_area > reference * 0.05,
             "oversized projective patch must reject closed observed claim"
         );
+    }
+
+    #[test]
+    fn mixed_closure_consolidates_support_material_and_closes_one_cell_gaps() {
+        let bounds = SeedBounds::new([-1.0; 3], [3.0; 3]).unwrap();
+        let mut seed = ImplicateSeed::new(0.25, bounds, 1, [7u8; 32]).unwrap();
+        for index in 0..2 {
+            seed.push_material(SeedMaterial {
+                albedo: if index == 0 { [0.5, 0.5, 0.5] } else { [0.6, 0.4, 0.3] },
+                roughness: 0.7,
+                form: 1,
+                weight: 1.0,
+            })
+            .unwrap();
+        }
+        // Plane y=0; occupied cells skip one middle column/row so the
+        // 1-cell gap closer adds area. Materials are skewed to material 0.
+        let xs = [0.0f32, 0.1875, 0.5625, 0.75];
+        let zs = [0.0f32, 0.1875, 0.375, 0.5625];
+        let mut count = 0usize;
+        for &x in &xs {
+            for &z in &zs {
+                let material = if count % 4 == 0 { 1 } else { 0 };
+                count += 1;
+                seed.push_atom(SeedAtom {
+                    position: [x, 0.001, z],
+                    plane: SeedPlane::new([0.0, 1.0, 0.0], 0.0, 1.0, 0.0).unwrap(),
+                    distinction: [0.8, 0.4, 0.2, 0.8],
+                    heat: SeedHeat::new(0.7, 0.5, 0.2, 0.4).unwrap(),
+                    scale: 0,
+                    material,
+                    provenance: Origin::Observed,
+                    observations: 3,
+                    residual: 0.01,
+                })
+                .unwrap();
+            }
+        }
+        let base = observed_planar_surface_projection_plan_with_threshold(&seed, 0.0, false).unwrap();
+        let consolidated =
+            observed_planar_surface_projection_plan_with_threshold(&seed, 0.0, true).unwrap();
+        assert_eq!(base.residual_atoms, 0);
+        assert_eq!(consolidated.residual_atoms, 0);
+        let base_materials: std::collections::BTreeSet<u16> =
+            base.quads.iter().map(|q| q.material).collect();
+        let consolidated_materials: std::collections::BTreeSet<u16> =
+            consolidated.quads.iter().map(|q| q.material).collect();
+        assert!(base_materials.len() >= 2, "base quads keep per-atom materials");
+        assert_eq!(consolidated_materials.len(), 1);
+        assert!(consolidated.quads.len() < base.quads.len());
+        let quad_area = |q: &ArchQuad| -> f32 {
+            let c = q.corners;
+            let e1 = [c[1][0] - c[0][0], c[1][1] - c[0][1], c[1][2] - c[0][2]];
+            let e2 = [c[3][0] - c[0][0], c[3][1] - c[0][1], c[3][2] - c[0][2]];
+            let cr = [
+                e1[1] * e2[2] - e1[2] * e2[1],
+                e1[2] * e2[0] - e1[0] * e2[2],
+                e1[0] * e2[1] - e1[1] * e2[0],
+            ];
+            (cr[0] * cr[0] + cr[1] * cr[1] + cr[2] * cr[2]).sqrt()
+        };
+        let base_area: f32 = base.quads.iter().map(quad_area).sum();
+        let consolidated_area: f32 = consolidated.quads.iter().map(quad_area).sum();
+        assert!(
+            consolidated_area > base_area * 1.01,
+            "gap closing expands area {base_area} -> {consolidated_area}"
+        );
+        // Envelope consonance requires every observed corner inside the base.
+        let mk = |cx: f32, half: f32| ArchQuad {
+            corners: [
+                [cx - half, 0.0, -half],
+                [cx + half, 0.0, -half],
+                [cx + half, 0.0, half],
+                [cx - half, 0.0, half],
+            ],
+            normal: [0.0, 1.0, 0.0],
+            color: [0.5; 3],
+            emission: 0.0,
+            role: 1,
+            material: 0,
+            roughness: 0.7,
+            metallic: 0.0,
+            form_scale: 0.0,
+            form: 0,
+            provenance: ProvenanceRecord::new(Origin::Inferred, ProducerRelation::InferredClosure, 1),
+        };
+        let base_quad = mk(0.0, 1.0);
+        assert!(mixed_observed_support_conforms(1.0, &mk(0.0, 0.5), std::slice::from_ref(&base_quad)));
+        assert!(!mixed_observed_support_conforms(1.0, &mk(0.0, 1.7), &[base_quad]));
     }
 
     #[test]

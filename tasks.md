@@ -1914,6 +1914,32 @@ second shading world.
   agreement PASS, capture corpus PASS, D1 gate PASS. Remaining 0.1: observed
   supports need cleaner plane clustering/coverage and visual parity before
   mixed closure can replace inferred envelope.
+  **Workstream 0.1 mixed-closure support consolidation + gap-closing slice
+  (2026-12-16):** added `OBSERVED_SURFACE_CLOSE_1_CELL_GAPS` and
+  `consolidate_support_material` path used only by mixed closure:
+  each planar observed support picks its dominant material (instead of
+  per-atom patchwork material cells) and closes 1-cell gaps between occupied
+  cells along support rows/columns; standalone observed projection keeps
+  per-atom material tiling so its coverage/material gate stays intact.
+  `mixed_observed_support_conforms` now requires all four observed corners
+  (plane distance and in-plane extent) to lie inside one inferred envelope
+  quad rather than only the center, rejecting protruding fragments. New test
+  `mixed_closure_consolidates_support_material_and_closes_one_cell_gaps`
+  verifies two-material support consolidates to one dominant material, gap
+  closing expands area, and an oversized observed quad fails envelope
+  consonance. Real mixed-plan measurements (opt-in `RHEO_MIXED_CLOSURE=1`):
+  Wolf observed quads **56 -> 8**, observed area **3.27 -> 1.12 m2** / 136.53;
+  Q2 observed quads **39 -> 6**, area **2.18 -> 0.91 m2** / 192.69; standalone
+  observed plans unchanged (Wolf 1742 support quads / residual 359/3176, Q2
+  2107 / 1103/6186). Coverage remains under 1% of envelope area and visual
+  parity/coherent replacement is not yet cleared, so mixed closure stays
+  opt-in and production remains on the labelled inferred closure. Fresh
+  `out/1298_wolf3d_01_mixed_consolidated.mp4` and
+  `out/1299_q2_01_mixed_consolidated.mp4` byte-identical to 1296/1297; Rheo
+  clips clean (Q2 flat lighting/texture stretching noted, no geometry glitch).
+  Tests: `rheo-dzog` **441**, `dzog-seed` 49, `dzog-play` 111,
+  `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33, holon 9/9,
+  single-world 9/9, moment agreement PASS, capture corpus PASS, D1 gate PASS.
   **A4 projection-subspace slice (2026-12-15, partial):** `capture.rs` now
   exposes `ProjectionSubspace`/`ProjectionSubspaceKind` derived from the
   unified `CaptureModel` (`plane_normal`, `motion_axis`, ranks, confidence;
@@ -2850,6 +2876,15 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   96 frames); byte-identical to 1294/1295.
 - Rheo clip: Wolf clean (no defects); Q2 no defects/geometry issues, coherent
   architecture and lamps visible, flat lighting/low-res textures noted.
+
+### Fresh Rheo after Workstream 0.1 mixed plan consolidation (2026-12-16)
+
+- Recorded `out/1298_wolf3d_01_mixed_consolidated.mp4` and
+  `out/1299_q2_01_mixed_consolidated.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames); byte-identical to 1296/1297 (default inferred production).
+- Rheo clip: Wolf clean/no defects; Q2 no geometry glitches, coherent
+  architecture/lamps visible; flat floor lighting and slight wall texture
+  stretching noted.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

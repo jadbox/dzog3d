@@ -2482,6 +2482,12 @@ across scales rather than smallest scale priority; real contact-sign agreement
 rises to ~0.92 (threshold 0.95), envelope coverage remains ~0.86-0.88, and 2D
 holdout still has no agreeing observed views.
 
+**Mixed-closure support consolidation (2026-12-16).** Mixed observed supports
+consolidate to one dominant material per support and close one-cell occupied
+gaps, with envelope consonance requiring all four corners inside an inferred
+quad; thin observed coverage keeps mixed closure opt-in behind the labelled
+inferred closure.
+
 **Reprojection-gated tracked landmarks (2026-12-16).** Pixel tracks retain
 finished tracks and enter capture evidence only when their triangulation
 reprojection RMS is within the named subpixel quality prior; known-pose
