@@ -662,9 +662,31 @@ measured gate, not prose.
   clean. Tests: `rheo-dzog` **435**, `dzog-seed` 48, `dzog-play` 111,
   `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33, holon 9/9,
   single-world 9/9, moment agreement PASS, capture corpus PASS, D1 gate PASS.
+  **P1 opt-in rolling-shutter observation model slice (2026-12-16):** added
+  `FactorGraphOptions.rolling_shutter_readout_s` (default 0 = global shutter)
+  and `rolling_shutter_frame_s` (default 1/24 s), row-time pose interpolation
+  (`fg_interpolate_pose`, `fg_rolling_neighbor`) between adjacent views, chain
+  weights into both view pose blocks and intrinsics cross blocks, and
+  `FactorGraphSummary.rolling_shutter_observations`. CLI flags
+  `--factor-rolling-shutter-ms`, `--factor-frame-fps`, and
+  `--factor-optimize-focal`. Test
+  `factor_graph_rolling_shutter_model_recovers_perturbed_poses` generates
+  rolling-shuttered box observations (20 ms readout, 24 fps), verifies global
+  shutter leaves >0.1 px RMS, rolling model recovers <0.05 px (>50% lower),
+  reports all rolling observations, deterministic repeat, and rejects
+  negative readout/non-positive frame interval. Real Q2 supported-projection
+  probe with 30 ms readout degrades (RMS 1.061 px, outlier 0.642, pose rank
+  125/132, depth 327/328) and is refused honestly; default global path
+  unchanged (RMS 0.995 px, outlier 0.308, rank 131/131, supported). Fresh
+  `out/1286_wolf3d_p1_rolling_shutter.mp4` and
+  `out/1287_q2_p1_rolling_shutter.mp4` byte-identical to 1284/1285; Rheo clips
+  clean (Q2 flat lighting/low-res textures noted). Tests: `rheo-dzog` **436**,
+  `dzog-seed` 48, `dzog-play` 111, `rheo-dzog-render` 231, `rheo-bundle` 10,
+  lawful 33/33, holon 9/9, single-world 9/9, moment agreement PASS, capture
+  corpus PASS, D1 gate PASS.
   Remaining P1: real Q2 held-out track quality (64% outlier tracks), Wolf
-  near-static refusal, rolling-shutter opt-in, closed-form 5-pt, and radial
-  k1 joint variable (outer calibration currently).
+  near-static refusal, closed-form 5-pt, radial k1 joint variable (outer
+  calibration currently), and rolling-shutter calibration/readout estimation.
   **Q2/Wolf3D default-path validation + seed lighting priority (2026-12-16):**
   production now applies seed-derived `LightingClosure` even when a bundle
   `.fit.json` exists; stale fit lighting values are opt-in only via
@@ -2660,6 +2682,14 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 - Rheo clip: Wolf clean (no defects); Q2 no artifacts/geometry issues, lamps
   visible, coherent architecture; flat lighting and low-resolution muddy
   textures noted.
+
+### Fresh Rheo after P1 rolling-shutter observation model (2026-12-16)
+
+- Recorded `out/1286_wolf3d_p1_rolling_shutter.mp4` and
+  `out/1287_q2_p1_rolling_shutter.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames); byte-identical to 1284/1285.
+- Rheo clip: Wolf clean (no defects); Q2 no defects, coherent architecture,
+  lamps visible; flat lighting and low-resolution/muddy textures noted.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

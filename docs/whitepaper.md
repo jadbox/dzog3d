@@ -2482,6 +2482,11 @@ across scales rather than smallest scale priority; real contact-sign agreement
 rises to ~0.92 (threshold 0.95), envelope coverage remains ~0.86-0.88, and 2D
 holdout still has no agreeing observed views.
 
+**Opt-in rolling-shutter observation model (2026-12-16).** Observations may
+carry row-time pose interpolation between adjacent observed views scaled by
+readout duration and frame interval, with chain-weighted pose/intrinsics
+derivatives; global shutter remains the default.
+
 **Joint focal-scale intrinsics in the Schur graph (2026-12-16).** The
 factor graph can refine one shared log-focal-scale variable jointly with
 poses and landmarks via cross blocks and Schur elimination, reporting

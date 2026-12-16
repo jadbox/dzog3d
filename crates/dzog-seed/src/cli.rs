@@ -460,6 +460,29 @@ fn factor_graph(bundle: &str, rest: &[String]) -> Result<(), String> {
                 options.focal_scale = parse(value, "--factor-focal-scale")?;
                 index += 2;
             }
+            "--factor-rolling-shutter-ms" => {
+                let value = rest
+                    .get(index + 1)
+                    .ok_or("--factor-rolling-shutter-ms needs a value")?;
+                let ms: f32 = parse(value, "--factor-rolling-shutter-ms")?;
+                options.rolling_shutter_readout_s = ms / 1000.0;
+                index += 2;
+            }
+            "--factor-frame-fps" => {
+                let value = rest
+                    .get(index + 1)
+                    .ok_or("--factor-frame-fps needs a value")?;
+                let fps: f32 = parse(value, "--factor-frame-fps")?;
+                if !fps.is_finite() || fps <= 0.0 {
+                    return Err("--factor-frame-fps must be finite and positive".into());
+                }
+                options.rolling_shutter_frame_s = 1.0 / fps;
+                index += 2;
+            }
+            "--factor-optimize-focal" => {
+                options.optimize_focal_scale = true;
+                index += 1;
+            }
             "--holdout-mod" => {
                 let value = rest
                     .get(index + 1)

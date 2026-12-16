@@ -1453,6 +1453,13 @@ explicit.
   observability. Box distorted focal 1.12/k1 .08 recovers focal within .05,
   RMS <0.1, rank 12/expected 12; fixed focal >5x RMS. Default off.
 
+### P1 opt-in rolling-shutter observation model (2026-12-16)
+
+- Row-time pose interpolation across adjacent views with chain weights into
+  pose/intrinsics blocks; default off. Synthetic 20 ms readout test recovers
+  <0.05 px vs global >0.1 px; real Q2 30 ms probe refused (RMS 1.061 px,
+  outlier .642, rank 125/132). Global path unchanged/supported.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`
