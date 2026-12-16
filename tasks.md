@@ -435,6 +435,18 @@ whole scene's biome/order, not a single-frame palette heuristic.
   exact-plane corners, provenance, material/form and exclusion of inferred
   atoms. Not yet wired into production selection or contact-matrix parity;
   geometry still uses grammar plans until parity gate lands.
+  **Parity/rejection gate (2026-12-15):** added `ObservedProjectionParity` and
+  `observed_projection_gate(seed, quads)` measuring observed atom count,
+  projected quads, covered atoms, plane RMS, material/form/provenance
+  mismatches and inferred leaks; rejects uncovered atoms, plane RMS over
+  `0.05 * support_cell`, material/form mismatches and any non-observed or
+  non-`SeedContact` quad. Test
+  `observed_projection_gate_passes_and_rejects_tampered_provenance` certifies
+  the projected fixture (4/4 atoms covered, RMS < 1e-4) and rejects tampered
+  provenance/form. Tests: `rheo-dzog` **388**, `rheo-dzog-render` 228,
+  `dzog-seed` 35, `dzog-play` 111, gate 30/30. Still not wired into
+  production selection; next slice is A/B promotion with observed-contact
+  parity against the Holon complex.
 - [ ] **0.2 — Retire grammar-first production path.**
   Quarantine `plan_masonry`/`plan_corridor` as test/diagnostic fixtures only
   (module-gated or moved), remove their use from `architecture_plan`,
@@ -621,6 +633,15 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   **aliasing on thin cyan ceiling light strips**, and **over-saturated blue
   wall**; 4.0 s clip clean forward motion (no popping/flicker/tearing/holes/
   occlusion errors/camera artifacts).
+
+### Fresh Rheo after observed-projection parity gate (2026-12-15)
+
+- Recorded `out/1181_wolf3d_projection_gate.mp4` (4.0 s, 1280x720, 24 fps,
+  SSAA4, 96 frames). Still `1181_wolf3d_projection_gate_still.png`: coherent
+  corridor, crown molding present; Rheo flags foreground-wall motion
+  blur/smearing (texture read), ceiling-strip/door-frame aliasing, and
+  flat/soft lighting/AO; 4.0 s clip clean forward motion, no popping/flicker/
+  tearing/holes/occlusion errors/camera artifacts.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

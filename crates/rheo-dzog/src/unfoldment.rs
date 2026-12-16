@@ -3968,6 +3968,176 @@ pub fn observed_contact_projection_plan(
     Ok(quads)
 }
 
+/// Parity metrics for the observed-contact projection against the observed
+/// seed atoms and their boundary/material records (Workstream 0.1 gate).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ObservedProjectionParity {
+    pub observed_atoms: usize,
+    pub projected_quads: usize,
+    pub covered_atoms: usize,
+    pub plane_rms: f32,
+    pub material_mismatch: usize,
+    pub form_mismatch: usize,
+    pub provenance_mismatch: usize,
+    pub inferred_leak: usize,
+}
+
+/// Measure observed-projection coverage, plane residual and provenance/material
+/// consistency, then reject a projection that does not certify the observed
+/// seed support.
+pub fn observed_projection_gate(
+    seed: &ImplicateSeed,
+    quads: &[ArchQuad],
+) -> Result<ObservedProjectionParity, String> {
+    let scale = seed.support_cell.max(1.0e-4);
+    let plane_tol = scale * 0.05;
+    let bounds_tol = scale * 0.55;
+    let mut parity = ObservedProjectionParity {
+        observed_atoms: 0,
+        projected_quads: quads.len(),
+        covered_atoms: 0,
+        plane_rms: 0.0,
+        material_mismatch: 0,
+        form_mismatch: 0,
+        provenance_mismatch: 0,
+        inferred_leak: 0,
+    };
+    for quad in quads {
+        let valid_provenance = quad.provenance.validate().is_ok()
+            && quad.provenance.origin == Origin::Observed
+            && quad.provenance.producer == ProducerRelation::SeedContact;
+        if !valid_provenance {
+            parity.provenance_mismatch += 1;
+        }
+        if quad.provenance.origin != Origin::Observed {
+            parity.inferred_leak += 1;
+        }
+        match seed.materials.get(quad.material as usize) {
+            Some(material) => {
+                if quad.form != material.form {
+                    parity.form_mismatch += 1;
+                }
+            }
+            None => parity.material_mismatch += 1,
+        }
+    }
+    let mut squared_sum = 0.0f64;
+    let mut covered = 0usize;
+    let mut observed = 0usize;
+    for atom in &seed.atoms {
+        if atom.provenance != Origin::Observed
+            || atom.observations == 0
+            || atom.plane.is_free_space()
+        {
+            continue;
+        }
+        observed += 1;
+        let atom_normal = atom.plane.normal;
+        let mut best_distance = f32::INFINITY;
+        let mut hit = false;
+        for quad in quads {
+            if quad.material != atom.material {
+                continue;
+            }
+            let facing = quad.normal[0] * atom_normal[0]
+                + quad.normal[1] * atom_normal[1]
+                + quad.normal[2] * atom_normal[2];
+            if facing < 0.8 {
+                continue;
+            }
+            let offset = -(quad.normal[0] * quad.corners[0][0]
+                + quad.normal[1] * quad.corners[0][1]
+                + quad.normal[2] * quad.corners[0][2]);
+            let distance = (quad.normal[0] * atom.position[0]
+                + quad.normal[1] * atom.position[1]
+                + quad.normal[2] * atom.position[2]
+                + offset)
+                .abs();
+            best_distance = best_distance.min(distance);
+            if distance > plane_tol {
+                continue;
+            }
+            let edge_u = [
+                quad.corners[1][0] - quad.corners[0][0],
+                quad.corners[1][1] - quad.corners[0][1],
+                quad.corners[1][2] - quad.corners[0][2],
+            ];
+            let edge_v = [
+                quad.corners[3][0] - quad.corners[0][0],
+                quad.corners[3][1] - quad.corners[0][1],
+                quad.corners[3][2] - quad.corners[0][2],
+            ];
+            let len_u = (edge_u[0] * edge_u[0] + edge_u[1] * edge_u[1] + edge_u[2] * edge_u[2]).sqrt();
+            let len_v = (edge_v[0] * edge_v[0] + edge_v[1] * edge_v[1] + edge_v[2] * edge_v[2]).sqrt();
+            if len_u <= 1.0e-6 || len_v <= 1.0e-6 {
+                continue;
+            }
+            let u = (edge_u[0] / len_u, edge_u[1] / len_u, edge_u[2] / len_u);
+            let v = (edge_v[0] / len_v, edge_v[1] / len_v, edge_v[2] / len_v);
+            let rel = [
+                atom.position[0] - quad.corners[0][0],
+                atom.position[1] - quad.corners[0][1],
+                atom.position[2] - quad.corners[0][2],
+            ];
+            let cu = rel[0] * u.0 + rel[1] * u.1 + rel[2] * u.2;
+            let cv = rel[0] * v.0 + rel[1] * v.1 + rel[2] * v.2;
+            if cu >= -bounds_tol
+                && cu <= len_u + bounds_tol
+                && cv >= -bounds_tol
+                && cv <= len_v + bounds_tol
+            {
+                hit = true;
+                break;
+            }
+        }
+        if hit {
+            covered += 1;
+            squared_sum += (best_distance as f64) * (best_distance as f64);
+        }
+    }
+    parity.observed_atoms = observed;
+    parity.covered_atoms = covered;
+    parity.plane_rms = if covered > 0 {
+        (squared_sum / covered as f64).sqrt() as f32
+    } else if observed == 0 {
+        0.0
+    } else {
+        f32::INFINITY
+    };
+    if parity.inferred_leak > 0 {
+        return Err(format!(
+            "observed projection leaks {} inferred/origin-mismatched quads",
+            parity.inferred_leak
+        ));
+    }
+    if parity.provenance_mismatch > 0 {
+        return Err(format!(
+            "observed projection has {} provenance mismatches",
+            parity.provenance_mismatch
+        ));
+    }
+    if parity.material_mismatch > 0 || parity.form_mismatch > 0 {
+        return Err(format!(
+            "observed projection has {} material / {} form mismatches",
+            parity.material_mismatch, parity.form_mismatch
+        ));
+    }
+    if parity.covered_atoms != parity.observed_atoms {
+        return Err(format!(
+            "observed projection covers {}/{} observed atoms",
+            parity.covered_atoms, parity.observed_atoms
+        ));
+    }
+    if parity.plane_rms > scale * 0.05 {
+        return Err(format!(
+            "observed projection plane rms {:.4} m exceeds {:.4} m",
+            parity.plane_rms,
+            scale * 0.05
+        ));
+    }
+    Ok(parity)
+}
+
 fn architecture_plan(
     seed: &ImplicateSeed,
     options: UnfoldOptions,
@@ -6369,6 +6539,68 @@ mod tests {
                 && triangle.provenance.validate().is_ok()
         }));
     }
+    fn observed_projection_seed() -> (ImplicateSeed, u16) {
+        let bounds = SeedBounds::new([-2.0; 3], [2.0; 3]).unwrap();
+        let mut seed = ImplicateSeed::new(0.25, bounds, 1, [7u8; 32]).unwrap();
+        let material = seed
+            .push_material(SeedMaterial {
+                albedo: [0.6, 0.55, 0.5],
+                roughness: 0.7,
+                form: 1,
+                weight: 1.0,
+            })
+            .unwrap();
+        for (x, y) in [(0.0, 0.0), (0.5, 0.0), (0.0, 0.5), (0.5, 0.5)] {
+            seed.push_atom(SeedAtom {
+                position: [x, y, 1.0],
+                plane: SeedPlane::new([0.0, 0.0, 1.0], -1.0, 1.0, 0.0).unwrap(),
+                distinction: [0.8, 0.4, 0.2, 0.8],
+                heat: SeedHeat::new(0.7, 0.5, 0.2, 0.4).unwrap(),
+                scale: 0,
+                material,
+                provenance: Origin::Observed,
+                observations: 3,
+                residual: 0.01,
+            })
+            .unwrap();
+        }
+        seed.push_atom(SeedAtom {
+            position: [1.0, 1.0, 2.0],
+            plane: SeedPlane::new([0.0, 1.0, 0.0], -2.0, 1.0, 0.0).unwrap(),
+            distinction: [0.5, 0.5, 0.0, 0.8],
+            heat: SeedHeat::new(0.5, 0.5, 0.2, 0.4).unwrap(),
+            scale: 0,
+            material,
+            provenance: Origin::Inferred,
+            observations: 0,
+            residual: 0.0,
+        })
+        .unwrap();
+        (seed, material)
+    }
+
+    #[test]
+    fn observed_projection_gate_passes_and_rejects_tampered_provenance() {
+        let (seed, _) = observed_projection_seed();
+        let quads = observed_contact_projection_plan(&seed).unwrap();
+        let parity = observed_projection_gate(&seed, &quads).unwrap();
+        assert_eq!(parity.observed_atoms, 4);
+        assert_eq!(parity.covered_atoms, 4);
+        assert_eq!(parity.projected_quads, 1);
+        assert!(parity.plane_rms < 1.0e-4, "rms={}", parity.plane_rms);
+        assert_eq!(parity.material_mismatch, 0);
+        assert_eq!(parity.form_mismatch, 0);
+        assert_eq!(parity.provenance_mismatch, 0);
+        assert_eq!(parity.inferred_leak, 0);
+
+        let mut tampered = quads.clone();
+        tampered[0].provenance = ProvenanceRecord::template_grammar(0);
+        assert!(observed_projection_gate(&seed, &tampered).is_err());
+        let mut bad_form = quads.clone();
+        bad_form[0].form = 9;
+        assert!(observed_projection_gate(&seed, &bad_form).is_err());
+    }
+
     #[test]
     fn observed_contact_projection_emits_observed_seed_contact_quads() {
         let bounds = SeedBounds::new([-2.0; 3], [2.0; 3]).unwrap();

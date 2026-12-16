@@ -804,6 +804,17 @@ explicit.
 - `out/1180_wolf3d_ao_closure.mp4` (4 s, SSAA4) clean motion/geometry; advisory
   notes blue→brown transition and edge aliasing.
 
+### Observed-projection parity gate (2026-12-15)
+
+- `ObservedProjectionParity` / `observed_projection_gate(seed, quads)` measure
+  observed-atom coverage, projected quad count, plane RMS and
+  material/form/provenance leaks; reject uncovered atoms, over-tolerance plane
+  RMS, material/form mismatch and any non-observed/non-SeedContact quad. Test
+  covers 4/4 fixture atoms (RMS < 1e-4) and rejects tampered provenance/form.
+- Fresh Rheo 1181: coherent corridor, crown present; flags foreground texture
+  smearing/motion blur, ceiling/door aliasing, flat/soft lighting; 4.0 s clip
+  clean forward motion.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

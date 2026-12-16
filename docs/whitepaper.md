@@ -2286,6 +2286,15 @@ provenance into the carrier sentinel. All production grammar primitives
 validate as `Inferred` + `TemplateGrammar`; HolonRegion producer/generation
 remains open.
 
+**Observed-projection parity gate (2026-12-15).** `ObservedProjectionParity`
+and `observed_projection_gate(seed, quads)` certify the first observed-contact
+projection slice against the observed seed: atom coverage, projected quad
+count, plane RMS, material/form/provenance consistency and inferred-leak
+count; rejection fails uncovered atoms, plane RMS over `0.05 * support_cell`,
+material/form mismatches or any non-observed/non-`SeedContact` quad. It is a
+gate on the A/B projection path; production selection remains on grammar
+plans until the complex-parity promotion lands.
+
 **Demo visual closure tuning + doorway AO fix (2026-12-15, provisional).**
 Architectural role reflectance clamps seed chromatic ratios and mixes a muted
 tint so saturated seed accents do not paint neon walls; luminaire role 8
