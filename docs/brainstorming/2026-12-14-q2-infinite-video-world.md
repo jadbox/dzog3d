@@ -1334,6 +1334,14 @@ explicit.
   0.889 px but rejects 77.6% obs (>0.35 prior) -> refused; focal-scale sweep
   leaves 4.24 px floor unchanged. Synthetic outlier/singular test passes.
 
+### P1 epipolar-guided pixel tracks (2026-12-16)
+
+- Epipolar search gate (4 px default) makes pruned Q2 tracks pose/depth
+  observable (rank 113/114 >= expected 113, depth 627/627) with rms 3.84 px;
+  refused solely by 1 px support prior. Default robust graph Q2 625/625 depth
+  but rank 197/210; Wolf near-static still refused. Ambiguity margin off by
+  default; 0.05 leaves 94 tracks/rms 0.993 but rank 14/18.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

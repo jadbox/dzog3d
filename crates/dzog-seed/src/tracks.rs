@@ -30,6 +30,15 @@ pub const PIXEL_TRACK_MIN_SPACING: i32 = 8;
 pub const PIXEL_TRACK_MAX_TRACKS: usize = 768;
 pub const PIXEL_TRACK_MAX_NEW_PER_VIEW: usize = 192;
 pub const PIXEL_TRACK_MAX_MISSED_FRAMES: u32 = 1;
+/// Named prior: epipolar-line search gate in pixels (0 disables the gate).
+pub const PIXEL_TRACK_EPIPOLAR_TOL_PX: f32 = 4.0;
+/// Named prior: minimum NCC margin between the best peak and the strongest
+/// well-separated competing peak (0 disables the ambiguity gate).
+pub const PIXEL_TRACK_AMBIGUITY_MARGIN: f32 = 0.0;
+pub const PIXEL_TRACK_AMBIGUITY_SEPARATION_PX: i32 = 2;
+/// Named prior: minimum camera baseline (metres) before the epipolar gate is
+/// applied (near-static frames fall back to full patch search).
+pub const PIXEL_TRACK_MIN_EPIPOLAR_BASELINE_M: f32 = 0.02;
 pub const PIXEL_TRACK_MIN_DEPTH: f32 = 0.05;
 pub const PIXEL_TRACK_MAX_DEPTH: f32 = 40.0;
 /// Named prior: minimum pixel variance for a usable texture patch.
@@ -48,6 +57,8 @@ pub struct PixelTrackOptions {
     pub max_tracks: usize,
     pub max_new_per_view: usize,
     pub max_missed_frames: u32,
+    pub epipolar_tol_px: f32,
+    pub ambiguity_margin: f32,
 }
 
 impl Default for PixelTrackOptions {
@@ -62,6 +73,8 @@ impl Default for PixelTrackOptions {
             max_tracks: PIXEL_TRACK_MAX_TRACKS,
             max_new_per_view: PIXEL_TRACK_MAX_NEW_PER_VIEW,
             max_missed_frames: PIXEL_TRACK_MAX_MISSED_FRAMES,
+            epipolar_tol_px: PIXEL_TRACK_EPIPOLAR_TOL_PX,
+            ambiguity_margin: PIXEL_TRACK_AMBIGUITY_MARGIN,
         }
     }
 }
@@ -96,6 +109,7 @@ struct Track {
     template: Vec<f32>,
     prev_x: i32,
     prev_y: i32,
+    prev_view: usize,
     missed: u32,
     ncc_sum: f64,
     ncc_count: usize,
@@ -356,6 +370,67 @@ fn select_features(frame: &Frame, options: &PixelTrackOptions) -> Vec<(f32, i32,
     candidates
 }
 
+fn epipolar_line_distance_px(
+    prev: &CaptureView,
+    prev_uv: [f32; 2],
+    current: &CaptureView,
+    current_uv: [f32; 2],
+) -> Option<f32> {
+    let ray0 = prev.pixel_ray(prev_uv)?;
+    let b = [
+        current.center[0] as f64 - prev.center[0] as f64,
+        current.center[1] as f64 - prev.center[1] as f64,
+        current.center[2] as f64 - prev.center[2] as f64,
+    ];
+    let baseline = (b[0] * b[0] + b[1] * b[1] + b[2] * b[2]).sqrt();
+    if baseline < PIXEL_TRACK_MIN_EPIPOLAR_BASELINE_M as f64 {
+        return None;
+    }
+    let d0 = [ray0[0] as f64, ray0[1] as f64, ray0[2] as f64];
+    let n = [
+        d0[1] * b[2] - d0[2] * b[1],
+        d0[2] * b[0] - d0[0] * b[2],
+        d0[0] * b[1] - d0[1] * b[0],
+    ];
+    let right = [
+        current.right[0] as f64,
+        current.right[1] as f64,
+        current.right[2] as f64,
+    ];
+    let up = [
+        current.up[0] as f64,
+        current.up[1] as f64,
+        current.up[2] as f64,
+    ];
+    let forward = [
+        current.forward[0] as f64,
+        current.forward[1] as f64,
+        current.forward[2] as f64,
+    ];
+    let dot = |a: [f64; 3], v: [f64; 3]| a[0] * v[0] + a[1] * v[1] + a[2] * v[2];
+    let tan_half = (0.5 * current.fov_y as f64).tan();
+    let aspect = current.width as f64 / current.height.max(1) as f64;
+    let width = current.width.max(1) as f64;
+    let height = current.height.max(1) as f64;
+    let sx_coeff = 2.0 * tan_half * aspect / width;
+    let sy_coeff = -2.0 * tan_half / height;
+    let right_n = dot(right, n);
+    let up_n = dot(up, n);
+    let forward_n = dot(forward, n);
+    let l_x = sx_coeff * right_n;
+    let l_y = sy_coeff * up_n;
+    let denom = (l_x * l_x + l_y * l_y).sqrt();
+    if denom <= 1.0e-12 {
+        return None;
+    }
+    let px = current_uv[0] as f64;
+    let py = current_uv[1] as f64;
+    let sx = (2.0 * px / width - 1.0) * tan_half * aspect;
+    let sy = (1.0 - 2.0 * py / height) * tan_half;
+    let value = forward_n + sx * right_n + sy * up_n;
+    Some((value.abs() / denom) as f32)
+}
+
 fn lift_point(
     view: &ObservedView,
     frame: &Frame,
@@ -414,12 +489,30 @@ pub fn track_pixel_features(
                 let center_y = predicted[1].round() as i32;
                 let mut best: Option<(f32, i32, i32)> = None;
                 let search = options.search_radius;
+                let prev_capture = &capture_views[track.prev_view];
+                let prev_uv = [
+                    track.prev_x as f32 + 0.5,
+                    track.prev_y as f32 + 0.5,
+                ];
                 for dy in -search..=search {
                     for dx in -search..=search {
                         let cx = center_x + dx;
                         let cy = center_y + dy;
                         if !patch_bounds_ok(&frame, cx, cy, options.patch_radius) {
                             continue;
+                        }
+                        if options.epipolar_tol_px > 0.0 && track.prev_view != view_index {
+                            let cur_uv = [cx as f32 + 0.5, cy as f32 + 0.5];
+                            if let Some(distance) = epipolar_line_distance_px(
+                                prev_capture,
+                                prev_uv,
+                                capture,
+                                cur_uv,
+                            ) {
+                                if distance > options.epipolar_tol_px {
+                                    continue;
+                                }
+                            }
                         }
                         let Some(ncc) = ncc_with_template(
                             &frame,
@@ -442,6 +535,38 @@ pub fn track_pixel_features(
                     rejected_matches += 1;
                     continue;
                 };
+                if options.ambiguity_margin > 0.0 {
+                    let separation = PIXEL_TRACK_AMBIGUITY_SEPARATION_PX;
+                    let mut second_best = 0.0f32;
+                    for dy in -search..=search {
+                        for dx in -search..=search {
+                            let cx = center_x + dx;
+                            let cy = center_y + dy;
+                            if (cx - best_x).abs() <= separation
+                                && (cy - best_y).abs() <= separation
+                            {
+                                continue;
+                            }
+                            if !patch_bounds_ok(&frame, cx, cy, options.patch_radius) {
+                                continue;
+                            }
+                            if let Some(ncc) = ncc_with_template(
+                                &frame,
+                                cx,
+                                cy,
+                                options.patch_radius,
+                                &template,
+                            ) {
+                                second_best = second_best.max(ncc);
+                            }
+                        }
+                    }
+                    if best_ncc - second_best < options.ambiguity_margin {
+                        track.missed += 1;
+                        rejected_matches += 1;
+                        continue;
+                    }
+                }
                 // Parabolic subpixel peak around the integer NCC maximum.
                 let ncc_at = |x: i32, y: i32| -> f32 {
                     ncc_with_template(&frame, x, y, options.patch_radius, &template)
@@ -471,6 +596,7 @@ pub fn track_pixel_features(
                 }
                 track.prev_x = best_x;
                 track.prev_y = best_y;
+                track.prev_view = view_index;
                 track.missed = 0;
                 track.ncc_sum += best_ncc as f64;
                 track.ncc_count += 1;
@@ -517,6 +643,7 @@ pub fn track_pixel_features(
                     template,
                     prev_x: x,
                     prev_y: y,
+                    prev_view: view_index,
                     missed: 0,
                     ncc_sum: 0.0,
                     ncc_count: 0,

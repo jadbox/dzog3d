@@ -459,6 +459,20 @@ fn factor_graph(bundle: &str, rest: &[String]) -> Result<(), String> {
                 prune_views = Some(parse(value, "--prune-view-support")?);
                 index += 2;
             }
+            "--pixel-ambiguity-margin" => {
+                let value = rest
+                    .get(index + 1)
+                    .ok_or("--pixel-ambiguity-margin needs a value")?;
+                tracks.ambiguity_margin = parse(value, "--pixel-ambiguity-margin")?;
+                index += 2;
+            }
+            "--pixel-epipolar-tol" => {
+                let value = rest
+                    .get(index + 1)
+                    .ok_or("--pixel-epipolar-tol needs a value")?;
+                tracks.epipolar_tol_px = parse(value, "--pixel-epipolar-tol")?;
+                index += 2;
+            }
             "--pixel-patch-radius" => {
                 let value = rest
                     .get(index + 1)

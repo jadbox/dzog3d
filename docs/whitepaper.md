@@ -2454,6 +2454,12 @@ calibration across real capture bundles rather than only synthetic grids;
 `dzog-gen seed observe-calibrate` aggregates held-out P/R and leak checks
 over multiple series with contiguous train/held-out splits.
 
+**Epipolar-guided pixel tracks (2026-12-16).** Feature matching constrains
+the local patch search to the prev-current epipolar line when the observed
+camera baseline exceeds the near-static prior, with full search fallback;
+on pruned real Q2 evidence this reaches full pose/depth observability while
+the residual support floor still governs refusal.
+
 **Robust factor-graph weighting and outlier bounds (2026-12-16).** Pose-
 landmark refinement uses Huber IRLS per-observation weights, prunes singular
 landmarks before refinement, reports median/p90 residual and bounded outlier

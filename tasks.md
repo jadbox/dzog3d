@@ -429,7 +429,38 @@ measured gate, not prose.
   either rejecting majority tracks (exceeds outlier prior) or better feature
   observations/lens/rolling model; true minimal 5-pt solver, non-planar
   intrinsics, held-out localize-only evaluation, incremental smoothing, loop
-  factors and distortion opt-in remain open.
+  **P1 epipolar-guided pixel-track slice (2026-12-16):** added an epipolar
+  search gate to `tracks.rs` (`PIXEL_TRACK_EPIPOLAR_TOL_PX=4.0`,
+  `PIXEL_TRACK_MIN_EPIPOLAR_BASELINE_M=0.02`, `--pixel-epipolar-tol PX`):
+  candidates must lie within the pixel distance of the prev-current epipolar
+  line when the camera baseline exceeds the near-static threshold; near-static
+  frames fall back to full patch search. Also added optional NCC peak
+  ambiguity margin (`PIXEL_TRACK_AMBIGUITY_MARGIN=0.0` default off,
+  `--pixel-ambiguity-margin F`; at 0.05 Q2 links 94 tracks with retained rms
+  0.993 px but pose rank 14/18 < expected 17 -> refused). Real measurements
+  with defaults:
+  - Q2: 627 linked tracks (5609 obs, mean NCC 0.889, max 33 views, all 627
+    triangulated); default robust graph retains 2969 obs, rms 4.024 -> 1.478 px
+    (median 1.197, p90 2.339), pose rank 197/210 (expected >=209),
+    depth-observable 625/625 -> refused.
+  - Q2 `--prune-view-support 20 --factor-outlier 0`: 5531 obs, rms 4.014 ->
+    **3.843 px** (median 2.738, p90 5.897), **pose rank 113/114 (expected
+    >=113 = pose observable)**, depth-observable 627/627, refused solely by
+    the 1.000 px support prior.
+  - Wolf: 483 linked (3335 obs, mean NCC 0.881, max 16 views, 398
+    triangulated); default robust graph retains 2006 obs, rms 28.295 ->
+    1.295 px (median 0.947, p90 2.192), pose rank 84/90 (expected >=89),
+    depth 336/454 -> refused (near-static views).
+  Fresh `out/1252_wolf3d_p1_epipolar_tracks.mp4` and
+  `out/1253_q2_p1_epipolar_tracks.mp4` byte-identical to 1250/1251; Rheo
+  clips clean. Tests: `rheo-dzog` **428**, `dzog-seed` 48, `dzog-play` 111,
+  `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33, holon 9/9,
+  single-world 9/9, moment agreement PASS, capture corpus PASS, D1 gate PASS.
+  Remaining P1: real Q2 is now pose/depth observable on the supported subset
+  but subpixel residual floor 3.84 px still exceeds the 1 px prior; true
+  minimal 5-pt solver, non-planar intrinsics, held-out localize-only
+  evaluation, incremental smoothing, loop factors and distortion/rolling
+  opt-in remain open.
   **Q2/Wolf3D default-path validation + seed lighting priority (2026-12-16):**
   production now applies seed-derived `LightingClosure` even when a bundle
   `.fit.json` exists; stale fit lighting values are opt-in only via
@@ -2222,6 +2253,15 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 - Rheo clip: Wolf clean (no glitches/flicker/corruption/popping/tearing/
   holes/occlusion/camera artifacts); Q2 no defects, lamps visible/coherent
   architecture, noted flat lighting/lo-fi low-resolution textures.
+
+### Fresh Rheo after P1 epipolar-guided tracks (2026-12-16)
+
+- Recorded `out/1252_wolf3d_p1_epipolar_tracks.mp4` and
+  `out/1253_q2_p1_epipolar_tracks.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames); byte-identical to 1250/1251.
+- Rheo clip: Wolf clean (no glitches/flicker/corruption/popping/tearing/
+  holes/occlusion/camera artifacts); Q2 clean, consistent lighting, lamps
+  visible, coherent architecture, no defects/geometry issues.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 
