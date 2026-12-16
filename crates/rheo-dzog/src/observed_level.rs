@@ -780,13 +780,15 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
 
 /// Extract the compact `SeedBiome` record from the observed whole-video room
 /// set and the enfolded seed records. The observer digest binds the exact
-/// encoded observed-room section; the source digest comes from the seed.
+/// observed-room section bytes supplied by the observation pass (not a
+/// re-encoding, so legacy sections keep their provenance digest); the source
+/// digest comes from the seed.
 pub fn extract_seed_biome(
     seed: &ImplicateSeed,
-    rooms: &ObservedRoomSet,
+    _rooms: &ObservedRoomSet,
+    observer_bytes: &[u8],
 ) -> Result<SeedBiome, String> {
-    let encoded = rooms.encode()?;
-    let observer_digest: [u8; 32] = Sha256::digest(&encoded).into();
+    let observer_digest: [u8; 32] = Sha256::digest(observer_bytes).into();
     SeedBiome::from_implicate(seed, observer_digest)
 }
 
@@ -1084,15 +1086,17 @@ mod tests {
             (set, seed)
         };
         let (set_a, seed_a) = make([20, 30, 170]);
-        let biome_a = extract_seed_biome(&seed_a, &set_a).unwrap();
+        let bytes_a = set_a.encode().unwrap();
+        let biome_a = extract_seed_biome(&seed_a, &set_a, &bytes_a).unwrap();
         assert_eq!(biome_a.regions.len(), 1);
         assert_eq!(biome_a.regions[0].materials, [0, 1, 2, 3]);
         assert_eq!(
             biome_a.observer_digest,
-            <[u8; 32]>::from(Sha256::digest(set_a.encode().unwrap()))
+            <[u8; 32]>::from(Sha256::digest(&bytes_a))
         );
         let (set_b, seed_b) = make([170, 90, 30]);
-        let biome_b = extract_seed_biome(&seed_b, &set_b).unwrap();
+        let bytes_b = set_b.encode().unwrap();
+        let biome_b = extract_seed_biome(&seed_b, &set_b, &bytes_b).unwrap();
         assert_ne!(biome_a.observer_digest, biome_b.observer_digest);
         assert_ne!(biome_a.summary(), biome_b.summary());
     }

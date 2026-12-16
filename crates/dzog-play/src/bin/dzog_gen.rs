@@ -664,7 +664,7 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
             }
             seed.features.push(feature);
         }
-        let biome = rheo_dzog::observed_level::extract_seed_biome(&seed, &set)?;
+        let biome = rheo_dzog::observed_level::extract_seed_biome(&seed, &set, &room_bytes)?;
         eprintln!("dzog-gen unfold: {}", biome.summary());
         seed.biome = Some(biome);
     }

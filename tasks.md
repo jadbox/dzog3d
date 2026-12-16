@@ -61,8 +61,19 @@ Grouped active phase; work in this order before fine-grain Q2 RTX tuning.
    64,076 / 3,176 regions). Remaining: replace observed_level 2D heuristics
    with raw observer-record p-set extraction and add held-out dynamics/order
    gate.
-4. [ ] **C4 — Observer-perfect gate.** Per-view residuals, mask/provenance,
+4. [x] **C4 — Observer-perfect gate.** Per-view residuals, mask/provenance,
    holdout prediction, biome parity and controls in one gate.
+   **Progress:** added `scripts/observer_perfect_gate.py` (report under
+   `/mnt/storage/opencode/observer_gate/`): **17/17 checks PASS** on Q2 RTX and
+   Wolf3D. Q2: 16 views/757 pts, conf 0.969, Perspective heldout 5.12e-5 px,
+   observer cov 0.732/mask 0.268/obs 0.710, 15/15 continuous intervals, mask
+   provenance inferred, biome 1 region digest matches observed room section,
+   audit envelope 0.9902/sign 0.9994/plane 0.1437 m; Wolf: conf 0.969,
+   heldout 1.45e-5 px, cov 0.721/mask 0.279/obs 0.698, biome 4 regions
+   digest matches, envelope 1.0/sign 0.9999/plane 0.2318 m; assess/observe
+   byte-identical repeats; different-game, synthetic 3D/2D, static-clip,
+   frame-shuffle and refusal controls pass. Observer digest now binds exact
+   observed-room section bytes (legacy wolf digest 1806dc0b).
 5. [ ] **0.1 + 0.3 — Observed-contact authority + underdetermined closure.**
    Raise observed support coverage/decide mixed closure honestly; verify the
    inference closure is deterministic and changes with video/seed only.
@@ -1464,13 +1475,25 @@ whole scene's biome/order, not a single-frame palette heuristic.
   heuristics on the production path. Gate: encode/decode/validation tests;
   Q2/Wolf biome summaries differ by source; video-swap and static-clip
   controls behave.
-- [ ] **C4 — Observer-perfect gates (P2).**
+- [x] **C4 — Observer-perfect gates (P2).**
   Script/tests in `scripts/observer_perfect_gate.py` + Rust assertions:
   per-view pose/projection residuals, global cycle closure, mask/actor
   provenance (no HUD/weapon geometry in observed world), coverage/
   observability, held-out view/time prediction (fit/holdout split), biome-
   statistics parity against source, frame-shuffle/static/different-game
   controls. Deterministic/idempotent gate recorded in `tasks.md`.
+  **Landed (2026-12-16):** `scripts/observer_perfect_gate.py` passes **17/17**
+  checks on Q2 RTX + Wolf3D (`report.json` under
+  `/mnt/storage/opencode/observer_gate/`): assess confidence/heldout RMS,
+  ranks/whitened observability, observer coverage/mask/observability/
+  continuity/mask provenance, biome digest+region parity against observed
+  rooms, held-out audit envelope/contact-sign/plane RMS, deterministic
+  byte-identical assess/observe repeats, different-game control,
+  synthetic 3D/2D box controls, static clip, frame shuffle, and explicit
+  refusal control. Q2 conf 0.969 / heldout 5.12e-5 px / audit envelope 0.9902
+  sign 0.9994; Wolf conf 0.969 / heldout 1.45e-5 px / envelope 1.0 sign
+  0.9999. Reader binds exact observed-room section bytes (wolf observer
+  digest 1806dc0b).
 - [ ] **C5 — Unfold the biome, not a palette (P2–P3).**
   Infinite continuation projects `SeedBiome` through the same Holon closure;
   validate held-out source regions/dynamics appear with the source's global
