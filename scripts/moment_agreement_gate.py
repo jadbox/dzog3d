@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import math
 import struct
 import subprocess
 import sys
@@ -136,11 +137,46 @@ def run_fixture(gen: Path, name: str, source: Path, temp: Path) -> dict:
     return report
 
 
+def run_gpu_parity(example: Path) -> dict:
+    if not example.exists():
+        raise SystemExit(
+            f"GPU cascade parity example not built at {example}; run "
+            "cargo build -p rheo-dzog-render --profile fast --example gpu_cascade_parity"
+        )
+    result = subprocess.run([str(example), "--json"], cwd=ROOT, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise SystemExit(
+            f"gpu cascade parity failed: {result.stderr.strip() or result.stdout.strip()}"
+        )
+    try:
+        report = json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise SystemExit(f"gpu cascade parity returned non-JSON: {error}: {result.stdout!r}")
+    for key in ("mean_abs", "max_abs", "relative_error", "tolerance", "max_abs_tolerance"):
+        value = report.get(key)
+        if not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+            raise SystemExit(f"gpu cascade parity has invalid {key}: {value!r}")
+    if report.get("compared_cells", 0) <= 0 or report.get("cells", 0) <= 0:
+        raise SystemExit("gpu cascade parity compared no cells")
+    if not report.get("pass"):
+        raise SystemExit("gpu cascade parity verdict is not PASS")
+    if report["relative_error"] > report["tolerance"]:
+        raise SystemExit("gpu cascade parity relative error exceeds tolerance")
+    if report["max_abs"] > report["max_abs_tolerance"]:
+        raise SystemExit("gpu cascade parity max abs error exceeds tolerance")
+    return report
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wolf", default="/mnt/storage/opencode/wolf_level.lvl")
     parser.add_argument("--q2", default="/mnt/storage/opencode/q2_style.lvl")
     parser.add_argument("--gen", default=str(ROOT / "target/fast/dzog-gen"))
+    parser.add_argument(
+        "--gpu-example",
+        default=str(ROOT / "target/fast/examples/gpu_cascade_parity"),
+    )
+    parser.add_argument("--skip-gpu", action="store_true")
     args = parser.parse_args()
     gen = Path(args.gen)
     if not gen.exists():
@@ -169,6 +205,15 @@ def main() -> int:
                     f"{moment['analytic_ms_p95']:.5f} ms ref p50 "
                     f"{moment['reference_ms_p50']:.4f} ms p95 {moment['reference_ms_p95']:.4f} ms"
                 )
+    if not args.skip_gpu:
+        gpu = run_gpu_parity(Path(args.gpu_example))
+        print(
+            f"gpu_cascade_parity: fixture {gpu['fixture']} dims {gpu['dims']} "
+            f"bounces {gpu['bounces']} cells {gpu['compared_cells']}/{gpu['cells']} "
+            f"mean_abs {gpu['mean_abs']:.6f} max_abs {gpu['max_abs']:.6f} "
+            f"relative {gpu['relative_error']:.6f} "
+            f"(tol {gpu['tolerance']:.3f}, max_tol {gpu['max_abs_tolerance']:.3f}) PASS"
+        )
     print("PASS: moment agreement gate")
     return 0
 

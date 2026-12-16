@@ -2286,6 +2286,14 @@ provenance into the carrier sentinel. All production grammar primitives
 validate as `Inferred` + `TemplateGrammar`; HolonRegion producer/generation
 remains open.
 
+**GPU cascade parity (2026-12-15).** `examples/gpu_cascade_parity.rs`
+renders a fixed `16x10x20` GI room fixture through `RoomRenderer::new_reference`
++ `read_gi` and compares every supported cell against the CPU Neumann cascade
+on the same support/aperture/albedo/lights (including Rgba16Float storage
+quantization): 1991 cells, relative error `0.001042`, max abs `0.015625`
+(tolerance `0.020`/`0.25`) -> PASS. `scripts/moment_agreement_gate.py` validates
+this GPU parity check by default alongside the CPU moment gates.
+
 **Full-resolution fixture image diff (2026-12-15).** The agreement gate
 raycasts a fixed `96x54` camera through the same packed Holon support (DDA
 occlusion, fixture lights, nearest-probe bounce) and records per-moment

@@ -919,6 +919,23 @@ explicit.
 - Fresh Rheo 1190 clip clean motion/aliasing; extracted still remained noisy.
   GPU cascade parity remains open.
 
+### Workstream B4 GPU cascade parity (2026-12-15)
+
+- Added `examples/gpu_cascade_parity.rs`: fixed small room fixture rendered
+  through `RoomRenderer::new_reference` + `read_gi`, compared against CPU
+  Neumann cascade on the same support/aperture/albedo/lights with Rgba16Float
+  storage quantization. 1991 cells, mean abs .000878, max abs .015625,
+  relative error .001042 (tol .020) -> PASS.
+- `scripts/moment_agreement_gate.py` now runs/validates the GPU parity
+  example by default alongside Wolf/Q2 field, probe-image, full-image and
+  temporal checks.
+
+### Fresh Rheo 1191 after B4 GPU cascade parity (2026-12-15)
+
+- Clip first pass claimed popping; second pass on the same clip reported clean
+  (no popping/flicker/tearing/aliasing/holes), `1191` still pixel-identical to
+  `1190` (diff 0.0), shader/scene unchanged. Extracted still noisy as before.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

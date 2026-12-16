@@ -613,7 +613,7 @@ second shading world.
   and cascade sample/occluder counts. `rheo-dzog` **396**, `rheo-dzog-render`
   229, `dzog-seed` 35, `dzog-play` 111, gate 30/30. Still open: GPU cascade
   parity and a domain fixture driver for B4.
-- [ ] **B4 — Agreement gates (same-support field-probe gate landed 2026-12-15).**
+- [x] **B4 — Agreement gates (landed 2026-12-15: field probes, full-res image, temporal, cost, GPU cascade parity).**
   `scripts/moment_agreement_gate.py`: compare each analytic moment against
   the reference field solve on Q2/Wolf fixed fixtures by spatial image diff,
   energy/visibility bias, temporal stability, and cost (p50/p95 ms).
@@ -662,7 +662,20 @@ second shading world.
   full-image MAE/max: Wolf contact AO .4289/.5711, haze .9987/4.0182, material
   1.1898/2.3448, sky .9709/1.3002, luminaire .4231/7.9424; Q2 contact AO
   .4270/.5730 (rest see gate JSON/CLI). Script/CLI validate and report both
-  probe-image and full-resolution columns. Still open: GPU cascade parity.
+  probe-image and full-resolution columns.
+  **GPU cascade parity slice (2026-12-15):** added
+  `crates/rheo-dzog-render/examples/gpu_cascade_parity.rs` (uses
+  `RoomRenderer::new_reference` + `read_gi`) on a fixed small room fixture
+  (`16x10x20` GI grid, 7 panels, one light, 17 passes) comparing every
+  supported cell against the CPU Neumann cascade on the same support/aperture/
+  albedo/light set including Rgba16Float storage quantization. Result:
+  1991/3200 supported cells compared, mean abs `0.000878`, max abs `0.015625`,
+  relative error `0.001042` (tol `0.020`), max-abs tolerance `0.25` -> PASS.
+  Extended `scripts/moment_agreement_gate.py` to run and validate the GPU
+  parity JSON by default (`--skip-gpu` for CPU-only dev). All B4 gates now
+  have probe-image, full-resolution CPU image, temporal stability, cost and
+  GPU cascade parity evidence. Full demo/engine conformance still tracked
+  under Workstream 0/B5.
 - [ ] **B5 — Single-world invariant.**
   Test/gate that visibility, shadow, GI, walk and edits all read one support
   authority, one clock, one provenance channel, one material law; analytic
@@ -858,6 +871,17 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   texture clarity consistent, lighting consistent, clear focus check.
   Extracted still review remained inconsistent (flags ceiling/brick aliasing,
   flat lighting, crown not visible), recorded honestly.
+
+### Fresh Rheo after B4 GPU cascade parity (2026-12-15)
+
+- Recorded `out/1191_wolf3d_gpu_cascade_parity.mp4` (4.0 s, 1280x720,
+  24 fps, SSAA4, 96 frames; extracted still
+  `1191_wolf3d_gpu_cascade_parity_still.png`, pixel-identical to 1190).
+  First Rheo clip pass flagged texture/doorway "popping"; second pass on the
+  same clip reported clean motion with no popping/flicker/tearing/aliasing/
+  crawl/holes/occlusion/camera artifacts, consistent with the unchanged
+  shader/scene and identical still. Extracted still retained the familiar
+  noisy aliasing/flat-lighting/crown comments. Recorded honestly.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 
