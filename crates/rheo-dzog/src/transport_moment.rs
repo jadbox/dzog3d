@@ -383,8 +383,8 @@ pub fn transport_moment_registry() -> Vec<TransportMoment> {
             seed_derived: true,
             reads_shared_support: true,
             fixed_priors: vec![
-                "role luminance priors: floor 1.12, ceiling 0.125, facade 0.50, stone 0.30, beam 0.22, portal frame 0.085, reveal 0.07, corridor wall 0.105, wall 0.36; trim level/tint and trim reflectance gain 1.16 seed-closed via MaterialClosure; arch surface descriptors 34-37".into(),
-                "brick/wood fallback ratios 0.52/0.4615/0.26/2.2 and joint widths 0.030/0.035".into(),
+                "named shader consts ROLE_LUMA_*: floor 1.12, ceiling 0.125, facade 0.50, stone 0.30, beam 0.22, portal frame 0.085, reveal 0.07, corridor wall 0.105, wall 0.36, decal 0.42; trim level/tint and trim reflectance gain 1.16 seed-closed via MaterialClosure; arch surface descriptors 34-38 (decal panel)".into(),
+                "named shader consts BRICK_BASE_WIDTH 0.52 / BRICK_ROW_ASPECT 0.4615 / BRICK_JOINT_U 0.030 / BRICK_JOINT_V 0.035; WOOD_PLANK_WIDTH 0.26 / WOOD_BOARD_ASPECT 2.2 / WOOD_SEAM 0.014 / WOOD_END_SEAM 0.010".into(),
                 "MaterialClosure seed normalisation 0.80/0.48/0.55/0.35 and clamps".into(),
             ],
             agreement_tolerance: None,

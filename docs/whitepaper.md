@@ -2420,6 +2420,11 @@ mortar/bevel variation cannot switch swatch hue mid-surface or shimmer under
 motion. Shader-module projection also strips comment identifiers before
 helper-graph pruning.
 
+**Named material priors (2026-12-16).** Every remaining role-luminance and
+brick/wood shader constant is declared as a named WGSL constant and mirrored
+in the moment registry, completing B2 alongside the seed-derived haze,
+material, and lighting closures.
+
 **Architecture material descriptors (2026-12-15).** Architecture quads carry
 explicit material/form descriptors (`ARCH_FORM_WALL_MASONRY/TIMBER`,
 `ARCH_FORM_CROWN_TRIM`, `ARCH_FORM_DARK_REVEAL`) instead of renderer role

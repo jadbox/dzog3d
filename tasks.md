@@ -838,7 +838,7 @@ second shading world.
   marked non-seed-derived/shared-support false with 4 named priors) and
   duplicate/observed-provenance rejection. `rheo-dzog` **391**, `dzog-seed`
   35, `dzog-play` 111, `rheo-dzog-render` 228, gate 30/30.
-- [ ] **B2 — Same seed/material support (partial: aerial haze seed-derived).**
+- [x] **B2 — Same seed/material support (landed 2026-12-16).**
   `crates/rheo-dzog-render/src/room.wgsl` moments read the same Holon support,
   seed material/form/emission/sky/medium records and lights. Replace semantic
   `role == 10/11/12` branches with material/form/decal descriptors where
@@ -955,6 +955,18 @@ second shading world.
   `rheo-dzog-render` 231, `dzog-seed` 40, `dzog-play` 111, `rheo-bundle` 10,
   lawful 33/33, holon 9/9, single-world 9/9, moment agreement PASS, capture
   corpus gate PASS.
+  **Named-prior cleanup final slice (2026-12-16):** all role luminance levels
+  and brick/wood shader constants are explicit named WGSL constants
+  (`ROLE_LUMA_FLOOR/CEILING/FACADE/STONE/BEAM/PORTAL_FRAME/REVEAL/
+  CORRIDOR_WALL/WALL/DECAL`, `BRICK_BASE_WIDTH/ROW_ASPECT/JOINT_U/JOINT_V`,
+  `WOOD_PLANK_WIDTH/BOARD_ASPECT/SEAM/END_SEAM`) and registered in the
+  `material_form_reflectance` fixed-prior record. Shader test
+  `architecture_role_10_11_12_branches_are_material_descriptors` checks every
+  constant name. Fresh `out/1226_wolf3d_b2_named_priors.mp4` is byte-identical
+  to 1219; Rheo clip clean (no right-wall glitches/flicker/corruption/popping/
+  tearing/holes/occlusion/camera artifacts). B2 complete: haze/material/
+  lighting closures seed-derived, 10/11/12 branches descriptor-driven, and
+  every remaining material prior named and registered.
 - [ ] **B3 — Reference field transport (first CPU oracle slice landed 2026-12-15).**
   Implement one `flux(p,n)` / cascade reference path on the same support
   (CPU oracle + existing GPU cascade where available) that computes

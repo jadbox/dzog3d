@@ -1206,6 +1206,12 @@ explicit.
   vertical onefield source; Rheo sees coherent/framed planar 2D level surface
   (remaining artifacts are source overlap/clipping).
 
+### B2 named-prior cleanup complete (2026-12-16)
+
+- Role-luma, brick and wood shader priors are named WGSL constants and
+  registered; 10/11/12 branches use descriptors; fresh 1226 Wolf clip
+  byte-identical/clean under Rheo. B2 closed.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

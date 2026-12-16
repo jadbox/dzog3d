@@ -3480,6 +3480,25 @@ const ARCH_FORM_CROWN_TRIM: u32 = 36u;
 const ARCH_FORM_DARK_REVEAL: u32 = 37u;
 const ARCH_FORM_DECAL: u32 = 38u;
 const TRIM_REFLECTANCE_GAIN: f32 = 1.16;
+// Named material/reflectance priors (mirrored in transport_moment registry).
+const ROLE_LUMA_FLOOR: f32 = 1.12;
+const ROLE_LUMA_CEILING: f32 = 0.125;
+const ROLE_LUMA_FACADE: f32 = 0.50;
+const ROLE_LUMA_STONE: f32 = 0.30;
+const ROLE_LUMA_BEAM: f32 = 0.22;
+const ROLE_LUMA_PORTAL_FRAME: f32 = 0.085;
+const ROLE_LUMA_REVEAL: f32 = 0.07;
+const ROLE_LUMA_CORRIDOR_WALL: f32 = 0.105;
+const ROLE_LUMA_WALL: f32 = 0.36;
+const ROLE_LUMA_DECAL: f32 = 0.42;
+const BRICK_BASE_WIDTH: f32 = 0.52;
+const BRICK_ROW_ASPECT: f32 = 0.4615;
+const BRICK_JOINT_U: f32 = 0.030;
+const BRICK_JOINT_V: f32 = 0.035;
+const WOOD_PLANK_WIDTH: f32 = 0.26;
+const WOOD_BOARD_ASPECT: f32 = 2.2;
+const WOOD_SEAM: f32 = 0.014;
+const WOOD_END_SEAM: f32 = 0.010;
 
 /// Legacy DDA role fallback to the explicit material descriptor when only a
 /// role index is available (continuous architecture triangles carry form).
@@ -3558,7 +3577,7 @@ fn q2_role_reflectance(
         // Floor exposure comes from the continuously blended
         // Holon distinction (covered corridor darker, open
         // courtyard brighter), so the bay transition is smooth.
-        let raw_floor = seed_rgb * 1.12;
+        let raw_floor = seed_rgb * ROLE_LUMA_FLOOR;
         let floor_l = dot(raw_floor, vec3<f32>(0.2126, 0.7152, 0.0722));
         let base = clamp(
             mix(raw_floor, vec3<f32>(floor_l), 0.56)
@@ -3580,7 +3599,7 @@ fn q2_role_reflectance(
         radiance = c;
     } else if (is_ceiling || role == 3u) {
         // Dark coffered ceiling: ribbed panel grid with rust hints.
-        let base = role_luma_base(seed_rgb, 0.125);
+        let base = role_luma_base(seed_rgb, ROLE_LUMA_CEILING);
         let gx1 = fract(p_hit.x * 1.55);
         let gz1 = fract(p_hit.z * 1.55);
         let ex = min(gx1, 1.0 - gx1);
@@ -3603,7 +3622,7 @@ fn q2_role_reflectance(
         let panel_var = 0.80 + 0.34 * hash21(vec2<f32>(panel_id, floor(p_hit.y * 0.16)));
         let patina = holon_fbm3(p_hit * 1.7);
         let flute = resolved_wave(wall_coord * 38.0);
-        let base = role_luma_base(seed_rgb, 0.50);
+        let base = role_luma_base(seed_rgb, ROLE_LUMA_FACADE);
         let slat_band = fract(p_hit.y * 6.25);
         let slat_aa = max(fwidth(p_hit.y * 6.25), 1.0e-4);
         let slat_edge = smoothstep(0.0, 0.16 + slat_aa, min(slat_band, 1.0 - slat_band));
@@ -3625,7 +3644,7 @@ fn q2_role_reflectance(
         let seam_v = smoothstep(0.040 - seam_aa_v, 0.040 + seam_aa_v, min(course, 1.0 - course));
         let seam_h = smoothstep(0.040 - seam_aa_h, 0.040 + seam_aa_h, min(block_x, 1.0 - block_x));
         let seam = seam_v * seam_h;
-        let base = role_luma_base(seed_rgb, 0.30);
+        let base = role_luma_base(seed_rgb, ROLE_LUMA_STONE);
         let bid = vec2<f32>(floor(wall_coord * 0.95 + floor(p_hit.y * 2.1) * 0.5), floor(p_hit.y * 2.1));
         let bvar = 0.86 + 0.26 * hash21(bid + vec2<f32>(7.0, 3.0));
         let streak = value_noise2(vec2<f32>(wall_coord * 3.2, p_hit.y * 0.9));
@@ -3639,18 +3658,18 @@ fn q2_role_reflectance(
     } else if (descriptor == ARCH_FORM_DECAL) {
         // Observed feature wall/floor decal panel: clean matte seed-material
         // plaque, not the beam streak law (which read as a corrupt tile).
-        let base = role_luma_base(seed_rgb, 0.42);
+        let base = role_luma_base(seed_rgb, ROLE_LUMA_DECAL);
         radiance = base
             * (0.96 + 0.08 * (mottle - 0.5))
             * (0.98 + 0.04 * (grain - 0.5));
     } else if (role == 6u) {
         // Warm structural beam / ledge.
-        let base = role_luma_base(seed_rgb, 0.22);
+        let base = role_luma_base(seed_rgb, ROLE_LUMA_BEAM);
         let streak = resolved_wave(p_hit.y * 68.0 + wall_coord * 6.0);
         radiance = base * (0.92 + 0.12 * streak + 0.12 * (mottle - 0.5));
     } else if (role == 7u) {
         // Ribbed dark bronze portal frame around the trapezoid.
-        let base = role_luma_base(seed_rgb, 0.085);
+        let base = role_luma_base(seed_rgb, ROLE_LUMA_PORTAL_FRAME);
         let rib = resolved_wave(p_hit.y * 74.0 + wall_coord * 9.0);
         let c = base * (1.25 + 0.38 * rib) * (0.88 + 0.18 * (grain - 0.5));
         radiance = mix(c, c * vec3<f32>(1.22, 0.90, 0.64), 0.30);
@@ -3664,7 +3683,7 @@ fn q2_role_reflectance(
     } else if (descriptor == ARCH_FORM_DARK_REVEAL) {
         // Dark reveal under crown molding: crisp shadow line increases trim
         // contrast against light masonry walls.
-        radiance = role_luma_base(seed_rgb, 0.07);
+        radiance = role_luma_base(seed_rgb, ROLE_LUMA_REVEAL);
     } else if (descriptor == ARCH_FORM_CROWN_TRIM) {
         // Crown molding / trim band: bright warm-neutral painted profile that
         // separates clearly from both masonry walls and the dark ceiling.
@@ -3680,13 +3699,13 @@ fn q2_role_reflectance(
         // observed material descriptor: vertical timber planks
         // (`ARCH_FORM_WALL_TIMBER`) or the running-bond masonry block law. No
         // colour role branch.
-        let base = role_luma_base(seed_rgb, 0.36);
+        let base = role_luma_base(seed_rgb, ROLE_LUMA_WALL);
         let wall_fade = 1.0 - smoothstep(4.0, 16.0, length(p_hit - camera.position_time.xyz));
         if (descriptor == ARCH_FORM_WALL_TIMBER) {
             // World-to-surface UVs in physical metres, normalised by board
             // dimensions: aspect-correct on oblique and axis-aligned walls.
-            let pw = clamp(select(0.26, 1.0 / max(form_scale, 1.0e-4), form_scale > 0.0), 0.08, 1.4);
-            let bh = pw * 2.2;
+            let pw = clamp(select(WOOD_PLANK_WIDTH, 1.0 / max(form_scale, 1.0e-4), form_scale > 0.0), 0.08, 1.4);
+            let bh = pw * WOOD_BOARD_ASPECT;
             let u = wall_coord / pw;
             let v = p_hit.y / bh;
             let pid = floor(u);
@@ -3696,8 +3715,8 @@ fn q2_role_reflectance(
             let fw_u = max(fwidth(u), 1.0e-5);
             let fw_v = max(fwidth(v), 1.0e-5);
             let wood_fade = wall_fade * (1.0 - smoothstep(0.06, 0.22, max(fw_u, fw_v)));
-            let seam = smoothstep(0.014 - fw_u, 0.014 + fw_u, min(fu, 1.0 - fu));
-            let end_seam = smoothstep(0.010 - fw_v, 0.010 + fw_v, min(fv, 1.0 - fv));
+            let seam = smoothstep(WOOD_SEAM - fw_u, WOOD_SEAM + fw_u, min(fu, 1.0 - fu));
+            let end_seam = smoothstep(WOOD_END_SEAM - fw_v, WOOD_END_SEAM + fw_v, min(fv, 1.0 - fv));
             let grain = value_noise2(vec2<f32>(u * 7.0, v * 5.0));
             let fine = value_noise2(vec2<f32>(u * 19.0 + pid, v * 17.0));
             let bevel = 0.86 + 0.14 * smoothstep(0.0, 0.22, min(fu, 1.0 - fu));
@@ -3708,8 +3727,8 @@ fn q2_role_reflectance(
                 * (0.94 + 0.12 * (mottle - 0.5));
             radiance = c;
         } else {
-            let bw = clamp(select(0.52, 1.0 / max(form_scale, 1.0e-4), form_scale > 0.0), 0.08, 2.0);
-            let bh = bw * 0.4615;
+            let bw = clamp(select(BRICK_BASE_WIDTH, 1.0 / max(form_scale, 1.0e-4), form_scale > 0.0), 0.08, 2.0);
+            let bh = bw * BRICK_ROW_ASPECT;
             let row_f = floor(p_hit.y / bh);
             let odd = row_f - 2.0 * floor(row_f * 0.5);
             let bu = wall_coord / bw + 0.5 * odd;
@@ -3726,8 +3745,8 @@ fn q2_role_reflectance(
             let resolved = wall_fade
                 * (1.0 - smoothstep(0.08, 0.28, max(fw_u, fw_v)));
             let joint = max(
-                1.0 - smoothstep(0.030 - fw_u, 0.030 + fw_u, ex),
-                1.0 - smoothstep(0.035 - fw_v, 0.035 + fw_v, ey),
+                1.0 - smoothstep(BRICK_JOINT_U - fw_u, BRICK_JOINT_U + fw_u, ex),
+                1.0 - smoothstep(BRICK_JOINT_V - fw_v, BRICK_JOINT_V + fw_v, ey),
             );
             let bevel = smoothstep(
                 0.030,
@@ -3756,7 +3775,7 @@ fn q2_role_reflectance(
         let pcol = fract(wall_coord * 0.86);
         let col_seam = smoothstep(0.015, 0.045, min(pcol, 1.0 - pcol));
         let rib = resolved_wave(wall_coord * 46.0 + 0.4 * mottle);
-        let base = role_luma_base(seed_rgb, 0.105);
+        let base = role_luma_base(seed_rgb, ROLE_LUMA_CORRIDOR_WALL);
         let rib_term = mix(0.98, 0.88 + 0.20 * rib, detail_fade);
         let row_term = mix(0.98, 0.78 + 0.26 * row_seam, detail_fade);
         let col_term = mix(0.96, 0.86 + 0.16 * col_seam, detail_fade);

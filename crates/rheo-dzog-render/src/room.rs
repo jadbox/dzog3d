@@ -19137,6 +19137,16 @@ mod architecture_closure_tests {
         assert!(source.contains("ARCH_FORM_DARK_REVEAL"));
         assert!(source.contains("ARCH_FORM_DECAL"));
         assert!(source.contains("descriptor == ARCH_FORM_DECAL"));
+        for token in [
+            "ROLE_LUMA_FLOOR", "ROLE_LUMA_CEILING", "ROLE_LUMA_FACADE",
+            "ROLE_LUMA_STONE", "ROLE_LUMA_BEAM", "ROLE_LUMA_PORTAL_FRAME",
+            "ROLE_LUMA_REVEAL", "ROLE_LUMA_CORRIDOR_WALL", "ROLE_LUMA_WALL",
+            "ROLE_LUMA_DECAL", "BRICK_BASE_WIDTH", "BRICK_ROW_ASPECT",
+            "BRICK_JOINT_U", "BRICK_JOINT_V", "WOOD_PLANK_WIDTH",
+            "WOOD_BOARD_ASPECT", "WOOD_SEAM", "WOOD_END_SEAM",
+        ] {
+            assert!(source.contains(token), "missing named prior {token}");
+        }
         assert!(source.contains("TRIM_REFLECTANCE_GAIN"));
         assert!(source.contains("descriptor == ARCH_FORM_CROWN_TRIM"));
         assert!(source.contains("descriptor == ARCH_FORM_DARK_REVEAL"));
