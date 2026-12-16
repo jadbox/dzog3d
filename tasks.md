@@ -482,7 +482,44 @@ measured gate, not prose.
   single-world 9/9, moment agreement PASS, capture corpus PASS, D1 gate PASS.
   Remaining P1: real Q2 residual floor (see epipolar slice), closed-form
   algebraic 5-pt, non-planar intrinsics, held-out localize-only evaluation,
-  incremental smoothing, loop factors and distortion/rolling opt-in.
+  **P1 prediction-penalized tracks + radial distortion probe slice
+  (2026-12-16):** added prediction-distance penalty to NCC candidate scoring
+  (`PIXEL_TRACK_DISTANCE_PENALTY=1.5` default,
+  `--pixel-distance-penalty F`): score = NCC - penalty*(distance/search)^2,
+  favoring the match nearest the projected landmark when texture repeats.
+  Added fixed radial distortion model k1 to factor graph
+  (`FactorGraphOptions.radial_k1`, `--factor-radial-k1 K`) with analytic
+  radial Jacobian and test `factor_graph_radial_model_fits_known_distortion`
+  (synthetic box k1=0.1 fits <0.1 px; pinhole >5x worse). Measurements:
+  - Q2 default tracks: 644 linked (6798 obs, mean NCC 0.802, max 35 views,
+    all 644 triangulated); default robust graph retains 5484 obs, rms 2.419 ->
+    1.531 px (median 1.275, p90 2.412), pose rank 206/210, depth 644/644 ->
+    refused.
+  - Q2 `--prune-view-support 20 --factor-outlier 0`: 6775 obs, rms 2.418 ->
+    **2.362 px** (median 1.601, p90 3.714), **pose rank 191/192 (expected
+    >=191 = pose observable)**, depth 644/644, refused only by 1.000 px prior.
+  - Q2 `--prune-view-support 20 --factor-outlier 2`: retained rms **1.075 px**
+    (median 0.961, p90 1.593), pose rank 191/192, depth 644/644, but outlier
+    fraction **0.402 > 0.35 prior** -> refused; outlier 2.2 gives rms 1.169 and
+    fraction 0.353 (still >0.35), outlier 2.5 gives rms 1.320 >1.0. Near miss
+    recorded honestly, not promoted.
+  - Radial k1 probe on Q2 prune20: optimized rms 9.341 (-0.2), 3.815 (-0.1),
+    3.753 (0), 3.773 (0.1), 3.811 (0.2), 3.898 (0.4) -> no radial-distortion
+    explanation for the residual floor; k1 remains 0 by default.
+  - Wolf default tracks: 503 linked (3843 obs, mean NCC 0.810, max 16 views,
+    448 triangulated); graph retains 3200 obs, rms 6.394 -> 1.319 px (median
+    1.002, p90 2.169), pose rank 86/90 (expected >=89), depth 413/485 ->
+    refused (near-static views).
+  Fresh `out/1256_wolf3d_p1_predictive_tracks.mp4` and
+  `out/1257_q2_p1_predictive_tracks.mp4` byte-identical to 1254/1255; Rheo
+  clips clean (Q2 flat/low-res textures noted, no geometry defects). Tests:
+  `rheo-dzog` **430**, `dzog-seed` 48, `dzog-play` 111, `rheo-dzog-render`
+  231, `rheo-bundle` 10, lawful 33/33, holon 9/9, single-world 9/9, moment
+  agreement PASS, capture corpus PASS, D1 gate PASS. Remaining P1: Q2 is
+  pose/depth observable but sits at 2.36 px unpruned or 1.08 px with 40.2%
+  outliers; need better observation consistency to meet 1 px and <=35%
+  outliers; closed-form 5-pt, non-planar intrinsics, held-out localize-only,
+  incremental smoothing, loop factors and rolling-shutter opt-in remain open.
   **Q2/Wolf3D default-path validation + seed lighting priority (2026-12-16):**
   production now applies seed-derived `LightingClosure` even when a bundle
   `.fit.json` exists; stale fit lighting values are opt-in only via
@@ -2293,6 +2330,15 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 - Rheo clip: Wolf clean (no glitches/flicker/corruption/popping/tearing/
   holes/occlusion/camera artifacts); Q2 clean, consistent lighting/lamps,
   coherent architecture, no significant artifacts/glitches.
+
+### Fresh Rheo after P1 predictive tracks + radial probe (2026-12-16)
+
+- Recorded `out/1256_wolf3d_p1_predictive_tracks.mp4` and
+  `out/1257_q2_p1_predictive_tracks.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames); byte-identical to 1254/1255.
+- Rheo clip: Wolf clean (no defects); Q2 no geometry defects, lamps visible,
+  architecture coherent; noted flat lighting and low-resolution/blurry
+  textures, sharp dark-to-portal transition.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

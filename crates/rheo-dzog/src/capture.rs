@@ -1543,6 +1543,9 @@ pub struct FactorGraphOptions {
     /// Shared focal-length scale applied to every view's pinhole intrinsics
     /// (1.0 keeps the capture intrinsics; other values are calibration probes).
     pub focal_scale: f32,
+    /// Radial distortion coefficient k1 applied to normalized image radius
+    /// (0 = ideal pinhole).
+    pub radial_k1: f32,
     /// Huber kernel knee in pixels for per-observation IRLS weights (0 =
     /// uniform weights).
     pub huber_delta_px: f32,
@@ -1559,6 +1562,7 @@ impl Default for FactorGraphOptions {
             max_iterations: FACTOR_GRAPH_MAX_ITERATIONS,
             lambda_init: FACTOR_GRAPH_LAMBDA_INIT,
             focal_scale: 1.0,
+            radial_k1: 0.0,
             huber_delta_px: FACTOR_GRAPH_HUBER_DELTA_PX,
             outlier_threshold_px: FACTOR_GRAPH_OUTLIER_PX,
             max_outlier_fraction: FACTOR_GRAPH_MAX_OUTLIER_FRACTION,
@@ -1637,6 +1641,7 @@ fn fg_factor(
     uv: [f64; 2],
     sigma: f64,
     focal_scale: f64,
+    radial_k1: f64,
 ) -> Option<([f64; 2], [[f64; 6]; 2], [[f64; 3]; 2])> {
     let center = [
         view.center[0] as f64,
@@ -1667,30 +1672,41 @@ fn fg_factor(
     let b = fg_dot(delta, up);
     let fx = focal_scale * 0.5 * view.height as f64 / (0.5 * view.fov_y as f64).tan();
     let fy = fx;
-    let px = 0.5 * view.width as f64 + fx * a / z;
-    let py = 0.5 * view.height as f64 - fy * b / z;
+    let nx = a / z;
+    let ny = -b / z;
+    let r2 = nx * nx + ny * ny;
+    let radial = 1.0 + radial_k1 * r2;
+    let mx = radial + 2.0 * radial_k1 * nx * nx;
+    let my = radial + 2.0 * radial_k1 * ny * ny;
+    let mxy = 2.0 * radial_k1 * nx * ny;
+    let nx_dist = nx * radial;
+    let ny_dist = ny * radial;
+    let px = 0.5 * view.width as f64 + fx * nx_dist;
+    let py = 0.5 * view.height as f64 + fy * ny_dist;
     let r = [
         (px - uv[0] as f64) / sigma,
         (py - uv[1] as f64) / sigma,
     ];
-    let mut dpx = [0.0f64; 3];
-    let mut dpy = [0.0f64; 3];
-    for i in 0..3 {
-        dpx[i] = fx * (right[i] / z - a * forward[i] / (z * z));
-        dpy[i] = -fy * (up[i] / z - b * forward[i] / (z * z));
-    }
     let rxd = fg_cross(right, delta);
     let uxd = fg_cross(up, delta);
     let fxd = fg_cross(forward, delta);
     let mut jp = [[0.0f64; 6]; 2];
     let mut jl = [[0.0f64; 3]; 2];
     for i in 0..3 {
-        jp[0][i] = fx * (rxd[i] / z - a * fxd[i] / (z * z)) / sigma;
-        jp[0][3 + i] = -dpx[i] / sigma;
-        jp[1][i] = -fy * (uxd[i] / z - b * fxd[i] / (z * z)) / sigma;
-        jp[1][3 + i] = -dpy[i] / sigma;
-        jl[0][i] = dpx[i] / sigma;
-        jl[1][i] = dpy[i] / sigma;
+        let dnx_ddelta = right[i] / z - a * forward[i] / (z * z);
+        let dny_ddelta = -up[i] / z + b * forward[i] / (z * z);
+        let dpx_ddelta = fx * (mx * dnx_ddelta + mxy * dny_ddelta);
+        let dpy_ddelta = fy * (mxy * dnx_ddelta + my * dny_ddelta);
+        let dnx_domega = rxd[i] / z - a * fxd[i] / (z * z);
+        let dny_domega = -(uxd[i] / z - b * fxd[i] / (z * z));
+        let dpx_domega = fx * (mx * dnx_domega + mxy * dny_domega);
+        let dpy_domega = fy * (mxy * dnx_domega + my * dny_domega);
+        jp[0][i] = dpx_domega / sigma;
+        jp[0][3 + i] = -dpx_ddelta / sigma;
+        jp[1][i] = dpy_domega / sigma;
+        jp[1][3 + i] = -dpy_ddelta / sigma;
+        jl[0][i] = dpx_ddelta / sigma;
+        jl[1][i] = dpy_ddelta / sigma;
     }
     Some((r, jp, jl))
 }
@@ -1710,6 +1726,7 @@ fn fg_blocks(
     evidence: &CaptureEvidence,
     sigma: f64,
     focal_scale: f64,
+    radial_k1: f64,
     weights: Option<&[f64]>,
 ) -> Result<FgBlocks, String> {
     let views = evidence.views.len();
@@ -1751,6 +1768,7 @@ fn fg_blocks(
                 [obs.uv[0] as f64, obs.uv[1] as f64],
                 sigma,
                 focal_scale,
+                radial_k1,
             ) else {
                 return Err(format!(
                     "factor graph: point {point_index} is not projectable in view {}",
@@ -2171,6 +2189,7 @@ fn fg_observation_residuals(
     evidence: &CaptureEvidence,
     sigma: f64,
     focal_scale: f64,
+    radial_k1: f64,
 ) -> Vec<f32> {
     let mut out = Vec::new();
     for point in &evidence.points {
@@ -2190,6 +2209,7 @@ fn fg_observation_residuals(
                 [obs.uv[0] as f64, obs.uv[1] as f64],
                 sigma,
                 focal_scale,
+                radial_k1,
             ) {
                 let ax = ((r[0] * r[0] + r[1] * r[1]) * 0.5).sqrt();
                 out.push((ax * sigma) as f32);
@@ -2205,8 +2225,9 @@ fn fg_residual_stats(
     evidence: &CaptureEvidence,
     sigma: f64,
     focal_scale: f64,
+    radial_k1: f64,
 ) -> (f32, f32) {
-    let mut residuals = fg_observation_residuals(evidence, sigma, focal_scale);
+    let mut residuals = fg_observation_residuals(evidence, sigma, focal_scale, radial_k1);
     if residuals.is_empty() {
         return (0.0, 0.0);
     }
@@ -2222,12 +2243,13 @@ fn fg_observation_weights(
     evidence: &CaptureEvidence,
     sigma: f64,
     focal_scale: f64,
+    radial_k1: f64,
     huber_delta_px: f64,
 ) -> Vec<f64> {
     if huber_delta_px <= 0.0 {
         return vec![1.0; evidence.points.iter().map(|p| p.observations.len()).sum()];
     }
-    fg_observation_residuals(evidence, sigma, focal_scale)
+    fg_observation_residuals(evidence, sigma, focal_scale, radial_k1)
         .into_iter()
         .map(|residual| {
             if !residual.is_finite() {
@@ -2252,8 +2274,9 @@ fn fg_prune_singular_landmarks(
     evidence: &CaptureEvidence,
     sigma: f64,
     focal_scale: f64,
+    radial_k1: f64,
 ) -> Result<(CaptureEvidence, usize), String> {
-    let blocks = fg_blocks(evidence, sigma, focal_scale, None)?;
+    let blocks = fg_blocks(evidence, sigma, focal_scale, radial_k1, None)?;
     let mut kept = Vec::new();
     let mut pruned = 0usize;
     for (index, point) in evidence.points.iter().enumerate() {
@@ -2285,9 +2308,10 @@ fn fg_filter_outliers(
     evidence: &CaptureEvidence,
     sigma: f64,
     focal_scale: f64,
+    radial_k1: f64,
     threshold_px: f64,
 ) -> Result<(CaptureEvidence, usize, usize), String> {
-    let residues = fg_observation_residuals(evidence, sigma, focal_scale);
+    let residues = fg_observation_residuals(evidence, sigma, focal_scale, radial_k1);
     let mut cursor = 0usize;
     let mut points = Vec::new();
     let mut dropped_observations = 0usize;
@@ -2347,7 +2371,8 @@ fn fg_lm_pass(
     sigma: f64,
     focal_scale: f64,
 ) -> Result<FgLmResult, String> {
-    let initial_blocks = fg_blocks(evidence, sigma, focal_scale, None)?;
+    let radial_k1 = options.radial_k1 as f64;
+    let initial_blocks = fg_blocks(evidence, sigma, focal_scale, radial_k1, None)?;
     let initial_observations = initial_blocks.observations;
     let initial_cost = initial_blocks.cost;
     let gauge_center = [
@@ -2374,9 +2399,10 @@ fn fg_lm_pass(
             &current,
             sigma,
             focal_scale,
+            radial_k1,
             options.huber_delta_px as f64,
         );
-        let blocks = fg_blocks(&current, sigma, focal_scale, Some(&weights))?;
+        let blocks = fg_blocks(&current, sigma, focal_scale, radial_k1, Some(&weights))?;
         let Some(step) = fg_solve_step(&blocks, lambda) else {
             lambda *= 10.0;
             if lambda > FACTOR_GRAPH_LAMBDA_MAX {
@@ -2385,7 +2411,8 @@ fn fg_lm_pass(
             continue;
         };
         let candidate = fg_apply_step(&current, &step, gauge_center, gauge_radius);
-        let Ok(candidate_blocks) = fg_blocks(&candidate, sigma, focal_scale, Some(&weights))
+        let Ok(candidate_blocks) =
+            fg_blocks(&candidate, sigma, focal_scale, radial_k1, Some(&weights))
         else {
             lambda *= 10.0;
             if lambda > FACTOR_GRAPH_LAMBDA_MAX {
@@ -2420,7 +2447,7 @@ fn fg_lm_pass(
             }
         }
     }
-    let final_blocks = fg_blocks(&current, sigma, focal_scale, None)?;
+    let final_blocks = fg_blocks(&current, sigma, focal_scale, radial_k1, None)?;
     Ok(FgLmResult {
         evidence: current,
         iterations,
@@ -2487,9 +2514,13 @@ pub fn factor_graph_refine(
             }
         }
     }
+    if !options.radial_k1.is_finite() {
+        return Err("factor graph: radial_k1 must be finite".into());
+    }
     let sigma = options.sigma_px as f64;
     let focal_scale = options.focal_scale as f64;
-    let original_blocks = fg_blocks(evidence, sigma, focal_scale, None)?;
+    let radial_k1 = options.radial_k1 as f64;
+    let original_blocks = fg_blocks(evidence, sigma, focal_scale, radial_k1, None)?;
     let observations_original = original_blocks.observations;
     if observations_original == 0 {
         return Err("factor graph: no observations".into());
@@ -2536,8 +2567,8 @@ pub fn factor_graph_refine(
         return Ok((evidence.clone(), summary));
     }
     let (mut working, pruned_landmarks) =
-        fg_prune_singular_landmarks(evidence, sigma, focal_scale)?;
-    let working_blocks = fg_blocks(&working, sigma, focal_scale, None)?;
+        fg_prune_singular_landmarks(evidence, sigma, focal_scale, radial_k1)?;
+    let working_blocks = fg_blocks(&working, sigma, focal_scale, radial_k1, None)?;
     let working_observations = working_blocks.observations;
     if working_observations == 0 {
         return Err("factor graph: no observations after singular landmark pruning".into());
@@ -2560,6 +2591,7 @@ pub fn factor_graph_refine(
                 &result.evidence,
                 sigma,
                 focal_scale,
+                radial_k1,
                 options.outlier_threshold_px as f64,
             )?;
             if dropped_observations > 0 {
@@ -2573,12 +2605,12 @@ pub fn factor_graph_refine(
     }
     let result = final_result.ok_or("factor graph: no refinement pass completed")?;
     let mut current = result.evidence;
-    let final_blocks = fg_blocks(&current, sigma, focal_scale, None)?;
+    let final_blocks = fg_blocks(&current, sigma, focal_scale, radial_k1, None)?;
     let observations = final_blocks.observations;
     let final_cost = final_blocks.cost;
     let final_rms_px = rms_px(final_cost, observations);
     let (median_axis_residual_px, p90_axis_residual_px) =
-        fg_residual_stats(&current, sigma, focal_scale);
+        fg_residual_stats(&current, sigma, focal_scale, radial_k1);
     if final_rms_px <= FACTOR_GRAPH_RMS_FLOOR_PX {
         converged = true;
     }
@@ -4479,6 +4511,61 @@ mod tests {
             &evidence,
             &LandmarkAssociationOptions {
                 reprojection_tol_px: -1.0,
+                ..Default::default()
+            }
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn factor_graph_radial_model_fits_known_distortion() {
+        let base = box_scene();
+        let k1 = 0.1f64;
+        let mut distorted = base.clone();
+        for point in &mut distorted.points {
+            for obs in &mut point.observations {
+                let view = &base.views[obs.view];
+                let k = camera_intrinsics(view);
+                let cx = 0.5 * view.width as f64;
+                let cy = 0.5 * view.height as f64;
+                let nx = (obs.uv[0] as f64 - cx) / k[0][0];
+                let ny = (obs.uv[1] as f64 - cy) / k[1][1];
+                let factor = 1.0 + k1 * (nx * nx + ny * ny);
+                obs.uv = [
+                    (cx + (obs.uv[0] as f64 - cx) * factor) as f32,
+                    (cy + (obs.uv[1] as f64 - cy) * factor) as f32,
+                ];
+            }
+        }
+        let radial = FactorGraphOptions {
+            radial_k1: k1 as f32,
+            outlier_threshold_px: 0.0,
+            ..Default::default()
+        };
+        let (_, fit) = factor_graph_refine(&distorted, &radial).unwrap();
+        assert!(
+            fit.final_rms_px < 0.1,
+            "radial model rms {}",
+            fit.final_rms_px
+        );
+        let (_, pinhole) = factor_graph_refine(
+            &distorted,
+            &FactorGraphOptions {
+                outlier_threshold_px: 0.0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            pinhole.final_rms_px > fit.final_rms_px * 5.0,
+            "radial {} vs pinhole {}",
+            fit.final_rms_px,
+            pinhole.final_rms_px
+        );
+        assert!(factor_graph_refine(
+            &distorted,
+            &FactorGraphOptions {
+                radial_k1: f32::NAN,
                 ..Default::default()
             }
         )

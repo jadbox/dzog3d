@@ -1350,6 +1350,14 @@ explicit.
   test recovers all 12 pair Sampson errors <0.5 px; planar subsets retain
   ambiguity. Real Q2 residual floor still open.
 
+### P1 predictive track penalty + radial distortion probe (2026-12-16)
+
+- Distance penalty 1.5 improves Q2 default tracks to 644 linked and prune20
+  outlier0 rms 2.362 px with full pose/depth observability; outlier 2 drops
+  rms to 1.075 px but 40.2% outliers > 35% prior -> refused. Radial k1 sweep
+  shows optimum at 0 (noise/residual floor not distortion); synthetic k1=0.1
+  test passes.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

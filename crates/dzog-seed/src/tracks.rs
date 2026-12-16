@@ -36,6 +36,9 @@ pub const PIXEL_TRACK_EPIPOLAR_TOL_PX: f32 = 4.0;
 /// well-separated competing peak (0 disables the ambiguity gate).
 pub const PIXEL_TRACK_AMBIGUITY_MARGIN: f32 = 0.0;
 pub const PIXEL_TRACK_AMBIGUITY_SEPARATION_PX: i32 = 2;
+/// Named prior: quadratic distance-from-prediction penalty on NCC search
+/// score (0 = pure max-NCC).
+pub const PIXEL_TRACK_DISTANCE_PENALTY: f32 = 1.5;
 /// Named prior: minimum camera baseline (metres) before the epipolar gate is
 /// applied (near-static frames fall back to full patch search).
 pub const PIXEL_TRACK_MIN_EPIPOLAR_BASELINE_M: f32 = 0.02;
@@ -59,6 +62,7 @@ pub struct PixelTrackOptions {
     pub max_missed_frames: u32,
     pub epipolar_tol_px: f32,
     pub ambiguity_margin: f32,
+    pub distance_penalty: f32,
 }
 
 impl Default for PixelTrackOptions {
@@ -75,6 +79,7 @@ impl Default for PixelTrackOptions {
             max_missed_frames: PIXEL_TRACK_MAX_MISSED_FRAMES,
             epipolar_tol_px: PIXEL_TRACK_EPIPOLAR_TOL_PX,
             ambiguity_margin: PIXEL_TRACK_AMBIGUITY_MARGIN,
+            distance_penalty: PIXEL_TRACK_DISTANCE_PENALTY,
         }
     }
 }
@@ -488,7 +493,9 @@ pub fn track_pixel_features(
                 let center_x = predicted[0].round() as i32;
                 let center_y = predicted[1].round() as i32;
                 let mut best: Option<(f32, i32, i32)> = None;
+                let mut best_score = f32::NEG_INFINITY;
                 let search = options.search_radius;
+                let search_area = (search * search).max(1) as f32;
                 let prev_capture = &capture_views[track.prev_view];
                 let prev_uv = [
                     track.prev_x as f32 + 0.5,
@@ -523,10 +530,14 @@ pub fn track_pixel_features(
                         ) else {
                             continue;
                         };
-                        if ncc >= options.min_ncc
-                            && best.is_none_or(|(best_ncc, _, _)| ncc > best_ncc)
-                        {
-                            best = Some((ncc, cx, cy));
+                        if ncc >= options.min_ncc {
+                            let distance_sq = (dx * dx + dy * dy) as f32;
+                            let score =
+                                ncc - options.distance_penalty * (distance_sq / search_area);
+                            if score > best_score {
+                                best_score = score;
+                                best = Some((ncc, cx, cy));
+                            }
                         }
                     }
                 }

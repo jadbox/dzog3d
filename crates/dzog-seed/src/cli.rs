@@ -445,6 +445,13 @@ fn factor_graph(bundle: &str, rest: &[String]) -> Result<(), String> {
                 options.outlier_threshold_px = parse(value, "--factor-outlier")?;
                 index += 2;
             }
+            "--factor-radial-k1" => {
+                let value = rest
+                    .get(index + 1)
+                    .ok_or("--factor-radial-k1 needs a value")?;
+                options.radial_k1 = parse(value, "--factor-radial-k1")?;
+                index += 2;
+            }
             "--factor-focal-scale" => {
                 let value = rest
                     .get(index + 1)
@@ -464,6 +471,13 @@ fn factor_graph(bundle: &str, rest: &[String]) -> Result<(), String> {
                     .get(index + 1)
                     .ok_or("--pixel-ambiguity-margin needs a value")?;
                 tracks.ambiguity_margin = parse(value, "--pixel-ambiguity-margin")?;
+                index += 2;
+            }
+            "--pixel-distance-penalty" => {
+                let value = rest
+                    .get(index + 1)
+                    .ok_or("--pixel-distance-penalty needs a value")?;
+                tracks.distance_penalty = parse(value, "--pixel-distance-penalty")?;
                 index += 2;
             }
             "--pixel-epipolar-tol" => {

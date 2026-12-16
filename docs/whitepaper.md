@@ -2454,6 +2454,12 @@ calibration across real capture bundles rather than only synthetic grids;
 `dzog-gen seed observe-calibrate` aggregates held-out P/R and leak checks
 over multiple series with contiguous train/held-out splits.
 
+**Prediction-penalized tracks and radial observation model (2026-12-16).**
+Patch matching scores candidates by NCC minus a quadratic step from the
+depth-predicted landmark, suppressing repeated-texture matches along the
+epipolar line; the capture factor graph supports a fixed radial distortion
+coefficient with analytic Jacobian for calibration probes.
+
 **Minimal five-point essential solver (2026-12-16).** The calibrated
 essential hypothesis bank uses a deterministic multi-start Gauss-Newton
 minimal five-point solver over 5-DOF relative pose (rotation + translation
