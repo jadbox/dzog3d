@@ -3490,6 +3490,10 @@ const ARCH_FORM_WALL_TIMBER: u32 = 35u;
 const ARCH_FORM_CROWN_TRIM: u32 = 36u;
 const ARCH_FORM_DARK_REVEAL: u32 = 37u;
 const ARCH_FORM_DECAL: u32 = 38u;
+const ARCH_FORM_WALL_PANEL: u32 = 39u;
+const ARCH_FORM_SCREEN: u32 = 40u;
+const ARCH_FORM_RIB: u32 = 41u;
+const ARCH_FORM_ACCENT: u32 = 42u;
 const TRIM_REFLECTANCE_GAIN: f32 = 1.16;
 // Named material/reflectance priors (mirrored in transport_moment registry).
 const ROLE_LUMA_FLOOR: f32 = 1.12;
@@ -3501,6 +3505,7 @@ const ROLE_LUMA_PORTAL_FRAME: f32 = 0.085;
 const ROLE_LUMA_REVEAL: f32 = 0.07;
 const ROLE_LUMA_CORRIDOR_WALL: f32 = 0.105;
 const ROLE_LUMA_WALL: f32 = 0.36;
+const ROLE_LUMA_WALL_PANEL: f32 = 0.56;
 const ROLE_LUMA_DECAL: f32 = 0.42;
 const ROLE_REFLECTANCE_GAIN: f32 = 0.62;
 const BRICK_BASE_WIDTH: f32 = 0.52;
@@ -3705,6 +3710,95 @@ fn q2_role_reflectance(
         let groove = mix(0.5, smoothstep(0.02, 0.06, abs(fract(p_hit.y * 14.0) - 0.5)), groove_keep);
         let bevel = 0.70 + 0.30 * groove;
         var c = clamp(trim_tint * bevel * (0.94 + 0.10 * (mottle - 0.5)) * TRIM_REFLECTANCE_GAIN, vec3<f32>(0.0), vec3<f32>(1.25));
+        radiance = c;
+    } else if (descriptor == ARCH_FORM_SCREEN) {
+        // Seed-material display/indicator panel: bright emissive face with a
+        // restrained scanline and split-field glow, no authored hue.
+        let peak = max(max(seed_rgb.r, max(seed_rgb.g, seed_rgb.b)), 0.12);
+        let chroma = seed_rgb / peak;
+        let rgb = mix(vec3<f32>(peak), chroma, 0.82);
+        let scan = resolved_wave(p_hit.y * 120.0);
+        let field = value_noise2(vec2<f32>(wall_coord * 6.0, p_hit.y * 8.0));
+        let glow = 0.78 + 0.14 * scan + 0.12 * (field - 0.5);
+        let bars = step(0.72, fract(p_hit.y * 9.0 + wall_coord * 0.3));
+        radiance = clamp(rgb * glow * (0.84 + 0.16 * bars) + vec3<f32>(0.010), vec3<f32>(0.0), vec3<f32>(1.25));
+    } else if (descriptor == ARCH_FORM_RIB) {
+        // Ribbed structural member: vertical flutes, horizontal collars and
+        // a dark painted metal/stone response driven by the seed material.
+        let base = clamp(seed_rgb * 1.15, vec3<f32>(0.025), vec3<f32>(0.55));
+        let rib = resolved_wave(wall_coord * 34.0 + 0.4 * mottle);
+        let collar_y = p_hit.y / 1.45;
+        let collar_f = fract(collar_y);
+        let collar_aa = max(fwidth(collar_y), 1.0e-4);
+        let collar = 1.0 - smoothstep(0.045, 0.10 + collar_aa, min(collar_f, 1.0 - collar_f));
+        let face = holon_fbm3(vec3<f32>(wall_coord * 7.0, p_hit.y * 3.5, 2.0));
+        var c = base * (0.68 + 0.44 * rib) * (0.86 + 0.24 * (face - 0.5));
+        c = mix(c, c * 0.55, collar * 0.72);
+        c *= 0.90 + 0.18 * mix(0.5, grain, detail_fade);
+        radiance = c;
+    } else if (descriptor == ARCH_FORM_ACCENT) {
+        // Painted accent / hanging banner panel. Cloth weave and edge fade
+        // come from world coordinates; colour is the seed material p-set.
+        let sl = dot(seed_rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let base = clamp((vec3<f32>(sl) + (seed_rgb - vec3<f32>(sl)) * 1.45) * 1.05, vec3<f32>(0.03), vec3<f32>(0.80));
+        let fold = resolved_wave(wall_coord * 22.0) * 0.5 + 0.5;
+        let weave = value_noise2(vec2<f32>(wall_coord * 46.0, p_hit.y * 36.0));
+        var c = base * (0.78 + 0.20 * fold) * (0.90 + 0.14 * (weave - 0.5));
+        c *= 0.92 + 0.12 * (mottle - 0.5);
+        radiance = c;
+    } else if (descriptor == ARCH_FORM_WALL_PANEL) {
+        // Observed industrial wall panelling: flat coated modules with dark
+        // seams, painted rails, corner rivets and recessed louver vents. The
+        // module pitch is world metres; colour comes only from the seed
+        // material, and surface detail is band-limited by the pixel footprint.
+        let base = role_luma_base(seed_rgb, ROLE_LUMA_WALL_PANEL);
+        let floor_y = holon_params.arch2.x;
+        let ceil_y = holon_params.arch2.y;
+        let wall_height = max(ceil_y - floor_y, 1.0e-3);
+        let pw = clamp(select(2.4, form_scale, form_scale > 0.0), 1.4, 3.6);
+        let ph = pw * 0.56;
+        let u = wall_coord / pw;
+        let v = (p_hit.y - floor_y) / ph;
+        let fu = fract(u);
+        let fv = fract(v);
+        let fw_u = max(fwidth(u), 1.0e-4);
+        let fw_v = max(fwidth(v), 1.0e-4);
+        let ex = min(fu, 1.0 - fu);
+        let ey = min(fv, 1.0 - fv);
+        let pdetail = 1.0 - smoothstep(0.08, 0.30, max(fw_u, fw_v));
+        let seam = max(
+            1.0 - smoothstep(0.004, 0.010 + fw_u, ex),
+            1.0 - smoothstep(0.005, 0.012 + fw_v, ey),
+        ) * pdetail;
+        let bevel = smoothstep(0.0, 0.045, min(ex, ey));
+        let pid = vec2<f32>(floor(u), floor(v));
+        let tone = 0.88 + 0.22 * hash21(pid);
+        let brushed = value_noise2(vec2<f32>(wall_coord * 38.0, p_hit.y * 2.2));
+        let streaks = value_noise2(vec2<f32>(wall_coord * 5.0, p_hit.y * 0.9));
+        var c = base * tone
+            * mix(1.0, 0.92 + 0.08 * bevel, pdetail)
+            * (0.94 + 0.10 * (mottle - 0.5))
+            * (1.0 + (0.05 * (grain - 0.5) + 0.025 * (brushed - 0.5)) * pdetail);
+        let rel_y = clamp((p_hit.y - floor_y) / wall_height, 0.0, 1.0);
+        let kick = 1.0 - smoothstep(0.0, 0.12, rel_y);
+        let rail_low = 1.0 - smoothstep(0.0, 0.035, abs(rel_y - 0.18));
+        let rail_high = 1.0 - smoothstep(0.0, 0.030, abs(rel_y - 0.86));
+        let band = clamp(kick * 0.55 + rail_low * 0.75 + rail_high * 0.65, 0.0, 1.0);
+        let accent = base * vec3<f32>(0.52, 0.56, 0.68);
+        c = mix(c, accent, band * 0.72);
+        let vent_sel = step(0.72, hash21(pid + vec2<f32>(13.0, 7.0)));
+        let in_vent = step(0.18, fu) * step(fu, 0.82) * step(0.24, fv) * step(fv, 0.76);
+        let slat_phase = fract(v * 5.0);
+        let slat_aa = max(fwidth(v * 5.0), 1.0e-4);
+        let slat = smoothstep(0.36 - slat_aa, 0.42 + slat_aa, min(slat_phase, 1.0 - slat_phase));
+        let vent = vent_sel * in_vent * pdetail;
+        let vent_col = base * mix(0.16, 0.58, slat * 0.85 + 0.15);
+        c = mix(c, vent_col, vent * 0.92);
+        let rv = length(vec2<f32>((ex - 0.055) * pw, (ey - 0.055) * ph));
+        let rivet = (1.0 - smoothstep(0.010, 0.019, rv)) * pdetail;
+        c = mix(c, c * 1.35 + vec3<f32>(0.015), rivet * 0.55);
+        c = mix(c, c * 0.28, seam * 0.82);
+        c *= 1.0 - 0.22 * exp(-max(p_hit.y - floor_y, 0.0) / 0.35) * (0.5 + 0.5 * streaks);
         radiance = c;
     } else if (descriptor == ARCH_FORM_WALL_MASONRY || descriptor == ARCH_FORM_WALL_TIMBER) {
         // Observed room wall material. The wall micro-form comes from the

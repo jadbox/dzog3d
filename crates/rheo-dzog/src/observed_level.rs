@@ -63,6 +63,18 @@ const FEATURE_MAX_PER_SUPPORT: usize = 1;
 /// observed to be vertical timber panelling (strong vertical seams) rather
 /// than block masonry. This is a measured texture orientation, not a colour.
 const WALL_PLANK_ANISOTROPY: f64 = 2.5;
+/// Normalised wall-band luma gradient (mean |dx|+|dy| divided by the floored
+/// wall-band standard deviation) below which the observed wall is smooth
+/// panelling rather than rough masonry. Measured texture detail, not colour:
+/// Q2 RTX concrete/metal panels sit near 0.14, Wolf3D masonry near 0.40 after
+/// the 8-bit luma floor.
+const WALL_PANEL_DETAIL_RATIO: f64 = 0.30;
+/// 8-bit luma floor for the wall-detail normalisation so a genuinely flat
+/// wall is not mistaken for masonry merely because its contrast is tiny.
+const WALL_DETAIL_LUMA_FLOOR: f64 = 32.0;
+/// Seed material form id for observed flat industrial wall panelling. The
+/// renderer's analytic form registry reserves kind 9 for techbase panels.
+pub const MATERIAL_FORM_PANEL: u32 = 9;
 
 /// One decoded video frame (RGB24) supplied to the room observer.
 #[derive(Clone, Debug)]
@@ -446,6 +458,7 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
         let mut floor_bins: [BinStat; QUANT_BINS] = std::array::from_fn(|_| BinStat::new());
         let mut ceil_bins: [BinStat; QUANT_BINS] = std::array::from_fn(|_| BinStat::new());
         let mut grad_ratios: Vec<f64> = Vec::new();
+        let mut wall_details: Vec<f64> = Vec::new();
         for &slot in cluster {
             let item = &valid[slot];
             let frame = &frames[item.index];
@@ -459,23 +472,47 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
             add_band(frame, item.x0, item.x1, item.y0, ceil_y1.max(item.y0 + 1), &mut ceil_bins);
             let mut grad_x = 0.0f64;
             let mut grad_y = 0.0f64;
+            let mut luma_sum = 0.0f64;
+            let mut luma_sum2 = 0.0f64;
+            let mut luma_count = 0.0f64;
+            let mut grad_samples = 0.0f64;
+            let luma = |rgb: [u8; 3]| -> f64 {
+                0.2126 * rgb[0] as f64 + 0.7152 * rgb[1] as f64 + 0.0722 * rgb[2] as f64
+            };
+            for y in wall_y0..wall_y1 {
+                for x in item.x0..item.x1 {
+                    let l = luma(frame.at(x, y));
+                    luma_sum += l;
+                    luma_sum2 += l * l;
+                    luma_count += 1.0;
+                }
+            }
             for y in wall_y0..wall_y1.saturating_sub(1) {
                 for x in item.x0..item.x1.saturating_sub(1) {
-                    let luma = |rgb: [u8; 3]| -> f64 {
-                        0.2126 * rgb[0] as f64 + 0.7152 * rgb[1] as f64 + 0.0722 * rgb[2] as f64
-                    };
                     let l0 = luma(frame.at(x, y));
                     grad_x += (l0 - luma(frame.at(x + 1, y))).abs();
                     grad_y += (l0 - luma(frame.at(x, y + 1))).abs();
+                    grad_samples += 1.0;
                 }
             }
             grad_ratios.push(grad_x / grad_y.max(1.0e-3));
+            let mean = luma_sum / luma_count.max(1.0);
+            let variance = (luma_sum2 / luma_count.max(1.0) - mean * mean).max(0.0);
+            let luma_std = variance.sqrt().max(WALL_DETAIL_LUMA_FLOOR);
+            let detail = (grad_x + grad_y) / grad_samples.max(1.0) / luma_std;
+            wall_details.push(detail);
         }
         grad_ratios.sort_by(|a, b| a.total_cmp(b));
         let wall_anisotropy = if grad_ratios.is_empty() {
             1.0
         } else {
             grad_ratios[grad_ratios.len() / 2]
+        };
+        wall_details.sort_by(|a, b| a.total_cmp(b));
+        let wall_detail = if wall_details.is_empty() {
+            f64::INFINITY
+        } else {
+            wall_details[wall_details.len() / 2]
         };
         let wall_order = sorted_bins(&wall_bins);
         let wall_total: u64 = wall_bins.iter().map(|b| b.count).sum();
@@ -540,6 +577,8 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
         let mut wall_material = material_from_radiance(wall_colour, wall_weight);
         if wall_anisotropy > WALL_PLANK_ANISOTROPY {
             wall_material.form = crate::material::MaterialForm::WOOD;
+        } else if wall_detail < WALL_PANEL_DETAIL_RATIO {
+            wall_material.form = MATERIAL_FORM_PANEL;
         }
         set.materials.push(wall_material);
         set.materials
@@ -1056,6 +1095,30 @@ mod tests {
         assert_eq!(
             set.materials[set.rooms[0].wall as usize].form,
             crate::material::MaterialForm::WOOD
+        );
+    }
+
+    #[test]
+    fn smooth_wall_observes_panel_form() {
+        let mut frames = Vec::new();
+        for _ in 0..4 {
+            let mut frame = synthetic_room([100, 110, 128], [112, 112, 112], [55, 55, 55]);
+            // Flat industrial panels: low-detail wall face with a couple of
+            // panel seams. No colour cue participates in the form choice.
+            for y in 16..140 {
+                for x in 32..288 {
+                    if x % 64 == 0 || y % 50 == 0 {
+                        frame.rgb[y * frame.width + x] = [52, 58, 68];
+                    }
+                }
+            }
+            frames.push(frame);
+        }
+        let set = observe_room_set(&frames).unwrap();
+        assert_eq!(set.rooms.len(), 1);
+        assert_eq!(
+            set.materials[set.rooms[0].wall as usize].form,
+            MATERIAL_FORM_PANEL
         );
     }
 

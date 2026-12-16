@@ -2600,6 +2600,41 @@ Q2/Wolf biomes; Wolf is planar 2D observed playback (no novel 3-D view); the
 unfolded Q2 frame audit still records the scene/walk floor datum mismatch and
 narrow default-path clearance (8.5 m path reached, clearance 0.12 m).
 
+**Holon-biome wall form + free-roam closure (W7 P0, 2026-12-16).** The video
+observer now measures wall micro-form from the wall-band normalized luma
+gradient (floored 8-bit contrast; texture cue, no colour): Q2 whole-video
+re-observation marks both wall p-sets form 9 panel while Wolf masonry stays
+rough; `surface_form_descriptor` maps form 9 role-10 walls to explicit
+`ARCH_FORM_WALL_PANEL`, rendered as coated industrial panel modules with
+seams, painted rails, rivets and band-limited louver vents. The inferred
+surface closure repeats the whole observed biome motif per bay by biome
+weight (wall/floor/ceiling/accent themes) and dresses it only from seed
+invariants: ribbed columns and ceiling cross-beams use the observed spatial
+wall material p-set, display panels sample seed material p-sets by
+deterministic hash (no palette-hue threshold), and hanging accent banners use
+the observed wall-feature material. New descriptors
+`ARCH_FORM_SCREEN`/`RIB`/`ACCENT` carry explicit per-quad provenance; every
+dressing quad is `InferredClosure` and rides the one seed-unfoldment plan
+into the Holon support and exact architecture carrier. Rebuilt canonical Q2
+bundle (`q2_rtx/gen_1280c/q2rtx_1280.lvl`, SHA `a2f9374267b0`, 107,521
+regions = 20,192 observed + 87,329 inferred, 1,108 FormSpec planes; backup
+`q2rtx_1280_pre_p0.lvl`) and recorded
+`out/1310_q2_holon_free_6s.mp4` (1280×720, 144 frames, 24 fps, 6 s, SSAA2,
+pure inferred Holon carrier via `RHEO_HOLON_START=1`: ~19.3 m fast path with
+lateral weave and yaw/pitch sweep through 3+ bays/portals; luma 62.5–77.4,
+mean 68.0, all-channel clipped 0, frame-delta mean 9.35 / max 13.5; Rheo
+advisory: coherent industrial sci-fi base with panels, louvers, screens,
+banners, ribbed columns and tiled floor, no holes/tearing/clipping, only
+minor screen brightness motion wobble). Gates: observer-perfect 18/18,
+observed-contact 8/8 (Q2 residual 0.282, mixed 18 quads / 0.17% envelope;
+Wolf refused with no planar supports), D1 baseline PASS, p1 refinement PASS,
+lawful projection 33/33, holon conformance 9/9; Rust rheo-dzog 450,
+rheo-dzog-render 231, dzog-seed 50, dzog-play 114 pass. Residual: inferred
+continuation repeats simplified bay/portal geometry with procedural
+screens/vents (seed-derived Q2 industrial base, not exact source-level
+architecture); observed-room source fidelity remains 1307. Pending user
+review before P1.
+
 **Held-out raw outlier coverage reporting (2026-12-16).** Holdout audits
 separate raw uncovered-cell outliers and envelope-excluded cells (outside seed
 views/bounds) from envelope-gated coverage, and the D1 baseline gate records

@@ -11386,7 +11386,11 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         // Evidence poses are observed traffic: never replace the observed
         // carrier with an inferred tube there (flat-depth 2D captures have
         // no 3-D continuation to offer).
-        let observed_playback = options.poses.is_some() && !options.walk;
+        // Explicit Holon start with a pose path drives the inferred carrier
+        // instead of registered observed-pose playback.
+        let observed_playback = options.poses.is_some()
+            && !options.walk
+            && std::env::var_os("RHEO_HOLON_START").is_none();
         let observed_hidden = !observed_playback
             && observed_inferred_world
             && (moved_distance >= OBSERVED_FADE_END

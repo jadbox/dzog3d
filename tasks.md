@@ -339,6 +339,40 @@ source-like observed room, with concrete engine bugs. Address before P1.
    still reports scene/walk floor datum mismatch and narrow default-path
    clearance (8.5 m path reached, 0.12 m). Pending user/Neon confirmation
    before P1.
+   **Progress (2026-12-16, P0 Holon-biome free-roam pass):** added measured
+   wall micro-form to the video observer (`WALL_PANEL_DETAIL_RATIO` +
+   8-bit luma floor on the wall-band gradient/contrast ratio; texture cue,
+   no colour): Q2 whole-video re-observation (`2 rooms / 14 materials`) marks
+   both wall p-sets form 9 panel; `surface_form_descriptor` maps it to
+   explicit `ARCH_FORM_WALL_PANEL` (shader: coated modules, seams, painted
+   rails, rivets, band-limited louver vents). `inferred_surface_closure` now
+   repeats the whole observed biome motif per bay by biome weight
+   (wall/floor/ceiling/accent themes) and dresses it from seed invariants
+   only: ribbed columns/ceiling beams use the observed spatial wall material
+   p-set; display panels sample seed material p-sets by deterministic hash
+   (no palette-hue threshold); hanging accent banners use observed
+   wall-feature material. New explicit descriptors
+   `ARCH_FORM_SCREEN`/`RIB`/`ACCENT`; all added quads are
+   `InferredClosure`, stamped through the same plan into the one Holon
+   support. Rebuilt canonical Q2 bundle
+   (`q2_rtx/gen_1280c/q2rtx_1280.lvl`, SHA `a2f9374267b0`, 107,521 regions =
+   20,192 observed + 87,329 inferred, 1,108 FormSpec planes; backup
+   `q2rtx_1280_pre_p0.lvl`). Recorded
+   `out/1310_q2_holon_free_6s.mp4` (1280×720, 144 frames, 24 fps, 6 s, SSAA2,
+   pure inferred Holon carrier with `RHEO_HOLON_START=1`: ~19.3 m fast path
+   with lateral weave and yaw/pitch sweep through 3+ bays/portals; luma
+   62.5–77.4 mean 68.0, all-channel clipped 0, frame-delta mean 9.35 max
+   13.5; Rheo: coherent industrial sci-fi base — panels, louvers, screens,
+   banners, ribbed columns, tiled floor — no holes/tearing/clipping; advisory
+   minor screen brightness wobble from motion). Gates: observer-perfect
+   **18/18**, observed-contact **8/8** (Q2 residual 0.282, mixed 18
+   quads/0.17%; Wolf refused), D1 baseline **PASS**, p1 refinement **PASS**,
+   lawful projection **33/33**, holon conformance **9/9**; Rust rheo-dzog
+   450, rheo-dzog-render 231, dzog-seed 50, dzog-play 114 pass. Residual:
+   inferred continuation still repeats bay/portal geometry with simplified
+   procedural screens/vents (seed-derived Q2 industrial base, not exact
+   source-level architecture); observed-room source fidelity remains 1307.
+   Pending user review before P1.
 
 ## Phase order (start here)
 
