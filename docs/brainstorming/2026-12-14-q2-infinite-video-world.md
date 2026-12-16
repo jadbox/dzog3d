@@ -1230,6 +1230,12 @@ explicit.
   posterior min-residual; synthetic rotation field residual <1e-3. 1229 clip
   byte-identical to 1228.
 
+### C2b2 depth-aware parallax flow family (2026-12-16)
+
+- Added affine + disparity (median/depth - 1) flow fit to posterior
+  min-residual; synthetic depth parallax field residual <1e-3. 1230 clip
+  byte-identical to 1229.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

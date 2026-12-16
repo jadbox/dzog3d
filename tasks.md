@@ -656,6 +656,23 @@ whole scene's biome/order, not a single-frame palette heuristic.
   10, lawful 33/33, holon 9/9, single-world 9/9, moment agreement PASS,
   capture corpus PASS, D1 gate PASS. Remaining C2b2: depth-aware flow
   family and calibration against real multi-video series.
+  **C2b2 depth-aware flow family slice (2026-12-16):** added
+  `DepthAwareFlow` + `fit_depth_aware_flow` (flow = affine(cell) +
+  disparity coefficient where disparity = median_depth / depth - 1, fitted
+  by 4x4 normal equations per component) and wired into the layered
+  posterior min-residual alongside the affine bank and projective
+  homography when per-cell depth + median exist. Test
+  `depth_aware_flow_fits_translation_parallax_field` recovers a synthetic
+  depth-varying translation field max residual <1e-3; masked depth and
+  invalid median return None. Fresh
+  `out/1230_wolf3d_c2b2_depth_flow.mp4` byte-identical to 1229/1228
+  (`md5 2a3df12d...`); Rheo clip call again fluctuated on identical bytes
+  (reported panel smear/warping; prior identical calls clean), recorded as
+  advisory model noise. Tests: `rheo-dzog` 419, `dzog-seed` **45**,
+  `dzog-play` 111, `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33,
+  holon 9/9, single-world 9/9, moment agreement PASS, capture corpus PASS,
+  D1 gate PASS. Remaining C2b2: calibration against real multi-video series
+  and temporal linking of homography/depth models.
   **Visible crown/lamp projection + brick edge AA slice (2026-12-15):**
   `observed_feature_projection_plan_in_frame` now gives emissive lamps a
   seed-tinted warm-white core and a distinct fixture depth/room-slot offset
@@ -1800,6 +1817,13 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 - Rheo clip: this call reported panel distortion/flicker on identical bytes
   that prior calls 1228/1226/1224 called clean; recorded as advisory model
   noise (frames identical).
+
+### Fresh Rheo after C2b2 depth-aware flow family (2026-12-16)
+
+- Recorded `out/1230_wolf3d_c2b2_depth_flow.mp4` (4.0 s, 1280x720, 24 fps,
+  SSAA4, 96 frames); byte-identical to 1229/1228.
+- Rheo clip: reported panel smear/warping on identical bytes called clean or
+  differently flagged in prior calls; recorded as advisory model noise.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

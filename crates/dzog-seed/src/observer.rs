@@ -502,6 +502,17 @@ fn extract_layers_and_attachments(
         let homography_model = flow_fields[frame]
             .as_ref()
             .and_then(|flow| fit_homography_flow(flow, &mask_grids[frame]));
+        let depth_median = depth_medians[frame];
+        let depth_model = match (
+            flow_fields[frame].as_ref(),
+            depth_grids[frame].as_deref(),
+            depth_median,
+        ) {
+            (Some(flow), Some(depth), Some(median)) => {
+                fit_depth_aware_flow(flow, &mask_grids[frame], depth, median)
+            }
+            _ => None,
+        };
         let refined_matte = refine_matte_boundary(
             &alpha_grids[frame],
             &mask_grids[frame],
@@ -569,6 +580,17 @@ fn extract_layers_and_attachments(
                         if let Some((pred_x, pred_y)) = homography.predict(nx, ny) {
                             let hr = ((fx - pred_x).powi(2) + (fy - pred_y).powi(2)).sqrt();
                             residual = residual.min(hr);
+                        }
+                    }
+                    if let (Some(depth_model), Some(depth), Some(median)) =
+                        (&depth_model, depth_grids[frame].as_deref(), depth_median)
+                    {
+                        let z = depth.get(cell).copied().unwrap_or(0.0);
+                        if z.is_finite() && z > 0.05 && median > 0.0 {
+                            let disparity = median / z - 1.0;
+                            let (pred_x, pred_y) = depth_model.predict(nx, ny, disparity);
+                            let dr = ((fx - pred_x).powi(2) + (fy - pred_y).powi(2)).sqrt();
+                            residual = residual.min(dr);
                         }
                     }
                     let mismatch =
@@ -1515,6 +1537,72 @@ fn fit_homography_flow(flow: &FlowField, mask_grid: &[bool]) -> Option<Homograph
     Some(HomographyFlow { h: out })
 }
 
+#[derive(Clone, Copy, Debug)]
+struct DepthAwareFlow {
+    a: [f64; 4],
+    b: [f64; 4],
+}
+
+impl DepthAwareFlow {
+    fn predict(&self, nx: f32, ny: f32, disparity: f32) -> (f32, f32) {
+        let x = nx as f64;
+        let y = ny as f64;
+        let d = disparity as f64;
+        let px = self.a[0] + self.a[1] * x + self.a[2] * y + self.a[3] * d;
+        let py = self.b[0] + self.b[1] * x + self.b[2] * y + self.b[3] * d;
+        (px as f32, py as f32)
+    }
+}
+
+/// Depth-aware world-flow family: flow = affine(cell) + disparity coefficient
+/// where disparity = median_depth / depth - 1 (camera translation parallax).
+/// Returns `None` when depth is unavailable or fewer than four valid cells.
+fn fit_depth_aware_flow(
+    flow: &FlowField,
+    mask_grid: &[bool],
+    depth_grid: &[f32],
+    median_depth: f32,
+) -> Option<DepthAwareFlow> {
+    if !median_depth.is_finite() || median_depth <= 0.0 {
+        return None;
+    }
+    let mut normal = vec![vec![0.0f64; 4]; 4];
+    let mut rhs_x = vec![0.0f64; 4];
+    let mut rhs_y = vec![0.0f64; 4];
+    let mut count = 0usize;
+    for cell in 0..flow.dx.len() {
+        if mask_grid.get(cell).copied().unwrap_or(true) || !flow.valid[cell] {
+            continue;
+        }
+        let z = depth_grid.get(cell).copied().unwrap_or(0.0);
+        if !z.is_finite() || z <= 0.05 {
+            continue;
+        }
+        let x = ((cell % flow.width) as f64 + 0.5) / flow.width as f64;
+        let y = ((cell / flow.width) as f64 + 0.5) / flow.height as f64;
+        let d = (median_depth as f64 / z as f64) - 1.0;
+        let basis = [1.0, x, y, d];
+        for i in 0..4 {
+            for j in 0..4 {
+                normal[i][j] += basis[i] * basis[j];
+            }
+            rhs_x[i] += basis[i] * flow.dx[cell] as f64;
+            rhs_y[i] += basis[i] * flow.dy[cell] as f64;
+        }
+        count += 1;
+    }
+    if count < 4 {
+        return None;
+    }
+    let ax = solve_linear_n(normal.clone(), rhs_x)?;
+    let by = solve_linear_n(normal, rhs_y)?;
+    let mut a = [0.0f64; 4];
+    let mut b = [0.0f64; 4];
+    a.copy_from_slice(&ax);
+    b.copy_from_slice(&by);
+    Some(DepthAwareFlow { a, b })
+}
+
 /// Multi-model world-flow hypothesis selection by deterministic MLESAC
 /// scoring followed by T-Linkage preference clustering. Minimal affine
 /// hypotheses are sampled from valid background cells, scored by a Gaussian+
@@ -2410,6 +2498,61 @@ mod tests {
         }
         assert!(max_residual < 1.0e-3, "homography residual {max_residual}");
         assert!(fit_homography_flow(&flow, &vec![true; cells]).is_none());
+    }
+
+    #[test]
+    fn depth_aware_flow_fits_translation_parallax_field() {
+        let width = 12usize;
+        let height = 10usize;
+        let cells = width * height;
+        let median = 4.0f32;
+        let mut depths = Vec::with_capacity(cells);
+        let mut dx = vec![0.0f32; cells];
+        let mut dy = vec![0.0f32; cells];
+        let truth = DepthAwareFlow {
+            a: [0.02, 0.01, -0.005, 0.08],
+            b: [-0.01, 0.004, 0.015, -0.05],
+        };
+        for y in 0..height {
+            for x in 0..width {
+                let cell = y * width + x;
+                let z = 2.0 + (x + y) as f32 * 0.15;
+                depths.push(z);
+                let nx = (x as f32 + 0.5) / width as f32;
+                let ny = (y as f32 + 0.5) / height as f32;
+                let d = median / z - 1.0;
+                let (px, py) = truth.predict(nx, ny, d);
+                dx[cell] = px;
+                dy[cell] = py;
+            }
+        }
+        let flow = FlowField {
+            width,
+            height,
+            dx,
+            dy,
+            residual: vec![0.0; cells],
+            valid: vec![true; cells],
+            radius: 2.0,
+        };
+        let mask = vec![false; cells];
+        let model = fit_depth_aware_flow(&flow, &mask, &depths, median).expect("depth flow");
+        let mut max_residual = 0.0f32;
+        for y in 0..height {
+            for x in 0..width {
+                let cell = y * width + x;
+                let nx = (x as f32 + 0.5) / width as f32;
+                let ny = (y as f32 + 0.5) / height as f32;
+                let d = median / depths[cell] - 1.0;
+                let (px, py) = model.predict(nx, ny, d);
+                max_residual = max_residual.max(
+                    ((px - flow.dx[cell]).powi(2) + (py - flow.dy[cell]).powi(2)).sqrt(),
+                );
+            }
+        }
+        assert!(max_residual < 1.0e-3, "depth flow residual {max_residual}");
+        assert!(fit_depth_aware_flow(&flow, &vec![true; cells], &depths, median).is_none());
+        assert!(fit_depth_aware_flow(&flow, &mask, &depths, 0.0).is_none());
     }
 
     #[test]

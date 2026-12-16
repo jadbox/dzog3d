@@ -2477,6 +2477,11 @@ synthetic 2D/2.5D/3D, frame-shuffle, static-clip and refusal controls; reports
 land under `/mnt/storage/opencode/capture_model/`. Controls and 34 local
 bundles pass; the 100+ game-source corpus remains open.
 
+**Depth-aware parallax flow family (2026-12-16).** The layered observer
+posterior also fits an affine-plus-inverse-depth flow model
+(`median_depth / depth - 1`) per frame from measured depth, capturing
+camera-translation parallax alongside affine and projective hypotheses.
+
 **Projective homography flow family (2026-12-16).** The layered observer
 posterior compares affine world-flow hypotheses with a fitted 8-parameter
 projective homography flow model, covering rotational/planar projective
