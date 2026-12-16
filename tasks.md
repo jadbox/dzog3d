@@ -74,9 +74,20 @@ Grouped active phase; work in this order before fine-grain Q2 RTX tuning.
    byte-identical repeats; different-game, synthetic 3D/2D, static-clip,
    frame-shuffle and refusal controls pass. Observer digest now binds exact
    observed-room section bytes (legacy wolf digest 1806dc0b).
-5. [ ] **0.1 + 0.3 — Observed-contact authority + underdetermined closure.**
+5. [x] **0.1 + 0.3 — Observed-contact authority + underdetermined closure.**
    Raise observed support coverage/decide mixed closure honestly; verify the
    inference closure is deterministic and changes with video/seed only.
+   **Progress:** added `scripts/observed_contact_gate.py` (report under
+   `/mnt/storage/opencode/observed_contact/`, **8/8 checks PASS**). Measured
+   production decision: **mixed closure NOT PROMOTED; production remains
+   labelled InferredClosure**. Q2 RTX: 27 planar supports, residual atoms
+   3,524/13,348 (0.264 > 0.05), coherent true, mixed candidate 14 observed
+   quads / 2.71 m² of 696.43 m² envelope (**0.39%**); Wolf3D: 30 supports,
+   residual 359/3,176 (0.113 > 0.05), coherent true, mixed 6 quads / 0.46 of
+   136.53 m² (**0.34%**). Repeat unfold byte-identical
+   (`de253efdd361`); Q2 vs Wolf different biome/regions (64,076 vs 20,375);
+   added deterministic closure assertion in Rust test. Observed coverage
+   gap remains explicit; no hidden promotion.
 6. [ ] **D1 — Current baseline gate.** Repair self-contained Q2/Wolf/2D
    rebuild inputs and re-record quality/timing contrasts.
 7. [ ] **P1/B2/B3 — Remaining lower-priority refinement queue** after the

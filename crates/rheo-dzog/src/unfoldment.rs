@@ -9351,6 +9351,7 @@ mod tests {
         };
         let frame = derive_seed_frame(&seed, options, origin, high);
         let base = inferred_surface_closure(&seed, options, &frame);
+        assert_eq!(base, inferred_surface_closure(&seed, options, &frame));
         let mut changed = seed.clone();
         changed.biome.as_mut().unwrap().regions[0].aperture = 0.58;
         changed.biome.as_mut().unwrap().regions[0].extent = [1.3, 0.8, 1.15];
