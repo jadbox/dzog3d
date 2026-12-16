@@ -775,7 +775,21 @@ explicit.
 - Fresh Rheo 1177: crown present, aliasing/flat lighting/motion blur flagged;
   4.0 s clip clean forward motion.
 
-### Measured progress (2026-12-15, lawful projection closure)
+#### Workstream 0.4 completion + 0.1 first slice (2026-12-15)
+
+- `HolonRegion` now carries producer/generation with validated
+  `set_provenance_record`; packed Holon header encodes producer in bits 0..2
+  and generation in bits 3..31 of the old pad word; mip preserves them. All
+  primitive/carrier surfaces (ArchQuad, ArchTriangle, SeedFeature,
+  ObservedTriangle sentinel, HolonRegion) carry explicit provenance.
+- `observed_contact_projection_plan(seed)` first slice projects one exact
+  planar patch per material/canonical plane bucket of observed seed atoms,
+  labelled `Observed` + `SeedContact`; excludes inferred atoms; test verifies
+  plane corners/provenance/material/form. Not yet production-wired/parity.
+- Fresh Rheo 1178: crown present; flags foreground wall motion blur, cyan
+  ceiling-strip aliasing, over-saturated blue wall; 4.0 s clip clean forward.
+
+## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`
   produces one quad set, `triangulate_quads` is the renderer carrier, and

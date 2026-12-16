@@ -2286,6 +2286,17 @@ provenance into the carrier sentinel. All production grammar primitives
 validate as `Inferred` + `TemplateGrammar`; HolonRegion producer/generation
 remains open.
 
+**Observed-contact projection first slice (2026-12-15).**
+`unfoldment::observed_contact_projection_plan` groups observed seed atoms by
+material and canonical boundary-plane bucket, projects one exact planar quad
+per observed support extent, and labels it `Observed` + `SeedContact` with
+source material/form; inferred atoms are excluded. `HolonRegion` now carries
+producer/generation in addition to origin, with validation and packed-header
+encoding; all primitive/carrier provenance surfaces (ArchQuad, ArchTriangle,
+SeedFeature, ObservedTriangle carrier sentinel, HolonRegion) are explicit.
+The projection is not yet wired into production selection or contact-matrix
+parity, so grammar plans remain the provisional production path.
+
 **Demo rendering slice (2026-12-15, provisional).** Exact-architecture
 emissive luminaires now declare themselves shadow casters (`shadows: true`)
 so ceiling fixtures enter the structural shadow stratum instead of filling the

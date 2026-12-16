@@ -407,7 +407,7 @@ whole scene's biome/order, not a single-frame palette heuristic.
 
 ## 3. Workstream 0 — Make the observed Holon order primary (P3)
 
-- [ ] **0.1 — Observed-contact authority (remove grammar authority).**
+- [ ] **0.1 — Observed-contact authority (remove grammar authority; first slice landed).**
   Derive exact boundary quads directly from observed seed p-sets:
   - Input: `SeedAtom` plane fields, `SeedPlane.aperture/transmission`,
     `SeedHeat` distinctions, spatial material records, recurrent `SeedMotor`s.
@@ -425,6 +425,16 @@ whole scene's biome/order, not a single-frame palette heuristic.
   - Gate: observed-seed-only projection parity equals the observed complex;
     changing seed planes/apertures changes quads; no `cell_u`/`cell_v`/
     `door_half`/`trim` fixed-template constants on path.
+  **Progress (2026-12-15):** added `observed_contact_projection_plan(seed)` in
+  `unfoldment.rs`: groups observed seed plane atoms (observed provenance,
+  observations>0, non-free plane) by material + canonical plane bucket,
+  projects one exact planar patch per observed support extent with orientation
+  derived normal, produces `ArchQuad`s labelled `Observed` + `SeedContact` and
+  source material/form. Test
+  `observed_contact_projection_emits_observed_seed_contact_quads` verifies
+  exact-plane corners, provenance, material/form and exclusion of inferred
+  atoms. Not yet wired into production selection or contact-matrix parity;
+  geometry still uses grammar plans until parity gate lands.
 - [ ] **0.2 — Retire grammar-first production path.**
   Quarantine `plan_masonry`/`plan_corridor` as test/diagnostic fixtures only
   (module-gated or moved), remove their use from `architecture_plan`,
@@ -441,7 +451,7 @@ whole scene's biome/order, not a single-frame palette heuristic.
   - Gate: observed geometry unchanged under different seeds; unobserved slots
     deterministic; video-swap changes inferred world; no `(i+j) mod N`
     periodicity.
-- [ ] **0.4 — Explicit provenance on every primitive (partial).**
+- [x] **0.4 — Explicit provenance on every primitive (landed 2026-12-15).**
   Add explicit provenance record (origin, producer relation, generation,
   material/form reference) to `ArchQuad`, `ArchTriangle`, feature carriers
   and Holon regions. `architecture_triangles_to_observed` must reject or
@@ -474,9 +484,17 @@ whole scene's biome/order, not a single-frame palette heuristic.
   origin/producer pairs, with carrier round-trip + rejection test in
   `dzog-play`; all grammar primitives validate as `Inferred` +
   `TemplateGrammar`. Tests: `rheo-dzog` **385**, `rheo-dzog-render` 228,
-  `dzog-seed` 35, `dzog-play` **111**, gate 30/30. Remaining: extend
-  producer/generation onto `HolonRegion` records and any non-arch feature
-  carrier types.
+  `dzog-seed` 35, `dzog-play` **111**, gate 30/30.
+  **Completion:** `HolonRegion` now carries `producer: ProducerRelation` and
+  `generation: u32` with `provenance_record`/`set_provenance_record`
+  validation; packed Holon headers encode producer in bits 0..2 and generation
+  in bits 3..31 of the former pad word; parent mip preserves representative
+  producer/generation; all constructors map origin conservatively; test
+  `region_provenance_record_packs_producer_and_generation` verifies packing,
+  validation and rejection of observed+grammar. All 0.4 surfaces (ArchQuad,
+  ArchTriangle, SeedFeature, ObservedTriangle carrier, HolonRegion) now carry
+  explicit provenance with carrier-boundary rejection. `rheo-dzog` **387**,
+  `rheo-dzog-render` 228, `dzog-seed` 35, `dzog-play` 111, gate 30/30.
 - [ ] **0.5 — Conformance gates replace token checks.**
   New `scripts/holon_conformance_gate.py` (keep `lawful_projection_gate.py`
   as regression): falsifiers that fail on a hand-authored cell/tile grammar,
@@ -570,6 +588,16 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   door frames, flat blue lighting, and motion blur on foreground walls; 4.0 s
   clip clean with forward camera motion, no popping/flicker/tearing/holes/
   occlusion errors/camera artifacts.
+
+### Fresh Rheo after HolonRegion provenance + observed projection slice (2026-12-15)
+
+- Recorded `out/1178_wolf3d_observed_projection.mp4` (4.0 s, 1280x720, 24 fps,
+  SSAA4, pitch +0.10, FOV 62, 96 frames). Still
+  `1178_wolf3d_observed_projection_still.png`: coherent corridor, crown
+  molding present above blue wall; flags **motion blur on foreground walls**,
+  **aliasing on thin cyan ceiling light strips**, and **over-saturated blue
+  wall**; 4.0 s clip clean forward motion (no popping/flicker/tearing/holes/
+  occlusion errors/camera artifacts).
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 
