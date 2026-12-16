@@ -1134,6 +1134,13 @@ explicit.
   clustering, inlier refits and up to 3 temporal tracks. Two-plane synthetic
   control passes; fresh Rheo 1214 clip clean.
 
+### P1 whitened-Jacobian observability (2026-12-15)
+
+- New `observability_from_reprojection`: whitened 6x6 pose information SVD
+  with rank, singular values, condition number, observable-quotient
+  pseudoinverse covariance and gauge basis. Sigma scaling and rank-deficiency
+  synthetic tests pass; joint factor graph/bootstrap remains open.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

@@ -2352,6 +2352,13 @@ explicit material/form descriptors (`ARCH_FORM_WALL_MASONRY/TIMBER`,
 relation and the legacy DDA path maps its role once at the call site. The
 trim reflectance gain is a named prior in the moment registry.
 
+**Whitened-Jacobian observability (2026-12-15).** Pose observability is
+computed from the whitened reprojection Jacobian `J_w = Sigma^{-1/2}
+dr/dtheta`: singular values, condition number, pseudoinverse covariance on the
+observable quotient, and explicit orthonormal gauge nullspace directions. This
+separates measurement uncertainty from true rank deficiency; joint
+intrinsics/depth/landmark marginalization and held-out bootstrap remain open.
+
 **Robust capture normals from depth neighborhoods (2026-12-15).** Bundle
 capture normal estimation fits a local PCA plane over the depth-lifted sample
 neighborhood inside a depth band (rejecting discontinuities) instead of only

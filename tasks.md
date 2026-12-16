@@ -195,6 +195,24 @@ measured gate, not prose.
   monocular scale is relative unless a metric anchor exists. Treat
   depth-lifted points as noisy measurements with depth covariance, not truth
   (validate against independent held-out pixels/correspondences).
+  **P1 whitened-Jacobian observability slice landed (2026-12-15):** added
+  `rheo_dzog::capture::observability_from_reprojection` and
+  `WhitenedObservability` (named prior `OBSERVATION_SIGMA_PRIOR_PX=1.0`):
+  accumulates the 6-DOF pose information over every view/observation,
+  whitened by `sigma_px^-2`, diagonalizes `J_w^T J_w` with a full 6x6 Jacobi
+  eigensolver, reports sorted singular values, rank, condition number on the
+  observable quotient, pseudoinverse covariance (zero on gauge directions),
+  and explicit orthonormal gauge/nullspace basis vectors. Test
+  `whitened_observability_reports_rank_gauge_and_sigma_covariance`: full box
+  control is rank 6 with finite condition/covariance; doubling sigma halves
+  singular values, leaves condition/rank unchanged and quadruples covariance;
+  single-point capture is rank-deficient with `6-rank` unit gauge vectors;
+  non-positive sigma errors. Tests: `rheo-dzog` **416**, `rheo-dzog-render`
+  230, `dzog-seed` 40, `dzog-play` 111, `rheo-bundle` 10, lawful 33/33, holon
+  9/9, single-world 9/9, moment agreement PASS, capture corpus gate PASS.
+  Remaining P1: full joint factor graph over intrinsics/depth/landmarks, held-
+  out bootstrap, and projecting the observability report into the public
+  CaptureModel/CLI.
 - [ ] **Gauge-invariant motor closure and pose graph.**
   The current sequential motor closure is identically ~0 by associativity and
   `route_closure` is only an endpoint distance; neither certifies the capture.
@@ -1490,6 +1508,13 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 ### Fresh Rheo after C2b2 MLESAC/T-Linkage selection (2026-12-15)
 
 - Recorded `out/1214_wolf3d_c2b2_mlesac_tlinkage.mp4` (4.0 s, 1280x720,
+  24 fps, SSAA4, 96 frames); byte-identical default clip.
+- Rheo clip: **clean** — no popping, flicker, tearing, aliasing/crawl, holes,
+  occlusion errors or camera artifacts.
+
+### Fresh Rheo after P1 whitened observability slice (2026-12-15)
+
+- Recorded `out/1215_wolf3d_p1_whitened_observability.mp4` (4.0 s, 1280x720,
   24 fps, SSAA4, 96 frames); byte-identical default clip.
 - Rheo clip: **clean** — no popping, flicker, tearing, aliasing/crawl, holes,
   occlusion errors or camera artifacts.

@@ -877,6 +877,238 @@ pub fn synthetic_capture_controls() -> Vec<(&'static str, CaptureEvidence)> {
     ]
 }
 
+/// Named prior: default per-observation pixel standard deviation for the
+/// whitened reprojection Jacobian.
+pub const OBSERVATION_SIGMA_PRIOR_PX: f32 = 1.0;
+
+/// Observability diagnostics from the whitened reprojection Jacobian
+/// `J_w = Sigma^{-1/2} dr/dtheta` (pose 6 DOF). Reports singular values,
+/// condition number, observable-quotient covariance, and explicit gauge
+/// nullspace directions for unobservable DOF.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WhitenedObservability {
+    pub sigma_px: f32,
+    pub observations: usize,
+    pub rank: usize,
+    pub singular_values: [f32; 6],
+    pub condition_number: f32,
+    /// Pseudoinverse covariance on the observable quotient (6x6, zero on
+    /// gauge directions).
+    pub covariance: [[f32; 6]; 6],
+    /// Orthonormal tangent-space directions in the nullspace (gauge/unobservable).
+    pub gauge_basis: Vec<[f32; 6]>,
+    pub provenance: Origin,
+}
+
+/// Compute whitened pose observability from the same reprojection evidence
+/// used by `assess_capture`: one factor graph over every view/observation,
+/// whitened by `sigma_px`. Gauge directions are the unobservable subspace of
+/// the 6-DOF pose Jacobian; the covariance is the pseudoinverse on the
+/// observable quotient (Schur-free direct pose block).
+pub fn observability_from_reprojection(
+    evidence: &CaptureEvidence,
+    sigma_px: f32,
+) -> Result<WhitenedObservability, String> {
+    if !sigma_px.is_finite() || sigma_px <= 0.0 {
+        return Err("observability: sigma_px must be finite and positive".into());
+    }
+    for (idx, view) in evidence.views.iter().enumerate() {
+        view.validate()
+            .map_err(|error| format!("observability: view {idx}: {error}"))?;
+    }
+    for (idx, point) in evidence.points.iter().enumerate() {
+        if !point.xyz.iter().all(|v| v.is_finite()) {
+            return Err(format!("observability: point {idx} is not finite"));
+        }
+        for obs in &point.observations {
+            if obs.view >= evidence.views.len() {
+                return Err(format!(
+                    "observability: point {idx} references missing view {}",
+                    obs.view
+                ));
+            }
+            if !obs.uv.iter().all(|v| v.is_finite()) {
+                return Err(format!("observability: point {idx} uv is not finite"));
+            }
+        }
+    }
+    let mut info = [[0.0f64; 6]; 6];
+    let mut observations = 0usize;
+    let inv_sigma2 = 1.0 / ((sigma_px as f64) * (sigma_px as f64));
+    for (view_index, view) in evidence.views.iter().enumerate() {
+        let fx = 0.5 * view.height as f64 / (0.5 * view.fov_y as f64).tan();
+        let fy = fx;
+        for point in &evidence.points {
+            for obs in &point.observations {
+                if obs.view != view_index {
+                    continue;
+                }
+                let delta = sub(point.xyz, view.center);
+                let z = dot(delta, view.forward) as f64;
+                if z <= 1.0e-3 || !z.is_finite() {
+                    continue;
+                }
+                let a = dot(delta, view.right) as f64;
+                let b = dot(delta, view.up) as f64;
+                let right = view.right.map(|v| v as f64);
+                let up = view.up.map(|v| v as f64);
+                let forward = view.forward.map(|v| v as f64);
+                let delta64 = [delta[0] as f64, delta[1] as f64, delta[2] as f64];
+                let cross64 = |x: [f64; 3], y: [f64; 3]| {
+                    [
+                        x[1] * y[2] - x[2] * y[1],
+                        x[2] * y[0] - x[0] * y[2],
+                        x[0] * y[1] - x[1] * y[0],
+                    ]
+                };
+                let rxd = cross64(right, delta64);
+                let uxd = cross64(up, delta64);
+                let fxd = cross64(forward, delta64);
+                let dpx_d_delta = [
+                    fx * (right[0] / z - a * forward[0] / (z * z)),
+                    fx * (right[1] / z - a * forward[1] / (z * z)),
+                    fx * (right[2] / z - a * forward[2] / (z * z)),
+                ];
+                let dpy_d_delta = [
+                    -fy * (up[0] / z - b * forward[0] / (z * z)),
+                    -fy * (up[1] / z - b * forward[1] / (z * z)),
+                    -fy * (up[2] / z - b * forward[2] / (z * z)),
+                ];
+                let mut row_x = [0.0f64; 6];
+                let mut row_y = [0.0f64; 6];
+                for axis in 0..3 {
+                    row_x[axis] = fx * (rxd[axis] / z - a * fxd[axis] / (z * z));
+                    row_y[axis] = -fy * (uxd[axis] / z - b * fxd[axis] / (z * z));
+                    row_x[3 + axis] = -dpx_d_delta[axis];
+                    row_y[3 + axis] = -dpy_d_delta[axis];
+                }
+                for i in 0..6 {
+                    for j in 0..6 {
+                        info[i][j] += inv_sigma2
+                            * (row_x[i] * row_x[j] + row_y[i] * row_y[j]);
+                    }
+                }
+                observations += 2;
+            }
+        }
+    }
+    let (eigenvalues, eigenvectors) = eigen_6x6_with_vectors(info);
+    let max_eigen = eigenvalues[0].max(0.0);
+    let tolerance = (max_eigen * OBSERVABILITY_REL_TOL as f64).max(1.0e-12);
+    let mut singular_values = [0.0f32; 6];
+    let mut covariance = [[0.0f32; 6]; 6];
+    let mut gauge_basis = Vec::new();
+    let mut rank = 0usize;
+    for (index, value) in eigenvalues.iter().enumerate() {
+        let value = value.max(0.0);
+        let singular = value.sqrt() as f32;
+        singular_values[index] = singular;
+        if value > tolerance {
+            rank += 1;
+            for i in 0..6 {
+                for j in 0..6 {
+                    covariance[i][j] +=
+                        (eigenvectors[index][i] * eigenvectors[index][j] / value) as f32;
+                }
+            }
+        } else {
+            gauge_basis.push([
+                eigenvectors[index][0] as f32,
+                eigenvectors[index][1] as f32,
+                eigenvectors[index][2] as f32,
+                eigenvectors[index][3] as f32,
+                eigenvectors[index][4] as f32,
+                eigenvectors[index][5] as f32,
+            ]);
+        }
+    }
+    let condition_number = if rank == 0 {
+        0.0
+    } else {
+        let largest = singular_values[0];
+        let smallest_observable = singular_values[rank - 1];
+        if smallest_observable > 0.0 {
+            largest / smallest_observable
+        } else {
+            0.0
+        }
+    };
+    Ok(WhitenedObservability {
+        sigma_px,
+        observations,
+        rank,
+        singular_values,
+        condition_number,
+        covariance,
+        gauge_basis,
+        provenance: Origin::Inferred,
+    })
+}
+
+fn eigen_6x6_with_vectors(
+    mut a: [[f64; 6]; 6],
+) -> ([f64; 6], [[f64; 6]; 6]) {
+    let mut v = [[0.0f64; 6]; 6];
+    for i in 0..6 {
+        v[i][i] = 1.0;
+    }
+    for _ in 0..96 {
+        let mut p = 0usize;
+        let mut q = 1usize;
+        let mut max = 0.0f64;
+        for i in 0..6 {
+            for j in (i + 1)..6 {
+                let value = a[i][j].abs();
+                if value > max {
+                    max = value;
+                    p = i;
+                    q = j;
+                }
+            }
+        }
+        if max < 1.0e-13 {
+            break;
+        }
+        let theta = 0.5 * (2.0 * a[p][q]).atan2(a[q][q] - a[p][p]);
+        let (s, c) = theta.sin_cos();
+        let mpp = a[p][p];
+        let mqq = a[q][q];
+        let mpq = a[p][q];
+        for k in 0..6 {
+            if k == p || k == q {
+                continue;
+            }
+            let mkp = a[k][p];
+            let mkq = a[k][q];
+            a[k][p] = c * mkp - s * mkq;
+            a[p][k] = a[k][p];
+            a[k][q] = s * mkp + c * mkq;
+            a[q][k] = a[k][q];
+        }
+        a[p][p] = c * c * mpp - 2.0 * s * c * mpq + s * s * mqq;
+        a[q][q] = s * s * mpp + 2.0 * s * c * mpq + c * c * mqq;
+        a[p][q] = 0.0;
+        a[q][p] = 0.0;
+        for k in 0..6 {
+            let vkp = v[k][p];
+            let vkq = v[k][q];
+            v[k][p] = c * vkp - s * vkq;
+            v[k][q] = s * vkp + c * vkq;
+        }
+    }
+    let mut order: Vec<usize> = (0..6).collect();
+    order.sort_by(|left, right| a[*right][*right].total_cmp(&a[*left][*left]));
+    let mut values = [0.0f64; 6];
+    let mut vectors = [[0.0f64; 6]; 6];
+    for (out, &index) in order.iter().enumerate() {
+        values[out] = a[index][index];
+        for row in 0..6 {
+            vectors[out][row] = v[row][index];
+        }
+    }
+    (values, vectors)
+}
+
 /// Motor inverse check for a view pair: relative motor maps view-0 local rays
 /// into view-1 local rays.
 pub fn relative_view_motor(from: &CaptureView, to: &CaptureView) -> Option<Pga3> {
@@ -1279,6 +1511,58 @@ mod tests {
             subspaces["control_refusal_insufficient"].kind,
             ProjectionSubspaceKind::Refused
         );
+    }
+
+    #[test]
+    fn whitened_observability_reports_rank_gauge_and_sigma_covariance() {
+        let boxed = box_scene();
+        let report = observability_from_reprojection(&boxed, 1.0).unwrap();
+        assert_eq!(report.observations, boxed.points.len() * 2 * boxed.views.len());
+        assert_eq!(report.rank, 6, "full box view set must observe all 6 DOF");
+        assert!(report.gauge_basis.is_empty());
+        assert!(report.singular_values[0] > report.singular_values[5]);
+        assert!(report.condition_number.is_finite() && report.condition_number > 1.0);
+        for row in &report.covariance {
+            for value in row {
+                assert!(value.is_finite());
+            }
+        }
+        // Doubling measurement sigma halves singular values and quadruples
+        // the observable covariance without changing rank/condition.
+        let doubled = observability_from_reprojection(&boxed, 2.0).unwrap();
+        assert_eq!(doubled.rank, report.rank);
+        assert!((doubled.condition_number - report.condition_number).abs() < 1.0e-3);
+        for index in 0..6 {
+            assert!(
+                (doubled.singular_values[index] - 0.5 * report.singular_values[index]).abs()
+                    < 1.0e-3
+            );
+        }
+        assert!(
+            (doubled.covariance[0][0] - 4.0 * report.covariance[0][0]).abs()
+                < 4.0 * report.covariance[0][0].abs().max(1.0) * 1.0e-2
+        );
+        // A single observation must expose a non-empty gauge nullspace.
+        let view = look_at([0.0, 1.6, 0.0], [0.0, 1.6, 4.0]);
+        let xyz = [0.2, 1.7, 4.0];
+        let uv = view.project_perspective(xyz).unwrap();
+        let degenerate = CaptureEvidence {
+            views: vec![view],
+            points: vec![CapturePoint {
+                xyz,
+                normal: None,
+                observations: vec![CaptureObservation { view: 0, uv }],
+            }],
+        };
+        let weak = observability_from_reprojection(&degenerate, 1.0).unwrap();
+        assert!(weak.rank < 6, "single point pose must be rank deficient");
+        assert!(!weak.gauge_basis.is_empty());
+        assert_eq!(weak.gauge_basis.len(), 6 - weak.rank);
+        for direction in &weak.gauge_basis {
+            let norm: f32 = direction.iter().map(|v| v * v).sum::<f32>().sqrt();
+            assert!((norm - 1.0).abs() < 1.0e-3);
+        }
+        assert!(observability_from_reprojection(&boxed, 0.0).is_err());
     }
 
     #[test]
