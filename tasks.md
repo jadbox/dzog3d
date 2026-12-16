@@ -202,6 +202,20 @@ measured gate, not prose.
   single-world 9/9, moment agreement PASS, capture corpus gate PASS.
   Remaining: essential/fundamental (5/7/8-pt) hypotheses, intrinsic
   estimation, covariance-weighted refinement and parametric bootstrap.
+  **Q2/Wolf3D default-path validation + seed lighting priority (2026-12-16):**
+  production now applies seed-derived `LightingClosure` even when a bundle
+  `.fit.json` exists; stale fit lighting values are opt-in only via
+  `RHEO_FIT_LIGHTING=1` and `RHEO_FIT_*` env overrides still win. This lifted
+  Q2 default-path mean luma from ~28.8 to ~51.7 (reference ~45.6) and removed
+  the near-black foreground. Recorded fresh `out/1221_q2_default_4s.mp4` (old
+  fit lighting, too dark) and `out/1222_q2_seed_lighting_4s.mp4` (seed
+  lighting, 96 interpolated poses from `q2_poses.json`): Rheo clip 1222:
+  compound clean, no flicker/glitches/popping/tearing/aliasing/holes/
+  occlusion/camera artifacts; architecture coherent. Rheo still reports
+  some low-detail textures/dim foreground but acceptable. Wolf fresh 1219/1220
+  clips clean. Tests: `rheo-dzog` 418, `rheo-dzog-render` 231, `dzog-seed` 41,
+  `dzog-play` 111, `rheo-bundle` 10, lawful 33/33, holon 9/9, single-world
+  9/9, moment agreement PASS, capture corpus gate PASS.
 - [ ] **Observability/uncertainty from the whitened Jacobian.**
   Replace fixed eigen-rank cutoffs (`1e-3`), `depth_observability = rank/3`,
   and the hand confidence product with the whitened residual Jacobian
@@ -1654,12 +1668,27 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   occlusion errors or camera artifacts**; right wall at 1 s clean; minor
   wall-panel edge aliasing noted.
 
+### Fresh Rheo Q2 + Wolf3D default-path validation (2026-12-16)
+
+- Q2 old-fit lighting `out/1221_q2_default_4s.mp4`: coherent corridor but
+  Rheo reports too dark (mean luma ~28.8 vs reference ~45.6).
+- Seed-derived `LightingClosure` production default: `out/1222_q2_seed_lighting_4s.mp4`
+  (4.0 s, 1280x720, 24 fps, SSAA4, 96 frames) mean luma ~51.7; Rheo clip:
+  clean, coherent, no flicker/glitches/popping/tearing/aliasing/holes/
+  occlusion/camera artifacts; foreground still dim but visible.
+- Wolf3D fresh 1219/1220 default path clips clean under Rheo.
+
 ## 5. Workstream D — Integration, validation, communication (P5)
 
 - [ ] **D1 — Rebuild Q2, Wolf3D, and a 2D holdout** on the new seed/closure
   path; compare against archived baselines for quality, timing and held-out
   prediction; record in `tasks.md` and `out/` evidence only after the
   foundation gates pass.
+  **Progress (2026-12-16):** Wolf3D default-path 4 s clip `out/1220` / `1219`
+  clean under Rheo; Q2 default-path 4 s clip `out/1222_q2_seed_lighting_4s.mp4`
+  recorded with seed LightingClosure, coherent corridor, clean motion under
+  Rheo; old-fit 1221 documented too dark. Still open: 2D holdout, archived
+  baseline timing/quality table, held-out prediction comparison.
 - [ ] **D2 — Whitepaper sync:** update §3.1.4/§3.3.1/§3.6/§7 with each landed
   law, measured gate, and remaining uncertainty; keep book law primary and
   demo labelled provisional until conformance gates close.

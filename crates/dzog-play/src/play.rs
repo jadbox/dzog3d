@@ -8941,6 +8941,12 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     // at RHEO_ARCH_FIT; env RHEO_FIT_* overrides still win for solver trials.
     let mut bundle_arch_fit = rheo_dzog::unfoldment::ArchFit::default();
     let mut fit_loaded = false;
+    let mut fit_ambient_r: Option<f32> = None;
+    let mut fit_ambient_g: Option<f32> = None;
+    let mut fit_ambient_b: Option<f32> = None;
+    let mut fit_light_gain: Option<f32> = None;
+    let mut fit_bounce_gain: Option<f32> = None;
+    let mut fit_sky_gain: Option<f32> = None;
     {
         let fit_path = std::env::var_os("RHEO_ARCH_FIT")
             .map(std::path::PathBuf::from)
@@ -8964,12 +8970,15 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             if let Some(v) = get("facade_gain") { bundle_arch_fit.facade_gain = v; }
             if let Some(v) = get("stone_gain") { bundle_arch_fit.stone_gain = v; }
             if let Some(v) = get("lamp_y_offset") { bundle_arch_fit.lamp_y_offset = v; }
-            if let Some(v) = get("ambient_r") { bundle_arch_fit.ambient[0] = v; }
-            if let Some(v) = get("ambient_g") { bundle_arch_fit.ambient[1] = v; }
-            if let Some(v) = get("ambient_b") { bundle_arch_fit.ambient[2] = v; }
-            if let Some(v) = get("light_gain") { bundle_arch_fit.light_gain = v; }
-            if let Some(v) = get("bounce_gain") { bundle_arch_fit.bounce_gain = v; }
-            if let Some(v) = get("sky_gain") { bundle_arch_fit.sky_gain = v; }
+            // Lighting balance comes from the seed-derived LightingClosure in
+            // production; stale per-bundle fit lighting values require an
+            // explicit RHEO_FIT_LIGHTING opt-in for solver trials.
+            if let Some(v) = get("ambient_r") { fit_ambient_r = Some(v); }
+            if let Some(v) = get("ambient_g") { fit_ambient_g = Some(v); }
+            if let Some(v) = get("ambient_b") { fit_ambient_b = Some(v); }
+            if let Some(v) = get("light_gain") { fit_light_gain = Some(v); }
+            if let Some(v) = get("bounce_gain") { fit_bounce_gain = Some(v); }
+            if let Some(v) = get("sky_gain") { fit_sky_gain = Some(v); }
             if let Some(v) = get("sky_visual_gain") { bundle_arch_fit.sky_visual_gain = v; }
             fit_loaded = true;
             eprintln!("architecture fit loaded from {}", fit_path.display());
@@ -8995,15 +9004,21 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 subspace.kind, subspace.confidence
             );
         }
-        if !fit_loaded {
-            let lighting = rheo_dzog::transport_moment::LightingClosure::from_seed(&seed);
-            bundle_arch_fit.ambient = lighting.ambient;
-            bundle_arch_fit.light_gain = lighting.light_gain;
-            bundle_arch_fit.bounce_gain = lighting.bounce_gain;
-            bundle_arch_fit.sky_gain = lighting.sky_gain;
-            // Environment overrides still win for solver trials.
-            bundle_arch_fit.apply_env();
+        let lighting = rheo_dzog::transport_moment::LightingClosure::from_seed(&seed);
+        bundle_arch_fit.ambient = lighting.ambient;
+        bundle_arch_fit.light_gain = lighting.light_gain;
+        bundle_arch_fit.bounce_gain = lighting.bounce_gain;
+        bundle_arch_fit.sky_gain = lighting.sky_gain;
+        if std::env::var_os("RHEO_FIT_LIGHTING").is_some() {
+            if let Some(v) = fit_ambient_r { bundle_arch_fit.ambient[0] = v; }
+            if let Some(v) = fit_ambient_g { bundle_arch_fit.ambient[1] = v; }
+            if let Some(v) = fit_ambient_b { bundle_arch_fit.ambient[2] = v; }
+            if let Some(v) = fit_light_gain { bundle_arch_fit.light_gain = v; }
+            if let Some(v) = fit_bounce_gain { bundle_arch_fit.bounce_gain = v; }
+            if let Some(v) = fit_sky_gain { bundle_arch_fit.sky_gain = v; }
         }
+        // Environment overrides still win for solver trials.
+        bundle_arch_fit.apply_env();
         let step: f32 = std::env::var("RHEO_STREAM_STEP")
             .ok()
             .and_then(|v| v.parse().ok())

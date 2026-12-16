@@ -2350,6 +2350,12 @@ room features project into distinct longitudinal slots within the motif pitch
 instead of stacking at one v, and non-emissive feature quads carry
 `ARCH_FORM_DECAL` matte panel shading rather than the beam streak law.
 
+**Seed lighting closure as production priority (2026-12-16).** Production
+lighting balance comes from the seed `LightingClosure`; stale per-bundle
+`.fit.json` lighting values require explicit `RHEO_FIT_LIGHTING=1`, while
+explicit `RHEO_FIT_*` env overrides still win. Q2 default-path validation
+improved foreground exposure from near-black to coherent visible corridors.
+
 **Stable material-page selection on architecture (2026-12-15).** The
 field-texture material page for architecture surfaces is selected from the
 stable seed material luminance, not per-pixel procedural shading, so brick

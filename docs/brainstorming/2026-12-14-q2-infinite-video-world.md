@@ -1175,6 +1175,12 @@ explicit.
   page/world/provenance/occlusion leaks. Synthetic tamper test proves leaks
   are detected; CLI observe prints the report. Fresh Rheo 1220 clip clean.
 
+### Q2/Wolf3D default validation + seed lighting priority (2026-12-16)
+
+- Production uses seed `LightingClosure` over stale fit lighting unless
+  `RHEO_FIT_LIGHTING=1`; Q2 mean luma 28.8 -> 51.7. Fresh Q2 1222 clip clean
+  under Rheo; Wolf 1219/1220 clean. D1 remaining: 2D holdout + baseline table.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`
