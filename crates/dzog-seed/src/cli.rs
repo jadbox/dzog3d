@@ -579,6 +579,13 @@ fn factor_graph(bundle: &str, rest: &[String]) -> Result<(), String> {
                 tracks.max_new_per_view = parse(value, "--pixel-max-new")?;
                 index += 2;
             }
+            "--pixel-max-missed" => {
+                let value = rest
+                    .get(index + 1)
+                    .ok_or("--pixel-max-missed needs a value")?;
+                tracks.max_missed_frames = parse(value, "--pixel-max-missed")?;
+                index += 2;
+            }
             "--association-radius" => {
                 let value = rest
                     .get(index + 1)

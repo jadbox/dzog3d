@@ -2482,6 +2482,12 @@ across scales rather than smallest scale priority; real contact-sign agreement
 rises to ~0.92 (threshold 0.95), envelope coverage remains ~0.86-0.88, and 2D
 holdout still has no agreeing observed views.
 
+**Robust held-out camera localization (2026-12-16).** Held-out localize-only
+PnP initializes with a redescending Cauchy IRLS fit to resist gross outlier
+correspondences, then alternates an inlier gate (following the configured
+outlier threshold) with unweighted pose refits; it reports inlier/outlier
+fractions and inlier residual RMS and refuses claims above shared priors.
+
 **Closed-form five-point essential solver (2026-12-16).** The calibrated
 five-point family now solves the essential constraints algebraically: build
 the 4D epipolar nullspace, expand det(E)=0 and the cubic singular-value

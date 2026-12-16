@@ -3527,17 +3527,29 @@ fn fg_localize_view(
     correspondences: &[([f64; 3], [f64; 2])],
     focal_scale: f64,
     radial_k1: f64,
+    robust_scale_px: f64,
 ) -> Option<(CaptureView, Vec<f32>)> {
     if correspondences.len() < 6 {
         return None;
     }
+    // Redescending Cauchy loss for initial robust PnP against gross outliers.
+    let objective = |norm: f64| -> f64 {
+        if robust_scale_px > 0.0 {
+            let d = robust_scale_px;
+            let q = norm / d;
+            0.5 * d * d * (1.0 + q * q).ln()
+        } else {
+            0.5 * norm * norm
+        }
+    };
     let cost = |view: &CaptureView| -> Option<(f64, Vec<f32>)> {
         let mut total = 0.0f64;
         let mut out = Vec::with_capacity(correspondences.len());
         for (xyz, uv) in correspondences {
             let (r, _, _, _, _) =
                 fg_factor(view, *xyz, *uv, 1.0, focal_scale, radial_k1)?;
-            total += r[0] * r[0] + r[1] * r[1];
+            let norm = (r[0] * r[0] + r[1] * r[1]).sqrt();
+            total += objective(norm);
             out.push(((r[0] * r[0] + r[1] * r[1]) * 0.5).sqrt() as f32);
         }
         Some((total, out))
@@ -3551,10 +3563,18 @@ fn fg_localize_view(
         for (xyz, uv) in correspondences {
             let (r, jp, _, _, _) =
                 fg_factor(&current, *xyz, *uv, 1.0, focal_scale, radial_k1)?;
+            let norm = (r[0] * r[0] + r[1] * r[1]).sqrt();
+            let weight = if robust_scale_px > 0.0 {
+                let q = norm / robust_scale_px;
+                (1.0 / (1.0 + q * q)).sqrt()
+            } else {
+                1.0
+            };
             for a in 0..6 {
-                rhs[a] += jp[0][a] * r[0] + jp[1][a] * r[1];
+                rhs[a] += weight * (jp[0][a] * r[0] + jp[1][a] * r[1]);
                 for c in 0..6 {
-                    normal[a][c] += jp[0][a] * jp[0][c] + jp[1][a] * jp[1][c];
+                    normal[a][c] +=
+                        weight * weight * (jp[0][a] * jp[0][c] + jp[1][a] * jp[1][c]);
                 }
             }
         }
@@ -3620,8 +3640,13 @@ fn fg_localize_view_robust(
     if correspondences.len() < 6 {
         return None;
     }
-    let (mut view, mut all_residuals) =
-        fg_localize_view(initial, correspondences, focal_scale, radial_k1)?;
+    let (mut view, mut all_residuals) = fg_localize_view(
+        initial,
+        correspondences,
+        focal_scale,
+        radial_k1,
+        0.75 * outlier_threshold_px,
+    )?;
     let mut active: Vec<bool> = all_residuals
         .iter()
         .map(|r| *r as f64 <= outlier_threshold_px)
@@ -3637,7 +3662,7 @@ fn fg_localize_view_robust(
             return None;
         }
         let (next_view, _) =
-            fg_localize_view(&view, &filtered, focal_scale, radial_k1)?;
+            fg_localize_view(&view, &filtered, focal_scale, radial_k1, 0.0)?;
         let residuals =
             fg_view_residuals(&next_view, correspondences, focal_scale, radial_k1)?;
         let next_active: Vec<bool> = residuals
@@ -3755,8 +3780,11 @@ pub fn evaluate_factor_graph_holdout(
     let mut inlier_residuals = Vec::new();
     let mut inlier_observations = 0usize;
     let mut outlier_observations = 0usize;
-    let outlier_threshold =
-        (FACTOR_GRAPH_OUTLIER_PX * options.sigma_px.max(1.0e-3)) as f64;
+    let outlier_threshold = if options.outlier_threshold_px > 0.0 {
+        options.outlier_threshold_px as f64
+    } else {
+        (FACTOR_GRAPH_OUTLIER_PX * options.sigma_px.max(1.0e-3)) as f64
+    };
     for &held in &heldout_views {
         let mut correspondences = Vec::new();
         for (original_index, point) in evidence.points.iter().enumerate() {
@@ -6646,6 +6674,57 @@ mod tests {
         assert!(factor_graph_refine_incremental(&evidence, &options, &[]).is_err());
         assert!(factor_graph_refine_incremental(&evidence, &options, &[1, 1]).is_err());
         assert!(factor_graph_refine_incremental(&evidence, &options, &[2, 2]).is_err());
+    }
+
+    #[test]
+    fn robust_view_localization_rejects_gross_outliers() {
+        let evidence = box_scene();
+        let mut correspondences = Vec::new();
+        for point in &evidence.points {
+            for obs in &point.observations {
+                if obs.view == 1 {
+                    correspondences.push((
+                        [
+                            point.xyz[0] as f64,
+                            point.xyz[1] as f64,
+                            point.xyz[2] as f64,
+                        ],
+                        [obs.uv[0] as f64, obs.uv[1] as f64],
+                    ));
+                }
+            }
+        }
+        let true_count = correspondences.len();
+        assert!(true_count >= 6, "box view correspondences {true_count}");
+        for index in 0..8 {
+            let (xyz, uv) = correspondences[index];
+            correspondences.push((xyz, [uv[0] + 60.0, uv[1] - 45.0]));
+        }
+        let initial = fg_apply_pose(
+            &evidence.views[1],
+            &[0.05, -0.04, 0.03, 0.06, -0.05, 0.04],
+        );
+        let (localized, all_residuals, inliers) =
+            fg_localize_view_robust(&initial, &correspondences, 1.0, 0.0, 2.0)
+                .expect("robust localization with gross outliers");
+        assert_eq!(all_residuals.len(), correspondences.len());
+        assert_eq!(inliers.len(), true_count, "true inliers retained");
+        assert!(inliers.iter().all(|r| *r <= 2.0));
+        assert_eq!(
+            all_residuals.len() - inliers.len(),
+            8,
+            "gross outliers rejected"
+        );
+        let center_error = ((localized.center[0] - evidence.views[1].center[0]).powi(2)
+            + (localized.center[1] - evidence.views[1].center[1]).powi(2)
+            + (localized.center[2] - evidence.views[1].center[2]).powi(2))
+        .sqrt();
+        assert!(center_error < 0.05, "localized center error {center_error}");
+        let inlier_rms =
+            (inliers.iter().map(|r| (*r as f64) * (*r as f64)).sum::<f64>()
+                / inliers.len().max(1) as f64)
+                .sqrt();
+        assert!(inlier_rms < 0.1, "localized inlier rms {inlier_rms}");
     }
 
     #[test]

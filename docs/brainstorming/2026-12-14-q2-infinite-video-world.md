@@ -1475,6 +1475,14 @@ explicit.
   best determinant <1e-6, best Sampson error <0.5 px across 12 pairs; numerical
   minimal solver kept only as fallback.
 
+### P1 Cauchy robust held-out PnP + tracker option (2026-12-16)
+
+- Cauchy IRLS initial PnP before inlier-gated refits; gross-outlier test
+  retains 12 true pairs/rejects 8 gross outliers with <0.1 px inlier RMS.
+- Q2 default held-out now localizes 5/5 views (inlier fraction .381, RMS
+  1.267 px, refused outlier .619). Radius-5 opt-in: outlier fraction .323 under
+  prior, 4/4 localized, inlier RMS 1.187 px still refused only on RMS floor.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

@@ -727,8 +727,34 @@ measured gate, not prose.
   textures noted). Tests: `rheo-dzog` **438**, `dzog-seed` 48, `dzog-play` 111,
   `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33, holon 9/9,
   single-world 9/9, moment agreement PASS, capture corpus PASS, D1 gate PASS.
-  Remaining P1: real Q2 held-out track quality (64% outlier tracks), Wolf
-  near-static refusal, and rolling-shutter calibration/readout estimation.
+  **P1 Cauchy robust held-out localizer + tracker option slice (2026-12-16):**
+  replaced unweighted initial all-observation PnP inside
+  `fg_localize_view_robust` with a redescending Cauchy IRLS fit
+  (`0.5*scale^2*ln(1+(r/scale)^2)`, scale = 0.75 * held-out outlier gate)
+  before the iterative inlier-gated unweighted refits; held-out outlier gate
+  now follows `FactorGraphOptions.outlier_threshold_px` when positive (fallback
+  named prior) so `--factor-outlier` is honored. Added `--pixel-max-missed`
+  tracker CLI flag. New test
+  `robust_view_localization_rejects_gross_outliers` perturbs the box view and
+  adds 8 gross (60,45) px outlier correspondences alongside 12 true pairs:
+  Cauchy-initialized robust localization retains all 12 true inliers, rejects
+  all 8 gross outliers, center error <0.05 m, inlier RMS <0.1 px. Real Q2
+  default held-out now localizes **5/5** views (was 4/5, 725 obs): 753 obs, 287
+  inliers (fraction **0.381**), 466 outliers (fraction **0.619**), inlier RMS
+  **1.267 px**, all-obs RMS 12.214 / median 2.640 px; refused honestly on
+  outlier fraction >0.350. Opt-in `--pixel-search-radius 5`: 4/4 localized,
+  507 obs, 343 inliers (fraction **0.677**, outlier fraction **0.323** under
+  prior), inlier RMS **1.187 px** >1.0 floor, refused honestly on RMS only.
+  Combining `--pixel-max-missed 2 --pixel-search-radius 5` localizes 5/5 with
+  487/806 inliers (fraction 0.604), inlier RMS 1.210 px, still refused. Fresh
+  `out/1292_wolf3d_p1_robust_holdout_cauchy.mp4` and
+  `out/1293_q2_p1_robust_holdout_cauchy.mp4` byte-identical to 1290/1291;
+  Rheo clips clean. Tests: `rheo-dzog` **439**, `dzog-seed` 48, `dzog-play` 111,
+  `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33, holon 9/9,
+  single-world 9/9, moment agreement PASS, capture corpus PASS, D1 gate PASS.
+  Remaining P1: real Q2 held-out residual floor (inlier RMS ~1.19 px vs 1.0
+  prior), Wolf near-static refusal, and rolling-shutter calibration/readout
+  estimation.
   **Q2/Wolf3D default-path validation + seed lighting priority (2026-12-16):**
   production now applies seed-derived `LightingClosure` even when a bundle
   `.fit.json` exists; stale fit lighting values are opt-in only via
@@ -2748,6 +2774,14 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   96 frames); byte-identical to 1288/1289.
 - Rheo clip: Wolf clean (no defects); Q2 coherent architecture/lamps visible,
   flat lighting and low-res textures noted, no geometry/glitch defects.
+
+### Fresh Rheo after P1 Cauchy robust held-out localizer (2026-12-16)
+
+- Recorded `out/1292_wolf3d_p1_robust_holdout_cauchy.mp4` and
+  `out/1293_q2_p1_robust_holdout_cauchy.mp4` (4.0 s, 1280x720, 24 fps,
+  SSAA4, 96 frames); byte-identical to 1290/1291.
+- Rheo clip: Wolf clean (no defects); Q2 no defects/geometry breaks, coherent
+  architecture/lamps visible, flat lighting and low-res textures noted.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 
