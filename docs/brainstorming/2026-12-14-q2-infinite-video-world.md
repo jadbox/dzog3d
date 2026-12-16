@@ -949,6 +949,16 @@ explicit.
 - Default Wolf demo: 41832 triangles, coherent corridor, clean 4.0 s clip;
   Q2 default also renders (0 feature closure records + inferred envelope).
 
+### Workstream 0 inferred-surface closure retirement (2026-12-15)
+
+- `architecture_plan` observed branch now falls back to explicit
+  `inferred_surface_closure` (seed frame floor/ceiling/walls/portals from
+  opening share, 2-bay continuation, all `InferredClosure`) instead of
+  calling `plan_masonry`/`plan_corridor`; default output has no
+  `TemplateGrammar` provenance. Added seed-invariance/opening-share test.
+- Default Wolf demo 348 triangles, coherent corridor/nested doorways, clean
+  4.0 s clip; Rheo still notes no crown/lamps and residual aliasing/glow.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

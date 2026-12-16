@@ -2308,6 +2308,15 @@ declared temporal tolerance; a moment agrees only when both spatial and temporal
 errors fit. Verdicts stay labelled (`agrees` / `retain_analytic`); full-size
 image diff and GPU cascade parity remain open.
 
+**Inferred surface envelope closure (2026-12-15).** The observed production
+branch no longer calls the archived `plan_masonry`/`plan_corridor` builders for
+underdetermined surfaces; `inferred_surface_closure` derives floor/ceiling/side
+walls and pitch-spaced portal walls (opening width/top from observed room
+`opening_share`/materials, with two-bay continuation) purely from the seed
+frame and labels every quad `InferredClosure`. Default output carries no
+`TemplateGrammar` provenance; archived builders remain for diagnostics until
+full quarantine.
+
 **Observed production promotion (2026-12-15).** Observed-contact projection
 now canonicalizes two-sided plane orientation and clusters with tight
 normal/offset buckets; real Wolf seals cover all observed atoms (3174 contact

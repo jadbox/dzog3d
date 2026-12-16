@@ -696,9 +696,27 @@ second shading world.
   with coherent corridor and clean motion; Q2 default also renders observed
   feature closure (0 features) + inferred surface envelope. Tests:
   `rheo-dzog` **401**, `rheo-dzog-render` 229, `dzog-seed` 35, `dzog-play`
-  111, lawful gate 30/30, moment agreement gate PASS. Still open: retire
-  `plan_masonry`/`plan_corridor` from the inferred envelope path and raise
-  observed atom surface connectivity.
+  111, lawful gate 30/30, moment agreement gate PASS.
+  **Inferred-surface closure retirement (2026-12-15):** added
+  `inferred_surface_closure(seed, options, frame)` and switched the observed
+  production branch's underdetermined-surface fallback to it: the default path
+  no longer calls `plan_masonry`/`plan_corridor`. The closure builds
+  floor/ceiling/side walls/portal walls with openings from seed-frame
+  floor/ceiling/wall extents, progression pitch/axis and observed
+  `SeedRoom.opening_share`/materials, carries two seed bays beyond the active
+  window for nested-doorway continuation, and labels every quad
+  `InferredClosure`. Added test
+  `observed_default_inferred_envelope_is_seed_invariant_and_not_template`
+  verifying seed-invariant roles/provenance and geometry change under opening
+  share; all default output remains free of `TemplateGrammar`. Baseline
+  builders remain for archived diagnostics/core explicit `observed_projection =
+  false` use only; full quarantine/removal still open.
+  Default Wolf demo now renders 348 triangles (`1193`), coherent corridor and
+  clean 4.0 s clip; observed feature/lamp closure remains integrated. Tests:
+  `rheo-dzog` **402**, `rheo-dzog-render` 229, `dzog-seed` 35, `dzog-play`
+  111, lawful gate 30/30, moment agreement gate PASS. Still open: raise
+  observed atom surface connectivity and retire archived builders from
+  remaining non-production callers.
 - [ ] **B5 — Single-world invariant.**
   Test/gate that visibility, shadow, GI, walk and edits all read one support
   authority, one clock, one provenance channel, one material law; analytic
@@ -920,6 +938,21 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   `wrough 1.0254`, `brough 1.1664`, `bhf 0.00951`; grammar-baseline still
   `rough 0.9639`, `hi_freq 0.01814`, `trim 0.0045`, `wrough 0.9920`,
   `brough 1.0007`.
+
+### Fresh Rheo after inferred-surface closure retirement (2026-12-15)
+
+- Recorded `out/1193_wolf3d_inferred_closure.mp4` (4.0 s, 1280x720, 24 fps,
+  SSAA4, 96 frames) and direct still
+  `1193_wolf3d_inferred_closure_direct.png` with the default production path
+  (observed feature/lamp closure + new seed-invariant inferred surface
+  closure; `plan_masonry`/`plan_corridor` retired from this path; 348
+  triangles).
+- Rheo direct still: coherent corridor/nested doorways present; no lamps or
+  crowns visible in this view (template crown removed), residual texture/rib
+  aliasing and strong end glow noted. Rheo clip: clean forward motion, no
+  popping/flicker/tearing/aliasing crawl/holes/occlusion errors/camera
+  artifacts. Direct metrics: rough 0.9196, hi_freq 0.00707, trim 0.0015,
+  wrough 0.8846, brough 0.7960, bhf 0.00610, bcov 0.098.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 
