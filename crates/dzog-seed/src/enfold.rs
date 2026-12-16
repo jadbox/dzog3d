@@ -1923,6 +1923,16 @@ pub fn audit_sections(
         })
         .collect();
     let sees = |point: [f32; 3]| -> bool {
+        let bounds = seed.bounds;
+        if point[0] < bounds.min[0]
+            || point[1] < bounds.min[1]
+            || point[2] < bounds.min[2]
+            || point[0] > bounds.max[0]
+            || point[1] > bounds.max[1]
+            || point[2] > bounds.max[2]
+        {
+            return false;
+        }
         for (view, depth) in &even {
             let (forward, right, up) = crate::evidence::camera_basis(view);
             let v = [
