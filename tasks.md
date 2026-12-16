@@ -575,10 +575,26 @@ measured gate, not prose.
   clean/no defects. Tests: `rheo-dzog` **431**, `dzog-seed` 48, `dzog-play`
   111, `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33, holon 9/9,
   single-world 9/9, moment agreement PASS, capture corpus PASS, D1 gate PASS.
-  Remaining P1: held-out real Q2 localization quality (8.13 px RMS) needs
-  better track observations; Wolf near-static refused; incremental smoothing,
-  loop factors, non-planar intrinsics, rolling-shutter opt-in and closed-form
-  5-pt remain open.
+  **P1 incremental factor-graph smoothing slice (2026-12-16):** added
+  `IncrementalRefinementStep` and `factor_graph_refine_incremental` in
+  `capture.rs`: refines a growing prefix of views in caller-supplied positive
+  increments, warm-starting view poses and global landmarks from the previous
+  prefix (nearest refined landmark mapping), preserving the pinned first-view
+  and scale gauge, and emitting per-step cumulative views, active landmarks,
+  observations, iterations, initial/final RMS, pose rank/expected rank, and
+  refusal. Rejects empty/zero/sum-mismatched increments and prefixes with no
+  multiview landmarks. Test
+  `factor_graph_incremental_smoothing_refines_growing_view_prefix` verifies
+  2+1 view steps on the box scene, observability, final RMS <0.1 px matching
+  batch refinement quality, deterministic repeat, and invalid-increment
+  errors. Fresh `out/1276_wolf3d_p1_incremental.mp4` and
+  `out/1277_q2_p1_incremental.mp4` byte-identical to 1274/1275; Rheo clips
+  clean. Tests: `rheo-dzog` **432**, `dzog-seed` 48, `dzog-play` 111,
+  `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33, holon 9/9,
+  single-world 9/9, moment agreement PASS, capture corpus PASS, D1 gate PASS.
+  Remaining P1: held-out real Q2 localization quality (8.13 px RMS), Wolf
+  near-static refusal, explicit loop factors, non-planar intrinsics,
+  rolling-shutter opt-in, and closed-form 5-pt.
   **Q2/Wolf3D default-path validation + seed lighting priority (2026-12-16):**
   production now applies seed-derived `LightingClosure` even when a bundle
   `.fit.json` exists; stale fit lighting values are opt-in only via
@@ -2532,6 +2548,15 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 - Rheo clip: Wolf clean (no defects); Q2 lighting/exposure present, lamps
   visible, coherent architecture, no defects, minor side-sconce asymmetry and
   floor texture blur noted.
+
+### Fresh Rheo after P1 incremental smoothing (2026-12-16)
+
+- Recorded `out/1276_wolf3d_p1_incremental.mp4` and
+  `out/1277_q2_p1_incremental.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames); byte-identical to 1274/1275.
+- Rheo clip: Wolf clean (no defects); Q2 lighting/exposure/lamps/architecture
+  present, no defects, flat floor lighting and high-contrast end doorway
+  noted.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

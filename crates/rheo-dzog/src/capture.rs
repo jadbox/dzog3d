@@ -2685,6 +2685,121 @@ pub fn factor_graph_refine(
     Ok((current, summary))
 }
 
+/// One incremental smoothing step over a growing prefix of views.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct IncrementalRefinementStep {
+    pub cumulative_views: usize,
+    pub active_landmarks: usize,
+    pub observations: usize,
+    pub iterations: usize,
+    pub initial_rms_px: f32,
+    pub final_rms_px: f32,
+    pub pose_rank: usize,
+    pub expected_pose_rank: usize,
+    pub observability_ok: bool,
+    pub refused: Option<String>,
+}
+
+/// Incremental smoothing over observed view batches: refine each growing view
+/// prefix using the previous prefix's refined poses/landmarks as warm start,
+/// and return final refined evidence plus per-step diagnostics.
+pub fn factor_graph_refine_incremental(
+    evidence: &CaptureEvidence,
+    options: &FactorGraphOptions,
+    increments: &[usize],
+) -> Result<(CaptureEvidence, Vec<IncrementalRefinementStep>), String> {
+    if increments.is_empty() || increments.iter().any(|n| *n == 0) {
+        return Err("incremental factor graph: increments must be non-empty and positive".into());
+    }
+    if increments.iter().sum::<usize>() != evidence.views.len() {
+        return Err("incremental factor graph: increments must sum to view count".into());
+    }
+    if evidence.views.is_empty() || evidence.points.is_empty() {
+        return Err("incremental factor graph: need views and points".into());
+    }
+    let mut global_views = evidence.views.clone();
+    let mut global_points = evidence.points.clone();
+    let mut steps = Vec::with_capacity(increments.len());
+    let mut cumulative = 0usize;
+    for increment in increments {
+        cumulative += *increment;
+        let mut prefix_points = Vec::new();
+        let mut point_map = Vec::new();
+        for (global_index, point) in global_points.iter().enumerate() {
+            let observations: Vec<CaptureObservation> = point
+                .observations
+                .iter()
+                .copied()
+                .filter(|obs| obs.view < cumulative)
+                .collect();
+            let mut distinct: Vec<usize> = observations.iter().map(|obs| obs.view).collect();
+            distinct.sort_unstable();
+            distinct.dedup();
+            if distinct.len() < 2 {
+                continue;
+            }
+            point_map.push(global_index);
+            prefix_points.push(CapturePoint {
+                xyz: point.xyz,
+                normal: point.normal,
+                observations,
+            });
+        }
+        if prefix_points.is_empty() {
+            return Err(format!(
+                "incremental factor graph: prefix of {cumulative} views has no multiview landmarks"
+            ));
+        }
+        let prefix_evidence = CaptureEvidence {
+            views: global_views[..cumulative].to_vec(),
+            points: prefix_points,
+        };
+        let (refined, summary) = factor_graph_refine(&prefix_evidence, options)?;
+        for view_index in 0..cumulative {
+            global_views[view_index] = refined.views[view_index].clone();
+        }
+        // Warm-start global landmarks with nearest refined prefix landmark.
+        let mut updates: Vec<(usize, [f32; 3])> = Vec::with_capacity(prefix_evidence.points.len());
+        for (prefix_index, input_point) in prefix_evidence.points.iter().enumerate() {
+            let mut best: Option<(f32, [f32; 3])> = None;
+            for candidate in &refined.points {
+                let dist = ((candidate.xyz[0] - input_point.xyz[0]).powi(2)
+                    + (candidate.xyz[1] - input_point.xyz[1]).powi(2)
+                    + (candidate.xyz[2] - input_point.xyz[2]).powi(2))
+                .sqrt();
+                if best.is_none_or(|(best_dist, _)| dist < best_dist) {
+                    best = Some((dist, candidate.xyz));
+                }
+            }
+            if let Some((_, xyz)) = best {
+                updates.push((point_map[prefix_index], xyz));
+            }
+        }
+        for (global_index, xyz) in updates {
+            global_points[global_index].xyz = xyz;
+        }
+        steps.push(IncrementalRefinementStep {
+            cumulative_views: cumulative,
+            active_landmarks: refined.points.len(),
+            observations: summary.observations,
+            iterations: summary.iterations,
+            initial_rms_px: summary.initial_rms_px,
+            final_rms_px: summary.final_rms_px,
+            pose_rank: summary.pose_rank,
+            expected_pose_rank: summary.expected_pose_rank,
+            observability_ok: summary.observability_ok,
+            refused: summary.refused,
+        });
+    }
+    Ok((
+        CaptureEvidence {
+            views: global_views,
+            points: global_points,
+        },
+        steps,
+    ))
+}
+
 /// Held-out localize-only evaluation report over whole held-out views.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FactorGraphHoldoutReport {
@@ -4783,6 +4898,31 @@ mod tests {
             }
         )
         .is_err());
+    }
+
+    #[test]
+    fn factor_graph_incremental_smoothing_refines_growing_view_prefix() {
+        let evidence = box_scene();
+        let options = FactorGraphOptions::default();
+        let (incremental, steps) =
+            factor_graph_refine_incremental(&evidence, &options, &[2, 1]).unwrap();
+        assert_eq!(steps.len(), 2);
+        assert_eq!(steps[0].cumulative_views, 2);
+        assert_eq!(steps[1].cumulative_views, 3);
+        assert!(steps[0].observability_ok);
+        assert!(steps[1].observability_ok);
+        assert!(steps[1].final_rms_px < 0.1, "incremental rms {}", steps[1].final_rms_px);
+        assert_eq!(incremental.views.len(), 3);
+        // Deterministic repeat.
+        let (_, steps_again) =
+            factor_graph_refine_incremental(&evidence, &options, &[2, 1]).unwrap();
+        assert_eq!(steps, steps_again);
+        // Final prefix matches batch quality on the same box scene.
+        let (_, batch) = factor_graph_refine(&evidence, &options).unwrap();
+        assert!(batch.final_rms_px < 0.1);
+        assert!(factor_graph_refine_incremental(&evidence, &options, &[]).is_err());
+        assert!(factor_graph_refine_incremental(&evidence, &options, &[1, 1]).is_err());
+        assert!(factor_graph_refine_incremental(&evidence, &options, &[2, 2]).is_err());
     }
 
     #[test]

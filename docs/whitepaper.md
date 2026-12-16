@@ -2482,6 +2482,11 @@ across scales rather than smallest scale priority; real contact-sign agreement
 rises to ~0.92 (threshold 0.95), envelope coverage remains ~0.86-0.88, and 2D
 holdout still has no agreeing observed views.
 
+**Incremental factor-graph smoothing (2026-12-16).** Growing view-prefix
+batches refine incrementally with warm-started poses/landmarks and per-step
+observability/residual/refusal diagnostics while preserving the pinned
+first-view and monocular scale gauge.
+
 **Held-out localize-only evaluation (2026-12-16).** The factor graph can
 split whole views, refine only training views/landmarks, then localize each
 held-out camera via 6-DOF PnP against fixed landmarks with explicit leak and

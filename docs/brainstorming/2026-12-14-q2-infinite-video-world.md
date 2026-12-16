@@ -1421,6 +1421,13 @@ explicit.
   audits it: envelope 1.0 (475/475), contact-sign 1.0 (1674/1674), plane rms
   0.0001 m. Gate now 15/15 PASS; Wolf/Q2 envelope/sign pass.
 
+### P1 incremental factor-graph smoothing (2026-12-16)
+
+- Added `factor_graph_refine_incremental` with warm-started growing view
+  prefixes and per-step diagnostics; box 2+1 views passes observability and
+  <0.1 px final RMS matching batch, deterministic. Real Q2/Wolf tracking
+  limitations unchanged.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`
