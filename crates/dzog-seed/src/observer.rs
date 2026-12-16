@@ -499,6 +499,9 @@ fn extract_layers_and_attachments(
             .unwrap_or_default();
         let hypotheses =
             link_world_flow_hypotheses(&mut flow_tracks, &observed_hypotheses);
+        let homography_model = flow_fields[frame]
+            .as_ref()
+            .and_then(|flow| fit_homography_flow(flow, &mask_grids[frame]));
         let refined_matte = refine_matte_boundary(
             &alpha_grids[frame],
             &mask_grids[frame],
@@ -561,6 +564,13 @@ fn extract_layers_and_attachments(
                             ((fx - pred_x).powi(2) + (fy - pred_y).powi(2)).sqrt()
                         })
                         .fold(f32::INFINITY, f32::min);
+                    let mut residual = residual;
+                    if let Some(homography) = &homography_model {
+                        if let Some((pred_x, pred_y)) = homography.predict(nx, ny) {
+                            let hr = ((fx - pred_x).powi(2) + (fy - pred_y).powi(2)).sqrt();
+                            residual = residual.min(hr);
+                        }
+                    }
                     let mismatch =
                         1.0 - 1.0 / (1.0 + (residual / FLOW_SIGMA_CELLS).powi(2));
                     (screen_fixed.clamp(0.0, 1.0), mismatch.clamp(0.0, 1.0))
@@ -1414,6 +1424,97 @@ fn link_world_flow_hypotheses(
     tracks.iter().map(|track| track.model).collect()
 }
 
+#[derive(Clone, Copy, Debug)]
+struct HomographyFlow {
+    h: [f64; 8],
+}
+
+impl HomographyFlow {
+    fn predict(&self, nx: f32, ny: f32) -> Option<(f32, f32)> {
+        let x = nx as f64;
+        let y = ny as f64;
+        let denom = self.h[6] * x + self.h[7] * y + 1.0;
+        if denom.abs() < 1.0e-9 {
+            return None;
+        }
+        Some((
+            ((self.h[0] * x + self.h[1] * y + self.h[2]) / denom) as f32 - nx,
+            ((self.h[3] * x + self.h[4] * y + self.h[5]) / denom) as f32 - ny,
+        ))
+    }
+}
+
+fn solve_linear_n(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {
+    let n = b.len();
+    for column in 0..n {
+        let mut pivot = column;
+        for row in (column + 1)..n {
+            if a[row][column].abs() > a[pivot][column].abs() {
+                pivot = row;
+            }
+        }
+        if a[pivot][column].abs() < 1.0e-12 {
+            return None;
+        }
+        a.swap(column, pivot);
+        b.swap(column, pivot);
+        let diag = a[column][column];
+        for j in column..n {
+            a[column][j] /= diag;
+        }
+        b[column] /= diag;
+        for row in 0..n {
+            if row == column {
+                continue;
+            }
+            let factor = a[row][column];
+            if factor == 0.0 {
+                continue;
+            }
+            for j in column..n {
+                a[row][j] -= factor * a[column][j];
+            }
+            b[row] -= factor * b[column];
+        }
+    }
+    Some(b)
+}
+
+/// Rotation/homography world-flow family: fit a projective cell-to-cell map
+/// from the measured per-cell flow (projective motion of a planar/rotating
+/// environment is not affine). Returns `None` when fewer than four valid
+/// background cells exist or the system is degenerate.
+fn fit_homography_flow(flow: &FlowField, mask_grid: &[bool]) -> Option<HomographyFlow> {
+    let mut normal = vec![vec![0.0f64; 8]; 8];
+    let mut rhs = vec![0.0f64; 8];
+    let mut count = 0usize;
+    for cell in 0..flow.dx.len() {
+        if mask_grid.get(cell).copied().unwrap_or(true) || !flow.valid[cell] {
+            continue;
+        }
+        let x = ((cell % flow.width) as f64 + 0.5) / flow.width as f64;
+        let y = ((cell / flow.width) as f64 + 0.5) / flow.height as f64;
+        let u = x + flow.dx[cell] as f64;
+        let v = y + flow.dy[cell] as f64;
+        let row_u = [x, y, 1.0, 0.0, 0.0, 0.0, -x * u, -y * u];
+        let row_v = [0.0, 0.0, 0.0, x, y, 1.0, -x * v, -y * v];
+        for i in 0..8 {
+            rhs[i] += row_u[i] * u + row_v[i] * v;
+            for j in 0..8 {
+                normal[i][j] += row_u[i] * row_u[j] + row_v[i] * row_v[j];
+            }
+        }
+        count += 1;
+    }
+    if count < 4 {
+        return None;
+    }
+    let h = solve_linear_n(normal, rhs)?;
+    let mut out = [0.0f64; 8];
+    out.copy_from_slice(&h);
+    Some(HomographyFlow { h: out })
+}
+
 /// Multi-model world-flow hypothesis selection by deterministic MLESAC
 /// scoring followed by T-Linkage preference clustering. Minimal affine
 /// hypotheses are sampled from valid background cells, scored by a Gaussian+
@@ -2262,6 +2363,53 @@ mod tests {
             radius: 2.0,
         };
         assert_eq!(fit_world_flow_hypotheses(&single, &mask).len(), 1);
+    }
+
+    #[test]
+    fn homography_flow_fits_projective_rotation_motion_field() {
+        let width = 16usize;
+        let height = 12usize;
+        let cells = width * height;
+        let h = [1.04f64, 0.03, 0.0, -0.02, 0.98, 0.0, 0.04, -0.03];
+        let mut dx = vec![0.0f32; cells];
+        let mut dy = vec![0.0f32; cells];
+        for y in 0..height {
+            for x in 0..width {
+                let nx = (x as f64 + 0.5) / width as f64;
+                let ny = (y as f64 + 0.5) / height as f64;
+                let denom = h[6] * nx + h[7] * ny + 1.0;
+                let u = (h[0] * nx + h[1] * ny + h[2]) / denom;
+                let v = (h[3] * nx + h[4] * ny + h[5]) / denom;
+                let cell = y * width + x;
+                dx[cell] = (u - nx) as f32;
+                dy[cell] = (v - ny) as f32;
+            }
+        }
+        let flow = FlowField {
+            width,
+            height,
+            dx,
+            dy,
+            residual: vec![0.0; cells],
+            valid: vec![true; cells],
+            radius: 2.0,
+        };
+        let mask = vec![false; cells];
+        let model = fit_homography_flow(&flow, &mask).expect("homography fit");
+        let mut max_residual = 0.0f32;
+        for y in 0..height {
+            for x in 0..width {
+                let nx = (x as f32 + 0.5) / width as f32;
+                let ny = (y as f32 + 0.5) / height as f32;
+                let (px, py) = model.predict(nx, ny).unwrap();
+                let cell = y * width + x;
+                max_residual = max_residual.max(
+                    ((px - flow.dx[cell]).powi(2) + (py - flow.dy[cell]).powi(2)).sqrt(),
+                );
+            }
+        }
+        assert!(max_residual < 1.0e-3, "homography residual {max_residual}");
+        assert!(fit_homography_flow(&flow, &vec![true; cells]).is_none());
     }
 
     #[test]
