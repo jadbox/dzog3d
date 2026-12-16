@@ -3779,6 +3779,195 @@ fn plan_corridor(
 
 /// Build one seed-unfoldment boundary plan: the same quads project to the
 /// exact renderer carrier and to the Holon complex support/contact field.
+/// First observed-contact projection slice: group observed seed plane atoms by
+/// material and canonical plane bucket and project one exact planar patch per
+/// connected observed support extent. Produces `ArchQuad`s labelled
+/// `Observed` + `SeedContact`; production grammar selection is not switched
+/// yet (A/B diagnostic path for Workstream 0.1).
+pub fn observed_contact_projection_plan(
+    seed: &ImplicateSeed,
+) -> Result<Vec<ArchQuad>, String> {
+    use std::collections::BTreeMap;
+    let scale = seed.support_cell.max(1.0e-4);
+    let offset_bucket = (scale * 0.5).max(1.0e-3);
+    let mut groups: BTreeMap<(u16, [i32; 3], i32), Vec<&SeedAtom>> = BTreeMap::new();
+    for atom in &seed.atoms {
+        if atom.provenance != Origin::Observed
+            || atom.observations == 0
+            || atom.plane.is_free_space()
+        {
+            continue;
+        }
+        let n = atom.plane.normal;
+        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        if len <= 1.0e-6 || !len.is_finite() {
+            continue;
+        }
+        let mut normal = [n[0] / len, n[1] / len, n[2] / len];
+        let mut offset = atom.plane.offset;
+        // Canonicalize plane orientation so opposite-facing samples merge.
+        for axis in 0..3 {
+            if normal[axis].abs() > 1.0e-4 {
+                if normal[axis] < 0.0 {
+                    normal = [-normal[0], -normal[1], -normal[2]];
+                    offset = -offset;
+                }
+                break;
+            }
+        }
+        let key = (
+            atom.material,
+            [
+                (normal[0] * 32.0).round() as i32,
+                (normal[1] * 32.0).round() as i32,
+                (normal[2] * 32.0).round() as i32,
+            ],
+            (offset / offset_bucket).round() as i32,
+        );
+        groups.entry(key).or_default().push(atom);
+    }
+    let mut quads = Vec::new();
+    for (key, atoms) in groups {
+        let material = key.0;
+        let Some(material_record) = seed.materials.get(material as usize) else {
+            continue;
+        };
+        let mut mean = [0.0f64; 3];
+        let mut normal_sum = [0.0f64; 3];
+        for atom in &atoms {
+            for axis in 0..3 {
+                mean[axis] += atom.position[axis] as f64;
+                normal_sum[axis] += atom.plane.normal[axis] as f64;
+            }
+        }
+        let inv = 1.0 / atoms.len() as f64;
+        let center = [
+            (mean[0] * inv) as f32,
+            (mean[1] * inv) as f32,
+            (mean[2] * inv) as f32,
+        ];
+        let mut normal = [
+            (normal_sum[0] * inv) as f32,
+            (normal_sum[1] * inv) as f32,
+            (normal_sum[2] * inv) as f32,
+        ];
+        let nlen = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+        if nlen <= 1.0e-6 || !nlen.is_finite() {
+            continue;
+        }
+        normal = [normal[0] / nlen, normal[1] / nlen, normal[2] / nlen];
+        // Canonical orientation again after average.
+        for axis in 0..3 {
+            if normal[axis].abs() > 1.0e-4 {
+                if normal[axis] < 0.0 {
+                    normal = [-normal[0], -normal[1], -normal[2]];
+                }
+                break;
+            }
+        }
+        let helper = if normal[1].abs() < 0.8 {
+            [0.0, 1.0, 0.0]
+        } else {
+            [1.0, 0.0, 0.0]
+        };
+        let mut u = [
+            normal[1] * helper[2] - normal[2] * helper[1],
+            normal[2] * helper[0] - normal[0] * helper[2],
+            normal[0] * helper[1] - normal[1] * helper[0],
+        ];
+        let ulen = (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]).sqrt();
+        if ulen <= 1.0e-6 {
+            continue;
+        }
+        u = [u[0] / ulen, u[1] / ulen, u[2] / ulen];
+        let v = [
+            normal[1] * u[2] - normal[2] * u[1],
+            normal[2] * u[0] - normal[0] * u[2],
+            normal[0] * u[1] - normal[1] * u[0],
+        ];
+        let mut min_u = f32::INFINITY;
+        let mut max_u = f32::NEG_INFINITY;
+        let mut min_v = f32::INFINITY;
+        let mut max_v = f32::NEG_INFINITY;
+        for atom in &atoms {
+            let d = [
+                atom.position[0] - center[0],
+                atom.position[1] - center[1],
+                atom.position[2] - center[2],
+            ];
+            let cu = d[0] * u[0] + d[1] * u[1] + d[2] * u[2];
+            let cv = d[0] * v[0] + d[1] * v[1] + d[2] * v[2];
+            min_u = min_u.min(cu);
+            max_u = max_u.max(cu);
+            min_v = min_v.min(cv);
+            max_v = max_v.max(cv);
+        }
+        // Keep a half-cell pad so the observed patch covers its support samples.
+        let pad = scale * 0.25;
+        min_u -= pad;
+        max_u += pad;
+        min_v -= pad;
+        max_v += pad;
+        let corner = |cu: f32, cv: f32| -> [f32; 3] {
+            [
+                center[0] + u[0] * cu + v[0] * cv,
+                center[1] + u[1] * cu + v[1] * cv,
+                center[2] + u[2] * cu + v[2] * cv,
+            ]
+        };
+        let mut corners = [
+            corner(min_u, min_v),
+            corner(max_u, min_v),
+            corner(max_u, max_v),
+            corner(min_u, max_v),
+        ];
+        // Orient winding to the plane normal.
+        let e1 = [
+            corners[1][0] - corners[0][0],
+            corners[1][1] - corners[0][1],
+            corners[1][2] - corners[0][2],
+        ];
+        let e2 = [
+            corners[2][0] - corners[0][0],
+            corners[2][1] - corners[0][1],
+            corners[2][2] - corners[0][2],
+        ];
+        let cross = [
+            e1[1] * e2[2] - e1[2] * e2[1],
+            e1[2] * e2[0] - e1[0] * e2[2],
+            e1[0] * e2[1] - e1[1] * e2[0],
+        ];
+        if cross[0] * normal[0] + cross[1] * normal[1] + cross[2] * normal[2] < 0.0 {
+            corners = [corners[0], corners[3], corners[2], corners[1]];
+        }
+        let role = if normal[1] > 0.65 {
+            1
+        } else if normal[1] < -0.65 {
+            3
+        } else {
+            10
+        };
+        quads.push(ArchQuad {
+            corners,
+            normal,
+            color: material_record.albedo,
+            emission: 0.0,
+            role,
+            material,
+            roughness: material_record.roughness,
+            metallic: 0.0,
+            form_scale: 0.0,
+            form: material_record.form,
+            provenance: ProvenanceRecord::new(
+                Origin::Observed,
+                ProducerRelation::SeedContact,
+                1,
+            ),
+        });
+    }
+    Ok(quads)
+}
+
 fn architecture_plan(
     seed: &ImplicateSeed,
     options: UnfoldOptions,
@@ -6179,5 +6368,57 @@ mod tests {
                 && triangle.provenance.producer == ProducerRelation::TemplateGrammar
                 && triangle.provenance.validate().is_ok()
         }));
+    }
+    #[test]
+    fn observed_contact_projection_emits_observed_seed_contact_quads() {
+        let bounds = SeedBounds::new([-2.0; 3], [2.0; 3]).unwrap();
+        let mut seed = ImplicateSeed::new(0.25, bounds, 1, [7u8; 32]).unwrap();
+        let material = seed
+            .push_material(SeedMaterial {
+                albedo: [0.6, 0.55, 0.5],
+                roughness: 0.7,
+                form: 1,
+                weight: 1.0,
+            })
+            .unwrap();
+        for (x, y) in [(0.0, 0.0), (0.5, 0.0), (0.0, 0.5), (0.5, 0.5)] {
+            seed.push_atom(SeedAtom {
+                position: [x, y, 1.0],
+                plane: SeedPlane::new([0.0, 0.0, 1.0], -1.0, 1.0, 0.0).unwrap(),
+                distinction: [0.8, 0.4, 0.2, 0.8],
+                heat: SeedHeat::new(0.7, 0.5, 0.2, 0.4).unwrap(),
+                scale: 0,
+                material,
+                provenance: Origin::Observed,
+                observations: 3,
+                residual: 0.01,
+            })
+            .unwrap();
+        }
+        // Inferred atom must not enter the observed-contact projection.
+        seed.push_atom(SeedAtom {
+            position: [1.0, 1.0, 2.0],
+            plane: SeedPlane::new([0.0, 1.0, 0.0], -2.0, 1.0, 0.0).unwrap(),
+            distinction: [0.5, 0.5, 0.0, 0.8],
+            heat: SeedHeat::new(0.5, 0.5, 0.2, 0.4).unwrap(),
+            scale: 0,
+            material,
+            provenance: Origin::Inferred,
+            observations: 0,
+            residual: 0.0,
+        })
+        .unwrap();
+        let quads = observed_contact_projection_plan(&seed).unwrap();
+        assert_eq!(quads.len(), 1);
+        let quad = quads[0];
+        assert_eq!(quad.provenance.origin, Origin::Observed);
+        assert_eq!(quad.provenance.producer, ProducerRelation::SeedContact);
+        assert!(quad.provenance.validate().is_ok());
+        assert_eq!(quad.material, material);
+        assert_eq!(quad.role, 10);
+        assert_eq!(quad.form, 1);
+        for corner in quad.corners {
+            assert!((corner[2] - 1.0).abs() < 1.0e-4, "corner off observed plane: {corner:?}");
+        }
     }
 }

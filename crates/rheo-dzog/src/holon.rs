@@ -16,7 +16,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::provenance::Origin;
+use crate::provenance::{Origin, ProducerRelation, ProvenanceRecord};
 
 /// The maximum plane set a coarse region may carry. One plane is the leaf
 /// distinction; a corner, a wall plus floor, or a thin wall with free space on
@@ -76,6 +76,10 @@ pub struct HolonRegion {
     pub distinction: [f32; 4],
     pub material: u32,
     pub provenance: Origin,
+    /// Producer relation of this region (same provenance law as carriers).
+    pub producer: ProducerRelation,
+    /// Derivation generation/counter of this region record.
+    pub generation: u32,
     /// Sparse handle into the one residual store; 0 is ambient.
     pub memory_slot: u32,
     /// Leaf/cluster handle into the exact observed or dynamic geometry.
@@ -95,9 +99,25 @@ impl HolonRegion {
             distinction: [0.0, 0.0, 0.0, 1.0],
             material,
             provenance,
+            producer: producer_for_origin(provenance),
+            generation: 0,
             memory_slot: 0,
             leaf: 0,
         }
+    }
+
+    /// Explicit provenance record of this region.
+    pub fn provenance_record(&self) -> ProvenanceRecord {
+        ProvenanceRecord::new(self.provenance, self.producer, self.generation)
+    }
+
+    /// Set and validate the region's explicit provenance record.
+    pub fn set_provenance_record(&mut self, record: ProvenanceRecord) -> Result<(), String> {
+        record.validate()?;
+        self.provenance = record.origin;
+        self.producer = record.producer;
+        self.generation = record.generation;
+        Ok(())
     }
 
     /// A region with an explicit plane set. More than `MAX_HOLON_PLANES` is
@@ -249,6 +269,16 @@ fn provenance_code(origin: Origin) -> u32 {
         Origin::NewInstance => 7,
         Origin::Unsupported => 8,
         Origin::Unknown => 9,
+    }
+}
+
+fn producer_for_origin(origin: Origin) -> ProducerRelation {
+    match origin {
+        Origin::Observed | Origin::Mirrored => ProducerRelation::ObservedEvidence,
+        Origin::Inferred | Origin::Hypothesized | Origin::NewInstance => {
+            ProducerRelation::InferredClosure
+        }
+        _ => ProducerRelation::InferredClosure,
     }
 }
 
@@ -629,7 +659,8 @@ impl HolonComplex {
                     HolonResidency::Active => 0,
                     HolonResidency::Stale => 1,
                 },
-                0,
+                u32::from(region.producer.code() & 0x07)
+                    | (region.generation.min(0x1fff_ffff) << 3),
             ] {
                 pack.headers.extend_from_slice(&value.to_le_bytes());
             }
@@ -990,6 +1021,8 @@ impl HolonComplex {
                 .fold(Origin::Unknown, join_origin);
             let mut region = HolonRegion::from_planes(&planes, representative.material, provenance)
                 .unwrap_or_else(|_| HolonRegion::free_space(representative.material, provenance));
+            region.producer = representative.producer;
+            region.generation = representative.generation;
             region.distinction = [
                 representative.distinction[0].max(
                     children
@@ -1405,5 +1438,34 @@ mod tests {
                 .is_ok(),
             "a weaker local edit is lawful"
         );
+    }
+    #[test]
+    fn region_provenance_record_packs_producer_and_generation() {
+        let support = HolonSupport::new([4, 4, 4], [0.0; 3], 0.25).unwrap();
+        let mut complex = HolonComplex::new(support);
+        let plane = HolonPlane::new([0.0, 1.0, 0.0], 0.0, 1.0, 0.0).unwrap();
+        let mut region = HolonRegion::from_planes(&[plane], 3, Origin::Inferred).unwrap();
+        region
+            .set_provenance_record(ProvenanceRecord::new(
+                Origin::Observed,
+                ProducerRelation::SeedContact,
+                17,
+            ))
+            .unwrap();
+        assert_eq!(region.provenance, Origin::Observed);
+        assert_eq!(region.producer, ProducerRelation::SeedContact);
+        assert_eq!(region.generation, 17);
+        complex.insert([1, 1, 1], region).unwrap();
+        let pack = complex.pack();
+        let meta = u32::from_le_bytes(pack.headers[60..64].try_into().unwrap());
+        assert_eq!(meta & 0x7, u32::from(ProducerRelation::SeedContact.code()));
+        assert_eq!(meta >> 3, 17);
+        assert!(region
+            .set_provenance_record(ProvenanceRecord::new(
+                Origin::Observed,
+                ProducerRelation::TemplateGrammar,
+                0,
+            ))
+            .is_err());
     }
 }
