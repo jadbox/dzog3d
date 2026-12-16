@@ -77,7 +77,108 @@ impl Origin {
     }
 }
 
-/// How the continuum participates in an object/event.
+/// Producer relation: which part of the one order produced a primitive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProducerRelation {
+    /// Measured directly from source evidence.
+    ObservedEvidence,
+    /// Projected from observed seed contact records.
+    SeedContact,
+    /// Maximum-entropy inference closure over seed invariants.
+    InferredClosure,
+    /// Hand-authored parametric grammar/template (never observed).
+    TemplateGrammar,
+    /// Observer-attached viewport support (HUD/UI).
+    ObserverViewport,
+    /// Observer-attached camera-local support (held viewmodel/item).
+    ObserverHeld,
+}
+
+impl ProducerRelation {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::ObservedEvidence => "observed_evidence",
+            Self::SeedContact => "seed_contact",
+            Self::InferredClosure => "inferred_closure",
+            Self::TemplateGrammar => "template_grammar",
+            Self::ObserverViewport => "observer_viewport",
+            Self::ObserverHeld => "observer_held",
+        }
+    }
+
+    /// Template grammar can never claim observed origin.
+    pub fn allows_observed(self) -> bool {
+        matches!(self, Self::ObservedEvidence | Self::SeedContact)
+    }
+
+    pub const fn code(self) -> u8 {
+        match self {
+            Self::ObservedEvidence => 0,
+            Self::SeedContact => 1,
+            Self::InferredClosure => 2,
+            Self::TemplateGrammar => 3,
+            Self::ObserverViewport => 4,
+            Self::ObserverHeld => 5,
+        }
+    }
+
+    pub fn from_code(code: u8) -> Option<Self> {
+        Some(match code {
+            0 => Self::ObservedEvidence,
+            1 => Self::SeedContact,
+            2 => Self::InferredClosure,
+            3 => Self::TemplateGrammar,
+            4 => Self::ObserverViewport,
+            5 => Self::ObserverHeld,
+            _ => return None,
+        })
+    }
+}
+
+/// Explicit provenance record carried by every renderable primitive/carrier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProvenanceRecord {
+    pub origin: Origin,
+    pub producer: ProducerRelation,
+    pub generation: u32,
+}
+
+impl ProvenanceRecord {
+    pub const fn new(origin: Origin, producer: ProducerRelation, generation: u32) -> Self {
+        Self {
+            origin,
+            producer,
+            generation,
+        }
+    }
+
+    /// Pure inferred projection from the current inferred closure.
+    pub const fn inferred_closure(generation: u32) -> Self {
+        Self::new(Origin::Inferred, ProducerRelation::InferredClosure, generation)
+    }
+
+    /// Current production grammar templates are explicitly labelled inferred.
+    pub const fn template_grammar(generation: u32) -> Self {
+        Self::new(Origin::Inferred, ProducerRelation::TemplateGrammar, generation)
+    }
+
+    /// Validate that origin and producer relation cannot upgrade each other.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.origin == Origin::Observed && !self.producer.allows_observed() {
+            return Err(format!(
+                "provenance: producer {} cannot claim observed origin",
+                self.producer.label()
+            ));
+        }
+        if self.producer == ProducerRelation::TemplateGrammar && self.origin == Origin::Observed {
+            return Err("provenance: template grammar cannot be observed".into());
+        }
+        Ok(())
+    }
+}
+
+/// How the continuum participates in an object/event./// How the continuum participates in an object/event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
@@ -168,5 +269,17 @@ mod tests {
             authority_for(Origin::Unknown, Role::Impact),
             Authority::None
         );
+    }
+    #[test]
+    fn provenance_record_blocks_unlawful_origin_producer_pairs() {
+        let grammar = ProvenanceRecord::template_grammar(0);
+        assert_eq!(grammar.origin, Origin::Inferred);
+        assert!(grammar.validate().is_ok());
+        let bad = ProvenanceRecord::new(Origin::Observed, ProducerRelation::TemplateGrammar, 0);
+        assert!(bad.validate().is_err());
+        let bad_closure = ProvenanceRecord::new(Origin::Observed, ProducerRelation::InferredClosure, 0);
+        assert!(bad_closure.validate().is_err());
+        let observed = ProvenanceRecord::new(Origin::Observed, ProducerRelation::ObservedEvidence, 1);
+        assert!(observed.validate().is_ok());
     }
 }

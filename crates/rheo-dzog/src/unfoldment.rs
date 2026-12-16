@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::holon::{MAX_HOLON_PLANES, HolonComplex, HolonPlane, HolonRegion, HolonSupport};
 use crate::implicate::{ImplicateSeed, SeedAtom, SeedBounds, SeedMaterial, SeedMotor, SeedPlane};
-use crate::provenance::Origin;
+use crate::provenance::{Origin, ProducerRelation, ProvenanceRecord};
 
 /// One macro brick in world space.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -1796,7 +1796,7 @@ pub struct ArchTriangle {
     /// Explicit producer provenance of this carrier primitive. Grammar-built
     /// geometry is labelled `Inferred`; an observed-contact projection must
     /// carry `Observed` from its seed records.
-    pub provenance: Origin,
+    pub provenance: ProvenanceRecord,
 }
 
 /// Seed-derived metric frame for analytic contact AO/lighting on exact
@@ -1932,7 +1932,7 @@ pub struct ArchQuad {
     /// Observed wall micro-form kind; 0 falls back to the masonry wall law.
     pub form: u32,
     /// Explicit producer provenance on the common projection primitive.
-    pub provenance: Origin,
+    pub provenance: ProvenanceRecord,
 }
 
 /// Seed-derived metric frame shared by the Holon complex projection and the
@@ -2423,7 +2423,7 @@ fn plan_masonry(
             metallic,
             form_scale: 0.0,
             form,
-            provenance: Origin::Inferred,
+            provenance: ProvenanceRecord::template_grammar(0),
         });
     };
     let hsh = |a: i32, b: i32, c: i32| -> f32 {
@@ -3302,7 +3302,7 @@ fn plan_corridor(
             .get(material as usize)
             .map(|m| m.form)
             .unwrap_or(0);
-        out.push(ArchQuad { corners: c, normal, color, emission, role, material, roughness, metallic, form_scale: 0.0, form, provenance: Origin::Inferred });
+        out.push(ArchQuad { corners: c, normal, color, emission, role, material, roughness, metallic, form_scale: 0.0, form, provenance: ProvenanceRecord::template_grammar(0) });
     };
     // Stage the certified start camera 20% into the first corridor bay so the
     // portal/facade framing matches the observed start view instead of
@@ -5711,7 +5711,7 @@ mod tests {
             half_extent: [0.12, 0.16],
             emission: 0.2,
             weight: 0.2,
-            provenance: Origin::Inferred,
+            provenance: ProvenanceRecord::inferred_closure(0),
         });
         // Deterministic weighted sampling: repeated queries are stable, every
         // observed room occurs across the lattice, and the sequence is not a
@@ -5834,7 +5834,7 @@ mod tests {
             half_extent: [0.06, 0.06],
             emission: 0.0,
             weight: 0.05,
-            provenance: Origin::Inferred,
+            provenance: ProvenanceRecord::inferred_closure(0),
         });
         let mut options = UnfoldOptions::default();
         options.dims = [32, 32, 32];
@@ -5955,7 +5955,7 @@ mod tests {
                 half_extent: [0.05, 0.05],
                 emission: 0.0,
                 weight,
-            provenance: Origin::Inferred,
+            provenance: ProvenanceRecord::inferred_closure(0),
             });
         }
         let mut options = UnfoldOptions::default();
@@ -6167,14 +6167,17 @@ mod tests {
         options.max_breadth = 6;
         let plan = architecture_plan(&seed, options, [-1.0; 3], [7.0; 3], 1);
         assert!(!plan.quads.is_empty());
-        assert!(plan
-            .quads
-            .iter()
-            .all(|quad| quad.provenance == Origin::Inferred));
+        assert!(plan.quads.iter().all(|quad| {
+            quad.provenance.origin == Origin::Inferred
+                && quad.provenance.producer == ProducerRelation::TemplateGrammar
+                && quad.provenance.validate().is_ok()
+        }));
         let triangles = triangulate_quads(&plan.quads);
         assert!(!triangles.is_empty());
-        assert!(triangles
-            .iter()
-            .all(|triangle| triangle.provenance == Origin::Inferred));
+        assert!(triangles.iter().all(|triangle| {
+            triangle.provenance.origin == Origin::Inferred
+                && triangle.provenance.producer == ProducerRelation::TemplateGrammar
+                && triangle.provenance.validate().is_ok()
+        }));
     }
 }

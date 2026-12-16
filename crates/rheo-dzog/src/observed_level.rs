@@ -22,6 +22,7 @@
 use crate::implicate::{
     SeedFeature, SeedMaterial, SeedRoom, feature_provenance_code, feature_provenance_from,
 };
+use crate::provenance::ProvenanceRecord;
 
 /// Magic of a bundle `observed/rooms` section.
 pub const ROOM_SECTION_MAGIC: [u8; 4] = *b"ROOM";
@@ -768,7 +769,7 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
             half_extent: half,
             emission,
             weight,
-            provenance: crate::provenance::Origin::Inferred,
+            provenance: ProvenanceRecord::inferred_closure(0),
         });
     }
     Ok(set)

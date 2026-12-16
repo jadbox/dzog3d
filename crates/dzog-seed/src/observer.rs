@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use rheo_dzog::implicate::{
     SeedAppearanceBand, SeedFeature, SeedMaterial, SeedMotor, SeedPlane,
 };
-use rheo_dzog::provenance::Origin;
+use rheo_dzog::provenance::{Origin, ProvenanceRecord};
 use rheo_dzog::observer::{
     AttachmentPage, AttachmentRelation, AttachmentSupport, HELD_ATTACHMENT_ID,
     LAYER_HELD, LAYER_ORIGIN_INFERRED, LAYER_ORIGIN_OBSERVED, LAYER_ORIGIN_UNKNOWN,
@@ -701,7 +701,7 @@ fn build_support(
             ],
             emission: 0.0,
             weight: mean_coverage.max(1.0e-6),
-            provenance: Origin::Inferred,
+            provenance: ProvenanceRecord::inferred_closure(0),
         })
     };
 

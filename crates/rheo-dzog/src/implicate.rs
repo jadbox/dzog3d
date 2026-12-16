@@ -14,7 +14,7 @@ use bytemuck::{Pod, Zeroable};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::provenance::Origin;
+use crate::provenance::{Origin, ProducerRelation, ProvenanceRecord};
 
 /// Seed container magic.
 pub const SEED_MAGIC: [u8; 4] = *b"SEED";
@@ -456,7 +456,7 @@ pub struct SeedFeature {
     pub emission: f32,
     pub weight: f32,
     /// Explicit producer provenance of this feature record.
-    pub provenance: Origin,
+    pub provenance: ProvenanceRecord,
 }
 
 impl SeedFeature {
@@ -1114,16 +1114,30 @@ struct FeatureRecord {
     weight: f32,
 }
 
-pub(crate) fn feature_provenance_code(origin: Origin) -> u16 {
-    u16::from(origin_code(origin)) + 1
+pub(crate) fn feature_provenance_code(record: ProvenanceRecord) -> u16 {
+    let generation = (record.generation & 0x7f) as u16;
+    0x8000
+        | (u16::from(origin_code(record.origin) & 0x0f) << 10)
+        | (u16::from(record.producer.code() & 0x07) << 7)
+        | generation
 }
 
-pub(crate) fn feature_provenance_from(code: u16) -> Origin {
-    if code == 0 {
-        // Legacy seeds left the pad zero; feature placement was inferred.
-        return Origin::Inferred;
+pub(crate) fn feature_provenance_from(code: u16) -> ProvenanceRecord {
+    if code & 0x8000 == 0 {
+        // Legacy seeds left the pad zero (or the prior origin-only code);
+        // feature placement was inferred.
+        return ProvenanceRecord::inferred_closure(0);
     }
-    origin_from((code - 1) as u8).unwrap_or(Origin::Inferred)
+    let origin = origin_from(((code >> 10) & 0x0f) as u8).unwrap_or(Origin::Inferred);
+    let producer = ProducerRelation::from_code(((code >> 7) & 0x07) as u8)
+        .unwrap_or(ProducerRelation::InferredClosure);
+    let generation = u32::from(code & 0x7f);
+    let record = ProvenanceRecord::new(origin, producer, generation);
+    if record.validate().is_ok() {
+        record
+    } else {
+        ProvenanceRecord::inferred_closure(generation)
+    }
 }
 
 fn feature_record(feature: &SeedFeature) -> FeatureRecord {
@@ -1257,7 +1271,7 @@ mod tests {
             half_extent: [0.15, 0.2],
             emission: 0.0,
             weight: 0.5,
-            provenance: Origin::Inferred,
+            provenance: ProvenanceRecord::inferred_closure(0),
         });
         seed
     }
@@ -1373,23 +1387,22 @@ mod tests {
     }
     #[test]
     fn feature_provenance_round_trips_and_legacy_pad_is_inferred() {
-        for origin in [
-            Origin::Observed,
-            Origin::Mirrored,
-            Origin::Inferred,
-            Origin::Hypothesized,
-            Origin::Relit,
-            Origin::Hybrid,
-            Origin::Imported,
-            Origin::NewInstance,
-            Origin::Unsupported,
-            Origin::Unknown,
+        for (origin, producer) in [
+            (Origin::Observed, ProducerRelation::ObservedEvidence),
+            (Origin::Inferred, ProducerRelation::InferredClosure),
+            (Origin::Inferred, ProducerRelation::TemplateGrammar),
+            (Origin::Hypothesized, ProducerRelation::InferredClosure),
+            (Origin::Observed, ProducerRelation::SeedContact),
         ] {
+            let record = ProvenanceRecord::new(origin, producer, 5);
             assert_eq!(
-                feature_provenance_from(feature_provenance_code(origin)),
-                origin
+                feature_provenance_from(feature_provenance_code(record)),
+                record
             );
         }
-        assert_eq!(feature_provenance_from(0), Origin::Inferred);
+        assert_eq!(
+            feature_provenance_from(0),
+            ProvenanceRecord::inferred_closure(0)
+        );
     }
 }

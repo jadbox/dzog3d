@@ -8768,13 +8768,14 @@ fn holon_field_support(
 /// seed-derived material essence, and lamp emission is preserved.
 fn architecture_triangles_to_observed(
     tris: &[rheo_dzog::unfoldment::ArchTriangle],
-) -> Vec<rheo_dzog_render::room::ObservedTriangle> {
+) -> Result<Vec<rheo_dzog_render::room::ObservedTriangle>, String> {
     use rheo_dzog_render::room::ObservedTriangle;
     // Raster visibility culls back faces, so every continuous planar
     // primitive is emitted in both windings; shading orients the normal
     // toward the ray (two-sided contact boundary).
     let mut out = Vec::with_capacity(tris.len() * 2);
     for t in tris {
+        t.provenance.validate()?;
         for rev in [false, true] {
             let (i0, i1, i2) = if rev { (2, 1, 0) } else { (0, 1, 2) };
             out.push(ObservedTriangle {
@@ -8784,7 +8785,7 @@ fn architecture_triangles_to_observed(
                     t.positions[i2][0],
                     t.positions[i2][1],
                     t.positions[i2][2],
-                    rheo_dzog_render::room::encode_architecture_provenance(t.provenance),
+                    rheo_dzog_render::room::encode_architecture_provenance(t.provenance.origin),
                 ],
                 normal: [
                     t.normal[0],
@@ -8806,7 +8807,7 @@ fn architecture_triangles_to_observed(
             });
         }
     }
-    out
+    Ok(out)
 }
 
 struct StreamState {
@@ -9039,7 +9040,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         );
         let (arch, arch_metrics) =
             rheo_dzog::unfoldment::planar_architecture_triangles(&seed, win_options);
-        let arch_tris = architecture_triangles_to_observed(&arch);
+        let arch_tris = architecture_triangles_to_observed(&arch)?;
         eprintln!(
             "exact architecture carrier: {} triangles",
             arch_tris.len()
@@ -10387,7 +10388,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                                 &stream.seed,
                                 opts,
                             );
-                        architecture_triangles = architecture_triangles_to_observed(&arch);
+                        architecture_triangles = architecture_triangles_to_observed(&arch)?;
                         architecture_metrics = metrics;
                         architecture_uploaded = false;
                         stream.slides += 1;
@@ -12918,5 +12919,46 @@ mod overlay_tests {
         composite_overlay(&mut frame, 4, 4, &overlay);
         assert_eq!(&frame[0..4], &[255, 0, 0, 255], "the opaque pixel lands");
         assert_eq!(&frame[4..8], &[0, 0, 0, 255], "transparent leaves the frame");
+    }
+    #[test]
+    fn architecture_provenance_rejects_unlawful_pair_and_round_trips_carrier() {
+        use crate::play::architecture_triangles_to_observed;
+        use rheo_dzog::provenance::{Origin, ProducerRelation, ProvenanceRecord};
+        use rheo_dzog::unfoldment::ArchTriangle;
+        let make = |provenance| ArchTriangle {
+            positions: [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            normal: [0.0, 0.0, 1.0],
+            color: [0.5, 0.5, 0.5],
+            emission: 0.0,
+            role: 10,
+            roughness: 0.5,
+            metallic: 0.0,
+            form_scale: 0.0,
+            form: 0,
+            provenance,
+        };
+        let inferred = make(ProvenanceRecord::template_grammar(0));
+        let tris = architecture_triangles_to_observed(&[inferred]).unwrap();
+        assert_eq!(tris.len(), 2);
+        assert_eq!(
+            rheo_dzog_render::room::decode_architecture_provenance(tris[0].p2[3]),
+            Some(Origin::Inferred)
+        );
+        let bad = make(ProvenanceRecord::new(
+            Origin::Observed,
+            ProducerRelation::TemplateGrammar,
+            0,
+        ));
+        assert!(architecture_triangles_to_observed(&[bad]).is_err());
+        let observed = make(ProvenanceRecord::new(
+            Origin::Observed,
+            ProducerRelation::ObservedEvidence,
+            3,
+        ));
+        let tris = architecture_triangles_to_observed(&[observed]).unwrap();
+        assert_eq!(
+            rheo_dzog_render::room::decode_architecture_provenance(tris[0].p2[3]),
+            Some(Origin::Observed)
+        );
     }
 }
