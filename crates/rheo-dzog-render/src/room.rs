@@ -2644,6 +2644,47 @@ pub struct ResidualProjection {
     pub wet_gain: f32,
 }
 
+/// Exact-architecture provenance is encoded in `ObservedTriangle::p2.w`
+/// (architecture triangles use their own page sentinel; `normal.w` marks the
+/// role). Values are negative and distinct from page/glass sentinels.
+pub const ARCH_PROVENANCE_BASE: f32 = -4.0;
+
+pub fn encode_architecture_provenance(origin: rheo_dzog::provenance::Origin) -> f32 {
+    let code = match origin {
+        rheo_dzog::provenance::Origin::Observed => 0.0,
+        rheo_dzog::provenance::Origin::Mirrored => 1.0,
+        rheo_dzog::provenance::Origin::Inferred => 2.0,
+        rheo_dzog::provenance::Origin::Hypothesized => 3.0,
+        rheo_dzog::provenance::Origin::Relit => 4.0,
+        rheo_dzog::provenance::Origin::Hybrid => 5.0,
+        rheo_dzog::provenance::Origin::Imported => 6.0,
+        rheo_dzog::provenance::Origin::NewInstance => 7.0,
+        rheo_dzog::provenance::Origin::Unsupported => 8.0,
+        rheo_dzog::provenance::Origin::Unknown => 9.0,
+    };
+    ARCH_PROVENANCE_BASE - code
+}
+
+pub fn decode_architecture_provenance(value: f32) -> Option<rheo_dzog::provenance::Origin> {
+    if !value.is_finite() || value > ARCH_PROVENANCE_BASE {
+        return None;
+    }
+    let code = (-(value - ARCH_PROVENANCE_BASE)).round() as i32;
+    Some(match code {
+        0 => rheo_dzog::provenance::Origin::Observed,
+        1 => rheo_dzog::provenance::Origin::Mirrored,
+        2 => rheo_dzog::provenance::Origin::Inferred,
+        3 => rheo_dzog::provenance::Origin::Hypothesized,
+        4 => rheo_dzog::provenance::Origin::Relit,
+        5 => rheo_dzog::provenance::Origin::Hybrid,
+        6 => rheo_dzog::provenance::Origin::Imported,
+        7 => rheo_dzog::provenance::Origin::NewInstance,
+        8 => rheo_dzog::provenance::Origin::Unsupported,
+        9 => rheo_dzog::provenance::Origin::Unknown,
+        _ => return None,
+    })
+}
+
 /// One observed triangle in the GPU layout. Lightmap coordinates are in the
 /// page named by `p2.w`; texture coordinates are carried for the appearance
 /// adapter but the first path uses the material mean colour.
@@ -19008,4 +19049,29 @@ fn half_to_f32(bits: u16) -> f32 {
     };
     if sign == 1 { -value } else { value }
 }
-// probe timing
+
+#[cfg(test)]
+mod provenance_sentinel_tests {
+    use super::*;
+    #[test]
+    fn architecture_provenance_sentinel_round_trips_all_origins() {
+        use rheo_dzog::provenance::Origin;
+        for origin in [
+            Origin::Observed,
+            Origin::Mirrored,
+            Origin::Inferred,
+            Origin::Hypothesized,
+            Origin::Relit,
+            Origin::Hybrid,
+            Origin::Imported,
+            Origin::NewInstance,
+            Origin::Unsupported,
+            Origin::Unknown,
+        ] {
+            let encoded = encode_architecture_provenance(origin);
+            assert!(encoded <= ARCH_PROVENANCE_BASE);
+            assert_eq!(decode_architecture_provenance(encoded), Some(origin));
+        }
+        assert_eq!(decode_architecture_provenance(1.0), None);
+    }
+}

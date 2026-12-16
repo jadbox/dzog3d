@@ -8780,7 +8780,12 @@ fn architecture_triangles_to_observed(
             out.push(ObservedTriangle {
                 p0: [t.positions[i0][0], t.positions[i0][1], t.positions[i0][2], 0.0],
                 p1: [t.positions[i1][0], t.positions[i1][1], t.positions[i1][2], 0.0],
-                p2: [t.positions[i2][0], t.positions[i2][1], t.positions[i2][2], -3.5],
+                p2: [
+                    t.positions[i2][0],
+                    t.positions[i2][1],
+                    t.positions[i2][2],
+                    rheo_dzog_render::room::encode_architecture_provenance(t.provenance),
+                ],
                 normal: [
                     t.normal[0],
                     t.normal[1],

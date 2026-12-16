@@ -19,7 +19,9 @@
 //! enfolder uses for seed materials; observed radiance never becomes albedo
 //! directly.
 
-use crate::implicate::{SeedFeature, SeedMaterial, SeedRoom};
+use crate::implicate::{
+    SeedFeature, SeedMaterial, SeedRoom, feature_provenance_code, feature_provenance_from,
+};
 
 /// Magic of a bundle `observed/rooms` section.
 pub const ROOM_SECTION_MAGIC: [u8; 4] = *b"ROOM";
@@ -766,6 +768,7 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
             half_extent: half,
             emission,
             weight,
+            provenance: crate::provenance::Origin::Inferred,
         });
     }
     Ok(set)
@@ -829,7 +832,7 @@ impl ObservedRoomSet {
             out.extend_from_slice(&f.room.to_le_bytes());
             out.extend_from_slice(&f.support.to_le_bytes());
             out.extend_from_slice(&f.material.to_le_bytes());
-            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&feature_provenance_code(f.provenance).to_le_bytes());
             for v in f.anchor.into_iter().chain(f.half_extent) {
                 out.extend_from_slice(&v.to_le_bytes());
             }
@@ -918,6 +921,7 @@ impl ObservedRoomSet {
             let room = u(offset);
             let support = u(offset + 2);
             let material = u(offset + 4);
+            let provenance = feature_provenance_from(u(offset + 6));
             let anchor = [f(offset + 8), f(offset + 12)];
             let half_extent = [f(offset + 16), f(offset + 20)];
             let emission = f(offset + 24);
@@ -931,6 +935,7 @@ impl ObservedRoomSet {
                 half_extent,
                 emission,
                 weight,
+                provenance,
             });
         }
         let set = Self {

@@ -455,6 +455,8 @@ pub struct SeedFeature {
     pub half_extent: [f32; 2],
     pub emission: f32,
     pub weight: f32,
+    /// Explicit producer provenance of this feature record.
+    pub provenance: Origin,
 }
 
 impl SeedFeature {
@@ -881,7 +883,7 @@ impl ImplicateSeed {
 }
 
 /// Stable provenance code. It is a format code, not the evidence rank.
-fn origin_code(origin: Origin) -> u8 {
+pub(crate) fn origin_code(origin: Origin) -> u8 {
     match origin {
         Origin::Observed => 0,
         Origin::Mirrored => 1,
@@ -896,7 +898,7 @@ fn origin_code(origin: Origin) -> u8 {
     }
 }
 
-fn origin_from(code: u8) -> Result<Origin, String> {
+pub(crate) fn origin_from(code: u8) -> Result<Origin, String> {
     match code {
         0 => Ok(Origin::Observed),
         1 => Ok(Origin::Mirrored),
@@ -1112,12 +1114,24 @@ struct FeatureRecord {
     weight: f32,
 }
 
+pub(crate) fn feature_provenance_code(origin: Origin) -> u16 {
+    u16::from(origin_code(origin)) + 1
+}
+
+pub(crate) fn feature_provenance_from(code: u16) -> Origin {
+    if code == 0 {
+        // Legacy seeds left the pad zero; feature placement was inferred.
+        return Origin::Inferred;
+    }
+    origin_from((code - 1) as u8).unwrap_or(Origin::Inferred)
+}
+
 fn feature_record(feature: &SeedFeature) -> FeatureRecord {
     FeatureRecord {
         room: feature.room,
         support: feature.support,
         material: feature.material,
-        pad: 0,
+        pad: feature_provenance_code(feature.provenance),
         anchor: feature.anchor,
         half_extent: feature.half_extent,
         emission: feature.emission,
@@ -1134,6 +1148,7 @@ fn feature_from(record: &FeatureRecord) -> SeedFeature {
         half_extent: record.half_extent,
         emission: record.emission,
         weight: record.weight,
+        provenance: feature_provenance_from(record.pad),
     }
 }
 
@@ -1242,6 +1257,7 @@ mod tests {
             half_extent: [0.15, 0.2],
             emission: 0.0,
             weight: 0.5,
+            provenance: Origin::Inferred,
         });
         seed
     }
@@ -1354,5 +1370,26 @@ mod tests {
         let json = serde_json::to_string(&seed).unwrap();
         let decoded: ImplicateSeed = serde_json::from_str(&json).unwrap();
         assert_eq!(seed, decoded);
+    }
+    #[test]
+    fn feature_provenance_round_trips_and_legacy_pad_is_inferred() {
+        for origin in [
+            Origin::Observed,
+            Origin::Mirrored,
+            Origin::Inferred,
+            Origin::Hypothesized,
+            Origin::Relit,
+            Origin::Hybrid,
+            Origin::Imported,
+            Origin::NewInstance,
+            Origin::Unsupported,
+            Origin::Unknown,
+        ] {
+            assert_eq!(
+                feature_provenance_from(feature_provenance_code(origin)),
+                origin
+            );
+        }
+        assert_eq!(feature_provenance_from(0), Origin::Inferred);
     }
 }

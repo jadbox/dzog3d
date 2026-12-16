@@ -892,7 +892,8 @@ fn observed_intersect_shadow(
     (*hit).valid = true;
     (*hit).t = t;
     (*hit).p = ro + rd * t;
-    (*hit).glass = select(0u, 1u, p2.w <= -1.5);
+    let is_arch_shadow = observed_tris[index].normal.w <= -4100.0;
+    (*hit).glass = select(0u, 1u, p2.w <= -1.5 && !is_arch_shadow);
     (*hit).emission = observed_tris[index].albedo.w;
 }
 
