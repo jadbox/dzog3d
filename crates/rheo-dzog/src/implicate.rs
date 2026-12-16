@@ -18,8 +18,9 @@ use crate::provenance::{Origin, ProducerRelation, ProvenanceRecord};
 
 /// Seed container magic.
 pub const SEED_MAGIC: [u8; 4] = *b"SEED";
-/// Current seed format.
-pub const SEED_VERSION: u16 = 2;
+/// Current seed format: version 3 appends an optional JSON `SeedBiome` after
+/// the fixed `SEED2` records; version 2 legacy payloads decode unchanged.
+pub const SEED_VERSION: u16 = 3;
 /// Fixed header length in bytes.
 pub const SEED_HEADER_BYTES: usize = 124;
 /// Upper bounds keep a malformed or accidental scene from exhausting memory.
@@ -489,6 +490,311 @@ impl SeedFeature {
     }
 }
 
+/// Upper bounds keep a malformed or accidental biome record from exhausting
+/// memory.
+pub const MAX_BIOME_REGIONS: usize = 256;
+pub const MAX_BIOME_CONTACTS: usize = 1024;
+pub const MAX_BIOME_MOTORS: usize = 1024;
+
+/// One observed biome region: a spatial material/plane/contact invariant
+/// derived from the observed room motif and seed atoms/features. It is a
+/// compact record, not a room template.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BiomeRegion {
+    pub id: u16,
+    /// Material p-sets: wall, accent/trim, floor, ceiling.
+    pub materials: [u16; 4],
+    /// Dominant observed wall plane-family normal (unit length).
+    pub plane_family: [f32; 3],
+    /// Observed relative extents: width, depth, height.
+    pub extent: [f32; 3],
+    /// Contact neighbours in the same region set (`u16::MAX` = none).
+    pub contact: [u16; 4],
+    /// Wall material-form descriptor.
+    pub form: u32,
+    /// Observed aperture/opening share.
+    pub aperture: f32,
+    /// Feature/light distribution summary: [mean emission, total feature
+    /// weight].
+    pub light: [f32; 2],
+    pub weight: f32,
+    pub provenance: Origin,
+}
+
+impl BiomeRegion {
+    pub fn validate(&self, materials: usize) -> Result<(), String> {
+        for (name, index) in self.materials.iter().enumerate() {
+            if *index as usize >= materials {
+                return Err(format!(
+                    "biome region material {name}={index} is outside 0..{materials}"
+                ));
+            }
+        }
+        if self.plane_family.iter().any(|v| !v.is_finite())
+            || self.extent.iter().any(|v| !v.is_finite() || *v <= 0.0)
+            || self.light.iter().any(|v| !v.is_finite() || *v < 0.0)
+            || !self.aperture.is_finite()
+            || !(0.0..=1.0).contains(&self.aperture)
+            || !self.weight.is_finite()
+            || self.weight < 0.0
+        {
+            return Err("biome region fields are invalid".into());
+        }
+        let n = self.plane_family;
+        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        if len <= 1.0e-6 || (len - 1.0).abs() > 1.0e-2 {
+            return Err("biome region plane_family is not a unit normal".into());
+        }
+        Ok(())
+    }
+}
+
+/// One contact-matrix edge between observed biome regions.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BiomeContact {
+    pub a: u16,
+    pub b: u16,
+    pub aperture: f32,
+    pub transmission: f32,
+    pub weight: f32,
+    pub provenance: Origin,
+}
+
+impl BiomeContact {
+    pub fn validate(&self, regions: usize) -> Result<(), String> {
+        if self.a as usize >= regions || self.b as usize >= regions || self.a == self.b {
+            return Err("biome contact endpoints are outside distinct regions".into());
+        }
+        if !self.aperture.is_finite()
+            || !self.transmission.is_finite()
+            || !(0.0..=1.0).contains(&self.aperture)
+            || !(0.0..=1.0).contains(&self.transmission)
+            || !self.weight.is_finite()
+            || self.weight < 0.0
+        {
+            return Err("biome contact aperture/transmission/weight is invalid".into());
+        }
+        Ok(())
+    }
+}
+
+/// One recurrent projective motor attached to a biome region.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BiomeMotor {
+    pub region: u16,
+    pub rotor: [f32; 4],
+    pub translation: [f32; 3],
+    pub weight: f32,
+    pub scale: u8,
+    pub provenance: Origin,
+}
+
+impl BiomeMotor {
+    pub fn validate(&self, regions: usize, levels: u8) -> Result<(), String> {
+        if self.region as usize >= regions || self.scale >= levels {
+            return Err("biome motor region/scale is out of bounds".into());
+        }
+        if self.translation.iter().any(|v| !v.is_finite())
+            || self.rotor.iter().any(|v| !v.is_finite())
+            || !self.weight.is_finite()
+            || self.weight < 0.0
+        {
+            return Err("biome motor fields are invalid".into());
+        }
+        let len = (self.rotor[0] * self.rotor[0]
+            + self.rotor[1] * self.rotor[1]
+            + self.rotor[2] * self.rotor[2]
+            + self.rotor[3] * self.rotor[3])
+            .sqrt();
+        if (len - 1.0).abs() > 1.0e-3 {
+            return Err("biome motor rotor is not unit".into());
+        }
+        Ok(())
+    }
+}
+
+/// Ordered whole-video biome invariants with source and observer digests.
+/// One undivided record: regions (material/aperture/plane-family p-sets),
+/// contact matrix edges, recurrent motors, and the two provenance digests.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SeedBiome {
+    pub source_digest: [u8; 32],
+    pub observer_digest: [u8; 32],
+    pub regions: Vec<BiomeRegion>,
+    pub contacts: Vec<BiomeContact>,
+    pub motors: Vec<BiomeMotor>,
+}
+
+impl SeedBiome {
+    pub fn validate(&self, materials: usize, levels: u8) -> Result<(), String> {
+        if self.regions.len() > MAX_BIOME_REGIONS
+            || self.contacts.len() > MAX_BIOME_CONTACTS
+            || self.motors.len() > MAX_BIOME_MOTORS
+        {
+            return Err("seed biome exceeds one of its record bounds".into());
+        }
+        for (index, region) in self.regions.iter().enumerate() {
+            if region.id as usize != index {
+                return Err("seed biome region ids must be sequential".into());
+            }
+            region.validate(materials)?;
+            for neighbor in region.contact {
+                if neighbor != u16::MAX && neighbor as usize >= self.regions.len() {
+                    return Err("seed biome region contact is outside regions".into());
+                }
+            }
+        }
+        for contact in &self.contacts {
+            contact.validate(self.regions.len())?;
+        }
+        for motor in &self.motors {
+            motor.validate(self.regions.len(), levels)?;
+        }
+        Ok(())
+    }
+
+    /// Extract the biome record from an observed enfolded seed. The observer
+    /// digest is supplied by the whole-video observation pass; no view-local
+    /// or game-specific branch enters the record.
+    pub fn from_implicate(
+        seed: &ImplicateSeed,
+        observer_digest: [u8; 32],
+    ) -> Result<Self, String> {
+        let mut regions = Vec::with_capacity(seed.rooms.len());
+        for (index, room) in seed.rooms.iter().enumerate() {
+            let mut normal_sum = [0.0f64; 3];
+            for atom in &seed.atoms {
+                if atom.material != room.wall || atom.provenance != Origin::Observed {
+                    continue;
+                }
+                let n = atom.plane.normal;
+                let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+                if len <= 1.0e-6 || !len.is_finite() || n[1].abs() > 0.75 {
+                    continue;
+                }
+                for axis in 0..3 {
+                    normal_sum[axis] += (n[axis] / len) as f64;
+                }
+            }
+            let normal_len = (normal_sum[0] * normal_sum[0]
+                + normal_sum[1] * normal_sum[1]
+                + normal_sum[2] * normal_sum[2])
+                .sqrt();
+            let plane_family = if normal_len > 1.0e-5 {
+                [
+                    (normal_sum[0] / normal_len) as f32,
+                    (normal_sum[1] / normal_len) as f32,
+                    (normal_sum[2] / normal_len) as f32,
+                ]
+            } else {
+                [0.0, 0.0, 1.0]
+            };
+            let mut total_feature_weight = 0.0f32;
+            let mut weighted_emission = 0.0f32;
+            for feature in &seed.features {
+                if feature.room as usize != index {
+                    continue;
+                }
+                total_feature_weight += feature.weight;
+                weighted_emission += feature.emission * feature.weight;
+            }
+            let mean_emission = if total_feature_weight > 1.0e-6 {
+                weighted_emission / total_feature_weight
+            } else {
+                0.0
+            };
+            let contacts = room.neighbors;
+            regions.push(BiomeRegion {
+                id: index as u16,
+                materials: [room.wall, room.accent, room.floor, room.ceiling],
+                plane_family,
+                extent: [room.width_scale, room.depth_scale, room.height_scale],
+                contact: contacts,
+                form: seed
+                    .materials
+                    .get(room.wall as usize)
+                    .map(|m| m.form)
+                    .unwrap_or(0),
+                aperture: room.opening_share.clamp(0.0, 1.0),
+                light: [mean_emission, total_feature_weight],
+                weight: room.weight,
+                provenance: Origin::Observed,
+            });
+        }
+        let mut contacts = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        for (index, region) in regions.iter().enumerate() {
+            for neighbor in region.contact {
+                if neighbor == u16::MAX || neighbor as usize >= regions.len() {
+                    continue;
+                }
+                if neighbor as usize == index {
+                    continue;
+                }
+                let pair = if index < neighbor as usize {
+                    (index as u16, neighbor)
+                } else {
+                    (neighbor, index as u16)
+                };
+                if !seen.insert(pair) {
+                    continue;
+                }
+                let other = &regions[pair.1 as usize];
+                let aperture = 0.5 * (region.aperture + other.aperture);
+                contacts.push(BiomeContact {
+                    a: pair.0,
+                    b: pair.1,
+                    aperture,
+                    transmission: (1.0 - aperture).clamp(0.0, 1.0),
+                    weight: region.weight.min(other.weight),
+                    provenance: Origin::Observed,
+                });
+            }
+        }
+        let motors = if regions.is_empty() {
+            Vec::new()
+        } else {
+            seed.motors
+                .iter()
+                .map(|motor| BiomeMotor {
+                    region: 0,
+                    rotor: motor.rotor,
+                    translation: motor.translation,
+                    weight: motor.weight,
+                    scale: motor.scale,
+                    provenance: Origin::Observed,
+                })
+                .collect()
+        };
+        let biome = Self {
+            source_digest: seed.source_digest,
+            observer_digest,
+            regions,
+            contacts,
+            motors,
+        };
+        biome.validate(seed.materials.len(), seed.levels)?;
+        Ok(biome)
+    }
+
+    pub fn summary(&self) -> String {
+        let hex = |digest: &[u8; 32]| -> String {
+            digest[..4]
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        };
+        format!(
+            "biome regions={} contacts={} motors={} source={} observer={}",
+            self.regions.len(),
+            self.contacts.len(),
+            self.motors.len(),
+            hex(&self.source_digest),
+            hex(&self.observer_digest)
+        )
+    }
+}
+
 /// The enfolded invariants of one observed world.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ImplicateSeed {
@@ -509,6 +815,9 @@ pub struct ImplicateSeed {
     pub rooms: Vec<SeedRoom>,
     #[serde(default)]
     pub features: Vec<SeedFeature>,
+    /// Compact whole-video biome invariants (SEED version 3).
+    #[serde(default)]
+    pub biome: Option<SeedBiome>,
 }
 
 impl ImplicateSeed {
@@ -537,6 +846,7 @@ impl ImplicateSeed {
             appearance: Vec::new(),
             rooms: Vec::new(),
             features: Vec::new(),
+            biome: None,
         })
     }
 
@@ -717,6 +1027,9 @@ impl ImplicateSeed {
         for feature in &self.features {
             feature.validate(self.rooms.len(), self.materials.len())?;
         }
+        if let Some(biome) = &self.biome {
+            biome.validate(self.materials.len(), self.levels)?;
+        }
         Ok(())
     }
 
@@ -738,6 +1051,12 @@ impl ImplicateSeed {
         let appearance_bytes: &[u8] = bytemuck::cast_slice(&appearance_records);
         let room_bytes: &[u8] = bytemuck::cast_slice(&room_records);
         let feature_bytes: &[u8] = bytemuck::cast_slice(&feature_records);
+        let biome_bytes = self
+            .biome
+            .as_ref()
+            .map(|biome| serde_json::to_vec(biome).map_err(|e| format!("seed biome: {e}")))
+            .transpose()?
+            .unwrap_or_default();
         let mut out = Vec::with_capacity(
             SEED_HEADER_BYTES
                 + atom_bytes.len()
@@ -745,7 +1064,8 @@ impl ImplicateSeed {
                 + material_bytes.len()
                 + appearance_bytes.len()
                 + room_bytes.len()
-                + feature_bytes.len(),
+                + feature_bytes.len()
+                + biome_bytes.len(),
         );
         let mut header = SeedHeader {
             magic: SEED_MAGIC,
@@ -772,6 +1092,7 @@ impl ImplicateSeed {
         out.extend_from_slice(appearance_bytes);
         out.extend_from_slice(room_bytes);
         out.extend_from_slice(feature_bytes);
+        out.extend_from_slice(&biome_bytes);
         let digest = payload_digest(&out[SEED_HEADER_BYTES..]);
         header.payload_digest = digest;
         out[..SEED_HEADER_BYTES].copy_from_slice(bytemuck::bytes_of(&header));
@@ -787,9 +1108,9 @@ impl ImplicateSeed {
         if header.magic != SEED_MAGIC {
             return Err("seed magic is not SEED".into());
         }
-        if header.version != SEED_VERSION {
+        if header.version != SEED_VERSION && header.version != 2 {
             return Err(format!(
-                "seed version {} is not {SEED_VERSION}",
+                "seed version {} is not {SEED_VERSION} or legacy 2",
                 header.version
             ));
         }
@@ -821,9 +1142,15 @@ impl ImplicateSeed {
             + appearance * std::mem::size_of::<AppearanceRecord>()
             + rooms * std::mem::size_of::<RoomRecord>()
             + features * std::mem::size_of::<FeatureRecord>();
-        if bytes.len() != expected {
+        if bytes.len() < expected {
             return Err(format!(
-                "seed payload is {} bytes, expected {expected}",
+                "seed payload is {} bytes, shorter than {expected}",
+                bytes.len()
+            ));
+        }
+        if header.version == 2 && bytes.len() != expected {
+            return Err(format!(
+                "legacy seed payload is {} bytes, expected {expected}",
                 bytes.len()
             ));
         }
@@ -846,6 +1173,15 @@ impl ImplicateSeed {
         offset += rooms * std::mem::size_of::<RoomRecord>();
         let feature_slice =
             &bytes[offset..offset + features * std::mem::size_of::<FeatureRecord>()];
+        offset += features * std::mem::size_of::<FeatureRecord>();
+        let biome = if header.version == SEED_VERSION && offset < bytes.len() {
+            Some(
+                serde_json::from_slice::<SeedBiome>(&bytes[offset..])
+                    .map_err(|e| format!("seed biome decode: {e}"))?,
+            )
+        } else {
+            None
+        };
         let bounds = SeedBounds::new(header.bounds_min, header.bounds_max)?;
         let mut seed = Self::new(
             header.support_cell,
@@ -877,6 +1213,7 @@ impl ImplicateSeed {
             .iter()
             .map(feature_from)
             .collect();
+        seed.biome = biome;
         seed.validate()?;
         Ok(seed)
     }
@@ -1385,6 +1722,39 @@ mod tests {
         let decoded: ImplicateSeed = serde_json::from_str(&json).unwrap();
         assert_eq!(seed, decoded);
     }
+    #[test]
+    fn biome_round_trips_in_seed_v3_and_legacy_v2_decodes() {
+        let mut seed = sample_seed();
+        let biome = SeedBiome::from_implicate(&seed, [7u8; 32]).unwrap();
+        assert_eq!(biome.regions.len(), 1);
+        assert_eq!(biome.regions[0].id, 0);
+        assert_eq!(biome.motors.len(), 1);
+        assert_eq!(biome.regions[0].materials, [0, 1, 1, 0]);
+        assert_eq!(biome.regions[0].light, [0.0, 0.5]);
+        seed.biome = Some(biome.clone());
+        let bytes = seed.encode().unwrap();
+        let decoded = ImplicateSeed::decode(&bytes).unwrap();
+        assert_eq!(decoded.biome, Some(biome));
+        assert_eq!(decoded, seed);
+
+        let mut bad = seed.clone();
+        bad.biome.as_mut().unwrap().regions[0].materials[0] = 999;
+        assert!(bad.validate().is_err());
+        assert!(bad.encode().is_err());
+
+        // Legacy SEED2 (no biome) decodes unchanged.
+        let legacy = sample_seed();
+        let mut v2 = legacy.encode().unwrap();
+        v2[4..6].copy_from_slice(&2u16.to_le_bytes());
+        let decoded_legacy = ImplicateSeed::decode(&v2).unwrap();
+        assert_eq!(decoded_legacy, legacy);
+        assert!(decoded_legacy.biome.is_none());
+        // Version 2 with trailing biome bytes is rejected.
+        let mut bad_v2 = bytes.clone();
+        bad_v2[4..6].copy_from_slice(&2u16.to_le_bytes());
+        assert!(ImplicateSeed::decode(&bad_v2).is_err());
+    }
+
     #[test]
     fn feature_provenance_round_trips_and_legacy_pad_is_inferred() {
         for (origin, producer) in [

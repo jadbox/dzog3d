@@ -19,8 +19,11 @@
 //! enfolder uses for seed materials; observed radiance never becomes albedo
 //! directly.
 
+use sha2::{Digest, Sha256};
+
 use crate::implicate::{
-    SeedFeature, SeedMaterial, SeedRoom, feature_provenance_code, feature_provenance_from,
+    ImplicateSeed, SeedBiome, SeedFeature, SeedMaterial, SeedRoom,
+    feature_provenance_code, feature_provenance_from,
 };
 use crate::provenance::ProvenanceRecord;
 
@@ -775,6 +778,18 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
     Ok(set)
 }
 
+/// Extract the compact `SeedBiome` record from the observed whole-video room
+/// set and the enfolded seed records. The observer digest binds the exact
+/// encoded observed-room section; the source digest comes from the seed.
+pub fn extract_seed_biome(
+    seed: &ImplicateSeed,
+    rooms: &ObservedRoomSet,
+) -> Result<SeedBiome, String> {
+    let encoded = rooms.encode()?;
+    let observer_digest: [u8; 32] = Sha256::digest(&encoded).into();
+    SeedBiome::from_implicate(seed, observer_digest)
+}
+
 impl ObservedRoomSet {
     pub fn validate(&self) -> Result<(), String> {
         if self.rooms.len() > MAX_OBSERVED_ROOMS {
@@ -1040,6 +1055,46 @@ mod tests {
             set.materials[set.rooms[0].wall as usize].form,
             crate::material::MaterialForm::WOOD
         );
+    }
+
+    #[test]
+    fn biome_extracts_from_observed_rooms_and_source_swap_changes_it() {
+        let make = |wall: [u8; 3]| {
+            let mut frames = Vec::new();
+            for _ in 0..4 {
+                frames.push(synthetic_room(wall, [112, 112, 112], [55, 55, 55]));
+            }
+            let set = observe_room_set(&frames).unwrap();
+            let mut seed = ImplicateSeed::new(
+                0.25,
+                crate::implicate::SeedBounds::new([-2.0; 3], [4.0; 3]).unwrap(),
+                1,
+                [9u8; 32],
+            )
+            .unwrap();
+            for material in &set.materials {
+                seed.push_material(*material).unwrap();
+            }
+            for room in &set.rooms {
+                seed.rooms.push(*room);
+            }
+            for feature in &set.features {
+                seed.features.push(*feature);
+            }
+            (set, seed)
+        };
+        let (set_a, seed_a) = make([20, 30, 170]);
+        let biome_a = extract_seed_biome(&seed_a, &set_a).unwrap();
+        assert_eq!(biome_a.regions.len(), 1);
+        assert_eq!(biome_a.regions[0].materials, [0, 1, 2, 3]);
+        assert_eq!(
+            biome_a.observer_digest,
+            <[u8; 32]>::from(Sha256::digest(set_a.encode().unwrap()))
+        );
+        let (set_b, seed_b) = make([170, 90, 30]);
+        let biome_b = extract_seed_biome(&seed_b, &set_b).unwrap();
+        assert_ne!(biome_a.observer_digest, biome_b.observer_digest);
+        assert_ne!(biome_a.summary(), biome_b.summary());
     }
 
     #[test]

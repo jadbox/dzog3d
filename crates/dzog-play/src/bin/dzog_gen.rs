@@ -642,11 +642,11 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
         if seed.materials.len() + set.materials.len() > rheo_dzog::MAX_SEED_MATERIALS {
             return Err("observed rooms exceed the seed material bound".into());
         }
-        for material in set.materials {
+        for material in set.materials.iter().cloned() {
             seed.push_material(material)?;
         }
         let room_base = seed.rooms.len() as u16;
-        for mut room in set.rooms {
+        for mut room in set.rooms.iter().cloned() {
             room.wall += base;
             room.accent += base;
             room.floor += base;
@@ -656,7 +656,7 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
             }
             seed.rooms.push(room);
         }
-        for mut feature in set.features {
+        for mut feature in set.features.iter().cloned() {
             feature.material += base;
             feature.room += room_base;
             if seed.features.len() >= rheo_dzog::MAX_SEED_FEATURES {
@@ -664,6 +664,9 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
             }
             seed.features.push(feature);
         }
+        let biome = rheo_dzog::observed_level::extract_seed_biome(&seed, &set)?;
+        eprintln!("dzog-gen unfold: {}", biome.summary());
+        seed.biome = Some(biome);
     }
     eprintln!(
         "dzog-gen unfold: enfolded {} atoms, {} motors, {} materials, {} bands, {} observed rooms ({:.1}s)",

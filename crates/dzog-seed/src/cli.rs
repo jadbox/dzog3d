@@ -1190,6 +1190,9 @@ fn inspect(path: &str, rest: &[String]) -> Result<(), String> {
         return Ok(());
     }
     print_stats(&seed);
+    if let Some(biome) = &seed.biome {
+        println!("{}", biome.summary());
+    }
     println!(
         "support cell {:.4} m, levels {}",
         seed.support_cell, seed.levels

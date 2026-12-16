@@ -44,6 +44,23 @@ Grouped active phase; work in this order before fine-grain Q2 RTX tuning.
 3. [ ] **C3 + C5 — SeedBiome / HolomovementSeed + biome unfold.** Compact
    biome record/codec (BiomeRegion/Contact/Motor) and biome-driven
    continuation; no palette/grammar fallback.
+   **Progress (2026-12-16):** `ImplicateSeed` now carries optional `SeedBiome`
+   (`BiomeRegion` material/plane-family/extent/contact/aperture/light/weight,
+   `BiomeContact` matrix edges, `BiomeMotor` recurrent projective motors,
+   source/observer digests) in SEED version 3 with legacy SEED2 decode
+   unchanged; `observed_level::extract_seed_biome` computes observer SHA-256
+   from the observed room section and `from_implicate` extracts invariants;
+   `dzog-gen --unfold-scene` populates it; `inferred_surface_closure` consumes
+   biome dominant room/aperture (legacy rooms fallback). Tests: biome v3
+   round-trip/validation/legacy-v2 reject-trailing and source-swap extraction
+   (3 new tests pass), biome-driven closure mutation changes quads; full
+   `rheo-dzog` + `dzog-seed` suites and lawful/conformance gates pass.
+   Measured unfolds: Q2 RTX `regions=1 contacts=0 motors=192 source=28066a97
+   observer=48f9a03a`; Wolf `regions=4 contacts=4 motors=192
+   source=2a76b755 observer=5a5ad3ad` (different source motifs, bundles wrote
+   64,076 / 3,176 regions). Remaining: replace observed_level 2D heuristics
+   with raw observer-record p-set extraction and add held-out dynamics/order
+   gate.
 4. [ ] **C4 — Observer-perfect gate.** Per-view residuals, mask/provenance,
    holdout prediction, biome parity and controls in one gate.
 5. [ ] **0.1 + 0.3 — Observed-contact authority + underdetermined closure.**

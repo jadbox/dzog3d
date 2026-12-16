@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::capture::{ProjectionSubspace, ProjectionSubspaceKind};
 use crate::holon::{MAX_HOLON_PLANES, HolonComplex, HolonPlane, HolonRegion, HolonSupport};
-use crate::implicate::{ImplicateSeed, SeedAtom, SeedBounds, SeedFeature, SeedMaterial, SeedMotor, SeedPlane};
+use crate::implicate::{ImplicateSeed, SeedAtom, SeedBounds, SeedFeature, SeedMaterial, SeedMotor, SeedPlane, SeedRoom};
 use crate::provenance::{Origin, ProducerRelation, ProvenanceRecord};
 
 /// One macro brick in world space.
@@ -5589,9 +5589,41 @@ fn inferred_surface_closure(
             provenance: ProvenanceRecord::inferred_closure(0),
         });
     };
-    // Observed theme materials / opening share where present.
-    let room = seed.rooms.first().copied();
-    let opening_share = if seed.rooms.is_empty() {
+    // Observed theme materials / opening share where present. SeedBiome is
+    // the whole-video authority when carried; legacy seeds fall back to the
+    // observed room records.
+    let biome_room = seed.biome.as_ref().and_then(|biome| {
+        biome
+            .regions
+            .iter()
+            .max_by(|a, b| a.weight.total_cmp(&b.weight))
+            .map(|region| SeedRoom {
+                wall: region.materials[0],
+                accent: region.materials[1],
+                floor: region.materials[2],
+                ceiling: region.materials[3],
+                weight: region.weight,
+                width_scale: region.extent[0],
+                depth_scale: region.extent[1],
+                height_scale: region.extent[2],
+                opening_share: region.aperture,
+                neighbors: region.contact,
+            })
+    });
+    let room = biome_room.or_else(|| seed.rooms.first().copied());
+    let opening_share = if let Some(biome) = seed.biome.as_ref().filter(|b| !b.regions.is_empty()) {
+        let total: f32 = biome.regions.iter().map(|r| r.weight.max(0.0)).sum();
+        if total > 0.0 {
+            biome
+                .regions
+                .iter()
+                .map(|r| r.aperture.clamp(0.02, 0.6) * r.weight)
+                .sum::<f32>()
+                / total
+        } else {
+            biome.regions[0].aperture.clamp(0.02, 0.6)
+        }
+    } else if seed.rooms.is_empty() {
         0.12
     } else {
         let total: f32 = seed.rooms.iter().map(|r| r.weight.max(0.0)).sum();
@@ -9281,5 +9313,49 @@ mod tests {
         }
         let parity = observed_projection_gate(&seed, &quads).unwrap();
         assert_eq!(parity.covered_atoms, 9);
+    }
+
+    #[test]
+    fn seed_biome_drives_inferred_closure_and_changes_with_biome_invariants() {
+        let mut seed = test_seed();
+        let wood = 0u16;
+        seed.rooms.push(SeedRoom {
+            wall: wood,
+            accent: wood,
+            floor: wood,
+            ceiling: wood,
+            weight: 1.0,
+            width_scale: 1.0,
+            depth_scale: 1.0,
+            height_scale: 1.0,
+            opening_share: 0.2,
+            neighbors: [u16::MAX; 4],
+        });
+        seed.features.push(SeedFeature {
+            room: 0,
+            support: 1,
+            material: wood,
+            anchor: [0.0, 0.5],
+            half_extent: [0.1, 0.15],
+            emission: 0.0,
+            weight: 0.5,
+            provenance: ProvenanceRecord::inferred_closure(0),
+        });
+        let biome = crate::implicate::SeedBiome::from_implicate(&seed, [4u8; 32]).unwrap();
+        seed.biome = Some(biome);
+        let origin = [-1.0, -1.0, -1.0];
+        let high = [8.0, 4.0, 8.0];
+        let options = UnfoldOptions {
+            observed_projection: false,
+            ..UnfoldOptions::default()
+        };
+        let frame = derive_seed_frame(&seed, options, origin, high);
+        let base = inferred_surface_closure(&seed, options, &frame);
+        let mut changed = seed.clone();
+        changed.biome.as_mut().unwrap().regions[0].aperture = 0.58;
+        changed.biome.as_mut().unwrap().regions[0].extent = [1.3, 0.8, 1.15];
+        let changed_quads = inferred_surface_closure(&changed, options, &frame);
+        assert!(!base.is_empty());
+        assert_ne!(base, changed_quads);
     }
 }
