@@ -752,9 +752,38 @@ measured gate, not prose.
   Rheo clips clean. Tests: `rheo-dzog` **439**, `dzog-seed` 48, `dzog-play` 111,
   `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33, holon 9/9,
   single-world 9/9, moment agreement PASS, capture corpus PASS, D1 gate PASS.
-  Remaining P1: real Q2 held-out residual floor (inlier RMS ~1.19 px vs 1.0
-  prior), Wolf near-static refusal, and rolling-shutter calibration/readout
-  estimation.
+  **P1 reprojection-gated tracks + finished-track retention slice
+  (2026-12-16):** pixel tracker now retains completed/finished tracks with
+  >=2 observations instead of discarding them on missed-frame expiry, adds a
+  triangulation reprojection-RMS quality gate
+  (`PixelTrackOptions.max_reprojection_rms_px`, default **0.9 px**,
+  `--pixel-max-reproj`, summary `reprojection_rejected_tracks`, 0 disables),
+  and uses default search radius **5 px** (was 8; known-pose landmark
+  prediction makes the tighter search cleaner). New test
+  `pixel_tracks_keep_finished_tracks_and_apply_reprojection_gate` verifies
+  finished tracks survive a masked final view, filtered tracks satisfy the
+  0.9 px reprojection RMS gate, and negative gates error. Held-out PnP now
+  treats unprojectable correspondences as bounded robust outliers instead of
+  aborting the whole view; updated
+  `robust_view_localization_rejects_gross_outliers` includes a behind-camera
+  correspondence (12 true inliers retained, 9 gross/unprojectable outliers
+  rejected, <0.1 px inlier RMS). Real Q2 default command
+  (`--pixel-tracks --prune-view-support 20 --holdout-mod 4 --holdout-phase 3`):
+  871 tracks, 2158 obs, 2193 reprojection-rejected tracks, 34/36 views kept;
+  training supported (RMS **0.370 px**, outlier **0.0**, pose rank 197/197,
+  depth-observable 850/850, refused None). Held-out supported across all four
+  mod-4 phases: phase 0 9/9 localized (fraction 0.848, inlier RMS 0.776 px);
+  phase 1 9/9 (0.847, 0.882 px); phase 2 8/8 (0.916, 0.751 px); phase 3 6/8
+  (2 skipped, fraction 0.8125, outlier 0.1875, inlier RMS **0.729 px**,
+  median 0.584 px, leak 0, refused **None**). Wolf near-static refusal remains
+  (train depth observability 126/157, rank 59/59). Fresh
+  `out/1294_wolf3d_p1_reproj_gated_tracks.mp4` and
+  `out/1295_q2_p1_reproj_gated_tracks.mp4` byte-identical to 1292/1293; Rheo
+  clips clean. Tests: `rheo-dzog` **439**, `dzog-seed` **49**, `dzog-play` 111,
+  `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33, holon 9/9,
+  single-world 9/9, moment agreement PASS, capture corpus PASS, D1 gate PASS.
+  Remaining P1: Wolf near-static refusal and rolling-shutter
+  calibration/readout estimation.
   **Q2/Wolf3D default-path validation + seed lighting priority (2026-12-16):**
   production now applies seed-derived `LightingClosure` even when a bundle
   `.fit.json` exists; stale fit lighting values are opt-in only via
@@ -2782,6 +2811,14 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   SSAA4, 96 frames); byte-identical to 1290/1291.
 - Rheo clip: Wolf clean (no defects); Q2 no defects/geometry breaks, coherent
   architecture/lamps visible, flat lighting and low-res textures noted.
+
+### Fresh Rheo after P1 reprojection-gated tracks (2026-12-16)
+
+- Recorded `out/1294_wolf3d_p1_reproj_gated_tracks.mp4` and
+  `out/1295_q2_p1_reproj_gated_tracks.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames); byte-identical to 1292/1293.
+- Rheo clip: Wolf clean (no defects); Q2 clean render, no defects, coherent
+  architecture and lamps visible, flat low-res textures noted.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

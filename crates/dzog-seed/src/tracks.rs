@@ -20,7 +20,7 @@ use crate::evidence::{parse_dnsv, parse_obsv};
 /// Named prior: patch half-size for normalized cross-correlation matching.
 pub const PIXEL_TRACK_PATCH_RADIUS: i32 = 2;
 /// Named prior: local pixel search half-radius around the landmark prediction.
-pub const PIXEL_TRACK_SEARCH_RADIUS: i32 = 8;
+pub const PIXEL_TRACK_SEARCH_RADIUS: i32 = 5;
 /// Named prior: minimum normalized cross-correlation for a matched patch.
 pub const PIXEL_TRACK_MIN_NCC: f32 = 0.5;
 /// Named priors for feature selection and track bookkeeping.
@@ -52,6 +52,9 @@ pub const PIXEL_TRACK_MAX_DEPTH: f32 = 40.0;
 pub const PIXEL_TRACK_MIN_VARIANCE: f32 = 1.0e-3;
 /// Named prior: 3x3 triangulation matrix pivot tolerance.
 pub const PIXEL_TRACK_TRIANGULATION_EPS: f64 = 1.0e-9;
+/// Named prior: triangulation reprojection RMS (pixels) quality gate
+/// (0 disables; 0.9 is the measured clean-track gate on real Q2).
+pub const PIXEL_TRACK_MAX_REPROJECTION_RMS_PX: f32 = 0.9;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PixelTrackOptions {
@@ -68,6 +71,7 @@ pub struct PixelTrackOptions {
     pub ambiguity_margin: f32,
     pub distance_penalty: f32,
     pub backward_tol_px: f32,
+    pub max_reprojection_rms_px: f32,
 }
 
 impl Default for PixelTrackOptions {
@@ -86,6 +90,7 @@ impl Default for PixelTrackOptions {
             ambiguity_margin: PIXEL_TRACK_AMBIGUITY_MARGIN,
             distance_penalty: PIXEL_TRACK_DISTANCE_PENALTY,
             backward_tol_px: PIXEL_TRACK_BACKWARD_TOL_PX,
+            max_reprojection_rms_px: PIXEL_TRACK_MAX_REPROJECTION_RMS_PX,
         }
     }
 }
@@ -102,6 +107,8 @@ pub struct PixelTrackSummary {
     pub min_ncc: f32,
     pub triangulated_tracks: usize,
     pub rejected_matches: usize,
+    #[serde(default)]
+    pub reprojection_rejected_tracks: usize,
     pub observations_per_view: Vec<usize>,
     pub provenance: Origin,
 }
@@ -463,6 +470,29 @@ fn lift_point(
     ])
 }
 
+fn track_reprojection_rms(
+    observations: &[CaptureObservation],
+    landmark: [f32; 3],
+    views: &[CaptureView],
+) -> f32 {
+    if observations.is_empty() {
+        return f32::INFINITY;
+    }
+    let mut sum_sq = 0.0f64;
+    for obs in observations {
+        let Some(view) = views.get(obs.view) else {
+            return f32::INFINITY;
+        };
+        let Some(pred) = view.project_perspective(landmark) else {
+            return f32::INFINITY;
+        };
+        let dx = (pred[0] - obs.uv[0]) as f64;
+        let dy = (pred[1] - obs.uv[1]) as f64;
+        sum_sq += dx * dx + dy * dy;
+    }
+    (sum_sq / observations.len() as f64).sqrt() as f32
+}
+
 /// Track observed pixel features across views and return multi-view landmarks.
 pub fn track_pixel_features(
     views: &[ObservedView],
@@ -478,10 +508,15 @@ pub fn track_pixel_features(
     if options.grid_stride == 0 || options.max_tracks == 0 || options.max_new_per_view == 0 {
         return Err("pixel tracks: stride/track caps must be non-zero".into());
     }
+    if !options.max_reprojection_rms_px.is_finite() || options.max_reprojection_rms_px < 0.0 {
+        return Err("pixel tracks: max_reprojection_rms_px must be finite and non-negative".into());
+    }
     let capture_views: Vec<CaptureView> = views.iter().map(capture_view).collect();
     let mut tracks: Vec<Track> = Vec::new();
+    let mut finished_tracks: Vec<Track> = Vec::new();
     let mut tracks_started = 0usize;
     let mut rejected_matches = 0usize;
+    let mut reprojection_rejected_tracks = 0usize;
     let mut ncc_sum = 0.0f64;
     let mut ncc_count = 0usize;
     let mut min_ncc_seen = f32::INFINITY;
@@ -671,7 +706,15 @@ pub fn track_pixel_features(
                     track.triangulated = true;
                 }
             }
-            tracks.retain(|track| track.missed <= options.max_missed_frames);
+            let mut active = Vec::with_capacity(tracks.len());
+            for track in tracks.drain(..) {
+                if track.missed <= options.max_missed_frames {
+                    active.push(track);
+                } else if track.observations.len() >= 2 {
+                    finished_tracks.push(track);
+                }
+            }
+            tracks = active;
         }
         if let Some(depth_view) = depth_view {
             let _ = depth_view;
@@ -723,9 +766,20 @@ pub fn track_pixel_features(
     let mut max_views = 0usize;
     let mut observations = 0usize;
     let mut observations_per_view = vec![0usize; views.len()];
-    for track in tracks {
+    for track in finished_tracks.into_iter().chain(tracks.into_iter()) {
         if track.observations.len() < 2 {
             continue;
+        }
+        if options.max_reprojection_rms_px > 0.0 {
+            let reproj_rms = track_reprojection_rms(
+                &track.observations,
+                track.landmark,
+                &capture_views,
+            );
+            if reproj_rms > options.max_reprojection_rms_px {
+                reprojection_rejected_tracks += 1;
+                continue;
+            }
         }
         if track.triangulated {
             triangulated_tracks += 1;
@@ -759,6 +813,7 @@ pub fn track_pixel_features(
         min_ncc: if ncc_count > 0 { min_ncc_seen } else { 0.0 },
         triangulated_tracks,
         rejected_matches,
+        reprojection_rejected_tracks,
         observations_per_view,
         provenance: Origin::Inferred,
     };
@@ -869,6 +924,52 @@ mod tests {
         }
         view.alpha.fill(255);
         (view, depth)
+    }
+
+    #[test]
+    fn pixel_tracks_keep_finished_tracks_and_apply_reprojection_gate() {
+        let (v0, d0) = render_plane_view("v0", [0.0, 0.0, 0.0], 64, 48);
+        let (v1, d1) = render_plane_view("v1", [0.4, 0.0, 0.0], 64, 48);
+        let (mut v2, d2) = render_plane_view("v2", [0.8, 0.0, 0.0], 64, 48);
+        v2.alpha.fill(0);
+        let mut depths = BTreeMap::new();
+        depths.insert(v0.name.clone(), d0);
+        depths.insert(v1.name.clone(), d1);
+        depths.insert(v2.name.clone(), d2);
+        let options = PixelTrackOptions {
+            grid_stride: 4,
+            min_spacing: 4,
+            search_radius: 6,
+            min_ncc: 0.7,
+            max_tracks: 128,
+            max_new_per_view: 32,
+            max_reprojection_rms_px: 0.9,
+            ..Default::default()
+        };
+        let (evidence, summary) =
+            track_pixel_features(&[v0.clone(), v1.clone(), v2.clone()], &depths, &options)
+                .unwrap();
+        assert!(summary.tracks_kept >= 5, "finished tracks kept {}", summary.tracks_kept);
+        assert_eq!(summary.observations_per_view[2], 0);
+        assert!(summary.max_views_per_track <= 2);
+        assert!(summary.reprojection_rejected_tracks <= summary.tracks_started);
+        for point in &evidence.points {
+            let rms = track_reprojection_rms(
+                &point.observations,
+                point.xyz,
+                &evidence.views,
+            );
+            assert!(rms <= 0.9, "filtered track reprojection rms {rms}");
+        }
+        assert!(track_pixel_features(
+            &[v0],
+            &depths,
+            &PixelTrackOptions {
+                max_reprojection_rms_px: -1.0,
+                ..options
+            }
+        )
+        .is_err());
     }
 
     #[test]

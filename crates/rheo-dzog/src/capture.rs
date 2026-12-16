@@ -3542,12 +3542,18 @@ fn fg_localize_view(
             0.5 * norm * norm
         }
     };
+    let unprojectable_px = 1.0e3f64;
     let cost = |view: &CaptureView| -> Option<(f64, Vec<f32>)> {
         let mut total = 0.0f64;
         let mut out = Vec::with_capacity(correspondences.len());
         for (xyz, uv) in correspondences {
-            let (r, _, _, _, _) =
-                fg_factor(view, *xyz, *uv, 1.0, focal_scale, radial_k1)?;
+            let Some((r, _, _, _, _)) =
+                fg_factor(view, *xyz, *uv, 1.0, focal_scale, radial_k1)
+            else {
+                total += objective(unprojectable_px);
+                out.push(unprojectable_px as f32);
+                continue;
+            };
             let norm = (r[0] * r[0] + r[1] * r[1]).sqrt();
             total += objective(norm);
             out.push(((r[0] * r[0] + r[1] * r[1]) * 0.5).sqrt() as f32);
@@ -3561,8 +3567,11 @@ fn fg_localize_view(
         let mut normal = [[0.0f64; 6]; 6];
         let mut rhs = [0.0f64; 6];
         for (xyz, uv) in correspondences {
-            let (r, jp, _, _, _) =
-                fg_factor(&current, *xyz, *uv, 1.0, focal_scale, radial_k1)?;
+            let Some((r, jp, _, _, _)) =
+                fg_factor(&current, *xyz, *uv, 1.0, focal_scale, radial_k1)
+            else {
+                continue;
+            };
             let norm = (r[0] * r[0] + r[1] * r[1]).sqrt();
             let weight = if robust_scale_px > 0.0 {
                 let q = norm / robust_scale_px;
@@ -3624,8 +3633,13 @@ fn fg_view_residuals(
 ) -> Option<Vec<f32>> {
     let mut out = Vec::with_capacity(correspondences.len());
     for (xyz, uv) in correspondences {
-        let (r, _, _, _, _) = fg_factor(view, *xyz, *uv, 1.0, focal_scale, radial_k1)?;
-        out.push(((r[0] * r[0] + r[1] * r[1]) * 0.5).sqrt() as f32);
+        if let Some((r, _, _, _, _)) =
+            fg_factor(view, *xyz, *uv, 1.0, focal_scale, radial_k1)
+        {
+            out.push(((r[0] * r[0] + r[1] * r[1]) * 0.5).sqrt() as f32);
+        } else {
+            out.push(1.0e3);
+        }
     }
     Some(out)
 }
@@ -6700,6 +6714,12 @@ mod tests {
             let (xyz, uv) = correspondences[index];
             correspondences.push((xyz, [uv[0] + 60.0, uv[1] - 45.0]));
         }
+        let behind = [
+            (evidence.views[1].center[0] - evidence.views[1].forward[0]) as f64,
+            (evidence.views[1].center[1] - evidence.views[1].forward[1]) as f64,
+            (evidence.views[1].center[2] - evidence.views[1].forward[2]) as f64,
+        ];
+        correspondences.push((behind, [320.0, 180.0]));
         let initial = fg_apply_pose(
             &evidence.views[1],
             &[0.05, -0.04, 0.03, 0.06, -0.05, 0.04],
@@ -6712,8 +6732,8 @@ mod tests {
         assert!(inliers.iter().all(|r| *r <= 2.0));
         assert_eq!(
             all_residuals.len() - inliers.len(),
-            8,
-            "gross outliers rejected"
+            9,
+            "gross and unprojectable outliers rejected"
         );
         let center_error = ((localized.center[0] - evidence.views[1].center[0]).powi(2)
             + (localized.center[1] - evidence.views[1].center[1]).powi(2)

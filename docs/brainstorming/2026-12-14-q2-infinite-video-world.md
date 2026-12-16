@@ -1483,6 +1483,13 @@ explicit.
   1.267 px, refused outlier .619). Radius-5 opt-in: outlier fraction .323 under
   prior, 4/4 localized, inlier RMS 1.187 px still refused only on RMS floor.
 
+### P1 reprojection-gated tracks + finished-track retention (2026-12-16)
+
+- Retain finished tracks, default search radius 5, triangulation reprojection
+  RMS gate 0.9 px. Q2 default holdout now supported across all four mod-4
+  phases: train RMS .370 px/outlier 0/pose 197/197; phase 3 6/8 localized,
+  inlier fraction .8125, inlier RMS .729 px, leak 0, refused None.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

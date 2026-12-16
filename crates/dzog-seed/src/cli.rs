@@ -586,6 +586,13 @@ fn factor_graph(bundle: &str, rest: &[String]) -> Result<(), String> {
                 tracks.max_missed_frames = parse(value, "--pixel-max-missed")?;
                 index += 2;
             }
+            "--pixel-max-reproj" => {
+                let value = rest
+                    .get(index + 1)
+                    .ok_or("--pixel-max-reproj needs a value")?;
+                tracks.max_reprojection_rms_px = parse(value, "--pixel-max-reproj")?;
+                index += 2;
+            }
             "--association-radius" => {
                 let value = rest
                     .get(index + 1)
@@ -708,7 +715,7 @@ fn factor_graph(bundle: &str, rest: &[String]) -> Result<(), String> {
         }
         if let Some(tracked) = &track_summary {
             println!(
-                "pixel tracks: {} started, {} linked ({} obs, max {} views, mean ncc {:.3}, min {:.3}, triangulated {}, rejected {}, per-view min {} max {})",
+                "pixel tracks: {} started, {} linked ({} obs, max {} views, mean ncc {:.3}, min {:.3}, triangulated {}, rejected {}, reprojection-rejected {}, per-view min {} max {})",
                 tracked.tracks_started,
                 tracked.linked_tracks,
                 tracked.observations,
@@ -717,6 +724,7 @@ fn factor_graph(bundle: &str, rest: &[String]) -> Result<(), String> {
                 tracked.min_ncc,
                 tracked.triangulated_tracks,
                 tracked.rejected_matches,
+                tracked.reprojection_rejected_tracks,
                 tracked.observations_per_view.iter().copied().min().unwrap_or(0),
                 tracked.observations_per_view.iter().copied().max().unwrap_or(0)
             );

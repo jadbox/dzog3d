@@ -2482,6 +2482,11 @@ across scales rather than smallest scale priority; real contact-sign agreement
 rises to ~0.92 (threshold 0.95), envelope coverage remains ~0.86-0.88, and 2D
 holdout still has no agreeing observed views.
 
+**Reprojection-gated tracked landmarks (2026-12-16).** Pixel tracks retain
+finished tracks and enter capture evidence only when their triangulation
+reprojection RMS is within the named subpixel quality prior; known-pose
+landmark prediction focuses matching within a 5 px search prior.
+
 **Robust held-out camera localization (2026-12-16).** Held-out localize-only
 PnP initializes with a redescending Cauchy IRLS fit to resist gross outlier
 correspondences, then alternates an inlier gate (following the configured
