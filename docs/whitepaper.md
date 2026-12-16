@@ -2373,6 +2373,12 @@ synthetic 2D/2.5D/3D, frame-shuffle, static-clip and refusal controls; reports
 land under `/mnt/storage/opencode/capture_model/`. Controls and 34 local
 bundles pass; the 100+ game-source corpus remains open.
 
+**MLESAC/T-Linkage world-flow model selection (2026-12-15).** World-flow
+hypotheses are minimal affine fits from deterministic valid-cell triplets,
+scored by a Gaussian+outlier mixture log-likelihood, deduplicated, clustered by
+complete-linkage Jaccard preference distance, and refit by least squares on
+each cluster's inliers, yielding up to three temporally linked models.
+
 **Temporal world-flow linking and occlusion ordering (2026-12-15).** The
 two-model world-flow hypothesis bank is linked across frames: observed affine
 models associate to nearest unmatched tracks within a coefficient prior, blend

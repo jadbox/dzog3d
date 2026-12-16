@@ -51,6 +51,13 @@ pub const TEXT_STROKE_PRIOR: f32 = 120.0;
 pub const FLOW_TRACK_LINK_PRIOR: f32 = 0.30;
 pub const FLOW_TRACK_BLEND_PRIOR: f32 = 0.35;
 pub const FLOW_TRACK_MAX_MISSED_PRIOR: u32 = 2;
+/// Named priors for MLESAC/T-Linkage world-flow model selection.
+pub const FLOW_MLESAC_SIGMA_CELLS: f32 = 1.0;
+pub const FLOW_MLESAC_INLIER_MIX: f32 = 0.75;
+pub const FLOW_TLINKAGE_TAU: f32 = 0.35;
+pub const FLOW_MODEL_MIN_INLIERS: usize = 4;
+pub const FLOW_MODEL_MAX: usize = 3;
+pub const FLOW_MODEL_CANDIDATES: usize = 64;
 
 /// Options for observer extraction.
 #[derive(Clone, Debug)]
@@ -1301,6 +1308,21 @@ fn fit_world_flow(flow: &FlowField, mask_grid: &[bool]) -> Option<AffineFlow> {
     fit_affine_cells(flow, mask_grid, None)
 }
 
+struct DeterministicRng(u64);
+impl DeterministicRng {
+    fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+    fn index(&mut self, bound: usize) -> usize {
+        (self.next() % bound.max(1) as u64) as usize
+    }
+}
+
 #[derive(Clone, Copy)]
 struct FlowTrack {
     model: AffineFlow,
@@ -1379,7 +1401,7 @@ fn link_world_flow_hypotheses(
         }
     }
     for (observation_index, model) in observed.iter().enumerate().take(2) {
-        if !matched_observed[observation_index] && tracks.len() < 2 {
+        if !matched_observed[observation_index] && tracks.len() < FLOW_MODEL_MAX {
             tracks.push(FlowTrack {
                 model: *model,
                 age: 1,
@@ -1388,61 +1410,223 @@ fn link_world_flow_hypotheses(
         }
     }
     tracks.retain(|track| track.missed <= FLOW_TRACK_MAX_MISSED_PRIOR);
-    tracks.truncate(2);
+    tracks.truncate(FLOW_MODEL_MAX);
     tracks.iter().map(|track| track.model).collect()
 }
 
-/// Multi-hypothesis (two-model) world-flow bank: fit one affine world model,
-/// split background valid cells by signed residual and refit each side. This
-/// is a lightweight MLESAC-style split that keeps both planar hypotheses when
-/// independent world planes produce different affine flows; duplicate models
-/// collapse to one.
+/// Multi-model world-flow hypothesis selection by deterministic MLESAC
+/// scoring followed by T-Linkage preference clustering. Minimal affine
+/// hypotheses are sampled from valid background cells, scored by a Gaussian+
+/// outlier mixture log-likelihood, clustered by Jaccard distance of their
+/// residual preference sets, and refit by least squares on each cluster's
+/// inliers. Deduplicated and capped at `FLOW_MODEL_MAX` models.
 fn fit_world_flow_hypotheses(flow: &FlowField, mask_grid: &[bool]) -> Vec<AffineFlow> {
-    let Some(initial) = fit_world_flow(flow, mask_grid) else {
+    let valid_cells: Vec<usize> = (0..flow.dx.len())
+        .filter(|cell| {
+            !mask_grid.get(*cell).copied().unwrap_or(true)
+                && flow.valid[*cell]
+                && flow.dx[*cell].is_finite()
+                && flow.dy[*cell].is_finite()
+        })
+        .collect();
+    if valid_cells.len() < 3 {
         return Vec::new();
-    };
-    let mut positive = Vec::new();
-    let mut negative = Vec::new();
-    for cell in 0..flow.dx.len() {
-        if mask_grid.get(cell).copied().unwrap_or(true) || !flow.valid[cell] {
-            continue;
+    }
+    let sigma = FLOW_MLESAC_SIGMA_CELLS.max(1.0e-4);
+    let outlier_density = 1.0 / ((2.0 * flow.radius.max(1.0) + 1.0).powi(2));
+    let pi = FLOW_MLESAC_INLIER_MIX.clamp(0.05, 0.99);
+    let norm = 1.0 / (sigma * (2.0 * std::f32::consts::PI).sqrt());
+    let score = |model: &AffineFlow| -> f32 {
+        let mut ll = 0.0f64;
+        for &cell in &valid_cells {
+            let nx = (cell % flow.width) as f32 / flow.width as f32;
+            let ny = (cell / flow.width) as f32 / flow.height as f32;
+            let px = model.a[0] + model.a[1] * nx + model.a[2] * ny;
+            let py = model.b[0] + model.b[1] * nx + model.b[2] * ny;
+            let rx = flow.dx[cell] - px;
+            let ry = flow.dy[cell] - py;
+            let r2 = rx * rx + ry * ry;
+            let gaussian = (-0.5 * r2 / (sigma * sigma)).exp() * norm;
+            let p = (pi * gaussian + (1.0 - pi) * outlier_density).max(1.0e-8);
+            ll += p.ln() as f64;
         }
+        ll as f32
+    };
+    let is_inlier = |model: &AffineFlow, cell: usize| -> bool {
         let nx = (cell % flow.width) as f32 / flow.width as f32;
         let ny = (cell / flow.width) as f32 / flow.height as f32;
-        let pred_x = initial.a[0] + initial.a[1] * nx + initial.a[2] * ny;
-        let pred_y = initial.b[0] + initial.b[1] * nx + initial.b[2] * ny;
-        let rx = flow.dx[cell] - pred_x;
-        let ry = flow.dy[cell] - pred_y;
-        let sign = if rx.abs() >= ry.abs() { rx } else { ry };
-        if sign >= 0.0 {
-            positive.push(cell);
+        let px = model.a[0] + model.a[1] * nx + model.a[2] * ny;
+        let py = model.b[0] + model.b[1] * nx + model.b[2] * ny;
+        let rx = flow.dx[cell] - px;
+        let ry = flow.dy[cell] - py;
+        (rx * rx + ry * ry).sqrt() <= 2.5 * sigma
+    };
+    let mut candidates: Vec<(f32, AffineFlow)> = Vec::new();
+    if let Some(model) = fit_world_flow(flow, mask_grid) {
+        candidates.push((score(&model), model));
+    }
+    let mut rng = DeterministicRng(
+        0x9e37_79b9_7f4a_7c15
+            ^ ((flow.width as u64) << 32)
+            ^ (valid_cells.len() as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9),
+    );
+    for _ in 0..160 {
+        let i = valid_cells[rng.index(valid_cells.len())];
+        let j = valid_cells[rng.index(valid_cells.len())];
+        let k = valid_cells[rng.index(valid_cells.len())];
+        if i == j || j == k || i == k {
+            continue;
+        }
+        let sample = [i, j, k];
+        if let Some(model) = fit_affine_cells(flow, mask_grid, Some(&sample)) {
+            let ll = score(&model);
+            if ll.is_finite() {
+                candidates.push((ll, model));
+            }
+        }
+    }
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+    candidates.sort_by(|a, b| b.0.total_cmp(&a.0));
+    // Keep distinct hypotheses only: near-identical candidates would create
+    // dense preference bridges during agglomerative clustering.
+    let mut distinct: Vec<(f32, AffineFlow)> = Vec::new();
+    for candidate in candidates {
+        if distinct
+            .iter()
+            .any(|(_, existing)| affine_flow_distance(existing, &candidate.1) < 0.05)
+        {
+            continue;
+        }
+        distinct.push(candidate);
+        if distinct.len() >= FLOW_MODEL_CANDIDATES {
+            break;
+        }
+    }
+    let candidates = distinct;
+    // Preference sets over valid cells (T-Linkage / J-Linkage incidence).
+    let preferences: Vec<Vec<u16>> = candidates
+        .iter()
+        .map(|(_, model)| {
+            valid_cells
+                .iter()
+                .enumerate()
+                .filter_map(|(index, cell)| is_inlier(model, *cell).then_some(index as u16))
+                .collect()
+        })
+        .collect();
+    let distance = |a: usize, b: usize| -> f32 {
+        let pa = &preferences[a];
+        let pb = &preferences[b];
+        let mut intersection = 0usize;
+        for value in pa {
+            if pb.contains(value) {
+                intersection += 1;
+            }
+        }
+        let union = pa.len() + pb.len() - intersection;
+        if union == 0 {
+            1.0
         } else {
-            negative.push(cell);
+            1.0 - intersection as f32 / union as f32
         }
+    };
+    // Agglomerative T-Linkage: merge nearest preference clusters until the
+    // Jaccard threshold is exceeded.
+    let mut clusters: Vec<Vec<usize>> = (0..candidates.len()).map(|i| vec![i]).collect();
+    loop {
+        let mut best: Option<(usize, usize, f32)> = None;
+        for i in 0..clusters.len() {
+            for j in (i + 1)..clusters.len() {
+                // Complete-linkage distance: all cross-cluster preference
+                // pairs must agree before merging, preventing a single mixed
+                // affine bridge from chaining two independent world planes.
+                let mut max_distance = 0.0f32;
+                for &a in &clusters[i] {
+                    for &b in &clusters[j] {
+                        max_distance = max_distance.max(distance(a, b));
+                    }
+                }
+                if best.is_none_or(|(_, _, best_distance)| max_distance < best_distance) {
+                    best = Some((i, j, max_distance));
+                }
+            }
+        }
+        let Some((i, j, d)) = best else {
+            break;
+        };
+        if d > FLOW_TLINKAGE_TAU {
+            break;
+        }
+        let moved = clusters.remove(j);
+        clusters[i].extend(moved);
     }
-    if positive.len() < 3 || negative.len() < 3 {
-        return vec![initial];
-    }
-    let mut models = vec![initial];
-    if let Some(model) = fit_affine_cells(flow, mask_grid, Some(&positive)) {
-        models.push(model);
-    }
-    if let Some(model) = fit_affine_cells(flow, mask_grid, Some(&negative)) {
-        models.push(model);
-    }
-    let mut unique: Vec<AffineFlow> = Vec::new();
-    for model in models {
-        let duplicate = unique.iter().any(|existing| {
-            (0..3).all(|i| {
-                (existing.a[i] - model.a[i]).abs() < 0.05
-                    && (existing.b[i] - model.b[i]).abs() < 0.05
-            })
-        });
+    let mut models: Vec<(usize, f32, AffineFlow)> = Vec::new();
+    for cluster in clusters {
+        // Representative candidate = best MLESAC likelihood in the cluster;
+        // refit on its inlier subset (weighted by the same cells).
+        let Some(&representative) = cluster.iter().max_by(|a, b| {
+            candidates[**a]
+                .0
+                .total_cmp(&candidates[**b].0)
+        }) else {
+            continue;
+        };
+        let candidate = candidates[representative].1;
+        let subset: Vec<usize> = valid_cells
+            .iter()
+            .copied()
+            .filter(|cell| is_inlier(&candidate, *cell))
+            .collect();
+        if subset.len() < FLOW_MODEL_MIN_INLIERS {
+            continue;
+        }
+        let Some(refit) = fit_affine_cells(flow, mask_grid, Some(&subset)) else {
+            continue;
+        };
+        let support = valid_cells
+            .iter()
+            .filter(|cell| is_inlier(&refit, **cell))
+            .count();
+        if support < FLOW_MODEL_MIN_INLIERS {
+            continue;
+        }
+        let ll = score(&refit);
+        let mut duplicate = false;
+        for (existing_support, existing_ll, existing) in models.iter_mut() {
+            if affine_flow_distance(existing, &refit) < 0.05 {
+                if support > *existing_support
+                    || (support == *existing_support && ll > *existing_ll)
+                {
+                    *existing_support = support;
+                    *existing_ll = ll;
+                    *existing = refit;
+                }
+                duplicate = true;
+                break;
+            }
+        }
         if !duplicate {
-            unique.push(model);
+            models.push((support, ll, refit));
         }
     }
-    unique.truncate(2);
+    models.sort_by(|a, b| {
+        b.0.cmp(&a.0).then_with(|| b.1.total_cmp(&a.1))
+    });
+    let mut unique: Vec<AffineFlow> = Vec::new();
+    for (_, _, model) in models {
+        if unique
+            .iter()
+            .any(|existing| affine_flow_distance(existing, &model) < 0.05)
+        {
+            continue;
+        }
+        unique.push(model);
+        if unique.len() >= FLOW_MODEL_MAX {
+            break;
+        }
+    }
     unique
 }
 
@@ -2072,13 +2256,13 @@ mod tests {
             b: [6.0, 2.0, -2.0],
         };
         let replaced = link_world_flow_hypotheses(&mut tracks, &[unrelated]);
-        assert!(replaced.len() <= 2);
+        assert!(replaced.len() <= FLOW_MODEL_MAX);
         assert!(
             replaced
                 .iter()
                 .any(|model| affine_flow_distance(model, &unrelated) < 1.0e-3)
         );
-        assert!(tracks.len() <= 2);
+        assert!(tracks.len() <= FLOW_MODEL_MAX);
     }
 
     #[test]

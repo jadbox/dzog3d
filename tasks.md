@@ -496,6 +496,22 @@ whole scene's biome/order, not a single-frame palette heuristic.
   111, `rheo-bundle` 10, lawful 32/32, holon 9/9, single-world 9/9, moment
   agreement PASS. Still open in C2b2: full MLESAC/T-Linkage multi-model
   selection, held-out calibration.
+  **C2b2 MLESAC + T-Linkage multi-model selection slice (2026-12-15):**
+  `fit_world_flow_hypotheses` now generates minimal affine hypotheses from
+  deterministic valid-cell triplets plus the global fit, scores them with a
+  Gaussian+outlier mixture MLESAC log-likelihood (named priors
+  `FLOW_MLESAC_SIGMA_CELLS=1.0`, `FLOW_MLESAC_INLIER_MIX=0.75`), deduplicates
+  candidates, clusters residual preference sets by complete-linkage Jaccard
+  T-Linkage (`FLOW_TLINKAGE_TAU=0.35`), refits each cluster's representative
+  on its inlier subset (`FLOW_MODEL_MIN_INLIERS=4`), and returns up to
+  `FLOW_MODEL_MAX=3` support-ranked models. Complete-linkage prevents a mixed
+  affine candidate from bridging independent world planes. Existing synthetic
+  two-plane test passes (both planes residual <0.15) and uniform flow
+  collapses to one; temporal tracker cap updated to 3. Tests: `rheo-dzog`
+  415, `rheo-dzog-render` 230, `dzog-seed` **40**, `dzog-play` 111,
+  `rheo-bundle` 10, lawful 33/33, holon 9/9, single-world 9/9, moment
+  agreement PASS, capture corpus gate PASS. Remaining C2b2: held-out
+  calibration/leak checks and depth-aware/homography hypothesis families.
   **Visible crown/lamp projection + brick edge AA slice (2026-12-15):**
   `observed_feature_projection_plan_in_frame` now gives emissive lamps a
   seed-tinted warm-white core and a distinct fixture depth/room-slot offset
@@ -1468,6 +1484,13 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 
 - Recorded `out/1213_wolf3d_b2_material_descriptors.mp4` (4.0 s, 1280x720,
   24 fps, SSAA4, 96 frames); byte-identical default clip (`md5 789290b2...`).
+- Rheo clip: **clean** — no popping, flicker, tearing, aliasing/crawl, holes,
+  occlusion errors or camera artifacts.
+
+### Fresh Rheo after C2b2 MLESAC/T-Linkage selection (2026-12-15)
+
+- Recorded `out/1214_wolf3d_c2b2_mlesac_tlinkage.mp4` (4.0 s, 1280x720,
+  24 fps, SSAA4, 96 frames); byte-identical default clip.
 - Rheo clip: **clean** — no popping, flicker, tearing, aliasing/crawl, holes,
   occlusion errors or camera artifacts.
 

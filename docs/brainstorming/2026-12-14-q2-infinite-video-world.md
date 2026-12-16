@@ -1127,6 +1127,13 @@ explicit.
   gain 1.16 named and registered. Preview pixels unchanged; fresh Rheo 1213
   clip clean.
 
+### C2b2 MLESAC + T-Linkage multi-model flow selection (2026-12-15)
+
+- World-flow bank uses deterministic triplet affine hypotheses, MLESAC
+  Gaussian/outlier mixture scoring, complete-linkage Jaccard T-Linkage
+  clustering, inlier refits and up to 3 temporal tracks. Two-plane synthetic
+  control passes; fresh Rheo 1214 clip clean.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`
