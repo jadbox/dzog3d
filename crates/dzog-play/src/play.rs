@@ -8651,6 +8651,28 @@ pub(crate) fn shift_pack(pack: &rheo_dzog::holon::HolonPack, offset: [f32; 3]) -
     shifted
 }
 
+/// True when a world x/z point lies on an observed-support obstacle. Cells
+/// outside the observed support footprint are left to the seed's pack.
+fn observed_support_obstacle(
+    observed: &crate::nav::FieldSupport,
+    observed_max_x: f32,
+    observed_max_z: f32,
+    wx: f32,
+    wz: f32,
+) -> bool {
+    if wx < observed.min_x || wx >= observed_max_x || wz < observed.min_z || wz >= observed_max_z {
+        return false;
+    }
+    let oix = ((wx - observed.min_x) / observed.cell)
+        .floor()
+        .clamp(0.0, (observed.width - 1) as f32) as usize;
+    let oiz = ((wz - observed.min_z) / observed.cell)
+        .floor()
+        .clamp(0.0, (observed.height - 1) as f32) as usize;
+    let index = oiz * observed.width + oix;
+    observed.blocked[index] || observed.ground[index].is_none()
+}
+
 pub(crate) fn apply_holon_support(
     pack: &rheo_dzog::holon::HolonPack,
     support: &mut crate::nav::FieldSupport,
@@ -8680,6 +8702,15 @@ pub(crate) fn apply_holon_support(
     // corridor away; the one support is read at its native cell.
     let width = dims[0];
     let height = dims[2];
+    // Keep observed-density obstacles already measured in the incoming
+    // support: the pack's observed projection can omit sparse/contactless
+    // colliders (Q2 pack was 152x152 fully open), so replacing it let the
+    // walk path pass straight through the source machinery. Map the observed
+    // grid into the pack's native support cell; outside the observed envelope
+    // the seed's inferred pack remains the authority.
+    let observed = support.clone();
+    let observed_max_x = observed.min_x + observed.width as f32 * observed.cell;
+    let observed_max_z = observed.min_z + observed.height as f32 * observed.cell;
     let mut next = crate::nav::FieldSupport {
         min_x: pack.support_origin[0],
         min_z: pack.support_origin[2],
@@ -8707,6 +8738,13 @@ pub(crate) fn apply_holon_support(
                 if open[at] == 0 {
                     blocked = true;
                 }
+            }
+            let wx = pack.support_origin[0] + (ix as f32 + 0.5) * pack.support_cell;
+            let wz = pack.support_origin[2] + (iz as f32 + 0.5) * pack.support_cell;
+            if !blocked
+                && observed_support_obstacle(&observed, observed_max_x, observed_max_z, wx, wz)
+            {
+                blocked = true;
             }
             next.blocked[index] = blocked;
             if !blocked {
@@ -13211,5 +13249,37 @@ mod overlay_tests {
             crate::play::nearest_matching_view(&views, &third),
             Some(2)
         );
+    }
+
+    #[test]
+    fn observed_support_obstacles_survive_holon_walk_merge() {
+        let support = crate::nav::FieldSupport {
+            min_x: 0.0,
+            min_z: 0.0,
+            cell: 0.5,
+            width: 4,
+            height: 4,
+            ground: vec![Some(1.0); 16],
+            walkable: vec![true; 16],
+            blocked: {
+                let mut blocked = vec![false; 16];
+                blocked[5] = true;
+                blocked
+            },
+            floor_y: 1.0,
+            down_y: 1.0,
+            spawn: [0.25, 1.2, 0.25],
+            spawn_yaw: 0.0,
+            capture: Vec::new(),
+        };
+        // A blocked observed cell (x 0.5..1.0, z 0.5..1.0) stays an obstacle;
+        // open and out-of-footprint cells do not.
+        assert!(crate::play::observed_support_obstacle(&support, 2.0, 2.0, 0.75, 0.75));
+        assert!(!crate::play::observed_support_obstacle(&support, 2.0, 2.0, 0.25, 0.25));
+        assert!(!crate::play::observed_support_obstacle(&support, 2.0, 2.0, 2.5, 0.75));
+        let mut hole = support.clone();
+        hole.blocked[9] = false;
+        hole.ground[9] = None;
+        assert!(crate::play::observed_support_obstacle(&hole, 2.0, 2.0, 0.75, 1.25));
     }
 }

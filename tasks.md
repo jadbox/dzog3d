@@ -3355,6 +3355,23 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 - [ ] **D3 — Final showcase + human review** only after foundation gates pass.
   Prefer `dzog-play --record-video`; MP4 next index in `out/`; Rheo visual
   second opinion recorded honestly.
+  **Progress (2026-12-16):** unfolded Q2/Wolf `--walk` playback tested with
+  `RHEO_WALK_GOAL` (default observed-only path 0–2.2 m). Root cause fixed:
+  `apply_holon_support` replaced the density-derived support wholesale, and
+  Q2's unfolded pack projected zero interior colliders (152x152 fully open),
+  so the walk path crossed source machinery; the observed obstacle/ground-hole
+  mask now maps into the pack's native walk grid (`observed_support_obstacle`
+  + regression test), reducing Q2 walkable cells 23,104 -> 20,076 and
+  producing a coherent corridor/doorway continuation (candidate goal -3,0,
+  24 frames at 640x360; Rheo notes flat lighting/doorway warp but coherent
+  nested corridor). Unfolded Q2 with `RHEO_NO_MESH=1` renders ~8 s per 12
+  frames; full mesh walk path stalled >240 s (default secondary pass vs
+  `DZOG_NO_SECONDARY=1`/`DZOG_PRIMARY_SECONDARY=1` ~7 s). Candidate previews
+  in `/tmp/opencode/q2_cand2.mp4`, `/tmp/opencode/wolf_cand2.mp4`; not yet
+  final/noise-clean (Q2 frame-edge black seam, Wolf ceiling holes/flat
+  lighting, whole-clip Rheo required). Remaining D3: pick clean showcase
+  route/cadence, resolve seam/lighting artifacts, record final MP4 next index
+  + human review.
 
 ## Carried open items (detail in archived tasks)
 
