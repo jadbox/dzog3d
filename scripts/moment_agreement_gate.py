@@ -74,17 +74,37 @@ def run_fixture(gen: Path, name: str, source: Path, temp: Path) -> dict:
         raise SystemExit(f"{name}: incomplete moment records: {sorted(kinds)}")
     if not report.get("probes") or report.get("probes") != len(report.get("reference_samples", [])):
         raise SystemExit(f"{name}: probe/reference sample mismatch")
+    image_dims = report.get("image_dims")
+    if (
+        not isinstance(image_dims, list)
+        or len(image_dims) != 2
+        or image_dims[0] * image_dims[1] != report.get("probes")
+    ):
+        raise SystemExit(f"{name}: probe image dims do not match probes")
     for moment in moments:
         tolerance = moment.get("tolerance")
         error = moment.get("error")
+        image_max = moment.get("image_max_error")
+        temporal = moment.get("temporal_error")
+        temporal_tolerance = moment.get("temporal_tolerance")
         bias = moment.get("energy_bias")
         if not isinstance(tolerance, (int, float)) or not (tolerance > 0):
             raise SystemExit(f"{name}: bad tolerance for {moment.get('kind')}")
         if not isinstance(error, (int, float)) or not (error >= 0):
             raise SystemExit(f"{name}: bad error for {moment.get('kind')}")
+        if not isinstance(image_max, (int, float)) or not (image_max >= 0):
+            raise SystemExit(f"{name}: bad image_max_error for {moment.get('kind')}")
+        if not isinstance(temporal, (int, float)) or not (temporal >= 0):
+            raise SystemExit(f"{name}: bad temporal_error for {moment.get('kind')}")
+        if not isinstance(temporal_tolerance, (int, float)) or not (temporal_tolerance > 0):
+            raise SystemExit(f"{name}: bad temporal_tolerance for {moment.get('kind')}")
         if not isinstance(bias, (int, float)):
             raise SystemExit(f"{name}: bad bias for {moment.get('kind')}")
-        expected_verdict = "agrees" if error <= tolerance else "retain_analytic"
+        expected_verdict = (
+            "agrees"
+            if error <= tolerance and temporal <= temporal_tolerance
+            else "retain_analytic"
+        )
         if moment.get("verdict") != expected_verdict:
             raise SystemExit(f"{name}: verdict/tolerance mismatch for {moment.get('kind')}")
         for key in (
@@ -121,11 +141,13 @@ def main() -> int:
             for moment in report["moments"]:
                 print(
                     f"  {moment['kind']}: error {moment['error']:.4f} "
-                    f"(tol {moment['tolerance']:.3f}) bias {moment['energy_bias']:+.4f} "
-                    f"verdict {moment['verdict']} | analytic p50 "
-                    f"{moment['analytic_ms_p50']:.5f} ms p95 {moment['analytic_ms_p95']:.5f} ms "
-                    f"ref p50 {moment['reference_ms_p50']:.4f} ms p95 "
-                    f"{moment['reference_ms_p95']:.4f} ms"
+                    f"(tol {moment['tolerance']:.3f}) image_max "
+                    f"{moment['image_max_error']:.4f} temporal "
+                    f"{moment['temporal_error']:.4f} (tol {moment['temporal_tolerance']:.3f}) "
+                    f"bias {moment['energy_bias']:+.4f} verdict {moment['verdict']} | "
+                    f"analytic p50 {moment['analytic_ms_p50']:.5f} ms p95 "
+                    f"{moment['analytic_ms_p95']:.5f} ms ref p50 "
+                    f"{moment['reference_ms_p50']:.4f} ms p95 {moment['reference_ms_p95']:.4f} ms"
                 )
     print("PASS: moment agreement gate")
     return 0

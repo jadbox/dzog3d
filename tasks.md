@@ -637,8 +637,24 @@ second shading world.
   building, five-moment coverage/tolerance/verdict/cost, invalid-record
   rejection, and fixture determinism. Tests: `rheo-dzog` **399**,
   `rheo-dzog-render` 229, `dzog-seed` 35, `dzog-play` 111, lawful gate 30/30,
-  moment agreement gate PASS. Still open: temporal stability, image-space diff
-  and GPU cascade parity.
+  moment agreement gate PASS.
+  **Temporal/image-diff slice (2026-12-15):** extended `MomentAgreement` with
+  `image_max_error` (max normalized difference over the fixture's `4x3`
+  probe-image lattice), `temporal_error` (drift of analytic/reference energy
+  ratio over 4 time samples under smooth flicker), and `temporal_tolerance`
+  (`0.15`); verdict now `agrees` only when both spatial and temporal errors
+  are within tolerance. Probe selection is a deterministic `4x3` lattice of
+  nearest free support cells, `FixtureAgreement.image_dims` validates the
+  probe/image shape, and the CLI/script report temporal and image-max columns.
+  Current gate: Wolf all moments retain analytic (contact AO .3962/.7174 max/
+  temporal .0489, haze .8843/.9922/.0489, material 1.0394/1.3062/.0489, sky
+  1.2975/5.9892/.0489, luminaire 4.6363/8.2553/.0721); Q2 contact AO .1414/
+  .4080/.0071 agrees and luminaire .2281/.4754/.0001 agrees while haze
+  1.2323/3.6633/.0071, material .7700/2.6688/.0071, sky .9829/1.3009/.0023
+  retain analytic. Tests: `rheo-dzog` **399**, `rheo-dzog-render` **229**
+  (one cold-run flake passed on immediate rerun), `dzog-seed` 35,
+  `dzog-play` 111, lawful gate 30/30, moment agreement gate PASS. Still open:
+  full-resolution image diff and GPU cascade parity.
 - [ ] **B5 — Single-world invariant.**
   Test/gate that visibility, shadow, GI, walk and edits all read one support
   authority, one clock, one provenance channel, one material law; analytic
@@ -814,6 +830,16 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   holes/occlusion errors/camera artifacts; texture clarity good, lighting
   consistent, AO subtle. Extracted still review remained noisy (flags ceiling/
   doorway aliasing, flat lighting, crown not visible), recorded honestly.
+
+### Fresh Rheo after B4 temporal/image-diff slice (2026-12-15)
+
+- Recorded `out/1189_wolf3d_b4_temporal_image.mp4` (4.0 s, 1280x720,
+  24 fps, SSAA4, 96 frames; extracted still
+  `1189_wolf3d_b4_temporal_image_still.png`). No shader changes in this slice.
+  Rheo clip: clean forward motion, no popping/flicker/tearing/aliasing crawl/
+  holes/occlusion errors/camera artifacts; texture clarity consistent, soft
+  lighting/AO. Extracted still review remained inconsistent (flags ceiling/
+  brick aliasing, flat lighting, crown not visible), recorded honestly.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

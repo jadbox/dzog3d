@@ -2286,6 +2286,14 @@ provenance into the carrier sentinel. All production grammar primitives
 validate as `Inferred` + `TemplateGrammar`; HolonRegion producer/generation
 remains open.
 
+**Moment agreement temporal/probe-image extension (2026-12-15).** The
+same-support agreement gate now projects probes on a deterministic `4x3` image
+lattice, records normalized max probe-image diff, and measures temporal drift of
+the analytic/reference energy ratio over four flickered-light samples with a
+declared temporal tolerance; a moment agrees only when both spatial and temporal
+errors fit. Verdicts stay labelled (`agrees` / `retain_analytic`); full-size
+image diff and GPU cascade parity remain open.
+
 **Moment agreement gate (2026-12-15).** `rheo_dzog::agreement` projects fixed
 Wolf/Q2 observed seeds into deterministic `24^3` Holon support fixtures and
 compares every registered analytic moment against the same-support

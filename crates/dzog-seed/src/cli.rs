@@ -231,10 +231,13 @@ fn agreement(seed_path: &str, rest: &[String]) -> Result<(), String> {
     );
     for moment in &gate.moments {
         println!(
-            "  {:?}: error {:.4} (tol {:.3}) bias {:+.4} verdict {:?} | analytic p50 {:.4} ms p95 {:.4} ms ref p50 {:.4} ms p95 {:.4} ms",
+            "  {:?}: error {:.4} (tol {:.3}) image_max {:.4} temporal {:.4} (tol {:.3}) bias {:+.4} verdict {:?} | analytic p50 {:.5} ms p95 {:.5} ms ref p50 {:.4} ms p95 {:.4} ms",
             moment.kind,
             moment.error,
             moment.tolerance,
+            moment.image_max_error,
+            moment.temporal_error,
+            moment.temporal_tolerance,
             moment.energy_bias,
             moment.verdict,
             moment.analytic_ms_p50,

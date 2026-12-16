@@ -901,6 +901,15 @@ explicit.
   costs .43-.49 ms vs analytic .00002-.075 ms, so closures stay labelled.
 - Fresh Rheo 1188 clip clean motion/aliasing; extracted still noisy.
 
+### Workstream B4 temporal + probe-image diff slice (2026-12-15)
+
+- Agreement gate now builds a deterministic `4x3` probe lattice as a 2D
+  image, records normalized max probe-image diff and temporal energy-ratio
+  drift over 4 flickered-light samples with a 0.15 temporal tolerance; verdict
+  requires both spatial and temporal agreement. CLI/script report both.
+- Current verdicts: Wolf all retain analytic; Q2 contact AO and luminaire agree.
+  Full-resolution image diff and GPU cascade parity remain open.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

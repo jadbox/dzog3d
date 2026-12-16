@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
-use crate::gi::{direct_radiance, PointLight, Probe};
+use crate::gi::{direct_radiance, flicker, PointLight, Probe};
 use crate::holon::{
     HolonComplex, HolonPlane, HolonPack, HolonRegion, HolonSupport,
 };
@@ -26,8 +26,13 @@ use crate::transport_moment::{
 /// size, so Wolf/Q2 fixtures keep the same topology across runs).
 pub const FIXTURE_DIMS: usize = 24;
 /// Probe and fixture light counts (fixed for deterministic gates).
-pub const FIXTURE_PROBES: usize = 12;
+/// Probe lattice dimensions (cols, rows); the probe grid forms the fixture's
+/// 2D image for image-space diff measurements.
+pub const FIXTURE_IMAGE_DIMS: [usize; 2] = [4, 3];
+pub const FIXTURE_PROBES: usize = FIXTURE_IMAGE_DIMS[0] * FIXTURE_IMAGE_DIMS[1];
 pub const FIXTURE_LIGHTS: usize = 2;
+pub const TEMPORAL_SAMPLES: usize = 4;
+pub const TEMPORAL_TOLERANCE: f32 = 0.15;
 
 /// Per-moment spatial tolerance (relative MAE against the reference flux).
 pub const CONTACT_AO_TOLERANCE: f32 = 0.35;
@@ -35,6 +40,11 @@ pub const AERIAL_HAZE_TOLERANCE: f32 = 0.35;
 pub const MATERIAL_FORM_TOLERANCE: f32 = 0.35;
 pub const SKY_AMBIENT_TOLERANCE: f32 = 0.35;
 pub const LUMINAIRE_FLUX_TOLERANCE: f32 = 0.30;
+
+/// Declared temporal-stability tolerance for each registered analytic moment.
+pub fn moment_temporal_tolerance(_kind: TransportMomentKind) -> f32 {
+    TEMPORAL_TOLERANCE
+}
 
 /// Declared tolerance for each registered analytic moment.
 pub fn moment_tolerance(kind: TransportMomentKind) -> f32 {
@@ -60,8 +70,13 @@ pub struct MomentAgreement {
     pub tolerance: f32,
     /// Relative MAE of analytic vs reference fields over fixture probes.
     pub error: f32,
+    /// Maximum relative probe-image difference (image-space diff).
+    pub image_max_error: f32,
     /// Relative mean energy bias `(mean_analytic - mean_reference) / scale`.
     pub energy_bias: f32,
+    /// Temporal drift of the analytic/reference energy ratio over time samples.
+    pub temporal_error: f32,
+    pub temporal_tolerance: f32,
     pub analytic_ms_p50: f32,
     pub analytic_ms_p95: f32,
     pub reference_ms_p50: f32,
@@ -73,6 +88,7 @@ pub struct MomentAgreement {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FixtureAgreement {
     pub fixture: String,
+    pub image_dims: [usize; 2],
     pub probes: usize,
     pub lights: usize,
     pub regions: u32,
@@ -87,6 +103,9 @@ impl FixtureAgreement {
     pub fn validate(&self) -> Result<(), String> {
         if self.probes == 0 || self.lights == 0 || self.probes != self.reference_samples.len() {
             return Err("agreement fixture measurement is incomplete".into());
+        }
+        if self.image_dims[0] * self.image_dims[1] != self.probes {
+            return Err("agreement probe image dims do not match probes".into());
         }
         let registry = transport_moment_registry();
         for kind in registry.iter().map(|moment| moment.kind) {
@@ -103,9 +122,15 @@ impl FixtureAgreement {
             }
             if !moment.error.is_finite()
                 || moment.error < 0.0
+                || !moment.image_max_error.is_finite()
+                || moment.image_max_error < 0.0
                 || !moment.energy_bias.is_finite()
+                || !moment.temporal_error.is_finite()
+                || moment.temporal_error < 0.0
+                || !moment.temporal_tolerance.is_finite()
+                || moment.temporal_tolerance <= 0.0
             {
-                return Err(format!("moment {:?} has invalid error/bias", moment.kind));
+                return Err(format!("moment {:?} has invalid error/bias/temporal", moment.kind));
             }
             for value in [
                 moment.analytic_ms_p50,
@@ -117,7 +142,9 @@ impl FixtureAgreement {
                     return Err(format!("moment {:?} has invalid timing", moment.kind));
                 }
             }
-            let expected = if moment.error <= moment.tolerance {
+            let expected = if moment.error <= moment.tolerance
+                && moment.temporal_error <= moment.temporal_tolerance
+            {
                 AgreementVerdict::Agrees
             } else {
                 AgreementVerdict::RetainAnalytic
@@ -219,29 +246,56 @@ pub fn build_fixture(
         origin[1] + 0.5 * extent,
         origin[2] + 0.5 * extent,
     ];
+    // Build a deterministic 4x3 probe lattice: each image cell picks the
+    // nearest unused free interior cell center to its target point. The
+    // ordered probes are also the fixture's 2D image for image-space diff.
+    let mut free_cells: Vec<([f32; 3], usize)> = free_interior
+        .iter()
+        .map(|linear| (cell_center(origin, dims, cell, *linear), *linear))
+        .collect();
     let mut probes = Vec::with_capacity(FIXTURE_PROBES);
-    for sample in 0..FIXTURE_PROBES {
-        let pick = sample * free_interior.len() / FIXTURE_PROBES;
-        let position = cell_center(origin, dims, cell, free_interior[pick.min(free_interior.len() - 1)]);
-        // Interior probes face the fixture center so probes exchange bounce
-        // (all-up normals would make a one-bounce coupling identically zero).
-        let offset = [
-            center[0] - position[0],
-            center[1] - position[1],
-            center[2] - position[2],
-        ];
-        let length = (offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]).sqrt();
-        let normal = if length > 1.0e-6 {
-            [offset[0] / length, offset[1] / length, offset[2] / length]
-        } else {
-            [0.0, 1.0, 0.0]
-        };
-        probes.push(Probe {
-            position,
-            normal,
-            area: cell * cell,
-            albedo,
-        });
+    let img_cols = FIXTURE_IMAGE_DIMS[0];
+    let img_rows = FIXTURE_IMAGE_DIMS[1];
+    for row in 0..img_rows {
+        for col in 0..img_cols {
+            let target = [
+                origin[0] + (col as f32 + 0.5) / img_cols as f32 * extent,
+                center[1],
+                origin[2] + (row as f32 + 0.5) / img_rows as f32 * extent,
+            ];
+            let mut best = 0usize;
+            let mut best_d2 = f32::INFINITY;
+            for (index, (position, _)) in free_cells.iter().enumerate() {
+                let dx = position[0] - target[0];
+                let dy = position[1] - target[1];
+                let dz = position[2] - target[2];
+                let d2 = dx * dx + dy * dy + dz * dz;
+                if d2 < best_d2 {
+                    best_d2 = d2;
+                    best = index;
+                }
+            }
+            let (position, _) = free_cells.swap_remove(best);
+            // Interior probes face the fixture center so probes exchange bounce
+            // (all-up normals would make a one-bounce coupling identically zero).
+            let offset = [
+                center[0] - position[0],
+                center[1] - position[1],
+                center[2] - position[2],
+            ];
+            let length = (offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]).sqrt();
+            let normal = if length > 1.0e-6 {
+                [offset[0] / length, offset[1] / length, offset[2] / length]
+            } else {
+                [0.0, 1.0, 0.0]
+            };
+            probes.push(Probe {
+                position,
+                normal,
+                area: cell * cell,
+                albedo,
+            });
+        }
     }
     // Highest free cells give deterministic luminaire positions.
     let mut free_sorted = Vec::new();
@@ -368,7 +422,14 @@ pub fn moment_agreement_gate(name: &str, seed: &ImplicateSeed) -> Result<Fixture
     let ref_indirect: Vec<f32> = samples.iter().map(|s| s.indirect).collect();
     let ref_visibility: Vec<f32> = samples.iter().map(|s| s.visibility).collect();
 
-    type FieldFn<'a> = Box<dyn Fn() -> Vec<f32> + 'a>;
+    type FieldFn<'a> = Box<dyn Fn(&[PointLight]) -> Vec<f32> + 'a>;
+    let bounds = seed.bounds;
+    let size = bounds.size();
+    let viewpoint = [
+        bounds.min[0] + 0.5 * size[0],
+        bounds.min[1] + 0.5 * size[1],
+        bounds.min[2] - 0.5 * size[2],
+    ];
     let mut analytic_fields: Vec<(TransportMomentKind, FieldFn, String, Vec<f32>)> = Vec::new();
 
     // Contact AO: analytic distance-to-occluder falloff vs reference shadow
@@ -379,7 +440,7 @@ pub fn moment_agreement_gate(name: &str, seed: &ImplicateSeed) -> Result<Fixture
         .collect();
     analytic_fields.push((
         TransportMomentKind::ContactAo,
-        Box::new(|| {
+        Box::new(|_lights| {
             probes
                 .iter()
                 .map(|probe| {
@@ -394,17 +455,10 @@ pub fn moment_agreement_gate(name: &str, seed: &ImplicateSeed) -> Result<Fixture
 
     // Aerial haze: analytic in-scatter over probe->viewpoint path vs
     // reference visibility-loss proxy (1 - visibility).
-    let bounds = seed.bounds;
-    let size = bounds.size();
-    let viewpoint = [
-        bounds.min[0] + 0.5 * size[0],
-        bounds.min[1] + 0.5 * size[1],
-        bounds.min[2] - 0.5 * size[2],
-    ];
     let ref_haze: Vec<f32> = ref_visibility.iter().map(|v| (1.0 - v).clamp(0.0, 1.0)).collect();
     analytic_fields.push((
         TransportMomentKind::AerialHaze,
-        Box::new(|| {
+        Box::new(|_lights| {
             probes
                 .iter()
                 .map(|probe| {
@@ -428,7 +482,7 @@ pub fn moment_agreement_gate(name: &str, seed: &ImplicateSeed) -> Result<Fixture
         .collect();
     analytic_fields.push((
         TransportMomentKind::MaterialFormReflectance,
-        Box::new(|| vec![material.material_luma.clamp(0.05, 0.95); probes.len()]),
+        Box::new(|_lights| vec![material.material_luma.clamp(0.05, 0.95); probes.len()]),
         "analytic MaterialClosure material_luma vs reference bounce share indirect/total".into(),
         ref_material,
     ));
@@ -438,7 +492,7 @@ pub fn moment_agreement_gate(name: &str, seed: &ImplicateSeed) -> Result<Fixture
     let ref_sky: Vec<f32> = ref_visibility.clone();
     analytic_fields.push((
         TransportMomentKind::SkyAmbient,
-        Box::new(|| {
+        Box::new(|_lights| {
             probes
                 .iter()
                 .map(|probe| amb_luma * (0.5 + 0.5 * probe.normal[1]).clamp(0.0, 1.0))
@@ -452,8 +506,8 @@ pub fn moment_agreement_gate(name: &str, seed: &ImplicateSeed) -> Result<Fixture
     // total (occluded direct + one-bounce diffuse).
     analytic_fields.push((
         TransportMomentKind::LuminaireFlux,
-        Box::new(|| {
-            direct_radiance(&probes, &lights, &[])
+        Box::new(|lights: &[PointLight]| {
+            direct_radiance(&probes, lights, &[])
                 .unwrap_or_else(|_| vec![0.0; probes.len()])
                 .iter()
                 .map(|direct| direct + amb_luma)
@@ -463,23 +517,80 @@ pub fn moment_agreement_gate(name: &str, seed: &ImplicateSeed) -> Result<Fixture
         ref_total,
     ));
 
+    // Temporal stability: modulate the fixture luminaires with the existing
+    // smooth flicker relation and measure drift of the analytic/reference
+    // energy ratio across time samples.
+    let time_seed = 0.37 + f32::from(seed.source_digest[0]) / 255.0;
+    let mut temporal_ratios: Vec<Vec<f32>> =
+        vec![Vec::with_capacity(TEMPORAL_SAMPLES); analytic_fields.len()];
+    for time in 0..TEMPORAL_SAMPLES {
+        let modulated: Vec<PointLight> = lights
+            .iter()
+            .enumerate()
+            .map(|(index, light)| {
+                let factor = flicker(time_seed + index as f32 * 3.1, time as f32 * 0.8);
+                PointLight {
+                    intensity: light.intensity * factor,
+                    ..*light
+                }
+            })
+            .collect();
+        let cascade_t = flux_cascade(&pack, &probes, &modulated, 6, 1.0e-4)?;
+        let reference_mean = cascade_t
+            .samples
+            .iter()
+            .map(|sample| sample.total)
+            .sum::<f32>()
+            / probes.len() as f32;
+        let reference_scale = reference_mean.abs().max(0.05);
+        for (index, (_, compute, _, _)) in analytic_fields.iter().enumerate() {
+            let values = compute(&modulated);
+            let analytic_mean = values.iter().sum::<f32>() / probes.len() as f32;
+            temporal_ratios[index].push(analytic_mean / reference_scale);
+        }
+    }
+
     let mut moments = Vec::with_capacity(analytic_fields.len());
-    for (kind, compute, comparator, reference_field) in analytic_fields {
-        let analytic = compute();
+    for (index, (kind, compute, comparator, reference_field)) in
+        analytic_fields.into_iter().enumerate()
+    {
+        let analytic = compute(&lights);
         let mut times = Vec::with_capacity(30);
         for _ in 0..30 {
             let start = Instant::now();
             let mut checksum = 0.0f32;
             for _ in 0..128 {
-                checksum += std::hint::black_box(compute()).iter().sum::<f32>();
+                checksum += std::hint::black_box(compute(&lights)).iter().sum::<f32>();
             }
             times.push(start.elapsed().as_secs_f32() * 1000.0 / 128.0);
             std::hint::black_box(checksum);
         }
         let (adaptive_p50, adaptive_p95) = timing_stats(times);
         let (error, bias) = relative_error(&analytic, &reference_field);
+        // Image-space diff over the 4x3 probe-image lattice: normalized max
+        // per-pixel difference and relative MAE (error above).
+        let reference_mean = reference_field.iter().sum::<f32>() / probes.len() as f32;
+        let scale = reference_mean.abs().max(0.05);
+        let image_max_error = analytic
+            .iter()
+            .zip(&reference_field)
+            .map(|(a, r)| (a - r).abs() / scale)
+            .fold(0.0f32, f32::max);
+        let ratios = &temporal_ratios[index];
+        let base_ratio = ratios.first().copied().unwrap_or(0.0).abs().max(0.05);
+        let temporal_error = if ratios.len() > 1 {
+            ratios
+                .iter()
+                .skip(1)
+                .map(|r| (r - ratios[0]).abs() / base_ratio)
+                .sum::<f32>()
+                / (ratios.len() - 1) as f32
+        } else {
+            0.0
+        };
         let tolerance = moment_tolerance(kind);
-        let verdict = if error <= tolerance {
+        let temporal_tolerance = moment_temporal_tolerance(kind);
+        let verdict = if error <= tolerance && temporal_error <= temporal_tolerance {
             AgreementVerdict::Agrees
         } else {
             AgreementVerdict::RetainAnalytic
@@ -488,7 +599,10 @@ pub fn moment_agreement_gate(name: &str, seed: &ImplicateSeed) -> Result<Fixture
             kind,
             tolerance,
             error,
+            image_max_error,
             energy_bias: bias,
+            temporal_error,
+            temporal_tolerance,
             analytic_ms_p50: adaptive_p50,
             analytic_ms_p95: adaptive_p95,
             reference_ms_p50: reference_p50,
@@ -500,6 +614,7 @@ pub fn moment_agreement_gate(name: &str, seed: &ImplicateSeed) -> Result<Fixture
     let _ = (ref_direct, ref_indirect);
     let agreement = FixtureAgreement {
         fixture,
+        image_dims: FIXTURE_IMAGE_DIMS,
         probes: probes.len(),
         lights: lights.len(),
         regions: pack.region_count,
@@ -584,17 +699,28 @@ mod tests {
         let gate = moment_agreement_gate("wolf", &seed).unwrap();
         gate.validate().unwrap();
         assert_eq!(gate.moments.len(), 5);
+        assert_eq!(gate.image_dims, FIXTURE_IMAGE_DIMS);
         assert_eq!(gate.probes, FIXTURE_PROBES);
         assert_eq!(gate.reference_samples.len(), FIXTURE_PROBES);
         for moment in &gate.moments {
             assert_eq!(moment.tolerance, moment_tolerance(moment.kind));
             assert!(moment.error.is_finite() && moment.error >= 0.0);
+            assert!(moment.image_max_error.is_finite() && moment.image_max_error >= 0.0);
+            assert!(moment.image_max_error >= moment.error - 1.0e-5);
+            assert!(moment.temporal_error.is_finite() && moment.temporal_error >= 0.0);
+            assert_eq!(moment.temporal_tolerance, TEMPORAL_TOLERANCE);
             assert!(moment.energy_bias.is_finite());
             assert!(moment.analytic_ms_p50 <= moment.analytic_ms_p95);
             assert!(moment.reference_ms_p50 <= moment.reference_ms_p95);
             match moment.verdict {
-                AgreementVerdict::Agrees => assert!(moment.error <= moment.tolerance),
-                AgreementVerdict::RetainAnalytic => assert!(moment.error > moment.tolerance),
+                AgreementVerdict::Agrees => assert!(
+                    moment.error <= moment.tolerance
+                        && moment.temporal_error <= moment.temporal_tolerance
+                ),
+                AgreementVerdict::RetainAnalytic => assert!(
+                    moment.error > moment.tolerance
+                        || moment.temporal_error > moment.temporal_tolerance
+                ),
             }
             assert!(!moment.comparator.is_empty());
         }
