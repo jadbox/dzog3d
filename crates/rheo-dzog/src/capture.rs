@@ -284,6 +284,10 @@ pub struct CaptureModel {
     /// values, observable-quotient covariance, gauge nullspace basis).
     #[serde(default)]
     pub whitened_observability: Option<WhitenedObservability>,
+    /// Ranked projection model hypotheses (perspective / affine / planar
+    /// homography) over the same observations with held-out scoring.
+    #[serde(default)]
+    pub projection_hypotheses: Vec<ProjectionHypothesis>,
     pub confidence: f32,
     pub provenance: Origin,
     pub refusal: Option<String>,
@@ -321,6 +325,7 @@ impl CaptureModel {
             pose_condition_number: 0.0,
             depth_observability: 0.0,
             whitened_observability: None,
+            projection_hypotheses: Vec::new(),
             confidence: 0.0,
             provenance: Origin::Inferred,
             refusal: Some(reason.into()),
@@ -683,6 +688,7 @@ pub fn assess_capture(evidence: &CaptureEvidence) -> Result<CaptureModel, String
     let confidence = (count_factor * fit_factor * closure_factor).clamp(0.0, 1.0);
     let whitened_observability =
         Some(observability_from_reprojection(evidence, OBSERVATION_SIGMA_PRIOR_PX)?);
+    let projection_hypotheses = rank_projection_hypotheses(evidence).unwrap_or_default();
 
     Ok(CaptureModel {
         views: evidence.views.len(),
@@ -709,6 +715,7 @@ pub fn assess_capture(evidence: &CaptureEvidence) -> Result<CaptureModel, String
         pose_condition_number,
         depth_observability,
         whitened_observability,
+        projection_hypotheses,
         confidence,
         provenance: Origin::Inferred,
         refusal: None,
@@ -1115,6 +1122,358 @@ fn eigen_6x6_with_vectors(
         }
     }
     (values, vectors)
+}
+
+/// Ranked projection-model hypothesis kind for the capture assessor (P1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProjectionModelKind {
+    Perspective,
+    AffineOrthographic,
+    PlanarHomography,
+}
+
+/// One scored projection hypothesis. `score` is the selection criterion
+/// (lower is better): BIC on train points plus held-out reprojection error.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProjectionHypothesis {
+    pub kind: ProjectionModelKind,
+    pub train_rms_px: f32,
+    pub heldout_rms_px: f32,
+    pub bic: f32,
+    pub parameter_count: u32,
+    pub score: f32,
+    pub confidence: f32,
+    pub selected: bool,
+    pub provenance: Origin,
+}
+
+/// Named prior: held-out point stride (every 4th point is held out).
+pub const HYPOTHESIS_HOLDOUT_STRIDE: usize = 4;
+/// Named prior: minimum RMS gap (pixels) below which two hypotheses are
+/// ambiguous and both remain viable.
+pub const HYPOTHESIS_AMBIGUITY_PX: f32 = 0.5;
+
+fn solve_linear(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {
+    let n = b.len();
+    for column in 0..n {
+        let mut pivot = column;
+        for row in (column + 1)..n {
+            if a[row][column].abs() > a[pivot][column].abs() {
+                pivot = row;
+            }
+        }
+        if a[pivot][column].abs() < 1.0e-12 {
+            return None;
+        }
+        a.swap(column, pivot);
+        b.swap(column, pivot);
+        let diag = a[column][column];
+        for j in column..n {
+            a[column][j] /= diag;
+        }
+        b[column] /= diag;
+        for row in 0..n {
+            if row == column {
+                continue;
+            }
+            let factor = a[row][column];
+            if factor == 0.0 {
+                continue;
+            }
+            for j in column..n {
+                a[row][j] -= factor * a[column][j];
+            }
+            b[row] -= factor * b[column];
+        }
+    }
+    Some(b)
+}
+
+fn fit_homography(correspondences: &[([f32; 2], [f32; 2])]) -> Option<[f64; 8]> {
+    if correspondences.len() < 4 {
+        return None;
+    }
+    let mut normal = vec![vec![0.0f64; 8]; 8];
+    let mut rhs = vec![0.0f64; 8];
+    for &(plane, pixel) in correspondences {
+        let x = plane[0] as f64;
+        let y = plane[1] as f64;
+        let u = pixel[0] as f64;
+        let v = pixel[1] as f64;
+        let row_u = [x, y, 1.0, 0.0, 0.0, 0.0, -x * u, -y * u];
+        let row_v = [0.0, 0.0, 0.0, x, y, 1.0, -x * v, -y * v];
+        for i in 0..8 {
+            rhs[i] += row_u[i] * u + row_v[i] * v;
+            for j in 0..8 {
+                normal[i][j] += row_u[i] * row_u[j] + row_v[i] * row_v[j];
+            }
+        }
+    }
+    solve_linear(normal, rhs).map(|h| {
+        let mut out = [0.0f64; 8];
+        out.copy_from_slice(&h);
+        out
+    })
+}
+
+fn apply_homography(h: &[f64; 8], plane: [f32; 2]) -> Option<[f32; 2]> {
+    let x = plane[0] as f64;
+    let y = plane[1] as f64;
+    let denom = h[6] * x + h[7] * y + 1.0;
+    if denom.abs() < 1.0e-9 {
+        return None;
+    }
+    let u = (h[0] * x + h[1] * y + h[2]) / denom;
+    let v = (h[3] * x + h[4] * y + h[5]) / denom;
+    (u.is_finite() && v.is_finite()).then_some([u as f32, v as f32])
+}
+
+/// Rank projection hypotheses over the same observations with held-out points
+/// (every `HYPOTHESIS_HOLDOUT_STRIDE`-th point) and BIC/held-out scoring:
+/// calibrated pinhole perspective, scaled-orthographic affine, and planar
+/// homography. Preserves ambiguity when the best held-out RMS values agree
+/// within `HYPOTHESIS_AMBIGUITY_PX`. No depth self-model is used as truth.
+pub fn rank_projection_hypotheses(
+    evidence: &CaptureEvidence,
+) -> Result<Vec<ProjectionHypothesis>, String> {
+    if evidence.views.is_empty() || evidence.points.is_empty() {
+        return Err("projection hypotheses need views and points".into());
+    }
+    for view in &evidence.views {
+        view.validate()?;
+    }
+    let mut train_points = Vec::new();
+    let mut heldout_points = Vec::new();
+    for (index, point) in evidence.points.iter().enumerate() {
+        if index % HYPOTHESIS_HOLDOUT_STRIDE == HYPOTHESIS_HOLDOUT_STRIDE - 1 {
+            heldout_points.push((index, point));
+        } else {
+            train_points.push((index, point));
+        }
+    }
+    if train_points.is_empty() || heldout_points.is_empty() {
+        return Err("projection hypotheses need train and held-out points".into());
+    }
+    struct Errors {
+        train_sq: f64,
+        train_n: usize,
+        heldout_sq: f64,
+        heldout_n: usize,
+    }
+    impl Errors {
+        fn new() -> Self {
+            Self { train_sq: 0.0, train_n: 0, heldout_sq: 0.0, heldout_n: 0 }
+        }
+        fn rms(&self) -> (f32, f32) {
+            let train = if self.train_n > 0 {
+                (self.train_sq / self.train_n as f64).sqrt() as f32
+            } else { f32::INFINITY };
+            let heldout = if self.heldout_n > 0 {
+                (self.heldout_sq / self.heldout_n as f64).sqrt() as f32
+            } else { f32::INFINITY };
+            (train, heldout)
+        }
+    }
+    let mut results = Vec::new();
+    // 1. Calibrated perspective pinhole.
+    let mut perspective = Errors::new();
+    for (is_heldout, points) in [(false, &train_points), (true, &heldout_points)] {
+        for (_, point) in points {
+            for obs in &point.observations {
+                let view = &evidence.views[obs.view];
+                if let Some(projected) = view.project_perspective(point.xyz) {
+                    let du = (projected[0] - obs.uv[0]) as f64;
+                    let dv = (projected[1] - obs.uv[1]) as f64;
+                    if is_heldout {
+                        perspective.heldout_sq += du * du + dv * dv;
+                        perspective.heldout_n += 1;
+                    } else {
+                        perspective.train_sq += du * du + dv * dv;
+                        perspective.train_n += 1;
+                    }
+                }
+            }
+        }
+    }
+    results.push((ProjectionModelKind::Perspective, 0u32, perspective));
+    // 2. Scaled-orthographic affine model: u = cx + su*dx, v = cy - sv*dy.
+    let mut su_num = 0.0f64;
+    let mut su_den = 0.0f64;
+    let mut sv_num = 0.0f64;
+    let mut sv_den = 0.0f64;
+    for (_, point) in &train_points {
+        for obs in &point.observations {
+            let view = &evidence.views[obs.view];
+            let delta = sub(point.xyz, view.center);
+            let dx = dot(delta, view.right) as f64;
+            let dy = dot(delta, view.up) as f64;
+            let cx = 0.5 * view.width as f64;
+            let cy = 0.5 * view.height as f64;
+            su_num += dx * (obs.uv[0] as f64 - cx);
+            su_den += dx * dx;
+            sv_num += dy * (cy - obs.uv[1] as f64);
+            sv_den += dy * dy;
+        }
+    }
+    let su = if su_den > 1.0e-9 { su_num / su_den } else { 0.0 };
+    let sv = if sv_den > 1.0e-9 { sv_num / sv_den } else { 0.0 };
+    let mut affine = Errors::new();
+    for (is_heldout, points) in [(false, &train_points), (true, &heldout_points)] {
+        for (_, point) in points {
+            for obs in &point.observations {
+                let view = &evidence.views[obs.view];
+                let delta = sub(point.xyz, view.center);
+                let dx = dot(delta, view.right) as f64;
+                let dy = dot(delta, view.up) as f64;
+                let pred_u = 0.5 * view.width as f64 + su * dx;
+                let pred_v = 0.5 * view.height as f64 - sv * dy;
+                let du = pred_u - obs.uv[0] as f64;
+                let dv = pred_v - obs.uv[1] as f64;
+                if is_heldout {
+                    affine.heldout_sq += du * du + dv * dv;
+                    affine.heldout_n += 1;
+                } else {
+                    affine.train_sq += du * du + dv * dv;
+                    affine.train_n += 1;
+                }
+            }
+        }
+    }
+    results.push((ProjectionModelKind::AffineOrthographic, 2u32, affine));
+    // 3. Planar homography over PCA plane coordinates fitted per view on
+    // train points and scored on held-out points.
+    let mut geometry_cov = [[0.0f32; 3]; 3];
+    let mut centroid = [0.0f32; 3];
+    for (_, point) in &train_points {
+        centroid = add(centroid, point.xyz);
+    }
+    centroid = scale(centroid, 1.0 / train_points.len() as f32);
+    for (_, point) in &train_points {
+        let d = sub(point.xyz, centroid);
+        for i in 0..3 {
+            for j in 0..3 {
+                geometry_cov[i][j] += d[i] * d[j];
+            }
+        }
+    }
+    let (_, geometry_axes) = symmetric_eigen(geometry_cov);
+    let plane_coord = |p: [f32; 3]| -> [f32; 2] {
+        let d = sub(p, centroid);
+        [dot(d, geometry_axes[0]), dot(d, geometry_axes[1])]
+    };
+    let mut homography = Errors::new();
+    let mut fit_ok = true;
+    for (view_index, view) in evidence.views.iter().enumerate() {
+        let mut train_corr = Vec::new();
+        for (_, point) in &train_points {
+            for obs in &point.observations {
+                if obs.view == view_index {
+                    train_corr.push((plane_coord(point.xyz), obs.uv));
+                }
+            }
+        }
+        let Some(h) = fit_homography(&train_corr) else {
+            fit_ok = false;
+            break;
+        };
+        for (_, point) in &train_points {
+            for obs in &point.observations {
+                if obs.view != view_index {
+                    continue;
+                }
+                let pred = apply_homography(&h, plane_coord(point.xyz));
+                if let Some(pred) = pred {
+                    let du = (pred[0] - obs.uv[0]) as f64;
+                    let dv = (pred[1] - obs.uv[1]) as f64;
+                    homography.train_sq += du * du + dv * dv;
+                    homography.train_n += 1;
+                } else {
+                    homography.train_sq += 1.0e6;
+                    homography.train_n += 1;
+                }
+            }
+        }
+        for (_, point) in &heldout_points {
+            for obs in &point.observations {
+                if obs.view != view_index {
+                    continue;
+                }
+                let pred = apply_homography(&h, plane_coord(point.xyz));
+                if let Some(pred) = pred {
+                    let du = (pred[0] - obs.uv[0]) as f64;
+                    let dv = (pred[1] - obs.uv[1]) as f64;
+                    homography.heldout_sq += du * du + dv * dv;
+                    homography.heldout_n += 1;
+                } else {
+                    homography.heldout_sq += 1.0e6;
+                    homography.heldout_n += 1;
+                }
+            }
+        }
+        let _ = view;
+    }
+    if !fit_ok {
+        homography.train_sq = 1.0e6;
+        homography.train_n = homography.train_n.max(1);
+        homography.heldout_sq = 1.0e6;
+        homography.heldout_n = homography.heldout_n.max(1);
+    }
+    results.push((
+        ProjectionModelKind::PlanarHomography,
+        8u32 * evidence.views.len() as u32,
+        homography,
+    ));
+    let total_train: usize = results.iter().map(|(_, _, e)| e.train_n).sum::<usize>().max(1);
+    let log_n = (total_train.max(2) as f64).ln();
+    let mut hypotheses: Vec<ProjectionHypothesis> = results
+        .into_iter()
+        .map(|(kind, parameter_count, errors)| {
+            let (train_rms_px, heldout_rms_px) = errors.rms();
+            let rss = errors.train_sq.max(1.0e-9);
+            let bic = (total_train as f64 * (rss / total_train as f64).ln()
+                + parameter_count as f64 * log_n) as f32;
+            let score = bic + heldout_rms_px;
+            ProjectionHypothesis {
+                kind,
+                train_rms_px,
+                heldout_rms_px,
+                bic,
+                parameter_count,
+                score,
+                confidence: 0.0,
+                selected: false,
+                provenance: Origin::Inferred,
+            }
+        })
+        .collect();
+    hypotheses.sort_by(|a, b| a.score.total_cmp(&b.score));
+    // Softmax-like relative confidence among viable hypotheses.
+    let best_score = hypotheses[0].score;
+    let mut weight_sum = 0.0f64;
+    let weights: Vec<f64> = hypotheses
+        .iter()
+        .map(|h| {
+            let weight = (-((h.score - best_score).abs() as f64) / 25.0).exp();
+            weight_sum += weight;
+            weight
+        })
+        .collect();
+    for (hypothesis, weight) in hypotheses.iter_mut().zip(weights) {
+        hypothesis.confidence = (weight / weight_sum.max(1.0e-9)) as f32;
+    }
+    if let Some(first) = hypotheses.first_mut() {
+        first.selected = true;
+    }
+    let best_heldout = hypotheses[0].heldout_rms_px;
+    if hypotheses.len() > 1
+        && (hypotheses[1].heldout_rms_px - best_heldout).abs() < HYPOTHESIS_AMBIGUITY_PX
+        && (hypotheses[1].score - best_score).abs() < 25.0
+    {
+        // Ambiguity is represented by close confidence (both remain ranked).
+        hypotheses[0].confidence = hypotheses[0].confidence.min(0.75);
+        hypotheses[1].confidence = hypotheses[1].confidence.max(0.25);
+    }
+    Ok(hypotheses)
 }
 
 /// Motor inverse check for a view pair: relative motor maps view-0 local rays
@@ -1574,6 +1933,34 @@ mod tests {
     }
 
     #[test]
+    fn projection_hypotheses_rank_perspective_affine_and_homography_with_holdout() {
+        // Perspective 3D box: calibrated pinhole exact; held-out residual small.
+        let boxed = rank_projection_hypotheses(&box_scene()).unwrap();
+        assert_eq!(boxed[0].kind, ProjectionModelKind::Perspective);
+        assert!(boxed[0].selected);
+        assert!(boxed[0].heldout_rms_px < 0.05, "heldout={}", boxed[0].heldout_rms_px);
+        assert!(boxed.iter().any(|h| h.kind == ProjectionModelKind::AffineOrthographic));
+        assert!(boxed.iter().any(|h| h.kind == ProjectionModelKind::PlanarHomography));
+        // Orthographic grid: scaled-orthographic affine fits held-out exactly.
+        let ortho = rank_projection_hypotheses(&orthographic_grid()).unwrap();
+        assert_eq!(ortho[0].kind, ProjectionModelKind::AffineOrthographic);
+        assert!(ortho[0].heldout_rms_px < 0.05, "heldout={}", ortho[0].heldout_rms_px);
+        assert!(ortho[0].train_rms_px < 0.05);
+        // Planar perspective scene: homography fits planar observations too;
+        // selection remains ranked and deterministic.
+        let planar = rank_projection_hypotheses(&planar_scene(true)).unwrap();
+        assert_eq!(planar.len(), 3);
+        let homography = planar
+            .iter()
+            .find(|h| h.kind == ProjectionModelKind::PlanarHomography)
+            .unwrap();
+        assert!(homography.train_rms_px < 0.1, "h train={}", homography.train_rms_px);
+        let again = rank_projection_hypotheses(&planar_scene(true)).unwrap();
+        assert_eq!(planar, again);
+        assert!(rank_projection_hypotheses(&CaptureEvidence::default()).is_err());
+    }
+
+    #[test]
     fn projection_subspace_selects_planar_extrusion_and_full_3d() {
         let planar = assess_capture(&planar_scene(false)).unwrap();
         let planar_sub = ProjectionSubspace::from_model(&planar);
@@ -1632,6 +2019,10 @@ mod tests {
         assert!(observability.gauge_basis.is_empty());
         assert!(observability.condition_number.is_finite());
         assert_eq!(observability.provenance, Origin::Inferred);
+        assert_eq!(
+            model.projection_hypotheses.first().map(|h| h.kind),
+            Some(ProjectionModelKind::Perspective)
+        );
         assert_eq!(model.provenance, Origin::Inferred);
     }
 

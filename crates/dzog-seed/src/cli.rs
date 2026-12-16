@@ -492,6 +492,17 @@ fn assess(bundle: &str, rest: &[String]) -> Result<(), String> {
             subspace.extrusion_axis[1],
             subspace.extrusion_axis[2]
         );
+        if let Some(top) = model.projection_hypotheses.first() {
+            println!(
+                "projection hypotheses: top {:?} score {:.3} train_rms {:.3} heldout_rms {:.3} confidence {:.3} ({} ranked)",
+                top.kind,
+                top.score,
+                top.train_rms_px,
+                top.heldout_rms_px,
+                top.confidence,
+                model.projection_hypotheses.len()
+            );
+        }
         if let Some(observability) = &model.whitened_observability {
             println!(
                 "whitened observability: rank {}/6, sigma {:.3} px, singular [{:.3} .. {:.3}], condition {:.3}, gauge_dim {}, obs_cov[0][0] {:.4}",

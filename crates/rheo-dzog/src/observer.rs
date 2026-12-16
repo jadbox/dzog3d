@@ -740,6 +740,7 @@ mod tests {
             pose_condition_number: 1.0,
             depth_observability: 1.0,
             whitened_observability: None,
+            projection_hypotheses: Vec::new(),
             confidence: 0.9,
             provenance: Origin::Inferred,
             refusal: None,
