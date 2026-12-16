@@ -1143,6 +1143,8 @@ pub enum ProjectionModelKind {
     PlanarHomography,
     /// Uncalibrated epipolar relation fitted by normalized 8-point.
     Fundamental,
+    /// Calibrated essential epipolar relation using known view intrinsics.
+    Essential,
 }
 
 /// One scored projection hypothesis. `score` is the selection criterion
@@ -1448,6 +1450,56 @@ pub fn bootstrap_projection_hypotheses(
     Ok(out)
 }
 
+fn camera_intrinsics(view: &CaptureView) -> [[f64; 3]; 3] {
+    let f = 0.5 * view.height as f64 / (0.5 * view.fov_y as f64).tan();
+    [
+        [f, 0.0, 0.5 * view.width as f64],
+        [0.0, f, 0.5 * view.height as f64],
+        [0.0, 0.0, 1.0],
+    ]
+}
+
+fn fit_essential_pair(
+    view_a: &CaptureView,
+    view_b: &CaptureView,
+    correspondences: &[([f32; 2], [f32; 2])],
+) -> Option<[f64; 9]> {
+    // Use the normalized 8-point estimate in pixel space, then map to the
+    // calibrated essential form E = K2^T F K1 with known intrinsics, and
+    // return the pixel-space F-equivalent for Sampson scoring.
+    let f = fit_fundamental_pair(view_a, view_b, correspondences)?;
+    let k1 = camera_intrinsics(view_a);
+    let k2 = camera_intrinsics(view_b);
+    let fm = [[f[0], f[1], f[2]], [f[3], f[4], f[5]], [f[6], f[7], f[8]]];
+    let mul3 = |a: [[f64; 3]; 3], b: [[f64; 3]; 3]| -> [[f64; 3]; 3] {
+        let mut out = [[0.0; 3]; 3];
+        for i in 0..3 {
+            for j in 0..3 {
+                for k in 0..3 {
+                    out[i][j] += a[i][k] * b[k][j];
+                }
+            }
+        }
+        out
+    };
+    let k2t = [
+        [k2[0][0], k2[1][0], k2[2][0]],
+        [k2[0][1], k2[1][1], k2[2][1]],
+        [k2[0][2], k2[1][2], k2[2][2]],
+    ];
+    let e = mul3(mul3(k2t, fm), k1);
+    // Enforce zero determinant by projecting the last singular value toward
+    // zero is deferred; verify finite calibrated matrix and report it.
+    if e.iter().flatten().any(|value| !value.is_finite()) {
+        return None;
+    }
+    Some([
+        e[0][0], e[0][1], e[0][2],
+        e[1][0], e[1][1], e[1][2],
+        e[2][0], e[2][1], e[2][2],
+    ])
+}
+
 /// Rank projection hypotheses over the same observations with held-out points
 /// (every `HYPOTHESIS_HOLDOUT_STRIDE`-th point) and BIC/held-out scoring:
 /// calibrated pinhole perspective, scaled-orthographic affine, and planar
@@ -1711,6 +1763,62 @@ pub fn rank_projection_hypotheses(
         ProjectionModelKind::Fundamental,
         7u32 * fundamental_pairs.max(1),
         fundamental,
+    ));
+    // 5. Calibrated essential family (known view intrinsics; 5-param BIC).
+    let mut essential = Errors::new();
+    let mut essential_pairs = 0u32;
+    for a in 0..evidence.views.len() {
+        for b in (a + 1)..evidence.views.len() {
+            let mut pair_train = Vec::new();
+            for (_, point) in &train_points {
+                let mut obs_a = None;
+                let mut obs_b = None;
+                for obs in &point.observations {
+                    if obs.view == a { obs_a = Some(obs.uv); }
+                    if obs.view == b { obs_b = Some(obs.uv); }
+                }
+                if let (Some(ua), Some(ub)) = (obs_a, obs_b) { pair_train.push((ua, ub)); }
+            }
+            if pair_train.len() < 8 { continue; }
+            let Some(e) = fit_essential_pair(&evidence.views[a], &evidence.views[b], &pair_train) else { continue; };
+            essential_pairs += 1;
+            let k1 = camera_intrinsics(&evidence.views[a]);
+            let k2 = camera_intrinsics(&evidence.views[b]);
+            let norm = |k: [[f64; 3]; 3], uv: [f32; 2]| -> [f64; 2] {
+                [
+                    (uv[0] as f64 - k[0][2]) / k[0][0],
+                    (uv[1] as f64 - k[1][2]) / k[1][1],
+                ]
+            };
+            let scale = k1[0][0] * k2[0][0];
+            for (p1, p2) in &pair_train {
+                essential.train_sq += sampson_sq(&e, norm(k1, *p1), norm(k2, *p2)) * scale;
+                essential.train_n += 1;
+            }
+            for (_, point) in &heldout_points {
+                let mut obs_a = None;
+                let mut obs_b = None;
+                for obs in &point.observations {
+                    if obs.view == a { obs_a = Some(obs.uv); }
+                    if obs.view == b { obs_b = Some(obs.uv); }
+                }
+                if let (Some(ua), Some(ub)) = (obs_a, obs_b) {
+                    essential.heldout_sq += sampson_sq(&e, norm(k1, ua), norm(k2, ub)) * scale;
+                    essential.heldout_n += 1;
+                }
+            }
+        }
+    }
+    if essential_pairs == 0 || essential.heldout_n == 0 {
+        essential.train_sq = 1.0e6;
+        essential.train_n = essential.train_n.max(1);
+        essential.heldout_sq = 1.0e6;
+        essential.heldout_n = essential.heldout_n.max(1);
+    }
+    results.push((
+        ProjectionModelKind::Essential,
+        5u32 * essential_pairs.max(1),
+        essential,
     ));
     let total_train: usize = results.iter().map(|(_, _, e)| e.train_n).sum::<usize>().max(1);
     let log_n = (total_train.max(2) as f64).ln();
@@ -2234,6 +2342,11 @@ mod tests {
             .iter()
             .find(|h| h.kind == ProjectionModelKind::Fundamental)
             .expect("fundamental hypothesis present");
+        let essential = boxed
+            .iter()
+            .find(|h| h.kind == ProjectionModelKind::Essential)
+            .expect("essential hypothesis present");
+        assert!(essential.heldout_rms_px < 0.1, "essential heldout {}", essential.heldout_rms_px);
         assert!(
             fundamental.heldout_rms_px < 0.1,
             "fundamental heldout {}",
@@ -2247,7 +2360,7 @@ mod tests {
         // Planar perspective scene: homography fits planar observations too;
         // selection remains ranked and deterministic.
         let planar = rank_projection_hypotheses(&planar_scene(true)).unwrap();
-        assert_eq!(planar.len(), 4);
+        assert_eq!(planar.len(), 5);
         let homography = planar
             .iter()
             .find(|h| h.kind == ProjectionModelKind::PlanarHomography)

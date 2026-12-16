@@ -1253,6 +1253,12 @@ explicit.
 - D1 report now measures seed holdout audits for Wolf/Q2/2D; Wolf 0.877/0.763/
   0.122, Q2 0.860/0.808/0.081, 2D 0/0/0; gaps explicit.
 
+### P1 calibrated essential hypothesis (2026-12-16)
+
+- Added calibrated essential epipolar hypothesis (intrinsics-mapped F,
+  normalized Sampson, 5-param BIC); bank now 5 families. 1233 clip
+  byte-identical to 1232.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

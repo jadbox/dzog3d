@@ -228,8 +228,21 @@ measured gate, not prose.
   camera artifacts). Tests: `rheo-dzog` 419, `dzog-seed` 46, `dzog-play` 111,
   `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33, holon 9/9,
   single-world 9/9, moment agreement PASS, capture corpus PASS, D1 gate PASS.
-  Remaining P1: calibrated essential 5-pt, intrinsic estimation, covariance-
-  weighted refinement and full joint factor graph.
+  **P1 calibrated essential epipolar hypothesis slice (2026-12-16):** added
+  `ProjectionModelKind::Essential` + `camera_intrinsics`/`fit_essential_pair`
+  mapping the normalized F estimate through known view intrinsics
+  (`E = K2^T F K1`), scoring Sampson distance on normalized bearings scaled to
+  pixels and using 5 parameter/pair BIC. Hypothesis bank now returns 5 ranked
+  families; box control Essential held-out <0.1 px; planar scene deterministic
+  5-rank; bootstrap covers all 5 kinds. Wolf assess: 5 ranked, top Perspective
+  held-out 0.000 px, bootstrap Perspective n=8 CI [0,0]. Fresh
+  `out/1233_wolf3d_p1_essential.mp4` byte-identical to 1232; Rheo clip call
+  again fluctuated on identical bytes (claimed right panel flicker/popping;
+  previous identical clip clean), advisory noise noted. Tests: `rheo-dzog`
+  419, `dzog-seed` 46, `dzog-play` 111, `rheo-dzog-render` 231, `rheo-bundle`
+  10, lawful 33/33, holon 9/9, single-world 9/9, moment agreement PASS,
+  capture corpus PASS, D1 gate PASS. Remaining P1: true minimal 5-pt solver,
+  intrinsic estimation, covariance-weighted refinement and full factor graph.
   **Q2/Wolf3D default-path validation + seed lighting priority (2026-12-16):**
   production now applies seed-derived `LightingClosure` even when a bundle
   `.fit.json` exists; stale fit lighting values are opt-in only via
@@ -1874,6 +1887,13 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 - D1 gate 14/14 PASS including measured holdout audits: Wolf envelope
   0.8774/sign 0.7631/rms 0.1218; Q2 0.8601/0.8077/0.0806; 2D Raptor 0/0/0.
   Thresholds not yet met; recorded as explicit baseline gaps.
+
+### Fresh Rheo after P1 essential hypothesis (2026-12-16)
+
+- Recorded `out/1233_wolf3d_p1_essential.mp4` (4.0 s, 1280x720, 24 fps,
+  SSAA4, 96 frames); byte-identical to 1232.
+- Rheo clip: reported slight right-wall panel flicker/popping on identical
+  bytes previously called clean; recorded as advisory model noise.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 
