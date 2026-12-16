@@ -2330,6 +2330,14 @@ walk, exact/Holon architecture, Holon clock/provenance and analytic moments
 share that authority; surface moments must declare `reads_shared_support` and
 must never claim observed provenance or instantiate a second support.
 
+**Temporal world-flow linking and occlusion ordering (2026-12-15).** The
+two-model world-flow hypothesis bank is linked across frames: observed affine
+models associate to nearest unmatched tracks within a coefficient prior, blend
+exponentially toward observations, and coast for a bounded number of occluded
+frames before retiring. Each observer layer frame carries an explicit per-cell
+occlusion order (viewport, held, dynamic world, static world, unknown) beside
+class/confidence/provenance; validation enforces its extent and range.
+
 **Measured 3D camera-local held support plane (2026-12-15).** Observer-held
 attachment geometry is measured in the camera frame: held cells contribute
 depth-lifted camera-local points accumulated as first/second moments, and the

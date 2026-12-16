@@ -17,7 +17,7 @@ use rheo_dzog::observer::{
     LAYER_UNKNOWN, LAYER_VIEWPORT, LAYER_WORLD_STATIC,
     ObserverAttachment, ObserverFrameInput, ObserverLayerFrame, ObserverMaskSummary,
     ObservedPageRef, ObserverMotionSummary, ObserverRecord, VIEWPORT_ATTACHMENT_ID,
-    build_observer_record,
+    build_observer_record, class_occlusion_order,
 };
 
 use crate::calibrate::{bundle_depth_scale, calibrate_and_apply, scale_depth_views};
@@ -45,6 +45,12 @@ pub const FLOW_SIGMA_CELLS: f32 = 1.0;
 /// Named priors for screen-space shape (edge) and text/stroke cues.
 pub const SHAPE_EDGE_PRIOR: f32 = 80.0;
 pub const TEXT_STROKE_PRIOR: f32 = 120.0;
+/// Named priors for temporal linking of the two-model world-flow bank:
+/// maximum coefficient distance for association, exponential blend weight
+/// toward the new observation, and frames a track coasts when occluded.
+pub const FLOW_TRACK_LINK_PRIOR: f32 = 0.30;
+pub const FLOW_TRACK_BLEND_PRIOR: f32 = 0.35;
+pub const FLOW_TRACK_MAX_MISSED_PRIOR: u32 = 2;
 
 /// Options for observer extraction.
 #[derive(Clone, Debug)]
@@ -467,21 +473,25 @@ fn extract_layers_and_attachments(
     let mut held_color_frames: Vec<Option<[f32; 3]>> = Vec::with_capacity(frames);
     let mut any_viewport = false;
     let mut any_held = false;
+    let mut flow_tracks: Vec<FlowTrack> = Vec::new();
 
     for frame in 0..frames {
         let mut class = vec![LAYER_WORLD_STATIC; cells];
         let mut confidence = vec![255u8; cells];
         let mut provenance = vec![LAYER_ORIGIN_OBSERVED; cells];
+        let mut occlusion = vec![class_occlusion_order(LAYER_WORLD_STATIC); cells];
         let mut coverage_counts = [0usize; 5];
         let mut viewport = vec![false; cells];
         let mut held = vec![false; cells];
         let mut viewport_conf = vec![0.0f32; cells];
         let mut held_conf = vec![0.0f32; cells];
         let median = depth_medians[frame];
-        let hypotheses = flow_fields[frame]
+        let observed_hypotheses = flow_fields[frame]
             .as_ref()
             .map(|flow| fit_world_flow_hypotheses(flow, &mask_grids[frame]))
             .unwrap_or_default();
+        let hypotheses =
+            link_world_flow_hypotheses(&mut flow_tracks, &observed_hypotheses);
         let refined_matte = refine_matte_boundary(
             &alpha_grids[frame],
             &mask_grids[frame],
@@ -594,6 +604,7 @@ fn extract_layers_and_attachments(
             } else {
                 LAYER_ORIGIN_INFERRED
             };
+            occlusion[cell] = class_occlusion_order(class[cell]);
             coverage_counts[best] += 1;
             let ox = (cell % width) as f64 + 0.5;
             let oy = (cell / width) as f64 + 0.5;
@@ -656,6 +667,7 @@ fn extract_layers_and_attachments(
             confidence,
             provenance,
             coverage,
+            occlusion,
         });
 
         let (vp_cov, vp_conf) = layer_stats(&viewport, &viewport_conf, cells as f32);
@@ -1289,6 +1301,97 @@ fn fit_world_flow(flow: &FlowField, mask_grid: &[bool]) -> Option<AffineFlow> {
     fit_affine_cells(flow, mask_grid, None)
 }
 
+#[derive(Clone, Copy)]
+struct FlowTrack {
+    model: AffineFlow,
+    age: u32,
+    missed: u32,
+}
+
+impl Default for FlowTrack {
+    fn default() -> Self {
+        Self {
+            model: AffineFlow {
+                a: [0.0; 3],
+                b: [0.0; 3],
+            },
+            age: 0,
+            missed: 0,
+        }
+    }
+}
+
+fn affine_flow_distance(left: &AffineFlow, right: &AffineFlow) -> f32 {
+    let mut distance = 0.0f32;
+    for index in 0..3 {
+        distance += (left.a[index] - right.a[index]).abs();
+        distance += (left.b[index] - right.b[index]).abs();
+    }
+    distance
+}
+
+fn blend_affine_flow(previous: &AffineFlow, observed: &AffineFlow, blend: f32) -> AffineFlow {
+    let mut out = *observed;
+    for index in 0..3 {
+        out.a[index] = previous.a[index] * (1.0 - blend) + observed.a[index] * blend;
+        out.b[index] = previous.b[index] * (1.0 - blend) + observed.b[index] * blend;
+    }
+    out
+}
+
+/// Temporal linking + occlusion coasting for the world-flow hypothesis bank.
+/// Each observed model associates to the nearest unmatched existing track
+/// within `FLOW_TRACK_LINK_PRIOR`; matched tracks blend toward the observation
+/// (`FLOW_TRACK_BLEND_PRIOR`). Unmatched tracks coast for up to
+/// `FLOW_TRACK_MAX_MISSED_PRIOR` occluded frames before retiring. New
+/// observations start a new track. Deterministic, capped at two models.
+fn link_world_flow_hypotheses(
+    tracks: &mut Vec<FlowTrack>,
+    observed: &[AffineFlow],
+) -> Vec<AffineFlow> {
+    let mut used = vec![false; tracks.len()];
+    let mut matched_observed = vec![false; observed.len()];
+    for (observation_index, model) in observed.iter().enumerate().take(2) {
+        let mut best: Option<(usize, f32)> = None;
+        for (track_index, track) in tracks.iter().enumerate() {
+            if used[track_index] {
+                continue;
+            }
+            let distance = affine_flow_distance(&track.model, model);
+            if best.is_none_or(|(_, best_distance)| distance < best_distance) {
+                best = Some((track_index, distance));
+            }
+        }
+        if let Some((track_index, distance)) = best {
+            if distance <= FLOW_TRACK_LINK_PRIOR {
+                used[track_index] = true;
+                matched_observed[observation_index] = true;
+                let track = &mut tracks[track_index];
+                track.model = blend_affine_flow(&track.model, model, FLOW_TRACK_BLEND_PRIOR);
+                track.age = track.age.saturating_add(1);
+                track.missed = 0;
+            }
+        }
+    }
+    for (track_index, track) in tracks.iter_mut().enumerate() {
+        if !used[track_index] {
+            track.missed = track.missed.saturating_add(1);
+        }
+    }
+    for (observation_index, model) in observed.iter().enumerate().take(2) {
+        if !matched_observed[observation_index] && tracks.len() < 2 {
+            tracks.push(FlowTrack {
+                model: *model,
+                age: 1,
+                missed: 0,
+            });
+        }
+    }
+    tracks.retain(|track| track.missed <= FLOW_TRACK_MAX_MISSED_PRIOR);
+    tracks.truncate(2);
+    tracks.iter().map(|track| track.model).collect()
+}
+
 /// Multi-hypothesis (two-model) world-flow bank: fit one affine world model,
 /// split background valid cells by signed residual and refit each side. This
 /// is a lightweight MLESAC-style split that keeps both planar hypotheses when
@@ -1758,16 +1861,25 @@ mod tests {
             let height = view.height as usize;
             assert_eq!(layer.width, width);
             assert_eq!(layer.height, height);
+            assert_eq!(layer.occlusion.len(), width * height);
             for y in 0..height {
                 for x in 0..width {
                     let cell = y * width + x;
                     let masked = view.alpha[cell] < 128;
+                    assert_eq!(
+                        layer.occlusion[cell],
+                        class_occlusion_order(layer.class[cell])
+                    );
                     if masked {
                         assert_ne!(layer.class[cell], LAYER_WORLD_STATIC);
                         if layer.class[cell] == LAYER_UNKNOWN {
                             assert_eq!(layer.provenance[cell], LAYER_ORIGIN_UNKNOWN);
                         } else {
                             assert_eq!(layer.provenance[cell], LAYER_ORIGIN_INFERRED);
+                            assert!(
+                                layer.occlusion[cell]
+                                    < class_occlusion_order(LAYER_WORLD_STATIC)
+                            );
                         }
                     } else {
                         assert_eq!(layer.class[cell], LAYER_WORLD_STATIC);
@@ -1912,6 +2024,61 @@ mod tests {
             radius: 2.0,
         };
         assert_eq!(fit_world_flow_hypotheses(&single, &mask).len(), 1);
+    }
+
+    #[test]
+    fn temporal_flow_tracker_links_models_and_coasts_occlusion() {
+        let model_a = AffineFlow {
+            a: [1.0, 0.1, 0.0],
+            b: [0.0, 0.0, 0.1],
+        };
+        let model_b = AffineFlow {
+            a: [4.0, -0.2, 0.0],
+            b: [0.2, 0.0, -0.1],
+        };
+        let mut tracks = Vec::new();
+        let first = link_world_flow_hypotheses(&mut tracks, &[model_a, model_b]);
+        assert_eq!(first.len(), 2);
+        let jittered_a = AffineFlow {
+            a: [1.05, 0.12, 0.01],
+            b: [0.01, -0.01, 0.11],
+        };
+        let jittered_b = AffineFlow {
+            a: [3.95, -0.18, 0.01],
+            b: [0.21, 0.01, -0.11],
+        };
+        let second = link_world_flow_hypotheses(&mut tracks, &[jittered_b, jittered_a]);
+        assert_eq!(second.len(), 2);
+        let min_a = second
+            .iter()
+            .map(|model| affine_flow_distance(model, &jittered_a))
+            .fold(f32::INFINITY, f32::min);
+        let min_b = second
+            .iter()
+            .map(|model| affine_flow_distance(model, &jittered_b))
+            .fold(f32::INFINITY, f32::min);
+        assert!(
+            min_a < 0.10 && min_b < 0.10,
+            "tracks must blend toward observations: {min_a}, {min_b}"
+        );
+        let only_a = link_world_flow_hypotheses(&mut tracks, &[jittered_a]);
+        assert_eq!(only_a.len(), 2, "occluded model coasts one frame");
+        let still_a = link_world_flow_hypotheses(&mut tracks, &[jittered_a]);
+        assert_eq!(still_a.len(), 2, "occluded model coasts second frame");
+        let retired = link_world_flow_hypotheses(&mut tracks, &[jittered_a]);
+        assert_eq!(retired.len(), 1, "occluded model retires after max missed");
+        let unrelated = AffineFlow {
+            a: [9.0, 4.0, -3.0],
+            b: [6.0, 2.0, -2.0],
+        };
+        let replaced = link_world_flow_hypotheses(&mut tracks, &[unrelated]);
+        assert!(replaced.len() <= 2);
+        assert!(
+            replaced
+                .iter()
+                .any(|model| affine_flow_distance(model, &unrelated) < 1.0e-3)
+        );
+        assert!(tracks.len() <= 2);
     }
 
     #[test]

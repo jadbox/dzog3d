@@ -47,6 +47,26 @@ pub const LAYER_ORIGIN_OBSERVED: u8 = 0;
 pub const LAYER_ORIGIN_INFERRED: u8 = 1;
 pub const LAYER_ORIGIN_UNKNOWN: u8 = 2;
 
+/// Per-cell occlusion ordering: 0 nearest the observer, larger values behind.
+/// Viewport HUD is nearest, then camera-local held geometry, then dynamic
+/// world actors, then static world; unknown cells are unobserved (last).
+pub const OCCLUSION_VIEWPORT: u8 = 0;
+pub const OCCLUSION_HELD: u8 = 1;
+pub const OCCLUSION_DYNAMIC_WORLD: u8 = 2;
+pub const OCCLUSION_WORLD_STATIC: u8 = 3;
+pub const OCCLUSION_UNKNOWN: u8 = 4;
+
+/// Canonical occlusion order for one layer class code.
+pub fn class_occlusion_order(class: u8) -> u8 {
+    match class {
+        LAYER_VIEWPORT => OCCLUSION_VIEWPORT,
+        LAYER_HELD => OCCLUSION_HELD,
+        LAYER_DYNAMIC_WORLD => OCCLUSION_DYNAMIC_WORLD,
+        LAYER_WORLD_STATIC => OCCLUSION_WORLD_STATIC,
+        _ => OCCLUSION_UNKNOWN,
+    }
+}
+
 /// Explicit relation attaching a support to the observer frame. Viewport
 /// supports use `viewport_transform`; camera-local held supports use
 /// `local_motor` (composed with the observer camera motor). Renderers compose
@@ -150,6 +170,10 @@ pub struct ObserverLayerFrame {
     pub confidence: Vec<u8>,
     pub provenance: Vec<u8>,
     pub coverage: [f32; LAYER_CLASSES],
+    /// Per-cell inferred occlusion order: 0 nearest the observer; larger
+    /// values lie behind. Resolves the layered attachment/world stack.
+    #[serde(default)]
+    pub occlusion: Vec<u8>,
 }
 
 impl ObserverLayerFrame {
@@ -161,11 +185,13 @@ impl ObserverLayerFrame {
         if self.class.len() != cells
             || self.confidence.len() != cells
             || self.provenance.len() != cells
+            || (!self.occlusion.is_empty() && self.occlusion.len() != cells)
         {
             return Err("observer layer frame arrays do not match its extent".into());
         }
         if self.class.iter().any(|class| *class as usize >= LAYER_CLASSES)
             || self.provenance.iter().any(|origin| *origin > LAYER_ORIGIN_UNKNOWN)
+            || self.occlusion.iter().any(|order| *order > OCCLUSION_UNKNOWN)
             || self.coverage.iter().any(|value| !value.is_finite() || !(0.0..=1.0).contains(value))
         {
             return Err("observer layer frame carries an invalid class/provenance/coverage".into());

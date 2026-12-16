@@ -425,6 +425,23 @@ whole scene's biome/order, not a single-frame palette heuristic.
   observer record still deterministic (`observer: 16 frames ... 2
   attachments`). Still open in C2b2: occlusion ordering/temporal linking,
   full MLESAC/T-Linkage, held-out calibration.
+  **C2b2 temporal flow linking + per-cell occlusion order slice (2026-12-15):**
+  added `FlowTrack`/`link_world_flow_hypotheses` with named priors
+  (`FLOW_TRACK_LINK_PRIOR=0.30`, `FLOW_TRACK_BLEND_PRIOR=0.35`,
+  `FLOW_TRACK_MAX_MISSED_PRIOR=2`): world-flow models associate to nearest
+  unmatched track within the prior, blend toward observations, coast for up
+  to two occluded frames, retire afterward, start new tracks on large jumps,
+  and cap at two. Observer frames now carry per-cell `occlusion` ordering
+  (`OCCLUSION_VIEWPORT=0`, `HELD=1`, `DYNAMIC_WORLD=2`, `WORLD_STATIC=3`,
+  `UNKNOWN=4`) via `class_occlusion_order`, validated with the other layer
+  arrays. Added `temporal_flow_tracker_links_models_and_coasts_occlusion`
+  (association/blending, 2-frame coast, retirement, jump/new-track cap) and
+  extended the layered provenance test to assert occlusion order per cell
+  and that masked viewport/held/dynamic cells order ahead of world. Tests:
+  `rheo-dzog` 410, `rheo-dzog-render` 229, `dzog-seed` **39**, `dzog-play`
+  111, `rheo-bundle` 10, lawful 32/32, holon 9/9, single-world 9/9, moment
+  agreement PASS. Still open in C2b2: full MLESAC/T-Linkage multi-model
+  selection, held-out calibration.
   **Visible crown/lamp projection + brick edge AA slice (2026-12-15):**
   `observed_feature_projection_plan_in_frame` now gives emissive lamps a
   seed-tinted warm-white core and a distinct fixture depth/room-slot offset
@@ -1290,6 +1307,13 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 - Rheo clip: no popping, flicker, tearing, holes, occlusion errors or camera
   artifacts; reports minor static texture aliasing (same bytes previously
   reviewed clean/with shimmer — advisory model noise).
+
+### Fresh Rheo after C2b2 temporal linking + occlusion order (2026-12-15)
+
+- Recorded `out/1207_wolf3d_c2b2_temporal_order.mp4` (4.0 s, 1280x720,
+  24 fps, SSAA4, 96 frames); byte-identical default path clip.
+- Rheo clip: **clean** — no popping, flicker, tearing, aliasing/crawl, holes,
+  occlusion errors or camera artifacts.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

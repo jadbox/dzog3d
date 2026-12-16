@@ -1071,6 +1071,13 @@ explicit.
   z-depth plane; slanted plate test recovers normal and offset. Temporal
   linking/occlusion ordering remains open.
 
+### C2b2 temporal flow linking + per-cell occlusion order (2026-12-15)
+
+- World-flow hypothesis bank now tracks models across frames (association
+  prior, exponential blend, 2-frame occlusion coasting, cap 2). Layer frames
+  carry per-cell occlusion ordering (viewport < held < dynamic < world <
+  unknown). Fresh Rheo 1207 clip clean.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`
