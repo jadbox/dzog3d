@@ -452,7 +452,8 @@ struct HolonParams {
     arch: vec4<u32>,          // x active, y/z progression-axis bits
     arch2: vec4<f32>,         // floor_y, ceil_y, half_w, has_ceiling
     arch3: vec4<f32>,         // u_center, v_stage, pitch, lamp_y_offset
-    arch4: vec4<f32>,         // x bounce gain, y sky backdrop gain, z reserved
+    arch4: vec4<f32>,         // x bounce gain, y sky backdrop gain, z/w reserved
+    arch5: vec4<f32>,         // x haze start, y extinction, z max scatter, w gain
 };
 
 struct HolonHeader {
@@ -6086,9 +6087,13 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
     if (hit.kind == 9u && hit.arch_role > 0u) {
         // Aerial in-scatter is radiance along the view path, not reflectance:
         // the seed sky emitter supplies the veil colour.
-        let haze_t = clamp(1.0 - exp(-max(hit.t - 1.8, 0.0) * 0.070), 0.0, 0.62);
+        let haze_t = clamp(
+            1.0 - exp(-max(hit.t - holon_params.arch5.x, 0.0) * holon_params.arch5.y),
+            0.0,
+            holon_params.arch5.z,
+        );
         let haze_radiance = 0.55 * camera.sky_horizon.rgb + 0.45 * camera.sky_zenith.rgb;
-        split.base += haze_radiance * (haze_t * 0.42);
+        split.base += haze_radiance * (haze_t * holon_params.arch5.w);
     }
     // Emission is a property of the boundary record, not of one shading kind:
     // an observed triangle and an implicit sphere section both carry it.

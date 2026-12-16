@@ -2286,6 +2286,13 @@ provenance into the carrier sentinel. All production grammar primitives
 validate as `Inferred` + `TemplateGrammar`; HolonRegion producer/generation
 remains open.
 
+**Seed-derived aerial-haze closure (2026-12-15).** `AerialHazeClosure::from_seed`
+replaces the four fixed aerial-haze shader literals with values measured from
+the seed's recurrent motor path scale and aperture/opening share; the closure
+passes to the exact-architecture shader through `HolonParams.arch5`
+(`set_architecture_haze`), and its formula normalisation constants remain named
+in the moment registry. Other moments' seed/prior conversions remain open.
+
 **Transport moment registry (2026-12-15).** `rheo_dzog::transport_moment`
 names the five active analytic closures (contact AO, aerial haze,
 material/form reflectance, sky/ambient, luminaire flux) with measure, inputs,

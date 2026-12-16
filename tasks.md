@@ -551,7 +551,7 @@ second shading world.
   marked non-seed-derived/shared-support false with 4 named priors) and
   duplicate/observed-provenance rejection. `rheo-dzog` **391**, `dzog-seed`
   35, `dzog-play` 111, `rheo-dzog-render` 228, gate 30/30.
-- [ ] **B2 — Same seed/material support.**
+- [ ] **B2 — Same seed/material support (partial: aerial haze seed-derived).**
   `crates/rheo-dzog-render/src/room.wgsl` moments read the same Holon support,
   seed material/form/emission/sky/medium records and lights. Replace semantic
   `role == 10/11/12` branches with material/form/decal descriptors where
@@ -559,6 +559,19 @@ second shading world.
   wood/brick shader constants) to seed-derived values or explicitly named
   priors in the registry. Gate: renderer fixture + token scan for unlabelled
   role branches; material changes propagate from seed.
+  **Haze slice (2026-12-15):** added `transport_moment::AerialHazeClosure::
+  from_seed` deriving start distance, extinction, max scatter and gain from the
+  seed motor path scale and aperture/opening share; the four scalar priors in
+  the registry are now named closure normalisation constants, and
+  `seed_derived` is honestly true. Wired through a new `HolonParams.arch5`
+  uniform (`room.wgsl`), `RoomRenderer::set_architecture_haze` and `dzog-play`
+  (`SetArchitectureHaze` upload at offset 112; params buffer 112→128 B).
+  `dzog-gen seed moments --seed <path.seed>` reports the measured closure:
+  Wolf path 2.974 m/openness 0.086 -> start 1.636 m, extinction 0.0726/m, max
+  0.630, gain 0.440; Q2 path 2.813 m/openness 0.076 -> start 1.547 m,
+  extinction 0.0673/m, max 0.614, gain 0.417. Tests: `rheo-dzog` **392**,
+  `rheo-dzog-render` 228, `dzog-seed` 35, `dzog-play` 111, gate 30/30. Still
+  open: role branches, luminaire/fit constants and material shader priors.
 - [ ] **B3 — Reference field transport.**
   Implement one `flux(p,n)` / cascade reference path on the same support
   (CPU oracle + existing GPU cascade where available) that computes
@@ -698,6 +711,17 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   corridor, crown molding present; flags door-frame/ceiling-strip aliasing,
   soft/flat AO, flat/inconsistent lighting; 4.0 s clip clean forward motion,
   no popping/flicker/tearing/holes/occlusion errors/camera artifacts.
+
+### Fresh Rheo after B2 seed-derived aerial haze (2026-12-15)
+
+- Recorded `out/1185_wolf3d_seed_haze.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames; direct still `1185_wolf3d_seed_haze_direct.png`). Rheo direct/still
+  sees coherent corridor, crown molding, wall-base AO and aerial haze increasing
+  toward the vanishing point; flags ceiling-line/door-frame aliasing and slight
+  foreground-wall texture softness. 4.0 s clip: clean forward motion, no
+  popping/flicker/tearing/holes/occlusion errors/camera artifacts.
+- Objective metrics on the direct still: rough 0.9889, hi_freq 0.01324,
+  trim 0.0026, wrough 1.0154, brough 1.2833, bhf 0.00750, bcov 0.073.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

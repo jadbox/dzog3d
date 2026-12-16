@@ -9060,6 +9060,12 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     } else {
         (None, Vec::new(), rheo_dzog::unfoldment::ArchMetrics::default())
     };
+    let architecture_haze = stream_state
+        .as_ref()
+        .map(|state| {
+            rheo_dzog::transport_moment::AerialHazeClosure::from_seed(&state.seed).to_uniform()
+        })
+        .unwrap_or([1.8, 0.070, 0.62, 0.42]);
     let mut architecture_uploaded = false;
     let pulse_spec = load_pulse_spec(&options.bundle);
     let cloth_spec = load_cloth_spec(&options.bundle);
@@ -10771,6 +10777,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             renderer.set_architecture_light_gain(bundle_arch_fit.light_gain);
             renderer.set_architecture_bounce_gain(bundle_arch_fit.bounce_gain);
             renderer.set_architecture_sky_visual_gain(bundle_arch_fit.sky_visual_gain);
+            renderer.set_architecture_haze(architecture_haze);
             renderer.set_architecture_triangles(&queue, &architecture_triangles);
             architecture_uploaded = true;
         }

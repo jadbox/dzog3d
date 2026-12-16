@@ -847,6 +847,18 @@ explicit.
 - Fresh Rheo 1184: crown present; residual door/ceiling aliasing, flat/soft AO
   and lighting; 4.0 s clip clean forward motion.
 
+### Workstream B2 haze slice (2026-12-15)
+
+- `AerialHazeClosure::from_seed` derives aerial-haze start/extinction/max/gain
+  from seed motor path scale and aperture/opening share; renderer consumes it
+  via `HolonParams.arch5`, `set_architecture_haze` and `dzog-play` upload.
+  Registry updated with named closure priors and `seed_derived: true`.
+  `dzog-gen seed moments --seed` reports Wolf 1.636 m/0.0726/m/0.630/0.440 and
+  Q2 1.547 m/0.0673/m/0.614/0.417.
+- Fresh Rheo 1185 still: coherent corridor, crown, wall AO, aerial haze toward
+  vanishing point; flags ceiling-line/door-frame aliasing and foreground texture
+  softness. 4.0 s clip clean motion.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

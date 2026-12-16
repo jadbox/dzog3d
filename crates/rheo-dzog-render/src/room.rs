@@ -4768,6 +4768,7 @@ pub struct RoomRenderer {
     architecture_light_gain: f32,
     architecture_bounce_gain: f32,
     architecture_sky_visual_gain: f32,
+    architecture_haze: [f32; 4],
     architecture_lights: Vec<RoomLight>,
     observed_nodes_len: usize,
     observed_hidden: bool,
@@ -9141,6 +9142,7 @@ impl RoomRenderer {
             architecture_light_gain: 1.0,
             architecture_bounce_gain: 1.0,
             architecture_sky_visual_gain: 1.0,
+            architecture_haze: [1.8, 0.070, 0.62, 0.42],
             architecture_lights: Vec::new(),
             observed_nodes_len: 0,
             observed_hidden: false,
@@ -13369,6 +13371,21 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
         self.architecture_sky_visual_gain = if gain.is_finite() { gain.max(0.0) } else { 1.0 };
     }
 
+    /// Publish the seed-measured aerial-haze closure: start, extinction,
+    /// maximum scatter, gain.
+    pub fn set_architecture_haze(&mut self, haze: [f32; 4]) {
+        let fallback = [1.8, 0.070, 0.62, 0.42];
+        let mut out = [0.0; 4];
+        for index in 0..4 {
+            out[index] = if haze[index].is_finite() && haze[index] >= 0.0 {
+                haze[index]
+            } else {
+                fallback[index]
+            };
+        }
+        self.architecture_haze = out;
+    }
+
     pub fn set_architecture_metrics(&mut self, queue: &wgpu::Queue, metrics: [f32; 8]) {
         self.architecture_center_u = metrics[4];
         self.architecture_floor_y = metrics[0];
@@ -13579,6 +13596,11 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
             &self.holons.params,
             100,
             &self.architecture_sky_visual_gain.to_le_bytes(),
+        );
+        queue.write_buffer(
+            &self.holons.params,
+            112,
+            bytemuck::cast_slice(&self.architecture_haze),
         );
         if std::env::var_os("RHEO_DEBUG_LIGHTS").is_some() {
             eprintln!("architecture lights: {} from {} tris", lights.len(), triangles.len());

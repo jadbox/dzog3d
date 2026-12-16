@@ -18,7 +18,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         [verb, bundle, rest @ ..] if verb == "observe" => observe(bundle, rest),
         [verb, rest @ ..] if verb == "moments" => moments(rest),
         _ => Err(
-            "usage: dzog-gen seed <enfold <bundle> <out.seed> [options] | calibrate <bundle> [--scales] | inspect <seed> [--json] | audit <bundle> <seed> [options] | shuffle <seed> <out.seed> | assess <bundle> [--json] [--max-points N] [--no-calibrate] | observe <bundle> [--json] [--fps F] [--max-points N] [--no-calibrate] | moments [--json]>"
+            "usage: dzog-gen seed <enfold <bundle> <out.seed> [options] | calibrate <bundle> [--scales] | inspect <seed> [--json] | audit <bundle> <seed> [options] | shuffle <seed> <out.seed> | assess <bundle> [--json] [--max-points N] [--no-calibrate] | observe <bundle> [--json] [--fps F] [--max-points N] [--no-calibrate] | moments [--json] [--seed <path>]>"
                 .into(),
         ),
     }
@@ -211,11 +211,36 @@ fn calibrate(bundle: &str, rest: &[String]) -> Result<(), String> {
 fn moments(rest: &[String]) -> Result<(), String> {
     let moments = rheo_dzog::transport_moment::transport_moment_registry();
     rheo_dzog::transport_moment::validate_transport_moment_registry(&moments)?;
+    let seed_path = rest.windows(2).find_map(|pair| {
+        (pair[0] == "--seed").then(|| pair[1].clone())
+    });
+    let closure = match seed_path.as_deref() {
+        Some(path) => {
+            let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
+            let seed = ImplicateSeed::decode(&bytes)?;
+            Some(rheo_dzog::transport_moment::AerialHazeClosure::from_seed(&seed))
+        }
+        None => None,
+    };
     if rest.iter().any(|arg| arg == "--json") {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&moments).map_err(|error| error.to_string())?
-        );
+        match closure {
+            Some(closure) => {
+                let value = serde_json::json!({
+                    "moments": moments,
+                    "aerial_haze_closure": closure,
+                });
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&value).map_err(|error| error.to_string())?
+                );
+            }
+            None => {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&moments).map_err(|error| error.to_string())?
+                );
+            }
+        }
         return Ok(());
     }
     println!("transport moments: {} (all default enabled)", moments.len());
@@ -236,6 +261,17 @@ fn moments(rest: &[String]) -> Result<(), String> {
             moment.seed_derived,
             moment.provenance.label(),
             moment.fixed_priors.len()
+        );
+    }
+    if let Some(closure) = closure {
+        println!(
+            "seed haze closure: path {:.3} m openness {:.3} -> start {:.3} m extinction {:.4}/m max {:.3} gain {:.3}",
+            closure.path_scale,
+            closure.openness,
+            closure.start_distance,
+            closure.extinction,
+            closure.max_scatter,
+            closure.gain
         );
     }
     Ok(())
