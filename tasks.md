@@ -592,9 +592,26 @@ measured gate, not prose.
   clean. Tests: `rheo-dzog` **432**, `dzog-seed` 48, `dzog-play` 111,
   `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33, holon 9/9,
   single-world 9/9, moment agreement PASS, capture corpus PASS, D1 gate PASS.
+  **P1 explicit pose-graph loop-closure factor slice (2026-12-16):** added
+  `FactorGraphLoopFactor` (`view_a`, `view_b`, relative rotation vector of
+  `R_a^T R_b`, relative translation in view-a camera coordinates, isotropic
+  weight) and `factor_graph_refine_with_loops`; loop residuals (6 DOF) use
+  numeric Jacobians over the two view poses, add Schur pose Hessian/gradient
+  and separate `loop_cost` to the LM objective, and preserve the default
+  no-loop `factor_graph_refine` wrapper. Validation rejects out-of-range views,
+  identical view pairs, negative/non-finite weights and non-finite
+  measurements; `FactorGraphSummary.loop_cost` reports closure cost. Test
+  `factor_graph_loop_factor_closes_pose_gap` perturbs box view2 by
+  0.03 rad/0.08 m, verifies loop factor drives loop cost <1e-6, view2 center
+  error <0.05 m, final RMS <0.1 px, and invalid loops error. Fresh
+  `out/1278_wolf3d_p1_loop_factors.mp4` and
+  `out/1279_q2_p1_loop_factors.mp4` byte-identical to 1276/1277; Rheo clips
+  clean. Tests: `rheo-dzog` **433**, `dzog-seed` 48, `dzog-play` 111,
+  `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33, holon 9/9,
+  single-world 9/9, moment agreement PASS, capture corpus PASS, D1 gate PASS.
   Remaining P1: held-out real Q2 localization quality (8.13 px RMS), Wolf
-  near-static refusal, explicit loop factors, non-planar intrinsics,
-  rolling-shutter opt-in, and closed-form 5-pt.
+  near-static refusal, non-planar intrinsics, rolling-shutter opt-in, and
+  closed-form 5-pt.
   **Q2/Wolf3D default-path validation + seed lighting priority (2026-12-16):**
   production now applies seed-derived `LightingClosure` even when a bundle
   `.fit.json` exists; stale fit lighting values are opt-in only via
@@ -2557,6 +2574,14 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 - Rheo clip: Wolf clean (no defects); Q2 lighting/exposure/lamps/architecture
   present, no defects, flat floor lighting and high-contrast end doorway
   noted.
+
+### Fresh Rheo after P1 loop factors (2026-12-16)
+
+- Recorded `out/1278_wolf3d_p1_loop_factors.mp4` and
+  `out/1279_q2_p1_loop_factors.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames); byte-identical to 1276/1277.
+- Rheo clip: Wolf clean (no defects); Q2 clean, no defects, coherent
+  architecture/lighting, lamps visible but dim noted.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

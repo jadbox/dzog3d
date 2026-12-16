@@ -1570,6 +1570,18 @@ impl Default for FactorGraphOptions {
     }
 }
 
+/// Explicit pose-graph loop-closure factor between two views: measured
+/// relative rotation (rotation vector of `R_a^T R_b`) and relative translation
+/// in view-a camera coordinates, with an isotropic information weight.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FactorGraphLoopFactor {
+    pub view_a: usize,
+    pub view_b: usize,
+    pub relative_rotation: [f32; 3],
+    pub relative_translation: [f32; 3],
+    pub weight: f32,
+}
+
 /// Deterministic, provenance-labelled report from the Schur-complement
 /// pose-landmark factor graph. The first view is pinned as canonical gauge;
 /// landmarks and remaining views are jointly refined with Levenberg damping.
@@ -1585,6 +1597,7 @@ pub struct FactorGraphSummary {
     pub gauge_dimensions: usize,
     pub initial_cost: f64,
     pub final_cost: f64,
+    pub loop_cost: f64,
     pub initial_rms_px: f32,
     pub final_rms_px: f32,
     pub pose_rank: usize,
@@ -1719,7 +1732,168 @@ struct FgBlocks {
     g_l: Vec<[f64; 3]>,
     b: Vec<std::collections::BTreeMap<usize, [[f64; 3]; 6]>>,
     cost: f64,
+    loop_cost: f64,
     observations: usize,
+}
+
+fn fg_basis_matrix(view: &CaptureView) -> [[f64; 3]; 3] {
+    [
+        [view.right[0] as f64, view.up[0] as f64, view.forward[0] as f64],
+        [view.right[1] as f64, view.up[1] as f64, view.forward[1] as f64],
+        [view.right[2] as f64, view.up[2] as f64, view.forward[2] as f64],
+    ]
+}
+
+fn fg_rotvec_from_matrix(r: [[f64; 3]; 3]) -> [f64; 3] {
+    let trace = r[0][0] + r[1][1] + r[2][2];
+    let cosine = ((trace - 1.0) * 0.5).clamp(-1.0, 1.0);
+    let angle = cosine.acos();
+    if angle < 1.0e-8 {
+        return [
+            0.5 * (r[2][1] - r[1][2]),
+            0.5 * (r[0][2] - r[2][0]),
+            0.5 * (r[1][0] - r[0][1]),
+        ];
+    }
+    if (std::f64::consts::PI - angle).abs() < 1.0e-5 {
+        let axis = [
+            (r[0][0] + 1.0).max(0.0).sqrt(),
+            (r[1][1] + 1.0).max(0.0).sqrt(),
+            (r[2][2] + 1.0).max(0.0).sqrt(),
+        ];
+        let sign = if r[2][1] - r[1][2] < 0.0 && axis[0] > 0.0 { -1.0 } else { 1.0 };
+        return [axis[0] * angle * sign, axis[1] * angle * sign, axis[2] * angle * sign];
+    }
+    let factor = angle / (2.0 * angle.sin());
+    [
+        (r[2][1] - r[1][2]) * factor,
+        (r[0][2] - r[2][0]) * factor,
+        (r[1][0] - r[0][1]) * factor,
+    ]
+}
+
+fn fg_loop_residual(
+    view_a: &CaptureView,
+    view_b: &CaptureView,
+    factor: &FactorGraphLoopFactor,
+) -> [f64; 6] {
+    let ra = fg_basis_matrix(view_a);
+    let rb = fg_basis_matrix(view_b);
+    let mut rel = [[0.0f64; 3]; 3];
+    for i in 0..3 {
+        for j in 0..3 {
+            for k in 0..3 {
+                rel[i][j] += ra[k][i] * rb[k][j];
+            }
+        }
+    }
+    let rot = fg_rotvec_from_matrix(rel);
+    let world_delta = [
+        view_b.center[0] as f64 - view_a.center[0] as f64,
+        view_b.center[1] as f64 - view_a.center[1] as f64,
+        view_b.center[2] as f64 - view_a.center[2] as f64,
+    ];
+    let local_delta = [
+        ra[0][0] * world_delta[0] + ra[1][0] * world_delta[1] + ra[2][0] * world_delta[2],
+        ra[0][1] * world_delta[0] + ra[1][1] * world_delta[1] + ra[2][1] * world_delta[2],
+        ra[0][2] * world_delta[0] + ra[1][2] * world_delta[1] + ra[2][2] * world_delta[2],
+    ];
+    [
+        rot[0] - factor.relative_rotation[0] as f64,
+        rot[1] - factor.relative_rotation[1] as f64,
+        rot[2] - factor.relative_rotation[2] as f64,
+        local_delta[0] - factor.relative_translation[0] as f64,
+        local_delta[1] - factor.relative_translation[1] as f64,
+        local_delta[2] - factor.relative_translation[2] as f64,
+    ]
+}
+
+fn fg_add_loop_factors(
+    blocks: &mut FgBlocks,
+    views: &[CaptureView],
+    loops: &[FactorGraphLoopFactor],
+) -> Result<(), String> {
+    for (index, loop_factor) in loops.iter().enumerate() {
+        if loop_factor.view_a >= views.len() || loop_factor.view_b >= views.len() {
+            return Err(format!("factor graph loop {index}: view index out of range"));
+        }
+        if loop_factor.view_a == loop_factor.view_b {
+            return Err(format!("factor graph loop {index}: view_a == view_b"));
+        }
+        if !loop_factor.weight.is_finite() || loop_factor.weight < 0.0 {
+            return Err(format!("factor graph loop {index}: invalid weight"));
+        }
+        if !loop_factor.relative_rotation.iter().all(|v| v.is_finite())
+            || !loop_factor.relative_translation.iter().all(|v| v.is_finite())
+        {
+            return Err(format!("factor graph loop {index}: non-finite measurement"));
+        }
+        if loop_factor.view_a == 0 && loop_factor.view_b == 0 {
+            continue;
+        }
+        let base_a = views[loop_factor.view_a].clone();
+        let base_b = views[loop_factor.view_b].clone();
+        let residual_at = |params: &[f64; 12]| -> [f64; 6] {
+            let a = fg_apply_pose(
+                &base_a,
+                &[params[0], params[1], params[2], params[3], params[4], params[5]],
+            );
+            let b = fg_apply_pose(
+                &base_b,
+                &[params[6], params[7], params[8], params[9], params[10], params[11]],
+            );
+            fg_loop_residual(&a, &b, loop_factor)
+        };
+        let zero = [0.0f64; 12];
+        let base_residual = residual_at(&zero);
+        let mut jac = [[0.0f64; 12]; 6];
+        let eps = 1.0e-6;
+        for column in 0..12 {
+            let mut probe = zero;
+            probe[column] = eps;
+            let shifted = residual_at(&probe);
+            for row in 0..6 {
+                jac[row][column] = (shifted[row] - base_residual[row]) / eps;
+            }
+        }
+        let weight = loop_factor.weight as f64;
+        blocks.loop_cost += weight
+            * base_residual
+                .iter()
+                .map(|v| v * v)
+                .sum::<f64>();
+        let mut local_h = [[0.0f64; 12]; 12];
+        let mut local_g = [0.0f64; 12];
+        for i in 0..12 {
+            for row in 0..6 {
+                local_g[i] += jac[row][i] * base_residual[row] * weight;
+                for j in 0..12 {
+                    local_h[i][j] += jac[row][i] * jac[row][j] * weight;
+                }
+            }
+        }
+        let map_col = |column: usize| -> Option<usize> {
+            let (view_index, local_index) = if column < 6 {
+                (loop_factor.view_a, column)
+            } else {
+                (loop_factor.view_b, column - 6)
+            };
+            if view_index == 0 {
+                None
+            } else {
+                Some((view_index - 1) * 6 + local_index)
+            }
+        };
+        for i in 0..12 {
+            let Some(gi) = map_col(i) else { continue };
+            blocks.g_p[gi] += local_g[i];
+            for j in 0..12 {
+                let Some(gj) = map_col(j) else { continue };
+                blocks.h_pp[gi][gj] += local_h[i][j];
+            }
+        }
+    }
+    Ok(())
 }
 
 fn fg_blocks(
@@ -1728,6 +1902,7 @@ fn fg_blocks(
     focal_scale: f64,
     radial_k1: f64,
     weights: Option<&[f64]>,
+    loops: &[FactorGraphLoopFactor],
 ) -> Result<FgBlocks, String> {
     let views = evidence.views.len();
     let points = evidence.points.len();
@@ -1741,6 +1916,7 @@ fn fg_blocks(
         g_l: vec![[0.0f64; 3]; points],
         b: vec![std::collections::BTreeMap::new(); points],
         cost: 0.0,
+        loop_cost: 0.0,
         observations: 0,
     };
     let mut obs_index = 0usize;
@@ -1818,6 +1994,7 @@ fn fg_blocks(
             }
         }
     }
+    fg_add_loop_factors(&mut blocks, &evidence.views, loops)?;
     Ok(blocks)
 }
 
@@ -2276,7 +2453,7 @@ fn fg_prune_singular_landmarks(
     focal_scale: f64,
     radial_k1: f64,
 ) -> Result<(CaptureEvidence, usize), String> {
-    let blocks = fg_blocks(evidence, sigma, focal_scale, radial_k1, None)?;
+    let blocks = fg_blocks(evidence, sigma, focal_scale, radial_k1, None, &[])?;
     let mut kept = Vec::new();
     let mut pruned = 0usize;
     for (index, point) in evidence.points.iter().enumerate() {
@@ -2362,6 +2539,7 @@ struct FgLmResult {
     initial_cost: f64,
     initial_observations: usize,
     final_cost: f64,
+    final_loop_cost: f64,
     converged: bool,
 }
 
@@ -2370,9 +2548,10 @@ fn fg_lm_pass(
     options: &FactorGraphOptions,
     sigma: f64,
     focal_scale: f64,
+    loops: &[FactorGraphLoopFactor],
 ) -> Result<FgLmResult, String> {
     let radial_k1 = options.radial_k1 as f64;
-    let initial_blocks = fg_blocks(evidence, sigma, focal_scale, radial_k1, None)?;
+    let initial_blocks = fg_blocks(evidence, sigma, focal_scale, radial_k1, None, loops)?;
     let initial_observations = initial_blocks.observations;
     let initial_cost = initial_blocks.cost;
     let gauge_center = [
@@ -2402,7 +2581,7 @@ fn fg_lm_pass(
             radial_k1,
             options.huber_delta_px as f64,
         );
-        let blocks = fg_blocks(&current, sigma, focal_scale, radial_k1, Some(&weights))?;
+        let blocks = fg_blocks(&current, sigma, focal_scale, radial_k1, Some(&weights), loops)?;
         let Some(step) = fg_solve_step(&blocks, lambda) else {
             lambda *= 10.0;
             if lambda > FACTOR_GRAPH_LAMBDA_MAX {
@@ -2412,7 +2591,7 @@ fn fg_lm_pass(
         };
         let candidate = fg_apply_step(&current, &step, gauge_center, gauge_radius);
         let Ok(candidate_blocks) =
-            fg_blocks(&candidate, sigma, focal_scale, radial_k1, Some(&weights))
+            fg_blocks(&candidate, sigma, focal_scale, radial_k1, Some(&weights), loops)
         else {
             lambda *= 10.0;
             if lambda > FACTOR_GRAPH_LAMBDA_MAX {
@@ -2420,9 +2599,11 @@ fn fg_lm_pass(
             }
             continue;
         };
-        if candidate_blocks.cost < blocks.cost {
+        let current_total = blocks.cost + blocks.loop_cost;
+        let candidate_total = candidate_blocks.cost + candidate_blocks.loop_cost;
+        if candidate_total < current_total {
             let rel_drop =
-                (blocks.cost - candidate_blocks.cost) / blocks.cost.max(1.0e-12);
+                (current_total - candidate_total) / current_total.max(1.0e-12);
             let step_norm = step
                 .delta_p
                 .iter()
@@ -2447,13 +2628,14 @@ fn fg_lm_pass(
             }
         }
     }
-    let final_blocks = fg_blocks(&current, sigma, focal_scale, radial_k1, None)?;
+    let final_blocks = fg_blocks(&current, sigma, focal_scale, radial_k1, None, loops)?;
     Ok(FgLmResult {
         evidence: current,
         iterations,
         initial_cost,
         initial_observations,
         final_cost: final_blocks.cost,
+        final_loop_cost: final_blocks.loop_cost,
         converged,
     })
 }
@@ -2465,6 +2647,16 @@ fn fg_lm_pass(
 pub fn factor_graph_refine(
     evidence: &CaptureEvidence,
     options: &FactorGraphOptions,
+) -> Result<(CaptureEvidence, FactorGraphSummary), String> {
+    factor_graph_refine_with_loops(evidence, options, &[])
+}
+
+/// Joint pose-landmark factor graph refinement with optional explicit
+/// pose-graph loop-closure factors.
+pub fn factor_graph_refine_with_loops(
+    evidence: &CaptureEvidence,
+    options: &FactorGraphOptions,
+    loops: &[FactorGraphLoopFactor],
 ) -> Result<(CaptureEvidence, FactorGraphSummary), String> {
     if !options.sigma_px.is_finite() || options.sigma_px <= 0.0 {
         return Err("factor graph: sigma_px must be finite and positive".into());
@@ -2520,7 +2712,7 @@ pub fn factor_graph_refine(
     let sigma = options.sigma_px as f64;
     let focal_scale = options.focal_scale as f64;
     let radial_k1 = options.radial_k1 as f64;
-    let original_blocks = fg_blocks(evidence, sigma, focal_scale, radial_k1, None)?;
+    let original_blocks = fg_blocks(evidence, sigma, focal_scale, radial_k1, None, loops)?;
     let observations_original = original_blocks.observations;
     if observations_original == 0 {
         return Err("factor graph: no observations".into());
@@ -2545,6 +2737,7 @@ pub fn factor_graph_refine(
             gauge_dimensions: 7,
             initial_cost: original_blocks.cost,
             final_cost: original_blocks.cost,
+            loop_cost: original_blocks.loop_cost,
             initial_rms_px: rms_px(original_blocks.cost, observations_original),
             final_rms_px: rms_px(original_blocks.cost, observations_original),
             pose_rank: 0,
@@ -2568,7 +2761,7 @@ pub fn factor_graph_refine(
     }
     let (mut working, pruned_landmarks) =
         fg_prune_singular_landmarks(evidence, sigma, focal_scale, radial_k1)?;
-    let working_blocks = fg_blocks(&working, sigma, focal_scale, radial_k1, None)?;
+    let working_blocks = fg_blocks(&working, sigma, focal_scale, radial_k1, None, loops)?;
     let working_observations = working_blocks.observations;
     if working_observations == 0 {
         return Err("factor graph: no observations after singular landmark pruning".into());
@@ -2579,7 +2772,7 @@ pub fn factor_graph_refine(
     let mut had_initial = false;
     let mut final_result: Option<FgLmResult> = None;
     for pass in 0..3 {
-        let result = fg_lm_pass(&working, options, sigma, focal_scale)?;
+        let result = fg_lm_pass(&working, options, sigma, focal_scale, loops)?;
         if !had_initial {
             initial_cost = result.initial_cost;
             had_initial = true;
@@ -2605,7 +2798,7 @@ pub fn factor_graph_refine(
     }
     let result = final_result.ok_or("factor graph: no refinement pass completed")?;
     let mut current = result.evidence;
-    let final_blocks = fg_blocks(&current, sigma, focal_scale, radial_k1, None)?;
+    let final_blocks = fg_blocks(&current, sigma, focal_scale, radial_k1, None, loops)?;
     let observations = final_blocks.observations;
     let final_cost = final_blocks.cost;
     let final_rms_px = rms_px(final_cost, observations);
@@ -2665,6 +2858,7 @@ pub fn factor_graph_refine(
         gauge_dimensions: 7,
         initial_cost,
         final_cost,
+        loop_cost: final_blocks.loop_cost,
         initial_rms_px: rms_px(initial_cost, working_observations),
         final_rms_px,
         pose_rank,
@@ -4898,6 +5092,72 @@ mod tests {
             }
         )
         .is_err());
+    }
+
+    #[test]
+    fn factor_graph_loop_factor_closes_pose_gap() {
+        let truth = box_scene();
+        let ra = fg_basis_matrix(&truth.views[0]);
+        let rb = fg_basis_matrix(&truth.views[2]);
+        let mut rel = [[0.0f64; 3]; 3];
+        for i in 0..3 {
+            for j in 0..3 {
+                for k in 0..3 {
+                    rel[i][j] += ra[k][i] * rb[k][j];
+                }
+            }
+        }
+        let rot = fg_rotvec_from_matrix(rel);
+        let delta = [
+            truth.views[2].center[0] as f64 - truth.views[0].center[0] as f64,
+            truth.views[2].center[1] as f64 - truth.views[0].center[1] as f64,
+            truth.views[2].center[2] as f64 - truth.views[0].center[2] as f64,
+        ];
+        let local = [
+            ra[0][0] * delta[0] + ra[1][0] * delta[1] + ra[2][0] * delta[2],
+            ra[0][1] * delta[0] + ra[1][1] * delta[1] + ra[2][1] * delta[2],
+            ra[0][2] * delta[0] + ra[1][2] * delta[1] + ra[2][2] * delta[2],
+        ];
+        let loop_factor = FactorGraphLoopFactor {
+            view_a: 0,
+            view_b: 2,
+            relative_rotation: [rot[0] as f32, rot[1] as f32, rot[2] as f32],
+            relative_translation: [local[0] as f32, local[1] as f32, local[2] as f32],
+            weight: 1000.0,
+        };
+        let mut dirty = truth.clone();
+        dirty.views[2] = fg_apply_pose(
+            &truth.views[2],
+            &[0.03, -0.02, 0.01, 0.08, -0.05, 0.04],
+        );
+        let options = FactorGraphOptions {
+            outlier_threshold_px: 0.0,
+            ..Default::default()
+        };
+        let (_, no_loop) = factor_graph_refine(&dirty, &options).unwrap();
+        let (refined_loop, with_loop) =
+            factor_graph_refine_with_loops(&dirty, &options, &[loop_factor]).unwrap();
+        assert!(no_loop.loop_cost == 0.0);
+        assert!(
+            with_loop.loop_cost < 1.0e-6,
+            "loop cost {}",
+            with_loop.loop_cost
+        );
+        let center_error = ((refined_loop.views[2].center[0] - truth.views[2].center[0]).powi(2)
+            + (refined_loop.views[2].center[1] - truth.views[2].center[1]).powi(2)
+            + (refined_loop.views[2].center[2] - truth.views[2].center[2]).powi(2))
+        .sqrt();
+        assert!(center_error < 0.05, "loop-closed view center error {center_error}");
+        assert!(with_loop.final_rms_px < 0.1);
+        let mut invalid = loop_factor;
+        invalid.view_b = 9;
+        assert!(factor_graph_refine_with_loops(&dirty, &options, &[invalid]).is_err());
+        invalid = loop_factor;
+        invalid.view_b = 0;
+        assert!(factor_graph_refine_with_loops(&dirty, &options, &[invalid]).is_err());
+        invalid = loop_factor;
+        invalid.weight = -1.0;
+        assert!(factor_graph_refine_with_loops(&dirty, &options, &[invalid]).is_err());
     }
 
     #[test]

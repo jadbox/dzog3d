@@ -2482,6 +2482,12 @@ across scales rather than smallest scale priority; real contact-sign agreement
 rises to ~0.92 (threshold 0.95), envelope coverage remains ~0.86-0.88, and 2D
 holdout still has no agreeing observed views.
 
+**Explicit pose-graph loop-closure factors (2026-12-16).** Factor-graph
+refinement accepts optional relative-pose loop measurements between views
+(6-DOF rotation/translation residuals with information weight), adds their
+Schur pose information and separate closure cost, and validates degenerate or
+non-finite loop constraints.
+
 **Incremental factor-graph smoothing (2026-12-16).** Growing view-prefix
 batches refine incrementally with warm-started poses/landmarks and per-step
 observability/residual/refusal diagnostics while preserving the pinned

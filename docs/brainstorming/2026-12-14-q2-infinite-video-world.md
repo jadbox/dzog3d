@@ -1428,6 +1428,13 @@ explicit.
   <0.1 px final RMS matching batch, deterministic. Real Q2/Wolf tracking
   limitations unchanged.
 
+### P1 explicit loop-closure factor (2026-12-16)
+
+- Added `FactorGraphLoopFactor` and `factor_graph_refine_with_loops` with
+  numeric-Jacobian 6-DOF relative-pose loop residuals and separate loop cost;
+  box view2 perturbation test closes loop cost <1e-6 and center error <0.05 m,
+  deterministic; invalid loop validation errors.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`
