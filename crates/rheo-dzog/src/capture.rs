@@ -707,6 +707,176 @@ pub fn assess_capture(evidence: &CaptureEvidence) -> Result<CaptureModel, String
     })
 }
 
+/// Synthetic algebraic controls for the unified capture assessor (A3).
+/// Every control returns a `CaptureEvidence` consumed by the same
+/// `assess_capture` path; labels are diagnostic only, never game/genre
+/// branches. Covers planar 2D, moving planar 2.5D, perspective 3D,
+/// orthographic layered, frame-shuffle, static-clip and refusal controls.
+pub fn synthetic_capture_controls() -> Vec<(&'static str, CaptureEvidence)> {
+    fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    }
+    fn look_at(center: [f32; 3], target: [f32; 3]) -> CaptureView {
+        let forward = normalize(sub(target, center)).unwrap();
+        let world_up = [0.0, 1.0, 0.0];
+        let right = normalize(cross(world_up, forward))
+            .unwrap_or_else(|| normalize(cross(forward, [1.0, 0.0, 0.0])).unwrap_or([1.0, 0.0, 0.0]));
+        let up = normalize(cross(forward, right)).unwrap();
+        CaptureView {
+            center,
+            right,
+            up,
+            forward,
+            fov_y: 70.0f32.to_radians(),
+            width: 640,
+            height: 360,
+        }
+    }
+    let make_planar = |moving: bool| -> CaptureEvidence {
+        let views = if moving {
+            vec![
+                look_at([0.0, 1.5, 0.0], [0.0, 1.5, 4.0]),
+                look_at([1.0, 1.5, 0.0], [0.0, 1.5, 4.0]),
+                look_at([2.0, 1.5, 0.0], [0.0, 1.5, 4.0]),
+            ]
+        } else {
+            vec![look_at([0.0, 1.5, 0.0], [0.0, 1.5, 4.0])]
+        };
+        let mut points = Vec::new();
+        for ix in 0..4 {
+            for iy in 0..3 {
+                let xyz = [ix as f32 - 1.5, iy as f32 * 0.8 - 0.5, 4.0];
+                let mut observations = Vec::new();
+                for (index, view) in views.iter().enumerate() {
+                    if let Some(uv) = view.project_perspective(xyz) {
+                        observations.push(CaptureObservation { view: index, uv });
+                    }
+                }
+                points.push(CapturePoint {
+                    xyz,
+                    normal: Some([0.0, 0.0, 1.0]),
+                    observations,
+                });
+            }
+        }
+        CaptureEvidence { views, points }
+    };
+    let make_box = || -> CaptureEvidence {
+        let points = [
+            ([1.0, 1.0, 4.0], [0.0, 0.0, -1.0]),
+            ([2.0, 1.0, 4.0], [0.0, 0.0, -1.0]),
+            ([3.0, 1.0, 4.0], [0.0, 0.0, -1.0]),
+            ([1.0, 2.0, 4.0], [0.0, 1.0, 0.0]),
+            ([2.0, 2.0, 4.0], [0.0, 1.0, 0.0]),
+            ([3.0, 2.0, 4.0], [1.0, 0.0, 0.0]),
+            ([1.0, 1.0, 5.0], [1.0, 0.0, 0.0]),
+            ([2.0, 1.0, 5.0], [0.0, 0.0, 1.0]),
+            ([3.0, 1.0, 5.0], [0.0, 1.0, 0.0]),
+            ([1.0, 2.0, 5.0], [1.0, 0.0, 0.0]),
+            ([2.0, 2.0, 5.0], [0.0, 0.0, 1.0]),
+            ([3.0, 2.0, 5.0], [0.0, 1.0, 0.0]),
+        ];
+        let views = vec![
+            look_at([2.0, 1.5, 0.0], [2.0, 1.5, 4.5]),
+            look_at([0.0, 1.5, 1.0], [2.0, 1.5, 4.5]),
+            look_at([4.0, 1.5, 1.0], [2.0, 1.5, 4.5]),
+        ];
+        let mut out = Vec::new();
+        for (xyz, normal) in points {
+            let mut observations = Vec::new();
+            for (index, view) in views.iter().enumerate() {
+                if let Some(uv) = view.project_perspective(xyz) {
+                    observations.push(CaptureObservation { view: index, uv });
+                }
+            }
+            out.push(CapturePoint {
+                xyz,
+                normal: Some(normal),
+                observations,
+            });
+        }
+        CaptureEvidence { views, points: out }
+    };
+    let make_ortho = || -> CaptureEvidence {
+        let view = CaptureView {
+            center: [0.0, 0.0, 0.0],
+            right: [1.0, 0.0, 0.0],
+            up: [0.0, 1.0, 0.0],
+            forward: [0.0, 0.0, 1.0],
+            fov_y: 60.0f32.to_radians(),
+            width: 320,
+            height: 240,
+        };
+        let mut points = Vec::new();
+        for z in [2.0f32, 4.0] {
+            for ix in 0..4 {
+                for iy in 0..3 {
+                    let xyz = [ix as f32 - 1.5, iy as f32 - 1.0, z];
+                    let uv = [
+                        view.width as f32 * 0.5 + xyz[0] * 40.0,
+                        view.height as f32 * 0.5 - xyz[1] * 40.0,
+                    ];
+                    points.push(CapturePoint {
+                        xyz,
+                        normal: Some([0.0, 0.0, 1.0]),
+                        observations: vec![CaptureObservation { view: 0, uv }],
+                    });
+                }
+            }
+        }
+        CaptureEvidence { views: vec![view], points }
+    };
+    let boxed = make_box();
+    // Frame-shuffle control: reorder views [2,0,1] and remap observations.
+    let order = [2usize, 0, 1];
+    let shuffled = CaptureEvidence {
+        views: order.iter().map(|i| boxed.views[*i].clone()).collect(),
+        points: boxed
+            .points
+            .iter()
+            .map(|point| {
+                let mut next = point.clone();
+                for obs in &mut next.observations {
+                    obs.view = order
+                        .iter()
+                        .position(|old| *old == obs.view)
+                        .unwrap_or(obs.view);
+                }
+                next
+            })
+            .collect(),
+    };
+    // Static-clip control: repeated single view with motion span zero.
+    let first = boxed.views[0].clone();
+    let static_clip = CaptureEvidence {
+        views: vec![first.clone(), first.clone(), first],
+        points: boxed
+            .points
+            .iter()
+            .map(|point| {
+                let mut next = point.clone();
+                for obs in &mut next.observations {
+                    obs.view = 0;
+                }
+                next
+            })
+            .collect(),
+    };
+    vec![
+        ("synthetic_2d_planar", make_planar(false)),
+        ("synthetic_2d_2p5d_moving", make_planar(true)),
+        ("synthetic_3d_perspective_box", boxed),
+        ("synthetic_affine_orthographic_grid", make_ortho()),
+        ("control_frame_shuffle", shuffled),
+        ("control_static_clip", static_clip),
+        ("control_refusal_insufficient", CaptureEvidence::default()),
+    ]
+}
+
 /// Motor inverse check for a view pair: relative motor maps view-0 local rays
 /// into view-1 local rays.
 pub fn relative_view_motor(from: &CaptureView, to: &CaptureView) -> Option<Pga3> {
@@ -1068,6 +1238,47 @@ mod tests {
             }
         }
         CaptureEvidence { views, points }
+    }
+
+    #[test]
+    fn synthetic_controls_cover_2d_2p5d_3d_permutation_static_and_refusal() {
+        let controls = synthetic_capture_controls();
+        let mut models = std::collections::BTreeMap::new();
+        let mut subspaces = std::collections::BTreeMap::new();
+        for (label, evidence) in controls {
+            let model = assess_capture(&evidence).unwrap();
+            let subspace = ProjectionSubspace::from_model(&model);
+            models.insert(label, model);
+            subspaces.insert(label, subspace);
+        }
+        assert_eq!(subspaces["synthetic_2d_planar"].kind, ProjectionSubspaceKind::Planar);
+        assert_eq!(
+            subspaces["synthetic_2d_2p5d_moving"].kind,
+            ProjectionSubspaceKind::OrthogonalExtrusion
+        );
+        assert_eq!(
+            subspaces["synthetic_3d_perspective_box"].kind,
+            ProjectionSubspaceKind::Full3D
+        );
+        assert_eq!(
+            subspaces["synthetic_affine_orthographic_grid"].kind,
+            ProjectionSubspaceKind::OrthogonalExtrusion
+        );
+        let boxed = &models["synthetic_3d_perspective_box"];
+        let shuffled = &models["control_frame_shuffle"];
+        assert_eq!(boxed.plane_rank, shuffled.plane_rank);
+        assert_eq!(boxed.geometry_rank, shuffled.geometry_rank);
+        assert!((boxed.center_w - shuffled.center_w).abs() < 0.01);
+        assert!((boxed.confidence - shuffled.confidence).abs() < 0.01);
+        let static_clip = &models["control_static_clip"];
+        assert_eq!(static_clip.motion_rank, 0);
+        assert!(boxed.motion_rank >= 2);
+        let refused = &models["control_refusal_insufficient"];
+        assert!(refused.refusal.is_some());
+        assert_eq!(
+            subspaces["control_refusal_insufficient"].kind,
+            ProjectionSubspaceKind::Refused
+        );
     }
 
     #[test]

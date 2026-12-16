@@ -1078,6 +1078,15 @@ explicit.
   carry per-cell occlusion ordering (viewport < held < dynamic < world <
   unknown). Fresh Rheo 1207 clip clean.
 
+### A3 unified corpus assessment slice (2026-12-15, partial)
+
+- `scripts/capture_corpus_gate.py` runs the one PGA assessor over 7 synthetic
+  controls + every local bundle and writes
+  `/mnt/storage/opencode/capture_model/{report.json,summary.md}`: 7/7
+  controls pass, 34/37 bundles assessed (3 explicit missing-dense errors),
+  Wolf/Q2/filmrun/lake all Full3D confidence 0.97+. Remaining: 100+ game
+  corpus.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

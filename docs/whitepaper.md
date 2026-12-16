@@ -2330,6 +2330,13 @@ walk, exact/Holon architecture, Holon clock/provenance and analytic moments
 share that authority; surface moments must declare `reads_shared_support` and
 must never claim observed provenance or instantiate a second support.
 
+**Unified capture corpus assessment (2026-12-15, partial).** One
+`assess_capture` path reports the algebraic model, residuals, confidence,
+selected subspace and refusal reasons over local reconstruction bundles and
+synthetic 2D/2.5D/3D, frame-shuffle, static-clip and refusal controls; reports
+land under `/mnt/storage/opencode/capture_model/`. Controls and 34 local
+bundles pass; the 100+ game-source corpus remains open.
+
 **Temporal world-flow linking and occlusion ordering (2026-12-15).** The
 two-model world-flow hypothesis bank is linked across frames: observed affine
 models associate to nearest unmatched tracks within a coefficient prior, blend

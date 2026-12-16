@@ -105,13 +105,36 @@ renderer.
   incidence 0.0000 m, ranks 3/3/3, motor closure 0.00000, route closure
   0.04125, confidence 0.944. Both `refusal: none`, provenance inferred.
   JSON repeat is byte-identical.
-- [ ] **A3 — Unified corpus assessment metrics.**
+- [ ] **A3 — Unified corpus assessment metrics (partial slice landed 2026-12-15).**
   Use the same assessor over a representative sample of the 100+ game sources
   (2D platformers, top-down, isometric, 2.5D, raycaster, 3D): report
   algebraic model + confidence + closure residuals + failure/refusal reasons
   under `/mnt/storage/opencode/capture_model/`. Include frame-shuffle, static
   clip, and different-game controls; 2D/2.5D/3D use one code path. No
   per-genre tuning.
+  **A3 corpus slice (2026-12-15):** added
+  `rheo_dzog::capture::synthetic_capture_controls` and CLI
+  `dzog-gen seed capture-controls [--json]` returning the same
+  `assess_capture` model for synthetic 2D planar (`Planar`), 2.5D moving
+  planar (`OrthogonalExtrusion`), 3D perspective box (`Full3D`), affine
+  orthographic grid (`OrthogonalExtrusion`), frame-shuffle, static-clip
+  (motion rank 0 vs box 2), and insufficient-evidence refusal controls. Added
+  `scripts/capture_corpus_gate.py`: assesses every discovered bundle under
+  `/mnt/storage/opencode` plus all controls and writes
+  `/mnt/storage/opencode/capture_model/report.json` + `summary.md`.
+  Current report: **7/7 controls pass**, **34/37 real bundles assessed**
+  (3 dense-section-missing bundles report explicit errors), including
+  `wolf_level_assessed.lvl` (views 16, points 757, Full3D, conf 0.969),
+  `q2_start.lvl` (views 16, points 966, Full3D, conf 0.976),
+  `q2_density.rheob` (96 views, Full3D, conf 0.970),
+  `filmrun_allviews_dense.rheob` (96 views, Full3D, conf 0.970),
+  `lake3_s2.rheob` (16 views, 1052 pts, Full3D, conf 0.978). Unit test
+  `synthetic_controls_cover_2d_2p5d_3d_permutation_static_and_refusal` locks
+  the control invariants. Tests: `rheo-dzog` **411**, `rheo-dzog-render` 229,
+  `dzog-seed` 39, `dzog-play` 111, `rheo-bundle` 10, lawful 32/32, holon 9/9,
+  single-world 9/9, moment agreement PASS, capture corpus gate PASS.
+  Remaining A3 gap: representative 100+ game-source corpus (currently only
+  the 37 local reconstruction bundles).
 - [x] **A4 — Feed capture model into unfoldment (landed 2026-12-15).**
   Persist `CaptureModel` as bundle section `observed/assessment` (JSON or
   compact binary) and carry it into `ImplicateSeed`/`UnfoldOptions`. Select
@@ -1314,6 +1337,14 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   24 fps, SSAA4, 96 frames); byte-identical default path clip.
 - Rheo clip: **clean** — no popping, flicker, tearing, aliasing/crawl, holes,
   occlusion errors or camera artifacts.
+
+### Fresh Rheo after A3 unified corpus assessment slice (2026-12-15)
+
+- Recorded `out/1208_wolf3d_a3_corpus.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames); identical default-path bytes.
+- Rheo clip: no popping, flicker, tearing, holes, occlusion errors or camera
+  artifacts; reports static floor-tile/wall-sign pixelation (same bytes
+  previously clean — advisory model noise).
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

@@ -17,9 +17,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
         [verb, bundle, rest @ ..] if verb == "assess" => assess(bundle, rest),
         [verb, bundle, rest @ ..] if verb == "observe" => observe(bundle, rest),
         [verb, rest @ ..] if verb == "moments" => moments(rest),
+        [verb, rest @ ..] if verb == "capture-controls" => capture_controls(rest),
         [verb, seed, rest @ ..] if verb == "agreement" => agreement(seed, rest),
         _ => Err(
-            "usage: dzog-gen seed <enfold <bundle> <out.seed> [options] | calibrate <bundle> [--scales] | inspect <seed> [--json] | audit <bundle> <seed> [options] | shuffle <seed> <out.seed> | assess <bundle> [--json] [--max-points N] [--no-calibrate] | observe <bundle> [--json] [--fps F] [--max-points N] [--no-calibrate] | moments [--json] [--seed <path>] | agreement <seed> [--json]>"
+            "usage: dzog-gen seed <enfold <bundle> <out.seed> [options] | calibrate <bundle> [--scales] | inspect <seed> [--json] | audit <bundle> <seed> [options] | shuffle <seed> <out.seed> | assess <bundle> [--json] [--max-points N] [--no-calibrate] | observe <bundle> [--json] [--fps F] [--max-points N] [--no-calibrate] | moments [--json] [--seed <path>] | agreement <seed> [--json] | capture-controls [--json]>"
                 .into(),
         ),
     }
@@ -254,6 +255,65 @@ fn agreement(seed_path: &str, rest: &[String]) -> Result<(), String> {
             moment.reference_ms_p50,
             moment.reference_ms_p95
         );
+    }
+    Ok(())
+}
+
+fn capture_controls(rest: &[String]) -> Result<(), String> {
+    let mut json = false;
+    for arg in rest {
+        match arg.as_str() {
+            "--json" => json = true,
+            other => return Err(format!("unknown capture-controls option {other}")),
+        }
+    }
+    let mut rows = Vec::new();
+    for (label, evidence) in rheo_dzog::capture::synthetic_capture_controls() {
+        match rheo_dzog::capture::assess_capture(&evidence) {
+            Ok(model) => {
+                let subspace = rheo_dzog::capture::ProjectionSubspace::from_model(&model);
+                rows.push(serde_json::json!({
+                    "label": label,
+                    "model": model,
+                    "subspace": subspace,
+                }));
+            }
+            Err(error) => {
+                rows.push(serde_json::json!({
+                    "label": label,
+                    "error": error,
+                }));
+            }
+        }
+    }
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&rows).map_err(|error| error.to_string())?
+        );
+    } else {
+        for row in &rows {
+            let label = row["label"].as_str().unwrap_or("?");
+            if let Some(error) = row.get("error").and_then(|v| v.as_str()) {
+                println!("{label}: ERROR {error}");
+            } else {
+                let model = &row["model"];
+                let subspace = &row["subspace"];
+                println!(
+                    "{label}: views {} points {} center_w {:.3} plane_rank {} geometry_rank {} motion_rank {} incidence {:.4} confidence {:.3} subspace {} refusal {:?}",
+                    model["views"],
+                    model["points"],
+                    model["center_w"].as_f64().unwrap_or(0.0),
+                    model["plane_rank"],
+                    model["geometry_rank"],
+                    model["motion_rank"],
+                    model["incidence_rms_m"].as_f64().unwrap_or(0.0),
+                    model["confidence"].as_f64().unwrap_or(0.0),
+                    subspace["kind"].as_str().unwrap_or("?"),
+                    model["refusal"].as_str(),
+                );
+            }
+        }
     }
     Ok(())
 }
