@@ -2454,6 +2454,12 @@ calibration across real capture bundles rather than only synthetic grids;
 `dzog-gen seed observe-calibrate` aggregates held-out P/R and leak checks
 over multiple series with contiguous train/held-out splits.
 
+**Minimal five-point essential solver (2026-12-16).** The calibrated
+essential hypothesis bank uses a deterministic multi-start Gauss-Newton
+minimal five-point solver over 5-DOF relative pose (rotation + translation
+direction) and five Sampson epipolar equations with known intrinsics, with
+the normalized eight-point estimate retained as fallback.
+
 **Epipolar-guided pixel tracks (2026-12-16).** Feature matching constrains
 the local patch search to the prev-current epipolar line when the observed
 camera baseline exceeds the near-static prior, with full search fallback;

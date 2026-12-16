@@ -1342,6 +1342,14 @@ explicit.
   but rank 197/210; Wolf near-static still refused. Ambiguity margin off by
   default; 0.05 leaves 94 tracks/rms 0.993 but rank 14/18.
 
+### P1 minimal five-point essential solver (2026-12-16)
+
+- Deterministic multi-start Gauss-Newton 5-DOF minimal 5-point solver on
+  Sampson epipolar equations with known intrinsics, integrated into Essential
+  hypothesis ranking (>=5 correspondences, 8-point fallback). Non-coplanar box
+  test recovers all 12 pair Sampson errors <0.5 px; planar subsets retain
+  ambiguity. Real Q2 residual floor still open.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

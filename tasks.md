@@ -460,7 +460,29 @@ measured gate, not prose.
   but subpixel residual floor 3.84 px still exceeds the 1 px prior; true
   minimal 5-pt solver, non-planar intrinsics, held-out localize-only
   evaluation, incremental smoothing, loop factors and distortion/rolling
-  opt-in remain open.
+  **P1 minimal five-point essential solver slice (2026-12-16):** added
+  `fit_essential_five_point` (with `five_point_rodrigues`,
+  `five_point_essential_matrix`, `five_point_sampson`,
+  `five_point_solve_minimal`): deterministic multi-start Gauss-Newton over the
+  five Sampson epipolar equations in true minimal 5-DOF relative-pose
+  parameters (rotation vector 3 + translation direction 2), using known
+  pinhole intrinsics; integrated into the Essential projection hypothesis
+  bank with minimum 5 correspondences and 8-point fallback when >=8.
+  Added non-coplanar 5-correspondence box test
+  `minimal_five_point_essential_solver_recovers_box_pair`: recovers the
+  calibrated essential relation with all 12 pair Sampson errors <0.5 px,
+  rejects <5 correspondences, and existing projection-hypothesis ranking
+  (including held-out Essential <0.1 px) still passes. Note: this is a
+  numerical minimal five-point solver, not Nister's closed-form polynomial
+  elimination; coplanar 5 subsets retain the essential planar ambiguity.
+  Fresh `out/1254_wolf3d_p1_five_point.mp4` and
+  `out/1255_q2_p1_five_point.mp4` byte-identical to 1252/1253; Rheo clips
+  clean. Tests: `rheo-dzog` **429**, `dzog-seed` 48, `dzog-play` 111,
+  `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33, holon 9/9,
+  single-world 9/9, moment agreement PASS, capture corpus PASS, D1 gate PASS.
+  Remaining P1: real Q2 residual floor (see epipolar slice), closed-form
+  algebraic 5-pt, non-planar intrinsics, held-out localize-only evaluation,
+  incremental smoothing, loop factors and distortion/rolling opt-in.
   **Q2/Wolf3D default-path validation + seed lighting priority (2026-12-16):**
   production now applies seed-derived `LightingClosure` even when a bundle
   `.fit.json` exists; stale fit lighting values are opt-in only via
@@ -2262,6 +2284,15 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 - Rheo clip: Wolf clean (no glitches/flicker/corruption/popping/tearing/
   holes/occlusion/camera artifacts); Q2 clean, consistent lighting, lamps
   visible, coherent architecture, no defects/geometry issues.
+
+### Fresh Rheo after P1 minimal five-point solver (2026-12-16)
+
+- Recorded `out/1254_wolf3d_p1_five_point.mp4` and
+  `out/1255_q2_p1_five_point.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames); byte-identical to 1252/1253.
+- Rheo clip: Wolf clean (no glitches/flicker/corruption/popping/tearing/
+  holes/occlusion/camera artifacts); Q2 clean, consistent lighting/lamps,
+  coherent architecture, no significant artifacts/glitches.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

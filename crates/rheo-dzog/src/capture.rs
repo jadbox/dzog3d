@@ -3034,6 +3034,271 @@ fn camera_intrinsics(view: &CaptureView) -> [[f64; 3]; 3] {
     ]
 }
 
+fn five_point_rodrigues(r: [f64; 3]) -> [[f64; 3]; 3] {
+    let theta = (r[0] * r[0] + r[1] * r[1] + r[2] * r[2]).sqrt();
+    let (k, s, c) = if theta < 1.0e-12 {
+        ([0.0; 3], 0.0, 1.0)
+    } else {
+        let k = [r[0] / theta, r[1] / theta, r[2] / theta];
+        (k, theta.sin(), theta.cos())
+    };
+    let v = 1.0 - c;
+    [
+        [
+            c + k[0] * k[0] * v,
+            k[0] * k[1] * v - k[2] * s,
+            k[0] * k[2] * v + k[1] * s,
+        ],
+        [
+            k[1] * k[0] * v + k[2] * s,
+            c + k[1] * k[1] * v,
+            k[1] * k[2] * v - k[0] * s,
+        ],
+        [
+            k[2] * k[0] * v - k[1] * s,
+            k[2] * k[1] * v + k[0] * s,
+            c + k[2] * k[2] * v,
+        ],
+    ]
+}
+
+fn five_point_essential_matrix(params: [f64; 5]) -> [[f64; 3]; 3] {
+    let rot = five_point_rodrigues([params[0], params[1], params[2]]);
+    let az = params[3];
+    let el = params[4];
+    let t = [el.cos() * az.cos(), el.sin(), el.cos() * az.sin()];
+    let skew = [
+        [0.0, -t[2], t[1]],
+        [t[2], 0.0, -t[0]],
+        [-t[1], t[0], 0.0],
+    ];
+    let mut e = [[0.0f64; 3]; 3];
+    for i in 0..3 {
+        for j in 0..3 {
+            for k in 0..3 {
+                e[i][j] += skew[i][k] * rot[k][j];
+            }
+        }
+    }
+    e
+}
+
+fn five_point_sampson(params: [f64; 5], samples: &[([f64; 2], [f64; 2])]) -> [f64; 5] {
+    let e = five_point_essential_matrix(params);
+    let mut out = [0.0f64; 5];
+    for (index, (x1, x2)) in samples.iter().enumerate().take(5) {
+        let ex1 = [
+            e[0][0] * x1[0] + e[0][1] * x1[1] + e[0][2],
+            e[1][0] * x1[0] + e[1][1] * x1[1] + e[1][2],
+            e[2][0] * x1[0] + e[2][1] * x1[1] + e[2][2],
+        ];
+        let etx2 = [
+            e[0][0] * x2[0] + e[1][0] * x2[1] + e[2][0],
+            e[0][1] * x2[0] + e[1][1] * x2[1] + e[2][1],
+            e[0][2] * x2[0] + e[1][2] * x2[1] + e[2][2],
+        ];
+        let epipolar = x2[0] * ex1[0] + x2[1] * ex1[1] + ex1[2];
+        let denom = ex1[0] * ex1[0]
+            + ex1[1] * ex1[1]
+            + etx2[0] * etx2[0]
+            + etx2[1] * etx2[1];
+        out[index] = if denom <= 1.0e-20 {
+            1.0e3
+        } else {
+            epipolar / denom.sqrt()
+        };
+    }
+    out
+}
+
+fn five_point_solve_minimal(
+    samples: &[([f64; 2], [f64; 2])],
+    rotation: [f64; 3],
+    az: f64,
+    el: f64,
+) -> Option<([f64; 5], f64)> {
+    let mut params = [rotation[0], rotation[1], rotation[2], az, el];
+    let mut residual = five_point_sampson(params, samples);
+    let mut best = (params, residual.iter().map(|v| v.abs()).sum::<f64>());
+    let mut lambda = 1.0e-3;
+    for _ in 0..60 {
+        let mut jac = [[0.0f64; 5]; 5];
+        let eps = 1.0e-6;
+        for column in 0..5 {
+            let mut probe = params;
+            probe[column] += eps;
+            let shifted = five_point_sampson(probe, samples);
+            for row in 0..5 {
+                jac[row][column] = (shifted[row] - residual[row]) / eps;
+            }
+        }
+        let mut normal = vec![vec![0.0f64; 5]; 5];
+        let mut rhs = vec![0.0f64; 5];
+        for i in 0..5 {
+            for j in 0..5 {
+                let mut sum = 0.0;
+                for k in 0..5 {
+                    sum += jac[k][i] * jac[k][j];
+                }
+                normal[i][j] = sum;
+            }
+            normal[i][i] += lambda;
+            let mut sum = 0.0;
+            for k in 0..5 {
+                sum += jac[k][i] * residual[k];
+            }
+            rhs[i] = -sum;
+        }
+        let delta = solve_linear(normal, rhs)?;
+        let mut candidate = params;
+        for i in 0..5 {
+            candidate[i] += delta[i];
+        }
+        let candidate_residual = five_point_sampson(candidate, samples);
+        let candidate_norm: f64 = candidate_residual.iter().map(|v| v * v).sum();
+        let current_norm: f64 = residual.iter().map(|v| v * v).sum();
+        if candidate_norm < current_norm {
+            let max_abs = candidate_residual.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+            let step = delta.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+            params = candidate;
+            residual = candidate_residual;
+            lambda = (lambda * 0.3).max(1.0e-9);
+            if max_abs < best.1 {
+                best = (params, max_abs);
+            }
+            if max_abs < 1.0e-8 || step < 1.0e-10 {
+                break;
+            }
+        } else {
+            lambda *= 10.0;
+            if lambda > 1.0e8 {
+                break;
+            }
+        }
+    }
+    let max_abs = residual.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    if max_abs.is_finite() && max_abs < 1.0e-4 {
+        Some((params, max_abs))
+    } else {
+        None
+    }
+}
+
+/// Minimal calibrated five-point essential solver on two views with known
+/// pinhole intrinsics. Deterministic multi-start Gauss-Newton on the five
+/// Sampson epipolar equations (5 DOF: rotation vector 3 + translation
+/// direction 2); returns pixel-space E = K2^T [t]_x R K1 for Sampson scoring.
+fn fit_essential_five_point(
+    view_a: &CaptureView,
+    view_b: &CaptureView,
+    correspondences: &[([f32; 2], [f32; 2])],
+) -> Option<[f64; 9]> {
+    if correspondences.len() < 5 {
+        return None;
+    }
+    let k1 = camera_intrinsics(view_a);
+    let k2 = camera_intrinsics(view_b);
+    let normalized: Vec<([f64; 2], [f64; 2])> = correspondences
+        .iter()
+        .map(|(a, b)| {
+            (
+                [
+                    (a[0] as f64 - k1[0][2]) / k1[0][0],
+                    (a[1] as f64 - k1[1][2]) / k1[1][1],
+                ],
+                [
+                    (b[0] as f64 - k2[0][2]) / k2[0][0],
+                    (b[1] as f64 - k2[1][2]) / k2[1][1],
+                ],
+            )
+        })
+        .collect();
+    let n = normalized.len();
+    let subset_starts = {
+        if n == 5 {
+            vec![0usize]
+        } else {
+            let count = (n - 5 + 1).min(4);
+            (0..count)
+                .map(|i| {
+                    if count <= 1 {
+                        0
+                    } else {
+                        i * (n - 5) / (count - 1)
+                    }
+                })
+                .collect::<Vec<_>>()
+        }
+    };
+    let rotations = [
+        [0.0, 0.0, 0.0],
+        [0.8, 0.0, 0.0],
+        [-0.8, 0.0, 0.0],
+        [0.0, 0.8, 0.0],
+        [0.0, -0.8, 0.0],
+        [0.0, 0.0, 0.8],
+        [0.0, 0.0, -0.8],
+    ];
+    let directions = [
+        (0.0f64, 0.0f64),
+        (std::f64::consts::FRAC_PI_2, 0.0),
+        (std::f64::consts::PI, 0.0),
+        (-std::f64::consts::FRAC_PI_2, 0.0),
+        (0.0, 0.8),
+        (0.0, -0.8),
+    ];
+    let mut best: Option<([f64; 5], f64)> = None;
+    for start in subset_starts {
+        let samples = &normalized[start..start + 5];
+        for rotation in rotations {
+            for &(az, el) in &directions {
+                if let Some((candidate, residual)) =
+                    five_point_solve_minimal(samples, rotation, az, el)
+                {
+                    let mut total = 0.0f64;
+                    for (x1, x2) in &normalized {
+                        let e = five_point_essential_matrix(candidate);
+                        let ex1 = [
+                            e[0][0] * x1[0] + e[0][1] * x1[1] + e[0][2],
+                            e[1][0] * x1[0] + e[1][1] * x1[1] + e[1][2],
+                            e[2][0] * x1[0] + e[2][1] * x1[1] + e[2][2],
+                        ];
+                        let etx2 = [
+                            e[0][0] * x2[0] + e[1][0] * x2[1] + e[2][0],
+                            e[0][1] * x2[0] + e[1][1] * x2[1] + e[2][1],
+                            e[0][2] * x2[0] + e[1][2] * x2[1] + e[2][2],
+                        ];
+                        let ep = x2[0] * ex1[0] + x2[1] * ex1[1] + ex1[2];
+                        let den = ex1[0] * ex1[0]
+                            + ex1[1] * ex1[1]
+                            + etx2[0] * etx2[0]
+                            + etx2[1] * etx2[1];
+                        total += if den <= 1.0e-20 {
+                            1.0e6
+                        } else {
+                            ep * ep / den
+                        };
+                    }
+                    let score = residual + total.min(1.0e6).sqrt() * 1.0e-3;
+                    if best.is_none_or(|(_, best_score)| score < best_score) {
+                        best = Some((candidate, score));
+                    }
+                }
+            }
+        }
+    }
+    let (params, _) = best?;
+    let e_norm = five_point_essential_matrix(params);
+    if e_norm.iter().flatten().any(|v| !v.is_finite()) {
+        return None;
+    }
+    Some([
+        e_norm[0][0], e_norm[0][1], e_norm[0][2],
+        e_norm[1][0], e_norm[1][1], e_norm[1][2],
+        e_norm[2][0], e_norm[2][1], e_norm[2][2],
+    ])
+}
+
 fn fit_essential_pair(
     view_a: &CaptureView,
     view_b: &CaptureView,
@@ -3354,8 +3619,21 @@ pub fn rank_projection_hypotheses(
                 }
                 if let (Some(ua), Some(ub)) = (obs_a, obs_b) { pair_train.push((ua, ub)); }
             }
-            if pair_train.len() < 8 { continue; }
-            let Some(e) = fit_essential_pair(&evidence.views[a], &evidence.views[b], &pair_train) else { continue; };
+            if pair_train.len() < 5 { continue; }
+            let Some(e) = fit_essential_five_point(
+                &evidence.views[a],
+                &evidence.views[b],
+                &pair_train,
+            )
+            .or_else(|| {
+                if pair_train.len() >= 8 {
+                    fit_essential_pair(&evidence.views[a], &evidence.views[b], &pair_train)
+                } else {
+                    None
+                }
+            }) else {
+                continue;
+            };
             essential_pairs += 1;
             let k1 = camera_intrinsics(&evidence.views[a]);
             let k2 = camera_intrinsics(&evidence.views[b]);
@@ -3920,6 +4198,49 @@ mod tests {
         // planar capture: either no estimate or far from finite pinhole.
         let ortho = estimate_focal_from_homographies(&orthographic_grid()).unwrap();
         assert!(ortho.is_none() || ortho.unwrap().is_finite());
+    }
+
+    #[test]
+    fn minimal_five_point_essential_solver_recovers_box_pair() {
+        let evidence = box_scene();
+        let mut pairs = Vec::new();
+        for point in &evidence.points {
+            let mut a = None;
+            let mut b = None;
+            for obs in &point.observations {
+                if obs.view == 0 {
+                    a = Some(obs.uv);
+                }
+                if obs.view == 1 {
+                    b = Some(obs.uv);
+                }
+            }
+            if let (Some(a), Some(b)) = (a, b) {
+                pairs.push((a, b));
+            }
+        }
+        assert!(pairs.len() >= 11, "box pair correspondences {}", pairs.len());
+        let five = [pairs[0], pairs[2], pairs[3], pairs[6], pairs[10]];
+        let e = fit_essential_five_point(&evidence.views[0], &evidence.views[1], &five)
+            .expect("five-point essential solution");
+        let k1 = camera_intrinsics(&evidence.views[0]);
+        let k2 = camera_intrinsics(&evidence.views[1]);
+        let norm = |k: [[f64; 3]; 3], uv: [f32; 2]| -> [f64; 2] {
+            [
+                (uv[0] as f64 - k[0][2]) / k[0][0],
+                (uv[1] as f64 - k[1][2]) / k[1][1],
+            ]
+        };
+        let scale = k1[0][0] * k2[0][0];
+        for (a, b) in &pairs {
+            let error = sampson_sq(&e, norm(k1, *a), norm(k2, *b)) * scale;
+            assert!(
+                error.sqrt() < 0.5,
+                "five-point essential sampson error {:.4} px",
+                error.sqrt()
+            );
+        }
+        assert!(fit_essential_five_point(&evidence.views[0], &evidence.views[1], &five[..4]).is_none());
     }
 
     #[test]
