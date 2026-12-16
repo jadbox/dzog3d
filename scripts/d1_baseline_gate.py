@@ -170,7 +170,7 @@ def main() -> int:
     render_2d_ok = False
     if unfold_2d["ok"]:
         pose_path = TMP / "raptor_pose.json"
-        pose_path.write_text(json.dumps([{"position": [0.0, 0.0, 2.5], "yaw": 0.0, "pitch": 0.0, "fov_deg": 49.5}]))
+        pose_path.write_text(json.dumps([{"position": [0.0, 0.0, 3.5], "yaw": 0.0, "pitch": 0.0, "fov_deg": 49.5}]))
         out_dir = TMP / "raptor_still"
         if out_dir.exists():
             import shutil
@@ -182,7 +182,7 @@ def main() -> int:
             "RHEO_NO_OVERLAY": "1", "RHEO_WARMUP": "2",
         })
         p2 = subprocess.run(
-            [str(PLAY), "--bundle", str(two_d_bundle), "--play", "--width", "640", "--height", "480",
+            [str(PLAY), "--bundle", str(two_d_bundle), "--play", "--width", "360", "--height", "640",
              "--ssaa", "1", "--frames", "1", "--poses", str(pose_path), "--record", str(out_dir)],
             capture_output=True, text=True, timeout=120, cwd=ROOT, env=env,
         )
