@@ -1760,9 +1760,15 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   artifacts are source content overlap/clipping). Remaining D1: baseline/
   held-out prediction comparison across the full source corpus and final 2D
   content layout.
-- [ ] **D2 — Whitepaper sync:** update §3.1.4/§3.3.1/§3.6/§7 with each landed
-  law, measured gate, and remaining uncertainty; keep book law primary and
-  demo labelled provisional until conformance gates close.
+- [x] **D2 — Whitepaper sync (synced 2026-12-16; keep updating):** updated
+  §3.1.4/§3.3.1/§3.6/§7 with landed laws (observed-contact authority and
+  coherence, seed lighting/material closures, stable material pages, capture
+  subspaces/observability/hypotheses, robust planes, C2b2 flow/held-out
+  checks, 2D holdout enfold/framing), measured gates (lawful 33/33,
+  conformance 9/9, moment agreement + GPU parity, corpus 7 controls/36/39
+  bundles, D1 13/13), and remaining uncertainty (coherent observed surfaces,
+  full A3 corpus, P1 factor graph/bootstrap, C2b2 families, 2D content
+  layout). Demo remains labelled provisional until final sign-off.
 - [ ] **D3 — Final showcase + human review** only after foundation gates pass.
   Prefer `dzog-play --record-video`; MP4 next index in `out/`; Rheo visual
   second opinion recorded honestly.

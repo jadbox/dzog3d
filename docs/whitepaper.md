@@ -1069,6 +1069,26 @@ carries no measured form scale, further Q2 fit refinement, and the full
 observed-level-module closure. Recorded baselines remain subject to §7
 falsifiers 19–23.
 
+**D2 sync 2026-12-16 — lawful projections and closures.** Observed-contact
+authority is enforced by construction: archived `TemplateGrammar` builders are
+`cfg(test)` only, and `scripts/holon_conformance_gate.py` passes 9/9. Observed
+contact atoms are grouped by spatial merge plus PCA plane residual (bounded
+patch span, `OBSERVED_PATCH_MAX_SPAN_CELLS = 8`); the real Wolf seed yields
+484 patches / 3176 atoms (6.56 atoms/patch) but the oversized-projective-area
+coherence gate rejects the scattered cloud (`total 334.2 m2 > 136.5 m2`
+reference), leaving production on the labelled `InferredClosure` envelope
+(328 triangles). Observed room features now own longitudinal room slots and
+non-emissive decals use `ARCH_FORM_DECAL = 38`; underdetermined seeds with no
+rooms/features gain inferred side-wall luminaires (32 Q2 lights, 200
+triangles). Capture assessment persists `observed/assessment` and gates
+observed projection by the selected `ProjectionSubspace`
+(`observed_projection_gate_with_subspace`); `scripts/capture_corpus_gate.py`
+passes 7 controls and 36/39 bundles. Single-view planar captures now enfold
+(`min(min_observations, selected_views)`), and the Raptor 2D holdout unfolds
+and renders a framed portrait plane (`scripts/d1_baseline_gate.py` 13/13).
+Remaining uncertainty: closed coherent observed surfaces from scattered atoms
+are still rejected, and real 2D level layout/content cleanup remains open.
+
 ### 3.2 `CliffordRadiance` $\hat{\mathcal{L}}$ and the Unified Radiance Cascade
 
 In Dzog v1, lighting failed to unify because `gi_tex` discarded angular momentum space. Following Hiley's **Clifford density element** (§7.1–7.2) and **symplectic space–direction duality** (§8), Dzog v2 stores light on every active `HolonRegion` as a **two-sided Clifford Radiance Element** (`CliffordRadiance`, 32 bytes per side):
@@ -1861,6 +1881,21 @@ Every consumer remains strictly **degree-0 in amplitude** (uniformly scaling rad
 - Scalar fields (water height, terrain, damage, medium density, strain): normalized curvature/gradient (`form::sample`).
 - Refractive transport: curvature-derived inverse ray-bundle Jacobian $|\det D\Phi|^{-1}$, regularized by finite emitter solid angle and optical form $Q_{\text{opt}}$.
 - Radiance cascade: directional coherence $|\mathbf{J}| / L_0$ and relative spectral contraction $a_{\max}^n < \varepsilon_{\text{rel}}$.
+
+**D2 sync 2026-12-16 — one transport form and closures.** The five analytic
+moments remain registered (`transport_moment.rs`, B1) with named fixed priors:
+aerial haze, luminaire/trim `MaterialClosure`, and `LightingClosure` are
+seed-derived; production applies seed lighting even when a stale bundle
+`.fit.json` exists (fit lighting requires `RHEO_FIT_LIGHTING=1`; env overrides
+still win). Observed ceiling-lamp emission gain (`4.0`) makes seed fixtures
+participate in localized transport. Field-texture material pages choose tiles
+from stable seed material luminance, preventing per-pixel swatch flipping.
+B4 moment agreement passes probe-image, full-resolution 96×54 CPU image diff,
+temporal drift and GPU cascade parity (1991/3200 cells, mean_abs 0.000878,
+relative 0.001042 vs tol 0.020/0.25); B5 single-world static gate passes 9/9.
+Remaining uncertainty: the CPU field transport is slower than the analytic
+closures on the measured fixtures and remains a comparison oracle rather than
+the production path.
 
 #### 3.3.2 The Region-Integral Resolve Law: the pixel is a p-set
 
@@ -4932,6 +4967,23 @@ later scored against.
 Detail: [`docs/generator.md`](./generator.md),
 [`docs/brainstorming/2026-11-22-scientific-ecrs.md`](./brainstorming/2026-11-22-scientific-ecrs.md).
 
+**D2 sync 2026-12-16 — implicate-order observer/capture chain.** The observer
+record is deterministic/idempotent (C1); the PGA capture assessor persists in
+`observed/assessment` and derives `ProjectionSubspace` (`Planar` /
+`OrthogonalExtrusion` / `Full3D` / `Refused`), whitened-Jacobian pose
+observability (rank, singular values, covariance, gauge basis) and ranked
+projection hypotheses (perspective / affine-orthographic / planar
+homography with held-out points and BIC). Robust plane/contact estimation
+(RANSAC + PCA, uncertainty, dihedral/contact sign) is wired into capture
+normal estimation (5×5 depth-neighborhood PCA with depth band and raw-cross
+fallback). C2b2 adds MLESAC + complete-linkage T-Linkage multi-model flow
+selection (up to 3 models), temporal linking with 2-frame occlusion coasting,
+per-cell occlusion order, boundary matte and held-out calibration/leak
+checks. Remaining uncertainty: full factor graph over intrinsics/depth/
+landmarks, essential/fundamental hypotheses, parametric bootstrap, depth/
+homography flow families, multi-clip calibration, and a 100+ game corpus
+(A3 currently 36 local bundles + 7 controls).
+
 ## 7. Standing Falsifiers (What Proves v2 Wrong)
 
 Dzog v2 is rejected or must be revised if **any** of the following falsifiers triggers:
@@ -4966,6 +5018,23 @@ Dzog v2 is rejected or must be revised if **any** of the following falsifiers tr
 23. **Magnitude Authoring:** Door width, brick pitch, luminaire size or room cell size is fixed in code in place of the seed's FormSpec scale, motor lattice, aperture histogram or emissive area; measured scale precedence (§3.4) is bypassed.
 
 ---
+
+### Gate sync (2026-12-15/16)
+
+| Falsifier | Current gate evidence | Status |
+|---|---|---|
+| 19 Projection drift | `lawful_projection_gate.py` 33/33; `observed_projection_gate_with_subspace`; observed plan vs Holon complex 0 mismatches | PASS |
+| 20 Second grammar/style branch | `holon_conformance_gate.py` 9/9; grammar builders `cfg(test)`; seed-invariant closure tests | PASS |
+| 21 Unlabelled transport closure | `moment_agreement_gate.py` + GPU cascade parity; `single_world_gate.py` 9/9 | PASS |
+| 22 Synthetic identity | role 10/11/12 branches replaced by `ARCH_FORM_*` descriptors; `architecture_role_10_11_12_branches_are_material_descriptors`; `lawful_projection_gate` 33/33 | PASS |
+| 23 Magnitude authoring | luminaire/trim/lighting/feature scales derived from seed records or named in registry; `MaterialClosure`/`LightingClosure` tests | PASS (waveform/scale priors remain listed) |
+| 4/8 Magnitude/empty metaphor | agreement tolerance gates + objective alias metrics; D1 baseline report 13/13 | measured, demo still provisional |
+| 5/7 Observed parity & 2D | capture corpus 7/7 controls, 36/39 bundles; single-view 2D holdout unfolds/renders framed plane; full 100+ corpus and 2D content layout open | partial |
+
+Remaining demo uncertainty: closed coherent observed surfaces remain rejected
+to inferred closure; Q2 default remains low-key (mean luma ~66 vs reference
+~46, Rheo accepts coherent low-key corridor); residual static texture aliasing
+and 2D holdout content overlap/clipping remain documented.
 
 ## 8. Primary References
 
