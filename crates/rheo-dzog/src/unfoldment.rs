@@ -4444,6 +4444,226 @@ pub fn observed_projection_gate(
     Ok(parity)
 }
 
+/// Explicit seed-invariant surface envelope closure used when observed atom
+/// contacts are too sparse/noisy to determine closed surfaces. Reads only the
+/// derived seed frame (floor/ceiling/wall extents, progression pitch/axis,
+/// observed opening share and seed materials) and emits labelled
+/// `InferredClosure` quads; it never calls the archived template grammar
+/// builders (`plan_masonry`/`plan_corridor`).
+fn inferred_surface_closure(
+    seed: &ImplicateSeed,
+    _options: UnfoldOptions,
+    frame: &SeedFrame,
+) -> Vec<ArchQuad> {
+    let SeedFrame {
+        axis_u,
+        axis_v,
+        u_center,
+        v_anchor,
+        floor_y,
+        ceil_y,
+        has_ceiling,
+        half_w,
+        pitch,
+        u_min,
+        u_max,
+        v_min,
+        v_max,
+        mat_floor,
+        mat_wall_dark,
+        mat_ceil,
+        ..
+    } = *frame;
+    let wp = |u: f32, v: f32, y: f32| -> [f32; 3] {
+        [
+            axis_u[0] * u + axis_v[0] * v,
+            y,
+            axis_u[2] * u + axis_v[2] * v,
+        ]
+    };
+    let n_u = [axis_u[0], 0.0, axis_u[2]];
+    let n_v = [axis_v[0], 0.0, axis_v[2]];
+    let mat_color = |material: u16| -> [f32; 3] {
+        seed.materials
+            .get(material as usize)
+            .map(|m| m.albedo)
+            .unwrap_or([0.45; 3])
+    };
+    let mat_roughness = |material: u16| -> f32 {
+        seed.materials
+            .get(material as usize)
+            .map(|m| m.roughness)
+            .unwrap_or(0.75)
+    };
+    let mat_form = |material: u16| -> u32 {
+        seed.materials
+            .get(material as usize)
+            .map(|m| m.form)
+            .unwrap_or(0)
+    };
+    let mut out = Vec::new();
+    let mut push = |mut c: [[f32; 3]; 4],
+                    normal: [f32; 3],
+                    role: u32,
+                    material: u16,
+                    emission: f32| {
+        c = oriented_quad(c, normal);
+        out.push(ArchQuad {
+            corners: c,
+            normal,
+            color: mat_color(material),
+            emission,
+            role,
+            material,
+            roughness: mat_roughness(material),
+            metallic: 0.0,
+            form_scale: 0.0,
+            form: mat_form(material),
+            provenance: ProvenanceRecord::inferred_closure(0),
+        });
+    };
+    // Observed theme materials / opening share where present.
+    let room = seed.rooms.first().copied();
+    let opening_share = if seed.rooms.is_empty() {
+        0.12
+    } else {
+        let total: f32 = seed.rooms.iter().map(|r| r.weight.max(0.0)).sum();
+        if total > 0.0 {
+            seed.rooms
+                .iter()
+                .map(|r| r.opening_share.clamp(0.02, 0.6) * r.weight)
+                .sum::<f32>()
+                / total
+        } else {
+            seed.rooms[0].opening_share.clamp(0.02, 0.6)
+        }
+    };
+    let wall_material = room.map(|r| r.wall).unwrap_or(mat_wall_dark);
+    let floor_material = room.map(|r| r.floor).unwrap_or(mat_floor);
+    let ceil_material = room.map(|r| r.ceiling).unwrap_or(mat_ceil);
+    let u_lo = u_center - half_w;
+    let u_hi = u_center + half_w;
+    let bay_pitch = pitch.max(1.0);
+    let margin = (u_max - u_min).abs().max((v_max - v_min).abs()) * 0.02;
+    // Carry the closure two seed bays beyond the active window so nested
+    // doorway sightlines terminate in continuation, not open sky.
+    let v_lo = v_min - margin - bay_pitch * 2.0;
+    let v_hi = v_max + margin + bay_pitch * 2.0;
+    // Floor and ceiling planes over the full window; one support quad each.
+    push(
+        [
+            wp(u_lo, v_lo, floor_y),
+            wp(u_hi, v_lo, floor_y),
+            wp(u_hi, v_hi, floor_y),
+            wp(u_lo, v_hi, floor_y),
+        ],
+        [0.0, 1.0, 0.0],
+        1,
+        floor_material,
+        0.0,
+    );
+    if has_ceiling {
+        push(
+            [
+                wp(u_lo, v_lo, ceil_y),
+                wp(u_hi, v_lo, ceil_y),
+                wp(u_hi, v_hi, ceil_y),
+                wp(u_lo, v_hi, ceil_y),
+            ],
+            [0.0, -1.0, 0.0],
+            3,
+            ceil_material,
+            0.0,
+        );
+    }
+    // Side walls at the observed seed-frame half width.
+    push(
+        [
+            wp(u_lo, v_lo, floor_y),
+            wp(u_lo, v_hi, floor_y),
+            wp(u_lo, v_hi, ceil_y),
+            wp(u_lo, v_lo, ceil_y),
+        ],
+        n_u,
+        10,
+        wall_material,
+        0.0,
+    );
+    push(
+        [
+            wp(u_hi, v_lo, floor_y),
+            wp(u_hi, v_hi, floor_y),
+            wp(u_hi, v_hi, ceil_y),
+            wp(u_hi, v_lo, ceil_y),
+        ],
+        [-n_u[0], 0.0, -n_u[2]],
+        10,
+        wall_material,
+        0.0,
+    );
+    // Portal/bay walls at seed-frame pitch intervals with openings derived
+    // from the observed opening share (no fixed template door constants).
+    let door_half = (half_w * (2.0 * opening_share).sqrt().clamp(0.25, 0.75))
+        .clamp(0.35, half_w * 0.65);
+    let door_top = floor_y
+        + (ceil_y - floor_y) * (1.0 - opening_share - 0.16).clamp(0.55, 0.82);
+    let k_min = ((v_lo - v_anchor) / bay_pitch).floor() as i32;
+    let k_max = ((v_hi - v_anchor) / bay_pitch).ceil() as i32;
+    let portal_normal = [-n_v[0], 0.0, -n_v[2]];
+    let door_l = u_center - door_half;
+    let door_r = u_center + door_half;
+    for k in k_min..=k_max {
+        let v = v_anchor + k as f32 * bay_pitch;
+        if v < v_lo || v > v_hi {
+            continue;
+        }
+        // Left wall strip, right wall strip, and lintel above the opening.
+        if door_l > u_lo + 1.0e-4 {
+            push(
+                [
+                    wp(u_lo, v, floor_y),
+                    wp(door_l, v, floor_y),
+                    wp(door_l, v, ceil_y),
+                    wp(u_lo, v, ceil_y),
+                ],
+                portal_normal,
+                10,
+                wall_material,
+                0.0,
+            );
+        }
+        if door_r < u_hi - 1.0e-4 {
+            push(
+                [
+                    wp(door_r, v, floor_y),
+                    wp(u_hi, v, floor_y),
+                    wp(u_hi, v, ceil_y),
+                    wp(door_r, v, ceil_y),
+                ],
+                portal_normal,
+                10,
+                wall_material,
+                0.0,
+            );
+        }
+        if door_top < ceil_y - 1.0e-4 {
+            push(
+                [
+                    wp(door_l, v, door_top),
+                    wp(door_r, v, door_top),
+                    wp(door_r, v, ceil_y),
+                    wp(door_l, v, ceil_y),
+                ],
+                portal_normal,
+                10,
+                wall_material,
+                0.0,
+            );
+        }
+    }
+    out
+}
+
 fn architecture_plan(
     seed: &ImplicateSeed,
     options: UnfoldOptions,
@@ -4490,14 +4710,7 @@ fn architecture_plan(
                 high,
             )
         } else {
-            let (mut surfaces, _) = if frame.enclosed {
-                plan_masonry(seed, options, &frame)
-            } else {
-                plan_corridor(seed, options, &frame, halo_bays)
-            };
-            for quad in &mut surfaces {
-                quad.provenance = ProvenanceRecord::inferred_closure(0);
-            }
+            let mut surfaces = inferred_surface_closure(seed, options, &frame);
             let tiled_features = tile_observed_quads(
                 &[],
                 &feature_quads,
@@ -7154,5 +7367,60 @@ mod tests {
             quad.provenance.validate().is_ok()
                 && quad.provenance.producer != ProducerRelation::TemplateGrammar
         }));
+    }
+    #[test]
+    fn observed_default_inferred_envelope_is_seed_invariant_and_not_template() {
+        let mut seed = feature_closure_seed();
+        // Add atoms that split the contact projection into disconnected
+        // patches so the default path uses the inferred surface envelope.
+        for (index, normal) in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [-1.0, 0.0, 0.0]]
+            .into_iter()
+            .enumerate()
+        {
+            seed.push_atom(SeedAtom {
+                position: [0.4 + index as f32 * 0.05, 1.0, 0.2],
+                plane: SeedPlane::new(normal, -0.5 * (0.4 + index as f32 * 0.05 + normal[0]), 1.0, 0.0).unwrap(),
+                distinction: [0.8, 0.4, 0.2, 0.8],
+                heat: SeedHeat::new(0.7, 0.5, 0.2, 0.4).unwrap(),
+                scale: 0,
+                material: 0,
+                provenance: Origin::Observed,
+                observations: 3,
+                residual: 0.01,
+            }).unwrap();
+        }
+        let mut options = UnfoldOptions::default();
+        options.dims = [16, 16, 16];
+        options.cell = 0.25;
+        options.max_regions = 4096;
+        options.max_breadth = 3;
+        options.origin = Some([-2.0, -2.0, -2.0]);
+        options.observed_projection = true;
+        let origin = [-2.0, -2.0, -2.0];
+        let high = [2.0; 3];
+        let frame = derive_seed_frame(&seed, options, origin, high);
+        let closure = inferred_surface_closure(&seed, options, &frame);
+        assert!(closure.len() >= 3);
+        assert!(closure.iter().all(|quad| {
+            quad.provenance.origin == Origin::Inferred
+                && quad.provenance.producer == ProducerRelation::InferredClosure
+                && quad.provenance.validate().is_ok()
+        }));
+        assert!(closure.iter().any(|quad| quad.role == 1));
+        if frame.has_ceiling {
+            assert!(closure.iter().any(|quad| quad.role == 3));
+        }
+        assert!(closure.iter().any(|quad| quad.role == 10));
+        let plan = architecture_plan(&seed, options, origin, high, 1);
+        assert!(plan.quads.iter().any(|quad| quad.role == 8));
+        assert!(plan.quads.iter().all(|quad| {
+            quad.provenance.validate().is_ok()
+                && quad.provenance.producer != ProducerRelation::TemplateGrammar
+        }));
+        // Changing the seed opening share changes the derived opening closure.
+        seed.rooms[0].opening_share = 0.5;
+        let changed = derive_seed_frame(&seed, options, origin, high);
+        let changed_closure = inferred_surface_closure(&seed, options, &changed);
+        assert_ne!(closure, changed_closure);
     }
 }
