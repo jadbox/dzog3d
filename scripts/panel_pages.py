@@ -25,7 +25,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-RHEO = "target/fast/rheo"
+RHEO = "target/fast/dzog"
 
 
 def quat_rotation(q) -> np.ndarray:

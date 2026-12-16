@@ -5,6 +5,40 @@
 > `docs/whitepaper.md` to get the context required to carefully work through
 > `tasks.md`.
 
+## Phase 0 — Q2 RTX pre-tuning blockers (ordered 1–7)
+
+Grouped active phase; work in this order before fine-grain Q2 RTX tuning.
+
+1. [x] **N0 — Native builder integrity.** Fix `upright`/metric frame, depth
+   scaling, scene forward convention, and certified-component export so
+   `dzog-gen` produces a valid Q2 RTX seed/world before any visual tuning.
+   **Progress:** `motor_chain --certify` exports the largest certified
+   connected component (Q2 RTX 20/20, 53,246 points); evidence world/cameras
+   converted y-up (`F R F`, consistent with `camera_basis`); `scene.rs`
+   forward uses `R^T e_z` (`camera` pitch `-0.725 -> -0.010` rad after
+   alignment); `project_uv` sign fixed. Fresh native Q2 RTX 3.5 s run at
+   960 px: `frame_scale 0.5709`, 20 cameras / 16 fit observed views, dense
+   16/16, mesh 260,728 tris, `seed assess` 16 views / 757 points / `center_w
+   1.000` / ranks 3/3/3 / confidence 0.969 / `Full3D` / Perspective
+   heldout 5.12e-5 px; audit envelope 0.9902 PASS, contact-sign 0.9994 PASS,
+   plane rms 0.1437 m; observed-start render vs source MAE **1.41** (960×540,
+   `--poses evidence`). Side polish: dzog `rheo` binary renamed `dzog`
+   (34 scripts updated; 19+3+1 tests pass), separate from `../rheo-lde`.
+2. [ ] **A3 — Corpus assessment harness.** Cost/registration/seed metrics on
+   the four downloaded sources via one concise harness before tuning.
+3. [ ] **C3 + C5 — SeedBiome / HolomovementSeed + biome unfold.** Compact
+   biome record/codec (BiomeRegion/Contact/Motor) and biome-driven
+   continuation; no palette/grammar fallback.
+4. [ ] **C4 — Observer-perfect gate.** Per-view residuals, mask/provenance,
+   holdout prediction, biome parity and controls in one gate.
+5. [ ] **0.1 + 0.3 — Observed-contact authority + underdetermined closure.**
+   Raise observed support coverage/decide mixed closure honestly; verify the
+   inference closure is deterministic and changes with video/seed only.
+6. [ ] **D1 — Current baseline gate.** Repair self-contained Q2/Wolf/2D
+   rebuild inputs and re-record quality/timing contrasts.
+7. [ ] **P1/B2/B3 — Remaining lower-priority refinement queue** after the
+   above Q2 RTX blockers are measured.
+
 > **Archive:** completed/superseded work through 2026-12-15 is in
 > [`docs/archive/tasks-2026-12-15-pre-holon-plan.md`](docs/archive/tasks-2026-12-15-pre-holon-plan.md).
 > **Authoritative plan:** [`docs/brainstorming/2026-12-14-q2-infinite-video-world.md`](docs/brainstorming/2026-12-14-q2-infinite-video-world.md)

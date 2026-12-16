@@ -26,7 +26,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageFilter
 
-RHEO = "target/fast/rheo"
+RHEO = "target/fast/dzog"
 
 
 def gray(path: Path) -> np.ndarray:

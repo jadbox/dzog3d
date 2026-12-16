@@ -27,7 +27,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-RHEO = "target/fast/rheo"
+RHEO = "target/fast/dzog"
 SHUFFLE_SEED = 2654435769
 
 

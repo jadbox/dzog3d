@@ -26,7 +26,7 @@ OUT = Path(arg("--out", str(WORK / "dense_section.bin")))
 
 # The bundle's observed view names are the authority for matching.
 tmp = Path(tempfile.mkdtemp(prefix="dense_", dir=SCRATCH))
-subprocess.run([str(ROOT / "target/fast/rheo"), "bundle", "unpack", str(BUNDLE), str(tmp)],
+subprocess.run([str(ROOT / "target/fast/dzog"), "bundle", "unpack", str(BUNDLE), str(tmp)],
                check=True, capture_output=True)
 app = (tmp / "sections" / "evidence__appearance.bin").read_bytes()
 assert app[:4] == b"OBSV", app[:4]

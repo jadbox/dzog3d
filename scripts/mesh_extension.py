@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-RHEO = REPO / "target/fast/rheo"
+RHEO = REPO / "target/fast/dzog"
 WORK = Path("/tmp/opencode/mesh_extension")
 
 BUNDLE = Path(sys.argv[1]) if len(sys.argv) > 1 else None

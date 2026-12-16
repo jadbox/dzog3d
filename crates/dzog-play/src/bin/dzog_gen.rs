@@ -1913,7 +1913,7 @@ fn project_uv(evidence: &Evidence, point_index: usize) -> Option<(usize, [f32; 2
         0,
         [
             pc[0] / pc[2] * k.fx + k.cx,
-            pc[1] / pc[2] * k.fy + k.cy,
+            k.cy - pc[1] / pc[2] * k.fy,
         ],
     ))
 }

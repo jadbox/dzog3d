@@ -25,7 +25,7 @@ STRIDE_PX = int(arg("--stride-px", 2, int))
 SMOOTH = int(arg("--smooth", 1, int))
 
 UNPACK = Path("/tmp/opencode/tsdf_unpack")
-subprocess.run(["./target/fast/rheo", "bundle", "unpack", BUNDLE, str(UNPACK)],
+subprocess.run(["./target/fast/dzog", "bundle", "unpack", BUNDLE, str(UNPACK)],
                check=True, capture_output=True)
 SEC = UNPACK / "sections"
 scene = json.loads((SEC / "scene.bin").read_bytes())

@@ -36,9 +36,9 @@ def check(ok, label, detail=""):
         fails.append(label)
 
 print(f"verify {BUNDLE}")
-subprocess.run([str(REPO / "target/fast/rheo"), "bundle", "inspect", BUNDLE],
+subprocess.run([str(REPO / "target/fast/dzog"), "bundle", "inspect", BUNDLE],
                capture_output=True, text=True)
-subprocess.run([str(REPO / "target/fast/rheo"), "bundle", "unpack", BUNDLE, str(UNPACK)],
+subprocess.run([str(REPO / "target/fast/dzog"), "bundle", "unpack", BUNDLE, str(UNPACK)],
                capture_output=True, text=True)
 SEC = UNPACK / "sections"
 names = sorted(p.name for p in SEC.iterdir())

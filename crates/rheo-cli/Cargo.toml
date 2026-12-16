@@ -8,7 +8,7 @@ authors.workspace = true
 description = "Thin bundle/ingest/fit/evaluate commands for the ECRS generator"
 
 [[bin]]
-name = "rheo"
+name = "dzog"
 path = "src/main.rs"
 
 [dependencies]

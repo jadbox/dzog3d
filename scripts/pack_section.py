@@ -13,7 +13,7 @@ SCRATCH.mkdir(parents=True, exist_ok=True)
 flat = name.replace('/', '__') + '.bin'
 unpacked = Path(f"{SCRATCH}/pack_{out.stem}")
 shutil.rmtree(unpacked, ignore_errors=True)
-subprocess.run([str(ROOT/"target/fast/rheo"), "bundle", "unpack", str(base), str(unpacked)], check=True)
+subprocess.run([str(ROOT/"target/fast/dzog"), "bundle", "unpack", str(base), str(unpacked)], check=True)
 shutil.copyfile(section, unpacked / "sections" / flat)
 manifest = json.loads((unpacked / "manifest.json").read_text())
 spec = []
@@ -22,6 +22,6 @@ for s in manifest["sections"]:
         continue
     spec += ["--section", f"{s['name']}={s['role']}={unpacked/'sections'/(s['name'].replace('/','__')+'.bin')}"]
 spec += ["--section", f"{name}=inferred={unpacked/'sections'/flat}"]
-subprocess.run([str(ROOT/"target/fast/rheo"), "bundle", "pack", "--manifest", str(unpacked/"manifest.json"),
+subprocess.run([str(ROOT/"target/fast/dzog"), "bundle", "pack", "--manifest", str(unpacked/"manifest.json"),
                 "--seed", *spec, "--out", str(out)], check=True)
 print("packed", out)

@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn bin() -> &'static str {
-    env!("CARGO_BIN_EXE_rheo")
+    env!("CARGO_BIN_EXE_dzog")
 }
 
 fn temp_dir(name: &str) -> PathBuf {

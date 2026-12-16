@@ -304,7 +304,11 @@ fn export_certified(
                 let scale = depth_gauge * d as f64;
                 let cam = [scale * ray[0], scale * ray[1], scale * ray[2]];
                 let rt = mul_vec(transpose(r), cam);
-                let xyz = [rt[0] + centres[index][0], rt[1] + centres[index][1], rt[2] + centres[index][2]];
+                let xyz = [
+                    rt[0] + centres[index][0],
+                    -(rt[1] + centres[index][1]),
+                    rt[2] + centres[index][2],
+                ];
                 let rgb = frame
                     .as_ref()
                     .map(|img| {
@@ -331,6 +335,18 @@ fn export_certified(
     }
     println!("evidence points: {} back-projected from the depth fields", points.len());
 
+    // Evidence camera coordinates are y-up (`camera_basis`/`camera_ray_at`),
+    // while SfM bearings are y-down. Convert the reconstructed world and camera
+    // frames by F = diag(1, -1, 1): world points/centres flip y and rotations
+    // conjugate F R F. Without this the cloud is vertically mirrored against
+    // the observed frames and the scene gauge/plane fit degenerates.
+    let flip_y_matrix = |m: Mat3| -> Mat3 {
+        [
+            [m[0][0], -m[0][1], m[0][2]],
+            [-m[1][0], m[1][1], -m[1][2]],
+            [m[2][0], -m[2][1], m[2][2]],
+        ]
+    };
     let quaternion = |m: Mat3| -> [f64; 4] {
         let trace = m[0][0] + m[1][1] + m[2][2];
         if trace > 0.0 {
@@ -363,8 +379,8 @@ fn export_certified(
         .map(|index| serde_json::json!({
             "name": cameras_list[index].0,
             "split": if is_holdout(index) { "holdout" } else { "fit" },
-            "center": centres[index],
-            "quaternion": quaternion(abs[index]),
+            "center": [centres[index][0], -centres[index][1], centres[index][2]],
+            "quaternion": quaternion(flip_y_matrix(abs[index])),
             "covariance": null,
             "provenance": "observed",
         }))
@@ -1703,11 +1719,18 @@ fn main() -> Result<(), String> {
                     let c = mul_vec(rt, t);
                     [-c[0], -c[1], -c[2]]
                 };
+                let flip = |m: Mat3| -> Mat3 {
+                    [
+                        [m[0][0], -m[0][1], m[0][2]],
+                        [-m[1][0], m[1][1], -m[1][2]],
+                        [m[2][0], -m[2][1], m[2][2]],
+                    ]
+                };
                 cameras.push(serde_json::json!({
                     "name": name,
                     "split": "fit",
-                    "center": centre,
-                    "quaternion": quaternion(r),
+                    "center": [centre[0], -centre[1], centre[2]],
+                    "quaternion": quaternion(flip(r)),
                     "covariance": null,
                     "provenance": if index == 0 { "observed" } else { "observed" },
                 }));

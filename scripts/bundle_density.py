@@ -28,7 +28,7 @@ VOX_M = arg("--voxel-m", 0.119)
 GAIN = arg("--gain", -0.35)
 
 UNPACK = Path("/tmp/opencode/bundle_density_unpack")
-subprocess.run(["./target/fast/rheo", "bundle", "unpack", BUNDLE, str(UNPACK)],
+subprocess.run(["./target/fast/dzog", "bundle", "unpack", BUNDLE, str(UNPACK)],
                check=True, capture_output=True)
 SEC = UNPACK / "sections"
 scene = json.loads((SEC / "scene.bin").read_bytes())

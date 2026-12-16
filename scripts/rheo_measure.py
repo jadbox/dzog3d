@@ -36,7 +36,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageFilter
 
-RHEO = "target/fast/rheo"
+RHEO = "target/fast/dzog"
 PLAY = "target/fast/dzog-play"
 
 

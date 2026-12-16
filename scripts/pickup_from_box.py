@@ -47,7 +47,7 @@ def main():
         sys.exit('box must be x0,y0,x1,y1 with x1>x0 and y1>y0')
 
     cue = subprocess.run(
-        ['target/fast/rheo', 'evaluate', 'floor-cue',
+        ['target/fast/dzog', 'evaluate', 'floor-cue',
          '--evidence', args.evidence,
          '--frame', Path(args.frame).name,
          '--bbox', ','.join(str(v) for v in box),

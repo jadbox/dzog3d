@@ -14,7 +14,7 @@ import sys
 import time
 from pathlib import Path
 
-RHEO = "target/fast/rheo"
+RHEO = "target/fast/dzog"
 FIT_BUDGET_S = 2.5
 SCORE_BUDGET_S = 0.18
 SIZE_BUDGET_KB = 50.0

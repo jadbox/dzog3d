@@ -26,7 +26,7 @@ from PIL import Image, ImageFilter
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import v2_form_metric as V
 
-RHEO = "target/fast/rheo"
+RHEO = "target/fast/dzog"
 TOLERANCE = 0.25
 MAX_PASSES = 2
 # Below this high-pass RMS the observation carries no structure to carry.

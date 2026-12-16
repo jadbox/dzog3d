@@ -1090,8 +1090,8 @@ pub fn build_with_dense(
         let forward = apply(
             &align,
             [
-                2.0 * (x * z + w * y),
-                2.0 * (y * z - w * x),
+                2.0 * (x * z - w * y),
+                2.0 * (y * z + w * x),
                 1.0 - 2.0 * (x * x + y * y),
             ],
         );
@@ -2429,8 +2429,8 @@ fn observed_appearance(
         let forward = apply(
             align,
             [
-                2.0 * (x * z + w * y),
-                2.0 * (y * z - w * x),
+                2.0 * (x * z - w * y),
+                2.0 * (y * z + w * x),
                 1.0 - 2.0 * (x * x + y * y),
             ],
         );

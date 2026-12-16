@@ -23,7 +23,7 @@ SMOOTH = arg("--smooth", 2, int)
 CLUSTER = arg("--cluster", 0.0)
 
 UNPACK = Path("/tmp/opencode/mesh_v3_unpack")
-subprocess.run(["./target/fast/rheo", "bundle", "unpack", BUNDLE, str(UNPACK)],
+subprocess.run(["./target/fast/dzog", "bundle", "unpack", BUNDLE, str(UNPACK)],
                check=True, capture_output=True)
 SEC = UNPACK / "sections"
 
