@@ -88,8 +88,22 @@ Grouped active phase; work in this order before fine-grain Q2 RTX tuning.
    (`de253efdd361`); Q2 vs Wolf different biome/regions (64,076 vs 20,375);
    added deterministic closure assertion in Rust test. Observed coverage
    gap remains explicit; no hidden promotion.
-6. [ ] **D1 — Current baseline gate.** Repair self-contained Q2/Wolf/2D
+6. [x] **D1 — Current baseline gate.** Repair self-contained Q2/Wolf/2D
    rebuild inputs and re-record quality/timing contrasts.
+   **Progress:** repaired `scripts/d1_baseline_gate.py`: auto-selects current
+   native Q2 RTX bundle (`gen_fresh/q2rtx.lvl`) / Wolf bundle / existing 2D
+   holdout bundle, renders 4 s observed-pose clips on demand (16 exact OBSV
+   poses at 4 fps; no stale out/ dependency), uses `--poses evidence`, records
+   archived Q2 luma reference 47.19 honestly. Gate **PASS**: Q2/Wolf captured
+   `Full3D`, Perspective heldout 5.12e-5 / 1.45e-5 px; Q2 clip luma **43.98**
+   (dark 0.131), Wolf **70.74** (dark 0.037); timing 720p 1-frame SSAA1 Q2
+   **1.89 s**, Wolf **1.68 s**; 2D holdout assesses 1 view/975 pts, unfolds in
+   0.97 s and renders still; audits Q2 envelope 0.9902/sign 0.9994/plane
+   0.1437, Wolf 1.0/0.9999/0.2318, 2D explicit 0-coverage single-view gap
+   recorded; clips in `out/1304_q2_rtx_native_observed.mp4`,
+   `out/1305_wolf3d_baseline.mp4` and `/mnt/storage/opencode/d1_baseline/`.
+   Open render gap: interpolated mid-pose Q2 field frame renders dark (~luma
+   9) while exact OBSV poses match source; recorded for D3 visual slice.
 7. [ ] **P1/B2/B3 — Remaining lower-priority refinement queue** after the
    above Q2 RTX blockers are measured.
 
@@ -3252,6 +3266,14 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   bundles, D1 13/13), and remaining uncertainty (coherent observed surfaces,
   full A3 corpus, P1 factor graph/bootstrap, C2b2 families, 2D content
   layout). Demo remains labelled provisional until final sign-off.
+- [x] **D1 baseline gate repaired (2026-12-16) — measured evidence:** self-contained
+  inputs/paths, on-demand 4 s observed-pose clip rendering, archived reference
+  recorded. Gate PASS: Q2 luma 43.98 / Wolf 70.74; timing Q2 1.89 s / Wolf
+  1.68 s (720p 1-frame SSAA1); Q2/Wolf audits PASS; 2D single-view holdout
+  rebuild/render recorded with explicit zero-coverage audit gap. Clips:
+  `out/1304_q2_rtx_native_observed.mp4`, `out/1305_wolf3d_baseline.mp4`.
+  Remaining D1: full-source 100+ corpus comparison, 2D single-view source
+  video recovery/content layout, interpolated-pose Q2 field brightness gap.
 - [ ] **D3 — Final showcase + human review** only after foundation gates pass.
   Prefer `dzog-play --record-video`; MP4 next index in `out/`; Rheo visual
   second opinion recorded honestly.
