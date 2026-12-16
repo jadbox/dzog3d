@@ -1218,6 +1218,12 @@ explicit.
   Sampson train/held-out scoring; 4 hypotheses ranked; box fundamental
   held-out <0.1px. Fresh 1227 clip clean.
 
+### C2b2 multi-clip held-out calibration (2026-12-16)
+
+- Added multi-record holdout calibration/leak aggregation; synthetic
+  counterfactual multi-clip test passes with zero leaks and tamper detection.
+  Fresh 1228 clip clean.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

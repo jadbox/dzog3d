@@ -2127,6 +2127,30 @@ mod tests {
     }
 
     #[test]
+    fn observer_holdout_multi_calibrates_across_clips_and_detects_tamper() {
+        let (hv, hd) = toggle_fixture(true, true, true);
+        let (wv, wd) = toggle_fixture(false, true, true);
+        let options = test_options();
+        let r1 = observe_views(&hv, &hd, &options).unwrap();
+        let r2 = observe_views(&wv, &wd, &options).unwrap();
+        let report = rheo_dzog::observer::evaluate_observer_holdout_multi(&[r1.clone(), r2.clone()], 0.5).unwrap();
+        assert_eq!(report.train_frames, 2);
+        assert_eq!(report.heldout_frames, 2);
+        assert_eq!(report.heldout_world_leaks, 0);
+        assert_eq!(report.heldout_page_leaks, 0);
+        assert_eq!(report.heldout_provenance_mismatches, 0);
+        assert_eq!(report.heldout_occlusion_mismatches, 0);
+        let again = rheo_dzog::observer::evaluate_observer_holdout_multi(&[r1.clone(), r2.clone()], 0.5).unwrap();
+        assert_eq!(report, again);
+        let mut bad = r2;
+        bad.layers[1].provenance[0] = LAYER_ORIGIN_INFERRED;
+        let leaked = rheo_dzog::observer::evaluate_observer_holdout_multi(&[r1, bad], 0.5).unwrap();
+        assert!(leaked.heldout_world_leaks > 0);
+        assert!(rheo_dzog::observer::evaluate_observer_holdout_multi(&[], 0.5).is_err());
+        assert!(rheo_dzog::observer::evaluate_observer_holdout_multi(&[], 1.0).is_err());
+    }
+
+    #[test]
     fn per_cell_flow_recovers_screen_translation_and_affine_world_model() {
         let width = 48usize;
         let height = 32usize;

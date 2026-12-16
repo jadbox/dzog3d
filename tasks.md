@@ -623,7 +623,23 @@ whole scene's biome/order, not a single-frame palette heuristic.
   failure passed on rerun), `rheo-dzog-render` 231, `dzog-seed` **41**,
   `dzog-play` 111, `rheo-bundle` 10, lawful 33/33, holon 9/9, single-world
   9/9, moment agreement PASS, capture corpus gate PASS. Remaining C2b2:
-  depth-aware/homography flow families and held-out multi-clip calibration.
+  **C2b2 multi-clip held-out calibration slice (2026-12-16):** added
+  `evaluate_observer_holdout_multi(records, split_fraction)` in
+  `rheo-dzog/src/observer.rs`: calibrates shared attachment-page
+  confidence/alpha thresholds over contiguous train blocks across multiple
+  records, aggregates held-out precision/recall, and sums page/world/
+  provenance/occlusion leaks. Test
+  `observer_holdout_multi_calibrates_across_clips_and_detects_tamper` covers
+  two HUD/held counterfactual clips (2 train + 2 held-out frames, zero leaks,
+  deterministic repeat) and detects tampered held-out provenance; invalid
+  empty/bad-fraction inputs error. Fresh
+  `out/1228_wolf3d_c2b2_multiclips.mp4` byte-identical to 1227; Rheo clip
+  clean (no right-wall glitches/flicker/corruption/popping/tearing/holes/
+  occlusion/camera artifacts). Tests: `rheo-dzog` 419, `dzog-seed` **43**,
+  `dzog-play` 111, `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33,
+  holon 9/9, single-world 9/9, moment agreement PASS, capture corpus PASS,
+  D1 gate PASS. Remaining C2b2: depth-aware/homography flow families and
+  calibration against real multi-video series.
   **Visible crown/lamp projection + brick edge AA slice (2026-12-15):**
   `observed_feature_projection_plan_in_frame` now gives emissive lamps a
   seed-tinted warm-white core and a distinct fixture depth/room-slot offset
@@ -1753,6 +1769,13 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 - Rheo clip: no glitches, flicker, corruption, popping, tearing, holes,
   occlusion errors or camera artifacts; right wall at 1 s clean beyond minor
   panel-edge aliasing.
+
+### Fresh Rheo after C2b2 multi-clip calibration (2026-12-16)
+
+- Recorded `out/1228_wolf3d_c2b2_multiclips.mp4` (4.0 s, 1280x720, 24 fps,
+  SSAA4, 96 frames); byte-identical to 1227.
+- Rheo clip: **clean** — no right-wall glitches, flicker, corruption,
+  popping, tearing, holes, occlusion errors or camera artifacts.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

@@ -2483,6 +2483,11 @@ scored by a Gaussian+outlier mixture log-likelihood, deduplicated, clustered by
 complete-linkage Jaccard preference distance, and refit by least squares on
 each cluster's inliers, yielding up to three temporally linked models.
 
+**Multi-clip observer calibration (2026-12-16).** The same held-out
+calibration and leak checks aggregate over multiple observer records with a
+shared contiguous train fraction, so named attachment cues are calibrated
+across counterfactual clips rather than a single series.
+
 **Observer held-out calibration and leak checks (2026-12-15).** Observer
 records evaluate a contiguous held-out temporal block: attachment-page
 confidence/alpha thresholds are calibrated on the train block, held-out
