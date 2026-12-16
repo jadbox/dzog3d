@@ -569,6 +569,29 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   antialiasing that satisfy both objective metrics and Rheo; directional lamp
   cone experiment (`pitch/cone` isotropic vs hemisphere) was evaluated and
   reverted because it reduced crown legibility in the sampled poses.
+- **Visual closure tuning (2026-12-15):** `role_luma_base` now clamps seed
+  chromatic ratios `[0.45, 1.55]` and mixes a muted tint (`0.55`) before
+  luminance scaling so saturated seed accents do not paint neon walls; role-8
+  luminaire shader removes the world-height bezel banding and uses a warm-white
+  emissive core with restrained seed tint (`0.12`, radiance 0.88). Direct
+  1280×720/SSAA4 still at pose 1178 t=0.5: Rheo no longer flags foreground
+  wall motion blur or over-saturation (crown present), still flags aliasing on
+  ceiling lines/wall edges and flat/muted lighting. Objective metrics on this
+  direct still: rough 0.998, hi_freq 0.01086, trim 0.0024, brough 1.166.
+- **Doorway-floor AO fix (2026-12-15, user feedback):** `q2_contact_ao` no
+  longer applies bay-boundary (`near_v`/`d_v`) occlusion to horizontal floor
+  surfaces; those V boundaries are open doorways/portals, and treating them
+  as occluders created artificial dark threshold bands under every doorway.
+  Floors keep side-wall `U` contact AO; ceilings keep soft header falloff;
+  vertical walls keep floor/ceiling/corner contact. Fresh Rheo direct still
+  confirms AO reads more natural with no dark bands under doorways,
+  over-saturation gone, motion blur not visible, crown molding present; still
+  flags aliasing on ceiling strips/door frames and soft/flat lighting.
+  Recorded `out/1180_wolf3d_ao_closure.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames); 4.0 s clip clean motion/geometry (no popping/flicker/tearing/
+  holes/occlusion/camera artifacts; advisory notes only abrupt blue→brown
+  texture transition and edge aliasing).
+  Remaining D0: geometric/texture AA and localized shadow/light falloff.
 
 ### Fresh Rheo after carrier provenance (2026-12-15)
 

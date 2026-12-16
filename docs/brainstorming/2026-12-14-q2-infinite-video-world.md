@@ -789,6 +789,21 @@ explicit.
 - Fresh Rheo 1178: crown present; flags foreground wall motion blur, cyan
   ceiling-strip aliasing, over-saturated blue wall; 4.0 s clip clean forward.
 
+### Visual closure tuning + doorway AO fix (2026-12-15)
+
+- `role_luma_base` clamps seed chroma ratio `[0.45,1.55]` and mixes muted tint
+  (0.55) to remove neon blue saturation; luminaire role 8 removes world-height
+  bezel banding and uses a warm-white core with restrained tint.
+- `q2_contact_ao` drops bay-boundary `near_v`/`d_v` occlusion from horizontal
+  floor surfaces because V boundaries are open doorway planes; this removes
+  artificial dark bands under doorways while keeping side-wall floor contact,
+  wall floor/ceiling seams and ceiling header falloff. Rheo direct still:
+  natural AO/no dark bands, no over-saturation, no motion blur, crown present;
+  residual flags are aliasing on ceiling strips/door frames and soft/flat
+  lighting.
+- `out/1180_wolf3d_ao_closure.mp4` (4 s, SSAA4) clean motion/geometry; advisory
+  notes blue→brown transition and edge aliasing.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

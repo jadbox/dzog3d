@@ -3374,10 +3374,12 @@ fn holon_region_hit(
 /// luminance for one architectural role.
 fn role_luma_base(seed_rgb: vec3<f32>, level: f32) -> vec3<f32> {
     let seed_luma = max(dot(seed_rgb, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.04);
-    // Stone/concrete reflectance is only mildly tinted by the seed chroma;
-    // the luminaire hue supplies the warm cast, not a saturated wall paint.
-    let neutral = mix(vec3<f32>(seed_luma), seed_rgb, 0.68);
-    return clamp(neutral * (level / seed_luma), vec3<f32>(0.015), vec3<f32>(0.85));
+    // Architectural reflectance is a muted tint of the seed material: clamp
+    // extreme chromatic ratios before scaling to the requested luminance so
+    // saturated seed accents stay accents instead of neon wall paint.
+    let ratio = clamp(seed_rgb / max(seed_luma, 0.04), vec3<f32>(0.45), vec3<f32>(1.55));
+    let tint = mix(vec3<f32>(1.0), ratio, 0.55);
+    return clamp(tint * level, vec3<f32>(0.015), vec3<f32>(0.90));
 }
 
 /// Analytic contact ambient occlusion for the exact continuous architecture:
@@ -3414,9 +3416,16 @@ fn q2_contact_ao(p: vec3<f32>, n: vec3<f32>, role: u32) -> f32 {
     let near_u = exp(-d_u / 0.68);
     let near_v = exp(-d_v / 0.86);
     var occ = 0.0;
-    if (abs(n.y) > 0.65) {
-        // Horizontal surfaces: contact shadow toward side walls and bay walls.
-        occ = 0.95 * near_u + 0.78 * near_v + 0.35 * near_u * near_v;
+    if (n.y > 0.65) {
+        // Floor: darken only against actual side walls (U boundaries). The V
+        // boundaries are typically open doorways/portals, so treating them as
+        // occluders painted an artificial dark threshold band under every
+        // doorway. Keep a faint bay-edge cue only where a solid wall actually
+        // meets the floor is not known here, so leave V out of floor contact.
+        occ = 0.95 * near_u;
+    } else if (n.y < -0.65) {
+        // Ceiling: side-wall contact plus soft header/portal falloff.
+        occ = 0.95 * near_u + 0.35 * near_v + 0.12 * near_u * near_v;
     } else {
         let along_v = abs(dot(n.xz, vec2<f32>(ax, az)));
         if (along_v > 0.7) {
@@ -3432,7 +3441,9 @@ fn q2_contact_ao(p: vec3<f32>, n: vec3<f32>, role: u32) -> f32 {
     // Crisp contact crease at the exact floor/wall/ceiling seam, independent
     // of the broader corner falloff: surfaces visibly touch the support.
     var contact_d = 0.0;
-    if (abs(n.y) > 0.65) {
+    if (n.y > 0.65) {
+        contact_d = d_u;
+    } else if (n.y < -0.65) {
         contact_d = min(d_u, d_v);
     } else {
         contact_d = min(d_floor, select(1.0e3, d_ceil, has_cover));
@@ -3598,12 +3609,12 @@ fn q2_role_reflectance(
         let c = base * (1.25 + 0.38 * rib) * (0.88 + 0.18 * (grain - 0.5));
         radiance = mix(c, c * vec3<f32>(1.22, 0.90, 0.64), 0.30);
     } else if (role == 8u) {
-        // Seed-material luminaire: hot emissive core from the Holon material
-        // colour with a darker bezel.
+        // Seed-material luminaire: bright warm-white emissive core with a
+        // restrained seed tint. No high-frequency banding across the fixture.
         let lmax = max(seed_rgb.r, max(seed_rgb.g, seed_rgb.b));
-        let lamp = seed_rgb / max(lmax, 0.08);
-        let bez = smoothstep(0.05, 0.22, abs(fract(p_hit.y * 3.4) - 0.5));
-        radiance = lamp * (0.78 + 0.42 * bez);
+        let tint = seed_rgb / max(lmax, 0.08);
+        let lamp = mix(vec3<f32>(1.0), tint, 0.12);
+        radiance = lamp * 0.88;
     } else if (role == 12u) {
         // Dark reveal under crown molding: crisp shadow line increases trim
         // contrast against light masonry walls.

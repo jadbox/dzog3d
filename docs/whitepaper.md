@@ -2286,6 +2286,18 @@ provenance into the carrier sentinel. All production grammar primitives
 validate as `Inferred` + `TemplateGrammar`; HolonRegion producer/generation
 remains open.
 
+**Demo visual closure tuning + doorway AO fix (2026-12-15, provisional).**
+Architectural role reflectance clamps seed chromatic ratios and mixes a muted
+tint so saturated seed accents do not paint neon walls; luminaire role 8
+removes world-height bezel banding and uses a warm-white core with restrained
+tint. Contact AO no longer applies bay-boundary occlusion to horizontal floor
+surfaces (V boundaries are open doorway planes), eliminating artificial dark
+threshold bands under doorways while retaining side-wall floor contact and
+wall seam contact. Rheo direct-still review confirms natural AO/no bands,
+no over-saturation and no motion blur with crown present; residual flags are
+ceiling-strip/door-frame aliasing and soft/flat lighting. `out/1180` clip is
+clean motion/geometry; aliasing/lighting remain open in `tasks.md`.
+
 **Observed-contact projection first slice (2026-12-15).**
 `unfoldment::observed_contact_projection_plan` groups observed seed atoms by
 material and canonical boundary-plane bucket, projects one exact planar quad
