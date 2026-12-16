@@ -16,8 +16,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
         [verb, seed, out] if verb == "shuffle" => shuffle(seed, out),
         [verb, bundle, rest @ ..] if verb == "assess" => assess(bundle, rest),
         [verb, bundle, rest @ ..] if verb == "observe" => observe(bundle, rest),
+        [verb, rest @ ..] if verb == "moments" => moments(rest),
         _ => Err(
-            "usage: dzog-gen seed <enfold <bundle> <out.seed> [options] | calibrate <bundle> [--scales] | inspect <seed> [--json] | audit <bundle> <seed> [options] | shuffle <seed> <out.seed> | assess <bundle> [--json] [--max-points N] [--no-calibrate] | observe <bundle> [--json] [--fps F] [--max-points N] [--no-calibrate]>"
+            "usage: dzog-gen seed <enfold <bundle> <out.seed> [options] | calibrate <bundle> [--scales] | inspect <seed> [--json] | audit <bundle> <seed> [options] | shuffle <seed> <out.seed> | assess <bundle> [--json] [--max-points N] [--no-calibrate] | observe <bundle> [--json] [--fps F] [--max-points N] [--no-calibrate] | moments [--json]>"
                 .into(),
         ),
     }
@@ -203,6 +204,39 @@ fn calibrate(bundle: &str, rest: &[String]) -> Result<(), String> {
             .map(|(name, scale)| format!("{name}={scale:.4}"))
             .collect();
         println!("{}", scales.join(" "));
+    }
+    Ok(())
+}
+
+fn moments(rest: &[String]) -> Result<(), String> {
+    let moments = rheo_dzog::transport_moment::transport_moment_registry();
+    rheo_dzog::transport_moment::validate_transport_moment_registry(&moments)?;
+    if rest.iter().any(|arg| arg == "--json") {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&moments).map_err(|error| error.to_string())?
+        );
+        return Ok(());
+    }
+    println!("transport moments: {} (all default enabled)", moments.len());
+    for moment in &moments {
+        println!(
+            "  {} [{}]: enabled {} default {} shared-support {} seed-derived {} provenance {} priors {}",
+            moment.id,
+            match moment.kind {
+                rheo_dzog::transport_moment::TransportMomentKind::ContactAo => "contact_ao",
+                rheo_dzog::transport_moment::TransportMomentKind::AerialHaze => "aerial_haze",
+                rheo_dzog::transport_moment::TransportMomentKind::MaterialFormReflectance => "material_form_reflectance",
+                rheo_dzog::transport_moment::TransportMomentKind::SkyAmbient => "sky_ambient",
+                rheo_dzog::transport_moment::TransportMomentKind::LuminaireFlux => "luminaire_flux",
+            },
+            moment.enabled,
+            moment.enabled_by_default,
+            moment.reads_shared_support,
+            moment.seed_derived,
+            moment.provenance.label(),
+            moment.fixed_priors.len()
+        );
     }
     Ok(())
 }

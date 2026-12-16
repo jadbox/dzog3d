@@ -836,6 +836,17 @@ explicit.
   with no doorway bands, high lighting contrast, crown visible; video-extracted
   still review was inconsistent; 4.0 s clip clean motion/geometry.
 
+### Workstream B1 moment registry (2026-12-15)
+
+- `rheo_dzog::transport_moment` registry names contact AO, aerial haze,
+  material/form reflectance, sky/ambient and luminaire flux with measure,
+  inputs, provenance, default-enabled state, shared-support/seed-derived flags,
+  named fixed priors and unmeasured agreement tolerance. Aerial haze honestly
+  records non-seed-derived/fixed constants; all moments stay enabled pending
+  B4 agreement gates. `dzog-gen seed moments [--json]` prints it.
+- Fresh Rheo 1184: crown present; residual door/ceiling aliasing, flat/soft AO
+  and lighting; 4.0 s clip clean forward motion.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

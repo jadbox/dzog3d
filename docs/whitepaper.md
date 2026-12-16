@@ -2286,6 +2286,15 @@ provenance into the carrier sentinel. All production grammar primitives
 validate as `Inferred` + `TemplateGrammar`; HolonRegion producer/generation
 remains open.
 
+**Transport moment registry (2026-12-15).** `rheo_dzog::transport_moment`
+names the five active analytic closures (contact AO, aerial haze,
+material/form reflectance, sky/ambient, luminaire flux) with measure, inputs,
+provenance, default-enabled state, shared-support/seed-derived flags, named
+fixed priors and unmeasured agreement tolerances. All remain enabled during
+the one-field-transport experiment; B2/B4 replace fixed priors and gate each
+moment against the reference field solve. `dzog-gen seed moments [--json]`
+reports the registry.
+
 **Floor contact AO removal (2026-12-15).** Horizontal floor contact AO is
 removed in `q2_contact_ao`: periodic floor masks cannot distinguish open
 doorway thresholds from solid walls and produce artificial bands. Wall and

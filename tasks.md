@@ -533,7 +533,7 @@ Keep AO, haze, material/form/micro-form shading: it looks good and is
 valuable. Formalize it as labelled fast moments of the one transport, not a
 second shading world.
 
-- [ ] **B1 — Moment registry.**
+- [x] **B1 — Moment registry (landed 2026-12-15).**
   New `crates/rheo-dzog/src/transport_moment.rs` (or existing `optics.rs`/
   `radiance.rs` if cleaner): named `TransportMoment` records for contact AO
   (`q2_contact_ao`), aerial haze/medium, role/material-form/decal
@@ -541,6 +541,16 @@ second shading world.
   measure/inputs/support ids/provenance and default-enabled state. Wire a
   registry report into CLI/diagnostics. Keep all current moments enabled by
   default during the experiment.
+  **Evidence:** `crates/rheo-dzog/src/transport_moment.rs` defines
+  `TransportMomentKind`/`TransportMoment`/`transport_moment_registry`/
+  `validate_transport_moment_registry` for all five moments with measure,
+  inputs, provenance (`Inferred`), default-enabled state, shared-support flag,
+  seed-derived flag, named fixed priors and `agreement_tolerance: None` until
+  B4. `dzog-gen seed moments [--json]` reports the registry; two tests cover
+  completeness/uniqueness/default-enabled honesty (aerial haze honestly
+  marked non-seed-derived/shared-support false with 4 named priors) and
+  duplicate/observed-provenance rejection. `rheo-dzog` **391**, `dzog-seed`
+  35, `dzog-play` 111, `rheo-dzog-render` 228, gate 30/30.
 - [ ] **B2 — Same seed/material support.**
   `crates/rheo-dzog-render/src/room.wgsl` moments read the same Holon support,
   seed material/form/emission/sky/medium records and lights. Replace semantic
@@ -680,6 +690,14 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 - A/B observed-projection diagnostic still
   `1182_wolf3d_observed_ab_projection.png` (640x360) confirms the opt-in
   observed-contact carrier renders (1042 observed regions, 0 inferred).
+
+### Fresh Rheo after transport moment registry (2026-12-15)
+
+- Recorded `out/1184_wolf3d_moment_registry.mp4` (4.0 s, 1280x720, 24 fps,
+  SSAA4, 96 frames). Still `1184_wolf3d_moment_registry_still.png`: coherent
+  corridor, crown molding present; flags door-frame/ceiling-strip aliasing,
+  soft/flat AO, flat/inconsistent lighting; 4.0 s clip clean forward motion,
+  no popping/flicker/tearing/holes/occlusion errors/camera artifacts.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 
