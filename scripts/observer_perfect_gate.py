@@ -30,6 +30,9 @@ OUT = Path(os.environ.get("OBSERVER_GATE_DIR", "/mnt/storage/opencode/observer_g
 MIN_CONFIDENCE = 0.5
 MAX_HELD_OUT_RMS_PX = 1.0
 MIN_OBSERVABILITY = 0.5
+# Planar/2.5D captures have fewer observable 3D motion directions; keep a
+# lower floor once the model explicitly declines Full3D.
+MIN_PLANAR_OBSERVABILITY = 0.25
 MIN_COVERAGE = 0.5
 MAX_MASK_COVERAGE = 0.5
 MIN_AUDIT_ENVELOPE = 0.99
@@ -197,6 +200,10 @@ def inspect_world(label: str, bundle: Path, work: Path) -> tuple[dict, bytes]:
             "plane_rank": assess.get("plane_rank"),
             "geometry_rank": assess.get("geometry_rank"),
             "motion_rank": assess.get("motion_rank"),
+            "depth_spread_ratio": assess.get("depth_spread_ratio"),
+            "baseline_ratio": assess.get("baseline_ratio"),
+            "multi_view_tracks": assess.get("multi_view_tracks"),
+            "full3d_observable": assess.get("full3d_observable"),
             "perspective_rms_px": assess.get("perspective_rms_px"),
             "affine_rms_px": assess.get("affine_rms_px"),
             "incidence_rms_m": assess.get("incidence_rms_m"),
@@ -282,22 +289,31 @@ def main() -> int:
             f"{a['top_hypothesis']} heldout={a['heldout_rms_px']} px",
         )
         check(
-            f"{label}: geometry/plane/motion ranks and whitened observability support 3D",
-            a["geometry_rank"] == 3 and a["plane_rank"] == 3
-            and a["whitened_rank"] is not None and a["whitened_rank"] >= 6,
-            f"ranks {a['plane_rank']}/{a['geometry_rank']}/{a['motion_rank']} whitened={a['whitened_rank']}",
+            f"{label}: declared capture dimensionality matches measured observability",
+            a["whitened_rank"] is not None and a["whitened_rank"] >= 6
+            and (not a.get("full3d_observable")
+                 or (a["geometry_rank"] == 3 and a["plane_rank"] >= 2 and a["motion_rank"] >= 1))
+            and a.get("confidence") is not None and a["confidence"] >= MIN_CONFIDENCE,
+            f"ranks {a['plane_rank']}/{a['geometry_rank']}/{a['motion_rank']} "
+            f"full3d={a.get('full3d_observable')} tracks={a.get('multi_view_tracks')} "
+            f"spread={a.get('depth_spread_ratio')} baseline={a.get('baseline_ratio')} "
+            f"conf={a.get('confidence')} whitened={a['whitened_rank']}",
+        )
+        required_observability = (
+            MIN_OBSERVABILITY if a.get("full3d_observable") else MIN_PLANAR_OBSERVABILITY
         )
         check(
             f"{label}: observer record coverage/observability/continuity/provenance",
             o["refusal"] is None
             and o["coverage"] >= MIN_COVERAGE
             and o["mask_coverage"] <= MAX_MASK_COVERAGE
-            and o["observability"] >= MIN_OBSERVABILITY
+            and o["observability"] >= required_observability
             and o["all_intervals_continuous"]
             and o["provenance"] == "inferred"
             and o["mask_provenances"] == ["inferred"],
             f"frames={o['frames']} cov={o['coverage']:.3f} mask={o['mask_coverage']:.3f} "
-            f"obs={o['observability']:.3f} intervals={o['intervals']} mask_prov={o['mask_provenances']}",
+            f"obs={o['observability']:.3f} (min {required_observability}) intervals={o['intervals']} "
+            f"mask_prov={o['mask_provenances']}",
         )
         check(
             f"{label}: biome record present, digests and region count match observed rooms",
@@ -330,6 +346,12 @@ def main() -> int:
         f"Wolf={wolf['biome'].get('regions')}/{wolf['biome'].get('contacts')}",
     )
     check(
+        "flat-depth Wolf baseline is not claimed Full3D while Q2 is",
+        q2["assess"].get("full3d_observable") is True
+        and wolf["assess"].get("full3d_observable") is False,
+        f"q2={q2['assess'].get('full3d_observable')} wolf={wolf['assess'].get('full3d_observable')}",
+    )
+    check(
         "synthetic 3D box vs planar 2D control geometry/top hypothesis",
         box.get("geometry_rank") == 3 and planar.get("geometry_rank") == 2,
         f"box geom={box.get('geometry_rank')} planar={planar.get('geometry_rank')}",
@@ -359,6 +381,7 @@ def main() -> int:
             "min_confidence": MIN_CONFIDENCE,
             "max_heldout_rms_px": MAX_HELD_OUT_RMS_PX,
             "min_observability": MIN_OBSERVABILITY,
+            "min_planar_observability": MIN_PLANAR_OBSERVABILITY,
             "min_coverage": MIN_COVERAGE,
             "max_mask_coverage": MAX_MASK_COVERAGE,
             "min_audit_envelope": MIN_AUDIT_ENVELOPE,

@@ -36,6 +36,13 @@ pub const SUBSPACE_CONFIDENCE_PRIOR: f32 = 0.02;
 /// Named prior: minimum plane-tangent motion component for orthogonal
 /// extrusion selection (otherwise the capture is treated as planar).
 pub const EXTRUSION_TANGENT_PRIOR: f32 = 0.25;
+/// Named priors for a Full3D capture claim: at least two views, measurable
+/// parallax relative to scene depth, and genuine depth variation.
+pub const FULL3D_MIN_VIEWS: usize = 2;
+pub const FULL3D_MIN_BASELINE_RATIO: f32 = 0.05;
+pub const FULL3D_MIN_DEPTH_SPREAD_RATIO: f32 = 0.10;
+/// Confidence multiplier floor when the measured depth field is flat.
+pub const DEPTH_FLAT_CONFIDENCE_FLOOR: f32 = 0.35;
 
 /// Minimal lawful projection/inference subspace selected from assessed
 /// capture algebra. One path for 2D, 2.5D and 3D; no genre/game branch.
@@ -133,6 +140,16 @@ impl ProjectionSubspace {
         if model.plane_rank <= 1 {
             // Parallel-plane (layered) capture: extrude orthogonally to the
             // shared plane normal rather than inferring full 3D structure.
+            return Self {
+                kind: ProjectionSubspaceKind::OrthogonalExtrusion,
+                extrusion_axis: plane_normal,
+                ..base
+            };
+        }
+        if !model.full3d_observable {
+            // Rank-3 geometry without enough baseline or depth variation
+            // (single view / flat depth / near-static sheet) is a 2.5D
+            // capture, not Full3D.
             return Self {
                 kind: ProjectionSubspaceKind::OrthogonalExtrusion,
                 extrusion_axis: plane_normal,
@@ -274,6 +291,19 @@ pub struct CaptureModel {
     /// Translation/rotation parts of the route relative pose.
     pub route_translation_m: f32,
     pub route_rotation_rad: f32,
+    /// (p95-p5)/p50 of observed axial depths: flat depth fields (screens /
+    /// constant monocular depth) sit near zero.
+    #[serde(default)]
+    pub depth_spread_ratio: f32,
+    /// Route translation divided by median observed depth (parallax witness).
+    #[serde(default)]
+    pub baseline_ratio: f32,
+    /// Number of associated landmark tracks observed from >=2 views.
+    #[serde(default)]
+    pub multi_view_tracks: usize,
+    /// True only when views, parallax and depth spread support a Full3D claim.
+    #[serde(default)]
+    pub full3d_observable: bool,
     /// Per-view pose-information diagnostics from the whitened reprojection
     /// Jacobian w.r.t. camera rotation/translation (6 DOF).
     pub pose_observability_rank: usize,
@@ -327,6 +357,10 @@ impl CaptureModel {
             route_closure: 0.0,
             route_translation_m: 0.0,
             route_rotation_rad: 0.0,
+            depth_spread_ratio: 0.0,
+            baseline_ratio: 0.0,
+            multi_view_tracks: 0,
+            full3d_observable: false,
             pose_observability_rank: 0,
             pose_min_singular_value: 0.0,
             pose_condition_number: 0.0,
@@ -691,10 +725,55 @@ pub fn assess_capture(evidence: &CaptureEvidence) -> Result<CaptureModel, String
     };
 
     let depth_observability = geometry_rank as f32 / 3.0;
+    // Depth spread and parallax witnesses: flat depth fields (e.g. screen
+    // recordings or constant monocular depth) and single/near-static views
+    // cannot support a Full3D claim even when noise inflates rank to 3.
+    let mut axial_depths = Vec::with_capacity(observations);
+    for point in &evidence.points {
+        for obs in &point.observations {
+            let Some(view) = evidence.views.get(obs.view) else {
+                continue;
+            };
+            let z = dot(sub(point.xyz, view.center), view.forward) as f32;
+            if z.is_finite() && z > 0.05 {
+                axial_depths.push(z);
+            }
+        }
+    }
+    axial_depths.sort_by(f32::total_cmp);
+    let (depth_spread_ratio, median_depth) = if axial_depths.is_empty() {
+        (0.0, 0.0)
+    } else {
+        let at = |q: f32| -> f32 {
+            let idx = ((axial_depths.len() - 1) as f32 * q).round() as usize;
+            axial_depths[idx.min(axial_depths.len() - 1)]
+        };
+        let p50 = at(0.50).max(1.0e-6);
+        (((at(0.95) - at(0.05)) / p50).max(0.0), p50)
+    };
+    let baseline_ratio = if median_depth > 0.0 {
+        route_translation_m / median_depth
+    } else {
+        0.0
+    };
+    let multi_view_tracks = evidence
+        .points
+        .iter()
+        .filter(|point| point_distinct_views(point) >= 2)
+        .count();
+    let full3d_observable = evidence.views.len() >= FULL3D_MIN_VIEWS
+        && multi_view_tracks > 0
+        && motion_rank >= 1
+        && baseline_ratio >= FULL3D_MIN_BASELINE_RATIO
+        && depth_spread_ratio >= FULL3D_MIN_DEPTH_SPREAD_RATIO;
+    let depth_confidence = (DEPTH_FLAT_CONFIDENCE_FLOOR
+        + (1.0 - DEPTH_FLAT_CONFIDENCE_FLOOR)
+            * (depth_spread_ratio / FULL3D_MIN_DEPTH_SPREAD_RATIO).clamp(0.0, 1.0))
+    .clamp(0.0, 1.0);
     let count_factor = (observations as f32 / (observations as f32 + OBSERVATION_PRIOR)).clamp(0.0, 1.0);
     let fit_factor = 1.0 / (1.0 + incidence_rms_m / INCIDENCE_PRIOR_M);
     let closure_factor = 1.0 / (1.0 + motor_closure.max(0.0));
-    let confidence = (count_factor * fit_factor * closure_factor).clamp(0.0, 1.0);
+    let confidence = (count_factor * fit_factor * closure_factor * depth_confidence).clamp(0.0, 1.0);
     let whitened_observability =
         Some(observability_from_reprojection(evidence, OBSERVATION_SIGMA_PRIOR_PX)?);
     let projection_hypotheses = rank_projection_hypotheses(evidence).unwrap_or_default();
@@ -728,6 +807,10 @@ pub fn assess_capture(evidence: &CaptureEvidence) -> Result<CaptureModel, String
         route_closure,
         route_translation_m,
         route_rotation_rad,
+        depth_spread_ratio,
+        baseline_ratio,
+        multi_view_tracks,
+        full3d_observable,
         pose_observability_rank,
         pose_min_singular_value,
         pose_condition_number,
@@ -4354,9 +4437,10 @@ pub struct ProjectionHypothesisBootstrap {
     pub provenance: Origin,
 }
 
-/// Deterministic bootstrap over point tracks: resamples the evidence points
-/// with replacement, reruns the ranked hypothesis bank, and reports the
-/// held-out RMS mean and central 95% interval per hypothesis kind.
+/// Deterministic bootstrap over associated landmark tracks: resamples the
+/// evidence tracks (a sampled point keeps all its observations/views) with
+/// replacement, reruns the ranked hypothesis bank, and reports the held-out
+/// RMS mean and central 95% interval per supported hypothesis kind.
 pub fn bootstrap_projection_hypotheses(
     evidence: &CaptureEvidence,
     resamples: usize,
@@ -5284,11 +5368,21 @@ fn fit_essential_pair(
     ])
 }
 
+fn point_distinct_views(point: &CapturePoint) -> usize {
+    let mut views: Vec<usize> = point.observations.iter().map(|obs| obs.view).collect();
+    views.sort_unstable();
+    views.dedup();
+    views.len()
+}
+
 /// Rank projection hypotheses over the same observations with held-out points
 /// (every `HYPOTHESIS_HOLDOUT_STRIDE`-th point) and BIC/held-out scoring:
-/// calibrated pinhole perspective, scaled-orthographic affine, and planar
-/// homography. Preserves ambiguity when the best held-out RMS values agree
-/// within `HYPOTHESIS_AMBIGUITY_PX`. No depth self-model is used as truth.
+/// calibrated pinhole perspective, scaled-orthographic affine, planar
+/// homography, fundamental and calibrated essential. Perspective is scored
+/// only on multi-view tracks so depth-lifted single-view samples cannot win by
+/// self-reprojection; hypotheses that cannot fit are omitted rather than
+/// carrying a sentinel RMS. Preserves ambiguity when the best held-out RMS
+/// values agree within `HYPOTHESIS_AMBIGUITY_PX`.
 pub fn rank_projection_hypotheses(
     evidence: &CaptureEvidence,
 ) -> Result<Vec<ProjectionHypothesis>, String> {
@@ -5331,10 +5425,15 @@ pub fn rank_projection_hypotheses(
         }
     }
     let mut results = Vec::new();
-    // 1. Calibrated perspective pinhole.
+    // 1. Calibrated perspective pinhole, scored only on multi-view tracks:
+    // a depth-lifted point reprojected into its own source view is exact by
+    // construction and cannot validate a projection model.
     let mut perspective = Errors::new();
     for (is_heldout, points) in [(false, &train_points), (true, &heldout_points)] {
         for (_, point) in points {
+            if point_distinct_views(point) < 2 {
+                continue;
+            }
             for obs in &point.observations {
                 let view = &evidence.views[obs.view];
                 if let Some(projected) = view.project_perspective(point.xyz) {
@@ -5351,7 +5450,9 @@ pub fn rank_projection_hypotheses(
             }
         }
     }
-    results.push((ProjectionModelKind::Perspective, 0u32, perspective));
+    if perspective.train_n > 0 && perspective.heldout_n > 0 {
+        results.push((ProjectionModelKind::Perspective, 0u32, perspective));
+    }
     // 2. Scaled-orthographic affine model: u = cx + su*dx, v = cy - sv*dy.
     let mut su_num = 0.0f64;
     let mut su_den = 0.0f64;
@@ -5395,7 +5496,9 @@ pub fn rank_projection_hypotheses(
             }
         }
     }
-    results.push((ProjectionModelKind::AffineOrthographic, 2u32, affine));
+    if affine.train_n > 0 && affine.heldout_n > 0 {
+        results.push((ProjectionModelKind::AffineOrthographic, 2u32, affine));
+    }
     // 3. Planar homography over PCA plane coordinates fitted per view on
     // train points and scored on held-out points.
     let mut geometry_cov = [[0.0f32; 3]; 3];
@@ -5468,17 +5571,13 @@ pub fn rank_projection_hypotheses(
         }
         let _ = view;
     }
-    if !fit_ok {
-        homography.train_sq = 1.0e6;
-        homography.train_n = homography.train_n.max(1);
-        homography.heldout_sq = 1.0e6;
-        homography.heldout_n = homography.heldout_n.max(1);
+    if fit_ok && homography.train_n > 0 && homography.heldout_n > 0 {
+        results.push((
+            ProjectionModelKind::PlanarHomography,
+            8u32 * evidence.views.len() as u32,
+            homography,
+        ));
     }
-    results.push((
-        ProjectionModelKind::PlanarHomography,
-        8u32 * evidence.views.len() as u32,
-        homography,
-    ));
     // 4. Uncalibrated fundamental matrix (normalized 8-point per view pair).
     let mut fundamental = Errors::new();
     let mut fundamental_pairs = 0u32;
@@ -5537,17 +5636,13 @@ pub fn rank_projection_hypotheses(
             }
         }
     }
-    if fundamental_pairs == 0 || fundamental.heldout_n == 0 {
-        fundamental.train_sq = 1.0e6;
-        fundamental.train_n = fundamental.train_n.max(1);
-        fundamental.heldout_sq = 1.0e6;
-        fundamental.heldout_n = fundamental.heldout_n.max(1);
+    if fundamental_pairs > 0 && fundamental.heldout_n > 0 && fundamental.train_n > 0 {
+        results.push((
+            ProjectionModelKind::Fundamental,
+            7u32 * fundamental_pairs,
+            fundamental,
+        ));
     }
-    results.push((
-        ProjectionModelKind::Fundamental,
-        7u32 * fundamental_pairs.max(1),
-        fundamental,
-    ));
     // 5. Calibrated essential family (known view intrinsics; 5-param BIC).
     let mut essential = Errors::new();
     let mut essential_pairs = 0u32;
@@ -5606,17 +5701,16 @@ pub fn rank_projection_hypotheses(
             }
         }
     }
-    if essential_pairs == 0 || essential.heldout_n == 0 {
-        essential.train_sq = 1.0e6;
-        essential.train_n = essential.train_n.max(1);
-        essential.heldout_sq = 1.0e6;
-        essential.heldout_n = essential.heldout_n.max(1);
+    if essential_pairs > 0 && essential.heldout_n > 0 && essential.train_n > 0 {
+        results.push((
+            ProjectionModelKind::Essential,
+            5u32 * essential_pairs,
+            essential,
+        ));
     }
-    results.push((
-        ProjectionModelKind::Essential,
-        5u32 * essential_pairs.max(1),
-        essential,
-    ));
+    if results.is_empty() {
+        return Err("projection hypotheses: no supported hypothesis fit the evidence".into());
+    }
     let total_train: usize = results.iter().map(|(_, _, e)| e.train_n).sum::<usize>().max(1);
     let log_n = (total_train.max(2) as f64).ln();
     let mut hypotheses: Vec<ProjectionHypothesis> = results
@@ -7224,6 +7318,50 @@ mod tests {
         assert!(refusal.contains(">=2 views"));
         assert_eq!(summary.pose_rank, 0);
         assert_eq!(summary.iterations, 0);
+    }
+
+    #[test]
+    fn projection_hypotheses_omit_multiview_families_on_single_view() {
+        let single = rank_projection_hypotheses(&planar_scene(false)).unwrap();
+        assert!(!single.is_empty(), "single-view capture must retain fit families");
+        assert!(
+            single.iter().all(|h| !matches!(
+                h.kind,
+                ProjectionModelKind::Perspective
+                    | ProjectionModelKind::Fundamental
+                    | ProjectionModelKind::Essential
+            )),
+            "single view must not fit multi-view epipolar/perspective families: {single:?}"
+        );
+        assert!(single.iter().all(|h| h.train_rms_px.is_finite()
+            && h.heldout_rms_px.is_finite()
+            && h.train_rms_px < 100.0
+            && h.heldout_rms_px < 100.0));
+        assert!(single.iter().any(|h| h.selected));
+        let kinds: Vec<_> = single.iter().map(|h| h.kind).collect();
+        let boot = bootstrap_projection_hypotheses(&planar_scene(false), 4, 11).unwrap();
+        assert_eq!(boot.iter().map(|b| b.kind).collect::<Vec<_>>(), kinds);
+        assert!(boot.iter().all(|b| b.mean_heldout_rms_px.is_finite()
+            && b.ci95_low_px.is_finite()
+            && b.ci95_high_px.is_finite()
+            && b.ci95_low_px <= b.mean_heldout_rms_px
+            && b.mean_heldout_rms_px <= b.ci95_high_px));
+    }
+
+    #[test]
+    fn projection_subspace_declines_full3d_without_observability_witness() {
+        let mut model = assess_capture(&box_scene()).unwrap();
+        assert!(model.full3d_observable, "box scene is observable 3D");
+        assert_eq!(
+            ProjectionSubspace::from_model(&model).kind,
+            ProjectionSubspaceKind::Full3D
+        );
+        model.views = 1;
+        model.depth_spread_ratio = 0.0;
+        model.baseline_ratio = 0.0;
+        model.full3d_observable = false;
+        let subspace = ProjectionSubspace::from_model(&model);
+        assert_eq!(subspace.kind, ProjectionSubspaceKind::OrthogonalExtrusion);
     }
 
     #[test]

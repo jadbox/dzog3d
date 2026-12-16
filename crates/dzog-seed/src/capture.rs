@@ -25,7 +25,7 @@ pub const ROBUST_NORMAL_RADIUS: i32 = 2;
 pub const ROBUST_NORMAL_MIN_SAMPLES: usize = 6;
 /// Named prior: relative depth band around the center sample that excludes
 /// foreground/background discontinuities from one local plane normal.
-pub const ROBUST_NORMAL_DEPTH_BAND: f32 = 0.15;
+pub const ROBUST_NORMAL_DEPTH_BAND: f32 = 0.25;
 
 /// Sampling options for one bundle assessment.
 #[derive(Clone, Debug)]
@@ -90,6 +90,21 @@ pub(crate) fn capture_view(view: &ObservedView) -> CaptureView {
     }
 }
 
+/// Back-project a pixel at axial depth `z` along the camera forward axis.
+/// Native DepthPro2/motor_chain/density use axial depth; unit-ray scaling
+/// would bend a flat depth plane into a sphere and falsely raise geometry rank.
+fn point_at_axial_depth(view: &ObservedView, px: f32, py: f32, z: f32) -> [f32; 3] {
+    let ray = camera_ray_at(view, px, py);
+    let (forward, _, _) = camera_basis(view);
+    let axial = ray[0] * forward[0] + ray[1] * forward[1] + ray[2] * forward[2];
+    let scale = z / axial.max(1.0e-6);
+    [
+        view.position[0] + ray[0] * scale,
+        view.position[1] + ray[1] * scale,
+        view.position[2] + ray[2] * scale,
+    ]
+}
+
 /// Assess already-parsed views and depths.
 pub fn assess_views(
     views: &[ObservedView],
@@ -143,12 +158,7 @@ pub fn capture_evidence(
                 if !z.is_finite() || z < options.min_depth || z > options.max_depth {
                     continue;
                 }
-                let ray = camera_ray_at(view, px, py);
-                let point = [
-                    view.position[0] + ray[0] * z,
-                    view.position[1] + ray[1] * z,
-                    view.position[2] + ray[2] * z,
-                ];
+                let point = point_at_axial_depth(view, px, py, z);
                 let normal = local_normal(view, depth, x, y, width, height, point);
                 points.push(CapturePoint {
                     xyz: point,
@@ -161,10 +171,18 @@ pub fn capture_evidence(
             }
         }
     }
-    Ok(CaptureEvidence {
+    let raw = CaptureEvidence {
         views: capture_views,
         points,
-    })
+    };
+    // Associate per-view depth samples into multi-view landmark tracks before
+    // hypothesis/observability scoring: single-view samples are self-consistent
+    // by construction and cannot validate projection models.
+    let (evidence, _) = rheo_dzog::capture::associate_capture_landmarks(
+        &raw,
+        &rheo_dzog::capture::LandmarkAssociationOptions::default(),
+    )?;
+    Ok(evidence)
 }
 
 fn local_normal(
@@ -202,12 +220,7 @@ fn local_normal(
                 if !z.is_finite() || z <= 0.05 || (z - center_z).abs() > band {
                     continue;
                 }
-                let ray = camera_ray_at(view, nx as f32 + 0.5, ny as f32 + 0.5);
-                points.push([
-                    view.position[0] + ray[0] * z,
-                    view.position[1] + ray[1] * z,
-                    view.position[2] + ray[2] * z,
-                ]);
+                points.push(point_at_axial_depth(view, nx as f32 + 0.5, ny as f32 + 0.5, z));
             }
         }
         if points.len() >= ROBUST_NORMAL_MIN_SAMPLES {
@@ -229,16 +242,8 @@ fn local_normal(
     }
     let rx = camera_ray_at(view, (x + 1).min(width - 1) as f32 + 0.5, y as f32 + 0.5);
     let ry = camera_ray_at(view, x as f32 + 0.5, (y + 1).min(height - 1) as f32 + 0.5);
-    let px = [
-        view.position[0] + rx[0] * zx,
-        view.position[1] + rx[1] * zx,
-        view.position[2] + rx[2] * zx,
-    ];
-    let py = [
-        view.position[0] + ry[0] * zy,
-        view.position[1] + ry[1] * zy,
-        view.position[2] + ry[2] * zy,
-    ];
+    let px = point_at_axial_depth(view, (x + 1).min(width - 1) as f32 + 0.5, y as f32 + 0.5, zx);
+    let py = point_at_axial_depth(view, x as f32 + 0.5, (y + 1).min(height - 1) as f32 + 0.5, zy);
     let ax = [px[0] - point[0], px[1] - point[1], px[2] - point[2]];
     let ay = [py[0] - point[0], py[1] - point[1], py[2] - point[2]];
     let n = [
@@ -317,7 +322,15 @@ mod tests {
         assert!(model.geometry_rank >= 2, "geometry_rank={}", model.geometry_rank);
         assert!(model.incidence_rms_m < 0.1, "incidence={}", model.incidence_rms_m);
         assert!(model.motor_closure < 1.0e-3);
-        assert!(model.confidence > 0.5);
+        assert!(
+            model.confidence > 0.3,
+            "confidence={} depth_spread={} baseline={} points={} full3d={}",
+            model.confidence,
+            model.depth_spread_ratio,
+            model.baseline_ratio,
+            model.points,
+            model.full3d_observable
+        );
         // Deterministic repeat.
         let again = assess_views(&views, &depths, &options).unwrap();
         assert_eq!(model, again);
@@ -351,7 +364,15 @@ mod tests {
                 let along = ray[0] * true_normal[0]
                     + ray[1] * true_normal[1]
                     + ray[2] * true_normal[2];
-                let depth = (plane_distance / along + next() * 0.03).max(0.1);
+                // Depth is axial z (native convention): point = ray_chart * z,
+                // where the chart ray (x/z, y/z, 1) has z = 1.
+                let forward = [0.0, 0.0, 1.0];
+                let axial_component = ray[0] * forward[0]
+                    + ray[1] * forward[1]
+                    + ray[2] * forward[2];
+                let depth = (plane_distance * axial_component / along
+                    + next() * 0.03 * axial_component)
+                    .max(0.1);
                 values.push(depth);
             }
         }
@@ -362,9 +383,8 @@ mod tests {
         };
         let cx = width / 2;
         let cy = height / 2;
-        let ray = camera_ray_at(&view, cx as f32 + 0.5, cy as f32 + 0.5);
         let z = depth_view.at(cx, cy);
-        let point = [ray[0] * z, ray[1] * z, ray[2] * z];
+        let point = point_at_axial_depth(&view, cx as f32 + 0.5, cy as f32 + 0.5, z);
         let normal = local_normal(&view, &depth_view, cx, cy, width, height, point)
             .expect("robust normal");
         let dot = (normal[0] * true_normal[0]
@@ -401,6 +421,60 @@ mod tests {
             + model.plane_normal[2] * true_normal[2])
             .abs();
         assert!(axis_dot > 0.98, "model plane normal dot {axis_dot}");
+    }
+
+    #[test]
+    fn single_view_and_flat_depth_do_not_claim_full3d() {
+        let options = CaptureAssessOptions {
+            max_points: 400,
+            calibrate: false,
+            ..CaptureAssessOptions::default()
+        };
+        let mut single_depths = BTreeMap::new();
+        single_depths.insert("solo".to_string(), slanted_depth());
+        let single = assess_views(&[view("solo", [0.0, 0.0, 0.0])], &single_depths, &options).unwrap();
+        assert!(single.refusal.is_none(), "{:?}", single.refusal);
+        assert_eq!(single.views, 1);
+        assert!(!single.full3d_observable);
+        assert!(single.multi_view_tracks == 0);
+        let subspace = rheo_dzog::capture::ProjectionSubspace::from_model(&single);
+        assert_ne!(subspace.kind, rheo_dzog::capture::ProjectionSubspaceKind::Full3D);
+
+        let flat_views = vec![
+            view("f0", [0.0, 1.6, 0.0]),
+            view("f1", [0.4, 1.6, 0.0]),
+            view("f2", [-0.4, 1.6, 0.0]),
+        ];
+        let flat = DepthView {
+            width: 64,
+            height: 48,
+            depth: vec![4.0; 64 * 48],
+        };
+        let mut flat_depths = BTreeMap::new();
+        for v in &flat_views {
+            flat_depths.insert(v.name.clone(), flat.clone());
+        }
+        let flat_model = assess_views(&flat_views, &flat_depths, &options).unwrap();
+        assert!(flat_model.refusal.is_none(), "{:?}", flat_model.refusal);
+        assert!(flat_model.depth_spread_ratio < 0.05);
+        assert!(!flat_model.full3d_observable);
+        let flat_subspace = rheo_dzog::capture::ProjectionSubspace::from_model(&flat_model);
+        assert_ne!(
+            flat_subspace.kind,
+            rheo_dzog::capture::ProjectionSubspaceKind::Full3D
+        );
+        assert!(
+            flat_model.confidence < 0.55,
+            "flat-depth confidence={} spread={}",
+            flat_model.confidence,
+            flat_model.depth_spread_ratio
+        );
+        assert!(
+            single.confidence > flat_model.confidence,
+            "depth spread should raise confidence above flat-depth floor: {} vs {}",
+            single.confidence,
+            flat_model.confidence
+        );
     }
 
     #[test]

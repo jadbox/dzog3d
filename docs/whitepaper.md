@@ -983,7 +983,8 @@ Cauchy loop constraints (`FACTOR_GRAPH_LOOP_SWITCH_SCALE=0.05`) that reject
 false closures without shifting poses (test drift <0.02 m). Whitened-Jacobian
 observability, joint focal/radial/rolling-shutter factors and held-out
 whole-view localization are exposed in CLI/report. `scripts/p1_refinement_gate.py`
-passes 16/16 on Q2/Wolf/2D and synthetic controls; profile-likelihood
+passes 21/21 on Q2/Wolf/2D and synthetic controls (including single-view and
+observability gating regressions); profile-likelihood
 covariance over every parameter and the 100+ corpus remain carried research
 items; the production plan remains provisional.
 
@@ -2516,12 +2517,14 @@ poses share matching tolerance, so each recorded frame replays in order
 instead of borrowing the first tolerant view. Interpolated poses use
 display-referred observed radiance: witness color texels are raw
 `Rgba8Unorm` footage bytes and exposure is identity, avoiding a second
-transfer curve. Actor separation uses the y-up backprojection and geometry
-depth disagreement only when the depth field is informative, leaving animated
-world surfaces (computer screens/panel lights) in the world. Measured Q2/Wolf
-1280 clips match source per frame (MAE 2.15/1.59, all 16 own frames; D1
-18/18 including 31-pose Q2 mid-pose brightness 42.14–49.64 vs exact
-42.97–49.74).
+transfer curve. Actor separation uses the y-up backprojection, a depth
+witness (>=2 views) and local foreground depth separation (component median
+depth <=0.90x the local radius-4 non-candidate background median) so flush
+animated world screens, panels and wall lights stay world (Q2 rebuilt
+actor-masked frame-pixels 234,240 -> 0; Wolf 0). Measured Q2/Wolf 1280 clips
+match source per frame (nearest-source MAE 2.11/1.59, all 16 own frames; D1
+18/18 including 31-pose Q2 mid-pose brightness 41.5–49.53 vs exact
+43.04–49.72).
 
 **Held-out raw outlier coverage reporting (2026-12-16).** Holdout audits
 separate raw uncovered-cell outliers and envelope-excluded cells (outside seed
@@ -2688,9 +2691,21 @@ image-coordinate homography constraints pooled across views; rank-3 captures
 decline the constraint rather than reporting an unobservable focal.
 
 **Bootstrap uncertainty for projection hypotheses (2026-12-16).** Held-out
-RMS uncertainty is estimated by deterministic point-track bootstrap with
+RMS uncertainty is estimated by deterministic landmark-track bootstrap with
 replacement over the capture evidence, reporting per-hypothesis mean and
 central 95% intervals in `CaptureModel` and the assess CLI.
+
+**Supported-hypothesis bootstrap and capture observability gating
+(2026-12-16).** Perspective is scored only on multi-view tracks; families
+that cannot fit are omitted (no sentinel 1000 px), and the deterministic
+bootstrap resamples associated landmark tracks so CIs cover exactly the
+supported families. `CaptureModel` adds measured `depth_spread_ratio`,
+`baseline_ratio`, `multi_view_tracks` and `full3d_observable`; flat depth
+floors confidence at 0.35 and `ProjectionSubspace` requires >=2 views,
+multi-view tracks, motion, baseline >=0.05 and depth spread >=0.10 for
+`Full3D`. Measured current bundles: Q2 `Full3D` conf 0.858; Wolf `Planar`
+conf 0.564; single-view Raptor 2D `Planar` conf 0.342.
+`p1_refinement_gate.py` 21/21; capture tests 33/33.
 
 **Uncalibrated fundamental hypothesis (2026-12-16).** The capture
 hypothesis bank adds a normalized 8-point fundamental matrix per view pair,
@@ -5318,7 +5333,7 @@ Dzog v2 is rejected or must be revised if **any** of the following falsifiers tr
 | 21 Unlabelled transport closure | `moment_agreement_gate.py` + GPU cascade parity; `single_world_gate.py` 9/9 | PASS |
 | 22 Synthetic identity | role 10/11/12 branches replaced by `ARCH_FORM_*` descriptors; `architecture_role_10_11_12_branches_are_material_descriptors`; `lawful_projection_gate` 33/33 | PASS |
 | 23 Magnitude authoring | luminaire/trim/lighting/feature scales derived from seed records or named in registry; `MaterialClosure`/`LightingClosure` tests | PASS (waveform/scale priors remain listed) |
-| P1/B3 refinement | `p1_refinement_gate.py` 16/16 (5-family hypothesis bank, bootstrap, whitened observability, controls); capture tests 31/31 incl. switchable loop; `moment_agreement_gate.py` PASS incl. GPU parity | PASS |
+| P1/B3 refinement | `p1_refinement_gate.py` 21/21 (supported-family track bootstrap, single-view/observability gating, whitened observability, controls); capture tests 33/33 incl. switchable loop; `moment_agreement_gate.py` PASS incl. GPU parity | PASS |
 | 4/8 Magnitude/empty metaphor | agreement tolerance gates + objective alias metrics; D1 baseline report 18/18 including 31-pose mid-pose check | measured, demo still provisional |
 | 5/7 Observed parity & 2D | capture corpus 7/7 controls, 36/39 bundles; single-view 2D holdout unfolds/renders framed plane; full 100+ corpus and 2D content layout open | partial |
 

@@ -64,28 +64,29 @@ Grouped active phase; work in this order before fine-grain Q2 RTX tuning.
 4. [x] **C4 — Observer-perfect gate.** Per-view residuals, mask/provenance,
    holdout prediction, biome parity and controls in one gate.
    **Progress:** added `scripts/observer_perfect_gate.py` (report under
-   `/mnt/storage/opencode/observer_gate/`): **17/17 checks PASS** on Q2 RTX and
-   Wolf3D. Q2: 16 views/757 pts, conf 0.969, Perspective heldout 5.12e-5 px,
-   observer cov 0.732/mask 0.268/obs 0.710, 15/15 continuous intervals, mask
-   provenance inferred, biome 1 region digest matches observed room section,
-   audit envelope 0.9902/sign 0.9994/plane 0.1437 m; Wolf: conf 0.969,
-   heldout 1.45e-5 px, cov 0.721/mask 0.279/obs 0.698, biome 4 regions
-   digest matches, envelope 1.0/sign 0.9999/plane 0.2318 m; assess/observe
-   byte-identical repeats; different-game, synthetic 3D/2D, static-clip,
-   frame-shuffle and refusal controls pass. Observer digest now binds exact
-   observed-room section bytes (legacy wolf digest 1806dc0b).
+   `/mnt/storage/opencode/observer_gate/`): **18/18 checks PASS** on Q2 RTX and
+   Wolf3D. Q2: 16 views/462 pts, conf 0.858, top hypothesis Essential heldout
+   0.0 px (Perspective also supported at 3.86 px), observer cov 0.849/mask
+   0.151/obs 0.729, 15/15 continuous intervals, mask provenance inferred,
+   biome 2 regions/1 contact digest matches observed room section, audit
+   envelope 1.0/sign 1.0/plane 0.1338 m; Wolf: 16 views/159 pts conf 0.564
+   top Essential heldout 0.0 px, cov 0.882/mask 0.118/obs 0.497, biome 4
+   regions/6 contacts digest matches, envelope 1.0/sign 1.0/plane 0.0051 m;
+   assess/observe byte-identical repeats; different-game, synthetic 3D/2D,
+   flat-depth 2D, single-view and refusal controls pass. Observer digest
+   binds exact observed-room section bytes.
 5. [x] **0.1 + 0.3 — Observed-contact authority + underdetermined closure.**
    Raise observed support coverage/decide mixed closure honestly; verify the
    inference closure is deterministic and changes with video/seed only.
    **Progress:** added `scripts/observed_contact_gate.py` (report under
    `/mnt/storage/opencode/observed_contact/`, **8/8 checks PASS**). Measured
    production decision: **mixed closure NOT PROMOTED; production remains
-   labelled InferredClosure**. Q2 RTX: 27 planar supports, residual atoms
-   3,524/13,348 (0.264 > 0.05), coherent true, mixed candidate 14 observed
-   quads / 2.71 m² of 696.43 m² envelope (**0.39%**); Wolf3D: 30 supports,
-   residual 359/3,176 (0.113 > 0.05), coherent true, mixed 6 quads / 0.46 of
-   136.53 m² (**0.34%**). Repeat unfold byte-identical
-   (`de253efdd361`); Q2 vs Wolf different biome/regions (64,076 vs 20,375);
+   labelled InferredClosure**. Q2 RTX: 20 supports, residual atoms 42/377
+   (0.111 > 0.05), coherent true, mixed candidate 5 observed quads / 0.56 m²
+   of 76.35 m² envelope (**0.73%**); Wolf3D: 1 support, residual 7/113
+   (0.062 > 0.05), coherent true, mixed refused (no observed planar
+   supports); default regions 15,092 vs 15,575. Repeat unfold byte-identical
+   (`3c3bb5510779`); Q2 vs Wolf different biome/regions (15,092 vs 15,575);
    added deterministic closure assertion in Rust test. Observed coverage
    gap remains explicit; no hidden promotion.
 6. [x] **D1 — Current baseline gate.** Repair self-contained Q2/Wolf/2D
@@ -126,12 +127,41 @@ Grouped active phase; work in this order before fine-grain Q2 RTX tuning.
    `out/1304_q2_rtx_native_observed.mp4`,
    `out/1305_wolf3d_baseline.mp4`. D1 remaining: full 100+ corpus, 2D
    single-view source layout.
+   **Phase 0 bug-fix slice (2026-12-16):** closed the three audit blockers.
+   (1) Axial-depth backprojection in `dzog-seed` (planar depth maps stay
+   planar) plus multi-view landmark association before capture scoring;
+   `CaptureModel` now reports `depth_spread_ratio`, `baseline_ratio`,
+   `multi_view_tracks`, `full3d_observable`, floors flat-depth confidence at
+   0.35, and `ProjectionSubspace` requires >=2 views, multi-view tracks,
+   motion, baseline >=0.05 and depth spread >=0.10 for `Full3D`. Measured on
+   current bundles: Q2 `Full3D` conf 0.858 (spread 2.14, baseline 0.312);
+   Wolf `Planar` (full3d false) conf 0.564 (spread 0.046, baseline 0.038);
+   Raptor 2D `Planar` (1 view, 0 tracks) conf 0.342. (2) Projection
+   hypothesis bank scores Perspective only on multi-view tracks, omits
+   unsupported Fundamental/Essential/Perspective families (no 1000 px
+   sentinel), and bootstraps associated landmark tracks;
+   `p1_refinement_gate.py` **21/21** (includes single-view and observability
+   regression checks); `rheo-dzog` capture tests 33/33, `dzog-seed` capture
+   tests 4/4. (3) Actor masks require a depth witness (>=2 views) and local
+   foreground depth separation (per-pixel radius-4 local background, >=8
+   samples, component median <=0.90x background), rejecting flush animated
+   screens/panels/wall lights; Q2 rebuilt at the same segment with
+   actor-masked frame-pixels 234,240 -> 0 (tall flush-surface intermediate
+   candidate 51,120 also rejected), Wolf 0;
+   `out/1304_q2_rtx_native_observed.mp4` regenerated: nearest-source MAE
+   **2.11** (1.60-2.47), source frames 1-16 unique, sharpness 77.6 vs 95.4;
+   D1 gate re-rendered Q2 and passes **18/18** (mid-pose luma 41.5-49.53 vs
+   exact 43.04-49.72, min ratio 0.951, max dark 0.188); observer gate 18/18,
+   observed-contact 8/8, capture-corpus 9/9 (7 controls, 13 bundles), lawful
+   33/33, holon 9/9, single-world 9/9, moment-agreement PASS; Rust suites
+   pass (`dzog-seed` 50, `rheo-dzog` 447, `rheo-track` 22, `dzog-play` 114,
+   `rheo-dzog-render` 231). Phase 0 blockers complete.
 7. [x] **P1/B2/B3 — Remaining lower-priority refinement queue** after the
    above Q2 RTX blockers are measured.
    **Progress (2026-12-16):** B2 closed earlier (seed-derived haze/material/
    lighting closures, named WGSL priors, descriptor branches). P1 projection
    bank closure (5-family bootstrap including Essential, focal sanity bounds,
-   `p1_refinement_gate.py` **16/16**), P1 observability (whitened Jacobian +
+   `p1_refinement_gate.py` **21/21**), P1 observability (whitened Jacobian +
    bootstrap + joint factor graph/rolling/radial/hold-out tests), P1
    gauge-invariant pose graph (SE(3) tangent loop residual + switchable Cauchy
    false-loop rejection test), Observer P1 capture graph closure, and B3
@@ -1189,8 +1219,8 @@ measured gate, not prose.
 **Observer P1 closure (2026-12-16):** factor-graph pose/landmark/intrinsic/
 rolling-shutter/radial refinement, incremental smoothing, robust localization
 and held-out whole-view evaluation plus whitened observability/bootstrap are
-landed and tested (capture 31/31; p1_refinement_gate 16/16; observer gate
-17/17). Observer/actor masks remain observer-attached and never enter world
+landed and tested (capture 33/33; p1_refinement_gate 21/21; observer gate
+18/18). Observer/actor masks remain observer-attached and never enter world
 geometry; semantic masks stay proposals. Remaining semantic-layer work is
 tracked in C2/C2b2, not the P1 capture graph.
 

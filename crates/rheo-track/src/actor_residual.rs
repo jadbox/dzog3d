@@ -11,6 +11,16 @@
 
 use image::RgbImage;
 
+/// Named geometry witnesses for a depth-informative clip: an actor must be
+/// seen against depth in at least this many temporally distant views, and its
+/// observed surface must sit in front of the local static background. Flush
+/// world surfaces whose monocular depth jitters (animated screens, wall
+/// lights/panels) fail the foreground witness even when appearance changes.
+pub const ACTOR_MIN_DEPTH_WITNESS: usize = 2;
+pub const ACTOR_FOREGROUND_LOCAL_RADIUS: usize = 4;
+pub const ACTOR_FOREGROUND_MIN_SAMPLES: usize = 8;
+pub const ACTOR_FOREGROUND_MAX_DEPTH_RATIO: f32 = 0.90;
+
 /// Per-frame actor masks. `true` means "moving/transient actor, exclude from
 /// static world".
 #[derive(Clone, Debug)]
@@ -227,10 +237,14 @@ pub fn reprojected_actor_masks(
                 // A moving actor changes depth relative to the reprojected
                 // static world. Appearance-only world changes (animated
                 // computer screens, panel lights) keep the same depth and
-                // belong to the world surface, not to an actor mask.
-                let static_geometry =
-                    depth_informative && depth_tested >= 2 && depth_agree * 2 >= depth_tested;
-                if !static_geometry && scratch.len() >= 2 {
+                // belong to the world surface, not to an actor mask. When the
+                // depth field is informative, require a depth witness from at
+                // least two views: pixels projected out of bounds/occluded or
+                // masked cannot become actors on appearance alone.
+                let depth_witness = depth_informative && depth_tested >= ACTOR_MIN_DEPTH_WITNESS;
+                let static_geometry = depth_witness && depth_agree * 2 >= depth_tested;
+                let actor_witness = !depth_informative || (depth_witness && !static_geometry);
+                if actor_witness && scratch.len() >= 2 {
                     scratch.sort_by(f32::total_cmp);
                     med[idx] = scratch[scratch.len() / 2];
                 }
@@ -239,7 +253,8 @@ pub fn reprojected_actor_masks(
 
         let smoothed = box_blur(&med, aw, ah, 2);
         let cand: Vec<bool> = smoothed.iter().map(|&v| v > 18.0).collect();
-        let compact = select_actor_components(&cand, aw, ah);
+        let foreground_depth = depth_informative.then_some(di.as_slice());
+        let compact = select_actor_components(&cand, aw, ah, foreground_depth);
         let dilated = dilate(&compact, aw, ah, 3);
         let full = upsample_mask(&dilated, aw, ah, width, height);
         out_frames.push(full);
@@ -393,7 +408,7 @@ pub fn temporal_actor_masks(
 
         let smoothed = box_blur(&med, aw, ah, 2);
         let cand: Vec<bool> = smoothed.iter().map(|&v| v > 15.0).collect();
-        let compact = select_actor_components(&cand, aw, ah);
+        let compact = select_actor_components(&cand, aw, ah, None);
         let dilated = dilate(&compact, aw, ah, 3);
         let full = upsample_mask(&dilated, aw, ah, width, height);
         out_frames.push(full);
@@ -725,7 +740,20 @@ fn box_blur(img: &[f32], w: usize, h: usize, radius: usize) -> Vec<f32> {
     out
 }
 
-fn select_actor_components(cand: &[bool], w: usize, h: usize) -> Vec<bool> {
+fn median_depth(depths: &mut [f32]) -> Option<f32> {
+    if depths.is_empty() {
+        return None;
+    }
+    depths.sort_by(f32::total_cmp);
+    Some(depths[depths.len() / 2])
+}
+
+fn select_actor_components(
+    cand: &[bool],
+    w: usize,
+    h: usize,
+    foreground_depth: Option<&[f32]>,
+) -> Vec<bool> {
     let total = (w * h) as f32;
     let min_area = (total * 0.0005).max(8.0) as usize;
     let max_area = (total * 0.12) as usize;
@@ -734,6 +762,7 @@ fn select_actor_components(cand: &[bool], w: usize, h: usize) -> Vec<bool> {
     let mut comp = 0u32;
     let mut stack = Vec::new();
     let mut coords = Vec::new();
+    let mut comp_depths = Vec::new();
 
     for sy in 0..h {
         for sx in 0..w {
@@ -767,8 +796,59 @@ fn select_actor_components(cand: &[bool], w: usize, h: usize) -> Vec<bool> {
             }
             let touches_border = x0 <= 1 || y0 <= 1 || x1 + 2 >= w || y1 + 2 >= h;
             if !touches_border && coords.len() >= min_area && coords.len() <= max_area {
-                for &(x, y) in &coords {
-                    selected[y * w + x] = true;
+                let mut keep = true;
+                if let Some(depth) = foreground_depth {
+                    // Per-pixel local background: for each candidate pixel with
+                    // non-candidate neighbours in a small radius, compare its
+                    // depth to the local background depth median. Using a local
+                    // window avoids biasing tall world structures against the
+                    // farther wall behind them.
+                    let mut ratios = Vec::new();
+                    let r = ACTOR_FOREGROUND_LOCAL_RADIUS as i32;
+                    for &(x, y) in &coords {
+                        let d = depth[y * w + x];
+                        if !d.is_finite() || d <= 0.1 {
+                            continue;
+                        }
+                        comp_depths.clear();
+                        for dy in -r..=r {
+                            let yy = y as i32 + dy;
+                            if yy < 0 || yy >= h as i32 {
+                                continue;
+                            }
+                            for dx in -r..=r {
+                                let xx = x as i32 + dx;
+                                if xx < 0 || xx >= w as i32 {
+                                    continue;
+                                }
+                                let idx = yy as usize * w + xx as usize;
+                                if cand[idx] {
+                                    continue;
+                                }
+                                let bg = depth[idx];
+                                if bg.is_finite() && bg > 0.1 {
+                                    comp_depths.push(bg);
+                                }
+                            }
+                        }
+                        if comp_depths.len() >= 3 {
+                            if let Some(bg) = median_depth(&mut comp_depths) {
+                                ratios.push(d / bg);
+                            }
+                        }
+                    }
+                    let local_med = median_depth(&mut ratios);
+                    keep = match local_med {
+                        Some(ratio) if ratios.len() >= ACTOR_FOREGROUND_MIN_SAMPLES => {
+                            ratio <= ACTOR_FOREGROUND_MAX_DEPTH_RATIO
+                        }
+                        _ => false,
+                    };
+                }
+                if keep {
+                    for &(x, y) in &coords {
+                        selected[y * w + x] = true;
+                    }
                 }
             }
         }
@@ -987,5 +1067,78 @@ mod tests {
             !masks.frames[0][18 * w as usize + 28],
             "animated static screen must not be masked as an actor"
         );
+    }
+
+    #[test]
+    fn reprojected_actor_masks_rejects_animated_screen_depth_jitter() {
+        let (w, h) = (96u32, 64u32);
+        let ident = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let frames: Vec<RgbImage> = (0..12)
+            .map(|t| {
+                let mut img = RgbImage::new(w, h);
+                for y in 0..h {
+                    for x in 0..w {
+                        let v = (((x * 11 + y * 7) ^ (x * 5)) % 80 + 40) as u8;
+                        img.put_pixel(x, y, Rgb([v, v, v]));
+                    }
+                }
+                // Animated world screen flush with the wall, content changing.
+                for y in 12..24 {
+                    for x in 20..36 {
+                        let v = ((t * 37 + x * 9 + y * 5) % 200 + 40) as u8;
+                        img.put_pixel(x, y, Rgb([v, (v / 2).wrapping_add(30), 255 - v]));
+                    }
+                }
+                // Moving actor in front of the static surface for frames 0..4.
+                if t < 4 {
+                    for y in 36..48 {
+                        for x in 48..64 {
+                            img.put_pixel(x, y, Rgb([230, 50, 40]));
+                        }
+                    }
+                }
+                img
+            })
+            .collect();
+        let depths: Vec<Option<crate::observer::DepthField>> = (0..12)
+            .map(|t| {
+                let mut depth = vec![4.0f32; (w * h) as usize];
+                // Monocular depth responds to animated screen content and
+                // jitters off the wall plane between frames.
+                let screen_depth = if t % 2 == 0 { 4.0 } else { 5.4 };
+                for y in 12..24 {
+                    for x in 20..36 {
+                        depth[y * w as usize + x] = screen_depth;
+                    }
+                }
+                if t < 4 {
+                    for y in 36..48 {
+                        for x in 48..64 {
+                            depth[y * w as usize + x] = 3.0;
+                        }
+                    }
+                }
+                Some(crate::observer::DepthField {
+                    width: w as usize,
+                    height: h as usize,
+                    depth,
+                })
+            })
+            .collect();
+        let poses: Vec<Option<([f32; 3], [[f32; 3]; 3])>> = (0..12)
+            .map(|_| Some(([0.0, 0.0, 0.0], ident)))
+            .collect();
+
+        let masks = reprojected_actor_masks(&frames, &depths, &poses, 90.0, &[]).expect("masks");
+        assert!(
+            masks.frames[0][42 * w as usize + 56],
+            "foreground moving actor must be masked"
+        );
+        for (t, mask) in masks.frames.iter().enumerate() {
+            assert!(
+                !mask[18 * w as usize + 28],
+                "depth-jittering flush screen must stay world in frame {t}"
+            );
+        }
     }
 }

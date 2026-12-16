@@ -140,6 +140,8 @@ def main() -> int:
                         subspace_kind = "Planar"
                 elif plane_rank <= 1:
                     subspace_kind = "OrthogonalExtrusion"
+                elif not result.get("full3d_observable", False):
+                    subspace_kind = "OrthogonalExtrusion"
                 else:
                     subspace_kind = "Full3D"
             bundles.append({

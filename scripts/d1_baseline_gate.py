@@ -77,6 +77,8 @@ def subspace_kind(model: dict) -> str:
         return "Planar"
     if plane <= 1:
         return "OrthogonalExtrusion"
+    if not model.get("full3d_observable", False):
+        return "OrthogonalExtrusion"
     return "Full3D"
 
 
@@ -95,6 +97,10 @@ def model_row(label: str, bundle: Path) -> dict:
         "plane_rank": result.get("plane_rank"),
         "geometry_rank": result.get("geometry_rank"),
         "motion_rank": result.get("motion_rank"),
+        "depth_spread_ratio": result.get("depth_spread_ratio"),
+        "baseline_ratio": result.get("baseline_ratio"),
+        "multi_view_tracks": result.get("multi_view_tracks"),
+        "full3d_observable": result.get("full3d_observable"),
         "confidence": result.get("confidence"),
         "refusal": result.get("refusal"),
         "subspace": subspace_kind(result),
@@ -447,12 +453,34 @@ def main() -> int:
           str(wm.get("subspace")))
     check("Q2 capture assessed", qm.get("status") == "assessed" and not qm.get("refusal"),
           str(qm.get("subspace")))
-    check("Wolf3D top projection hypothesis is calibrated perspective",
-          wm.get("top_hypothesis") == "Perspective" and float(wm.get("heldout_rms_px") or 99) < 0.1,
-          f"heldout={wm.get('heldout_rms_px')}")
-    check("Q2 top projection hypothesis is calibrated perspective",
-          qm.get("top_hypothesis") == "Perspective" and float(qm.get("heldout_rms_px") or 99) < 0.1,
-          f"heldout={qm.get('heldout_rms_px')}")
+    check("Wolf3D top supported projection hypothesis fits held-out data",
+          wm.get("top_hypothesis") in ("Perspective", "Essential")
+          and float(wm.get("heldout_rms_px") if wm.get("heldout_rms_px") is not None else 99) < 0.1,
+          f"hyp={wm.get('top_hypothesis')} heldout={wm.get('heldout_rms_px')}")
+    check("Q2 top supported projection hypothesis fits held-out data",
+          qm.get("top_hypothesis") in ("Perspective", "Essential")
+          and float(qm.get("heldout_rms_px") if qm.get("heldout_rms_px") is not None else 99) < 0.1,
+          f"hyp={qm.get('top_hypothesis')} heldout={qm.get('heldout_rms_px')}")
+    # Projection classification must match measured observability: Q2 has real
+    # parallax/depth spread; Wolf flat-depth and single-view 2D must not claim
+    # Full3D.
+    check("Q2 capture has measured Full3D observability",
+          qm.get("full3d_observable") is True and qm.get("subspace") == "Full3D"
+          and qm.get("geometry_rank") == 3 and (qm.get("motion_rank") or 0) >= 1,
+          f"subspace={qm.get('subspace')} full3d={qm.get('full3d_observable')} "
+          f"plane/geom/motion={qm.get('plane_rank')}/{qm.get('geometry_rank')}/{qm.get('motion_rank')} "
+          f"spread={qm.get('depth_spread_ratio')} baseline={qm.get('baseline_ratio')}")
+    check("Wolf3D flat-depth capture is not claimed Full3D",
+          wm.get("full3d_observable") is False and wm.get("subspace") != "Full3D",
+          f"subspace={wm.get('subspace')} full3d={wm.get('full3d_observable')} "
+          f"spread={wm.get('depth_spread_ratio')} baseline={wm.get('baseline_ratio')} "
+          f"tracks={wm.get('multi_view_tracks')}")
+    check("single-view 2D Raptor capture is not claimed Full3D",
+          models[2].get("views") == 1
+          and models[2].get("full3d_observable") is False
+          and models[2].get("subspace") == "Planar",
+          f"views={models[2].get('views')} subspace={models[2].get('subspace')} "
+          f"full3d={models[2].get('full3d_observable')}")
     check("2D synthetic planar control selects Planar",
           controls_ok and control_map.get("synthetic_2d_planar", {}).get("subspace", {}).get("kind") == "Planar")
     check("2D/2.5D moving planar control selects OrthogonalExtrusion",

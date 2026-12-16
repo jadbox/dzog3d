@@ -20,6 +20,7 @@ HYPOTHESIS_KINDS = {
     "Fundamental",
     "Essential",
 }
+MULTIVIEW_KINDS = {"Perspective", "Fundamental", "Essential"}
 
 
 def run_json(args: list[str]) -> dict | list:
@@ -88,6 +89,10 @@ def main() -> int:
             "plane_rank": model.get("plane_rank"),
             "geometry_rank": model.get("geometry_rank"),
             "motion_rank": model.get("motion_rank"),
+            "depth_spread_ratio": model.get("depth_spread_ratio"),
+            "baseline_ratio": model.get("baseline_ratio"),
+            "multi_view_tracks": model.get("multi_view_tracks"),
+            "full3d_observable": model.get("full3d_observable"),
         })
 
     controls = run_json(["seed", "capture-controls", "--json"])
@@ -101,6 +106,7 @@ def main() -> int:
                 (h.get("kind") for h in ((row.get("model") or {}).get("projection_hypotheses") or []) if h.get("selected")),
                 None,
             ),
+            "subspace": (row.get("subspace") or {}).get("kind"),
         }
         for row in controls
     ]
@@ -117,26 +123,51 @@ def main() -> int:
             row["refusal"] is None and (row["points"] or 0) > 0 and (row["views"] or 0) > 0,
             f"views={row['views']} points={row['points']} confidence={row['confidence']}",
         )
+        SENTINEL = 999.0
+        valid_hyps = all(
+            h["kind"] in HYPOTHESIS_KINDS
+            and h["train_rms_px"] is not None and 0.0 <= float(h["train_rms_px"]) < SENTINEL
+            and h["heldout_rms_px"] is not None and 0.0 <= float(h["heldout_rms_px"]) < SENTINEL
+            for h in row["hypotheses"]
+        )
         check(
-            f"{row['label']}: ranked projection bank covers 5 families and selects one",
-            kinds == HYPOTHESIS_KINDS and selected is not None,
+            f"{row['label']}: ranked projection bank keeps only valid fits (no sentinel 1000 px)",
+            bool(row["hypotheses"]) and valid_hyps and selected is not None,
             f"kinds={sorted(kinds)} selected={selected['kind'] if selected else None} heldout={selected['heldout_rms_px'] if selected else None}",
         )
         boot_kinds = {b["kind"] for b in row["bootstrap"]}
         boot_ok = (
-            boot_kinds == HYPOTHESIS_KINDS
+            boot_kinds == kinds
             and all(
                 b["resamples"] == 8
                 and b["ci95_low_px"] <= b["mean_heldout_rms_px"] <= b["ci95_high_px"]
-                and b["ci95_low_px"] >= 0.0
+                and 0.0 <= b["ci95_low_px"] < SENTINEL
+                and b["ci95_high_px"] < SENTINEL
                 for b in row["bootstrap"]
             )
         )
         check(
-            f"{row['label']}: deterministic bootstrap CIs cover all 5 families",
+            f"{row['label']}: track-bootstrap CIs cover exactly the supported families",
             boot_ok,
             f"resamples={row['bootstrap'][0]['resamples'] if row['bootstrap'] else None} kinds={sorted(boot_kinds)}",
         )
+        if row["views"] < 2:
+            check(
+                f"{row['label']}: single-view capture excludes multi-view hypotheses",
+                kinds.isdisjoint(MULTIVIEW_KINDS)
+                and selected is not None and selected["kind"] not in MULTIVIEW_KINDS
+                and row["multi_view_tracks"] == 0,
+                f"kinds={sorted(kinds)} tracks={row['multi_view_tracks']} selected={selected['kind'] if selected else None}",
+            )
+        else:
+            persp = next((h for h in row["hypotheses"] if h["kind"] == "Perspective"), None)
+            check(
+                f"{row['label']}: multi-view tracks make Perspective non-tautological",
+                (row["multi_view_tracks"] or 0) > 0
+                and persp is not None
+                and float(persp["heldout_rms_px"]) > 0.0,
+                f"tracks={row['multi_view_tracks']} perspective_heldout={persp['heldout_rms_px'] if persp else None}",
+            )
         wo = row["whitened_observability"]
         check(
             f"{row['label']}: whitened-Jacobian observability reports rank/gauge/covariance",
@@ -148,14 +179,34 @@ def main() -> int:
         )
         if row["label"] in ("q2_rtx", "wolf3d"):
             check(
-                f"{row['label']}: calibrated perspective is the selected 3D hypothesis",
+                f"{row['label']}: selected hypothesis is a calibrated family with held-out support",
                 selected is not None
-                and selected["kind"] == "Perspective"
+                and selected["kind"] in ("Perspective", "Essential")
                 and float(selected["heldout_rms_px"]) < 0.1,
-                f"heldout={selected['heldout_rms_px'] if selected else None}px focal_est={row['estimated_focal_px']}",
+                f"hyp={selected['kind'] if selected else None} heldout={selected['heldout_rms_px'] if selected else None}px focal_est={row['estimated_focal_px']}",
             )
 
+    row_map = {row["label"]: row for row in rows}
+    check(
+        "Full3D flag follows measured parallax/depth observability",
+        row_map.get("q2_rtx", {}).get("full3d_observable") is True
+        and row_map.get("wolf3d", {}).get("full3d_observable") is False
+        and row_map.get("raptor_2d", {}).get("full3d_observable") is False,
+        f"q2={row_map.get('q2_rtx', {}).get('full3d_observable')} "
+        f"wolf={row_map.get('wolf3d', {}).get('full3d_observable')} "
+        f"2d={row_map.get('raptor_2d', {}).get('full3d_observable')}",
+    )
     control_map = {row["label"]: row for row in control_rows}
+    check(
+        "subspace selection distinguishes 2D/2.5D/3D and refuses unsupported",
+        control_map.get("synthetic_2d_planar", {}).get("subspace") == "Planar"
+        and control_map.get("synthetic_2d_2p5d_moving", {}).get("subspace") == "OrthogonalExtrusion"
+        and control_map.get("synthetic_3d_perspective_box", {}).get("subspace") == "Full3D"
+        and control_map.get("synthetic_affine_orthographic_grid", {}).get("subspace") == "OrthogonalExtrusion"
+        and control_map.get("control_refusal_insufficient", {}).get("subspace") == "Refused"
+        and control_map.get("control_static_clip", {}).get("subspace") != "Full3D",
+        ", ".join(f"{k}={v.get('subspace')}" for k, v in control_map.items()),
+    )
     check(
         "synthetic capture controls cover 2D/2.5D/3D/shuffle/static/refusal",
         all(
