@@ -1037,7 +1037,7 @@ explicit.
 - Fresh Rheo 1201: visible crown/lamps and coherent corridor; clean 4.0 s clip;
   residual floor/door aliasing and localized lamp shadow/AO still open.
 
-## Measured progress (2026-12-15, lawful projection closure)
+### Workstream 0.1 localized seed-lamp transport + floor AO (2026-12-15)\n\n- Observed ceiling-lamp emission gain 4.0 (named prior) lets seed-placed\n  fixtures cast localized light/shadows; floor contact AO drops the doorway-V\n  band and fades tile variation into grout.\n- Fresh Rheo 1202: localized lamp lighting/AO present, visible crown/lamp,\n  clean 4.0 s clip; residual minor brick texture shimmer / edge aliasing.\n\n## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`
   produces one quad set, `triangulate_quads` is the renderer carrier, and

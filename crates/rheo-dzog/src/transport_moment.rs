@@ -426,7 +426,7 @@ pub fn transport_moment_registry() -> Vec<TransportMoment> {
             fixed_priors: vec![
                 "emissive light gain 12.0".into(),
                 "default ambient [0.04,0.05,0.035] / light gain 0.75 fallback when no fit override; LightingClosure seed default 0.35/0.20/0.35 etc".into(),
-                "arch luminaire quad emission 2.0; lamp white mix/radiance seed-closed via MaterialClosure".into(),
+                "arch luminaire quad emission 2.0; observed ceiling-feature emission gain 4.0; lamp white mix/radiance seed-closed via MaterialClosure".into(),
             ],
             agreement_tolerance: None,
         },

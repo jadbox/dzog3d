@@ -2330,6 +2330,15 @@ walk, exact/Holon architecture, Holon clock/provenance and analytic moments
 share that authority; surface moments must declare `reads_shared_support` and
 must never claim observed provenance or instantiate a second support.
 
+**Localized seed-lamp transport + floor contact AO (2026-12-15).** Observed
+ceiling-feature emission carries a named luminaire flux gain
+(`OBSERVED_LUMINAIRE_EMISSION_GAIN = 4.0`) so seed-placed fixtures participate
+in localized transport/shadows rather than reading as flat decals. Floor
+contact AO excludes doorway V thresholds and keeps only side-wall U contact;
+per-tile variation fades into the derivative-antialiased grout band. Rheo now
+reports localized lamp lighting/AO present and clean motion; residual brick
+texture shimmer and edge aliasing stay open.
+
 **Visible crown/lamp projection + brick edge AA (2026-12-15).** Emissive
 feature lamps carry a seed-tinted warm-white core and depth/room-slot offset
 from non-emissive ceiling decals; the inferred closure crown projects a real

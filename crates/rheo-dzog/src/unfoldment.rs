@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::holon::{MAX_HOLON_PLANES, HolonComplex, HolonPlane, HolonRegion, HolonSupport};
-use crate::implicate::{ImplicateSeed, SeedAtom, SeedBounds, SeedMaterial, SeedMotor, SeedPlane};
+use crate::implicate::{ImplicateSeed, SeedAtom, SeedBounds, SeedFeature, SeedMaterial, SeedMotor, SeedPlane};
 use crate::provenance::{Origin, ProducerRelation, ProvenanceRecord};
 
 /// One macro brick in world space.
@@ -4113,6 +4113,20 @@ fn oriented_quad(mut corners: [[f32; 3]; 4], normal: [f32; 3]) -> [[f32; 3]; 4] 
 /// its recorded provenance (observed features stay Observed; inferred
 /// feature closures stay InferredClosure). Placement uses the observed seed
 /// bounds and the feature's normalized anchor/extent, never grammar ratios.
+/// Named prior for the inferred luminaire flux closure: observed feature
+/// emission values are normalized evidence cues; ceiling fixtures use this
+/// gain so the emitted light participates in localized transport/shadows.
+pub const OBSERVED_LUMINAIRE_EMISSION_GAIN: f32 = 4.0;
+
+fn projected_feature_emission(feature: &SeedFeature) -> f32 {
+    let raw = feature.emission.max(0.0);
+    if feature.support == 2 && feature.emission > 0.1 {
+        raw * OBSERVED_LUMINAIRE_EMISSION_GAIN
+    } else {
+        raw
+    }
+}
+
 pub fn observed_feature_projection_plan(
     seed: &ImplicateSeed,
 ) -> Result<Vec<ArchQuad>, String> {
@@ -4276,7 +4290,7 @@ fn observed_feature_projection_plan_in_frame(
             corners,
             normal,
             color,
-            emission: feature.emission.max(0.0),
+            emission: projected_feature_emission(feature),
             role,
             material: feature.material,
             roughness: material.roughness,
@@ -4323,7 +4337,7 @@ pub fn observed_feature_projection_gate(
         let matching = quads.iter().any(|quad| {
             quad.material == feature.material
                 && quad.provenance == feature.provenance
-                && (quad.emission - feature.emission.max(0.0)).abs() <= 1.0e-5
+                && (quad.emission - projected_feature_emission(feature)).abs() <= 1.0e-5
                 && quad.role == expected_role
         });
         if !matching {
@@ -4337,7 +4351,7 @@ pub fn observed_feature_projection_gate(
         let matches = seed.features.iter().any(|feature| {
             quad.material == feature.material
                 && quad.provenance == feature.provenance
-                && (quad.emission - feature.emission.max(0.0)).abs() <= 1.0e-5
+                && (quad.emission - projected_feature_emission(feature)).abs() <= 1.0e-5
         });
         if !matches {
             parity.provenance_mismatch += 1;
@@ -7656,7 +7670,7 @@ mod tests {
         assert_eq!(parity.emission_mismatch, 0);
         assert_eq!(parity.lamp_mismatch, 0);
         let lamp = quads.iter().find(|quad| quad.role == 8).expect("lamp closure");
-        assert!((lamp.emission - 0.8).abs() < 1.0e-6);
+        assert!((lamp.emission - 0.8 * OBSERVED_LUMINAIRE_EMISSION_GAIN).abs() < 1.0e-6);
         assert_eq!(lamp.material, seed.features[0].material);
         assert_eq!(lamp.provenance, seed.features[0].provenance);
         assert_eq!(lamp.provenance.validate().unwrap(), ());

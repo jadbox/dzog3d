@@ -3391,12 +3391,7 @@ fn q2_contact_ao(p: vec3<f32>, n: vec3<f32>, role: u32) -> f32 {
     if (holon_params.arch.x == 0u || role == 8u) {
         return 1.0;
     }
-    // Floor tiles stay clean: periodic floor contact masks cannot distinguish
-    // an open doorway from a solid wall segment and produced dark bands under
-    // doorways. Wall/ceiling seams carry the contact shading instead.
-    if (n.y > 0.65) {
-        return 1.0;
-    }
+
     let ax = bitcast<f32>(holon_params.arch.y);
     let az = bitcast<f32>(holon_params.arch.z);
     if (ax * ax + az * az < 0.5) {
@@ -3425,12 +3420,9 @@ fn q2_contact_ao(p: vec3<f32>, n: vec3<f32>, role: u32) -> f32 {
     let near_v = exp(-d_v / 0.86);
     var occ = 0.0;
     if (n.y > 0.65) {
-        // Floor: darken only against actual side walls (U boundaries). The V
-        // boundaries are typically open doorways/portals, so treating them as
-        // occluders painted an artificial dark threshold band under every
-        // doorway. Keep a faint bay-edge cue only where a solid wall actually
-        // meets the floor is not known here, so leave V out of floor contact.
-        occ = 0.95 * near_u;
+        // Floor: only side-wall (U) contact AO. V boundaries are doorway
+        // thresholds and must not paint bands under openings.
+        occ = 0.52 * near_u;
     } else if (n.y < -0.65) {
         // Ceiling: side-wall contact plus soft header/portal falloff.
         occ = 0.90 * near_u + 0.45 * near_v + 0.14 * near_u * near_v;
@@ -3456,13 +3448,13 @@ fn q2_contact_ao(p: vec3<f32>, n: vec3<f32>, role: u32) -> f32 {
     } else {
         contact_d = min(d_floor, select(1.0e3, d_ceil, has_cover));
     }
-    let contact = exp(-contact_d / 0.34) * 0.88;
+    let contact = exp(-contact_d / 0.34) * select(0.88, 0.58, n.y > 0.65);
     occ = clamp(max(occ, contact), 0.0, 1.0);
     // Floor seams keep deep contact; wall/ceiling corners stay legible rather
     // than collapsing to pure black voids.
     var min_ao = 0.22;
-    if (abs(n.y) > 0.65) {
-        min_ao = 0.18;
+    if (n.y > 0.65) {
+        min_ao = 0.48;
     } else if (n.y < -0.65) {
         min_ao = 0.38;
     }
@@ -3554,7 +3546,10 @@ fn q2_role_reflectance(
             vec3<f32>(0.16, 0.12, 0.07),
             vec3<f32>(0.85),
         );
-        let tfade = mix(1.0, tvar, detail_fade);
+        // Per-tile tone variation fades into the antialiased grout line so
+        // the tile-id discontinuity has no visible diagonal edge.
+        let tile_mix = mix(1.0, tvar, grout);
+        let tfade = mix(1.0, tile_mix, detail_fade);
         let gmod = mix(1.0, mix(0.84, 1.0, grout), detail_fade);
         var c = base * (1.0 + 0.12 * (mottle - 0.5) + 0.09 * (grain - 0.5)) * tfade;
         c *= gmod;

@@ -408,7 +408,23 @@ whole scene's biome/order, not a single-frame palette heuristic.
   0.8619, bhf 0.00730, bcov 0.109. Tests: `rheo-dzog` 406, `rheo-dzog-render`
   229, `dzog-seed` 37, `dzog-play` 111, lawful 30/30, holon conformance 9/9,
   single-world 9/9, moment agreement PASS. Still open: floor/door-edge
-  aliasing and localized lamp shadow/falloff strength. Still open: full MLESAC/T-Linkage temporal linking and
+  aliasing and localized lamp shadow/falloff strength.
+  **Localized seed-lamp transport + floor contact AO slice (2026-12-15):**
+  `OBSERVED_LUMINAIRE_EMISSION_GAIN = 4.0` lifts observed ceiling-lamp
+  emission into the transport range (`projected_feature_emission`, named
+  prior in the registry), so the seed-placed fixture now casts localized
+  light/shadows (debug lights: 15 lights, fixture at y≈2.98, intensity 4.0,
+  near-white). Floor contact AO no longer early-returns or darkens across
+  doorway V thresholds; side-wall U contact is scaled and per-tile variation
+  fades into antialiased grout (`tile_mix`). Default Wolf now 328 tris and the
+  fresh 1202 clip/direct still: Rheo reports **localized lamp lighting/AO
+  present**, visible lamp/crown, coherent corridor; clip clean (no popping/
+  flicker/tearing/holes/occlusion/camera artifacts); residual minor brick
+  texture shimmer and floor/door edge aliasing noted. Objective metrics
+  (SSAA4): rough 1.0053, hi_freq 0.01394, trim 0.0057, wrough 1.0857, brough
+  0.8831, bhf 0.00997, bcov 0.110. Tests: `rheo-dzog` 406, `rheo-dzog-render`
+  229, `dzog-seed` 37, `dzog-play` 111, lawful 30/30, holon conformance 9/9,
+  single-world 9/9, moment agreement PASS. Still open: full MLESAC/T-Linkage temporal linking and
   occlusion ordering, 3D held geometry, held-out calibration.
   **Fresh Rheo review (0s wood frame):** still
   `/mnt/storage/opencode/current_demo_c2b2_still.png`: coherent wood/teal
@@ -1162,7 +1178,7 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   popping/flicker/tearing/aliasing crawl/holes/occlusion errors/camera
   artifacts.
 
-## 5. Workstream D — Integration, validation, communication (P5)
+### Fresh Rheo after localized seed-lamp transport + floor AO (2026-12-15)\n\n- Recorded `out/1202_wolf3d_lamp_transport.mp4` (4.0 s, 1280x720, 24 fps,\n  SSAA4, 96 frames) and direct still\n  `1202_wolf3d_lamp_transport_direct.png` from the default production path.\n- Rheo direct still: **localized lamp lighting/AO present** (overhead\n  lamp + distant doorway glow), visible crown/lamps, coherent corridor; still\n  notes minor floor/door edge aliasing. Rheo clip: clean motion, no popping/\n  flicker/tearing/holes/occlusion errors/camera artifacts; minor brick texture\n  shimmer.\n\n## 5. Workstream D — Integration, validation, communication (P5)
 
 - [ ] **D1 — Rebuild Q2, Wolf3D, and a 2D holdout** on the new seed/closure
   path; compare against archived baselines for quality, timing and held-out
