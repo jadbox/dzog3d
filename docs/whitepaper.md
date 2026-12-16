@@ -2477,6 +2477,11 @@ synthetic 2D/2.5D/3D, frame-shuffle, static-clip and refusal controls; reports
 land under `/mnt/storage/opencode/capture_model/`. Controls and 34 local
 bundles pass; the 100+ game-source corpus remains open.
 
+**Projective homography flow family (2026-12-16).** The layered observer
+posterior compares affine world-flow hypotheses with a fitted 8-parameter
+projective homography flow model, covering rotational/planar projective
+motion without forcing it through an affine approximation.
+
 **MLESAC/T-Linkage world-flow model selection (2026-12-15).** World-flow
 hypotheses are minimal affine fits from deterministic valid-cell triplets,
 scored by a Gaussian+outlier mixture log-likelihood, deduplicated, clustered by

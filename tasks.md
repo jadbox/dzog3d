@@ -640,6 +640,22 @@ whole scene's biome/order, not a single-frame palette heuristic.
   holon 9/9, single-world 9/9, moment agreement PASS, capture corpus PASS,
   D1 gate PASS. Remaining C2b2: depth-aware/homography flow families and
   calibration against real multi-video series.
+  **C2b2 projective homography flow family slice (2026-12-16):** added
+  `HomographyFlow` + `fit_homography_flow` (8-parameter projective
+  cell-to-cell map fitted from per-cell measured flow by normal equations)
+  and `solve_linear_n`; layered posterior world mismatch now takes the min
+  residual over the temporal affine bank and the fitted homography model,
+  so rotational/projective planar motion is not forced through an affine
+  approximation. Test `homography_flow_fits_projective_rotation_motion_field`
+  recovers a projective rotation field with max residual <1e-3 and rejects
+  masked/insufficient fields. Fresh `out/1229_wolf3d_c2b2_homography_flow.mp4`
+  byte-identical to 1228 (`md5 2a3df12d...`); Rheo clip call fluctuated on
+  identical bytes (1228/1226 clean vs 1229 claimed panel/tearing), treated as
+  advisory model noise (frames identical). Tests: `rheo-dzog` 419,
+  `dzog-seed` **44**, `dzog-play` 111, `rheo-dzog-render` 231, `rheo-bundle`
+  10, lawful 33/33, holon 9/9, single-world 9/9, moment agreement PASS,
+  capture corpus PASS, D1 gate PASS. Remaining C2b2: depth-aware flow
+  family and calibration against real multi-video series.
   **Visible crown/lamp projection + brick edge AA slice (2026-12-15):**
   `observed_feature_projection_plan_in_frame` now gives emissive lamps a
   seed-tinted warm-white core and a distinct fixture depth/room-slot offset
@@ -1776,6 +1792,14 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   SSAA4, 96 frames); byte-identical to 1227.
 - Rheo clip: **clean** — no right-wall glitches, flicker, corruption,
   popping, tearing, holes, occlusion errors or camera artifacts.
+
+### Fresh Rheo after C2b2 homography flow family (2026-12-16)
+
+- Recorded `out/1229_wolf3d_c2b2_homography_flow.mp4` (4.0 s, 1280x720,
+  24 fps, SSAA4, 96 frames); byte-identical to 1228/1226.
+- Rheo clip: this call reported panel distortion/flicker on identical bytes
+  that prior calls 1228/1226/1224 called clean; recorded as advisory model
+  noise (frames identical).
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

@@ -1224,6 +1224,12 @@ explicit.
   counterfactual multi-clip test passes with zero leaks and tamper detection.
   Fresh 1228 clip clean.
 
+### C2b2 projective homography flow family (2026-12-16)
+
+- Added projective cell-to-cell homography flow fit/fallback to layered
+  posterior min-residual; synthetic rotation field residual <1e-3. 1229 clip
+  byte-identical to 1228.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`
