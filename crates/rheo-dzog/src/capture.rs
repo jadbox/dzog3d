@@ -280,6 +280,10 @@ pub struct CaptureModel {
     pub pose_min_singular_value: f32,
     pub pose_condition_number: f32,
     pub depth_observability: f32,
+    /// Global whitened reprojection-Jacobian pose observability (singular
+    /// values, observable-quotient covariance, gauge nullspace basis).
+    #[serde(default)]
+    pub whitened_observability: Option<WhitenedObservability>,
     pub confidence: f32,
     pub provenance: Origin,
     pub refusal: Option<String>,
@@ -316,6 +320,7 @@ impl CaptureModel {
             pose_min_singular_value: 0.0,
             pose_condition_number: 0.0,
             depth_observability: 0.0,
+            whitened_observability: None,
             confidence: 0.0,
             provenance: Origin::Inferred,
             refusal: Some(reason.into()),
@@ -676,6 +681,8 @@ pub fn assess_capture(evidence: &CaptureEvidence) -> Result<CaptureModel, String
     let fit_factor = 1.0 / (1.0 + incidence_rms_m / INCIDENCE_PRIOR_M);
     let closure_factor = 1.0 / (1.0 + motor_closure.max(0.0));
     let confidence = (count_factor * fit_factor * closure_factor).clamp(0.0, 1.0);
+    let whitened_observability =
+        Some(observability_from_reprojection(evidence, OBSERVATION_SIGMA_PRIOR_PX)?);
 
     Ok(CaptureModel {
         views: evidence.views.len(),
@@ -701,6 +708,7 @@ pub fn assess_capture(evidence: &CaptureEvidence) -> Result<CaptureModel, String
         pose_min_singular_value,
         pose_condition_number,
         depth_observability,
+        whitened_observability,
         confidence,
         provenance: Origin::Inferred,
         refusal: None,
@@ -1616,6 +1624,14 @@ mod tests {
         assert!(model.pose_condition_number.is_finite() && model.pose_condition_number >= 1.0);
         assert!(model.route_translation_m > 0.0 && model.route_rotation_rad.is_finite());
         assert!(model.confidence > 0.5, "confidence={}", model.confidence);
+        let observability = model
+            .whitened_observability
+            .as_ref()
+            .expect("capture carries whitened observability");
+        assert_eq!(observability.rank, 6);
+        assert!(observability.gauge_basis.is_empty());
+        assert!(observability.condition_number.is_finite());
+        assert_eq!(observability.provenance, Origin::Inferred);
         assert_eq!(model.provenance, Origin::Inferred);
     }
 

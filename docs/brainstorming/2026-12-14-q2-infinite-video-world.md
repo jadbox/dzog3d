@@ -1141,6 +1141,12 @@ explicit.
   pseudoinverse covariance and gauge basis. Sigma scaling and rank-deficiency
   synthetic tests pass; joint factor graph/bootstrap remains open.
 
+### P1 observability wired into CaptureModel/CLI (2026-12-15)
+
+- `CaptureModel.whitened_observability` populated by `assess_capture`; CLI
+  assess prints/files rank, singular range, condition, gauge size, covariance.
+  Wolf: rank 6/6, condition 4.678, gauge 0, singular 6802.8..1454.1.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

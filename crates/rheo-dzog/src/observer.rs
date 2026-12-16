@@ -739,6 +739,7 @@ mod tests {
             pose_min_singular_value: 1.0,
             pose_condition_number: 1.0,
             depth_observability: 1.0,
+            whitened_observability: None,
             confidence: 0.9,
             provenance: Origin::Inferred,
             refusal: None,

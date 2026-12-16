@@ -213,6 +213,19 @@ measured gate, not prose.
   Remaining P1: full joint factor graph over intrinsics/depth/landmarks, held-
   out bootstrap, and projecting the observability report into the public
   CaptureModel/CLI.
+  **P1 observability model/CLI wiring slice (2026-12-15):**
+  `CaptureModel.whitened_observability: Option<WhitenedObservability>`
+  (serde default) is populated by `assess_capture` via
+  `observability_from_reprojection(evidence, OBSERVATION_SIGMA_PRIOR_PX)`;
+  refused models carry `None`. `dzog-gen seed assess <bundle> [--json]` now
+  includes the full observability report in JSON and prints a text line
+  (`rank /6`, sigma, singular range, condition, gauge_dim, covariance[0][0]).
+  Verified on Wolf bundle: rank 6/6, sigma 1.000 px, singular [6802.772 ..
+  1454.131], condition 4.678, gauge_dim 0, covariance[0][0] 0.0000; subspace
+  Full3D confidence 0.969 (plane_normal [0.232, 0.005, 0.973]). Tests:
+  `rheo-dzog` 416, `rheo-dzog-render` 230, `dzog-seed` 40, `dzog-play` 111,
+  `rheo-bundle` 10, lawful 33/33, holon 9/9, single-world 9/9, moment
+  agreement PASS, capture corpus gate PASS.
 - [ ] **Gauge-invariant motor closure and pose graph.**
   The current sequential motor closure is identically ~0 by associativity and
   `route_closure` is only an endpoint distance; neither certifies the capture.
@@ -1518,6 +1531,14 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   24 fps, SSAA4, 96 frames); byte-identical default clip.
 - Rheo clip: **clean** — no popping, flicker, tearing, aliasing/crawl, holes,
   occlusion errors or camera artifacts.
+
+### Fresh Rheo after P1 observability model/CLI wiring (2026-12-15)
+
+- Recorded `out/1216_wolf3d_p1_observability_model.mp4` (4.0 s, 1280x720,
+  24 fps, SSAA4, 96 frames); byte-identical default clip.
+- Rheo clip: no popping, flicker, tearing, holes, occlusion errors or camera
+  artifacts; reports minor static brick shimmer (same bytes reviewed clean in
+  1215 — advisory noise).
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

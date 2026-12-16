@@ -492,6 +492,18 @@ fn assess(bundle: &str, rest: &[String]) -> Result<(), String> {
             subspace.extrusion_axis[1],
             subspace.extrusion_axis[2]
         );
+        if let Some(observability) = &model.whitened_observability {
+            println!(
+                "whitened observability: rank {}/6, sigma {:.3} px, singular [{:.3} .. {:.3}], condition {:.3}, gauge_dim {}, obs_cov[0][0] {:.4}",
+                observability.rank,
+                observability.sigma_px,
+                observability.singular_values[0],
+                observability.singular_values[5],
+                observability.condition_number,
+                observability.gauge_basis.len(),
+                observability.covariance[0][0]
+            );
+        }
         if let Some(refusal) = &model.refusal {
             println!("refusal: {refusal}");
         }

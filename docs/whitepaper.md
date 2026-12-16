@@ -2352,6 +2352,11 @@ explicit material/form descriptors (`ARCH_FORM_WALL_MASONRY/TIMBER`,
 relation and the legacy DDA path maps its role once at the call site. The
 trim reflectance gain is a named prior in the moment registry.
 
+**Whitened observability as model field (2026-12-15).** `CaptureModel`
+carries the optional `WhitenedObservability` report populated by
+`assess_capture` at the default pixel sigma; the assess CLI exposes rank,
+singular values, condition, gauge dimension and observable covariance.
+
 **Whitened-Jacobian observability (2026-12-15).** Pose observability is
 computed from the whitened reprojection Jacobian `J_w = Sigma^{-1/2}
 dr/dtheta`: singular values, condition number, pseudoinverse covariance on the
