@@ -1002,6 +1002,15 @@ explicit.
 - Fresh Rheo 1197 clip clean; direct still notes strong end glow, residual
   aliasing/soft AO, no visible crown/lamps.
 
+### C2b2 shape/text cues + boundary matte refinement (2026-12-15)
+
+- Added `shape_text_cues` (edge/shape, Laplacian text/stroke priors) into the
+  layered posterior and `refine_matte_boundary` over downsampled soft alpha,
+  changing only the one-cell attached mask boundary; attachment page alpha
+  weights posterior by refined matte. New band-limit/determinism test.
+- Fresh Rheo 1198 clip clean; still retains known aliasing/flat-lighting/no-crown
+  notes (observer-only slice, renderer unchanged).
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

@@ -2308,6 +2308,13 @@ declared temporal tolerance; a moment agrees only when both spatial and temporal
 errors fit. Verdicts stay labelled (`agrees` / `retain_analytic`); full-size
 image diff and GPU cascade parity remain open.
 
+**Observer shape/text cues and boundary matte (C2b2, 2026-12-15).** The
+observer layers now include deterministic screen-space shape (edge) and
+text/stroke cues in the viewport/held posterior, plus soft-alpha matte
+refinement restricted to the one-cell attached-mask boundary band; world and
+interior cells remain untouched. Multi-hypothesis/occlusion ordering and 3D
+held geometry remain open.
+
 **Single-world invariant (B5, 2026-12-15).** `rheo_dzog::single_world` audits
 one packed Holon support through reference flux, moment shared-support rules,
 material indices, and one clock/provenance over edit/evict/activate/advance.

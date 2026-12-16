@@ -369,6 +369,21 @@ whole scene's biome/order, not a single-frame palette heuristic.
   .693 / viewport .051 / dynamic .240 / unknown .016. Still open: text/shape
   cues, full matte refinement, MLESAC/T-Linkage multi-hypothesis/occlusion,
   3D held geometry, held-out series calibration.
+  **Shape/text cues + boundary matte slice (2026-12-15):** `dzog-seed`
+  observer now computes screen-space `shape_text_cues` (edge gradient vs
+  stroke/Laplacian with named priors `SHAPE_EDGE_PRIOR=80`,
+  `TEXT_STROKE_PRIOR=120`) and feeds them into the layered posterior (shape
+  supports held silhouettes, text supports viewport HUD); soft source alpha is
+  downsampled to matte coverage and `refine_matte_boundary` smooths only the
+  one-cell attached-mask boundary band, leaving interior and world cells
+  untouched. Attachment page `alpha` accumulates posterior × refined matte.
+  Added test `shape_text_cues_and_boundary_matte_are_band_limited_and_deterministic`
+  verifying cues on flat/ramp/checker grids, interior invariance, boundary
+  refinement, world preservation and determinism. Tests: `rheo-dzog` 406,
+  `rheo-dzog-render` 229, `dzog-seed` **36**, `dzog-play` 111, lawful gate
+  30/30, holon conformance 9/9, single-world 9/9, moment agreement PASS. Still
+  open: MLESAC/T-Linkage multi-hypothesis/occlusion, 3D held geometry,
+  held-out calibration.
   **Fresh Rheo review (0s wood frame):** still
   `/mnt/storage/opencode/current_demo_c2b2_still.png`: coherent wood/teal
   corridor, **aliasing on teal door frames/pedestal**, **flat/unbaked
@@ -1059,6 +1074,16 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   tearing/aliasing crawl/holes/occlusion errors/camera artifacts. Direct
   metrics: rough 0.9213, hi_freq 0.00703, trim 0.0015, wrough 0.8866,
   brough 0.8006, bhf 0.00605, bcov 0.097.
+
+### Fresh Rheo after C2b2 shape/text cues + matte refinement (2026-12-15)
+
+- Recorded `out/1198_wolf3d_c2b2_cues.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames) and still `1198_wolf3d_c2b2_cues_still.png` (observer-only
+  foundation slice; rendering unchanged).
+- Rheo clip: clean steady forward motion, no popping/flicker/tearing/aliasing
+  crawl/holes/occlusion errors/camera artifacts. Still: coherent corridor/
+  nested doorways; residual diagonal brick/floor aliasing and flat lighting/
+  AO; no crown/lamps visible.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

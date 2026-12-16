@@ -40,6 +40,9 @@ pub const ATTACHMENT_ROUGHNESS_PRIOR: f32 = 0.5;
 /// Named prior: flow magnitude (downsampled grid cells/frame) at which the
 /// screen-fixed motion hypothesis loses half its score.
 pub const FLOW_SIGMA_CELLS: f32 = 1.0;
+/// Named priors for screen-space shape (edge) and text/stroke cues.
+pub const SHAPE_EDGE_PRIOR: f32 = 80.0;
+pub const TEXT_STROKE_PRIOR: f32 = 120.0;
 
 /// Options for observer extraction.
 #[derive(Clone, Debug)]
@@ -94,6 +97,7 @@ pub fn observe_views(
     let mut previous_luma: Option<LumaGrid> = None;
     let mut grids: Vec<LumaGrid> = Vec::with_capacity(views.len());
     let mut mask_grids: Vec<Vec<bool>> = Vec::with_capacity(views.len());
+    let mut alpha_grids: Vec<Vec<f32>> = Vec::with_capacity(views.len());
     let mut depth_grids: Vec<Option<Vec<f32>>> = Vec::with_capacity(views.len());
     let mut depth_medians: Vec<Option<f32>> = Vec::with_capacity(views.len());
     let mut flow_fields: Vec<Option<FlowField>> = Vec::with_capacity(views.len());
@@ -126,6 +130,13 @@ pub fn observe_views(
             .as_ref()
             .map(|field| flow_summary(field, grid.down));
         let mask_grid = downsample_mask(&mask_bits, width, height, grid.down.round() as usize);
+        let alpha_grid = downsample_soft_alpha(
+            &view.alpha,
+            width,
+            height,
+            grid.width,
+            grid.height,
+        );
         let depth_sample = depths.get(&view.name).map(|depth| {
             let sampled = downsample_depth(depth, width, height, grid.width, grid.height);
             let median = median_observed_depth(&sampled, &mask_grid);
@@ -138,6 +149,7 @@ pub fn observe_views(
         previous_luma = Some(grid.clone());
         grids.push(grid);
         mask_grids.push(mask_grid);
+        alpha_grids.push(alpha_grid);
         depth_grids.push(depth_grid);
         depth_medians.push(depth_median);
         flow_fields.push(flow_field);
@@ -156,6 +168,7 @@ pub fn observe_views(
     let (layers, attachments) = extract_layers_and_attachments(
         &grids,
         &mask_grids,
+        &alpha_grids,
         &depth_grids,
         &depth_medians,
         &flow_fields,
@@ -202,6 +215,103 @@ fn downsample_mask(
                 }
             }
             out.push(any);
+        }
+    }
+    out
+}
+
+/// Downsample the observed alpha channel into soft attachment matte coverage
+/// (1 = fully observer-attached; 0 = observed world).
+fn downsample_soft_alpha(
+    alpha: &[u8],
+    width: usize,
+    height: usize,
+    out_width: usize,
+    out_height: usize,
+) -> Vec<f32> {
+    let mut out = Vec::with_capacity(out_width * out_height);
+    for oy in 0..out_height {
+        let y0 = oy * height / out_height.max(1);
+        let y1 = ((oy + 1) * height / out_height.max(1)).max(y0 + 1).min(height);
+        for ox in 0..out_width {
+            let x0 = ox * width / out_width.max(1);
+            let x1 = ((ox + 1) * width / out_width.max(1)).max(x0 + 1).min(width);
+            let mut sum = 0.0f32;
+            let mut count = 0usize;
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    sum += 1.0 - alpha[y * width + x] as f32 / 255.0;
+                    count += 1;
+                }
+            }
+            out.push(if count == 0 { 0.0 } else { (sum / count as f32).clamp(0.0, 1.0) });
+        }
+    }
+    out
+}
+
+/// Screen-space shape (edge) and text/stroke cues from a luma grid.
+fn shape_text_cues(grid: &LumaGrid, cell: usize) -> (f32, f32) {
+    let w = grid.width;
+    let h = grid.height;
+    if w < 2 || h < 2 || cell >= grid.values.len() {
+        return (0.0, 0.0);
+    }
+    let x = cell % w;
+    let y = cell / w;
+    let at = |xx: usize, yy: usize| grid.values[yy * w + xx];
+    let c = grid.values[cell];
+    let l = at(x.saturating_sub(1), y);
+    let r = at((x + 1).min(w - 1), y);
+    let u = at(x, y.saturating_sub(1));
+    let d = at(x, (y + 1).min(h - 1));
+    let gx = (r - l) * 0.5;
+    let gy = (d - u) * 0.5;
+    let edge = (gx * gx + gy * gy).sqrt();
+    let shape = (edge / SHAPE_EDGE_PRIOR).clamp(0.0, 1.0);
+    let lap = ((l + r - 2.0 * c).abs() + (u + d - 2.0 * c).abs()) * 0.5;
+    let text = (lap / TEXT_STROKE_PRIOR).clamp(0.0, 1.0);
+    (shape, text)
+}
+
+/// Refine soft matte alpha only in the one-cell boundary band of the attached
+/// mask; interior and world cells remain unchanged.
+fn refine_matte_boundary(
+    alpha: &[f32],
+    mask: &[bool],
+    width: usize,
+    height: usize,
+) -> Vec<f32> {
+    let mut out = alpha.to_vec();
+    if alpha.len() != width * height || mask.len() != width * height {
+        return out;
+    }
+    for y in 0..height {
+        for x in 0..width {
+            let cell = y * width + x;
+            if !mask[cell] {
+                continue;
+            }
+            let mut boundary = false;
+            let mut sum = 0.0f32;
+            let mut count = 0usize;
+            for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
+                let nx = x as i32 + dx;
+                let ny = y as i32 + dy;
+                if nx < 0 || ny < 0 || nx >= width as i32 || ny >= height as i32 {
+                    continue;
+                }
+                let neighbor = ny as usize * width + nx as usize;
+                if !mask[neighbor] {
+                    boundary = true;
+                }
+                sum += alpha[neighbor];
+                count += 1;
+            }
+            if boundary && count > 0 {
+                let neighbor_avg = sum / count as f32;
+                out[cell] = (0.5 * alpha[cell] + 0.5 * neighbor_avg).clamp(0.0, 1.0);
+            }
         }
     }
     out
@@ -279,6 +389,7 @@ struct LayerAccum {
 fn extract_layers_and_attachments(
     grids: &[LumaGrid],
     mask_grids: &[Vec<bool>],
+    alpha_grids: &[Vec<f32>],
     depth_grids: &[Option<Vec<f32>>],
     depth_medians: &[Option<f32>],
     flow_fields: &[Option<FlowField>],
@@ -346,6 +457,12 @@ fn extract_layers_and_attachments(
         let affine = flow_fields[frame]
             .as_ref()
             .and_then(|flow| fit_world_flow(flow, &mask_grids[frame]));
+        let refined_matte = refine_matte_boundary(
+            &alpha_grids[frame],
+            &mask_grids[frame],
+            width,
+            height,
+        );
         let mut viewport_alpha = 0.0f32;
         let mut held_alpha = 0.0f32;
         let mut viewport_rgb = [0.0f64; 3];
@@ -401,11 +518,16 @@ fn extract_layers_and_attachments(
                 }
                 _ => (0.5, 0.5),
             };
+            let (shape_cue, text_cue) = shape_text_cues(&grids[frame], cell);
             let viewport_score = stability
                 * (1.0 - near)
                 * (0.6 + 0.4 * persistence)
-                * (0.5 + 0.5 * screen_fixed);
-            let held_score = near * (0.6 + 0.4 * persistence) * (0.75 + 0.25 * world_mismatch);
+                * (0.5 + 0.5 * screen_fixed)
+                * (0.8 + 0.2 * text_cue);
+            let held_score = near
+                * (0.6 + 0.4 * persistence)
+                * (0.75 + 0.25 * world_mismatch)
+                * (0.8 + 0.2 * shape_cue);
             let dynamic_score = ((1.0 - stability)
                 * (1.0 - near)
                 * (0.5 + 0.5 * persistence)
@@ -416,8 +538,9 @@ fn extract_layers_and_attachments(
             let scores = [0.0f32, viewport_score, held_score, dynamic_score, unknown_score];
             let total: f32 = scores.iter().sum();
             if total > 0.0 {
-                viewport_alpha += scores[LAYER_VIEWPORT as usize] / total;
-                held_alpha += scores[LAYER_HELD as usize] / total;
+                let matte = refined_matte[cell].clamp(0.0, 1.0);
+                viewport_alpha += scores[LAYER_VIEWPORT as usize] / total * matte;
+                held_alpha += scores[LAYER_HELD as usize] / total * matte;
             }
             let mut best = LAYER_UNKNOWN as usize;
             let mut best_score = -1.0f32;
@@ -1419,5 +1542,63 @@ mod tests {
         let record = observe_views(&[hidden], &depths, &options).unwrap();
         assert!(record.refusal.is_some());
         assert_eq!(record.coverage, 0.0);
+    }
+    #[test]
+    fn shape_text_cues_and_boundary_matte_are_band_limited_and_deterministic() {
+        let width = 5usize;
+        let height = 5usize;
+        let flat = LumaGrid {
+            values: vec![120.0; width * height],
+            rgb: vec![[0.5; 3]; width * height],
+            width,
+            height,
+            down: 1.0,
+        };
+        let mut checker_vals = vec![0.0; width * height];
+        for y in 0..height {
+            for x in 0..width {
+                checker_vals[y * width + x] = if (x + y) % 2 == 0 { 20.0 } else { 240.0 };
+            }
+        }
+        let checker = LumaGrid {
+            values: checker_vals,
+            rgb: vec![[0.5; 3]; width * height],
+            width,
+            height,
+            down: 1.0,
+        };
+        let ramp = LumaGrid {
+            values: (0..width * height)
+                .map(|index| (index % width) as f32 * 60.0)
+                .collect(),
+            rgb: vec![[0.5; 3]; width * height],
+            width,
+            height,
+            down: 1.0,
+        };
+        let cell = 2 * width + 2;
+        let (flat_shape, flat_text) = shape_text_cues(&flat, cell);
+        let (chk_shape, _chk_text) = shape_text_cues(&checker, cell);
+        let (ramp_shape, ramp_text) = shape_text_cues(&ramp, cell);
+        let (_, chk_text) = shape_text_cues(&checker, cell);
+        assert_eq!(flat_shape, 0.0);
+        assert_eq!(flat_text, 0.0);
+        assert!(chk_text > 0.5, "checker text/stroke cue");
+        assert!(ramp_shape > 0.5, "ramp edge/shape cue");
+        assert!(ramp_text.is_finite() && chk_shape.is_finite());
+
+        let mut mask = vec![false; width * height];
+        for y in 1..4 {
+            for x in 1..4 {
+                mask[y * width + x] = true;
+            }
+        }
+        let alpha: Vec<f32> = mask.iter().map(|inside| if *inside { 1.0 } else { 0.0 }).collect();
+        let refined = refine_matte_boundary(&alpha, &mask, width, height);
+        assert_eq!(refined[cell], 1.0, "interior matte is untouched");
+        let edge = width + 2; // top-middle of the 3x3 mask
+        assert!(refined[edge] < 1.0 && refined[edge] > 0.0, "edge refines");
+        assert_eq!(refined[0], 0.0, "world cells are untouched");
+        assert_eq!(refined, refine_matte_boundary(&alpha, &mask, width, height));
     }
 }
