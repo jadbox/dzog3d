@@ -1490,6 +1490,13 @@ explicit.
   phases: train RMS .370 px/outlier 0/pose 197/197; phase 3 6/8 localized,
   inlier fraction .8125, inlier RMS .729 px, leak 0, refused None.
 
+### P1 rolling-shutter readout calibration (2026-12-16)
+
+- Outer 1D pattern search over readout duration; synthetic 20 ms readout
+  recovered within 2 ms with cost <5% initial. Real Q2 calibration converges
+  readout 0.000 ms over 12 evals (global-shutter). Wolf near-static bundle
+  centers span ~0.2 m; depth observability 126/157 keeps refusal honest.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

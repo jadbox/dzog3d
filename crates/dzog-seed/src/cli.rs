@@ -420,6 +420,7 @@ fn factor_graph(bundle: &str, rest: &[String]) -> Result<(), String> {
     let mut tracks = crate::tracks::PixelTrackOptions::default();
     let mut prune_views: Option<usize> = None;
     let mut holdout: Option<(usize, usize)> = None;
+    let mut calibrate_rolling = false;
     let mut json = false;
     let mut index = 0usize;
     while index < rest.len() {
@@ -485,6 +486,10 @@ fn factor_graph(bundle: &str, rest: &[String]) -> Result<(), String> {
             }
             "--factor-optimize-radial" => {
                 options.optimize_radial_k1 = true;
+                index += 1;
+            }
+            "--factor-calibrate-rolling" => {
+                calibrate_rolling = true;
                 index += 1;
             }
             "--holdout-mod" => {
@@ -665,6 +670,14 @@ fn factor_graph(bundle: &str, rest: &[String]) -> Result<(), String> {
     } else {
         None
     };
+    let rolling_calibration = if calibrate_rolling {
+        Some(rheo_dzog::capture::calibrate_factor_graph_rolling_shutter(
+            &evidence,
+            &options,
+        )?)
+    } else {
+        None
+    };
     let (_refined, summary) =
         rheo_dzog::capture::factor_graph_refine(&evidence, &options)?;
     if json {
@@ -676,6 +689,7 @@ fn factor_graph(bundle: &str, rest: &[String]) -> Result<(), String> {
                 "view_prune": prune_summary,
                 "factor_graph": summary,
                 "holdout": holdout_report,
+                "rolling_shutter_calibration": rolling_calibration,
             }))
             .map_err(|error| error.to_string())?
         );
@@ -701,6 +715,17 @@ fn factor_graph(bundle: &str, rest: &[String]) -> Result<(), String> {
             if let Some(refusal) = &report.refused {
                 println!("holdout refusal: {refusal}");
             }
+        }
+        if let Some(calibration) = &rolling_calibration {
+            println!(
+                "rolling-shutter calibration: readout {:.3} ms (frame {:.3} ms), cost {:.3} -> {:.3} ({} evals, converged {})",
+                calibration.readout_s * 1000.0,
+                calibration.frame_s * 1000.0,
+                calibration.initial_cost,
+                calibration.final_cost,
+                calibration.evaluations,
+                calibration.converged
+            );
         }
         if let Some(prune) = &prune_summary {
             println!(

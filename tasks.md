@@ -782,8 +782,31 @@ measured gate, not prose.
   clips clean. Tests: `rheo-dzog` **439**, `dzog-seed` **49**, `dzog-play` 111,
   `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33, holon 9/9,
   single-world 9/9, moment agreement PASS, capture corpus PASS, D1 gate PASS.
-  Remaining P1: Wolf near-static refusal and rolling-shutter
-  calibration/readout estimation.
+  **P1 rolling-shutter readout calibration slice (2026-12-16):** added
+  `RollingShutterCalibration` and `calibrate_factor_graph_rolling_shutter`
+  (deterministic 1D pattern search over readout duration bounded to one frame
+  interval, full unweighted factor-graph reprojection cost with outlier/Huber
+  gating disabled, convergence to `max(1e-5 s, 1e-4*frame_s)`), CLI flag
+  `--factor-calibrate-rolling` with JSON/text report. New test
+  `rolling_shutter_calibration_recovers_readout` generates box observations
+  with 20 ms rolling readout at 24 fps and recovers readout within **2 ms**,
+  final cost **<5%** of initial, converged, deterministic repeat, invalid
+  frame/readout rejected. Real Q2 default evidence (`--pixel-tracks
+  --prune-view-support 20 --factor-calibrate-rolling`): calibration converged
+  readout **0.000 ms** (frame 41.667 ms), cost 577.889 -> 577.889 over 12
+  evaluations, consistent with global-shutter Q2 frames. Wolf remains honestly
+  refused near-static: 16 view centers all within ~0.2 m near-static box
+  (world position range ~0.21 m); default graph RMS 0.255 px, pose rank
+  59/59, but depth-observable landmarks **126/157** -> refused weak parallax
+  (iterative unobservable-landmark re-pruning was tested and leaves only 123
+  landmarks with pose rank 50/59, still refused, so not promoted). Fresh
+  `out/1296_wolf3d_p1_rolling_calibration.mp4` and
+  `out/1297_q2_p1_rolling_calibration.mp4` byte-identical to 1294/1295; Rheo
+  clips clean. Tests: `rheo-dzog` **440**, `dzog-seed` 49, `dzog-play` 111,
+  `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33, holon 9/9,
+  single-world 9/9, moment agreement PASS, capture corpus PASS, D1 gate PASS.
+  Remaining P1: Wolf near-static pose support (requires real baseline/parallax;
+  current Wolf bundle is near-static).
   **Q2/Wolf3D default-path validation + seed lighting priority (2026-12-16):**
   production now applies seed-derived `LightingClosure` even when a bundle
   `.fit.json` exists; stale fit lighting values are opt-in only via
@@ -2819,6 +2842,14 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   96 frames); byte-identical to 1292/1293.
 - Rheo clip: Wolf clean (no defects); Q2 clean render, no defects, coherent
   architecture and lamps visible, flat low-res textures noted.
+
+### Fresh Rheo after P1 rolling-shutter calibration (2026-12-16)
+
+- Recorded `out/1296_wolf3d_p1_rolling_calibration.mp4` and
+  `out/1297_q2_p1_rolling_calibration.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames); byte-identical to 1294/1295.
+- Rheo clip: Wolf clean (no defects); Q2 no defects/geometry issues, coherent
+  architecture and lamps visible, flat lighting/low-res textures noted.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

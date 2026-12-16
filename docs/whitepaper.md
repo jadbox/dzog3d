@@ -2505,6 +2505,11 @@ two shared intrinsic variables (log focal scale and radial distortion k1) can
 be jointly refined with poses and landmarks through cross blocks, landmark
 Schur coupling and adjusted observability rank; disabled by default.
 
+**Rolling-shutter readout calibration (2026-12-16).** A deterministic outer
+1D pattern search estimates the shared readout duration within one frame
+interval by minimizing the unweighted full factor-graph reprojection cost;
+real Q2 calibrates to zero readout (global shutter).
+
 **Opt-in rolling-shutter observation model (2026-12-16).** Observations may
 carry row-time pose interpolation between adjacent observed views scaled by
 readout duration and frame interval, with chain-weighted pose/intrinsics

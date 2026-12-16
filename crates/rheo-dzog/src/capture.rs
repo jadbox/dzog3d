@@ -3474,6 +3474,89 @@ pub fn calibrate_factor_graph_intrinsics(
     })
 }
 
+/// Deterministic outer calibration result for rolling-shutter readout.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RollingShutterCalibration {
+    pub readout_s: f32,
+    pub frame_s: f32,
+    pub initial_cost: f64,
+    pub final_cost: f64,
+    pub evaluations: usize,
+    pub converged: bool,
+    pub provenance: Origin,
+}
+
+/// Deterministic 1D pattern-search calibration of rolling-shutter readout
+/// duration over the full factor-graph reprojection cost (unweighted, outlier
+/// gate disabled). Readout is bounded to one frame interval.
+pub fn calibrate_factor_graph_rolling_shutter(
+    evidence: &CaptureEvidence,
+    options: &FactorGraphOptions,
+) -> Result<RollingShutterCalibration, String> {
+    if !options.rolling_shutter_frame_s.is_finite() || options.rolling_shutter_frame_s <= 0.0 {
+        return Err(
+            "rolling-shutter calibration: rolling_shutter_frame_s must be finite and positive"
+                .into(),
+        );
+    }
+    if !options.rolling_shutter_readout_s.is_finite() || options.rolling_shutter_readout_s < 0.0 {
+        return Err(
+            "rolling-shutter calibration: rolling_shutter_readout_s must be finite and non-negative"
+                .into(),
+        );
+    }
+    let frame_s = options.rolling_shutter_frame_s as f64;
+    let evaluate = |readout: f32, evaluations: &mut usize| -> Result<f64, String> {
+        let mut opts = options.clone();
+        opts.rolling_shutter_readout_s = readout;
+        opts.outlier_threshold_px = 0.0;
+        opts.huber_delta_px = 0.0;
+        let (_, summary) = factor_graph_refine(evidence, &opts)?;
+        *evaluations += 1;
+        Ok(summary.final_cost)
+    };
+    let mut evaluations = 0usize;
+    let mut best = options.rolling_shutter_readout_s.clamp(0.0, frame_s as f32);
+    let initial_cost = evaluate(best, &mut evaluations)?;
+    let mut best_cost = initial_cost;
+    let mut step = frame_s as f32 * 0.25;
+    let tolerance = 1.0e-5f32.max(frame_s as f32 * 1.0e-4);
+    let mut converged = false;
+    for _ in 0..32 {
+        if step < tolerance {
+            converged = true;
+            break;
+        }
+        let mut improved = false;
+        for candidate in [best + step, best - step] {
+            if !candidate.is_finite() || candidate < 0.0 || candidate > frame_s as f32 {
+                continue;
+            }
+            let cost = evaluate(candidate, &mut evaluations)?;
+            if cost + 1.0e-12 < best_cost {
+                best = candidate;
+                best_cost = cost;
+                improved = true;
+            }
+        }
+        if !improved {
+            step *= 0.5;
+        }
+    }
+    if step < tolerance {
+        converged = true;
+    }
+    Ok(RollingShutterCalibration {
+        readout_s: best,
+        frame_s: frame_s as f32,
+        initial_cost,
+        final_cost: best_cost,
+        evaluations,
+        converged,
+        provenance: Origin::Inferred,
+    })
+}
+
 /// Held-out localize-only evaluation report over whole held-out views.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FactorGraphHoldoutReport {
@@ -6426,6 +6509,68 @@ mod tests {
             &rolling,
             &FactorGraphOptions {
                 rolling_shutter_frame_s: 0.0,
+                ..options
+            }
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn rolling_shutter_calibration_recovers_readout() {
+        let truth = box_scene();
+        let readout_truth = 0.02f64;
+        let frame_s = FACTOR_GRAPH_DEFAULT_FRAME_S as f64;
+        let mut rolling = truth.clone();
+        for point in &mut rolling.points {
+            for obs in &mut point.observations {
+                let view = &truth.views[obs.view];
+                let mut uv = view.project_perspective(point.xyz).unwrap();
+                for _ in 0..4 {
+                    let row_fraction = (uv[1] as f64 / view.height.max(1) as f64).clamp(0.0, 1.0);
+                    let Some((neighbor, alpha)) = fg_rolling_neighbor(
+                        obs.view,
+                        truth.views.len(),
+                        row_fraction,
+                        readout_truth,
+                        frame_s,
+                    ) else {
+                        break;
+                    };
+                    let effective = fg_interpolate_pose(view, &truth.views[neighbor], alpha);
+                    uv = effective.project_perspective(point.xyz).unwrap();
+                }
+                obs.uv = uv;
+            }
+        }
+        let options = FactorGraphOptions {
+            rolling_shutter_readout_s: 0.0,
+            rolling_shutter_frame_s: frame_s as f32,
+            max_iterations: 30,
+            ..Default::default()
+        };
+        let calibration = calibrate_factor_graph_rolling_shutter(&rolling, &options).unwrap();
+        assert!(
+            (calibration.readout_s - readout_truth as f32).abs() < 0.002,
+            "readout {} vs {readout_truth}",
+            calibration.readout_s
+        );
+        assert!(calibration.final_cost < calibration.initial_cost * 0.05);
+        assert!(calibration.evaluations > 1);
+        assert!(calibration.converged);
+        let again = calibrate_factor_graph_rolling_shutter(&rolling, &options).unwrap();
+        assert_eq!(again, calibration);
+        assert!(calibrate_factor_graph_rolling_shutter(
+            &rolling,
+            &FactorGraphOptions {
+                rolling_shutter_frame_s: 0.0,
+                ..options.clone()
+            }
+        )
+        .is_err());
+        assert!(calibrate_factor_graph_rolling_shutter(
+            &rolling,
+            &FactorGraphOptions {
+                rolling_shutter_readout_s: -0.01,
                 ..options
             }
         )
