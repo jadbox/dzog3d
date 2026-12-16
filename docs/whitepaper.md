@@ -2454,6 +2454,13 @@ calibration across real capture bundles rather than only synthetic grids;
 `dzog-gen seed observe-calibrate` aggregates held-out P/R and leak checks
 over multiple series with contiguous train/held-out splits.
 
+**Joint pose-landmark factor graph (2026-12-16).** Capture evidence can be
+refined by a joint Schur-complement graph over view poses and landmark
+positions with shared intrinsics, pinned first-view and monocular scale gauge
+(7 DOF), Levenberg damping and pose observability rank/condition; graphs
+without multi-view landmarks are refused with unchanged evidence rather than
+claiming pose refinement.
+
 **Observed planar-support closure gate (2026-12-16).** Observed contact
 authority extracts deterministic RANSAC plane supports over atom positions
 only, tiles each support's occupied in-plane cells into material-preserving

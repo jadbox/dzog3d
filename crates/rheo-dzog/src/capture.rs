@@ -1262,6 +1262,773 @@ pub fn estimate_focal_from_homographies(
     Ok(Some((1.0 / w.sqrt()) as f32))
 }
 
+/// Named priors for the joint pose-landmark factor graph (P1).
+pub const FACTOR_GRAPH_SIGMA_PX: f32 = 1.0;
+pub const FACTOR_GRAPH_MAX_ITERATIONS: usize = 12;
+pub const FACTOR_GRAPH_LAMBDA_INIT: f64 = 1.0e-3;
+pub const FACTOR_GRAPH_LAMBDA_MAX: f64 = 1.0e8;
+pub const FACTOR_GRAPH_MIN_MULTIVIEW_POINTS: usize = 1;
+pub const FACTOR_GRAPH_EIGEN_REL_TOL: f64 = 1.0e-6;
+/// Residual floor (pixels) treated as convergence at f32 measurement noise.
+pub const FACTOR_GRAPH_RMS_FLOOR_PX: f32 = 1.0e-4;
+
+/// Options for the joint pose-landmark factor graph refinement.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FactorGraphOptions {
+    /// Whitened reprojection sigma in pixels.
+    pub sigma_px: f32,
+    pub max_iterations: usize,
+    pub lambda_init: f64,
+}
+
+impl Default for FactorGraphOptions {
+    fn default() -> Self {
+        Self {
+            sigma_px: FACTOR_GRAPH_SIGMA_PX,
+            max_iterations: FACTOR_GRAPH_MAX_ITERATIONS,
+            lambda_init: FACTOR_GRAPH_LAMBDA_INIT,
+        }
+    }
+}
+
+/// Deterministic, provenance-labelled report from the Schur-complement
+/// pose-landmark factor graph. The first view is pinned as canonical gauge;
+/// landmarks and remaining views are jointly refined with Levenberg damping.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FactorGraphSummary {
+    pub iterations: usize,
+    pub observations: usize,
+    /// Free camera-pose scalars (6 per non-pinned view).
+    pub pose_variables: usize,
+    /// Landmark position scalars (3 per observed point).
+    pub landmark_variables: usize,
+    pub pinned_view: usize,
+    pub gauge_dimensions: usize,
+    pub initial_cost: f64,
+    pub final_cost: f64,
+    pub initial_rms_px: f32,
+    pub final_rms_px: f32,
+    pub pose_rank: usize,
+    pub pose_condition_number: f32,
+    pub converged: bool,
+    pub refused: Option<String>,
+    pub provenance: Origin,
+}
+
+fn fg_dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn fg_cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn fg_rotate(v: [f64; 3], w: [f64; 3]) -> [f64; 3] {
+    let theta = (w[0] * w[0] + w[1] * w[1] + w[2] * w[2]).sqrt();
+    if theta < 1.0e-12 {
+        return v;
+    }
+    let k = [w[0] / theta, w[1] / theta, w[2] / theta];
+    let kv = fg_cross(k, v);
+    let kdv = fg_dot(k, v);
+    let (s, c) = theta.sin_cos();
+    [
+        v[0] * c + kv[0] * s + k[0] * kdv * (1.0 - c),
+        v[1] * c + kv[1] * s + k[1] * kdv * (1.0 - c),
+        v[2] * c + kv[2] * s + k[2] * kdv * (1.0 - c),
+    ]
+}
+
+/// One whitened perspective reprojection factor: residual (2), pose Jacobian
+/// columns [rotation(3), translation(3)], and landmark Jacobian (3).
+fn fg_factor(
+    view: &CaptureView,
+    point: [f64; 3],
+    uv: [f64; 2],
+    sigma: f64,
+) -> Option<([f64; 2], [[f64; 6]; 2], [[f64; 3]; 2])> {
+    let center = [
+        view.center[0] as f64,
+        view.center[1] as f64,
+        view.center[2] as f64,
+    ];
+    let right = [
+        view.right[0] as f64,
+        view.right[1] as f64,
+        view.right[2] as f64,
+    ];
+    let up = [view.up[0] as f64, view.up[1] as f64, view.up[2] as f64];
+    let forward = [
+        view.forward[0] as f64,
+        view.forward[1] as f64,
+        view.forward[2] as f64,
+    ];
+    let delta = [
+        point[0] - center[0],
+        point[1] - center[1],
+        point[2] - center[2],
+    ];
+    let z = fg_dot(delta, forward);
+    if z <= 1.0e-3 || !z.is_finite() {
+        return None;
+    }
+    let a = fg_dot(delta, right);
+    let b = fg_dot(delta, up);
+    let fx = 0.5 * view.height as f64 / (0.5 * view.fov_y as f64).tan();
+    let fy = fx;
+    let px = 0.5 * view.width as f64 + fx * a / z;
+    let py = 0.5 * view.height as f64 - fy * b / z;
+    let r = [
+        (px - uv[0] as f64) / sigma,
+        (py - uv[1] as f64) / sigma,
+    ];
+    let mut dpx = [0.0f64; 3];
+    let mut dpy = [0.0f64; 3];
+    for i in 0..3 {
+        dpx[i] = fx * (right[i] / z - a * forward[i] / (z * z));
+        dpy[i] = -fy * (up[i] / z - b * forward[i] / (z * z));
+    }
+    let rxd = fg_cross(right, delta);
+    let uxd = fg_cross(up, delta);
+    let fxd = fg_cross(forward, delta);
+    let mut jp = [[0.0f64; 6]; 2];
+    let mut jl = [[0.0f64; 3]; 2];
+    for i in 0..3 {
+        jp[0][i] = fx * (rxd[i] / z - a * fxd[i] / (z * z)) / sigma;
+        jp[0][3 + i] = -dpx[i] / sigma;
+        jp[1][i] = -fy * (uxd[i] / z - b * fxd[i] / (z * z)) / sigma;
+        jp[1][3 + i] = -dpy[i] / sigma;
+        jl[0][i] = dpx[i] / sigma;
+        jl[1][i] = dpy[i] / sigma;
+    }
+    Some((r, jp, jl))
+}
+
+struct FgBlocks {
+    pose_blocks: usize,
+    h_pp: Vec<Vec<f64>>,
+    g_p: Vec<f64>,
+    h_ll: Vec<[[f64; 3]; 3]>,
+    g_l: Vec<[f64; 3]>,
+    b: Vec<std::collections::BTreeMap<usize, [[f64; 3]; 6]>>,
+    cost: f64,
+    observations: usize,
+}
+
+fn fg_blocks(evidence: &CaptureEvidence, sigma: f64) -> Result<FgBlocks, String> {
+    let views = evidence.views.len();
+    let points = evidence.points.len();
+    let pose_blocks = views.saturating_sub(1);
+    let n = pose_blocks * 6;
+    let mut blocks = FgBlocks {
+        pose_blocks,
+        h_pp: vec![vec![0.0f64; n]; n],
+        g_p: vec![0.0f64; n],
+        h_ll: vec![[[0.0f64; 3]; 3]; points],
+        g_l: vec![[0.0f64; 3]; points],
+        b: vec![std::collections::BTreeMap::new(); points],
+        cost: 0.0,
+        observations: 0,
+    };
+    for (point_index, point) in evidence.points.iter().enumerate() {
+        let xyz = [
+            point.xyz[0] as f64,
+            point.xyz[1] as f64,
+            point.xyz[2] as f64,
+        ];
+        for obs in &point.observations {
+            let Some(view) = evidence.views.get(obs.view) else {
+                return Err(format!(
+                    "factor graph: point {point_index} references missing view {}",
+                    obs.view
+                ));
+            };
+            let Some((r, jp, jl)) =
+                fg_factor(view, xyz, [obs.uv[0] as f64, obs.uv[1] as f64], sigma)
+            else {
+                return Err(format!(
+                    "factor graph: point {point_index} is not projectable in view {}",
+                    obs.view
+                ));
+            };
+            blocks.cost += r[0] * r[0] + r[1] * r[1];
+            blocks.observations += 1;
+            for a in 0..3 {
+                blocks.g_l[point_index][a] += jl[0][a] * r[0] + jl[1][a] * r[1];
+                for c in 0..3 {
+                    blocks.h_ll[point_index][a][c] += jl[0][a] * jl[0][c] + jl[1][a] * jl[1][c];
+                }
+            }
+            if obs.view == 0 {
+                continue;
+            }
+            let pi = obs.view - 1;
+            let base = pi * 6;
+            for a in 0..6 {
+                blocks.g_p[base + a] += jp[0][a] * r[0] + jp[1][a] * r[1];
+                for c in 0..6 {
+                    blocks.h_pp[base + a][base + c] +=
+                        jp[0][a] * jp[0][c] + jp[1][a] * jp[1][c];
+                }
+            }
+            let block = blocks.b[point_index]
+                .entry(pi)
+                .or_insert([[0.0f64; 3]; 6]);
+            for a in 0..6 {
+                for c in 0..3 {
+                    block[a][c] += jp[0][a] * jl[0][c] + jp[1][a] * jl[1][c];
+                }
+            }
+        }
+    }
+    Ok(blocks)
+}
+
+fn fg_inverse3(mut a: [[f64; 3]; 3], damp: f64) -> Option<[[f64; 3]; 3]> {
+    for i in 0..3 {
+        a[i][i] += damp;
+    }
+    let mut inv = [[0.0f64; 3]; 3];
+    for col in 0..3 {
+        let mut rhs = [0.0f64; 3];
+        rhs[col] = 1.0;
+        let solved = solve_linear(
+            a.iter().map(|row| row.to_vec()).collect(),
+            rhs.to_vec(),
+        )?;
+        for row in 0..3 {
+            inv[row][col] = solved[row];
+        }
+    }
+    Some(inv)
+}
+
+fn fg_eigen3_sym(mut a: [[f64; 3]; 3]) -> ([f64; 3], [[f64; 3]; 3]) {
+    let mut v = [[1.0f64, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    for _ in 0..96 {
+        let mut p = 0usize;
+        let mut q = 1usize;
+        let mut max = a[0][1].abs();
+        for (i, j) in [(0, 2), (1, 2)] {
+            if a[i][j].abs() > max {
+                max = a[i][j].abs();
+                p = i;
+                q = j;
+            }
+        }
+        if max < 1.0e-14 {
+            break;
+        }
+        let theta = 0.5 * (2.0 * a[p][q]).atan2(a[q][q] - a[p][p]);
+        let (s, c) = theta.sin_cos();
+        let mpp = a[p][p];
+        let mqq = a[q][q];
+        let mpq = a[p][q];
+        for k in 0..3 {
+            if k == p || k == q {
+                continue;
+            }
+            let akp = a[k][p];
+            let akq = a[k][q];
+            a[k][p] = c * akp - s * akq;
+            a[p][k] = a[k][p];
+            a[k][q] = s * akp + c * akq;
+            a[q][k] = a[k][q];
+        }
+        a[p][p] = c * c * mpp - 2.0 * s * c * mpq + s * s * mqq;
+        a[q][q] = s * s * mpp + 2.0 * s * c * mpq + c * c * mqq;
+        a[p][q] = 0.0;
+        a[q][p] = 0.0;
+        for k in 0..3 {
+            let vkp = v[k][p];
+            let vkq = v[k][q];
+            v[k][p] = c * vkp - s * vkq;
+            v[k][q] = s * vkp + c * vkq;
+        }
+    }
+    let mut pairs = [
+        (a[0][0], [v[0][0], v[1][0], v[2][0]]),
+        (a[1][1], [v[0][1], v[1][1], v[2][1]]),
+        (a[2][2], [v[0][2], v[1][2], v[2][2]]),
+    ];
+    pairs.sort_by(|x, y| y.0.total_cmp(&x.0));
+    (
+        [pairs[0].0, pairs[1].0, pairs[2].0],
+        [pairs[0].1, pairs[1].1, pairs[2].1],
+    )
+}
+
+fn fg_pseudoinverse3(a: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    let (values, vectors) = fg_eigen3_sym(a);
+    let tolerance = values[0].max(0.0) * FACTOR_GRAPH_EIGEN_REL_TOL;
+    let mut inv = [[0.0f64; 3]; 3];
+    for k in 0..3 {
+        if values[k] <= tolerance || values[k] <= 0.0 {
+            continue;
+        }
+        for i in 0..3 {
+            for j in 0..3 {
+                inv[i][j] += vectors[k][i] * vectors[k][j] / values[k];
+            }
+        }
+    }
+    inv
+}
+
+struct FgStep {
+    delta_p: Vec<f64>,
+    delta_l: Vec<[f64; 3]>,
+}
+
+fn fg_solve_step(blocks: &FgBlocks, lambda: f64) -> Option<FgStep> {
+    let n = blocks.pose_blocks * 6;
+    let points = blocks.h_ll.len();
+    let mut inv_ll = Vec::with_capacity(points);
+    for j in 0..points {
+        inv_ll.push(fg_inverse3(blocks.h_ll[j], lambda)?);
+    }
+    let mut schur = blocks.h_pp.clone();
+    let mut rhs: Vec<f64> = blocks.g_p.iter().map(|v| -v).collect();
+    for j in 0..points {
+        let inv = &inv_ll[j];
+        // 3-vector inv * g_l
+        let mut inv_gl = [0.0f64; 3];
+        for r in 0..3 {
+            for c in 0..3 {
+                inv_gl[r] += inv[r][c] * blocks.g_l[j][c];
+            }
+        }
+        for (&pi, bi) in &blocks.b[j] {
+            let base_i = pi * 6;
+            for a in 0..6 {
+                for r in 0..3 {
+                    rhs[base_i + a] += bi[a][r] * inv_gl[r];
+                }
+            }
+            for (&pk, bk) in &blocks.b[j] {
+                let base_k = pk * 6;
+                // tmp = inv * bk^T (3x6)
+                let mut tmp = [[0.0f64; 6]; 3];
+                for r in 0..3 {
+                    for a in 0..6 {
+                        let mut sum = 0.0;
+                        for t in 0..3 {
+                            sum += inv[r][t] * bk[a][t];
+                        }
+                        tmp[r][a] = sum;
+                    }
+                }
+                for a in 0..6 {
+                    for c in 0..6 {
+                        let mut sum = 0.0;
+                        for r in 0..3 {
+                            sum += bi[a][r] * tmp[r][c];
+                        }
+                        schur[base_i + a][base_k + c] -= sum;
+                    }
+                }
+            }
+        }
+    }
+    for i in 0..n {
+        schur[i][i] += lambda;
+    }
+    let delta_p = if n == 0 {
+        Vec::new()
+    } else {
+        solve_linear(schur, rhs)?
+    };
+    let mut delta_l = vec![[0.0f64; 3]; points];
+    for j in 0..points {
+        let inv = &inv_ll[j];
+        let mut local = [
+            blocks.g_l[j][0],
+            blocks.g_l[j][1],
+            blocks.g_l[j][2],
+        ];
+        for (&pi, bi) in &blocks.b[j] {
+            let base = pi * 6;
+            for r in 0..3 {
+                let mut sum = 0.0;
+                for a in 0..6 {
+                    sum += bi[a][r] * delta_p[base + a];
+                }
+                local[r] += sum;
+            }
+        }
+        for r in 0..3 {
+            let mut sum = 0.0;
+            for c in 0..3 {
+                sum += inv[r][c] * local[c];
+            }
+            delta_l[j][r] = -sum;
+        }
+    }
+    Some(FgStep { delta_p, delta_l })
+}
+
+fn fg_apply_step(
+    evidence: &CaptureEvidence,
+    step: &FgStep,
+    gauge_center: [f64; 3],
+    gauge_radius: f64,
+) -> CaptureEvidence {
+    let mut out = evidence.clone();
+    for (view_index, view) in out.views.iter_mut().enumerate().skip(1) {
+        let base = (view_index - 1) * 6;
+        let w = [
+            step.delta_p[base],
+            step.delta_p[base + 1],
+            step.delta_p[base + 2],
+        ];
+        let t = [
+            step.delta_p[base + 3],
+            step.delta_p[base + 4],
+            step.delta_p[base + 5],
+        ];
+        let center = [
+            view.center[0] as f64 + t[0],
+            view.center[1] as f64 + t[1],
+            view.center[2] as f64 + t[2],
+        ];
+        let rotate = |axis: [f32; 3]| -> [f32; 3] {
+            let r = fg_rotate([axis[0] as f64, axis[1] as f64, axis[2] as f64], w);
+            [r[0] as f32, r[1] as f32, r[2] as f32]
+        };
+        view.center = [center[0] as f32, center[1] as f32, center[2] as f32];
+        view.right = rotate(view.right);
+        view.up = rotate(view.up);
+        view.forward = rotate(view.forward);
+    }
+    for (point, delta) in out.points.iter_mut().zip(&step.delta_l) {
+        point.xyz = [
+            (point.xyz[0] as f64 + delta[0]) as f32,
+            (point.xyz[1] as f64 + delta[1]) as f32,
+            (point.xyz[2] as f64 + delta[2]) as f32,
+        ];
+    }
+    // Canonical monocular scale gauge: rescale landmark positions and
+    // non-pinned camera centers about the pinned view center to keep the
+    // landmark RMS radius fixed. Scaling about the pinned camera center
+    // preserves every perspective projection exactly.
+    if gauge_radius > 1.0e-9 && !out.points.is_empty() {
+        let mut sum_sq = 0.0f64;
+        for point in &out.points {
+            for axis in 0..3 {
+                let d = point.xyz[axis] as f64 - gauge_center[axis];
+                sum_sq += d * d;
+            }
+        }
+        let current =
+            (sum_sq / out.points.len() as f64).sqrt();
+        if current > 1.0e-9 && current.is_finite() {
+            let scale = gauge_radius / current;
+            if (scale - 1.0).abs() > 1.0e-12 {
+                for view in out.views.iter_mut().skip(1) {
+                    for axis in 0..3 {
+                        let d = view.center[axis] as f64 - gauge_center[axis];
+                        view.center[axis] = (gauge_center[axis] + d * scale) as f32;
+                    }
+                }
+                for point in out.points.iter_mut() {
+                    for axis in 0..3 {
+                        let d = point.xyz[axis] as f64 - gauge_center[axis];
+                        point.xyz[axis] = (gauge_center[axis] + d * scale) as f32;
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn fg_pose_observability(blocks: &FgBlocks, evidence: &CaptureEvidence) -> (usize, f32) {
+    let n = blocks.pose_blocks * 6;
+    if n == 0 {
+        return (0, 0.0);
+    }
+    let mut schur = blocks.h_pp.clone();
+    for j in 0..blocks.h_ll.len() {
+        let inv = fg_pseudoinverse3(blocks.h_ll[j]);
+        for (&pi, bi) in &blocks.b[j] {
+            let base_i = pi * 6;
+            for (&pk, bk) in &blocks.b[j] {
+                let base_k = pk * 6;
+                let mut tmp = [[0.0f64; 6]; 3];
+                for r in 0..3 {
+                    for a in 0..6 {
+                        let mut sum = 0.0;
+                        for t in 0..3 {
+                            sum += inv[r][t] * bk[a][t];
+                        }
+                        tmp[r][a] = sum;
+                    }
+                }
+                for a in 0..6 {
+                    for c in 0..6 {
+                        let mut sum = 0.0;
+                        for r in 0..3 {
+                            sum += bi[a][r] * tmp[r][c];
+                        }
+                        schur[base_i + a][base_k + c] -= sum;
+                    }
+                }
+            }
+        }
+    }
+    // Symmetric Jacobi eigen-decomposition of the Schur matrix.
+    let mut v = vec![vec![0.0f64; n]; n];
+    for (i, row) in v.iter_mut().enumerate() {
+        row[i] = 1.0;
+    }
+    for _ in 0..(n * n * 32).max(64) {
+        let mut max_off = 0.0f64;
+        let mut p = 0usize;
+        let mut q = 1usize;
+        for i in 0..n {
+            for j in (i + 1)..n {
+                let value = schur[i][j].abs();
+                if value > max_off {
+                    max_off = value;
+                    p = i;
+                    q = j;
+                }
+            }
+        }
+        if max_off < 1.0e-12 {
+            break;
+        }
+        let theta = 0.5 * (2.0 * schur[p][q]).atan2(schur[q][q] - schur[p][p]);
+        let (s, c) = theta.sin_cos();
+        let mpp = schur[p][p];
+        let mqq = schur[q][q];
+        let mpq = schur[p][q];
+        for k in 0..n {
+            if k == p || k == q {
+                continue;
+            }
+            let akp = schur[k][p];
+            let akq = schur[k][q];
+            schur[k][p] = c * akp - s * akq;
+            schur[p][k] = schur[k][p];
+            schur[k][q] = s * akp + c * akq;
+            schur[q][k] = schur[k][q];
+        }
+        schur[p][p] = c * c * mpp - 2.0 * s * c * mpq + s * s * mqq;
+        schur[q][q] = s * s * mpp + 2.0 * s * c * mpq + c * c * mqq;
+        schur[p][q] = 0.0;
+        schur[q][p] = 0.0;
+        for k in 0..n {
+            let vkp = v[k][p];
+            let vkq = v[k][q];
+            v[k][p] = c * vkp - s * vkq;
+            v[k][q] = s * vkp + c * vkq;
+        }
+    }
+    let mut values: Vec<f64> = (0..n).map(|i| schur[i][i]).collect();
+    values.sort_by(|a, b| b.total_cmp(a));
+    let largest = values[0].max(0.0);
+    if largest <= 0.0 {
+        return (0, 0.0);
+    }
+    let tolerance = largest * FACTOR_GRAPH_EIGEN_REL_TOL;
+    let mut rank = 0usize;
+    let mut smallest_observable = f64::INFINITY;
+    for value in values {
+        if value > tolerance {
+            rank += 1;
+            smallest_observable = smallest_observable.min(value);
+        }
+    }
+    let condition = if rank == 0 {
+        0.0
+    } else {
+        (largest / smallest_observable.max(1.0e-30)).sqrt() as f32
+    };
+    (rank, condition)
+}
+
+/// Joint pose-landmark factor graph refinement with Schur-complement
+/// elimination of per-landmark blocks, Levenberg damping, pinned first-view
+/// gauge, and whitened reprojection factors. Returns refined evidence and a
+/// summary; refuses (with the original evidence unchanged) when no landmark
+/// is observed from at least two views.
+pub fn factor_graph_refine(
+    evidence: &CaptureEvidence,
+    options: &FactorGraphOptions,
+) -> Result<(CaptureEvidence, FactorGraphSummary), String> {
+    if !options.sigma_px.is_finite() || options.sigma_px <= 0.0 {
+        return Err("factor graph: sigma_px must be finite and positive".into());
+    }
+    if options.max_iterations == 0 {
+        return Err("factor graph: max_iterations must be non-zero".into());
+    }
+    if !options.lambda_init.is_finite() || options.lambda_init <= 0.0 {
+        return Err("factor graph: lambda_init must be finite and positive".into());
+    }
+    for (idx, view) in evidence.views.iter().enumerate() {
+        view.validate()
+            .map_err(|error| format!("factor graph: view {idx}: {error}"))?;
+    }
+    if evidence.views.is_empty() || evidence.points.is_empty() {
+        return Err("factor graph: need views and points".into());
+    }
+    for (idx, point) in evidence.points.iter().enumerate() {
+        if !point.xyz.iter().all(|v| v.is_finite()) {
+            return Err(format!("factor graph: point {idx} is not finite"));
+        }
+        for obs in &point.observations {
+            if obs.view >= evidence.views.len() {
+                return Err(format!(
+                    "factor graph: point {idx} references missing view {}",
+                    obs.view
+                ));
+            }
+            if !obs.uv.iter().all(|v| v.is_finite()) {
+                return Err(format!("factor graph: point {idx} uv is not finite"));
+            }
+        }
+    }
+    let sigma = options.sigma_px as f64;
+    let initial_blocks = fg_blocks(evidence, sigma)?;
+    let observations = initial_blocks.observations;
+    if observations == 0 {
+        return Err("factor graph: no observations".into());
+    }
+    let rms_px = |cost: f64| -> f32 {
+        ((cost.max(0.0) / (2.0 * observations.max(1) as f64)).sqrt() * sigma) as f32
+    };
+    let pose_vars = evidence.views.len().saturating_sub(1) * 6;
+    let landmark_vars = evidence.points.len() * 3;
+    let multiview_points = evidence
+        .points
+        .iter()
+        .filter(|point| {
+            let mut views: Vec<usize> =
+                point.observations.iter().map(|obs| obs.view).collect();
+            views.sort_unstable();
+            views.dedup();
+            views.len() >= 2
+        })
+        .count();
+    if evidence.views.len() < 2 || multiview_points < FACTOR_GRAPH_MIN_MULTIVIEW_POINTS {
+        let summary = FactorGraphSummary {
+            iterations: 0,
+            observations,
+            pose_variables: pose_vars,
+            landmark_variables: landmark_vars,
+            pinned_view: 0,
+            gauge_dimensions: 7,
+            initial_cost: initial_blocks.cost,
+            final_cost: initial_blocks.cost,
+            initial_rms_px: rms_px(initial_blocks.cost),
+            final_rms_px: rms_px(initial_blocks.cost),
+            pose_rank: 0,
+            pose_condition_number: 0.0,
+            converged: false,
+            refused: Some(
+                "no landmark observed from >=2 views; pose graph is gauge-unobservable".into(),
+            ),
+            provenance: Origin::Inferred,
+        };
+        return Ok((evidence.clone(), summary));
+    }
+    let initial_cost = initial_blocks.cost;
+    let gauge_center = [
+        evidence.views[0].center[0] as f64,
+        evidence.views[0].center[1] as f64,
+        evidence.views[0].center[2] as f64,
+    ];
+    let gauge_radius = {
+        let mut sum_sq = 0.0f64;
+        for point in &evidence.points {
+            for axis in 0..3 {
+                let d = point.xyz[axis] as f64 - gauge_center[axis];
+                sum_sq += d * d;
+            }
+        }
+        (sum_sq / evidence.points.len().max(1) as f64).sqrt().max(1.0e-9)
+    };
+    let mut current = evidence.clone();
+    let mut current_cost = initial_cost;
+    let mut lambda = options.lambda_init.max(1.0e-12);
+    let mut iterations = 0usize;
+    let mut converged = false;
+    for _ in 0..options.max_iterations {
+        let blocks = fg_blocks(&current, sigma)?;
+        let Some(step) = fg_solve_step(&blocks, lambda) else {
+            lambda *= 10.0;
+            if lambda > FACTOR_GRAPH_LAMBDA_MAX {
+                break;
+            }
+            continue;
+        };
+        let candidate = fg_apply_step(&current, &step, gauge_center, gauge_radius);
+        let Ok(candidate_blocks) = fg_blocks(&candidate, sigma) else {
+            lambda *= 10.0;
+            if lambda > FACTOR_GRAPH_LAMBDA_MAX {
+                break;
+            }
+            continue;
+        };
+        if candidate_blocks.cost < current_cost {
+            let rel_drop =
+                (current_cost - candidate_blocks.cost) / current_cost.max(1.0e-12);
+            let step_norm = step
+                .delta_p
+                .iter()
+                .fold(0.0f64, |acc, v| acc.max(v.abs()))
+                .max(
+                    step.delta_l
+                        .iter()
+                        .flat_map(|v| v.iter())
+                        .fold(0.0f64, |acc, v| acc.max(v.abs())),
+                );
+            current = candidate;
+            current_cost = candidate_blocks.cost;
+            iterations += 1;
+            lambda = (lambda * 0.3).max(1.0e-9);
+            if rel_drop < 1.0e-10 || step_norm < 1.0e-8 {
+                converged = true;
+                break;
+            }
+        } else {
+            lambda *= 10.0;
+            if lambda > FACTOR_GRAPH_LAMBDA_MAX {
+                break;
+            }
+        }
+    }
+    let final_blocks = fg_blocks(&current, sigma)?;
+    let final_rms_px = rms_px(current_cost);
+    if final_rms_px <= FACTOR_GRAPH_RMS_FLOOR_PX {
+        converged = true;
+    }
+    let (pose_rank, pose_condition_number) = fg_pose_observability(&final_blocks, &current);
+    let summary = FactorGraphSummary {
+        iterations,
+        observations,
+        pose_variables: pose_vars,
+        landmark_variables: landmark_vars,
+        pinned_view: 0,
+        gauge_dimensions: 7,
+        initial_cost,
+        final_cost: current_cost,
+        initial_rms_px: rms_px(initial_cost),
+        final_rms_px: rms_px(current_cost),
+        pose_rank,
+        pose_condition_number,
+        converged,
+        refused: None,
+        provenance: Origin::Inferred,
+    };
+    Ok((current, summary))
+}
+
 /// Named prior: held-out point stride (every 4th point is held out).
 pub const HYPOTHESIS_HOLDOUT_STRIDE: usize = 4;
 /// Named prior: minimum RMS gap (pixels) below which two hypotheses are
@@ -2445,6 +3212,135 @@ mod tests {
         // planar capture: either no estimate or far from finite pinhole.
         let ortho = estimate_focal_from_homographies(&orthographic_grid()).unwrap();
         assert!(ortho.is_none() || ortho.unwrap().is_finite());
+    }
+
+    #[test]
+    fn factor_graph_refines_perturbed_poses_and_landmarks() {
+        let truth = box_scene();
+        let mut dirty = truth.clone();
+        let rotate_axis = |v: [f32; 3], y: f32, x: f32| -> [f32; 3] {
+            let (sx, cx) = x.sin_cos();
+            let (sy, cy) = y.sin_cos();
+            let x1 = v[0] * cy + v[2] * sy;
+            let z1 = -v[0] * sy + v[2] * cy;
+            let y2 = v[1] * cx - z1 * sx;
+            let z2 = v[1] * sx + z1 * cx;
+            [x1, y2, z2]
+        };
+        for view in dirty.views.iter_mut().skip(1) {
+            view.center[0] += 0.08;
+            view.center[1] -= 0.05;
+            view.center[2] += 0.06;
+            view.right = rotate_axis(view.right, 0.03, -0.02);
+            view.up = rotate_axis(view.up, 0.03, -0.02);
+            view.forward = rotate_axis(view.forward, 0.03, -0.02);
+        }
+        for (index, point) in dirty.points.iter_mut().enumerate() {
+            let sign = if index % 2 == 0 { 1.0 } else { -1.0 };
+            point.xyz[0] += 0.04 * sign;
+            point.xyz[1] += 0.03;
+            point.xyz[2] -= 0.05;
+        }
+        let options = FactorGraphOptions::default();
+        let (refined, summary) = factor_graph_refine(&dirty, &options).unwrap();
+        assert!(summary.refused.is_none());
+        assert_eq!(summary.observations, 36);
+        assert_eq!(summary.pose_variables, 12);
+        assert_eq!(summary.landmark_variables, 36);
+        assert_eq!(
+            summary.pose_rank, 11,
+            "first-view pose + monocular scale gauge leaves 11 observable pose DOF"
+        );
+        assert_eq!(summary.gauge_dimensions, 7);
+        assert!(summary.pose_condition_number.is_finite());
+        assert!(
+            summary.initial_rms_px > 1.0,
+            "perturbation should show initial residual {}",
+            summary.initial_rms_px
+        );
+        assert!(
+            summary.final_rms_px < 0.05,
+            "factor graph must converge to low residual, got {}",
+            summary.final_rms_px
+        );
+        assert!(summary.final_cost < summary.initial_cost * 1.0e-3);
+        assert!(summary.converged || summary.final_rms_px < 0.05);
+        // The monocular graph canonicalizes scale by preserving the input
+        // landmark RMS radius about the pinned view center; compare truth on
+        // the same canonical scale.
+        let c0 = truth.views[0].center;
+        let radius = |points: &[CapturePoint]| -> f32 {
+            let sum: f32 = points
+                .iter()
+                .map(|p| {
+                    (p.xyz[0] - c0[0]).powi(2)
+                        + (p.xyz[1] - c0[1]).powi(2)
+                        + (p.xyz[2] - c0[2]).powi(2)
+                })
+                .sum();
+            (sum / points.len().max(1) as f32).sqrt()
+        };
+        let truth_radius = radius(&truth.points);
+        let fit_radius = radius(&refined.points);
+        let scale = fit_radius / truth_radius;
+        for (fit, truth_point) in refined.points.iter().zip(&truth.points) {
+            let expected = [
+                c0[0] + (truth_point.xyz[0] - c0[0]) * scale,
+                c0[1] + (truth_point.xyz[1] - c0[1]) * scale,
+                c0[2] + (truth_point.xyz[2] - c0[2]) * scale,
+            ];
+            let error = ((fit.xyz[0] - expected[0]).powi(2)
+                + (fit.xyz[1] - expected[1]).powi(2)
+                + (fit.xyz[2] - expected[2]).powi(2))
+            .sqrt();
+            assert!(
+                error < 0.01,
+                "landmark error {error} fit {:?} truth {:?} summary {:?}",
+                fit.xyz,
+                expected,
+                summary
+            );
+        }
+        for (fit, truth_view) in refined.views.iter().zip(&truth.views).skip(1) {
+            let expected = [
+                c0[0] + (truth_view.center[0] - c0[0]) * scale,
+                c0[1] + (truth_view.center[1] - c0[1]) * scale,
+                c0[2] + (truth_view.center[2] - c0[2]) * scale,
+            ];
+            let error = ((fit.center[0] - expected[0]).powi(2)
+                + (fit.center[1] - expected[1]).powi(2)
+                + (fit.center[2] - expected[2]).powi(2))
+            .sqrt();
+            assert!(error < 0.01, "view center error {error}");
+            let facing = fit.forward[0] * truth_view.forward[0]
+                + fit.forward[1] * truth_view.forward[1]
+                + fit.forward[2] * truth_view.forward[2];
+            assert!(facing > 0.999, "view basis error facing {facing}");
+        }
+        let (_, again) = factor_graph_refine(&dirty, &options).unwrap();
+        assert_eq!(again, summary, "factor graph must be deterministic");
+        assert!(factor_graph_refine(
+            &dirty,
+            &FactorGraphOptions {
+                sigma_px: 0.0,
+                ..options
+            }
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn factor_graph_refuses_gauge_unobservable_single_view_landmarks() {
+        let mut evidence = box_scene();
+        for point in &mut evidence.points {
+            point.observations.truncate(1);
+        }
+        let (out, summary) = factor_graph_refine(&evidence, &FactorGraphOptions::default()).unwrap();
+        assert_eq!(out, evidence);
+        let refusal = summary.refused.expect("single-view landmarks must be refused");
+        assert!(refusal.contains(">=2 views"));
+        assert_eq!(summary.pose_rank, 0);
+        assert_eq!(summary.iterations, 0);
     }
 
     #[test]

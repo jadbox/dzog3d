@@ -1287,6 +1287,14 @@ explicit.
   Wolf+Q2 calibration: 52 frames, 26/26 split, P/R 1.0/1.0, zero leaks,
   thresholds conf 0.05/alpha 0.0. Fresh 1238/1239 clips Rheo clean.
 
+### P1 joint pose-landmark Schur factor graph (2026-12-16)
+
+- Schur-complement pose-landmark graph with pinned first view + monocular
+  scale gauge (7), LM damping, observability rank/condition and explicit
+  refusal. Synthetic box test converges 7.91 -> 5.4e-6 px, pose rank 11.
+  Wolf/Q2/Raptor evidence each has single-view landmarks only -> refused
+  (pose rank 0). CLI factor-graph added.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

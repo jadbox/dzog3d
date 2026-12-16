@@ -50,10 +50,10 @@ impl Default for CaptureAssessOptions {
 }
 
 /// Assess a bundle's appearance + dense evidence.
-pub fn assess_bundle(
+pub fn evidence_bundle(
     bundle: &[u8],
     options: &CaptureAssessOptions,
-) -> Result<CaptureModel, String> {
+) -> Result<CaptureEvidence, String> {
     let appearance = rheo_bundle::read_section(bundle, "evidence/appearance")
         .map_err(|error| format!("capture: no evidence/appearance section: {error}"))?;
     let dense = rheo_bundle::read_section(bundle, "evidence/dense")
@@ -66,7 +66,15 @@ pub fn assess_bundle(
     if options.calibrate {
         calibrate_and_apply(&views, &mut depths);
     }
-    assess_views(&views, &depths, options)
+    capture_evidence(&views, &depths, options)
+}
+
+pub fn assess_bundle(
+    bundle: &[u8],
+    options: &CaptureAssessOptions,
+) -> Result<CaptureModel, String> {
+    let evidence = evidence_bundle(bundle, options)?;
+    assess_capture(&evidence)
 }
 
 pub(crate) fn capture_view(view: &ObservedView) -> CaptureView {
@@ -88,6 +96,16 @@ pub fn assess_views(
     depths: &BTreeMap<String, DepthView>,
     options: &CaptureAssessOptions,
 ) -> Result<CaptureModel, String> {
+    let evidence = capture_evidence(views, depths, options)?;
+    assess_capture(&evidence)
+}
+
+/// Build the capture evidence without fitting the algebraic model.
+pub fn capture_evidence(
+    views: &[ObservedView],
+    depths: &BTreeMap<String, DepthView>,
+    options: &CaptureAssessOptions,
+) -> Result<CaptureEvidence, String> {
     if options.max_points == 0 {
         return Err("capture: max_points must be non-zero".into());
     }
@@ -143,7 +161,7 @@ pub fn assess_views(
             }
         }
     }
-    assess_capture(&CaptureEvidence {
+    Ok(CaptureEvidence {
         views: capture_views,
         points,
     })

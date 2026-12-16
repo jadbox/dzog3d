@@ -15,13 +15,14 @@ pub fn run(args: &[String]) -> Result<(), String> {
         [verb, bundle, seed, rest @ ..] if verb == "audit" => audit(bundle, seed, rest),
         [verb, seed, out] if verb == "shuffle" => shuffle(seed, out),
         [verb, bundle, rest @ ..] if verb == "assess" => assess(bundle, rest),
+        [verb, bundle, rest @ ..] if verb == "factor-graph" => factor_graph(bundle, rest),
         [verb, bundle, rest @ ..] if verb == "observe" => observe(bundle, rest),
         [verb, rest @ ..] if verb == "observe-calibrate" => observe_calibrate(rest),
         [verb, rest @ ..] if verb == "moments" => moments(rest),
         [verb, rest @ ..] if verb == "capture-controls" => capture_controls(rest),
         [verb, seed, rest @ ..] if verb == "agreement" => agreement(seed, rest),
         _ => Err(
-            "usage: dzog-gen seed <enfold <bundle> <out.seed> [options] | calibrate <bundle> [--scales] | inspect <seed> [--json] | audit <bundle> <seed> [options] | shuffle <seed> <out.seed> | assess <bundle> [--json] [--max-points N] [--no-calibrate] | observe <bundle> [--json] [--fps F] [--max-points N] [--no-calibrate] | observe-calibrate <bundle>... [--split F] [--json] [--fps F] [--max-points N] [--no-calibrate] | moments [--json] [--seed <path>] | agreement <seed> [--json] | capture-controls [--json]>"
+            "usage: dzog-gen seed <enfold <bundle> <out.seed> [options] | calibrate <bundle> [--scales] | inspect <seed> [--json] | audit <bundle> <seed> [options] | shuffle <seed> <out.seed> | assess <bundle> [--json] [--max-points N] [--no-calibrate] | factor-graph <bundle> [--json] [--sigma PX] [--max-iterations N] [--max-points N] [--no-calibrate] | observe <bundle> [--json] [--fps F] [--max-points N] [--no-calibrate] | observe-calibrate <bundle>... [--split F] [--json] [--fps F] [--max-points N] [--no-calibrate] | moments [--json] [--seed <path>] | agreement <seed> [--json] | capture-controls [--json]>"
                 .into(),
         ),
     }
@@ -406,6 +407,76 @@ fn moments(rest: &[String]) -> Result<(), String> {
             lighting.ambient[0], lighting.ambient[1], lighting.ambient[2],
             lighting.light_gain, lighting.bounce_gain, lighting.sky_gain
         );
+    }
+    Ok(())
+}
+
+fn factor_graph(bundle: &str, rest: &[String]) -> Result<(), String> {
+    let mut capture = crate::capture::CaptureAssessOptions::default();
+    let mut options = rheo_dzog::capture::FactorGraphOptions::default();
+    let mut json = false;
+    let mut index = 0usize;
+    while index < rest.len() {
+        match rest[index].as_str() {
+            "--json" => {
+                json = true;
+                index += 1;
+            }
+            "--no-calibrate" => {
+                capture.calibrate = false;
+                index += 1;
+            }
+            "--max-points" => {
+                let value = rest.get(index + 1).ok_or("--max-points needs a value")?;
+                capture.max_points = parse(value, "--max-points")?;
+                index += 2;
+            }
+            "--sigma" => {
+                let value = rest.get(index + 1).ok_or("--sigma needs a value")?;
+                options.sigma_px = parse(value, "--sigma")?;
+                index += 2;
+            }
+            "--max-iterations" => {
+                let value = rest.get(index + 1).ok_or("--max-iterations needs a value")?;
+                options.max_iterations = parse(value, "--max-iterations")?;
+                index += 2;
+            }
+            other => return Err(format!("unknown factor-graph option {other}")),
+        }
+    }
+    let bytes = std::fs::read(bundle).map_err(|error| error.to_string())?;
+    let evidence = crate::capture::evidence_bundle(&bytes, &capture)?;
+    let (_refined, summary) =
+        rheo_dzog::capture::factor_graph_refine(&evidence, &options)?;
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&summary).map_err(|error| error.to_string())?
+        );
+    } else {
+        println!(
+            "factor graph: {} iterations, {} observations, {} pose vars, {} landmark vars, gauge {} (pinned view {})",
+            summary.iterations,
+            summary.observations,
+            summary.pose_variables,
+            summary.landmark_variables,
+            summary.gauge_dimensions,
+            summary.pinned_view
+        );
+        println!(
+            "cost {:.3e} -> {:.3e}; rms {:.3} -> {:.3} px; pose rank {}/{}; condition {:.3}; converged {}",
+            summary.initial_cost,
+            summary.final_cost,
+            summary.initial_rms_px,
+            summary.final_rms_px,
+            summary.pose_rank,
+            summary.pose_variables,
+            summary.pose_condition_number,
+            summary.converged
+        );
+        if let Some(refusal) = &summary.refused {
+            println!("refusal: {refusal}");
+        }
     }
     Ok(())
 }

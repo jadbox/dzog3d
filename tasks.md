@@ -257,8 +257,35 @@ measured gate, not prose.
   Tests: `rheo-dzog` **420**, `dzog-seed` 46, `dzog-play` 111,
   `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33, holon 9/9,
   single-world 9/9, moment agreement PASS, capture corpus PASS, D1 gate PASS.
-  Remaining P1: true minimal 5-pt solver, non-planar intrinsics, covariance-
-  weighted refinement and full factor graph.
+  **P1 joint pose-landmark Schur factor graph slice (2026-12-16):** added
+  `FactorGraphOptions`/`FactorGraphSummary` and `factor_graph_refine` in
+  `crates/rheo-dzog/src/capture.rs`: whitened perspective reprojection factors
+  over every observed view/landmark; shared intrinsics; pinned first view and
+  canonical monocular scale gauge (`gauge_dimensions=7`); per-landmark 3x3
+  Hessian blocks eliminated with a dense Schur complement and block recovery;
+  Levenberg damping/acceptance; deterministic convergence floor; pose
+  observability rank/condition from Schur eigen-decomposition; explicit
+  refusal with unchanged evidence when no landmark is observed from >=2 views.
+  Synthetic 3-view/12-landmark perturbed box test recovers landmarks/poses to
+  <0.01 m at 5.4e-6 px rms (from 7.91 px), reports pose rank 11/12 with
+  scale gauge excluded, and is deterministic; refusal test passes for
+  single-view landmarks. CLI `dzog-gen seed factor-graph <bundle> [--sigma PX]
+  [--max-iterations N] [--json]` added via `capture::evidence_bundle`.
+  Real capture evidence: Wolf 757 observations/single-view landmarks ->
+  refused (pose rank 0/90); Q2 909 obs -> refused (pose rank 0/210); Raptor 2D
+  975 obs -> refused (0/0). This is honest: current real evidence carries one
+  observation per depth-lifted landmark, so no multi-view pose factor graph is
+  observable yet. Fresh `out/1240_wolf3d_p1_factor_graph.mp4` and
+  `out/1241_q2_p1_factor_graph.mp4` byte-identical to 1238/1239; Rheo Wolf
+  clean, Q2 clip flagged an unnatural floor shadow (still call on the same
+  frame reported evenly lit/no floor shadow — advisory inconsistency), both
+  record lamp visibility/architecture coherence. Tests: `rheo-dzog` **423**,
+  `dzog-seed` 47, `dzog-play` 111, `rheo-dzog-render` 231, `rheo-bundle` 10,
+  lawful 33/33, holon 9/9, single-world 9/9, moment agreement PASS, capture
+  corpus PASS, D1 gate PASS. Remaining P1: true minimal 5-pt solver,
+  non-planar intrinsics, multi-view landmark correspondence so real bundles
+  can feed the factor graph, held-out localize-only evaluation, incremental
+  smoothing, loop factors and rolling-shutter/radial-distortion opt-in.
   **Q2/Wolf3D default-path validation + seed lighting priority (2026-12-16):**
   production now applies seed-derived `LightingClosure` even when a bundle
   `.fit.json` exists; stale fit lighting values are opt-in only via
@@ -1995,6 +2022,17 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   holes/occlusion/camera artifacts); Q2 consistent lighting, coherent
   architecture, side/ceiling lamps visible, no significant artifacts/glitches
   (low-resolution textures noted as stylized).
+
+### Fresh Rheo after P1 factor graph slice (2026-12-16)
+
+- Recorded `out/1240_wolf3d_p1_factor_graph.mp4` and
+  `out/1241_q2_p1_factor_graph.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames); byte-identical to 1238/1239.
+- Rheo clip: Wolf clean (no glitches/flicker/corruption/popping/tearing/
+  holes/occlusion/camera artifacts); Q2 clip reported an unnatural floor
+  shadow, while a still at 1 s of the same frame reported floor evenly lit /
+  no floor shadow and coherent architecture with visible lamps — recorded as
+  advisory inconsistency.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 
