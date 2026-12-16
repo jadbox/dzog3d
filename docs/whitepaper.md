@@ -2454,6 +2454,12 @@ calibration across real capture bundles rather than only synthetic grids;
 `dzog-gen seed observe-calibrate` aggregates held-out P/R and leak checks
 over multiple series with contiguous train/held-out splits.
 
+**Held-out audit nearest-atom ownership (2026-12-16).** Seed holdout audit
+assigns each held-out sample to the nearest atom by reach-normalized distance
+across scales rather than smallest scale priority; real contact-sign agreement
+rises to ~0.92 (threshold 0.95), envelope coverage remains ~0.86-0.88, and 2D
+holdout still has no agreeing observed views.
+
 **Held-out localize-only evaluation (2026-12-16).** The factor graph can
 split whole views, refine only training views/landmarks, then localize each
 held-out camera via 6-DOF PnP against fixed landmarks with explicit leak and

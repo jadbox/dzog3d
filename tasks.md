@@ -2489,6 +2489,15 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 - Default clips Rheo: Wolf clean; Q2 no major artifacts/clipping, consistent
   lighting, coherent architecture, low-res floor texture noted.
 
+### Fresh Rheo after held-out audit nearest-atom slice (2026-12-16)
+
+- Recorded `out/1266_wolf3d_audit_nearest.mp4` and
+  `out/1267_q2_audit_nearest.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames); byte-identical to 1264/1265.
+- Rheo clip: Wolf clean (no defects); Q2 no geometry defects, lamps visible,
+  coherent architecture; flat lighting/low-res muddy textures and slight end
+  bloom noted.
+
 ## 5. Workstream D — Integration, validation, communication (P5)
 
 - [ ] **D1 — Rebuild Q2, Wolf3D, and a 2D holdout** on the new seed/closure
@@ -2536,8 +2545,27 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   envelope coverage 0.8774 (<0.99), contact sign 0.7631 (<0.95), plane rms
   0.1218 m; Q2 envelope 0.8601, sign 0.8077, plane rms 0.0806 m; 2D Raptor
   audit 0.0/0.0/0.0 (no agreeing observed views after single-view rebuild).
-  These are now explicit D1 baseline gaps rather than hidden; improving
-  held-out geometric coverage/agreement remains open.
+  **Held-out audit nearest-atom slice (2026-12-16):** fixed audit candidate
+  ownership in `audit_sections`: nearest atom is now chosen by minimum
+  reach-normalized distance `distance/(cell*2^scale*1.1)` across all scales
+  instead of preferring the smallest scale even when a farther atom won.
+  Measured effects (coverage unchanged, contact-sign improved, plane RMS
+  changed because nearest ownership now picks closer coarser atoms):
+  - Wolf: envelope 0.8774 (unchanged), contact-sign **0.7631 -> 0.9218**,
+    plane RMS 0.1218 -> 0.2234 m.
+  - Q2: envelope 0.8601 (unchanged), contact-sign **0.8077 -> 0.9289**,
+    plane RMS 0.0806 -> 0.1524 m.
+  - 2D Raptor unchanged 0/0/0.
+  D1 gate remains **14/14 PASS** (measurement/tooling); strict thresholds
+  remain unmet: both contact signs still below 0.95 (Wolf 0.9218, Q2 0.9289),
+  envelope coverage below 0.99, 2D audit empty. Fresh
+  `out/1266_wolf3d_audit_nearest.mp4` and
+  `out/1267_q2_audit_nearest.mp4` byte-identical to 1264/1265; Rheo clips
+  clean/no geometry defects. Tests: `rheo-dzog` 431, `dzog-seed` **48**,
+  `dzog-play` 111, `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33,
+  holon 9/9, single-world 9/9, moment agreement PASS, capture corpus PASS,
+  D1 gate PASS. Remaining D1: contact-sign gap 0.028/0.021 to 0.95,
+  envelope coverage gap, 2D audit support, full-source corpus comparison.
   **Q2 inferred ceiling luminaire slice (2026-12-16):** underdetermined
   no-room/no-feature closures now also place inferred ceiling luminaire panels
   per bay (`INFERRED_CEILING_LUMINAIRE_EMISSION=0.8`,

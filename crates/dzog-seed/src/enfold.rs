@@ -2031,10 +2031,7 @@ pub fn audit_sections(
                                     + (candidate.position[2] - point[2]).powi(2))
                                 .sqrt();
                                 let ratio = distance / (reach * 1.1);
-                                if ratio <= 1.0
-                                    && (candidate.scale < best_scale
-                                        || (candidate.scale == best_scale && ratio < best))
-                                {
+                                if ratio <= 1.0 && ratio < best {
                                     best = ratio;
                                     best_scale = candidate.scale;
                                     atom = Some(candidate);

@@ -1388,6 +1388,13 @@ explicit.
   Opt-in preview still has floating cyan fragments/lines per Rheo; not
   promoted; production stays inferred. Default clips clean.
 
+### D1 held-out audit nearest-atom ownership fix (2026-12-16)
+
+- Audit now picks nearest atom by reach-normalized distance across all scales
+  rather than preferring smallest scale. Contact-sign agreement improved Wolf
+  0.7631->0.9218, Q2 0.8077->0.9289 (still <0.95); coverage unchanged
+  (0.8774/0.8601); plane RMS 0.223/0.152 m; 2D 0/0/0.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`
