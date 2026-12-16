@@ -4116,6 +4116,13 @@ fn oriented_quad(mut corners: [[f32; 3]; 4], normal: [f32; 3]) -> [[f32; 3]; 4] 
 pub fn observed_feature_projection_plan(
     seed: &ImplicateSeed,
 ) -> Result<Vec<ArchQuad>, String> {
+    observed_feature_projection_plan_in_frame(seed, None)
+}
+
+fn observed_feature_projection_plan_in_frame(
+    seed: &ImplicateSeed,
+    frame: Option<&SeedFrame>,
+) -> Result<Vec<ArchQuad>, String> {
     let bounds = seed.bounds;
     let size = bounds.size();
     let width = size[0].max(1.0e-3);
@@ -4134,40 +4141,100 @@ pub fn observed_feature_projection_plan(
         provenance.validate()?;
         let anchor_x = feature.anchor[0].clamp(-0.5, 0.5);
         let anchor_v = feature.anchor[1].clamp(0.0, 1.0);
-        let (center, normal, tangent_u, tangent_v, hu, hv, role) = match feature.support {
-            0 => {
-                let center = [
-                    mid_x + anchor_x * width,
-                    bounds.min[1] + 0.02,
-                    mid_z + (anchor_v - 0.5) * depth,
-                ];
-                let hu = (feature.half_extent[0].clamp(0.005, 0.45) * width).max(0.01);
-                let hv = (feature.half_extent[1].clamp(0.005, 0.45) * depth).max(0.01);
-                (center, [0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], hu, hv, 6)
+        let (center, normal, tangent_u, tangent_v, hu, hv, role) = if let Some(frame) = frame {
+            let axis_u = frame.axis_u;
+            let axis_v = frame.axis_v;
+            let wp = |u: f32, v: f32, y: f32| -> [f32; 3] {
+                [
+                    axis_u[0] * u + axis_v[0] * v,
+                    y,
+                    axis_u[2] * u + axis_v[2] * v,
+                ]
+            };
+            let width = (2.0 * frame.half_w).max(0.5);
+            let height = (frame.ceil_y - frame.floor_y).max(0.5);
+            match feature.support {
+                0 => {
+                    let u = frame.u_center + anchor_x * width * 0.8;
+                    let v = frame.v_anchor + (anchor_v - 0.5) * frame.pitch;
+                    (
+                        wp(u, v, frame.floor_y + 0.02),
+                        [0.0, 1.0, 0.0],
+                        axis_u,
+                        axis_v,
+                        (feature.half_extent[0].clamp(0.02, 0.45) * width).max(0.02),
+                        (feature.half_extent[1].clamp(0.02, 0.45) * frame.pitch).max(0.02),
+                        6,
+                    )
+                }
+                1 => {
+                    let positive = feature.anchor[0] >= 0.0;
+                    let u = frame.u_center
+                        + (if positive { 1.0 } else { -1.0 })
+                            * (frame.half_w - 0.025).max(0.05);
+                    let v = frame.v_anchor + anchor_x * frame.pitch;
+                    let y = frame.floor_y
+                        + anchor_v.clamp(0.05, 0.95) * height;
+                    let normal = if positive {
+                        [-axis_u[0], 0.0, -axis_u[2]]
+                    } else {
+                        axis_u
+                    };
+                    let hu = (feature.half_extent[0].clamp(0.02, 0.45) * frame.pitch).max(0.02);
+                    let hv = (feature.half_extent[1].clamp(0.02, 0.35) * height).max(0.02);
+                    (wp(u, v, y), normal, axis_v, [0.0, 1.0, 0.0], hu, hv, 6)
+                }
+                _ => {
+                    let u = frame.u_center + anchor_x * width * 0.8;
+                    let v = frame.v_anchor + (anchor_v - 0.5) * frame.pitch;
+                    let role = if feature.emission > 0.1 { 8 } else { 6 };
+                    (
+                        wp(u, v, frame.ceil_y - 0.035),
+                        [0.0, -1.0, 0.0],
+                        axis_u,
+                        axis_v,
+                        (feature.half_extent[0].clamp(0.02, 0.45) * width).max(0.02),
+                        (feature.half_extent[1].clamp(0.02, 0.45) * frame.pitch).max(0.02),
+                        role,
+                    )
+                }
             }
-            1 => {
-                let positive = feature.anchor[0] >= 0.0;
-                let z = if positive { bounds.max[2] - 0.02 } else { bounds.min[2] + 0.02 };
-                let center = [
-                    mid_x + anchor_x * width,
-                    bounds.min[1] + (anchor_v * height).clamp(0.05 * height, 0.95 * height),
-                    z,
-                ];
-                let normal = if positive { [0.0, 0.0, -1.0] } else { [0.0, 0.0, 1.0] };
-                let hu = (feature.half_extent[0].clamp(0.005, 0.45) * width).max(0.01);
-                let hv = (feature.half_extent[1].clamp(0.005, 0.35) * height).max(0.01);
-                (center, normal, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], hu, hv, 6)
-            }
-            _ => {
-                let center = [
-                    mid_x + anchor_x * width,
-                    bounds.max[1] - 0.02,
-                    mid_z + (anchor_v - 0.5) * depth,
-                ];
-                let hu = (feature.half_extent[0].clamp(0.005, 0.45) * width).max(0.01);
-                let hv = (feature.half_extent[1].clamp(0.005, 0.45) * depth).max(0.01);
-                let role = if feature.emission > 0.1 { 8 } else { 6 };
-                (center, [0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], hu, hv, role)
+        } else {
+            match feature.support {
+                0 => {
+                    let center = [
+                        mid_x + anchor_x * width,
+                        bounds.min[1] + 0.02,
+                        mid_z + (anchor_v - 0.5) * depth,
+                    ];
+                    let hu = (feature.half_extent[0].clamp(0.005, 0.45) * width).max(0.01);
+                    let hv = (feature.half_extent[1].clamp(0.005, 0.45) * depth).max(0.01);
+                    (center, [0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], hu, hv, 6)
+                }
+                1 => {
+                    let positive = feature.anchor[0] >= 0.0;
+                    let z = if positive { bounds.max[2] - 0.02 } else { bounds.min[2] + 0.02 };
+                    let center = [
+                        mid_x + anchor_x * width,
+                        bounds.min[1] + (anchor_v * height).clamp(0.05 * height, 0.95 * height),
+                        z,
+                    ];
+                    let normal = if positive { [0.0, 0.0, -1.0] } else { [0.0, 0.0, 1.0] };
+                    let hu = (feature.half_extent[0].clamp(0.005, 0.45) * width).max(0.01);
+                    let hv = (feature.half_extent[1].clamp(0.005, 0.35) * height).max(0.01);
+                    (center, normal, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], hu, hv, 6)
+                }
+                _ => {
+                    let center = [
+                        mid_x + anchor_x * width,
+                        bounds.max[1] - 0.02,
+                        mid_z + (anchor_v - 0.5) * depth,
+                    ];
+                    let hu = (feature.half_extent[0].clamp(0.005, 0.45) * width).max(0.01);
+                    let hv = (feature.half_extent[1].clamp(0.005, 0.45) * depth).max(0.01);
+                    let role = if feature.emission > 0.1 { 8 } else { 6 };
+                    (center, [0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], hu, hv, role)
+                }
             }
         };
         let du = [tangent_u[0] * hu, tangent_u[1] * hu, tangent_u[2] * hu];
@@ -4691,6 +4758,40 @@ fn inferred_surface_closure(
         wall_material,
         0.0,
     );
+    // Inferred crown/trim band derived from the seed frame height and observed
+    // opening share, on both side-wall ceiling junctions. The material is the
+    // observed accent/seed material (role 11 trim shading).
+    let trim_h = ((ceil_y - floor_y) * (0.06 + 0.20 * opening_share))
+        .clamp(0.10, 0.34);
+    let trim_material = room.map(|r| r.accent).unwrap_or(mat_wall_dark);
+    let trim_y0 = (ceil_y - trim_h).max(floor_y + trim_h * 0.25);
+    let trim_inset = 0.012;
+    if trim_y0 < ceil_y - 1.0e-4 {
+        push(
+            [
+                wp(u_lo + trim_inset, v_lo, trim_y0),
+                wp(u_lo + trim_inset, v_hi, trim_y0),
+                wp(u_lo + trim_inset, v_hi, ceil_y),
+                wp(u_lo + trim_inset, v_lo, ceil_y),
+            ],
+            n_u,
+            11,
+            trim_material,
+            0.0,
+        );
+        push(
+            [
+                wp(u_hi - trim_inset, v_lo, trim_y0),
+                wp(u_hi - trim_inset, v_hi, trim_y0),
+                wp(u_hi - trim_inset, v_hi, ceil_y),
+                wp(u_hi - trim_inset, v_lo, ceil_y),
+            ],
+            [-n_u[0], 0.0, -n_u[2]],
+            11,
+            trim_material,
+            0.0,
+        );
+    }
     // Portal/bay walls at seed-frame pitch intervals with openings derived
     // from the observed opening share (no fixed template door constants).
     let door_half = (half_w * (2.0 * opening_share).sqrt().clamp(0.25, 0.75))
@@ -4815,7 +4916,7 @@ fn architecture_plan(
                 }
             };
         let (feature_quads, feature_ok) =
-            match observed_feature_projection_plan(seed).and_then(|features| {
+            match observed_feature_projection_plan_in_frame(seed, Some(&frame)).and_then(|features| {
                 observed_feature_projection_gate(seed, &features)?;
                 Ok(features)
             }) {
@@ -7505,9 +7606,9 @@ mod tests {
         options.origin = Some([-2.0, -2.0, -2.0]);
         options.observed_projection = true;
         let origin = options.origin.unwrap();
-        let high = [2.0; 3];
+        let high = [2.0, 5.0, 3.0];
         let plan = architecture_plan(&seed, options, origin, high, 1);
-        assert!(plan.quads.iter().any(|quad| quad.role == 8 && quad.provenance.validate().is_ok()));
+        assert!(plan.quads.iter().any(|quad| quad.role == 8 && quad.provenance.validate().is_ok()), "roles {:?}", plan.quads.iter().map(|q| q.role).collect::<Vec<_>>());
         assert!(plan.quads.iter().all(|quad| {
             quad.provenance.validate().is_ok()
                 && quad.provenance.producer != ProducerRelation::TemplateGrammar
@@ -7542,7 +7643,7 @@ mod tests {
         options.origin = Some([-2.0, -2.0, -2.0]);
         options.observed_projection = true;
         let origin = [-2.0, -2.0, -2.0];
-        let high = [2.0; 3];
+        let high = [2.0, 5.0, 3.0];
         let frame = derive_seed_frame(&seed, options, origin, high);
         let closure = inferred_surface_closure(&seed, options, &frame);
         assert!(closure.len() >= 3);
@@ -7556,6 +7657,7 @@ mod tests {
             assert!(closure.iter().any(|quad| quad.role == 3));
         }
         assert!(closure.iter().any(|quad| quad.role == 10));
+        assert!(closure.iter().any(|quad| quad.role == 11));
         let plan = architecture_plan(&seed, options, origin, high, 1);
         assert!(plan.quads.iter().any(|quad| quad.role == 8));
         assert!(plan.quads.iter().all(|quad| {
