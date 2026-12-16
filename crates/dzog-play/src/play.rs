@@ -8940,6 +8940,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     // Per-seed solver result lives next to the bundle (`<stem>.fit.json`) or
     // at RHEO_ARCH_FIT; env RHEO_FIT_* overrides still win for solver trials.
     let mut bundle_arch_fit = rheo_dzog::unfoldment::ArchFit::default();
+    let mut fit_loaded = false;
     {
         let fit_path = std::env::var_os("RHEO_ARCH_FIT")
             .map(std::path::PathBuf::from)
@@ -8970,6 +8971,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             if let Some(v) = get("bounce_gain") { bundle_arch_fit.bounce_gain = v; }
             if let Some(v) = get("sky_gain") { bundle_arch_fit.sky_gain = v; }
             if let Some(v) = get("sky_visual_gain") { bundle_arch_fit.sky_visual_gain = v; }
+            fit_loaded = true;
             eprintln!("architecture fit loaded from {}", fit_path.display());
         }
         bundle_arch_fit.apply_env();
@@ -8980,6 +8982,15 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         && let Ok(seed_bytes) = read_section(&bytes, "implicate")
         && let Ok(seed) = ImplicateSeed::decode(&seed_bytes)
     {
+        if !fit_loaded {
+            let lighting = rheo_dzog::transport_moment::LightingClosure::from_seed(&seed);
+            bundle_arch_fit.ambient = lighting.ambient;
+            bundle_arch_fit.light_gain = lighting.light_gain;
+            bundle_arch_fit.bounce_gain = lighting.bounce_gain;
+            bundle_arch_fit.sky_gain = lighting.sky_gain;
+            // Environment overrides still win for solver trials.
+            bundle_arch_fit.apply_env();
+        }
         let step: f32 = std::env::var("RHEO_STREAM_STEP")
             .ok()
             .and_then(|v| v.parse().ok())

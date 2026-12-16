@@ -2373,6 +2373,12 @@ visibility/direct/indirect/total with provenance. It shares the renderer's one
 support and never creates a second geometry world; GPU cascade parity and the
 B4 agreement gate are still open.
 
+**Seed-derived lighting balance (2026-12-15).** `LightingClosure::from_seed`
+derives ambient fill, luminaire gain, one-bounce gain and sky gain from seed
+material luma and observed feature emission; it is the default when no
+per-bundle `.fit.json` exists, with fit/env overrides still winning. Remaining
+role branches and waveform priors are still open in B2.
+
 **Seed-derived luminaire/trim closure (2026-12-15).** `MaterialClosure::
 from_seed` closes shader lamp white mix/radiance and crown trim level/neutral
 tint from seed material albedo luma/chroma and observed feature emission, passed

@@ -992,6 +992,16 @@ explicit.
   non-shared surface moments. Fresh Rheo 1196 clip clean; still has known
   aliasing/flat-lighting/no-visible-crown notes.
 
+### Workstream B2 seed-derived lighting closure (2026-12-15)
+
+- `LightingClosure::from_seed` closes ambient/light_gain/bounce_gain/sky_gain
+  from seed material luma + feature emission; `dzog-play` uses it when no
+  `.fit.json` override exists, env fit overrides still win. CLI
+  `dzog-gen seed moments --seed` prints values (Wolf .044/.055/.039,
+  light .706, bounce .982, sky .997; Q2 .033/.041/.029, .387/.852/.915).
+- Fresh Rheo 1197 clip clean; direct still notes strong end glow, residual
+  aliasing/soft AO, no visible crown/lamps.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

@@ -271,17 +271,19 @@ fn moments(rest: &[String]) -> Result<(), String> {
             Some((
                 rheo_dzog::transport_moment::AerialHazeClosure::from_seed(&seed),
                 rheo_dzog::transport_moment::MaterialClosure::from_seed(&seed),
+                rheo_dzog::transport_moment::LightingClosure::from_seed(&seed),
             ))
         }
         None => None,
     };
     if rest.iter().any(|arg| arg == "--json") {
         match closures {
-            Some((haze, material)) => {
+            Some((haze, material, lighting)) => {
                 let value = serde_json::json!({
                     "moments": moments,
                     "aerial_haze_closure": haze,
                     "material_closure": material,
+                    "lighting_closure": lighting,
                 });
                 println!(
                     "{}",
@@ -317,7 +319,7 @@ fn moments(rest: &[String]) -> Result<(), String> {
             moment.fixed_priors.len()
         );
     }
-    if let Some((haze, material)) = closures {
+    if let Some((haze, material, lighting)) = closures {
         println!(
             "seed haze closure: path {:.3} m openness {:.3} -> start {:.3} m extinction {:.4}/m max {:.3} gain {:.3}",
             haze.path_scale,
@@ -337,6 +339,11 @@ fn moments(rest: &[String]) -> Result<(), String> {
             material.lamp_radiance,
             material.trim_level,
             material.trim_neutral_tint
+        );
+        println!(
+            "seed lighting closure: ambient [{:.3},{:.3},{:.3}] light gain {:.3} bounce {:.3} sky {:.3}",
+            lighting.ambient[0], lighting.ambient[1], lighting.ambient[2],
+            lighting.light_gain, lighting.bounce_gain, lighting.sky_gain
         );
     }
     Ok(())

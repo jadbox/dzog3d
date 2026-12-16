@@ -284,6 +284,41 @@ impl MaterialClosure {
     }
 }
 
+/// Seed-derived ambient/direct/bounce/sky balance used as the default when a
+/// bundle has no fitted lighting override. Replaces the fixed `ArchFit` default
+/// literals with measurements from the seed material/feature records; formula
+/// normalisation priors stay named in the moment registry.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LightingClosure {
+    pub ambient: [f32; 3],
+    pub light_gain: f32,
+    pub bounce_gain: f32,
+    pub sky_gain: f32,
+    pub material_luma: f32,
+    pub emission_peak: f32,
+}
+
+impl LightingClosure {
+    pub fn from_seed(seed: &ImplicateSeed) -> Self {
+        let material = MaterialClosure::from_seed(seed);
+        let luma = material.material_luma.clamp(0.0, 1.0);
+        let peak = material.emission_peak.clamp(0.0, 1.0);
+        let fill = (0.03 + 0.06 * luma).clamp(0.025, 0.09);
+        let ambient = [fill * 0.80, fill, fill * 0.70];
+        let light_gain = (0.35 + 0.20 * luma + 0.35 * peak).clamp(0.35, 1.10);
+        let bounce_gain = (0.75 + 0.55 * luma).clamp(0.70, 1.20);
+        let sky_gain = (0.85 + 0.35 * luma).clamp(0.80, 1.20);
+        Self {
+            ambient,
+            light_gain,
+            bounce_gain,
+            sky_gain,
+            material_luma: luma,
+            emission_peak: peak,
+        }
+    }
+}
+
 /// Build the explicit moment registry. All moments stay enabled by default
 /// during the one-field-transport experiment (B4 decides retention by measured
 /// agreement/cost, never by deleting useful visual code first).
@@ -390,7 +425,7 @@ pub fn transport_moment_registry() -> Vec<TransportMoment> {
             reads_shared_support: true,
             fixed_priors: vec![
                 "emissive light gain 12.0".into(),
-                "default ambient [0.04,0.05,0.035] / light gain 0.75".into(),
+                "default ambient [0.04,0.05,0.035] / light gain 0.75 fallback when no fit override; LightingClosure seed default 0.35/0.20/0.35 etc".into(),
                 "arch luminaire quad emission 2.0; lamp white mix/radiance seed-closed via MaterialClosure".into(),
             ],
             agreement_tolerance: None,
@@ -563,5 +598,26 @@ mod tests {
         assert!(high.lamp_white_mix > low.lamp_white_mix);
         assert!(high.lamp_radiance > low.lamp_radiance);
         assert_ne!(high.to_uniform(), low.to_uniform());
+    }
+    #[test]
+    fn lighting_closure_derives_from_seed_and_tracks_changes() {
+        let seed = closure_seed();
+        let low = LightingClosure::from_seed(&seed);
+        assert!(low.ambient.iter().all(|v| v.is_finite() && *v > 0.0));
+        assert!(low.light_gain >= 0.35 && low.light_gain <= 1.10);
+        assert!(low.bounce_gain >= 0.70 && low.bounce_gain <= 1.20);
+        assert!(low.sky_gain >= 0.80 && low.sky_gain <= 1.20);
+        let mut bright = seed.clone();
+        bright.materials = vec![crate::implicate::SeedMaterial {
+            albedo: [0.9, 0.85, 0.8],
+            roughness: 0.4,
+            form: 0,
+            weight: 1.0,
+        }];
+        let high = LightingClosure::from_seed(&bright);
+        assert!(high.material_luma > low.material_luma);
+        assert!(high.ambient[1] >= low.ambient[1]);
+        assert!(high.light_gain > low.light_gain);
+        assert!(high.bounce_gain > low.bounce_gain);
     }
 }

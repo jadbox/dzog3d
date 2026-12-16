@@ -607,7 +607,18 @@ second shading world.
   peak .777 -> lamp mix .109 radiance .889 trim level 1.002 neutral .471; Q2
   luma .185 chroma .086 -> .100/.780/.889/.520. Tests: `rheo-dzog` **393**,
   `rheo-dzog-render` **229**, `dzog-seed` 35, `dzog-play` 111, gate 30/30.
-  Still open: role-10/11/12 semantic branches, fit/ambient default closure and
+  **Seed-derived lighting closure slice (2026-12-15):** added
+  `transport_moment::LightingClosure::from_seed` deriving ambient fill,
+  luminaire gain, one-bounce gain and sky gain from seed material luma and
+  observed feature emission; `dzog-play` applies it when no `.fit.json`
+  lighting file exists, while `RHEO_FIT_*` env overrides still win. Values:
+  Wolf ambient [0.044,0.055,0.039], light_gain 0.706, bounce 0.982, sky 0.997;
+  Q2 ambient [0.033,0.041,0.029], light_gain 0.387, bounce 0.852, sky 0.915.
+  `dzog-gen seed moments --seed` reports the closure; registry priors name
+  the fallback. Tests cover seed response and clamps. Tests: `rheo-dzog`
+  **406**, `rheo-dzog-render` 229, `dzog-seed` 35, `dzog-play` 111, lawful
+  gate 30/30, holon conformance gate 9/9, single-world gate 9/9, moment
+  agreement gate PASS. Still open: role-10/11/12 semantic branches and
   remaining material waveform/scale priors.
 - [ ] **B3 — Reference field transport (first CPU oracle slice landed 2026-12-15).**
   Implement one `flux(p,n)` / cascade reference path on the same support
@@ -1035,6 +1046,19 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   aliasing crawl/holes/occlusion errors/camera artifacts. Extracted still:
   coherent corridor/nested doorways; flags brick/floor aliasing, flat
   lighting/AO and no visible crown/lamps (same known visual gaps).
+
+### Fresh Rheo after B2 seed-derived lighting closure (2026-12-15)
+
+- Recorded `out/1197_wolf3d_lighting_closure.mp4` (4.0 s, 1280x720, 24 fps,
+  SSAA4, 96 frames) and direct still
+  `1197_wolf3d_lighting_closure_direct.png` from the default production path
+  with `LightingClosure` seed defaults.
+- Rheo direct still: coherent corridor/nested doorways; flags strong end
+  light gain/saturation, brick/ceiling-rib aliasing, soft AO, no visible
+  crown/lamps. Rheo clip: clean steady forward motion, no popping/flicker/
+  tearing/aliasing crawl/holes/occlusion errors/camera artifacts. Direct
+  metrics: rough 0.9213, hi_freq 0.00703, trim 0.0015, wrough 0.8866,
+  brough 0.8006, bhf 0.00605, bcov 0.097.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 
