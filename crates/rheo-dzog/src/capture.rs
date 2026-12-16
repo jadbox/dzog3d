@@ -1559,6 +1559,9 @@ pub struct FactorGraphOptions {
     /// Jointly refine one shared log-focal-scale variable in the Schur system
     /// starting from `focal_scale` (default false keeps intrinsics fixed).
     pub optimize_focal_scale: bool,
+    /// Jointly refine one shared radial-distortion `k1` variable in the Schur
+    /// system starting from `radial_k1` (default false keeps k1 fixed).
+    pub optimize_radial_k1: bool,
     /// Rolling-shutter readout duration per frame in seconds (0 = global
     /// shutter). Row time offsets interpolate/extrapolate between adjacent
     /// observed views using `rolling_shutter_frame_s`.
@@ -1578,6 +1581,7 @@ impl Default for FactorGraphOptions {
             outlier_threshold_px: FACTOR_GRAPH_OUTLIER_PX,
             max_outlier_fraction: FACTOR_GRAPH_MAX_OUTLIER_FRACTION,
             optimize_focal_scale: false,
+            optimize_radial_k1: false,
             rolling_shutter_readout_s: 0.0,
             rolling_shutter_frame_s: FACTOR_GRAPH_DEFAULT_FRAME_S,
         }
@@ -1611,6 +1615,7 @@ pub struct FactorGraphSummary {
     pub gauge_dimensions: usize,
     pub intrinsics_variables: usize,
     pub calibrated_focal_scale: f32,
+    pub calibrated_radial_k1: f32,
     pub rolling_shutter_observations: usize,
     pub initial_cost: f64,
     pub final_cost: f64,
@@ -1672,7 +1677,7 @@ fn fg_factor(
     sigma: f64,
     focal_scale: f64,
     radial_k1: f64,
-) -> Option<([f64; 2], [[f64; 6]; 2], [[f64; 3]; 2], [f64; 2])> {
+) -> Option<([f64; 2], [[f64; 6]; 2], [[f64; 3]; 2], [f64; 2], [f64; 2])> {
     let center = [
         view.center[0] as f64,
         view.center[1] as f64,
@@ -1721,6 +1726,10 @@ fn fg_factor(
         (px - 0.5 * view.width as f64) / sigma,
         (py - 0.5 * view.height as f64) / sigma,
     ];
+    let jk = [
+        fx * nx * r2 / sigma,
+        fy * ny * r2 / sigma,
+    ];
     let rxd = fg_cross(right, delta);
     let uxd = fg_cross(up, delta);
     let fxd = fg_cross(forward, delta);
@@ -1742,7 +1751,7 @@ fn fg_factor(
         jl[0][i] = dpx_ddelta / sigma;
         jl[1][i] = dpy_ddelta / sigma;
     }
-    Some((r, jp, jl, jf))
+    Some((r, jp, jl, jf, jk))
 }
 
 struct FgBlocks {
@@ -1752,7 +1761,7 @@ struct FgBlocks {
     h_ll: Vec<[[f64; 3]; 3]>,
     g_l: Vec<[f64; 3]>,
     b: Vec<std::collections::BTreeMap<usize, [[f64; 3]; 6]>>,
-    b_focal: Vec<[f64; 3]>,
+    b_intr: Vec<Vec<[f64; 3]>>,
     intrinsics: usize,
     cost: f64,
     loop_cost: f64,
@@ -1989,6 +1998,7 @@ fn fg_blocks(
     focal_scale: f64,
     radial_k1: f64,
     optimize_focal: bool,
+    optimize_radial: bool,
     rolling_readout_s: f64,
     rolling_frame_s: f64,
     weights: Option<&[f64]>,
@@ -1997,8 +2007,9 @@ fn fg_blocks(
     let views = evidence.views.len();
     let points = evidence.points.len();
     let pose_blocks = views.saturating_sub(1);
-    let intrinsics = if optimize_focal { 1 } else { 0 };
-    let n = pose_blocks * 6 + intrinsics;
+    let intrinsics = usize::from(optimize_focal) + usize::from(optimize_radial);
+    let n_pose = pose_blocks * 6;
+    let n = n_pose + intrinsics;
     let mut blocks = FgBlocks {
         pose_blocks,
         h_pp: vec![vec![0.0f64; n]; n],
@@ -2006,7 +2017,7 @@ fn fg_blocks(
         h_ll: vec![[[0.0f64; 3]; 3]; points],
         g_l: vec![[0.0f64; 3]; points],
         b: vec![std::collections::BTreeMap::new(); points],
-        b_focal: vec![[0.0f64; 3]; points],
+        b_intr: vec![vec![[0.0f64; 3]; points]; intrinsics],
         intrinsics,
         cost: 0.0,
         loop_cost: 0.0,
@@ -2047,7 +2058,7 @@ fn fg_blocks(
                 }
                 None => view.clone(),
             };
-            let Some((mut r, mut jp, mut jl, mut jf)) = fg_factor(
+            let Some((mut r, mut jp, mut jl, mut jf, mut jk)) = fg_factor(
                 &effective,
                 xyz,
                 [obs.uv[0] as f64, obs.uv[1] as f64],
@@ -2066,6 +2077,8 @@ fn fg_blocks(
                 r[1] *= scale;
                 jf[0] *= scale;
                 jf[1] *= scale;
+                jk[0] *= scale;
+                jk[1] *= scale;
                 for row in 0..2 {
                     for col in 0..6 {
                         jp[row][col] *= scale;
@@ -2075,6 +2088,13 @@ fn fg_blocks(
                     }
                 }
             }
+            let mut j_intr: Vec<[f64; 2]> = Vec::with_capacity(intrinsics);
+            if optimize_focal {
+                j_intr.push(jf);
+            }
+            if optimize_radial {
+                j_intr.push(jk);
+            }
             blocks.cost += r[0] * r[0] + r[1] * r[1];
             blocks.observations += 1;
             for a in 0..3 {
@@ -2082,14 +2102,17 @@ fn fg_blocks(
                 for c in 0..3 {
                     blocks.h_ll[point_index][a][c] += jl[0][a] * jl[0][c] + jl[1][a] * jl[1][c];
                 }
-                if optimize_focal {
-                    blocks.b_focal[point_index][a] += jf[0] * jl[0][a] + jf[1] * jl[1][a];
+                for (v, jv) in j_intr.iter().enumerate() {
+                    blocks.b_intr[v][point_index][a] += jv[0] * jl[0][a] + jv[1] * jl[1][a];
                 }
             }
-            if optimize_focal {
-                let gidx = pose_blocks * 6;
-                blocks.g_p[gidx] += jf[0] * r[0] + jf[1] * r[1];
-                blocks.h_pp[gidx][gidx] += jf[0] * jf[0] + jf[1] * jf[1];
+            for (v, jv) in j_intr.iter().enumerate() {
+                let iv = n_pose + v;
+                blocks.g_p[iv] += jv[0] * r[0] + jv[1] * r[1];
+                for (w, jw) in j_intr.iter().enumerate() {
+                    let iw = n_pose + w;
+                    blocks.h_pp[iv][iw] += jv[0] * jw[0] + jv[1] * jw[1];
+                }
             }
             let mut pose_targets = Vec::with_capacity(2);
             match rolling {
@@ -2126,12 +2149,12 @@ fn fg_blocks(
                         block[a][c] += jp_target[0][a] * jl[0][c] + jp_target[1][a] * jl[1][c];
                     }
                 }
-                if optimize_focal {
-                    let gidx = pose_blocks * 6;
+                for (v, jv) in j_intr.iter().enumerate() {
+                    let iv = n_pose + v;
                     for a in 0..6 {
-                        let cross = jp_target[0][a] * jf[0] + jp_target[1][a] * jf[1];
-                        blocks.h_pp[base + a][gidx] += cross;
-                        blocks.h_pp[gidx][base + a] += cross;
+                        let cross = jp_target[0][a] * jv[0] + jp_target[1][a] * jv[1];
+                        blocks.h_pp[base + a][iv] += cross;
+                        blocks.h_pp[iv][base + a] += cross;
                     }
                 }
             }
@@ -2287,28 +2310,40 @@ fn fg_solve_step(blocks: &FgBlocks, lambda: f64) -> Option<FgStep> {
                 }
             }
         }
-        if blocks.intrinsics == 1 {
-            let bf = blocks.b_focal[j];
-            let mut inv_bf = [0.0f64; 3];
-            for r in 0..3 {
-                for c in 0..3 {
-                    inv_bf[r] += inv[r][c] * bf[c];
-                }
-            }
-            rhs[n_pose] += bf[0] * inv_gl[0] + bf[1] * inv_gl[1] + bf[2] * inv_gl[2];
-            for (&pi, bi) in &blocks.b[j] {
-                let base_i = pi * 6;
-                for a in 0..6 {
-                    let mut sum = 0.0;
-                    for r in 0..3 {
-                        sum += bi[a][r] * inv_bf[r];
+        if blocks.intrinsics > 0 {
+            let mut inv_b = vec![[0.0f64; 3]; blocks.intrinsics];
+            for v in 0..blocks.intrinsics {
+                let bv = blocks.b_intr[v][j];
+                for r in 0..3 {
+                    for c in 0..3 {
+                        inv_b[v][r] += inv[r][c] * bv[c];
                     }
-                    schur[base_i + a][n_pose] -= sum;
-                    schur[n_pose][base_i + a] -= sum;
+                }
+                let iv = n_pose + v;
+                rhs[iv] += bv[0] * inv_gl[0] + bv[1] * inv_gl[1] + bv[2] * inv_gl[2];
+                for (&pi, bi) in &blocks.b[j] {
+                    let base_i = pi * 6;
+                    for a in 0..6 {
+                        let mut sum = 0.0;
+                        for r in 0..3 {
+                            sum += bi[a][r] * inv_b[v][r];
+                        }
+                        schur[base_i + a][iv] -= sum;
+                        schur[iv][base_i + a] -= sum;
+                    }
                 }
             }
-            schur[n_pose][n_pose] -=
-                bf[0] * inv_bf[0] + bf[1] * inv_bf[1] + bf[2] * inv_bf[2];
+            for v in 0..blocks.intrinsics {
+                let bv = blocks.b_intr[v][j];
+                for w in 0..blocks.intrinsics {
+                    let iw = n_pose + w;
+                    let correction = bv[0] * inv_b[w][0]
+                        + bv[1] * inv_b[w][1]
+                        + bv[2] * inv_b[w][2];
+                    let iv = n_pose + v;
+                    schur[iv][iw] -= correction;
+                }
+            }
         }
     }
     for i in 0..n {
@@ -2337,9 +2372,10 @@ fn fg_solve_step(blocks: &FgBlocks, lambda: f64) -> Option<FgStep> {
                 local[r] += sum;
             }
         }
-        if blocks.intrinsics == 1 {
+        for v in 0..blocks.intrinsics {
+            let idx = n_pose + v;
             for r in 0..3 {
-                local[r] += blocks.b_focal[j][r] * delta_p[n_pose];
+                local[r] += blocks.b_intr[v][j][r] * delta_p[idx];
             }
         }
         for r in 0..3 {
@@ -2462,25 +2498,37 @@ fn fg_pose_observability(blocks: &FgBlocks, evidence: &CaptureEvidence) -> (usiz
                 }
             }
         }
-        if blocks.intrinsics == 1 {
-            let bf = blocks.b_focal[j];
-            let mut inv_bf = [0.0f64; 3];
-            for r in 0..3 {
-                for c in 0..3 {
-                    inv_bf[r] += inv[r][c] * bf[c];
+        if blocks.intrinsics > 0 {
+            let mut inv_b = vec![[0.0f64; 3]; blocks.intrinsics];
+            for v in 0..blocks.intrinsics {
+                let bv = blocks.b_intr[v][j];
+                for r in 0..3 {
+                    for c in 0..3 {
+                        inv_b[v][r] += inv[r][c] * bv[c];
+                    }
+                }
+                let iv = n_pose + v;
+                for (&pi, bi) in &blocks.b[j] {
+                    let base_i = pi * 6;
+                    for a in 0..6 {
+                        let mut sum = 0.0;
+                        for r in 0..3 {
+                            sum += bi[a][r] * inv_b[v][r];
+                        }
+                        schur[base_i + a][iv] -= sum;
+                        schur[iv][base_i + a] -= sum;
+                    }
                 }
             }
-            schur[n_pose][n_pose] -=
-                bf[0] * inv_bf[0] + bf[1] * inv_bf[1] + bf[2] * inv_bf[2];
-            for (&pi, bi) in &blocks.b[j] {
-                let base_i = pi * 6;
-                for a in 0..6 {
-                    let mut sum = 0.0;
-                    for r in 0..3 {
-                        sum += bi[a][r] * inv_bf[r];
-                    }
-                    schur[base_i + a][n_pose] -= sum;
-                    schur[n_pose][base_i + a] -= sum;
+            for v in 0..blocks.intrinsics {
+                let bv = blocks.b_intr[v][j];
+                for w in 0..blocks.intrinsics {
+                    let iw = n_pose + w;
+                    let correction = bv[0] * inv_b[w][0]
+                        + bv[1] * inv_b[w][1]
+                        + bv[2] * inv_b[w][2];
+                    let iv = n_pose + v;
+                    schur[iv][iw] -= correction;
                 }
             }
         }
@@ -2575,7 +2623,7 @@ fn fg_observation_residuals(
                 out.push(f32::INFINITY);
                 continue;
             };
-            if let Some((r, _, _, _)) = fg_factor(
+            if let Some((r, _, _, _, _)) = fg_factor(
                 view,
                 xyz,
                 [obs.uv[0] as f64, obs.uv[1] as f64],
@@ -2648,7 +2696,18 @@ fn fg_prune_singular_landmarks(
     focal_scale: f64,
     radial_k1: f64,
 ) -> Result<(CaptureEvidence, usize), String> {
-    let blocks = fg_blocks(evidence, sigma, focal_scale, radial_k1, false, 0.0, 0.0, None, &[])?;
+    let blocks = fg_blocks(
+        evidence,
+        sigma,
+        focal_scale,
+        radial_k1,
+        false,
+        false,
+        0.0,
+        0.0,
+        None,
+        &[],
+    )?;
     let mut kept = Vec::new();
     let mut pruned = 0usize;
     for (index, point) in evidence.points.iter().enumerate() {
@@ -2736,6 +2795,7 @@ struct FgLmResult {
     final_cost: f64,
     final_loop_cost: f64,
     final_focal_scale: f64,
+    final_radial_k1: f64,
     converged: bool,
 }
 
@@ -2744,17 +2804,20 @@ fn fg_lm_pass(
     options: &FactorGraphOptions,
     sigma: f64,
     focal_scale: f64,
+    radial_k1: f64,
     loops: &[FactorGraphLoopFactor],
 ) -> Result<FgLmResult, String> {
     let mut focal_scale = focal_scale;
-    let radial_k1 = options.radial_k1 as f64;
+    let mut radial_k1 = radial_k1;
     let optimize_focal = options.optimize_focal_scale;
+    let optimize_radial = options.optimize_radial_k1;
     let initial_blocks = fg_blocks(
         evidence,
         sigma,
         focal_scale,
         radial_k1,
         optimize_focal,
+        optimize_radial,
         options.rolling_shutter_readout_s as f64,
         options.rolling_shutter_frame_s as f64,
         None,
@@ -2795,6 +2858,7 @@ fn fg_lm_pass(
             focal_scale,
             radial_k1,
             optimize_focal,
+            optimize_radial,
             options.rolling_shutter_readout_s as f64,
             options.rolling_shutter_frame_s as f64,
             Some(&weights),
@@ -2808,9 +2872,15 @@ fn fg_lm_pass(
             continue;
         };
         let candidate = fg_apply_step(&current, &step, gauge_center, gauge_radius);
-        let candidate_focal = if optimize_focal && blocks.intrinsics == 1 {
-            let n_pose = blocks.pose_blocks * 6;
-            let delta_log = step.delta_p[n_pose];
+        let n_pose = blocks.pose_blocks * 6;
+        let focal_slot = if optimize_focal { 0 } else { usize::MAX };
+        let radial_slot = if optimize_radial {
+            usize::from(optimize_focal)
+        } else {
+            usize::MAX
+        };
+        let candidate_focal = if optimize_focal && focal_slot < blocks.intrinsics {
+            let delta_log = step.delta_p[n_pose + focal_slot];
             if delta_log.is_finite() {
                 (focal_scale * delta_log.exp()).clamp(0.2, 5.0)
             } else {
@@ -2819,12 +2889,23 @@ fn fg_lm_pass(
         } else {
             focal_scale
         };
+        let candidate_radial = if optimize_radial && radial_slot < blocks.intrinsics {
+            let delta = step.delta_p[n_pose + radial_slot];
+            if delta.is_finite() {
+                (radial_k1 + delta).clamp(-2.0, 2.0)
+            } else {
+                radial_k1
+            }
+        } else {
+            radial_k1
+        };
         let Ok(candidate_blocks) = fg_blocks(
             &candidate,
             sigma,
             candidate_focal,
-            radial_k1,
+            candidate_radial,
             optimize_focal,
+            optimize_radial,
             options.rolling_shutter_readout_s as f64,
             options.rolling_shutter_frame_s as f64,
             Some(&weights),
@@ -2853,6 +2934,7 @@ fn fg_lm_pass(
                 );
             current = candidate;
             focal_scale = candidate_focal;
+            radial_k1 = candidate_radial;
             iterations += 1;
             lambda = (lambda * 0.3).max(1.0e-9);
             if rel_drop < 1.0e-10 || step_norm < 1.0e-8 {
@@ -2872,6 +2954,7 @@ fn fg_lm_pass(
         focal_scale,
         radial_k1,
         optimize_focal,
+        optimize_radial,
         options.rolling_shutter_readout_s as f64,
         options.rolling_shutter_frame_s as f64,
         None,
@@ -2885,6 +2968,7 @@ fn fg_lm_pass(
         final_cost: final_blocks.cost,
         final_loop_cost: final_blocks.loop_cost,
         final_focal_scale: focal_scale,
+        final_radial_k1: radial_k1,
         converged,
     })
 }
@@ -2972,15 +3056,18 @@ pub fn factor_graph_refine_with_loops(
     }
     let sigma = options.sigma_px as f64;
     let mut focal_scale = options.focal_scale as f64;
-    let radial_k1 = options.radial_k1 as f64;
+    let mut radial_k1 = options.radial_k1 as f64;
     let optimize_focal = options.optimize_focal_scale;
-    let intrinsics_variables = if optimize_focal { 1usize } else { 0usize };
+    let optimize_radial = options.optimize_radial_k1;
+    let intrinsics_variables =
+        usize::from(optimize_focal) + usize::from(optimize_radial);
     let original_blocks = fg_blocks(
         evidence,
         sigma,
         focal_scale,
         radial_k1,
         optimize_focal,
+        optimize_radial,
         options.rolling_shutter_readout_s as f64,
         options.rolling_shutter_frame_s as f64,
         None,
@@ -3010,6 +3097,7 @@ pub fn factor_graph_refine_with_loops(
             gauge_dimensions: 7,
             intrinsics_variables,
             calibrated_focal_scale: focal_scale as f32,
+            calibrated_radial_k1: radial_k1 as f32,
             rolling_shutter_observations: original_blocks.rolling_observations,
             initial_cost: original_blocks.cost,
             final_cost: original_blocks.cost,
@@ -3017,7 +3105,7 @@ pub fn factor_graph_refine_with_loops(
             initial_rms_px: rms_px(original_blocks.cost, observations_original),
             final_rms_px: rms_px(original_blocks.cost, observations_original),
             pose_rank: 0,
-            expected_pose_rank: pose_vars.saturating_sub(1),
+            expected_pose_rank: (pose_vars + intrinsics_variables).saturating_sub(1),
             pose_condition_number: 0.0,
             median_axis_residual_px: rms_px(original_blocks.cost, observations_original),
             p90_axis_residual_px: rms_px(original_blocks.cost, observations_original),
@@ -3043,6 +3131,7 @@ pub fn factor_graph_refine_with_loops(
         focal_scale,
         radial_k1,
         optimize_focal,
+        optimize_radial,
         options.rolling_shutter_readout_s as f64,
         options.rolling_shutter_frame_s as f64,
         None,
@@ -3058,8 +3147,9 @@ pub fn factor_graph_refine_with_loops(
     let mut had_initial = false;
     let mut final_result: Option<FgLmResult> = None;
     for pass in 0..3 {
-        let result = fg_lm_pass(&working, options, sigma, focal_scale, loops)?;
+        let result = fg_lm_pass(&working, options, sigma, focal_scale, radial_k1, loops)?;
         focal_scale = result.final_focal_scale;
+        radial_k1 = result.final_radial_k1;
         if !had_initial {
             initial_cost = result.initial_cost;
             had_initial = true;
@@ -3091,6 +3181,7 @@ pub fn factor_graph_refine_with_loops(
         focal_scale,
         radial_k1,
         optimize_focal,
+        optimize_radial,
         options.rolling_shutter_readout_s as f64,
         options.rolling_shutter_frame_s as f64,
         None,
@@ -3155,6 +3246,7 @@ pub fn factor_graph_refine_with_loops(
         gauge_dimensions: 7,
         intrinsics_variables,
         calibrated_focal_scale: focal_scale as f32,
+        calibrated_radial_k1: radial_k1 as f32,
         rolling_shutter_observations: final_blocks.rolling_observations,
         initial_cost,
         final_cost,
@@ -3443,7 +3535,7 @@ fn fg_localize_view(
         let mut total = 0.0f64;
         let mut out = Vec::with_capacity(correspondences.len());
         for (xyz, uv) in correspondences {
-            let (r, _, _, _) =
+            let (r, _, _, _, _) =
                 fg_factor(view, *xyz, *uv, 1.0, focal_scale, radial_k1)?;
             total += r[0] * r[0] + r[1] * r[1];
             out.push(((r[0] * r[0] + r[1] * r[1]) * 0.5).sqrt() as f32);
@@ -3457,7 +3549,7 @@ fn fg_localize_view(
         let mut normal = [[0.0f64; 6]; 6];
         let mut rhs = [0.0f64; 6];
         for (xyz, uv) in correspondences {
-            let (r, jp, _, _) =
+            let (r, jp, _, _, _) =
                 fg_factor(&current, *xyz, *uv, 1.0, focal_scale, radial_k1)?;
             for a in 0..6 {
                 rhs[a] += jp[0][a] * r[0] + jp[1][a] * r[1];
@@ -3512,7 +3604,7 @@ fn fg_view_residuals(
 ) -> Option<Vec<f32>> {
     let mut out = Vec::with_capacity(correspondences.len());
     for (xyz, uv) in correspondences {
-        let (r, _, _, _) = fg_factor(view, *xyz, *uv, 1.0, focal_scale, radial_k1)?;
+        let (r, _, _, _, _) = fg_factor(view, *xyz, *uv, 1.0, focal_scale, radial_k1)?;
         out.push(((r[0] * r[0] + r[1] * r[1]) * 0.5).sqrt() as f32);
     }
     Some(out)
@@ -5684,6 +5776,69 @@ mod tests {
             }
         )
         .is_err());
+    }
+
+    #[test]
+    fn factor_graph_joint_radial_variable_recovers_k1_in_schur() {
+        let base = box_scene();
+        let k1_truth = 0.08f64;
+        let mut distorted = base.clone();
+        for point in &mut distorted.points {
+            for obs in &mut point.observations {
+                let view = &base.views[obs.view];
+                let k = camera_intrinsics(view);
+                let cx = 0.5 * view.width as f64;
+                let cy = 0.5 * view.height as f64;
+                let nx = (obs.uv[0] as f64 - cx) / k[0][0];
+                let ny = (obs.uv[1] as f64 - cy) / k[1][1];
+                let factor = 1.0 + k1_truth * (nx * nx + ny * ny);
+                obs.uv = [
+                    (cx + (obs.uv[0] as f64 - cx) * factor) as f32,
+                    (cy + (obs.uv[1] as f64 - cy) * factor) as f32,
+                ];
+            }
+        }
+        let options = FactorGraphOptions {
+            radial_k1: 0.0,
+            optimize_radial_k1: true,
+            outlier_threshold_px: 0.0,
+            huber_delta_px: 0.0,
+            max_iterations: 20,
+            ..Default::default()
+        };
+        let (_, summary) = factor_graph_refine(&distorted, &options).unwrap();
+        assert_eq!(summary.intrinsics_variables, 1);
+        assert_eq!(summary.expected_pose_rank, 12);
+        assert_eq!(summary.pose_rank, 12, "joint radial Schur rank");
+        assert!(
+            (summary.calibrated_radial_k1 - k1_truth as f32).abs() < 0.02,
+            "joint k1 {} vs {k1_truth}",
+            summary.calibrated_radial_k1
+        );
+        assert!(
+            summary.final_rms_px < 0.1,
+            "joint radial rms {}",
+            summary.final_rms_px
+        );
+        assert!(summary.refused.is_none(), "refused: {:?}", summary.refused);
+        let fixed = FactorGraphOptions {
+            optimize_radial_k1: false,
+            ..options.clone()
+        };
+        let (_, fixed_summary) = factor_graph_refine(&distorted, &fixed).unwrap();
+        assert_eq!(fixed_summary.intrinsics_variables, 0);
+        assert_eq!(fixed_summary.calibrated_radial_k1, 0.0);
+        assert!(fixed_summary.final_rms_px > summary.final_rms_px * 3.0);
+        // Both intrinsics variables can be refined together.
+        let joint = FactorGraphOptions {
+            optimize_focal_scale: true,
+            ..options
+        };
+        let (_, joint_summary) = factor_graph_refine(&distorted, &joint).unwrap();
+        assert_eq!(joint_summary.intrinsics_variables, 2);
+        assert_eq!(joint_summary.expected_pose_rank, 13);
+        assert_eq!(joint_summary.pose_rank, 13, "joint focal+radial rank");
+        assert!(joint_summary.final_rms_px < 0.1);
     }
 
     #[test]

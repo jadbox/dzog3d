@@ -684,9 +684,30 @@ measured gate, not prose.
   `dzog-seed` 48, `dzog-play` 111, `rheo-dzog-render` 231, `rheo-bundle` 10,
   lawful 33/33, holon 9/9, single-world 9/9, moment agreement PASS, capture
   corpus PASS, D1 gate PASS.
+  **P1 joint in-Schur radial-distortion k1 slice (2026-12-16):** generalized
+  factor-graph intrinsic variables to up to two shared Schur variables
+  (`FactorGraphOptions.optimize_radial_k1`, default false; CLI
+  `--factor-optimize-radial`), with exact radial derivative
+  `(fx*nx*r2, fy*ny*r2)/sigma`, landmark/intrinsic and pose/intrinsic cross
+  blocks, intrinsic-intrinsic coupling through landmark Schur elimination and
+  observability, linear k1 step recovery (clamped |k1|<=2), and summary
+  `calibrated_radial_k1`. Test
+  `factor_graph_joint_radial_variable_recovers_k1_in_schur` distorts the box
+  by radial k1=0.08 and jointly refines k1 from 0: recovers within 0.02, RMS
+  <0.1 px, rank 12/expected 12, fixed-k1 RMS >3x higher; both focal+radial
+  variables jointly recover (rank 13/expected 13, RMS <0.1 px). Real Q2
+  supported refinement with `--factor-optimize-radial`: calibrated k1
+  **0.00068**, RMS **0.9966 px**, outlier **0.307**, rank **132/132**,
+  observations 2515, supported (refused None). Fresh
+  `out/1288_wolf3d_p1_joint_radial.mp4` and
+  `out/1289_q2_p1_joint_radial.mp4` byte-identical to 1286/1287; Rheo clips
+  clean (Q2 flat lighting/low-res textures noted). Tests: `rheo-dzog` **437**,
+  `dzog-seed` 48, `dzog-play` 111, `rheo-dzog-render` 231, `rheo-bundle` 10,
+  lawful 33/33, holon 9/9, single-world 9/9, moment agreement PASS, capture
+  corpus PASS, D1 gate PASS.
   Remaining P1: real Q2 held-out track quality (64% outlier tracks), Wolf
-  near-static refusal, closed-form 5-pt, radial k1 joint variable (outer
-  calibration currently), and rolling-shutter calibration/readout estimation.
+  near-static refusal, closed-form 5-pt, and rolling-shutter
+  calibration/readout estimation.
   **Q2/Wolf3D default-path validation + seed lighting priority (2026-12-16):**
   production now applies seed-derived `LightingClosure` even when a bundle
   `.fit.json` exists; stale fit lighting values are opt-in only via
@@ -2690,6 +2711,14 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   96 frames); byte-identical to 1284/1285.
 - Rheo clip: Wolf clean (no defects); Q2 no defects, coherent architecture,
   lamps visible; flat lighting and low-resolution/muddy textures noted.
+
+### Fresh Rheo after P1 joint in-Schur radial k1 (2026-12-16)
+
+- Recorded `out/1288_wolf3d_p1_joint_radial.mp4` and
+  `out/1289_q2_p1_joint_radial.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames); byte-identical to 1286/1287.
+- Rheo clip: Wolf clean (no defects); Q2 coherent architecture/lamps visible,
+  flat lighting and low-resolution textures noted; no geometry/glitch defects.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

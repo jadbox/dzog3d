@@ -2482,6 +2482,11 @@ across scales rather than smallest scale priority; real contact-sign agreement
 rises to ~0.92 (threshold 0.95), envelope coverage remains ~0.86-0.88, and 2D
 holdout still has no agreeing observed views.
 
+**Joint focal and radial intrinsics in the Schur graph (2026-12-16).** Up to
+two shared intrinsic variables (log focal scale and radial distortion k1) can
+be jointly refined with poses and landmarks through cross blocks, landmark
+Schur coupling and adjusted observability rank; disabled by default.
+
 **Opt-in rolling-shutter observation model (2026-12-16).** Observations may
 carry row-time pose interpolation between adjacent observed views scaled by
 readout duration and frame interval, with chain-weighted pose/intrinsics

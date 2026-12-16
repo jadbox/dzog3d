@@ -1460,6 +1460,13 @@ explicit.
   <0.05 px vs global >0.1 px; real Q2 30 ms probe refused (RMS 1.061 px,
   outlier .642, rank 125/132). Global path unchanged/supported.
 
+### P1 joint in-Schur radial distortion k1 (2026-12-16)
+
+- Generalized Schur intrinsic variables (focal + radial). Synthetic box
+  recovers k1 .08 within .02, RMS <.1 px, rank 12/12; joint focal+radial rank
+  13/13. Real Q2 joint-radial supported: k1 .00068, RMS .9966 px, outlier
+  .307, rank 132/132.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

@@ -483,6 +483,10 @@ fn factor_graph(bundle: &str, rest: &[String]) -> Result<(), String> {
                 options.optimize_focal_scale = true;
                 index += 1;
             }
+            "--factor-optimize-radial" => {
+                options.optimize_radial_k1 = true;
+                index += 1;
+            }
             "--holdout-mod" => {
                 let value = rest
                     .get(index + 1)
