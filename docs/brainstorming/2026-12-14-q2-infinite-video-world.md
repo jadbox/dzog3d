@@ -1512,6 +1512,16 @@ explicit.
   .3898; Q2 raw .7794 (1556/7052 outlier), excluded .5421; 2D raw 1.0.
   D1 gate 16/16 PASS.
 
+### Q2 demo fidelity priority + source camera path (2026-12-16)
+
+- Priority: fix Q2 camera height/source likeness before W0.1 mixed-closure
+  promotion.
+- Seeded `.fit.json` geometry now opt-in (`RHEO_FIT_GEOMETRY`), floor datum
+  uses lower envelope of horizontal supports (Q2 floor 1.122 -> 0.682 m).
+- `dzog-play --poses evidence` uses source OBSV path; Q2 start frame MAE 1.40
+  vs source, source-like observed start clip out/1302, Rheo notes resemblance/
+  natural camera but edge tearing; remaining QA open.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

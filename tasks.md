@@ -3055,6 +3055,39 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   single-world 9/9, moment agreement PASS, capture corpus PASS, D1 gate PASS.
   Remaining D1: full-source corpus comparison, 2D single-view source
   layout/content overlap.
+  **Q2 demo fidelity priority slice (2026-12-16):** priority decision: Q2
+  user-visible camera height/source likeness before Workstream 0.1
+  mixed-closure promotion (observed support coverage <1% envelope and remaining
+  visual artifacts make forced promotion a regression risk). Changes:
+  - `dzog-play --poses evidence` interpolates the bundle's observed OBSV
+    camera path across the requested frame count (`interpolate_evidence_poses`
+    with shortest-arc yaw; test
+    `evidence_pose_interpolation_follows_observed_camera_path`).
+  - Auto-loaded `.fit.json` geometry and lighting are opt-in only via
+    `RHEO_FIT_GEOMETRY` / `RHEO_FIT_LIGHTING` (explicit `RHEO_ARCH_FIT` still
+    loads for solver trials); stale Q2 fit floor_y=1.14 no longer overrides the
+    seed-derived frame.
+  - Seed-derived floor datum now uses the lower envelope of horizontal support
+    p-sets (2% quantile) instead of the 25% quantile polluted by noisy
+    up-normals; Q2 floor datum **1.122 -> 0.682 m**, lifting source-pose eye
+    height from ~0.27-0.69 m to ~0.73-1.13 m (Wolf 0.701 -> 0.414 m).
+  Evidence: Q2 observed-start frame at source pose vs source frame MAE
+  **1.40** (old inferred closure path ~45-48 MAE); source-derived camera path
+  uses observed 36-view trajectory (x -0.81..2.04, y 1.41..1.82, z
+  -0.29..0.35, pitch -0.17..0.16) instead of the mismatched old 96-pose path.
+  Fresh `out/1302_q2_observed_source_poses.mp4` (4 s, 1280x720, 24 fps,
+  SSAA4, 96 frames): Rheo reports Quake2 footage resemblance (dark interior/
+  doorway/courtyard/tiled floor/lights/enemy) and natural low-angle first-
+  person camera height, but flags tearing/flicker edge artifacts -> not final
+  QA pass. Fresh `out/1303_wolf3d_fresh.mp4`: Rheo clean/no glitches but flags
+  low camera height after floor change. Tests: `rheo-dzog` 441, `dzog-seed`
+  49, `dzog-play` **112**, `rheo-dzog-render` 231, `rheo-bundle` 10, lawful
+  33/33, holon 9/9, single-world 9/9, moment agreement PASS, capture corpus
+  PASS (3/3 local bundles after cleanup; 7 controls). Housekeeping: repo
+  restored from origin/v3 after accidental cleanup of untracked files; storage
+  reduced to ~57 MB; old untracked out/ and sources/ media are not restored.
+  D1 baseline gate open items: archived clip paths and Raptor source video
+  removed by cleanup.
   **Q2 inferred ceiling luminaire slice (2026-12-16):** underdetermined
   no-room/no-feature closures now also place inferred ceiling luminaire panels
   per bay (`INFERRED_CEILING_LUMINAIRE_EMISSION=0.8`,

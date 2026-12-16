@@ -2482,6 +2482,14 @@ across scales rather than smallest scale priority; real contact-sign agreement
 rises to ~0.92 (threshold 0.95), envelope coverage remains ~0.86-0.88, and 2D
 holdout still has no agreeing observed views.
 
+**Observed source camera path and seed-derived floor datum (2026-12-16).**
+Render playback can interpolate the bundle's observed OBSV camera path
+(`--poses evidence`); auto-loaded `.fit.json` geometry/lighting require
+explicit opt-in (`RHEO_FIT_GEOMETRY` / `RHEO_FIT_LIGHTING`, or explicit
+`RHEO_ARCH_FIT`). Architecture floor height derives from the lower envelope of
+observed horizontal support planes, keeping camera eye height coherent with
+source footage and avoiding stale fit floor overrides.
+
 **Held-out raw outlier coverage reporting (2026-12-16).** Holdout audits
 separate raw uncovered-cell outliers and envelope-excluded cells (outside seed
 views/bounds) from envelope-gated coverage, and the D1 baseline gate records

@@ -3192,7 +3192,10 @@ fn derive_seed_frame(
             if floor_ys.is_empty() {
                 seed.bounds.min[1]
             } else {
-                floor_ys[(floor_ys.len() as f32 * 0.25) as usize]
+                // Lower envelope of horizontal support p-sets: the floor is the
+                // lowest coherent horizontal stratum, not the median of noisy
+                // up-facing normals (which can sit far above the ground).
+                floor_ys[(floor_ys.len() as f32 * 0.02) as usize]
             }
         })
     });

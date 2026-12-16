@@ -85,6 +85,8 @@ pub struct PlayOptions {
     /// A list of poses to render in one process: the renderer, the uploads and
     /// the field solve are paid once for the batch, not once per observer.
     /// The camera is an observer idempotent; the field does not depend on it.
+    /// The sentinel `evidence` interpolates the bundle's observed OBSV camera
+    /// path over the requested frame count.
     pub poses: Option<PathBuf>,
     pub fps: f32,
     pub window: bool,
@@ -8933,6 +8935,60 @@ fn readback_rgba(
     Ok(rgba)
 }
 
+fn interpolate_evidence_poses(
+    views: &[dzog_seed::evidence::ObservedView],
+    frames: usize,
+) -> Vec<rheo_dzog_render::room::RoomCamera> {
+    if views.is_empty() || frames == 0 {
+        return Vec::new();
+    }
+    let last = views.len().saturating_sub(1) as f32;
+    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let mut out = Vec::with_capacity(frames);
+    for frame in 0..frames {
+        let t = if frames <= 1 {
+            0.0
+        } else {
+            frame as f32 * last / (frames - 1) as f32
+        };
+        let i0 = (t.floor() as usize).min(views.len() - 1);
+        let i1 = (i0 + 1).min(views.len() - 1);
+        let alpha = t - i0 as f32;
+        let a = &views[i0];
+        let b = &views[i1];
+        let yaw_delta = (b.yaw - a.yaw + std::f32::consts::PI)
+            .rem_euclid(std::f32::consts::TAU)
+            - std::f32::consts::PI;
+        out.push(rheo_dzog_render::room::RoomCamera {
+            position: [
+                lerp(a.position[0], b.position[0], alpha),
+                lerp(a.position[1], b.position[1], alpha),
+                lerp(a.position[2], b.position[2], alpha),
+            ],
+            yaw: a.yaw + yaw_delta * alpha,
+            pitch: lerp(a.pitch, b.pitch, alpha),
+            fov_deg: lerp(a.fov_deg, b.fov_deg, alpha),
+        });
+    }
+    out
+}
+
+fn evidence_pose_sequence(
+    bundle: &std::path::Path,
+    frames: usize,
+) -> Result<Vec<rheo_dzog_render::room::RoomCamera>, String> {
+    let bytes = std::fs::read(bundle).map_err(|error| format!("evidence poses: {error}"))?;
+    let raw = read_section(&bytes, "evidence/appearance")
+        .map_err(|error| format!("evidence poses: no evidence/appearance section: {error}"))?;
+    let views = dzog_seed::evidence::parse_obsv(&raw)
+        .map_err(|error| format!("evidence poses: {error}"))?;
+    let poses = interpolate_evidence_poses(&views, frames);
+    if poses.is_empty() {
+        return Err("evidence poses: bundle has no observed views".into());
+    }
+    Ok(poses)
+}
+
 fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> Result<(), String> {
     let scene_base = authored.options.scene_base;
     let stream_disabled = std::env::var_os("RHEO_NO_STREAM").is_some()
@@ -8948,6 +9004,11 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     let mut fit_bounce_gain: Option<f32> = None;
     let mut fit_sky_gain: Option<f32> = None;
     {
+        let explicit_fit = std::env::var_os("RHEO_ARCH_FIT").is_some();
+        let allow_fit_geometry =
+            explicit_fit || std::env::var_os("RHEO_FIT_GEOMETRY").is_some();
+        let allow_fit_lighting =
+            explicit_fit || std::env::var_os("RHEO_FIT_LIGHTING").is_some();
         let fit_path = std::env::var_os("RHEO_ARCH_FIT")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| options.bundle.with_extension("fit.json"));
@@ -8956,32 +9017,38 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             && let Some(params) = value.get("params").and_then(|v| v.as_object())
         {
             let get = |k: &str| params.get(k).and_then(|v| v.as_f64()).map(|v| v as f32);
-            if let Some(v) = get("stage_fraction") { bundle_arch_fit.stage_fraction = v; }
-            if let Some(v) = get("half_width") { bundle_arch_fit.half_width = Some(v); }
-            if let Some(v) = get("floor_y") { bundle_arch_fit.floor_y = Some(v); }
-            if let Some(v) = get("ceil_y") { bundle_arch_fit.ceil_y = Some(v); }
-            if let Some(v) = get("door_bottom") { bundle_arch_fit.door_bottom = v; }
-            if let Some(v) = get("door_top") { bundle_arch_fit.door_top = v; }
-            if let Some(v) = get("panel_offset") { bundle_arch_fit.panel_offset = v; }
-            if let Some(v) = get("panel_half") { bundle_arch_fit.panel_half = v; }
-            if let Some(v) = get("gain") { bundle_arch_fit.gain = v; }
-            if let Some(v) = get("wall_gain") { bundle_arch_fit.wall_gain = v; }
-            if let Some(v) = get("floor_gain") { bundle_arch_fit.floor_gain = v; }
-            if let Some(v) = get("facade_gain") { bundle_arch_fit.facade_gain = v; }
-            if let Some(v) = get("stone_gain") { bundle_arch_fit.stone_gain = v; }
-            if let Some(v) = get("lamp_y_offset") { bundle_arch_fit.lamp_y_offset = v; }
-            // Lighting balance comes from the seed-derived LightingClosure in
-            // production; stale per-bundle fit lighting values require an
-            // explicit RHEO_FIT_LIGHTING opt-in for solver trials.
-            if let Some(v) = get("ambient_r") { fit_ambient_r = Some(v); }
-            if let Some(v) = get("ambient_g") { fit_ambient_g = Some(v); }
-            if let Some(v) = get("ambient_b") { fit_ambient_b = Some(v); }
-            if let Some(v) = get("light_gain") { fit_light_gain = Some(v); }
-            if let Some(v) = get("bounce_gain") { fit_bounce_gain = Some(v); }
-            if let Some(v) = get("sky_gain") { fit_sky_gain = Some(v); }
-            if let Some(v) = get("sky_visual_gain") { bundle_arch_fit.sky_visual_gain = v; }
-            fit_loaded = true;
-            eprintln!("architecture fit loaded from {}", fit_path.display());
+            // Production geometry comes from the seed-derived frame. Stale
+            // per-bundle fit geometry/lighting requires explicit opt-in (or an
+            // explicit RHEO_ARCH_FIT path for solver trials).
+            if allow_fit_geometry {
+                if let Some(v) = get("stage_fraction") { bundle_arch_fit.stage_fraction = v; }
+                if let Some(v) = get("half_width") { bundle_arch_fit.half_width = Some(v); }
+                if let Some(v) = get("floor_y") { bundle_arch_fit.floor_y = Some(v); }
+                if let Some(v) = get("ceil_y") { bundle_arch_fit.ceil_y = Some(v); }
+                if let Some(v) = get("door_bottom") { bundle_arch_fit.door_bottom = v; }
+                if let Some(v) = get("door_top") { bundle_arch_fit.door_top = v; }
+                if let Some(v) = get("panel_offset") { bundle_arch_fit.panel_offset = v; }
+                if let Some(v) = get("panel_half") { bundle_arch_fit.panel_half = v; }
+                if let Some(v) = get("lamp_y_offset") { bundle_arch_fit.lamp_y_offset = v; }
+            }
+            if allow_fit_lighting {
+                if let Some(v) = get("gain") { bundle_arch_fit.gain = v; }
+                if let Some(v) = get("wall_gain") { bundle_arch_fit.wall_gain = v; }
+                if let Some(v) = get("floor_gain") { bundle_arch_fit.floor_gain = v; }
+                if let Some(v) = get("facade_gain") { bundle_arch_fit.facade_gain = v; }
+                if let Some(v) = get("stone_gain") { bundle_arch_fit.stone_gain = v; }
+                if let Some(v) = get("ambient_r") { fit_ambient_r = Some(v); }
+                if let Some(v) = get("ambient_g") { fit_ambient_g = Some(v); }
+                if let Some(v) = get("ambient_b") { fit_ambient_b = Some(v); }
+                if let Some(v) = get("light_gain") { fit_light_gain = Some(v); }
+                if let Some(v) = get("bounce_gain") { fit_bounce_gain = Some(v); }
+                if let Some(v) = get("sky_gain") { fit_sky_gain = Some(v); }
+                if let Some(v) = get("sky_visual_gain") { bundle_arch_fit.sky_visual_gain = v; }
+            }
+            if allow_fit_geometry || allow_fit_lighting {
+                fit_loaded = true;
+                eprintln!("architecture fit loaded from {}", fit_path.display());
+            }
         }
         bundle_arch_fit.apply_env();
     }
@@ -10002,37 +10069,47 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     // A pose may carry its own exposure: the camera's exposure is part of the
     // observation (a capture's auto-exposure), not the scene's light. The
     // evaluation fits it per pose; the player leaves it to the seed by default.
-    let (mut still_poses, mut still_exposures, mut still_rolls): (Vec<rheo_dzog_render::room::RoomCamera>, Vec<Option<f32>>, Vec<f32>) = options
+    let (mut still_poses, mut still_exposures, mut still_rolls): (Vec<rheo_dzog_render::room::RoomCamera>, Vec<Option<f32>>, Vec<f32>) = if options
         .poses
-        .as_ref()
-        .map(|path| {
-            let text = std::fs::read_to_string(path).expect("poses json");
-            let values: Vec<serde_json::Value> =
-                serde_json::from_str(&text).expect("poses json");
-            let poses = values
-                .iter()
-                .map(|pose| rheo_dzog_render::room::RoomCamera {
-                    position: [
-                        pose["position"][0].as_f64().unwrap_or(0.0) as f32,
-                        pose["position"][1].as_f64().unwrap_or(0.0) as f32,
-                        pose["position"][2].as_f64().unwrap_or(0.0) as f32,
-                    ],
-                    yaw: pose["yaw"].as_f64().unwrap_or(0.0) as f32,
-                    pitch: pose["pitch"].as_f64().unwrap_or(0.0) as f32,
-                    fov_deg: pose["fov_deg"].as_f64().unwrap_or(60.0) as f32,
-                })
-                .collect();
-            let exposures = values
-                .iter()
-                .map(|pose| pose.get("exposure").and_then(|v| v.as_f64()).map(|v| v as f32))
-                .collect();
-            let rolls = values
-                .iter()
-                .map(|pose| pose.get("roll").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32)
-                .collect();
-            (poses, exposures, rolls)
-        })
-        .unwrap_or_default();
+        .as_deref()
+        == Some(std::path::Path::new("evidence"))
+    {
+        let poses = evidence_pose_sequence(&options.bundle, options.frames.max(1) as usize)?;
+        let count = poses.len();
+        (poses, vec![None; count], vec![0.0; count])
+    } else {
+        options
+            .poses
+            .as_ref()
+            .map(|path| {
+                let text = std::fs::read_to_string(path).expect("poses json");
+                let values: Vec<serde_json::Value> =
+                    serde_json::from_str(&text).expect("poses json");
+                let poses = values
+                    .iter()
+                    .map(|pose| rheo_dzog_render::room::RoomCamera {
+                        position: [
+                            pose["position"][0].as_f64().unwrap_or(0.0) as f32,
+                            pose["position"][1].as_f64().unwrap_or(0.0) as f32,
+                            pose["position"][2].as_f64().unwrap_or(0.0) as f32,
+                        ],
+                        yaw: pose["yaw"].as_f64().unwrap_or(0.0) as f32,
+                        pitch: pose["pitch"].as_f64().unwrap_or(0.0) as f32,
+                        fov_deg: pose["fov_deg"].as_f64().unwrap_or(60.0) as f32,
+                    })
+                    .collect();
+                let exposures = values
+                    .iter()
+                    .map(|pose| pose.get("exposure").and_then(|v| v.as_f64()).map(|v| v as f32))
+                    .collect();
+                let rolls = values
+                    .iter()
+                    .map(|pose| pose.get("roll").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32)
+                    .collect();
+                (poses, exposures, rolls)
+            })
+            .unwrap_or_default()
+    };
     if !walk_poses.is_empty() {
         still_rolls = if walk_rolls.len() == walk_poses.len() {
             walk_rolls
@@ -13021,5 +13098,37 @@ mod overlay_tests {
             rheo_dzog_render::room::decode_architecture_provenance(tris[0].p2[3]),
             Some(Origin::Observed)
         );
+    }
+
+    #[test]
+    fn evidence_pose_interpolation_follows_observed_camera_path() {
+        let view = |position: [f32; 3], yaw: f32, pitch: f32, fov_deg: f32| {
+            dzog_seed::evidence::ObservedView {
+                name: "v".into(),
+                position,
+                yaw,
+                pitch,
+                fov_deg,
+                roll: 0.0,
+                width: 1,
+                height: 1,
+                rgb: vec![[0, 0, 0]],
+                alpha: vec![255],
+            }
+        };
+        let views = vec![
+            view([0.0, 1.7, 0.0], 3.1, -0.1, 58.0),
+            view([2.0, 1.5, 0.0], -3.1, 0.1, 62.0),
+        ];
+        let poses = crate::play::interpolate_evidence_poses(&views, 5);
+        assert_eq!(poses.len(), 5);
+        assert_eq!(poses[0].position, [0.0, 1.7, 0.0]);
+        assert_eq!(poses[4].position, [2.0, 1.5, 0.0]);
+        assert!((poses[2].position[0] - 1.0).abs() < 1.0e-6);
+        assert!((poses[2].pitch).abs() < 1.0e-6);
+        assert!((poses[2].fov_deg - 60.0).abs() < 1.0e-6);
+        assert!((poses[2].yaw.abs() - std::f32::consts::PI).abs() < 0.03);
+        assert!(crate::play::interpolate_evidence_poses(&[], 5).is_empty());
+        assert!(crate::play::interpolate_evidence_poses(&views, 0).is_empty());
     }
 }
