@@ -1011,6 +1011,14 @@ explicit.
 - Fresh Rheo 1198 clip clean; still retains known aliasing/flat-lighting/no-crown
   notes (observer-only slice, renderer unchanged).
 
+### C2b2 two-model flow hypothesis bank (2026-12-15)
+
+- Added `fit_world_flow_hypotheses` (residual-cluster two-model affine split,
+  deduplicated/capped at 2) and per-cell minimum residual assignment in the
+  layered posterior; test verifies two independent planar flow regions and
+  one-model collapse. Fresh Rheo 1199 clip clean; still retains known aliasing/
+  flat-lighting/no-crown notes (observer-only slice).
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

@@ -454,9 +454,10 @@ fn extract_layers_and_attachments(
         let mut viewport_conf = vec![0.0f32; cells];
         let mut held_conf = vec![0.0f32; cells];
         let median = depth_medians[frame];
-        let affine = flow_fields[frame]
+        let hypotheses = flow_fields[frame]
             .as_ref()
-            .and_then(|flow| fit_world_flow(flow, &mask_grids[frame]));
+            .map(|flow| fit_world_flow_hypotheses(flow, &mask_grids[frame]))
+            .unwrap_or_default();
         let refined_matte = refine_matte_boundary(
             &alpha_grids[frame],
             &mask_grids[frame],
@@ -500,18 +501,23 @@ fn extract_layers_and_attachments(
                     }
                 }
             }
-            let (screen_fixed, world_mismatch) = match (&flow_fields[frame], affine) {
-                (Some(flow), Some(model)) if flow.valid[cell] => {
+            let (screen_fixed, world_mismatch) = match &flow_fields[frame] {
+                Some(flow) if !hypotheses.is_empty() && flow.valid[cell] => {
                     let fx = flow.dx[cell];
                     let fy = flow.dy[cell];
                     let nx = (cell % width) as f32 / width as f32;
                     let ny = (cell / width) as f32 / height as f32;
-                    let pred_x = model.a[0] + model.a[1] * nx + model.a[2] * ny;
-                    let pred_y = model.b[0] + model.b[1] * nx + model.b[2] * ny;
                     let magnitude = (fx * fx + fy * fy).sqrt();
                     let screen_fixed =
                         1.0 / (1.0 + (magnitude / FLOW_SIGMA_CELLS).powi(2));
-                    let residual = ((fx - pred_x).powi(2) + (fy - pred_y).powi(2)).sqrt();
+                    let residual = hypotheses
+                        .iter()
+                        .map(|model| {
+                            let pred_x = model.a[0] + model.a[1] * nx + model.a[2] * ny;
+                            let pred_y = model.b[0] + model.b[1] * nx + model.b[2] * ny;
+                            ((fx - pred_x).powi(2) + (fy - pred_y).powi(2)).sqrt()
+                        })
+                        .fold(f32::INFINITY, f32::min);
                     let mismatch =
                         1.0 - 1.0 / (1.0 + (residual / FLOW_SIGMA_CELLS).powi(2));
                     (screen_fixed.clamp(0.0, 1.0), mismatch.clamp(0.0, 1.0))
@@ -1088,13 +1094,20 @@ struct AffineFlow {
     b: [f32; 3],
 }
 
-fn fit_world_flow(flow: &FlowField, mask_grid: &[bool]) -> Option<AffineFlow> {
+fn fit_affine_cells(
+    flow: &FlowField,
+    mask_grid: &[bool],
+    subset: Option<&[usize]>,
+) -> Option<AffineFlow> {
     let mut normal = [[0.0f64; 3]; 3];
     let mut rhs_x = [0.0f64; 3];
     let mut rhs_y = [0.0f64; 3];
     let mut count = 0usize;
-    for cell in 0..flow.dx.len() {
-        if mask_grid[cell] || !flow.valid[cell] {
+    let cells = subset
+        .map(|cells| cells.to_vec())
+        .unwrap_or_else(|| (0..flow.dx.len()).collect());
+    for cell in cells {
+        if cell >= flow.dx.len() || mask_grid.get(cell).copied().unwrap_or(true) || !flow.valid[cell] {
             continue;
         }
         let nx = (cell % flow.width) as f64 / flow.width as f64;
@@ -1117,6 +1130,64 @@ fn fit_world_flow(flow: &FlowField, mask_grid: &[bool]) -> Option<AffineFlow> {
         a: [solved.0[0] as f32, solved.0[1] as f32, solved.0[2] as f32],
         b: [solved.1[0] as f32, solved.1[1] as f32, solved.1[2] as f32],
     })
+}
+
+fn fit_world_flow(flow: &FlowField, mask_grid: &[bool]) -> Option<AffineFlow> {
+    fit_affine_cells(flow, mask_grid, None)
+}
+
+/// Multi-hypothesis (two-model) world-flow bank: fit one affine world model,
+/// split background valid cells by signed residual and refit each side. This
+/// is a lightweight MLESAC-style split that keeps both planar hypotheses when
+/// independent world planes produce different affine flows; duplicate models
+/// collapse to one.
+fn fit_world_flow_hypotheses(flow: &FlowField, mask_grid: &[bool]) -> Vec<AffineFlow> {
+    let Some(initial) = fit_world_flow(flow, mask_grid) else {
+        return Vec::new();
+    };
+    let mut positive = Vec::new();
+    let mut negative = Vec::new();
+    for cell in 0..flow.dx.len() {
+        if mask_grid.get(cell).copied().unwrap_or(true) || !flow.valid[cell] {
+            continue;
+        }
+        let nx = (cell % flow.width) as f32 / flow.width as f32;
+        let ny = (cell / flow.width) as f32 / flow.height as f32;
+        let pred_x = initial.a[0] + initial.a[1] * nx + initial.a[2] * ny;
+        let pred_y = initial.b[0] + initial.b[1] * nx + initial.b[2] * ny;
+        let rx = flow.dx[cell] - pred_x;
+        let ry = flow.dy[cell] - pred_y;
+        let sign = if rx.abs() >= ry.abs() { rx } else { ry };
+        if sign >= 0.0 {
+            positive.push(cell);
+        } else {
+            negative.push(cell);
+        }
+    }
+    if positive.len() < 3 || negative.len() < 3 {
+        return vec![initial];
+    }
+    let mut models = vec![initial];
+    if let Some(model) = fit_affine_cells(flow, mask_grid, Some(&positive)) {
+        models.push(model);
+    }
+    if let Some(model) = fit_affine_cells(flow, mask_grid, Some(&negative)) {
+        models.push(model);
+    }
+    let mut unique: Vec<AffineFlow> = Vec::new();
+    for model in models {
+        let duplicate = unique.iter().any(|existing| {
+            (0..3).all(|i| {
+                (existing.a[i] - model.a[i]).abs() < 0.05
+                    && (existing.b[i] - model.b[i]).abs() < 0.05
+            })
+        });
+        if !duplicate {
+            unique.push(model);
+        }
+    }
+    unique.truncate(2);
+    unique
 }
 
 fn solve3(
@@ -1543,6 +1614,67 @@ mod tests {
         assert!(record.refusal.is_some());
         assert_eq!(record.coverage, 0.0);
     }
+    #[test]
+    fn flow_hypothesis_bank_keeps_two_world_planes() {
+        let width = 8usize;
+        let height = 8usize;
+        let cells = width * height;
+        let mut dx = vec![0.0f32; cells];
+        let mut dy = vec![0.0f32; cells];
+        for y in 0..height {
+            for x in 0..width {
+                let cell = y * width + x;
+                dx[cell] = if x < width / 2 { 1.0 } else { 5.0 };
+                dy[cell] = 0.0;
+            }
+        }
+        let flow = FlowField {
+            width,
+            height,
+            dx,
+            dy,
+            residual: vec![0.0; cells],
+            valid: vec![true; cells],
+            radius: 2.0,
+        };
+        let mask = vec![false; cells];
+        let models = fit_world_flow_hypotheses(&flow, &mask);
+        assert!(models.len() >= 2, "two independent flow planes must be kept");
+        let left = 4 * width + 1;
+        let right = 4 * width + 6;
+        let nx = (left % width) as f32 / width as f32;
+        let ny = (left / width) as f32 / height as f32;
+        let left_min = models
+            .iter()
+            .map(|model| {
+                let px = model.a[0] + model.a[1] * nx + model.a[2] * ny;
+                (px - flow.dx[left]).abs()
+            })
+            .fold(f32::INFINITY, f32::min);
+        let nx = (right % width) as f32 / width as f32;
+        let ny = (right / width) as f32 / height as f32;
+        let right_min = models
+            .iter()
+            .map(|model| {
+                let px = model.a[0] + model.a[1] * nx + model.a[2] * ny;
+                (px - flow.dx[right]).abs()
+            })
+            .fold(f32::INFINITY, f32::min);
+        assert!(left_min < 0.15, "left plane residual {left_min}");
+        assert!(right_min < 0.15, "right plane residual {right_min}");
+        // A single uniform flow model collapses to one hypothesis.
+        let single = FlowField {
+            width,
+            height,
+            dx: vec![2.0; cells],
+            dy: vec![0.0; cells],
+            residual: vec![0.0; cells],
+            valid: vec![true; cells],
+            radius: 2.0,
+        };
+        assert_eq!(fit_world_flow_hypotheses(&single, &mask).len(), 1);
+    }
+
     #[test]
     fn shape_text_cues_and_boundary_matte_are_band_limited_and_deterministic() {
         let width = 5usize;

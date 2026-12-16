@@ -2308,6 +2308,13 @@ declared temporal tolerance; a moment agrees only when both spatial and temporal
 errors fit. Verdicts stay labelled (`agrees` / `retain_analytic`); full-size
 image diff and GPU cascade parity remain open.
 
+**Observer two-model world-flow hypotheses (C2b2, 2026-12-15).** The observer
+layers fit an MLESAC-style two-model affine flow bank by residual-cluster
+refitting (capped/deduplicated at two models) and assign each cell the minimum
+residual across hypotheses, keeping independent planar motions instead of one
+global average. Temporal linking/occlusion ordering and 3D held geometry remain
+open.
+
 **Observer shape/text cues and boundary matte (C2b2, 2026-12-15).** The
 observer layers now include deterministic screen-space shape (edge) and
 text/stroke cues in the viewport/held posterior, plus soft-alpha matte
