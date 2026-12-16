@@ -2330,6 +2330,14 @@ walk, exact/Holon architecture, Holon clock/provenance and analytic moments
 share that authority; surface moments must declare `reads_shared_support` and
 must never claim observed provenance or instantiate a second support.
 
+**Measured 3D camera-local held support plane (2026-12-15).** Observer-held
+attachment geometry is measured in the camera frame: held cells contribute
+depth-lifted camera-local points accumulated as first/second moments, and the
+support plane is fitted by covariance PCA (normal oriented into the +z camera
+hemisphere, offset `-n·centroid`). The axis-aligned depth plane remains only
+the <3-point/degenerate fallback. Temporal linking and occlusion ordering
+remain open.
+
 **Subspace-gated observed projection parity (2026-12-15).** The
 observed-contact gate validates the selected `ProjectionSubspace` against the
 projected seed support: planar captures require quads parallel to the assessed

@@ -408,6 +408,23 @@ whole scene's biome/order, not a single-frame palette heuristic.
   model). Tests: `rheo-dzog` 406, `rheo-dzog-render` 229, `dzog-seed` **37**,
   `dzog-play` 111, lawful gate 30/30, holon conformance 9/9, single-world 9/9,
   moment agreement PASS.
+  **C2b2 measured 3D camera-local held plane slice (2026-12-15):**
+  observer now accumulates per-cell camera-local 3D held points from the
+  measured depth grid and observed camera ray/basis (first/second moments,
+  no point lists) and `fit_held_plane` fits the held support plane by
+  covariance PCA (unit normal oriented into +z camera forward, offset
+  `-n·centroid`), with the flat `[0,0,1]/mean_depth` plane kept only as the
+  <3-point/degenerate fallback. `extract_layers_and_attachments` receives the
+  observed views so held support geometry is measured in the camera frame.
+  Added `held_support_plane_fits_measured_camera_local_depth`: a synthetic
+  slanted held plate (normal [0.25,0.18,1], distance 0.45 m) recovers the
+  plane normal (|dot|>0.95) and offset (within 0.03 m); existing near-depth
+  held test now asserts flat plane normal/offset. Tests: `rheo-dzog` 410,
+  `rheo-dzog-render` 229, `dzog-seed` **38**, `dzog-play` 111, `rheo-bundle`
+  10, lawful 32/32, holon 9/9, single-world 9/9, moment agreement PASS; Wolf
+  observer record still deterministic (`observer: 16 frames ... 2
+  attachments`). Still open in C2b2: occlusion ordering/temporal linking,
+  full MLESAC/T-Linkage, held-out calibration.
   **Visible crown/lamp projection + brick edge AA slice (2026-12-15):**
   `observed_feature_projection_plan_in_frame` now gives emissive lamps a
   seed-tinted warm-white core and a distinct fixture depth/room-slot offset
@@ -1265,6 +1282,14 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 - Rheo clip: clean motion except a reported minor floor reflection flicker;
   the same bytes were called clean in 1204, so this is advisory model noise;
   no popping/tearing/aliasing/holes/occlusion/camera artifacts.
+
+### Fresh Rheo after C2b2 measured 3D held plane (2026-12-15)
+
+- Recorded `out/1206_wolf3d_c2b2_held_plane.mp4` (4.0 s, 1280x720, 24 fps,
+  SSAA4, 96 frames); byte-identical to 1202/1204/1205.
+- Rheo clip: no popping, flicker, tearing, holes, occlusion errors or camera
+  artifacts; reports minor static texture aliasing (same bytes previously
+  reviewed clean/with shimmer — advisory model noise).
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

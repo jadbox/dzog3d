@@ -24,7 +24,9 @@ use crate::calibrate::{bundle_depth_scale, calibrate_and_apply, scale_depth_view
 use crate::capture::{
     CaptureAssessOptions, assess_views, capture_view,
 };
-use crate::evidence::{DepthView, ObservedView, parse_dnsv, parse_obsv};
+use crate::evidence::{
+    DepthView, ObservedView, camera_basis, camera_ray_at, parse_dnsv, parse_obsv,
+};
 
 /// Named prior: screen-fixed HUD cells with temporal luma standard deviation
 /// at or below this (0..255 luma) are viewport candidates.
@@ -166,6 +168,7 @@ pub fn observe_views(
     }
     let record = build_observer_record(&inputs, capture)?;
     let (layers, attachments) = extract_layers_and_attachments(
+        views,
         &grids,
         &mask_grids,
         &alpha_grids,
@@ -384,9 +387,30 @@ struct LayerAccum {
     depth_count: usize,
     active_frames: usize,
     centroids: Vec<(usize, [f32; 2])>,
+    /// Camera-local 3D held points accumulated as moments for plane fitting
+    /// (first and second moments, not a point list).
+    point_count: usize,
+    point_sum: [f64; 3],
+    point_second: [[f64; 3]; 3],
+}
+
+impl LayerAccum {
+    fn push_point(&mut self, point: [f32; 3]) {
+        if !point.iter().all(|v| v.is_finite()) {
+            return;
+        }
+        self.point_count += 1;
+        for i in 0..3 {
+            self.point_sum[i] += point[i] as f64;
+            for j in 0..3 {
+                self.point_second[i][j] += point[i] as f64 * point[j] as f64;
+            }
+        }
+    }
 }
 
 fn extract_layers_and_attachments(
+    views: &[ObservedView],
     grids: &[LumaGrid],
     mask_grids: &[Vec<bool>],
     alpha_grids: &[Vec<f32>],
@@ -476,6 +500,8 @@ fn extract_layers_and_attachments(
         let mut held_cy = 0.0f64;
         let mut held_depth_sum = 0.0f64;
         let mut held_depth_count = 0usize;
+        let view = views.get(frame);
+        let view_basis = view.map(|view| camera_basis(view));
 
         for cell in 0..cells {
             if !mask_grids[frame][cell] {
@@ -594,6 +620,25 @@ fn extract_layers_and_attachments(
                     if let Some(value) = depth_value {
                         held_depth_sum += value as f64;
                         held_depth_count += 1;
+                        if let (Some(view), Some((forward, right, up))) =
+                            (view, view_basis)
+                        {
+                            let ox_i = cell % width;
+                            let oy_i = cell / width;
+                            let px = (ox_i as f32 + 0.5) / width as f32
+                                * view.width as f32;
+                            let py = (oy_i as f32 + 0.5) / height as f32
+                                * view.height as f32;
+                            let ray = camera_ray_at(view, px, py);
+                            let dot = |a: [f32; 3], b: [f32; 3]| {
+                                a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+                            };
+                            held_accum.push_point([
+                                dot(ray, right) * value,
+                                dot(ray, up) * value,
+                                dot(ray, forward) * value,
+                            ]);
+                        }
                     }
                 }
                 _ => {}
@@ -751,6 +796,110 @@ fn extract_layers_and_attachments(
     Ok((layers, attachments))
 }
 
+/// Fit the measured camera-local held support plane from 3D point moments.
+/// Returns `(unit normal, offset)` for `n·p + offset = 0`, orienting the normal
+/// toward the camera forward hemisphere (+z). Returns `None` when fewer than
+/// three points or a degenerate covariance exist.
+fn fit_held_plane(accum: &LayerAccum) -> Option<([f32; 3], f32)> {
+    if accum.point_count < 3 {
+        return None;
+    }
+    let inv = 1.0 / accum.point_count as f64;
+    let centroid = [
+        accum.point_sum[0] * inv,
+        accum.point_sum[1] * inv,
+        accum.point_sum[2] * inv,
+    ];
+    let mut cov = [[0.0f32; 3]; 3];
+    for i in 0..3 {
+        for j in 0..3 {
+            let value = accum.point_second[i][j] * inv
+                - centroid[i] * centroid[j];
+            cov[i][j] = value as f32;
+        }
+    }
+    // Jacobi eigen-decomposition; smallest eigenvalue eigenvector is normal.
+    let mut a = cov;
+    let mut v = [[1.0f32, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    for _ in 0..24 {
+        let (mut p, mut q) = (0usize, 1usize);
+        let mut max = a[0][1].abs();
+        for (i, j) in [(0, 2), (1, 2)] {
+            if a[i][j].abs() > max {
+                max = a[i][j].abs();
+                p = i;
+                q = j;
+            }
+        }
+        if max < 1.0e-9 {
+            break;
+        }
+        let theta = 0.5 * (2.0 * a[p][q]).atan2(a[q][q] - a[p][p]);
+        let (s, c) = theta.sin_cos();
+        let mut j = [[1.0f32, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        j[p][p] = c;
+        j[q][q] = c;
+        j[p][q] = s;
+        j[q][p] = -s;
+        let mut next = [[0.0f32; 3]; 3];
+        for r in 0..3 {
+            for col in 0..3 {
+                let mut sum = 0.0f32;
+                for k in 0..3 {
+                    sum += j[k][r] * a[k][col];
+                }
+                next[r][col] = sum;
+            }
+        }
+        a = [[0.0f32; 3]; 3];
+        for r in 0..3 {
+            for col in 0..3 {
+                let mut sum = 0.0f32;
+                for k in 0..3 {
+                    sum += next[r][k] * j[k][col];
+                }
+                a[r][col] = sum;
+            }
+        }
+        let mut nv = [[0.0f32; 3]; 3];
+        for r in 0..3 {
+            for col in 0..3 {
+                let mut sum = 0.0f32;
+                for k in 0..3 {
+                    sum += v[r][k] * j[k][col];
+                }
+                nv[r][col] = sum;
+            }
+        }
+        v = nv;
+    }
+    let eigenvalues = [a[0][0], a[1][1], a[2][2]];
+    let min_index = (0..3)
+        .min_by(|x, y| eigenvalues[*x].total_cmp(&eigenvalues[*y]))?;
+    if !eigenvalues[min_index].is_finite() {
+        return None;
+    }
+    let mut normal = [v[0][min_index], v[1][min_index], v[2][min_index]];
+    let len = (normal[0] * normal[0]
+        + normal[1] * normal[1]
+        + normal[2] * normal[2])
+        .sqrt();
+    if !len.is_finite() || len <= 1.0e-6 {
+        return None;
+    }
+    for value in &mut normal {
+        *value /= len;
+    }
+    // Orient the normal into the camera forward hemisphere (+z).
+    if normal[2] < 0.0 {
+        normal = [-normal[0], -normal[1], -normal[2]];
+    }
+    let offset = -(normal[0] as f64 * centroid[0]
+        + normal[1] as f64 * centroid[1]
+        + normal[2] as f64 * centroid[2]) as f32;
+    Some((normal, offset))
+}
+
 fn build_support(
     pages: &[AttachmentPage],
     color_frames: &[Option<[f32; 3]>],
@@ -800,9 +949,13 @@ fn build_support(
     } else {
         1.0
     };
-    let plane_offset = if held { -mean_depth } else { -1.0 };
+    let (plane_normal, plane_offset) = if held {
+        fit_held_plane(accum).unwrap_or(([0.0, 0.0, 1.0], -mean_depth))
+    } else {
+        ([0.0, 0.0, 1.0], -1.0)
+    };
     let plane = SeedPlane::new(
-        [0.0, 0.0, 1.0],
+        plane_normal,
         plane_offset,
         mean_coverage.clamp(0.0, 1.0),
         0.0,
@@ -1392,7 +1545,93 @@ mod tests {
         assert!(held.support.materials.len() == 1);
         assert!(held.support.motors.len() == 1);
         assert_eq!(record.layers.len(), 2);
+        let plane = &held.support.planes[0];
+        assert!(plane.normal[2].abs() > 0.9, "flat held patch normal {:?}", plane.normal);
+        assert!(plane.offset < -0.2 && plane.offset > -0.6, "offset {}", plane.offset);
         held.validate().unwrap();
+    }
+
+    #[test]
+    fn held_support_plane_fits_measured_camera_local_depth() {
+        let width = 48u32;
+        let height = 32u32;
+        let plane_normal_raw = [0.25f32, 0.18, 1.0];
+        let plane_len = (plane_normal_raw[0] * plane_normal_raw[0]
+            + plane_normal_raw[1] * plane_normal_raw[1]
+            + plane_normal_raw[2] * plane_normal_raw[2])
+            .sqrt();
+        let plane_normal = [
+            plane_normal_raw[0] / plane_len,
+            plane_normal_raw[1] / plane_len,
+            plane_normal_raw[2] / plane_len,
+        ];
+        let plane_distance = 0.45f32;
+        let mut views = Vec::new();
+        for (index, name) in ["a", "b"].into_iter().enumerate() {
+            let mut rgb = Vec::new();
+            let mut alpha = vec![255u8; (width * height) as usize];
+            for y in 0..height as usize {
+                for x in 0..width as usize {
+                    let v = ((x + y + index * 3) * 5 % 256) as u8;
+                    if (20..28).contains(&x) && (16..30).contains(&y) {
+                        alpha[y * width as usize + x] = 0;
+                    }
+                    rgb.push([v, 40, 200 - v / 2]);
+                }
+            }
+            views.push(ObservedView {
+                name: name.into(),
+                position: [index as f32 * 0.3, 1.6, 0.0],
+                yaw: 0.0,
+                pitch: 0.0,
+                fov_deg: 70.0,
+                roll: 0.0,
+                width,
+                height,
+                rgb,
+                alpha,
+            });
+        }
+        let mut depths = BTreeMap::new();
+        for view in &views {
+            let mut depth_view = depth();
+            for y in 16..30usize {
+                for x in 20..28usize {
+                    let ray = camera_ray_at(view, x as f32 + 0.5, y as f32 + 0.5);
+                    let along = ray[0] * plane_normal[0]
+                        + ray[1] * plane_normal[1]
+                        + ray[2] * plane_normal[2];
+                    depth_view.depth[y * 48 + x] = (plane_distance / along).clamp(0.2, 0.6);
+                }
+            }
+            depths.insert(view.name.clone(), depth_view);
+        }
+        let options = ObserverOptions {
+            capture: CaptureAssessOptions {
+                max_points: 400,
+                calibrate: false,
+                ..CaptureAssessOptions::default()
+            },
+            fps: 10.0,
+        };
+        let record = observe_views(&views, &depths, &options).unwrap();
+        let held = record
+            .attachments
+            .iter()
+            .find(|attachment| attachment.id == HELD_ATTACHMENT_ID)
+            .expect("slanted near-depth region becomes held attachment");
+        let plane = &held.support.planes[0];
+        let align = (plane.normal[0] * plane_normal[0]
+            + plane.normal[1] * plane_normal[1]
+            + plane.normal[2] * plane_normal[2])
+            .abs();
+        assert!(align > 0.95, "normal {:?} vs {:?}", plane.normal, plane_normal);
+        assert!(
+            (plane.offset + plane_distance).abs() < 0.03,
+            "offset {} vs {}",
+            plane.offset,
+            -plane_distance
+        );
     }
 
     fn test_options() -> ObserverOptions {

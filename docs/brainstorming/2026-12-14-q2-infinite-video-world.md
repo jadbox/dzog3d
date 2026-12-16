@@ -1064,6 +1064,13 @@ explicit.
   subspace on observed contact quads; observed-seed-only plan matches the
   Holon complex with 0 mismatches. A4 closed.
 
+### C2b2 measured 3D camera-local held plane (2026-12-15)
+
+- Held attachment support plane is now fitted by PCA from measured
+  camera-local 3D depth points (first/second moments) instead of a fixed
+  z-depth plane; slanted plate test recovers normal and offset. Temporal
+  linking/occlusion ordering remains open.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`
