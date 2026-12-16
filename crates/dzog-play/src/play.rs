@@ -8982,6 +8982,19 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         && let Ok(seed_bytes) = read_section(&bytes, "implicate")
         && let Ok(seed) = ImplicateSeed::decode(&seed_bytes)
     {
+        let capture_subspace = read_section(
+            &bytes,
+            rheo_dzog::capture::ASSESSMENT_SECTION,
+        )
+        .ok()
+        .and_then(|raw| rheo_dzog::capture::decode_assessment(&raw).ok())
+        .map(|model| rheo_dzog::capture::ProjectionSubspace::from_model(&model));
+        if let Some(subspace) = &capture_subspace {
+            eprintln!(
+                "capture subspace {:?} confidence {:.3}",
+                subspace.kind, subspace.confidence
+            );
+        }
         if !fit_loaded {
             let lighting = rheo_dzog::transport_moment::LightingClosure::from_seed(&seed);
             bundle_arch_fit.ambient = lighting.ambient;
@@ -9036,6 +9049,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             // archived grammar plan for A/B comparison.
             observed_projection: std::env::var_os("RHEO_GRAMMAR_BASELINE").is_none(),
             arch_fit: bundle_arch_fit,
+            capture_subspace,
             origin: Some(pack.support_origin),
             floor,
             ..WindowOptions::default()

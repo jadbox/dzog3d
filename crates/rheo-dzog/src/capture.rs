@@ -323,6 +323,19 @@ impl CaptureModel {
     }
 }
 
+/// Seed bundle section carrying the persisted `CaptureModel` assessment.
+pub const ASSESSMENT_SECTION: &str = "observed/assessment";
+
+/// Encode the capture model for the `observed/assessment` bundle section.
+pub fn encode_assessment(model: &CaptureModel) -> Result<Vec<u8>, String> {
+    serde_json::to_vec_pretty(model).map_err(|error| format!("capture assessment encode: {error}"))
+}
+
+/// Decode a persisted `observed/assessment` section.
+pub fn decode_assessment(bytes: &[u8]) -> Result<CaptureModel, String> {
+    serde_json::from_slice(bytes).map_err(|error| format!("capture assessment decode: {error}"))
+}
+
 /// Build the PGA motor mapping a canonical camera frame
 /// `(x=right, y=up, z=forward)` at the origin to the observed view.
 pub fn view_motor(view: &CaptureView) -> Option<Pga3> {
@@ -1141,6 +1154,17 @@ mod tests {
         assert!(model.pose_observability_rank < 6, "rank={}", model.pose_observability_rank);
         assert_eq!(model.pose_condition_number, 0.0);
         assert!(model.pose_min_singular_value >= 0.0);
+    }
+
+    #[test]
+    fn assessment_round_trips_through_bundle_section_bytes() {
+        let model = assess_capture(&box_scene()).unwrap();
+        let encoded = encode_assessment(&model).unwrap();
+        let decoded = decode_assessment(&encoded).unwrap();
+        assert_eq!(decoded, model);
+        let subspace = ProjectionSubspace::from_model(&decoded);
+        assert_eq!(subspace.kind, ProjectionSubspaceKind::Full3D);
+        assert_eq!(ASSESSMENT_SECTION, "observed/assessment");
     }
 
     #[test]

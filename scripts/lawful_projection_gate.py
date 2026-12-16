@@ -106,6 +106,13 @@ check(
     and ("fwidth(u)" in WGSL or "fwidth(pu)" in WGSL),
 )
 check(
+    "capture assessment: observed/assessment persisted and consumed by unfoldment",
+    "observed/assessment" in GEN
+    and '"observed/assessment"' in BUNDLE
+    and "capture_subspace" in PLAY
+    and "ASSESSMENT_SECTION" in GEN,
+)
+check(
     "shader: room wall hue is the observed material record, not a fixed tint",
     "0.88, 0.62, 1.35" not in WGSL
     and "Observed room wall material" in WGSL

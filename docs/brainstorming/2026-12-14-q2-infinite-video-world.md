@@ -1048,6 +1048,16 @@ explicit.
 - Fresh Rheo 1203 clip: clean motion, no aliasing/crawl, popping, holes or
   occlusion errors.
 
+### A4 assessment persistence + consumption (2026-12-15)
+
+- `observed/assessment` is now an allowed seed bundle section; `dzog-gen`
+  packs the assessed `CaptureModel`, `--unfold-scene` reads/computes it and
+  drives `UnfoldOptions.capture_subspace`, and `dzog-play` consumes it for
+  `WindowOptions.capture_subspace`.
+- Verified on Wolf bundle: `capture subspace Full3D confidence 0.969`,
+  328 architecture triangles; fresh Rheo 1204 clip clean with no
+  aliasing/crawl or temporal artifacts.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

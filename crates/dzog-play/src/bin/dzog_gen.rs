@@ -545,6 +545,50 @@ fn real_main() -> Result<(), String> {
             stage.elapsed().as_secs_f64()
         );
     }
+    // Persist the unified capture assessment as `observed/assessment`; the
+    // unfoldment reads the same section back to select its projection
+    // subspace (A4) without recomputing the measurement.
+    {
+        let stage = std::time::Instant::now();
+        let bytes = std::fs::read(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+        match dzog_seed::capture::assess_bundle(
+            &bytes,
+            &dzog_seed::capture::CaptureAssessOptions::default(),
+        ) {
+            Ok(model) => {
+                let assessment_path = work.join("observed_assessment.json");
+                std::fs::write(
+                    &assessment_path,
+                    rheo_dzog::capture::encode_assessment(&model)?,
+                )
+                .map_err(|e| format!("{}: {e}", assessment_path.display()))?;
+                run_logged(
+                    "python3",
+                    &[
+                        repo.join("scripts/pack_section.py")
+                            .to_string_lossy()
+                            .into_owned(),
+                        assessment_path.to_string_lossy().into_owned(),
+                        "observed/assessment".into(),
+                        out.to_string_lossy().into_owned(),
+                        out.to_string_lossy().into_owned(),
+                    ],
+                    &repo,
+                )?;
+                let subspace =
+                    rheo_dzog::capture::ProjectionSubspace::from_model(&model);
+                eprintln!(
+                    "dzog-gen: capture assessment subspace {:?} confidence {:.3} ({:.1}s)",
+                    subspace.kind,
+                    subspace.confidence,
+                    stage.elapsed().as_secs_f64()
+                );
+            }
+            Err(error) => {
+                eprintln!("dzog-gen: capture assessment skipped: {error}");
+            }
+        }
+    }
     println!(
         "dzog-gen: wrote {} from {}",
         out.display(),
@@ -567,6 +611,27 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
         serde_json::from_slice(&scene_bytes).map_err(|e| format!("scene json: {e}"))?;
 
     // 1. Enfold ImplicateSeed (4 heat channels, repeat motors, materials, harmonic bands).
+    let (capture_model, assessment_from_bundle) =
+        match rheo_bundle::read_section(&bundle_bytes, rheo_dzog::capture::ASSESSMENT_SECTION)
+            .ok()
+            .and_then(|raw| rheo_dzog::capture::decode_assessment(&raw).ok())
+        {
+            Some(model) => (model, true),
+            None => (
+                dzog_seed::capture::assess_bundle(
+                    &bundle_bytes,
+                    &dzog_seed::capture::CaptureAssessOptions::default(),
+                )?,
+                false,
+            ),
+        };
+    let capture_subspace = rheo_dzog::capture::ProjectionSubspace::from_model(&capture_model);
+    eprintln!(
+        "dzog-gen unfold: capture assessment {} subspace {:?} confidence {:.3}",
+        if assessment_from_bundle { "read" } else { "computed" },
+        capture_subspace.kind,
+        capture_subspace.confidence
+    );
     let mut seed = dzog_seed::enfold::enfold_bundle(
         &bundle_bytes,
         &dzog_seed::enfold::EnfoldOptions::default(),
@@ -626,6 +691,7 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
         .first()
         .map(|view| [view.position[0], view.position[2]]);
     options.periodic_tiling = std::env::var_os("DZOG_PERIODIC").is_some();
+    options.capture_subspace = Some(capture_subspace);
     options.max_breadth = std::env::var("DZOG_UNFOLD_BREADTH")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -904,6 +970,7 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
     let tmp_dir = std::env::temp_dir().join(format!("dzog_unfold_{}", std::process::id()));
     std::fs::create_dir_all(&tmp_dir).map_err(|e| e.to_string())?;
     let scene_path = tmp_dir.join("scene.json");
+    let assessment_path = tmp_dir.join("observed_assessment.json");
     let mesh_path = tmp_dir.join("forms.dmesh4");
     let seed_path = tmp_dir.join("implicate.seed");
     let holon_path = tmp_dir.join("brick.holn");
@@ -915,6 +982,11 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
         std::fs::write(&mesh_path, dmesh).map_err(|e| e.to_string())?;
     }
     std::fs::write(&seed_path, seed.encode()?).map_err(|e| e.to_string())?;
+    std::fs::write(
+        &assessment_path,
+        rheo_dzog::capture::encode_assessment(&capture_model)?,
+    )
+    .map_err(|e| e.to_string())?;
     std::fs::write(&holon_path, brick.complex.pack().to_bytes()).map_err(|e| e.to_string())?;
 
     std::fs::copy(input, output).map_err(|e| format!("copy {}: {e}", output.display()))?;
@@ -923,6 +995,7 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
         (&scene_path, "scene"),
         (&seed_path, "implicate"),
         (&holon_path, "holon"),
+        (&assessment_path, "observed/assessment"),
     ];
     if replacement_dmesh.is_some() {
         sections.push((&mesh_path, "evidence/mesh"));

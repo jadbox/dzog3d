@@ -2330,6 +2330,14 @@ walk, exact/Holon architecture, Holon clock/provenance and analytic moments
 share that authority; surface moments must declare `reads_shared_support` and
 must never claim observed provenance or instantiate a second support.
 
+**Capture assessment persistence and consumption (2026-12-15).** The bundle
+schema includes `observed/assessment` carrying the serialized `CaptureModel`.
+The generator assesses the finished bundle and persists the section;
+`--unfold-scene` reads or computes it, selects `ProjectionSubspace`, and
+carries it into `UnfoldOptions.capture_subspace`; the player reads the same
+section into `WindowOptions.capture_subspace` before building the stream
+window. One assessment, one subspace selection, one unfoldment path.
+
 **Projection subspace selection from capture algebra (2026-12-15).**
 `ProjectionSubspace::from_model` turns the measured `CaptureModel` into the
 minimal lawful unfoldment subspace: `Planar` for coplanar geometry,

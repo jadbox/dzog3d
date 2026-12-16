@@ -831,6 +831,24 @@ second shading world.
   confidence 0.969; Q2 start `Full3D` confidence 0.976. Still open: persist
   `CaptureModel` as `observed/assessment` bundle section and feed the
   assessed model end-to-end during bundle generation.
+  **A4 assessment persistence + consumption slice (2026-12-15):**
+  `rheo_bundle::seed::ALLOWED` now includes `observed/assessment` (22
+  sections). `rheo_dzog::capture::{ASSESSMENT_SECTION, encode_assessment,
+  decode_assessment}` round-trip the `CaptureModel` JSON. The `dzog-gen`
+  generation path assesses the finished bundle and packs it as
+  `observed/assessment`; `--unfold-scene` reads the persisted assessment if
+  present (else computes it), selects `ProjectionSubspace::from_model`, sets
+  `UnfoldOptions.capture_subspace`, and repacks the section; `dzog-play`
+  reads the section before opening the stream window and sets
+  `WindowOptions.capture_subspace`. Verified end-to-end: packed assessed
+  Wolf bundle prints `capture subspace Full3D confidence 0.969` and `exact
+  architecture carrier: 328 triangles`; `--unfold-scene` on
+  `wolf_observed_base.lvl` computed/wrote 10 sections including
+  `observed/assessment`. Lawful gate check added (31/31). Tests:
+  `rheo-dzog` 409, `rheo-dzog-render` 229, `dzog-seed` 37, `dzog-play` 111,
+  `rheo-bundle` 10, holon 9/9, single-world 9/9, moment agreement PASS.
+  Remaining: feed assessed subspace directly into observed-seed-only
+  projection parity gate and remaining pipeline entry points.
   **Feature frame-placement + crown trim slice (2026-12-15):**
   `observed_feature_projection_plan_in_frame` now places the observed
   feature/lamp closure on the derived seed frame (floor/ceiling/side-wall
@@ -1214,6 +1232,16 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 - Rheo clip: clean steady motion, **no popping, flicker, tearing,
   aliasing/crawl, holes, occlusion errors or camera artifacts**; notes brick
   textures remain painterly/low-resolution (style, not temporal artifact).
+
+### Fresh Rheo after A4 assessment persistence + consumption (2026-12-15)
+
+- Recorded `out/1204_wolf3d_a4_assessment.mp4` (4.0 s, 1280x720, 24 fps,
+  SSAA4, 96 frames) from the assessed bundle (`observed/assessment`
+  consumed, `Full3D` subspace).
+- Rheo clip: clean steady forward motion, **no popping, flicker, tearing,
+  aliasing/crawl, holes, occlusion errors or camera artifacts**; notes brick
+  textures remain soft/low-resolution and a minor foreground floor/wall
+  junction artifact (static, not temporal).
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 
