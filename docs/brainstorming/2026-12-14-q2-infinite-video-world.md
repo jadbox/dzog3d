@@ -1160,6 +1160,14 @@ explicit.
   features get longitudinal slots in the motif pitch and non-emissive decals
   use `ARCH_FORM_DECAL` matte panel law. Fresh 1218 Rheo frame/clip clean.
 
+### P1 projection hypothesis ranking (2026-12-15)
+
+- Capture model now ranks perspective, scaled-orthographic affine and
+  planar homography hypotheses with held-out point RMS+BIC. Synthetic box ->
+  Perspective, orthographic grid -> AffineOrthographic, planar moving scene
+  ranks all three deterministically. Wired into CaptureModel/CLI; essential/
+  fundamental hypotheses remain open.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

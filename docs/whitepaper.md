@@ -2369,6 +2369,13 @@ carries the optional `WhitenedObservability` report populated by
 `assess_capture` at the default pixel sigma; the assess CLI exposes rank,
 singular values, condition, gauge dimension and observable covariance.
 
+**Ranked projection hypotheses with held-out scoring (2026-12-15).** The
+capture model ranks calibrated perspective, scaled-orthographic affine and
+per-view planar homography hypotheses over the same observations using
+held-out point RMS and BIC, preserving confidence/ambiguity rather than a
+single RMS ratio. Essential/fundamental models and intrinsic estimation remain
+open.
+
 **Whitened-Jacobian observability (2026-12-15).** Pose observability is
 computed from the whitened reprojection Jacobian `J_w = Sigma^{-1/2}
 dr/dtheta`: singular values, condition number, pseudoinverse covariance on the

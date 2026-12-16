@@ -182,6 +182,26 @@ measured gate, not prose.
   motion excites them. Return ranked hypotheses + covariance/ambiguity, not
   one scalar. Gate: synthetic rotation-only, planar-homography, affine,
   orthographic and perspective controls; no depth self-model leakage.
+  **P1 projection hypothesis ranking slice landed (2026-12-15):** added
+  `ProjectionModelKind`, `ProjectionHypothesis`, `rank_projection_hypotheses`
+  in `capture.rs` with deterministic held-out points (every 4th point) and
+  BIC + held-out RMS scoring over three hypotheses: calibrated perspective
+  pinhole, scaled-orthographic affine (fitted `su/sv`), and per-view planar
+  homography (DLT normal equations over PCA plane coordinates). Reports
+  train/held-out RMS, BIC, parameter count, score, confidence and ambiguity
+  (close held-out scores clamp confidence). Wired as
+  `CaptureModel.projection_hypotheses` (serde default) and printed by
+  `dzog-gen seed assess`. Test
+  `projection_hypotheses_rank_perspective_affine_and_homography_with_holdout`:
+  perspective box selects Perspective with heldout <0.05 px; orthographic
+  grid selects AffineOrthographic exactly; moving planar scene ranks all three
+  with homography train rms <0.1 and deterministic repeat; empty evidence
+  errors. Verified on Wolf bundle: top Perspective, train/heldout 0.000 px,
+  3 ranked. Tests: `rheo-dzog` **418**, `rheo-dzog-render` 231, `dzog-seed`
+  40, `dzog-play` 111, `rheo-bundle` 10, lawful 33/33, holon 9/9,
+  single-world 9/9, moment agreement PASS, capture corpus gate PASS.
+  Remaining: essential/fundamental (5/7/8-pt) hypotheses, intrinsic
+  estimation, covariance-weighted refinement and parametric bootstrap.
 - [ ] **Observability/uncertainty from the whitened Jacobian.**
   Replace fixed eigen-rank cutoffs (`1e-3`), `depth_observability = rank/3`,
   and the hand confidence product with the whitened residual Jacobian
@@ -1601,6 +1621,14 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   clean, no glitch/overlap/flicker/corruption/holes/geometry errors; clip
   clean. Colored floor squares are seed support-0 floor-feature panels
   (materials 41/44/47/50) now separated per room.
+
+### Fresh Rheo after P1 projection hypothesis ranking (2026-12-15)
+
+- Recorded `out/1219_wolf3d_p1_model_hypotheses.mp4` (4.0 s, 1280x720,
+  24 fps, SSAA4, 96 frames); byte-identical to 1218 (same md5).
+- Rheo clip: no corruption, tearing, holes, occlusion errors or camera
+  artifacts; reports slight wall-panel flicker/popping at 1 s on identical
+  bytes called clean in 1218 (advisory noise; panel frames checked stable).
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 
