@@ -108,6 +108,7 @@ struct Est {
 
 /// One supported edge of the view graph, with the correspondences that
 /// produced it (needed for the metric baseline).
+#[derive(Clone)]
 struct Edge {
     i: usize,
     j: usize,
@@ -818,18 +819,31 @@ fn main() -> Result<(), String> {
                 parent[a] = b;
             }
         }
-        let mut component_sizes: std::collections::BTreeMap<usize, usize> = std::collections::BTreeMap::new();
+        let mut component_members: std::collections::BTreeMap<usize, Vec<usize>> = std::collections::BTreeMap::new();
         for index in 0..count {
-            *component_sizes.entry(find(&mut parent, index)).or_insert(0) += 1;
+            component_members.entry(find(&mut parent, index)).or_default().push(index);
         }
-        let largest = component_sizes.values().copied().max().unwrap_or(0);
+        let mut component: Vec<usize> = Vec::new();
+        for members in component_members.values() {
+            if members.len() > component.len()
+                || (members.len() == component.len()
+                    && !members.is_empty()
+                    && (component.is_empty() || members[0] < component[0]))
+            {
+                component = members.clone();
+            }
+        }
+        let largest = component.len();
         println!(
-            "rotation-average: largest supported component {} of {} views",
-            largest, count
+            "rotation-average: largest supported component {} of {} views ({}..{})",
+            largest,
+            count,
+            component.first().copied().unwrap_or(0),
+            component.last().copied().unwrap_or(0)
         );
         // The largest component is the world that the data supports; a stray
-        // unlinked view must not forbid averaging the rest (measured: raptor
-        // 39/40 connected, previously refused by == count).
+        // unlinked view must not forbid averaging and exporting the rest
+        // (measured Q2 RTX: 17/20 connected with closed cycles and closure).
         if largest >= 16 && edges.len() + 1 >= largest {
             // Initialise by chaining consecutive edges (identity elsewhere).
             let mut abs: Vec<Mat3> = vec![identity(); count];
@@ -868,7 +882,7 @@ fn main() -> Result<(), String> {
                 let mut worst = 0.0f64;
                 let mut sum = 0.0f64;
                 let mut n = 0usize;
-                for index in 0..count {
+                for &index in &component {
                     let r_or = compose(cameras_list[index].1.rotation, transpose(cameras_list[0].1.rotation));
                     let err = rotation_error(abs[index], r_or);
                     worst = worst.max(err);
@@ -876,15 +890,20 @@ fn main() -> Result<(), String> {
                     n += 1;
                 }
                 println!(
-                    "rotation-average vs oracle: mean {:.2} deg, worst {:.2} deg over {} views",
+                    "rotation-average vs oracle: mean {:.2} deg, worst {:.2} deg over {} component views",
                     sum / n.max(1) as f64,
                     worst,
-                    count
+                    n
                 );
             }
             // The closure edge spans the whole run; it is never an edge of
             // the average (skip-2 only reaches 2), so this is independent.
-            let mut edge_residuals: Vec<f64> = edges
+            let component_set: std::collections::BTreeSet<usize> = component.iter().copied().collect();
+            let component_edges: Vec<&Edge> = edges
+                .iter()
+                .filter(|edge| component_set.contains(&edge.i) && component_set.contains(&edge.j))
+                .collect();
+            let mut edge_residuals: Vec<f64> = component_edges
                 .iter()
                 .map(|edge| {
                     let predicted = compose(edge.r, abs[edge.i]);
@@ -906,20 +925,56 @@ fn main() -> Result<(), String> {
                 at(1.0),
                 edge_residuals.len()
             );
-            let direct = estimate(0, count - 1);
+            let first = component[0];
+            let last = *component.last().unwrap_or(&first);
+            // Cycle certification on the selected component only: disconnected
+            // frames are labelled out of the world and must not poison its gate.
+            let mut component_residuals: Vec<f64> = Vec::new();
+            for index in 0..count.saturating_sub(2) {
+                let tri = [index, index + 1, index + 2];
+                if !tri.iter().all(|v| component_set.contains(v)) {
+                    continue;
+                }
+                let a = estimates[index].as_ref();
+                let b = estimates.get(index + 1).and_then(|e| e.as_ref());
+                let c = skip2.get(index).and_then(|e| e.as_ref());
+                if let (Some(a), Some(b), Some(c)) = (a, b, c) {
+                    if gate.admit(a.inliers, a.matches)
+                        && gate.admit(b.inliers, b.matches)
+                        && gate.admit(c.inliers, c.matches)
+                    {
+                        component_residuals.push(rotation_error(compose(b.r, a.r), c.r));
+                    }
+                }
+            }
+            let mut component_cycles_certified = cycles_certified;
+            if component_residuals.len() >= 3 {
+                component_residuals.sort_by(f64::total_cmp);
+                let at = |q: f64| component_residuals[((component_residuals.len() - 1) as f64 * q) as usize];
+                let p90 = at(0.9);
+                component_cycles_certified = p90 <= 3.0;
+                println!(
+                    "component cycle certification: {} triangles, median {:.2} deg, p90 {:.2} deg -> {}",
+                    component_residuals.len(),
+                    at(0.5),
+                    p90,
+                    if component_cycles_certified { "CERTIFIED" } else { "REFUSED (p90 > 3 deg)" }
+                );
+            }
+            let direct = estimate(first, last);
             let mut closure_ok = true;
             let mut closure_verdict = "INCONCLUSIVE (weak closure support)";
             match &direct {
                 Some(c) => {
-                    let residual = rotation_error(abs[count - 1], c.r);
+                    let relative = compose(abs[last], transpose(abs[first]));
+                    let residual = rotation_error(relative, c.r);
                     let admitted = gate.admit(c.inliers, c.matches) && c.cheirality >= 0.60;
                     if admitted {
                         closure_ok = residual <= 8.0;
                         closure_verdict = if closure_ok { "ACCEPT" } else { "REFUSE" };
                     }
                     println!(
-                        "rotation-average closure (direct 0->{}): {residual:.2} deg, support {}/{} cheirality {:.2} admitted {} -> {}",
-                        count - 1,
+                        "rotation-average closure (direct {first}->{last}): {residual:.2} deg, support {}/{} cheirality {:.2} admitted {} -> {}",
                         c.inliers,
                         c.matches,
                         c.cheirality,
@@ -951,12 +1006,55 @@ fn main() -> Result<(), String> {
             // streaming chain: the averaged rotors plus depth-measured
             // baselines over a spanning tree of the supported edges.
             if let Some(path) = write_evidence.as_ref() {
-                if largest == count && cycles_certified && closure_ok {
+                if component_cycles_certified && closure_ok {
+                    // Export the certified connected component anchored at its
+                    // own first view; disconnected frames are labelled out of
+                    // the world rather than poisoning the certified subset.
+                    let anchor_t = transpose(abs[first]);
+                    let map: std::collections::BTreeMap<usize, usize> = component
+                        .iter()
+                        .enumerate()
+                        .map(|(k, &index)| (index, k))
+                        .collect();
+                    let sub_abs: Vec<Mat3> = component
+                        .iter()
+                        .map(|&index| compose(abs[index], anchor_t))
+                        .collect();
+                    let sub_cameras: Vec<(String, Oracle)> = component
+                        .iter()
+                        .map(|&index| {
+                            let (name, oracle) = &cameras_list[index];
+                            (
+                                name.clone(),
+                                Oracle { rotation: oracle.rotation, center: oracle.center },
+                            )
+                        })
+                        .collect();
+                    let sub_edges: Vec<Edge> = component_edges
+                        .iter()
+                        .filter_map(|edge| {
+                            let i = *map.get(&edge.i)?;
+                            let j = *map.get(&edge.j)?;
+                            Some(Edge {
+                                i,
+                                j,
+                                r: edge.r,
+                                w: edge.w,
+                                pa: edge.pa.clone(),
+                                pb: edge.pb.clone(),
+                                mask: edge.mask.clone(),
+                            })
+                        })
+                        .collect();
+                    println!(
+                        "certified component export: {largest}/{count} views ({}..{}), cycles closed, closure closed -> anchored at {}",
+                        first, last, cameras_list[first].0
+                    );
                     export_certified(
                         path,
-                        &abs,
-                        &edges,
-                        &cameras_list,
+                        &sub_abs,
+                        &sub_edges,
+                        &sub_cameras,
                         [fx, fy, cx, cy],
                         frame_size,
                         scale_used,
@@ -966,8 +1064,8 @@ fn main() -> Result<(), String> {
                     )?;
                 } else {
                     eprintln!(
-                        "write-evidence: certified component {largest}/{count}, cycles {}, global closure {}; refusing to export an uncertified world",
-                        if cycles_certified { "closed" } else { "open" },
+                        "write-evidence: certified component {largest}/{count}, cycles {}, closure {}; refusing to export an uncertified world",
+                        if component_cycles_certified { "closed" } else { "open" },
                         if closure_ok { "closed" } else { "open" }
                     );
                 }

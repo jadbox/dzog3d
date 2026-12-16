@@ -1,5 +1,10 @@
 # Tasks — Pure Dzog Holon Foundation & Infinite Video World
 
+> **Before working a slice:** read `AGENTS.md`, *The Undivided Universe*
+> (`../The_Undivided_universe.md`, especially ch. 15 math), and
+> `docs/whitepaper.md` to get the context required to carefully work through
+> `tasks.md`.
+
 > **Archive:** completed/superseded work through 2026-12-15 is in
 > [`docs/archive/tasks-2026-12-15-pre-holon-plan.md`](docs/archive/tasks-2026-12-15-pre-holon-plan.md).
 > **Authoritative plan:** [`docs/brainstorming/2026-12-14-q2-infinite-video-world.md`](docs/brainstorming/2026-12-14-q2-infinite-video-world.md)
@@ -149,6 +154,20 @@ renderer.
   40:35, 429 MB, 1280x720 VP9). `sources/manifest.json` records ids/titles/
   URLs/ffprobe metadata. Next: cost/registration/seed assessment on these
   four sources via one concise analysis harness before any engine tuning.
+  **A3/D1 native Q2 RTX probe (2026-12-16):** `motor_chain --certify` now
+  exports the largest certified connected component instead of refusing when
+  isolated frames break full-count connectivity; measured on the Q2 RTX
+  window: 17/20 connected views (3..19), 13 component cycles p90 0.17 deg,
+  48,887 back-projected points, evidence exported. Full `dzog-gen` completed
+  end-to-end on c_915 (12 s, 960px): wrote a 15.7 MB bundle. Blockers found
+  before tuning: `rheo scene from-evidence` ignores the native metric gauge
+  (1.0) and re-derives scale from camera-up alignment plus a fitted horizontal
+  plane, yielding `frame_scale=1600` (and a plane above the cloud envelope);
+  that 1600x scale corrupts `evidence/dense` and makes `seed assess` refuse
+  (13 fit views, 0 observed points); native `upright` also chose a slanted
+  dominant plane. Fix native scene gauge/alignment and upright plane selection
+  before fine-grain Q2 RTX tests; then build A3 cost/registration/seed harness
+  and C3/C4/C5 biome seed/gates.
 - [x] **A4 — Feed capture model into unfoldment (landed 2026-12-15).**
   Persist `CaptureModel` as bundle section `observed/assessment` (JSON or
   compact binary) and carry it into `ImplicateSeed`/`UnfoldOptions`. Select
