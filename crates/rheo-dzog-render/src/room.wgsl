@@ -454,6 +454,7 @@ struct HolonParams {
     arch3: vec4<f32>,         // u_center, v_stage, pitch, lamp_y_offset
     arch4: vec4<f32>,         // x bounce gain, y sky backdrop gain, z/w reserved
     arch5: vec4<f32>,         // x haze start, y extinction, z max scatter, w gain
+    arch6: vec4<f32>,         // x lamp white mix, y lamp radiance, z trim level, w trim neutral mix
 };
 
 struct HolonHeader {
@@ -3636,8 +3637,8 @@ fn q2_role_reflectance(
         // restrained seed tint. No high-frequency banding across the fixture.
         let lmax = max(seed_rgb.r, max(seed_rgb.g, seed_rgb.b));
         let tint = seed_rgb / max(lmax, 0.08);
-        let lamp = mix(vec3<f32>(1.0), tint, 0.12);
-        radiance = lamp * 0.88;
+        let lamp = mix(vec3<f32>(1.0), tint, holon_params.arch6.x);
+        radiance = lamp * holon_params.arch6.y;
     } else if (role == 12u) {
         // Dark reveal under crown molding: crisp shadow line increases trim
         // contrast against light masonry walls.
@@ -3645,8 +3646,8 @@ fn q2_role_reflectance(
     } else if (role == 11u) {
         // Crown molding / trim band: bright warm-neutral painted profile that
         // separates clearly from both masonry walls and the dark ceiling.
-        let base = role_luma_base(seed_rgb, 1.0);
-        let trim_tint = mix(base, vec3<f32>(0.96, 0.92, 0.84), 0.38);
+        let base = role_luma_base(seed_rgb, holon_params.arch6.z);
+        let trim_tint = mix(base, vec3<f32>(0.96, 0.92, 0.84), holon_params.arch6.w);
         let groove_keep = 1.0 - smoothstep(0.8, 2.4, fwidth(p_hit.y * 14.0));
         let groove = mix(0.5, smoothstep(0.02, 0.06, abs(fract(p_hit.y * 14.0) - 0.5)), groove_keep);
         let bevel = 0.70 + 0.30 * groove;

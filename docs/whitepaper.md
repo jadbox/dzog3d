@@ -2286,6 +2286,13 @@ provenance into the carrier sentinel. All production grammar primitives
 validate as `Inferred` + `TemplateGrammar`; HolonRegion producer/generation
 remains open.
 
+**Seed-derived luminaire/trim closure (2026-12-15).** `MaterialClosure::
+from_seed` closes shader lamp white mix/radiance and crown trim level/neutral
+tint from seed material albedo luma/chroma and observed feature emission, passed
+through `HolonParams.arch6` (`set_architecture_material`). Remaining
+role/material/luminaire constants are named priors in the moment registry; a
+shader token test gates the closure bindings.
+
 **Procedural material/edge AA (2026-12-15).** Analytic role material waves,
 grooves and grain are band-limited by screen-space derivatives; the ceiling
 rib phase is continuous in world space (no per-panel discontinuity), joint and

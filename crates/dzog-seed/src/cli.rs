@@ -214,20 +214,24 @@ fn moments(rest: &[String]) -> Result<(), String> {
     let seed_path = rest.windows(2).find_map(|pair| {
         (pair[0] == "--seed").then(|| pair[1].clone())
     });
-    let closure = match seed_path.as_deref() {
+    let closures = match seed_path.as_deref() {
         Some(path) => {
             let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
             let seed = ImplicateSeed::decode(&bytes)?;
-            Some(rheo_dzog::transport_moment::AerialHazeClosure::from_seed(&seed))
+            Some((
+                rheo_dzog::transport_moment::AerialHazeClosure::from_seed(&seed),
+                rheo_dzog::transport_moment::MaterialClosure::from_seed(&seed),
+            ))
         }
         None => None,
     };
     if rest.iter().any(|arg| arg == "--json") {
-        match closure {
-            Some(closure) => {
+        match closures {
+            Some((haze, material)) => {
                 let value = serde_json::json!({
                     "moments": moments,
-                    "aerial_haze_closure": closure,
+                    "aerial_haze_closure": haze,
+                    "material_closure": material,
                 });
                 println!(
                     "{}",
@@ -263,15 +267,26 @@ fn moments(rest: &[String]) -> Result<(), String> {
             moment.fixed_priors.len()
         );
     }
-    if let Some(closure) = closure {
+    if let Some((haze, material)) = closures {
         println!(
             "seed haze closure: path {:.3} m openness {:.3} -> start {:.3} m extinction {:.4}/m max {:.3} gain {:.3}",
-            closure.path_scale,
-            closure.openness,
-            closure.start_distance,
-            closure.extinction,
-            closure.max_scatter,
-            closure.gain
+            haze.path_scale,
+            haze.openness,
+            haze.start_distance,
+            haze.extinction,
+            haze.max_scatter,
+            haze.gain
+        );
+        println!(
+            "seed material closure: luma {:.3} chroma {:.3} emission mean {:.3} peak {:.3} -> lamp mix {:.3} radiance {:.3} trim level {:.3} neutral {:.3}",
+            material.material_luma,
+            material.material_chroma,
+            material.emission_mean,
+            material.emission_peak,
+            material.lamp_white_mix,
+            material.lamp_radiance,
+            material.trim_level,
+            material.trim_neutral_tint
         );
     }
     Ok(())

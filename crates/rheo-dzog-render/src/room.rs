@@ -4769,6 +4769,7 @@ pub struct RoomRenderer {
     architecture_bounce_gain: f32,
     architecture_sky_visual_gain: f32,
     architecture_haze: [f32; 4],
+    architecture_material: [f32; 4],
     architecture_lights: Vec<RoomLight>,
     observed_nodes_len: usize,
     observed_hidden: bool,
@@ -9143,6 +9144,7 @@ impl RoomRenderer {
             architecture_bounce_gain: 1.0,
             architecture_sky_visual_gain: 1.0,
             architecture_haze: [1.8, 0.070, 0.62, 0.42],
+            architecture_material: [0.12, 0.88, 1.0, 0.38],
             architecture_lights: Vec::new(),
             observed_nodes_len: 0,
             observed_hidden: false,
@@ -13386,6 +13388,21 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
         self.architecture_haze = out;
     }
 
+    /// Publish the seed-derived luminaire/trim closure: lamp white mix,
+    /// lamp radiance, crown trim level, crown neutral tint mix.
+    pub fn set_architecture_material(&mut self, material: [f32; 4]) {
+        let fallback = [0.12, 0.88, 1.0, 0.38];
+        let mut out = [0.0; 4];
+        for index in 0..4 {
+            out[index] = if material[index].is_finite() && material[index] >= 0.0 {
+                material[index]
+            } else {
+                fallback[index]
+            };
+        }
+        self.architecture_material = out;
+    }
+
     pub fn set_architecture_metrics(&mut self, queue: &wgpu::Queue, metrics: [f32; 8]) {
         self.architecture_center_u = metrics[4];
         self.architecture_floor_y = metrics[0];
@@ -13601,6 +13618,11 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
             &self.holons.params,
             112,
             bytemuck::cast_slice(&self.architecture_haze),
+        );
+        queue.write_buffer(
+            &self.holons.params,
+            128,
+            bytemuck::cast_slice(&self.architecture_material),
         );
         if std::env::var_os("RHEO_DEBUG_LIGHTS").is_some() {
             eprintln!("architecture lights: {} from {} tris", lights.len(), triangles.len());
@@ -19095,5 +19117,25 @@ mod provenance_sentinel_tests {
             assert_eq!(decode_architecture_provenance(encoded), Some(origin));
         }
         assert_eq!(decode_architecture_provenance(1.0), None);
+    }
+}
+
+#[cfg(test)]
+mod architecture_closure_tests {
+    use super::*;
+
+    #[test]
+    fn architecture_luminaire_and_trim_read_seed_closure_uniform() {
+        let source = include_str!("room.wgsl");
+        assert!(source.contains("arch6: vec4<f32>"));
+        assert!(source.contains("holon_params.arch6.x"));
+        assert!(source.contains("holon_params.arch6.y"));
+        assert!(source.contains("holon_params.arch6.z"));
+        assert!(source.contains("holon_params.arch6.w"));
+        assert!(source.contains("holon_params.arch5.y"));
+        assert!(!source.contains("let lamp = mix(vec3<f32>(1.0), tint, 0.12);"));
+        assert!(!source.contains("radiance = lamp * 0.88;"));
+        assert!(!source.contains("role_luma_base(seed_rgb, 1.0)"));
+        assert!(!source.contains("vec3<f32>(0.96, 0.92, 0.84), 0.38)"));
     }
 }

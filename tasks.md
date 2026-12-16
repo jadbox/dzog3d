@@ -581,8 +581,22 @@ second shading world.
   present; objective `brough` 1.2833→1.0069, `bhf` 0.00750→0.01994, `rough`
   0.9889→0.9803, `hi_freq` 0.01324→0.01796. Video-extracted still review
   remained noisy; 4.0 s clip clean with no aliasing/crawl.
-  Still open: role-10/11/12 semantic branches, luminaire/fit default constants
-  and formal registry naming of remaining material constants.
+  **Luminaire/trim closure slice (2026-12-15):** added
+  `transport_moment::MaterialClosure::from_seed` deriving lamp white mix,
+  lamp radiance, crown trim level and neutral tint mix from seed material
+  albedo luma/chroma and observed feature emission; wired via `HolonParams.
+  arch6` (`room.wgsl` role 8/11), `RoomRenderer::set_architecture_material`,
+  and `dzog-play` upload; holon params buffer 128→144 B. Remaining role/wood/
+  brick/ambient/luminaire constants are explicitly named priors in the
+  `material_form_reflectance` and `luminaire_flux` registry records. Added
+  shader token gate `architecture_luminaire_and_trim_read_seed_closure_uniform`
+  and `material_closure_derives_from_seed_and_tracks_changes`.
+  `dzog-gen seed moments --seed`: Wolf luma .421 chroma .225 emission mean .109
+  peak .777 -> lamp mix .109 radiance .889 trim level 1.002 neutral .471; Q2
+  luma .185 chroma .086 -> .100/.780/.889/.520. Tests: `rheo-dzog` **393**,
+  `rheo-dzog-render` **229**, `dzog-seed` 35, `dzog-play` 111, gate 30/30.
+  Still open: role-10/11/12 semantic branches, fit/ambient default closure and
+  remaining material waveform/scale priors.
 - [ ] **B3 — Reference field transport.**
   Implement one `flux(p,n)` / cascade reference path on the same support
   (CPU oracle + existing GPU cascade where available) that computes
@@ -747,6 +761,19 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 - Objective direct-still metrics: rough 0.9803, hi_freq 0.01796, trim 0.0041,
   wrough 1.0114, brough 1.0069, bhf 0.01994, bcov 0.055 (previous 1185:
   0.9889 / 0.01324 / 0.0026 / 1.0154 / 1.2833 / 0.00750 / 0.073).
+
+### Fresh Rheo after seed-derived luminaire/trim closure (2026-12-15)
+
+- Recorded `out/1187_wolf3d_material_closure.mp4` (4.0 s, 1280x720, 24 fps,
+  SSAA4, 96 frames; direct still `1187_wolf3d_material_closure_direct.png`,
+  video still `1187_wolf3d_material_closure_still.png`). Direct still differs
+  from 1186 by mean 0.03/255 (max 18) — closure values near prior literals.
+  Rheo direct/video-still calls were inconsistent (direct flagged aliasing/
+  shallow texture, extracted still flagged doorway/grout aliasing and flat AO);
+  4.0 s clip clean forward motion, no popping/flicker/tearing/aliasing crawl/
+  holes/occlusion errors/camera artifacts. Objective direct metrics: rough
+  0.9795, hi_freq 0.01797, trim 0.0041, wrough 1.0111, brough 1.0000, bhf
+  0.01997, bcov 0.056.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

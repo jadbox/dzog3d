@@ -869,6 +869,17 @@ explicit.
   clean with no aliasing/crawl. Objective brough 1.2833→1.0069, bhf
   0.00750→0.01994. Video-extracted still review remained noisy.
 
+### Workstream B2 luminaire/trim closure (2026-12-15)
+
+- `MaterialClosure::from_seed` derives lamp white mix/radiance and crown trim
+  level/neutral tint from seed material albedo luma/chroma and feature
+  emission; wired through `HolonParams.arch6`, `set_architecture_material`,
+  and `dzog-play`. Remaining material/luminaire constants named in registry
+  priors; token test checks shader reads arch6.
+- `dzog-gen seed moments --seed`: Wolf .109/.889/1.002/.471, Q2
+  .100/.780/.889/.520. Fresh 1187 clip clean; direct/video-still Rheo calls
+  inconsistent on residual aliasing/lighting.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

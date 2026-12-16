@@ -168,6 +168,113 @@ impl AerialHazeClosure {
     }
 }
 
+/// Seed-derived luminaire/trim reflectance closure.
+///
+/// Replaces fixed shader literals for luminaire whitening/radiance and crown
+/// trim level/tint. The values are measured from the seed material records
+/// (mean albedo luma, mean chroma) and observed feature emission records;
+/// formula normalisation/clamp constants remain named priors in the registry.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MaterialClosure {
+    /// Mix from pure white toward the seed luminaire tint.
+    pub lamp_white_mix: f32,
+    /// Seed luminaire core radiance.
+    pub lamp_radiance: f32,
+    /// Crown trim luminance level passed to `role_luma_base`.
+    pub trim_level: f32,
+    /// Mix of crown trim toward warm-neutral paint.
+    pub trim_neutral_tint: f32,
+    pub material_luma: f32,
+    pub material_chroma: f32,
+    pub emission_mean: f32,
+    pub emission_peak: f32,
+}
+
+impl MaterialClosure {
+    pub fn from_seed(seed: &ImplicateSeed) -> Self {
+        let weight_sum: f64 = seed
+            .materials
+            .iter()
+            .map(|material| f64::from(material.weight.max(1.0e-6)))
+            .sum();
+        let mut luma = 0.0f64;
+        let mut chroma = 0.0f64;
+        if weight_sum > 0.0 {
+            for material in &seed.materials {
+                let weight = f64::from(material.weight.max(1.0e-6));
+                let l = 0.2126 * f64::from(material.albedo[0])
+                    + 0.7152 * f64::from(material.albedo[1])
+                    + 0.0722 * f64::from(material.albedo[2]);
+                luma += l * weight;
+                let max = material.albedo[0].max(material.albedo[1]).max(material.albedo[2]);
+                let min = material.albedo[0].min(material.albedo[1]).min(material.albedo[2]);
+                chroma += f64::from(max - min) * weight;
+            }
+        } else if !seed.materials.is_empty() {
+            let n = seed.materials.len() as f64;
+            for material in &seed.materials {
+                let l = 0.2126 * f64::from(material.albedo[0])
+                    + 0.7152 * f64::from(material.albedo[1])
+                    + 0.0722 * f64::from(material.albedo[2]);
+                luma += l;
+                let max = material.albedo[0].max(material.albedo[1]).max(material.albedo[2]);
+                let min = material.albedo[0].min(material.albedo[1]).min(material.albedo[2]);
+                chroma += f64::from(max - min);
+            }
+            luma /= n;
+            chroma /= n;
+        }
+        let inv = if weight_sum > 0.0 {
+            1.0 / weight_sum
+        } else if !seed.materials.is_empty() {
+            1.0 / seed.materials.len() as f64
+        } else {
+            1.0
+        };
+        let material_luma = (luma * inv) as f32;
+        let material_chroma = (chroma * inv) as f32;
+        let total_feature_weight: f32 = seed.features.iter().map(|f| f.weight.max(0.0)).sum();
+        let emission_mean = if total_feature_weight > 0.0 {
+            seed.features
+                .iter()
+                .map(|f| f.emission.max(0.0) * f.weight.max(0.0))
+                .sum::<f32>()
+                / total_feature_weight
+        } else {
+            0.0
+        };
+        let emission_peak = seed
+            .features
+            .iter()
+            .map(|f| f.emission.max(0.0))
+            .fold(0.0f32, f32::max);
+        let lamp_white_mix = (0.10 + 0.08 * emission_mean.clamp(0.0, 1.0)).clamp(0.06, 0.25);
+        let lamp_radiance = (0.78 + 0.14 * emission_peak.clamp(0.0, 1.0)).clamp(0.78, 1.05);
+        let trim_level = (0.80 + 0.48 * material_luma.clamp(0.0, 1.0)).clamp(0.80, 1.10);
+        let trim_neutral_tint =
+            (0.55 - 0.35 * material_chroma.clamp(0.0, 1.0)).clamp(0.20, 0.55);
+        Self {
+            lamp_white_mix,
+            lamp_radiance,
+            trim_level,
+            trim_neutral_tint,
+            material_luma,
+            material_chroma,
+            emission_mean,
+            emission_peak,
+        }
+    }
+
+    pub fn to_uniform(&self) -> [f32; 4] {
+        [
+            self.lamp_white_mix,
+            self.lamp_radiance,
+            self.trim_level,
+            self.trim_neutral_tint,
+        ]
+    }
+}
+
 /// Build the explicit moment registry. All moments stay enabled by default
 /// during the one-field-transport experiment (B4 decides retention by measured
 /// agreement/cost, never by deleting useful visual code first).
@@ -232,8 +339,9 @@ pub fn transport_moment_registry() -> Vec<TransportMoment> {
             seed_derived: true,
             reads_shared_support: true,
             fixed_priors: vec![
-                "architectural role luminance levels".into(),
-                "masonry board/brick fallback ratios".into(),
+                "role luminance priors: floor 1.12, ceiling 0.125, facade 0.50, stone 0.30, beam 0.22, portal frame 0.085, reveal 0.07, corridor wall 0.105, wall 0.36; trim level seed-closed via MaterialClosure".into(),
+                "brick/wood fallback ratios 0.52/0.4615/0.26/2.2 and joint widths 0.030/0.035".into(),
+                "MaterialClosure seed normalisation 0.80/0.48/0.55/0.35 and clamps".into(),
             ],
             agreement_tolerance: None,
         },
@@ -274,6 +382,7 @@ pub fn transport_moment_registry() -> Vec<TransportMoment> {
             fixed_priors: vec![
                 "emissive light gain 12.0".into(),
                 "default ambient [0.04,0.05,0.035] / light gain 0.75".into(),
+                "arch luminaire quad emission 2.0; lamp white mix/radiance seed-closed via MaterialClosure".into(),
             ],
             agreement_tolerance: None,
         },
@@ -411,5 +520,36 @@ mod tests {
         assert!(long.start_distance > open.start_distance);
         assert!(long.extinction < open.extinction);
         assert_eq!(open.to_uniform()[1], open.extinction);
+    }
+    #[test]
+    fn material_closure_derives_from_seed_and_tracks_changes() {
+        let seed = closure_seed();
+        let low = MaterialClosure::from_seed(&seed);
+        assert!(low.lamp_white_mix.is_finite() && low.lamp_white_mix >= 0.06);
+        assert!(low.trim_level >= 0.80 && low.trim_level <= 1.10);
+        assert!(low.trim_neutral_tint >= 0.20 && low.trim_neutral_tint <= 0.55);
+        let mut changed = seed.clone();
+        changed.materials = vec![crate::implicate::SeedMaterial {
+            albedo: [0.80, 0.20, 0.20],
+            roughness: 0.5,
+            form: 0,
+            weight: 1.0,
+        }];
+        changed.features = vec![crate::implicate::SeedFeature {
+            room: 0,
+            support: 2,
+            material: 0,
+            anchor: [0.0, 0.5],
+            half_extent: [0.1, 0.1],
+            emission: 0.9,
+            weight: 1.0,
+            provenance: crate::provenance::ProvenanceRecord::template_grammar(0),
+        }];
+        let high = MaterialClosure::from_seed(&changed);
+        assert!(high.material_chroma > low.material_chroma);
+        assert!(high.emission_peak > low.emission_peak);
+        assert!(high.lamp_white_mix > low.lamp_white_mix);
+        assert!(high.lamp_radiance > low.lamp_radiance);
+        assert_ne!(high.to_uniform(), low.to_uniform());
     }
 }
