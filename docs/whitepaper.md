@@ -2432,6 +2432,11 @@ explicit material/form descriptors (`ARCH_FORM_WALL_MASONRY/TIMBER`,
 relation and the legacy DDA path maps its role once at the call site. The
 trim reflectance gain is a named prior in the moment registry.
 
+**Uncalibrated fundamental hypothesis (2026-12-16).** The capture
+hypothesis bank adds a normalized 8-point fundamental matrix per view pair,
+scored by Sampson distance on held-out correspondences; calibrated essential
+and intrinsic estimation remain open.
+
 **Whitened observability as model field (2026-12-15).** `CaptureModel`
 carries the optional `WhitenedObservability` report populated by
 `assess_capture` at the default pixel sigma; the assess CLI exposes rank,

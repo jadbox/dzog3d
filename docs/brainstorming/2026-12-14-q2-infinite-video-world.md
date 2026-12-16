@@ -1212,6 +1212,12 @@ explicit.
   registered; 10/11/12 branches use descriptors; fresh 1226 Wolf clip
   byte-identical/clean under Rheo. B2 closed.
 
+### P1 fundamental 8-point hypothesis (2026-12-16)
+
+- Capture hypothesis bank now includes normalized 8-point fundamental with
+  Sampson train/held-out scoring; 4 hypotheses ranked; box fundamental
+  held-out <0.1px. Fresh 1227 clip clean.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

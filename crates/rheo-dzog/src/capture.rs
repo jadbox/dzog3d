@@ -1130,6 +1130,8 @@ pub enum ProjectionModelKind {
     Perspective,
     AffineOrthographic,
     PlanarHomography,
+    /// Uncalibrated epipolar relation fitted by normalized 8-point.
+    Fundamental,
 }
 
 /// One scored projection hypothesis. `score` is the selection criterion
@@ -1226,6 +1228,134 @@ fn apply_homography(h: &[f64; 8], plane: [f32; 2]) -> Option<[f32; 2]> {
     let u = (h[0] * x + h[1] * y + h[2]) / denom;
     let v = (h[3] * x + h[4] * y + h[5]) / denom;
     (u.is_finite() && v.is_finite()).then_some([u as f32, v as f32])
+}
+
+fn fundamental_from_rows(rows: &[[f64; 9]]) -> Option<[f64; 9]> {
+    if rows.len() < 8 {
+        return None;
+    }
+    let mut best: Option<(f64, [f64; 9])> = None;
+    for fixed in 0..9 {
+        let columns: Vec<usize> = (0..9).filter(|c| *c != fixed).collect();
+        if columns.len() != 8 {
+            continue;
+        }
+        let mut normal = vec![vec![0.0f64; 8]; 8];
+        let mut rhs = vec![0.0f64; 8];
+        for row in rows {
+            for i in 0..8 {
+                let ci = columns[i];
+                rhs[i] -= row[ci] * row[fixed];
+                for j in 0..8 {
+                    normal[i][j] += row[ci] * row[columns[j]];
+                }
+            }
+        }
+        let Some(solution) = solve_linear(normal, rhs) else {
+            continue;
+        };
+        let mut f = [0.0f64; 9];
+        f[fixed] = 1.0;
+        for (index, &column) in columns.iter().enumerate() {
+            f[column] = solution[index];
+        }
+        let scale: f64 = f.iter().map(|v| v * v).sum::<f64>().sqrt();
+        if !scale.is_finite() || scale <= 1.0e-12 {
+            continue;
+        }
+        for value in &mut f {
+            *value /= scale;
+        }
+        let mut residual = 0.0f64;
+        for row in rows {
+            let mut value = 0.0;
+            for k in 0..9 {
+                value += row[k] * f[k];
+            }
+            residual += value * value;
+        }
+        let score = (residual / rows.len() as f64).sqrt();
+        if best.is_none_or(|(s, _)| score < s) {
+            best = Some((score, f));
+        }
+    }
+    best.map(|(_, f)| f)
+}
+
+fn sampson_sq(f: &[f64; 9], x1: [f64; 2], x2: [f64; 2]) -> f64 {
+    let fx1 = [
+        f[0] * x1[0] + f[1] * x1[1] + f[2],
+        f[3] * x1[0] + f[4] * x1[1] + f[5],
+        f[6] * x1[0] + f[7] * x1[1] + f[8],
+    ];
+    let ftx2 = [
+        f[0] * x2[0] + f[3] * x2[1] + f[6],
+        f[1] * x2[0] + f[4] * x2[1] + f[7],
+        f[2] * x2[0] + f[5] * x2[1] + f[8],
+    ];
+    let epipolar = x2[0] * fx1[0] + x2[1] * fx1[1] + fx1[2];
+    let denom = fx1[0] * fx1[0] + fx1[1] * fx1[1] + ftx2[0] * ftx2[0] + ftx2[1] * ftx2[1];
+    if denom <= 1.0e-20 {
+        1.0e6
+    } else {
+        epipolar * epipolar / denom
+    }
+}
+
+/// Normalized 8-point fundamental fit on one view pair; returns pixel-space F.
+fn fit_fundamental_pair(
+    view_a: &CaptureView,
+    view_b: &CaptureView,
+    correspondences: &[([f32; 2], [f32; 2])],
+) -> Option<[f64; 9]> {
+    if correspondences.len() < 8 {
+        return None;
+    }
+    let w1 = view_a.width.max(1) as f64;
+    let h1 = view_a.height.max(1) as f64;
+    let w2 = view_b.width.max(1) as f64;
+    let h2 = view_b.height.max(1) as f64;
+    let norm = |uv: [f32; 2], w: f64, h: f64| -> [f64; 2] {
+        [
+            (uv[0] as f64 - 0.5 * w) / (0.5 * w),
+            (uv[1] as f64 - 0.5 * h) / (0.5 * h),
+        ]
+    };
+    let rows: Vec<[f64; 9]> = correspondences
+        .iter()
+        .map(|(p1, p2)| {
+            let a = norm(*p1, w1, h1);
+            let b = norm(*p2, w2, h2);
+            [
+                b[0] * a[0], b[0] * a[1], b[0],
+                b[1] * a[0], b[1] * a[1], b[1],
+                a[0], a[1], 1.0,
+            ]
+        })
+        .collect();
+    let f_norm = fundamental_from_rows(&rows)?;
+    // Unnormalize: x_n = T x_pix; F_pix = T2^T F_norm T1.
+    let t1 = [[2.0 / w1, 0.0, -1.0], [0.0, 2.0 / h1, -1.0], [0.0, 0.0, 1.0]];
+    let t2 = [[2.0 / w2, 0.0, -1.0], [0.0, 2.0 / h2, -1.0], [0.0, 0.0, 1.0]];
+    let fm = [[f_norm[0], f_norm[1], f_norm[2]], [f_norm[3], f_norm[4], f_norm[5]], [f_norm[6], f_norm[7], f_norm[8]]];
+    let mul3 = |a: [[f64; 3]; 3], b: [[f64; 3]; 3]| -> [[f64; 3]; 3] {
+        let mut out = [[0.0; 3]; 3];
+        for i in 0..3 {
+            for j in 0..3 {
+                for k in 0..3 {
+                    out[i][j] += a[i][k] * b[k][j];
+                }
+            }
+        }
+        out
+    };
+    let t2t = [[t2[0][0], t2[1][0], t2[2][0]], [t2[0][1], t2[1][1], t2[2][1]], [t2[0][2], t2[1][2], t2[2][2]]];
+    let result = mul3(mul3(t2t, fm), t1);
+    Some([
+        result[0][0], result[0][1], result[0][2],
+        result[1][0], result[1][1], result[1][2],
+        result[2][0], result[2][1], result[2][2],
+    ])
 }
 
 /// Rank projection hypotheses over the same observations with held-out points
@@ -1422,6 +1552,75 @@ pub fn rank_projection_hypotheses(
         ProjectionModelKind::PlanarHomography,
         8u32 * evidence.views.len() as u32,
         homography,
+    ));
+    // 4. Uncalibrated fundamental matrix (normalized 8-point per view pair).
+    let mut fundamental = Errors::new();
+    let mut fundamental_pairs = 0u32;
+    for a in 0..evidence.views.len() {
+        for b in (a + 1)..evidence.views.len() {
+            let mut pair_train = Vec::new();
+            for (_, point) in &train_points {
+                let mut obs_a = None;
+                let mut obs_b = None;
+                for obs in &point.observations {
+                    if obs.view == a {
+                        obs_a = Some(obs.uv);
+                    }
+                    if obs.view == b {
+                        obs_b = Some(obs.uv);
+                    }
+                }
+                if let (Some(ua), Some(ub)) = (obs_a, obs_b) {
+                    pair_train.push((ua, ub));
+                }
+            }
+            if pair_train.len() < 8 {
+                continue;
+            }
+            let Some(f) = fit_fundamental_pair(&evidence.views[a], &evidence.views[b], &pair_train) else {
+                continue;
+            };
+            fundamental_pairs += 1;
+            for (p1, p2) in &pair_train {
+                fundamental.train_sq += sampson_sq(
+                    &f,
+                    [p1[0] as f64, p1[1] as f64],
+                    [p2[0] as f64, p2[1] as f64],
+                );
+                fundamental.train_n += 1;
+            }
+            for (_, point) in &heldout_points {
+                let mut obs_a = None;
+                let mut obs_b = None;
+                for obs in &point.observations {
+                    if obs.view == a {
+                        obs_a = Some(obs.uv);
+                    }
+                    if obs.view == b {
+                        obs_b = Some(obs.uv);
+                    }
+                }
+                if let (Some(ua), Some(ub)) = (obs_a, obs_b) {
+                    fundamental.heldout_sq += sampson_sq(
+                        &f,
+                        [ua[0] as f64, ua[1] as f64],
+                        [ub[0] as f64, ub[1] as f64],
+                    );
+                    fundamental.heldout_n += 1;
+                }
+            }
+        }
+    }
+    if fundamental_pairs == 0 || fundamental.heldout_n == 0 {
+        fundamental.train_sq = 1.0e6;
+        fundamental.train_n = fundamental.train_n.max(1);
+        fundamental.heldout_sq = 1.0e6;
+        fundamental.heldout_n = fundamental.heldout_n.max(1);
+    }
+    results.push((
+        ProjectionModelKind::Fundamental,
+        7u32 * fundamental_pairs.max(1),
+        fundamental,
     ));
     let total_train: usize = results.iter().map(|(_, _, e)| e.train_n).sum::<usize>().max(1);
     let log_n = (total_train.max(2) as f64).ln();
@@ -1941,6 +2140,15 @@ mod tests {
         assert!(boxed[0].heldout_rms_px < 0.05, "heldout={}", boxed[0].heldout_rms_px);
         assert!(boxed.iter().any(|h| h.kind == ProjectionModelKind::AffineOrthographic));
         assert!(boxed.iter().any(|h| h.kind == ProjectionModelKind::PlanarHomography));
+        let fundamental = boxed
+            .iter()
+            .find(|h| h.kind == ProjectionModelKind::Fundamental)
+            .expect("fundamental hypothesis present");
+        assert!(
+            fundamental.heldout_rms_px < 0.1,
+            "fundamental heldout {}",
+            fundamental.heldout_rms_px
+        );
         // Orthographic grid: scaled-orthographic affine fits held-out exactly.
         let ortho = rank_projection_hypotheses(&orthographic_grid()).unwrap();
         assert_eq!(ortho[0].kind, ProjectionModelKind::AffineOrthographic);
@@ -1949,7 +2157,7 @@ mod tests {
         // Planar perspective scene: homography fits planar observations too;
         // selection remains ranked and deterministic.
         let planar = rank_projection_hypotheses(&planar_scene(true)).unwrap();
-        assert_eq!(planar.len(), 3);
+        assert_eq!(planar.len(), 4);
         let homography = planar
             .iter()
             .find(|h| h.kind == ProjectionModelKind::PlanarHomography)

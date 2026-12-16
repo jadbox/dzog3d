@@ -200,8 +200,21 @@ measured gate, not prose.
   3 ranked. Tests: `rheo-dzog` **418**, `rheo-dzog-render` 231, `dzog-seed`
   40, `dzog-play` 111, `rheo-bundle` 10, lawful 33/33, holon 9/9,
   single-world 9/9, moment agreement PASS, capture corpus gate PASS.
-  Remaining: essential/fundamental (5/7/8-pt) hypotheses, intrinsic
-  estimation, covariance-weighted refinement and parametric bootstrap.
+  **Uncalibrated fundamental 8-point slice (2026-12-16):** added
+  `ProjectionModelKind::Fundamental`; `fit_fundamental_pair` normalizes
+  image coordinates, solves the 8-point homogeneous system by trying each
+  scale parameter with normal equations, unnormalizes to pixel-space F, and
+  scores Sampson distance on train/held-out correspondences per view pair.
+  `rank_projection_hypotheses` now returns 4 ranked hypotheses; box control
+  fundamental held-out rms <0.1 px; planar scene ranks all 4 deterministically.
+  Wolf bundle: 4 ranked, top Perspective held-out 0.000 px. Fresh
+  `out/1227_wolf3d_p1_fundamental.mp4` byte-identical to 1226; Rheo clip
+  clean (no glitches/flicker/corruption/popping/tearing/holes/occlusion/
+  camera artifacts; minor panel-edge aliasing noted). Tests: `rheo-dzog` 419,
+  `dzog-seed` 42, `dzog-play` 111, `rheo-dzog-render` 231, `rheo-bundle` 10,
+  lawful 33/33, holon 9/9, single-world 9/9, moment agreement PASS, capture
+  corpus PASS, D1 gate PASS. Remaining: calibrated essential (5-pt),
+  intrinsic estimation, covariance-weighted refinement and bootstrap.
   **Q2/Wolf3D default-path validation + seed lighting priority (2026-12-16):**
   production now applies seed-derived `LightingClosure` even when a bundle
   `.fit.json` exists; stale fit lighting values are opt-in only via
@@ -1732,6 +1745,14 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   observed capture now unfolds (1069 regions, 87 FormSpec planes, 1.3 s) and
   renders a still; D1 gate 13/13 PASS. Rheo still flags narrow planar strip /
   clipping layout; planar framing remains open.
+
+### Fresh Rheo after P1 fundamental hypothesis (2026-12-16)
+
+- Recorded `out/1227_wolf3d_p1_fundamental.mp4` (4.0 s, 1280x720, 24 fps,
+  SSAA4, 96 frames); byte-identical to 1226.
+- Rheo clip: no glitches, flicker, corruption, popping, tearing, holes,
+  occlusion errors or camera artifacts; right wall at 1 s clean beyond minor
+  panel-edge aliasing.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 
