@@ -2345,6 +2345,13 @@ patch area is within the seed bounds surface reference and no single patch
 exceeds 5% of it. Otherwise the labelled inferred envelope closure remains
 the production carrier.
 
+**Stable material-page selection on architecture (2026-12-15).** The
+field-texture material page for architecture surfaces is selected from the
+stable seed material luminance, not per-pixel procedural shading, so brick
+mortar/bevel variation cannot switch swatch hue mid-surface or shimmer under
+motion. Shader-module projection also strips comment identifiers before
+helper-graph pruning.
+
 **Architecture material descriptors (2026-12-15).** Architecture quads carry
 explicit material/form descriptors (`ARCH_FORM_WALL_MASONRY/TIMBER`,
 `ARCH_FORM_CROWN_TRIM`, `ARCH_FORM_DARK_REVEAL`) instead of renderer role

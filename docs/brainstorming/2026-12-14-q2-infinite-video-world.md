@@ -1147,6 +1147,13 @@ explicit.
   assess prints/files rank, singular range, condition, gauge size, covariance.
   Wolf: rank 6/6, condition 4.678, gauge 0, singular 6802.8..1454.1.
 
+### Right-wall flicker/corruption fix (2026-12-15)
+
+- Field-texture page tile switched per-pixel when procedural wall luminance
+  crossed thresholds (pink/blue patches and motion shimmer). Now tile choice
+  uses stable seed material luminance; shader helper BFS ignores comments.
+  Fresh Rheo 1217 clip/still confirm right wall coherent, no flicker.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

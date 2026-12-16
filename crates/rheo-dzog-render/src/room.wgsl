@@ -3776,7 +3776,10 @@ fn q2_role_reflectance(
     if (camera.field_tex.x > 0.5
         && (role == 1u || role == 9u || role == 4u || role == 5u))
     {
-        let mat_lum = dot(radiance, vec3<f32>(0.2126, 0.7152, 0.0722));
+        // Select the material tile from the stable seed material colour, not
+        // the per-pixel procedural shading (which can cross a threshold on
+        // mortar/bevels and switch hue mid-surface).
+        let mat_lum = dot(seed_rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
         var tile_idx = 0.0;
         if (is_ceiling) {
             tile_idx = 2.0;
@@ -4690,6 +4693,10 @@ fn shade(
     // The surface's own 0..1 coordinate: the material is mapped once per face,
     // not painted by a world-space grid that slides under the camera.
     panel_uv: vec2<f32>,
+    // Stable per-material luminance used only for field-texture tile choice.
+    // Architecture passes the seed material colour so procedural mortar and
+    // bevel variation cannot flip the material page mid-surface.
+    field_material_lum: f32,
 ) -> Shade {
     var albedo = albedo_in;
     // An appearance face that already carries the light it saw (a page, a
@@ -4728,7 +4735,7 @@ fn shade(
         } else if (abs(n.y) > 0.5) {
             tile = 0.0;
         } else {
-            let lum = dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
+            let lum = field_material_lum;
             if (lum > camera.field_tex.w) {
                 tile = 4.0;
             } else if (lum > camera.field_tex.z) {
@@ -6118,6 +6125,11 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
         // display transform, so the panel ordering is the measurement.
         split = Shade(vec3<f32>(sky_occlusion(hit.p, normal)), vec3<f32>(0.0));
     } else {
+        let field_material_lum = select(
+            dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722)),
+            dot(hit.color, vec3<f32>(0.2126, 0.7152, 0.0722)),
+            hit.arch_role > 0u,
+        );
         split = shade(
             albedo,
             hit.p,
@@ -6132,6 +6144,7 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
                 && (hit.page == 0xFFFFFFFEu || hit.synth == 4098u),
             !cheap,
             hit.tex_uv,
+            field_material_lum,
         );
     }
     if (hit.kind == 9u && hit.arch_role > 0u) {

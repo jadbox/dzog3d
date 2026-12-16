@@ -2452,7 +2452,11 @@ fn shader_source_with(source: &str, entries: &[&str]) -> String {
     }
     while let Some(bi) = queue.pop() {
         for line in &blocks[bi].lines {
-            let mut rest = *line;
+            // Identifiers in comments are prose, not call edges: scanning them
+            // dragged unrelated helpers (including shade/ambient_field) into
+            // the visibility module and broke its shader graph.
+            let code = line.split("//").next().unwrap_or("");
+            let mut rest = code;
             while let Some(pos) = rest.find(|c: char| c.is_ascii_alphabetic() || c == '_') {
                 rest = &rest[pos..];
                 let end = rest
@@ -19140,6 +19144,21 @@ mod architecture_closure_tests {
         assert!(!source.contains("else if (role == 10u)"));
         assert!(!source.contains("* 1.16, vec3<f32>(0.0), vec3<f32>(1.25)"));
         assert!(!source.contains("u32(form_kind + 0.5) == 1u"));
+    }
+
+    #[test]
+    fn architecture_field_tile_uses_stable_material_luminance() {
+        let source = include_str!("room.wgsl");
+        assert!(source.contains("let field_material_lum = select("));
+        assert!(source.contains("let lum = field_material_lum;"));
+        assert!(source.contains("let mat_lum = dot(seed_rgb, vec3<f32>(0.2126, 0.7152, 0.0722));"));
+        assert!(!source.contains("let lum = dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722));"));
+        // The visibility projection must not pull the full shade() helper in;
+        // a semicolon-ending comment before the shade signature previously
+        // split the block and dragged shade/ambient_field into visibility.
+        let visibility = visibility_shader_source(SHADER);
+        assert!(!visibility.contains("fn shade("));
+        assert!(!visibility.contains("ambient_field("));
     }
 
     #[test]

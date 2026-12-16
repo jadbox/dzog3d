@@ -9796,7 +9796,9 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         }
     }
     // The observed material atlas, carried onto the generated surfaces.
-    if let Some((texture, thresholds)) = load_field_texture(&options.bundle) {
+    if std::env::var_os("RHEO_NO_FIELD_TEXTURE").is_none()
+        && let Some((texture, thresholds)) = load_field_texture(&options.bundle)
+    {
         eprintln!("field texture loaded: 640x128 rgba {} bytes thresholds {:?}", texture.len(), thresholds);
         renderer.set_field_texture(&queue, &texture, thresholds);
     }

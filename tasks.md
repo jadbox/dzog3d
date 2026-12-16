@@ -845,6 +845,27 @@ second shading world.
   40, `dzog-play` 111, `rheo-bundle` 10, holon 9/9, single-world 9/9, moment
   agreement PASS, capture corpus gate PASS. Remaining B2: remaining shader
   waveform/scale priors and non-wall semantic roles.
+  **Right-wall flicker/corruption fix (2026-12-15):** root cause was the
+  field-texture material-page tile selector in `shade()` using per-pixel
+  `dot(albedo)` on procedural walls: mortar/bevel/brightness variation crossed
+  the `[0.2, 0.36]` luminance thresholds mid-surface, switching between
+  different source swatch tiles (pink vs blue pages) per brick and shimmering
+  under camera motion. Fix: pass stable per-material luminance to `shade`
+  (`field_material_lum`: seed `hit.color` for architecture, albedo otherwise)
+  and use stable `seed_rgb` luminance in `q2_role_reflectance` harmonic tile
+  selection; also fixed `shader_source_with` helper-graph BFS to ignore
+  identifiers in comments (a semicolon-ending comment before `shade` had split
+  the block and pulled `shade/ambient_field` into the visibility module).
+  Added regression test `architecture_field_tile_uses_stable_material_luminance`
+  (also asserts visibility module excludes shade/ambient_field) and optional
+  `RHEO_NO_FIELD_TEXTURE` debug switch. Fresh clip `out/1217_wolf3d_material_tile_flicker_fix.mp4`
+  (4.0 s, 1280x720, 24 fps, SSAA4, 96 frames): right wall now uniform seed
+  material with no pink/blue corruption patches or flicker; Rheo still: no
+  corruption patches/flicker/holes/geometry errors; Rheo clip: no flicker or
+  corruption, minor brick crawl/grout aliasing noted. Tests: `rheo-dzog` 416,
+  `rheo-dzog-render` **231**, `dzog-seed` 40, `dzog-play` 111, `rheo-bundle`
+  10, lawful 33/33, holon 9/9, single-world 9/9, moment agreement PASS,
+  capture corpus gate PASS.
 - [ ] **B3 — Reference field transport (first CPU oracle slice landed 2026-12-15).**
   Implement one `flux(p,n)` / cascade reference path on the same support
   (CPU oracle + existing GPU cascade where available) that computes
@@ -1539,6 +1560,17 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 - Rheo clip: no popping, flicker, tearing, holes, occlusion errors or camera
   artifacts; reports minor static brick shimmer (same bytes reviewed clean in
   1215 — advisory noise).
+
+### Right-wall flicker/corruption fix (2026-12-15)
+
+- Recorded `out/1217_wolf3d_material_tile_flicker_fix.mp4` (4.0 s, 1280x720,
+  24 fps, SSAA4, 96 frames) after stabilizing field-texture tile selection on
+  architecture surfaces and pruning comment identifiers from shader helper
+  BFS.
+- Rheo clip: **no flicker, corruption, hue patches, popping, tearing, holes,
+  occlusion errors or camera artifacts**; minor brick crawl/floor grout
+  aliasing noted. Rheo still (frame 60): right wall coherent, no pink/blue
+  corruption patches, flicker, holes or geometry errors.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 
