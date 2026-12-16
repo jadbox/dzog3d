@@ -2540,6 +2540,50 @@ lighting and low-res brick/floor aliasing/shimmer remaining honestly. Wolf
 goal `-3,0` restores its 6 m roundtrip path but retains dark ceiling
 cutouts/flat lighting, kept as preview only.
 
+**Walk showcase fidelity pass (2026-12-16).** Observed depth sections are
+metric metres (DP2), independent of the reconstruction scene `frame_scale`;
+the witness pass now defaults gauge 1.0 (`RHEO_OBSERVED_GAUGE` A/B override),
+so Q2's console sits at its measured distance instead of being compressed by
+0.141×. `observed_depth_hit` rejects alpha<0.5 observer/HUD texels and clamps
+witness support to 0.25 m so observed radiance fades rather than painting
+floating shards off-pose. Flat depth captures (span/median ≤0.08, e.g. Wolf3D)
+arm the observed-depth flag for density-march suppression but supply no witness
+slots; after the exact frame-1 blit the exact architecture carrier renders.
+Walk playback defaults observed-first forward along the first view yaw,
+outbound-only poses resampled to `--frames`, yaw ≤0.18 rad/pose; nav fallback
+prefers reachable forward-projected cells with a lateral penalty; flat-depth
+floor datum falls back to the lowest observed-mesh vertex (Wolf eye 1.10 m, Q2
+measured eye 1.66 m). Inferred luminaires take a neutral seed-tinted colour
+(weighted mean chromaticity mixed 10% white at brightest observed luma; emission
+0.75/0.40); `material_from_radiance` no longer inflates chroma 2.2×; non-emissive
+colour-histogram decals remain in plan parity but are withheld from the rendered
+carrier; inferred closure closes far ends; reflectance gain 0.62 and interior
+haze ×0.12; brick fwidth is continuous before the half-brick offset;
+`build_material_tiles` samples frontal orthographic patches with alpha/depth
+agreement, normalises mean luma and fades borders, and `shade()` applies one
+band-limited luma detail site. Luminaire faces exclude floor/ceiling shader branches and skip room lighting
+with restrained surface emission; CPU observed crossfade blending is removed,
+observed depth is gated off after `observed_hidden` (handoff 0.5 m) with a
+nearest-slot early-out. Interior sky chroma is pulled 82% toward luminance;
+material tiles output monochrome luma grain only (tile audit black/teal 0%),
+fill unsampled texels from the measured mean, and reject border/black pixels.
+Recorded `out/1307_q2_rtx_observed_walk.mp4` and
+`out/1308_wolf3d_observed_walk.mp4` (1280×720, 24 frames, 8 fps, SSAA2;
+Q2 frame means 41–46 with f24 56.5, RGB `(44.5,45.9,47.8)` at f16 vs source
+`(38–42,44–50,50–58)`, clipped luma≥250 0.00%; Wolf means 62–64, RGB
+`(60–63,63–66,66)`, `(B-R)/luma≈0.095`, clipped 0.05%). Observed-contact
+gate remains 8/8 (NOT PROMOTED: Q2 5 quads / 0.73% envelope, residual
+0.111>0.05; Wolf refused); holon 9/9, lawful 33/33, single-world 9/9, moment
+agreement PASS, capture corpus PASS; Rust suites rheo-dzog/dzog-play/
+rheo-dzog-render/dzog-seed pass. Neon confirmation (2026-12-16) verified all
+four showcase gates and stamped `out/1307`/`out/1308` final W5 showcases
+(clip Q2 0.003% max/Wolf 0.048% frame1 only and 0% inferred; Wolf
+`|B-R|/Y=0.099`, `|G-R|/Y=0.053`; objective alias `brough` 0.647–0.757).
+Remaining honest limit: inferred continuations
+still read as a generic blue-gray/gray brick corridor rather than Q2's
+industrial room or Wolf's chunky stone sprites, and mixed observed-contact
+retention stays below the promotion budget.
+
 **Held-out raw outlier coverage reporting (2026-12-16).** Holdout audits
 separate raw uncovered-cell outliers and envelope-excluded cells (outside seed
 views/bounds) from envelope-gated coverage, and the D1 baseline gate records

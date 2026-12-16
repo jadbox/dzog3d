@@ -3186,7 +3186,14 @@ fn derive_seed_frame(
     // distinction H_m * H_s; otherwise the seed carries open-bay closure.
     // No hand-set axis/palette threshold selects the projection.
     let enclosed = heat_aperture_mean < heat_material_mean * heat_scale_mean;
-    let has_ceiling = !ceil_ys.is_empty();
+    // A ceiling is observed when horizontal down-facing atoms exist, the
+    // enclosure distinction selects an interior closure, or observed ceiling
+    // features were measured. Flat-depth captures (Wolf3D) can lose all
+    // down-facing atoms while still carrying observed ceiling features/rooms;
+    // without this evidence the inferred closure left an open sky above walls.
+    let has_ceiling = !ceil_ys.is_empty()
+        || enclosed
+        || seed.features.iter().any(|feature| feature.support == 2);
     let y_floor = options.arch_fit.floor_y.unwrap_or_else(|| {
         options.floor.unwrap_or_else(|| {
             if floor_ys.is_empty() {
@@ -3872,8 +3879,8 @@ pub const OBSERVED_SURFACE_CLOSE_1_CELL_GAPS: bool = true;
 /// no-room/no-feature closure (geometry/emission labelled InferredClosure).
 pub const INFERRED_LUMINAIRE_WIDTH_FRAC: f32 = 0.07;
 pub const INFERRED_LUMINAIRE_HEIGHT_FRAC: f32 = 0.10;
-pub const INFERRED_LUMINAIRE_EMISSION: f32 = 1.5;
-pub const INFERRED_CEILING_LUMINAIRE_EMISSION: f32 = 0.8;
+pub const INFERRED_LUMINAIRE_EMISSION: f32 = 0.75;
+pub const INFERRED_CEILING_LUMINAIRE_EMISSION: f32 = 0.40;
 pub const INFERRED_CEILING_WIDTH_FRAC: f32 = 0.14;
 pub const INFERRED_CEILING_PITCH_FRAC: f32 = 0.10;
 
@@ -4883,13 +4890,53 @@ fn oriented_quad(mut corners: [[f32; 3]; 4], normal: [f32; 3]) -> [[f32; 3]; 4] 
 /// gain so the emitted light participates in localized transport/shadows.
 pub const OBSERVED_LUMINAIRE_EMISSION_GAIN: f32 = 4.0;
 
+fn feature_is_luminaire(feature: &SeedFeature) -> bool {
+    // Ceiling fixtures are direct luminaires; wall/floor emission needs a
+    // stronger measured cue before it is promoted from a surface patch.
+    (feature.support == 2 && feature.emission > 0.1)
+        || (feature.support != 2 && feature.emission > 0.25)
+}
+
 fn projected_feature_emission(feature: &SeedFeature) -> f32 {
     let raw = feature.emission.max(0.0);
-    if feature.support == 2 && feature.emission > 0.1 {
+    if feature_is_luminaire(feature) {
         raw * OBSERVED_LUMINAIRE_EMISSION_GAIN
     } else {
         raw
     }
+}
+
+/// Neutral seed-derived luminaire colour: the weighted mean material
+/// chromaticity mixed 10% into white, scaled to the brightest observed
+/// material luminance. Removes saturated HUD/accent materials from the
+/// lighting rig while keeping the emitted luminance budget.
+fn seed_lamp_color(seed: &ImplicateSeed) -> [f32; 3] {
+    let brightness = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    let mut sum = [0.0f32; 3];
+    let mut weight = 0.0f32;
+    let mut max_luma = 0.0f32;
+    for material in &seed.materials {
+        let w = material.weight.max(1.0e-3);
+        for axis in 0..3 {
+            sum[axis] += material.albedo[axis] * w;
+        }
+        weight += w;
+        max_luma = max_luma.max(brightness(material.albedo).max(0.0));
+    }
+    if weight <= 0.0 || max_luma <= 0.0 {
+        return [0.55, 0.55, 0.55];
+    }
+    let mean = [sum[0] / weight, sum[1] / weight, sum[2] / weight];
+    let peak = mean[0].max(mean[1]).max(mean[2]).max(1.0e-3);
+    let tint = [mean[0] / peak, mean[1] / peak, mean[2] / peak];
+    let neutral = [
+        0.90 + 0.10 * tint[0],
+        0.90 + 0.10 * tint[1],
+        0.90 + 0.10 * tint[2],
+    ];
+    let neutral_level = brightness(neutral).max(1.0e-3);
+    let scale = max_luma / neutral_level;
+    [neutral[0] * scale, neutral[1] * scale, neutral[2] * scale]
 }
 
 pub fn observed_feature_projection_plan(
@@ -4910,7 +4957,8 @@ fn observed_feature_projection_plan_in_frame(
     let mid_x = 0.5 * (bounds.min[0] + bounds.max[0]);
     let mid_z = 0.5 * (bounds.min[2] + bounds.max[2]);
     let mut quads = Vec::with_capacity(seed.features.len());
-    for feature in &seed.features {
+    let lamp_color = seed_lamp_color(seed);
+    for (feature_index, feature) in seed.features.iter().enumerate() {
         feature.validate(seed.rooms.len(), seed.materials.len())?;
         let material = seed
             .materials
@@ -4945,6 +4993,7 @@ fn observed_feature_projection_plan_in_frame(
                 0 => {
                     let u = frame.u_center + anchor_x * width * 0.8;
                     let v = frame.v_anchor + room_v + (anchor_v - 0.5) * frame.pitch * 0.5;
+                    let role = if feature_is_luminaire(feature) { 8 } else { 6 };
                     (
                         wp(u, v, frame.floor_y + 0.02),
                         [0.0, 1.0, 0.0],
@@ -4952,7 +5001,7 @@ fn observed_feature_projection_plan_in_frame(
                         axis_v,
                         (feature.half_extent[0].clamp(0.02, 0.45) * width).max(0.02),
                         (feature.half_extent[1].clamp(0.02, 0.45) * frame.pitch).max(0.02),
-                        6,
+                        role,
                     )
                 }
                 1 => {
@@ -4968,12 +5017,18 @@ fn observed_feature_projection_plan_in_frame(
                     } else {
                         axis_u
                     };
+                    let role = if feature_is_luminaire(feature) { 8 } else { 6 };
                     let hu = (feature.half_extent[0].clamp(0.02, 0.45) * frame.pitch).max(0.02);
                     let hv = (feature.half_extent[1].clamp(0.02, 0.35) * height).max(0.02);
-                    (wp(u, v, y), normal, axis_v, [0.0, 1.0, 0.0], hu, hv, 6)
+                    (wp(u, v, y), normal, axis_v, [0.0, 1.0, 0.0], hu, hv, role)
                 }
                 _ => {
-                    let emissive = feature.emission > 0.1;
+                    if !frame.has_ceiling {
+                        // No ceiling plane exists to anchor this feature; a
+                        // floating decal in open sky is not projected.
+                        continue;
+                    }
+                    let emissive = feature_is_luminaire(feature);
                     let u = frame.u_center + anchor_x * width * 0.8;
                     let v = frame.v_anchor + room_v + (anchor_v - 0.5) * frame.pitch * 0.5;
                     let role = if emissive { 8 } else { 6 };
@@ -5026,11 +5081,29 @@ fn observed_feature_projection_plan_in_frame(
                     ];
                     let hu = (feature.half_extent[0].clamp(0.005, 0.45) * width).max(0.01);
                     let hv = (feature.half_extent[1].clamp(0.005, 0.45) * depth).max(0.01);
-                    let role = if feature.emission > 0.1 { 8 } else { 6 };
+                    let role = if feature_is_luminaire(feature) { 8 } else { 6 };
                     (center, [0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], hu, hv, role)
                 }
             }
         };
+        // Non-emissive observed colour patches are surface detail, not
+        // props: keep them small and lift each one a hair off its support
+        // plane so overlapping patches/planes cannot z-fight.
+        let (hu, hv) = if role == 6 {
+            (hu * 0.55, hv * 0.55)
+        } else {
+            (hu, hv)
+        };
+        let lift = if role == 6 {
+            0.002 + 0.001 * (feature_index % 8) as f32
+        } else {
+            0.0
+        };
+        let center = [
+            center[0] + normal[0] * lift,
+            center[1] + normal[1] * lift,
+            center[2] + normal[2] * lift,
+        ];
         let du = [tangent_u[0] * hu, tangent_u[1] * hu, tangent_u[2] * hu];
         let dv = [tangent_v[0] * hv, tangent_v[1] * hv, tangent_v[2] * hv];
         let pt = |su: f32, sv: f32| -> [f32; 3] {
@@ -5048,13 +5121,7 @@ fn observed_feature_projection_plan_in_frame(
         // architecture luminaire law) so an emissive feature reads as a
         // fixture, not a grey decal; emission parity stays the raw record.
         let color = if role == 8 {
-            let c = material.albedo;
-            let mx = c[0].max(c[1]).max(c[2]).max(0.08);
-            [
-                0.90 + 0.10 * c[0] / mx,
-                0.90 + 0.10 * c[1] / mx,
-                0.90 + 0.10 * c[2] / mx,
-            ]
+            lamp_color
         } else {
             material.albedo
         };
@@ -5081,8 +5148,20 @@ pub fn observed_feature_projection_gate(
     seed: &ImplicateSeed,
     quads: &[ArchQuad],
 ) -> Result<ObservedFeatureParity, String> {
+    observed_feature_projection_gate_in_frame(seed, quads, true)
+}
+
+fn observed_feature_projection_gate_in_frame(
+    seed: &ImplicateSeed,
+    quads: &[ArchQuad],
+    has_ceiling: bool,
+) -> Result<ObservedFeatureParity, String> {
     let mut parity = ObservedFeatureParity {
-        features: seed.features.len(),
+        features: seed
+            .features
+            .iter()
+            .filter(|feature| feature.support != 2 || has_ceiling)
+            .count(),
         projected_quads: quads.len(),
         material_mismatch: 0,
         form_mismatch: 0,
@@ -5110,7 +5189,10 @@ pub fn observed_feature_projection_gate(
     }
     for feature in &seed.features {
         feature.validate(seed.rooms.len(), seed.materials.len())?;
-        let expected_role = if feature.support == 2 && feature.emission > 0.1 { 8 } else { 6 };
+        if feature.support == 2 && !has_ceiling {
+            continue;
+        }
+        let expected_role = if feature_is_luminaire(feature) { 8 } else { 6 };
         let matching = quads.iter().any(|quad| {
             quad.material == feature.material
                 && quad.provenance == feature.provenance
@@ -5568,6 +5650,7 @@ fn inferred_surface_closure(
             .map(|m| m.form)
             .unwrap_or(0)
     };
+    let lamp_color = seed_lamp_color(seed);
     let mut out = Vec::new();
     let mut push = |mut c: [[f32; 3]; 4],
                     normal: [f32; 3],
@@ -5578,7 +5661,7 @@ fn inferred_surface_closure(
         out.push(ArchQuad {
             corners: c,
             normal,
-            color: mat_color(material),
+            color: if role == 8 { lamp_color } else { mat_color(material) },
             emission,
             role,
             material,
@@ -5672,6 +5755,34 @@ fn inferred_surface_closure(
             [0.0, -1.0, 0.0],
             3,
             ceil_material,
+            0.0,
+        );
+    }
+    // End walls close the longitudinal closure so sightlines terminate in
+    // the seed wall material instead of open sky/background.
+    if v_hi > v_lo + 1.0e-3 {
+        push(
+            [
+                wp(u_lo, v_lo, floor_y),
+                wp(u_hi, v_lo, floor_y),
+                wp(u_hi, v_lo, ceil_y),
+                wp(u_lo, v_lo, ceil_y),
+            ],
+            n_v,
+            10,
+            wall_material,
+            0.0,
+        );
+        push(
+            [
+                wp(u_lo, v_hi, floor_y),
+                wp(u_hi, v_hi, floor_y),
+                wp(u_hi, v_hi, ceil_y),
+                wp(u_lo, v_hi, ceil_y),
+            ],
+            [-n_v[0], 0.0, -n_v[2]],
+            10,
+            wall_material,
             0.0,
         );
     }
@@ -5851,7 +5962,11 @@ fn inferred_surface_closure(
     // underdetermined; add seed-derived side-wall luminaires from the frame
     // geometry so the inferred corridor is visibly lit. Labelled
     // InferredClosure like every other closure quad.
-    if seed.features.is_empty() && seed.rooms.is_empty() && half_w > 0.05 {
+    let observed_ceiling_luminaire = seed
+        .features
+        .iter()
+        .any(|feature| feature.support == 2 && feature.emission > 0.1);
+    if !observed_ceiling_luminaire && half_w > 0.05 {
         let lamp_material = seed
             .materials
             .iter()
@@ -6004,7 +6119,7 @@ fn architecture_plan(
             };
         let (feature_quads, feature_ok) =
             match observed_feature_projection_plan_in_frame(seed, Some(&frame)).and_then(|features| {
-                observed_feature_projection_gate(seed, &features)?;
+                observed_feature_projection_gate_in_frame(seed, &features, frame.has_ceiling)?;
                 Ok(features)
             }) {
                 Ok(features) => (features, true),

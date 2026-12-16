@@ -2814,11 +2814,18 @@ fn observed_depth_hit(ro: vec3<f32>, rd: vec3<f32>, mesh: Hit) -> Hit {
     // eighth slot's radius. A view entering/leaving the pool is at the radius,
     // where its weight is exactly zero; no truncation step reaches a pixel.
     let count = min(u32(wit.control.x), 7u);
+    // Compact witness support: the eighth-slot radius keeps the pool
+    // continuous near the capture, but clamp it so observed radiance fades
+    // out once the camera leaves the observed envelope instead of painting
+    // floating depth-map shards from arbitrary distances.
     let tau_rad = select(
-        0.75,
-        length(wit.slots[7u * 5u].xyz - ro),
+        0.25,
+        min(length(wit.slots[7u * 5u].xyz - ro), 0.25),
         wit.control.x > 7.5,
     );
+    if (count == 0u || length(wit.slots[0].xyz - ro) >= tau_rad) {
+        return hit;
+    }
     for (var s = 0u; s < 7u; s++) {
         if (s >= count) {
             break;
@@ -2860,13 +2867,19 @@ fn observed_depth_hit(ro: vec3<f32>, rd: vec3<f32>, mesh: Hit) -> Hit {
         let eye = pos - ro;
         let slot = max(0.0, 1.0 - length(eye) / max(tau_rad, 1.0e-3));
         let weight = slot * slot * exp(-agree * agree);
-        colour += textureSampleLevel(
+        let sample = textureSampleLevel(
             wit_color,
             samp,
             vec2<f32>(u, v) / src,
             i32(wit.slots[b].w),
             0.0,
-        ).rgb * weight;
+        );
+        // Alpha 0 is the observer's own face (viewmodel, HUD, border): it is
+        // not observed world radiance and must never be reprojected.
+        if (sample.a < 0.5) {
+            continue;
+        }
+        colour += sample.rgb * weight;
         total += weight;
     }
     if (total <= 0.0) {
@@ -2889,7 +2902,7 @@ fn observed_depth_hit(ro: vec3<f32>, rd: vec3<f32>, mesh: Hit) -> Hit {
 /// observed depth-field crossing where the footage can speak for the pixel.
 fn trace_product(ro: vec3<f32>, rd: vec3<f32>) -> Hit {
     var hit = trace(ro, rd);
-    if (wit.control.z > 0.5 && wit.control2.w < 0.5 && wit.control.x > 0.5) {
+    if (wit.control.z > 0.5 && wit.control2.w < 0.5 && wit.control.x > 0.5 && holon_params.gi.w == 0u) {
         let measured = observed_depth_hit(ro, rd, hit);
         if (measured.valid) {
             hit = measured;
@@ -3379,9 +3392,9 @@ fn role_luma_base(seed_rgb: vec3<f32>, level: f32) -> vec3<f32> {
     // Architectural reflectance is a muted tint of the seed material: clamp
     // extreme chromatic ratios before scaling to the requested luminance so
     // saturated seed accents stay accents instead of neon wall paint.
-    let ratio = clamp(seed_rgb / max(seed_luma, 0.04), vec3<f32>(0.55), vec3<f32>(1.38));
-    let tint = mix(vec3<f32>(1.0), ratio, 0.40);
-    return clamp(tint * level, vec3<f32>(0.015), vec3<f32>(0.90));
+    let ratio = clamp(seed_rgb / max(seed_luma, 0.04), vec3<f32>(0.68), vec3<f32>(1.24));
+    let tint = mix(vec3<f32>(1.0), ratio, 0.28);
+    return clamp(tint * level * ROLE_REFLECTANCE_GAIN, vec3<f32>(0.012), vec3<f32>(0.90));
 }
 
 /// Analytic contact ambient occlusion for the exact continuous architecture:
@@ -3491,6 +3504,7 @@ const ROLE_LUMA_REVEAL: f32 = 0.07;
 const ROLE_LUMA_CORRIDOR_WALL: f32 = 0.105;
 const ROLE_LUMA_WALL: f32 = 0.36;
 const ROLE_LUMA_DECAL: f32 = 0.42;
+const ROLE_REFLECTANCE_GAIN: f32 = 0.62;
 const BRICK_BASE_WIDTH: f32 = 0.52;
 const BRICK_ROW_ASPECT: f32 = 0.4615;
 const BRICK_JOINT_U: f32 = 0.030;
@@ -3530,7 +3544,7 @@ fn q2_role_reflectance(
     let wall_tangent =
         wall_tangent_raw / max(length(wall_tangent_raw), 1.0e-4);
     let wall_coord = dot(p_hit, wall_tangent);
-    
+    let mat_lum = dot(seed_rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
     let pixel_span = length(fwidth(p_hit));
     let grain_keep = 1.0 - smoothstep(0.8, 2.4, pixel_span * 41.0);
     let mottle_keep = 1.0 - smoothstep(0.8, 2.4, pixel_span * 9.0);
@@ -3548,7 +3562,7 @@ fn q2_role_reflectance(
     // role normalizes the seed chromaticity to a physically meaningful
     // albedo; the one transport (lamps, sun, sky, GI, emission) applies
     // light later.
-    if (is_floor || role == 1u || role == 9u) {
+    if ((is_floor || role == 1u || role == 9u) && role != 8u && descriptor != ARCH_FORM_DECAL) {
         // Q2 sandstone tile floor: large square tiles, recessed dark
         // grout, warm mottled face and a slight bevel.
         var uv = p_hit.xz * 0.78;
@@ -3577,7 +3591,7 @@ fn q2_role_reflectance(
         // Floor exposure comes from the continuously blended
         // Holon distinction (covered corridor darker, open
         // courtyard brighter), so the bay transition is smooth.
-        let raw_floor = seed_rgb * ROLE_LUMA_FLOOR;
+        let raw_floor = seed_rgb * ROLE_LUMA_FLOOR * ROLE_REFLECTANCE_GAIN;
         let floor_l = dot(raw_floor, vec3<f32>(0.2126, 0.7152, 0.0722));
         let base = clamp(
             mix(raw_floor, vec3<f32>(floor_l), 0.56)
@@ -3597,7 +3611,7 @@ fn q2_role_reflectance(
         let bz = smoothstep(0.040, 0.008, tv) - smoothstep(0.040, 0.008, 1.0 - tv);
         n_bump = normalize(n + vec3<f32>(bx, 0.0, bz) * 0.14 + grain_bump * 0.22);
         radiance = c;
-    } else if (is_ceiling || role == 3u) {
+    } else if ((is_ceiling || role == 3u) && role != 8u && descriptor != ARCH_FORM_DECAL) {
         // Dark coffered ceiling: ribbed panel grid with rust hints.
         let base = role_luma_base(seed_rgb, ROLE_LUMA_CEILING);
         let gx1 = fract(p_hit.x * 1.55);
@@ -3679,7 +3693,7 @@ fn q2_role_reflectance(
         let lmax = max(seed_rgb.r, max(seed_rgb.g, seed_rgb.b));
         let tint = seed_rgb / max(lmax, 0.08);
         let lamp = mix(vec3<f32>(1.0), tint, holon_params.arch6.x);
-        radiance = lamp * holon_params.arch6.y;
+        radiance = lamp * holon_params.arch6.y * 0.70;
     } else if (descriptor == ARCH_FORM_DARK_REVEAL) {
         // Dark reveal under crown molding: crisp shadow line increases trim
         // contrast against light masonry walls.
@@ -3729,16 +3743,21 @@ fn q2_role_reflectance(
         } else {
             let bw = clamp(select(BRICK_BASE_WIDTH, 1.0 / max(form_scale, 1.0e-4), form_scale > 0.0), 0.08, 2.0);
             let bh = bw * BRICK_ROW_ASPECT;
-            let row_f = floor(p_hit.y / bh);
+            let base_u = wall_coord / bw;
+            let base_v = p_hit.y / bh;
+            // Derivatives of the continuous coordinates before the half-brick
+            // row offset: fwidth(bu) jumps by 0.5 at every row boundary and
+            // resolved=0 on alternating pixel quads (zipper aliasing).
+            let fw_u = max(fwidth(base_u), 1.0e-4);
+            let fw_v = max(fwidth(base_v), 1.0e-4);
+            let row_f = floor(base_v);
             let odd = row_f - 2.0 * floor(row_f * 0.5);
-            let bu = wall_coord / bw + 0.5 * odd;
+            let bu = base_u + 0.5 * odd;
             let bid = vec2<f32>(floor(bu), row_f);
             let fx = fract(bu);
-            let fy = fract(p_hit.y / bh);
+            let fy = fract(base_v);
             let ex = min(fx, 1.0 - fx);
             let ey = min(fy, 1.0 - fy);
-            let fw_u = max(fwidth(bu), 1.0e-4);
-            let fw_v = max(fwidth(p_hit.y / bh), 1.0e-4);
             // The joint band is only a few centimetres wide; antialias across
             // the true pixel footprint instead of a wide fixed smoothstep,
             // which blurred every brick face at close range.
@@ -3796,31 +3815,6 @@ fn q2_role_reflectance(
             n + wall_tangent * (rib - 0.5) * 0.30 + grain_bump * 0.16,
         );
         radiance = c;
-    }
-    // Source-material harmonics tint the surface subtly so the
-    // seed's material colour stays present without blocky crop
-    // tiling.
-    if (camera.field_tex.x > 0.5
-        && (role == 1u || role == 9u || role == 4u || role == 5u))
-    {
-        // Select the material tile from the stable seed material colour, not
-        // the per-pixel procedural shading (which can cross a threshold on
-        // mortar/bevels and switch hue mid-surface).
-        let mat_lum = dot(seed_rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
-        var tile_idx = 0.0;
-        if (is_ceiling) {
-            tile_idx = 2.0;
-        } else if (!is_floor) {
-            tile_idx = select(3.0, 4.0, mat_lum > camera.field_tex.w);
-        }
-        let fuv = select(vec2<f32>(wall_coord, p_hit.y), p_hit.xz, is_floor);
-        let atlas_uv = (vec2<f32>(tile_idx, 0.0)
-            + (fract(fuv * 0.35) * 126.0 + 1.0) / 128.0) / 16.0;
-        let page = textureSampleLevel(observed_textures, samp, atlas_uv, 4.0).rgb;
-        let detail = clamp(
-            dot(page, vec3<f32>(0.299, 0.587, 0.114)) / 0.32, 0.82, 1.18,
-        );
-        radiance *= mix(1.0, detail, 0.35);
     }
     // Reflectance only: the seed material's micro-form and contact
     // occlusion; all light (lamps, sun, sky, GI) is applied once by shade().
@@ -4780,12 +4774,14 @@ fn shade(
         let focal = camera.resolution.y * 0.5 / max(camera.forward_tan.w, 1.0e-4);
         let texels = dist / max(focal, 1.0) * 128.0 * camera.field_tex.y;
         let lod = clamp(log2(max(texels, 1.0)), 0.0, 7.0);
-        // Split channel: the page carries *colour*, the procedural form carries
-        // structure. The page is read three mips coarser than the pixel, so its
-        // own high frequencies (film grain, edges, the HUD that slipped into the
-        // bake) cannot compete with the relief that knows where the joints are.
-        let page = textureSampleLevel(observed_textures, samp, atlas_uv, lod + 3.0).rgb;
-        albedo = clamp(albedo * (0.6 + page * 0.8), vec3<f32>(0.02), vec3<f32>(1.6));
+        // The field swatches are de-lit material grain, not a second albedo
+        // colour: only band-limited luminance detail modulates the seed
+        // reflectance, once per pixel, after the mip chain has removed any
+        // recognizable perspective crop.
+        let page = textureSampleLevel(observed_textures, samp, atlas_uv, lod).rgb;
+        let page_l = dot(page, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let detail = clamp(page_l / 0.42, 0.86, 1.14);
+        albedo = clamp(albedo * mix(1.0, detail, 0.55), vec3<f32>(0.02), vec3<f32>(1.4));
     }
     // The measured grain: the observed radiance's high-frequency residual,
     // carried onto the reflectance surface as a neutral tonal texture.
@@ -6157,22 +6153,39 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
             dot(hit.color, vec3<f32>(0.2126, 0.7152, 0.0722)),
             hit.arch_role > 0u,
         );
-        split = shade(
-            albedo,
-            hit.p,
-            normal,
-            rd,
-            boundary_roughness(hit),
-            boundary_specular_weight(hit),
-            sheen_weight,
-            sheen_tangent,
-            observed_light,
-            (hit.arch_role == 0u)
-                && (hit.page == 0xFFFFFFFEu || hit.synth == 4098u),
-            !cheap,
-            hit.tex_uv,
-            field_material_lum,
+        // Architecture triangles carry constant (roughness, metallic) in
+        // tex_uv; derive a real world-space surface UV for field-texture
+        // sampling instead of repeatedly sampling one texel.
+        let wall_raw = vec2<f32>(normal.z, -normal.x);
+        let wall_t = wall_raw / max(length(wall_raw), 1.0e-4);
+        let world_uv = select(
+            vec2<f32>(dot(hit.p.xz, wall_t), hit.p.y),
+            hit.p.xz,
+            abs(normal.y) > 0.5,
         );
+        let field_uv = select(hit.tex_uv, world_uv * 0.70, hit.arch_role > 0u);
+        if (hit.arch_role == 8u) {
+            // Luminaire face is an emitter, not a lit reflector: adding the
+            // room's direct light on top of its core clipped it solid white.
+            split = Shade(albedo * 0.78, vec3<f32>(0.0));
+        } else {
+            split = shade(
+                albedo,
+                hit.p,
+                normal,
+                rd,
+                boundary_roughness(hit),
+                boundary_specular_weight(hit),
+                sheen_weight,
+                sheen_tangent,
+                observed_light,
+                (hit.arch_role == 0u)
+                    && (hit.page == 0xFFFFFFFEu || hit.synth == 4098u),
+                !cheap,
+                field_uv,
+                field_material_lum,
+            );
+        }
     }
     if (hit.kind == 9u && hit.arch_role > 0u) {
         // Aerial in-scatter is radiance along the view path, not reflectance:
@@ -6183,12 +6196,23 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
             holon_params.arch5.z,
         );
         let haze_radiance = 0.55 * camera.sky_horizon.rgb + 0.45 * camera.sky_zenith.rgb;
-        split.base += haze_radiance * (haze_t * holon_params.arch5.w);
+        // Enclosed rooms have no open sky path: keep only a small local
+        // in-scatter rather than washing dark corridors cyan.
+        let interior_veil = select(1.0, 0.12, holon_params.arch2.w > 0.5);
+        split.base += haze_radiance * (haze_t * holon_params.arch5.w * interior_veil);
     }
     // Emission is a property of the boundary record, not of one shading kind:
     // an observed triangle and an implicit sphere section both carry it.
     if (hit.emission > 0.0) {
-        split = Shade(split.base + hit.color * hit.emission, split.field);
+        // Architecture fixtures already shade a lit reflector core; keep
+        // their surface emission restrained so the visible fixture stays a
+        // warm-white lamp instead of clipping to pure white.
+        let surface_emission = select(
+            hit.emission,
+            hit.emission * 0.10,
+            hit.arch_role == 8u,
+        );
+        split = Shade(split.base + hit.color * surface_emission, split.field);
     }
     return split;
 }
@@ -7944,7 +7968,7 @@ fn primary_ray(frag: vec4<f32>) -> PrimaryRay {
     }
     // The measured depth field is the primary surface where it can speak:
     // one law for the merged and the deferred product paths.
-    if (wit.control.z > 0.5 && wit.control2.w < 0.5 && wit.control.x > 0.5) {
+    if (wit.control.z > 0.5 && wit.control2.w < 0.5 && wit.control.x > 0.5 && holon_params.gi.w == 0u) {
         let measured = observed_depth_hit(ro, dir, hit);
         if (measured.valid) {
             hit = measured;

@@ -199,6 +199,93 @@ Grouped active phase; work in this order before fine-grain Q2 RTX tuning.
 > `/mnt/storage/opencode`; run Rust tests with `--profile fast`; run the render
 > suite warm (`target/fast/demo3d --fixture` after shader edits).
 
+## Post-Phase 0 — Walk showcase fidelity (before P1)
+
+Neon triage (2026-12-16, prompt/reply under
+`../implicatemodel/docs/brainstorming/2026-12-16-d3-walk-video-quality-neon-*.md`)
+found the walk demos render a generic inferred brick tube instead of the
+source-like observed room, with concrete engine bugs. Address before P1.
+
+1. [x] **W1 — Observed-first forward walk, one floor datum, dead-pass cleanup.**
+   Default walk starts from the observed capture carrier facing the progression
+   axis and walks forward (not backward out of the observed frustum); unify
+   the measured walk floor/eye datum with `derive_seed_frame`/architecture;
+   skip the unused renderer density-march dispatch when the observed-depth
+   carrier is active. Quick wins first; orient by measured source cameras.
+   **Evidence (2026-12-16):** default forward goal along first observed yaw
+   (`RHEO_WALK_DISTANCE` 4 m, outbound-only poses resampled to `--frames`,
+   yaw ≤0.18 rad/pose); flat-depth captures fall back to lowest observed-mesh
+   vertex for floor (`Wolf eye 1.10 m`, Q2 measured `eye 1.66 m`); nav fallback
+   maximizes forward projection with lateral penalty (no 180° flip); density
+   march skipped while `observed_depth` armed (`observed_depth_pass` stays armed
+   for flat depth with no witness slots). Q2 path 8.8 m, Wolf 1.2 m outbound.
+2. [x] **W2 — Ceiling, lights, and feature projection.** Derive `has_ceiling`
+   from enclosure/observed evidence and never emit floating ceiling decals on
+   an open ceiling; emit inferred luminaires whenever no observed emissive
+   luminaires exist and allow emissive wall fixtures to become role-8 lights;
+   remove coplanar feature-decal Z-fighting/HUD leaks in `observed_level` and
+   feature projection.
+   **Evidence (2026-12-16):** `has_ceiling = ceil_ys || enclosed || ceiling
+   feature`; inferred closure closes far ends with end walls; inferred
+   luminaires use neutral seed-tinted colour (weighted-mean tint mixed 10% into
+   white, scaled to brightest observed luma), emission constants 0.75/0.40;
+   non-ceiling features require emission >0.25 for role-8; non-emissive
+   colour-histogram decals withheld from rendered active carrier (parity kept
+   in plan gates); `material_from_radiance` 2.2× chroma inflation removed.
+3. [x] **W3 — Architecture shading defects.** Compute brick UV derivatives
+   before the discontinuous half-brick offset; map `field_texture` with
+   world-space tangent UVs across wall/ceil/floor roles and analytic LOD;
+   remove bright interior sky haze and preserve seed luminance/chroma instead
+   of fixed role luma constants; verify display identity only for observed
+   radiance.
+   **Evidence (2026-12-16):** brick fwidth on continuous base UV before
+   half-brick offset; `build_material_tiles` orthographic frontal-view sampling
+   with alpha/depth agreement, mean-luma-normalised tiles and wrap border fade;
+   single band-limited luma detail site in `shade()` (duplicate removed);
+   decals no longer take floor/ceiling branches; interior haze ×0.12; global
+   architecture reflectance gain 0.62, neutral luminaires, Q2/Wolf full-frame
+   mean frames ≈43-60 / 62-64 vs source 43-50 / 64.
+4. [x] **W4 — Observed-contact/mixed-closure retention in the observed
+   envelope.** Evaluate retaining coherent observed planar supports inside the
+   observed zone while keeping inferred gaps labelled, without violating the
+   observed-contact gate or whitepaper provenance laws; record measured
+   behavior and gate decision.
+   **Evidence (2026-12-16):** `scripts/observed_contact_gate.py` 8/8 pass;
+   decision **NOT PROMOTED**: Q2 mixed candidate keeps 5 observed quads /
+   0.56 of 76.35 envelope (0.73%, below 1% budget; support residual 0.111 >
+   0.05); Wolf refused (no observed planar supports; residual 0.062). Default
+   stays labelled inferred closure, deterministic repeat byte-identical.
+5. [x] **W5 — Re-render Q2/Wolf walk showcases and Neon source-clip review.**
+   Record updated clips with full production mesh/density path, compare
+   source vs render stills/frames, confirm fixes with Neon against the source
+   clips, and leave honest residuals.
+   **Evidence (2026-12-16):** recorded v3 1280×720 24f 8 fps SSAA2 clips
+   `out/1307_q2_rtx_observed_walk.mp4` and
+   `out/1308_wolf3d_observed_walk.mp4` with source-vs-walk sheets under
+   `/tmp/opencode/neon_d3_review_v3/`. Cleanup pass landed: ceiling/floor
+   lamp precedence + unlit luminaire faces (max clipped luma≥250 Q2 0.00%,
+   Wolf 0.05%), CPU crossfade disabled, observed depth gated off once hidden
+   (handoff 0.5 m, nearest-slot early-out), interior sky chroma pulled 82%
+   toward luminance, monochrome field tiles with border/black rejection and
+   mean fill (tile audit black/teal 0%). Q2 frame means 41–46 (f24 56.5),
+   RGB f16 `(44.5,45.9,47.8)` vs source `(38–42,44–50,50–58)`; Wolf 62–64
+   neutral `(60–63,63–66,66)`, `(B-R)/luma≈0.095`. Rheo MCP second-opinion on
+   v3 confirms source-like Q2 console/corridor and neutral gray Wolf stone
+   corridor, no smear/clipping/z-fighting/cyan cast/HUD leak/colored decals.
+   First Neon confirmation/reply:
+   `../implicatemodel/docs/brainstorming/2026-12-16-walk-showcase-fix-confirm-neon-{prompt,reply}.md`
+   (verdict: clears P1, one cleanup pass for showcase stamp); cleanup
+   confirmation prompt/reply:
+   `../implicatemodel/docs/brainstorming/2026-12-16-walk-showcase-cleanup-confirm-neon-{prompt,reply}.md`
+   — Neon verdict: **YES**, both clips clear all four Pass 2A showcase gates
+   (clip Q2 0.003% max/Wolf 0.048% frame1 only and 0% inferred; Wolf
+   chromaticity `|B-R|/Y 0.099`, `|G-R|/Y 0.053`, luma 62–63; Q2 luma 41.9–56.2;
+   no ghosting, tile audit clean, `brough` 0.647–0.757, AV1/AAC media spec,
+   sha match); stamp `out/1307`/`out/1308` as final and proceed to P1. Honest
+   non-blocking notes: inferred corridor similarity (holon_bands/form_scale
+   differentiation deferred), Wolf 1.2 m forward creep, minor Q2 f2–f3 bottom
+   viewmodel sliver and crisp f3→f4 handoff cut (no-crossfade law).
+
 ## Phase order (start here)
 
 1. **P1 — Observer + PGA assessor:** A1–A2 and C1 landed; next A3 corpus

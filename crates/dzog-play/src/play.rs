@@ -8850,6 +8850,13 @@ fn architecture_triangles_to_observed(
     let mut out = Vec::with_capacity(tris.len() * 2);
     for t in tris {
         t.provenance.validate()?;
+        // Non-emissive observed colour-histogram patches are surface notes,
+        // not 3-D props; projecting them as 2-D rectangles produced floating
+        // pastel stickers and z-fighting. They remain recorded in the plan
+        // parity gate but are withheld from the rendered active carrier.
+        if t.role == 6 && t.form == rheo_dzog::unfoldment::ARCH_FORM_DECAL {
+            continue;
+        }
         for rev in [false, true] {
             let (i0, i1, i2) = if rev { (2, 1, 0) } else { (0, 1, 2) };
             out.push(ObservedTriangle {
@@ -9061,8 +9068,148 @@ fn evidence_pose_sequence(
     Ok(poses)
 }
 
+fn walk_floor_env() -> Option<(f32, f32)> {
+    std::env::var("RHEO_WALK_FLOOR").ok().and_then(|value| {
+        let parts: Vec<f32> = value.split(',').filter_map(|x| x.parse().ok()).collect();
+        (parts.len() == 2).then(|| (parts[0], parts[1]))
+    })
+}
+
+/// Lowest observed-leaf vertex height: the floor datum when a capture's
+/// depth field is flat (no measured floor plane in the depth map).
+fn observed_mesh_floor_y(path: &std::path::Path) -> Option<f32> {
+    let bytes = std::fs::read(path).ok()?;
+    let raw = read_section(&bytes, "evidence/mesh").ok()?;
+    if raw.len() < 14 || (&raw[0..6] != b"DMESH3" && &raw[0..6] != b"DMESH4") {
+        return None;
+    }
+    let vcount = u32::from_le_bytes(raw[6..10].try_into().ok()?) as usize;
+    if raw.len() < 14 + vcount * 36 {
+        return None;
+    }
+    let mut min_y = f32::INFINITY;
+    for i in 0..vcount {
+        let at = 14 + i * 36 + 4;
+        let y = f32::from_le_bytes(raw[at..at + 4].try_into().ok()?);
+        if y.is_finite() {
+            min_y = min_y.min(y);
+        }
+    }
+    min_y.is_finite().then_some(min_y)
+}
+
+/// Measured floor datum from the first observed view carrying dense depth:
+/// bottom-centre depth rays hit the floor below the camera. Returns
+/// `(floor_y, down_sign, eye_height_m)`.
+fn measured_walk_floor(views: &[ObservedView]) -> Option<(f32, f32, f32)> {
+    let v = views
+        .iter()
+        .find(|v| v.depth_width > 0 && v.depth_height > 0 && !v.depth.is_empty())?;
+    let fwd = [
+        v.yaw.sin() * v.pitch.cos(),
+        v.pitch.sin(),
+        v.yaw.cos() * v.pitch.cos(),
+    ];
+    let right = [v.yaw.cos(), 0.0, -v.yaw.sin()];
+    let up = [
+        fwd[1] * right[2] - fwd[2] * right[1],
+        fwd[2] * right[0] - fwd[0] * right[2],
+        fwd[0] * right[1] - fwd[1] * right[0],
+    ];
+    let aspect = v.width as f32 / v.height.max(1) as f32;
+    let tan = (0.5 * v.fov_deg.to_radians()).tan();
+    let mut ys: Vec<f32> = Vec::new();
+    let mut depths: Vec<f32> = Vec::new();
+    // Scan the observed lower-world band, skipping screen-attached masks
+    // (observer/HUD/weapon) so an unmasked HUD strip cannot lift the floor
+    // datum and crush the walker's eye height.
+    let masked = v.rgba.len() == v.width * v.height * 4;
+    for iv in 0..7 {
+        for iu in 0..7 {
+            let u = 0.35 + 0.05 * iu as f32;
+            let vv = 0.76 + 0.02 * iv as f32;
+            let x = ((u * v.depth_width as f32) as usize).min(v.depth_width - 1);
+            let y = ((vv * v.depth_height as f32) as usize).min(v.depth_height - 1);
+            if masked {
+                let vx = ((u * v.width as f32) as usize).min(v.width - 1);
+                let vy = ((vv * v.height as f32) as usize).min(v.height - 1);
+                if v.rgba[(vy * v.width + vx) * 4 + 3] < 128 {
+                    continue;
+                }
+            }
+            let d = v.depth[y * v.depth_width + x];
+            if !(d.is_finite() && d > 0.2 && d < 80.0) {
+                continue;
+            }
+            depths.push(d);
+            let ray = [
+                fwd[0] + right[0] * (2.0 * u - 1.0) * tan * aspect
+                    + up[0] * (1.0 - 2.0 * vv) * tan,
+                fwd[1] + right[1] * (2.0 * u - 1.0) * tan * aspect
+                    + up[1] * (1.0 - 2.0 * vv) * tan,
+                fwd[2] + right[2] * (2.0 * u - 1.0) * tan * aspect
+                    + up[2] * (1.0 - 2.0 * vv) * tan,
+            ];
+            let denom = ray[0] * fwd[0] + ray[1] * fwd[1] + ray[2] * fwd[2];
+            if denom <= 1.0e-4 {
+                continue;
+            }
+            let t = d / denom;
+            ys.push(v.position[1] + ray[1] * t);
+        }
+    }
+    if ys.is_empty() {
+        return None;
+    }
+    // A flat depth field (e.g. screen-space raycast captures) has no
+    // measured floor plane; let the authored room datum stand instead of
+    // inventing a tilted plane from nearly constant depth.
+    if depths.len() >= 8 {
+        let mut sorted_depths = depths.clone();
+        sorted_depths.sort_by(f32::total_cmp);
+        let dmed = sorted_depths[sorted_depths.len() / 2];
+        let dspan = sorted_depths[sorted_depths.len() - 1] - sorted_depths[0];
+        if dmed > 0.0 && dspan / dmed < 0.08 {
+            return None;
+        }
+    }
+    ys.sort_by(f32::total_cmp);
+    if std::env::var("RHEO_WALK_DEBUG").is_ok() {
+        let n = ys.len();
+        eprintln!(
+            "walk: floor samples n {n} min {:.2} p25 {:.2} p50 {:.2} p75 {:.2} max {:.2}",
+            ys[0], ys[n / 4], ys[n / 2], ys[(3 * n) / 4], ys[n - 1]
+        );
+    }
+    let floor_y = ys[ys.len() / 2];
+    let down = if floor_y >= v.position[1] { 1.0 } else { -1.0 };
+    let eye = (floor_y - v.position[1]).abs();
+    (0.6..=2.6).contains(&eye).then_some((floor_y, down, eye))
+}
+
 fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> Result<(), String> {
     let scene_base = authored.options.scene_base;
+    // Views are needed even on the scene base: they are the camera envelope
+    // that builds walk support, and the registered pose still blits its own
+    // frame (the identity control). Only the reprojection *appearance* is
+    // disabled, below.
+    let observed_field = if std::env::var("RHEO_NO_OBSERVED_FIELD").is_ok() {
+        ObservedField {
+            views: Vec::new(),
+            panels: Vec::new(),
+            surfels: Vec::new(),
+            cell: 0.0,
+        }
+    } else {
+        load_observed_field(&options.bundle)
+    };
+    // The field is camera-independent; a dump lets the generator segment the
+    // live support outside the player (measurement, not eyesight).
+    if let Ok(path) = std::env::var("RHEO_DUMP_SURFELS") {
+        if let Err(error) = dump_surfels(Path::new(&path), &observed_field) {
+            eprintln!("surfel dump: {error}");
+        }
+    }
     let stream_disabled = std::env::var_os("RHEO_NO_STREAM").is_some()
         || std::env::var_os("RHEO_NO_HOLON").is_some();
     // Per-seed solver result lives next to the bundle (`<stem>.fit.json`) or
@@ -9124,6 +9271,37 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         }
         bundle_arch_fit.apply_env();
     }
+    let measured_floor = if options.walk {
+        measured_walk_floor(&observed_field.views).or_else(|| {
+            // Flat/absent depth cannot identify a floor; use the lowest
+            // observed mesh surface as the standing datum for that world.
+            let y = observed_mesh_floor_y(&options.bundle)?;
+            let eye = (y - authored.camera.position[1]).abs();
+            if (0.6..=3.0).contains(&eye) {
+                let down = if y >= authored.camera.position[1] { 1.0 } else { -1.0 };
+                Some((y, down, eye))
+            } else {
+                None
+            }
+        })
+    } else {
+        None
+    };
+    let env_walk_floor = walk_floor_env();
+    if options.walk
+        && env_walk_floor.is_none()
+        && let Some((floor_y, down, eye)) = measured_floor
+    {
+        let view = observed_field
+            .views
+            .iter()
+            .find(|v| v.depth_width > 0 && v.depth_height > 0 && !v.depth.is_empty())
+            .map(|v| v.name.as_str())
+            .unwrap_or("view");
+        eprintln!(
+            "walk: floor from {view} depth: y {floor_y:.2}, down {down:+.0}, eye {eye:.2} m"
+        );
+    }
     let (mut stream_state, mut architecture_triangles, mut architecture_metrics) = if !stream_disabled
         && authored.options.holon_pack.is_some()
         && let Ok(bytes) = std::fs::read(&options.bundle)
@@ -9164,7 +9342,16 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             .filter(|v: &f32| v.is_finite() && *v >= 1.0)
             .unwrap_or(6.0);
         let pack = authored.options.holon_pack.as_ref().unwrap().clone();
-        let floor = None;
+        // One floor datum for walk support and architecture: the measured
+        // depth floor (or explicit RHEO_WALK_FLOOR) feeds derive_seed_frame
+        // so camera eye height and rendered floor planes agree.
+        let floor = if options.walk {
+            env_walk_floor
+                .map(|(y, _)| y)
+                .or_else(|| measured_floor.map(|(y, _, _)| y))
+        } else {
+            None
+        };
         // The progression frame is the certified first observed view's camera
         // basis — the same basis `dzog-gen --unfold-scene` used to unfold the
         // seed — not the authored scene camera (their yaw conventions differ).
@@ -9284,27 +9471,6 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     // path stays exactly as measured without them.
     if timing {
         eprintln!("startup: bundle sections + surfels read at {:.2} s", startup.elapsed().as_secs_f32());
-    }
-    // Views are needed even on the scene base: they are the camera envelope
-    // that builds walk support, and the registered pose still blits its own
-    // frame (the identity control). Only the reprojection *appearance* is
-    // disabled, below.
-    let observed_field = if std::env::var("RHEO_NO_OBSERVED_FIELD").is_ok() {
-        ObservedField {
-            views: Vec::new(),
-            panels: Vec::new(),
-            surfels: Vec::new(),
-            cell: 0.0,
-        }
-    } else {
-        load_observed_field(&options.bundle)
-    };
-    // The field is camera-independent; a dump lets the generator segment the
-    // live support outside the player (measurement, not eyesight).
-    if let Ok(path) = std::env::var("RHEO_DUMP_SURFELS") {
-        if let Err(error) = dump_surfels(Path::new(&path), &observed_field) {
-            eprintln!("surfel dump: {error}");
-        }
     }
     let mesh_geometry = if authored.options.scene_base
         || std::env::var_os("RHEO_NO_MESH").is_some()
@@ -9498,6 +9664,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     let mut walk_poses: Vec<rheo_dzog_render::room::RoomCamera> = Vec::new();
     let mut walk_rolls: Vec<f32> = Vec::new();
     let mut walk_roll = 0.0f32;
+    let mut walk_forward_default = false;
     if options.walk {
         match density_grid.as_ref() {
             Some((cells, lo, dims, voxel, gain)) => {
@@ -9521,81 +9688,12 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 // A measured datum may be supplied explicitly (the field's
                 // floor when the seed's plane is a scaffold base, not a room
                 // floor): RHEO_WALK_FLOOR="y,down" (+1 = floor at larger Y).
-                let mut floor_override: Option<(f32, f32)> = std::env::var("RHEO_WALK_FLOOR")
-                    .ok()
-                    .and_then(|v| {
-                        let p: Vec<f32> = v.split(',').filter_map(|x| x.parse().ok()).collect();
-                        (p.len() == 2).then(|| (p[0], p[1]))
-                    });
+                let mut floor_override: Option<(f32, f32)> = env_walk_floor
+                    .or_else(|| measured_floor.map(|(y, down, _)| (y, down)));
                 let mut eye = std::env::var("RHEO_WALK_EYE")
                     .ok()
                     .and_then(|v| v.parse().ok())
-                    .unwrap_or(0.0f32);
-                // An explicit measured datum wins over the auto estimate.
-                if floor_override.is_none() {
-                if let Some(v) = observed_views
-                    .iter()
-                    .find(|v| v.depth_width > 0 && v.depth_height > 0)
-                {
-                    let fwd = [
-                        v.yaw.sin() * v.pitch.cos(),
-                        v.pitch.sin(),
-                        v.yaw.cos() * v.pitch.cos(),
-                    ];
-                    let right = [v.yaw.cos(), 0.0, -v.yaw.sin()];
-                    let up = [
-                        fwd[1] * right[2] - fwd[2] * right[1],
-                        fwd[2] * right[0] - fwd[0] * right[2],
-                        fwd[0] * right[1] - fwd[1] * right[0],
-                    ];
-                    let aspect = v.width as f32 / v.height.max(1) as f32;
-                    let tan = (0.5 * v.fov_deg.to_radians()).tan();
-                    let mut ys: Vec<f32> = Vec::new();
-                    for iv in 0..8 {
-                        for iu in 0..5 {
-                            let u = 0.40 + 0.05 * iu as f32;
-                            let vv = 0.80 + 0.02 * iv as f32;
-                            let x = ((u * v.depth_width as f32) as usize).min(v.depth_width - 1);
-                            let y = ((vv * v.depth_height as f32) as usize).min(v.depth_height - 1);
-                            let d = v.depth[y * v.depth_width + x];
-                            if !(d.is_finite() && d > 0.2 && d < 80.0) {
-                                continue;
-                            }
-                            let ray = [
-                                fwd[0] + right[0] * (2.0 * u - 1.0) * tan * aspect
-                                    + up[0] * (1.0 - 2.0 * vv) * tan,
-                                fwd[1] + right[1] * (2.0 * u - 1.0) * tan * aspect
-                                    + up[1] * (1.0 - 2.0 * vv) * tan,
-                                fwd[2] + right[2] * (2.0 * u - 1.0) * tan * aspect
-                                    + up[2] * (1.0 - 2.0 * vv) * tan,
-                            ];
-                            let denom = ray[0] * fwd[0] + ray[1] * fwd[1] + ray[2] * fwd[2];
-                            if denom <= 1.0e-4 {
-                                continue;
-                            }
-                            let t = d / denom;
-                            ys.push(v.position[1] + ray[1] * t);
-                        }
-                    }
-                    if !ys.is_empty() {
-                        ys.sort_by(f32::total_cmp);
-                        let floor_y = ys[ys.len() / 2];
-                        let down = if floor_y >= v.position[1] { 1.0 } else { -1.0 };
-                        let measured = (floor_y - v.position[1]).abs();
-                        if (0.3..=2.6).contains(&measured) {
-                            floor_override = Some((floor_y, down));
-                            eye = std::env::var("RHEO_WALK_EYE")
-                                .ok()
-                                .and_then(|x| x.parse().ok())
-                                .unwrap_or(measured);
-                            eprintln!(
-                                "walk: floor from {} depth: y {floor_y:.2}, down {down:+.0}, eye {eye:.2} m",
-                                v.name
-                            );
-                        }
-                    }
-                }
-                }
+                    .unwrap_or_else(|| measured_floor.map(|(_, _, eye)| eye).unwrap_or(0.0f32));
                 if std::env::var("RHEO_WALK_DEBUG").is_ok() {
                     let mut hs: Vec<(f32, f32)> = authored
                         .panels
@@ -9706,6 +9804,24 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                         pack.region_count
                     );
                 }
+                if std::env::var("RHEO_WALK_DEBUG").is_ok() {
+                    let sx = support.spawn[0];
+                    let sz = support.spawn[2];
+                    let near_walk = (0..support.height)
+                        .flat_map(|iz| (0..support.width).map(move |ix| (ix, iz)))
+                        .filter(|&(ix, iz)| {
+                            let x = support.min_x + (ix as f32 + 0.5) * support.cell;
+                            let z = support.min_z + (iz as f32 + 0.5) * support.cell;
+                            (x * x + z * z).sqrt() <= 1.5 && support.walkable[iz * support.width + ix]
+                        })
+                        .count();
+                    eprintln!(
+                        "walk: post-merge grid {}x{} cell {:.3} origin {:.2},{:.2} walkable near origin {near_walk} (seed ground {:?})",
+                        support.width, support.height, support.cell, support.min_x, support.min_z,
+                        support.ground_at(0.0, 0.0)
+                    );
+                    let _ = (sx, sz);
+                }
                 support.floor_y = floor_y;
                 support.down_y = down_y;
                 if let Ok(value) = std::env::var("RHEO_WALK_TILE")
@@ -9768,12 +9884,14 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                         eprintln!("walk map {row}");
                     }
                 }
-                let (walk_start, walk_goal) = match (observed_views.first(), observed_views.last()) {
+                let (walk_start, observed_end) = match (observed_views.first(), observed_views.last()) {
                     (Some(a), Some(b)) => (a.position, b.position),
                     _ => (authored.camera.position, authored.camera.position),
                 };
-                // Diagnostic extension goal: x,z or x,y,z. The observed walk
-                // is first-to-last camera; this asks for a point beyond it.
+                // Explicit goal override: x,z or x,y,z. Otherwise walk forward
+                // along the first certified camera's progression axis into the
+                // observed world / inferred extension instead of following a
+                // near-static end pose or walking backward out of the frustum.
                 let goal_override = std::env::var("RHEO_WALK_GOAL").ok().and_then(|value| {
                     let p: Vec<f32> = value
                         .split(',')
@@ -9785,7 +9903,21 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                         _ => None,
                     }
                 });
-                let walk_goal = goal_override.unwrap_or(walk_goal);
+                let forward_goal = observed_views.first().map_or(observed_end, |first| {
+                    let distance = std::env::var("RHEO_WALK_DISTANCE")
+                        .ok()
+                        .and_then(|v| v.parse::<f32>().ok())
+                        .filter(|v| v.is_finite() && *v > 0.0)
+                        .unwrap_or(4.0);
+                    [
+                        walk_start[0] + first.yaw.sin() * distance,
+                        0.0,
+                        walk_start[2] + first.yaw.cos() * distance,
+                    ]
+                });
+                let forward_default = goal_override.is_none();
+                walk_forward_default = forward_default;
+                let walk_goal = goal_override.unwrap_or(forward_goal);
                 if let Ok(value) = std::env::var("RHEO_WALK_STREAM")
                     && let Ok(steps) = value.parse::<usize>()
                     && steps > 0
@@ -9807,15 +9939,17 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 }
                 match crate::nav::field_walk(&support, walk_start, walk_goal) {
                     Some(walk) => {
-                        let n = walk.path.len();
+                        let all = walk.path.len();
+                        // The showcase walks outbound: the closed-tour return
+                        // half re-traverses the same corridor backwards.
+                        let n = if forward_default { (all + 1) / 2 } else { all };
                         for i in 0..n {
                             let p = walk.path[i];
                             let q = walk.path[(i + 1).min(n - 1)];
-                            let yaw = (q[0] - p[0]).atan2(q[2] - p[2]);
                             let yaw = if i + 1 < n {
-                                yaw
+                                (q[0] - p[0]).atan2(q[2] - p[2])
                             } else {
-                                walk_poses.last().map_or(yaw, |c: &rheo_dzog_render::room::RoomCamera| c.yaw)
+                                walk_poses.last().map_or(0.0, |c: &rheo_dzog_render::room::RoomCamera| c.yaw)
                             };
                             // Eye is above the floor along the up direction
                             // (down_y = +1 means the floor is at larger Y).
@@ -9849,11 +9983,47 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                                     (v.position, v.yaw, v.pitch, v.roll, v.fov_deg)
                                 }
                                 Some(v) => ([p[0], v.position[1], p[2]], v.yaw, v.pitch, v.roll, v.fov_deg),
-                                None => ([p[0], eye_y, p[2]], yaw, 0.0, walk_roll, 62.0),
+                                None => (
+                                    [p[0], eye_y, p[2]],
+                                    yaw,
+                                    0.0,
+                                    walk_roll,
+                                    observed_views.first().map_or(62.0, |v| v.fov_deg),
+                                ),
                             };
+                            // Default forward walk begins at the exact first
+                            // observed view so frame 0 is the measured capture
+                            // carrier (and exact observed-pose blit), then
+                            // proceeds along the support path into the world.
+                            if i == 0
+                                && forward_default
+                                && capture.is_none()
+                                && let Some(first) = observed_views.first()
+                            {
+                                walk_poses.push(rheo_dzog_render::room::RoomCamera {
+                                    position: first.position,
+                                    yaw: first.yaw,
+                                    pitch: first.pitch,
+                                    fov_deg: first.fov_deg,
+                                });
+                                walk_rolls.push(first.roll);
+                                continue;
+                            }
+                            let mut pose_yaw = cam_yaw;
+                            if forward_default
+                                && i > 0
+                                && let Some(prev) = walk_poses.last()
+                            {
+                                // Never whip the view: the path tangent turns
+                                // at most ~10 degrees per recorded pose.
+                                let delta = (pose_yaw - prev.yaw + std::f32::consts::PI)
+                                    .rem_euclid(std::f32::consts::TAU)
+                                    - std::f32::consts::PI;
+                                pose_yaw = prev.yaw + delta.clamp(-0.18, 0.18);
+                            }
                             walk_poses.push(rheo_dzog_render::room::RoomCamera {
                                 position: pos,
-                                yaw: cam_yaw,
+                                yaw: pose_yaw,
                                 pitch: cam_pitch,
                                 fov_deg: cam_fov,
                             });
@@ -9916,14 +10086,39 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         .views
         .iter()
         .any(|v| v.depth_width > 0 && v.depth.len() == v.depth_width * v.depth_height);
-    let witness_warp = has_depth_views && std::env::var_os("RHEO_NO_WITNESS_WARP").is_none();
+    // Flat depth fields (screen-space raycast captures) have no measured 3-D
+    // surface to reproject; pasting their 2-D frame onto a constant-depth
+    // sheet just magnifies the screenshot (HUD included) under camera motion.
+    let flat_depth = has_depth_views
+        && !observed_field.views.iter().any(|v| {
+            if v.depth_width == 0 || v.depth.len() != v.depth_width * v.depth_height {
+                return false;
+            }
+            let mut lo = f32::INFINITY;
+            let mut hi = f32::NEG_INFINITY;
+            for &d in v.depth.iter().step_by(17) {
+                if d.is_finite() && d > 0.05 {
+                    lo = lo.min(d);
+                    hi = hi.max(d);
+                }
+            }
+            lo.is_finite() && hi > 0.0 && (hi - lo) / hi > 0.08
+        });
+    let witness_warp = has_depth_views
+        && !flat_depth
+        && std::env::var_os("RHEO_NO_WITNESS_WARP").is_none();
     // The per-pixel observed-depth visibility pass. A/B control only:
     // RHEO_NO_OBSERVED_DEPTH restores the CPU projector's mesh-hit appearance.
+    // It is armed whenever the bundle carries depth so the fused density
+    // march stays off; a flat-depth capture simply supplies no witness slots,
+    // leaving the exact inferred architecture carrier in charge.
     let observed_depth_pass =
-        witness_warp && std::env::var_os("RHEO_NO_OBSERVED_DEPTH").is_none();
+        has_depth_views && std::env::var_os("RHEO_NO_OBSERVED_DEPTH").is_none();
     // A video-derived world is display-referred: its radiance already holds
     // the exposure and grade it was captured with. Present it as-is.
     if !observed_field.views.is_empty() {
+        // Exact observed frames are display-referred footage; the inferred
+        // continuation needs the filmic curve and linear radiance.
         renderer.set_display_identity(true);
     }
     if witness_warp {
@@ -10183,6 +10378,37 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             .unwrap_or_default()
     };
     if !walk_poses.is_empty() {
+        if walk_forward_default && options.frames >= 2 && walk_poses.len() > 1 {
+            let target = options.frames as usize;
+            let last = (walk_poses.len() - 1) as f32;
+            let mut resampled = Vec::with_capacity(target);
+            for k in 0..target {
+                let s = k as f32 / (target - 1) as f32 * last;
+                let i = (s.floor() as usize).min(walk_poses.len() - 2);
+                let t = (s - i as f32).clamp(0.0, 1.0);
+                let a = &walk_poses[i];
+                let b = &walk_poses[i + 1];
+                let mut yaw_delta = b.yaw - a.yaw;
+                while yaw_delta > std::f32::consts::PI {
+                    yaw_delta -= std::f32::consts::TAU;
+                }
+                while yaw_delta < -std::f32::consts::PI {
+                    yaw_delta += std::f32::consts::TAU;
+                }
+                resampled.push(rheo_dzog_render::room::RoomCamera {
+                    position: [
+                        a.position[0] + (b.position[0] - a.position[0]) * t,
+                        a.position[1] + (b.position[1] - a.position[1]) * t,
+                        a.position[2] + (b.position[2] - a.position[2]) * t,
+                    ],
+                    yaw: a.yaw + yaw_delta * t,
+                    pitch: a.pitch + (b.pitch - a.pitch) * t,
+                    fov_deg: a.fov_deg + (b.fov_deg - a.fov_deg) * t,
+                });
+            }
+            walk_poses = resampled;
+            walk_rolls = vec![walk_roll; target];
+        }
         still_rolls = if walk_rolls.len() == walk_poses.len() {
             walk_rolls
         } else {
@@ -10401,6 +10627,23 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                     }
                     for c in sky.ground_color.iter_mut() {
                         *c *= gain;
+                    }
+                }
+                if architecture_metrics.has_ceiling {
+                    // Interior world: stale/accent sky colours otherwise tint
+                    // the corridor (Wolf aqua fill). Keep sky luminance but
+                    // pull chroma 82% toward neutral.
+                    for color in [
+                        &mut sky.horizon_color,
+                        &mut sky.zenith_color,
+                        &mut sky.ground_color,
+                    ] {
+                        let luma = 0.2126 * color[0]
+                            + 0.7152 * color[1]
+                            + 0.0722 * color[2];
+                        for channel in color.iter_mut() {
+                            *channel = luma * 0.82 + *channel * 0.18;
+                        }
                     }
                 }
             }
@@ -10920,17 +11163,27 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 (dx * dx + dy * dy + dz * dz).sqrt()
             });
         const OBSERVED_FADE_START: f32 = 0.03;
-        const OBSERVED_FADE_END: f32 = 0.30;
+        const OBSERVED_FADE_END: f32 = 0.50;
         let observed_inferred_world = stream_state.is_some();
-        // The generated Holon world is the primary start-frame carrier for
-        // unfolded role-tagged worlds; observed leaf is diagnostic evidence
-        // only unless RHEO_OBSERVED_START=1 requests the capture carrier.
-        let holon_start = std::env::var_os("RHEO_OBSERVED_START").is_none();
+        // Observed captures start visible and hand off to the inferred
+        // continuation after walking past the observed envelope; the pure
+        // inferred start remains an explicit diagnostic opt-in.
+        let inferred_start = std::env::var_os("RHEO_HOLON_START").is_some()
+            && std::env::var_os("RHEO_OBSERVED_START").is_none();
         let observed_hidden = observed_inferred_world
-            && (moved_distance >= OBSERVED_FADE_END || holon_start);
-        let observed_transition = observed_inferred_world
-            && moved_distance > OBSERVED_FADE_START
-            && moved_distance < OBSERVED_FADE_END;
+            && (moved_distance >= OBSERVED_FADE_END
+                || inferred_start
+                || (flat_depth && moved_distance > 0.001));
+        // No CPU alpha crossfade: a double exposure of observed footage and
+        // inferred architecture ghosted LEDs/monitors onto bricks. The
+        // observed depth carrier is the continuous handoff instead.
+        let observed_transition = false;
+        if std::env::var("RHEO_WALK_DEBUG").is_ok() {
+            eprintln!(
+                "frame {frame} moved {moved_distance:.3} flat_depth {flat_depth} stream {} hidden {observed_hidden} transition {observed_transition} obs_pass {observed_depth_pass}",
+                observed_inferred_world
+            );
+        }
         let observed = match &mesh_geometry {
             Some(mesh) => clone_mesh_geometry(mesh),
             None => complex.observed_geometry_pages(&level_frame),
@@ -10952,14 +11205,22 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             } else {
                 Vec::new()
             };
-            let gauge = bundle_frame_scale(&options.bundle).unwrap_or(1.0);
+            // Dense depth sections are already world metres (DP2 metric
+            // depth); the scene frame_scale belongs to the reconstruction
+            // frame, not to the depth map. Keep an explicit override for
+            // A/B measurement on legacy ranges.
+            let gauge = std::env::var("RHEO_OBSERVED_GAUGE")
+                .ok()
+                .and_then(|value| value.parse::<f32>().ok())
+                .filter(|value| value.is_finite() && *value > 0.0)
+                .unwrap_or(1.0);
             renderer.set_witness_slots(
                 &queue,
                 &slots,
                 gauge,
                 true,
                 support_slack,
-                observed_depth_pass,
+                observed_depth_pass && !observed_hidden,
             );
         }
         scene.field_charts = complex.field_charts.clone();

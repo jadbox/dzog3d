@@ -15238,7 +15238,7 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
         // pass below blends it over the finished image. Image-up is
         // -up() (reconstruction worlds are Y-down; density grids only
         // exist there). Roll applies post-hoc in the player.
-        if self.density_cells.is_some() {
+        if self.density_cells.is_some() && !self.observed_depth {
             let (lo, dims, voxel, gain) = self.density_meta.expect("density meta with cells");
             let need_size = (width, height);
             let sized = matches!(&self.density_tex, Some((_, _, sz)) if *sz == need_size);
@@ -16921,7 +16921,8 @@ mod tests {
         assert!(shader.contains("let is_floor = n.y > 0.65;"));
         assert!(shader.contains("let is_ceiling = n.y < -0.65;"));
         assert!(shader.contains("let wall_coord = dot(p_hit, wall_tangent);"));
-        assert!(shader.contains("vec2<f32>(wall_coord, p_hit.y)"));
+        assert!(shader.contains("let wall_raw = vec2<f32>(normal.z, -normal.x);"));
+        assert!(shader.contains("vec2<f32>(dot(hit.p.xz, wall_t), hit.p.y)"));
     }
 
     #[test]

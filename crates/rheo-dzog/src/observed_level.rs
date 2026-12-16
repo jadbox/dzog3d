@@ -297,9 +297,9 @@ fn material_from_radiance(color: [f32; 3], weight: f32) -> SeedMaterial {
     let scale = 0.42 / luminance.max(0.05);
     let mean = (c[0] + c[1] + c[2]) / 3.0;
     let albedo = [
-        ((mean + (c[0] - mean) * 2.2) * scale).clamp(0.03, 0.85),
-        ((mean + (c[1] - mean) * 2.2) * scale).clamp(0.03, 0.85),
-        ((mean + (c[2] - mean) * 2.2) * scale).clamp(0.03, 0.85),
+        ((mean + (c[0] - mean)) * scale).clamp(0.03, 0.85),
+        ((mean + (c[1] - mean)) * scale).clamp(0.03, 0.85),
+        ((mean + (c[2] - mean)) * scale).clamp(0.03, 0.85),
     ];
     SeedMaterial {
         albedo,

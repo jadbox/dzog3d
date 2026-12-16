@@ -681,6 +681,13 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
     // 2. Unfold HolonComplex centred on the observed bounds so the seed's
     // repeat motors extend corridors, walls, floors, and apertures seamlessly
     // beyond the observed envelope (`Inferred` provenance).
+    let observed_floor_y = scene
+        .get("room")
+        .and_then(|room| room.get("min"))
+        .and_then(|min| min.get(1))
+        .and_then(|y| y.as_f64())
+        .map(|y| y as f32)
+        .filter(|y| y.is_finite());
     let views = dzog_seed::evidence::parse_obsv(&obs_bytes)?;
     let mut options = rheo_dzog::unfoldment::UnfoldOptions::default();
     options.dims = [160, 96, 160];
@@ -707,8 +714,8 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
         cz - options.dims[2] as f32 * options.cell * 0.5,
     ]);
     // Derive the completed floor height from the observed floor atoms so the
-    // inferred support joins the observed leaf without a step; `None` lets
-    // unfoldment read the floor plane from the seed itself.
+    // inferred support joins the observed leaf without a step; the runtime
+    // walk/architecture datum is shared separately from the seed frame.
     options.floor = None;
     let brick = rheo_dzog::unfoldment::unfold_brick(
         &seed,
@@ -1215,7 +1222,7 @@ fn append_periodic_inferred_copy(
 fn build_material_tiles(
     seed: &rheo_dzog::implicate::ImplicateSeed,
     views: &[dzog_seed::evidence::ObservedView],
-    _depths: &std::collections::BTreeMap<String, dzog_seed::evidence::DepthView>,
+    depths: &std::collections::BTreeMap<String, dzog_seed::evidence::DepthView>,
     _frame: &rheo_dzog::frame::FrameVersor,
 ) -> Option<(Vec<u8>, [f32; 2])> {
     if views.is_empty() || seed.atoms.is_empty() {
@@ -1255,6 +1262,25 @@ fn build_material_tiles(
             && luma(a.material) >= 0.16
             && luma(a.material) < 0.36
     });
+    let cross = |a: [f32; 3], b: [f32; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let normalize = |v: [f32; 3]| -> [f32; 3] {
+        let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+            .sqrt()
+            .max(1.0e-5);
+        [v[0] / len, v[1] / len, v[2] / len]
+    };
+    let view_forward = |view: &dzog_seed::evidence::ObservedView| -> [f32; 3] {
+        let (sy, cy) = view.yaw.sin_cos();
+        let (sp, cp) = view.pitch.sin_cos();
+        [sy * cp, sp, cy * cp]
+    };
+    // 640x128 atlas of five 128x128 tiles.
     let mut out = vec![0u8; 640 * 128 * 4];
     let mut any = false;
     let sources = [
@@ -1264,104 +1290,198 @@ fn build_material_tiles(
         wall_mid.or(wall_dark),
         wall_light.or(wall_dark),
     ];
+    const TARGET_LUMA: f32 = 0.42;
+    const PATCH_HALF: f32 = 0.30;
+    let border_colors: Vec<[u8; 3]> = views
+        .iter()
+        .map(|view| {
+            let w = view.width as usize;
+            let h = view.height as usize;
+            if w < 8 || h < 8 || view.rgb.len() != w * h {
+                return [0, 0, 0];
+            }
+            let mut channels: [Vec<u8>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+            for y in 0..h {
+                for x in 0..w {
+                    if x < 2 || y < 2 || x + 2 >= w || y + 2 >= h {
+                        let rgb = view.rgb[y * w + x];
+                        for c in 0..3 {
+                            channels[c].push(rgb[c]);
+                        }
+                    }
+                }
+            }
+            let median = |values: &mut Vec<u8>| -> u8 {
+                values.sort_unstable();
+                values[values.len() / 2]
+            };
+            [
+                median(&mut channels[0]),
+                median(&mut channels[1]),
+                median(&mut channels[2]),
+            ]
+        })
+        .collect();
     for (tile, atom) in sources.iter().enumerate() {
         let fallback = atom
             .and_then(|a| seed.materials.get(a.material as usize).map(|m| m.albedo))
-            .unwrap_or([0.45, 0.40, 0.35]);
+            .unwrap_or([0.42, 0.40, 0.36]);
+        let mut sum = vec![0.0f32; 128 * 128 * 3];
+        let mut weight = vec![0.0f32; 128 * 128];
         if let Some(atom) = atom {
-            let n_len = (atom.plane.normal[0] * atom.plane.normal[0]
-                + atom.plane.normal[1] * atom.plane.normal[1]
-                + atom.plane.normal[2] * atom.plane.normal[2])
-                .sqrt()
-                .max(1.0e-5);
-            let normal = [
-                atom.plane.normal[0] / n_len,
-                atom.plane.normal[1] / n_len,
-                atom.plane.normal[2] / n_len,
-            ];
+            let normal = normalize(atom.plane.normal);
             let reference = if normal[1].abs() > 0.9 {
                 [1.0, 0.0, 0.0]
             } else {
                 [0.0, 1.0, 0.0]
             };
-            let cross = |a: [f32; 3], b: [f32; 3]| {
-                [
-                    a[1] * b[2] - a[2] * b[1],
-                    a[2] * b[0] - a[0] * b[2],
-                    a[0] * b[1] - a[1] * b[0],
-                ]
-            };
-            let mut tu = cross(normal, reference);
-            let len = (tu[0] * tu[0] + tu[1] * tu[1] + tu[2] * tu[2]).sqrt().max(1.0e-5);
-            for v in &mut tu {
-                *v /= len;
-            }
-            let tv = cross(normal, tu);
-            let _ = (normal, tu, tv);
-            // Use the source frame's own pixels at this atom's projection: a
-            // 128x128 swatch of real observed stone/tile texture (no blurred
-            // multi-view average). Exact material grain from the video.
-            let mut cropped = false;
-            for view in views {
-                let Some([px, py, z]) = dzog_seed::evidence::project_point(view, atom.position) else {
+            let tu = normalize(cross(normal, reference));
+            let tv = normalize(cross(normal, tu));
+            for (view_index, view) in views.iter().enumerate() {
+                let Some(depth) = depths.get(&view.name) else {
                     continue;
                 };
-                if z < 0.25 {
+                let border = border_colors.get(view_index).copied().unwrap_or([0, 0, 0]);
+                if depth.width == 0 || depth.height == 0 {
                     continue;
                 }
-                let w = view.width as i32;
-                let h = view.height as i32;
-                if w < 128 || h < 128 || view.rgb.len() < (w * h) as usize {
+                let to_atom = normalize([
+                    atom.position[0] - view.position[0],
+                    atom.position[1] - view.position[1],
+                    atom.position[2] - view.position[2],
+                ]);
+                let facing = (normal[0] * to_atom[0]
+                    + normal[1] * to_atom[1]
+                    + normal[2] * to_atom[2])
+                    .abs();
+                if facing < 0.25 {
                     continue;
                 }
-                let x0 = (px.round() as i32 - 64).clamp(0, w - 128) as usize;
-                let y0 = (py.round() as i32 - 64).clamp(0, h - 128) as usize;
-                let x0 = x0.min(view.width as usize - 128);
-                let y0 = y0.min(view.height as usize - 128);
-                for yy in 0..128usize {
-                    for xx in 0..128usize {
-                        let pixel = view.rgb[(y0 + yy) * view.width as usize + x0 + xx];
-                        let dst = (yy * 640 + tile * 128 + xx) * 4;
-                        out[dst] = pixel[0];
-                        out[dst + 1] = pixel[1];
-                        out[dst + 2] = pixel[2];
-                        out[dst + 3] = 255;
-                    }
+                let fwd = view_forward(view);
+                // Front-facing view of the plane patch only; prevents copying
+                // silhouette/UI colours through to a plane the camera cannot see.
+                if (fwd[0] * to_atom[0] + fwd[1] * to_atom[1] + fwd[2] * to_atom[2]).abs() < 0.20 {
+                    continue;
                 }
-                cropped = true;
-                any = true;
-                break;
-            }
-            if !cropped {
-                let rgb = [
-                    (fallback[0].clamp(0.0, 1.0) * 255.0) as u8,
-                    (fallback[1].clamp(0.0, 1.0) * 255.0) as u8,
-                    (fallback[2].clamp(0.0, 1.0) * 255.0) as u8,
-                ];
                 for y in 0..128usize {
+                    let sv = (y as f32 + 0.5) / 128.0 * 2.0 - 1.0;
                     for x in 0..128usize {
-                        let dst = (y * 640 + tile * 128 + x) * 4;
-                        out[dst] = rgb[0];
-                        out[dst + 1] = rgb[1];
-                        out[dst + 2] = rgb[2];
-                        out[dst + 3] = 255;
+                        let su = (x as f32 + 0.5) / 128.0 * 2.0 - 1.0;
+                        let p = [
+                            atom.position[0] + tu[0] * su * PATCH_HALF + tv[0] * sv * PATCH_HALF,
+                            atom.position[1] + tu[1] * su * PATCH_HALF + tv[1] * sv * PATCH_HALF,
+                            atom.position[2] + tu[2] * su * PATCH_HALF + tv[2] * sv * PATCH_HALF,
+                        ];
+                        let Some([px, py, z]) = dzog_seed::evidence::project_point(view, p) else {
+                            continue;
+                        };
+                        if z <= 0.25
+                            || !dzog_seed::evidence::alpha_observed_at(view, px, py)
+                        {
+                            continue;
+                        }
+                        let du = ((px / view.width as f32) * depth.width as f32)
+                            .floor()
+                            .clamp(0.0, depth.width as f32 - 1.0) as u32;
+                        let dv = ((py / view.height as f32) * depth.height as f32)
+                            .floor()
+                            .clamp(0.0, depth.height as f32 - 1.0) as u32;
+                        let d = depth.at(du as usize, dv as usize);
+                        if !(d.is_finite() && (d - z).abs() <= 0.12 + 0.04 * z) {
+                            continue;
+                        }
+                        let sx = (px as usize).min(view.width as usize - 1);
+                        let sy = (py as usize).min(view.height as usize - 1);
+                        let rgb = view.rgb[sy * view.width as usize + sx];
+                        let border_distance = (0..3)
+                            .map(|c| rgb[c].abs_diff(border[c]))
+                            .max()
+                            .unwrap_or(0);
+                        if rgb.iter().all(|c| *c < 10) || border_distance <= 18 {
+                            continue;
+                        }
+                        let w = facing * facing / (1.0 + 0.15 * z);
+                        let index = y * 128 + x;
+                        for c in 0..3 {
+                            sum[index * 3 + c] += rgb[c] as f32 / 255.0 * w;
+                        }
+                        weight[index] += w;
                     }
                 }
             }
-        } else {
-            let rgb = [
-                (fallback[0].clamp(0.0, 1.0) * 255.0) as u8,
-                (fallback[1].clamp(0.0, 1.0) * 255.0) as u8,
-                (fallback[2].clamp(0.0, 1.0) * 255.0) as u8,
-            ];
-            for y in 0..128usize {
-                for x in 0..128usize {
-                    let dst = (y * 640 + tile * 128 + x) * 4;
-                    out[dst] = rgb[0];
-                    out[dst + 1] = rgb[1];
-                    out[dst + 2] = rgb[2];
-                    out[dst + 3] = 255;
+        }
+        // Build the tile: accumulated multi-view radiance, fallback where no
+        // frontal measured sample exists, mean-luma normalised to a neutral
+        // de-lit reflectance, and border-faded so the 128px tile wraps cleanly.
+        let mut sampled = vec![false; 128 * 128];
+        let mut tile_rgb = vec![[0.0f32; 3]; 128 * 128];
+        let mut sampled_w = 0.0f32;
+        let mut mean_sum = [0.0f32; 3];
+        for i in 0..128 * 128 {
+            if weight[i] > 1.0e-4 {
+                let inv = 1.0 / weight[i];
+                let c = [sum[i * 3] * inv, sum[i * 3 + 1] * inv, sum[i * 3 + 2] * inv];
+                tile_rgb[i] = c;
+                sampled[i] = true;
+                for k in 0..3 {
+                    mean_sum[k] += c[k] * weight[i];
                 }
+                sampled_w += weight[i];
+            }
+        }
+        if sampled_w > 1.0e-4 {
+            any = true;
+        }
+        let mut mean = if sampled_w > 1.0e-4 {
+            [
+                mean_sum[0] / sampled_w,
+                mean_sum[1] / sampled_w,
+                mean_sum[2] / sampled_w,
+            ]
+        } else {
+            fallback
+        };
+        let mean_luma = (0.2126 * mean[0] + 0.7152 * mean[1] + 0.0722 * mean[2]).max(0.04);
+        let gain = TARGET_LUMA / mean_luma;
+        for c in &mut mean {
+            *c = (*c * gain).clamp(0.0, 1.0);
+        }
+        for i in 0..128 * 128 {
+            let mut c = if sampled[i] {
+                tile_rgb[i]
+            } else {
+                // Unsampled patch texels inherit the tile's measured mean,
+                // never the raw seed fallback (neon accent materials leaked
+                // through as lime/blue blocks).
+                mean
+            };
+            if sampled[i] {
+                for k in 0..3 {
+                    c[k] = (c[k] * gain).clamp(0.0, 1.0);
+                }
+            }
+            tile_rgb[i] = c;
+        }
+        // Seamless border: fade to the tile mean over 10 pixels.
+        for y in 0..128usize {
+            for x in 0..128usize {
+                let edge = x.min(127 - x).min(y).min(127 - y) as f32;
+                let blend = (edge / 10.0).clamp(0.0, 1.0);
+                let mut c = tile_rgb[y * 128 + x];
+                for k in 0..3 {
+                    c[k] = mean[k] * (1.0 - blend) + c[k] * blend;
+                }
+                // Monochrome de-lit grain only: the shader modulates seed
+                // reflectance by this luminance detail, never by a raw
+                // spill/chroma crop.
+                let luma = (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2])
+                    .clamp(0.10, 0.90);
+                let byte = (luma * 255.0).round() as u8;
+                let dst = (y * 640 + tile * 128 + x) * 4;
+                out[dst] = byte;
+                out[dst + 1] = byte;
+                out[dst + 2] = byte;
+                out[dst + 3] = 255;
             }
         }
     }
