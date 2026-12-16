@@ -1181,6 +1181,12 @@ explicit.
   `RHEO_FIT_LIGHTING=1`; Q2 mean luma 28.8 -> 51.7. Fresh Q2 1222 clip clean
   under Rheo; Wolf 1219/1220 clean. D1 remaining: 2D holdout + baseline table.
 
+### Q2 inferred side luminaires (2026-12-16)
+
+- Underdetermined no-room/no-feature closure emits inferred side-wall
+  luminaires from frame geometry and brightest seed material; Q2 gains 32
+  lights and visible warm lamps. Fresh 1224 clip/still clean under Rheo.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

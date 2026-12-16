@@ -2350,6 +2350,12 @@ room features project into distinct longitudinal slots within the motif pitch
 instead of stacking at one v, and non-emissive feature quads carry
 `ARCH_FORM_DECAL` matte panel shading rather than the beam streak law.
 
+**Inferred side luminaires in underdetermined closures (2026-12-16).** When
+a seed has no observed rooms or features, the labelled inferred surface
+closure places seed-derived side-wall luminaire panels at each bay using
+frame geometry and the brightest seed material (all `InferredClosure`), so
+the inferred corridor carries real emitters in the same light transport.
+
 **Seed lighting closure as production priority (2026-12-16).** Production
 lighting balance comes from the seed `LightingClosure`; stale per-bundle
 `.fit.json` lighting values require explicit `RHEO_FIT_LIGHTING=1`, while

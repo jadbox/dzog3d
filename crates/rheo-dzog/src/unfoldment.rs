@@ -3833,6 +3833,11 @@ fn plan_corridor(
 /// of the seed support cell. Bounds clusters into local connected patches so
 /// scattered atoms cannot form oversized projective planes that fill openings.
 pub const OBSERVED_PATCH_MAX_SPAN_CELLS: f32 = 8.0;
+/// Named priors for inferred side-wall luminaires in the underdetermined
+/// no-room/no-feature closure (geometry/emission labelled InferredClosure).
+pub const INFERRED_LUMINAIRE_WIDTH_FRAC: f32 = 0.07;
+pub const INFERRED_LUMINAIRE_HEIGHT_FRAC: f32 = 0.10;
+pub const INFERRED_LUMINAIRE_EMISSION: f32 = 1.5;
 
 pub fn observed_contact_projection_plan(
     seed: &ImplicateSeed,
@@ -5133,6 +5138,61 @@ fn inferred_surface_closure(
                 10,
                 wall_material,
                 0.0,
+            );
+        }
+    }
+    // When the seed carries no observed rooms or features, the closure is
+    // underdetermined; add seed-derived side-wall luminaires from the frame
+    // geometry so the inferred corridor is visibly lit. Labelled
+    // InferredClosure like every other closure quad.
+    if seed.features.is_empty() && seed.rooms.is_empty() && half_w > 0.05 {
+        let lamp_material = seed
+            .materials
+            .iter()
+            .enumerate()
+            .max_by(|(_, a), (_, b)| {
+                let la = 0.2126 * a.albedo[0] + 0.7152 * a.albedo[1] + 0.0722 * a.albedo[2];
+                let lb = 0.2126 * b.albedo[0] + 0.7152 * b.albedo[1] + 0.0722 * b.albedo[2];
+                la.total_cmp(&lb)
+            })
+            .map(|(index, _)| index as u16)
+            .unwrap_or(wall_material);
+        let lamp_half_w = (bay_pitch * INFERRED_LUMINAIRE_WIDTH_FRAC).clamp(0.12, 0.34);
+        let lamp_half_h = ((ceil_y - floor_y) * INFERRED_LUMINAIRE_HEIGHT_FRAC).clamp(0.12, 0.34);
+        let lamp_y = floor_y + (ceil_y - floor_y) * 0.42;
+        let inset = 0.018;
+        for k in k_min..=k_max {
+            let v = v_anchor + k as f32 * bay_pitch;
+            if v < v_lo || v > v_hi {
+                continue;
+            }
+            let v0 = v - lamp_half_w;
+            let v1 = v + lamp_half_w;
+            let y0 = lamp_y - lamp_half_h;
+            let y1 = lamp_y + lamp_half_h;
+            push(
+                [
+                    wp(u_lo + inset, v0, y0),
+                    wp(u_lo + inset, v1, y0),
+                    wp(u_lo + inset, v1, y1),
+                    wp(u_lo + inset, v0, y1),
+                ],
+                n_u,
+                8,
+                lamp_material,
+                INFERRED_LUMINAIRE_EMISSION,
+            );
+            push(
+                [
+                    wp(u_hi - inset, v0, y0),
+                    wp(u_hi - inset, v1, y0),
+                    wp(u_hi - inset, v1, y1),
+                    wp(u_hi - inset, v0, y1),
+                ],
+                [-n_u[0], 0.0, -n_u[2]],
+                8,
+                lamp_material,
+                INFERRED_LUMINAIRE_EMISSION,
             );
         }
     }
@@ -8162,6 +8222,28 @@ mod tests {
         let changed_closure = inferred_surface_closure(&seed, options, &changed);
         assert_ne!(closure, changed_closure);
     }
+    #[test]
+    fn inferred_closure_adds_inferred_side_luminaires_when_rooms_features_absent() {
+        let seed = test_seed();
+        assert!(seed.rooms.is_empty() && seed.features.is_empty());
+        let options = default_options();
+        let origin = [-1.0, -1.0, -1.0];
+        let high = [8.0, 4.0, 8.0];
+        let frame = derive_seed_frame(&seed, options, origin, high);
+        let closure = inferred_surface_closure(&seed, options, &frame);
+        let lamps: Vec<&ArchQuad> = closure.iter().filter(|q| q.role == 8).collect();
+        assert!(!lamps.is_empty(), "underdetermined closure adds inferred luminaires");
+        assert!(lamps.iter().all(|q| {
+            q.provenance.origin == Origin::Inferred
+                && q.provenance.producer == ProducerRelation::InferredClosure
+                && (q.emission - INFERRED_LUMINAIRE_EMISSION).abs() < 1.0e-6
+        }));
+        let seeded = feature_closure_seed();
+        let frame = derive_seed_frame(&seeded, options, origin, high);
+        let closure = inferred_surface_closure(&seeded, options, &frame);
+        assert!(closure.iter().all(|q| q.role != 8), "observed features own lamps");
+    }
+
     #[test]
     fn observed_contact_projection_clusters_adjacent_coplanar_atoms() {
         let (mut seed, material) = observed_projection_seed();

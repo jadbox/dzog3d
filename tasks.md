@@ -213,9 +213,27 @@ measured gate, not prose.
   compound clean, no flicker/glitches/popping/tearing/aliasing/holes/
   occlusion/camera artifacts; architecture coherent. Rheo still reports
   some low-detail textures/dim foreground but acceptable. Wolf fresh 1219/1220
-  clips clean. Tests: `rheo-dzog` 418, `rheo-dzog-render` 231, `dzog-seed` 41,
-  `dzog-play` 111, `rheo-bundle` 10, lawful 33/33, holon 9/9, single-world
-  9/9, moment agreement PASS, capture corpus gate PASS.
+  clips clean.
+  **Q2 inferred side-luminaire closure slice (2026-12-16):** Q2 seed carries
+  0 rooms and 0 features, so production lighting had 0 lamps (dark). In
+  `inferred_surface_closure`, underdetermined no-room/no-feature seeds now
+  receive seed-derived side-wall luminaire quads on both walls per bay
+  (`INFERRED_LUMINAIRE_WIDTH_FRAC=0.07`,
+  `INFERRED_LUMINAIRE_HEIGHT_FRAC=0.10`,
+  `INFERRED_LUMINAIRE_EMISSION=1.5`, role 8, brightest seed material colour,
+  `InferredClosure` provenance). Q2 now creates 32 architecture lights
+  (200 triangles), mean luma ~64.8; fresh
+  `out/1224_q2_inferred_lamps_4s.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames). Rheo frame 1 s: exposure consistent low-key, 3 yellow wall
+  luminaires visible, architecture coherent, no artifacts; Rheo clip clean
+  (no glitches/flicker/popping/tearing/aliasing/holes/occlusion/camera
+  artifacts). Added test
+  `inferred_closure_adds_inferred_side_luminaires_when_rooms_features_absent`
+  (lamps inferred closure with exact emission when rooms/features absent; no
+  extra inferred lamps when observed features exist). Tests: `rheo-dzog`
+  **419**, `rheo-dzog-render` 231, `dzog-seed` 41, `dzog-play` 111,
+  `rheo-bundle` 10, lawful 33/33, holon 9/9, single-world 9/9, moment
+  agreement PASS, capture corpus gate PASS.
 - [ ] **Observability/uncertainty from the whitened Jacobian.**
   Replace fixed eigen-rank cutoffs (`1e-3`), `depth_observability = rank/3`,
   and the hand confidence product with the whitened residual Jacobian
@@ -1677,6 +1695,15 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   clean, coherent, no flicker/glitches/popping/tearing/aliasing/holes/
   occlusion/camera artifacts; foreground still dim but visible.
 - Wolf3D fresh 1219/1220 default path clips clean under Rheo.
+
+### Q2 inferred side-luminaire closure (2026-12-16)
+
+- Recorded `out/1224_q2_inferred_lamps_4s.mp4` (4.0 s, 1280x720, 24 fps,
+  SSAA4, 96 frames).
+- Rheo still at 1 s: consistent low-key exposure, **3 yellow side-wall
+  luminaires visible**, coherent corridor/doorways, no artifacts.
+- Rheo clip: no glitches, flicker, popping, tearing, aliasing/crawl, holes,
+  occlusion errors or camera artifacts; lamps stable.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 
