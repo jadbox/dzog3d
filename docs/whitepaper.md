@@ -2330,6 +2330,14 @@ walk, exact/Holon architecture, Holon clock/provenance and analytic moments
 share that authority; surface moments must declare `reads_shared_support` and
 must never claim observed provenance or instantiate a second support.
 
+**Visible crown/lamp projection + brick edge AA (2026-12-15).** Emissive
+feature lamps carry a seed-tinted warm-white core and depth/room-slot offset
+from non-emissive ceiling decals; the inferred closure crown projects a real
+cornice profile (wall band, underside soffit, inner fascia). Brick per-face
+variation fades into the derivative-antialiased joint band. Direct-still and
+clip Rheo reviews now report visible crown/lamps and clean motion; residual
+floor/door aliasing and lamp shadow/falloff strength remain open.
+
 **Feature frame placement and crown trim (2026-12-15).** Observed feature/lamp
 quads are placed on the derived seed frame (corridor walls/floor/ceiling) so
 fixtures/decor land inside the inferred surface envelope instead of raw seed

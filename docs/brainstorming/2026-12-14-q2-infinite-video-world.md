@@ -1029,6 +1029,14 @@ explicit.
   coherent nested doorways, clean 4.0 s clip; still flags residual aliasing and
   high-contrast/flat lighting; metrics rough 1.0045 / brough 0.8486.
 
+### Workstream 0.1 crown/lamp projection + brick edge AA (2026-12-15)
+
+- Emissive lamps receive seed-tinted warm-white core + depth/room-slot
+  separation from ceiling decals; inferred closure crown cornice adds soffit +
+  inner fascia; brick per-face variation fades into antialiased joints.
+- Fresh Rheo 1201: visible crown/lamps and coherent corridor; clean 4.0 s clip;
+  residual floor/door aliasing and localized lamp shadow/AO still open.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

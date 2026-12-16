@@ -392,7 +392,23 @@ whole scene's biome/order, not a single-frame palette heuristic.
   flow regions (residual < 0.15 for both, homogeneous flow collapses to one
   model). Tests: `rheo-dzog` 406, `rheo-dzog-render` 229, `dzog-seed` **37**,
   `dzog-play` 111, lawful gate 30/30, holon conformance 9/9, single-world 9/9,
-  moment agreement PASS. Still open: full MLESAC/T-Linkage temporal linking and
+  moment agreement PASS.
+  **Visible crown/lamp projection + brick edge AA slice (2026-12-15):**
+  `observed_feature_projection_plan_in_frame` now gives emissive lamps a
+  seed-tinted warm-white core and a distinct fixture depth/room-slot offset
+  from non-emissive ceiling decals so fixtures read as lights instead of
+  z-fighting decals; `inferred_surface_closure` crown/trim now projects a
+  cornice profile (wall band + underside soffit + inner fascia, height from
+  frame height × opening share). Brick face variation fades into the
+  antialiased mortar/joint band (`face_mix`) and bevel AA widens by measured
+  footprint. Default Wolf now 328 triangles; Rheo direct still reports
+  **visible crown/lamps** (cornice + bright ceiling fixture + wall sign/floor
+  feature), coherent corridor; clip clean with no aliasing/crawl. Objective
+  metrics: rough 0.9774, hi_freq 0.00937, trim 0.0025, wrough 1.0629, brough
+  0.8619, bhf 0.00730, bcov 0.109. Tests: `rheo-dzog` 406, `rheo-dzog-render`
+  229, `dzog-seed` 37, `dzog-play` 111, lawful 30/30, holon conformance 9/9,
+  single-world 9/9, moment agreement PASS. Still open: floor/door-edge
+  aliasing and localized lamp shadow/falloff strength. Still open: full MLESAC/T-Linkage temporal linking and
   occlusion ordering, 3D held geometry, held-out calibration.
   **Fresh Rheo review (0s wood frame):** still
   `/mnt/storage/opencode/current_demo_c2b2_still.png`: coherent wood/teal
@@ -1133,6 +1149,18 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   occlusion errors/camera artifacts. Direct metrics improved: rough 1.0045,
   hi_freq 0.00783, trim 0.0017, wrough 1.1411, brough 0.8486, bhf 0.00613,
   bcov 0.098 (previous 1197 rough 0.9213 / brough 0.8006).
+
+### Fresh Rheo after visible crown/lamp projection + brick AA (2026-12-15)
+
+- Recorded `out/1201_wolf3d_crown_lamps_aa.mp4` (4.0 s, 1280x720, 24 fps,
+  SSAA4, 96 frames) and direct still
+  `1201_wolf3d_crown_lamps_aa_direct.png` from the default production path.
+- Rheo direct still: **visible crown/lamps present** (cornice band + bright
+  seed-lamp ceiling fixture), coherent corridor, visible wall sign/floor
+  glow features; still flags floor/door edge aliasing and weak/localized
+  lamp cast illumination/AO. Rheo clip: clean steady forward motion, no
+  popping/flicker/tearing/aliasing crawl/holes/occlusion errors/camera
+  artifacts.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

@@ -3706,10 +3706,18 @@ fn q2_role_reflectance(
                 1.0 - smoothstep(0.030 - fw_u, 0.030 + fw_u, ex),
                 1.0 - smoothstep(0.035 - fw_v, 0.035 + fw_v, ey),
             );
-            let bevel = smoothstep(0.030, 0.11, min(ex, ey));
+            let bevel = smoothstep(
+                0.030,
+                0.11 + max(fw_u, fw_v),
+                min(ex, ey),
+            );
             let bvar = 0.90 + 0.20 * hash21(bid);
+            // Fade the per-brick variation into the joint band so the hard
+            // brick-id discontinuity lands inside antialiased mortar rather
+            // than on the visible face edge.
+            let face_mix = resolved * (1.0 - joint);
             var c = base
-                * mix(1.0, bvar, resolved)
+                * mix(1.0, bvar, face_mix)
                 * mix(1.0, 1.0 - 0.24 * joint, resolved)
                 * mix(1.0, 0.97 + 0.05 * bevel, resolved)
                 * (0.97 + 0.06 * (mottle - 0.5) + 0.03 * (grain - 0.5));

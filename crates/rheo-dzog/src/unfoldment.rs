@@ -4185,11 +4185,19 @@ fn observed_feature_projection_plan_in_frame(
                     (wp(u, v, y), normal, axis_v, [0.0, 1.0, 0.0], hu, hv, 6)
                 }
                 _ => {
-                    let u = frame.u_center + anchor_x * width * 0.8;
+                    let emissive = feature.emission > 0.1;
+                    let rooms = seed.rooms.len().max(1) as f32;
+                    let room_shift = ((feature.room as f32 + 0.5) / rooms - 0.5) * 0.45;
+                    let u = frame.u_center + (anchor_x + room_shift) * width * 0.8;
                     let v = frame.v_anchor + (anchor_v - 0.5) * frame.pitch;
-                    let role = if feature.emission > 0.1 { 8 } else { 6 };
+                    let role = if emissive { 8 } else { 6 };
+                    let y = if emissive {
+                        frame.ceil_y - 0.10
+                    } else {
+                        frame.ceil_y - 0.025
+                    };
                     (
-                        wp(u, v, frame.ceil_y - 0.035),
+                        wp(u, v, y),
                         [0.0, -1.0, 0.0],
                         axis_u,
                         axis_v,
@@ -4250,10 +4258,24 @@ fn observed_feature_projection_plan_in_frame(
             [pt(-1.0, -1.0), pt(1.0, -1.0), pt(1.0, 1.0), pt(-1.0, 1.0)],
             normal,
         );
+        // Lamps use a seed-tinted warm-white core (same relation as the
+        // architecture luminaire law) so an emissive feature reads as a
+        // fixture, not a grey decal; emission parity stays the raw record.
+        let color = if role == 8 {
+            let c = material.albedo;
+            let mx = c[0].max(c[1]).max(c[2]).max(0.08);
+            [
+                0.90 + 0.10 * c[0] / mx,
+                0.90 + 0.10 * c[1] / mx,
+                0.90 + 0.10 * c[2] / mx,
+            ]
+        } else {
+            material.albedo
+        };
         quads.push(ArchQuad {
             corners,
             normal,
-            color: material.albedo,
+            color,
             emission: feature.emission.max(0.0),
             role,
             material: feature.material,
@@ -4761,8 +4783,8 @@ fn inferred_surface_closure(
     // Inferred crown/trim band derived from the seed frame height and observed
     // opening share, on both side-wall ceiling junctions. The material is the
     // observed accent/seed material (role 11 trim shading).
-    let trim_h = ((ceil_y - floor_y) * (0.06 + 0.20 * opening_share))
-        .clamp(0.10, 0.34);
+    let trim_h = ((ceil_y - floor_y) * (0.09 + 0.25 * opening_share))
+        .clamp(0.12, 0.42);
     let trim_material = room.map(|r| r.accent).unwrap_or(mat_wall_dark);
     let trim_y0 = (ceil_y - trim_h).max(floor_y + trim_h * 0.25);
     let trim_inset = 0.012;
@@ -4787,6 +4809,59 @@ fn inferred_surface_closure(
                 wp(u_hi - trim_inset, v_lo, ceil_y),
             ],
             [-n_u[0], 0.0, -n_u[2]],
+            11,
+            trim_material,
+            0.0,
+        );
+        // Projecting cornice profile: underside soffit and inner fascia give
+        // the trim an architectural read instead of a flat wall stripe.
+        let trim_proj = (trim_h * 0.65).clamp(0.05, 0.16);
+        let u_out_l = u_lo + trim_inset + trim_proj;
+        let u_out_r = u_hi - trim_inset - trim_proj;
+        push(
+            [
+                wp(u_lo + trim_inset, v_lo, trim_y0),
+                wp(u_lo + trim_inset, v_hi, trim_y0),
+                wp(u_out_l, v_hi, trim_y0),
+                wp(u_out_l, v_lo, trim_y0),
+            ],
+            [0.0, -1.0, 0.0],
+            11,
+            trim_material,
+            0.0,
+        );
+        push(
+            [
+                wp(u_hi - trim_inset, v_lo, trim_y0),
+                wp(u_hi - trim_inset, v_hi, trim_y0),
+                wp(u_out_r, v_hi, trim_y0),
+                wp(u_out_r, v_lo, trim_y0),
+            ],
+            [0.0, -1.0, 0.0],
+            11,
+            trim_material,
+            0.0,
+        );
+        push(
+            [
+                wp(u_out_l, v_lo, trim_y0),
+                wp(u_out_l, v_hi, trim_y0),
+                wp(u_out_l, v_hi, ceil_y),
+                wp(u_out_l, v_lo, ceil_y),
+            ],
+            [-n_u[0], 0.0, -n_u[2]],
+            11,
+            trim_material,
+            0.0,
+        );
+        push(
+            [
+                wp(u_out_r, v_lo, trim_y0),
+                wp(u_out_r, v_hi, trim_y0),
+                wp(u_out_r, v_hi, ceil_y),
+                wp(u_out_r, v_lo, ceil_y),
+            ],
+            n_u,
             11,
             trim_material,
             0.0,
