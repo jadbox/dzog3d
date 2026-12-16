@@ -971,6 +971,16 @@ explicit.
   production call sites, default path, no TemplateGrammar fallback. Fresh
   Rheo 1194 clip clean; extracted still coherent with residual aliasing/light.
 
+### Workstream 0.1 observed-atom connectivity slice (2026-12-15)
+
+- Spatial-grid greedy clustering of same-material observed atoms on a fitted
+  mean plane within seed-noise-scaled tolerance: Wolf 3174→1559 patches for
+  3176 atoms; Q2 6174→1923 for 6186 atoms; both observed-projection gates
+  pass. Added coplanar-cluster parity test.
+- Closed-envelope threshold requires >=4 atoms/patch; sparse certified patches
+  stay support records while walls/floor/ceiling use coherent inferred closure.
+  Fresh Rheo 1195 clip clean; still flags residual aliasing/flat lighting.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

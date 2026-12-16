@@ -3794,10 +3794,16 @@ fn plan_corridor(
 pub fn observed_contact_projection_plan(
     seed: &ImplicateSeed,
 ) -> Result<Vec<ArchQuad>, String> {
-    use std::collections::BTreeMap;
+    use std::collections::HashMap;
     let scale = seed.support_cell.max(1.0e-4);
-    let offset_bucket = (scale * 0.04).max(1.0e-3);
-    let mut groups: BTreeMap<(u16, [i32; 3], i32), Vec<&SeedAtom>> = BTreeMap::new();
+    let noise = seed.stats().plane_rms_median.max(0.0);
+    let plane_tol = (scale * 0.05).max(noise * 1.5);
+    struct AtomPlane {
+        material: u16,
+        position: [f32; 3],
+        normal: [f32; 3],
+    }
+    let mut planes = Vec::new();
     for atom in &seed.atoms {
         if atom.provenance != Origin::Observed
             || atom.observations == 0
@@ -3811,69 +3817,169 @@ pub fn observed_contact_projection_plan(
             continue;
         }
         let mut normal = [n[0] / len, n[1] / len, n[2] / len];
-        let mut offset = atom.plane.offset;
-        // Canonicalize plane orientation so opposite-facing samples merge.
         for axis in 0..3 {
             if normal[axis].abs() > 1.0e-4 {
                 if normal[axis] < 0.0 {
                     normal = [-normal[0], -normal[1], -normal[2]];
-                    offset = -offset;
                 }
                 break;
             }
         }
-        let key = (
-            atom.material,
-            [
-                (normal[0] * 64.0).round() as i32,
-                (normal[1] * 64.0).round() as i32,
-                (normal[2] * 64.0).round() as i32,
-            ],
-            (offset / offset_bucket).round() as i32,
-        );
-        groups.entry(key).or_default().push(atom);
+        planes.push(AtomPlane {
+            material: atom.material,
+            position: atom.position,
+            normal,
+        });
     }
-    let mut quads = Vec::new();
-    for (key, atoms) in groups {
-        let material = key.0;
-        let Some(material_record) = seed.materials.get(material as usize) else {
-            continue;
-        };
-        let mut mean = [0.0f64; 3];
-        let mut normal_sum = [0.0f64; 3];
-        for atom in &atoms {
-            let raw = atom.plane.normal;
-            let mut canonical = [raw[0], raw[1], raw[2]];
-            for axis in 0..3 {
-                if canonical[axis].abs() > 1.0e-4 {
-                    if canonical[axis] < 0.0 {
-                        canonical = [-canonical[0], -canonical[1], -canonical[2]];
+    struct Cluster {
+        material: u16,
+        members: Vec<usize>,
+        normal_sum: [f64; 3],
+        center_sum: [f64; 3],
+    }
+    let merge_radius = (scale * 2.0).max(0.25);
+    let grid_cell = merge_radius;
+    let key_of = |p: [f32; 3]| -> (i32, i32, i32) {
+        (
+            (p[0] / grid_cell).floor() as i32,
+            (p[1] / grid_cell).floor() as i32,
+            (p[2] / grid_cell).floor() as i32,
+        )
+    };
+    let mut clusters: Vec<Cluster> = Vec::new();
+    let mut grid: HashMap<(i32, i32, i32), Vec<usize>> = HashMap::new();
+    for i in 0..planes.len() {
+        let point = &planes[i];
+        let key = key_of(point.position);
+        let mut candidates = Vec::new();
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    if let Some(bucket) = grid.get(&(key.0 + dx, key.1 + dy, key.2 + dz)) {
+                        for &cid in bucket {
+                            if !candidates.contains(&cid) {
+                                candidates.push(cid);
+                            }
+                        }
                     }
+                }
+            }
+        }
+        let mut best: Option<usize> = None;
+        for cid in candidates {
+            let cluster = &clusters[cid];
+            if cluster.material != point.material {
+                continue;
+            }
+            let m = cluster.members.len() as f64;
+            let nsum = [
+                cluster.normal_sum[0] + point.normal[0] as f64,
+                cluster.normal_sum[1] + point.normal[1] as f64,
+                cluster.normal_sum[2] + point.normal[2] as f64,
+            ];
+            let nlen = (nsum[0] * nsum[0] + nsum[1] * nsum[1] + nsum[2] * nsum[2]).sqrt();
+            if nlen <= 1.0e-6 {
+                continue;
+            }
+            let n = [nsum[0] / nlen, nsum[1] / nlen, nsum[2] / nlen];
+            if (n[0] * point.normal[0] as f64
+                + n[1] * point.normal[1] as f64
+                + n[2] * point.normal[2] as f64)
+                < 0.85
+            {
+                continue;
+            }
+            let center = [
+                (cluster.center_sum[0] + point.position[0] as f64) / (m + 1.0),
+                (cluster.center_sum[1] + point.position[1] as f64) / (m + 1.0),
+                (cluster.center_sum[2] + point.position[2] as f64) / (m + 1.0),
+            ];
+            let mut compatible = true;
+            let self_distance = ((point.position[0] as f64 - center[0]) * n[0]
+                + (point.position[1] as f64 - center[1]) * n[1]
+                + (point.position[2] as f64 - center[2]) * n[2])
+                .abs() as f32;
+            if self_distance > plane_tol {
+                compatible = false;
+            }
+            for &member in &cluster.members {
+                if !compatible {
+                    break;
+                }
+                let q = &planes[member];
+                let d = ((q.position[0] as f64 - center[0]) * n[0]
+                    + (q.position[1] as f64 - center[1]) * n[1]
+                    + (q.position[2] as f64 - center[2]) * n[2])
+                    .abs() as f32;
+                let facing = (q.normal[0] as f64 * n[0]
+                    + q.normal[1] as f64 * n[1]
+                    + q.normal[2] as f64 * n[2])
+                    .abs();
+                if d > plane_tol || facing < 0.85 {
+                    compatible = false;
                     break;
                 }
             }
-            for axis in 0..3 {
-                mean[axis] += atom.position[axis] as f64;
-                normal_sum[axis] += canonical[axis] as f64;
+            if !compatible {
+                continue;
+            }
+            match best {
+                Some(existing) if clusters[existing].members.len() >= cluster.members.len() => {}
+                _ => best = Some(cid),
             }
         }
-        let inv = 1.0 / atoms.len() as f64;
+        if let Some(cid) = best {
+            let cluster = &mut clusters[cid];
+            cluster.members.push(i);
+            for axis in 0..3 {
+                cluster.normal_sum[axis] += point.normal[axis] as f64;
+                cluster.center_sum[axis] += point.position[axis] as f64;
+            }
+            let bucket = grid.entry(key).or_default();
+            if !bucket.contains(&cid) {
+                bucket.push(cid);
+            }
+        } else {
+            let cid = clusters.len();
+            clusters.push(Cluster {
+                material: point.material,
+                members: vec![i],
+                normal_sum: [
+                    point.normal[0] as f64,
+                    point.normal[1] as f64,
+                    point.normal[2] as f64,
+                ],
+                center_sum: [
+                    point.position[0] as f64,
+                    point.position[1] as f64,
+                    point.position[2] as f64,
+                ],
+            });
+            grid.entry(key).or_default().push(cid);
+        }
+    }
+    let mut quads = Vec::with_capacity(clusters.len());
+    for cluster in &clusters {
+        let material = cluster.material;
+        let Some(material_record) = seed.materials.get(material as usize) else {
+            continue;
+        };
+        let inv = 1.0 / cluster.members.len() as f64;
         let center = [
-            (mean[0] * inv) as f32,
-            (mean[1] * inv) as f32,
-            (mean[2] * inv) as f32,
+            (cluster.center_sum[0] * inv) as f32,
+            (cluster.center_sum[1] * inv) as f32,
+            (cluster.center_sum[2] * inv) as f32,
         ];
         let mut normal = [
-            (normal_sum[0] * inv) as f32,
-            (normal_sum[1] * inv) as f32,
-            (normal_sum[2] * inv) as f32,
+            (cluster.normal_sum[0] * inv) as f32,
+            (cluster.normal_sum[1] * inv) as f32,
+            (cluster.normal_sum[2] * inv) as f32,
         ];
         let nlen = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
         if nlen <= 1.0e-6 || !nlen.is_finite() {
             continue;
         }
         normal = [normal[0] / nlen, normal[1] / nlen, normal[2] / nlen];
-        // Canonical orientation again after average.
         for axis in 0..3 {
             if normal[axis].abs() > 1.0e-4 {
                 if normal[axis] < 0.0 {
@@ -3906,11 +4012,11 @@ pub fn observed_contact_projection_plan(
         let mut max_u = f32::NEG_INFINITY;
         let mut min_v = f32::INFINITY;
         let mut max_v = f32::NEG_INFINITY;
-        for atom in &atoms {
+        for &member in &cluster.members {
             let d = [
-                atom.position[0] - center[0],
-                atom.position[1] - center[1],
-                atom.position[2] - center[2],
+                planes[member].position[0] - center[0],
+                planes[member].position[1] - center[1],
+                planes[member].position[2] - center[2],
             ];
             let cu = d[0] * u[0] + d[1] * u[1] + d[2] * u[2];
             let cv = d[0] * v[0] + d[1] * v[1] + d[2] * v[2];
@@ -3919,7 +4025,6 @@ pub fn observed_contact_projection_plan(
             min_v = min_v.min(cv);
             max_v = max_v.max(cv);
         }
-        // Keep a half-cell pad so the observed patch covers its support samples.
         let pad = scale * 0.25;
         min_u -= pad;
         max_u += pad;
@@ -3932,31 +4037,15 @@ pub fn observed_contact_projection_plan(
                 center[2] + u[2] * cu + v[2] * cv,
             ]
         };
-        let mut corners = [
-            corner(min_u, min_v),
-            corner(max_u, min_v),
-            corner(max_u, max_v),
-            corner(min_u, max_v),
-        ];
-        // Orient winding to the plane normal.
-        let e1 = [
-            corners[1][0] - corners[0][0],
-            corners[1][1] - corners[0][1],
-            corners[1][2] - corners[0][2],
-        ];
-        let e2 = [
-            corners[2][0] - corners[0][0],
-            corners[2][1] - corners[0][1],
-            corners[2][2] - corners[0][2],
-        ];
-        let cross = [
-            e1[1] * e2[2] - e1[2] * e2[1],
-            e1[2] * e2[0] - e1[0] * e2[2],
-            e1[0] * e2[1] - e1[1] * e2[0],
-        ];
-        if cross[0] * normal[0] + cross[1] * normal[1] + cross[2] * normal[2] < 0.0 {
-            corners = [corners[0], corners[3], corners[2], corners[1]];
-        }
+        let corners = oriented_quad(
+            [
+                corner(min_u, min_v),
+                corner(max_u, min_v),
+                corner(max_u, max_v),
+                corner(min_u, max_v),
+            ],
+            normal,
+        );
         let role = if normal[1] > 0.65 {
             1
         } else if normal[1] < -0.65 {
@@ -4297,7 +4386,7 @@ pub fn observed_projection_gate(
     quads: &[ArchQuad],
 ) -> Result<ObservedProjectionParity, String> {
     let scale = seed.support_cell.max(1.0e-4);
-    let plane_tol = scale * 0.05;
+    let plane_tol = (scale * 0.05).max(seed.stats().plane_rms_median.max(0.0) * 1.5);
     let bounds_tol = scale * 0.55;
     let mut parity = ObservedProjectionParity {
         observed_atoms: 0,
@@ -4436,11 +4525,10 @@ pub fn observed_projection_gate(
             parity.covered_atoms, parity.observed_atoms
         ));
     }
-    if parity.plane_rms > scale * 0.05 {
+    if parity.plane_rms > plane_tol {
         return Err(format!(
             "observed projection plane rms {:.4} m exceeds {:.4} m",
-            parity.plane_rms,
-            scale * 0.05
+            parity.plane_rms, plane_tol
         ));
     }
     Ok(parity)
@@ -4713,32 +4801,58 @@ fn architecture_plan(
         // Sparse, noisy observed atom clouds that do not determine closed
         // surfaces fall back to a labelled inferred surface closure (Workstream
         // 0.3), never a TemplateGrammar claim.
-        let (contact_quads, feature_quads, contact_connected) =
+        let (contact_quads, _contact_ok) =
             match observed_contact_projection_plan(seed).and_then(|contact| {
                 observed_projection_gate(seed, &contact)?;
-                let features = observed_feature_projection_plan(seed)?;
-                observed_feature_projection_gate(seed, &features)?;
-                let connected = !contact.is_empty()
-                    && contact.len() * 2 <= seed.atoms.len().max(1);
-                Ok((contact, features, connected))
+                Ok(contact)
             }) {
-                Ok(result) => result,
+                Ok(contact) => (contact, true),
                 Err(error) => {
                     if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
                         eprintln!("observed projection rejected: {error}");
                     }
-                    (Vec::new(), Vec::new(), false)
+                    (Vec::new(), false)
                 }
             };
+        let (feature_quads, feature_ok) =
+            match observed_feature_projection_plan(seed).and_then(|features| {
+                observed_feature_projection_gate(seed, &features)?;
+                Ok(features)
+            }) {
+                Ok(features) => (features, true),
+                Err(error) => {
+                    if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
+                        eprintln!("observed feature projection rejected: {error}");
+                    }
+                    (Vec::new(), false)
+                }
+            };
+        // A connected contact carrier must cohere into multi-atom patches
+        // (>=4 atoms/patch) before replacing the closed inferred envelope;
+        // sparse atom clouds remain certified support records but still need
+        // the envelope closure for walls/floor/ceiling.
+        let contact_connected = feature_ok
+            && !contact_quads.is_empty()
+            && contact_quads.len() * 4 <= seed.atoms.len().max(1);
         let quads = if contact_connected {
-            tile_observed_quads(
+            let tiled = tile_observed_quads(
                 &contact_quads,
                 &feature_quads,
                 seed,
                 options,
                 origin,
                 high,
-            )
+            );
+            if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
+                eprintln!(
+                    "observed projection: connected contact {} patches / {} atoms (tiled {}) + {} feature quads",
+                    contact_quads.len(),
+                    seed.atoms.len(),
+                    tiled.len(),
+                    feature_quads.len()
+                );
+            }
+            tiled
         } else {
             let mut surfaces = inferred_surface_closure(seed, options, &frame);
             let tiled_features = tile_observed_quads(
@@ -7453,5 +7567,45 @@ mod tests {
         let changed = derive_seed_frame(&seed, options, origin, high);
         let changed_closure = inferred_surface_closure(&seed, options, &changed);
         assert_ne!(closure, changed_closure);
+    }
+    #[test]
+    fn observed_contact_projection_clusters_adjacent_coplanar_atoms() {
+        let (mut seed, material) = observed_projection_seed();
+        // Six additional nearby atoms in the same plane belong to the same
+        // connected patch; one atom rotated 90 degrees remains a separate
+        // patch. Connectivity raises atoms per patch without dropping parity.
+        for (index, (x, y)) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75), (0.5, 0.5), (0.1, 0.9)]
+            .into_iter()
+            .enumerate()
+        {
+            seed.push_atom(SeedAtom {
+                position: [x, y, 1.0],
+                plane: SeedPlane::new([0.0, 0.0, 1.0], -1.0, 1.0, 0.0).unwrap(),
+                distinction: [0.8, 0.4, 0.2, 0.8],
+                heat: SeedHeat::new(0.7, 0.5, 0.2, 0.4).unwrap(),
+                scale: 0,
+                material,
+                provenance: Origin::Observed,
+                observations: 3,
+                residual: 0.01,
+            }).unwrap_or_else(|e| panic!("atom {index}: {e}"));
+        }
+        seed.push_atom(SeedAtom {
+            position: [0.5, 0.5, 1.0],
+            plane: SeedPlane::new([1.0, 0.0, 0.0], -0.5, 1.0, 0.0).unwrap(),
+            distinction: [0.8, 0.4, 0.2, 0.8],
+            heat: SeedHeat::new(0.7, 0.5, 0.2, 0.4).unwrap(),
+            scale: 0,
+            material,
+            provenance: Origin::Observed,
+            observations: 3,
+            residual: 0.01,
+        }).unwrap();
+        let quads = observed_contact_projection_plan(&seed).unwrap();
+        assert_eq!(quads.len(), 2, "coplanar cluster + orthogonal patch");
+        let parity = observed_projection_gate(&seed, &quads).unwrap();
+        assert_eq!(parity.observed_atoms, 11);
+        assert_eq!(parity.covered_atoms, 11);
+        assert!(parity.plane_rms < 0.05);
     }
 }

@@ -2308,6 +2308,14 @@ declared temporal tolerance; a moment agrees only when both spatial and temporal
 errors fit. Verdicts stay labelled (`agrees` / `retain_analytic`); full-size
 image diff and GPU cascade parity remain open.
 
+**Observed-atom connectivity (2026-12-15).** Observed contact projection
+clusters same-material atoms in a spatial grid when a fitted mean plane keeps
+every member within a seed-residual-scaled tolerance, turning per-atom patches
+into connected coplanar support patches (Wolf 3174→1559 for 3176 atoms; Q2
+6174→1923 for 6186) while preserving parity. Only patches averaging ≥4 atoms
+replace the closed inferred envelope; sparser certified patches remain labelled
+support records plus the envelope closure.
+
 **Grammar quarantine (2026-12-15).** `plan_masonry` and `plan_corridor` are
 `#[cfg(test)]` only; production `architecture_plan` always uses observed
 contact/feature projection plus `inferred_surface_closure`, and

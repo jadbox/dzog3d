@@ -726,9 +726,25 @@ second shading world.
   Default Wolf demo now renders 348 triangles (`1193`), coherent corridor and
   clean 4.0 s clip; observed feature/lamp closure remains integrated. Tests:
   `rheo-dzog` **402**, `rheo-dzog-render` 229, `dzog-seed` 35, `dzog-play`
-  111, lawful gate 30/30, moment agreement gate PASS. Still open: raise
-  observed atom surface connectivity and retire archived builders from
-  remaining non-production callers.
+  111, lawful gate 30/30, moment agreement gate PASS.
+  **Observed-atom connectivity slice (2026-12-15):** replaced per-atom plane
+  bucket grouping with a spatial-grid greedy connected-coplanar clustering:
+  same-material atoms within the seed support merge radius join a patch only
+  when the fitted mean plane keeps every member within residual tolerance
+  (`max(0.05*support_cell, 1.5*seed_median_plane_rms)`), raising atoms per
+  patch while preserving `Observed`/`SeedContact` provenance. Wolf contact
+  patches drop **3174 → 1559** for 3176 atoms (≈2.04 atoms/patch); Q2 drops
+  **6174 → 1923** for 6186 atoms (≈3.22 atoms/patch); both pass
+  `observed_projection_gate`. Added test
+  `observed_contact_projection_clusters_adjacent_coplanar_atoms` (coplanar
+  cluster + orthogonal patch, 11/11 covered). The closed-envelope threshold
+  requires `contact_patches * 4 <= atoms` so sparse certified patches remain
+  support records while walls/floor/ceiling still use the coherent inferred
+  closure (prevents the raw sparse-patch overdraw regression). Tests:
+  `rheo-dzog` **403**, `rheo-dzog-render` 229, `dzog-seed` 35, `dzog-play`
+  111, lawful gate 30/30, holon conformance gate 9/9, moment agreement gate
+  PASS (GPU parity PASS). Remaining 0.1 gap: reach >=4 atoms/patch / closed
+  observed surface support without inferred envelope.
 - [ ] **B5 — Single-world invariant.**
   Test/gate that visibility, shadow, GI, walk and edits all read one support
   authority, one clock, one provenance channel, one material law; analytic
@@ -977,6 +993,21 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   holes/occlusion errors/camera artifacts. Extracted still: coherent
   corridor/nested doorways present; flags residual brick/door aliasing and
   flat/uneven lighting; no crown/lamps visible in this view.
+
+### Fresh Rheo after observed-atom connectivity slice (2026-12-15)
+
+- Recorded `out/1195_wolf3d_contact_connectivity.mp4` (4.0 s, 1280x720,
+  24 fps, SSAA4, 96 frames) and direct still
+  `1195_wolf3d_contact_connectivity_direct.png` from the default production
+  path. Wolf contact patches 3174→1559 (3176 atoms), Q2 6174→1923 (6186
+  atoms); both parity gates pass; default output stays inferred closure +
+  observed feature/lamp closure (348 triangles for Wolf still).
+- Rheo direct still: coherent corridor/nested doorways present; no crown/
+  lamps visible in this view; residual brick/tile aliasing and flat lighting/
+  AO noted. Rheo clip: clean steady forward motion, no popping/flicker/
+  tearing/aliasing crawl/holes/occlusion errors/camera artifacts. Direct
+  metrics unchanged from 1194: rough 0.9196, hi_freq 0.00707, trim 0.0015,
+  wrough 0.8846, brough 0.7960, bhf 0.00610, bcov 0.098.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 
