@@ -2350,6 +2350,11 @@ room features project into distinct longitudinal slots within the motif pitch
 instead of stacking at one v, and non-emissive feature quads carry
 `ARCH_FORM_DECAL` matte panel shading rather than the beam streak law.
 
+**Portrait 2D holdout framing (2026-12-16).** The D1 2D holdout still uses
+the portrait aspect of the vertical onefield capture at a fitted camera,
+making the rebuilt 2D planar surface coherent/framed; remaining edge patches
+are source content overlap/clipping.
+
 **Single-view planar capture enfoldment (2026-12-16).** The contact-field
 seed builder caps the agreeing-view minimum by available observed views, so
 single-view 2D planar captures enfold instead of refusing no-base-atom; the

@@ -1752,9 +1752,14 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   Rebuilt `out/916_raptor_onefield_standalone.rheob` through the same
   `dzog-gen --unfold-scene` path in 1.3 s -> 1069 regions / 87 FormSpec planes
   and rendered `/mnt/storage/opencode/d1_baseline/raptor_2d_still.png`;
-  D1 gate now **13/13 PASS**. Rheo on the 2D still: planar strip visible but
-  narrow/fragmented layout (vertical strip in void with clipping artifacts),
-  so 2D holdout still needs planar framing/layout work before final D1 sign-off.
+  D1 gate now **13/13 PASS**. Rheo on the original 480p still: planar strip
+  visible but narrow/fragmented layout. **Portrait framing slice
+  (2026-12-16):** D1 gate now renders the 2D holdout at 360x640 (matching the
+  vertical onefield capture aspect) with camera z=3.5; Rheo reports the planar
+  2D level surface coherent/framed (grid fills the portrait view; remaining
+  artifacts are source content overlap/clipping). Remaining D1: baseline/
+  held-out prediction comparison across the full source corpus and final 2D
+  content layout.
 - [ ] **D2 — Whitepaper sync:** update §3.1.4/§3.3.1/§3.6/§7 with each landed
   law, measured gate, and remaining uncertainty; keep book law primary and
   demo labelled provisional until conformance gates close.

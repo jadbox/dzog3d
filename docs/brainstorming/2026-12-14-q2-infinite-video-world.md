@@ -1200,6 +1200,12 @@ explicit.
   unfolds through --unfold-scene in 1.3s (1069 regions, 87 planes) and renders
   a still. Narrow planar layout still needs framing work; D1 gate 13/13.
 
+### 2D holdout portrait framing (2026-12-16)
+
+- D1 gate frames 2D holdout portrait 360x640 at camera z=3.5 matching the
+  vertical onefield source; Rheo sees coherent/framed planar 2D level surface
+  (remaining artifacts are source overlap/clipping).
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`
