@@ -4248,6 +4248,542 @@ fn camera_intrinsics(view: &CaptureView) -> [[f64; 3]; 3] {
     ]
 }
 
+// Monomial order from Nister/Stewenius (see openMVG polynomial basis):
+// [xxx xxy xyy yyy xxz xyz yyz xzz yzz zzz xx xy yy xz yz zz x y z 1].
+const FP_XXX: usize = 0;
+const FP_XXY: usize = 1;
+const FP_XYY: usize = 2;
+const FP_YYY: usize = 3;
+const FP_XXZ: usize = 4;
+const FP_XYZ: usize = 5;
+const FP_YYZ: usize = 6;
+const FP_XZZ: usize = 7;
+const FP_YZZ: usize = 8;
+const FP_ZZZ: usize = 9;
+const FP_XX: usize = 10;
+const FP_XY: usize = 11;
+const FP_YY: usize = 12;
+const FP_XZ: usize = 13;
+const FP_YZ: usize = 14;
+const FP_ZZ: usize = 15;
+const FP_X: usize = 16;
+const FP_Y: usize = 17;
+const FP_Z: usize = 18;
+const FP_ONE: usize = 19;
+
+fn five_point_poly_add(a: &[f64; 20], b: &[f64; 20]) -> [f64; 20] {
+    let mut out = [0.0f64; 20];
+    for i in 0..20 {
+        out[i] = a[i] + b[i];
+    }
+    out
+}
+
+fn five_point_poly_sub(a: &[f64; 20], b: &[f64; 20]) -> [f64; 20] {
+    let mut out = [0.0f64; 20];
+    for i in 0..20 {
+        out[i] = a[i] - b[i];
+    }
+    out
+}
+
+fn five_point_o1(a: &[f64; 20], b: &[f64; 20]) -> [f64; 20] {
+    let mut r = [0.0f64; 20];
+    r[FP_XX] = a[FP_X] * b[FP_X];
+    r[FP_XY] = a[FP_X] * b[FP_Y] + a[FP_Y] * b[FP_X];
+    r[FP_XZ] = a[FP_X] * b[FP_Z] + a[FP_Z] * b[FP_X];
+    r[FP_YY] = a[FP_Y] * b[FP_Y];
+    r[FP_YZ] = a[FP_Y] * b[FP_Z] + a[FP_Z] * b[FP_Y];
+    r[FP_ZZ] = a[FP_Z] * b[FP_Z];
+    r[FP_X] = a[FP_X] * b[FP_ONE] + a[FP_ONE] * b[FP_X];
+    r[FP_Y] = a[FP_Y] * b[FP_ONE] + a[FP_ONE] * b[FP_Y];
+    r[FP_Z] = a[FP_Z] * b[FP_ONE] + a[FP_ONE] * b[FP_Z];
+    r[FP_ONE] = a[FP_ONE] * b[FP_ONE];
+    r
+}
+
+fn five_point_o2(a: &[f64; 20], b: &[f64; 20]) -> [f64; 20] {
+    let mut r = [0.0f64; 20];
+    r[FP_XXX] = a[FP_XX] * b[FP_X];
+    r[FP_XXY] = a[FP_XX] * b[FP_Y] + a[FP_XY] * b[FP_X];
+    r[FP_XXZ] = a[FP_XX] * b[FP_Z] + a[FP_XZ] * b[FP_X];
+    r[FP_XYY] = a[FP_XY] * b[FP_Y] + a[FP_YY] * b[FP_X];
+    r[FP_XYZ] = a[FP_XY] * b[FP_Z] + a[FP_YZ] * b[FP_X] + a[FP_XZ] * b[FP_Y];
+    r[FP_XZZ] = a[FP_XZ] * b[FP_Z] + a[FP_ZZ] * b[FP_X];
+    r[FP_YYY] = a[FP_YY] * b[FP_Y];
+    r[FP_YYZ] = a[FP_YY] * b[FP_Z] + a[FP_YZ] * b[FP_Y];
+    r[FP_YZZ] = a[FP_YZ] * b[FP_Z] + a[FP_ZZ] * b[FP_Y];
+    r[FP_ZZZ] = a[FP_ZZ] * b[FP_Z];
+    r[FP_XX] = a[FP_XX] * b[FP_ONE] + a[FP_X] * b[FP_X];
+    r[FP_XY] = a[FP_XY] * b[FP_ONE] + a[FP_X] * b[FP_Y] + a[FP_Y] * b[FP_X];
+    r[FP_XZ] = a[FP_XZ] * b[FP_ONE] + a[FP_X] * b[FP_Z] + a[FP_Z] * b[FP_X];
+    r[FP_YY] = a[FP_YY] * b[FP_ONE] + a[FP_Y] * b[FP_Y];
+    r[FP_YZ] = a[FP_YZ] * b[FP_ONE] + a[FP_Y] * b[FP_Z] + a[FP_Z] * b[FP_Y];
+    r[FP_ZZ] = a[FP_ZZ] * b[FP_ONE] + a[FP_Z] * b[FP_Z];
+    r[FP_X] = a[FP_X] * b[FP_ONE] + a[FP_ONE] * b[FP_X];
+    r[FP_Y] = a[FP_Y] * b[FP_ONE] + a[FP_ONE] * b[FP_Y];
+    r[FP_Z] = a[FP_Z] * b[FP_ONE] + a[FP_ONE] * b[FP_Z];
+    r[FP_ONE] = a[FP_ONE] * b[FP_ONE];
+    r
+}
+
+fn five_point_symmetric_eigen9(mut a: [[f64; 9]; 9]) -> ([f64; 9], [[f64; 9]; 9]) {
+    let mut v = [[0.0f64; 9]; 9];
+    for i in 0..9 {
+        v[i][i] = 1.0;
+    }
+    for _ in 0..(9 * 9 * 32).max(64) {
+        let mut p = 0usize;
+        let mut q = 1usize;
+        let mut max = a[0][1].abs();
+        for i in 0..9 {
+            for j in (i + 1)..9 {
+                let value = a[i][j].abs();
+                if value > max {
+                    max = value;
+                    p = i;
+                    q = j;
+                }
+            }
+        }
+        if max < 1.0e-14 {
+            break;
+        }
+        let theta = 0.5 * (2.0 * a[p][q]).atan2(a[q][q] - a[p][p]);
+        let (s, c) = theta.sin_cos();
+        let mpp = a[p][p];
+        let mqq = a[q][q];
+        let mpq = a[p][q];
+        for k in 0..9 {
+            if k == p || k == q {
+                continue;
+            }
+            let akp = a[k][p];
+            let akq = a[k][q];
+            a[k][p] = c * akp - s * akq;
+            a[p][k] = a[k][p];
+            a[k][q] = s * akp + c * akq;
+            a[q][k] = a[k][q];
+        }
+        a[p][p] = c * c * mpp - 2.0 * s * c * mpq + s * s * mqq;
+        a[q][q] = s * s * mpp + 2.0 * s * c * mpq + c * c * mqq;
+        a[p][q] = 0.0;
+        a[q][p] = 0.0;
+        for k in 0..9 {
+            let vkp = v[k][p];
+            let vkq = v[k][q];
+            v[k][p] = c * vkp - s * vkq;
+            v[k][q] = s * vkp + c * vkq;
+        }
+    }
+    let mut pairs: Vec<(f64, [f64; 9])> = (0..9)
+        .map(|col| {
+            let mut vector = [0.0f64; 9];
+            for row in 0..9 {
+                vector[row] = v[row][col];
+            }
+            (a[col][col], vector)
+        })
+        .collect();
+    pairs.sort_by(|x, y| y.0.total_cmp(&x.0));
+    let mut values = [0.0f64; 9];
+    let mut vectors = [[0.0f64; 9]; 9];
+    for (index, (value, vector)) in pairs.into_iter().enumerate() {
+        values[index] = value;
+        vectors[index] = vector;
+    }
+    (values, vectors)
+}
+
+fn five_point_nullspace(
+    samples: &[([f64; 2], [f64; 2]); 5],
+) -> Option<[[f64; 9]; 4]> {
+    let mut gram = [[0.0f64; 9]; 9];
+    for (a, b) in samples {
+        let (u1, v1) = (a[0], a[1]);
+        let (u2, v2) = (b[0], b[1]);
+        let row = [
+            u1 * u2, v1 * u2, u2, u1 * v2, v1 * v2, v2, u1, v1, 1.0,
+        ];
+        for i in 0..9 {
+            for j in 0..9 {
+                gram[i][j] += row[i] * row[j];
+            }
+        }
+    }
+    let (values, vectors) = five_point_symmetric_eigen9(gram);
+    let largest = values[0].max(0.0);
+    if largest <= 0.0 || values[4] <= largest * 1.0e-12 {
+        return None;
+    }
+    // Four smallest Gram eigenvectors span the nullspace.
+    Some([vectors[5], vectors[6], vectors[7], vectors[8]])
+}
+
+fn five_point_constraints(basis: &[[f64; 9]; 4]) -> [[f64; 20]; 10] {
+    let mut e = [[[0.0f64; 20]; 3]; 3];
+    for i in 0..3 {
+        for j in 0..3 {
+            let entry = 3 * i + j;
+            e[i][j][FP_X] = basis[0][entry];
+            e[i][j][FP_Y] = basis[1][entry];
+            e[i][j][FP_Z] = basis[2][entry];
+            e[i][j][FP_ONE] = basis[3][entry];
+        }
+    }
+    let mut m = [[0.0f64; 20]; 10];
+    let o1 = five_point_o1;
+    let o2 = five_point_o2;
+    let det_a = five_point_poly_sub(&o1(&e[0][1], &e[1][2]), &o1(&e[0][2], &e[1][1]));
+    let det_b = five_point_poly_sub(&o1(&e[0][2], &e[1][0]), &o1(&e[0][0], &e[1][2]));
+    let det_c = five_point_poly_sub(&o1(&e[0][0], &e[1][1]), &o1(&e[0][1], &e[1][0]));
+    m[0] = five_point_poly_add(
+        &five_point_poly_add(&o2(&det_a, &e[2][0]), &o2(&det_b, &e[2][1])),
+        &o2(&det_c, &e[2][2]),
+    );
+    let mut eet = [[[0.0f64; 20]; 3]; 3];
+    for i in 0..3 {
+        for j in 0..3 {
+            if i <= j {
+                let term = five_point_poly_add(
+                    &five_point_poly_add(&o1(&e[i][0], &e[j][0]), &o1(&e[i][1], &e[j][1])),
+                    &o1(&e[i][2], &e[j][2]),
+                );
+                eet[i][j] = term;
+                eet[j][i] = term;
+            }
+        }
+    }
+    let mut l = eet;
+    // L = EET - 0.5*trace(EET) I.
+    for i in 0..3 {
+        let mut tr = [0.0f64; 20];
+        for k in 0..20 {
+            tr[k] = 0.5 * (eet[0][0][k] + eet[1][1][k] + eet[2][2][k]);
+        }
+        l[i][i] = five_point_poly_sub(&eet[i][i], &tr);
+    }
+    let mut row = 1usize;
+    for i in 0..3 {
+        for j in 0..3 {
+            let t0 = o2(&l[i][0], &e[0][j]);
+            let t1 = o2(&l[i][1], &e[1][j]);
+            let t2 = o2(&l[i][2], &e[2][j]);
+            m[row] = five_point_poly_add(&five_point_poly_add(&t0, &t1), &t2);
+            row += 1;
+        }
+    }
+    m
+}
+
+fn five_point_matmul10(a: [[f64; 10]; 10], b: [[f64; 10]; 10]) -> [[f64; 10]; 10] {
+    let mut out = [[0.0f64; 10]; 10];
+    for i in 0..10 {
+        for j in 0..10 {
+            let mut sum = 0.0;
+            for k in 0..10 {
+                sum += a[i][k] * b[k][j];
+            }
+            out[i][j] = sum;
+        }
+    }
+    out
+}
+
+fn five_point_char_poly(a: [[f64; 10]; 10]) -> [f64; 11] {
+    let mut b = [[0.0f64; 10]; 10];
+    for i in 0..10 {
+        b[i][i] = 1.0;
+    }
+    let mut coeff = [0.0f64; 11];
+    coeff[0] = 1.0;
+    for k in 1..=10 {
+        let mut ab = five_point_matmul10(a, b);
+        let trace: f64 = (0..10).map(|i| ab[i][i]).sum();
+        let c = -trace / k as f64;
+        coeff[k] = c;
+        for i in 0..10 {
+            ab[i][i] += c;
+        }
+        b = ab;
+    }
+    coeff
+}
+
+#[derive(Clone, Copy)]
+struct FivePointComplex {
+    re: f64,
+    im: f64,
+}
+
+impl FivePointComplex {
+    fn add(self, other: Self) -> Self {
+        Self { re: self.re + other.re, im: self.im + other.im }
+    }
+    fn sub(self, other: Self) -> Self {
+        Self { re: self.re - other.re, im: self.im - other.im }
+    }
+    fn mul(self, other: Self) -> Self {
+        Self {
+            re: self.re * other.re - self.im * other.im,
+            im: self.re * other.im + self.im * other.re,
+        }
+    }
+    fn div(self, other: Self) -> Self {
+        let d = other.re * other.re + other.im * other.im;
+        Self {
+            re: (self.re * other.re + self.im * other.im) / d,
+            im: (self.im * other.re - self.re * other.im) / d,
+        }
+    }
+    fn abs2(self) -> f64 {
+        self.re * self.re + self.im * self.im
+    }
+    fn abs(self) -> f64 {
+        self.abs2().sqrt()
+    }
+}
+
+fn five_point_poly_eval_complex(coeff: &[f64; 11], z: FivePointComplex) -> FivePointComplex {
+    let mut value = FivePointComplex { re: coeff[0], im: 0.0 };
+    for c in &coeff[1..] {
+        value = value.mul(z).add(FivePointComplex { re: *c, im: 0.0 });
+    }
+    value
+}
+
+fn five_point_poly_eval_real(coeff: &[f64; 11], x: f64) -> (f64, f64) {
+    let mut value = coeff[0];
+    let mut derivative = 0.0;
+    for c in &coeff[1..] {
+        derivative = derivative * x + value;
+        value = value * x + c;
+    }
+    (value, derivative)
+}
+
+fn five_point_poly_roots(coeff: &[f64; 11]) -> [FivePointComplex; 10] {
+    let w = FivePointComplex { re: 0.4, im: 0.9 };
+    let mut roots = [FivePointComplex { re: 1.0, im: 0.0 }; 10];
+    for k in 1..10 {
+        roots[k] = roots[k - 1].mul(w);
+    }
+    for _ in 0..3000 {
+        let mut next = roots;
+        let mut max_step = 0.0f64;
+        for i in 0..10 {
+            let p = five_point_poly_eval_complex(coeff, roots[i]);
+            let mut den = FivePointComplex { re: 1.0, im: 0.0 };
+            for j in 0..10 {
+                if j != i {
+                    den = den.mul(roots[i].sub(roots[j]));
+                }
+            }
+            if den.abs2() < 1.0e-300 {
+                continue;
+            }
+            let delta = p.div(den);
+            next[i] = roots[i].sub(delta);
+            max_step = max_step.max(delta.abs());
+        }
+        roots = next;
+        let scale = 1.0 + roots.iter().fold(0.0f64, |m, z| m.max(z.abs()));
+        if max_step < 1.0e-13 * scale {
+            break;
+        }
+    }
+    roots
+}
+
+fn five_point_smallest_eigenvector(mut a: [[f64; 10]; 10]) -> [f64; 10] {
+    let mut v = [[0.0f64; 10]; 10];
+    for i in 0..10 {
+        v[i][i] = 1.0;
+    }
+    for _ in 0..512 {
+        let mut p = 0usize;
+        let mut q = 1usize;
+        let mut max = a[0][1].abs();
+        for i in 0..10 {
+            for j in (i + 1)..10 {
+                let value = a[i][j].abs();
+                if value > max {
+                    max = value;
+                    p = i;
+                    q = j;
+                }
+            }
+        }
+        if max < 1.0e-14 {
+            break;
+        }
+        let theta = 0.5 * (2.0 * a[p][q]).atan2(a[q][q] - a[p][p]);
+        let (s, c) = theta.sin_cos();
+        let mpp = a[p][p];
+        let mqq = a[q][q];
+        let mpq = a[p][q];
+        for k in 0..10 {
+            if k == p || k == q {
+                continue;
+            }
+            let akp = a[k][p];
+            let akq = a[k][q];
+            a[k][p] = c * akp - s * akq;
+            a[p][k] = a[k][p];
+            a[k][q] = s * akp + c * akq;
+            a[q][k] = a[k][q];
+        }
+        a[p][p] = c * c * mpp - 2.0 * s * c * mpq + s * s * mqq;
+        a[q][q] = s * s * mpp + 2.0 * s * c * mpq + c * c * mqq;
+        a[p][q] = 0.0;
+        a[q][p] = 0.0;
+        for k in 0..10 {
+            let vkp = v[k][p];
+            let vkq = v[k][q];
+            v[k][p] = c * vkp - s * vkq;
+            v[k][q] = s * vkp + c * vkq;
+        }
+    }
+    let mut smallest = 0usize;
+    for i in 1..10 {
+        if a[i][i] < a[smallest][smallest] {
+            smallest = i;
+        }
+    }
+    let mut out = [0.0f64; 10];
+    for k in 0..10 {
+        out[k] = v[k][smallest];
+    }
+    out
+}
+
+/// Closed-form Nister/Stewenius five-point solver over normalized image
+/// correspondences: nullspace basis, 10 cubic essential constraints, 10x10
+/// action matrix, degree-10 characteristic polynomial, Durand-Kerner roots,
+/// and real eigenvectors mapped back to essential matrices up to scale.
+fn five_point_closed_form_candidates(
+    samples: &[([f64; 2], [f64; 2]); 5],
+) -> Vec<[f64; 9]> {
+    let Some(basis) = five_point_nullspace(samples) else {
+        return Vec::new();
+    };
+    let m = five_point_constraints(&basis);
+    let mut left = [[0.0f64; 10]; 10];
+    let mut right = [[0.0f64; 10]; 10];
+    for i in 0..10 {
+        for j in 0..10 {
+            left[i][j] = m[i][j];
+            right[i][j] = m[i][10 + j];
+        }
+    }
+    let mut b = [[0.0f64; 10]; 10];
+    for col in 0..10 {
+        let rhs: Vec<f64> = (0..10).map(|row| right[row][col]).collect();
+        let a_rows: Vec<Vec<f64>> = left.iter().map(|row| row.to_vec()).collect();
+        let Some(solved) = solve_linear(a_rows, rhs) else {
+            return Vec::new();
+        };
+        for row in 0..10 {
+            b[row][col] = solved[row];
+        }
+    }
+    let mut action = [[0.0f64; 10]; 10];
+    for row in 0..3 {
+        action[row] = b[row];
+    }
+    action[3] = b[4];
+    action[4] = b[5];
+    action[5] = b[7];
+    action[6][0] = -1.0;
+    action[7][1] = -1.0;
+    action[8][3] = -1.0;
+    action[9][6] = -1.0;
+    let poly = five_point_char_poly(action);
+    let roots = five_point_poly_roots(&poly);
+    let mut out = Vec::new();
+    for root in roots {
+        if root.im.abs() > 1.0e-4 * (1.0 + root.re.abs()) {
+            continue;
+        }
+        let mut lambda = root.re;
+        for _ in 0..8 {
+            let (p, dp) = five_point_poly_eval_real(&poly, lambda);
+            if dp.abs() < 1.0e-30 {
+                break;
+            }
+            let step = p / dp;
+            lambda -= step;
+            if step.abs() < 1.0e-14 * (1.0 + lambda.abs()) {
+                break;
+            }
+        }
+        let mut residual = action;
+        for i in 0..10 {
+            residual[i][i] -= lambda;
+        }
+        let mut normal = [[0.0f64; 10]; 10];
+        for i in 0..10 {
+            for j in 0..10 {
+                let mut sum = 0.0;
+                for k in 0..10 {
+                    sum += residual[k][i] * residual[k][j];
+                }
+                normal[i][j] = sum;
+            }
+        }
+        let vector = five_point_smallest_eigenvector(normal);
+        let coeff = [vector[6], vector[7], vector[8], vector[9]];
+        let mut e = [0.0f64; 9];
+        let mut norm_sq = 0.0;
+        for entry in 0..9 {
+            let mut value = 0.0;
+            for k in 0..4 {
+                value += coeff[k] * basis[k][entry];
+            }
+            e[entry] = value;
+            norm_sq += value * value;
+        }
+        let norm = norm_sq.sqrt();
+        if norm <= 1.0e-12 || !norm.is_finite() {
+            continue;
+        }
+        for value in &mut e {
+            *value /= norm;
+        }
+        if out.iter().any(|existing: &[f64; 9]| {
+            existing.iter().zip(e.iter()).all(|(a, b)| (a - b).abs() < 1.0e-6)
+                || existing.iter().zip(e.iter()).all(|(a, b)| (a + b).abs() < 1.0e-6)
+        }) {
+            continue;
+        }
+        out.push(e);
+    }
+    out
+}
+
+fn five_point_closed_form_score(e: &[f64; 9], samples: &[([f64; 2], [f64; 2])]) -> f64 {
+    let mut total = 0.0f64;
+    for (x1, x2) in samples {
+        let ex1 = [
+            e[0] * x1[0] + e[1] * x1[1] + e[2],
+            e[3] * x1[0] + e[4] * x1[1] + e[5],
+            e[6] * x1[0] + e[7] * x1[1] + e[8],
+        ];
+        let etx2 = [
+            e[0] * x2[0] + e[3] * x2[1] + e[6],
+            e[1] * x2[0] + e[4] * x2[1] + e[7],
+            e[2] * x2[0] + e[5] * x2[1] + e[8],
+        ];
+        let ep = x2[0] * ex1[0] + x2[1] * ex1[1] + ex1[2];
+        let den = ex1[0] * ex1[0]
+            + ex1[1] * ex1[1]
+            + etx2[0] * etx2[0]
+            + etx2[1] * etx2[1];
+        total += if den <= 1.0e-20 { 1.0e6 } else { ep * ep / den };
+    }
+    total
+}
+
 fn five_point_rodrigues(r: [f64; 3]) -> [[f64; 3]; 3] {
     let theta = (r[0] * r[0] + r[1] * r[1] + r[2] * r[2]).sqrt();
     let (k, s, c) = if theta < 1.0e-12 {
@@ -4444,6 +4980,20 @@ fn fit_essential_five_point(
                 .collect::<Vec<_>>()
         }
     };
+    let mut closed_best: Option<([f64; 9], f64)> = None;
+    for &start in &subset_starts {
+        let subset = &normalized[start..start + 5];
+        let samples = [subset[0], subset[1], subset[2], subset[3], subset[4]];
+        for e in five_point_closed_form_candidates(&samples) {
+            let score = five_point_closed_form_score(&e, &normalized);
+            if closed_best.is_none_or(|(_, best_score)| score < best_score) {
+                closed_best = Some((e, score));
+            }
+        }
+    }
+    if let Some((e, _)) = closed_best {
+        return Some(e);
+    }
     let rotations = [
         [0.0, 0.0, 0.0],
         [0.8, 0.0, 0.0],
@@ -5412,6 +5962,68 @@ mod tests {
         // planar capture: either no estimate or far from finite pinhole.
         let ortho = estimate_focal_from_homographies(&orthographic_grid()).unwrap();
         assert!(ortho.is_none() || ortho.unwrap().is_finite());
+    }
+
+    #[test]
+    fn closed_form_five_point_returns_essential_candidates() {
+        let evidence = box_scene();
+        let mut pairs = Vec::new();
+        for point in &evidence.points {
+            let mut a = None;
+            let mut b = None;
+            for obs in &point.observations {
+                if obs.view == 0 {
+                    a = Some(obs.uv);
+                }
+                if obs.view == 1 {
+                    b = Some(obs.uv);
+                }
+            }
+            if let (Some(a), Some(b)) = (a, b) {
+                pairs.push((a, b));
+            }
+        }
+        let k1 = camera_intrinsics(&evidence.views[0]);
+        let k2 = camera_intrinsics(&evidence.views[1]);
+        let norm = |k: [[f64; 3]; 3], uv: [f32; 2]| -> [f64; 2] {
+            [
+                (uv[0] as f64 - k[0][2]) / k[0][0],
+                (uv[1] as f64 - k[1][2]) / k[1][1],
+            ]
+        };
+        let normalized: Vec<([f64; 2], [f64; 2])> = pairs
+            .iter()
+            .map(|(a, b)| (norm(k1, *a), norm(k2, *b)))
+            .collect();
+        let five = [
+            normalized[0],
+            normalized[2],
+            normalized[3],
+            normalized[6],
+            normalized[10],
+        ];
+        let candidates = five_point_closed_form_candidates(&five);
+        assert!(!candidates.is_empty(), "closed-form solver returned no roots");
+        assert!(candidates.len() <= 10);
+        let mut best = f64::INFINITY;
+        let mut best_det = f64::INFINITY;
+        for e in &candidates {
+            let det = e[0] * (e[4] * e[8] - e[5] * e[7])
+                - e[1] * (e[3] * e[8] - e[5] * e[6])
+                + e[2] * (e[3] * e[7] - e[4] * e[6]);
+            let score = five_point_closed_form_score(e, &normalized);
+            if score < best {
+                best = score;
+                best_det = det;
+            }
+        }
+        let scale = k1[0][0] * k2[0][0];
+        assert!(
+            (best * scale).sqrt() < 0.5,
+            "closed-form best sampson root {:.4} px",
+            (best * scale).sqrt()
+        );
+        assert!(best_det.abs() < 1.0e-6, "best essential determinant {best_det}");
     }
 
     #[test]

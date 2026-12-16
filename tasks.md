@@ -705,9 +705,30 @@ measured gate, not prose.
   `dzog-seed` 48, `dzog-play` 111, `rheo-dzog-render` 231, `rheo-bundle` 10,
   lawful 33/33, holon 9/9, single-world 9/9, moment agreement PASS, capture
   corpus PASS, D1 gate PASS.
+  **P1 closed-form algebraic five-point essential solver slice (2026-12-16):**
+  added the Nister/Stewenius closed-form solver in `capture.rs`:
+  `five_point_nullspace` (5x9 epipolar Gram 9x9 Jacobi eigenbasis, smallest 4
+  eigenvectors), `five_point_constraints` (det(E)=0 and
+  `2 E E^T E - tr(EE^T) E = 0` expanded into 10 cubic constraints over the
+  20-monomial basis), 10x10 Gauss-Jordan elimination to the degree-3 quotient
+  action matrix, Faddeev-LeVerrier characteristic polynomial, Durand-Kerner
+  degree-10 complex roots (real roots Newton-polished), smallest-eigenvector
+  recovery via symmetric Jacobi, and E-basis reconstruction up to scale.
+  `fit_essential_five_point` now returns the best scored closed-form essential
+  candidate, retaining the numerical minimal solver only as fallback when the
+  algebraic system fails. New test
+  `closed_form_five_point_returns_essential_candidates` calls the algebraic
+  candidate generator directly on the 5-point box subset: returns <=10
+  candidates, best determinant <1e-6, and best Sampson error <0.5 px across
+  all 12 normalized box pairs; existing five-point and projection-hypothesis
+  tests still pass. Fresh `out/1290_wolf3d_p1_closed_form_5pt.mp4` and
+  `out/1291_q2_p1_closed_form_5pt.mp4` byte-identical to 1288/1289; Rheo clips
+  clean (Q2 coherent architecture/lamps, static flat lighting and low-res
+  textures noted). Tests: `rheo-dzog` **438**, `dzog-seed` 48, `dzog-play` 111,
+  `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33, holon 9/9,
+  single-world 9/9, moment agreement PASS, capture corpus PASS, D1 gate PASS.
   Remaining P1: real Q2 held-out track quality (64% outlier tracks), Wolf
-  near-static refusal, closed-form 5-pt, and rolling-shutter
-  calibration/readout estimation.
+  near-static refusal, and rolling-shutter calibration/readout estimation.
   **Q2/Wolf3D default-path validation + seed lighting priority (2026-12-16):**
   production now applies seed-derived `LightingClosure` even when a bundle
   `.fit.json` exists; stale fit lighting values are opt-in only via
@@ -2719,6 +2740,14 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   96 frames); byte-identical to 1286/1287.
 - Rheo clip: Wolf clean (no defects); Q2 coherent architecture/lamps visible,
   flat lighting and low-resolution textures noted; no geometry/glitch defects.
+
+### Fresh Rheo after P1 closed-form five-point solver (2026-12-16)
+
+- Recorded `out/1290_wolf3d_p1_closed_form_5pt.mp4` and
+  `out/1291_q2_p1_closed_form_5pt.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames); byte-identical to 1288/1289.
+- Rheo clip: Wolf clean (no defects); Q2 coherent architecture/lamps visible,
+  flat lighting and low-res textures noted, no geometry/glitch defects.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

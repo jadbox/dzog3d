@@ -2482,6 +2482,13 @@ across scales rather than smallest scale priority; real contact-sign agreement
 rises to ~0.92 (threshold 0.95), envelope coverage remains ~0.86-0.88, and 2D
 holdout still has no agreeing observed views.
 
+**Closed-form five-point essential solver (2026-12-16).** The calibrated
+five-point family now solves the essential constraints algebraically: build
+the 4D epipolar nullspace, expand det(E)=0 and the cubic singular-value
+constraint into a 10x20 monomial matrix, eliminate to the 10x10 action matrix,
+find its degree-10 spectrum, and reconstruct real essential matrices up to
+scale. The numerical minimal solver remains a fallback only.
+
 **Joint focal and radial intrinsics in the Schur graph (2026-12-16).** Up to
 two shared intrinsic variables (log focal scale and radial distortion k1) can
 be jointly refined with poses and landmarks through cross blocks, landmark

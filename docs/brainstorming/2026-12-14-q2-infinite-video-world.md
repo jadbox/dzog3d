@@ -1467,6 +1467,14 @@ explicit.
   13/13. Real Q2 joint-radial supported: k1 .00068, RMS .9966 px, outlier
   .307, rank 132/132.
 
+### P1 closed-form five-point essential solver (2026-12-16)
+
+- Implemented Nister/Stewenius algebraic solver: epipolar nullspace, 10 cubic
+  constraints, 10x10 action matrix, degree-10 characteristic polynomial and
+  Durand-Kerner roots, real eigenvector E reconstruction. Direct box test:
+  best determinant <1e-6, best Sampson error <0.5 px across 12 pairs; numerical
+  minimal solver kept only as fallback.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`
