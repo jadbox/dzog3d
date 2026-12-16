@@ -1280,6 +1280,13 @@ explicit.
   Observed quads no longer replicated along module axis; forced Wolf preview
   chaotic, confirming rejection. Fresh 1236/1237 clips clean by Rheo.
 
+### C2b2 real multi-video calibration (2026-12-16)
+
+- Bitset T-Linkage preference sets make real-resolution observe fast
+  (Wolf 16 frames 0.57s). Added observe-calibrate multi-bundle CLI; real
+  Wolf+Q2 calibration: 52 frames, 26/26 split, P/R 1.0/1.0, zero leaks,
+  thresholds conf 0.05/alpha 0.0. Fresh 1238/1239 clips Rheo clean.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

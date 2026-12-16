@@ -16,11 +16,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
         [verb, seed, out] if verb == "shuffle" => shuffle(seed, out),
         [verb, bundle, rest @ ..] if verb == "assess" => assess(bundle, rest),
         [verb, bundle, rest @ ..] if verb == "observe" => observe(bundle, rest),
+        [verb, rest @ ..] if verb == "observe-calibrate" => observe_calibrate(rest),
         [verb, rest @ ..] if verb == "moments" => moments(rest),
         [verb, rest @ ..] if verb == "capture-controls" => capture_controls(rest),
         [verb, seed, rest @ ..] if verb == "agreement" => agreement(seed, rest),
         _ => Err(
-            "usage: dzog-gen seed <enfold <bundle> <out.seed> [options] | calibrate <bundle> [--scales] | inspect <seed> [--json] | audit <bundle> <seed> [options] | shuffle <seed> <out.seed> | assess <bundle> [--json] [--max-points N] [--no-calibrate] | observe <bundle> [--json] [--fps F] [--max-points N] [--no-calibrate] | moments [--json] [--seed <path>] | agreement <seed> [--json] | capture-controls [--json]>"
+            "usage: dzog-gen seed <enfold <bundle> <out.seed> [options] | calibrate <bundle> [--scales] | inspect <seed> [--json] | audit <bundle> <seed> [options] | shuffle <seed> <out.seed> | assess <bundle> [--json] [--max-points N] [--no-calibrate] | observe <bundle> [--json] [--fps F] [--max-points N] [--no-calibrate] | observe-calibrate <bundle>... [--split F] [--json] [--fps F] [--max-points N] [--no-calibrate] | moments [--json] [--seed <path>] | agreement <seed> [--json] | capture-controls [--json]>"
                 .into(),
         ),
     }
@@ -531,6 +532,97 @@ fn assess(bundle: &str, rest: &[String]) -> Result<(), String> {
         if let Some(refusal) = &model.refusal {
             println!("refusal: {refusal}");
         }
+    }
+    Ok(())
+}
+
+fn observe_calibrate(args: &[String]) -> Result<(), String> {
+    let mut options = crate::observer::ObserverOptions::default();
+    let mut split = 0.5f32;
+    let mut json = false;
+    let mut bundles: Vec<String> = Vec::new();
+    let mut index = 0usize;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--json" => {
+                json = true;
+                index += 1;
+            }
+            "--no-calibrate" => {
+                options.capture.calibrate = false;
+                index += 1;
+            }
+            "--split" => {
+                let value = args.get(index + 1).ok_or("--split needs a value")?;
+                split = parse(value, "--split")?;
+                index += 2;
+            }
+            "--fps" => {
+                let value = args.get(index + 1).ok_or("--fps needs a value")?;
+                options.fps = parse(value, "--fps")?;
+                index += 2;
+            }
+            "--max-points" => {
+                let value = args.get(index + 1).ok_or("--max-points needs a value")?;
+                options.capture.max_points = parse(value, "--max-points")?;
+                index += 2;
+            }
+            other if other.starts_with("--") => {
+                return Err(format!("unknown observe-calibrate option {other}"));
+            }
+            bundle => {
+                bundles.push(bundle.to_string());
+                index += 1;
+            }
+        }
+    }
+    if bundles.len() < 2 {
+        return Err("observe-calibrate needs at least two bundle series".into());
+    }
+    let mut records = Vec::with_capacity(bundles.len());
+    for bundle in &bundles {
+        let bytes = std::fs::read(bundle).map_err(|error| error.to_string())?;
+        records.push(crate::observer::observe_bundle(&bytes, &options)?);
+    }
+    let report =
+        rheo_dzog::observer::evaluate_observer_holdout_multi(&records, split)?;
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "bundles": bundles,
+                "series": records.len(),
+                "frames": records.iter().map(|record| record.frames.len()).sum::<usize>(),
+                "report": report,
+            }))
+            .map_err(|error| error.to_string())?
+        );
+    } else {
+        println!(
+            "multi-clip calibration: {} series, {} frames total, train {} / heldout {} frames",
+            bundles.len(),
+            records.iter().map(|record| record.frames.len()).sum::<usize>(),
+            report.train_frames,
+            report.heldout_frames
+        );
+        println!(
+            "thresholds: confidence {:.2}, alpha {:.2}",
+            report.confidence_threshold, report.alpha_threshold
+        );
+        println!(
+            "precision/recall: train {:.3}/{:.3}, heldout {:.3}/{:.3}",
+            report.train_precision,
+            report.train_recall,
+            report.heldout_precision,
+            report.heldout_recall
+        );
+        println!(
+            "leaks: world {} page {} provenance {} occlusion {}",
+            report.heldout_world_leaks,
+            report.heldout_page_leaks,
+            report.heldout_provenance_mismatches,
+            report.heldout_occlusion_mismatches
+        );
     }
     Ok(())
 }

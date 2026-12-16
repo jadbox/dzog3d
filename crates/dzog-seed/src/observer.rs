@@ -1775,27 +1775,35 @@ fn fit_world_flow_hypotheses(flow: &FlowField, mask_grid: &[bool]) -> Vec<Affine
         }
     }
     let candidates = distinct;
-    // Preference sets over valid cells (T-Linkage / J-Linkage incidence).
-    let preferences: Vec<Vec<u16>> = candidates
+    // Preference sets over valid cells (T-Linkage / J-Linkage incidence),
+    // stored as bitsets so pairwise Jaccard distances are word-parallel on
+    // real capture resolutions instead of quadratic in valid-cell count.
+    let words = valid_cells.len().div_ceil(64);
+    let preferences: Vec<Vec<u64>> = candidates
         .iter()
         .map(|(_, model)| {
-            valid_cells
-                .iter()
-                .enumerate()
-                .filter_map(|(index, cell)| is_inlier(model, *cell).then_some(index as u16))
-                .collect()
+            let mut bits = vec![0u64; words];
+            for (index, cell) in valid_cells.iter().enumerate() {
+                if is_inlier(model, *cell) {
+                    bits[index / 64] |= 1u64 << (index % 64);
+                }
+            }
+            bits
         })
+        .collect();
+    let preference_counts: Vec<usize> = preferences
+        .iter()
+        .map(|bits| bits.iter().map(|word| word.count_ones() as usize).sum())
         .collect();
     let distance = |a: usize, b: usize| -> f32 {
         let pa = &preferences[a];
         let pb = &preferences[b];
-        let mut intersection = 0usize;
-        for value in pa {
-            if pb.contains(value) {
-                intersection += 1;
-            }
-        }
-        let union = pa.len() + pb.len() - intersection;
+        let intersection: usize = pa
+            .iter()
+            .zip(pb)
+            .map(|(x, y)| (*x & *y).count_ones() as usize)
+            .sum();
+        let union = preference_counts[a] + preference_counts[b] - intersection;
         if union == 0 {
             1.0
         } else {
@@ -2532,6 +2540,43 @@ mod tests {
             radius: 2.0,
         };
         assert_eq!(fit_world_flow_hypotheses(&single, &mask).len(), 1);
+    }
+
+    #[test]
+    fn flow_hypothesis_bitsets_handle_multiword_capture_grids() {
+        let width = 20usize;
+        let height = 16usize;
+        let cells = width * height;
+        assert!(cells > 64 * 4, "exercise multiple 64-bit preference words");
+        let mut dx = vec![0.0f32; cells];
+        let mut dy = vec![0.0f32; cells];
+        for y in 0..height {
+            for x in 0..width {
+                dx[y * width + x] = if x < width / 2 { 1.0 } else { 6.0 };
+            }
+        }
+        let flow = FlowField {
+            width,
+            height,
+            dx,
+            dy,
+            residual: vec![0.0; cells],
+            valid: vec![true; cells],
+            radius: 2.0,
+        };
+        let models = fit_world_flow_hypotheses(&flow, &vec![false; cells]);
+        assert!(models.len() >= 2, "two planes must survive over >4 words");
+        assert!(models.len() <= FLOW_MODEL_MAX);
+        for (x, expected) in [(3usize, 1.0f32), (17usize, 6.0f32)] {
+            let cell = 8 * width + x;
+            let nx = (cell % width) as f32 / width as f32;
+            let ny = (cell / width) as f32 / height as f32;
+            let best = models
+                .iter()
+                .map(|m| (m.a[0] + m.a[1] * nx + m.a[2] * ny - expected).abs())
+                .fold(f32::INFINITY, f32::min);
+            assert!(best < 0.2, "multiword model residual {best}");
+        }
     }
 
     #[test]

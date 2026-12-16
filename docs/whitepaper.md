@@ -2447,6 +2447,13 @@ intrinsics map the epipolar fit into a calibrated essential relation scored
 by normalized Sampson error, adding a five-parameter-per-pair family to the
 ranked hypothesis bank and bootstrap.
 
+**Real-resolution multi-clip calibration (2026-12-16).** World-flow
+hypothesis preference sets use 64-bit bitsets for T-Linkage Jaccard
+distances, allowing observer extraction and shared attachment-page threshold
+calibration across real capture bundles rather than only synthetic grids;
+`dzog-gen seed observe-calibrate` aggregates held-out P/R and leak checks
+over multiple series with contiguous train/held-out splits.
+
 **Observed planar-support closure gate (2026-12-16).** Observed contact
 authority extracts deterministic RANSAC plane supports over atom positions
 only, tiles each support's occupied in-plane cells into material-preserving

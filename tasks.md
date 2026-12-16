@@ -730,8 +730,28 @@ whole scene's biome/order, not a single-frame palette heuristic.
   (minor panel popping claimed; prior identical calls clean). Tests:
   `rheo-dzog` 419, `dzog-seed` **46**, `dzog-play` 111, `rheo-dzog-render`
   231, `rheo-bundle` 10, lawful 33/33, holon 9/9, single-world 9/9, moment
-  agreement PASS, capture corpus PASS, D1 gate PASS. Remaining C2b2:
-  calibration against real multi-video series.
+  **C2b2 real multi-video calibration slice (2026-12-16):** optimized
+  `fit_world_flow_hypotheses` T-Linkage preference sets from quadratic
+  `Vec<u16>` containment to 64-bit bitsets with popcount Jaccard distance,
+  making real-resolution observer extraction practical (Wolf 320x180 16
+  frames: >120 s hang -> 0.57 s). Added `dzog-gen seed observe-calibrate
+  <bundle>... [--split F] [--json] [--fps F] [--max-points N]
+  [--no-calibrate]`, building observer records across real bundles and calling
+  `evaluate_observer_holdout_multi`. Real measured calibration on
+  `wolf_level.lvl` (16 frames) + `q2_style.lvl` (36 frames): 52 frames total,
+  split 0.5 -> train 26 / held-out 26, shared thresholds confidence 0.05 /
+  alpha 0.00, train/held-out P/R 1.000/1.000, leaks world/page/provenance/
+  occlusion 0/0/0/0; JSON report saved to
+  `/mnt/storage/opencode/c2b2_calibration/wolf_q2_real.json`. Added
+  multi-word bitset regression test
+  `flow_hypothesis_bitsets_handle_multiword_capture_grids` (320 cells).
+  Fresh `out/1238_wolf3d_c2b2_real_calibration.mp4` and
+  `out/1239_q2_c2b2_real_calibration.mp4` byte-identical to 1236/1237;
+  Rheo clips clean. Tests: `rheo-dzog` 421, `dzog-seed` **47**, `dzog-play`
+  111, `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33, holon 9/9,
+  single-world 9/9, moment agreement PASS, capture corpus PASS, D1 gate PASS.
+  Remaining C2b2: none on the listed slice; wider corpus coverage tracked by
+  A3.
   **Visible crown/lamp projection + brick edge AA slice (2026-12-15):**
   `observed_feature_projection_plan_in_frame` now gives emissive lamps a
   seed-tinted warm-white core and a distinct fixture depth/room-slot offset
@@ -1965,6 +1985,16 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 - Rheo clip: Wolf clean (no glitches/flicker/corruption/popping/tearing/
   holes/occlusion/camera artifacts); Q2 clean, steady forward motion, side
   and ceiling lamps visible, consistent lighting/exposure.
+
+### Fresh Rheo after C2b2 real multi-video calibration (2026-12-16)
+
+- Recorded `out/1238_wolf3d_c2b2_real_calibration.mp4` and
+  `out/1239_q2_c2b2_real_calibration.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames); byte-identical to 1236/1237.
+- Rheo clip: Wolf clean (no glitches/flicker/corruption/popping/tearing/
+  holes/occlusion/camera artifacts); Q2 consistent lighting, coherent
+  architecture, side/ceiling lamps visible, no significant artifacts/glitches
+  (low-resolution textures noted as stylized).
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 
