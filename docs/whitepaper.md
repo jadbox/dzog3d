@@ -2447,6 +2447,14 @@ intrinsics map the epipolar fit into a calibrated essential relation scored
 by normalized Sampson error, adding a five-parameter-per-pair family to the
 ranked hypothesis bank and bootstrap.
 
+**Observed planar-support closure gate (2026-12-16).** Observed contact
+authority extracts deterministic RANSAC plane supports over atom positions
+only, tiles each support's occupied in-plane cells into material-preserving
+merged quads, never replicates observed patches along the module axis, and
+accepts the observed carrier only when the uncovered residual-atom fraction is
+below 5% alongside bounded envelope area and full projection parity; otherwise
+the closure remains the labelled InferredClosure envelope.
+
 **Planar-homography focal calibration (2026-12-16).** When the observed point
 cloud is rank-2/planar, shared pinhole focal length is estimated from centered
 image-coordinate homography constraints pooled across views; rank-3 captures

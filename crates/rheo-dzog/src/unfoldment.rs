@@ -3833,6 +3833,23 @@ fn plan_corridor(
 /// of the seed support cell. Bounds clusters into local connected patches so
 /// scattered atoms cannot form oversized projective planes that fill openings.
 pub const OBSERVED_PATCH_MAX_SPAN_CELLS: f32 = 8.0;
+/// Named priors for planar-support observed surface extraction: occupancy
+/// cell size relative to the seed support cell, minimum inliers per support,
+/// cap on supports, and deterministic RANSAC trials/seed.
+pub const OBSERVED_SURFACE_CELL_SCALE: f32 = 0.75;
+pub const OBSERVED_SURFACE_MIN_INLIERS: usize = 8;
+pub const OBSERVED_SURFACE_MAX_PLANES: usize = 32;
+pub const OBSERVED_SURFACE_RANSAC_TRIALS: usize = 320;
+pub const OBSERVED_SURFACE_RANSAC_SEED: u64 = 0x5eed_c0de_9a3c_4d11;
+/// Named prior: half-side of one residual-atom cell quad relative to the seed
+/// support cell (each uncovered atom gets one small observed cell, never a
+/// padded cluster bounding box).
+pub const OBSERVED_RESIDUAL_QUAD_HALF_SCALE: f32 = 0.25;
+/// Named prior: maximum fraction of observed atoms allowed to remain off
+/// planar supports before the observed planar carrier is rejected in favour
+/// of the labelled inferred closure (coherent closed observed surfaces must
+/// explain the delivered observation cloud, not sprinkle small residuals).
+pub const OBSERVED_SURFACE_MAX_RESIDUAL_FRACTION: f32 = 0.05;
 /// Named priors for inferred side-wall luminaires in the underdetermined
 /// no-room/no-feature closure (geometry/emission labelled InferredClosure).
 pub const INFERRED_LUMINAIRE_WIDTH_FRAC: f32 = 0.07;
@@ -3845,6 +3862,13 @@ pub const INFERRED_CEILING_PITCH_FRAC: f32 = 0.10;
 pub fn observed_contact_projection_plan(
     seed: &ImplicateSeed,
 ) -> Result<Vec<ArchQuad>, String> {
+    observed_contact_projection_plan_filtered(seed, None)
+}
+
+fn observed_contact_projection_plan_filtered(
+    seed: &ImplicateSeed,
+    only_atoms: Option<&std::collections::HashSet<usize>>,
+) -> Result<Vec<ArchQuad>, String> {
     use std::collections::HashMap;
     let scale = seed.support_cell.max(1.0e-4);
     let noise = seed.stats().plane_rms_median.max(0.0);
@@ -3855,11 +3879,14 @@ pub fn observed_contact_projection_plan(
         normal: [f32; 3],
     }
     let mut planes = Vec::new();
-    for atom in &seed.atoms {
+    for (atom_index, atom) in seed.atoms.iter().enumerate() {
         if atom.provenance != Origin::Observed
             || atom.observations == 0
             || atom.plane.is_free_space()
         {
+            continue;
+        }
+        if only_atoms.is_some_and(|filter| !filter.contains(&atom_index)) {
             continue;
         }
         let n = atom.plane.normal;
@@ -4168,7 +4195,335 @@ pub fn observed_contact_projection_plan(
     Ok(quads)
 }
 
-/// Parity metrics for the seed feature/lamp projection (observed feature
+/// Extract coherent planar support surfaces from observed atom positions:
+/// deterministic RANSAC plane supports over positions only (raw atom normals
+/// are noise-dominated), then tile each support's occupied in-plane cells with
+/// material-preserving merged rectangles. Atoms not on any support fall back
+/// to local contact patches so every observed atom stays certified. All quads
+/// remain `Observed` + `SeedContact`; no grammar or inferred geometry enters.
+pub struct ObservedSurfacePlan {
+    pub quads: Vec<ArchQuad>,
+    pub supports: usize,
+    pub observed_atoms: usize,
+    pub residual_atoms: usize,
+}
+
+impl ObservedSurfacePlan {
+    /// Fraction of observed atoms not explained by any planar support.
+    pub fn residual_fraction(&self) -> f32 {
+        if self.observed_atoms == 0 {
+            1.0
+        } else {
+            self.residual_atoms as f32 / self.observed_atoms as f32
+        }
+    }
+}
+
+pub fn observed_planar_surface_projection_plan(
+    seed: &ImplicateSeed,
+) -> Result<ObservedSurfacePlan, String> {
+    use std::collections::{BTreeMap, BTreeSet, HashSet};
+    let scale = seed.support_cell.max(1.0e-4);
+    let noise = seed.stats().plane_rms_median.max(0.0);
+    let plane_tol = (scale * 0.05).max(noise * 1.5);
+    let cell = (scale * OBSERVED_SURFACE_CELL_SCALE).max(1.0e-3);
+    let mut atom_indices = Vec::new();
+    let mut samples = Vec::new();
+    for (index, atom) in seed.atoms.iter().enumerate() {
+        if atom.provenance != Origin::Observed
+            || atom.observations == 0
+            || atom.plane.is_free_space()
+        {
+            continue;
+        }
+        if atom.position.iter().any(|v| !v.is_finite()) {
+            continue;
+        }
+        atom_indices.push(index);
+        samples.push(crate::plane_fit::PlaneSample {
+            xyz: atom.position,
+            normal: None,
+            sigma: 0.0,
+        });
+    }
+    if samples.len() < OBSERVED_SURFACE_MIN_INLIERS {
+        return Ok(ObservedSurfacePlan {
+            quads: observed_contact_projection_plan_filtered(seed, None)?,
+            supports: 0,
+            observed_atoms: samples.len(),
+            residual_atoms: 0,
+        });
+    }
+    let options = crate::plane_fit::PlaneFitOptions {
+        inlier_tol_m: plane_tol,
+        sigma_scale: 2.5,
+        min_inliers: OBSERVED_SURFACE_MIN_INLIERS,
+        max_planes: OBSERVED_SURFACE_MAX_PLANES,
+        trials: OBSERVED_SURFACE_RANSAC_TRIALS,
+        seed: OBSERVED_SURFACE_RANSAC_SEED,
+    };
+    let supports = crate::plane_fit::fit_planes(&samples, &options)?;
+    let mut covered = HashSet::new();
+    let mut out: Vec<ArchQuad> = Vec::new();
+    for support in &supports {
+        let mut normal = support.normal;
+        let mut offset = support.offset;
+        let nlen = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+        if nlen <= 1.0e-6 || !nlen.is_finite() {
+            continue;
+        }
+        normal = [normal[0] / nlen, normal[1] / nlen, normal[2] / nlen];
+        for axis in 0..3 {
+            if normal[axis].abs() > 1.0e-4 {
+                if normal[axis] < 0.0 {
+                    normal = [-normal[0], -normal[1], -normal[2]];
+                    offset = -offset;
+                }
+                break;
+            }
+        }
+        let helper = if normal[1].abs() < 0.8 {
+            [0.0, 1.0, 0.0]
+        } else {
+            [1.0, 0.0, 0.0]
+        };
+        let mut u = [
+            normal[1] * helper[2] - normal[2] * helper[1],
+            normal[2] * helper[0] - normal[0] * helper[2],
+            normal[0] * helper[1] - normal[1] * helper[0],
+        ];
+        let ulen = (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]).sqrt();
+        if ulen <= 1.0e-6 {
+            continue;
+        }
+        u = [u[0] / ulen, u[1] / ulen, u[2] / ulen];
+        let v = [
+            normal[1] * u[2] - normal[2] * u[1],
+            normal[2] * u[0] - normal[0] * u[2],
+            normal[0] * u[1] - normal[1] * u[0],
+        ];
+        let p0 = [-normal[0] * offset, -normal[1] * offset, -normal[2] * offset];
+        let mut rows: BTreeMap<u16, BTreeMap<i32, BTreeSet<i32>>> = BTreeMap::new();
+        for &sample_index in &support.inliers {
+            let atom_index = atom_indices[sample_index];
+            if !covered.insert(atom_index) {
+                continue;
+            }
+            let atom = &seed.atoms[atom_index];
+            let rel = [
+                atom.position[0] - p0[0],
+                atom.position[1] - p0[1],
+                atom.position[2] - p0[2],
+            ];
+            let cu = rel[0] * u[0] + rel[1] * u[1] + rel[2] * u[2];
+            let cv = rel[0] * v[0] + rel[1] * v[1] + rel[2] * v[2];
+            let ci = (cu / cell).floor() as i32;
+            let cj = (cv / cell).floor() as i32;
+            rows.entry(atom.material)
+                .or_default()
+                .entry(cj)
+                .or_default()
+                .insert(ci);
+        }
+        let mut rects: Vec<(u16, i32, i32, i32, i32)> = Vec::new();
+        for (material, rowmap) in rows {
+            let mut active: BTreeMap<(i32, i32), i32> = BTreeMap::new();
+            let mut prev_j: Option<i32> = None;
+            for (j, cols) in rowmap {
+                if prev_j.is_some_and(|p| j != p + 1) {
+                    for ((i0, i1), j0) in std::mem::take(&mut active) {
+                        rects.push((material, i0, i1, j0, prev_j.unwrap_or(j0)));
+                    }
+                }
+                let mut runs: Vec<(i32, i32)> = Vec::new();
+                let mut iter = cols.into_iter();
+                if let Some(first) = iter.next() {
+                    let (mut lo, mut hi) = (first, first);
+                    for c in iter {
+                        if c == hi + 1 {
+                            hi = c;
+                        } else {
+                            runs.push((lo, hi));
+                            lo = c;
+                            hi = c;
+                        }
+                    }
+                    runs.push((lo, hi));
+                }
+                let mut next_active: BTreeMap<(i32, i32), i32> = BTreeMap::new();
+                for (run, j0) in active {
+                    if runs.contains(&run) {
+                        next_active.insert(run, j0);
+                    } else {
+                        rects.push((material, run.0, run.1, j0, prev_j.unwrap_or(j0)));
+                    }
+                }
+                for run in runs {
+                    next_active.entry(run).or_insert(j);
+                }
+                active = next_active;
+                prev_j = Some(j);
+            }
+            for ((i0, i1), j0) in active {
+                rects.push((material, i0, i1, j0, prev_j.unwrap_or(j0)));
+            }
+        }
+        for (material, i0, i1, j0, j1) in rects {
+            let Some(material_record) = seed.materials.get(material as usize) else {
+                continue;
+            };
+            let corner = |ci: f32, cj: f32| -> [f32; 3] {
+                let cu = ci * cell;
+                let cv = cj * cell;
+                [
+                    p0[0] + u[0] * cu + v[0] * cv,
+                    p0[1] + u[1] * cu + v[1] * cv,
+                    p0[2] + u[2] * cu + v[2] * cv,
+                ]
+            };
+            let corners = oriented_quad(
+                [
+                    corner(i0 as f32, j0 as f32),
+                    corner((i1 + 1) as f32, j0 as f32),
+                    corner((i1 + 1) as f32, (j1 + 1) as f32),
+                    corner(i0 as f32, (j1 + 1) as f32),
+                ],
+                normal,
+            );
+            let role = if normal[1] > 0.65 {
+                1
+            } else if normal[1] < -0.65 {
+                3
+            } else {
+                10
+            };
+            out.push(ArchQuad {
+                corners,
+                normal,
+                color: material_record.albedo,
+                emission: 0.0,
+                role,
+                material,
+                roughness: material_record.roughness,
+                metallic: 0.0,
+                form_scale: 0.0,
+                form: surface_form_descriptor(role, material_record.form),
+                provenance: ProvenanceRecord::new(
+                    Origin::Observed,
+                    ProducerRelation::SeedContact,
+                    1,
+                ),
+            });
+        }
+    }
+    let residual: HashSet<usize> = atom_indices
+        .iter()
+        .copied()
+        .filter(|index| !covered.contains(index))
+        .collect();
+    let half = (scale * OBSERVED_RESIDUAL_QUAD_HALF_SCALE).max(1.0e-3);
+    let mut residual_quads = 0usize;
+    for &atom_index in &residual {
+        let atom = &seed.atoms[atom_index];
+        let Some(material_record) = seed.materials.get(atom.material as usize) else {
+            continue;
+        };
+        let n = atom.plane.normal;
+        let nlen = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        if nlen <= 1.0e-6 || !nlen.is_finite() {
+            continue;
+        }
+        let mut normal = [n[0] / nlen, n[1] / nlen, n[2] / nlen];
+        for axis in 0..3 {
+            if normal[axis].abs() > 1.0e-4 {
+                if normal[axis] < 0.0 {
+                    normal = [-normal[0], -normal[1], -normal[2]];
+                }
+                break;
+            }
+        }
+        let helper = if normal[1].abs() < 0.8 {
+            [0.0, 1.0, 0.0]
+        } else {
+            [1.0, 0.0, 0.0]
+        };
+        let mut u = [
+            normal[1] * helper[2] - normal[2] * helper[1],
+            normal[2] * helper[0] - normal[0] * helper[2],
+            normal[0] * helper[1] - normal[1] * helper[0],
+        ];
+        let ulen = (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]).sqrt();
+        if ulen <= 1.0e-6 {
+            continue;
+        }
+        u = [u[0] / ulen, u[1] / ulen, u[2] / ulen];
+        let v = [
+            normal[1] * u[2] - normal[2] * u[1],
+            normal[2] * u[0] - normal[0] * u[2],
+            normal[0] * u[1] - normal[1] * u[0],
+        ];
+        let corner = |cu: f32, cv: f32| -> [f32; 3] {
+            [
+                atom.position[0] + u[0] * cu + v[0] * cv,
+                atom.position[1] + u[1] * cu + v[1] * cv,
+                atom.position[2] + u[2] * cu + v[2] * cv,
+            ]
+        };
+        let corners = oriented_quad(
+            [
+                corner(-half, -half),
+                corner(half, -half),
+                corner(half, half),
+                corner(-half, half),
+            ],
+            normal,
+        );
+        let role = if normal[1] > 0.65 {
+            1
+        } else if normal[1] < -0.65 {
+            3
+        } else {
+            10
+        };
+        out.push(ArchQuad {
+            corners,
+            normal,
+            color: material_record.albedo,
+            emission: 0.0,
+            role,
+            material: atom.material,
+            roughness: material_record.roughness,
+            metallic: 0.0,
+            form_scale: 0.0,
+            form: surface_form_descriptor(role, material_record.form),
+            provenance: ProvenanceRecord::new(
+                Origin::Observed,
+                ProducerRelation::SeedContact,
+                1,
+            ),
+        });
+        residual_quads += 1;
+    }
+    let observed_atoms = atom_indices.len();
+    if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
+        eprintln!(
+            "planar support surface: {} supports, {} support quads + {} residual cell quads ({} residual atoms / {} observed)",
+            supports.len(),
+            out.len() - residual_quads,
+            residual_quads,
+            residual.len(),
+            observed_atoms
+        );
+    }
+    Ok(ObservedSurfacePlan {
+        quads: out,
+        supports: supports.len(),
+        observed_atoms,
+        residual_atoms: residual.len(),
+    })
+}
+
+/// Parity metrics for the seed feature/lamp projection (observed feature/// Parity metrics for the seed feature/lamp projection (observed feature
 /// closure: every seed feature/lamp record becomes one matching quad).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ObservedFeatureParity {
@@ -5270,21 +5625,33 @@ fn architecture_plan(
         // Sparse, noisy observed atom clouds that do not determine closed
         // surfaces fall back to a labelled inferred surface closure (Workstream
         // 0.3), never a TemplateGrammar claim.
-        let (contact_quads, _contact_ok) =
-            match observed_contact_projection_plan(seed).and_then(|contact| {
+        let (contact_quads, contact_residual_ok, contact_supports) =
+            match observed_planar_surface_projection_plan(seed).and_then(|plan| {
                 observed_projection_gate_with_subspace(
                     seed,
-                    &contact,
+                    &plan.quads,
                     options.capture_subspace.as_ref(),
                 )?;
-                Ok(contact)
+                let residual_ok = plan.residual_fraction()
+                    <= OBSERVED_SURFACE_MAX_RESIDUAL_FRACTION;
+                if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
+                    eprintln!(
+                        "observed planar surface: supports {} residual {:.3} ({} / {}) residual_ok {}",
+                        plan.supports,
+                        plan.residual_fraction(),
+                        plan.residual_atoms,
+                        plan.observed_atoms,
+                        residual_ok
+                    );
+                }
+                Ok((plan.quads, residual_ok, plan.supports))
             }) {
-                Ok(contact) => (contact, true),
+                Ok((contact, residual_ok, supports)) => (contact, residual_ok, supports),
                 Err(error) => {
                     if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
                         eprintln!("observed projection rejected: {error}");
                     }
-                    (Vec::new(), false)
+                    (Vec::new(), false, 0)
                 }
             };
         let (feature_quads, feature_ok) =
@@ -5300,10 +5667,11 @@ fn architecture_plan(
                     (Vec::new(), false)
                 }
             };
-        // A connected contact carrier must cohere into multi-atom patches
-        // (>=4 atoms/patch) before replacing the closed inferred envelope;
-        // sparse atom clouds remain certified support records but still need
-        // the envelope closure for walls/floor/ceiling.
+        // A coherent observed contact carrier must have at most one patch per
+        // observed atom and bounded total/maximum quad area relative to the
+        // envelope; sparse atom clouds whose patches inflate past the envelope
+        // still fall back to the labelled inferred closure for walls/floor/
+        // ceiling.
         let (contact_coherent, contact_area, contact_max, contact_ref) =
             observed_contact_coherence(seed, &contact_quads);
         if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
@@ -5312,36 +5680,32 @@ fn architecture_plan(
                 contact_area, contact_max, contact_ref, contact_coherent
             );
         }
+        let patch_count_ok = if contact_supports > 0 {
+            contact_quads.len() <= seed.atoms.len().max(1)
+        } else {
+            contact_quads.len() * 4 <= seed.atoms.len().max(1)
+        };
         let contact_connected = feature_ok
+            && contact_residual_ok
             && !contact_quads.is_empty()
-            && contact_quads.len() * 4 <= seed.atoms.len().max(1)
+            && patch_count_ok
             && (contact_coherent
                 || std::env::var_os("RHEO_OBSERVED_FORCE_CONTACT").is_some());
         let quads = if contact_connected {
-            let tiled = if std::env::var_os("RHEO_CONTACT_NOTILE").is_some() {
-                let mut out = contact_quads.clone();
-                out.extend(feature_quads.iter().copied());
-                out
-            } else {
-                tile_observed_quads(
-                    &contact_quads,
-                    &feature_quads,
-                    seed,
-                    options,
-                    origin,
-                    high,
-                )
-            };
+            // Observed atoms already span the captured window; do not replicate
+            // them along the module axis (that would duplicate observed
+            // surfaces into overlapping shifted copies).
+            let mut observed = contact_quads;
+            observed.extend(feature_quads.iter().copied());
             if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
                 eprintln!(
-                    "observed projection: connected contact {} patches / {} atoms (tiled {}) + {} feature quads",
-                    contact_quads.len(),
-                    seed.atoms.len(),
-                    tiled.len(),
-                    feature_quads.len()
+                    "observed projection: connected contact {} patches + {} feature quads ({} total)",
+                    observed.len() - feature_quads.len(),
+                    feature_quads.len(),
+                    observed.len()
                 );
             }
-            tiled
+            observed
         } else {
             let mut surfaces = inferred_surface_closure(seed, options, &frame);
             let tiled_features = tile_observed_quads(
@@ -8323,6 +8687,78 @@ mod tests {
             !coherent && max_area > reference * 0.05,
             "oversized projective patch must reject closed observed claim"
         );
+    }
+
+    #[test]
+    fn observed_planar_surface_plan_tiles_noisy_walls_with_bounded_area() {
+        let bounds = SeedBounds::new([-1.0; 3], [2.0; 3]).unwrap();
+        let mut seed = ImplicateSeed::new(0.25, bounds, 1, [9u8; 32]).unwrap();
+        let mut mat = [0u16; 2];
+        for index in 0..2 {
+            mat[index] = seed
+                .push_material(SeedMaterial {
+                    albedo: if index == 0 { [0.5, 0.5, 0.5] } else { [0.6, 0.4, 0.3] },
+                    roughness: 0.7,
+                    form: 1,
+                    weight: 1.0,
+                })
+                .unwrap();
+        }
+        let mut push = |position: [f32; 3], normal: [f32; 3], material: u16| {
+            let nlen = (normal[0] * normal[0]
+                + normal[1] * normal[1]
+                + normal[2] * normal[2])
+                .sqrt();
+            let n = [normal[0] / nlen, normal[1] / nlen, normal[2] / nlen];
+            let offset = -(n[0] * position[0] + n[1] * position[1] + n[2] * position[2]);
+            seed.push_atom(SeedAtom {
+                position,
+                plane: SeedPlane::new(n, offset, 1.0, 0.0).unwrap(),
+                distinction: [0.8, 0.4, 0.2, 0.8],
+                heat: SeedHeat::new(0.7, 0.5, 0.2, 0.4).unwrap(),
+                scale: 0,
+                material,
+                provenance: Origin::Observed,
+                observations: 3,
+                residual: 0.01,
+            })
+            .unwrap();
+        };
+        // Floor y ~ 0 and side wall z ~ 0 with deterministic depth noise.
+        for ix in 0..12 {
+            for iz in 0..9 {
+                let noise = ((ix * 17 + iz * 31) % 7) as f32 * 0.0015;
+                push([ix as f32 * 0.1, noise, iz as f32 * 0.12], [0.02, 1.0, 0.01], mat[0]);
+            }
+        }
+        for ix in 0..12 {
+            for iy in 1..11 {
+                let noise = ((ix * 13 + iy * 29) % 5) as f32 * 0.0015;
+                push([ix as f32 * 0.1, iy as f32 * 0.09, noise], [0.01, 0.02, 1.0], mat[1]);
+            }
+        }
+        let total_atoms = seed.atoms.len();
+        let plan = observed_planar_surface_projection_plan(&seed).unwrap();
+        assert!(plan.supports >= 2, "expected two planar supports, got {}", plan.supports);
+        assert!(
+            plan.residual_fraction() <= OBSERVED_SURFACE_MAX_RESIDUAL_FRACTION,
+            "residual fraction {} ({} / {})",
+            plan.residual_fraction(),
+            plan.residual_atoms,
+            plan.observed_atoms
+        );
+        let parity = observed_projection_gate(&seed, &plan.quads).unwrap();
+        assert_eq!(parity.observed_atoms, total_atoms);
+        assert_eq!(parity.covered_atoms, total_atoms);
+        assert!(plan.quads.len() <= total_atoms);
+        let (coherent, total_area, max_area, reference) =
+            observed_contact_coherence(&seed, &plan.quads);
+        assert!(coherent, "planar closure must stay inside envelope area: {total_area} / {reference}");
+        assert!(max_area <= reference * 0.05);
+        assert!(plan.quads.iter().all(|quad| {
+            quad.provenance.origin == Origin::Observed
+                && quad.provenance.producer == ProducerRelation::SeedContact
+        }));
     }
 
     #[test]

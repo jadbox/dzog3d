@@ -1263,6 +1263,36 @@ second shading world.
   single-world 9/9, moment agreement PASS, capture corpus gate PASS. 0.1
   still open: closed coherent observed surfaces remain underdetermined by the
   sparse/scattered atom cloud.
+  **Observed planar-support surface extraction slice (2026-12-16):** added
+  `observed_planar_surface_projection_plan`: deterministic RANSAC plane
+  supports over observed positions only (raw normals ignored; reuses
+  `plane_fit::fit_planes`), per-support material-preserving occupied-cell
+  tiling with run/row rectangle merging, and one residual cell quad per
+  uncovered atom. Named priors `OBSERVED_SURFACE_CELL_SCALE=0.75`,
+  `OBSERVED_SURFACE_MIN_INLIERS=8`, `OBSERVED_SURFACE_MAX_PLANES=32`,
+  `OBSERVED_SURFACE_RANSAC_TRIALS=320`,
+  `OBSERVED_SURFACE_RANSAC_SEED=0x5eedc0de9a3c4d11`,
+  `OBSERVED_RESIDUAL_QUAD_HALF_SCALE=0.25`,
+  `OBSERVED_SURFACE_MAX_RESIDUAL_FRACTION=0.05`. Claims are deduplicated per
+  atom and observed surfaces are no longer replicated along the module axis
+  (old tiling duplicated observed patches into overlapping copies). Gate now
+  requires planar residual fraction <=5% before promoting observed surfaces.
+  Measured on real bundles: Wolf 30 supports / 2101 quads / residual 359/3176
+  = 0.113 -> rejected, fallback inferred closure unchanged; Q2 27 supports /
+  3210 quads / residual 1103/6186 = 0.178 -> rejected, fallback unchanged;
+  forced planar preview of Wolf was visually incoherent (chaotic overlapping
+  sheets), confirming rejection is right. Synthetic noisy two-wall control
+  (198 atoms) passes gate, coherence and residual<=5% with two supports
+  (`observed_planar_surface_plan_tiles_noisy_walls_with_bounded_area`).
+  Fresh `out/1236_wolf3d_observed_planar_gate.mp4` and
+  `out/1237_q2_observed_planar_gate.mp4` byte-identical to 1235/1234
+  respectively; Rheo clip calls clean for both. Tests: `rheo-dzog` **421**,
+  `dzog-seed` 46, `dzog-play` 111, `rheo-dzog-render` 231, `rheo-bundle` 10,
+  lawful 33/33, holon 9/9, single-world 9/9, moment agreement PASS, capture
+  corpus PASS, D1 gate PASS. 0.1 remains open: real captures need either
+  lower-noise observed surfaces/agreement or a mixed observed+labelled
+  inferred closure; observed planar quads are also still in seed-local
+  coordinates relative to the streamed window.
   **A4 projection-subspace slice (2026-12-15, partial):** `capture.rs` now
   exposes `ProjectionSubspace`/`ProjectionSubspaceKind` derived from the
   unified `CaptureModel` (`plane_normal`, `motion_axis`, ranks, confidence;
@@ -1925,6 +1955,16 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   SSAA4, 96 frames); byte-identical to 1233.
 - Rheo clip: clean (no glitches, flicker, corruption, popping, tearing,
   holes, occlusion errors, camera artifacts, or right-wall artifacts).
+
+### Fresh Rheo after Workstream 0.1 planar-support gate (2026-12-16)
+
+- Recorded `out/1236_wolf3d_observed_planar_gate.mp4` and
+  `out/1237_q2_observed_planar_gate.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames); byte-identical to 1235/1234; both fall back to inferred closure
+  because planar residual fractions (0.113/0.178) exceed the 5% gate.
+- Rheo clip: Wolf clean (no glitches/flicker/corruption/popping/tearing/
+  holes/occlusion/camera artifacts); Q2 clean, steady forward motion, side
+  and ceiling lamps visible, consistent lighting/exposure.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

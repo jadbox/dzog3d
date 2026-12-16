@@ -1272,6 +1272,14 @@ explicit.
   recovers focal within 8%; rank-3 Wolf/Q2 leave estimated_focal_px None.
   Fresh 1235 clip clean; default rendering unchanged.
 
+### Workstream 0.1 planar-support observed surface extraction (2026-12-16)
+
+- Deterministic RANSAC plane supports + material-preserving cell tiling with
+  merged rectangles; 5% residual-atom gate rejects Wolf (11.3%) and Q2
+  (17.8%), keeping inferred closure; synthetic noisy two-wall control passes.
+  Observed quads no longer replicated along module axis; forced Wolf preview
+  chaotic, confirming rejection. Fresh 1236/1237 clips clean by Rheo.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`
