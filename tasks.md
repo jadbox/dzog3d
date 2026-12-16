@@ -441,13 +441,21 @@ whole scene's biome/order, not a single-frame palette heuristic.
   - Gate: observed geometry unchanged under different seeds; unobserved slots
     deterministic; video-swap changes inferred world; no `(i+j) mod N`
     periodicity.
-- [ ] **0.4 — Explicit provenance on every primitive.**
+- [ ] **0.4 — Explicit provenance on every primitive (partial).**
   Add explicit provenance record (origin, producer relation, generation,
   material/form reference) to `ArchQuad`, `ArchTriangle`, feature carriers
   and Holon regions. `architecture_triangles_to_observed` must reject or
   relabel any non-`Observed` origin; renderer may debug on ids but never
   branch on types. Tests at carrier boundary (inferred cannot ride observed
   provenance).
+  **Progress (2026-12-15):** `ArchQuad` and `ArchTriangle` now carry an
+  explicit `provenance: Origin`; both grammar push sites label their quads
+  `Inferred`; `triangulate_quads` preserves it; test
+  `architecture_primitives_carry_explicit_inferred_provenance` asserts every
+  production plan quad/triangle is explicitly `Inferred` (`rheo-dzog` **383**,
+  `rheo-dzog-render` 227, `dzog-seed` 35, gate 30/30). Remaining: propagate
+  provenance into `ObservedTriangle`/carrier boundary, feature carriers and
+  `SeedFeature`; add carrier rejection tests.
 - [ ] **0.5 — Conformance gates replace token checks.**
   New `scripts/holon_conformance_gate.py` (keep `lawful_projection_gate.py`
   as regression): falsifiers that fail on a hand-authored cell/tile grammar,

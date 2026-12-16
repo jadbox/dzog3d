@@ -2267,6 +2267,14 @@ the one-clock/one-provenance contract. The P1 refinement queue (non-tautological
 projection-model hypothesis selection, whitened-Jacobian observability,
 gauge-invariant loop residual and robust plane fitting) remains open.
 
+**Explicit primitive provenance slice (2026-12-15, partial).** The common
+projection primitive `ArchQuad` and its renderer carrier `ArchTriangle` now
+carry an explicit `provenance: Origin`. The current hand-authored grammar
+push sites label every emitted quad `Inferred`; triangulation preserves the
+origin; a test asserts every production plan primitive is explicitly
+inferred. Propagation into `ObservedTriangle`/feature carriers and
+carrier-boundary rejection tests remain open (Workstream 0.4).
+
 **Demo rendering slice (2026-12-15, provisional).** Exact-architecture
 emissive luminaires now declare themselves shadow casters (`shadows: true`)
 so ceiling fixtures enter the structural shadow stratum instead of filling the

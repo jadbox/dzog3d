@@ -1793,6 +1793,10 @@ pub struct ArchTriangle {
     /// Observed wall micro-form kind (MaterialForm::WOOD etc.); 0 falls back
     /// to the running-bond masonry law.
     pub form: u32,
+    /// Explicit producer provenance of this carrier primitive. Grammar-built
+    /// geometry is labelled `Inferred`; an observed-contact projection must
+    /// carry `Observed` from its seed records.
+    pub provenance: Origin,
 }
 
 /// Seed-derived metric frame for analytic contact AO/lighting on exact
@@ -1927,6 +1931,8 @@ pub struct ArchQuad {
     pub form_scale: f32,
     /// Observed wall micro-form kind; 0 falls back to the masonry wall law.
     pub form: u32,
+    /// Explicit producer provenance on the common projection primitive.
+    pub provenance: Origin,
 }
 
 /// Seed-derived metric frame shared by the Holon complex projection and the
@@ -1998,6 +2004,7 @@ fn triangulate_quads(quads: &[ArchQuad]) -> Vec<ArchTriangle> {
                     metallic: quad.metallic,
                     form_scale: quad.form_scale,
                     form: quad.form,
+                    provenance: quad.provenance,
                 });
             }
         }
@@ -2416,6 +2423,7 @@ fn plan_masonry(
             metallic,
             form_scale: 0.0,
             form,
+            provenance: Origin::Inferred,
         });
     };
     let hsh = |a: i32, b: i32, c: i32| -> f32 {
@@ -3294,7 +3302,7 @@ fn plan_corridor(
             .get(material as usize)
             .map(|m| m.form)
             .unwrap_or(0);
-        out.push(ArchQuad { corners: c, normal, color, emission, role, material, roughness, metallic, form_scale: 0.0, form });
+        out.push(ArchQuad { corners: c, normal, color, emission, role, material, roughness, metallic, form_scale: 0.0, form, provenance: Origin::Inferred });
     };
     // Stage the certified start camera 20% into the first corridor bay so the
     // portal/facade framing matches the observed start view instead of
@@ -6144,5 +6152,26 @@ mod tests {
             brick.complex.pack().to_bytes(),
             again.complex.pack().to_bytes()
         );
+    }
+    #[test]
+    fn architecture_primitives_carry_explicit_inferred_provenance() {
+        let seed = masonry_test_seed();
+        let mut options = UnfoldOptions::default();
+        options.dims = [32, 32, 32];
+        options.cell = 0.25;
+        options.origin = Some([-1.0, -1.0, -1.0]);
+        options.max_regions = 28_000;
+        options.max_breadth = 6;
+        let plan = architecture_plan(&seed, options, [-1.0; 3], [7.0; 3], 1);
+        assert!(!plan.quads.is_empty());
+        assert!(plan
+            .quads
+            .iter()
+            .all(|quad| quad.provenance == Origin::Inferred));
+        let triangles = triangulate_quads(&plan.quads);
+        assert!(!triangles.is_empty());
+        assert!(triangles
+            .iter()
+            .all(|triangle| triangle.provenance == Origin::Inferred));
     }
 }

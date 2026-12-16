@@ -749,6 +749,16 @@ explicit.
   reverted because it hurt crown legibility. Remaining demo issues tracked
   under Demo visual closure in tasks.md.
 
+### Workstream 0.4 provenance slice (2026-12-15, partial)
+
+- `ArchQuad`/`ArchTriangle` carry explicit `provenance: Origin`; production
+  grammar quads are labelled `Inferred`; triangulation preserves origin; new
+  test asserts every production plan primitive is explicitly inferred.
+  Remaining: carrier `ObservedTriangle`, feature/SeedFeature provenance and
+  carrier-boundary rejection tests.
+- Fresh Rheo after slice: 1175 1.5 s still crown molding present, aliasing/flat
+  lighting still flagged; 3.8 s clip clean forward motion. Render unchanged.
+
 ### Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`
