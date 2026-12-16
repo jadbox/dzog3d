@@ -3468,6 +3468,13 @@ fn q2_contact_ao(p: vec3<f32>, n: vec3<f32>, role: u32) -> f32 {
     return clamp(1.0 - occ, min_ao, 1.0);
 }
 
+/// Band-limit a procedural sine by its screen-space phase derivative: the
+/// mean 0.5 stays while sub-pixel frequencies fade instead of aliasing.
+fn resolved_wave(phase: f32) -> f32 {
+    let fade = 1.0 - smoothstep(0.8, 2.4, fwidth(phase));
+    return 0.5 + 0.5 * sin(phase) * fade;
+}
+
 /// Q2-style material law shared by the Holon DDA and the exact continuous
 /// architecture triangles. `seed_rgb` is the Holon/seed material essence;
 /// `role` selects the architectural surface family. Returns final radiance.
@@ -3492,14 +3499,17 @@ fn q2_role_reflectance(
         wall_tangent_raw / max(length(wall_tangent_raw), 1.0e-4);
     let wall_coord = dot(p_hit, wall_tangent);
     
-    let grain = holon_fbm3(p_hit * 41.0);
-    let mottle = holon_fbm3(p_hit * 9.0);
+    let pixel_span = length(fwidth(p_hit));
+    let grain_keep = 1.0 - smoothstep(0.8, 2.4, pixel_span * 41.0);
+    let mottle_keep = 1.0 - smoothstep(0.8, 2.4, pixel_span * 9.0);
+    let grain = mix(0.5, holon_fbm3(p_hit * 41.0), grain_keep);
+    let mottle = mix(0.5, holon_fbm3(p_hit * 9.0), mottle_keep);
     let s_eps = 0.015;
-    let s_gh = grain;
+    let s_gh = holon_fbm3(p_hit * 41.0);
     let s_gx = holon_fbm3((p_hit + vec3<f32>(s_eps, 0.0, 0.0)) * 41.0) - s_gh;
     let s_gy = holon_fbm3((p_hit + vec3<f32>(0.0, s_eps, 0.0)) * 41.0) - s_gh;
     let s_gz = holon_fbm3((p_hit + vec3<f32>(0.0, 0.0, s_eps)) * 41.0) - s_gh;
-    let grain_bump = vec3<f32>(s_gx, s_gy, s_gz);
+    let grain_bump = vec3<f32>(s_gx, s_gy, s_gz) * grain_keep;
     var n_bump = n;
     var radiance = vec3<f32>(0.0);
     // Reflectance from the seed Holon material record: each architectural
@@ -3559,9 +3569,12 @@ fn q2_role_reflectance(
         let gz1 = fract(p_hit.z * 1.55);
         let ex = min(gx1, 1.0 - gx1);
         let ez = min(gz1, 1.0 - gz1);
-        let coffer = smoothstep(0.045, 0.11, min(ex, ez));
-        let rib = 0.5 + 0.5 * sin(gz1 * 26.0);
-        var c = base * (0.76 + 0.14 * coffer + 0.09 * rib)
+        let cof_aa = max(fwidth(p_hit.x * 1.55), fwidth(p_hit.z * 1.55));
+        let coffer = smoothstep(0.075 - cof_aa, 0.075 + cof_aa, min(ex, ez));
+        // Continuous world phase: the old fract-cell phase jumped by 26 rad at
+        // every panel boundary, which aliased as bright ceiling-line noise.
+        let rib = resolved_wave(p_hit.z * 40.0);
+        var c = base * (0.76 + 0.14 * coffer + 0.09 * (rib - 0.5) * 2.0)
             * (0.90 + 0.16 * (mottle - 0.5));
         c = mix(c, c * vec3<f32>(1.22, 0.88, 0.62), 0.30);
         radiance = c;
@@ -3573,10 +3586,11 @@ fn q2_role_reflectance(
         let panel_id = floor((wall_coord + 0.15) / 0.9);
         let panel_var = 0.80 + 0.34 * hash21(vec2<f32>(panel_id, floor(p_hit.y * 0.16)));
         let patina = holon_fbm3(p_hit * 1.7);
-        let flute = 0.5 + 0.5 * sin(wall_coord * 38.0);
+        let flute = resolved_wave(wall_coord * 38.0);
         let base = role_luma_base(seed_rgb, 0.50);
         let slat_band = fract(p_hit.y * 6.25);
-        let slat_edge = smoothstep(0.0, 0.16, min(slat_band, 1.0 - slat_band));
+        let slat_aa = max(fwidth(p_hit.y * 6.25), 1.0e-4);
+        let slat_edge = smoothstep(0.0, 0.16 + slat_aa, min(slat_band, 1.0 - slat_band));
         var c = base * row_var * panel_var
             * (0.80 + 0.26 * slat_edge)
             * (0.90 + 0.20 * (mottle - 0.5))
@@ -3590,8 +3604,10 @@ fn q2_role_reflectance(
         // Dressed warm-grey stone piers and base courses.
         let course = fract(p_hit.y * 2.1);
         let block_x = fract(wall_coord * 0.95 + floor(p_hit.y * 2.1) * 0.5);
-        let seam_v = smoothstep(0.015, 0.045, min(course, 1.0 - course));
-        let seam_h = smoothstep(0.015, 0.045, min(block_x, 1.0 - block_x));
+        let seam_aa_v = max(fwidth(p_hit.y * 2.1), 1.0e-4);
+        let seam_aa_h = max(fwidth(wall_coord * 0.95), 1.0e-4);
+        let seam_v = smoothstep(0.040 - seam_aa_v, 0.040 + seam_aa_v, min(course, 1.0 - course));
+        let seam_h = smoothstep(0.040 - seam_aa_h, 0.040 + seam_aa_h, min(block_x, 1.0 - block_x));
         let seam = seam_v * seam_h;
         let base = role_luma_base(seed_rgb, 0.30);
         let bid = vec2<f32>(floor(wall_coord * 0.95 + floor(p_hit.y * 2.1) * 0.5), floor(p_hit.y * 2.1));
@@ -3607,12 +3623,12 @@ fn q2_role_reflectance(
     } else if (role == 6u) {
         // Warm structural beam / ledge.
         let base = role_luma_base(seed_rgb, 0.22);
-        let streak = 0.5 + 0.5 * sin(p_hit.y * 68.0 + wall_coord * 6.0);
+        let streak = resolved_wave(p_hit.y * 68.0 + wall_coord * 6.0);
         radiance = base * (0.92 + 0.12 * streak + 0.12 * (mottle - 0.5));
     } else if (role == 7u) {
         // Ribbed dark bronze portal frame around the trapezoid.
         let base = role_luma_base(seed_rgb, 0.085);
-        let rib = 0.5 + 0.5 * sin(p_hit.y * 74.0 + wall_coord * 9.0);
+        let rib = resolved_wave(p_hit.y * 74.0 + wall_coord * 9.0);
         let c = base * (1.25 + 0.38 * rib) * (0.88 + 0.18 * (grain - 0.5));
         radiance = mix(c, c * vec3<f32>(1.22, 0.90, 0.64), 0.30);
     } else if (role == 8u) {
@@ -3631,7 +3647,8 @@ fn q2_role_reflectance(
         // separates clearly from both masonry walls and the dark ceiling.
         let base = role_luma_base(seed_rgb, 1.0);
         let trim_tint = mix(base, vec3<f32>(0.96, 0.92, 0.84), 0.38);
-        let groove = smoothstep(0.02, 0.06, abs(fract(p_hit.y * 14.0) - 0.5));
+        let groove_keep = 1.0 - smoothstep(0.8, 2.4, fwidth(p_hit.y * 14.0));
+        let groove = mix(0.5, smoothstep(0.02, 0.06, abs(fract(p_hit.y * 14.0) - 0.5)), groove_keep);
         let bevel = 0.70 + 0.30 * groove;
         var c = clamp(trim_tint * bevel * (0.94 + 0.10 * (mottle - 0.5)) * 1.16, vec3<f32>(0.0), vec3<f32>(1.25));
         radiance = c;
@@ -3655,14 +3672,14 @@ fn q2_role_reflectance(
             let fw_u = max(fwidth(u), 1.0e-5);
             let fw_v = max(fwidth(v), 1.0e-5);
             let wood_fade = wall_fade * (1.0 - smoothstep(0.06, 0.22, max(fw_u, fw_v)));
-            let seam = smoothstep(0.0, 0.055 + 2.0 * fw_u, min(fu, 1.0 - fu));
-            let end_seam = smoothstep(0.0, 0.035 + 2.0 * fw_v, min(fv, 1.0 - fv));
+            let seam = smoothstep(0.014 - fw_u, 0.014 + fw_u, min(fu, 1.0 - fu));
+            let end_seam = smoothstep(0.010 - fw_v, 0.010 + fw_v, min(fv, 1.0 - fv));
             let grain = value_noise2(vec2<f32>(u * 7.0, v * 5.0));
             let fine = value_noise2(vec2<f32>(u * 19.0 + pid, v * 17.0));
             let bevel = 0.86 + 0.14 * smoothstep(0.0, 0.22, min(fu, 1.0 - fu));
             let tone = 0.72 + 0.26 * hash21(vec2<f32>(pid, vid + 3.0));
             var c = base * tone * bevel * (0.88 + (0.10 * (grain - 0.5) + 0.04 * (fine - 0.5)) * wood_fade)
-                * mix(0.95, mix(0.70, 1.0, seam), wood_fade)
+                * mix(0.95, mix(0.68, 1.0, seam), wood_fade)
                 * mix(0.93, mix(0.80, 1.0, end_seam), wood_fade)
                 * (0.94 + 0.12 * (mottle - 0.5));
             radiance = c;
@@ -3677,16 +3694,23 @@ fn q2_role_reflectance(
             let fy = fract(p_hit.y / bh);
             let ex = min(fx, 1.0 - fx);
             let ey = min(fy, 1.0 - fy);
-            let aa_u = max(fwidth(bu) * 3.0, 4.0e-3);
-            let aa_v = max(fwidth(p_hit.y / bh) * 3.0, 4.0e-3);
-            let brick_fade = 0.35 * wall_fade
-                * (1.0 - smoothstep(0.01, 0.07, max(fwidth(bu), fwidth(p_hit.y / bh))));
-            let mortar = smoothstep(0.0, 0.075 + aa_u, ex) * smoothstep(0.0, 0.11 + aa_v, ey);
-            let face = smoothstep(0.075, 0.20 + aa_u, ex) * smoothstep(0.11, 0.25 + aa_v, ey);
-            let bvar = 0.91 + 0.18 * hash21(bid);
-            var c = base * mix(0.92, bvar, brick_fade)
-                * mix(0.95, mix(0.82, 1.0, mortar), brick_fade)
-                * mix(0.99, 0.99 + 0.015 * face, brick_fade)
+            let fw_u = max(fwidth(bu), 1.0e-4);
+            let fw_v = max(fwidth(p_hit.y / bh), 1.0e-4);
+            // The joint band is only a few centimetres wide; antialias across
+            // the true pixel footprint instead of a wide fixed smoothstep,
+            // which blurred every brick face at close range.
+            let resolved = wall_fade
+                * (1.0 - smoothstep(0.08, 0.28, max(fw_u, fw_v)));
+            let joint = max(
+                1.0 - smoothstep(0.030 - fw_u, 0.030 + fw_u, ex),
+                1.0 - smoothstep(0.035 - fw_v, 0.035 + fw_v, ey),
+            );
+            let bevel = smoothstep(0.030, 0.11, min(ex, ey));
+            let bvar = 0.90 + 0.20 * hash21(bid);
+            var c = base
+                * mix(1.0, bvar, resolved)
+                * mix(1.0, 1.0 - 0.24 * joint, resolved)
+                * mix(1.0, 0.97 + 0.05 * bevel, resolved)
                 * (0.97 + 0.06 * (mottle - 0.5) + 0.03 * (grain - 0.5));
             radiance = c;
         }
@@ -3699,7 +3723,7 @@ fn q2_role_reflectance(
         let row_seam = smoothstep(0.020, 0.060, min(row, 1.0 - row));
         let pcol = fract(wall_coord * 0.86);
         let col_seam = smoothstep(0.015, 0.045, min(pcol, 1.0 - pcol));
-        let rib = 0.5 + 0.5 * sin(wall_coord * 46.0 + 0.4 * mottle);
+        let rib = resolved_wave(wall_coord * 46.0 + 0.4 * mottle);
         let base = role_luma_base(seed_rgb, 0.105);
         let rib_term = mix(0.98, 0.88 + 0.20 * rib, detail_fade);
         let row_term = mix(0.98, 0.78 + 0.26 * row_seam, detail_fade);
