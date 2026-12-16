@@ -2454,6 +2454,12 @@ calibration across real capture bundles rather than only synthetic grids;
 `dzog-gen seed observe-calibrate` aggregates held-out P/R and leak checks
 over multiple series with contiguous train/held-out splits.
 
+**Dense pixel-track priors and support floor (2026-12-16).** Tracker priors
+lower NCC acceptance to 0.5 with denser per-view features, reaching full
+pose observability on a pruned real Q2 subset; the graph still refuses claims
+whose real subpixel residual exceeds the 1 px support floor or whose egregious
+landmarks lack depth observability.
+
 **Direct observed pixel-feature tracks (2026-12-16).** Observed RGB frames
 yield normalized-cross-correlation patch tracks with parabolic subpixel
 peaks, depth-initialized landmarks and multi-view linear triangulation; sparse

@@ -1320,6 +1320,13 @@ explicit.
   Wolf 196 linked, rank 84/90, depth 131/196 -> refused. Synthetic two-view
   plane test passes.
 
+### P1 denser pixel-track priors (2026-12-16)
+
+- Default NCC 0.5 / 768 tracks / 192 new per view. Q2 635 linked, 6622 obs,
+  rank 206/210, depth 634/635, rms 4.239 px; prune 20 views gives pose rank
+  125/126 (observable) but RMS 4.242 px and one singular landmark still block
+  support -> refused honestly.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

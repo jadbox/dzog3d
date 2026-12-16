@@ -22,13 +22,13 @@ pub const PIXEL_TRACK_PATCH_RADIUS: i32 = 2;
 /// Named prior: local pixel search half-radius around the landmark prediction.
 pub const PIXEL_TRACK_SEARCH_RADIUS: i32 = 8;
 /// Named prior: minimum normalized cross-correlation for a matched patch.
-pub const PIXEL_TRACK_MIN_NCC: f32 = 0.75;
+pub const PIXEL_TRACK_MIN_NCC: f32 = 0.5;
 /// Named priors for feature selection and track bookkeeping.
 pub const PIXEL_TRACK_GRID_STRIDE: usize = 8;
 pub const PIXEL_TRACK_MIN_GRADIENT: f32 = 2.0;
 pub const PIXEL_TRACK_MIN_SPACING: i32 = 8;
-pub const PIXEL_TRACK_MAX_TRACKS: usize = 256;
-pub const PIXEL_TRACK_MAX_NEW_PER_VIEW: usize = 48;
+pub const PIXEL_TRACK_MAX_TRACKS: usize = 768;
+pub const PIXEL_TRACK_MAX_NEW_PER_VIEW: usize = 192;
 pub const PIXEL_TRACK_MAX_MISSED_FRAMES: u32 = 1;
 pub const PIXEL_TRACK_MIN_DEPTH: f32 = 0.05;
 pub const PIXEL_TRACK_MAX_DEPTH: f32 = 40.0;

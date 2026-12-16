@@ -372,8 +372,32 @@ measured gate, not prose.
   single-world 9/9, moment agreement PASS, capture corpus PASS, D1 gate PASS.
   Remaining P1: true minimal 5-pt solver, non-planar intrinsics, guide
   matching/search or denser early-view tracks to reach full pose rank on real
-  Q2, held-out localize-only evaluation, incremental smoothing, loop factors
-  and rolling-shutter/radial-distortion opt-in.
+  **P1 denser pixel-track priors slice (2026-12-16):** raised named tracker
+  priors to `PIXEL_TRACK_MIN_NCC=0.5`, `PIXEL_TRACK_MAX_TRACKS=768`,
+  `PIXEL_TRACK_MAX_NEW_PER_VIEW=192` to cover sparse early views and permit
+  full-rank pose support. Real measurements with default CLI:
+  - Wolf: 520 linked (4232 obs, mean NCC 0.880, max 16 views, 451
+    triangulated), rms 46.619 -> 4.552 px, pose rank 86/90 (expected >=89),
+    depth-observable 401/520 -> refused.
+  - Q2: 635 linked (6622 obs, mean NCC 0.919, max 36 views, all 635
+    triangulated), rms 4.586 -> 4.239 px, pose rank 206/210 (expected >=209),
+    depth-observable 634/635 -> refused.
+  - Q2 `--prune-view-support 10`: 31/36 views, 180 pose vars, rms 4.566 ->
+    4.237 px, pose rank 178/180 (expected >=179), depth 634/635 -> refused.
+  - Q2 `--prune-view-support 20`: 22/36 views, 126 pose vars, rms 4.562 ->
+    4.242 px, pose rank **125/126 = expected >=125 (pose observable)**, but
+    depth-observable 634/635 (one singular landmark) and RMS 4.242 px > 1.0 px
+    support prior -> still refused; no unsupported claim promoted.
+  Fresh `out/1248_wolf3d_p1_dense_pixel_tracks.mp4` and
+  `out/1249_q2_p1_dense_pixel_tracks.mp4` byte-identical to 1246/1247; Rheo
+  Wolf clean; Q2 clean with flat/light low-detail textures noted. Tests:
+  `rheo-dzog` **427**, `dzog-seed` **48**, `dzog-play` 111,
+  `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33, holon 9/9,
+  single-world 9/9, moment agreement PASS, capture corpus PASS, D1 gate PASS.
+  Remaining P1: true minimal 5-pt solver, non-planar intrinsics, subpixel/pixel
+  residual model to bring real Q2 RMS under the 1 px support prior and drop
+  the single singular landmark, held-out localize-only evaluation, incremental
+  smoothing, loop factors and rolling-shutter/radial-distortion opt-in.
   **Q2/Wolf3D default-path validation + seed lighting priority (2026-12-16):**
   production now applies seed-derived `LightingClosure` even when a bundle
   `.fit.json` exists; stale fit lighting values are opt-in only via
@@ -2148,6 +2172,15 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 - Rheo clip: Wolf clean (no glitches/flicker/corruption/popping/tearing/
   holes/occlusion/camera artifacts); Q2 clean, consistent lighting/lamps,
   coherent architecture, no defects.
+
+### Fresh Rheo after P1 denser pixel tracks (2026-12-16)
+
+- Recorded `out/1248_wolf3d_p1_dense_pixel_tracks.mp4` and
+  `out/1249_q2_p1_dense_pixel_tracks.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames); byte-identical to 1246/1247.
+- Rheo clip: Wolf clean (no glitches/flicker/corruption/popping/tearing/
+  holes/occlusion/camera artifacts); Q2 clean, lamps visible/coherent
+  architecture, noted flat lighting and low-resolution textures.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 
