@@ -2277,7 +2277,14 @@ feature-pad codec compatible: pad 0 decodes as `Inferred`); exact-architecture
 `ObservedTriangle` carriers encode/decode origin in `p2.w`; the shadow
 intersection excludes architecture from glass classification. Producer
 relation/generation fields and an inferred-riding-observed rejection test
-remain open (Workstream 0.4).
+remain open (Workstream 0.4). `ProvenanceRecord { origin, producer,
+generation }` with `ProducerRelation` now rides `ArchQuad`/`ArchTriangle`;
+`SeedFeature` packs the record into its legacy pad (legacy zero ->
+`InferredClosure`); and `architecture_triangles_to_observed` returns
+`Result`, rejecting unlawful origin/producer pairs before encoding
+provenance into the carrier sentinel. All production grammar primitives
+validate as `Inferred` + `TemplateGrammar`; HolonRegion producer/generation
+remains open.
 
 **Demo rendering slice (2026-12-15, provisional).** Exact-architecture
 emissive luminaires now declare themselves shadow casters (`shadows: true`)

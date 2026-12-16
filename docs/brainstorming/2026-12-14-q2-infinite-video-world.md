@@ -763,6 +763,18 @@ explicit.
 - Fresh Rheo after slice: 1176 still crown molding present, aliasing/harsh
   lighting still flagged; 4.0 s clip clean forward motion.
 
+### Workstream 0.4 provenance record/rejection (2026-12-15)
+
+- `ProvenanceRecord { origin, producer, generation }` + `ProducerRelation`
+  added; `ArchQuad`/`ArchTriangle` carry it; grammar primitives validate as
+  `Inferred` + `TemplateGrammar`; `SeedFeature` packs it compatibly in the
+  legacy feature pad; `architecture_triangles_to_observed` rejects unlawful
+  origin/producer pairs (inferred cannot claim observed) and round-trips
+  origin through the carrier sentinel. HolonRegion producer/generation
+  remains open.
+- Fresh Rheo 1177: crown present, aliasing/flat lighting/motion blur flagged;
+  4.0 s clip clean forward motion.
+
 ### Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`
