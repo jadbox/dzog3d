@@ -2308,6 +2308,14 @@ declared temporal tolerance; a moment agrees only when both spatial and temporal
 errors fit. Verdicts stay labelled (`agrees` / `retain_analytic`); full-size
 image diff and GPU cascade parity remain open.
 
+**Single-world invariant (B5, 2026-12-15).** `rheo_dzog::single_world` audits
+one packed Holon support through reference flux, moment shared-support rules,
+material indices, and one clock/provenance over edit/evict/activate/advance.
+`scripts/single_world_gate.py` enforces that flux, renderer support/GI upload,
+walk, exact/Holon architecture, Holon clock/provenance and analytic moments
+share that authority; surface moments must declare `reads_shared_support` and
+must never claim observed provenance or instantiate a second support.
+
 **Observed-atom connectivity (2026-12-15).** Observed contact projection
 clusters same-material atoms in a spatial grid when a fitted mean plane keeps
 every member within a seed-residual-scaled tolerance, turning per-atom patches

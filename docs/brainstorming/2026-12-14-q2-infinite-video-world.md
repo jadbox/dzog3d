@@ -981,6 +981,17 @@ explicit.
   stay support records while walls/floor/ceiling use coherent inferred closure.
   Fresh Rheo 1195 clip clean; still flags residual aliasing/flat lighting.
 
+### Workstream B5 single-world invariant audit/gate (2026-12-15)
+
+- `single_world.rs` audits the packed Holon fixture through reference flux,
+  moment shared-support classification, material indices, and one
+  clock/provenance over edit/evict/activate/advance; tests cover full audit and
+  `FieldProjections::audit()` parity.
+- `scripts/single_world_gate.py` 9/9 checks production flux/renderer/walk/plan/
+  clock/provenance/moment wiring; `transport_moment` validation now rejects
+  non-shared surface moments. Fresh Rheo 1196 clip clean; still has known
+  aliasing/flat-lighting/no-visible-crown notes.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

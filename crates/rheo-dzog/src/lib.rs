@@ -63,6 +63,7 @@ pub mod rrt_fit;
 pub mod shell;
 #[cfg(feature = "gpu")]
 mod slot_compact;
+pub mod single_world;
 pub mod snapshot;
 pub mod support_planes;
 pub mod teacher;

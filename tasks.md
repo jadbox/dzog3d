@@ -745,10 +745,27 @@ second shading world.
   111, lawful gate 30/30, holon conformance gate 9/9, moment agreement gate
   PASS (GPU parity PASS). Remaining 0.1 gap: reach >=4 atoms/patch / closed
   observed surface support without inferred envelope.
-- [ ] **B5 — Single-world invariant.**
+- [x] **B5 — Single-world invariant (audit + gate landed 2026-12-15).**
   Test/gate that visibility, shadow, GI, walk and edits all read one support
   authority, one clock, one provenance channel, one material law; analytic
   fallback moments never create a divergent physics/transport world.
+  **Evidence:** new `rheo_dzog::single_world::single_world_audit(seed)` runs the
+  packed-Holon fixture through `flux_cascade`, validates the moment registry
+  (surface moments must read shared support; aerial haze is the sole view-path
+  exception), verifies material indices in the pack, then exercises one clock
+  and one provenance channel over edit/evict/activate/advance (upgrade edit
+  rejected, eviction preserves provenance, clock advances). Two tests cover
+  the full audit and parity with `FieldProjections::audit()` one-support /
+  one-clock / inferred-provenance state. Added static
+  `scripts/single_world_gate.py` (9/9 PASS) verifying flux consumes `&HolonPack`,
+  renderer/upload support shares `holon_pack`, walk logs/reads Holon pack,
+  exact architecture/Holon complex share one plan, Holon one clock/provenance,
+  moments declare shared support/no observed provenance, moments instantiate no
+  second support/world, and the CPU audit covers flux/moments/edits/clock.
+  `transport_moment::validate` now rejects any surface moment with
+  `reads_shared_support=false`. Tests: `rheo-dzog` **405**, `rheo-dzog-render`
+  229, `dzog-seed` 35, `dzog-play` 111, lawful gate 30/30, holon conformance
+  gate 9/9, single-world gate 9/9, moment agreement gate PASS.
 
 ### Demo visual closure slice (2026-12-15, partial)
 
@@ -1008,6 +1025,16 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   tearing/aliasing crawl/holes/occlusion errors/camera artifacts. Direct
   metrics unchanged from 1194: rough 0.9196, hi_freq 0.00707, trim 0.0015,
   wrough 0.8846, brough 0.7960, bhf 0.00610, bcov 0.098.
+
+### Fresh Rheo after B5 single-world invariant (2026-12-15)
+
+- Recorded `out/1196_wolf3d_single_world.mp4` (4.0 s, 1280x720, 24 fps,
+  SSAA4, 96 frames) and still `1196_wolf3d_single_world_still.png` from the
+  default production path (no visual geometry change in this B5 slice).
+- Rheo clip: clean steady forward motion, no popping/flicker/tearing/
+  aliasing crawl/holes/occlusion errors/camera artifacts. Extracted still:
+  coherent corridor/nested doorways; flags brick/floor aliasing, flat
+  lighting/AO and no visible crown/lamps (same known visual gaps).
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

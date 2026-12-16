@@ -68,6 +68,15 @@ impl TransportMoment {
                 self.id
             ));
         }
+        // Every surface/transport closure must read the one shared Holon
+        // support. Aerial haze is a view-path radiance closure, not a surface
+        // moment, and is the only declared exception.
+        if self.kind != TransportMomentKind::AerialHaze && !self.reads_shared_support {
+            return Err(format!(
+                "transport moment {} must read the one shared support",
+                self.id
+            ));
+        }
         if let Some(tolerance) = self.agreement_tolerance {
             if !tolerance.is_finite() || tolerance < 0.0 {
                 return Err(format!("transport moment {} tolerance is invalid", self.id));
@@ -454,6 +463,9 @@ mod tests {
         let mut bad = transport_moment_registry();
         bad[0].provenance = Origin::Observed;
         assert!(validate_transport_moment_registry(&bad).is_err());
+        let mut private = transport_moment_registry();
+        private[0].reads_shared_support = false;
+        assert!(validate_transport_moment_registry(&private).is_err());
     }
     fn closure_seed() -> ImplicateSeed {
         use crate::implicate::{SeedBounds, SeedHeat, SeedMotor, SeedPlane, SeedRoom};
