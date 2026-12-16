@@ -38,7 +38,11 @@ pub const PIXEL_TRACK_AMBIGUITY_MARGIN: f32 = 0.0;
 pub const PIXEL_TRACK_AMBIGUITY_SEPARATION_PX: i32 = 2;
 /// Named prior: quadratic distance-from-prediction penalty on NCC search
 /// score (0 = pure max-NCC).
-pub const PIXEL_TRACK_DISTANCE_PENALTY: f32 = 1.5;
+pub const PIXEL_TRACK_DISTANCE_PENALTY: f32 = 1.7;
+/// Named prior: forward-backward match consistency tolerance in pixels
+/// (0 disables the backward check) and backward search radius.
+pub const PIXEL_TRACK_BACKWARD_TOL_PX: f32 = 1.0;
+pub const PIXEL_TRACK_BACKWARD_SEARCH_RADIUS: i32 = 3;
 /// Named prior: minimum camera baseline (metres) before the epipolar gate is
 /// applied (near-static frames fall back to full patch search).
 pub const PIXEL_TRACK_MIN_EPIPOLAR_BASELINE_M: f32 = 0.02;
@@ -63,6 +67,7 @@ pub struct PixelTrackOptions {
     pub epipolar_tol_px: f32,
     pub ambiguity_margin: f32,
     pub distance_penalty: f32,
+    pub backward_tol_px: f32,
 }
 
 impl Default for PixelTrackOptions {
@@ -80,6 +85,7 @@ impl Default for PixelTrackOptions {
             epipolar_tol_px: PIXEL_TRACK_EPIPOLAR_TOL_PX,
             ambiguity_margin: PIXEL_TRACK_AMBIGUITY_MARGIN,
             distance_penalty: PIXEL_TRACK_DISTANCE_PENALTY,
+            backward_tol_px: PIXEL_TRACK_BACKWARD_TOL_PX,
         }
     }
 }
@@ -479,6 +485,7 @@ pub fn track_pixel_features(
     let mut ncc_sum = 0.0f64;
     let mut ncc_count = 0usize;
     let mut min_ncc_seen = f32::INFINITY;
+    let mut previous_frame: Option<Frame> = None;
     for (view_index, view) in views.iter().enumerate() {
         let depth_view = depths.get(&view.name);
         let frame = build_frame(view, depth_view)?;
@@ -578,6 +585,51 @@ pub fn track_pixel_features(
                         continue;
                     }
                 }
+                if options.backward_tol_px > 0.0 && track.prev_view + 1 == view_index {
+                    if let Some(prev_frame) = previous_frame.as_ref() {
+                        if let Some(current_template) =
+                            normalized_patch(&frame, best_x, best_y, options.patch_radius)
+                        {
+                            let radius = PIXEL_TRACK_BACKWARD_SEARCH_RADIUS;
+                            let mut back_best: Option<(f32, i32, i32)> = None;
+                            for by in -radius..=radius {
+                                for bx in -radius..=radius {
+                                    let x = track.prev_x + bx;
+                                    let y = track.prev_y + by;
+                                    if !patch_bounds_ok(prev_frame, x, y, options.patch_radius) {
+                                        continue;
+                                    }
+                                    if let Some(ncc) = ncc_with_template(
+                                        prev_frame,
+                                        x,
+                                        y,
+                                        options.patch_radius,
+                                        &current_template,
+                                    ) {
+                                        if ncc >= options.min_ncc
+                                            && back_best
+                                                .is_none_or(|(best_ncc, _, _)| ncc > best_ncc)
+                                        {
+                                            back_best = Some((ncc, x, y));
+                                        }
+                                    }
+                                }
+                            }
+                            let Some((_, back_x, back_y)) = back_best else {
+                                track.missed += 1;
+                                rejected_matches += 1;
+                                continue;
+                            };
+                            let dx = (back_x - track.prev_x) as f32;
+                            let dy = (back_y - track.prev_y) as f32;
+                            if (dx * dx + dy * dy).sqrt() > options.backward_tol_px {
+                                track.missed += 1;
+                                rejected_matches += 1;
+                                continue;
+                            }
+                        }
+                    }
+                }
                 // Parabolic subpixel peak around the integer NCC maximum.
                 let ncc_at = |x: i32, y: i32| -> f32 {
                     ncc_with_template(&frame, x, y, options.patch_radius, &template)
@@ -664,6 +716,7 @@ pub fn track_pixel_features(
                 added += 1;
             }
         }
+        previous_frame = Some(frame);
     }
     let mut points = Vec::new();
     let mut triangulated_tracks = 0usize;

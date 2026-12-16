@@ -473,6 +473,13 @@ fn factor_graph(bundle: &str, rest: &[String]) -> Result<(), String> {
                 tracks.ambiguity_margin = parse(value, "--pixel-ambiguity-margin")?;
                 index += 2;
             }
+            "--pixel-backward-tol" => {
+                let value = rest
+                    .get(index + 1)
+                    .ok_or("--pixel-backward-tol needs a value")?;
+                tracks.backward_tol_px = parse(value, "--pixel-backward-tol")?;
+                index += 2;
+            }
             "--pixel-distance-penalty" => {
                 let value = rest
                     .get(index + 1)

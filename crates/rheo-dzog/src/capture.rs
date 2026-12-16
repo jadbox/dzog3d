@@ -1515,7 +1515,7 @@ pub fn associate_capture_landmarks(
 
 /// Named priors for the joint pose-landmark factor graph (P1).
 pub const FACTOR_GRAPH_SIGMA_PX: f32 = 1.0;
-pub const FACTOR_GRAPH_MAX_ITERATIONS: usize = 12;
+pub const FACTOR_GRAPH_MAX_ITERATIONS: usize = 30;
 pub const FACTOR_GRAPH_LAMBDA_INIT: f64 = 1.0e-3;
 pub const FACTOR_GRAPH_LAMBDA_MAX: f64 = 1.0e8;
 pub const FACTOR_GRAPH_MIN_MULTIVIEW_POINTS: usize = 1;
@@ -1528,7 +1528,7 @@ pub const FACTOR_GRAPH_MAX_SUPPORTED_RMS_PX: f32 = 1.0;
 /// Named prior: Huber robust kernel knee (pixels) for per-observation IRLS.
 pub const FACTOR_GRAPH_HUBER_DELTA_PX: f32 = 1.5;
 /// Named prior: post-fit track outlier gate (pixels); 0 disables pruning.
-pub const FACTOR_GRAPH_OUTLIER_PX: f32 = 3.0;
+pub const FACTOR_GRAPH_OUTLIER_PX: f32 = 2.0;
 /// Named prior: maximum fraction of observations that may be rejected as
 /// track outliers before the graph refuses to claim support.
 pub const FACTOR_GRAPH_MAX_OUTLIER_FRACTION: f32 = 0.35;

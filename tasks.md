@@ -519,7 +519,39 @@ measured gate, not prose.
   pose/depth observable but sits at 2.36 px unpruned or 1.08 px with 40.2%
   outliers; need better observation consistency to meet 1 px and <=35%
   outliers; closed-form 5-pt, non-planar intrinsics, held-out localize-only,
-  incremental smoothing, loop factors and rolling-shutter opt-in remain open.
+  **P1 supported real Q2 pose-landmark refinement slice (2026-12-16):**
+  added forward-backward patch consistency check
+  (`PIXEL_TRACK_BACKWARD_TOL_PX=1.0` default,
+  `PIXEL_TRACK_BACKWARD_SEARCH_RADIUS=3`, `--pixel-backward-tol PX`) that
+  re-matches the chosen current patch back into the previous view and rejects
+  inconsistent tracks; raised default prediction-distance penalty to 1.7,
+  factor-graph outlier gate to `FACTOR_GRAPH_OUTLIER_PX=2.0` and default
+  `FACTOR_GRAPH_MAX_ITERATIONS=30`. **First supported real Q2 refinement** on
+  `--pixel-tracks --prune-view-support 20`:
+  - 561 linked tracks (3747 obs, all 561 triangulated, max 22 views, mean NCC
+    0.798); pruning keeps 23/36 views (drops 13 sparse early views), 559
+    multiview landmarks.
+  - Factor graph: 2513 retained observations (1117 outliers = **0.308 <= 0.35**
+    prior), RMS **2.034 -> 0.995 px** (median 0.859, p90 1.488), **pose rank
+    131/132 = expected >=131**, **depth-observable 559/559**,
+    `observability_ok=true`, `converged=true`, **`refused=null`**.
+  - Without view pruning Q2 also meets RMS 0.990 and outlier 0.299 and depth
+    559/559, but pose rank 204/210 < expected 209 (sparse early views) ->
+    refused only on observability; `--prune-view-support 20` supplies the
+    supported subset.
+  - Wolf default tracks: 437 linked (2225 obs, mean NCC 0.827); graph RMS
+    5.149 -> 0.822 px (median 0.609, p90 1.351), outlier 0.202 <=0.35, pose
+    rank 87/90 (< expected 89), depth 328/420 -> refused (near-static views
+    lack parallax, as expected).
+  Fresh `out/1258_wolf3d_p1_supported_q2.mp4` and
+  `out/1259_q2_p1_supported_refinement.mp4` byte-identical to 1256/1257; Rheo
+  clips clean/no geometry defects. Tests: `rheo-dzog` **430**, `dzog-seed`
+  48, `dzog-play` 111, `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33,
+  holon 9/9, single-world 9/9, moment agreement PASS, capture corpus PASS, D1
+  gate PASS. Remaining P1: Wolf near-static remains refused (needs more
+  baseline/parallax), held-out localize-only evaluation, incremental
+  smoothing, loop factors, non-planar intrinsics and rolling-shutter opt-in;
+  true closed-form algebraic 5-pt still absent (numerical 5-pt stands).
   **Q2/Wolf3D default-path validation + seed lighting priority (2026-12-16):**
   production now applies seed-derived `LightingClosure` even when a bundle
   `.fit.json` exists; stale fit lighting values are opt-in only via
@@ -2339,6 +2371,15 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 - Rheo clip: Wolf clean (no defects); Q2 no geometry defects, lamps visible,
   architecture coherent; noted flat lighting and low-resolution/blurry
   textures, sharp dark-to-portal transition.
+
+### Fresh Rheo after P1 supported Q2 refinement (2026-12-16)
+
+- Recorded `out/1258_wolf3d_p1_supported_q2.mp4` and
+  `out/1259_q2_p1_supported_refinement.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames); byte-identical to 1256/1257.
+- Rheo clip: Wolf clean (no defects); Q2 no geometry defects, lamps visible,
+  architecture coherent; noted flat lighting/low-resolution muddy textures
+  and high-contrast end doorway.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

@@ -1358,6 +1358,14 @@ explicit.
   shows optimum at 0 (noise/residual floor not distortion); synthetic k1=0.1
   test passes.
 
+### P1 supported real Q2 pose-landmark refinement (2026-12-16)
+
+- Forward-backward patch consistency (1 px) + prediction penalty 1.7 + outlier
+  gate 2.0 + max iterations 30 + prune-view-support 20 yields first supported
+  Q2 refinement: rms 2.034 -> 0.995 px, outlier 0.308 <= 0.35, pose rank
+  131/132 (expected 131), depth 559/559, refused=null, converged. Wolf remains
+  refused for near-static weak parallax.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

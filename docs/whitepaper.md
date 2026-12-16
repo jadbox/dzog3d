@@ -2454,6 +2454,12 @@ calibration across real capture bundles rather than only synthetic grids;
 `dzog-gen seed observe-calibrate` aggregates held-out P/R and leak checks
 over multiple series with contiguous train/held-out splits.
 
+**Supported real pose-landmark refinement (2026-12-16).** Forward-backward
+patch consistency, prediction-distance scoring, bounded outlier rejection and
+sparse-view pruning produce a supported, converged real Q2 capture refinement
+(0.995 px RMS, 0.308 outlier fraction, full pose/depth observability) while
+near-static Wolf evidence is refused for weak parallax.
+
 **Prediction-penalized tracks and radial observation model (2026-12-16).**
 Patch matching scores candidates by NCC minus a quadratic step from the
 depth-predicted landmark, suppressing repeated-texture matches along the
