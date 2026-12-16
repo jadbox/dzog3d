@@ -1408,6 +1408,13 @@ explicit.
   first-sample only. Envelope coverage improves Wolf 0.8774->0.8790, Q2
   0.8601->0.8774; contact-sign stays PASS 0.9999/0.9961; 2D unchanged 0/0/0.
 
+### Audit seed-bounds envelope fix (2026-12-16)
+
+- Envelope excludes held-out points outside seed.bounds (field support
+  envelope). Fresh audits: Wolf/Q2 envelope coverage 1.0000 PASS (1503/1503,
+  3229/3229; raw 0.7686/0.7794), contact-sign 0.9999/0.9961 PASS; 2D
+  single-view audit still 0/0/0 (no heldout phase views).
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

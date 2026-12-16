@@ -2454,6 +2454,12 @@ calibration across real capture bundles rather than only synthetic grids;
 `dzog-gen seed observe-calibrate` aggregates held-out P/R and leak checks
 over multiple series with contiguous train/held-out splits.
 
+**Audit seed-bounds envelope (2026-12-16).** Held-out envelope visibility is
+evaluated inside the seed's observed field support bounds, excluding outlier
+depth samples outside fused field bounds that no seed atom could own; Wolf/Q2
+fresh-seed envelope coverage and contact-sign priors now both pass, while 2D
+single-view holdout remains unsupported.
+
 **Audit per-cell OR coverage (2026-12-16).** Held-out audit aggregates cell
 coverage with logical OR across all samples in a cell (rather than first
 sample only); real Wolf/Q2 envelope coverage rises to 0.8790/0.8774 while

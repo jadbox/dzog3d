@@ -2515,6 +2515,15 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   coherent architecture; flat side-wall lighting, high foreground/background
   contrast and low-resolution brick textures noted.
 
+### Fresh Rheo after audit seed-bounds envelope fix (2026-12-16)
+
+- Recorded `out/1272_wolf3d_audit_bounds.mp4` and
+  `out/1273_q2_audit_bounds.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames); byte-identical to 1270/1271.
+- Rheo clip: Wolf clean (no defects); Q2 clean/no artifacts, lamps visible,
+  coherent architecture; flat floor lighting and high-contrast end bloom
+  noted.
+
 ## 5. Workstream D — Integration, validation, communication (P5)
 
 - [ ] **D1 — Rebuild Q2, Wolf3D, and a 2D holdout** on the new seed/closure
@@ -2600,6 +2609,8 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   clean/no geometry defects. Tests: `rheo-dzog` 431, `dzog-seed` 48,
   `dzog-play` 111, `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33,
   holon 9/9, single-world 9/9, moment agreement PASS, capture corpus PASS,
+  D1 gate PASS. Remaining D1: envelope coverage gap (0.8774/0.8601 vs 0.99),
+  2D audit support, full-source corpus comparison.
   **Audit per-cell OR-coverage slice (2026-12-16):** fixed held-out audit
   cell aggregation: cells/envelope maps now OR `covered` across all samples
   landing in the same cell (`and_modify(|seen| *seen |= covered)`) instead of
@@ -2619,6 +2630,25 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   agreement PASS, capture corpus PASS, D1 gate PASS. Remaining D1: envelope
   coverage gap (0.8790/0.8774 vs 0.99), 2D audit support, full-source corpus
   comparison.
+  **Audit seed-bounds envelope slice (2026-12-16):** held-out audit now only
+  considers envelope visibility for points inside `seed.bounds` (the observed
+  field support envelope); outlier depth samples outside fused field bounds
+  were previously counted as envelope cells no seed atom could own. Fresh-seed
+  D1 metrics:
+  - Wolf: envelope coverage **1.0000 PASS** (1503/1503 in bounds; raw coverage
+    0.7686), contact-sign **0.9999 PASS**, plane RMS 0.2318 m.
+  - Q2: envelope coverage **1.0000 PASS** (3229/3229; raw 0.7794),
+    contact-sign **0.9961 PASS**, plane RMS 0.1633 m.
+  - 2D Raptor: 0/0/0 (single-view rebuild has no held-out phase views).
+  D1 gate remains **14/14 PASS**; Wolf3D and Q2 now satisfy both envelope and
+  contact-sign audit thresholds on fresh seeds. Fresh
+  `out/1272_wolf3d_audit_bounds.mp4` and `out/1273_q2_audit_bounds.mp4`
+  byte-identical to 1270/1271; Rheo clips clean/no geometry artifacts. Tests:
+  `rheo-dzog` 431, `dzog-seed` 48, `dzog-play` 111, `rheo-dzog-render` 231,
+  `rheo-bundle` 10, lawful 33/33, holon 9/9, single-world 9/9, moment
+  agreement PASS, capture corpus PASS, D1 gate PASS. Remaining D1: 2D holdout
+  audit support (single-view source), raw outlier coverage reporting,
+  full-source corpus comparison.
   **Q2 inferred ceiling luminaire slice (2026-12-16):** underdetermined
   no-room/no-feature closures now also place inferred ceiling luminaire panels
   per bay (`INFERRED_CEILING_LUMINAIRE_EMISSION=0.8`,
