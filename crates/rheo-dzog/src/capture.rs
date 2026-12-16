@@ -2994,6 +2994,94 @@ pub fn factor_graph_refine_incremental(
     ))
 }
 
+/// Deterministic outer calibration result for shared focal scale and radial
+/// distortion coefficient.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct IntrinsicsCalibration {
+    pub focal_scale: f32,
+    pub radial_k1: f32,
+    pub initial_cost: f64,
+    pub final_cost: f64,
+    pub evaluations: usize,
+    pub converged: bool,
+    pub provenance: Origin,
+}
+
+/// Deterministic pattern-search calibration of shared focal scale and radial
+/// distortion k1, with each evaluation running the full factor graph at fixed
+/// intrinsics and minimizing unweighted reprojection cost (outlier gating
+/// disabled during calibration to keep the objective comparable).
+pub fn calibrate_factor_graph_intrinsics(
+    evidence: &CaptureEvidence,
+    options: &FactorGraphOptions,
+) -> Result<IntrinsicsCalibration, String> {
+    if !options.focal_scale.is_finite() || options.focal_scale <= 0.0 {
+        return Err("intrinsics calibration: focal_scale must be finite and positive".into());
+    }
+    if !options.radial_k1.is_finite() {
+        return Err("intrinsics calibration: radial_k1 must be finite".into());
+    }
+    let evaluate = |focal: f32, radial: f32, evaluations: &mut usize| -> Result<f64, String> {
+        let mut opts = options.clone();
+        opts.focal_scale = focal;
+        opts.radial_k1 = radial;
+        opts.outlier_threshold_px = 0.0;
+        opts.huber_delta_px = 0.0;
+        let (_, summary) = factor_graph_refine(evidence, &opts)?;
+        *evaluations += 1;
+        Ok(summary.final_cost)
+    };
+    let mut evaluations = 0usize;
+    let mut best_focal = options.focal_scale;
+    let mut best_radial = options.radial_k1;
+    let initial_cost = evaluate(best_focal, best_radial, &mut evaluations)?;
+    let mut best_cost = initial_cost;
+    let mut focal_step = 0.05f32;
+    let mut radial_step = 0.05f32;
+    let mut converged = false;
+    for _ in 0..32 {
+        if focal_step < 1.0e-4 && radial_step < 1.0e-4 {
+            converged = true;
+            break;
+        }
+        let mut improved = false;
+        let candidates = [
+            (best_focal + focal_step, best_radial),
+            (best_focal - focal_step, best_radial),
+            (best_focal, best_radial + radial_step),
+            (best_focal, best_radial - radial_step),
+        ];
+        for (focal, radial) in candidates {
+            if !(0.2..=3.0).contains(&focal) || !radial.is_finite() || radial.abs() > 2.0 {
+                continue;
+            }
+            let cost = evaluate(focal, radial, &mut evaluations)?;
+            if cost + 1.0e-12 < best_cost {
+                best_focal = focal;
+                best_radial = radial;
+                best_cost = cost;
+                improved = true;
+            }
+        }
+        if !improved {
+            focal_step *= 0.5;
+            radial_step *= 0.5;
+        }
+    }
+    if focal_step < 1.0e-4 && radial_step < 1.0e-4 {
+        converged = true;
+    }
+    Ok(IntrinsicsCalibration {
+        focal_scale: best_focal,
+        radial_k1: best_radial,
+        initial_cost,
+        final_cost: best_cost,
+        evaluations,
+        converged,
+        provenance: Origin::Inferred,
+    })
+}
+
 /// Held-out localize-only evaluation report over whole held-out views.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FactorGraphHoldoutReport {
@@ -5089,6 +5177,59 @@ mod tests {
             &LandmarkAssociationOptions {
                 reprojection_tol_px: -1.0,
                 ..Default::default()
+            }
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn intrinsics_calibration_recovers_focal_and_radial_distortion() {
+        let base = box_scene();
+        let focal_truth = 1.12f64;
+        let k1_truth = 0.08f64;
+        let mut distorted = base.clone();
+        for point in &mut distorted.points {
+            for obs in &mut point.observations {
+                let view = &base.views[obs.view];
+                let k = camera_intrinsics(view);
+                let cx = 0.5 * view.width as f64;
+                let cy = 0.5 * view.height as f64;
+                let nx = (obs.uv[0] as f64 - cx) / k[0][0];
+                let ny = (obs.uv[1] as f64 - cy) / k[1][1];
+                let factor = focal_truth * (1.0 + k1_truth * (nx * nx + ny * ny));
+                obs.uv = [
+                    (cx + (obs.uv[0] as f64 - cx) * factor) as f32,
+                    (cy + (obs.uv[1] as f64 - cy) * factor) as f32,
+                ];
+            }
+        }
+        let options = FactorGraphOptions {
+            outlier_threshold_px: 0.0,
+            huber_delta_px: 0.0,
+            max_iterations: 20,
+            ..Default::default()
+        };
+        let calibration = calibrate_factor_graph_intrinsics(&distorted, &options).unwrap();
+        assert!(calibration.final_cost < calibration.initial_cost * 0.01);
+        assert!(
+            (calibration.focal_scale - focal_truth as f32).abs() < 0.03,
+            "focal {} vs {focal_truth}",
+            calibration.focal_scale
+        );
+        assert!(
+            (calibration.radial_k1 - k1_truth as f32).abs() < 0.03,
+            "k1 {} vs {k1_truth}",
+            calibration.radial_k1
+        );
+        assert!(calibration.evaluations > 1);
+        assert!(calibration.converged);
+        let again = calibrate_factor_graph_intrinsics(&distorted, &options).unwrap();
+        assert_eq!(again, calibration);
+        assert!(calibrate_factor_graph_intrinsics(
+            &distorted,
+            &FactorGraphOptions {
+                focal_scale: 0.0,
+                ..options
             }
         )
         .is_err());

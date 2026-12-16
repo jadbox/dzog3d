@@ -1435,6 +1435,12 @@ explicit.
   box view2 perturbation test closes loop cost <1e-6 and center error <0.05 m,
   deterministic; invalid loop validation errors.
 
+### P1 focal + radial intrinsics calibration (2026-12-16)
+
+- Outer deterministic pattern-search calibration of shared focal scale and
+  radial k1 over factor-graph reprojection cost. Synthetic box distorted with
+  focal 1.12/k1 0.08 recovers both within 0.03, cost <1% initial, deterministic.
+
 ## Measured progress (2026-12-15, lawful projection closure)
 
 - **Single primitive/plan:** `ArchQuad` + `SeedFrame`; `architecture_plan`

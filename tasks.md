@@ -609,9 +609,26 @@ measured gate, not prose.
   clean. Tests: `rheo-dzog` **433**, `dzog-seed` 48, `dzog-play` 111,
   `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33, holon 9/9,
   single-world 9/9, moment agreement PASS, capture corpus PASS, D1 gate PASS.
+  **P1 focal + radial intrinsics calibration slice (2026-12-16):** added
+  `IntrinsicsCalibration` and `calibrate_factor_graph_intrinsics` in
+  `capture.rs`: deterministic pattern-search calibration of shared focal scale
+  and radial distortion k1 (step 0.05 halving to <1e-4, bounded focal
+  0.2..3.0 and |k1|<=2), each evaluation running the full factor graph at
+  fixed intrinsics with outlier gating/Huber disabled for comparable
+  unweighted reprojection cost; reports initial/final cost, evaluation count,
+  convergence and provenance. Test
+  `intrinsics_calibration_recovers_focal_and_radial_distortion` distorts the
+  box with focal 1.12 + k1 0.08 and recovers both within 0.03 while cost drops
+  below 1% initial, converged and deterministic; invalid focal errors. Note:
+  outer coordinate search over exact factor-graph cost, not joint Schur
+  intrinsics variables. Fresh `out/1280_wolf3d_p1_intrinsics_calib.mp4` and
+  `out/1281_q2_p1_intrinsics_calib.mp4` byte-identical to 1278/1279; Rheo
+  clips clean. Tests: `rheo-dzog` **434**, `dzog-seed` 48, `dzog-play` 111,
+  `rheo-dzog-render` 231, `rheo-bundle` 10, lawful 33/33, holon 9/9,
+  single-world 9/9, moment agreement PASS, capture corpus PASS, D1 gate PASS.
   Remaining P1: held-out real Q2 localization quality (8.13 px RMS), Wolf
-  near-static refusal, non-planar intrinsics, rolling-shutter opt-in, and
-  closed-form 5-pt.
+  near-static refusal, rolling-shutter opt-in, closed-form 5-pt, and joint
+  in-Schur intrinsics refinement.
   **Q2/Wolf3D default-path validation + seed lighting priority (2026-12-16):**
   production now applies seed-derived `LightingClosure` even when a bundle
   `.fit.json` exists; stale fit lighting values are opt-in only via
@@ -2582,6 +2599,14 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
   96 frames); byte-identical to 1276/1277.
 - Rheo clip: Wolf clean (no defects); Q2 clean, no defects, coherent
   architecture/lighting, lamps visible but dim noted.
+
+### Fresh Rheo after P1 intrinsics calibration (2026-12-16)
+
+- Recorded `out/1280_wolf3d_p1_intrinsics_calib.mp4` and
+  `out/1281_q2_p1_intrinsics_calib.mp4` (4.0 s, 1280x720, 24 fps, SSAA4,
+  96 frames); byte-identical to 1278/1279.
+- Rheo clip: Wolf clean (no defects); Q2 no significant artifacts/geometry
+  breaks, consistent lighting, lamps visible, coherent architecture.
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 

@@ -2482,6 +2482,11 @@ across scales rather than smallest scale priority; real contact-sign agreement
 rises to ~0.92 (threshold 0.95), envelope coverage remains ~0.86-0.88, and 2D
 holdout still has no agreeing observed views.
 
+**Shared focal and radial intrinsics calibration (2026-12-16).** Deterministic
+outer pattern search calibrates shared focal scale and radial distortion k1
+against the full factor graph's unweighted reprojection cost with outlier
+gating disabled; synthetic distorted box recovers both parameters within 0.03.
+
 **Explicit pose-graph loop-closure factors (2026-12-16).** Factor-graph
 refinement accepts optional relative-pose loop measurements between views
 (6-DOF rotation/translation residuals with information weight), adds their
