@@ -3692,6 +3692,13 @@ fn architecture_spatial_data(
     rough: f32,
     closure: [f32; 4],
 ) -> (f32, f32, f32, [f32; 3], SurfaceSpatialData) {
+    use rheo_dzog::observed_level::{MATERIAL_FORM_DOOR, MATERIAL_FORM_PANEL};
+    use rheo_dzog::unfoldment::{
+        ARCH_FORM_ACCENT, ARCH_FORM_CROWN_TRIM, ARCH_FORM_DARK_REVEAL, ARCH_FORM_DECAL,
+        ARCH_FORM_DOOR, ARCH_FORM_MACHINE, ARCH_FORM_RIB, ARCH_FORM_SCREEN, ARCH_FORM_VENT,
+        ARCH_FORM_WALL_MASONRY, ARCH_FORM_WALL_PANEL, ARCH_FORM_WALL_TIMBER,
+    };
+    const DOOR_FORM: u32 = 11;
     // (level, gain, neutral_mix, neutral_color, spatial)
     let trim_level = if closure[2].is_finite() && closure[2] >= 0.0 {
         closure[2]
@@ -3721,19 +3728,25 @@ fn architecture_spatial_data(
             uv: [1.0, 1.0, 0.0, 1.0],
         }
     };
+    // Explicit material-form descriptors are the primary data source; raw
+    // material-form ids (seed/observed carriers) keep their form instead of
+    // collapsing to form 0. Role priors apply only where no form is measured.
     let (level, gain, neutral_mix, neutral_color, form): (f32, f32, f32, [f32; 3], u32) =
         match material_form {
-            34 => (0.36, 0.62, 0.0, neutral_trim, 3),   // masonry
-            35 => (0.36, 0.62, 0.0, neutral_trim, 1),   // timber
-            36 => (trim_level, 1.16, trim_mix, neutral_trim, 0), // crown trim
-            37 => (0.07, 0.62, 0.0, neutral_trim, 0),   // dark reveal
-            38 => (0.42, 0.62, 0.0, neutral_trim, 0),   // decal
-            39 => (0.56, 0.62, 0.0, neutral_trim, 9),   // wall panel
-            40 => (0.36, 0.62, 0.0, neutral_white, 9),  // screen
-            41 => (0.22, 0.62, 0.0, neutral_trim, 5),   // rib
-            42 => (0.42, 0.62, 0.0, neutral_trim, 2),   // accent cloth
-            43 => (0.56, 0.62, 0.0, neutral_trim, 9),   // vent
-            44 => (0.22, 0.62, 0.0, neutral_trim, 9),   // machine
+            ARCH_FORM_WALL_MASONRY | 3 => (0.36, 0.62, 0.0, neutral_trim, 3),
+            ARCH_FORM_WALL_TIMBER | 1 => (0.36, 0.62, 0.0, neutral_trim, 1),
+            ARCH_FORM_CROWN_TRIM => (trim_level, 1.16, trim_mix, neutral_trim, 0),
+            ARCH_FORM_DARK_REVEAL => (0.07, 0.62, 0.0, neutral_trim, 0),
+            ARCH_FORM_DECAL => (0.42, 0.62, 0.0, neutral_trim, 0),
+            ARCH_FORM_WALL_PANEL | MATERIAL_FORM_PANEL => (0.56, 0.62, 0.0, neutral_trim, 9),
+            ARCH_FORM_SCREEN => (0.36, 0.62, 0.0, neutral_white, 9),
+            ARCH_FORM_RIB | 5 => (0.22, 0.62, 0.0, neutral_trim, 5),
+            ARCH_FORM_ACCENT | 2 => (0.42, 0.62, 0.0, neutral_trim, 2),
+            ARCH_FORM_VENT => (0.56, 0.62, 0.0, neutral_trim, 9),
+            ARCH_FORM_MACHINE => (0.22, 0.62, 0.0, neutral_trim, 9),
+            ARCH_FORM_DOOR | MATERIAL_FORM_DOOR => (0.40, 0.62, 0.0, neutral_trim, DOOR_FORM),
+            4 => (1.12, 0.62, 0.0, neutral_trim, 4),
+            6 => (0.30, 0.62, 0.0, neutral_trim, 7),
             0 => match role {
                 1 | 9 => (1.12, 0.62, 0.0, neutral_trim, 4), // floor tiles
                 3 => (0.125, 0.62, 0.0, neutral_trim, 6),    // ceiling
@@ -3742,14 +3755,6 @@ fn architecture_spatial_data(
                 6 => (0.22, 0.62, 0.0, neutral_trim, 5),     // beam
                 7 => (0.085, 0.62, 0.0, neutral_trim, 5),    // portal frame
                 8 => (0.70, 0.62, clamp01(closure[0]), neutral_white, 0), // luminaire
-                10 => (0.36, 0.62, 0.0, neutral_trim, 3),
-                11 => (trim_level, 1.16, trim_mix, neutral_trim, 0),
-                12 => (0.07, 0.62, 0.0, neutral_trim, 0),
-                13 => (0.36, 0.62, 0.0, neutral_white, 9),
-                14 => (0.22, 0.62, 0.0, neutral_trim, 5),
-                15 => (0.42, 0.62, 0.0, neutral_trim, 2),
-                16 => (0.56, 0.62, 0.0, neutral_trim, 9),
-                17 => (0.22, 0.62, 0.0, neutral_trim, 9),
                 _ => (0.36, 0.62, 0.0, neutral_trim, 0),
             },
             _ => (0.36, 0.62, 0.0, neutral_trim, 0),
@@ -3868,6 +3873,23 @@ fn architecture_spatial_data(
             }
             s
         }
+        DOOR_FORM => {
+            // Door frame/inset/bevel relief: vertical leaf anisotropy with
+            // fine bevel edges and a deeper inset than panel or masonry.
+            let mut s = std(form_scale);
+            s.bands = normalized_bands([0.08, 0.14, 0.28, 0.40]);
+            s.anisotropy = 0.68;
+            s.edge_density = 0.56;
+            s.contrast = 0.42;
+            s.periodicity_scale = 1.0;
+            s.relief = 0.72;
+            s.component_size_mean = 0.30;
+            s.uv = [0.55, 1.0, 0.0, 1.0];
+            if !(form_scale.is_finite() && form_scale > 0.0) {
+                s.form_scale = 0.68;
+            }
+            s
+        }
         _ => std(form_scale),
     };
     spatial.spatial_roughness = clamp01(rough);
@@ -3937,7 +3959,7 @@ pub fn compile_architecture_surface_form(
         input.emission.max(0.0)
     };
     let seed_hash = surface_seed_hash(
-        input.role as usize,
+        input.material_form as usize,
         input.material_form,
         &[
             input.form_scale.to_bits(),
@@ -3960,7 +3982,7 @@ pub fn compile_architecture_surface_form(
             clamp01(albedo[0]),
             clamp01(albedo[1]),
             clamp01(albedo[2]),
-            clamp01(if input.roughness > 0.0 { input.roughness } else { 0.55 }),
+            clamp01(input.roughness),
         ],
         optics: [clamp01(input.metallic), emission, spatial.form_scale, coverage],
         bands: spatial.bands,
@@ -3987,6 +4009,105 @@ pub fn compile_architecture_surface_form(
     };
     form.validate()?;
     Ok(form)
+}
+
+/// Convert one unified `rheo_dzog::SurfaceForm` row directly into the GPU
+/// table row. Measured albedo, optics, spatial bands, relief, scale, seed and
+/// provenance pass through; observed pages are retained only for
+/// evidence-writing provenance, and inferred forms always synthesize with no
+/// observed page or radiance face.
+pub fn compile_surface_form(
+    form: &rheo_dzog::surface_form::SurfaceForm,
+) -> Result<SurfaceFormGpu, String> {
+    use rheo_dzog::observed_world::AppearanceFace;
+    form.validate()?;
+    let band_sum: f32 = form.spatial.band_energy.iter().sum();
+    let bands = if band_sum.is_finite() && band_sum > 1.0e-6 {
+        [
+            form.spatial.band_energy[0] / band_sum,
+            form.spatial.band_energy[1] / band_sum,
+            form.spatial.band_energy[2] / band_sum,
+            form.spatial.band_energy[3] / band_sum,
+        ]
+    } else {
+        [0.25; 4]
+    };
+    let form_scale = if form.form_scale.is_finite() && form.form_scale > 0.0 {
+        form.form_scale.clamp(0.02, 8.0)
+    } else if form.spatial.periodicity_scale.is_finite() && form.spatial.periodicity_scale > 0.0 {
+        form.spatial.periodicity_scale.clamp(0.02, 8.0)
+    } else {
+        0.5
+    };
+    let atlas_tile = match form.observed_page_slot() {
+        Some(tile) if (tile as usize) < FIELD_ATLAS_SLOTS => tile as u32,
+        _ => SURFACE_ATLAS_NONE,
+    };
+    let flags = if form.appearance.sample_before_form {
+        SURFACE_APPEARANCE_SAMPLE_BEFORE_FORM
+    } else {
+        0
+    };
+    let uv_length = |basis: [f32; 3]| -> f32 {
+        let length =
+            (basis[0] * basis[0] + basis[1] * basis[1] + basis[2] * basis[2]).sqrt();
+        if length.is_finite() && length > 1.0e-4 {
+            length
+        } else {
+            1.0
+        }
+    };
+    let angle = if form.appearance.uv_u[0].is_finite() && form.appearance.uv_u[1].is_finite() {
+        form.appearance.uv_u[1].atan2(form.appearance.uv_u[0])
+    } else {
+        0.0
+    };
+    let face = match form.appearance.face {
+        AppearanceFace::Reflectance => SURFACE_FACE_REFLECTANCE,
+        AppearanceFace::Radiance => SURFACE_FACE_RADIANCE,
+    };
+    let gpu = SurfaceFormGpu {
+        albedo: [
+            form.albedo[0],
+            form.albedo[1],
+            form.albedo[2],
+            form.roughness,
+        ],
+        optics: [
+            form.metallic,
+            form.emission,
+            form_scale,
+            form.coverage,
+        ],
+        bands,
+        stats: [
+            form.spatial.orientation_anisotropy,
+            form.spatial.edge_density,
+            form.spatial.contrast,
+            form.spatial.periodicity_scale,
+        ],
+        relief: [
+            form.spatial.component_size_mean,
+            form.spatial.relief,
+            form.spatial.roughness,
+            0.0,
+        ],
+        seed: [
+            form.seed,
+            origin_form_code(form.provenance.origin),
+            u32::from(form.provenance.producer.code()),
+            form.provenance.generation,
+        ],
+        appearance: [face, atlas_tile, flags, 0],
+        uv: [
+            uv_length(form.appearance.uv_u),
+            uv_length(form.appearance.uv_v),
+            angle,
+            1.0,
+        ],
+    };
+    gpu.validate()?;
+    Ok(gpu)
 }
 
 /// Bounded CPU mirror of the shader's surface-form table.
@@ -21184,5 +21305,181 @@ mod surface_form_tests {
         assert_eq!(material_tile_candidates().start, FIELD_ATLAS_TILES);
         assert_eq!(table.form(0).unwrap().appearance[1], SURFACE_ATLAS_NONE);
         assert_eq!(table.form(SURFACE_FORM_ARCH_BASE).unwrap().appearance[1], SURFACE_ATLAS_NONE);
+    }
+
+    #[test]
+    fn door_arch_form_is_distinct_without_hue_and_observed_passes_through() {
+        use rheo_dzog::observed_level::{MATERIAL_FORM_DOOR, MATERIAL_FORM_PANEL};
+        use rheo_dzog::unfoldment::{
+            ARCH_FORM_DOOR, ARCH_FORM_WALL_MASONRY, ARCH_FORM_WALL_PANEL,
+        };
+        let neutral = [0.42, 0.42, 0.42];
+        let make = |form: u32| {
+            let mut input = arch(10, form);
+            input.albedo = neutral;
+            input.origin = Origin::Inferred;
+            input.field_atlas = None;
+            compile_architecture_surface_form(&input).expect("form")
+        };
+        let door = make(ARCH_FORM_DOOR);
+        let door_raw = make(MATERIAL_FORM_DOOR);
+        let panel = make(ARCH_FORM_WALL_PANEL);
+        let panel_raw = make(MATERIAL_FORM_PANEL);
+        let masonry = make(ARCH_FORM_WALL_MASONRY);
+        assert_eq!(door.bands, door_raw.bands);
+        assert_eq!(door.stats, door_raw.stats);
+        assert_eq!(door.relief, door_raw.relief);
+        assert_eq!(door.uv, door_raw.uv);
+        assert_eq!(panel.bands, panel_raw.bands);
+        // Distinct frame/inset/bevel relief at identical neutral albedo.
+        assert_ne!(door.bands, panel.bands);
+        assert_ne!(door.bands, masonry.bands);
+        assert_ne!(door.uv, panel.uv);
+        assert_ne!(door.uv, masonry.uv);
+        assert!(door.relief[1] > panel.relief[1]);
+        assert!(door.relief[1] > masonry.relief[1]);
+        assert!(door.stats[1] > masonry.stats[1]);
+        assert!(door.stats[3] > 0.5 && panel.stats[3] > 0.5);
+        // Observed door carriers pass provenance, field tile and measured
+        // scale/roughness through.
+        let mut observed = arch(10, ARCH_FORM_DOOR);
+        observed.origin = Origin::Observed;
+        observed.field_atlas = Some(23);
+        observed.form_scale = 0.37;
+        observed.roughness = 0.41;
+        observed.albedo = neutral;
+        let form = compile_architecture_surface_form(&observed).expect("observed door");
+        assert!(form.writes_evidence());
+        assert_eq!(form.appearance[0], SURFACE_FACE_REFLECTANCE);
+        assert_eq!(form.appearance[1], 23);
+        assert_eq!(form.optics[2], 0.37);
+        assert_eq!(form.albedo[3], 0.41);
+        assert!(form.validate().is_ok());
+        // Measured zero roughness is preserved, not replaced by a prior.
+        let mut smooth = observed;
+        smooth.roughness = 0.0;
+        let smooth_form = compile_architecture_surface_form(&smooth).expect("smooth");
+        assert_eq!(smooth_form.albedo[3], 0.0);
+        // Raw material form 1 (timber) keeps its own form instead of form 0.
+        let timber = make(1);
+        assert_ne!(timber.bands, make(0).bands);
+    }
+
+    #[test]
+    fn surface_form_conversion_passes_observed_data_and_strips_inferred_pages() {
+        use rheo_dzog::implicate::SeedMaterial;
+        use rheo_dzog::observed_world::{
+            AppearanceFace, AppearanceRecord, SpatialFormStats,
+        };
+        use rheo_dzog::provenance::{
+            Origin as DzOrigin, ProducerRelation, ProvenanceRecord,
+        };
+        use rheo_dzog::surface_form::SurfaceForm;
+        let spatial = SpatialFormStats {
+            band_energy: [0.1, 0.2, 0.3, 0.4],
+            orientation_anisotropy: -0.3,
+            edge_density: 0.25,
+            contrast: 0.35,
+            periodicity_scale: 0.56,
+            component_size_mean: 0.11,
+            relief: 0.66,
+            roughness: 0.44,
+        };
+        let observed = SurfaceForm {
+            albedo: [0.11, 0.22, 0.33],
+            roughness: 0.44,
+            metallic: 0.23,
+            emission: 0.12,
+            form: 10,
+            form_scale: 0.56,
+            spatial,
+            appearance: AppearanceRecord {
+                face: AppearanceFace::Radiance,
+                coverage: 0.65,
+                uv_u: [0.8, 0.1, 0.0],
+                uv_v: [-0.1, 0.9, 0.0],
+                atlas_owner: 2,
+                atlas_slot: 7,
+                mip_owner: 3,
+                sample_before_form: true,
+            },
+            coverage: 0.65,
+            confidence: 0.7,
+            seed: 0x1234_5678,
+            provenance: ProvenanceRecord::new(
+                DzOrigin::Observed,
+                ProducerRelation::ObservedEvidence,
+                2,
+            ),
+        };
+        observed.validate().unwrap();
+        let gpu = compile_surface_form(&observed).expect("convert");
+        gpu.validate().unwrap();
+        assert_eq!(gpu.albedo, [0.11, 0.22, 0.33, 0.44]);
+        assert_eq!(gpu.optics, [0.23, 0.12, 0.56, 0.65]);
+        assert_eq!(gpu.bands, [0.1, 0.2, 0.3, 0.4]);
+        assert_eq!(
+            gpu.stats,
+            [-0.3, 0.25, 0.35, 0.56]
+        );
+        assert_eq!(gpu.relief, [0.11, 0.66, 0.44, 0.0]);
+        assert_eq!(gpu.seed, [0x1234_5678, 0, 0, 2]);
+        assert_eq!(
+            gpu.appearance,
+            [SURFACE_FACE_RADIANCE, 7, SURFACE_APPEARANCE_SAMPLE_BEFORE_FORM, 0]
+        );
+        let u = 0.8_f32.hypot(0.1);
+        let v = 0.1_f32.hypot(0.9);
+        assert!((gpu.uv[0] - u).abs() < 1.0e-5);
+        assert!((gpu.uv[1] - v).abs() < 1.0e-5);
+        assert!(gpu.uv[2].is_finite());
+        // Inferred forms never carry an observed radiance face or page.
+        let mut inferred = observed;
+        inferred.provenance = ProvenanceRecord::inferred_closure(3);
+        let error = compile_surface_form(&inferred).unwrap_err();
+        assert!(error.contains("radiance face"), "{error}");
+        inferred.appearance.face = AppearanceFace::Reflectance;
+        inferred.appearance.coverage = 1.0;
+        let inferred_gpu = compile_surface_form(&inferred).expect("inferred reflectance");
+        assert_eq!(inferred_gpu.appearance[0], SURFACE_FACE_REFLECTANCE);
+        assert_eq!(inferred_gpu.appearance[1], SURFACE_ATLAS_NONE);
+        assert_eq!(inferred_gpu.seed[1], 2);
+        assert_eq!(
+            inferred_gpu.seed[2],
+            u32::from(ProducerRelation::InferredClosure.code())
+        );
+        // The seed-material compiler row converts with the same provenance
+        // and measured roughness/form scale.
+        let seed_material = SeedMaterial {
+            albedo: [0.2, 0.2, 0.2],
+            roughness: 0.8,
+            form: 10,
+            weight: 1.0,
+        };
+        let seed_form = SurfaceForm::from_seed_material(
+            3,
+            &seed_material,
+            ProvenanceRecord::inferred_closure(0),
+        );
+        let seed_gpu = compile_surface_form(&seed_form).expect("seed convert");
+        assert_eq!(seed_gpu.appearance[0], SURFACE_FACE_REFLECTANCE);
+        assert_eq!(seed_gpu.appearance[1], SURFACE_ATLAS_NONE);
+        assert_eq!(seed_gpu.albedo[3], 0.8);
+    }
+
+    #[test]
+    fn shader_has_no_door_form_or_role_branch() {
+        let shader = include_str!("room.wgsl");
+        for token in [
+            "ARCH_FORM_DOOR",
+            "MATERIAL_FORM_DOOR",
+            "material_form == 10",
+            "door_form",
+            "role ==",
+            "descriptor ==",
+        ] {
+            assert!(!shader.contains(token), "shader carries form role branch: {token}");
+        }
+        assert!(shader.contains("fn surface_form_for_hit(hit: Hit) -> SurfaceForm"));
     }
 }

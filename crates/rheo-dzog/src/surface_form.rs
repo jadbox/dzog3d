@@ -8,6 +8,7 @@
 //! and provenance are data.
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::observed_world::{
     AppearanceFace, AppearanceRecord, MaterialAppearance, ObservedMaterial, ObservedWorld,
@@ -17,6 +18,56 @@ use crate::provenance::{Origin, ProducerRelation, ProvenanceRecord};
 
 /// Schema string carried by serialized surface-form tables.
 pub const SURFACE_FORM_SCHEMA: &str = "rheo-surface-form/1";
+
+/// Versioned serialization envelope for one compiled surface-form table.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SurfaceFormDocument {
+    pub schema: String,
+    pub forms: Vec<SurfaceForm>,
+}
+
+impl SurfaceFormDocument {
+    pub fn new(forms: Vec<SurfaceForm>) -> Self {
+        Self {
+            schema: SURFACE_FORM_SCHEMA.into(),
+            forms,
+        }
+    }
+
+    pub fn from_world(world: &ObservedWorld) -> Self {
+        Self::new(SurfaceForm::table_from_world(world))
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if self.schema != SURFACE_FORM_SCHEMA {
+            return Err(format!(
+                "surface form schema {:?} is not {SURFACE_FORM_SCHEMA}",
+                self.schema
+            ));
+        }
+        for (index, form) in self.forms.iter().enumerate() {
+            form.validate()
+                .map_err(|error| format!("surface form row {index}: {error}"))?;
+        }
+        Ok(())
+    }
+
+    pub fn encode(&self) -> Result<Vec<u8>, String> {
+        self.validate()?;
+        serde_json::to_vec(self).map_err(|error| format!("surface form encode: {error}"))
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, String> {
+        let document: Self = serde_json::from_slice(bytes)
+            .map_err(|error| format!("surface form decode: {error}"))?;
+        document.validate()?;
+        Ok(document)
+    }
+
+    pub fn digest(&self) -> Result<[u8; 32], String> {
+        Ok(Sha256::digest(self.encode()?).into())
+    }
+}
 
 /// One compiled material/form row. `seed` is the stable procedural phase for
 /// this material identity; `appearance` owns face/UV/atlas/mip precedence.
@@ -120,7 +171,8 @@ impl SurfaceForm {
                 roughness: material.roughness,
                 ..SpatialFormStats::default()
             },
-            appearance: AppearanceRecord::observed_reflectance(0.0, slot),
+            // An inferred form owns no observed page or atlas slot.
+            appearance: AppearanceRecord::observed_reflectance(0.0, 0),
             coverage: 0.0,
             confidence: 0.0,
             seed: surface_seed(slot, material.albedo, material.form),
@@ -138,6 +190,19 @@ impl SurfaceForm {
                 Self::from_observed_material(index.min(u16::MAX as usize) as u16, material)
             })
             .collect()
+    }
+
+    /// Stable digest of a compiled table (schema + rows, little-endian safe
+    /// through the canonical JSON encoding).
+    pub fn table_digest(forms: &[SurfaceForm]) -> Result<[u8; 32], String> {
+        SurfaceFormDocument::new(forms.to_vec()).digest()
+    }
+
+    /// The observed atlas page this form may sample, if its provenance and
+    /// coverage permit one. Inferred/unknown forms own no observed page.
+    pub fn observed_page_slot(&self) -> Option<u16> {
+        (self.provenance.origin.writes_evidence() && self.appearance.coverage > 0.0)
+            .then_some(self.appearance.atlas_slot)
     }
 
     /// Observed radiance pages live only on observed provenance. Inferred
@@ -168,7 +233,7 @@ impl SurfaceForm {
         self.spatial.validate()?;
         self.appearance.validate()?;
         self.provenance.validate()?;
-        if self.provenance.origin != Origin::Observed
+        if !self.provenance.origin.writes_evidence()
             && self.appearance.face == AppearanceFace::Radiance
         {
             return Err("inferred surface form cannot carry an observed radiance face".into());
@@ -249,7 +314,11 @@ impl SurfaceForm {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::implicate::SeedMaterial;
+    use crate::implicate::{MAX_SEED_MATERIALS, SeedMaterial};
+    use crate::observed_world::{
+        MaterialMergePolicy, OBSERVED_WORLD_SCHEMA, ObjectDetail, ObservedFeature, ObservedRegion,
+        RegionSupport, SupportSpace, observed_evidence_provenance,
+    };
 
     fn material(form: u32) -> ObservedMaterial {
         ObservedMaterial {
@@ -348,5 +417,324 @@ mod tests {
         form.validate().unwrap();
         form.appearance.face = AppearanceFace::Radiance;
         assert!(form.validate().unwrap_err().contains("radiance face"));
+    }
+
+    fn observed_material(
+        form: u32,
+        roughness: f32,
+        scale: f32,
+        albedo: [f32; 3],
+        emission: f32,
+        slot: u16,
+        coverage: f32,
+    ) -> ObservedMaterial {
+        ObservedMaterial {
+            albedo,
+            roughness,
+            form,
+            weight: 1.0,
+            support_count: 4,
+            merged_from: 0,
+            appearance: Some(MaterialAppearance {
+                metallic: 0.0,
+                emission,
+                spatial_form: SpatialFormStats {
+                    band_energy: [0.1, 0.2, 0.3, 0.4],
+                    orientation_anisotropy: 0.2,
+                    edge_density: 0.3,
+                    contrast: 0.25,
+                    periodicity_scale: scale,
+                    component_size_mean: 0.04,
+                    relief: 0.5,
+                    roughness,
+                },
+                coverage,
+                confidence: 0.8,
+                provenance: ProvenanceRecord::new(
+                    Origin::Observed,
+                    ProducerRelation::ObservedEvidence,
+                    0,
+                ),
+                appearance: AppearanceRecord::observed_reflectance(coverage, slot),
+                prior_spatial_form: None,
+            }),
+        }
+    }
+
+    fn test_world(
+        materials: Vec<ObservedMaterial>,
+        features: Vec<ObservedFeature>,
+    ) -> ObservedWorld {
+        let count = materials.len();
+        ObservedWorld {
+            schema: OBSERVED_WORLD_SCHEMA.into(),
+            frame_count: 1,
+            valid_frames: 1,
+            unknown_frames: 0,
+            unknown_fraction: 0.0,
+            dropped_frames: [0; 4],
+            chronology: vec![0],
+            regions: vec![ObservedRegion {
+                id: 0,
+                materials: [0, 0, 0, 0],
+                forms: [9; 4],
+                wall_form: 9,
+                weight: 1.0,
+                support_count: 1,
+                confidence: 0.8,
+                extent: [1.0; 3],
+                aspect: 1.0,
+                openness: 0.1,
+                ceiling_openness: 0.1,
+                aperture: 0.1,
+                portal_width: 0.1,
+                light: [0.4, 0.2],
+                features_by_support: [0; 3],
+                max_feature_emission: 0.0,
+                contact: [u16::MAX; 4],
+                contact_weights: [0.0; 4],
+                support: Some(RegionSupport {
+                    support_space: SupportSpace::Planar,
+                    surface_patches: Vec::new(),
+                    support_materials: [0, 0, 0],
+                    feature_refs: Vec::new(),
+                    floor_level: None,
+                    ceiling_level: None,
+                    sky_openness: 0.1,
+                    portal: None,
+                    plane_family: [0.0, 0.0, 1.0],
+                    provenance: observed_evidence_provenance(),
+                }),
+            }],
+            materials,
+            features,
+            contacts: Vec::new(),
+            merge_policy: MaterialMergePolicy {
+                budget: MAX_SEED_MATERIALS,
+                requested: count,
+                retained: count,
+                merged: 0,
+                strategy: "test".into(),
+            },
+            provenance: Origin::Observed,
+            residual: None,
+        }
+    }
+
+    #[test]
+    fn serialization_round_trip_and_schema_version_are_enforced() {
+        let form = SurfaceForm::from_observed_material(5, &material(9));
+        form.validate().unwrap();
+        let json = serde_json::to_string(&form).unwrap();
+        let decoded: SurfaceForm = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded, form);
+        decoded.validate().unwrap();
+        for field in [
+            "\"albedo\"",
+            "\"roughness\"",
+            "\"metallic\"",
+            "\"emission\"",
+            "\"form\"",
+            "\"form_scale\"",
+            "\"spatial\"",
+            "\"appearance\"",
+            "\"coverage\"",
+            "\"confidence\"",
+            "\"seed\"",
+            "\"provenance\"",
+        ] {
+            assert!(json.contains(field), "serialized surface form missing {field}");
+        }
+        let document = SurfaceFormDocument::new(vec![form]);
+        assert_eq!(document.schema, SURFACE_FORM_SCHEMA);
+        let encoded = document.encode().unwrap();
+        let back = SurfaceFormDocument::decode(&encoded).unwrap();
+        assert_eq!(back, document);
+        assert_eq!(back.digest().unwrap(), document.digest().unwrap());
+        // Unknown/legacy schema strings are refused, never reinterpreted.
+        let mut versioned: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
+        versioned["schema"] = serde_json::Value::String("rheo-surface-form/0".into());
+        let bytes = serde_json::to_vec(&versioned).unwrap();
+        let error = SurfaceFormDocument::decode(&bytes).unwrap_err();
+        assert!(error.contains("schema"), "{error}");
+        let mut invalid = document.clone();
+        invalid.forms[0].roughness = 2.0;
+        assert!(invalid.validate().is_err());
+    }
+
+    #[test]
+    fn appearance_atlas_mip_and_sample_ownership_is_provenance_gated() {
+        let mut source = material(9);
+        let expected = AppearanceRecord {
+            face: AppearanceFace::Radiance,
+            coverage: 0.65,
+            uv_u: [0.8, 0.1, 0.0],
+            uv_v: [-0.1, 0.9, 0.0],
+            atlas_owner: 2,
+            atlas_slot: 11,
+            mip_owner: 3,
+            sample_before_form: true,
+        };
+        {
+            let detail = source.appearance.as_mut().unwrap();
+            detail.appearance = expected;
+            detail.provenance =
+                ProvenanceRecord::new(Origin::Observed, ProducerRelation::ObservedEvidence, 4);
+        }
+        let form = SurfaceForm::from_observed_material(11, &source);
+        form.validate().unwrap();
+        assert_eq!(form.appearance, expected);
+        assert_eq!(form.observed_page_slot(), Some(11));
+        // Mirrored evidence is still observed-support provenance.
+        let mut mirrored = form;
+        mirrored.provenance.origin = Origin::Mirrored;
+        mirrored.validate().unwrap();
+        assert_eq!(mirrored.observed_page_slot(), Some(11));
+        // Inferred forms own no observed page and cannot claim radiance.
+        let mut inferred = form;
+        inferred.provenance.origin = Origin::Inferred;
+        assert_eq!(inferred.observed_page_slot(), None);
+        assert!(inferred.validate().unwrap_err().contains("radiance face"));
+        inferred.appearance.face = AppearanceFace::Reflectance;
+        inferred.validate().unwrap();
+        // Legacy material without v2 detail is labelled Unknown, not Observed.
+        let mut legacy = material(9);
+        legacy.appearance = None;
+        let legacy_form = SurfaceForm::from_observed_material(2, &legacy);
+        legacy_form.validate().unwrap();
+        assert_eq!(legacy_form.provenance.origin, Origin::Unknown);
+        assert_eq!(legacy_form.appearance.face, AppearanceFace::Reflectance);
+        assert_eq!(legacy_form.observed_page_slot(), None);
+        // Seed/inferred forms synthesize reflectance data with no page.
+        let seed = SeedMaterial {
+            albedo: [0.25, 0.25, 0.25],
+            roughness: 0.8,
+            form: 10,
+            weight: 1.0,
+        };
+        let inferred_seed = SurfaceForm::from_seed_material(
+            7,
+            &seed,
+            ProvenanceRecord::inferred_closure(0),
+        );
+        inferred_seed.validate().unwrap();
+        assert_eq!(inferred_seed.appearance.face, AppearanceFace::Reflectance);
+        assert_eq!(inferred_seed.appearance.coverage, 0.0);
+        assert_eq!(inferred_seed.observed_page_slot(), None);
+        assert_eq!(inferred_seed.form, 10);
+        assert_eq!(inferred_seed.roughness, 0.8);
+    }
+
+    #[test]
+    fn merged_world_table_preserves_per_material_form_roughness_scale_and_carriers() {
+        let materials = vec![
+            observed_material(1, 0.31, 0.12, [0.2, 0.3, 0.4], 0.0, 5, 0.8),
+            observed_material(9, 0.62, 0.34, [0.4, 0.35, 0.3], 0.0, 6, 0.7),
+            observed_material(10, 0.47, 0.56, [0.5, 0.5, 0.5], 0.2, 7, 0.9),
+        ];
+        let features = vec![
+            ObservedFeature {
+                region: 0,
+                support: 1,
+                material: 2,
+                anchor: [0.0, 0.5],
+                half_extent: [0.1, 0.2],
+                emission: 0.0,
+                weight: 1.0,
+                support_count: 8,
+                confidence: 0.8,
+                provenance: observed_evidence_provenance(),
+                object: Some(ObjectDetail::default()),
+            },
+            ObservedFeature {
+                region: 0,
+                support: 0,
+                material: 0,
+                anchor: [0.1, 0.2],
+                half_extent: [0.05, 0.05],
+                emission: 0.0,
+                weight: 0.5,
+                support_count: 4,
+                confidence: 0.6,
+                provenance: observed_evidence_provenance(),
+                object: Some(ObjectDetail::default()),
+            },
+        ];
+        let world = test_world(materials, features);
+        world.validate().unwrap();
+        let table = SurfaceForm::table_from_world(&world);
+        assert_eq!(table.len(), 3);
+        assert_eq!(table[0].form, 1);
+        assert!((table[0].roughness - 0.31).abs() < 1.0e-6);
+        assert!((table[0].form_scale - 0.12).abs() < 1.0e-6);
+        assert_eq!(table[1].form, 9);
+        assert!((table[1].roughness - 0.62).abs() < 1.0e-6);
+        assert!((table[1].form_scale - 0.34).abs() < 1.0e-6);
+        // Door material is preserved on the feature carrier, not collapsed to
+        // form 0 / decal or fixed fallback values.
+        assert_eq!(table[2].form, 10);
+        assert!((table[2].roughness - 0.47).abs() < 1.0e-6);
+        assert!((table[2].form_scale - 0.56).abs() < 1.0e-6);
+        assert!((table[2].emission - 0.2).abs() < 1.0e-6);
+        for (index, form) in table.iter().enumerate() {
+            form.validate().unwrap();
+            assert!((form.roughness - 0.75).abs() > 1.0e-3, "row {index} lost roughness");
+            assert_ne!(form.form, 0, "row {index} lost material form");
+        }
+        let seeds: std::collections::BTreeSet<u32> =
+            table.iter().map(|form| form.seed).collect();
+        assert_eq!(seeds.len(), table.len());
+        for feature in &world.features {
+            let form = &table[feature.material as usize];
+            assert_eq!(form.appearance, world.materials[feature.material as usize]
+                .appearance
+                .as_ref()
+                .unwrap()
+                .appearance);
+        }
+    }
+
+    #[test]
+    fn material_identity_seed_and_table_digest_are_stable_and_sensitive() {
+        let a = SurfaceForm::from_observed_material(5, &material(9));
+        assert_eq!(a.seed, 0xf1ba_0485, "stable material identity seed");
+        let again = SurfaceForm::from_observed_material(5, &material(9));
+        assert_eq!(again.seed, a.seed);
+        assert_ne!(SurfaceForm::from_observed_material(6, &material(9)).seed, a.seed);
+        assert_ne!(SurfaceForm::from_observed_material(5, &material(1)).seed, a.seed);
+        let table = vec![
+            a,
+            SurfaceForm::from_observed_material(6, &material(1)),
+        ];
+        let digest = SurfaceForm::table_digest(&table).unwrap();
+        assert_eq!(SurfaceForm::table_digest(&table).unwrap(), digest);
+        let document = SurfaceFormDocument::new(table.clone());
+        assert_eq!(document.digest().unwrap(), digest);
+        let encoded = document.encode().unwrap();
+        assert_eq!(
+            SurfaceFormDocument::decode(&encoded).unwrap().digest().unwrap(),
+            digest
+        );
+        let mut changed = table.clone();
+        changed[0].seed ^= 1;
+        assert_ne!(SurfaceForm::table_digest(&changed).unwrap(), digest);
+        let mut reordered = table.clone();
+        reordered.swap(0, 1);
+        assert_ne!(SurfaceForm::table_digest(&reordered).unwrap(), digest);
+        // table_from_world rows use the same stable material identity.
+        let world = test_world(
+            vec![material(9), material(1)],
+            Vec::new(),
+        );
+        let world_table = SurfaceForm::table_from_world(&world);
+        assert_eq!(world_table[0].seed, SurfaceForm::from_observed_material(0, &material(9)).seed);
+        assert_eq!(
+            world_table,
+            SurfaceFormDocument::from_world(&world).forms
+        );
+        assert_eq!(
+            SurfaceForm::table_digest(&world_table).unwrap(),
+            SurfaceFormDocument::from_world(&world).digest().unwrap()
+        );
     }
 }

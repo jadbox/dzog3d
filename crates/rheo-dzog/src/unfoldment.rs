@@ -1966,11 +1966,17 @@ pub const ARCH_FORM_ACCENT: u32 = 42;
 pub const ARCH_FORM_VENT: u32 = 43;
 /// Painted/coated machinery cabinet and bezel form (seams, bolts, slots).
 pub const ARCH_FORM_MACHINE: u32 = 44;
+/// Observed door/hatch form: frame, inset leaf and bevel relief.
+pub const ARCH_FORM_DOOR: u32 = 45;
 
 /// Map an architecture surface role + seed material form to its explicit
-/// material-form descriptor. Roles 10/11/12 become descriptors; all other
-/// role forms pass through unchanged.
+/// material-form descriptor. Observed door form 10 is explicit on every
+/// carrier; roles 10/11/12 become descriptors; all other role forms pass
+/// through unchanged.
 pub fn surface_form_descriptor(role: u32, material_form: u32) -> u32 {
+    if material_form == crate::observed_level::MATERIAL_FORM_DOOR {
+        return ARCH_FORM_DOOR;
+    }
     match role {
         10 if material_form == 1 => ARCH_FORM_WALL_TIMBER,
         10 if material_form == crate::observed_level::MATERIAL_FORM_PANEL => ARCH_FORM_WALL_PANEL,
@@ -5728,7 +5734,11 @@ fn observed_feature_projection_plan_in_frame(
             roughness: material.roughness,
             metallic: 0.0,
             form_scale: 0.0,
-            form: if role == 6 { ARCH_FORM_DECAL } else { material.form },
+            form: if role == 6 && material.form != crate::observed_level::MATERIAL_FORM_DOOR {
+                ARCH_FORM_DECAL
+            } else {
+                surface_form_descriptor(role, material.form)
+            },
             provenance,
         });
     }
@@ -15271,11 +15281,91 @@ mod tests {
             surface_form_descriptor(10, crate::observed_level::MATERIAL_FORM_PANEL),
             ARCH_FORM_WALL_PANEL
         );
+        assert_eq!(
+            surface_form_descriptor(10, crate::observed_level::MATERIAL_FORM_DOOR),
+            ARCH_FORM_DOOR
+        );
+        assert_eq!(
+            surface_form_descriptor(6, crate::observed_level::MATERIAL_FORM_DOOR),
+            ARCH_FORM_DOOR
+        );
+        assert_ne!(ARCH_FORM_DOOR, ARCH_FORM_WALL_PANEL);
+        assert_ne!(ARCH_FORM_DOOR, ARCH_FORM_WALL_MASONRY);
+        assert_eq!(surface_form_descriptor(6, 0), 0);
         assert_eq!(surface_form_descriptor(13, 0), ARCH_FORM_SCREEN);
         assert_eq!(surface_form_descriptor(14, 0), ARCH_FORM_RIB);
         assert_eq!(surface_form_descriptor(15, 0), ARCH_FORM_ACCENT);
         assert_eq!(surface_form_descriptor(16, 0), ARCH_FORM_VENT);
         assert_eq!(surface_form_descriptor(17, 0), ARCH_FORM_MACHINE);
+    }
+
+    #[test]
+    fn observed_door_form_projects_to_explicit_descriptor_and_keeps_roughness() {
+        let bounds = SeedBounds::new([-2.0; 3], [2.0; 3]).unwrap();
+        let mut seed = ImplicateSeed::new(0.25, bounds, 1, [7u8; 32]).unwrap();
+        let material = seed
+            .push_material(SeedMaterial {
+                albedo: [0.42, 0.42, 0.42],
+                roughness: 0.41,
+                form: crate::observed_level::MATERIAL_FORM_DOOR,
+                weight: 1.0,
+            })
+            .unwrap();
+        for (x, y) in [(0.0, 0.0), (0.5, 0.0), (0.0, 0.5), (0.5, 0.5)] {
+            seed.push_atom(SeedAtom {
+                position: [x, y, 1.0],
+                plane: SeedPlane::new([0.0, 0.0, 1.0], -1.0, 1.0, 0.0).unwrap(),
+                distinction: [0.8, 0.4, 0.2, 0.8],
+                heat: SeedHeat::new(0.7, 0.5, 0.2, 0.4).unwrap(),
+                scale: 0,
+                material,
+                provenance: Origin::Observed,
+                observations: 3,
+                residual: 0.01,
+            })
+            .unwrap();
+        }
+        let quads = observed_contact_projection_plan(&seed).unwrap();
+        assert_eq!(quads.len(), 1);
+        assert_eq!(quads[0].role, 10);
+        assert_eq!(quads[0].form, ARCH_FORM_DOOR);
+        assert!((quads[0].roughness - 0.41).abs() < 1.0e-6);
+        assert_eq!(quads[0].provenance.origin, Origin::Observed);
+        assert_eq!(quads[0].provenance.producer, ProducerRelation::SeedContact);
+
+        // The observed feature carrier path keeps the same door descriptor
+        // instead of overwriting it with a generic decal form.
+        let mut feature_seed = feature_closure_seed();
+        let door = feature_seed
+            .push_material(SeedMaterial {
+                albedo: [0.42, 0.42, 0.42],
+                roughness: 0.41,
+                form: crate::observed_level::MATERIAL_FORM_DOOR,
+                weight: 1.0,
+            })
+            .unwrap();
+        feature_seed.features.clear();
+        feature_seed.features.push(SeedFeature {
+            room: 0,
+            support: 1,
+            material: door,
+            anchor: [0.0, 0.5],
+            half_extent: [0.08, 0.18],
+            emission: 0.0,
+            weight: 1.0,
+            provenance: ProvenanceRecord::new(
+                Origin::Observed,
+                ProducerRelation::ObservedEvidence,
+                0,
+            ),
+        });
+        let feature_quads = observed_feature_projection_plan(&feature_seed).unwrap();
+        assert_eq!(feature_quads.len(), 1);
+        assert_eq!(feature_quads[0].role, 6);
+        assert_eq!(feature_quads[0].form, ARCH_FORM_DOOR);
+        assert_ne!(feature_quads[0].form, ARCH_FORM_DECAL);
+        assert!((feature_quads[0].roughness - 0.41).abs() < 1.0e-6);
+        observed_feature_projection_gate(&feature_seed, &feature_quads).unwrap();
     }
 
     #[test]
