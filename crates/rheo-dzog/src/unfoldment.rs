@@ -1978,6 +1978,7 @@ pub fn surface_form_descriptor(role: u32, material_form: u32) -> u32 {
         return ARCH_FORM_DOOR;
     }
     match role {
+        6 if material_form == 0 => ARCH_FORM_DECAL,
         10 if material_form == 1 => ARCH_FORM_WALL_TIMBER,
         10 if material_form == crate::observed_level::MATERIAL_FORM_PANEL => ARCH_FORM_WALL_PANEL,
         10 => ARCH_FORM_WALL_MASONRY,
@@ -15291,7 +15292,7 @@ mod tests {
         );
         assert_ne!(ARCH_FORM_DOOR, ARCH_FORM_WALL_PANEL);
         assert_ne!(ARCH_FORM_DOOR, ARCH_FORM_WALL_MASONRY);
-        assert_eq!(surface_form_descriptor(6, 0), 0);
+        assert_eq!(surface_form_descriptor(6, 0), ARCH_FORM_DECAL);
         assert_eq!(surface_form_descriptor(13, 0), ARCH_FORM_SCREEN);
         assert_eq!(surface_form_descriptor(14, 0), ARCH_FORM_RIB);
         assert_eq!(surface_form_descriptor(15, 0), ARCH_FORM_ACCENT);

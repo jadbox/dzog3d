@@ -20917,6 +20917,73 @@ mod architecture_closure_tests {
         );
     }
 
+    fn architecture_bvh_ray_blocked(
+        ordered: &[ObservedTriangle],
+        nodes: &[ObservedNode],
+        root: u32,
+        node_base: u32,
+        origin: [f32; 3],
+        target: [f32; 3],
+    ) -> bool {
+        let d = [target[0] - origin[0], target[1] - origin[1], target[2] - origin[2]];
+        let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        let rd = [d[0] / dist, d[1] / dist, d[2] / dist];
+        let inv = [1.0 / (rd[0] + 1.0e-9), 1.0 / (rd[1] + 1.0e-9), 1.0 / (rd[2] + 1.0e-9)];
+        fn aabb(n: &ObservedNode, o: [f32; 3], inv: [f32; 3], tmax: f32) -> bool {
+            let mut near = 0.0f32;
+            let mut far = tmax;
+            for axis in 0..3 {
+                let t0 = (n.min[axis] - o[axis]) * inv[axis];
+                let t1 = (n.max[axis] - o[axis]) * inv[axis];
+                near = near.max(t0.min(t1));
+                far = far.min(t0.max(t1));
+            }
+            far >= near
+        }
+        fn traverse(
+            nodes: &[ObservedNode],
+            ordered: &[ObservedTriangle],
+            root: u32,
+            node_base: u32,
+            o: [f32; 3],
+            rd: [f32; 3],
+            inv: [f32; 3],
+            tmax: f32,
+            out: &mut bool,
+        ) {
+            let node = nodes[(root - node_base) as usize];
+            if !aabb(&node, o, inv, tmax) { return; }
+            if node.count > 0 {
+                for i in 0..node.count {
+                    let tri = &ordered[(node.first + i) as usize];
+                    let p0 = [tri.p0[0], tri.p0[1], tri.p0[2]];
+                    let p1 = [tri.p1[0], tri.p1[1], tri.p1[2]];
+                    let p2 = [tri.p2[0], tri.p2[1], tri.p2[2]];
+                    let e1 = [p1[0]-p0[0], p1[1]-p0[1], p1[2]-p0[2]];
+                    let e2 = [p2[0]-p0[0], p2[1]-p0[1], p2[2]-p0[2]];
+                    let pv = [rd[1]*e2[2]-rd[2]*e2[1], rd[2]*e2[0]-rd[0]*e2[2], rd[0]*e2[1]-rd[1]*e2[0]];
+                    let det = e1[0]*pv[0]+e1[1]*pv[1]+e1[2]*pv[2];
+                    if det.abs() < 1.0e-7 { continue; }
+                    let invd = 1.0 / det;
+                    let tv = [o[0]-p0[0], o[1]-p0[1], o[2]-p0[2]];
+                    let u = (tv[0]*pv[0]+tv[1]*pv[1]+tv[2]*pv[2])*invd;
+                    if !(-1.0e-6..=1.000001).contains(&u) { continue; }
+                    let qv = [tv[1]*e1[2]-tv[2]*e1[1], tv[2]*e1[0]-tv[0]*e1[2], tv[0]*e1[1]-tv[1]*e1[0]];
+                    let v = (rd[0]*qv[0]+rd[1]*qv[1]+rd[2]*qv[2])*invd;
+                    if v < -1.0e-6 || u + v > 1.000001 { continue; }
+                    let t = (e2[0]*qv[0]+e2[1]*qv[1]+e2[2]*qv[2])*invd;
+                    if t > 1.0e-4 && t < tmax { *out = true; }
+                }
+            } else {
+                traverse(nodes, ordered, node.first, node_base, o, rd, inv, tmax, out);
+                traverse(nodes, ordered, node.right, node_base, o, rd, inv, tmax, out);
+            }
+        }
+        let mut blocked = false;
+        traverse(nodes, ordered, root, node_base, origin, rd, inv, dist - 0.05, &mut blocked);
+        blocked
+    }
+
     #[test]
     fn architecture_bvh_blocks_shadow_through_wall_not_around_it() {
         let wall = |z0: f32, z1: f32, y0: f32, y1: f32| {
@@ -20939,67 +21006,60 @@ mod architecture_closure_tests {
         };
         let triangles = wall(-1.0, 1.0, 0.0, 2.0);
         let (ordered, nodes, root) = RoomRenderer::build_architecture_bvh(&triangles, 40);
-        let hit = |origin: [f32; 3], target: [f32; 3]| -> bool {
-            let d = [target[0] - origin[0], target[1] - origin[1], target[2] - origin[2]];
-            let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-            let rd = [d[0] / dist, d[1] / dist, d[2] / dist];
-            let inv = [1.0 / (rd[0] + 1.0e-9), 1.0 / (rd[1] + 1.0e-9), 1.0 / (rd[2] + 1.0e-9)];
-            fn aabb(n: &ObservedNode, o: [f32; 3], inv: [f32; 3], tmax: f32) -> bool {
-                let mut near = 0.0f32;
-                let mut far = tmax;
-                for axis in 0..3 {
-                    let t0 = (n.min[axis] - o[axis]) * inv[axis];
-                    let t1 = (n.max[axis] - o[axis]) * inv[axis];
-                    near = near.max(t0.min(t1));
-                    far = far.min(t0.max(t1));
-                }
-                far >= near
-            }
-            fn traverse(
-                nodes: &[ObservedNode],
-                ordered: &[ObservedTriangle],
-                root: u32,
-                node_base: u32,
-                o: [f32; 3],
-                rd: [f32; 3],
-                inv: [f32; 3],
-                tmax: f32,
-                out: &mut bool,
-            ) {
-                let node = nodes[(root - node_base) as usize];
-                if !aabb(&node, o, inv, tmax) { return; }
-                if node.count > 0 {
-                    for i in 0..node.count {
-                        let tri = &ordered[(node.first + i) as usize];
-                        let p0 = [tri.p0[0], tri.p0[1], tri.p0[2]];
-                        let p1 = [tri.p1[0], tri.p1[1], tri.p1[2]];
-                        let p2 = [tri.p2[0], tri.p2[1], tri.p2[2]];
-                        let e1 = [p1[0]-p0[0], p1[1]-p0[1], p1[2]-p0[2]];
-                        let e2 = [p2[0]-p0[0], p2[1]-p0[1], p2[2]-p0[2]];
-                        let pv = [rd[1]*e2[2]-rd[2]*e2[1], rd[2]*e2[0]-rd[0]*e2[2], rd[0]*e2[1]-rd[1]*e2[0]];
-                        let det = e1[0]*pv[0]+e1[1]*pv[1]+e1[2]*pv[2];
-                        if det.abs() < 1.0e-7 { continue; }
-                        let invd = 1.0 / det;
-                        let tv = [o[0]-p0[0], o[1]-p0[1], o[2]-p0[2]];
-                        let u = (tv[0]*pv[0]+tv[1]*pv[1]+tv[2]*pv[2])*invd;
-                        if !(-1.0e-6..=1.000001).contains(&u) { continue; }
-                        let qv = [tv[1]*e1[2]-tv[2]*e1[1], tv[2]*e1[0]-tv[0]*e1[2], tv[0]*e1[1]-tv[1]*e1[0]];
-                        let v = (rd[0]*qv[0]+rd[1]*qv[1]+rd[2]*qv[2])*invd;
-                        if v < -1.0e-6 || u + v > 1.000001 { continue; }
-                        let t = (e2[0]*qv[0]+e2[1]*qv[1]+e2[2]*qv[2])*invd;
-                        if t > 1.0e-4 && t < tmax { *out = true; }
-                    }
-                } else {
-                    traverse(nodes, ordered, node.first, node_base, o, rd, inv, tmax, out);
-                    traverse(nodes, ordered, node.right, node_base, o, rd, inv, tmax, out);
-                }
-            }
-            let mut blocked = false;
-            traverse(&nodes, &ordered, root, 40, origin, rd, inv, dist - 0.05, &mut blocked);
-            blocked
+        assert!(
+            architecture_bvh_ray_blocked(
+                &ordered, &nodes, root, 40, [0.0, 1.0, 0.0], [2.0, 1.0, 0.0]
+            ),
+            "ray through wall is blocked"
+        );
+        assert!(
+            !architecture_bvh_ray_blocked(
+                &ordered, &nodes, root, 40, [0.0, 1.0, 2.0], [2.0, 1.0, 2.0]
+            ),
+            "ray around wall passes"
+        );
+    }
+
+    #[test]
+    fn feature_object_carrier_geometry_enters_architecture_shadow_bvh() {
+        let observed = encode_architecture_provenance(rheo_dzog::provenance::Origin::Observed);
+        let tri = |a: [f32; 3], b: [f32; 3], c: [f32; 3], normal: [f32; 3]| ObservedTriangle {
+            p0: [a[0], a[1], a[2], 0.0],
+            p1: [b[0], b[1], b[2], 0.0],
+            p2: [c[0], c[1], c[2], observed],
+            normal: [normal[0], normal[1], normal[2], -4106.0],
+            uv0: [0.0, 38.0, 0.42, 0.0],
+            uv1: [0.0, 38.0, 0.42, 0.0],
+            uv2: [0.0, 38.0, 0.42, 0.0],
+            ..ObservedTriangle::default()
         };
-        assert!(hit([0.0, 1.0, 0.0], [2.0, 1.0, 0.0]), "ray through wall is blocked");
-        assert!(!hit([0.0, 1.0, 2.0], [2.0, 1.0, 2.0]), "ray around wall passes");
+        // Object carrier box: front face (z = 0) and one bevel side (x = 0.2).
+        let triangles = vec![
+            tri([-0.2, 0.8, 0.0], [0.2, 0.8, 0.0], [0.2, 1.2, 0.0], [0.0, 0.0, 1.0]),
+            tri([-0.2, 0.8, 0.0], [0.2, 1.2, 0.0], [-0.2, 1.2, 0.0], [0.0, 0.0, 1.0]),
+            tri([0.2, 0.8, 0.0], [0.2, 0.8, 0.2], [0.2, 1.2, 0.2], [1.0, 0.0, 0.0]),
+            tri([0.2, 0.8, 0.0], [0.2, 1.2, 0.2], [0.2, 1.2, 0.0], [1.0, 0.0, 0.0]),
+        ];
+        let (ordered, nodes, root) = RoomRenderer::build_architecture_bvh(&triangles, 70);
+        assert_eq!(ordered.len(), triangles.len());
+        assert!(
+            architecture_bvh_ray_blocked(
+                &ordered, &nodes, root, 70, [0.0, 1.0, -1.0], [0.0, 1.0, 1.0]
+            ),
+            "ray through the object carrier front is shadow-blocked"
+        );
+        assert!(
+            architecture_bvh_ray_blocked(
+                &ordered, &nodes, root, 70, [1.0, 1.0, 0.1], [-1.0, 1.0, 0.1]
+            ),
+            "ray through the object carrier bevel side is shadow-blocked"
+        );
+        assert!(
+            !architecture_bvh_ray_blocked(
+                &ordered, &nodes, root, 70, [0.6, 1.0, -1.0], [0.6, 1.0, 1.0]
+            ),
+            "ray beside the object carrier passes"
+        );
     }
 
     #[test]
@@ -21465,6 +21525,56 @@ mod surface_form_tests {
         assert_eq!(seed_gpu.appearance[0], SURFACE_FACE_REFLECTANCE);
         assert_eq!(seed_gpu.appearance[1], SURFACE_ATLAS_NONE);
         assert_eq!(seed_gpu.albedo[3], 0.8);
+    }
+
+    #[test]
+    fn feature_and_object_carrier_forms_keep_descriptors_and_isolate_inferred_pages() {
+        use rheo_dzog::unfoldment::{
+            ARCH_FORM_DECAL, ARCH_FORM_DOOR, ARCH_FORM_MACHINE, ARCH_FORM_VENT,
+            ARCH_FORM_WALL_PANEL,
+        };
+        let mut observed = arch(6, ARCH_FORM_DECAL);
+        observed.origin = Origin::Observed;
+        observed.field_atlas = Some(17);
+        let decal = compile_architecture_surface_form(&observed).expect("observed decal");
+        assert!(decal.writes_evidence());
+        assert_eq!(decal.appearance[0], SURFACE_FACE_REFLECTANCE);
+        assert_eq!(decal.appearance[1], 17);
+        // Inferred carriers never receive a field atlas even if one is passed.
+        let mut inferred = arch(6, ARCH_FORM_DECAL);
+        inferred.field_atlas = Some(17);
+        let inferred_form =
+            compile_architecture_surface_form(&inferred).expect("inferred decal");
+        assert!(!inferred_form.writes_evidence());
+        assert_eq!(inferred_form.appearance[0], SURFACE_FACE_REFLECTANCE);
+        assert_eq!(inferred_form.appearance[1], SURFACE_ATLAS_NONE);
+        assert_eq!(
+            inferred_form.seed[2],
+            u32::from(rheo_dzog::provenance::ProducerRelation::InferredClosure.code())
+        );
+
+        let mut observed_door = arch(6, ARCH_FORM_DOOR);
+        observed_door.origin = Origin::Observed;
+        observed_door.field_atlas = Some(23);
+        observed_door.roughness = 0.41;
+        let door = compile_architecture_surface_form(&observed_door).expect("observed door");
+        assert_eq!(door.appearance[1], 23);
+        assert_eq!(door.albedo[3], 0.41);
+        let panel = compile_architecture_surface_form(&arch(6, ARCH_FORM_WALL_PANEL))
+            .expect("panel");
+        assert_ne!(door.bands, panel.bands);
+        assert_ne!(door.uv, panel.uv);
+        assert!(door.relief[1] > decal.relief[1]);
+
+        // Object-volume descriptors keep distinct compiled forms and stay
+        // reflectance-only (no radiance face).
+        let machine = compile_architecture_surface_form(&arch(17, ARCH_FORM_MACHINE))
+            .expect("machine");
+        let vent = compile_architecture_surface_form(&arch(16, ARCH_FORM_VENT))
+            .expect("vent");
+        assert_eq!(machine.appearance[0], SURFACE_FACE_REFLECTANCE);
+        assert_eq!(vent.appearance[0], SURFACE_FACE_REFLECTANCE);
+        assert_ne!(machine.albedo, vent.albedo);
     }
 
     #[test]

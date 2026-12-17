@@ -8577,10 +8577,10 @@ fn architecture_material_field_tile(
         if material.albedo == t.color && material.roughness == t.roughness {
             return Some(tile);
         }
-        if fallback.is_none()
-            && material.roughness == t.roughness
-            && t.form == rheo_dzog::unfoldment::surface_form_descriptor(t.role, material.form)
-        {
+        let descriptor = rheo_dzog::unfoldment::surface_form_descriptor(t.role, material.form);
+        let descriptor_matches = descriptor == t.form
+            || (t.role == 6 && t.form == rheo_dzog::unfoldment::ARCH_FORM_DECAL);
+        if fallback.is_none() && material.roughness == t.roughness && descriptor_matches {
             fallback = Some(tile);
         }
     }
@@ -8614,13 +8614,6 @@ fn architecture_triangles_to_observed_with_fields(
     let mut tiles = Vec::with_capacity(tris.len() * 2);
     for t in tris {
         t.provenance.validate()?;
-        // Non-emissive observed colour-histogram patches are surface notes,
-        // not 3-D props; projecting them as 2-D rectangles produced floating
-        // pastel stickers and z-fighting. They remain recorded in the plan
-        // parity gate but are withheld from the rendered active carrier.
-        if t.role == 6 && t.form == rheo_dzog::unfoldment::ARCH_FORM_DECAL {
-            continue;
-        }
         let field_tile = field
             .and_then(|field| architecture_material_field_tile(t, seed, field))
             .unwrap_or(SURFACE_ATLAS_NONE);
@@ -14436,6 +14429,353 @@ mod overlay_tests {
         hole.blocked[9] = false;
         hole.ground[9] = None;
         assert!(crate::play::observed_support_obstacle(&hole, 2.0, 2.0, 0.75, 1.25));
+    }
+}
+
+#[cfg(test)]
+mod architecture_carrier_tests {
+    use super::*;
+    use rheo_dzog::implicate::{
+        BiomeObject, ImplicateSeed, SeedBiome, SeedBounds, SeedFeature, SeedHeat, SeedMaterial,
+        SeedPlane, SeedRoom,
+    };
+    use rheo_dzog::observed_world::{ObjectAttachment, TemporalMode};
+    use rheo_dzog::provenance::{Origin, ProducerRelation, ProvenanceRecord};
+    use rheo_dzog::unfoldment::{
+        surface_form_descriptor, ArchTriangle, BrickKey, UnfoldOptions, ARCH_FORM_DECAL,
+        ARCH_FORM_DOOR, ARCH_FORM_MACHINE,
+    };
+    use rheo_dzog_render::room::{decode_architecture_provenance, SURFACE_ATLAS_NONE};
+
+    fn feature_seed_with_objects() -> (ImplicateSeed, u16) {
+        let bounds = SeedBounds::new([-2.0; 3], [2.0; 3]).expect("bounds");
+        let mut seed = ImplicateSeed::new(0.25, bounds, 1, [7u8; 32]).expect("seed");
+        let material = seed
+            .push_material(SeedMaterial {
+                albedo: [0.6, 0.55, 0.5],
+                roughness: 0.7,
+                form: 0,
+                weight: 1.0,
+            })
+            .expect("material");
+        for (x, y) in [(0.0, 0.0), (0.5, 0.0), (0.0, 0.5), (0.5, 0.5)] {
+            seed.push_atom(rheo_dzog::implicate::SeedAtom {
+                position: [x, y, 1.0],
+                plane: SeedPlane::new([0.0, 0.0, 1.0], -1.0, 1.0, 0.0).expect("plane"),
+                distinction: [0.8, 0.4, 0.2, 0.8],
+                heat: SeedHeat::new(0.7, 0.5, 0.2, 0.4).expect("heat"),
+                scale: 0,
+                material,
+                provenance: Origin::Observed,
+                observations: 3,
+                residual: 0.01,
+            })
+            .expect("atom");
+        }
+        seed.rooms.push(SeedRoom {
+            wall: material,
+            accent: material,
+            floor: material,
+            ceiling: material,
+            weight: 1.0,
+            width_scale: 1.0,
+            depth_scale: 1.0,
+            height_scale: 1.0,
+            opening_share: 0.1,
+            neighbors: [u16::MAX; 4],
+        });
+        seed.features.clear();
+        let observed = ProvenanceRecord::new(Origin::Observed, ProducerRelation::ObservedEvidence, 0);
+        let inferred = ProvenanceRecord::inferred_closure(1);
+        for (anchor, provenance) in [
+            ([-0.22, 0.35], observed),
+            ([0.22, 0.35], inferred),
+        ] {
+            seed.features.push(SeedFeature {
+                room: 0,
+                support: 1,
+                material,
+                anchor,
+                half_extent: [0.05, 0.08],
+                emission: 0.0,
+                weight: 1.0,
+                provenance,
+            });
+        }
+        let mut biome = SeedBiome::from_implicate(&seed, [3u8; 32]).expect("biome");
+        let object = |anchor: [f32; 2], provenance: ProvenanceRecord| BiomeObject {
+            region: 0,
+            support: 1,
+            material,
+            anchor,
+            half_extent: [0.05, 0.08],
+            emission: 0.0,
+            weight: 1.0,
+            support_count: 8,
+            confidence: 0.9,
+            anchor_world: None,
+            orientation: Some([1.0, 0.0, 0.0]),
+            extent_world: Some([0.08, 0.22, 0.07]),
+            depth: Some(1.0),
+            relief: Some(0.35),
+            attachment: ObjectAttachment::Surface,
+            temporal: TemporalMode::Static,
+            lifetime_s: Some([0.0, 4.0]),
+            cadence_hz: None,
+            observer_attached: false,
+            provenance,
+        };
+        biome.objects = vec![
+            object([-0.22, 0.35], observed),
+            object([0.22, 0.35], inferred),
+        ];
+        seed.biome = Some(biome);
+        (seed, material)
+    }
+
+    fn carrier_seed() -> (ImplicateSeed, u16, u16, u16, FieldTextureUpload) {
+        let bounds = SeedBounds::new([-1.0; 3], [1.0; 3]).expect("bounds");
+        let mut seed = ImplicateSeed::new(0.25, bounds, 1, [0u8; 32]).expect("seed");
+        let decal = seed
+            .push_material(SeedMaterial {
+                albedo: [0.5, 0.25, 0.125],
+                roughness: 0.42,
+                form: 0,
+                weight: 1.0,
+            })
+            .expect("decal material");
+        let door = seed
+            .push_material(SeedMaterial {
+                albedo: [0.42, 0.42, 0.42],
+                roughness: 0.41,
+                form: rheo_dzog::observed_level::MATERIAL_FORM_DOOR,
+                weight: 1.0,
+            })
+            .expect("door material");
+        let machine = seed
+            .push_material(SeedMaterial {
+                albedo: [0.2, 0.3, 0.4],
+                roughness: 0.55,
+                form: 0,
+                weight: 1.0,
+            })
+            .expect("machine material");
+        let field = FieldTextureUpload {
+            rgba: Vec::new(),
+            width: 2048,
+            height: 2048,
+            thresholds: [0.2, 0.36],
+            legacy: false,
+            material_tiles: vec![Some(3), Some(7), Some(11)],
+        };
+        (seed, decal, door, machine, field)
+    }
+
+    #[test]
+    fn feature_and_object_carriers_survive_conversion_with_provenance_and_tiles() {
+        let (seed, decal, door, machine, field) = carrier_seed();
+        let make = |role: u32,
+                    form: u32,
+                    material: u16,
+                    roughness: f32,
+                    provenance: ProvenanceRecord| -> ArchTriangle {
+            let color = seed.materials[material as usize].albedo;
+            ArchTriangle {
+                positions: [[0.0, 0.0, 0.0], [0.5, 0.0, 0.0], [0.0, 0.5, 0.0]],
+                normal: [0.0, 0.0, 1.0],
+                color,
+                emission: 0.0,
+                role,
+                roughness,
+                metallic: 0.0,
+                form_scale: 0.0,
+                form,
+                provenance,
+            }
+        };
+        let observed =
+            || ProvenanceRecord::new(Origin::Observed, ProducerRelation::ObservedEvidence, 0);
+        let inferred = || ProvenanceRecord::inferred_closure(0);
+        let tris = vec![
+            make(6, ARCH_FORM_DECAL, decal, 0.42, observed()),
+            make(6, ARCH_FORM_DECAL, decal, 0.42, inferred()),
+            make(6, ARCH_FORM_DOOR, door, 0.41, observed()),
+            make(6, ARCH_FORM_DOOR, door, 0.41, inferred()),
+            make(17, ARCH_FORM_MACHINE, machine, 0.55, observed()),
+            make(17, surface_form_descriptor(17, 0), machine, 0.55, inferred()),
+        ];
+        let (converted, tiles) =
+            architecture_triangles_to_observed_with_fields(&tris, Some(&seed), Some(&field))
+                .expect("convert");
+        assert_eq!(converted.len(), tris.len() * 2, "no carrier is dropped");
+        let expected = [
+            3,
+            SURFACE_ATLAS_NONE,
+            7,
+            SURFACE_ATLAS_NONE,
+            11,
+            SURFACE_ATLAS_NONE,
+        ];
+        for (index, tri) in tris.iter().enumerate() {
+            for out in &converted[index * 2..(index + 1) * 2] {
+                assert_eq!(decode_architecture_provenance(out.p2[3]), Some(tri.provenance.origin));
+                assert_eq!(
+                    out.uv0,
+                    [tri.form_scale, tri.form as f32, tri.roughness, tri.metallic],
+                    "material/form descriptor survives conversion"
+                );
+            }
+            assert_eq!(tiles[index * 2], expected[index]);
+            assert_eq!(tiles[index * 2 + 1], expected[index]);
+        }
+        // Decal carriers stay in the active set with observed provenance.
+        assert_eq!(
+            decode_architecture_provenance(converted[0].p2[3]),
+            Some(Origin::Observed)
+        );
+    }
+
+    #[test]
+    fn feature_object_carriers_enter_support_and_walk_geometry() {
+        let (seed, material) = feature_seed_with_objects();
+        let options = UnfoldOptions {
+            dims: [16, 16, 16],
+            cell: 0.25,
+            max_regions: 4096,
+            max_breadth: 3,
+            origin: Some([-2.0, -2.0, -2.0]),
+            floor: Some(0.0),
+            observed_projection: true,
+            ..UnfoldOptions::default()
+        };
+        let (arch, metrics) =
+            rheo_dzog::unfoldment::planar_architecture_triangles(&seed, options);
+        let role6: Vec<_> = arch.iter().filter(|tri| tri.role == 6).collect();
+        assert!(
+            role6.len() >= 20,
+            "feature/object volumes must emit role-6 carrier triangles, got {}",
+            role6.len()
+        );
+        assert!(role6.iter().any(|tri| tri.provenance.origin == Origin::Observed));
+        assert!(role6.iter().any(|tri| tri.provenance.origin == Origin::Inferred));
+        let field = FieldTextureUpload {
+            rgba: Vec::new(),
+            width: 2048,
+            height: 2048,
+            thresholds: [0.2, 0.36],
+            legacy: false,
+            material_tiles: vec![Some(5)],
+        };
+        let (converted, tiles) =
+            architecture_triangles_to_observed_with_fields(&arch, Some(&seed), Some(&field))
+                .expect("convert");
+        assert_eq!(converted.len(), arch.len() * 2);
+        let mut observed_carriers = 0usize;
+        let mut inferred_carriers = 0usize;
+        for (index, tri) in converted.iter().enumerate() {
+            let role = (-tri.normal[3] - 4100.0).round().max(0.0) as u32;
+            if role != 6 {
+                continue;
+            }
+            match decode_architecture_provenance(tri.p2[3]) {
+                Some(Origin::Observed) => {
+                    observed_carriers += 1;
+                    assert_eq!(tiles[index], 5);
+                    assert_eq!(
+                        tri.uv0[1],
+                        surface_form_descriptor(6, seed.materials[material as usize].form) as f32
+                    );
+                }
+                Some(Origin::Inferred) => {
+                    inferred_carriers += 1;
+                    assert_eq!(tiles[index], SURFACE_ATLAS_NONE);
+                }
+                other => panic!("unexpected carrier provenance {other:?}"),
+            }
+        }
+        assert_eq!(
+            observed_carriers,
+            role6
+                .iter()
+                .filter(|tri| tri.provenance.origin == Origin::Observed)
+                .count()
+                * 2
+        );
+        assert_eq!(
+            inferred_carriers,
+            role6
+                .iter()
+                .filter(|tri| tri.provenance.origin == Origin::Inferred)
+                .count()
+                * 2
+        );
+        assert!(observed_carriers > 0 && inferred_carriers > 0);
+
+        // The same plan quads stamp the Holon complex/support: carrier cells
+        // remain covered by the walk support projection.
+        let brick = rheo_dzog::unfoldment::unfold_brick(&seed, BrickKey::new(0, 0, 0), options)
+            .expect("unfold brick");
+        let pack = brick.complex.pack();
+        let carrier_cells: Vec<[i32; 3]> = brick
+            .complex
+            .cells()
+            .copied()
+            .filter(|cell| {
+                brick
+                    .complex
+                    .get(*cell)
+                    .is_some_and(|region| region.memory_slot == 6)
+            })
+            .collect();
+        assert!(
+            !carrier_cells.is_empty(),
+            "feature/object carrier quads must stamp support geometry"
+        );
+        let dims = [
+            pack.dims[0] as usize,
+            pack.dims[1] as usize,
+            pack.dims[2] as usize,
+        ];
+        let mut support = crate::nav::FieldSupport {
+            min_x: pack.support_origin[0],
+            min_z: pack.support_origin[2],
+            cell: pack.support_cell,
+            width: dims[0],
+            height: dims[2],
+            ground: vec![Some(metrics.floor_y); dims[0] * dims[2]],
+            walkable: vec![true; dims[0] * dims[2]],
+            blocked: vec![false; dims[0] * dims[2]],
+            floor_y: metrics.floor_y,
+            down_y: 1.0,
+            spawn: [0.0, metrics.floor_y, 0.0],
+            spawn_yaw: 0.0,
+            capture: Vec::new(),
+        };
+        crate::play::apply_holon_support(&pack, &mut support, metrics.floor_y)
+            .expect("apply holon support");
+        let headroom_lo = metrics.floor_y + 0.5;
+        let headroom_hi = metrics.floor_y + 0.5 + 3.0 * pack.support_cell;
+        let covered = carrier_cells.iter().any(|cell| {
+            let wy = pack.support_origin[1] + (cell[1] as f32 + 0.5) * pack.support_cell;
+            let ix = cell[0] as usize;
+            let iz = cell[2] as usize;
+            wy >= headroom_lo
+                && wy <= headroom_hi
+                && ix < dims[0]
+                && iz < dims[2]
+                && support.blocked[iz * dims[0] + ix]
+        });
+        if !covered {
+            let blocked_count = support.blocked.iter().filter(|b| **b).count();
+            let ys: Vec<f32> = carrier_cells
+                .iter()
+                .map(|c| pack.support_origin[1] + (c[1] as f32 + 0.5) * pack.support_cell)
+                .collect();
+            panic!(
+                "walk support must block an object carrier cell: floor {} headroom {}..{} cell_y {:?} blocked {}",
+                metrics.floor_y, headroom_lo, headroom_hi, ys, blocked_count
+            );
+        }
     }
 }
 
