@@ -28,9 +28,79 @@ fn main() {
 
 fn real_main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("seed")
+        && args.get(1).map(String::as_str) == Some("build")
+    {
+        return seed_build_cli(&args[2..]);
+    }
     if args.first().map(String::as_str) == Some("seed") {
         return dzog_seed::cli::run(&args[1..]);
     }
+    if args.first().map(String::as_str) == Some("observe")
+        && args.get(1).map(String::as_str) != Some("world")
+    {
+        return real_main_with_args(args[1..].to_vec());
+    }
+    if args.first().map(String::as_str) == Some("--observe-world") {
+        let mut video: Option<PathBuf> = None;
+        let mut out: Option<PathBuf> = None;
+        let mut work: Option<PathBuf> = None;
+        let mut width = 320usize;
+        let mut index = 1usize;
+        while index < args.len() {
+            match args[index].as_str() {
+                "--work" => {
+                    work = args.get(index + 1).map(PathBuf::from);
+                    if work.is_none() {
+                        return Err("--observe-world: --work needs a directory".into());
+                    }
+                    index += 2;
+                }
+                "--width" => {
+                    width = args
+                        .get(index + 1)
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(width);
+                    index += 2;
+                }
+                other if !other.starts_with('-') && video.is_none() => {
+                    video = Some(PathBuf::from(other));
+                    index += 1;
+                }
+                other if !other.starts_with('-') && out.is_none() => {
+                    out = Some(PathBuf::from(other));
+                    index += 1;
+                }
+                other => return Err(format!("--observe-world: unknown option {other}")),
+            }
+        }
+        let video = video.ok_or("usage: dzog-gen --observe-world <video.mp4> <out.json> [--work DIR]")?;
+        let out = out.ok_or("usage: dzog-gen --observe-world <video.mp4> <out.json> [--work DIR]")?;
+        let fresh_work = work.is_none();
+        let work = work.unwrap_or_else(|| {
+            std::env::temp_dir().join(format!("dzog_observe_world_{}", std::process::id()))
+        });
+        std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
+        let world = observe_video_world(&video, &work, width.min(320).max(64))?;
+        std::fs::write(&out, world.encode()?).map_err(|e| format!("{}: {e}", out.display()))?;
+        println!(
+            "dzog-gen observe-world: {} regions, {} materials, {} features, {} valid / {} sampled frames -> {}",
+            world.regions.len(),
+            world.materials.len(),
+            world.features.len(),
+            world.valid_frames,
+            world.frame_count,
+            out.display()
+        );
+        if fresh_work {
+            let _ = std::fs::remove_dir_all(&work);
+        }
+        return Ok(());
+    }
+    real_main_with_args(args)
+}
+
+fn real_main_with_args(args: Vec<String>) -> Result<(), String> {
     if args.first().map(String::as_str) == Some("world")
         && args.get(1).map(String::as_str) == Some("report")
     {
@@ -527,13 +597,30 @@ fn real_main() -> Result<(), String> {
             stage.elapsed().as_secs_f64()
         );
     }
-    // Observe the whole source video's room set (not just the seed window)
-    // and pack it as `observed/rooms`; `--unfold-scene`/`dzog-play` carry it
-    // into the seed so the infinite level repeats the observed room motif.
+    // Observe the whole source video into the versioned `observed/world`
+    // contract (production input for seed build/unfold). The legacy
+    // `observed/rooms` section is packed only as a diagnostic projection.
     {
         let stage = std::time::Instant::now();
         let scan_width = width.min(320).max(64);
-        let set = observe_video_room_set(&video, &work, scan_width)?;
+        let world = observe_video_world(&video, &work, scan_width)?;
+        let world_path = work.join("observed_world.json");
+        std::fs::write(&world_path, world.encode()?)
+            .map_err(|e| format!("{}: {e}", world_path.display()))?;
+        run_logged(
+            "python3",
+            &[
+                repo.join("scripts/pack_section.py")
+                    .to_string_lossy()
+                    .into_owned(),
+                world_path.to_string_lossy().into_owned(),
+                rheo_dzog::observed_world::OBSERVED_WORLD_SECTION.into(),
+                out.to_string_lossy().into_owned(),
+                out.to_string_lossy().into_owned(),
+            ],
+            &repo,
+        )?;
+        let set = world.project_room_set()?;
         let rooms_path = work.join("observed_rooms.bin");
         std::fs::write(&rooms_path, set.encode()?)
             .map_err(|e| format!("{}: {e}", rooms_path.display()))?;
@@ -551,9 +638,13 @@ fn real_main() -> Result<(), String> {
             &repo,
         )?;
         eprintln!(
-            "dzog-gen: observed level motif {} rooms / {} materials ({:.1}s)",
-            set.rooms.len(),
-            set.materials.len(),
+            "dzog-gen: observed world {} regions / {} materials / {} features, {} valid / {} frames (unknown {:.2}) ({:.1}s)",
+            world.regions.len(),
+            world.materials.len(),
+            world.features.len(),
+            world.valid_frames,
+            world.frame_count,
+            world.unknown_fraction,
             stage.elapsed().as_secs_f64()
         );
     }
@@ -653,7 +744,55 @@ fn unfold_field_scene(
         &bundle_bytes,
         &dzog_seed::enfold::EnfoldOptions::default(),
     )?;
-    if let Ok(room_bytes) = rheo_bundle::read_section(&bundle_bytes, "observed/rooms") {
+    let mut observed_world_binding = None;
+    let mut observer_record_for_diag: Option<rheo_dzog::observer::ObserverRecord> = None;
+    let world_section = rheo_bundle::read_section(
+        &bundle_bytes,
+        rheo_dzog::observed_world::OBSERVED_WORLD_SECTION,
+    );
+    if let Ok(world_bytes) = world_section {
+        // Production path (I0.2/I1.3): one observed-world contract binds the
+        // seed and fuses the biome through the wholeness channels.
+        let world = rheo_dzog::observed_world::ObservedWorld::decode(&world_bytes)?;
+        let record = dzog_seed::observer::observe_bundle(
+            &bundle_bytes,
+            &dzog_seed::observer::ObserverOptions::default(),
+        )
+        .map_err(|error| format!("unfold observer record: {error}"))?;
+        let (binding, wholeness) = rheo_dzog::wholeness::bind_observed_world_seed(
+            &mut seed,
+            &world,
+            &record,
+            rheo_dzog::wholeness::ChannelAblation::None,
+        )?;
+        let hex = |d: &[u8; 32]| -> String {
+            d[..4].iter().map(|b| format!("{b:02x}")).collect()
+        };
+        eprintln!(
+            "dzog-gen unfold: observed world {} frames ({} unknown), {} regions/{} materials/{} features, material merge {}/{} ({})",
+            world.frame_count,
+            world.unknown_frames,
+            world.regions.len(),
+            world.materials.len(),
+            world.features.len(),
+            binding.merge.merged,
+            binding.merge.requested,
+            hex(&binding.world_digest),
+        );
+        eprintln!(
+            "dzog-gen unfold: {} wholeness channels {} biome {} combined {} (observer {} frames)",
+            wholeness.seed_biome.summary(),
+            hex(&wholeness.channel_digest),
+            hex(&wholeness.biome_digest),
+            hex(&wholeness.combined_digest),
+            wholeness.channels.persistent_events.frame_count
+        );
+        seed.biome = Some(wholeness.seed_biome);
+        observed_world_binding = Some(binding);
+        observer_record_for_diag = Some(record);
+    } else if let Ok(room_bytes) = rheo_bundle::read_section(&bundle_bytes, "observed/rooms") {
+        // Legacy diagnostic fallback for pre-contract bundles: labelled
+        // legacy observed-room projection, not the production path.
         let set = rheo_dzog::observed_level::ObservedRoomSet::decode(&room_bytes)?;
         let base = seed.materials.len() as u16;
         if seed.materials.len() + set.materials.len() > rheo_dzog::MAX_SEED_MATERIALS {
@@ -681,11 +820,6 @@ fn unfold_field_scene(
             }
             seed.features.push(feature);
         }
-        // C3/C5 production path: extract the biome through the observer
-        // wholeness-channel fusion (one observer support), not the
-        // room-heuristic extractor. The fused model carries channel digests
-        // and rejects non-causal frame order; observer-attached channels never
-        // enter the world biome.
         let record = dzog_seed::observer::observe_bundle(
             &bundle_bytes,
             &dzog_seed::observer::ObserverOptions::default(),
@@ -701,7 +835,7 @@ fn unfold_field_scene(
             d[..4].iter().map(|b| format!("{b:02x}")).collect()
         };
         eprintln!(
-            "dzog-gen unfold: {} wholeness channels {} biome {} combined {} (observer {} frames)",
+            "dzog-gen unfold: legacy observed/rooms diagnostic section; {} wholeness channels {} biome {} combined {} (observer {} frames)",
             wholeness.seed_biome.summary(),
             hex(&wholeness.channel_digest),
             hex(&wholeness.biome_digest),
@@ -709,8 +843,9 @@ fn unfold_field_scene(
             wholeness.channels.persistent_events.frame_count
         );
         seed.biome = Some(wholeness.seed_biome);
+        observer_record_for_diag = Some(record);
     } else {
-        // No observed-room section: extract the biome directly from the raw
+        // No observed-world contract: extract the biome directly from the raw
         // observer record + observed p-set atoms (C3). Observer causality is
         // enforced; the extraction is absent if evidence is missing.
         match dzog_seed::observer::observe_bundle(
@@ -725,6 +860,7 @@ fn unfold_field_scene(
                     record.frames.len()
                 );
                 seed.biome = Some(biome);
+                observer_record_for_diag = Some(record);
             }
             Err(error) => {
                 eprintln!("dzog-gen unfold: no observed rooms or observer record: {error}");
@@ -838,6 +974,23 @@ fn unfold_field_scene(
                 "observer_digest": hex(&biome.observer_digest),
             })
         });
+        let route = rheo_dzog::unfoldment::route_report(
+            &seed,
+            options,
+            origin,
+            high,
+            observer_record_for_diag.as_ref(),
+        );
+        let world_binding = observed_world_binding.as_ref().map(|binding| {
+            serde_json::json!({
+                "world_digest": hex(&binding.world_digest),
+                "material_base": binding.material_base,
+                "material_count": binding.material_count,
+                "room_base": binding.room_base,
+                "feature_base": binding.feature_base,
+                "merge": binding.merge,
+            })
+        });
         let value = serde_json::json!({
             "schema": "rheo-unfold-diagnostics/1",
             "projection": projection,
@@ -848,6 +1001,8 @@ fn unfold_field_scene(
             },
             "forms": brick.forms.len(),
             "biome": biome,
+            "observed_world_binding": world_binding,
+            "route": route,
         });
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
@@ -1679,23 +1834,45 @@ fn world_report_cli(args: &[String]) -> Result<(), String> {
     )?;
     let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let is_room_section = bytes.len() >= 4 && &bytes[..4] == b"ROOM";
-    let seed = if is_room_section {
+    let is_world_file = bytes
+        .first()
+        .is_some_and(|b| *b == b'{')
+        && bytes
+            .windows(rheo_dzog::observed_world::OBSERVED_WORLD_SCHEMA.len())
+            .any(|w| w == rheo_dzog::observed_world::OBSERVED_WORLD_SCHEMA.as_bytes());
+    let seed = if is_room_section || is_world_file {
         None
     } else {
-        let section = rheo_bundle::read_section(&bytes, "implicate")
-            .map_err(|e| format!("{}: no implicate section: {e}", path.display()))?;
-        Some(rheo_dzog::implicate::ImplicateSeed::decode(&section)?)
+        match rheo_bundle::read_section(&bytes, "implicate") {
+            Ok(section) => Some(rheo_dzog::implicate::ImplicateSeed::decode(&section)?),
+            // A fresh observed bundle (before seed build/unfold) has no
+            // implicate section yet; its observed-world contract is still a
+            // complete reportable observation.
+            Err(_) => None,
+        }
     };
     let rooms = if is_room_section {
         Some(rheo_dzog::observed_level::ObservedRoomSet::decode(&bytes)?)
+    } else if is_world_file {
+        None
     } else {
         rheo_bundle::read_section(&bytes, "observed/rooms")
             .ok()
             .and_then(|section| rheo_dzog::observed_level::ObservedRoomSet::decode(&section).ok())
     };
-    let report = rheo_dzog::world_report::build_world_report(
+    let world = if is_world_file {
+        Some(rheo_dzog::observed_world::ObservedWorld::decode(&bytes)?)
+    } else if is_room_section {
+        None
+    } else {
+        rheo_bundle::read_section(&bytes, rheo_dzog::observed_world::OBSERVED_WORLD_SECTION)
+            .ok()
+            .and_then(|section| rheo_dzog::observed_world::ObservedWorld::decode(&section).ok())
+    };
+    let report = rheo_dzog::world_report::build_world_report_with_observed_world(
         seed.as_ref(),
         rooms.as_ref(),
+        world.as_ref(),
         Some(path.display().to_string()),
     );
     let text = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
@@ -1742,6 +1919,23 @@ fn world_report_cli(args: &[String]) -> Result<(), String> {
                 observed.dominant_room_weight
             );
         }
+        if let Some(observed) = &report.observed_world {
+            println!(
+                "  observed world: {} regions, {} materials (merged {} of {}, budget {}), {} features, {} contacts; frames {} valid / {} unknown ({:.2}); entropy {:.2} bits, dominant {:.2}",
+                observed.regions.len(),
+                observed.material_count,
+                observed.merge.merged,
+                observed.merge.requested,
+                observed.merge.budget,
+                observed.features,
+                observed.contacts,
+                observed.valid_frames,
+                observed.unknown_frames,
+                observed.unknown_fraction,
+                observed.region_entropy_bits,
+                observed.dominant_region_weight
+            );
+        }
         if report.warnings.is_empty() {
             println!("  warnings: none");
         } else {
@@ -1753,11 +1947,78 @@ fn world_report_cli(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn observe_video_room_set(
+fn seed_build_cli(args: &[String]) -> Result<(), String> {
+    let mut positional: Vec<&str> = Vec::new();
+    for arg in args {
+        if arg.starts_with('-') {
+            return Err(format!("seed build: unknown option {arg}"));
+        }
+        positional.push(arg.as_str());
+    }
+    if positional.len() != 2 {
+        return Err("usage: dzog-gen seed build <bundle.lvl> <out.seed>".into());
+    }
+    let bundle_bytes = std::fs::read(positional[0])
+        .map_err(|e| format!("{}: {e}", positional[0]))?;
+    let world_bytes = rheo_bundle::read_section(
+        &bundle_bytes,
+        rheo_dzog::observed_world::OBSERVED_WORLD_SECTION,
+    )
+    .map_err(|e| {
+        format!(
+            "seed build: bundle has no {} section ({e}); run `dzog-gen observe` first",
+            rheo_dzog::observed_world::OBSERVED_WORLD_SECTION
+        )
+    })?;
+    let world = rheo_dzog::observed_world::ObservedWorld::decode(&world_bytes)?;
+    let mut seed = dzog_seed::enfold::enfold_bundle(
+        &bundle_bytes,
+        &dzog_seed::enfold::EnfoldOptions::default(),
+    )?;
+    let record = dzog_seed::observer::observe_bundle(
+        &bundle_bytes,
+        &dzog_seed::observer::ObserverOptions::default(),
+    )
+    .map_err(|error| format!("seed build observer record: {error}"))?;
+    let (binding, wholeness) = rheo_dzog::wholeness::bind_observed_world_seed(
+        &mut seed,
+        &world,
+        &record,
+        rheo_dzog::wholeness::ChannelAblation::None,
+    )?;
+    seed.biome = Some(wholeness.seed_biome);
+    let bytes = seed.encode()?;
+    std::fs::write(positional[1], &bytes)
+        .map_err(|e| format!("{}: {e}", positional[1]))?;
+    println!(
+        "dzog-gen seed build: {} regions, {} materials (merged {} of {}), {} features, {} atoms -> {} ({} bytes); {}",
+        seed.biome.as_ref().map(|b| b.regions.len()).unwrap_or(0),
+        seed.materials.len(),
+        binding.merge.merged,
+        binding.merge.requested,
+        seed.features.len(),
+        seed.atoms.len(),
+        positional[1],
+        bytes.len(),
+        seed.biome.as_ref().map(|b| b.summary()).unwrap_or_default()
+    );
+    Ok(())
+}
+
+fn observe_video_world(
     video: &Path,
     work: &Path,
     scan_width: usize,
-) -> Result<rheo_dzog::observed_level::ObservedRoomSet, String> {
+) -> Result<rheo_dzog::observed_world::ObservedWorld, String> {
+    let frames = load_video_scan_frames(video, work, scan_width)?;
+    rheo_dzog::observed_level::observe_world(&frames)
+}
+
+fn load_video_scan_frames(
+    video: &Path,
+    work: &Path,
+    scan_width: usize,
+) -> Result<Vec<rheo_dzog::observed_level::RoomFrame>, String> {
     let frames_dir = work.join("level_frames");
     std::fs::create_dir_all(&frames_dir)
         .map_err(|e| format!("{}: {e}", frames_dir.display()))?;
@@ -1814,7 +2075,15 @@ fn observe_video_room_set(
             rgb: image.pixels().map(|p| [p[0], p[1], p[2]]).collect(),
         });
     }
-    rheo_dzog::observed_level::observe_room_set(&frames)
+    Ok(frames)
+}
+
+fn observe_video_room_set(
+    video: &Path,
+    work: &Path,
+    scan_width: usize,
+) -> Result<rheo_dzog::observed_level::ObservedRoomSet, String> {
+    Ok(observe_video_world(video, work, scan_width)?.project_room_set()?)
 }
 
 fn list_frames(dir: &Path) -> Result<Vec<PathBuf>, String> {

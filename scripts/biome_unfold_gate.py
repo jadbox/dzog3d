@@ -115,7 +115,7 @@ def make_no_rooms_bundle(bundle: Path, target: Path) -> Path:
     out = target / "no_rooms.lvl"
     cmd = [str(TOOL), "bundle", "pack", "--manifest", str(work / "manifest.json"), "--out", str(out)]
     for section in sections:
-        if section["name"] == "observed/rooms":
+        if section["name"] in ("observed/rooms", "observed/world"):
             continue
         cmd += [
             "--section",
@@ -282,9 +282,10 @@ def main() -> int:
         f"{static_detail}; rust_static_biome_test={'pass' if static_test_ok else 'FAIL'}",
     )
 
-    # Raw observer-record p-set fallback: remove observed/rooms from the Wolf
-    # bundle and unfold; production must extract the biome from the observer
-    # record + observed p-set atoms (no room heuristic input).
+    # Raw observer-record p-set fallback: remove observed/world and its
+    # diagnostic observed/rooms projection from the Wolf bundle and unfold;
+    # production must extract the biome from the observer record + observed
+    # p-set atoms (no room/world heuristic input).
     try:
         fallback_dir = TMP / "observer_p_set_fallback"
         fallback_dir.mkdir(parents=True, exist_ok=True)
@@ -312,7 +313,7 @@ def main() -> int:
             and fallback_seq.get("contact_breaks") == 0
         )
         check(
-            "raw observer-record p-set extraction replaces observed-room fallback (no observed/rooms section)",
+            "raw observer-record p-set extraction replaces observed-room fallback (no observed/world or observed/rooms section)",
             fallback_ok,
             f"rc={rc} regions={psb.get('regions')} contacts={psb.get('contacts')} "
             f"observer_frames={psb.get('observer_frames')} sequence_regions={fallback_seq.get('regions')} "
@@ -320,7 +321,7 @@ def main() -> int:
         )
     except Exception as error:  # noqa: BLE001
         check(
-            "raw observer-record p-set extraction replaces observed-room fallback (no observed/rooms section)",
+            "raw observer-record p-set extraction replaces observed-room fallback (no observed/world or observed/rooms section)",
             False,
             str(error),
         )

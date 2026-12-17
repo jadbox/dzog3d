@@ -26,8 +26,11 @@ DEFAULT_PACKAGES = ["rheo-dzog", "dzog-seed", "dzog-play", "rheo-dzog-render"]
 STANDARD_GATES = [
     "wholeness_channel_gate.py",
     "biome_unfold_gate.py",
+    "observation_gate.py",
     "observed_contact_gate.py",
     "holon_conformance_gate.py",
+    "lawful_projection_gate.py",
+    "single_world_gate.py",
     "world_diversity_gate.py",
 ]
 

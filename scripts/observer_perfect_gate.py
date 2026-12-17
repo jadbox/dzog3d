@@ -133,6 +133,7 @@ def inspect_world(label: str, bundle: Path, work: Path) -> tuple[dict, bytes]:
     biome = {}
     biome_observer_match = False
     biome_region_match = False
+    observer_contract = "none"
     seed_hash = ""
     if unfold_ok:
         packed = work / f"{label}_unpack"
@@ -146,8 +147,23 @@ def inspect_world(label: str, bundle: Path, work: Path) -> tuple[dict, bytes]:
             if rc_i == 0:
                 seed = json.loads(out_i)
                 biome = biome_signature(seed)
+                world_path = packed / "sections" / "observed__world.bin"
                 rooms_path = packed / "sections" / "observed__rooms.bin"
-                if rooms_path.exists() and biome.get("present"):
+                if world_path.exists() and biome.get("present"):
+                    world_bytes = world_path.read_bytes()
+                    try:
+                        world = json.loads(world_bytes.decode())
+                    except Exception:
+                        world = {}
+                    expected_obs = hashlib.sha256(world_bytes).hexdigest()
+                    biome_observer_match = (
+                        expected_obs == biome.get("observer_digest")
+                        and biome.get("seed_source_digest") == biome.get("source_digest")
+                    )
+                    world_regions = len(world.get("regions") or [])
+                    biome_region_match = biome.get("regions") == world_regions and world_regions > 0
+                    observer_contract = "observed_world"
+                elif rooms_path.exists() and biome.get("present"):
                     rooms_bytes = rooms_path.read_bytes()
                     expected_obs = hashlib.sha256(rooms_bytes).hexdigest()
                     biome_observer_match = (
@@ -156,6 +172,7 @@ def inspect_world(label: str, bundle: Path, work: Path) -> tuple[dict, bytes]:
                     )
                     room_count = int.from_bytes(rooms_bytes[8:12], "little")
                     biome_region_match = biome.get("regions") == room_count and room_count > 0
+                    observer_contract = "observed_rooms"
 
     frames = observe.get("frames") or []
     mask_provenances = {
@@ -231,6 +248,7 @@ def inspect_world(label: str, bundle: Path, work: Path) -> tuple[dict, bytes]:
         },
         "biome": biome,
         "biome_checks": {
+            "observer_contract": observer_contract,
             "observer_digest_matches_rooms": biome_observer_match,
             "region_count_matches_rooms": biome_region_match,
             "seed_sha256_12": seed_hash,
@@ -316,10 +334,11 @@ def main() -> int:
             f"mask_prov={o['mask_provenances']}",
         )
         check(
-            f"{label}: biome record present, digests and region count match observed rooms",
+            f"{label}: biome record present, digests and region count match observed world",
             b.get("present") and b.get("regions", 0) > 0
             and bc["observer_digest_matches_rooms"] and bc["region_count_matches_rooms"],
-            f"regions={b.get('regions')} contacts={b.get('contacts')} motors={b.get('motors')} "
+            f"contract={bc.get('observer_contract')} regions={b.get('regions')} "
+            f"contacts={b.get('contacts')} motors={b.get('motors')} "
             f"source={str(b.get('source_digest'))[:12]} observer={str(b.get('observer_digest'))[:12]}",
         )
         check(
@@ -341,9 +360,12 @@ def main() -> int:
         "different-game control: Q2 RTX and Wolf biome/source invariants differ",
         q2["biome"].get("observer_digest") != wolf["biome"].get("observer_digest")
         and q2["biome"].get("regions") != wolf["biome"].get("regions")
-        and q2["biome"].get("contacts") != wolf["biome"].get("contacts"),
+        and q2["biome"].get("materials") != wolf["biome"].get("materials")
+        and q2["biome"].get("source_digest") != wolf["biome"].get("source_digest"),
         f"Q2 regions/contacts={q2['biome'].get('regions')}/{q2['biome'].get('contacts')} "
-        f"Wolf={wolf['biome'].get('regions')}/{wolf['biome'].get('contacts')}",
+        f"source={str(q2['biome'].get('source_digest'))[:12]} "
+        f"Wolf={wolf['biome'].get('regions')}/{wolf['biome'].get('contacts')} "
+        f"source={str(wolf['biome'].get('source_digest'))[:12]}",
     )
     check(
         "flat-depth Wolf baseline is not claimed Full3D while Q2 is",

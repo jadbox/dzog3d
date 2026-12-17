@@ -35,6 +35,7 @@ rheo-track = { path = "../rheo-track" }
 serde.workspace = true
 ab_glyph = "0.2"
 serde_json.workspace = true
+sha2.workspace = true
 rheo-dzog-render = { path = "../rheo-dzog-render" }
 bevy.workspace = true
 wgpu.workspace = true

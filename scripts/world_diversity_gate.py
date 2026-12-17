@@ -102,6 +102,71 @@ def main() -> int:
         biome = world.get("biome") or {}
         projection = diag.get("projection") or {}
         closure = projection.get("closure")
+        route = diag.get("route") or {}
+        bundle = Path(row["bundle"])
+        frames_dir = bundle.parent / "work" / "level_frames"
+        sheets_dir = OUT / "contact_sheets"
+        sheet_cmd = [
+            sys.executable,
+            str(ROOT / "scripts" / "world_contact_sheets.py"),
+            "--name",
+            label,
+            "--report",
+            str(OUT / f"{label}.world.json"),
+            "--diagnostics",
+            str(TMP / f"{label}.diagnostics.json"),
+            "--frames-dir",
+            str(frames_dir) if frames_dir.exists() else "",
+            "--out-dir",
+            str(sheets_dir),
+        ]
+        rc_sheet, out_sheet, err_sheet, _ = run(sheet_cmd, 180)
+        try:
+            sheets = json.loads(out_sheet) if rc_sheet == 0 else {}
+        except Exception:
+            sheets = {}
+        row["contact_sheets"] = sheets
+        source_png = Path((sheets.get("source") or {}).get("path", ""))
+        closed_png = Path((sheets.get("closed") or {}).get("path", ""))
+        check(
+            f"{label}: automatic source-region vs closed-chamber contact sheets generated",
+            rc_sheet == 0
+            and source_png.exists()
+            and closed_png.exists()
+            and source_png.stat().st_size > 10_000
+            and closed_png.stat().st_size > 5_000,
+            f"source={(sheets.get('source') or {}).get('frames_sampled')} frames, "
+            f"closed={(sheets.get('closed') or {}).get('chambers')} chambers, rc={rc_sheet}"
+            + (f" error={(err_sheet or out_sheet)[-120:]}" if rc_sheet != 0 else ""),
+        )
+        route_ok = (
+            route.get("schema") == "rheo-route-report/1"
+            and len(route.get("stops") or []) >= 3
+            and route.get("distinct_regions", 0) >= 4
+            and route.get("route_theme_coverage", 0.0) >= 0.35
+            and len(str(route.get("digest", ""))) == 64
+        )
+        check(
+            f"{label}: route report covers biome themes in closure order",
+            route_ok,
+            f"stops={len(route.get('stops') or [])} distinct={route.get('distinct_regions')}/"
+            f"{route.get('biome_regions')} coverage={route.get('route_theme_coverage', 0.0):.2f} "
+            f"portals={route.get('portal_count')} luminaires={route.get('observed_luminaires')} "
+            f"features={route.get('feature_count')} speed={route.get('walk_speed_mps', 0.0):.2f}",
+        )
+        chamber_rows = closure.get("chambers") or []
+        route_stops = route.get("stops") or []
+        aligned = len(chamber_rows) == len(route_stops) and all(
+            c.get("signature") == s.get("signature")
+            and c.get("region") == s.get("region")
+            and c.get("k") == s.get("k")
+            for c, s in zip(chamber_rows, route_stops)
+        )
+        check(
+            f"{label}: route stops match closure chamber signatures/order one-to-one",
+            aligned,
+            f"chambers={len(chamber_rows)} stops={len(route_stops)}",
+        )
         check(
             f"{label}: structured world report and unfold diagnostics read",
             row["world_rc"] == 0
@@ -145,6 +210,70 @@ def main() -> int:
             f"{label}: material-form family not collapsed (>0.95 single form)",
             not (biome.get("region_count", 0) > 1 and top_form[1] > 0.95),
             f"form weights {form_weights}",
+        )
+        world_obs = world.get("observed_world") or {}
+        world_regions = world_obs.get("regions", [])
+        chronology = world_obs.get("chronology", [])
+        frame_ok = (
+            world_obs.get("schema") == "rheo-observed-world/1"
+            and world_obs.get("frame_count", 0) > 0
+            and world_obs.get("valid_frames", 0) + world_obs.get("unknown_frames", 0)
+            == world_obs.get("frame_count")
+            and len(chronology) == world_obs.get("frame_count")
+            and sum(1 for slot in chronology if slot != 0xFFFF)
+            == world_obs.get("valid_frames")
+            and sum(world_obs.get("dropped_frames", [])) == world_obs.get("unknown_frames")
+            and world_obs.get("unknown_fraction", 1.0) <= 0.50
+        )
+        check(
+            f"{label}: observed-world contract covers frames with explicit refusals",
+            frame_ok,
+            f"valid={world_obs.get('valid_frames')} unknown={world_obs.get('unknown_frames')} "
+            f"fraction={world_obs.get('unknown_fraction', 1.0):.2f} "
+            f"dropped={world_obs.get('dropped_frames')}",
+        )
+        merge = world_obs.get("merge") or {}
+        merge_ok = (
+            merge.get("budget") == 256
+            and merge.get("retained", -1) <= merge.get("requested", -1)
+            and merge.get("requested", -1) == world_obs.get("material_count", -2)
+            and merge.get("merged", -1)
+            == merge.get("requested", 0) - merge.get("retained", 0)
+            and bool(merge.get("strategy"))
+        )
+        check(
+            f"{label}: observed-world material budget policy is explicit (no silent truncation)",
+            merge_ok,
+            f"requested={merge.get('requested')} retained={merge.get('retained')} "
+            f"merged={merge.get('merged')} strategy={merge.get('strategy')!r}",
+        )
+        rich_ok = len(world_regions) >= 4 and all(
+            r.get("support_count", 0) > 0
+            and 0.0 < r.get("confidence", 0.0) <= 1.0
+            and r.get("aspect", 0.0) > 0.0
+            and 0.0 <= r.get("openness", -1.0) <= 1.0
+            and 0.0 <= r.get("ceiling_openness", -1.0) <= 1.0
+            and 0.0 <= r.get("portal_width", -1.0) <= 1.0
+            and len(r.get("light", [])) == 2
+            and len(r.get("forms", [])) == 4
+            and r.get("forms", [None])[0] == r.get("form")
+            for r in world_regions
+        )
+        check(
+            f"{label}: observed-world regions carry rich measured invariants",
+            rich_ok,
+            f"{len(world_regions)} regions with support/confidence/extent/aspect/openness/"
+            f"ceiling_openness/portal_width/light/forms",
+        )
+        world_entropy_ok = (
+            world_obs.get("region_entropy_bits", 0.0) >= 2.0
+            and world_obs.get("dominant_region_weight", 1.0) <= 0.50
+        )
+        check(
+            f"{label}: observed-world region entropy/dominance (>=2 bits, <=0.50)",
+            world_entropy_ok,
+            f"entropy={world_obs.get('region_entropy_bits')} "
+            f"dominant={world_obs.get('dominant_region_weight')}",
         )
         extents = [
             v

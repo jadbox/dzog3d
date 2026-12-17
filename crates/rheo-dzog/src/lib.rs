@@ -46,6 +46,7 @@ pub mod implicate;
 pub mod material;
 pub mod multi_view;
 pub mod observed_level;
+pub mod observed_world;
 pub mod observer;
 pub mod plane_fit;
 pub mod wholeness;

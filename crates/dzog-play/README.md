@@ -32,6 +32,19 @@ Options: `--work DIR` (frames, evidence, depth cache), `--dense` (DepthPro2
 metric depth), `--start S --duration S`, `--fps N`, `--width PX`, `--hfov DEG`,
 `--mask-bottom`, `--fast`.
 
+Unified chain: `dzog-gen observe <video> <out.rheob>` writes the versioned
+`observed/world` contract (legacy `observed/rooms` is diagnostic), then
+`dzog-gen seed build <bundle> <out.seed>`, `dzog-gen --unfold-scene <bundle>
+<out.lvl> --diagnostics diag.json`, and `dzog-gen world report <bundle|world.json>
+[--json]` inspect the same contract. `--observe-world <video> <out.json>
+[--work DIR]` emits only the observed-world JSON; `--observe-rooms` is kept
+as a legacy diagnostic.
+
+Player diagnostics: `dzog-play --manifest FILE` writes `rheo-run-manifest/1`
+(source/observer/biome/closure/route/render digests, visited stops, render
+settings, timings); `--trace FILE` writes `rheo-play-trace/1` JSONL events
+(`route`, `route_visit`, `lighting_closure`, `complete`).
+
 ## The control file (no rebuild, no restart)
 
 Set `RHEO_CONTROL=/path/control.json` on a headless player

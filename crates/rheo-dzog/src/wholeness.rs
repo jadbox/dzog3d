@@ -10,6 +10,7 @@ use crate::implicate::{
     BiomeContact, BiomeMotor, BiomeRegion, ImplicateSeed, SeedBiome,
 };
 use crate::observed_level::ObservedRoomSet;
+use crate::observed_world::{ObservedWorld, ObservedWorldBinding, append_observed_world};
 use crate::observer::ObserverRecord;
 use crate::provenance::Origin;
 
@@ -235,6 +236,58 @@ pub fn extract_wholeness_channels(
     biome: &SeedBiome,
 ) -> Result<WholenessChannels, String> {
     validate_causal_record(record)?;
+    let room_neighbor_edges = rooms
+        .rooms
+        .iter()
+        .enumerate()
+        .map(|(index, room)| {
+            room.neighbors
+                .iter()
+                .filter(|neighbor| {
+                    **neighbor != u16::MAX
+                        && (**neighbor as usize) < rooms.rooms.len()
+                        && **neighbor as usize > index
+                })
+                .count()
+        })
+        .sum();
+    extract_wholeness_channels_core(
+        record,
+        seed,
+        rooms.materials.len(),
+        rooms.rooms.len(),
+        room_neighbor_edges,
+        biome,
+    )
+}
+
+/// Wholeness channels over the production observed-world contract.
+pub fn extract_observed_world_channels(
+    record: &ObserverRecord,
+    seed: &ImplicateSeed,
+    world: &ObservedWorld,
+    biome: &SeedBiome,
+) -> Result<WholenessChannels, String> {
+    validate_causal_record(record)?;
+    extract_wholeness_channels_core(
+        record,
+        seed,
+        world.materials.len(),
+        world.regions.len(),
+        world.neighbor_edges(),
+        biome,
+    )
+}
+
+fn extract_wholeness_channels_core(
+    record: &ObserverRecord,
+    seed: &ImplicateSeed,
+    materials_count: usize,
+    rooms_count: usize,
+    room_neighbor_edges: usize,
+    biome: &SeedBiome,
+) -> Result<WholenessChannels, String> {
+    validate_causal_record(record)?;
     let capture = &record.capture;
     let mut contact_edges = 0usize;
     let mut aperture_sum = 0.0f32;
@@ -338,21 +391,6 @@ pub fn extract_wholeness_channels(
     } else {
         0.0
     };
-    let room_neighbor_edges = rooms
-        .rooms
-        .iter()
-        .enumerate()
-        .map(|(index, room)| {
-            room.neighbors
-                .iter()
-                .filter(|neighbor| {
-                    **neighbor != u16::MAX
-                        && (**neighbor as usize) < rooms.rooms.len()
-                        && **neighbor as usize > index
-                })
-                .count()
-        })
-        .sum();
     Ok(WholenessChannels {
         geometry_contacts: GeometryContactsChannel {
             plane_rank: capture.plane_rank,
@@ -371,8 +409,8 @@ pub fn extract_wholeness_channels(
             continuous_intervals,
         },
         appearance_material: AppearanceMaterialChannel {
-            materials: rooms.materials.len(),
-            rooms: rooms.rooms.len(),
+            materials: materials_count,
+            rooms: rooms_count,
             appearance_bands: seed.appearance.len(),
             mean_luma,
             mean_chroma,
@@ -744,8 +782,48 @@ pub fn fuse_wholeness_biome(
 ) -> Result<WholenessBiome, String> {
     validate_causal_record(record)?;
     let digest = observer_digest(rooms)?;
-    let mut biome = SeedBiome::from_implicate(seed, digest)?;
-    let mut channels = extract_wholeness_channels(record, seed, rooms, &biome)?;
+    let biome = SeedBiome::from_implicate(seed, digest)?;
+    let channels = extract_wholeness_channels(record, seed, rooms, &biome)?;
+    finish_wholeness_biome(seed, biome, channels, digest, ablation)
+}
+
+/// Fuse the production `ObservedWorld` contract through the wholeness
+/// channels; the observer digest binds the exact encoded world contract.
+pub fn fuse_wholeness_observed_world(
+    seed: &ImplicateSeed,
+    world: &ObservedWorld,
+    record: &ObserverRecord,
+    ablation: ChannelAblation,
+) -> Result<WholenessBiome, String> {
+    validate_causal_record(record)?;
+    let digest = world.digest()?;
+    let biome = SeedBiome::from_implicate(seed, digest)?;
+    let channels = extract_observed_world_channels(record, seed, world, &biome)?;
+    finish_wholeness_biome(seed, biome, channels, digest, ablation)
+}
+
+/// Single production seed builder: bind the observed-world contract onto the
+/// enfolded seed (explicit material merge policy, one provenance law) and fuse
+/// the result through the wholeness channels into one biome seed.
+pub fn bind_observed_world_seed(
+    seed: &mut ImplicateSeed,
+    world: &ObservedWorld,
+    record: &ObserverRecord,
+    ablation: ChannelAblation,
+) -> Result<(ObservedWorldBinding, WholenessBiome), String> {
+    validate_causal_record(record)?;
+    let binding = append_observed_world(seed, world)?;
+    let wholeness = fuse_wholeness_observed_world(seed, world, record, ablation)?;
+    Ok((binding, wholeness))
+}
+
+fn finish_wholeness_biome(
+    seed: &ImplicateSeed,
+    mut biome: SeedBiome,
+    mut channels: WholenessChannels,
+    digest: [u8; 32],
+    ablation: ChannelAblation,
+) -> Result<WholenessBiome, String> {
     match ablation {
         ChannelAblation::GeometryContacts => {
             for region in &mut biome.regions {

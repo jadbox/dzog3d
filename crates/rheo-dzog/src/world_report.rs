@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::implicate::{ImplicateSeed, SeedBiome};
 use crate::observed_level::ObservedRoomSet;
+use crate::observed_world::{MaterialMergePolicy, ObservedWorld};
 
 pub const WORLD_REPORT_SCHEMA: &str = "rheo-world-report/1";
 
@@ -73,12 +74,57 @@ pub struct ObservedRoomsReport {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ObservedWorldRegionReport {
+    pub id: u16,
+    pub weight: f32,
+    pub support_count: u32,
+    pub confidence: f32,
+    pub materials: [u16; 4],
+    pub forms: [u32; 4],
+    pub form: u32,
+    pub form_label: String,
+    pub extent: [f32; 3],
+    pub aspect: f32,
+    pub openness: f32,
+    pub ceiling_openness: f32,
+    pub aperture: f32,
+    pub portal_width: f32,
+    pub light: [f32; 2],
+    pub contacts: Vec<u16>,
+    pub contact_weights: Vec<f32>,
+    pub feature_count: usize,
+    pub features_by_support: [usize; 3],
+    pub max_feature_emission: f32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ObservedWorldReport {
+    pub schema: String,
+    pub world_digest: String,
+    pub frame_count: usize,
+    pub valid_frames: usize,
+    pub unknown_frames: usize,
+    pub unknown_fraction: f32,
+    pub dropped_frames: [usize; 4],
+    pub region_count: usize,
+    pub material_count: usize,
+    pub features: usize,
+    pub contacts: usize,
+    pub merge: MaterialMergePolicy,
+    pub region_entropy_bits: f32,
+    pub dominant_region_weight: f32,
+    pub regions: Vec<ObservedWorldRegionReport>,
+    pub chronology: Vec<u16>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WorldReport {
     pub schema: String,
     pub source: Option<String>,
     pub seed: Option<SeedSummary>,
     pub biome: Option<BiomeReport>,
     pub observed_rooms: Option<ObservedRoomsReport>,
+    pub observed_world: Option<ObservedWorldReport>,
     pub warnings: Vec<String>,
 }
 
@@ -249,9 +295,94 @@ fn observed_rooms_report(rooms: &ObservedRoomSet) -> ObservedRoomsReport {
     }
 }
 
+fn observed_world_report(world: &ObservedWorld) -> ObservedWorldReport {
+    let weights: Vec<f32> = world.regions.iter().map(|r| r.weight.max(0.0)).collect();
+    let (region_entropy_bits, _, dominant_region_weight) = entropy_bits(&weights);
+    let regions = world
+        .regions
+        .iter()
+        .map(|region| {
+            let mut features_by_support = [0usize; 3];
+            let mut feature_count = 0usize;
+            let mut max_feature_emission = 0.0f32;
+            for feature in world
+                .features
+                .iter()
+                .filter(|feature| feature.region == region.id)
+            {
+                feature_count += 1;
+                features_by_support[(feature.support as usize).min(2)] += 1;
+                max_feature_emission = max_feature_emission.max(feature.emission.max(0.0));
+            }
+            ObservedWorldRegionReport {
+                id: region.id,
+                weight: region.weight,
+                support_count: region.support_count,
+                confidence: region.confidence,
+                materials: region.materials,
+                forms: region.forms,
+                form: region.wall_form,
+                form_label: form_label(region.wall_form),
+                extent: region.extent,
+                aspect: region.aspect,
+                openness: region.openness,
+                ceiling_openness: region.ceiling_openness,
+                aperture: region.aperture,
+                portal_width: region.portal_width,
+                light: region.light,
+                contacts: region
+                    .contact
+                    .into_iter()
+                    .filter(|c| *c != u16::MAX)
+                    .collect(),
+                contact_weights: region
+                    .contact
+                    .iter()
+                    .zip(region.contact_weights)
+                    .filter(|(neighbor, _)| **neighbor != u16::MAX)
+                    .map(|(_, weight)| weight)
+                    .collect(),
+                feature_count,
+                features_by_support,
+                max_feature_emission,
+            }
+        })
+        .collect();
+    ObservedWorldReport {
+        schema: world.schema.clone(),
+        world_digest: world
+            .digest()
+            .map(|digest| digest_hex(&digest))
+            .unwrap_or_default(),
+        frame_count: world.frame_count,
+        valid_frames: world.valid_frames,
+        unknown_frames: world.unknown_frames,
+        unknown_fraction: world.unknown_fraction,
+        dropped_frames: world.dropped_frames,
+        region_count: world.regions.len(),
+        material_count: world.materials.len(),
+        features: world.features.len(),
+        contacts: world.contacts.len(),
+        merge: world.merge_policy.clone(),
+        region_entropy_bits,
+        dominant_region_weight,
+        regions,
+        chronology: world.chronology.clone(),
+    }
+}
+
 pub fn build_world_report(
     seed: Option<&ImplicateSeed>,
     rooms: Option<&ObservedRoomSet>,
+    source: Option<String>,
+) -> WorldReport {
+    build_world_report_with_observed_world(seed, rooms, None, source)
+}
+
+pub fn build_world_report_with_observed_world(
+    seed: Option<&ImplicateSeed>,
+    rooms: Option<&ObservedRoomSet>,
+    world: Option<&ObservedWorld>,
     source: Option<String>,
 ) -> WorldReport {
     let mut warnings = Vec::new();
@@ -269,8 +400,9 @@ pub fn build_world_report(
     });
     let biome = seed.and_then(|seed| seed.biome.as_ref().map(|biome| biome_report(seed, biome)));
     let observed = rooms.map(observed_rooms_report);
-    if seed.is_none() && rooms.is_none() {
-        warnings.push("no seed or observed-rooms record found".to_string());
+    let observed_world = world.map(observed_world_report);
+    if seed.is_none() && rooms.is_none() && world.is_none() {
+        warnings.push("no seed, observed-world or observed-rooms record found".to_string());
     }
     if let Some(report) = &biome {
         if report.region_count <= 1 {
@@ -337,12 +469,27 @@ pub fn build_world_report(
             ));
         }
     }
+    if let Some(report) = &observed_world {
+        if report.region_count > 1 && report.dominant_region_weight > 0.50 {
+            warnings.push(format!(
+                "observed-world dominant region weight {:.2} exceeds 0.50",
+                report.dominant_region_weight
+            ));
+        }
+        if report.unknown_fraction > 0.50 {
+            warnings.push(format!(
+                "observed world refused {:.0}% of sampled frames",
+                report.unknown_fraction * 100.0
+            ));
+        }
+    }
     WorldReport {
         schema: WORLD_REPORT_SCHEMA.to_string(),
         source,
         seed: seed_summary,
         biome,
         observed_rooms: observed,
+        observed_world,
         warnings,
     }
 }

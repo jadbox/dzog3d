@@ -1,0 +1,698 @@
+//! One versioned observed-world contract (`rheo-observed-world/1`).
+//!
+//! The whole-video observer produces this record; the seed builder appends it
+//! to the enfolded `ImplicateSeed`, the biomes fuse it through the wholeness
+//! channels, and `world report`/gates read the same fields. Legacy
+//! `observed/rooms` is only a diagnostic projection of this contract.
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::implicate::{
+    ImplicateSeed, MAX_SEED_FEATURES, MAX_SEED_MATERIALS, MAX_SEED_ROOMS, SeedFeature,
+    SeedMaterial, SeedRoom,
+};
+use crate::observed_level::ObservedRoomSet;
+use crate::provenance::Origin;
+
+/// Schema string carried by every `ObservedWorld` and its JSON section.
+pub const OBSERVED_WORLD_SCHEMA: &str = "rheo-observed-world/1";
+/// Bundle section name for the production observed-world contract.
+pub const OBSERVED_WORLD_SECTION: &str = "observed/world";
+/// Maximum observed regions bound (matches the legacy room-set bound).
+pub const MAX_OBSERVED_WORLD_REGIONS: usize = 64;
+/// Maximum observed features bound.
+pub const MAX_OBSERVED_WORLD_FEATURES: usize = 1024;
+
+/// One observed material p-set with explicit support and merge evidence.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ObservedMaterial {
+    pub albedo: [f32; 3],
+    pub roughness: f32,
+    pub form: u32,
+    pub weight: f32,
+    /// Number of observed pixels/frames supporting this p-set.
+    pub support_count: u32,
+    /// Number of lower-support p-sets deterministically merged into this one.
+    pub merged_from: u32,
+}
+
+impl ObservedMaterial {
+    pub fn from_seed(material: SeedMaterial, support_count: u32) -> Self {
+        Self {
+            albedo: material.albedo,
+            roughness: material.roughness,
+            form: material.form,
+            weight: material.weight,
+            support_count,
+            merged_from: 0,
+        }
+    }
+
+    pub fn to_seed(&self) -> SeedMaterial {
+        SeedMaterial {
+            albedo: self.albedo,
+            roughness: self.roughness,
+            form: self.form,
+            weight: self.weight,
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        self.to_seed().validate()?;
+        if self.merged_from > 0 && self.support_count == 0 {
+            return Err("observed material merged without support".into());
+        }
+        Ok(())
+    }
+}
+
+/// Explicit deterministic policy for folding materials into the seed budget.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MaterialMergePolicy {
+    pub budget: usize,
+    pub requested: usize,
+    pub retained: usize,
+    pub merged: u32,
+    pub strategy: String,
+}
+
+/// One rich observed region invariant: material p-sets/forms, measured
+/// extents and openness, aperture/portal evidence, light distribution,
+/// feature supports, chronology weight and contact neighbours.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ObservedRegion {
+    pub id: u16,
+    /// Wall, accent/trim, floor, ceiling material indices.
+    pub materials: [u16; 4],
+    /// Form id of each role material.
+    pub forms: [u32; 4],
+    /// Wall material-form descriptor (the biome's form invariant).
+    pub wall_form: u32,
+    /// Temporal weight (fraction of valid sampled frames in this region).
+    pub weight: f32,
+    /// Number of sampled frames assigned to this region.
+    pub support_count: u32,
+    /// Support/coverage confidence in `[0, 1]`.
+    pub confidence: f32,
+    /// Measured relative extents: width, depth, height.
+    pub extent: [f32; 3],
+    pub aspect: f32,
+    /// Fraction of the wall band not covered by the wall p-set.
+    pub openness: f32,
+    /// Fraction of the upper band not covered by the ceiling p-set (open sky
+    /// or a high/varied ceiling).
+    pub ceiling_openness: f32,
+    /// Measured aperture/feature share of the wall band.
+    pub aperture: f32,
+    /// Longest wall-band gap share (measured portal width evidence).
+    pub portal_width: f32,
+    /// Wall-band luminance distribution: mean and contrast, normalised 0..1.
+    pub light: [f32; 2],
+    /// Number of feature records per support (floor, wall, ceiling).
+    pub features_by_support: [usize; 3],
+    pub max_feature_emission: f32,
+    /// Contact neighbours (`u16::MAX` = none).
+    pub contact: [u16; 4],
+    /// Temporal transition share for each contact slot.
+    pub contact_weights: [f32; 4],
+}
+
+impl ObservedRegion {
+    pub fn validate(&self, materials: usize, regions: usize) -> Result<(), String> {
+        for (name, index) in [
+            ("wall", self.materials[0]),
+            ("accent", self.materials[1]),
+            ("floor", self.materials[2]),
+            ("ceiling", self.materials[3]),
+        ] {
+            if index as usize >= materials {
+                return Err(format!(
+                    "observed region {name} material {index} is outside 0..{materials}"
+                ));
+            }
+        }
+        if self.extent.iter().any(|v| !v.is_finite() || *v <= 0.0) {
+            return Err("observed region extent is invalid".into());
+        }
+        if !self.aspect.is_finite()
+            || self.aspect <= 0.0
+            || !self.openness.is_finite()
+            || !(0.0..=1.0).contains(&self.openness)
+            || !self.ceiling_openness.is_finite()
+            || !(0.0..=1.0).contains(&self.ceiling_openness)
+            || !self.aperture.is_finite()
+            || !(0.0..=1.0).contains(&self.aperture)
+            || !self.portal_width.is_finite()
+            || !(0.0..=1.0).contains(&self.portal_width)
+            || !self.confidence.is_finite()
+            || !(0.0..=1.0).contains(&self.confidence)
+            || self.light.iter().any(|v| !v.is_finite() || !(0.0..=1.0).contains(v))
+            || !self.weight.is_finite()
+            || self.weight < 0.0
+            || !self.max_feature_emission.is_finite()
+            || self.max_feature_emission < 0.0
+        {
+            return Err("observed region fields are invalid".into());
+        }
+        for (neighbor, weight) in self.contact.iter().zip(self.contact_weights) {
+            if *neighbor != u16::MAX && *neighbor as usize >= regions {
+                return Err("observed region contact is outside regions".into());
+            }
+            if !weight.is_finite() || !(0.0..=1.0).contains(&weight) {
+                return Err("observed region contact weight is invalid".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// One observed feature/object support on its own region's surface.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ObservedFeature {
+    pub region: u16,
+    /// 0 floor, 1 wall, 2 ceiling.
+    pub support: u16,
+    pub material: u16,
+    pub anchor: [f32; 2],
+    pub half_extent: [f32; 2],
+    pub emission: f32,
+    pub weight: f32,
+    /// Observed pixel support of this feature p-set.
+    pub support_count: u32,
+    /// Pixel-share confidence in `[0, 1]`.
+    pub confidence: f32,
+    pub provenance: crate::provenance::ProvenanceRecord,
+}
+
+impl ObservedFeature {
+    pub fn to_seed(&self) -> SeedFeature {
+        SeedFeature {
+            room: self.region,
+            support: self.support,
+            material: self.material,
+            anchor: self.anchor,
+            half_extent: self.half_extent,
+            emission: self.emission,
+            weight: self.weight,
+            provenance: self.provenance,
+        }
+    }
+
+    pub fn validate(&self, regions: usize, materials: usize) -> Result<(), String> {
+        self.to_seed().validate(regions, materials)?;
+        if !self.confidence.is_finite() || !(0.0..=1.0).contains(&self.confidence) {
+            return Err("observed feature confidence is invalid".into());
+        }
+        Ok(())
+    }
+}
+
+/// Undirected temporal contact between two observed regions.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ObservedContact {
+    pub a: u16,
+    pub b: u16,
+    pub transitions: u32,
+    pub weight: f32,
+}
+
+impl ObservedContact {
+    pub fn validate(&self, regions: usize) -> Result<(), String> {
+        if self.a as usize >= regions || self.b as usize >= regions || self.a == self.b {
+            return Err("observed contact endpoints are invalid".into());
+        }
+        if !self.weight.is_finite() || !(0.0..=1.0).contains(&self.weight) {
+            return Err("observed contact weight is invalid".into());
+        }
+        Ok(())
+    }
+}
+
+/// One versioned whole-video observation contract shared by observer, seed,
+/// unfoldment, report and play.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ObservedWorld {
+    pub schema: String,
+    /// Sampled source frames supplied to the observer.
+    pub frame_count: usize,
+    /// Valid world frames assigned to a region.
+    pub valid_frames: usize,
+    /// Explicitly refused/unknown frames (flat, border card, UI card, overlay).
+    pub unknown_frames: usize,
+    pub unknown_fraction: f32,
+    /// Refusal reasons for `unknown_frames`: [flat, border, card, overlay].
+    pub dropped_frames: [usize; 4],
+    /// Per sampled frame: observed region id, or `u16::MAX` when refused.
+    pub chronology: Vec<u16>,
+    pub regions: Vec<ObservedRegion>,
+    pub materials: Vec<ObservedMaterial>,
+    pub features: Vec<ObservedFeature>,
+    pub contacts: Vec<ObservedContact>,
+    pub merge_policy: MaterialMergePolicy,
+    pub provenance: Origin,
+}
+
+impl ObservedWorld {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.schema != OBSERVED_WORLD_SCHEMA {
+            return Err(format!(
+                "observed world schema {:?} is not {OBSERVED_WORLD_SCHEMA}",
+                self.schema
+            ));
+        }
+        if self.regions.len() > MAX_OBSERVED_WORLD_REGIONS
+            || self.features.len() > MAX_OBSERVED_WORLD_FEATURES
+            || self.materials.len() > MAX_SEED_MATERIALS
+        {
+            return Err("observed world exceeds one of its record bounds".into());
+        }
+        if self.chronology.len() != self.frame_count {
+            return Err("observed world chronology does not cover frame_count".into());
+        }
+        if self.valid_frames + self.unknown_frames != self.frame_count {
+            return Err("observed world frame counts do not add up".into());
+        }
+        if self.dropped_frames.iter().sum::<usize>() != self.unknown_frames {
+            return Err("observed world dropped-frame counts do not add up".into());
+        }
+        if !self.unknown_fraction.is_finite()
+            || !(0.0..=1.0).contains(&self.unknown_fraction)
+        {
+            return Err("observed world unknown fraction is invalid".into());
+        }
+        for region in &self.regions {
+            region.validate(self.materials.len(), self.regions.len())?;
+        }
+        for material in &self.materials {
+            material.validate()?;
+        }
+        for feature in &self.features {
+            feature.validate(self.regions.len(), self.materials.len())?;
+        }
+        for contact in &self.contacts {
+            contact.validate(self.regions.len())?;
+        }
+        for (index, region) in self.regions.iter().enumerate() {
+            if region.id as usize != index {
+                return Err("observed world region ids must be sequential".into());
+            }
+        }
+        for &slot in &self.chronology {
+            if slot != u16::MAX && slot as usize >= self.regions.len() {
+                return Err("observed world chronology references an unknown region".into());
+            }
+        }
+        if self.merge_policy.budget != MAX_SEED_MATERIALS
+            || self.merge_policy.retained > self.merge_policy.requested
+        {
+            return Err("observed world material merge policy is invalid".into());
+        }
+        Ok(())
+    }
+
+    /// Versioned JSON encoding used as the bundle `observed/world` section.
+    pub fn encode(&self) -> Result<Vec<u8>, String> {
+        self.validate()?;
+        serde_json::to_vec(self).map_err(|error| format!("observed world encode: {error}"))
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, String> {
+        let world: Self = serde_json::from_slice(bytes)
+            .map_err(|error| format!("observed world decode: {error}"))?;
+        world.validate()?;
+        Ok(world)
+    }
+
+    pub fn digest(&self) -> Result<[u8; 32], String> {
+        Ok(Sha256::digest(self.encode()?).into())
+    }
+
+    /// Diagnostic projection: the legacy fixed-room section derived from the
+    /// same observed regions/materials/features. Production unfolds the world
+    /// contract directly; this keeps old diagnostics and gates comparable.
+    pub fn project_room_set(&self) -> Result<ObservedRoomSet, String> {
+        let materials: Vec<SeedMaterial> = self.materials.iter().map(|m| m.to_seed()).collect();
+        let rooms: Vec<SeedRoom> = self
+            .regions
+            .iter()
+            .map(|region| SeedRoom {
+                wall: region.materials[0],
+                accent: region.materials[1],
+                floor: region.materials[2],
+                ceiling: region.materials[3],
+                weight: region.weight,
+                width_scale: region.extent[0],
+                depth_scale: region.extent[1],
+                height_scale: region.extent[2],
+                opening_share: region.aperture,
+                neighbors: region.contact,
+            })
+            .collect();
+        let features: Vec<SeedFeature> = self.features.iter().map(|f| f.to_seed()).collect();
+        let set = ObservedRoomSet {
+            materials,
+            rooms,
+            features,
+        };
+        set.validate()?;
+        Ok(set)
+    }
+
+    /// Total neighbour edges counted once (`neighbor > region.id`).
+    pub fn neighbor_edges(&self) -> usize {
+        self.regions
+            .iter()
+            .map(|region| {
+                region
+                    .contact
+                    .iter()
+                    .filter(|neighbor| {
+                        **neighbor != u16::MAX
+                            && (**neighbor as usize) < self.regions.len()
+                            && **neighbor > region.id
+                    })
+                    .count()
+            })
+            .sum()
+    }
+}
+
+/// Offsets and merge evidence from binding an `ObservedWorld` into a seed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ObservedWorldBinding {
+    pub world_digest: [u8; 32],
+    pub material_base: u16,
+    pub material_count: usize,
+    pub room_base: u16,
+    pub feature_base: u16,
+    pub merge: MaterialMergePolicy,
+}
+
+fn albedo_distance(a: [f32; 3], b: [f32; 3]) -> f32 {
+    let dr = a[0] - b[0];
+    let dg = a[1] - b[1];
+    let db = a[2] - b[2];
+    dr * dr + dg * dg + db * db
+}
+
+/// Bind the observed-world contract onto an enfolded seed with one provenance
+/// law and an explicit material-budget merge policy (support-ranked retain,
+/// nearest-albedo/form merge for the rest; never a silent tail truncation).
+pub fn append_observed_world(
+    seed: &mut ImplicateSeed,
+    world: &ObservedWorld,
+) -> Result<ObservedWorldBinding, String> {
+    world.validate()?;
+    let digest = world.digest()?;
+    let base = seed.materials.len();
+    if world.regions.len() + seed.rooms.len() > MAX_SEED_ROOMS {
+        return Err(format!(
+            "observed world rooms {} + seed rooms {} exceed {MAX_SEED_ROOMS}",
+            world.regions.len(),
+            seed.rooms.len()
+        ));
+    }
+    if world.features.len() + seed.features.len() > MAX_SEED_FEATURES {
+        return Err(format!(
+            "observed world features {} + seed features {} exceed {MAX_SEED_FEATURES}",
+            world.features.len(),
+            seed.features.len()
+        ));
+    }
+    let free = MAX_SEED_MATERIALS.saturating_sub(base);
+    let requested = world.materials.len();
+    let retained_count = requested.min(free);
+    // Support-ranked retain: strongest p-sets keep their own slot.
+    let mut ranked: Vec<usize> = (0..requested).collect();
+    ranked.sort_by(|&a, &b| {
+        world.materials[b]
+            .support_count
+            .cmp(&world.materials[a].support_count)
+            .then_with(|| world.materials[b].weight.total_cmp(&world.materials[a].weight))
+            .then_with(|| a.cmp(&b))
+    });
+    let mut retained = vec![false; requested];
+    for &index in ranked.iter().take(retained_count) {
+        retained[index] = true;
+    }
+    // Append retained materials in original world order so room roles keep
+    // their relative indices; build the world -> seed index map.
+    let mut map = vec![0u16; requested];
+    let mut retained_seed_indices: Vec<(u16, u32, [f32; 3])> = (0..base)
+        .map(|index| {
+            let m = seed.materials[index];
+            (index as u16, m.form, m.albedo)
+        })
+        .collect();
+    let mut merged = 0u32;
+    for (index, material) in world.materials.iter().enumerate() {
+        if retained[index] {
+            let seed_index = seed.materials.len() as u16;
+            let mut m = material.to_seed();
+            m.weight = material.weight;
+            seed.push_material(m)?;
+            map[index] = seed_index;
+            retained_seed_indices.push((seed_index, material.form, material.albedo));
+        }
+    }
+    for (index, material) in world.materials.iter().enumerate() {
+        if retained[index] {
+            continue;
+        }
+        // Nearest albedo with a small same-form preference; deterministic tie
+        // by lowest seed material index.
+        let mut best: Option<(f32, u16)> = None;
+        for &(seed_index, form, albedo) in &retained_seed_indices {
+            let penalty = if form == material.form { 0.0 } else { 0.0025 };
+            let score = albedo_distance(material.albedo, albedo) + penalty;
+            if best.is_none_or(|(best_score, best_index)| {
+                score < best_score - 1.0e-9
+                    || ((score - best_score).abs() <= 1.0e-9 && seed_index < best_index)
+            }) {
+                best = Some((score, seed_index));
+            }
+        }
+        let Some((_, target)) = best else {
+            return Err("observed world material merge has no retained target".into());
+        };
+        map[index] = target;
+        merged += 1;
+    }
+    let policy = MaterialMergePolicy {
+        budget: MAX_SEED_MATERIALS,
+        requested,
+        retained: retained_count,
+        merged: merged + world.merge_policy.merged,
+        strategy: "support-ranked retain, nearest-albedo+form merge (deterministic)".into(),
+    };
+    let room_base = seed.rooms.len() as u16;
+    for region in &world.regions {
+        seed.rooms.push(SeedRoom {
+            wall: map[region.materials[0] as usize],
+            accent: map[region.materials[1] as usize],
+            floor: map[region.materials[2] as usize],
+            ceiling: map[region.materials[3] as usize],
+            weight: region.weight,
+            width_scale: region.extent[0],
+            depth_scale: region.extent[1],
+            height_scale: region.extent[2],
+            opening_share: region.aperture,
+            neighbors: region.contact.map(|neighbor| {
+                if neighbor == u16::MAX {
+                    u16::MAX
+                } else {
+                    room_base + neighbor
+                }
+            }),
+        });
+    }
+    let feature_base = seed.features.len() as u16;
+    for feature in &world.features {
+        seed.features.push(SeedFeature {
+            room: room_base + feature.region,
+            support: feature.support,
+            material: map[feature.material as usize],
+            anchor: feature.anchor,
+            half_extent: feature.half_extent,
+            emission: feature.emission,
+            weight: feature.weight,
+            provenance: feature.provenance,
+        });
+    }
+    seed.validate()?;
+    Ok(ObservedWorldBinding {
+        world_digest: digest,
+        material_base: base as u16,
+        material_count: retained_count,
+        room_base,
+        feature_base,
+        merge: policy,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::implicate::{ImplicateSeed, SeedBounds};
+
+    fn world() -> ObservedWorld {
+        let material = |form: u32, support: u32| ObservedMaterial {
+            albedo: [0.2 + 0.05 * (support % 8) as f32, 0.3, 0.4],
+            roughness: 0.7,
+            form,
+            weight: 0.5,
+            support_count: support,
+            merged_from: 0,
+        };
+        ObservedWorld {
+            schema: OBSERVED_WORLD_SCHEMA.into(),
+            frame_count: 4,
+            valid_frames: 3,
+            unknown_frames: 1,
+            unknown_fraction: 0.25,
+            dropped_frames: [0, 0, 1, 0],
+            chronology: vec![0, 0, u16::MAX, 1],
+            regions: vec![
+                ObservedRegion {
+                    id: 0,
+                    materials: [0, 1, 2, 3],
+                    forms: [9, 9, 0, 0],
+                    wall_form: 9,
+                    weight: 0.667,
+                    support_count: 2,
+                    confidence: 0.8,
+                    extent: [1.0, 1.1, 0.9],
+                    aspect: 0.91,
+                    openness: 0.2,
+                    ceiling_openness: 0.1,
+                    aperture: 0.15,
+                    portal_width: 0.1,
+                    light: [0.4, 0.2],
+                    features_by_support: [0, 1, 0],
+                    max_feature_emission: 0.1,
+                    contact: [1, u16::MAX, u16::MAX, u16::MAX],
+                    contact_weights: [1.0, 0.0, 0.0, 0.0],
+                },
+                ObservedRegion {
+                    id: 1,
+                    materials: [4, 5, 2, 3],
+                    forms: [1, 1, 0, 0],
+                    wall_form: 1,
+                    weight: 0.333,
+                    support_count: 1,
+                    confidence: 0.4,
+                    extent: [0.9, 1.0, 1.1],
+                    aspect: 0.9,
+                    openness: 0.4,
+                    ceiling_openness: 0.0,
+                    aperture: 0.3,
+                    portal_width: 0.25,
+                    light: [0.3, 0.15],
+                    features_by_support: [0, 0, 0],
+                    max_feature_emission: 0.0,
+                    contact: [0, u16::MAX, u16::MAX, u16::MAX],
+                    contact_weights: [1.0, 0.0, 0.0, 0.0],
+                },
+            ],
+            materials: vec![
+                material(9, 10),
+                material(9, 2),
+                material(0, 12),
+                material(0, 10),
+                material(1, 5),
+                material(1, 1),
+            ],
+            features: vec![ObservedFeature {
+                region: 0,
+                support: 1,
+                material: 1,
+                anchor: [0.0, 0.5],
+                half_extent: [0.05, 0.05],
+                emission: 0.1,
+                weight: 0.05,
+                support_count: 120,
+                confidence: 0.05,
+                provenance: crate::provenance::ProvenanceRecord::inferred_closure(0),
+            }],
+            contacts: vec![ObservedContact {
+                a: 0,
+                b: 1,
+                transitions: 3,
+                weight: 0.75,
+            }],
+            merge_policy: MaterialMergePolicy {
+                budget: MAX_SEED_MATERIALS,
+                requested: 6,
+                retained: 6,
+                merged: 0,
+                strategy: "support-ranked retain, nearest-albedo+form merge (deterministic)"
+                    .into(),
+            },
+            provenance: Origin::Observed,
+        }
+    }
+
+    #[test]
+    fn contract_round_trips_and_projects_legacy_rooms() {
+        let world = world();
+        world.validate().unwrap();
+        let bytes = world.encode().unwrap();
+        let decoded = ObservedWorld::decode(&bytes).unwrap();
+        assert_eq!(decoded, world);
+        let rooms = world.project_room_set().unwrap();
+        assert_eq!(rooms.rooms.len(), 2);
+        assert_eq!(rooms.rooms[0].neighbors[0], 1);
+        assert_eq!(rooms.features[0].material, 1);
+        // Refusal accounting is explicit.
+        assert_eq!(world.unknown_frames, 1);
+        assert_eq!(world.chronology[2], u16::MAX);
+    }
+
+    #[test]
+    fn binding_merges_over_budget_materials_explicitly_and_preserves_roles() {
+        let mut seed = ImplicateSeed::new(
+            0.25,
+            SeedBounds::new([-2.0; 3], [2.0; 3]).unwrap(),
+            1,
+            [3u8; 32],
+        )
+        .unwrap();
+        // Fill seed material budget so only three world materials fit.
+        for index in 0..(MAX_SEED_MATERIALS - 3) {
+            seed.push_material(SeedMaterial {
+                albedo: [0.5, 0.5, 0.5],
+                roughness: 0.5,
+                form: 0,
+                weight: 0.01,
+            })
+            .unwrap();
+            let _ = index;
+        }
+        let world = world();
+        world.validate().unwrap();
+        let binding = append_observed_world(&mut seed, &world).unwrap();
+        assert_eq!(seed.materials.len(), MAX_SEED_MATERIALS);
+        assert_eq!(binding.merge.requested, 6);
+        assert_eq!(binding.merge.retained, 3);
+        assert_eq!(binding.merge.merged, 3);
+        let rooms = world.project_room_set().unwrap();
+        assert_eq!(seed.rooms.len(), 2);
+        assert_eq!(seed.features.len(), 1);
+        assert!(seed.rooms.iter().all(|room| {
+            (room.wall as usize) < seed.materials.len()
+                && (room.accent as usize) < seed.materials.len()
+                && (room.floor as usize) < seed.materials.len()
+                && (room.ceiling as usize) < seed.materials.len()
+        }));
+        for room in &rooms.rooms {
+            for index in [room.wall, room.accent, room.floor, room.ceiling] {
+                assert!((index as usize) < world.materials.len());
+            }
+        }
+        // Explicitly label form consistency: retained wall p-set maps to a
+        // material with the same form.
+        let wall_form = seed.materials[seed.rooms[0].wall as usize].form;
+        assert_eq!(wall_form, 9);
+    }
+}

@@ -22,10 +22,14 @@
 use sha2::{Digest, Sha256};
 
 use crate::implicate::{
-    ImplicateSeed, SeedBiome, SeedFeature, SeedMaterial, SeedRoom,
+    ImplicateSeed, MAX_SEED_MATERIALS, SeedBiome, SeedFeature, SeedMaterial, SeedRoom,
     feature_provenance_code, feature_provenance_from,
 };
-use crate::provenance::ProvenanceRecord;
+use crate::observed_world::{
+    MaterialMergePolicy, OBSERVED_WORLD_SCHEMA, ObservedContact, ObservedFeature,
+    ObservedMaterial, ObservedRegion, ObservedWorld,
+};
+use crate::provenance::{Origin, ProvenanceRecord};
 
 /// Magic of a bundle `observed/rooms` section.
 pub const ROOM_SECTION_MAGIC: [u8; 4] = *b"ROOM";
@@ -96,8 +100,6 @@ const FEATURE_MIN_SHARE: f32 = 0.004;
 const FEATURE_MAX_SHARE: f32 = 0.08;
 const FEATURE_DISTANCE: f32 = 85.0;
 const FEATURE_MAX_PER_SUPPORT: usize = 2;
-/// Reserve material slots for feature colours (seed material budget is 256).
-const FEATURE_MATERIAL_LIMIT: usize = 248;
 /// Horizontal-to-vertical luminance-gradient ratio above which the wall is
 /// observed to be vertical timber panelling (strong vertical seams) rather
 /// than block masonry. This is a measured texture orientation, not a colour.
@@ -672,8 +674,21 @@ impl FeatureAccum {
     }
 }
 
-/// Observe the ordered set of room motifs in a sampled source video.
-pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String> {
+struct ObservedRoomDraft {
+    support_count: u32,
+    confidence: f32,
+    light: [f32; 2],
+    openness: f32,
+    ceiling_openness: f32,
+    portal_width: f32,
+}
+
+/// Observe the whole source video into the versioned `ObservedWorld`
+/// contract: every valid sampled frame is assigned to one region (or counted
+/// as an explicit refusal), and every region carries material p-sets/forms,
+/// measured extents/openness, aperture/portal evidence, light distribution,
+/// feature supports and temporal contact weights.
+pub fn observe_world(frames: &[RoomFrame]) -> Result<ObservedWorld, String> {
     if frames.is_empty() {
         return Err("observed level: no frames supplied".into());
     }
@@ -693,6 +708,7 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
         .collect();
     for (index, frame) in frames.iter().enumerate() {
         let Some((x0, x1, y0, y1)) = world_bounds(frame) else {
+            dropped_flat += 1;
             continue;
         };
         let border = border_color(frame);
@@ -815,9 +831,11 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
         rooms: Vec::new(),
         features: Vec::new(),
     };
+    let mut material_support: Vec<u32> = Vec::new();
     let valid_total = valid.len() as f32;
     let mut raw_geom: Vec<[f32; 3]> = Vec::new();
-    let mut pending_features: Vec<(usize, u16, [f32; 3], [f32; 2], [f32; 2], f32, f32)> =
+    let mut room_drafts: Vec<ObservedRoomDraft> = Vec::new();
+    let mut pending_features: Vec<(usize, u16, [f32; 3], [f32; 2], [f32; 2], f32, f32, u32)> =
         Vec::new();
     for (room_index, cluster) in kept.iter().enumerate() {
         let mut wall_bins: [BinStat; QUANT_BINS] = std::array::from_fn(|_| BinStat::new());
@@ -825,6 +843,9 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
         let mut ceil_bins: [BinStat; QUANT_BINS] = std::array::from_fn(|_| BinStat::new());
         let mut grad_ratios: Vec<f64> = Vec::new();
         let mut wall_details: Vec<f64> = Vec::new();
+        let mut cluster_luma_sum = 0.0f64;
+        let mut cluster_luma_sum2 = 0.0f64;
+        let mut cluster_luma_count = 0.0f64;
         for &slot in cluster {
             let item = &valid[slot];
             let frame = &frames[item.index];
@@ -862,12 +883,23 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
                 }
             }
             grad_ratios.push(grad_x / grad_y.max(1.0e-3));
+            cluster_luma_sum += luma_sum;
+            cluster_luma_sum2 += luma_sum2;
+            cluster_luma_count += luma_count;
             let mean = luma_sum / luma_count.max(1.0);
             let variance = (luma_sum2 / luma_count.max(1.0) - mean * mean).max(0.0);
             let luma_std = variance.sqrt().max(WALL_DETAIL_LUMA_FLOOR);
             let detail = (grad_x + grad_y) / grad_samples.max(1.0) / luma_std;
             wall_details.push(detail);
         }
+        let cluster_luma_mean = cluster_luma_sum / cluster_luma_count.max(1.0);
+        let cluster_luma_var = (cluster_luma_sum2 / cluster_luma_count.max(1.0)
+            - cluster_luma_mean * cluster_luma_mean)
+            .max(0.0);
+        let room_light = [
+            (cluster_luma_mean / 255.0).clamp(0.0, 1.0) as f32,
+            (cluster_luma_var.sqrt() / 255.0).clamp(0.0, 1.0) as f32,
+        ];
         grad_ratios.sort_by(|a, b| a.total_cmp(b));
         let wall_anisotropy = if grad_ratios.is_empty() {
             1.0
@@ -965,6 +997,7 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
             .push(material_from_radiance(floor_colour, floor_weight));
         set.materials
             .push(material_from_radiance(ceil_colour, ceil_weight));
+        material_support.extend([cluster.len() as u32; 4]);
         set.rooms.push(SeedRoom {
             wall: base,
             accent: base + 1,
@@ -987,6 +1020,8 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
         let mut wall_feat = FeatureAccum::new();
         let mut floor_feat = FeatureAccum::new();
         let mut ceil_feat = FeatureAccum::new();
+        let mut upper_pixels = 0u64;
+        let mut non_ceil_upper = 0u64;
         for &slot in cluster {
             let item = &valid[slot];
             let frame = &frames[item.index];
@@ -1016,7 +1051,9 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
                         row_counts[ly] += 1;
                     }
                     if y < ceil_y1.max(item.y0 + 1) {
+                        upper_pixels += 1;
                         if !colour_close(colour, ceil_colour) {
+                            non_ceil_upper += 1;
                             let u = lx as f64 / w.max(1) as f64 - 0.5;
                             let v = (y - item.y0) as f64 / (ceil_y1 - item.y0).max(1) as f64;
                             ceil_feat.add(rgb, u, v);
@@ -1070,6 +1107,38 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
             0.0
         };
         raw_geom.push([col_cov, pixel_cov, all_rows_hit]);
+        let mut longest_gap = 0usize;
+        let mut run = 0usize;
+        for &hit in &columns_hit {
+            if hit {
+                run = 0;
+            } else {
+                run += 1;
+                longest_gap = longest_gap.max(run);
+            }
+        }
+        let portal_width = if columns_hit.is_empty() {
+            0.0
+        } else {
+            longest_gap as f32 / columns_hit.len() as f32
+        };
+        let openness = (1.0 - pixel_cov).clamp(0.0, 1.0);
+        let ceiling_openness = if upper_pixels > 0 {
+            non_ceil_upper as f32 / upper_pixels as f32
+        } else {
+            0.0
+        };
+        let support_conf = cluster.len() as f32 / (cluster.len() as f32 + 3.0);
+        let confidence = (support_conf * (0.5 + 0.5 * pixel_cov.clamp(0.0, 1.0)))
+            .clamp(0.0, 1.0);
+        room_drafts.push(ObservedRoomDraft {
+            support_count: cluster.len() as u32,
+            confidence,
+            light: room_light,
+            openness,
+            ceiling_openness,
+            portal_width,
+        });
         // Collect candidate features from this room's non-surface p-sets.
         for (support, accum) in [(1u16, &wall_feat), (0u16, &floor_feat), (2u16, &ceil_feat)] {
             if accum.pixels == 0 {
@@ -1117,6 +1186,7 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
                     half,
                     emission,
                     share,
+                    count as u32,
                 ));
                 taken += 1;
             }
@@ -1151,14 +1221,14 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
         }
     }
     // Observed room adjacency from temporal transitions between room classes.
+    let n_rooms = kept.len();
+    let mut transitions = vec![vec![0u32; n_rooms]; n_rooms];
     let mut slot_room = vec![usize::MAX; valid.len()];
     for (room_index, cluster) in kept.iter().enumerate() {
         for slot in cluster {
             slot_room[*slot] = room_index;
         }
     }
-    let n_rooms = kept.len();
-    let mut transitions = vec![vec![0u32; n_rooms]; n_rooms];
     for pair in slot_room.windows(2) {
         let (a, b) = (pair[0], pair[1]);
         if a != usize::MAX && b != usize::MAX && a != b {
@@ -1176,14 +1246,40 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
         }
     }
     // Materialise feature materials and records after all room materials so
-    // room indices remain stable.
-    for (room_index, support, colour, anchor, half, emission, weight) in pending_features {
-        if set.materials.len() >= FEATURE_MATERIAL_LIMIT {
-            break;
-        }
-        let material = set.materials.len() as u16;
-        set.materials
-            .push(material_from_radiance(colour, weight));
+    // room indices remain stable. When the 256-material budget is tight the
+    // policy is explicit: feature candidates keep support-ranked slots and
+    // overflow p-sets merge into the nearest retained albedo/form (never a
+    // silent tail truncation).
+    let requested_materials = set.materials.len() + pending_features.len();
+    let room_material_count = set.materials.len();
+    let free_feature_slots = MAX_SEED_MATERIALS.saturating_sub(room_material_count);
+    let keep_features = pending_features.len().min(free_feature_slots);
+    let mut merged_features = 0u32;
+    for (feature_index, (room_index, support, colour, anchor, half, emission, weight, count)) in
+        pending_features.into_iter().enumerate()
+    {
+        let material = if feature_index < keep_features {
+            let index = set.materials.len() as u16;
+            set.materials.push(material_from_radiance(colour, weight));
+            material_support.push(count);
+            index
+        } else {
+            // Keep the world contract consistent under overflow: merge into
+            // the nearest retained material by lifted albedo.
+            let mut best = 0u16;
+            let mut best_d = f32::INFINITY;
+            for (candidate, m) in set.materials.iter().enumerate() {
+                let d = (0..3)
+                    .map(|c| (m.albedo[c] - colour[c] / 255.0).powi(2))
+                    .sum::<f32>();
+                if d < best_d {
+                    best_d = d;
+                    best = candidate as u16;
+                }
+            }
+            merged_features += 1;
+            best
+        };
         set.features.push(SeedFeature {
             room: room_index as u16,
             support,
@@ -1195,7 +1291,156 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
             provenance: ProvenanceRecord::inferred_closure(0),
         });
     }
-    Ok(set)
+    let merge_policy = MaterialMergePolicy {
+        budget: MAX_SEED_MATERIALS,
+        requested: requested_materials,
+        retained: set.materials.len().min(requested_materials),
+        merged: merged_features,
+        strategy: "support-ranked retain, nearest-albedo merge (deterministic)".into(),
+    };
+
+    // Per-frame chronology: every valid frame is assigned to one observed
+    // region; refused frames remain explicit `u16::MAX` unknowns.
+    let mut chronology = vec![u16::MAX; frames.len()];
+    for (slot, &room) in slot_room.iter().enumerate() {
+        if room != usize::MAX {
+            chronology[valid[slot].index] = room as u16;
+        }
+    }
+    // Undirected temporal contacts with normalised transition weights.
+    let total_transitions: u32 = transitions.iter().flatten().sum();
+    let mut world_contacts: Vec<ObservedContact> = Vec::new();
+    for a in 0..n_rooms {
+        for b in (a + 1)..n_rooms {
+            let pair_transitions = transitions[a][b] + transitions[b][a];
+            if pair_transitions > 0 {
+                world_contacts.push(ObservedContact {
+                    a: a as u16,
+                    b: b as u16,
+                    transitions: pair_transitions,
+                    weight: (pair_transitions as f32 / total_transitions.max(1) as f32)
+                        .clamp(0.0, 1.0),
+                });
+            }
+        }
+    }
+    let contact_weights = contact_weight_slots(&transitions);
+    let materials: Vec<ObservedMaterial> = set
+        .materials
+        .iter()
+        .zip(material_support.iter().copied())
+        .map(|(material, support)| ObservedMaterial::from_seed(*material, support))
+        .collect();
+    let features_world: Vec<ObservedFeature> = set
+        .features
+        .iter()
+        .map(|feature| ObservedFeature {
+            region: feature.room,
+            support: feature.support,
+            material: feature.material,
+            anchor: feature.anchor,
+            half_extent: feature.half_extent,
+            emission: feature.emission,
+            weight: feature.weight,
+            support_count: materials
+                .get(feature.material as usize)
+                .map(|m| m.support_count)
+                .unwrap_or(0),
+            confidence: feature.weight.clamp(0.0, 1.0),
+            provenance: feature.provenance,
+        })
+        .collect();
+    let mut regions: Vec<ObservedRegion> = Vec::with_capacity(n_rooms);
+    for (room_index, room) in set.rooms.iter().enumerate() {
+        let draft = &room_drafts[room_index];
+        let forms = [
+            set.materials[room.wall as usize].form,
+            set.materials[room.accent as usize].form,
+            set.materials[room.floor as usize].form,
+            set.materials[room.ceiling as usize].form,
+        ];
+        let extent = [room.width_scale, room.depth_scale, room.height_scale];
+        let aspect = if extent[1] > 1.0e-6 {
+            extent[0] / extent[1]
+        } else {
+            1.0
+        };
+        let mut features_by_support = [0usize; 3];
+        let mut max_feature_emission = 0.0f32;
+        for feature in set.features.iter().filter(|f| f.room as usize == room_index) {
+            features_by_support[(feature.support as usize).min(2)] += 1;
+            max_feature_emission = max_feature_emission.max(feature.emission.max(0.0));
+        }
+        regions.push(ObservedRegion {
+            id: room_index as u16,
+            materials: [room.wall, room.accent, room.floor, room.ceiling],
+            forms,
+            wall_form: forms[0],
+            weight: room.weight,
+            support_count: draft.support_count,
+            confidence: draft.confidence,
+            extent,
+            aspect,
+            openness: draft.openness,
+            ceiling_openness: draft.ceiling_openness,
+            aperture: room.opening_share.clamp(0.0, 1.0),
+            portal_width: draft.portal_width,
+            light: draft.light,
+            features_by_support,
+            max_feature_emission,
+            contact: room.neighbors,
+            contact_weights: contact_weights[room_index],
+        });
+    }
+    let unknown_frames = frames.len().saturating_sub(valid.len());
+    let world = ObservedWorld {
+        schema: OBSERVED_WORLD_SCHEMA.into(),
+        frame_count: frames.len(),
+        valid_frames: valid.len(),
+        unknown_frames,
+        unknown_fraction: if frames.is_empty() {
+            0.0
+        } else {
+            unknown_frames as f32 / frames.len() as f32
+        },
+        dropped_frames: [dropped_flat, dropped_border, dropped_card, dropped_overlay],
+        chronology,
+        regions,
+        materials,
+        features: features_world,
+        contacts: world_contacts,
+        merge_policy,
+        provenance: Origin::Observed,
+    };
+    world.validate()?;
+    Ok(world)
+}
+
+fn contact_weight_slots(transitions: &[Vec<u32>]) -> Vec<[f32; 4]> {
+    let n = transitions.len();
+    let mut out = vec![[0.0f32; 4]; n];
+    for room in 0..n {
+        let row_sum: u32 = transitions[room].iter().sum();
+        let mut edges: Vec<(u16, u32)> = (0..n)
+            .filter(|other| *other != room && transitions[room][*other] > 0)
+            .map(|other| (other as u16, transitions[room][other]))
+            .collect();
+        edges.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        for (slot, (_, count)) in edges.into_iter().take(4).enumerate() {
+            out[room][slot] = if row_sum > 0 {
+                (count as f32 / row_sum as f32).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+        }
+    }
+    out
+}
+
+/// Legacy diagnostic projection: observe the world contract and project its
+/// fixed-room diagnostic section. Production unfolds `observe_world` directly.
+pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String> {
+    observe_world(frames)?.project_room_set()
 }
 
 /// Extract the compact `SeedBiome` record from the observed whole-video room
@@ -1682,5 +1927,156 @@ mod tests {
             rgb: vec![[0, 56, 66]; 320 * 200],
         };
         assert!(observe_room_set(&[frame]).is_err());
+    }
+
+    #[test]
+    fn observed_world_contract_tracks_unknowns_chronology_and_rich_invariants() {
+        let mut frames = Vec::new();
+        for _ in 0..4 {
+            frames.push(synthetic_room([4, 6, 60], [60, 60, 60], [15, 15, 15]));
+        }
+        // One explicit UI/menu card refusal in the middle of the chronology.
+        frames.push(RoomFrame {
+            width: 320,
+            height: 200,
+            rgb: vec![[0, 56, 66]; 320 * 200],
+        });
+        for _ in 0..4 {
+            frames.push(synthetic_room([60, 6, 4], [60, 60, 60], [15, 15, 15]));
+        }
+        let world = observe_world(&frames).expect("world contract");
+        assert_eq!(world.schema, crate::observed_world::OBSERVED_WORLD_SCHEMA);
+        assert_eq!(world.frame_count, 9);
+        assert_eq!(world.valid_frames, 8);
+        assert_eq!(world.unknown_frames, 1);
+        assert!((world.unknown_fraction - 1.0 / 9.0).abs() < 1.0e-5);
+        assert_eq!(world.dropped_frames.iter().sum::<usize>(), 1);
+        assert_eq!(world.chronology[4], u16::MAX);
+        assert!(world.chronology.iter().enumerate().all(|(i, slot)| {
+            if i == 4 { *slot == u16::MAX } else { *slot != u16::MAX }
+        }));
+        assert_eq!(world.regions.len(), 2);
+        for region in &world.regions {
+            assert!(region.support_count >= 4);
+            assert!(region.confidence > 0.0 && region.confidence <= 1.0);
+            assert!(region.openness >= 0.0 && region.openness <= 1.0);
+            assert!(region.portal_width >= 0.0 && region.portal_width <= 1.0);
+            assert!(region.ceiling_openness >= 0.0 && region.ceiling_openness <= 1.0);
+            assert!(region.light[0] > 0.0 && region.light[1] >= 0.0);
+            assert!(region.aspect > 0.0);
+            assert!(region.forms.iter().all(|f| *f <= 9));
+        }
+        // The diagnostic projection round-trips through the same contract.
+        let projected = world.project_room_set().unwrap();
+        assert_eq!(projected.rooms.len(), 2);
+        assert_eq!(projected, observe_room_set(&frames).unwrap());
+        let encoded = world.encode().unwrap();
+        assert_eq!(ObservedWorld::decode(&encoded).unwrap(), world);
+    }
+
+    #[test]
+    fn bright_outdoor_and_dark_interior_stay_distinct_observed_regions() {
+        let mut frames = Vec::new();
+        for _ in 0..4 {
+            frames.push(synthetic_room([190, 200, 220], [200, 185, 150], [230, 238, 250]));
+        }
+        for _ in 0..4 {
+            frames.push(synthetic_room([55, 48, 42], [70, 70, 70], [22, 22, 22]));
+        }
+        let world = observe_world(&frames).unwrap();
+        assert_eq!(world.regions.len(), 2);
+        let mut lights: Vec<f32> = world.regions.iter().map(|r| r.light[0]).collect();
+        lights.sort_by(f32::total_cmp);
+        assert!(
+            lights[1] > lights[0] + 0.25,
+            "bright outdoor and dark interior must differ in measured light: {lights:?}"
+        );
+        assert!(world.regions.iter().all(|r| r.support_count == 4));
+        assert!(world.regions.iter().all(|r| (r.weight - 0.5).abs() < 1.0e-4));
+    }
+
+    #[test]
+    fn repeated_space_and_distinct_spaces_have_measurable_theme_support() {
+        let repeated: Vec<RoomFrame> = (0..8)
+            .map(|_| synthetic_room([80, 110, 160], [110, 110, 110], [45, 45, 45]))
+            .collect();
+        let repeated_world = observe_world(&repeated).unwrap();
+        assert_eq!(repeated_world.regions.len(), 1);
+        assert_eq!(repeated_world.regions[0].support_count, 8);
+        assert!((repeated_world.regions[0].weight - 1.0).abs() < 1.0e-6);
+        let mut distinct = Vec::new();
+        for wall in [[170, 40, 30], [40, 150, 60], [40, 70, 170]] {
+            for _ in 0..4 {
+                distinct.push(synthetic_room(wall, [110, 110, 110], [45, 45, 45]));
+            }
+        }
+        let distinct_world = observe_world(&distinct).unwrap();
+        assert_eq!(distinct_world.regions.len(), 3);
+        assert!(distinct_world.regions.iter().all(|r| r.support_count >= 3));
+        assert!(distinct_world
+            .regions
+            .iter()
+            .all(|r| (r.weight - 1.0 / 3.0).abs() < 0.05));
+    }
+
+    #[test]
+    fn wood_masonry_and_panel_forms_are_measured_in_the_world_contract() {
+        let mut frames = Vec::new();
+        // Wood: vertical plank wall.
+        for _ in 0..4 {
+            let mut frame = synthetic_room([150, 90, 30], [112, 112, 112], [55, 55, 55]);
+            for y in 42..116 {
+                for x in 32..288 {
+                    frame.rgb[y * frame.width + x] = if (x / 6) % 2 == 0 {
+                        [150, 90, 30]
+                    } else {
+                        [70, 40, 12]
+                    };
+                }
+            }
+            frames.push(frame);
+        }
+        // Masonry: coarse blocks with dark mortar and varied face tones.
+        for _ in 0..4 {
+            let mut frame = synthetic_room([110, 96, 82], [112, 112, 112], [55, 55, 55]);
+            let tones = [[90, 80, 70], [115, 100, 86], [135, 118, 100]];
+            for y in 42..116 {
+                for x in 32..288 {
+                    let row = y / 10;
+                    let col = (x + 8 * (row % 2)) / 16;
+                    let mortar = y % 10 == 0 || (x + 8 * (row % 2)) % 16 == 0;
+                    frame.rgb[y * frame.width + x] = if mortar {
+                        [24, 20, 18]
+                    } else {
+                        tones[((row * 7 + col * 3) % 3) as usize]
+                    };
+                }
+            }
+            frames.push(frame);
+        }
+        // Panel: smooth coated wall with sparse seams.
+        for _ in 0..4 {
+            let mut frame = synthetic_room([100, 110, 128], [112, 112, 112], [55, 55, 55]);
+            for y in 16..140 {
+                for x in 32..288 {
+                    if x % 64 == 0 || y % 50 == 0 {
+                        frame.rgb[y * frame.width + x] = [52, 58, 68];
+                    }
+                }
+            }
+            frames.push(frame);
+        }
+        let world = observe_world(&frames).unwrap();
+        assert_eq!(world.regions.len(), 3);
+        let mut forms: Vec<u32> = world.regions.iter().map(|r| r.wall_form).collect();
+        forms.sort_unstable();
+        assert_eq!(
+            forms,
+            vec![0, 1, MATERIAL_FORM_PANEL],
+            "wood, masonry and panel forms must all be measured"
+        );
+        for region in &world.regions {
+            assert_eq!(region.forms[0], region.wall_form);
+        }
     }
 }

@@ -161,6 +161,8 @@ fn parse(args: &[String]) -> Result<PlayOptions, String> {
             }
             ("--record", Some(value)) => options.record = Some(PathBuf::from(value)),
             ("--record-video", Some(value)) => options.record_video = Some(PathBuf::from(value)),
+            ("--manifest", Some(value)) => options.manifest = Some(PathBuf::from(value)),
+            ("--trace", Some(value)) => options.trace = Some(PathBuf::from(value)),
             ("--pose", Some(value)) => options.pose = Some(PathBuf::from(value)),
             ("--poses", Some(value)) => options.poses = Some(PathBuf::from(value)),
             ("--window", _) => {

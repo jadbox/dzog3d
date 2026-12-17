@@ -73,7 +73,9 @@ check(
     )
     and "room_theme_index" in UNFOLD
     and "observed/rooms" in GEN
-    and '"observed/rooms"' in BUNDLE,
+    and '"observed/rooms"' in BUNDLE
+    and "observed/world" in GEN
+    and '"observed/world"' in BUNDLE,
 )
 check(
     "observed level: room footprint/portal/feature closure is adaptive",

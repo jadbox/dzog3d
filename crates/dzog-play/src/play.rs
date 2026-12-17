@@ -134,6 +134,12 @@ pub struct PlayOptions {
     pub plan: Option<PathBuf>,
     /// Write the default plan here and stop: the editable start of that loop.
     pub export_plan: Option<PathBuf>,
+    /// Deterministic run manifest with source/observer/biome/closure/route/
+    /// render digests, route visits, timings and render settings.
+    pub manifest: Option<PathBuf>,
+    /// Unified runtime trace (JSONL events): route visits, lighting closure
+    /// and completion, replacing ad-hoc debug environment switches.
+    pub trace: Option<PathBuf>,
 }
 
 /// Inferred exact-architecture lighting contrast calibration. The seed
@@ -590,6 +596,8 @@ impl Default for PlayOptions {
             sky_emitter: false,
             plan: None,
             export_plan: None,
+            manifest: None,
+            trace: None,
         }
     }
 }
@@ -9051,6 +9059,7 @@ struct StreamState {
     options: WindowOptions,
     pack: Arc<rheo_dzog::holon::HolonPack>,
     slides: usize,
+    route: rheo_dzog::unfoldment::RouteReport,
 }
 
 /// Copy the rendered color texture into a readback buffer and resample it to
@@ -9548,13 +9557,67 @@ fn measured_walk_floor(views: &[ObservedView]) -> Option<(f32, f32, f32)> {
     (0.6..=2.6).contains(&eye).then_some((floor_y, down, eye))
 }
 
-fn source_walk_speed(bundle: &Path) -> f32 {
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::Digest as _;
+    sha2::Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn load_observer_record(bundle: &Path) -> Option<rheo_dzog::observer::ObserverRecord> {
+    let bytes = std::fs::read(bundle).ok()?;
+    dzog_seed::observer::observe_bundle(
+        &bytes,
+        &dzog_seed::observer::ObserverOptions::default(),
+    )
+    .ok()
+}
+
+/// Unified runtime trace: one JSONL facility for route/lighting/completion
+/// events instead of ad-hoc debug environment switches.
+struct RuntimeTrace {
+    file: Option<std::fs::File>,
+}
+
+impl RuntimeTrace {
+    fn new(path: Option<&Path>) -> Self {
+        let file = path.and_then(|path| {
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            std::fs::File::create(path).ok()
+        });
+        Self { file }
+    }
+
+    fn event(&mut self, kind: &str, fields: serde_json::Value) {
+        let Some(file) = self.file.as_mut() else {
+            return;
+        };
+        use std::io::Write as _;
+        let mut event = serde_json::Map::new();
+        event.insert("schema".into(), serde_json::json!("rheo-play-trace/1"));
+        event.insert("event".into(), serde_json::json!(kind));
+        if let Some(object) = fields.as_object() {
+            for (key, value) in object {
+                event.insert(key.clone(), value.clone());
+            }
+        }
+        let _ = writeln!(file, "{}", serde_json::Value::Object(event));
+    }
+}
+
+fn source_walk_speed(bundle: &Path, record: Option<&rheo_dzog::observer::ObserverRecord>) -> f32 {
     if let Ok(value) = std::env::var("RHEO_WALK_SPEED")
         && let Ok(speed) = value.parse::<f32>()
         && speed.is_finite()
         && speed > 0.0
     {
         return speed;
+    }
+    if let Some(record) = record {
+        return rheo_dzog::observer::observer_walk_speed(record);
     }
     std::fs::read(bundle)
         .ok()
@@ -9570,6 +9633,9 @@ fn source_walk_speed(bundle: &Path) -> f32 {
 }
 
 fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> Result<(), String> {
+    let record_start = std::time::Instant::now();
+    let mut trace = RuntimeTrace::new(options.trace.as_deref());
+    let observer_record = load_observer_record(&options.bundle);
     let scene_base = authored.options.scene_base;
     // Views are needed even on the scene base: they are the camera envelope
     // that builds walk support, and the registered pose still blits its own
@@ -9682,6 +9748,9 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             "walk: floor from {view} depth: y {floor_y:.2}, down {down:+.0}, eye {eye:.2} m"
         );
     }
+    let mut closure_digest: Option<String> = None;
+    let mut route_digest: Option<String> = None;
+    let mut route_visited: Vec<usize> = Vec::new();
     let (mut stream_state, mut architecture_triangles, mut architecture_metrics) = if !stream_disabled
         && authored.options.holon_pack.is_some()
         && let Ok(bytes) = std::fs::read(&options.bundle)
@@ -9761,7 +9830,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             // Size the resident window to the whole source-paced walk span so
             // recording never recenters mid-clip (recentering re-uploads the
             // GI/shadow support and pops lighting for one frame).
-            let speed = source_walk_speed(&options.bundle);
+            let speed = source_walk_speed(&options.bundle, observer_record.as_ref());
             let span = (speed * options.frames.max(1) as f32 / options.fps.max(1.0e-3))
                 .clamp(4.0, 64.0);
             let axis = first_view.as_ref().map_or(
@@ -9837,6 +9906,60 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             "exact architecture carrier: {} triangles",
             arch_tris.len()
         );
+        let diag_origin = win_options.origin.unwrap_or(seed.bounds.min);
+        let diag_high = [
+            diag_origin[0] + win_options.dims[0] as f32 * win_options.cell,
+            diag_origin[1] + win_options.dims[1] as f32 * win_options.cell,
+            diag_origin[2] + win_options.dims[2] as f32 * win_options.cell,
+        ];
+        let closure =
+            rheo_dzog::unfoldment::closure_report(&seed, win_options, diag_origin, diag_high);
+        let route = rheo_dzog::unfoldment::route_report(
+            &seed,
+            win_options,
+            diag_origin,
+            diag_high,
+            observer_record.as_ref(),
+        );
+        closure_digest = Some(closure.digest.clone());
+        route_digest = Some(route.digest.clone());
+        eprintln!(
+            "closure: {} chambers, {} distinct signatures, repeat {:.2}, styles {:?}, variants {:?}, digest {}",
+            closure.chambers.len(),
+            closure.distinct_signatures,
+            closure.repeated_ratio,
+            closure.style_counts,
+            closure.variant_counts,
+            &closure.digest[..closure.digest.len().min(12)]
+        );
+        eprintln!(
+            "route: {} stops across {}/{} biome regions (coverage {:.2}), {} portals, {} observed luminaires, {} features, source speed {:.2} m/s, digest {}",
+            route.stops.len(),
+            route.distinct_regions,
+            route.biome_regions,
+            route.route_theme_coverage,
+            route.portal_count,
+            route.observed_luminaires,
+            route.feature_count,
+            route.walk_speed_mps,
+            &route.digest[..route.digest.len().min(12)]
+        );
+        trace.event(
+            "route",
+            serde_json::json!({
+                "digest": route.digest,
+                "stops": route.stops.len(),
+                "distinct_regions": route.distinct_regions,
+                "biome_regions": route.biome_regions,
+                "coverage": route.route_theme_coverage,
+                "portals": route.portal_count,
+                "observed_luminaires": route.observed_luminaires,
+                "features": route.feature_count,
+                "walk_speed_mps": route.walk_speed_mps,
+                "source_frames": route.source_frames,
+                "closure_digest": closure.digest,
+            }),
+        );
         (
             Some(StreamState {
                 step,
@@ -9844,6 +9967,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 options: win_options,
                 pack,
                 slides: 0,
+                route,
             }),
             arch_tris,
             arch_metrics,
@@ -10090,7 +10214,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         // Source-paced showcase walk: derive camera speed from the measured
         // observer optical-flow pace (fallback route speed/default), not a
         // fixed creep. `RHEO_WALK_SPEED` overrides for experiments.
-        walk_speed = source_walk_speed(&options.bundle);
+        walk_speed = source_walk_speed(&options.bundle, observer_record.as_ref());
         let walk_duration = options.frames.max(1) as f32 / options.fps.max(1.0e-3);
         let walk_apron = (walk_speed * walk_duration * 1.25).max(5.0);
         match density_grid.as_ref() {
@@ -11122,6 +11246,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     // The world's door leaves, read once: a leaf is a slab in an aperture.
     let door_leaves = load_doors(&options.bundle);
     let mut roll = 0.0f32;
+    let mut last_route_stop: Option<usize> = None;
     let mut lighting_calibrated = false;
     let mut inferred_exposure = std::env::var("RHEO_OPT_exposure")
         .ok()
@@ -11404,6 +11529,52 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         }
         if let Some(pose) = controlled.as_ref() {
             scene.camera = pose.clone();
+        }
+        if let Some(stream) = stream_state.as_ref() {
+            if let Some((index, stop)) = stream
+                .route
+                .stops
+                .iter()
+                .enumerate()
+                .min_by(|a, b| {
+                    let da = (a.1.center[0] - scene.camera.position[0]).powi(2)
+                        + (a.1.center[2] - scene.camera.position[2]).powi(2);
+                    let db = (b.1.center[0] - scene.camera.position[0]).powi(2)
+                        + (b.1.center[2] - scene.camera.position[2]).powi(2);
+                    da.total_cmp(&db)
+                })
+            {
+                if last_route_stop != Some(index) {
+                    last_route_stop = Some(index);
+                    route_visited.push(index);
+                    let visit = serde_json::json!({
+                        "frame": frame,
+                        "stop": index,
+                        "k": stop.k,
+                        "region": stop.region,
+                        "style": stop.style,
+                        "variant": stop.variant,
+                        "signature": stop.signature,
+                        "portal_kind": stop.portal_kind,
+                        "portal_open": stop.portal_open,
+                        "observed_luminaire": stop.observed_luminaire,
+                        "feature_count": stop.feature_count,
+                    });
+                    trace.event("route_visit", visit);
+                    eprintln!(
+                        "route visit: frame {frame} stop {}/{} region {} style {} variant {} signature {} portal {:?} luminaire {} features {}",
+                        index + 1,
+                        stream.route.stops.len(),
+                        stop.region,
+                        stop.style,
+                        stop.variant,
+                        stop.signature,
+                        stop.portal_kind,
+                        stop.observed_luminaire,
+                        stop.feature_count
+                    );
+                }
+            }
         }
         if let Some(stream) = stream_state.as_mut() {
             let cell = stream.pack.support_cell.max(1.0e-4);
@@ -11954,23 +12125,29 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         // dark room's brightness (or overcook brighter rooms). Up to nine
         // evenly spaced poses; a still clip probes its single camera.
         let calibration_camera = scene.camera.clone();
-        let probe_poses: Vec<rheo_dzog_render::room::RoomCamera> =
+        let probe_source: Vec<rheo_dzog_render::room::RoomCamera> =
             if !still_poses.is_empty() {
-                let n = still_poses.len();
-                let count = n.min(9);
-                (0..count)
-                    .map(|i| {
-                        let index = if count > 1 {
-                            i * (n - 1) / (count - 1)
-                        } else {
-                            0
-                        };
-                        still_poses[index].clone()
-                    })
-                    .collect()
+                // Walk routes are resampled into still_poses above, so this
+                // samples the actual route the clip renders (or the still pose
+                // set when not walking).
+                still_poses.clone()
             } else {
                 vec![calibration_camera.clone()]
             };
+        let probe_poses: Vec<rheo_dzog_render::room::RoomCamera> = {
+            let n = probe_source.len();
+            let count = n.min(9);
+            (0..count)
+                .map(|i| {
+                    let index = if count > 1 {
+                        i * (n - 1) / (count - 1)
+                    } else {
+                        0
+                    };
+                    probe_source[index].clone()
+                })
+                .collect()
+        };
         // Settle the field's GI cascade before measuring: the first rendered
         // frames of a cold world are its convergence, not its scene (measured:
         // Q2 central luma 67 -> 107 -> 107.8 over three renders).
@@ -12035,6 +12212,15 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         renderer.set_display_identity(display_identity);
         lighting_calibrated = true;
         eprintln!("lighting closure: settled exposure {exposure:.3}");
+        trace.event(
+            "lighting_closure",
+            serde_json::json!({
+                "target_luma": target,
+                "exposure": exposure,
+                "probe_poses": probe_poses.len(),
+                "world_biome_luma": target,
+            }),
+        );
     }
     // Cross-fade reference: during the observed->inferred handoff, render the
     // pure inferred Holon carrier into a second frame so the observed frame
@@ -12659,6 +12845,130 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             let _ = std::fs::remove_dir_all(dir);
         }
     }
+    let bundle_sha256 = std::fs::read(&options.bundle)
+        .map(|bytes| sha256_hex(&bytes))
+        .unwrap_or_default();
+    let (source_digest, observer_digest, biome_digest, implicate_sha256) =
+        if let Some(stream) = stream_state.as_ref() {
+            let seed = &stream.seed;
+            (
+                seed.source_digest
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect::<String>(),
+                seed.biome
+                    .as_ref()
+                    .map(|biome| {
+                        biome
+                            .observer_digest
+                            .iter()
+                            .map(|byte| format!("{byte:02x}"))
+                            .collect::<String>()
+                    })
+                    .unwrap_or_default(),
+                seed.biome
+                    .as_ref()
+                    .and_then(|biome| serde_json::to_vec(biome).ok())
+                    .map(|bytes| sha256_hex(&bytes))
+                    .unwrap_or_default(),
+                seed.encode().map(|bytes| sha256_hex(&bytes)).unwrap_or_default(),
+            )
+        } else {
+            (String::new(), String::new(), String::new(), String::new())
+        };
+    let route_visit_detail: Vec<serde_json::Value> = route_visited
+        .iter()
+        .filter_map(|&index| {
+            stream_state
+                .as_ref()
+                .and_then(|stream| stream.route.stops.get(index))
+                .map(|stop| {
+                    serde_json::json!({
+                        "stop": index,
+                        "region": stop.region,
+                        "signature": stop.signature,
+                        "portal_kind": stop.portal_kind,
+                        "observed_luminaire": stop.observed_luminaire,
+                        "feature_count": stop.feature_count,
+                    })
+                })
+        })
+        .collect();
+    let mut sorted_frame_times = frame_times.clone();
+    sorted_frame_times.sort_by(f32::total_cmp);
+    let frame_ms_p50 = if sorted_frame_times.is_empty() {
+        None
+    } else {
+        Some(sorted_frame_times[sorted_frame_times.len() / 2])
+    };
+    let frame_ms_p95 = if sorted_frame_times.is_empty() {
+        None
+    } else {
+        Some(sorted_frame_times[(sorted_frame_times.len() * 95 / 100).min(sorted_frame_times.len() - 1)])
+    };
+    let manifest = serde_json::json!({
+        "schema": "rheo-run-manifest/1",
+        "source": {
+            "bundle": options.bundle,
+            "bundle_sha256": bundle_sha256,
+            "source_digest": source_digest,
+        },
+        "observer": {
+            "digest": observer_digest,
+            "frames": observer_record.as_ref().map_or(0, |record| record.frames.len()),
+        },
+        "biome": { "digest": biome_digest },
+        "closure": { "digest": closure_digest },
+        "route": {
+            "digest": route_digest,
+            "visited_stops": route_visit_detail,
+        },
+        "implicate_sha256": implicate_sha256,
+        "render": {
+            "width": options.width,
+            "height": options.height,
+            "frames": options.frames,
+            "fps": options.fps,
+            "ssaa": options.ssaa,
+            "render_scale": options.render_scale,
+            "walk": options.walk,
+            "play": options.play,
+            "record": options.record,
+            "record_video": options.record_video,
+            "exposure": inferred_exposure,
+            "lighting_calibrated": lighting_calibrated,
+        },
+        "timings": {
+            "total_seconds": record_start.elapsed().as_secs_f64(),
+            "recorded_frames": frame_times.len(),
+            "frame_ms_p50": frame_ms_p50,
+            "frame_ms_p95": frame_ms_p95,
+        },
+    });
+    if let Some(path) = options.manifest.as_ref() {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        std::fs::write(
+            path,
+            serde_json::to_string_pretty(&manifest).unwrap_or_default(),
+        )
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+        eprintln!("manifest: {}", path.display());
+    }
+    trace.event(
+        "complete",
+        serde_json::json!({
+            "bundle_sha256": bundle_sha256,
+            "source_digest": manifest["source"]["source_digest"],
+            "observer_digest": manifest["observer"]["digest"],
+            "biome_digest": manifest["biome"]["digest"],
+            "closure_digest": manifest["closure"]["digest"],
+            "route_digest": manifest["route"]["digest"],
+            "visited_stops": route_visited.len(),
+            "total_seconds": record_start.elapsed().as_secs_f64(),
+        }),
+    );
     Ok(())
 }
 

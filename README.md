@@ -203,16 +203,23 @@ python3 scripts/qa.py warm                  # demo3d --fixture warms the GPU sha
 python3 scripts/qa.py test                  # warm cargo tests for product crates
 python3 scripts/qa.py test --packages rheo-dzog,dzog-seed --no-warm
 python3 scripts/qa.py gates --only lawful_projection_gate.py
-python3 scripts/qa.py gates                 # wholeness, biome, observed-contact, conformance
+python3 scripts/qa.py gates                 # wholeness, biome, observation, observed-contact, conformance, diversity
 python3 scripts/qa.py clip out/<clip>.mp4 --out /tmp/opencode/review --ref source.png
 python3 scripts/qa.py storage               # /mnt/storage/opencode usage + prune candidates
+python3 scripts/rebuild_world.py --name q2 --bundle <bundle.lvl> --work <work> --out-dir /mnt/storage/opencode/world_build/q2 --clip
+python3 scripts/world_contact_sheets.py --name q2 --report report.json --diagnostics diag.json --frames-dir work/level_frames
 ```
 
 `scripts/review_clip.py` emits media metadata, luma/clip/frame-delta metrics
 (JSON), a frame sheet, an optional source-vs-render pair, and a short preview
-clip. `scripts/storage_status.py` is dry-run only; heavy artifacts stay under
-`/mnt/storage/opencode` (< 10 GB). Gates run sequentially without shell pipes,
-so the real script exit code is preserved.
+clip. `scripts/world_contact_sheets.py` renders structured source-region and
+closed-chamber contact sheets; `scripts/rebuild_world.py` is the manifest
+driven rebuild (observed world/report, `seed build`, unfold diagnostics,
+contact sheets, optional clip with `--manifest/--trace`). `dzog-play` writes
+`rheo-run-manifest/1` via `--manifest` and `rheo-play-trace/1` JSONL via
+`--trace`. `scripts/storage_status.py` is dry-run only; heavy artifacts stay
+under `/mnt/storage/opencode` (< 10 GB). Gates run sequentially without shell
+pipes, so the real script exit code is preserved.
 
 ## Layout
 
