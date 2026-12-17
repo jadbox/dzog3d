@@ -7956,7 +7956,7 @@ fn architecture_plan(
             }
             observed
         } else {
-            let (mut surfaces, emitted_features) = if std::env::var_os("RHEO_MIXED_CLOSURE").is_some() {
+            let (surfaces, emitted_features) = if std::env::var_os("RHEO_MIXED_CLOSURE").is_some() {
                 let surfaces = match mixed_surface_closure_plan(seed, options, &frame) {
                     Ok(plan) => {
                         if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {

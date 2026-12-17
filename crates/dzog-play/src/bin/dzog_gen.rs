@@ -31,6 +31,11 @@ fn real_main() -> Result<(), String> {
     if args.first().map(String::as_str) == Some("seed") {
         return dzog_seed::cli::run(&args[1..]);
     }
+    if args.first().map(String::as_str) == Some("world")
+        && args.get(1).map(String::as_str) == Some("report")
+    {
+        return world_report_cli(&args[2..]);
+    }
     if args.first().map(String::as_str) == Some("--observe-rooms") {
         let video = args
             .get(1)
@@ -1591,6 +1596,113 @@ fn video_duration_seconds(video: &Path) -> Option<f64> {
         .parse::<f64>()
         .ok()
         .filter(|value| value.is_finite() && *value > 0.0)
+}
+
+/// Structured world/seed diagnostic report. Reads one bundle (`implicate` +
+/// optional `observed/rooms`) or a raw `observed/rooms` section file and
+/// prints JSON or a concise summary; the same report is the gate input.
+fn world_report_cli(args: &[String]) -> Result<(), String> {
+    let mut path: Option<PathBuf> = None;
+    let mut json = false;
+    let mut out: Option<PathBuf> = None;
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--json" => {
+                json = true;
+                i += 1;
+            }
+            "--out" => {
+                out = args.get(i + 1).map(PathBuf::from);
+                if out.is_none() {
+                    return Err("usage: dzog-gen world report <bundle.lvl|rooms.bin> [--json] [--out FILE]".into());
+                }
+                i += 2;
+            }
+            other if !other.starts_with('-') && path.is_none() => {
+                path = Some(PathBuf::from(other));
+                i += 1;
+            }
+            other => return Err(format!("world report: unknown option {other}")),
+        }
+    }
+    let path = path.ok_or(
+        "usage: dzog-gen world report <bundle.lvl|rooms.bin> [--json] [--out FILE]",
+    )?;
+    let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let is_room_section = bytes.len() >= 4 && &bytes[..4] == b"ROOM";
+    let seed = if is_room_section {
+        None
+    } else {
+        let section = rheo_bundle::read_section(&bytes, "implicate")
+            .map_err(|e| format!("{}: no implicate section: {e}", path.display()))?;
+        Some(rheo_dzog::implicate::ImplicateSeed::decode(&section)?)
+    };
+    let rooms = if is_room_section {
+        Some(rheo_dzog::observed_level::ObservedRoomSet::decode(&bytes)?)
+    } else {
+        rheo_bundle::read_section(&bytes, "observed/rooms")
+            .ok()
+            .and_then(|section| rheo_dzog::observed_level::ObservedRoomSet::decode(&section).ok())
+    };
+    let report = rheo_dzog::world_report::build_world_report(
+        seed.as_ref(),
+        rooms.as_ref(),
+        Some(path.display().to_string()),
+    );
+    let text = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
+    if let Some(out) = out.as_ref() {
+        if let Some(parent) = out.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        std::fs::write(out, &text).map_err(|e| format!("{}: {e}", out.display()))?;
+    }
+    if json {
+        println!("{text}");
+    } else {
+        println!("world report: {}", path.display());
+        if let Some(seed) = &report.seed {
+            println!(
+                "  seed: {} rooms, {} materials, {} features, {} atoms, {} motors",
+                seed.rooms, seed.materials, seed.features, seed.atoms, seed.motors
+            );
+        }
+        if let Some(biome) = &report.biome {
+            println!(
+                "  biome: {} regions, {} contacts, {} motors; entropy {:.2} bits, effective themes {:.2}, dominant {:.2}",
+                biome.region_count,
+                biome.contact_count,
+                biome.motor_count,
+                biome.theme_entropy_bits,
+                biome.effective_themes,
+                biome.dominant_theme_weight
+            );
+            let forms: Vec<String> = biome
+                .form_weights
+                .iter()
+                .map(|(name, weight)| format!("{name} {:.0}%", weight * 100.0))
+                .collect();
+            println!("  forms: {}", forms.join(", "));
+        }
+        if let Some(observed) = &report.observed_rooms {
+            println!(
+                "  observed rooms: {} themes, {} materials, {} features; entropy {:.2} bits, dominant {:.2}",
+                observed.rooms,
+                observed.materials,
+                observed.features,
+                observed.room_entropy_bits,
+                observed.dominant_room_weight
+            );
+        }
+        if report.warnings.is_empty() {
+            println!("  warnings: none");
+        } else {
+            for warning in &report.warnings {
+                println!("  warning: {warning}");
+            }
+        }
+    }
+    Ok(())
 }
 
 fn observe_video_room_set(

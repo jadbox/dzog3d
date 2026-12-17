@@ -71,21 +71,40 @@ Q2 infinite-video-world plan:
 
 ### I0 — Freeze baseline, one contract, structured diagnostics
 
-- [ ] **I0.1 — Freeze the W8 baseline.** Record the W8 bundle/clip hashes,
+- [x] **I0.1 — Freeze the W8 baseline.** Record the W8 bundle/clip hashes,
   archive old completed tasks, keep a clean baseline commit before structural
   changes; quarantine/restore the lifted-kmeans prototype into the unified
   path rather than leaving a half-wired alternative.
+  **Evidence:** completed tasks archived to
+  [`docs/tasks-archive-2026-12-17.md`](docs/tasks-archive-2026-12-17.md)
+  (W8 addendum records clips `out/1321`/`out/1322`, bundle SHAs
+  `471d49c0f156...` / `03823dbd05e5...`, suite/gate counts); baseline commit
+  `cb72d259`; W8 whitepaper law recorded. The lifted whole-video clustering
+  experiment was saved and restored only under I1.1.
 - [ ] **I0.2 — One observed-world contract.** Define one versioned
   `ObservedWorld` / `WorldBiome` schema (regions, materials/forms, features,
   contacts/chronology, extents/openness, light/flux cues, digests, refusal)
   shared by observer, seed, unfoldment, and play. `observed/rooms` becomes a
   diagnostic projection of it, not a production input; remove the manual
   `bundle set` step from the canonical path.
-- [ ] **I0.3 — Structured diagnostics + `world report`.** Introduce
-  serializable report structs (coverage/unknowns, region table with support,
-  materials/forms/features, closure chamber specs/signatures, route coverage,
-  digests) and `dzog-gen world report <bundle|source> --json [--out FILE]`.
-  Gates and scripts consume JSON/diagnostics instead of parsing stderr text.
+- [x] **I0.3a — Structured world report.** `rheo_dzog::world_report` +
+  `dzog-gen world report <bundle.lvl|rooms.bin> [--json] [--out FILE]`
+  serializes seed/biome/observed-room summaries: region weights/forms/extents/
+  contacts, feature support counts/emission, theme entropy/effective themes/
+  dominant weight, form weights, synthetic contact symmetry and diagnostic
+  warnings (single theme, dominance > 0.50, low feature support, uniform
+  extents). **Evidence:** two unit tests pass; reports written to
+  `/mnt/storage/opencode/world_report/{q2,wolf}.json`; canonical Q2 report
+  flags `dominant observed theme weight 0.73 exceeds 0.50`,
+  `observed-room scan dominant cluster weight 0.73`, and non-reciprocal biome
+  contact adjacency (Q2 3 warnings; Wolf 1 contact-symmetry warning, 11
+  themes, entropy 2.56 bits, effective themes 5.91, dominant 0.46, forms
+  default 0.86 / wood 0.14); observed-room bins report Q2 14
+  themes/136 materials/80 features (entropy 3.12 bits, dominant 0.34) and
+  Wolf 15/145/85 (entropy 3.22, dominant 0.34).
+- [ ] **I0.3b — Migrate gates to structured diagnostics.** Gates/scripts
+  consume JSON reports/diagnostics instead of parsing stderr log text
+  (specifically `observed_contact_gate.py` and diagnostic regressions).
 - [ ] **I0.4 — Diversity gate and debug contact sheets.** Add
   `scripts/world_diversity_gate.py`: observer coverage/unknown fraction,
   region entropy/dominance, material/form/feature distribution, closure
@@ -103,6 +122,19 @@ Q2 infinite-video-world plan:
   recurrence, uncertainty and explicit unknown/refusal. Every valid observed
   frame is assigned to a region or explicit unknown — no silent singleton
   drops and no dark-frame collapse.
+  **Progress (2026-12-17, first slice):** `observed_level` now extracts
+  display-lifted four-band colour p-sets (sqrt-lifted RGB, 64 bins × 4 bands),
+  deterministic farthest-first k-means assigning every valid frame to a theme
+  (near-duplicate centroid merge at 0.05, small clusters merged to nearest),
+  lifted material/feature colours with raw-luma emission, up to 2 features per
+  support with a 248-material reservation cap. Measured with the observer
+  debug report: Q2 215 valid frames → 14 themes/136 materials/80 features
+  (entropy 3.12 bits, dominant 0.34, warnings none), Wolf 286 → 15/145/85
+  (entropy 3.22, dominant 0.34); new test
+  `dark_colored_rooms_stay_distinct_in_lifted_extraction` passes; `rheo-dzog`
+  468 tests / `dzog-seed` 50 pass. Still open: unify with `ObserverRecord`/
+  wholeness contract (I0.2/I1.3), full-frame unknown/refusal policy, and
+  rebuild canonical bundles.
 - [ ] **I1.2 — Rich region invariants.** Per region carry material p-sets and
   forms, measured extents/aspect/height/openness/sky-ceiling evidence,
   aperture/portal evidence, multi-feature/object supports with anchors/sizes/

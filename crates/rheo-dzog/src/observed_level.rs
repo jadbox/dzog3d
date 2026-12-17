@@ -35,12 +35,23 @@ pub const ROOM_SECTION_VERSION: u32 = 2;
 pub const MAX_OBSERVED_ROOMS: usize = 64;
 
 const QUANT_BINS: usize = 512;
-const COARSE_BINS: usize = 512;
-/// Total-variation radius (L1/2) of the coarse wall-band histogram. Two
-/// frames whose wall materials differ by more than one third of their
-/// histogram mass observe different room materials; this is the material
-/// partition radius, not a style switch.
-const ROOM_TV_RADIUS: f32 = 0.40;
+/// Four-band lifted-colour histogram used to segment observed spaces:
+/// mid-band world colours, upper band, wall band and lower band. The
+/// per-frame display lift (square root of encoded RGB) keeps dark gameplay
+/// rooms separable instead of collapsing every near-black view into one
+/// shared bin; each band histogram is a view-tolerant material p-set.
+const ROOM_CLUSTER_BANDS: [(usize, usize); 4] = [(15, 75), (0, 18), (18, 60), (60, 100)];
+const ROOM_CLUSTER_BINS: usize = 64;
+/// Deterministic k-means room budget: roughly one observed room theme per
+/// eleven valid frames, bounded to keep seed materials within the 256-record
+/// budget while covering the whole source video.
+const ROOM_CLUSTER_FRAME_DIVISOR: usize = 11;
+const ROOM_CLUSTER_MAX: usize = 24;
+const ROOM_CLUSTER_MIN: usize = 8;
+/// Centroids closer than this are the same observed space (small lighting
+/// or weapon-detail jitter); merge them before the support-floor pruning so a
+/// single room cannot split into near-duplicate clusters.
+const ROOM_CLUSTER_MERGE_DISTANCE: f32 = 0.05;
 /// A room must persist for at least this many sampled frames (1 fps scan).
 const MIN_ROOM_FRAMES: usize = 3;
 /// Screen border/background distance (max channel diff, 0..255).
@@ -84,7 +95,9 @@ const WALL_COVERAGE_DISTANCE: f32 = 55.0;
 const FEATURE_MIN_SHARE: f32 = 0.004;
 const FEATURE_MAX_SHARE: f32 = 0.08;
 const FEATURE_DISTANCE: f32 = 85.0;
-const FEATURE_MAX_PER_SUPPORT: usize = 1;
+const FEATURE_MAX_PER_SUPPORT: usize = 2;
+/// Reserve material slots for feature colours (seed material budget is 256).
+const FEATURE_MATERIAL_LIMIT: usize = 248;
 /// Horizontal-to-vertical luminance-gradient ratio above which the wall is
 /// observed to be vertical timber panelling (strong vertical seams) rather
 /// than block masonry. This is a measured texture orientation, not a colour.
@@ -389,6 +402,15 @@ fn border_fraction(
     near as f32 / total.max(1) as f32
 }
 
+/// Display lift for observed p-set extraction: brighten dark gameplay
+/// symmetrically in luma while preserving hue (square root of encoded RGB).
+fn lift_rgb(rgb: [u8; 3]) -> [u8; 3] {
+    let lift = |v: u8| -> u8 {
+        (255.0 * (v as f32 / 255.0).sqrt()).round().clamp(0.0, 255.0) as u8
+    };
+    [lift(rgb[0]), lift(rgb[1]), lift(rgb[2])]
+}
+
 fn coarse_feature(
     frame: &RoomFrame,
     x0: usize,
@@ -397,18 +419,164 @@ fn coarse_feature(
     y1: usize,
 ) -> Vec<f32> {
     let h = y1 - y0;
-    let my0 = y0 + h / 4;
-    let my1 = y0 + (3 * h) / 4;
-    let mut counts = vec![0u32; COARSE_BINS];
-    let mut total = 0u64;
-    for y in my0..my1 {
-        for x in x0..x1 {
-            counts[quant64(frame.at(x, y))] += 1;
-            total += 1;
+    let mut out = Vec::with_capacity(ROOM_CLUSTER_BANDS.len() * ROOM_CLUSTER_BINS);
+    for (band_a, band_b) in ROOM_CLUSTER_BANDS {
+        let ya = (y0 + (h * band_a) / 100).min(y1.saturating_sub(1));
+        let yb = (y0 + (h * band_b) / 100).max(ya + 1).min(y1);
+        let mut counts = [0u32; ROOM_CLUSTER_BINS];
+        let mut total = 0u64;
+        for y in ya..yb {
+            for x in x0..x1 {
+                counts[quant64(lift_rgb(frame.at(x, y)))] += 1;
+                total += 1;
+            }
+        }
+        let inv = 1.0 / total.max(1) as f32;
+        out.extend(counts.into_iter().map(|c| c as f32 * inv));
+    }
+    out
+}
+
+fn cluster_distance(a: &[f32], b: &[f32]) -> f32 {
+    0.5 * a
+        .iter()
+        .zip(b)
+        .map(|(x, y)| (x - y).abs())
+        .sum::<f32>()
+}
+
+/// Deterministic farthest-first k-means over the valid frames' four-band
+/// lifted colour p-sets. Every valid frame is assigned to one observed room
+/// theme (the whole source video seeds the level); clusters smaller than the
+/// support floor merge into their nearest theme, and themes are ordered by
+/// first temporal appearance (region 0 is the first observed space).
+fn kmeans_room_clusters(features: &[Vec<f32>]) -> Vec<Vec<usize>> {
+    let n = features.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let target = (n / ROOM_CLUSTER_FRAME_DIVISOR).clamp(ROOM_CLUSTER_MIN, ROOM_CLUSTER_MAX);
+    let mut seeds = vec![0usize];
+    let mut nearest: Vec<f32> = features.iter().map(|f| cluster_distance(f, &features[0])).collect();
+    while seeds.len() < target.min(n) {
+        let (index, distance) = nearest
+            .iter()
+            .copied()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
+            .unwrap_or((0, 0.0));
+        if distance <= 1.0e-4 {
+            break;
+        }
+        seeds.push(index);
+        for (slot, item) in features.iter().enumerate() {
+            nearest[slot] = nearest[slot].min(cluster_distance(item, &features[index]));
         }
     }
-    let inv = 1.0 / total.max(1) as f32;
-    counts.into_iter().map(|c| c as f32 * inv).collect()
+    let k = seeds.len();
+    let mut centroids: Vec<Vec<f32>> = seeds.iter().map(|&i| features[i].clone()).collect();
+    let mut assign = vec![usize::MAX; n];
+    for _ in 0..24 {
+        let mut next = vec![0usize; n];
+        for (slot, feature) in features.iter().enumerate() {
+            let mut best = 0usize;
+            let mut best_d = f32::INFINITY;
+            for (ci, centroid) in centroids.iter().enumerate() {
+                let d = cluster_distance(feature, centroid);
+                if d < best_d {
+                    best_d = d;
+                    best = ci;
+                }
+            }
+            next[slot] = best;
+        }
+        if next == assign {
+            break;
+        }
+        assign = next;
+        let mut sums = vec![vec![0.0f32; features[0].len()]; k];
+        let mut counts = vec![0usize; k];
+        for (slot, feature) in features.iter().enumerate() {
+            let c = assign[slot];
+            counts[c] += 1;
+            for (acc, value) in sums[c].iter_mut().zip(feature) {
+                *acc += *value;
+            }
+        }
+        for ci in 0..k {
+            if counts[ci] > 0 {
+                let inv = 1.0 / counts[ci] as f32;
+                for (acc, value) in centroids[ci].iter_mut().zip(&sums[ci]) {
+                    *acc = *value * inv;
+                }
+            }
+        }
+    }
+    let mut members: Vec<Vec<usize>> = vec![Vec::new(); k];
+    for (slot, &ci) in assign.iter().enumerate() {
+        if ci < members.len() {
+            members[ci].push(slot);
+        }
+    }
+    members.retain(|m| !m.is_empty());
+    let centroid_of = |m: &[usize], features: &[Vec<f32>]| -> Vec<f32> {
+        let mut acc = vec![0.0f32; features[0].len()];
+        for &slot in m {
+            for (a, v) in acc.iter_mut().zip(&features[slot]) {
+                *a += *v;
+            }
+        }
+        let inv = 1.0 / m.len().max(1) as f32;
+        acc.iter_mut().for_each(|v| *v *= inv);
+        acc
+    };
+    loop {
+        let mut closest: Option<(usize, usize, f32)> = None;
+        for a in 0..members.len() {
+            let ca = centroid_of(&members[a], features);
+            for b in (a + 1)..members.len() {
+                let cb = centroid_of(&members[b], features);
+                let d = cluster_distance(&ca, &cb);
+                if d <= ROOM_CLUSTER_MERGE_DISTANCE
+                    && closest.is_none_or(|(_, _, best)| d < best)
+                {
+                    closest = Some((a, b, d));
+                }
+            }
+        }
+        let Some((a, b, _)) = closest else {
+            break;
+        };
+        let moved = members.remove(b);
+        members[a].extend(moved);
+        members[a].sort_unstable();
+    }
+    let support_floor = MIN_ROOM_FRAMES.max(n / 64);
+    while members.len() > 1 {
+        let Some((small, _)) = members
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.len() < support_floor)
+            .min_by_key(|(_, m)| m.len())
+        else {
+            break;
+        };
+        let removed = members.remove(small);
+        let small_centroid = centroid_of(&removed, features);
+        let nearest = members
+            .iter()
+            .enumerate()
+            .map(|(ci, m)| (ci, cluster_distance(&small_centroid, &centroid_of(m, features))))
+            .min_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)))
+            .map(|(ci, _)| ci)
+            .unwrap_or(0);
+        members[nearest].extend(removed);
+    }
+    for cluster in &mut members {
+        cluster.sort_unstable();
+    }
+    members.sort_by_key(|m| m.first().copied().unwrap_or(usize::MAX));
+    members
 }
 
 fn add_band(
@@ -421,7 +589,8 @@ fn add_band(
 ) {
     for y in y0..y1 {
         for x in x0..x1 {
-            bins[quant512(frame.at(x, y))].add(frame.at(x, y));
+            let lifted = lift_rgb(frame.at(x, y));
+            bins[quant512(lifted)].add(lifted);
         }
     }
 }
@@ -473,6 +642,9 @@ struct FeatureAccum {
     bins: [BinStat; QUANT_BINS],
     anchor_u: [f64; QUANT_BINS],
     anchor_v: [f64; QUANT_BINS],
+    /// Raw display-luma sum per lifted colour bin; emission is a source
+    /// radiance cue and is not taken from the lifted extraction colour.
+    raw_luma: [f64; QUANT_BINS],
     pixels: u64,
 }
 
@@ -482,15 +654,20 @@ impl FeatureAccum {
             bins: std::array::from_fn(|_| BinStat::new()),
             anchor_u: [0.0; QUANT_BINS],
             anchor_v: [0.0; QUANT_BINS],
+            raw_luma: [0.0; QUANT_BINS],
             pixels: 0,
         }
     }
 
     fn add(&mut self, rgb: [u8; 3], u: f64, v: f64) {
-        let bin = quant512(rgb);
-        self.bins[bin].add(rgb);
+        let lifted = lift_rgb(rgb);
+        let bin = quant512(lifted);
+        self.bins[bin].add(lifted);
         self.anchor_u[bin] += u;
         self.anchor_v[bin] += v;
+        self.raw_luma[bin] += 0.2126 * rgb[0] as f64
+            + 0.7152 * rgb[1] as f64
+            + 0.0722 * rgb[2] as f64;
         self.pixels += 1;
     }
 }
@@ -617,50 +794,9 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
         .map(|i| global_ceil[*i].mean())
         .unwrap_or([55.0; 3]);
 
-    // Temporal leader clustering by wall-band material p-set.
-    let mut centroids: Vec<Vec<f32>> = Vec::new();
-    let mut members: Vec<Vec<usize>> = Vec::new();
-    for (slot, item) in valid.iter().enumerate() {
-        let mut best = None;
-        let mut best_distance = f32::INFINITY;
-        for (ci, centroid) in centroids.iter().enumerate() {
-            let distance = 0.5
-                * centroid
-                    .iter()
-                    .zip(&item.feature)
-                    .map(|(a, b)| (a - b).abs())
-                    .sum::<f32>();
-            if distance < best_distance {
-                best_distance = distance;
-                best = Some(ci);
-            }
-        }
-        if let Some(ci) = best
-            && best_distance < ROOM_TV_RADIUS
-        {
-            let n = members[ci].len() as f32;
-            for (a, b) in centroids[ci].iter_mut().zip(&item.feature) {
-                *a = (*a * n + *b) / (n + 1.0);
-            }
-            members[ci].push(slot);
-        } else {
-            centroids.push(item.feature.clone());
-            members.push(vec![slot]);
-        }
-    }
-    let support_floor = MIN_ROOM_FRAMES.max(valid.len() / 64);
-    let mut kept: Vec<Vec<usize>> = members
-        .iter()
-        .filter(|m| m.len() >= support_floor)
-        .cloned()
-        .collect();
-    if kept.is_empty() {
-        let mut all: Vec<Vec<usize>> = members;
-        all.sort_by_key(|m| std::cmp::Reverse(m.len()));
-        if let Some(largest) = all.into_iter().next() {
-            kept.push(largest);
-        }
-    }
+    // Whole-video visual theme clustering over the four-band lifted p-sets.
+    let feature_list: Vec<Vec<f32>> = valid.iter().map(|item| item.feature.clone()).collect();
+    let mut kept = kmeans_room_clusters(&feature_list);
     if kept.len() > MAX_OBSERVED_ROOMS {
         kept.truncate(MAX_OBSERVED_ROOMS);
     }
@@ -971,8 +1107,8 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
                     (share * 1.5).clamp(0.012, 0.14),
                     (share * 1.1).clamp(0.010, 0.12),
                 ];
-                let luma = (0.2126 * colour[0] + 0.7152 * colour[1] + 0.0722 * colour[2]) / 255.0;
-                let emission = ((luma - 0.55) * 3.0).clamp(0.0, FEATURE_EMISSION_MAX);
+                let raw_luma = accum.raw_luma[bin] / count.max(1) as f64 / 255.0;
+                let emission = ((raw_luma as f32 - 0.55) * 3.0).clamp(0.0, FEATURE_EMISSION_MAX);
                 pending_features.push((
                     room_index,
                     support,
@@ -1042,6 +1178,9 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
     // Materialise feature materials and records after all room materials so
     // room indices remain stable.
     for (room_index, support, colour, anchor, half, emission, weight) in pending_features {
+        if set.materials.len() >= FEATURE_MATERIAL_LIMIT {
+            break;
+        }
         let material = set.materials.len() as u16;
         set.materials
             .push(material_from_radiance(colour, weight));
@@ -1396,6 +1535,31 @@ mod tests {
             set.materials[set.rooms[0].wall as usize].form,
             MATERIAL_FORM_PANEL
         );
+    }
+
+    #[test]
+    fn dark_colored_rooms_stay_distinct_in_lifted_extraction() {
+        let mut frames = Vec::new();
+        for _ in 0..4 {
+            frames.push(synthetic_room([4, 6, 60], [60, 60, 60], [15, 15, 15]));
+        }
+        for _ in 0..4 {
+            frames.push(synthetic_room([60, 6, 4], [60, 60, 60], [15, 15, 15]));
+        }
+        let set = observe_room_set(&frames).unwrap();
+        assert_eq!(
+            set.rooms.len(),
+            2,
+            "dark blue and dark red rooms must not collapse into one bin"
+        );
+        let mut walls: Vec<[f32; 3]> = set
+            .rooms
+            .iter()
+            .map(|r| set.materials[r.wall as usize].albedo)
+            .collect();
+        walls.sort_by(|a, b| (a[0] - a[2]).total_cmp(&(b[0] - b[2])));
+        assert!(walls[0][2] > walls[0][0], "blue wall keeps blue dominance: {walls:?}");
+        assert!(walls[1][0] > walls[1][2], "red wall keeps red dominance: {walls:?}");
     }
 
     #[test]
