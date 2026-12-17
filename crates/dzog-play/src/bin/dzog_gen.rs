@@ -986,6 +986,7 @@ fn unfold_field_scene(
                 "world_digest": hex(&binding.world_digest),
                 "material_base": binding.material_base,
                 "material_count": binding.material_count,
+                "material_map": binding.material_map,
                 "room_base": binding.room_base,
                 "feature_base": binding.feature_base,
                 "merge": binding.merge,
@@ -1834,12 +1835,17 @@ fn world_report_cli(args: &[String]) -> Result<(), String> {
     )?;
     let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let is_room_section = bytes.len() >= 4 && &bytes[..4] == b"ROOM";
-    let is_world_file = bytes
-        .first()
-        .is_some_and(|b| *b == b'{')
-        && bytes
-            .windows(rheo_dzog::observed_world::OBSERVED_WORLD_SCHEMA.len())
-            .any(|w| w == rheo_dzog::observed_world::OBSERVED_WORLD_SCHEMA.as_bytes());
+    let is_world_file = bytes.first().is_some_and(|b| *b == b'{')
+        && [
+            rheo_dzog::observed_world::OBSERVED_WORLD_SCHEMA,
+            rheo_dzog::observed_world::OBSERVED_WORLD_LEGACY_SCHEMA,
+        ]
+        .iter()
+        .any(|schema| {
+            bytes
+                .windows(schema.len())
+                .any(|w| w == schema.as_bytes())
+        });
     let seed = if is_room_section || is_world_file {
         None
     } else {

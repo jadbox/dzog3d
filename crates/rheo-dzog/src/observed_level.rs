@@ -26,8 +26,10 @@ use crate::implicate::{
     feature_provenance_code, feature_provenance_from,
 };
 use crate::observed_world::{
-    MaterialMergePolicy, OBSERVED_WORLD_SCHEMA, ObservedContact, ObservedFeature,
-    ObservedMaterial, ObservedRegion, ObservedWorld,
+    AppearanceRecord, ContactRelation, MaterialAppearance, MaterialMergePolicy, OBSERVED_WORLD_SCHEMA,
+    ObjectAttachment, ObjectDetail, ObservedContact, ObservedFeature, ObservedMaterial,
+    ObservedRegion, ObservedWorld, PortalGeometry, RegionSupport, SpatialFormStats, TemporalMode,
+    observed_evidence_provenance,
 };
 use crate::provenance::{Origin, ProvenanceRecord};
 
@@ -832,6 +834,7 @@ pub fn observe_world(frames: &[RoomFrame]) -> Result<ObservedWorld, String> {
         features: Vec::new(),
     };
     let mut material_support: Vec<u32> = Vec::new();
+    let mut material_spatial: Vec<SpatialFormStats> = Vec::new();
     let valid_total = valid.len() as f32;
     let mut raw_geom: Vec<[f32; 3]> = Vec::new();
     let mut room_drafts: Vec<ObservedRoomDraft> = Vec::new();
@@ -990,13 +993,36 @@ pub fn observe_world(frames: &[RoomFrame]) -> Result<ObservedWorld, String> {
         } else if wall_detail < WALL_PANEL_DETAIL_RATIO {
             wall_material.form = MATERIAL_FORM_PANEL;
         }
+        let mut wall_spatial = SpatialFormStats {
+            orientation_anisotropy: if wall_anisotropy.is_finite() {
+                wall_anisotropy.max(1.0e-4).ln().clamp(-4.0, 4.0) as f32
+            } else {
+                0.0
+            },
+            edge_density: if wall_detail.is_finite() {
+                (wall_detail.max(0.0) as f32).min(16.0)
+            } else {
+                0.0
+            },
+            contrast: (cluster_luma_var.sqrt() / 255.0).clamp(0.0, 1.0) as f32,
+            roughness: wall_material.roughness,
+            ..SpatialFormStats::default()
+        };
+        wall_spatial.band_energy[0] = wall_spatial.edge_density;
         set.materials.push(wall_material);
-        set.materials
-            .push(material_from_radiance(accent_colour, accent_weight));
-        set.materials
-            .push(material_from_radiance(floor_colour, floor_weight));
-        set.materials
-            .push(material_from_radiance(ceil_colour, ceil_weight));
+        let accent_material = material_from_radiance(accent_colour, accent_weight);
+        let floor_material = material_from_radiance(floor_colour, floor_weight);
+        let ceil_material = material_from_radiance(ceil_colour, ceil_weight);
+        material_spatial.push(wall_spatial);
+        for material in [accent_material, floor_material, ceil_material] {
+            material_spatial.push(SpatialFormStats {
+                roughness: material.roughness,
+                ..SpatialFormStats::default()
+            });
+        }
+        set.materials.push(accent_material);
+        set.materials.push(floor_material);
+        set.materials.push(ceil_material);
         material_support.extend([cluster.len() as u32; 4]);
         set.rooms.push(SeedRoom {
             wall: base,
@@ -1260,7 +1286,12 @@ pub fn observe_world(frames: &[RoomFrame]) -> Result<ObservedWorld, String> {
     {
         let material = if feature_index < keep_features {
             let index = set.materials.len() as u16;
-            set.materials.push(material_from_radiance(colour, weight));
+            let material = material_from_radiance(colour, weight);
+            material_spatial.push(SpatialFormStats {
+                roughness: material.roughness,
+                ..SpatialFormStats::default()
+            });
+            set.materials.push(material);
             material_support.push(count);
             index
         } else {
@@ -1288,7 +1319,11 @@ pub fn observe_world(frames: &[RoomFrame]) -> Result<ObservedWorld, String> {
             half_extent: half,
             emission,
             weight,
-            provenance: ProvenanceRecord::inferred_closure(0),
+            provenance: ProvenanceRecord::new(
+                Origin::Observed,
+                crate::provenance::ProducerRelation::ObservedEvidence,
+                0,
+            ),
         });
     }
     let merge_policy = MaterialMergePolicy {
@@ -1314,12 +1349,21 @@ pub fn observe_world(frames: &[RoomFrame]) -> Result<ObservedWorld, String> {
         for b in (a + 1)..n_rooms {
             let pair_transitions = transitions[a][b] + transitions[b][a];
             if pair_transitions > 0 {
+                let weight = (pair_transitions as f32 / total_transitions.max(1) as f32)
+                    .clamp(0.0, 1.0);
                 world_contacts.push(ObservedContact {
                     a: a as u16,
                     b: b as u16,
                     transitions: pair_transitions,
-                    weight: (pair_transitions as f32 / total_transitions.max(1) as f32)
-                        .clamp(0.0, 1.0),
+                    weight,
+                    relation: Some(ContactRelation {
+                        portal: None,
+                        dihedral: None,
+                        level_delta: None,
+                        motor: None,
+                        confidence: weight,
+                        provenance: observed_evidence_provenance(),
+                    }),
                 });
             }
         }
@@ -1329,7 +1373,29 @@ pub fn observe_world(frames: &[RoomFrame]) -> Result<ObservedWorld, String> {
         .materials
         .iter()
         .zip(material_support.iter().copied())
-        .map(|(material, support)| ObservedMaterial::from_seed(*material, support))
+        .enumerate()
+        .map(|(index, (material, support))| {
+            let stats = material_spatial
+                .get(index)
+                .copied()
+                .unwrap_or(SpatialFormStats {
+                    roughness: material.roughness,
+                    ..SpatialFormStats::default()
+                });
+            let confidence = (support as f32 / (support as f32 + 3.0)).clamp(0.0, 1.0);
+            ObservedMaterial::from_seed(*material, support).with_appearance(MaterialAppearance {
+                metallic: 0.0,
+                emission: 0.0,
+                spatial_form: stats,
+                coverage: 1.0,
+                confidence,
+                provenance: observed_evidence_provenance(),
+                appearance: AppearanceRecord::observed_reflectance(
+                    1.0,
+                    index.min(u16::MAX as usize) as u16,
+                ),
+            })
+        })
         .collect();
     let features_world: Vec<ObservedFeature> = set
         .features
@@ -1348,6 +1414,18 @@ pub fn observe_world(frames: &[RoomFrame]) -> Result<ObservedWorld, String> {
                 .unwrap_or(0),
             confidence: feature.weight.clamp(0.0, 1.0),
             provenance: feature.provenance,
+            object: Some(ObjectDetail {
+                anchor_world: None,
+                orientation: None,
+                extent_world: None,
+                depth: None,
+                relief: None,
+                attachment: ObjectAttachment::Surface,
+                temporal: TemporalMode::Static,
+                lifetime_s: None,
+                cadence_hz: None,
+                observer_attached: false,
+            }),
         })
         .collect();
     let mut regions: Vec<ObservedRegion> = Vec::with_capacity(n_rooms);
@@ -1371,6 +1449,16 @@ pub fn observe_world(frames: &[RoomFrame]) -> Result<ObservedWorld, String> {
             features_by_support[(feature.support as usize).min(2)] += 1;
             max_feature_emission = max_feature_emission.max(feature.emission.max(0.0));
         }
+        let portal = if draft.portal_width > 1.0e-4 {
+            Some(PortalGeometry {
+                width_share: draft.portal_width.clamp(0.0, 1.0),
+                height_share: room.opening_share.clamp(0.0, 1.0),
+                offset_share: 0.0,
+                open_sky_share: draft.ceiling_openness.clamp(0.0, 1.0),
+            })
+        } else {
+            None
+        };
         regions.push(ObservedRegion {
             id: room_index as u16,
             materials: [room.wall, room.accent, room.floor, room.ceiling],
@@ -1390,6 +1478,22 @@ pub fn observe_world(frames: &[RoomFrame]) -> Result<ObservedWorld, String> {
             max_feature_emission,
             contact: room.neighbors,
             contact_weights: contact_weights[room_index],
+            support: Some(RegionSupport {
+                surface_patches: Vec::new(),
+                support_materials: [room.floor, room.wall, room.ceiling],
+                feature_refs: features_world
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, feature)| feature.region == room_index as u16)
+                    .map(|(index, _)| index.min(u16::MAX as usize) as u16)
+                    .collect(),
+                floor_level: None,
+                ceiling_level: None,
+                sky_openness: draft.ceiling_openness.clamp(0.0, 1.0),
+                portal,
+                plane_family: [0.0, 0.0, 1.0],
+                provenance: observed_evidence_provenance(),
+            }),
         });
     }
     let unknown_frames = frames.len().saturating_sub(valid.len());

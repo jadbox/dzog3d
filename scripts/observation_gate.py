@@ -96,7 +96,7 @@ def main() -> int:
         chronology = observed.get("chronology", [])
         coverage_ok = (
             rc == 0
-            and observed.get("schema") == "rheo-observed-world/1"
+            and observed.get("schema") in ("rheo-observed-world/1", "rheo-observed-world/2")
             and observed.get("frame_count", 0) >= 200
             and observed.get("valid_frames", 0) >= 150
             and observed.get("valid_frames", 0) + observed.get("unknown_frames", 0)

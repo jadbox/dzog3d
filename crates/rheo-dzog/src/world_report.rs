@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::implicate::{ImplicateSeed, SeedBiome};
 use crate::observed_level::ObservedRoomSet;
-use crate::observed_world::{MaterialMergePolicy, ObservedWorld};
+use crate::observed_world::{MaterialMergePolicy, ObservedWorld, RegionSupport};
 
 pub const WORLD_REPORT_SCHEMA: &str = "rheo-world-report/1";
 
@@ -95,6 +95,9 @@ pub struct ObservedWorldRegionReport {
     pub feature_count: usize,
     pub features_by_support: [usize; 3],
     pub max_feature_emission: f32,
+    /// v2 world-support/portal/level detail (absent for legacy v1 records).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub support: Option<RegionSupport>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -113,6 +116,11 @@ pub struct ObservedWorldReport {
     pub merge: MaterialMergePolicy,
     pub region_entropy_bits: f32,
     pub dominant_region_weight: f32,
+    /// v2 detail coverage counts (0 for legacy v1 records).
+    pub region_support_count: usize,
+    pub material_appearance_count: usize,
+    pub object_detail_count: usize,
+    pub contact_relation_count: usize,
     pub regions: Vec<ObservedWorldRegionReport>,
     pub chronology: Vec<u16>,
 }
@@ -345,6 +353,7 @@ fn observed_world_report(world: &ObservedWorld) -> ObservedWorldReport {
                 feature_count,
                 features_by_support,
                 max_feature_emission,
+                support: region.support.clone(),
             }
         })
         .collect();
@@ -366,6 +375,18 @@ fn observed_world_report(world: &ObservedWorld) -> ObservedWorldReport {
         merge: world.merge_policy.clone(),
         region_entropy_bits,
         dominant_region_weight,
+        region_support_count: world.regions.iter().filter(|r| r.support.is_some()).count(),
+        material_appearance_count: world
+            .materials
+            .iter()
+            .filter(|m| m.appearance.is_some())
+            .count(),
+        object_detail_count: world.features.iter().filter(|f| f.object.is_some()).count(),
+        contact_relation_count: world
+            .contacts
+            .iter()
+            .filter(|c| c.relation.is_some())
+            .count(),
         regions,
         chronology: world.chronology.clone(),
     }
@@ -573,6 +594,7 @@ mod tests {
                     light: [0.1, 0.2],
                     weight: 0.65,
                     provenance: Origin::Inferred,
+                    detail: None,
                 },
                 BiomeRegion {
                     id: 1,
@@ -585,6 +607,7 @@ mod tests {
                     light: [0.05, 0.1],
                     weight: 0.35,
                     provenance: Origin::Inferred,
+                    detail: None,
                 },
             ],
             contacts: vec![
@@ -595,6 +618,7 @@ mod tests {
                     transmission: 1.0,
                     weight: 0.5,
                     provenance: Origin::Inferred,
+                    detail: None,
                 },
                 BiomeContact {
                     a: 1,
@@ -603,6 +627,7 @@ mod tests {
                     transmission: 1.0,
                     weight: 0.5,
                     provenance: Origin::Inferred,
+                    detail: None,
                 },
             ],
             motors: vec![BiomeMotor {
@@ -613,6 +638,8 @@ mod tests {
                 scale: 0,
                 provenance: Origin::Inferred,
             }],
+            objects: Vec::new(),
+            world_merge: None,
         });
         seed
     }

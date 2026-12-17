@@ -215,7 +215,7 @@ def main() -> int:
         world_regions = world_obs.get("regions", [])
         chronology = world_obs.get("chronology", [])
         frame_ok = (
-            world_obs.get("schema") == "rheo-observed-world/1"
+            world_obs.get("schema") in ("rheo-observed-world/1", "rheo-observed-world/2")
             and world_obs.get("frame_count", 0) > 0
             and world_obs.get("valid_frames", 0) + world_obs.get("unknown_frames", 0)
             == world_obs.get("frame_count")

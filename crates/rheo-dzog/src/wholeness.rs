@@ -60,6 +60,11 @@ pub struct GeometryContactsChannel {
     pub contact_edges: usize,
     pub mean_aperture: f32,
     pub plane_normal: [f32; 3],
+    /// v2 world-region support invariants consumed from `ObservedWorld`.
+    pub mean_openness: f32,
+    pub mean_ceiling_openness: f32,
+    pub portal_width_sum: f32,
+    pub measured_contact_weight: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
@@ -83,6 +88,10 @@ pub struct AppearanceMaterialChannel {
     pub panel_forms: usize,
     pub wood_forms: usize,
     pub masonry_forms: usize,
+    /// v2 world material p-set invariants consumed from `ObservedWorld`.
+    pub mean_roughness: f32,
+    pub spatial_form_materials: usize,
+    pub observed_appearance_materials: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
@@ -113,6 +122,9 @@ pub struct TemporalRecurrenceChannel {
     pub biome_contacts: usize,
     pub biome_motors: usize,
     pub cycle_detected: bool,
+    /// v2 chronology/contact-weight invariants consumed from `ObservedWorld`.
+    pub unknown_fraction: f32,
+    pub contact_weight_sum: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -254,6 +266,7 @@ pub fn extract_wholeness_channels(
     extract_wholeness_channels_core(
         record,
         seed,
+        None,
         rooms.materials.len(),
         rooms.rooms.len(),
         room_neighbor_edges,
@@ -272,6 +285,7 @@ pub fn extract_observed_world_channels(
     extract_wholeness_channels_core(
         record,
         seed,
+        Some(world),
         world.materials.len(),
         world.regions.len(),
         world.neighbor_edges(),
@@ -282,6 +296,7 @@ pub fn extract_observed_world_channels(
 fn extract_wholeness_channels_core(
     record: &ObserverRecord,
     seed: &ImplicateSeed,
+    world: Option<&ObservedWorld>,
     materials_count: usize,
     rooms_count: usize,
     room_neighbor_edges: usize,
@@ -303,6 +318,47 @@ fn extract_wholeness_channels_core(
         0.0
     } else {
         aperture_sum / biome.regions.len() as f32
+    };
+    let (
+        mean_openness,
+        mean_ceiling_openness,
+        portal_width_sum,
+        measured_contact_weight,
+        unknown_fraction,
+        contact_weight_sum,
+    ) = if let Some(world) = world {
+        let n = world.regions.len().max(1) as f32;
+        let openness = world.regions.iter().map(|r| r.openness).sum::<f32>() / n;
+        let ceiling_openness = world.regions.iter().map(|r| r.ceiling_openness).sum::<f32>() / n;
+        let portal_width = world.regions.iter().map(|r| r.portal_width).sum::<f32>();
+        let contact_weight = world.contacts.iter().map(|c| c.weight.max(0.0)).sum();
+        let region_contact_weight = world
+            .regions
+            .iter()
+            .flat_map(|r| r.contact_weights)
+            .sum::<f32>();
+        (
+            openness,
+            ceiling_openness,
+            portal_width,
+            contact_weight,
+            world.unknown_fraction.clamp(0.0, 1.0),
+            region_contact_weight.max(contact_weight),
+        )
+    } else {
+        (
+            biome.regions.iter().map(|r| 1.0 - r.aperture).sum::<f32>()
+                / biome.regions.len().max(1) as f32,
+            0.0,
+            biome.regions.iter().map(|r| r.aperture).sum::<f32>(),
+            biome.contacts.iter().map(|c| c.weight.max(0.0)).sum(),
+            0.0,
+            biome
+                .regions
+                .iter()
+                .flat_map(|r| r.detail.map(|d| d.contact_weights).unwrap_or([0.0; 4]))
+                .sum::<f32>(),
+        )
     };
     let flows: Vec<&crate::observer::ObserverMotionSummary> =
         record.frames.iter().filter_map(|frame| frame.flow.as_ref()).collect();
@@ -326,29 +382,72 @@ fn extract_wholeness_channels_core(
         flows.iter().map(|flow| flow.dynamic_fraction).sum::<f32>() / flows.len() as f32
     };
     let continuous_intervals = record.intervals.iter().filter(|i| i.continuous).count();
-    let weight_sum: f32 = seed.materials.iter().map(|m| m.weight.max(0.0)).sum();
-    let (mut luma_sum, mut chroma_sum) = (0.0f32, 0.0f32);
+    let weight_sum: f32 = if let Some(world) = world {
+        world.materials.iter().map(|m| m.weight.max(0.0)).sum()
+    } else {
+        seed.materials.iter().map(|m| m.weight.max(0.0)).sum()
+    };
+    let (mut luma_sum, mut chroma_sum, mut roughness_sum) = (0.0f32, 0.0f32, 0.0f32);
     let mut panel_forms = 0usize;
     let mut wood_forms = 0usize;
     let mut masonry_forms = 0usize;
-    for material in &seed.materials {
-        let w = material.weight.max(0.0);
-        let l = 0.2126 * material.albedo[0] + 0.7152 * material.albedo[1] + 0.0722 * material.albedo[2];
-        let chroma = material.albedo[0].max(material.albedo[1]).max(material.albedo[2])
-            - material.albedo[0].min(material.albedo[1]).min(material.albedo[2]);
-        luma_sum += l * w;
-        chroma_sum += chroma * w;
-        match material.form {
-            crate::material::MaterialForm::WOOD => wood_forms += 1,
-            crate::observed_level::MATERIAL_FORM_PANEL => panel_forms += 1,
-            0 => masonry_forms += 1,
-            _ => {}
+    let mut spatial_form_materials = 0usize;
+    let mut observed_appearance_materials = 0usize;
+    if let Some(world) = world {
+        for material in &world.materials {
+            let w = material.weight.max(0.0);
+            let l = 0.2126 * material.albedo[0]
+                + 0.7152 * material.albedo[1]
+                + 0.0722 * material.albedo[2];
+            let chroma = material.albedo[0].max(material.albedo[1]).max(material.albedo[2])
+                - material.albedo[0].min(material.albedo[1]).min(material.albedo[2]);
+            luma_sum += l * w;
+            chroma_sum += chroma * w;
+            roughness_sum += material.roughness.max(0.0) * w;
+            match material.form {
+                crate::material::MaterialForm::WOOD => wood_forms += 1,
+                crate::observed_level::MATERIAL_FORM_PANEL => panel_forms += 1,
+                0 => masonry_forms += 1,
+                _ => {}
+            }
+            if material.appearance.is_some() {
+                spatial_form_materials += 1;
+                if material
+                    .appearance
+                    .as_ref()
+                    .is_some_and(|a| a.coverage > 0.0)
+                {
+                    observed_appearance_materials += 1;
+                }
+            }
+        }
+    } else {
+        for material in &seed.materials {
+            let w = material.weight.max(0.0);
+            let l = 0.2126 * material.albedo[0]
+                + 0.7152 * material.albedo[1]
+                + 0.0722 * material.albedo[2];
+            let chroma = material.albedo[0].max(material.albedo[1]).max(material.albedo[2])
+                - material.albedo[0].min(material.albedo[1]).min(material.albedo[2]);
+            luma_sum += l * w;
+            chroma_sum += chroma * w;
+            roughness_sum += material.roughness.max(0.0) * w;
+            match material.form {
+                crate::material::MaterialForm::WOOD => wood_forms += 1,
+                crate::observed_level::MATERIAL_FORM_PANEL => panel_forms += 1,
+                0 => masonry_forms += 1,
+                _ => {}
+            }
         }
     }
-    let (mean_luma, mean_chroma) = if weight_sum > 1.0e-6 {
-        (luma_sum / weight_sum, chroma_sum / weight_sum)
+    let (mean_luma, mean_chroma, mean_roughness) = if weight_sum > 1.0e-6 {
+        (
+            luma_sum / weight_sum,
+            chroma_sum / weight_sum,
+            roughness_sum / weight_sum,
+        )
     } else {
-        (0.0, 0.0)
+        (0.0, 0.0, 0.0)
     };
     let mut viewport_pages = 0.0f32;
     let mut held_pages = 0.0f32;
@@ -398,6 +497,10 @@ fn extract_wholeness_channels_core(
             contact_edges,
             mean_aperture,
             plane_normal: capture.plane_normal,
+            mean_openness,
+            mean_ceiling_openness,
+            portal_width_sum,
+            measured_contact_weight,
         },
         motion_parallax: MotionParallaxChannel {
             motion_rank: capture.motion_rank,
@@ -417,6 +520,9 @@ fn extract_wholeness_channels_core(
             panel_forms,
             wood_forms,
             masonry_forms,
+            mean_roughness,
+            spatial_form_materials,
+            observed_appearance_materials,
         },
         observer_separation: ObserverSeparationChannel {
             mask_coverage: record.mask_coverage,
@@ -441,6 +547,8 @@ fn extract_wholeness_channels_core(
             biome_contacts: biome.contacts.len(),
             biome_motors: biome.motors.len(),
             cycle_detected: record.cycle_detected,
+            unknown_fraction,
+            contact_weight_sum,
         },
         provenance: Origin::Inferred,
     })
@@ -707,6 +815,7 @@ pub fn extract_biome_from_observer(
             light: [0.0, 0.0],
             weight: stat.atoms as f32 / total_atoms.max(1) as f32,
             provenance: Origin::Observed,
+            detail: None,
         });
     }
     let mut contacts = Vec::new();
@@ -736,6 +845,7 @@ pub fn extract_biome_from_observer(
                 transmission: (1.0 - aperture).clamp(0.0, 1.0),
                 weight: region.weight.min(other.weight),
                 provenance: Origin::Observed,
+                detail: None,
             });
         }
     }
@@ -760,6 +870,8 @@ pub fn extract_biome_from_observer(
         regions,
         contacts,
         motors,
+        objects: Vec::new(),
+        world_merge: None,
     };
     biome.validate(seed.materials.len(), seed.levels)?;
     Ok(biome)
@@ -797,7 +909,12 @@ pub fn fuse_wholeness_observed_world(
 ) -> Result<WholenessBiome, String> {
     validate_causal_record(record)?;
     let digest = world.digest()?;
-    let biome = SeedBiome::from_implicate(seed, digest)?;
+    let biome = match crate::observed_world::bound_material_map(seed, world) {
+        Ok(material_map) => {
+            SeedBiome::from_observed_world(seed, world, &material_map, digest)?
+        }
+        Err(_) => SeedBiome::from_implicate(seed, digest)?,
+    };
     let channels = extract_observed_world_channels(record, seed, world, &biome)?;
     finish_wholeness_biome(seed, biome, channels, digest, ablation)
 }

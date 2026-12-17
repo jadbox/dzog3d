@@ -168,11 +168,19 @@ attested measurement.
 
 ### F0 — Freeze baseline, measure source fidelity, define the one record
 
-- [ ] **F0.1 — Freeze the 2026-12-17 baseline.** Commit the clean baseline
+- [x] **F0.1 — Freeze the 2026-12-17 baseline.** Commit the clean baseline
   before edits; record canonical bundles (Q2 `98b98c58b87c…`, Wolf
   `a35d1abff585…`), clips `1325`/`1326`, gate counts, storage size and the
   visual/contact-sheet audit under `/mnt/storage/opencode/source_fidelity/`.
   Keep old bundles/clips as comparison evidence; never overwrite history.
+  **Evidence:** plan committed at `1e0ff2f8` (code baseline `2f3766b3`);
+  frozen record `/mnt/storage/opencode/source_fidelity/baseline_2026-12-17.json`
+  (11,906 B) with verified SHA-256/sizes for canonical bundles, clips, four
+  source videos, build manifests/reports/contact sheets, pre-change gate
+  evidence (wholeness 11/11, biome 13/13, observation 17/17, observed-contact
+  8/8, conformance 25/25, diversity 35/35, lawful 33/33, single-world 9/9,
+  observer 18/18, D1 21/21) and storage 1.7 GiB; Rheo `inspect_media` visual
+  audit + copied pairs in `visual_audit_2026-12-17.md`.
 - [ ] **F0.2 — Source-fidelity report and gate.** Add
   `scripts/source_fidelity_gate.py` producing `rheo-source-fidelity/1` JSON,
   wired into `qa.py gates`, measuring source vs world/render on **held-out**
@@ -192,7 +200,7 @@ attested measurement.
     tables and source/render crop sheets (including the three-axis visual audit:
     surfaces/materials, objects, level structure). Thresholds are frozen with
     the F0 baseline report and not moved mid-plan.
-- [ ] **F0.3 — One record schema (`rheo-observed-world/2`).** Promote
+- [x] **F0.3 — One record schema (`rheo-observed-world/2`).** Promote
   `ObservedWorld` into the single record carrying:
   - `WorldRegion`: support surfaces/patches, measured extents/aspect/floor/
     ceiling levels, openness/ceiling openness/sky, apertures/portals, per-
@@ -214,6 +222,37 @@ attested measurement.
   full field consumption in wholeness channels) part of the contract. Add
   validation, round-trip, digest and legacy-v1 decode tests; update whitepaper
   §3.1.4 and ledger.
+  **Evidence (2026-12-17):** `rheo-observed-world/2` in
+  `crates/rheo-dzog/src/observed_world.rs` adds `RegionSupport` (surface
+  patches, support materials/feature refs, floor/ceiling levels, sky openness,
+  portal geometry, plane family, provenance), `MaterialAppearance` +
+  `AppearanceRecord` + `SpatialFormStats`, `ObjectDetail` (3D anchor/
+  orientation/extent/depth/relief, attachment, temporal mode, lifetime/cadence,
+  observer-attached), `ContactRelation` (portal, dihedral, level delta,
+  transition motor, confidence/provenance) and aliases `WorldRegion`/
+  `MaterialPset`/`ObjectPset`/`RegionContact`; v2 validates detail presence,
+  legacy v1 decodes with detail absent and re-encodes byte-identically (old
+  section digests preserved), `observe_world` fills v2 details from measured
+  inputs and observes features with `ObservedEvidence` provenance (was
+  `inferred_closure`). `ObservedWorldBinding` carries exact `material_map`;
+  `bound_material_map` recovers it for bound seeds; `append_observed_world`
+  fixed merge accounting; `SeedBiome::from_observed_world` preserves measured
+  region/contact/object fields, forms, measured light, portal/openness/sky/
+  level/contact weights, objects and world merge policy into optional
+  `BiomeRegionDetail`/`BiomeContactDetail`, `BiomeObject` and additive biome
+  JSON (old biome JSON stays compact); `fuse_wholeness_observed_world` uses it
+  and wholeness channels consume world openness/ceiling/portal/contact-weight,
+  roughness/spatial-form coverage and chronology/unknown fields. Probe
+  `/mnt/storage/opencode/source_fidelity/f0_3_schema_probe.json`: canonical v1
+  raw world SHA equals report digest (`f923b626…`/`a74a4c26…`); fresh v2 Wolf
+  observe `c0986fe9…` 15 regions/145 materials/85 features/51 contacts with
+  15/145/85/51 detail counts and observed-feature provenance 1.0.
+  `cargo test --profile fast -p rheo-dzog --lib` 479 passed; `qa.py gates`
+  8/8 green (wholeness 11/11, biome 13/13, observation 17/17, observed-contact
+  8/8, conformance 25/25, lawful 33/33, single-world 9/9, diversity 35/35);
+  whitepaper §3.1.4 + ledger updated. Residual: `SeedRoom`/`ChamberSpec`/
+  production `observed/rooms` consumers migrate in F1.4; `RegionSupport` 3D
+  lift/contact geometry is filled by F1.1/F1.3.
 
 ### F1 — One observed world on one support
 

@@ -14,6 +14,7 @@ use bytemuck::{Pod, Zeroable};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::observed_world::{ObjectAttachment, TemporalMode};
 use crate::provenance::{Origin, ProducerRelation, ProvenanceRecord};
 
 /// Seed container magic.
@@ -496,6 +497,84 @@ pub const MAX_BIOME_REGIONS: usize = 256;
 pub const MAX_BIOME_CONTACTS: usize = 1024;
 pub const MAX_BIOME_MOTORS: usize = 1024;
 
+/// Preserved measured region invariants beyond the compact legacy
+/// `BiomeRegion` fields. All fields are additive; legacy biome JSON omits
+/// the detail and stays byte-compatible.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BiomeRegionDetail {
+    pub openness: f32,
+    pub ceiling_openness: f32,
+    pub sky_openness: f32,
+    pub portal_width: f32,
+    pub portal_height: f32,
+    pub portal_offset: f32,
+    pub aspect: f32,
+    pub confidence: f32,
+    pub support_count: u32,
+    pub contact_weights: [f32; 4],
+    pub forms: [u32; 4],
+    /// Floor, wall, ceiling material p-set references (mapped to seed slots).
+    pub support_materials: [u16; 3],
+    pub floor_level: Option<f32>,
+    pub ceiling_level: Option<f32>,
+    pub measured_light: [f32; 2],
+    pub features_by_support: [u32; 3],
+    pub max_feature_emission: f32,
+    pub plane_family: [f32; 3],
+    pub provenance: ProvenanceRecord,
+}
+
+impl BiomeRegionDetail {
+    pub fn validate(&self, materials: usize) -> Result<(), String> {
+        if [
+            self.openness,
+            self.ceiling_openness,
+            self.sky_openness,
+            self.portal_width,
+            self.portal_height,
+            self.portal_offset,
+            self.aspect,
+            self.confidence,
+            self.max_feature_emission,
+        ]
+        .iter()
+        .any(|v| !v.is_finite())
+            || !(0.0..=1.0).contains(&self.openness)
+            || !(0.0..=1.0).contains(&self.ceiling_openness)
+            || !(0.0..=1.0).contains(&self.sky_openness)
+            || self.portal_width < 0.0
+            || self.portal_height < 0.0
+            || !(0.0..=1.0).contains(&self.confidence)
+            || self.aspect <= 0.0
+            || self.contact_weights.iter().any(|w| !w.is_finite() || !(0.0..=1.0).contains(w))
+            || self.measured_light.iter().any(|v| !v.is_finite() || !(0.0..=1.0).contains(v))
+            || self.floor_level.is_some_and(|v| !v.is_finite())
+            || self.ceiling_level.is_some_and(|v| !v.is_finite())
+            || self.max_feature_emission < 0.0
+        {
+            return Err("biome region detail is invalid".into());
+        }
+        if self.plane_family.iter().any(|v| !v.is_finite()) {
+            return Err("biome region detail plane family is not finite".into());
+        }
+        if self
+            .support_materials
+            .iter()
+            .any(|m| *m as usize >= materials)
+        {
+            return Err("biome region detail support material is outside materials".into());
+        }
+        if self.forms.iter().any(|f| *f > 255) {
+            return Err("biome region detail form code is invalid".into());
+        }
+        if self.features_by_support.iter().any(|c| *c > 1_000_000) {
+            return Err("biome region detail feature support is invalid".into());
+        }
+        self.provenance.validate()?;
+        Ok(())
+    }
+}
+
 /// One observed biome region: a spatial material/plane/contact invariant
 /// derived from the observed room motif and seed atoms/features. It is a
 /// compact record, not a room template.
@@ -519,6 +598,9 @@ pub struct BiomeRegion {
     pub light: [f32; 2],
     pub weight: f32,
     pub provenance: Origin,
+    /// Losslessly preserved measured world-region fields (v2 worlds).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<BiomeRegionDetail>,
 }
 
 impl BiomeRegion {
@@ -545,6 +627,83 @@ impl BiomeRegion {
         if len <= 1.0e-6 || (len - 1.0).abs() > 1.0e-2 {
             return Err("biome region plane_family is not a unit normal".into());
         }
+        if let Some(detail) = &self.detail {
+            detail.validate(materials)?;
+        }
+        Ok(())
+    }
+}
+
+/// Contact-graph detail preserved from the observed world record.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BiomeContactDetail {
+    pub transitions: u32,
+    pub measured_weight: f32,
+    pub confidence: f32,
+    pub portal_width: f32,
+    pub portal_height: f32,
+    pub portal_offset: f32,
+    pub open_sky_share: f32,
+    pub dihedral: Option<f32>,
+    pub level_delta: Option<f32>,
+    pub motor: Option<BiomeTransitionMotor>,
+    pub provenance: ProvenanceRecord,
+}
+
+/// Recurrent contact transition motor (unit rotor + translation + scale).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BiomeTransitionMotor {
+    pub rotor: [f32; 4],
+    pub translation: [f32; 3],
+    pub scale: f32,
+}
+
+impl BiomeTransitionMotor {
+    pub fn validate(&self) -> Result<(), String> {
+        let len = (self.rotor[0] * self.rotor[0]
+            + self.rotor[1] * self.rotor[1]
+            + self.rotor[2] * self.rotor[2]
+            + self.rotor[3] * self.rotor[3])
+            .sqrt();
+        if self
+            .rotor
+            .iter()
+            .chain(self.translation.iter())
+            .chain(std::iter::once(&self.scale))
+            .any(|v| !v.is_finite())
+            || (len - 1.0).abs() > 1.0e-3
+            || self.scale <= 0.0
+        {
+            return Err("biome contact motor is invalid".into());
+        }
+        Ok(())
+    }
+}
+
+impl BiomeContactDetail {
+    pub fn validate(&self) -> Result<(), String> {
+        if [
+            self.measured_weight,
+            self.confidence,
+            self.portal_width,
+            self.portal_height,
+            self.portal_offset,
+            self.open_sky_share,
+        ]
+        .iter()
+        .any(|v| !v.is_finite())
+            || !(0.0..=1.0).contains(&self.measured_weight)
+            || !(0.0..=1.0).contains(&self.confidence)
+            || self.portal_width < 0.0
+            || self.portal_height < 0.0
+            || !(0.0..=1.0).contains(&self.open_sky_share)
+            || self.dihedral.is_some_and(|v| !v.is_finite())
+            || self.level_delta.is_some_and(|v| !v.is_finite())
+            || self.motor.is_some_and(|m| m.validate().is_err())
+        {
+            return Err("biome contact detail is invalid".into());
+        }
+        self.provenance.validate()?;
         Ok(())
     }
 }
@@ -558,6 +717,9 @@ pub struct BiomeContact {
     pub transmission: f32,
     pub weight: f32,
     pub provenance: Origin,
+    /// Losslessly preserved measured contact/portal relation (v2 worlds).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<BiomeContactDetail>,
 }
 
 impl BiomeContact {
@@ -573,6 +735,9 @@ impl BiomeContact {
             || self.weight < 0.0
         {
             return Err("biome contact aperture/transmission/weight is invalid".into());
+        }
+        if let Some(detail) = &self.detail {
+            detail.validate()?;
         }
         Ok(())
     }
@@ -613,6 +778,70 @@ impl BiomeMotor {
     }
 }
 
+/// Preserved object p-set in the biome record (world objects only; observer
+/// attached processes never enter the world biome).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BiomeObject {
+    pub region: u16,
+    pub support: u16,
+    pub material: u16,
+    pub anchor: [f32; 2],
+    pub half_extent: [f32; 2],
+    pub emission: f32,
+    pub weight: f32,
+    pub support_count: u32,
+    pub confidence: f32,
+    pub anchor_world: Option<[f32; 3]>,
+    pub orientation: Option<[f32; 3]>,
+    pub extent_world: Option<[f32; 3]>,
+    pub depth: Option<f32>,
+    pub relief: Option<f32>,
+    pub attachment: ObjectAttachment,
+    pub temporal: TemporalMode,
+    pub lifetime_s: Option<[f32; 2]>,
+    pub cadence_hz: Option<f32>,
+    pub observer_attached: bool,
+    pub provenance: ProvenanceRecord,
+}
+
+impl BiomeObject {
+    pub fn validate(&self, regions: usize, materials: usize) -> Result<(), String> {
+        if self.region as usize >= regions || self.material as usize >= materials || self.support > 2 {
+            return Err("biome object region/support/material is outside bounds".into());
+        }
+        if self.anchor.iter().chain(self.half_extent.iter()).any(|v| !v.is_finite())
+            || self.half_extent.iter().any(|v| *v < 0.0)
+            || !self.emission.is_finite()
+            || self.emission < 0.0
+            || !self.weight.is_finite()
+            || self.weight < 0.0
+            || !self.confidence.is_finite()
+            || !(0.0..=1.0).contains(&self.confidence)
+            || self.anchor_world.is_some_and(|a| a.iter().any(|v| !v.is_finite()))
+            || self.orientation.is_some_and(|o| o.iter().any(|v| !v.is_finite()))
+            || self.extent_world.is_some_and(|e| e.iter().any(|v| !v.is_finite() || *v < 0.0))
+            || self.depth.is_some_and(|v| !v.is_finite() || v < 0.0)
+            || self.relief.is_some_and(|v| !v.is_finite() || v < 0.0)
+            || self.lifetime_s.is_some_and(|l| l.iter().any(|v| !v.is_finite()) || l[1] < l[0])
+            || self.cadence_hz.is_some_and(|v| !v.is_finite() || v < 0.0)
+        {
+            return Err("biome object fields are invalid".into());
+        }
+        self.provenance.validate()?;
+        Ok(())
+    }
+}
+
+/// Preserved world material-merge policy bound to the observed digest.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BiomeMergePolicy {
+    pub budget: usize,
+    pub requested: usize,
+    pub retained: usize,
+    pub merged: u32,
+    pub strategy: String,
+}
+
 /// Ordered whole-video biome invariants with source and observer digests.
 /// One undivided record: regions (material/aperture/plane-family p-sets),
 /// contact matrix edges, recurrent motors, and the two provenance digests.
@@ -623,6 +852,13 @@ pub struct SeedBiome {
     pub regions: Vec<BiomeRegion>,
     pub contacts: Vec<BiomeContact>,
     pub motors: Vec<BiomeMotor>,
+    /// World object p-sets preserved from the v2 observed record.
+    /// (Serde default keeps legacy biome JSON compact and byte-stable.)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub objects: Vec<BiomeObject>,
+    /// World-record material merge policy (v2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub world_merge: Option<BiomeMergePolicy>,
 }
 
 impl SeedBiome {
@@ -630,6 +866,7 @@ impl SeedBiome {
         if self.regions.len() > MAX_BIOME_REGIONS
             || self.contacts.len() > MAX_BIOME_CONTACTS
             || self.motors.len() > MAX_BIOME_MOTORS
+            || self.objects.len() > MAX_SEED_FEATURES
         {
             return Err("seed biome exceeds one of its record bounds".into());
         }
@@ -650,7 +887,254 @@ impl SeedBiome {
         for motor in &self.motors {
             motor.validate(self.regions.len(), levels)?;
         }
+        for object in &self.objects {
+            object.validate(self.regions.len(), materials)?;
+            if object.observer_attached {
+                return Err("observer-attached object cannot enter the world biome".into());
+            }
+        }
         Ok(())
+    }
+
+    /// Lossless biome projection of the v2 `ObservedWorld` contract. Material
+    /// indices are mapped through the explicit world -> seed map produced by
+    /// `append_observed_world`; measured region/contact fields and world
+    /// objects are preserved rather than recomputed from lossy room records.
+    pub fn from_observed_world(
+        seed: &ImplicateSeed,
+        world: &crate::observed_world::ObservedWorld,
+        material_map: &[u16],
+        observer_digest: [u8; 32],
+    ) -> Result<Self, String> {
+        if material_map.len() != world.materials.len() {
+            return Err("observed world material map length does not match materials".into());
+        }
+        if material_map
+            .iter()
+            .any(|index| *index as usize >= seed.materials.len())
+        {
+            return Err("observed world material map references an unknown seed material".into());
+        }
+        let map_mat = |index: u16| -> Result<u16, String> {
+            material_map
+                .get(index as usize)
+                .copied()
+                .ok_or_else(|| format!("observed world material {index} is unmapped"))
+        };
+        let mut regions = Vec::with_capacity(world.regions.len());
+        for (index, region) in world.regions.iter().enumerate() {
+            let materials = [
+                map_mat(region.materials[0])?,
+                map_mat(region.materials[1])?,
+                map_mat(region.materials[2])?,
+                map_mat(region.materials[3])?,
+            ];
+            let support = region.support.as_ref();
+            let plane_family = support
+                .map(|s| s.plane_family)
+                .unwrap_or([0.0, 0.0, 1.0]);
+            let plane_family = if plane_family.iter().all(|v| v.is_finite()) {
+                let len = (plane_family[0] * plane_family[0]
+                    + plane_family[1] * plane_family[1]
+                    + plane_family[2] * plane_family[2])
+                    .sqrt();
+                if len > 1.0e-6 {
+                    [
+                        plane_family[0] / len,
+                        plane_family[1] / len,
+                        plane_family[2] / len,
+                    ]
+                } else {
+                    [0.0, 0.0, 1.0]
+                }
+            } else {
+                [0.0, 0.0, 1.0]
+            };
+            let support_materials = match support {
+                Some(s) => [
+                    map_mat(s.support_materials[0])?,
+                    map_mat(s.support_materials[1])?,
+                    map_mat(s.support_materials[2])?,
+                ],
+                None => [materials[2], materials[0], materials[3]],
+            };
+            let mut total_feature_weight = 0.0f32;
+            let mut weighted_emission = 0.0f32;
+            let mut features_by_support = [0u32; 3];
+            let mut max_feature_emission = 0.0f32;
+            for feature in world
+                .features
+                .iter()
+                .filter(|feature| feature.region == region.id)
+            {
+                if feature.object.as_ref().is_some_and(|o| o.observer_attached) {
+                    continue;
+                }
+                total_feature_weight += feature.weight;
+                weighted_emission += feature.emission * feature.weight;
+                features_by_support[(feature.support as usize).min(2)] += 1;
+                max_feature_emission = max_feature_emission.max(feature.emission.max(0.0));
+            }
+            let mean_emission = if total_feature_weight > 1.0e-6 {
+                weighted_emission / total_feature_weight
+            } else {
+                0.0
+            };
+            let portal = support.and_then(|s| s.portal);
+            let detail = BiomeRegionDetail {
+                openness: region.openness,
+                ceiling_openness: region.ceiling_openness,
+                sky_openness: support.map(|s| s.sky_openness).unwrap_or(region.ceiling_openness),
+                portal_width: portal.map(|p| p.width_share).unwrap_or(region.portal_width),
+                portal_height: portal.map(|p| p.height_share).unwrap_or(region.aperture),
+                portal_offset: portal.map(|p| p.offset_share).unwrap_or(0.0),
+                aspect: region.aspect,
+                confidence: region.confidence,
+                support_count: region.support_count,
+                contact_weights: region.contact_weights,
+                forms: region.forms,
+                support_materials,
+                floor_level: support.and_then(|s| s.floor_level),
+                ceiling_level: support.and_then(|s| s.ceiling_level),
+                measured_light: region.light,
+                features_by_support,
+                max_feature_emission,
+                plane_family,
+                provenance: support
+                    .map(|s| s.provenance)
+                    .unwrap_or_else(crate::observed_world::observed_evidence_provenance),
+            };
+            regions.push(BiomeRegion {
+                id: index as u16,
+                materials,
+                plane_family,
+                extent: region.extent,
+                contact: region.contact,
+                form: region.wall_form,
+                aperture: region.aperture,
+                light: [mean_emission, total_feature_weight],
+                weight: region.weight,
+                provenance: Origin::Observed,
+                detail: Some(detail),
+            });
+        }
+        let mut contacts = Vec::with_capacity(world.contacts.len());
+        for contact in &world.contacts {
+            if contact.a as usize >= regions.len() || contact.b as usize >= regions.len() {
+                continue;
+            }
+            let a_region = regions[contact.a as usize];
+            let b_region = regions[contact.b as usize];
+            let aperture = 0.5 * (a_region.aperture + b_region.aperture);
+            let relation = contact.relation;
+            let portal = relation.and_then(|r| r.portal);
+            let detail = BiomeContactDetail {
+                transitions: contact.transitions,
+                measured_weight: contact.weight,
+                confidence: relation.map(|r| r.confidence).unwrap_or(contact.weight),
+                portal_width: portal.map(|p| p.width_share).unwrap_or(0.0),
+                portal_height: portal.map(|p| p.height_share).unwrap_or(0.0),
+                portal_offset: portal.map(|p| p.offset_share).unwrap_or(0.0),
+                open_sky_share: portal.map(|p| p.open_sky_share).unwrap_or(0.0),
+                dihedral: relation.and_then(|r| r.dihedral),
+                level_delta: relation.and_then(|r| r.level_delta),
+                motor: relation.and_then(|r| r.motor).map(|m| BiomeTransitionMotor {
+                    rotor: m.rotor,
+                    translation: m.translation,
+                    scale: m.scale,
+                }),
+                provenance: relation
+                    .map(|r| r.provenance)
+                    .unwrap_or_else(crate::observed_world::observed_evidence_provenance),
+            };
+            contacts.push(BiomeContact {
+                a: contact.a,
+                b: contact.b,
+                aperture,
+                transmission: (1.0 - aperture).clamp(0.0, 1.0),
+                weight: a_region.weight.min(b_region.weight),
+                provenance: Origin::Observed,
+                detail: Some(detail),
+            });
+        }
+        let motors = if regions.is_empty() {
+            Vec::new()
+        } else {
+            seed.motors
+                .iter()
+                .map(|motor| BiomeMotor {
+                    region: 0,
+                    rotor: motor.rotor,
+                    translation: motor.translation,
+                    weight: motor.weight,
+                    scale: motor.scale,
+                    provenance: Origin::Observed,
+                })
+                .collect()
+        };
+        let objects = world
+            .features
+            .iter()
+            .filter(|feature| {
+                !feature
+                    .object
+                    .as_ref()
+                    .is_some_and(|object| object.observer_attached)
+            })
+            .map(|feature| -> Result<BiomeObject, String> {
+                let detail = feature.object.unwrap_or(crate::observed_world::ObjectDetail {
+                    anchor_world: None,
+                    orientation: None,
+                    extent_world: None,
+                    depth: None,
+                    relief: None,
+                    attachment: ObjectAttachment::Surface,
+                    temporal: TemporalMode::Static,
+                    lifetime_s: None,
+                    cadence_hz: None,
+                    observer_attached: false,
+                });
+                Ok(BiomeObject {
+                    region: feature.region,
+                    support: feature.support,
+                    material: map_mat(feature.material)?,
+                    anchor: feature.anchor,
+                    half_extent: feature.half_extent,
+                    emission: feature.emission,
+                    weight: feature.weight,
+                    support_count: feature.support_count,
+                    confidence: feature.confidence,
+                    anchor_world: detail.anchor_world,
+                    orientation: detail.orientation,
+                    extent_world: detail.extent_world,
+                    depth: detail.depth,
+                    relief: detail.relief,
+                    attachment: detail.attachment,
+                    temporal: detail.temporal,
+                    lifetime_s: detail.lifetime_s,
+                    cadence_hz: detail.cadence_hz,
+                    observer_attached: detail.observer_attached,
+                    provenance: feature.provenance,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let biome = Self {
+            source_digest: seed.source_digest,
+            observer_digest,
+            regions,
+            contacts,
+            motors,
+            objects,
+            world_merge: Some(BiomeMergePolicy {
+                budget: world.merge_policy.budget,
+                requested: world.merge_policy.requested,
+                retained: world.merge_policy.retained,
+                merged: world.merge_policy.merged,
+                strategy: world.merge_policy.strategy.clone(),
+            }),
+        };
+        biome.validate(seed.materials.len(), seed.levels)?;
+        Ok(biome)
     }
 
     /// Extract the biome record from an observed enfolded seed. The observer
@@ -719,6 +1203,7 @@ impl SeedBiome {
                 light: [mean_emission, total_feature_weight],
                 weight: room.weight,
                 provenance: Origin::Observed,
+                detail: None,
             });
         }
         let mut contacts = Vec::new();
@@ -748,6 +1233,7 @@ impl SeedBiome {
                     transmission: (1.0 - aperture).clamp(0.0, 1.0),
                     weight: region.weight.min(other.weight),
                     provenance: Origin::Observed,
+                    detail: None,
                 });
             }
         }
@@ -772,6 +1258,8 @@ impl SeedBiome {
             regions,
             contacts,
             motors,
+            objects: Vec::new(),
+            world_merge: None,
         };
         biome.validate(seed.materials.len(), seed.levels)?;
         Ok(biome)

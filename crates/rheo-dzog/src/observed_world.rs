@@ -1,9 +1,16 @@
-//! One versioned observed-world contract (`rheo-observed-world/1`).
+//! One versioned observed-world contract (`rheo-observed-world/2`).
 //!
 //! The whole-video observer produces this record; the seed builder appends it
 //! to the enfolded `ImplicateSeed`, the biomes fuse it through the wholeness
 //! channels, and `world report`/gates read the same fields. Legacy
 //! `observed/rooms` is only a diagnostic projection of this contract.
+//!
+//! Version 2 promotes the record to the one world contract: regions carry
+//! world-support/portal/level detail, materials carry spatial-form and
+//! appearance ownership, features carry 3D object/attachment/temporal detail,
+//! and contacts carry portal/motor relation detail. Legacy v1 JSON decodes
+//! with these fields absent; default-valued legacy fields are omitted on
+//! re-encode so old section digests stay byte-identical.
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -13,16 +20,392 @@ use crate::implicate::{
     SeedMaterial, SeedRoom,
 };
 use crate::observed_level::ObservedRoomSet;
-use crate::provenance::Origin;
+use crate::provenance::{Origin, ProducerRelation, ProvenanceRecord};
 
-/// Schema string carried by every `ObservedWorld` and its JSON section.
-pub const OBSERVED_WORLD_SCHEMA: &str = "rheo-observed-world/1";
+/// Schema string carried by every current `ObservedWorld` and its JSON section.
+pub const OBSERVED_WORLD_SCHEMA: &str = "rheo-observed-world/2";
+/// Legacy v1 schema accepted on decode for pre-v2 bundles and diagnostics.
+pub const OBSERVED_WORLD_LEGACY_SCHEMA: &str = "rheo-observed-world/1";
 /// Bundle section name for the production observed-world contract.
 pub const OBSERVED_WORLD_SECTION: &str = "observed/world";
 /// Maximum observed regions bound (matches the legacy room-set bound).
 pub const MAX_OBSERVED_WORLD_REGIONS: usize = 64;
 /// Maximum observed features bound.
 pub const MAX_OBSERVED_WORLD_FEATURES: usize = 1024;
+
+/// Whether an appearance record holds radiative observations or de-lit
+/// reflectance. Light is applied once to reflectance pages only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AppearanceFace {
+    #[default]
+    Reflectance,
+    Radiance,
+}
+
+/// Explicit face/coverage/UV/atlas/mip contract for every material page.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AppearanceRecord {
+    pub face: AppearanceFace,
+    pub coverage: f32,
+    pub uv_u: [f32; 3],
+    pub uv_v: [f32; 3],
+    pub atlas_owner: u16,
+    pub atlas_slot: u16,
+    pub mip_owner: u16,
+    pub sample_before_form: bool,
+}
+
+impl AppearanceRecord {
+    pub fn observed_reflectance(coverage: f32, atlas_slot: u16) -> Self {
+        Self {
+            face: AppearanceFace::Reflectance,
+            coverage: coverage.clamp(0.0, 1.0),
+            uv_u: [1.0, 0.0, 0.0],
+            uv_v: [0.0, 1.0, 0.0],
+            atlas_owner: 0,
+            atlas_slot,
+            mip_owner: 0,
+            sample_before_form: false,
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if !self.coverage.is_finite() || !(0.0..=1.0).contains(&self.coverage) {
+            return Err("appearance coverage is invalid".into());
+        }
+        if self
+            .uv_u
+            .iter()
+            .chain(self.uv_v.iter())
+            .any(|v| !v.is_finite())
+        {
+            return Err("appearance uv basis is invalid".into());
+        }
+        Ok(())
+    }
+}
+
+/// Measured spatial form of a material p-set (structure, not tint). The
+/// frequencies/orientations are normalized stats; later slices fill them from
+/// observed patches and drive the band-limited surface-form compiler.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SpatialFormStats {
+    /// Normalized energy per spatial-frequency band (coarse -> fine).
+    pub band_energy: [f32; 4],
+    /// Horizontal/vertical gradient anisotropy ratio (log scale, 0 = iso).
+    pub orientation_anisotropy: f32,
+    /// Mean gradient/edge energy normalized by luma.
+    pub edge_density: f32,
+    /// Relative structure contrast.
+    pub contrast: f32,
+    /// Characteristic seam/brick/grille period in normalized units (0 unknown).
+    pub periodicity_scale: f32,
+    /// Mean connected-component size in normalized patch units.
+    pub component_size_mean: f32,
+    /// Estimated relief depth cue in [0, 1].
+    pub relief: f32,
+    /// Estimated roughness cue in [0, 1].
+    pub roughness: f32,
+}
+
+impl SpatialFormStats {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.band_energy.iter().any(|v| !v.is_finite() || *v < 0.0)
+            || self.orientation_anisotropy.is_finite() == false
+            || !self.edge_density.is_finite()
+            || self.edge_density < 0.0
+            || !self.contrast.is_finite()
+            || self.contrast < 0.0
+            || !self.periodicity_scale.is_finite()
+            || self.periodicity_scale < 0.0
+            || !self.component_size_mean.is_finite()
+            || self.component_size_mean < 0.0
+            || !self.relief.is_finite()
+            || !(0.0..=1.0).contains(&self.relief)
+            || !self.roughness.is_finite()
+            || !(0.0..=1.0).contains(&self.roughness)
+        {
+            return Err("spatial form stats are invalid".into());
+        }
+        Ok(())
+    }
+}
+
+/// Material p-set detail: optics, measured form statistics, coverage,
+/// provenance and the appearance face/ownership contract.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MaterialAppearance {
+    pub metallic: f32,
+    pub emission: f32,
+    pub spatial_form: SpatialFormStats,
+    pub coverage: f32,
+    pub confidence: f32,
+    pub provenance: ProvenanceRecord,
+    pub appearance: AppearanceRecord,
+}
+
+impl MaterialAppearance {
+    pub fn validate(&self) -> Result<(), String> {
+        if !self.metallic.is_finite()
+            || !(0.0..=1.0).contains(&self.metallic)
+            || !self.emission.is_finite()
+            || self.emission < 0.0
+            || !self.coverage.is_finite()
+            || !(0.0..=1.0).contains(&self.coverage)
+            || !self.confidence.is_finite()
+            || !(0.0..=1.0).contains(&self.confidence)
+        {
+            return Err("material appearance is invalid".into());
+        }
+        self.spatial_form.validate()?;
+        self.provenance.validate()?;
+        self.appearance.validate()?;
+        Ok(())
+    }
+}
+
+/// One measured support-surface patch of a region.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SurfacePatch {
+    /// 0 floor, 1 wall, 2 ceiling, 3 other.
+    pub support: u16,
+    pub normal: [f32; 3],
+    pub center: Option<[f32; 3]>,
+    pub extent: [f32; 2],
+    pub material: u16,
+    pub coverage: f32,
+    pub confidence: f32,
+}
+
+impl SurfacePatch {
+    pub fn validate(&self, materials: usize) -> Result<(), String> {
+        if self.support > 3 {
+            return Err("surface patch support is invalid".into());
+        }
+        if self.material as usize >= materials {
+            return Err("surface patch material is outside materials".into());
+        }
+        let normal_len = (self.normal[0] * self.normal[0]
+            + self.normal[1] * self.normal[1]
+            + self.normal[2] * self.normal[2])
+            .sqrt();
+        if self.normal.iter().any(|v| !v.is_finite())
+            || (normal_len - 1.0).abs() > 1.0e-2
+            || self.extent.iter().any(|v| !v.is_finite() || *v < 0.0)
+            || self.center.is_some_and(|c| c.iter().any(|v| !v.is_finite()))
+            || !self.coverage.is_finite()
+            || !(0.0..=1.0).contains(&self.coverage)
+            || !self.confidence.is_finite()
+            || !(0.0..=1.0).contains(&self.confidence)
+        {
+            return Err("surface patch is invalid".into());
+        }
+        Ok(())
+    }
+}
+
+/// Regional portal/aperture evidence. Shares are normalized observer-band
+/// measurements in v2; later contact-graph extraction adds world-space
+/// geometry while keeping the same fields.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PortalGeometry {
+    pub width_share: f32,
+    pub height_share: f32,
+    pub offset_share: f32,
+    pub open_sky_share: f32,
+}
+
+impl PortalGeometry {
+    pub fn validate(&self) -> Result<(), String> {
+        if [self.width_share, self.height_share, self.offset_share, self.open_sky_share]
+            .iter()
+            .any(|v| !v.is_finite())
+            || self.width_share < 0.0
+            || self.height_share < 0.0
+            || !(0.0..=1.0).contains(&self.open_sky_share)
+        {
+            return Err("portal geometry is invalid".into());
+        }
+        Ok(())
+    }
+}
+
+/// Region support/level detail: surface patches, floor/ceiling levels, sky
+/// openness, portal evidence and provenance.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RegionSupport {
+    pub surface_patches: Vec<SurfacePatch>,
+    /// Floor, wall, ceiling material p-set references.
+    pub support_materials: [u16; 3],
+    /// Indices into `ObservedWorld.features`/objects owned by this region.
+    pub feature_refs: Vec<u16>,
+    pub floor_level: Option<f32>,
+    pub ceiling_level: Option<f32>,
+    pub sky_openness: f32,
+    pub portal: Option<PortalGeometry>,
+    pub plane_family: [f32; 3],
+    pub provenance: ProvenanceRecord,
+}
+
+impl RegionSupport {
+    pub fn validate(&self, materials: usize) -> Result<(), String> {
+        for patch in &self.surface_patches {
+            patch.validate(materials)?;
+        }
+        if self.support_materials.iter().any(|m| *m as usize >= materials) {
+            return Err("region support material is outside materials".into());
+        }
+        if self.floor_level.is_some_and(|v| !v.is_finite())
+            || self.ceiling_level.is_some_and(|v| !v.is_finite())
+            || !self.sky_openness.is_finite()
+            || !(0.0..=1.0).contains(&self.sky_openness)
+            || self.portal.is_some_and(|p| p.validate().is_err())
+        {
+            return Err("region support is invalid".into());
+        }
+        let len = (self.plane_family[0] * self.plane_family[0]
+            + self.plane_family[1] * self.plane_family[1]
+            + self.plane_family[2] * self.plane_family[2])
+            .sqrt();
+        if self.plane_family.iter().any(|v| !v.is_finite()) || (len - 1.0).abs() > 1.0e-2 {
+            return Err("region support plane family is not a unit normal".into());
+        }
+        self.provenance.validate()?;
+        Ok(())
+    }
+}
+
+/// Support/attachment relation of an object or feature p-set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ObjectAttachment {
+    #[default]
+    Surface,
+    Free,
+    CameraViewport,
+    CameraHeld,
+    Observer,
+}
+
+/// Temporal mode of an object or feature p-set. All modes run on one clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TemporalMode {
+    #[default]
+    Static,
+    Animated,
+    Moving,
+    Transient,
+    ObserverAttached,
+}
+
+/// Object/feature p-set detail on its owning region/support.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ObjectDetail {
+    pub anchor_world: Option<[f32; 3]>,
+    pub orientation: Option<[f32; 3]>,
+    pub extent_world: Option<[f32; 3]>,
+    pub depth: Option<f32>,
+    pub relief: Option<f32>,
+    pub attachment: ObjectAttachment,
+    pub temporal: TemporalMode,
+    pub lifetime_s: Option<[f32; 2]>,
+    pub cadence_hz: Option<f32>,
+    pub observer_attached: bool,
+}
+
+impl ObjectDetail {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.anchor_world.is_some_and(|a| a.iter().any(|v| !v.is_finite()))
+            || self
+                .orientation
+                .is_some_and(|o| o.iter().any(|v| !v.is_finite()))
+            || self
+                .extent_world
+                .is_some_and(|e| e.iter().any(|v| !v.is_finite() || *v < 0.0))
+            || self.depth.is_some_and(|v| !v.is_finite() || v < 0.0)
+            || self.relief.is_some_and(|v| !v.is_finite() || v < 0.0)
+            || self
+                .lifetime_s
+                .is_some_and(|l| l.iter().any(|v| !v.is_finite()) || l[1] < l[0])
+            || self.cadence_hz.is_some_and(|v| !v.is_finite() || v < 0.0)
+        {
+            return Err("object detail is invalid".into());
+        }
+        Ok(())
+    }
+}
+
+/// Recurrent projective motor relation between two contacted regions.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TransitionMotor {
+    pub rotor: [f32; 4],
+    pub translation: [f32; 3],
+    pub scale: f32,
+}
+
+impl TransitionMotor {
+    pub fn validate(&self) -> Result<(), String> {
+        let len = (self.rotor[0] * self.rotor[0]
+            + self.rotor[1] * self.rotor[1]
+            + self.rotor[2] * self.rotor[2]
+            + self.rotor[3] * self.rotor[3])
+            .sqrt();
+        if self
+            .rotor
+            .iter()
+            .chain(self.translation.iter())
+            .chain(std::iter::once(&self.scale))
+            .any(|v| !v.is_finite())
+            || (len - 1.0).abs() > 1.0e-3
+            || self.scale <= 0.0
+        {
+            return Err("transition motor is invalid".into());
+        }
+        Ok(())
+    }
+}
+
+/// Contact-graph relation detail: portal, dihedral/level relation, motor,
+/// confidence and provenance.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ContactRelation {
+    pub portal: Option<PortalGeometry>,
+    pub dihedral: Option<f32>,
+    pub level_delta: Option<f32>,
+    pub motor: Option<TransitionMotor>,
+    pub confidence: f32,
+    pub provenance: ProvenanceRecord,
+}
+
+impl ContactRelation {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.portal.is_some_and(|p| p.validate().is_err())
+            || self.dihedral.is_some_and(|v| !v.is_finite())
+            || self.level_delta.is_some_and(|v| !v.is_finite())
+            || self.motor.is_some_and(|m| m.validate().is_err())
+            || !self.confidence.is_finite()
+            || !(0.0..=1.0).contains(&self.confidence)
+        {
+            return Err("contact relation is invalid".into());
+        }
+        self.provenance.validate()?;
+        Ok(())
+    }
+}
+
+/// Conceptual aliases for the one world-record schema. The types keep their
+/// historical Rust names; reports use the same fields.
+pub type WorldRegion = ObservedRegion;
+pub type MaterialPset = ObservedMaterial;
+pub type ObjectPset = ObservedFeature;
+pub type RegionContact = ObservedContact;
+
+/// Observed provenance helper for producers inside the world record.
+pub const fn observed_evidence_provenance() -> ProvenanceRecord {
+    ProvenanceRecord::new(Origin::Observed, ProducerRelation::ObservedEvidence, 0)
+}
 
 /// One observed material p-set with explicit support and merge evidence.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -35,6 +418,9 @@ pub struct ObservedMaterial {
     pub support_count: u32,
     /// Number of lower-support p-sets deterministically merged into this one.
     pub merged_from: u32,
+    /// v2 material detail (optics, spatial form, appearance ownership).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub appearance: Option<MaterialAppearance>,
 }
 
 impl ObservedMaterial {
@@ -46,7 +432,13 @@ impl ObservedMaterial {
             weight: material.weight,
             support_count,
             merged_from: 0,
+            appearance: None,
         }
+    }
+
+    pub fn with_appearance(mut self, appearance: MaterialAppearance) -> Self {
+        self.appearance = Some(appearance);
+        self
     }
 
     pub fn to_seed(&self) -> SeedMaterial {
@@ -62,6 +454,9 @@ impl ObservedMaterial {
         self.to_seed().validate()?;
         if self.merged_from > 0 && self.support_count == 0 {
             return Err("observed material merged without support".into());
+        }
+        if let Some(appearance) = &self.appearance {
+            appearance.validate()?;
         }
         Ok(())
     }
@@ -116,6 +511,9 @@ pub struct ObservedRegion {
     pub contact: [u16; 4],
     /// Temporal transition share for each contact slot.
     pub contact_weights: [f32; 4],
+    /// v2 world-support/portal/level detail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub support: Option<RegionSupport>,
 }
 
 impl ObservedRegion {
@@ -163,6 +561,9 @@ impl ObservedRegion {
                 return Err("observed region contact weight is invalid".into());
             }
         }
+        if let Some(support) = &self.support {
+            support.validate(materials)?;
+        }
         Ok(())
     }
 }
@@ -183,6 +584,9 @@ pub struct ObservedFeature {
     /// Pixel-share confidence in `[0, 1]`.
     pub confidence: f32,
     pub provenance: crate::provenance::ProvenanceRecord,
+    /// v2 object/feature attachment, geometry and temporal detail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub object: Option<ObjectDetail>,
 }
 
 impl ObservedFeature {
@@ -204,6 +608,9 @@ impl ObservedFeature {
         if !self.confidence.is_finite() || !(0.0..=1.0).contains(&self.confidence) {
             return Err("observed feature confidence is invalid".into());
         }
+        if let Some(object) = &self.object {
+            object.validate()?;
+        }
         Ok(())
     }
 }
@@ -215,6 +622,9 @@ pub struct ObservedContact {
     pub b: u16,
     pub transitions: u32,
     pub weight: f32,
+    /// v2 contact-graph relation detail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relation: Option<ContactRelation>,
 }
 
 impl ObservedContact {
@@ -224,6 +634,9 @@ impl ObservedContact {
         }
         if !self.weight.is_finite() || !(0.0..=1.0).contains(&self.weight) {
             return Err("observed contact weight is invalid".into());
+        }
+        if let Some(relation) = &self.relation {
+            relation.validate()?;
         }
         Ok(())
     }
@@ -254,10 +667,15 @@ pub struct ObservedWorld {
 }
 
 impl ObservedWorld {
+    pub fn is_legacy_schema(&self) -> bool {
+        self.schema == OBSERVED_WORLD_LEGACY_SCHEMA
+    }
+
     pub fn validate(&self) -> Result<(), String> {
-        if self.schema != OBSERVED_WORLD_SCHEMA {
+        let current = self.schema == OBSERVED_WORLD_SCHEMA;
+        if !current && self.schema != OBSERVED_WORLD_LEGACY_SCHEMA {
             return Err(format!(
-                "observed world schema {:?} is not {OBSERVED_WORLD_SCHEMA}",
+                "observed world schema {:?} is not {OBSERVED_WORLD_SCHEMA} or legacy {OBSERVED_WORLD_LEGACY_SCHEMA}",
                 self.schema
             ));
         }
@@ -283,15 +701,27 @@ impl ObservedWorld {
         }
         for region in &self.regions {
             region.validate(self.materials.len(), self.regions.len())?;
+            if current && region.support.is_none() {
+                return Err("observed-world/2 region is missing support detail".into());
+            }
         }
         for material in &self.materials {
             material.validate()?;
+            if current && material.appearance.is_none() {
+                return Err("observed-world/2 material is missing appearance detail".into());
+            }
         }
         for feature in &self.features {
             feature.validate(self.regions.len(), self.materials.len())?;
+            if current && feature.object.is_none() {
+                return Err("observed-world/2 feature is missing object detail".into());
+            }
         }
         for contact in &self.contacts {
             contact.validate(self.regions.len())?;
+            if current && contact.relation.is_none() {
+                return Err("observed-world/2 contact is missing relation detail".into());
+            }
         }
         for (index, region) in self.regions.iter().enumerate() {
             if region.id as usize != index {
@@ -305,6 +735,9 @@ impl ObservedWorld {
         }
         if self.merge_policy.budget != MAX_SEED_MATERIALS
             || self.merge_policy.retained > self.merge_policy.requested
+            || self.merge_policy.retained + self.merge_policy.merged as usize
+                != self.merge_policy.requested
+            || self.merge_policy.strategy.trim().is_empty()
         {
             return Err("observed world material merge policy is invalid".into());
         }
@@ -384,6 +817,8 @@ pub struct ObservedWorldBinding {
     pub world_digest: [u8; 32],
     pub material_base: u16,
     pub material_count: usize,
+    /// Exact world material index -> seed material index map (including merges).
+    pub material_map: Vec<u16>,
     pub room_base: u16,
     pub feature_base: u16,
     pub merge: MaterialMergePolicy,
@@ -483,7 +918,7 @@ pub fn append_observed_world(
         budget: MAX_SEED_MATERIALS,
         requested,
         retained: retained_count,
-        merged: merged + world.merge_policy.merged,
+        merged,
         strategy: "support-ranked retain, nearest-albedo+form merge (deterministic)".into(),
     };
     let room_base = seed.rooms.len() as u16;
@@ -525,10 +960,97 @@ pub fn append_observed_world(
         world_digest: digest,
         material_base: base as u16,
         material_count: retained_count,
+        material_map: map,
         room_base,
         feature_base,
         merge: policy,
     })
+}
+
+/// Recover the deterministic world -> seed material map for a seed that was
+/// already bound to `world`: the appended rooms/features are the tail of the
+/// seed arrays (base rooms/features preserved before them). Remaining world
+/// materials map to the nearest existing seed material by albedo+form.
+pub fn bound_material_map(
+    seed: &ImplicateSeed,
+    world: &ObservedWorld,
+) -> Result<Vec<u16>, String> {
+    if seed.materials.is_empty() || world.materials.is_empty() {
+        return Err("cannot map materials for an empty seed or world".into());
+    }
+    let mut map = vec![u16::MAX; world.materials.len()];
+    let mut assigned = vec![false; world.materials.len()];
+    if seed.rooms.len() >= world.regions.len() {
+        let room_base = seed.rooms.len() - world.regions.len();
+        for (index, region) in world.regions.iter().enumerate() {
+            let room = &seed.rooms[room_base + index];
+            for (world_material, seed_material) in region
+                .materials
+                .iter()
+                .zip([room.wall, room.accent, room.floor, room.ceiling])
+            {
+                let slot = *world_material as usize;
+                if slot < map.len() {
+                    map[slot] = seed_material;
+                    assigned[slot] = true;
+                }
+            }
+            if let Some(support) = &region.support {
+                for (support_index, world_material) in support.support_materials.iter().enumerate() {
+                    let slot = *world_material as usize;
+                    if slot < map.len() && !assigned[slot] {
+                        let role = match support_index {
+                            0 => room.floor,
+                            1 => room.wall,
+                            _ => room.ceiling,
+                        };
+                        map[slot] = role;
+                        assigned[slot] = true;
+                    }
+                }
+            }
+        }
+    }
+    if seed.features.len() >= world.features.len() {
+        let feature_base = seed.features.len() - world.features.len();
+        for (index, feature) in world.features.iter().enumerate() {
+            let slot = feature.material as usize;
+            if slot < map.len() && !assigned[slot] {
+                map[slot] = seed.features[feature_base + index].material;
+                assigned[slot] = true;
+            }
+        }
+    }
+    for (index, material) in world.materials.iter().enumerate() {
+        if assigned[index] {
+            continue;
+        }
+        let mut best: Option<(f32, u16)> = None;
+        for (seed_index, seed_material) in seed.materials.iter().enumerate() {
+            let penalty = if seed_material.form == material.form {
+                0.0
+            } else {
+                0.0025
+            };
+            let score = albedo_distance(material.albedo, seed_material.albedo) + penalty;
+            if best.is_none_or(|(best_score, best_index)| {
+                score < best_score - 1.0e-9
+                    || ((score - best_score).abs() <= 1.0e-9
+                        && (seed_index as u16) < best_index)
+            }) {
+                best = Some((score, seed_index as u16));
+            }
+        }
+        let Some((_, seed_index)) = best else {
+            return Err("bound material map has no target material".into());
+        };
+        map[index] = seed_index;
+        assigned[index] = true;
+    }
+    if map.iter().any(|index| *index == u16::MAX) {
+        return Err("bound material map is incomplete".into());
+    }
+    Ok(map)
 }
 
 #[cfg(test)]
@@ -544,6 +1066,55 @@ mod tests {
             weight: 0.5,
             support_count: support,
             merged_from: 0,
+            appearance: Some(MaterialAppearance {
+                metallic: 0.0,
+                emission: 0.0,
+                spatial_form: SpatialFormStats {
+                    roughness: 0.7,
+                    ..SpatialFormStats::default()
+                },
+                coverage: 1.0,
+                confidence: 0.75,
+                provenance: observed_evidence_provenance(),
+                appearance: AppearanceRecord::observed_reflectance(1.0, 0),
+            }),
+        };
+        let support = || {
+            Some(RegionSupport {
+                surface_patches: Vec::new(),
+                support_materials: [2, 0, 3],
+                feature_refs: Vec::new(),
+                floor_level: None,
+                ceiling_level: None,
+                sky_openness: 0.1,
+                portal: None,
+                plane_family: [0.0, 0.0, 1.0],
+                provenance: observed_evidence_provenance(),
+            })
+        };
+        let object = || {
+            Some(ObjectDetail {
+                anchor_world: None,
+                orientation: None,
+                extent_world: None,
+                depth: None,
+                relief: None,
+                attachment: ObjectAttachment::Surface,
+                temporal: TemporalMode::Static,
+                lifetime_s: None,
+                cadence_hz: None,
+                observer_attached: false,
+            })
+        };
+        let relation = || {
+            Some(ContactRelation {
+                portal: None,
+                dihedral: None,
+                level_delta: None,
+                motor: None,
+                confidence: 0.75,
+                provenance: observed_evidence_provenance(),
+            })
         };
         ObservedWorld {
             schema: OBSERVED_WORLD_SCHEMA.into(),
@@ -573,6 +1144,7 @@ mod tests {
                     max_feature_emission: 0.1,
                     contact: [1, u16::MAX, u16::MAX, u16::MAX],
                     contact_weights: [1.0, 0.0, 0.0, 0.0],
+                    support: support(),
                 },
                 ObservedRegion {
                     id: 1,
@@ -593,6 +1165,7 @@ mod tests {
                     max_feature_emission: 0.0,
                     contact: [0, u16::MAX, u16::MAX, u16::MAX],
                     contact_weights: [1.0, 0.0, 0.0, 0.0],
+                    support: support(),
                 },
             ],
             materials: vec![
@@ -613,13 +1186,15 @@ mod tests {
                 weight: 0.05,
                 support_count: 120,
                 confidence: 0.05,
-                provenance: crate::provenance::ProvenanceRecord::inferred_closure(0),
+                provenance: observed_evidence_provenance(),
+                object: object(),
             }],
             contacts: vec![ObservedContact {
                 a: 0,
                 b: 1,
                 transitions: 3,
                 weight: 0.75,
+                relation: relation(),
             }],
             merge_policy: MaterialMergePolicy {
                 budget: MAX_SEED_MATERIALS,
@@ -631,6 +1206,71 @@ mod tests {
             },
             provenance: Origin::Observed,
         }
+    }
+
+    #[test]
+    fn legacy_v1_record_decodes_with_v2_details_absent_and_roundtrips() {
+        let mut legacy = world();
+        legacy.schema = OBSERVED_WORLD_LEGACY_SCHEMA.into();
+        for material in &mut legacy.materials {
+            material.appearance = None;
+        }
+        for region in &mut legacy.regions {
+            region.support = None;
+        }
+        for feature in &mut legacy.features {
+            feature.object = None;
+        }
+        for contact in &mut legacy.contacts {
+            contact.relation = None;
+        }
+        legacy.validate().unwrap();
+        let bytes = legacy.encode().unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        for key in [
+            "\"appearance\":",
+            "\"surface_patches\":",
+            "\"object\":",
+            "\"relation\":",
+        ] {
+            if let Some(pos) = text.find(key) {
+                panic!(
+                    "legacy encode contains {key}: {}",
+                    &text[pos.saturating_sub(80)..(pos + 80).min(text.len())]
+                );
+            }
+        }
+        let decoded = ObservedWorld::decode(&bytes).unwrap();
+        assert_eq!(decoded, legacy);
+        assert_eq!(decoded.encode().unwrap(), bytes);
+    }
+
+    #[test]
+    fn v2_requires_region_material_object_and_contact_detail() {
+        let mut without_support = world();
+        without_support.regions[0].support = None;
+        assert!(without_support
+            .validate()
+            .unwrap_err()
+            .contains("region is missing support"));
+        let mut without_appearance = world();
+        without_appearance.materials[0].appearance = None;
+        assert!(without_appearance
+            .validate()
+            .unwrap_err()
+            .contains("material is missing appearance"));
+        let mut without_object = world();
+        without_object.features[0].object = None;
+        assert!(without_object
+            .validate()
+            .unwrap_err()
+            .contains("feature is missing object"));
+        let mut without_relation = world();
+        without_relation.contacts[0].relation = None;
+        assert!(without_relation
+            .validate()
+            .unwrap_err()
+            .contains("contact is missing relation"));
     }
 
     #[test]
@@ -694,5 +1334,28 @@ mod tests {
         // material with the same form.
         let wall_form = seed.materials[seed.rooms[0].wall as usize].form;
         assert_eq!(wall_form, 9);
+        assert_eq!(binding.material_map.len(), world.materials.len());
+        let recovered = bound_material_map(&seed, &world).unwrap();
+        assert_eq!(recovered, binding.material_map);
+        let biome = crate::implicate::SeedBiome::from_observed_world(
+            &seed,
+            &world,
+            &binding.material_map,
+            [9u8; 32],
+        )
+        .unwrap();
+        assert_eq!(biome.regions.len(), world.regions.len());
+        assert_eq!(biome.objects.len(), world.features.len());
+        let detail = biome.regions[0].detail.unwrap();
+        assert_eq!(detail.forms[0], 9);
+        assert!((detail.openness - world.regions[0].openness).abs() < 1e-6);
+        assert!((detail.measured_light[0] - world.regions[0].light[0]).abs() < 1e-6);
+        assert_eq!(detail.support_materials.len(), 3);
+        assert!(biome.contacts[0].detail.is_some());
+        assert_eq!(biome.world_merge.is_some(), true);
+        seed.biome = Some(biome.clone());
+        let encoded = seed.encode().unwrap();
+        let decoded = ImplicateSeed::decode(&encoded).unwrap();
+        assert_eq!(decoded.biome, Some(biome));
     }
 }
