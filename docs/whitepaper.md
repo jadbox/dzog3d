@@ -1160,6 +1160,23 @@ feature provenance is `ObservedEvidence`, not `inferred_closure`. Synthetic
 tests cover v2 detail validation, legacy byte-stable round-trip, merge map
 accounting/recovery and lossless biome mapping. Legacy `observed/rooms`
 remains a labelled diagnostic projection until F1.4 migration.
+**Production consumer migration and v2 canonical rebuild (2026-12-17,
+F1.4).** Production `dzog-gen observe` no longer packs `observed/rooms`;
+`--unfold-scene` and `dzog-seed wholeness` read only `observed/world` (raw
+observer p-set extraction remains the labelled fallback when no world is
+present); `world report` derives the legacy `observed_rooms` report as the
+diagnostic `project_room_set()` projection of the world, and `lawful_projection_gate.py`
+asserts absence of legacy packing/reads (34/34). Clean v2 canonical bundles
+were rebuilt from v2 observed-world JSON with the legacy section dropped and
+the full unfold/seed/report/contact-sheet chain (`world_build/q2_v2`,
+`world_build/wolf3d_v2`; old canonical bundles preserved as
+`*_pre_v2.lvl`). Q2 canonical SHA `5cd7d7901791...`, world/observer digest
+`48cc32feb730...`, seed `15c3f8747ab6...`, closure `6dae09bac3eb...`, route
+`db7ed4954485...`; Wolf canonical SHA `79b7befce555...`, world/observer
+`c0986fe940ab...`, seed `8f418df576e2...`, closure `ddb221db61b1...`, route
+`197eed202b0e...`. Source-fidelity gate refreshed on v2 (provenance honesty
+1.0): Q2 overall `0.5376` / gap `0.4624`, Wolf `0.4917` / `0.5083`; frozen
+F0.2 baseline copy remains `0.4926` / `0.4467` gap `0.5074` / `0.5533`.
 **Carried closure + final showcase (2026-12-17).** All carried items closed:
 the coarse-to-fine subdivision operator `holon::subdivide_region` is
 conditioned on heat `h_i` and contact wedge `|P_i ∧ P_j|` (geometry/scale

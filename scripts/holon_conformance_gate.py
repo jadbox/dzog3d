@@ -203,10 +203,11 @@ check(
     and "Origin::Observed" in UNFOLD,
 )
 check(
-    "production unfold does not call legacy observed_level::extract_seed_biome",
+    "production unfold uses the one observed-world builder and raw observer fallback",
     "extract_seed_biome" not in GEN
     and "extract_biome_from_observer" in GEN
-    and "fuse_wholeness_biome" in GEN,
+    and "bind_observed_world_seed" in GEN
+    and "fuse_wholeness_biome" not in GEN,
 )
 
 # --- 0.3: inference closure only where underdetermined ----------------------

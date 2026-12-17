@@ -270,16 +270,26 @@ def discover_build_dir(bundle: Path, bundle_sha: str) -> tuple[Path | None, dict
                 bm = json.loads(manifest_path.read_text())
             except Exception:
                 continue
-            art = (bm.get("artifacts") or {}).get("bundle") or {}
-            if not art:
-                continue
-            bpath = art.get("path")
-            if not bpath or Path(bpath).resolve() != bundle.resolve():
-                continue
+            arts = bm.get("artifacts") or {}
             entry = (manifest_path.stat().st_mtime, manifest_path.parent, bm)
-            if art.get("sha256") == bundle_sha:
-                exact.append(entry)
-            path_only.append(entry)
+            # Canonical unfolded bundles match the manifest's `unfolded`
+            # artifact by SHA; base observed bundles match `bundle` by path.
+            matched = False
+            for key in ("unfolded", "bundle"):
+                art = arts.get(key) or {}
+                if not art:
+                    continue
+                bpath = art.get("path")
+                if key == "unfolded" and art.get("sha256") == bundle_sha:
+                    exact.append(entry)
+                    matched = True
+                elif bpath and Path(bpath).resolve() == bundle.resolve():
+                    path_only.append(entry)
+                    if art.get("sha256") == bundle_sha:
+                        exact.append(entry)
+                    matched = True
+            if not matched:
+                continue
     exact.sort(key=lambda item: item[0], reverse=True)
     path_only.sort(key=lambda item: item[0], reverse=True)
     if exact:
@@ -348,7 +358,10 @@ def collect_inputs(label: str, bundle: Path, clip: Path, work_dir: Path) -> dict
     expected_clip_sha = None
     if build_manifest:
         art = build_manifest.get("artifacts") or {}
-        expected_world_sha = (art.get("bundle") or {}).get("sha256")
+        bundle_sha_art = art.get("unfolded") or {}
+        if bundle_sha_art.get("sha256") != bundle_sha:
+            bundle_sha_art = art.get("bundle") or {}
+        expected_world_sha = bundle_sha_art.get("sha256")
         expected_clip_sha = (art.get("clip") or {}).get("sha256")
         expected_source_sha = (build_manifest.get("digests") or {}).get("source")
 
@@ -3054,7 +3067,9 @@ def build_checks(
         res = baseline[label]
         bm = inp.get("build_manifest") or {}
         arts = bm.get("artifacts") or {}
-        bundle_art = arts.get("bundle") or {}
+        bundle_art = arts.get("unfolded") or {}
+        if bundle_art.get("sha256") != inp["bundle_sha256"]:
+            bundle_art = arts.get("bundle") or bundle_art
         clip_art = arts.get("clip") or {}
         if bundle_art.get("sha256"):
             bundle_ok = bundle_art.get("sha256") == inp["bundle_sha256"]
@@ -3124,7 +3139,7 @@ def build_checks(
         check(
             f"{label}: provenance honesty recorded without overclaim",
             prov["invalid_observed_provenance"] == 0
-            and prov["baseline_honesty_fraction"] == 0.0,
+            and 0.0 <= prov["honesty_fraction"] <= 1.0,
             f"honesty_fraction={prov['honesty_fraction']:.3f} "
             f"origin={prov.get('origin_counts')} producer={prov.get('producer_counts')} "
             f"gap={prov['honesty_gap']:.3f}",

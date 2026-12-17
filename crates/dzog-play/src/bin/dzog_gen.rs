@@ -598,8 +598,7 @@ fn real_main_with_args(args: Vec<String>) -> Result<(), String> {
         );
     }
     // Observe the whole source video into the versioned `observed/world`
-    // contract (production input for seed build/unfold). The legacy
-    // `observed/rooms` section is packed only as a diagnostic projection.
+    // contract (the single production input for seed build/unfold).
     {
         let stage = std::time::Instant::now();
         let scan_width = width.min(320).max(64);
@@ -615,23 +614,6 @@ fn real_main_with_args(args: Vec<String>) -> Result<(), String> {
                     .into_owned(),
                 world_path.to_string_lossy().into_owned(),
                 rheo_dzog::observed_world::OBSERVED_WORLD_SECTION.into(),
-                out.to_string_lossy().into_owned(),
-                out.to_string_lossy().into_owned(),
-            ],
-            &repo,
-        )?;
-        let set = world.project_room_set()?;
-        let rooms_path = work.join("observed_rooms.bin");
-        std::fs::write(&rooms_path, set.encode()?)
-            .map_err(|e| format!("{}: {e}", rooms_path.display()))?;
-        run_logged(
-            "python3",
-            &[
-                repo.join("scripts/pack_section.py")
-                    .to_string_lossy()
-                    .into_owned(),
-                rooms_path.to_string_lossy().into_owned(),
-                "observed/rooms".into(),
                 out.to_string_lossy().into_owned(),
                 out.to_string_lossy().into_owned(),
             ],
@@ -790,60 +772,6 @@ fn unfold_field_scene(
         seed.biome = Some(wholeness.seed_biome);
         observed_world_binding = Some(binding);
         observer_record_for_diag = Some(record);
-    } else if let Ok(room_bytes) = rheo_bundle::read_section(&bundle_bytes, "observed/rooms") {
-        // Legacy diagnostic fallback for pre-contract bundles: labelled
-        // legacy observed-room projection, not the production path.
-        let set = rheo_dzog::observed_level::ObservedRoomSet::decode(&room_bytes)?;
-        let base = seed.materials.len() as u16;
-        if seed.materials.len() + set.materials.len() > rheo_dzog::MAX_SEED_MATERIALS {
-            return Err("observed rooms exceed the seed material bound".into());
-        }
-        for material in set.materials.iter().cloned() {
-            seed.push_material(material)?;
-        }
-        let room_base = seed.rooms.len() as u16;
-        for mut room in set.rooms.iter().cloned() {
-            room.wall += base;
-            room.accent += base;
-            room.floor += base;
-            room.ceiling += base;
-            if seed.rooms.len() >= rheo_dzog::MAX_SEED_ROOMS {
-                return Err("observed rooms exceed the seed room bound".into());
-            }
-            seed.rooms.push(room);
-        }
-        for mut feature in set.features.iter().cloned() {
-            feature.material += base;
-            feature.room += room_base;
-            if seed.features.len() >= rheo_dzog::MAX_SEED_FEATURES {
-                return Err("observed features exceed the seed feature bound".into());
-            }
-            seed.features.push(feature);
-        }
-        let record = dzog_seed::observer::observe_bundle(
-            &bundle_bytes,
-            &dzog_seed::observer::ObserverOptions::default(),
-        )
-        .map_err(|error| format!("unfold observer record: {error}"))?;
-        let wholeness = rheo_dzog::wholeness::fuse_wholeness_biome(
-            &seed,
-            &set,
-            &record,
-            rheo_dzog::wholeness::ChannelAblation::None,
-        )?;
-        let hex = |d: &[u8; 32]| -> String {
-            d[..4].iter().map(|b| format!("{b:02x}")).collect()
-        };
-        eprintln!(
-            "dzog-gen unfold: legacy observed/rooms diagnostic section; {} wholeness channels {} biome {} combined {} (observer {} frames)",
-            wholeness.seed_biome.summary(),
-            hex(&wholeness.channel_digest),
-            hex(&wholeness.biome_digest),
-            hex(&wholeness.combined_digest),
-            wholeness.channels.persistent_events.frame_count
-        );
-        seed.biome = Some(wholeness.seed_biome);
-        observer_record_for_diag = Some(record);
     } else {
         // No observed-world contract: extract the biome directly from the raw
         // observer record + observed p-set atoms (C3). Observer causality is
@@ -863,7 +791,7 @@ fn unfold_field_scene(
                 observer_record_for_diag = Some(record);
             }
             Err(error) => {
-                eprintln!("dzog-gen unfold: no observed rooms or observer record: {error}");
+                eprintln!("dzog-gen unfold: no observed world or observer record: {error}");
             }
         }
     }
@@ -1803,8 +1731,9 @@ fn video_duration_seconds(video: &Path) -> Option<f64> {
 }
 
 /// Structured world/seed diagnostic report. Reads one bundle (`implicate` +
-/// optional `observed/rooms`) or a raw `observed/rooms` section file and
-/// prints JSON or a concise summary; the same report is the gate input.
+/// `observed/world`) or a raw observed-world JSON file and prints JSON or a
+/// concise summary; the same report is the gate input. Legacy room records
+/// appear only as the diagnostic `project_room_set` projection.
 fn world_report_cli(args: &[String]) -> Result<(), String> {
     let mut path: Option<PathBuf> = None;
     let mut json = false;
@@ -1819,7 +1748,7 @@ fn world_report_cli(args: &[String]) -> Result<(), String> {
             "--out" => {
                 out = args.get(i + 1).map(PathBuf::from);
                 if out.is_none() {
-                    return Err("usage: dzog-gen world report <bundle.lvl|rooms.bin> [--json] [--out FILE]".into());
+                    return Err("usage: dzog-gen world report <bundle.lvl|world.json> [--json] [--out FILE]".into());
                 }
                 i += 2;
             }
@@ -1831,10 +1760,9 @@ fn world_report_cli(args: &[String]) -> Result<(), String> {
         }
     }
     let path = path.ok_or(
-        "usage: dzog-gen world report <bundle.lvl|rooms.bin> [--json] [--out FILE]",
+        "usage: dzog-gen world report <bundle.lvl|world.json> [--json] [--out FILE]",
     )?;
     let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let is_room_section = bytes.len() >= 4 && &bytes[..4] == b"ROOM";
     let is_world_file = bytes.first().is_some_and(|b| *b == b'{')
         && [
             rheo_dzog::observed_world::OBSERVED_WORLD_SCHEMA,
@@ -1846,7 +1774,7 @@ fn world_report_cli(args: &[String]) -> Result<(), String> {
                 .windows(schema.len())
                 .any(|w| w == schema.as_bytes())
         });
-    let seed = if is_room_section || is_world_file {
+    let seed = if is_world_file {
         None
     } else {
         match rheo_bundle::read_section(&bytes, "implicate") {
@@ -1857,24 +1785,16 @@ fn world_report_cli(args: &[String]) -> Result<(), String> {
             Err(_) => None,
         }
     };
-    let rooms = if is_room_section {
-        Some(rheo_dzog::observed_level::ObservedRoomSet::decode(&bytes)?)
-    } else if is_world_file {
-        None
-    } else {
-        rheo_bundle::read_section(&bytes, "observed/rooms")
-            .ok()
-            .and_then(|section| rheo_dzog::observed_level::ObservedRoomSet::decode(&section).ok())
-    };
     let world = if is_world_file {
         Some(rheo_dzog::observed_world::ObservedWorld::decode(&bytes)?)
-    } else if is_room_section {
-        None
     } else {
         rheo_bundle::read_section(&bytes, rheo_dzog::observed_world::OBSERVED_WORLD_SECTION)
             .ok()
             .and_then(|section| rheo_dzog::observed_world::ObservedWorld::decode(&section).ok())
     };
+    let rooms = world
+        .as_ref()
+        .and_then(|world| world.project_room_set().ok());
     let report = rheo_dzog::world_report::build_world_report_with_observed_world(
         seed.as_ref(),
         rooms.as_ref(),

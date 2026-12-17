@@ -1255,11 +1255,9 @@ fn biome_unfold(path: &str, rest: &[String]) -> Result<(), String> {
 }
 
 fn wholeness(bundle: &str, rest: &[String]) -> Result<(), String> {
-    use rheo_dzog::observed_level::ObservedRoomSet;
     use rheo_dzog::observed_world::{OBSERVED_WORLD_SECTION, ObservedWorld};
     use rheo_dzog::wholeness::{
-        ChannelAblation, fuse_wholeness_biome, fuse_wholeness_observed_world,
-        shuffle_observer_frames,
+        ChannelAblation, fuse_wholeness_observed_world, shuffle_observer_frames,
     };
     let mut options = crate::observer::ObserverOptions::default();
     let mut json = false;
@@ -1309,15 +1307,10 @@ fn wholeness(bundle: &str, rest: &[String]) -> Result<(), String> {
     } else {
         record
     };
-    let fused = if let Ok(world_bytes) = rheo_bundle::read_section(&bytes, OBSERVED_WORLD_SECTION) {
-        let world = ObservedWorld::decode(&world_bytes)?;
-        fuse_wholeness_observed_world(&seed, &world, &record, ablation)?
-    } else {
-        let room_bytes = rheo_bundle::read_section(&bytes, "observed/rooms")
-            .map_err(|error| format!("wholeness: no observed/world or observed/rooms section: {error}"))?;
-        let rooms = ObservedRoomSet::decode(&room_bytes)?;
-        fuse_wholeness_biome(&seed, &rooms, &record, ablation)?
-    };
+    let world_bytes = rheo_bundle::read_section(&bytes, OBSERVED_WORLD_SECTION)
+        .map_err(|error| format!("wholeness: no {OBSERVED_WORLD_SECTION} section: {error}"))?;
+    let world = ObservedWorld::decode(&world_bytes)?;
+    let fused = fuse_wholeness_observed_world(&seed, &world, &record, ablation)?;
     if json {
         println!(
             "{}",

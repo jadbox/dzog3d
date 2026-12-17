@@ -72,10 +72,16 @@ check(
         for t in ("observe_room_set", "SeedRoom", "ROOM_SECTION_MAGIC", "WALL_PLANK_ANISOTROPY")
     )
     and "room_theme_index" in UNFOLD
-    and "observed/rooms" in GEN
-    and '"observed/rooms"' in BUNDLE
     and "observed/world" in GEN
-    and '"observed/world"' in BUNDLE,
+    and '"observed/world"' in BUNDLE
+    and "rheo-observed-world/2" in (ROOT / "crates/rheo-dzog/src/observed_world.rs").read_text(),
+)
+check(
+    "production: legacy observed/rooms is not packed or read",
+    "observed/rooms" not in GEN
+    and "observed/rooms" not in (ROOT / "crates/dzog-seed/src/cli.rs").read_text()
+    and "project_room_set" in GEN,
+    "dzog-gen/dzog-seed-cli carry no legacy observed/rooms path; world report projects diagnostics",
 )
 check(
     "observed level: room footprint/portal/feature closure is adaptive",

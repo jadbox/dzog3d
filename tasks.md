@@ -311,7 +311,7 @@ attested measurement.
   and contact weights into the plan instead of dropping them. Synthetic
   multi-room/branch/level/outdoor capture tests; Q2/Wolf measured graph report.
   Contacts are the level seed, not a route list.
-- [ ] **F1.4 — Migrate every consumer to the one record.** `seed build`,
+- [x] **F1.4 — Migrate every consumer to the one record.** `seed build`,
   `wholeness` fusion, `world report`, `--unfold-scene`, closure/route/play
   consume the same record/digest; fix `append_observed_world` atom/material
   remapping, make `SeedBiome` preserve all measured fields and make wholeness
@@ -320,6 +320,30 @@ attested measurement.
   production legacy reads while keeping legacy projections test-only.
   Observation/biome/wholeness/contact gates stay green; canonical bundles
   rebuilt through the one chain.
+  **Evidence (2026-12-17):** `dzog-gen observe` no longer packs
+  `observed/rooms`; `--unfold-scene` and `dzog-seed wholeness` read only
+  `observed/world` (raw observer p-set fallback retained for bundles without a
+  world); `world report` derives the legacy `observed_rooms` section as the
+  diagnostic `project_room_set()` projection; `lawful_projection_gate.py`
+  asserts production carries no legacy `observed/rooms` path (34/34 checks);
+  `holon_conformance_gate.py` updated for the one builder (`bind_observed_world_seed`
+  + raw observer fallback; 25/25). Clean v2 canonical bundles rebuilt from v2
+  observed-world JSON with the legacy section dropped and full
+  report/seed/unfold/contact-sheet chain `world_build/{q2_v2,wolf3d_v2}`; old
+  canonical bundles preserved as `*_pre_v2.lvl` (old hashes
+  `98b98c58…`/`a35d1abf…`). Q2 canonical `5cd7d7901791…`, world/observer
+  `48cc32feb730…`, seed `15c3f8747ab6…`, closure `6dae09bac3eb…`, route
+  `db7ed4954485…`; Wolf canonical `79b7befce555…`, world/observer
+  `c0986fe940ab…`, seed `8f418df576e2…`, closure `ddb221db61b1…`, route
+  `197eed202b0e…`. `source_fidelity_gate.py` updated for unfolded-artifact SHA
+  matching/provenance-honesty check and refreshed on v2: Q2 overall `0.5376`
+  (gap `0.4624`; provenance honesty `1.0`), Wolf `0.4917` (gap `0.5083`);
+  frozen F0.2 baseline copy and scores preserved. All 9 standard gates pass
+  (wholeness 11/11, biome 13/13, observation 17/17, observed-contact 8/8,
+  conformance 25/25, lawful 34/34, single-world 9/9, diversity 35/35,
+  source-fidelity 24/24); evidence
+  `/mnt/storage/opencode/source_fidelity/f1_4_v2_rebuild.json`; whitepaper
+  §3.1.4 + ledger updated.
 
 ### F2 — One material p-set, one surface form
 
