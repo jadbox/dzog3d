@@ -2263,4 +2263,129 @@ mod tests {
             ProvenanceRecord::inferred_closure(0)
         );
     }
+
+    #[test]
+    fn seed_and_biome_record_budgets_reject_overflow() {
+        let seed = sample_seed();
+        let biome = SeedBiome::from_implicate(&seed, [7u8; 32]).unwrap();
+        let materials = seed.materials.len();
+        let levels = seed.levels;
+
+        let mut over_regions = biome.clone();
+        let base_region = biome.regions[0];
+        over_regions.regions = (0..=MAX_BIOME_REGIONS)
+            .map(|index| {
+                let mut region = base_region;
+                region.id = index as u16;
+                region.contact = [u16::MAX; 4];
+                region
+            })
+            .collect();
+        assert!(over_regions.validate(materials, levels).is_err());
+
+        let mut over_contacts = biome.clone();
+        over_contacts.contacts = vec![
+            BiomeContact {
+                a: 0,
+                b: 1,
+                aperture: 0.1,
+                transmission: 0.9,
+                weight: 0.5,
+                provenance: Origin::Observed,
+                detail: None,
+            };
+            MAX_BIOME_CONTACTS + 1
+        ];
+        assert!(over_contacts.validate(materials, levels).is_err());
+
+        let mut over_motors = biome.clone();
+        let motor = biome.motors[0];
+        over_motors.motors = vec![motor; MAX_BIOME_MOTORS + 1];
+        assert!(over_motors.validate(materials, levels).is_err());
+
+        let mut over_objects = biome.clone();
+        over_objects.objects = vec![
+            BiomeObject {
+                region: 0,
+                support: 1,
+                material: 0,
+                anchor: [0.0, 0.5],
+                half_extent: [0.1, 0.1],
+                emission: 0.0,
+                weight: 0.5,
+                support_count: 1,
+                confidence: 0.5,
+                anchor_world: None,
+                orientation: None,
+                extent_world: None,
+                depth: None,
+                relief: None,
+                attachment: ObjectAttachment::Surface,
+                temporal: TemporalMode::Static,
+                lifetime_s: None,
+                cadence_hz: None,
+                observer_attached: false,
+                provenance: ProvenanceRecord::new(
+                    Origin::Observed,
+                    ProducerRelation::ObservedEvidence,
+                    0,
+                ),
+            };
+            MAX_SEED_FEATURES + 1
+        ];
+        assert!(over_objects.validate(materials, levels).is_err());
+
+        let mut over_features = sample_seed();
+        let feature = over_features.features[0];
+        over_features.features = vec![feature; MAX_SEED_FEATURES + 1];
+        assert!(over_features.validate().is_err());
+        assert!(over_features.encode().is_err());
+
+        let mut over_materials = sample_seed();
+        let material = over_materials.materials[0];
+        over_materials.materials = vec![material; MAX_SEED_MATERIALS + 1];
+        assert!(over_materials.validate().is_err());
+        assert!(over_materials.encode().is_err());
+
+        let mut over_rooms = sample_seed();
+        let room = over_rooms.rooms[0];
+        over_rooms.rooms = vec![room; MAX_SEED_ROOMS + 1];
+        assert!(over_rooms.validate().is_err());
+        assert!(over_rooms.encode().is_err());
+    }
+
+    #[test]
+    fn truncated_seed_v3_biome_and_malformed_json_tail_are_rejected() {
+        let mut seed = sample_seed();
+        let biome = SeedBiome::from_implicate(&seed, [7u8; 32]).unwrap();
+        seed.biome = Some(biome);
+        let bytes = seed.encode().unwrap();
+        assert!(bytes.len() > SEED_HEADER_BYTES);
+        for cut in [
+            0,
+            1,
+            SEED_HEADER_BYTES - 1,
+            SEED_HEADER_BYTES,
+            bytes.len() - 1,
+        ] {
+            assert!(ImplicateSeed::decode(&bytes[..cut]).is_err());
+        }
+        let mut corrupt = bytes.clone();
+        let last = corrupt.len() - 1;
+        corrupt[last] ^= 0x7f;
+        assert!(ImplicateSeed::decode(&corrupt).is_err());
+
+        let legacy = sample_seed();
+        let bytes = legacy.encode().unwrap();
+        for cut in [0, SEED_HEADER_BYTES - 1, SEED_HEADER_BYTES, bytes.len() - 1] {
+            assert!(ImplicateSeed::decode(&bytes[..cut]).is_err());
+        }
+
+        // Additive JSON field: a seed without the biome key decodes unchanged.
+        let mut value = serde_json::to_value(&seed).unwrap();
+        value.as_object_mut().unwrap().remove("biome");
+        let decoded: ImplicateSeed = serde_json::from_value(value).unwrap();
+        assert!(decoded.biome.is_none());
+        assert_eq!(decoded.atoms, seed.atoms);
+    }
 }

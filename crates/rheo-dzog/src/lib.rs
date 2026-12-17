@@ -51,6 +51,7 @@ pub mod residual_refine;
 pub mod surface_form;
 pub mod observer;
 pub mod plane_fit;
+pub mod process;
 pub mod wholeness;
 pub mod world_report;
 pub mod optics;
@@ -140,6 +141,10 @@ pub use portal::{
 pub use projectile::{CoherentMode, ContactOutcome, ContactTarget, ProjectileSection};
 pub use projection::{
     FieldProjections, FieldSupport, Projection, ProjectionKind, ProjectionReport, SimClock,
+};
+pub use process::{
+    CompositionRelation, MAX_PROCESSES, PROCESS_SCHEMA, ProcessBranch, ProcessClock, ProcessRecord,
+    ProcessSet, ProcessState, SupportTransform,
 };
 pub use provenance::{Authority, Origin, Role, authority_for};
 pub use residual_refine::{

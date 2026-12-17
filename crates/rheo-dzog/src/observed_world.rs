@@ -335,7 +335,7 @@ pub enum TemporalMode {
 }
 
 /// Object/feature p-set detail on its owning region/support.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct ObjectDetail {
     pub anchor_world: Option<[f32; 3]>,
     pub orientation: Option<[f32; 3]>,
@@ -1673,5 +1673,260 @@ mod tests {
         .unwrap();
         assert_eq!(biome.objects.len(), 2);
         assert!(biome.objects.iter().all(|object| !object.observer_attached));
+
+        let clock = crate::process::ProcessClock::at_zero(30.0).unwrap();
+        let processes = crate::process::ProcessSet::from_observed_world(&world, clock).unwrap();
+        assert_eq!(processes.processes.len(), 3);
+        assert_eq!(processes.world_geometry_count(), 1);
+        assert_eq!(processes.observer_attached_count(), 1);
+        assert!(processes.processes.iter().all(|record| record.validate().is_ok()));
+        assert!(!processes.processes[1].is_world_geometry());
+        assert!(!processes.processes[2].is_world_geometry());
+    }
+
+    #[test]
+    fn record_budgets_refuse_overflow_and_append_is_atomic() {
+        let mut over_regions = world();
+        let base_region = over_regions.regions[0].clone();
+        over_regions.regions = (0..=MAX_OBSERVED_WORLD_REGIONS)
+            .map(|index| {
+                let mut region = base_region.clone();
+                region.id = index as u16;
+                region.contact = [u16::MAX; 4];
+                region.contact_weights = [0.0; 4];
+                region
+            })
+            .collect();
+        over_regions.contacts.clear();
+        over_regions.chronology = vec![0; over_regions.frame_count];
+        over_regions.valid_frames = over_regions.frame_count;
+        over_regions.unknown_frames = 0;
+        over_regions.dropped_frames = [0; 4];
+        over_regions.unknown_fraction = 0.0;
+        let error = over_regions.validate().unwrap_err();
+        assert!(error.contains("bounds"), "{error}");
+
+        let mut over_features = world();
+        let feature = over_features.features[0].clone();
+        over_features.features = vec![feature; MAX_OBSERVED_WORLD_FEATURES + 1];
+        let error = over_features.validate().unwrap_err();
+        assert!(error.contains("bounds"), "{error}");
+
+        let mut over_materials = world();
+        let material = over_materials.materials[0].clone();
+        over_materials.materials = vec![material; MAX_SEED_MATERIALS + 1];
+        let error = over_materials.validate().unwrap_err();
+        assert!(error.contains("bounds"), "{error}");
+
+        let world = world();
+        let base_seed = || {
+            let mut seed = ImplicateSeed::new(
+                0.25,
+                SeedBounds::new([-2.0; 3], [2.0; 3]).unwrap(),
+                1,
+                [3u8; 32],
+            )
+            .unwrap();
+            seed.push_material(SeedMaterial {
+                albedo: [0.5, 0.5, 0.5],
+                roughness: 0.5,
+                form: 0,
+                weight: 1.0,
+            })
+            .unwrap();
+            seed
+        };
+
+        // Room budget overflow refuses before mutating the seed.
+        let mut seed = base_seed();
+        seed.rooms = vec![
+            SeedRoom {
+                wall: 0,
+                accent: 0,
+                floor: 0,
+                ceiling: 0,
+                weight: 1.0,
+                width_scale: 1.0,
+                depth_scale: 1.0,
+                height_scale: 1.0,
+                opening_share: 0.0,
+                neighbors: [u16::MAX; 4],
+            };
+            MAX_SEED_ROOMS
+        ];
+        seed.validate().unwrap();
+        let before = seed.clone();
+        let error = append_observed_world(&mut seed, &world).unwrap_err();
+        assert!(error.contains("rooms"), "{error}");
+        assert_eq!(seed, before);
+
+        // Feature budget overflow refuses before mutating the seed.
+        let mut seed = base_seed();
+        seed.features = vec![
+            SeedFeature {
+                room: 0,
+                support: 1,
+                material: 0,
+                anchor: [0.0, 0.5],
+                half_extent: [0.1, 0.1],
+                emission: 0.0,
+                weight: 0.5,
+                provenance: observed_evidence_provenance(),
+            };
+            MAX_SEED_FEATURES
+        ];
+        let before = seed.clone();
+        let error = append_observed_world(&mut seed, &world).unwrap_err();
+        assert!(error.contains("features"), "{error}");
+        assert_eq!(seed, before);
+    }
+
+    #[test]
+    fn unknown_frames_and_truncated_or_malformed_decode_are_refused() {
+        let mut refused = world();
+        refused.valid_frames = 0;
+        refused.unknown_frames = refused.frame_count;
+        refused.dropped_frames = [1, 1, 1, 1];
+        refused.chronology = vec![u16::MAX; refused.frame_count];
+        refused.unknown_fraction = 1.0;
+        refused.validate().unwrap();
+        let bytes = refused.encode().unwrap();
+        let decoded = ObservedWorld::decode(&bytes).unwrap();
+        assert_eq!(decoded, refused);
+        assert!(decoded.chronology.iter().all(|slot| *slot == u16::MAX));
+        assert_eq!(decoded.project_room_set().unwrap().features.len(), 1);
+
+        let mut bad_sum = world();
+        bad_sum.dropped_frames = [0, 0, 0, 0];
+        assert!(bad_sum.validate().is_err());
+        let mut bad_region = world();
+        bad_region.chronology[0] = 99;
+        assert!(bad_region.validate().is_err());
+        let mut bad_counts = world();
+        bad_counts.unknown_frames += 1;
+        bad_counts.dropped_frames[2] += 1;
+        assert!(bad_counts.validate().is_err());
+        let mut bad_schema = world();
+        bad_schema.schema = "rheo-observed-world/9".into();
+        assert!(bad_schema.validate().is_err());
+        assert!(bad_schema.encode().is_err());
+
+        let bytes = world().encode().unwrap();
+        for cut in [0, 1, bytes.len() / 2, bytes.len() - 1] {
+            assert!(ObservedWorld::decode(&bytes[..cut]).is_err());
+        }
+        assert!(ObservedWorld::decode(b"not json").is_err());
+        assert!(ObservedWorld::decode(b"{}").is_err());
+
+        let mut legacy = world();
+        legacy.schema = OBSERVED_WORLD_LEGACY_SCHEMA.into();
+        for material in &mut legacy.materials {
+            material.appearance = None;
+        }
+        for region in &mut legacy.regions {
+            region.support = None;
+        }
+        for feature in &mut legacy.features {
+            feature.object = None;
+        }
+        for contact in &mut legacy.contacts {
+            contact.relation = None;
+        }
+        let bytes = legacy.encode().unwrap();
+        assert!(ObservedWorld::decode(&bytes[..bytes.len() - 1]).is_err());
+        assert_eq!(ObservedWorld::decode(&bytes).unwrap(), legacy);
+    }
+
+    #[test]
+    fn biome_projection_refuses_mismatched_or_out_of_range_material_maps() {
+        let world = world();
+        let mut seed = ImplicateSeed::new(
+            0.25,
+            SeedBounds::new([-2.0; 3], [2.0; 3]).unwrap(),
+            1,
+            [3u8; 32],
+        )
+        .unwrap();
+        seed.push_material(SeedMaterial {
+            albedo: [0.5, 0.5, 0.5],
+            roughness: 0.5,
+            form: 0,
+            weight: 1.0,
+        })
+        .unwrap();
+        let error = crate::implicate::SeedBiome::from_observed_world(
+            &seed,
+            &world,
+            &[0u16],
+            [9u8; 32],
+        )
+        .unwrap_err();
+        assert!(error.contains("length"), "{error}");
+        let error = crate::implicate::SeedBiome::from_observed_world(
+            &seed,
+            &world,
+            &vec![999u16; world.materials.len()],
+            [9u8; 32],
+        )
+        .unwrap_err();
+        assert!(error.contains("unknown seed material"), "{error}");
+    }
+
+    #[test]
+    fn object_detail_missing_metric_evidence_is_accepted_and_invalid_depth_refused() {
+        let world = world();
+        let mut feature = world.features[0].clone();
+        feature.object = Some(ObjectDetail::default());
+        feature
+            .validate(world.regions.len(), world.materials.len())
+            .unwrap();
+        assert!(feature_is_world_surface(&feature));
+        let zero = ObjectDetail {
+            anchor_world: Some([0.0; 3]),
+            extent_world: Some([0.0; 3]),
+            depth: Some(0.0),
+            ..ObjectDetail::default()
+        };
+        zero.validate().unwrap();
+        for bad in [
+            ObjectDetail {
+                depth: Some(-1.0),
+                ..ObjectDetail::default()
+            },
+            ObjectDetail {
+                depth: Some(f32::NAN),
+                ..ObjectDetail::default()
+            },
+            ObjectDetail {
+                orientation: Some([f32::INFINITY, 0.0, 0.0]),
+                ..ObjectDetail::default()
+            },
+            ObjectDetail {
+                extent_world: Some([0.1, -0.1, 0.1]),
+                ..ObjectDetail::default()
+            },
+            ObjectDetail {
+                lifetime_s: Some([2.0, 1.0]),
+                ..ObjectDetail::default()
+            },
+            ObjectDetail {
+                cadence_hz: Some(-1.0),
+                ..ObjectDetail::default()
+            },
+        ] {
+            assert!(bad.validate().is_err());
+            let mut candidate = world.features[0].clone();
+            candidate.object = Some(bad);
+            assert!(
+                candidate
+                    .validate(world.regions.len(), world.materials.len())
+                    .is_err()
+            );
+        }
+        let mut legacy_feature = world.features[0].clone();
+        legacy_feature.object = None;
+        legacy_feature
+            .validate(world.regions.len(), world.materials.len())
+            .unwrap();
     }
 }

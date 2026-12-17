@@ -7561,4 +7561,146 @@ mod tests {
         let dot = u[0] * view.forward[0] + u[1] * view.forward[1] + u[2] * view.forward[2];
         assert!(dot.abs() > 0.999, "dot={dot}");
     }
+
+    #[test]
+    fn malformed_missing_pose_depth_and_evidence_refuse_without_panic() {
+        let base = box_scene();
+        let model = assess_capture(&base).unwrap();
+        assert!(model.refusal.is_none());
+
+        // Missing view references refuse across every consume path.
+        let mut missing_view = base.clone();
+        missing_view.points[0].observations[0].view = 99;
+        assert!(assess_capture(&missing_view).is_err());
+        assert!(observability_from_reprojection(&missing_view, 1.0).is_err());
+        assert!(
+            associate_capture_landmarks(&missing_view, &LandmarkAssociationOptions::default())
+                .is_err()
+        );
+        assert!(factor_graph_refine(&missing_view, &FactorGraphOptions::default()).is_err());
+
+        // Non-finite or non-unit pose/point/uv/normal evidence refuses.
+        let mut bad = base.clone();
+        bad.points[0].xyz = [f32::NAN, 0.0, 0.0];
+        assert!(assess_capture(&bad).is_err());
+        let mut bad = base.clone();
+        bad.points[0].observations[0].uv[1] = f32::INFINITY;
+        assert!(assess_capture(&bad).is_err());
+        let mut bad = base.clone();
+        bad.points[0].normal = Some([2.0, 0.0, 0.0]);
+        assert!(assess_capture(&bad).is_err());
+        assert!(observability_from_reprojection(&base, 0.0).is_err());
+        assert!(
+            associate_capture_landmarks(
+                &base,
+                &LandmarkAssociationOptions {
+                    max_members: 0,
+                    ..LandmarkAssociationOptions::default()
+                }
+            )
+            .is_err()
+        );
+        assert!(
+            factor_graph_refine(&CaptureEvidence::default(), &FactorGraphOptions::default())
+                .is_err()
+        );
+
+        // Zero/constant view pose/extent/fov refuses without panic.
+        for mutate in [
+            (|view: &mut CaptureView| view.center[0] = f32::NAN) as fn(&mut CaptureView),
+            |view: &mut CaptureView| view.right = [2.0, 0.0, 0.0],
+            |view: &mut CaptureView| view.fov_y = 0.0,
+            |view: &mut CaptureView| view.width = 0,
+            |view: &mut CaptureView| view.height = 0,
+        ] {
+            let mut bad = base.clone();
+            mutate(&mut bad.views[0]);
+            assert!(bad.views[0].validate().is_err());
+            assert!(assess_capture(&bad).is_err());
+            assert!(view_motor(&bad.views[0]).is_none());
+        }
+
+        // Missing normals are lawful (no plane evidence, no panic).
+        let mut no_normals = base.clone();
+        for point in &mut no_normals.points {
+            point.normal = None;
+        }
+        let model = assess_capture(&no_normals).unwrap();
+        assert_eq!(model.plane_rank, 0);
+        assert!(model.refusal.is_none());
+
+        // Missing/empty point evidence is an explicit refusal, not a panic.
+        let empty_points = CaptureEvidence {
+            views: base.views.clone(),
+            points: Vec::new(),
+        };
+        let refused = assess_capture(&empty_points).unwrap();
+        assert!(refused.refusal.is_some());
+        assert_eq!(refused.confidence, 0.0);
+
+        // Constant-depth monocular field: zero depth spread, never Full3D.
+        let view = look_at([0.0, 1.5, 0.0], [0.0, 1.5, 4.0]);
+        let mut flat_points = Vec::new();
+        for ix in 0..3 {
+            for iy in 0..2 {
+                let xyz = [ix as f32 - 1.0, iy as f32 * 0.5, 4.5];
+                let uv = view.project_perspective(xyz).unwrap();
+                flat_points.push(CapturePoint {
+                    xyz,
+                    normal: Some([0.0, 0.0, 1.0]),
+                    observations: vec![CaptureObservation { view: 0, uv }],
+                });
+            }
+        }
+        let flat = CaptureEvidence {
+            views: vec![view],
+            points: flat_points,
+        };
+        let flat_model = assess_capture(&flat).unwrap();
+        assert_eq!(flat_model.depth_spread_ratio, 0.0);
+        assert!(!flat_model.full3d_observable);
+        assert_ne!(
+            ProjectionSubspace::from_model(&flat_model).kind,
+            ProjectionSubspaceKind::Full3D
+        );
+    }
+
+    #[test]
+    fn legacy_capture_assessment_decodes_with_additive_defaults_and_truncation_refuses() {
+        let model = assess_capture(&box_scene()).unwrap();
+        let encoded = encode_assessment(&model).unwrap();
+        let mut value: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
+        let object = value.as_object_mut().unwrap();
+        for key in [
+            "plane_normal",
+            "motion_axis",
+            "depth_spread_ratio",
+            "baseline_ratio",
+            "multi_view_tracks",
+            "full3d_observable",
+            "whitened_observability",
+            "projection_hypotheses",
+            "projection_hypothesis_bootstrap",
+            "estimated_focal_px",
+        ] {
+            assert!(object.remove(key).is_some(), "missing additive key {key}");
+        }
+        let legacy_bytes = serde_json::to_vec(&value).unwrap();
+        let decoded = decode_assessment(&legacy_bytes).unwrap();
+        assert_eq!(decoded.views, model.views);
+        assert_eq!(decoded.plane_normal, [0.0; 3]);
+        assert_eq!(decoded.motion_axis, [0.0; 3]);
+        assert!(!decoded.full3d_observable);
+        assert_eq!(decoded.depth_spread_ratio, 0.0);
+        assert!(decoded.projection_hypotheses.is_empty());
+        assert!(decoded.projection_hypothesis_bootstrap.is_empty());
+        assert!(decoded.whitened_observability.is_none());
+        assert!(decoded.estimated_focal_px.is_none());
+
+        for cut in [0, 1, encoded.len() / 2, encoded.len() - 1] {
+            assert!(decode_assessment(&encoded[..cut]).is_err());
+        }
+        assert!(decode_assessment(b"{}").is_err());
+        assert!(decode_assessment(b"not json").is_err());
+    }
 }
