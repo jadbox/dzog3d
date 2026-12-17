@@ -115,9 +115,16 @@ Q2 infinite-video-world plan:
   default 0.86 / wood 0.14); observed-room bins report Q2 14
   themes/136 materials/80 features (entropy 3.12 bits, dominant 0.34) and
   Wolf 15/145/85 (entropy 3.22, dominant 0.34).
-- [ ] **I0.3b — Migrate gates to structured diagnostics.** Gates/scripts
-  consume JSON reports/diagnostics instead of parsing stderr log text
-  (specifically `observed_contact_gate.py` and diagnostic regressions).
+- [x] **I0.3b — Migrate gates to structured diagnostics.** `architecture_plan`
+  now returns serializable `ProjectionDiagnostics` (support residual/parity,
+  feature rejection, contact coherence, patches/atoms/quads, mixed-closure
+  summary/refusal, path); `dzog-gen --unfold-scene ... --diagnostics FILE`
+  (or `RHEO_UNFOLD_DIAGNOSTICS`) writes `rheo-unfold-diagnostics/1` JSON with
+  projection, regions and biome summary. Rewrote
+  `scripts/observed_contact_gate.py` to consume that JSON (no log regex):
+  **8/8 PASS** (Q2 residual 0.301/26 supports, mixed 33 quads / 4.39 of
+  1321.94 m² = 0.33%; Wolf no supports refused; repeat SHA
+  `03823dbd05e5`; Q2 115892 vs Wolf 36687 regions).
 - [ ] **I0.4 — Diversity gate and debug contact sheets.** Add
   `scripts/world_diversity_gate.py`: observer coverage/unknown fraction,
   region entropy/dominance, material/form/feature distribution, closure
@@ -180,6 +187,8 @@ Q2 infinite-video-world plan:
   tiling), with relief/object carriers where supports justify them; inferred
   luminaires only where the region lacks measured luminaire evidence; no
   observed radiance on inferred geometry.
+  **Progress (2026-12-17):** fixed the partition banner fallback that scanned
+  wall features across all rooms; it now filters to `theme_index_for(prev)`.
 - [ ] **I2.4 — Structural diversity gate.** Closure report records chamber
   signatures; gate requires distinct signatures/route theme coverage and
   catches repeated-kit regression before rendering.

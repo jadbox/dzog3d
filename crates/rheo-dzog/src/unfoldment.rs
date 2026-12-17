@@ -2021,9 +2021,55 @@ pub struct SeedFrame {
     pub enclosed: bool,
 }
 
+/// Serialisable diagnostics from one observed-projection/closure decision.
+/// Gates and `world report` consume this instead of parsing stderr text.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct MixedDiagnostics {
+    pub observed_quads: usize,
+    pub inferred_quads: usize,
+    pub observed_area: f32,
+    pub envelope_area: f32,
+    pub residual_atoms: usize,
+    pub observed_atoms: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ProjectionDiagnostics {
+    pub supports: Option<usize>,
+    pub residual_fraction: Option<f32>,
+    pub residual_atoms: Option<usize>,
+    pub observed_atoms: Option<usize>,
+    pub residual_ok: bool,
+    pub planar_rejection: Option<String>,
+    pub feature_rejection: Option<String>,
+    pub contact_coherent: bool,
+    pub contact_area: f32,
+    pub contact_max: f32,
+    pub contact_ref: f32,
+    pub contact_patches: usize,
+    pub atoms: usize,
+    pub surface_quads: usize,
+    pub feature_quads: usize,
+    pub projection_path: Option<String>,
+    pub mixed: Option<MixedDiagnostics>,
+    pub mixed_refusal: Option<String>,
+}
+
 struct ArchPlan {
     quads: Vec<ArchQuad>,
     metrics: ArchMetrics,
+    diagnostics: ProjectionDiagnostics,
+}
+
+/// Pure structured diagnostics for the same architecture-plan decision used by
+/// unfoldment (no stderr parsing). `origin`/`high` must match the brick call.
+pub fn projection_diagnostics(
+    seed: &ImplicateSeed,
+    options: UnfoldOptions,
+    origin: [f32; 3],
+    high: [f32; 3],
+) -> ProjectionDiagnostics {
+    architecture_plan(seed, options, origin, high, 1).diagnostics
 }
 
 /// Triangulate exact boundary quads for the raster/renderer carrier.
@@ -7175,7 +7221,10 @@ fn inferred_surface_closure_impl(
                 let mat = seed
                     .features
                     .iter()
-                    .filter(|feature| feature.support == 1)
+                    .filter(|feature| {
+                        feature.support == 1
+                            && feature.room as usize == theme_index_for(prev)
+                    })
                     .max_by(|a, b| a.weight.total_cmp(&b.weight))
                     .map(|feature| feature.material)
                     .filter(|material| (*material as usize) < seed.materials.len())
@@ -7706,7 +7755,7 @@ fn architecture_plan_grammar(
     halo_bays: i32,
 ) -> ArchPlan {
     if seed.atoms.is_empty() {
-        return ArchPlan { quads: Vec::new(), metrics: ArchMetrics::default() };
+        return ArchPlan { quads: Vec::new(), metrics: ArchMetrics::default(), diagnostics: ProjectionDiagnostics::default() };
     }
     let frame = derive_seed_frame(seed, options, origin, high);
     let (quads, metrics) = if frame.enclosed {
@@ -7714,7 +7763,7 @@ fn architecture_plan_grammar(
     } else {
         plan_corridor(seed, options, &frame, halo_bays)
     };
-    ArchPlan { quads, metrics }
+    ArchPlan { quads, metrics, diagnostics: ProjectionDiagnostics::default() }
 }
 
 fn architecture_plan(
@@ -7724,13 +7773,17 @@ fn architecture_plan(
     high: [f32; 3],
     halo_bays: i32,
 ) -> ArchPlan {
+    let mut diagnostics = ProjectionDiagnostics {
+        atoms: seed.atoms.len(),
+        ..ProjectionDiagnostics::default()
+    };
     if seed.atoms.is_empty()
         || options
             .capture_subspace
             .as_ref()
             .is_some_and(|subspace| subspace.kind == ProjectionSubspaceKind::Refused)
     {
-        return ArchPlan { quads: Vec::new(), metrics: ArchMetrics::default() };
+        return ArchPlan { quads: Vec::new(), metrics: ArchMetrics::default(), diagnostics: ProjectionDiagnostics::default() };
     }
     let frame = derive_seed_frame(seed, options, origin, high);
     #[cfg(test)]
@@ -7756,6 +7809,11 @@ fn architecture_plan(
                 )?;
                 let residual_ok = plan.residual_fraction()
                     <= OBSERVED_SURFACE_MAX_RESIDUAL_FRACTION;
+                diagnostics.supports = Some(plan.supports);
+                diagnostics.residual_fraction = Some(plan.residual_fraction());
+                diagnostics.residual_atoms = Some(plan.residual_atoms);
+                diagnostics.observed_atoms = Some(plan.observed_atoms);
+                diagnostics.residual_ok = residual_ok;
                 if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
                     eprintln!(
                         "observed planar surface: supports {} residual {:.3} ({} / {}) residual_ok {}",
@@ -7770,6 +7828,7 @@ fn architecture_plan(
             }) {
                 Ok((contact, residual_ok, supports)) => (contact, residual_ok, supports),
                 Err(error) => {
+                    diagnostics.planar_rejection = Some(error.clone());
                     if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
                         eprintln!("observed projection rejected: {error}");
                     }
@@ -7783,6 +7842,7 @@ fn architecture_plan(
             }) {
                 Ok(features) => (features, true),
                 Err(error) => {
+                    diagnostics.feature_rejection = Some(error.clone());
                     if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
                         eprintln!("observed feature projection rejected: {error}");
                     }
@@ -7796,6 +7856,11 @@ fn architecture_plan(
         // ceiling.
         let (contact_coherent, contact_area, contact_max, contact_ref) =
             observed_contact_coherence(seed, &contact_quads);
+        diagnostics.contact_coherent = contact_coherent;
+        diagnostics.contact_area = contact_area;
+        diagnostics.contact_max = contact_max;
+        diagnostics.contact_ref = contact_ref;
+        diagnostics.contact_patches = contact_quads.len();
         if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
             eprintln!(
                 "observed contact coherence: total {:.2} max {:.2} ref {:.2} coherent {}",
@@ -7819,6 +7884,9 @@ fn architecture_plan(
             // surfaces into overlapping shifted copies).
             let mut observed = contact_quads;
             observed.extend(feature_quads.iter().copied());
+            diagnostics.projection_path = Some("observed_contact".into());
+            diagnostics.surface_quads = observed.len();
+            diagnostics.feature_quads = feature_quads.len();
             if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
                 eprintln!(
                     "observed projection: connected contact {} patches + {} feature quads ({} total)",
@@ -7829,9 +7897,18 @@ fn architecture_plan(
             }
             observed
         } else {
-            let (surfaces, emitted_features) = if std::env::var_os("RHEO_MIXED_CLOSURE").is_some() {
+            let mixed_enabled = std::env::var_os("RHEO_MIXED_CLOSURE").is_some();
+            let (surfaces, emitted_features) = if mixed_enabled {
                 let surfaces = match mixed_surface_closure_plan(seed, options, &frame) {
                     Ok(plan) => {
+                        diagnostics.mixed = Some(MixedDiagnostics {
+                            observed_quads: plan.summary.observed_quads,
+                            inferred_quads: plan.summary.inferred_quads,
+                            observed_area: plan.summary.observed_area,
+                            envelope_area: plan.summary.envelope_area,
+                            residual_atoms: plan.summary.residual_atoms,
+                            observed_atoms: plan.summary.observed_atoms,
+                        });
                         if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
                             eprintln!(
                                 "mixed closure: {} observed + {} inferred quads, observed area {:.2} / envelope {:.2}, residual atoms {} / {}",
@@ -7846,6 +7923,7 @@ fn architecture_plan(
                         plan.quads
                     }
                     Err(error) => {
+                        diagnostics.mixed_refusal = Some(error.clone());
                         if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
                             eprintln!("mixed closure refused: {error}");
                         }
@@ -7856,6 +7934,16 @@ fn architecture_plan(
             } else {
                 inferred_surface_closure_with_features(seed, options, &frame, feature_ok)
             };
+            diagnostics.projection_path = Some(
+                if mixed_enabled && diagnostics.mixed.is_some() {
+                    "mixed_closure"
+                } else {
+                    "inferred_surface_closure"
+                }
+                .into(),
+            );
+            diagnostics.surface_quads = surfaces.len();
+            diagnostics.feature_quads = emitted_features;
             if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
                 eprintln!(
                     "observed projection: contact {} patches / {} atoms -> inferred surface closure {} + {} feature/lamp quads",
@@ -7878,7 +7966,7 @@ fn architecture_plan(
             lamp_y_offset: options.arch_fit.lamp_y_offset,
             masonry: frame.enclosed,
         };
-        return ArchPlan { quads, metrics };
+        return ArchPlan { quads, metrics, diagnostics };
     }
     unreachable!("observed production branch returns above")
 }

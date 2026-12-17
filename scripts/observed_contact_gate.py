@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 """Workstream 0.1/0.3 observed-contact decision and closure determinism gate.
 
-Runs the production unfold (with RHEO_OBSERVED_DEBUG=1) and the opt-in mixed
-closure candidate over Q2 RTX and Wolf3D seeds, records observed support
-coverage/residuals, proves the production fallback stays labelled
-InferredClosure, and checks deterministic byte-identical unfoldment.
-No promotion is made when observed coverage is below the measured budget.
+Runs the production unfold and the opt-in mixed closure candidate over Q2 RTX
+and Wolf3D seeds, reads the structured `--diagnostics` JSON emitted by
+`dzog-gen`, records observed support coverage/residuals, proves the production
+fallback stays labelled InferredClosure, and checks deterministic
+byte-identical unfoldment. No stderr/log regex parsing is used. No promotion
+is made when observed coverage is below the measured budget.
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import os
-import re
 import subprocess
 import sys
 import time
@@ -26,62 +26,60 @@ RESIDUAL_LIMIT = 0.05
 MIXED_AREA_FRACTION_LIMIT = 0.01
 
 
-def unfold(bundle: Path, out: Path, mixed: bool) -> tuple[str, float, int]:
+def unfold(bundle: Path, out: Path, mixed: bool, diag: Path) -> tuple[str, float, int, dict]:
     env = os.environ.copy()
     env["RHEO_OBSERVED_DEBUG"] = "1"
     if mixed:
         env["RHEO_MIXED_CLOSURE"] = "1"
     else:
         env.pop("RHEO_MIXED_CLOSURE", None)
+    if diag.exists():
+        diag.unlink()
     t0 = time.perf_counter()
     proc = subprocess.run(
-        [str(GEN), "--unfold-scene", str(bundle), str(out)],
+        [str(GEN), "--unfold-scene", str(bundle), str(out), "--diagnostics", str(diag)],
         capture_output=True, text=True, timeout=300, cwd=ROOT, env=env,
     )
-    return proc.stdout + "\n" + proc.stderr, time.perf_counter() - t0, proc.returncode
+    data = json.loads(diag.read_text()) if diag.exists() else {}
+    return proc.stdout + "\n" + proc.stderr, time.perf_counter() - t0, proc.returncode, data
 
 
-def parse_log(text: str) -> dict:
+def parse_diagnostics(data: dict) -> dict:
     out: dict = {}
-    m = re.search(r"biome regions=(\d+) contacts=(\d+) motors=(\d+)", text)
-    if m:
-        out["biome"] = {"regions": int(m.group(1)), "contacts": int(m.group(2)), "motors": int(m.group(3))}
-    m = re.search(
-        r"observed planar surface: supports (\d+) residual ([0-9.]+) \((\d+) / (\d+)\) residual_ok (\w+)",
-        text,
-    )
-    if m:
-        out["support_supports"] = int(m.group(1))
-        out["support_residual_fraction"] = float(m.group(2))
-        out["support_residual_atoms"] = int(m.group(3))
-        out["support_observed_atoms"] = int(m.group(4))
-        out["support_residual_ok"] = m.group(5) == "true"
-    m = re.search(
-        r"observed contact coherence: total ([0-9.]+) max ([0-9.]+) ref ([0-9.]+) coherent (\w+)",
-        text,
-    )
-    if m:
-        out["coherent"] = m.group(4) == "true"
-        out["coherence_area"] = float(m.group(1))
-        out["reference_envelope_area"] = float(m.group(3))
-    m = re.search(
-        r"mixed closure: (\d+) observed \+ (\d+) inferred quads, observed area ([0-9.]+) / envelope ([0-9.]+), residual atoms (\d+) / (\d+)",
-        text,
-    )
-    if m:
-        obs = float(m.group(3)); env = max(float(m.group(4)), 1e-9)
-        out["mixed"] = {
-            "observed_quads": int(m.group(1)),
-            "inferred_quads": int(m.group(2)),
-            "observed_area": obs,
-            "envelope_area": env,
-            "observed_area_fraction": obs / env,
-            "residual_atoms": int(m.group(5)),
-            "observed_atoms": int(m.group(6)),
+    if data.get("biome"):
+        biome = data["biome"]
+        out["biome"] = {
+            "regions": int(biome.get("regions", 0)),
+            "contacts": int(biome.get("contacts", 0)),
+            "motors": int(biome.get("motors", 0)),
         }
-    refused = re.search(r"mixed closure refused: (.+)", text)
-    if refused and "mixed" not in out:
-        envelope = max(out.get("reference_envelope_area") or out.get("coherence_area") or 1.0, 1e-9)
+    projection = data.get("projection") or {}
+    if projection.get("supports") is not None:
+        out["support_supports"] = int(projection["supports"])
+        out["support_residual_fraction"] = float(projection.get("residual_fraction", 1.0))
+        out["support_residual_atoms"] = int(projection.get("residual_atoms", 0))
+        out["support_observed_atoms"] = int(projection.get("observed_atoms", 0))
+        out["support_residual_ok"] = bool(projection.get("residual_ok", False))
+    out["coherent"] = bool(projection.get("contact_coherent", False))
+    out["coherence_area"] = float(projection.get("contact_area", 0.0))
+    out["reference_envelope_area"] = float(projection.get("contact_ref", 0.0))
+    mixed = projection.get("mixed")
+    if mixed:
+        observed_area = float(mixed.get("observed_area", 0.0))
+        envelope_area = max(float(mixed.get("envelope_area", 0.0)), 1e-9)
+        out["mixed"] = {
+            "observed_quads": int(mixed.get("observed_quads", 0)),
+            "inferred_quads": int(mixed.get("inferred_quads", 0)),
+            "observed_area": observed_area,
+            "envelope_area": envelope_area,
+            "observed_area_fraction": observed_area / envelope_area,
+            "residual_atoms": int(mixed.get("residual_atoms", 0)),
+            "observed_atoms": int(mixed.get("observed_atoms", 0)),
+        }
+    elif projection.get("mixed_refusal"):
+        envelope = max(
+            out.get("reference_envelope_area") or out.get("coherence_area") or 1.0, 1e-9
+        )
         out["mixed"] = {
             "observed_quads": 0,
             "inferred_quads": 0,
@@ -90,23 +88,29 @@ def parse_log(text: str) -> dict:
             "observed_area_fraction": 0.0,
             "residual_atoms": out.get("support_residual_atoms", 0),
             "observed_atoms": out.get("support_observed_atoms", 0),
-            "refused": refused.group(1).strip(),
+            "refused": str(projection["mixed_refusal"]).strip(),
         }
-    m = re.search(
-        r"observed projection: contact (\d+) patches / (\d+) atoms -> (inferred surface closure|observed contact) (\d+) \+ (\d+) feature/lamp quads",
-        text,
-    )
-    if m:
+    path = projection.get("projection_path")
+    if path:
+        label = {
+            "observed_contact": "observed contact",
+            "mixed_closure": "mixed closure",
+            "inferred_surface_closure": "inferred surface closure",
+        }.get(str(path), str(path))
         out["production"] = {
-            "observed_patches": int(m.group(1)),
-            "atoms": int(m.group(2)),
-            "path": m.group(3),
-            "surface_quads": int(m.group(4)),
-            "feature_quads": int(m.group(5)),
+            "observed_patches": int(projection.get("contact_patches", 0)),
+            "atoms": int(projection.get("atoms", 0)),
+            "path": label,
+            "surface_quads": int(projection.get("surface_quads", 0)),
+            "feature_quads": int(projection.get("feature_quads", 0)),
         }
-    m = re.search(r"dzog-gen unfold: (\d+) regions \((\d+) observed, (\d+) inferred\)", text)
-    if m:
-        out["regions"] = {"total": int(m.group(1)), "observed": int(m.group(2)), "inferred": int(m.group(3))}
+    if data.get("regions"):
+        regions = data["regions"]
+        out["regions"] = {
+            "total": int(regions.get("total", 0)),
+            "observed": int(regions.get("observed", 0)),
+            "inferred": int(regions.get("inferred", 0)),
+        }
     return out
 
 
@@ -124,24 +128,37 @@ def main() -> int:
             return 2
         default_out = TMP / f"{label}_default.lvl"
         mixed_out = TMP / f"{label}_mixed.lvl"
-        log_default, sec_default, rc_default = unfold(bundle, default_out, False)
-        log_mixed, sec_mixed, rc_mixed = unfold(bundle, mixed_out, True)
+        default_diag = TMP / f"{label}_default.diagnostics.json"
+        mixed_diag = TMP / f"{label}_mixed.diagnostics.json"
+        log_default, sec_default, rc_default, diag_default = unfold(
+            bundle, default_out, False, default_diag
+        )
+        log_mixed, sec_mixed, rc_mixed, diag_mixed = unfold(
+            bundle, mixed_out, True, mixed_diag
+        )
         (OUT / f"{label}_default.log").write_text(log_default)
         (OUT / f"{label}_mixed.log").write_text(log_mixed)
+        if default_diag.exists():
+            (OUT / f"{label}_default.diagnostics.json").write_text(
+                default_diag.read_text()
+            )
+        if mixed_diag.exists():
+            (OUT / f"{label}_mixed.diagnostics.json").write_text(mixed_diag.read_text())
         rows.append({
             "label": label,
             "bundle": str(bundle),
             "seconds": {"default": round(sec_default, 2), "mixed": round(sec_mixed, 2)},
             "exit": {"default": rc_default, "mixed": rc_mixed},
-            "default": parse_log(log_default),
-            "mixed": parse_log(log_mixed),
+            "default": parse_diagnostics(diag_default),
+            "mixed": parse_diagnostics(diag_mixed),
             "default_sha256_12": hashlib.sha256(default_out.read_bytes()).hexdigest()[:12] if default_out.exists() else None,
         })
 
     # Deterministic byte-identical repeat of one unfold.
     wolf = bundles[1][1]
     repeat_out = TMP / "wolf3d_repeat.lvl"
-    _, sec_repeat, rc_repeat = unfold(wolf, repeat_out, False)
+    repeat_diag = TMP / "wolf3d_repeat.diagnostics.json"
+    _, sec_repeat, rc_repeat, _ = unfold(wolf, repeat_out, False, repeat_diag)
     repeat_sha = hashlib.sha256(repeat_out.read_bytes()).hexdigest()[:12] if repeat_out.exists() else None
 
     checks: list[dict] = []

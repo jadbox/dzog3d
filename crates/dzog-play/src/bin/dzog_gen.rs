@@ -68,7 +68,16 @@ fn real_main() -> Result<(), String> {
             .find(|w| w[0] == "--texels")
             .and_then(|w| w[1].parse::<u32>().ok())
             .unwrap_or(128);
-        return unfold_field_scene(Path::new(input), Path::new(output), texels);
+        let diagnostics = args
+            .windows(2)
+            .find(|w| w[0] == "--diagnostics")
+            .map(|w| PathBuf::from(&w[1]));
+        return unfold_field_scene(
+            Path::new(input),
+            Path::new(output),
+            texels,
+            diagnostics.as_deref(),
+        );
     }
     let mut video: Option<PathBuf> = None;
     let mut out: Option<PathBuf> = None;
@@ -604,7 +613,12 @@ fn real_main() -> Result<(), String> {
 /// carrying video-projected field pages (`project_form_page`), plus the
 /// `implicate` seed and `holon` pack — one self-contained Rust pipeline with
 /// zero game-specific branches.
-fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), String> {
+fn unfold_field_scene(
+    input: &Path,
+    output: &Path,
+    texels: u32,
+    diagnostics_path: Option<&Path>,
+) -> Result<(), String> {
     let t0 = std::time::Instant::now();
     let bundle_bytes = std::fs::read(input).map_err(|e| format!("{}: {e}", input.display()))?;
     let obs_bytes = rheo_bundle::read_section(&bundle_bytes, "evidence/appearance")?;
@@ -800,6 +814,49 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
         brick.forms.len(),
         t0.elapsed().as_secs_f64()
     );
+    let diagnostics_path = diagnostics_path
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("RHEO_UNFOLD_DIAGNOSTICS").map(PathBuf::from));
+    if let Some(path) = diagnostics_path.as_deref() {
+        let origin = options.origin.unwrap_or(seed.bounds.min);
+        let high = [
+            origin[0] + options.dims[0] as f32 * options.cell,
+            origin[1] + options.dims[1] as f32 * options.cell,
+            origin[2] + options.dims[2] as f32 * options.cell,
+        ];
+        let projection =
+            rheo_dzog::unfoldment::projection_diagnostics(&seed, options, origin, high);
+        let hex = |d: &[u8; 32]| -> String {
+            d.iter().map(|b| format!("{b:02x}")).collect()
+        };
+        let biome = seed.biome.as_ref().map(|biome| {
+            serde_json::json!({
+                "regions": biome.regions.len(),
+                "contacts": biome.contacts.len(),
+                "motors": biome.motors.len(),
+                "source_digest": hex(&biome.source_digest),
+                "observer_digest": hex(&biome.observer_digest),
+            })
+        });
+        let value = serde_json::json!({
+            "schema": "rheo-unfold-diagnostics/1",
+            "projection": projection,
+            "regions": {
+                "total": brick.complex.len(),
+                "observed": brick.stats.observed_regions,
+                "inferred": brick.stats.inferred_regions,
+            },
+            "forms": brick.forms.len(),
+            "biome": biome,
+        });
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        std::fs::write(path, serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+    }
 
     let use_forms = std::env::var_os("DZOG_UNFOLD_FORMS").is_some();
     let replace_mesh = use_forms
