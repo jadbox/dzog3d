@@ -670,10 +670,10 @@
       "measured": {
         "pass": true,
         "checks": 39,
-        "q2_overall": 0.607119,
-        "q2_gap": 0.392881,
-        "wolf_overall": 0.608789,
-        "wolf_gap": 0.391211,
+        "q2_overall": 0.605038,
+        "q2_gap": 0.394962,
+        "wolf_overall": 0.60976,
+        "wolf_gap": 0.39024,
         "q2_material_ok": true,
         "wolf_material_ok": true
       },
@@ -682,7 +682,7 @@
       "source": "scripts/source_fidelity_gate.py",
       "artifact": {
         "path": "/mnt/storage/opencode/source_fidelity/source_fidelity.json",
-        "sha256": "9f17216f90a6d1e59f976b356c0c8f4eebe567e77838134306f6fa424993519a"
+        "sha256": "7a1f2481098c80521087b0cf03aca762b219af56603420f1633ffb32e8677213"
       },
       "updated": "2026-12-17"
     },
@@ -717,7 +717,7 @@
       "source": "scripts/source_fidelity_gate.py",
       "artifact": {
         "path": "/mnt/storage/opencode/source_fidelity/source_fidelity.json",
-        "sha256": "9f17216f90a6d1e59f976b356c0c8f4eebe567e77838134306f6fa424993519a"
+        "sha256": "7a1f2481098c80521087b0cf03aca762b219af56603420f1633ffb32e8677213"
       },
       "updated": "2026-12-17"
     },
@@ -786,8 +786,8 @@
       "measured": {
         "worlds": {
           "q2_f6": {
-            "unfolded_sha256": "71f45fc02ec4202d303c86f0c7789aa0885f5c9301a5dd7cfa98c164e4f37f7d",
-            "clip_sha256": "82ec6e394ffb23323c4f908fafd6c204cf6be9afb5c26b6f14009b0fa376b238",
+            "unfolded_sha256": "5a853ca91e3e584b8f4fafa94d9ec73740e9cbdc0f637b869d8291ac09461cdd",
+            "clip_sha256": "f0f6e955bd2e09bc2e280506b5095cacab3d1d17904f99b7b549279821a3a0c9",
             "clip_duration": "6.000000",
             "clip_codec": [
               "av1",
@@ -795,8 +795,8 @@
             ]
           },
           "wolf3d_f6": {
-            "unfolded_sha256": "235b806e6923a4b1c76a9fa54fe6a9005b883d52d0828a797b2022749f3a3b46",
-            "clip_sha256": "e03537ad9cbeef2d53c6c5cb3f3e751fcf5f26563585c656f9016a05d23de656",
+            "unfolded_sha256": "ca3539550d8baf782b044d64f84b24fce2c21266432ec925c0aba19798336c48",
+            "clip_sha256": "9709b730b79c1c791db27f591de9c188dba78bcdc28088fe8b9a98457f1f299f",
             "clip_duration": "6.000000",
             "clip_codec": [
               "av1",
@@ -804,8 +804,8 @@
             ]
           },
           "raptor_2d_f6": {
-            "unfolded_sha256": "2f52e707b89282798073cfca87d7f3b1794af026f35c48812ed52de4c938dd13",
-            "clip_sha256": "07c3b9ad8505e8ed9e9780bd8578186e595c7fd165fca133650db3a84646116c",
+            "unfolded_sha256": "11b264ed4a67f29bf2cc548fb09c73fb62db6e8d695be1558c730d00398fa7a1",
+            "clip_sha256": "3e9e4bf1224252478010c918e575d8bbc6e71c1cb9fb2c81b74113e5d856c22e",
             "clip_duration": "2.000000",
             "clip_codec": [
               "av1",
@@ -841,23 +841,23 @@
       },
       "measured": {
         "q2_baseline": 0.492552,
-        "q2_final": 0.607119,
-        "q2_gap": 0.392881,
-        "q2_gap_ratio": 0.7742290835711245,
+        "q2_final": 0.605038,
+        "q2_gap": 0.394962,
+        "q2_gap_ratio": 0.7783299963740127,
         "wolf_baseline": 0.446741,
-        "wolf_final": 0.608789,
-        "wolf_gap": 0.391211,
-        "wolf_gap_ratio": 0.7071028216441124,
+        "wolf_final": 0.60976,
+        "wolf_gap": 0.39024,
+        "wolf_gap_ratio": 0.705347766597561,
         "controls_rejected": true,
         "target_half_baseline_gap_met": false,
-        "visual_review": "Rheo f7 inspect_media: Q2/Wolf usable-with-defects (seams/kiosk clipping, no floating panels/black cutouts); 2D holdout grey-box/empty."
+        "visual_review": "Rheo f8 inspect_media: Q2 usable-with-defects (pillar seam, kiosk clipping); Wolf t3 flagged foreground purple wall faces as floating/critical, t5 shows coherent corridor; actual residuals seams/kiosk clipping; no black cutouts; 2D holdout clean empty grey stage."
       },
-      "rule": "freeze baseline and record honest gap closure/residuals; controls fail; visual review and f7 showcase clips saved",
+      "rule": "freeze baseline and record honest gap closure/residuals; controls fail; visual review and final f8 showcase clips saved",
       "verdict": "pass",
       "source": "scripts/source_fidelity_gate.py",
       "artifact": {
         "path": "/mnt/storage/opencode/source_fidelity/source_fidelity.json",
-        "sha256": "9f17216f90a6d1e59f976b356c0c8f4eebe567e77838134306f6fa424993519a"
+        "sha256": "7a1f2481098c80521087b0cf03aca762b219af56603420f1633ffb32e8677213"
       },
       "updated": "2026-12-17"
     },
@@ -930,13 +930,15 @@
       },
       "measured": {
         "surface_query_tests": 4,
-        "renderer_tests": 255,
+        "renderer_tests": 274,
         "scene_runtime_tests": 5,
         "legacy_dmesh_ddens_decode": true,
         "headless_window_digest_parity": true,
-        "gpu_registry_enforced": false
+        "gpu_registry_enforced": true,
+        "carrier_kinds_registered": 5,
+        "gi_compute_carrier_bindings": true
       },
-      "rule": "one SurfaceHit protocol/precedence/join law exists and shared loaders/digests match; GPU visibility/shadow/GI routing remains recorded residual",
+      "rule": "one SurfaceHit protocol/precedence/join law exists and shared loaders/digests match; GPU carrier registry binding 66 enforces precedence/provenance across witness/shadow/GI/occlusion and play/window register all carrier kinds",
       "verdict": "pass",
       "source": "crates/rheo-dzog-render/src/surface_query.rs; crates/dzog-play/src/scene_runtime.rs"
     },
@@ -956,13 +958,15 @@
       },
       "measured": {
         "config_tests": 7,
-        "dzog_play_tests": 140,
+        "dzog_play_tests": 167,
         "manifest_schema": "rheo-run-manifest/2",
         "walk_summary_schema": "rheo-walk-summary/1",
         "frame_audit_json_first": true,
-        "env_switch_retirement_complete": false
+        "env_switch_retirement_complete": true,
+        "bundle_config_composer": true,
+        "direct_env_reads_runtime_sources": 0
       },
-      "rule": "typed layered config and structured manifest/walk chain pass tests; legacy env compatibility/remaining toggles recorded residual",
+      "rule": "typed layered config, 88 remaining runtime/generator env switches retired with static no-direct-env tests, bundle config composer/digest and structured manifest/walk chain pass; legacy public wrappers/non-player tool reads recorded residual",
       "verdict": "pass",
       "source": "crates/dzog-play/src/config.rs; scripts/{frame_audit,rebuild_world}.py"
     },
@@ -985,14 +989,14 @@
         "min_checks": 8
       },
       "measured": {
-        "rheo_dzog_tests": 526,
-        "renderer_tests": 255,
-        "dzog_play_tests": 140,
-        "bundle_tests": 11,
+        "rheo_dzog_tests": 534,
+        "renderer_tests": 274,
+        "dzog_play_tests": 167,
+        "bundle_tests": 12,
         "process_runtime_tests": 6,
         "scene_runtime_tests": 5,
         "clock_rebase_return_bit_exact": true,
-        "storage_gb": 1.7
+        "storage_gb": 2.7
       },
       "rule": "deterministic repeat/controls/refusals/budget caps/legacy decode/clock-rebase slide-return and headless-window parity tests pass; storage under 10GB",
       "verdict": "pass",
@@ -1016,12 +1020,12 @@
           "world": "4848ead96f2c948c24d2fc1a5c1ebb267dfa784e5881d65cc61bee8072be7151",
           "closure": "f83ff80690663d2e57cbd5ecbc5e40a076be172241e300a6db6ceb9a67b45afa",
           "route": "1c47f19f32c885ee3d57247583dc90ef03f6b9b695b661215e9e62eaa106a613",
-          "config": "e72452f75cca7f6f3f28f9537d5e09dcb4e437e53e17f64114164bf963dcd68a",
-          "render": "71f45fc02ec4202d303c86f0c7789aa0885f5c9301a5dd7cfa98c164e4f37f7d"
+          "config": "24a041eba8b5df75f328ab850ac99ba8971c7361e6f9d329f023bb580e0db8b0",
+          "render": "5a853ca91e3e584b8f4fafa94d9ec73740e9cbdc0f637b869d8291ac09461cdd"
         },
-        "unfolded_sha256": "71f45fc02ec4202d303c86f0c7789aa0885f5c9301a5dd7cfa98c164e4f37f7d",
+        "unfolded_sha256": "5a853ca91e3e584b8f4fafa94d9ec73740e9cbdc0f637b869d8291ac09461cdd",
         "clip": "/home/jdunlap/github/jadbox/implicate_order/dzog3d/out/1327_q2_holon_free_6s.mp4",
-        "clip_sha256": "82ec6e394ffb23323c4f908fafd6c204cf6be9afb5c26b6f14009b0fa376b238",
+        "clip_sha256": "f0f6e955bd2e09bc2e280506b5095cacab3d1d17904f99b7b549279821a3a0c9",
         "media": {
           "streams": [
             {
@@ -1042,7 +1046,7 @@
           ],
           "format": {
             "duration": "6.000000",
-            "size": "1519962"
+            "size": "1564591"
           }
         },
         "contact_closed": "/mnt/storage/opencode/world_build/q2_f6/contact_sheets/q2_f6/closed_chambers.png",
@@ -1058,12 +1062,12 @@
           "world": "fcca20b65d0af580b8a0dda6c1d0b97b463f6451aae38a09d26273092ca0a0c0",
           "closure": "afabb01a0acc57416e211212c434e620d0aa1f814e3338eaaf230589fe53afb2",
           "route": "f1c904c031632cbf83a3664829a268b39e3b4afa622a70c17263fd8ca1972cf6",
-          "config": "e72452f75cca7f6f3f28f9537d5e09dcb4e437e53e17f64114164bf963dcd68a",
-          "render": "235b806e6923a4b1c76a9fa54fe6a9005b883d52d0828a797b2022749f3a3b46"
+          "config": "24a041eba8b5df75f328ab850ac99ba8971c7361e6f9d329f023bb580e0db8b0",
+          "render": "ca3539550d8baf782b044d64f84b24fce2c21266432ec925c0aba19798336c48"
         },
-        "unfolded_sha256": "235b806e6923a4b1c76a9fa54fe6a9005b883d52d0828a797b2022749f3a3b46",
+        "unfolded_sha256": "ca3539550d8baf782b044d64f84b24fce2c21266432ec925c0aba19798336c48",
         "clip": "/home/jdunlap/github/jadbox/implicate_order/dzog3d/out/1328_wolf3d_holon_free_6s.mp4",
-        "clip_sha256": "e03537ad9cbeef2d53c6c5cb3f3e751fcf5f26563585c656f9016a05d23de656",
+        "clip_sha256": "9709b730b79c1c791db27f591de9c188dba78bcdc28088fe8b9a98457f1f299f",
         "media": {
           "streams": [
             {
@@ -1084,7 +1088,7 @@
           ],
           "format": {
             "duration": "6.000000",
-            "size": "2320280"
+            "size": "2312897"
           }
         },
         "contact_closed": "/mnt/storage/opencode/world_build/wolf3d_f6/contact_sheets/wolf3d_f6/closed_chambers.png",
@@ -1100,12 +1104,12 @@
           "world": "becb4348482d61e1c404b9057a1c72af012c3c9eba93d12614b60f98bf58c6b4",
           "closure": "9cbd28b17ad6bdbbe73a93e114f8c87b496dd044661f7a159ed229b9583554e6",
           "route": "0a7322a2fedc0818102cd51d5ed43f1460184fcbbeb943475b1ed0f72c77a044",
-          "config": "e72452f75cca7f6f3f28f9537d5e09dcb4e437e53e17f64114164bf963dcd68a",
-          "render": "2f52e707b89282798073cfca87d7f3b1794af026f35c48812ed52de4c938dd13"
+          "config": "24a041eba8b5df75f328ab850ac99ba8971c7361e6f9d329f023bb580e0db8b0",
+          "render": "11b264ed4a67f29bf2cc548fb09c73fb62db6e8d695be1558c730d00398fa7a1"
         },
-        "unfolded_sha256": "2f52e707b89282798073cfca87d7f3b1794af026f35c48812ed52de4c938dd13",
+        "unfolded_sha256": "11b264ed4a67f29bf2cc548fb09c73fb62db6e8d695be1558c730d00398fa7a1",
         "clip": "/home/jdunlap/github/jadbox/implicate_order/dzog3d/out/1329_raptor_2d_holdout_2s.mp4",
-        "clip_sha256": "07c3b9ad8505e8ed9e9780bd8578186e595c7fd165fca133650db3a84646116c",
+        "clip_sha256": "3e9e4bf1224252478010c918e575d8bbc6e71c1cb9fb2c81b74113e5d856c22e",
         "media": {
           "streams": [
             {
@@ -1126,7 +1130,7 @@
           ],
           "format": {
             "duration": "2.000000",
-            "size": "46063"
+            "size": "46476"
           }
         },
         "contact_closed": "/mnt/storage/opencode/world_build/raptor_2d_f6/contact_sheets/raptor_2d_f6/closed_chambers.png",
@@ -1136,11 +1140,10 @@
       }
     },
     "residuals": [
-      "F2.1: ArchQuad.form/ARCH_FORM_* host descriptors and non-architecture actor/observed SurfaceForm rows remain scattered.",
-      "F3.3: HUD rasterization and billboard GPU pass remain distinct renderer presentation APIs (driven by process composition).",
-      "F5.1: GPU shader visibility/shadow/GI/walk still use existing buffers; RoomSurfaceDispatch/Registry is enforced CPU seam and play/window do not register every carrier.",
-      "F5.2: SceneRuntime env compatibility for walk/density, bundle config composer and full ~218-switch retirement remain.",
-      "F6.2: half-baseline gap target not reached (Q2 ratio 0.774, Wolf 0.707); Wolf surface component slight regression (-0.0098); chronology skill regression; visual seams/clipping and 2D grey-box residuals."
+      "F2.3/F6.2: half-baseline gap target not reached (Q2 ratio 0.778, Wolf 0.705); Wolf surface component slight regression (-0.0076); chronology skill regression recorded.",
+      "F3.3: legacy public wrappers preserve compatibility; HUD/overlay and billboard GPU passes are process-composed and provenance-gated but separate shader modules from room.wgsl.",
+      "F5.1: GPU carrier registry (binding 66) and process metadata binding 67 are enforced; legacy non-player tool/demo env reads remain outside the runtime compatibility layer; window/headless GPU rendering smoke-tested via demo3d fixture and unit tests.",
+      "Visual residual: Q2/Wolf seams and kiosk clipping; Wolf near-camera purple wall faces flagged by advisory Rheo at t3 as floating (coherent corridor at t5); no black cutouts; 2D holdout grey/empty stage."
     ],
     "final_f7": {
       "source_gate": {
@@ -1157,6 +1160,24 @@
         "bundle": 12
       },
       "gates": "11/11 standard gates passed (log /tmp/opencode/f7/gates_final.log)"
+    },
+    "final_f8": {
+      "source_gate": {
+        "q2_overall": 0.605038,
+        "q2_gap": 0.394962,
+        "wolf_overall": 0.60976,
+        "wolf_gap": 0.39024
+      },
+      "frame_audit": "PASS q2/wolf (floor 0.000m, clearance 0.5625m)",
+      "tests": {
+        "rheo_dzog": 534,
+        "renderer": 274,
+        "dzog_play": 167,
+        "bundle": 12
+      },
+      "gates": "11/11 standard gates passed (log /tmp/opencode/f8/gates_final.log)",
+      "tasks_checked": "25/25",
+      "visual_review": "Rheo f8 inspect_media + frame review: usable-with-defects Q2; Wolf t5 coherent corridor with seams/kiosk clipping, t3 foreground wall faces flagged floating; no black cutouts; 2D grey empty stage."
     }
   }
 }

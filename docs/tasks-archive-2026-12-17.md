@@ -4678,3 +4678,10 @@ and `docs/gates.json` (`rheo-gates/2`, 28 gates + `f6_closure` manifest).
 - Final Rheo `inspect_media`: Q2 usable-with-defects (seams/kiosk clipping; no floating panels/black cutouts); Wolf usable-with-defects (wall/panel seam, pedestal base); 2D holdout grey-box.
 - Checked tasks `21/25`; remaining honest unchecked: F2.1 host ArchQuad/ARCH_FORM maps and actor rows; F3.3 HUD/billboard GPU transport APIs (process-composed); F5.1 GPU buffer routing not through SurfaceDispatch registry/window registration; F5.2 SceneRuntime env compatibility/bundle composer/full switch retirement.
 
+### Final f8 rebuild addendum (2026-12-17 all four remaining slices landed)
+- F2.1 one SurfaceForm descriptor/prior table across architecture/observed/object/actor/process carriers; F3.3 process screen/billboard/capsule transport; F5.1 GPU carrier registry binding 66 + all-kind play/window registration + GI compute bindings; F5.2 88 remaining runtime env switches retired to typed RunConfig, no direct env reads in play/window/scene_runtime non-test code; bundle config composer/digest.
+- Final hashes: Q2 unfolded `5a853ca91e3e…` / world `4848ead96f2c…` / clip `f0f6e955bd2e…`; Wolf `ca3539550d8b…` / `fcca20b65d0a…` / `9709b730b79c…`; 2D `11b264ed4a67…` / `becb4348482d…` / `3e9e4bf12242…`; clips `out/1327`–`1329`.
+- Source fidelity 39/39: Q2 `0.6050`/gap `0.3950` (baseline `0.4926`/`0.5074`), Wolf `0.6098`/gap `0.3902` (baseline `0.4467`/`0.5533`), margins `0.0253`/`0.0274`; half-baseline target not reached (ratios `0.778`/`0.705`); Wolf surface residual `-0.0076`.
+- Tests 534 rheo-dzog / 274 renderer / 167 dzog-play / 12 bundle; demo3d fixture pass; frame_audit PASS Q2/Wolf (floor 0.000 m, clearance 0.5625 m); all 25 tasks checked.
+- Final Rheo f8 `inspect_media` + frame review: Q2 usable-with-defects (pillar seam, kiosk clipping); Wolf t3 flagged near-camera purple wall faces as floating/critical, t5 coherent corridor with seams/kiosk clipping; no black cutouts; 2D holdout grey empty stage.
+

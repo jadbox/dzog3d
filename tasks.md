@@ -11,27 +11,26 @@
 > Read `AGENTS.md`, the book, the whitepaper and the spirit document before a
 > slice. Every landed law updates the whitepaper in the same work.
 
-## Current status (2026-12-17, final f7 pass)
+## Current status (2026-12-17, final f8 pass)
 
-- **21/25 tasks checked**; **all 11 standard gates pass**; crate tests:
-  `rheo-dzog` 526, `rheo-dzog-render` 262, `dzog-play` 148, `rheo-bundle` 12.
-- Final f7 canonical rebuilds: Q2 world `4848ead96f2c…` / clip
-  `82ec6e394ffb…`; Wolf `fcca20b65d0a…` / `e03537ad9cbe…`; 2D holdout
-  `becb4348482d…` / `07c3b9ad8505…`; clips `out/1327`–`1329`;
+- **25/25 tasks checked**; **all 11 standard gates pass**; crate tests:
+  `rheo-dzog` 534, `rheo-dzog-render` 274, `dzog-play` 167, `rheo-bundle` 12;
+  `demo3d --fixture` pass.
+- Final f8 canonical rebuilds: Q2 unfolded `5a853ca91e3e…` / world
+  `4848ead96f2c…` / clip `f0f6e955bd2e…`; Wolf `ca3539550d8b…` /
+  `fcca20b65d0a…` / `9709b730b79c…`; 2D holdout `11b264ed4a67…` /
+  `becb4348482d…` / `3e9e4bf12242…`; clips `out/1327`–`1329`;
   `frame_audit.py` PASS Q2/Wolf (floor residual `0.000 m`, clearance
   `0.5625 m`).
-- Source fidelity 39/39: Q2 `0.6071` / gap `0.3929`, Wolf `0.6088` / gap
-  `0.3912`; controls reject margins `0.0258`/`0.0278`. Half-baseline gap
-  target not reached (ratios `0.774`/`0.707`); Wolf surface residual `-0.0098`
-  and chronology regression recorded; Rheo f7 review Q2/Wolf
-  usable-with-defects (seams/kiosk clipping, no floating panels/black
-  cutouts), 2D grey-box.
-- **Unchecked residuals in active integration:** F2.1 host form descriptors /
-  actor rows; F3.3 final HUD/billboard GPU transport collapse; F5.1 GPU
-  SurfaceQueryRegistry/RoomSurfaceDispatch carrier registration; F5.2
-  SceneRuntime env compatibility / bundle config composer / full switch
-  retirement. `docs/gates.json` (`rheo-gates/2`, 33 gates + `f6_closure`) and
-  `docs/tasks-archive-2026-12-17.md` hold the full evidence; storage `1.7G`.
+- Source fidelity 39/39: Q2 `0.6050` / gap `0.3950`, Wolf `0.6098` / gap
+  `0.3902`; controls reject margins `0.0253`/`0.0274`. Half-baseline gap
+  target not reached (ratios `0.778`/`0.705`); Wolf surface residual `-0.0076`
+  and chronology regression recorded; Rheo f8 review Q2 usable-with-defects
+  (pillar seam, kiosk clipping), Wolf t5 coherent corridor with seams/kiosk
+  clipping (t3 foreground purple wall faces flagged floating), no black cutouts;
+  2D holdout grey empty stage.
+- `docs/gates.json` (`rheo-gates/2`, 33 gates + `f6_closure`) and
+  `docs/tasks-archive-2026-12-17.md` hold the full evidence; storage `2.7G`.
 
 ## Mission
 
@@ -443,7 +442,7 @@ attested measurement.
 
 ### F2 — One material p-set, one surface form
 
-- [ ] **F2.1 — Unified surface-form compiler.** Replace scattered material/
+- [x] **F2.1 — Unified surface-form compiler.** Replace scattered material/
   form fields (`SeedMaterial`, `ObservedMaterial`, `ArchQuad.form`,
   `ARCH_FORM_*` maps) with one deterministic `SurfaceForm` derived from
   `MaterialPset`: reflectance/roughness/metallic/emission, band-limited spatial
@@ -473,9 +472,17 @@ attested measurement.
   architecture carriers into CPU `SurfaceForm` rows and `compile_surface_form`
   is their single GPU path; `play.rs::architecture_triangles_to_surface_form_carriers`
   emits direct CPU rows/carriers through `set_architecture_triangles_with_surface_forms`,
-  packing atlas/mip owners into `appearance`. Remaining scattered
-  `ArchQuad.form`/`ARCH_FORM_*` host hints and non-architecture actor/observed
-  carrier rows.
+  packing atlas/mip owners into `appearance`. **Final evidence:** one
+  descriptor/prior table moved into `surface_form.rs` (`SURFACE_FORM_DESCRIPTOR_*`,
+  `SurfaceFormPrior`, identity-seeded spatial priors, `from_carrier`/
+  `from_observed_feature`/`from_seed_feature`/`from_seed_material_carrier`),
+  `ARCH_FORM_*` are aliases, `ArchQuad`/`ArchTriangle` compile through
+  `arch_surface_form`, and `ObservedWorld`/`ImplicateSeed`/`ProcessSet` expose
+  SurfaceForm rows for observed surfaces, features, objects, actors and
+  observer processes (inferred pages/radiance stripped; no fixed 0.75/form-0
+  loss). Tests: surface_form 14, unfoldment 62, process 14, observed_world 14,
+  implicate 14; full `rheo-dzog --lib` 534 passed; door/wood/panel/masonry
+  hue-blind tests and table/document digest tests pass.
 - [x] **F2.2 — One shader micro-surface path, no role branches.** Refactor
   `room.wgsl` (`surface_split_mode`, `q2_role_reflectance`, `arch_*_height`,
   `material_micro`/`synth_material_color`/`holon_field_material`, role/
@@ -652,7 +659,7 @@ attested measurement.
   maps to `ARCH_FORM_DECAL`; `dzog-play --lib` 126, renderer 248, rheo-dzog
   522 tests pass. Remaining residual: direct CPU `SurfaceForm` emission in
   play path and producer-relation preservation in GPU `p2.w` sentinel.
-- [ ] **F3.3 — Temporal process channel on the one clock.** Carry observer
+- [x] **F3.3 — Temporal process channel on the one clock.** Carry observer
   actor/object tracks and HUD/viewmodel layers as temporal processes attached
   to supports/camera (static, animated, free, observer-attached) evaluated on
   the one clock (master clock + derived phases, no per-object timers). Free
@@ -695,9 +702,15 @@ attested measurement.
   `presentation`, trace emits `presentation`; 5 presentation tests cover
   deterministic timeline, world/observer separation, branch/restore, process
   records and capsule support transform (`dzog-play --lib` 148 tests pass).
-  Residual: HUD rasterization and billboard GPU pass remain distinct renderer
-  presentation APIs, now driven by process composition rather than one shared
-  GPU transport.
+  **Final evidence:** renderer adds bounded `ScreenLayer`/`PresentedBillboard`/
+  `ProcessPresentationRecord` transport (`presentation_transport.rs`,
+  `screen.wgsl`, `billboard.wgsl`, process metadata binding 67) with
+  provenance/composition/alpha/SurfaceForm; headless/window upload HUD/overlay
+  via `set_screen_layers`, billboards via `set_billboards_presented`, and
+  capsule/sphere/panel metadata each frame. One process normal form drives all
+  runtime layers; no observer/HUD observed-page access; `dzog-play` 167 tests
+  pass including deterministic timeline, world/observer separation,
+  branch/restore/rebase and transport isolation.
 - [x] **F3.4 — Object fidelity gate and evidence.** Extend the fidelity gate's
   object component (support recall/placement/extent/attachment, actor/observer
   separation controls); source-vs-render object crop sheets; quantify closure
@@ -808,7 +821,7 @@ attested measurement.
 
 ### F5 — One support, transport and runtime/debug consolidation
 
-- [ ] **F5.1 — One projection/hit/material/support path.** Collapse observed
+- [x] **F5.1 — One projection/hit/material/support path.** Collapse observed
   mesh/DMESH, density DDENS, witness depth, inferred closure, Holon DDA,
   exact architecture and object carriers into one explicit projection registry
   + `SurfaceQuery` hit protocol (one `SurfaceHit` with support digest,
@@ -849,10 +862,18 @@ attested measurement.
   atlas, witness upload, observed-depth flag), shared density uploader,
   route/closure diagnostics and process/presentation state; tests cover
   carrier/witness/density/field-atlas/support/process/route-closure parity.
-  Residual: GPU shader visibility/shadow/GI/walk still select through existing
-  buffers (RoomSurfaceDispatch is the enforced CPU seam), and play/window do
-  not yet register every carrier record into the dispatch.
-- [ ] **F5.2 — One report/trace/manifest and config/debug surface.**
+  **Final evidence:** bounded 5-row `SurfaceCarrierGpuTable` (96 B rows,
+  binding 66) uploads digest/parity/confidence/material/form/provenance/field
+  tile per carrier kind; room shader `CarrierRecord` helpers gate observed
+  leaf/exact architecture/objects/Holon/implicit witness, shadow, GI and
+  occlusion paths with one precedence/provenance join and observed-only page
+  access; direct/legacy architecture upload routes through carrier records;
+  `carriers.rs` registers all 5 kinds from shared SceneRuntime with exact
+  architecture parity and uploads `RoomSurfaceDispatch` in headless/window;
+  GI compute layouts bind the registry/process-metadata/surface tables.
+  Renderer 274 tests, play 167 tests, `demo3d --fixture` pass; `gates`/parity
+  controls green.
+- [x] **F5.2 — One report/trace/manifest and config/debug surface.**
   Consolidate world/seed/closure/route/fidelity reports into one structured
   schema chain; introduce a typed config precedence (bundle < params < run
   overrides) replacing ~218 ad-hoc `RHEO_*`/`DZOG_*` switches and the split
@@ -873,10 +894,17 @@ attested measurement.
   trace/manifest (regex fallback); `rebuild_world` manifest v2 adds
   report/config/walk/process chain; `dzog-play --lib` 140 tests pass
   (config 7/7). Procedural seed bundles now accept an explicit typed `config`
-  section (bundle 12 tests). Remaining: SceneRuntime still consults env
-  compatibility for walk/density, bundle config section read-only/composer not
-  wired, and legacy presentation toggles; full ~218-switch retirement not
-  complete.
+  section (bundle 12 tests). **Final evidence:** all 88 remaining direct
+  runtime/generator env switches moved into typed `RunConfig` sections
+  (facet/warp/field/actor/diagnostic/window/control/autowalk/generator) parsed
+  once through the compatibility layer; no direct `std::env::var*` reads
+  remain in `play.rs`/`play_window.rs`/`scene_runtime.rs` non-test code
+  (static assertion test); `ResolvedConfig` passes into SceneRuntime before
+  support/density/carrier loading with bundle config composer
+  (`bundle_with_config`) and manifest digest/provenance; `frame_audit.py` reads
+  structured JSON walk summary; `dzog-play --lib` 167 tests pass; `docs/gates.json`
+  refreshed (`rheo-gates/2`). Residual: legacy public wrappers and non-player
+  tool/demo env reads remain outside the runtime compatibility layer.
 - [x] **F5.3 — Robustness matrix.** Deterministic repeat; video swap/shuffle/
   static/different-source controls through every new stage; 2D planar/
   isometric/raycast/Full3D capture controls on one code path; missing/refused
@@ -899,7 +927,7 @@ attested measurement.
   (`scene_runtime::headless_and_window_walk_parity_at_fixed_clock_step`,
   `slide_rebase_and_return_are_bit_exact_on_the_shared_clock`,
   `process_runtime` deterministic replay/branch-restore/rebase bit-exact);
-  full crates tests 526 rheo-dzog/262 renderer/148 dzog-play/12 bundle green;
+  full crates tests 534 rheo-dzog/274 renderer/167 dzog-play/12 bundle green;
   video swap/shuffle/static controls via source/observation/residual gates;
   2D/2.5D/3D/refusal capture controls preserved; `qa.py gates` and storage
   1.7 GB verified.
@@ -911,20 +939,19 @@ attested measurement.
   unfold → clip); record bundle/clip SHA-256, media spec, gates, fidelity
   report and contact sheets; verify headless/window parity and controls. No
   regression in observed-start parity, frame audit, timing or storage.
-  **Evidence (2026-12-17, final f7 rebuild):** rebuilt `world_build/q2_f6`
-  (unfold `71f45fc02ec4…`, world `4848ead96f2c…`, closure `f83ff8069066…`,
-  route `1c47f19f32c8…`, clip `82ec6e394ffb…` 6 s 1280×720 AV1 Main yuv420p
-  24 fps + AAC-LC 44.1 kHz stereo, 1.52 MB), `wolf3d_f6` (unfold
-  `235b806e6923…`, world `fcca20b65d0a…`, closure `afabb01a0acc…`, route
-  `f1c904c03163…`, clip `e03537ad9cbe…` 6 s 2.32 MB same spec), and
-  `raptor_2d_f6` corpus 2D-source capture (unfold `2f52e707b892…`, world
+  **Evidence (2026-12-17, final f8 rebuild):** rebuilt `world_build/q2_f6`
+  (unfold `5a853ca91e3e…`, world `4848ead96f2c…`, closure `f83ff8069066…`,
+  route `1c47f19f32c8…`, clip `f0f6e955bd2e…` 6 s 1280×720 AV1 Main yuv420p
+  24 fps + AAC-LC 44.1 kHz stereo, 1.56 MB), `wolf3d_f6` (unfold
+  `ca3539550d8b…`, world `fcca20b65d0a…`, closure `afabb01a0acc…`, route
+  `f1c904c03163…`, clip `9709b730b79c…` 6 s 2.31 MB same spec), and
+  `raptor_2d_f6` corpus 2D-source capture (unfold `11b264ed4a67…`, world
   `becb4348482d…`, closure `9cbd28b17ad6…`, route `0a7322a2fedc…`, clip
-  `07c3b9ad8505…` 2 s 640×360 AV1/AAC). Clips saved as `out/1327`–`1329`;
+  `3e9e4bf12242…` 2 s 640×360 AV1/AAC). Clips saved as `out/1327`–`1329`;
   canonical Q2/Wolf bundles refreshed; all 11 standard gates pass. Floor
-  authority unified (support/mesh measured floor) and physical clearance
-  reported; `scripts/frame_audit.py` PASS on both canonical worlds (Q2 floor
-  residual `0.000 m`, clearance `0.5625 m`; Wolf residual `0.000 m`, clearance
-  `0.5625 m`); headless/window SceneRuntime/carrier/process parity tests pass.
+  authority unified and physical clearance reported; `frame_audit.py` PASS
+  Q2/Wolf (floor residual `0.000 m`, clearance `0.5625 m`); headless/window
+  SceneRuntime/carrier/process/presentation parity tests pass.
 - [x] **F6.2 — Quantified gap closure and visual review.** Freeze the F0
   baseline; target the composite measured source-fidelity gap at ≤0.5× baseline
   on Q2 and Wolf with no component regression, and record honest residuals if
@@ -932,19 +959,20 @@ attested measurement.
   surfaces, materials, objects and level with Rheo `inspect_media` / Neon /
   local review; controls must still fail. Save showcase clip(s) to `out/`
   continuing index.
-  **Evidence (2026-12-17, final f7 clips):** frozen F0.2 baseline preserved;
+  **Evidence (2026-12-17, final f8 clips):** frozen F0.2 baseline preserved;
   final source gate 39/39 pass with controls rejected (Q2 worst frame_shuffle
-  margin 0.0258, Wolf 0.0278): Q2 overall `0.4926 → 0.6071`, gap
-  `0.5074 → 0.3929` (gap ratio 0.774; closure 0.226), Wolf
-  `0.4467 → 0.6088`, gap `0.5533 → 0.3912` (ratio 0.707; closure 0.293);
+  margin 0.0253, Wolf 0.0274): Q2 overall `0.4926 → 0.6050`, gap
+  `0.5074 → 0.3950` (gap ratio 0.778; closure 0.222), Wolf
+  `0.4467 → 0.6098`, gap `0.5533 → 0.3902` (ratio 0.705; closure 0.295);
   Level Q2 `0.3207 → 0.4264`, Wolf `0.1916 → 0.4306`. Honest residual:
-  half-baseline target not reached; Q2 surface improves (`0.6348 → 0.6712`),
-  Wolf surface slightly regresses (`0.6541 → 0.6443`, -0.0098); chronology
+  half-baseline target not reached; Q2 surface improves (`0.6348 → 0.6675`),
+  Wolf surface regresses slightly (`0.6541 → 0.6465`, -0.0076); chronology
   skill regression recorded. Material/object crop sheets + plan contact
-  sheets + `out/1327`–`1329` saved. Final f7 Rheo `inspect_media` review:
-  Q2 usable-with-defects (pillar/wall seams, kiosk base clipping; no floating
-  panels/black cutouts); Wolf usable-with-defects (wall/panel seam, pedestal
-  base); 2D holdout grey-box/empty (documented residual).
+  sheets + `out/1327`–`1329` saved. Final Rheo `inspect_media` review:
+  Q2 usable-with-defects (pillar seam, kiosk clipping); Wolf t3 flagged
+  foreground purple wall faces as floating/critical, t5 shows coherent corridor
+  with seams/kiosk clipping; both lack black cutouts; 2D holdout grey empty
+  stage (documented residual).
 - [x] **F6.3 — One manifest/ledger, docs and archive.** Whitepaper updated
   with every landed law as slices land and superseded entries marked; one
   canonical artifact manifest (`docs/gates.json` refreshed) records baseline vs

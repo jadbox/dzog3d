@@ -1323,26 +1323,46 @@ physical path clearance (wolf/q2 PASS). Residuals remain for GPU-side
 SurfaceQuery buffer routing, final HUD/billboard GPU transport collapse,
 SceneRuntime env compatibility/bundle config composer and post-integration
 clip acceptance.
-**Canonical F6 rebuild and honest gap closure (2026-12-17, final f7).**
+**Unified carriers, config and process presentation (2026-12-17, final
+integration).** One `SurfaceForm` descriptor/prior table (`surface_form.rs`)
+now compiles architecture, observed surfaces, objects, actors and observer
+processes (`SurfaceForm::from_carrier`, `ObservedWorld`/`ImplicateSeed`/
+`ProcessSet` form tables; `ARCH_FORM_*` aliases; inferred pages/radiance
+stripped; fixed 0.75 roughness removed). The renderer uploads a bounded 5-row
+`SurfaceCarrierGpuTable` (binding 66) with digest/parity/confidence/material/
+form/provenance/field tile and enforces one carrier precedence/provenance join
+in shader witness/shadow/GI/occlusion paths; play/window register all carrier
+kinds through shared `carriers.rs`/`RoomSurfaceDispatch` with exact
+architecture parity. Presentation transport is one process-composed path:
+`ScreenLayer`/`PresentedBillboard`/`ProcessPresentationRecord` (bindings 67,
+screen.wgsl/billboard.wgsl) carry alpha/composition/provenance/SurfaceForm for
+HUD/overlay/billboards/capsules spheres panels. All 88 remaining runtime/
+generator env switches are parsed once into typed `RunConfig` sections with
+static no-direct-env tests; bundle config composer packs/loads typed config
+with digest/provenance; `frame_audit.py` reads structured walk JSON. Residuals:
+legacy public wrappers/non-player tool env reads remain outside the runtime
+compatibility layer; final f8 clip acceptance landed below.
+**Canonical F6 rebuild and honest gap closure (2026-12-17, final f8).**
 Through the one observed-world → seed → region-complex unfold → clip chain,
-Q2 (`q2_f6`: unfolded `71f45fc02ec4…`, world `4848ead96f2c…`, closure
+Q2 (`q2_f6`: unfolded `5a853ca91e3e…`, world `4848ead96f2c…`, closure
 `f83ff8069066…`, route `1c47f19f32c8…`), Wolf (`wolf3d_f6`: unfolded
-`235b806e6923…`, world `fcca20b65d0a…`, closure `afabb01a0acc…`, route
+`ca3539550d8b…`, world `fcca20b65d0a…`, closure `afabb01a0acc…`, route
 `f1c904c03163…`) and a 2D platformer source holdout (`raptor_2d_f6`: unfolded
-`2f52e707b892…`, world `becb4348482d…`, 1 node) were rebuilt; 6 s
+`11b264ed4a67…`, world `becb4348482d…`, 1 node) were rebuilt; 6 s
 AV1-Main/AAC-LC clips saved as `out/1327`/`1328` and 2 s 640×360 clip as
 `out/1329`. All 11 standard gates pass (source 39/39, topology 14/14, residual
 8/8, conformance 25/25, lawful 34/34, wholeness 13/13, observation 17/17,
 contact 8/8, single-world 9/9, diversity pass, biome pass); `frame_audit.py`
 passes Q2/Wolf (floor residual 0.000 m, physical clearance 0.5625 m).
-Final source-fidelity: Q2 `0.6071` (gap `0.3929`, baseline `0.4926`/`0.5074`,
-closure `0.226`), Wolf `0.6088` (gap `0.3912`, baseline `0.4467`/`0.5533`,
-closure `0.293`); controls reject with margins `0.0258`/`0.0278`. Honest
-residuals: half-baseline gap target not reached (gap ratios `0.774`/`0.707`),
-Wolf surface component regressed `-0.0098`, chronology skill regressed, and
-Rheo `inspect_media` flagged Q2 pillar/wall seams + kiosk clipping (no
-floating panels/black cutouts in f7), Wolf wall/panel seam + pedestal base,
-and grey-box 2D holdout. `docs/gates.json` (`rheo-gates/2`, 33 gates + `f6_closure`
+Final source-fidelity: Q2 `0.6050` (gap `0.3950`, baseline `0.4926`/`0.5074`,
+closure `0.222`), Wolf `0.6098` (gap `0.3902`, baseline `0.4467`/`0.5533`,
+closure `0.295`); controls reject with margins `0.0253`/`0.0274`. Honest
+residuals: half-baseline gap target not reached (gap ratios `0.778`/`0.705`),
+Wolf surface component regressed `-0.0076`, chronology skill regressed, and
+Rheo f8 `inspect_media` and frame review flagged Q2 pillar seam + kiosk
+clipping (usable-with-defects), Wolf t3 foreground purple wall faces as
+floating/critical while t5 shows a coherent corridor with seams/kiosk
+clipping; neither has black cutouts; the 2D holdout is a grey empty stage. `docs/gates.json` (`rheo-gates/2`, 33 gates + `f6_closure`
 manifest) and `docs/tasks-archive-2026-12-17.md` record the closure.
 **Fidelity evidence closure (2026-12-17, F2.4/F3.4/F4.4).**
 `source_fidelity_gate.py` now writes per-world material and object crop
