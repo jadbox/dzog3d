@@ -140,11 +140,26 @@ pub const FIELD_CHART_BOUNCES: u32 = 2;
 /// 128 MB of triangle records; page residency, not this cap, is the budget.
 pub const MAX_OBSERVED_TEXTURES: usize = 256;
 pub const OBSERVED_TEXTURE_SIZE: usize = 128;
+/// Tile columns owned by the field swatch atlas. `set_field_texture` uploads
+/// five 128px swatches, 640px wide at level 0, at origin (0, 0). Each CPU mip
+/// level halves both axes, so its width stays `FIELD_ATLAS_TILES * lw` while
+/// the tile pitch is `lw`: it always covers row 0, columns 0..=4 — tile
+/// indices 0..5 at every level. Reserving those five tiles keeps field mips
+/// clear of material tiles and their mip chains.
+pub const FIELD_ATLAS_TILES: usize = 5;
 pub const OBSERVED_ATLAS_TILES: usize = 16;
 /// Upper bound on the material -> tile map the shader can index. A level with
 /// more materials than this falls back to mean colour above the bound.
 pub const MAX_MATERIAL_INDICES: usize = 4096;
 pub const OBSERVED_ATLAS_SIZE: usize = OBSERVED_TEXTURE_SIZE * OBSERVED_ATLAS_TILES;
+
+/// Material tile candidates in the 16x16 atlas tile grid: tiles 5..256.
+/// Tiles 0..5 are row 0 columns 0..=4, reserved for the field swatch atlas
+/// and all of its mip levels.
+pub fn material_tile_candidates() -> std::ops::Range<usize> {
+    FIELD_ATLAS_TILES..OBSERVED_ATLAS_TILES * OBSERVED_ATLAS_TILES
+}
+
 // 176 B/triangle with three f32 corner normals; the device storage-binding
 // limit is 128 MiB, so 762k is the ceiling. Keep headroom above 500k.
 /// Observed-triangle budget: a stride-2 fused surface of the film-run
@@ -10132,7 +10147,7 @@ impl RoomRenderer {
 
     pub fn set_field_texture(&mut self, queue: &wgpu::Queue, rgba: &[u8], thresholds: [f32; 2]) {
         let tile = OBSERVED_TEXTURE_SIZE as u32;
-        let width = tile * 5;
+        let width = tile * FIELD_ATLAS_TILES as u32;
         let height = tile;
         if rgba.len() != (width * height * 4) as usize {
             return;
@@ -10335,7 +10350,7 @@ impl RoomRenderer {
                     continue;
                 }
                 let mut residency = Residency::new();
-                for tile in 0..capacity {
+                for tile in material_tile_candidates() {
                     let resident = self.tile_texture[tile];
                     if resident < 0 || priority[resident as usize] < level {
                         let resident_priority = if resident >= 0 {
@@ -17030,6 +17045,39 @@ mod tests {
             medium_extinction: 0.0,
             medium_form: true,
             gi_albedo: [0.5; 3],
+        }
+    }
+
+    #[test]
+    fn material_tiles_exclude_field_swatch_columns() {
+        let capacity = OBSERVED_ATLAS_TILES * OBSERVED_ATLAS_TILES;
+        let candidates: Vec<usize> = material_tile_candidates().collect();
+        assert_eq!(candidates.len(), capacity - FIELD_ATLAS_TILES);
+        assert_eq!(candidates.first().copied(), Some(FIELD_ATLAS_TILES));
+        assert_eq!(candidates.last().copied(), Some(capacity - 1));
+        for tile in 0..FIELD_ATLAS_TILES {
+            assert!(!candidates.contains(&tile), "field tile {tile} is allocatable");
+        }
+        for tile in FIELD_ATLAS_TILES..capacity {
+            assert!(candidates.contains(&tile), "material tile {tile} is missing");
+        }
+        // Shader grid indexing: tile % 16 is column, tile / 16 is row. A
+        // material tile can only share row 0 with the field when its column
+        // lies outside the reserved field columns.
+        for tile in material_tile_candidates() {
+            let column = tile % OBSERVED_ATLAS_TILES;
+            let row = tile / OBSERVED_ATLAS_TILES;
+            assert!(row < OBSERVED_ATLAS_TILES && column < OBSERVED_ATLAS_TILES);
+            assert!(row > 0 || column >= FIELD_ATLAS_TILES);
+        }
+        // Field mips keep width `FIELD_ATLAS_TILES * lw`, so at every level
+        // they cover only row 0 columns 0..FIELD_ATLAS_TILES (tiles 0..5).
+        let mut level_w = OBSERVED_TEXTURE_SIZE * FIELD_ATLAS_TILES;
+        let mut tile_w = OBSERVED_TEXTURE_SIZE;
+        for _ in 1..8 {
+            level_w = (level_w / 2).max(1);
+            tile_w = (tile_w / 2).max(1);
+            assert_eq!(level_w, FIELD_ATLAS_TILES * tile_w);
         }
     }
 

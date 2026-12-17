@@ -809,6 +809,114 @@ impl ObservedWorld {
             })
             .sum()
     }
+
+    /// Measured contact-graph metrics (branching, loops, components,
+    /// symmetry and chronology coverage). Pure and deterministic.
+    pub fn contact_graph_metrics(&self) -> ContactGraphMetrics {
+        let n = self.regions.len();
+        let mut adjacency: Vec<std::collections::BTreeSet<usize>> =
+            vec![std::collections::BTreeSet::new(); n];
+        let mut edges = std::collections::BTreeSet::new();
+        let mut symmetric_edges = 0usize;
+        for contact in &self.contacts {
+            let a = contact.a as usize;
+            let b = contact.b as usize;
+            if a >= n || b >= n || a == b {
+                continue;
+            }
+            let pair = if a < b { (a, b) } else { (b, a) };
+            if edges.insert(pair) {
+                adjacency[a].insert(b);
+                adjacency[b].insert(a);
+                let a_slot = self.regions[a].contact.contains(&contact.b);
+                let b_slot = self.regions[b].contact.contains(&contact.a);
+                if a_slot && b_slot {
+                    symmetric_edges += 1;
+                }
+            }
+        }
+        let degrees: Vec<usize> = adjacency.iter().map(|set| set.len()).collect();
+        let branch_regions = degrees.iter().filter(|degree| **degree > 2).count();
+        let leaf_regions = degrees.iter().filter(|degree| **degree == 1).count();
+        let isolated_regions = degrees.iter().filter(|degree| **degree == 0).count();
+        let max_degree = degrees.iter().copied().max().unwrap_or(0);
+        let mut visited = vec![false; n];
+        let mut components = 0usize;
+        for start in 0..n {
+            if visited[start] {
+                continue;
+            }
+            components += 1;
+            let mut stack = vec![start];
+            visited[start] = true;
+            while let Some(node) = stack.pop() {
+                for &next in &adjacency[node] {
+                    if !visited[next] {
+                        visited[next] = true;
+                        stack.push(next);
+                    }
+                }
+            }
+        }
+        let edge_count = edges.len();
+        let loops = edge_count.saturating_sub(n) + components;
+        let mut valid_pairs = 0usize;
+        let mut contact_pairs = 0usize;
+        for pair in self.chronology.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            if a == u16::MAX || b == u16::MAX || a == b {
+                continue;
+            }
+            valid_pairs += 1;
+            let ai = a as usize;
+            let bi = b as usize;
+            if ai < n && bi < n && adjacency[ai].contains(&bi) {
+                contact_pairs += 1;
+            }
+        }
+        ContactGraphMetrics {
+            regions: n,
+            edges: edge_count,
+            components,
+            branch_regions,
+            leaf_regions,
+            isolated_regions,
+            loops,
+            max_degree,
+            mean_degree: if n > 0 {
+                2.0 * edge_count as f32 / n as f32
+            } else {
+                0.0
+            },
+            symmetric_edge_fraction: if edge_count > 0 {
+                symmetric_edges as f32 / edge_count as f32
+            } else {
+                0.0
+            },
+            chronology_contact_coverage: if valid_pairs > 0 {
+                contact_pairs as f32 / valid_pairs as f32
+            } else {
+                0.0
+            },
+        }
+    }
+}
+
+/// Contact-graph structure of an observed world record.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct ContactGraphMetrics {
+    pub regions: usize,
+    pub edges: usize,
+    pub components: usize,
+    pub branch_regions: usize,
+    pub leaf_regions: usize,
+    pub isolated_regions: usize,
+    /// Independent cycles (`E - V + components` for the undirected graph).
+    pub loops: usize,
+    pub max_degree: usize,
+    pub mean_degree: f32,
+    pub symmetric_edge_fraction: f32,
+    pub chronology_contact_coverage: f32,
 }
 
 /// Offsets and merge evidence from binding an `ObservedWorld` into a seed.
@@ -1243,6 +1351,61 @@ mod tests {
         let decoded = ObservedWorld::decode(&bytes).unwrap();
         assert_eq!(decoded, legacy);
         assert_eq!(decoded.encode().unwrap(), bytes);
+    }
+
+    #[test]
+    fn contact_graph_metrics_report_branches_loops_and_chronology_coverage() {
+        let mut world = world();
+        let base_region = world.regions[0].clone();
+        world.regions = (0..4)
+            .map(|index| {
+                let mut region = base_region.clone();
+                region.id = index as u16;
+                region.contact = [u16::MAX; 4];
+                region
+            })
+            .collect();
+        world.contacts = vec![
+            ObservedContact {
+                a: 0,
+                b: 1,
+                transitions: 1,
+                weight: 0.25,
+                relation: None,
+            },
+            ObservedContact {
+                a: 1,
+                b: 2,
+                transitions: 1,
+                weight: 0.25,
+                relation: None,
+            },
+            ObservedContact {
+                a: 2,
+                b: 0,
+                transitions: 1,
+                weight: 0.25,
+                relation: None,
+            },
+            ObservedContact {
+                a: 2,
+                b: 3,
+                transitions: 1,
+                weight: 0.25,
+                relation: None,
+            },
+        ];
+        world.chronology = vec![0, 1, 2, 3, 0, u16::MAX, 3, 2];
+        let metrics = world.contact_graph_metrics();
+        assert_eq!(metrics.regions, 4);
+        assert_eq!(metrics.edges, 4);
+        assert_eq!(metrics.components, 1);
+        assert_eq!(metrics.loops, 1);
+        assert_eq!(metrics.branch_regions, 1);
+        assert_eq!(metrics.leaf_regions, 1);
+        assert_eq!(metrics.isolated_regions, 0);
+        assert_eq!(metrics.max_degree, 3);
+        assert!((metrics.chronology_contact_coverage - 0.8).abs() < 1.0e-6);
     }
 
     #[test]

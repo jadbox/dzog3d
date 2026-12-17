@@ -1177,6 +1177,26 @@ the full unfold/seed/report/contact-sheet chain (`world_build/q2_v2`,
 `197eed202b0e...`. Source-fidelity gate refreshed on v2 (provenance honesty
 1.0): Q2 overall `0.5376` / gap `0.4624`, Wolf `0.4917` / `0.5083`; frozen
 F0.2 baseline copy remains `0.4926` / `0.4467` gap `0.5074` / `0.5533`.
+**Observed-world form/portal enrichment (2026-12-17, F1.2/F1.3 progress).**
+`observed_level` measures per-support spatial form p-sets from source pixels
+(per-band multi-scale difference energies, gradient orientation anisotropy,
+edge density, contrast, roughness/relief and characteristic scale; de-lit
+albedo and coverage/confidence preserved) and attaches them to each
+`MaterialAppearance`; material roughness follows the measured form and each
+p-set owns a distinct atlas slot. `room.rs` reserves field-swatch columns
+`0..5` and allocates material atlas tiles only from `5..256` (pure
+`material_tile_candidates` constant + test) so field mip chains no longer
+collide with material tiles. `observe_world` also records per-region portal
+geometry (width/height/offset/open-sky shares) and contact relation portal
+averages, and `ObservedWorld::contact_graph_metrics()` exposes graph
+structure (components, branches, leaves, independent loops, degrees,
+neighbor-slot symmetry, chronology contact coverage) through `world report`.
+Q2 canonical `bda224e53abc...` / world `ad21c501e6a6...`; Wolf
+`c6e127d4ae85...` / `95ae5c2cd1cb...` (closure/route digests unchanged); old
+bundles retained as `*_pre_v2.lvl` / `*_v2.lvl`. Residuals: floor-level,
+dihedral and transition-motor values require depth/pose and stay labelled
+`None`; per-material field-texture entries and single-extractor observer
+migration remain F1.1/F2.2.
 **Carried closure + final showcase (2026-12-17).** All carried items closed:
 the coarse-to-fine subdivision operator `holon::subdivide_region` is
 conditioned on heat `h_i` and contact wedge `|P_i ∧ P_j|` (geometry/scale

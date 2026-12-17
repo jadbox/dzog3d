@@ -642,6 +642,138 @@ fn material_from_radiance(color: [f32; 3], weight: f32) -> SeedMaterial {
     }
 }
 
+fn pixel_luma(rgb: [u8; 3]) -> f64 {
+    0.2126 * rgb[0] as f64 + 0.7152 * rgb[1] as f64 + 0.0722 * rgb[2] as f64
+}
+
+/// Per-support-band spatial statistics measured directly from source pixels.
+/// This is a form measurement (edge energy, orientation, scale bands,
+/// roughness/relief), not a hue or brightness category.
+#[derive(Clone, Copy, Default)]
+struct BandStat {
+    pixels: u64,
+    luma_sum: f64,
+    luma_sum2: f64,
+    dx_sum: f64,
+    dx_n: f64,
+    dy_sum: f64,
+    dy_n: f64,
+    lap_sum: f64,
+    lap_n: f64,
+    grad_sum: f64,
+    grad_n: f64,
+    scale_sum: [f64; 4],
+    scale_n: [f64; 4],
+}
+
+impl BandStat {
+    fn add_rect(&mut self, frame: &RoomFrame, x0: usize, x1: usize, y0: usize, y1: usize) {
+        if x1 <= x0 || y1 <= y0 {
+            return;
+        }
+        const LAGS: [usize; 4] = [1, 2, 4, 8];
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let l = pixel_luma(frame.at(x, y));
+                self.pixels += 1;
+                self.luma_sum += l;
+                self.luma_sum2 += l * l;
+                if x + 1 < x1 {
+                    let d = (pixel_luma(frame.at(x + 1, y)) - l).abs();
+                    self.dx_sum += d;
+                    self.dx_n += 1.0;
+                }
+                if y + 1 < y1 {
+                    let d = (pixel_luma(frame.at(x, y + 1)) - l).abs();
+                    self.dy_sum += d;
+                    self.dy_n += 1.0;
+                }
+                if x > x0 && x + 1 < x1 && y > y0 && y + 1 < y1 {
+                    let lap = (pixel_luma(frame.at(x - 1, y))
+                        + pixel_luma(frame.at(x + 1, y))
+                        + pixel_luma(frame.at(x, y - 1))
+                        + pixel_luma(frame.at(x, y + 1))
+                        - 4.0 * l)
+                        .abs();
+                    self.lap_sum += lap;
+                    self.lap_n += 1.0;
+                }
+                if x + 1 < x1 && y + 1 < y1 {
+                    let gx = (pixel_luma(frame.at(x + 1, y)) - l).abs();
+                    let gy = (pixel_luma(frame.at(x, y + 1)) - l).abs();
+                    self.grad_sum += gx + gy;
+                    self.grad_n += 1.0;
+                }
+                for (band, lag) in LAGS.iter().copied().enumerate() {
+                    if x + lag < x1 {
+                        let d = (pixel_luma(frame.at(x + lag, y)) - l).abs();
+                        self.scale_sum[band] += d;
+                        self.scale_n[band] += 1.0;
+                    }
+                    if y + lag < y1 {
+                        let d = (pixel_luma(frame.at(x, y + lag)) - l).abs();
+                        self.scale_sum[band] += d;
+                        self.scale_n[band] += 1.0;
+                    }
+                }
+            }
+        }
+    }
+
+    fn to_spatial_form(self) -> SpatialFormStats {
+        if self.pixels == 0 {
+            return SpatialFormStats::default();
+        }
+        let n = self.pixels as f64;
+        let mean = self.luma_sum / n;
+        let variance = (self.luma_sum2 / n - mean * mean).max(0.0);
+        let std = variance.sqrt();
+        let dx = if self.dx_n > 0.0 { self.dx_sum / self.dx_n } else { 0.0 };
+        let dy = if self.dy_n > 0.0 { self.dy_sum / self.dy_n } else { 0.0 };
+        let edge_density = (0.5 * (dx + dy) / 255.0).clamp(0.0, 1.0);
+        let contrast = (std / 255.0).clamp(0.0, 1.0);
+        let orientation_anisotropy = ((dx + 0.5) / (dy + 0.5)).ln().clamp(-4.0, 4.0) as f32;
+        let lap_mean = if self.lap_n > 0.0 { self.lap_sum / self.lap_n } else { 0.0 };
+        let grad_mean = if self.grad_n > 0.0 { self.grad_sum / self.grad_n } else { 0.0 };
+        let rough_ratio = (lap_mean / (grad_mean + 1.0)).clamp(0.0, 4.0);
+        let roughness = (0.22 + 0.22 * rough_ratio).clamp(0.05, 0.95) as f32;
+        let mut scale = [0.0f64; 4];
+        let mut scale_total = 0.0;
+        let mut dominant = 0usize;
+        for band in 0..4 {
+            if self.scale_n[band] > 0.0 {
+                scale[band] = self.scale_sum[band] / self.scale_n[band];
+            }
+            scale_total += scale[band];
+            if scale[band] > scale[dominant] {
+                dominant = band;
+            }
+        }
+        let mut band_energy = [0.0f32; 4];
+        if scale_total > 1.0e-6 {
+            for band in 0..4 {
+                band_energy[band] = (scale[band] / scale_total).clamp(0.0, 1.0) as f32;
+            }
+        }
+        let periodicity_scale = if scale_total > 1.0e-6 {
+            [1usize, 2, 4, 8][dominant] as f32 / 320.0
+        } else {
+            0.0
+        };
+        let relief = (0.45 * edge_density + 0.55 * roughness as f64).clamp(0.0, 1.0) as f32;
+        SpatialFormStats {
+            band_energy,
+            orientation_anisotropy,
+            edge_density: edge_density as f32,
+            contrast: contrast as f32,
+            periodicity_scale,
+            component_size_mean: 0.0,
+            relief,
+            roughness,
+        }
+    }
+}
+
 struct FeatureAccum {
     bins: [BinStat; QUANT_BINS],
     anchor_u: [f64; QUANT_BINS],
@@ -683,6 +815,7 @@ struct ObservedRoomDraft {
     openness: f32,
     ceiling_openness: f32,
     portal_width: f32,
+    portal: Option<PortalGeometry>,
 }
 
 /// Observe the whole source video into the versioned `ObservedWorld`
@@ -835,6 +968,8 @@ pub fn observe_world(frames: &[RoomFrame]) -> Result<ObservedWorld, String> {
     };
     let mut material_support: Vec<u32> = Vec::new();
     let mut material_spatial: Vec<SpatialFormStats> = Vec::new();
+    let mut material_emission: Vec<f32> = Vec::new();
+    let mut material_coverage: Vec<f32> = Vec::new();
     let valid_total = valid.len() as f32;
     let mut raw_geom: Vec<[f32; 3]> = Vec::new();
     let mut room_drafts: Vec<ObservedRoomDraft> = Vec::new();
@@ -993,33 +1128,10 @@ pub fn observe_world(frames: &[RoomFrame]) -> Result<ObservedWorld, String> {
         } else if wall_detail < WALL_PANEL_DETAIL_RATIO {
             wall_material.form = MATERIAL_FORM_PANEL;
         }
-        let mut wall_spatial = SpatialFormStats {
-            orientation_anisotropy: if wall_anisotropy.is_finite() {
-                wall_anisotropy.max(1.0e-4).ln().clamp(-4.0, 4.0) as f32
-            } else {
-                0.0
-            },
-            edge_density: if wall_detail.is_finite() {
-                (wall_detail.max(0.0) as f32).min(16.0)
-            } else {
-                0.0
-            },
-            contrast: (cluster_luma_var.sqrt() / 255.0).clamp(0.0, 1.0) as f32,
-            roughness: wall_material.roughness,
-            ..SpatialFormStats::default()
-        };
-        wall_spatial.band_energy[0] = wall_spatial.edge_density;
         set.materials.push(wall_material);
         let accent_material = material_from_radiance(accent_colour, accent_weight);
         let floor_material = material_from_radiance(floor_colour, floor_weight);
         let ceil_material = material_from_radiance(ceil_colour, ceil_weight);
-        material_spatial.push(wall_spatial);
-        for material in [accent_material, floor_material, ceil_material] {
-            material_spatial.push(SpatialFormStats {
-                roughness: material.roughness,
-                ..SpatialFormStats::default()
-            });
-        }
         set.materials.push(accent_material);
         set.materials.push(floor_material);
         set.materials.push(ceil_material);
@@ -1046,6 +1158,9 @@ pub fn observe_world(frames: &[RoomFrame]) -> Result<ObservedWorld, String> {
         let mut wall_feat = FeatureAccum::new();
         let mut floor_feat = FeatureAccum::new();
         let mut ceil_feat = FeatureAccum::new();
+        let mut wall_stat = BandStat::default();
+        let mut floor_stat = BandStat::default();
+        let mut ceil_stat = BandStat::default();
         let mut upper_pixels = 0u64;
         let mut non_ceil_upper = 0u64;
         for &slot in cluster {
@@ -1057,6 +1172,15 @@ pub fn observe_world(frames: &[RoomFrame]) -> Result<ObservedWorld, String> {
             let wall_y1 = item.y0 + (h * 70) / 100;
             let floor_y0 = item.y0 + (h * 88) / 100;
             let ceil_y1 = item.y0 + (h * 10) / 100;
+            wall_stat.add_rect(frame, item.x0, item.x1, wall_y0, wall_y1);
+            floor_stat.add_rect(frame, item.x0, item.x1, floor_y0, item.y1);
+            ceil_stat.add_rect(
+                frame,
+                item.x0,
+                item.x1,
+                item.y0,
+                ceil_y1.max(item.y0 + 1),
+            );
             if columns_hit.len() < w {
                 columns_hit.resize(w, false);
             }
@@ -1133,14 +1257,39 @@ pub fn observe_world(frames: &[RoomFrame]) -> Result<ObservedWorld, String> {
             0.0
         };
         raw_geom.push([col_cov, pixel_cov, all_rows_hit]);
+        let wall_stats = wall_stat.to_spatial_form();
+        let floor_stats = floor_stat.to_spatial_form();
+        let ceil_stats = ceil_stat.to_spatial_form();
+        // Accent/trim shares the wall band support and its measured structure.
+        let accent_stats = wall_stats;
+        for (offset, stats) in [wall_stats, accent_stats, floor_stats, ceil_stats]
+            .into_iter()
+            .enumerate()
+        {
+            let material_index = base as usize + offset;
+            if let Some(material) = set.materials.get_mut(material_index) {
+                material.roughness = stats.roughness;
+            }
+            material_spatial.push(stats);
+            material_emission.push(0.0);
+            material_coverage.push((cluster.len() as f32 / valid_total).clamp(0.0, 1.0));
+        }
         let mut longest_gap = 0usize;
+        let mut longest_start = 0usize;
         let mut run = 0usize;
-        for &hit in &columns_hit {
+        let mut run_start = 0usize;
+        for (column, &hit) in columns_hit.iter().enumerate() {
             if hit {
                 run = 0;
             } else {
+                if run == 0 {
+                    run_start = column;
+                }
                 run += 1;
-                longest_gap = longest_gap.max(run);
+                if run > longest_gap {
+                    longest_gap = run;
+                    longest_start = run_start;
+                }
             }
         }
         let portal_width = if columns_hit.is_empty() {
@@ -1154,6 +1303,19 @@ pub fn observe_world(frames: &[RoomFrame]) -> Result<ObservedWorld, String> {
         } else {
             0.0
         };
+        let portal = if portal_width > 1.0e-4 && !columns_hit.is_empty() {
+            Some(PortalGeometry {
+                width_share: portal_width.clamp(0.0, 1.0),
+                height_share: openness.clamp(0.0, 1.0),
+                offset_share: ((longest_start as f32 + longest_gap as f32 * 0.5)
+                    / columns_hit.len() as f32
+                    - 0.5)
+                    .clamp(-0.5, 0.5),
+                open_sky_share: ceiling_openness.clamp(0.0, 1.0),
+            })
+        } else {
+            None
+        };
         let support_conf = cluster.len() as f32 / (cluster.len() as f32 + 3.0);
         let confidence = (support_conf * (0.5 + 0.5 * pixel_cov.clamp(0.0, 1.0)))
             .clamp(0.0, 1.0);
@@ -1164,6 +1326,7 @@ pub fn observe_world(frames: &[RoomFrame]) -> Result<ObservedWorld, String> {
             openness,
             ceiling_openness,
             portal_width,
+            portal,
         });
         // Collect candidate features from this room's non-surface p-sets.
         for (support, accum) in [(1u16, &wall_feat), (0u16, &floor_feat), (2u16, &ceil_feat)] {
@@ -1291,6 +1454,8 @@ pub fn observe_world(frames: &[RoomFrame]) -> Result<ObservedWorld, String> {
                 roughness: material.roughness,
                 ..SpatialFormStats::default()
             });
+            material_emission.push(emission);
+            material_coverage.push(weight.clamp(0.0, 1.0));
             set.materials.push(material);
             material_support.push(count);
             index
@@ -1357,7 +1522,17 @@ pub fn observe_world(frames: &[RoomFrame]) -> Result<ObservedWorld, String> {
                     transitions: pair_transitions,
                     weight,
                     relation: Some(ContactRelation {
-                        portal: None,
+                        portal: match (room_drafts[a].portal, room_drafts[b].portal) {
+                            (Some(left), Some(right)) => Some(PortalGeometry {
+                                width_share: 0.5 * (left.width_share + right.width_share),
+                                height_share: 0.5 * (left.height_share + right.height_share),
+                                offset_share: 0.5 * (left.offset_share + right.offset_share),
+                                open_sky_share: 0.5
+                                    * (left.open_sky_share + right.open_sky_share),
+                            }),
+                            (Some(portal), None) | (None, Some(portal)) => Some(portal),
+                            (None, None) => None,
+                        },
                         dihedral: None,
                         level_delta: None,
                         motor: None,
@@ -1383,15 +1558,17 @@ pub fn observe_world(frames: &[RoomFrame]) -> Result<ObservedWorld, String> {
                     ..SpatialFormStats::default()
                 });
             let confidence = (support as f32 / (support as f32 + 3.0)).clamp(0.0, 1.0);
+            let coverage = material_coverage.get(index).copied().unwrap_or(1.0);
+            let emission = material_emission.get(index).copied().unwrap_or(0.0);
             ObservedMaterial::from_seed(*material, support).with_appearance(MaterialAppearance {
                 metallic: 0.0,
-                emission: 0.0,
+                emission,
                 spatial_form: stats,
-                coverage: 1.0,
+                coverage,
                 confidence,
                 provenance: observed_evidence_provenance(),
                 appearance: AppearanceRecord::observed_reflectance(
-                    1.0,
+                    coverage,
                     index.min(u16::MAX as usize) as u16,
                 ),
             })
@@ -1449,16 +1626,7 @@ pub fn observe_world(frames: &[RoomFrame]) -> Result<ObservedWorld, String> {
             features_by_support[(feature.support as usize).min(2)] += 1;
             max_feature_emission = max_feature_emission.max(feature.emission.max(0.0));
         }
-        let portal = if draft.portal_width > 1.0e-4 {
-            Some(PortalGeometry {
-                width_share: draft.portal_width.clamp(0.0, 1.0),
-                height_share: room.opening_share.clamp(0.0, 1.0),
-                offset_share: 0.0,
-                open_sky_share: draft.ceiling_openness.clamp(0.0, 1.0),
-            })
-        } else {
-            None
-        };
+        let portal = draft.portal;
         regions.push(ObservedRegion {
             id: room_index as u16,
             materials: [room.wall, room.accent, room.floor, room.ceiling],
@@ -2182,5 +2350,93 @@ mod tests {
         for region in &world.regions {
             assert_eq!(region.forms[0], region.wall_form);
         }
+        for material in &world.materials {
+            let appearance = material.appearance.as_ref().expect("v2 material appearance");
+            assert!(appearance.spatial_form.contrast.is_finite());
+            assert!(appearance.spatial_form.roughness > 0.0);
+            assert!(appearance.coverage > 0.0);
+            assert_eq!(appearance.provenance.origin, Origin::Observed);
+        }
+    }
+
+    #[test]
+    fn material_spatial_psets_and_portal_geometry_measure_form_without_hue_roles() {
+        let mut frames = Vec::new();
+        // Neutral gray grille room with a central dark wall-band gap.
+        for _ in 0..4 {
+            let mut frame = synthetic_room([120, 120, 120], [112, 112, 112], [55, 55, 55]);
+            for y in 42..116 {
+                for x in 32..288 {
+                    let gap = (140..180).contains(&x);
+                    let stripe = (x / 4) % 2 == 0;
+                    frame.rgb[y * frame.width + x] = if gap {
+                        [55, 55, 55]
+                    } else if stripe {
+                        [160, 160, 160]
+                    } else {
+                        [80, 80, 80]
+                    };
+                }
+            }
+            frames.push(frame);
+        }
+        // Separate neutral smooth room (brightness differs, no hue semantics).
+        for _ in 0..4 {
+            frames.push(synthetic_room([105, 105, 105], [112, 112, 112], [55, 55, 55]));
+        }
+        let world = observe_world(&frames).expect("two neutral rooms");
+        assert_eq!(world.regions.len(), 2);
+        let wall_stats = |region: &ObservedRegion| -> SpatialFormStats {
+            world.materials[region.materials[0] as usize]
+                .appearance
+                .as_ref()
+                .expect("material appearance")
+                .spatial_form
+        };
+        let stats: Vec<SpatialFormStats> = world.regions.iter().map(wall_stats).collect();
+        let textured = if stats[0].edge_density > stats[1].edge_density { 0 } else { 1 };
+        let smooth = 1 - textured;
+        assert!(
+            stats[textured].edge_density > stats[smooth].edge_density * 1.5,
+            "textured grille must carry higher edge density: {:?}",
+            stats
+        );
+        assert!(
+            stats[textured].band_energy != stats[smooth].band_energy,
+            "multi-scale band energies must discriminate form"
+        );
+        let portals: Vec<PortalGeometry> = world
+            .regions
+            .iter()
+            .filter_map(|region| region.support.as_ref().and_then(|support| support.portal))
+            .collect();
+        assert!(!portals.is_empty(), "wall gap must produce portal geometry");
+        assert!(portals.iter().all(|portal| {
+            portal.width_share > 0.0
+                && portal.width_share <= 1.0
+                && portal.height_share.is_finite()
+                && (0.0..=1.0).contains(&portal.height_share)
+                && portal.offset_share.abs() <= 0.5
+                && (0.0..=1.0).contains(&portal.open_sky_share)
+        }));
+        for contact in &world.contacts {
+            let relation = contact.relation.as_ref().expect("contact relation detail");
+            assert_eq!(relation.provenance.origin, Origin::Observed);
+            assert!(relation.confidence > 0.0 && relation.confidence <= 1.0);
+        }
+        let atlas_slots: std::collections::BTreeSet<u16> = world
+            .materials
+            .iter()
+            .filter_map(|material| material.appearance.as_ref())
+            .map(|appearance| appearance.appearance.atlas_slot)
+            .collect();
+        assert_eq!(
+            atlas_slots.len(),
+            world.materials.len(),
+            "every material p-set must own a distinct atlas slot"
+        );
+        let graph = world.contact_graph_metrics();
+        assert_eq!(graph.regions, 2);
+        assert!(graph.chronology_contact_coverage.is_finite());
     }
 }

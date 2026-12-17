@@ -302,6 +302,24 @@ attested measurement.
   second world builder. Tests distinguish panel/masonry/timber/smooth/grille/
   door forms and roughness/relief without hue thresholds; Q2/Wolf material
   tables measured.
+  **Progress (2026-12-17):** `observed_level.rs` now measures per-support
+  spatial form p-sets (`BandStat`: multi-scale difference band energies,
+  gradient orientation/anisotropy, edge density, contrast, roughness/relief,
+  characteristic scale; de-lit albedo still from `material_from_radiance`)
+  for wall/floor/ceiling and writes them into `MaterialAppearance` for every
+  material (measured coverage, emission cues for feature materials, distinct
+  atlas slot per material, observed provenance); material roughness follows
+  measured form. New tests cover wood/masonry/panel and neutral gray
+  grille-vs-smooth distinction without hue thresholds; Q2/Wolf enriched
+  material tables measured in
+  `/mnt/storage/opencode/source_fidelity/f1_2_f1_3_observed_enrichment.json`
+  (Q2 56/136 nonflat materials edge 0–0.07 rough 0.38–0.75, 20 emissive,
+  136 unique atlas slots; Wolf 60/145 nonflat, edge 0–0.065 rough 0.29–0.75,
+  13 emissive). `room.rs` reserves field-swatch tiles 0..5 and allows
+  material tiles only in 5..256 with a focused test, removing the field/mip
+  atlas collision. Remaining: per-material field-texture entries (beyond
+  five class swatches), true connected-component size, and `observed_level`
+  as direct observer-pass extractor (F1.1/F2.2).
 - [ ] **F1.3 — Observed contact graph, portals and levels.** Extract region
   contacts/chronology with portal/aperture geometry (position, width, height),
   open-sky/ceiling openings, floor-level changes, dihedral/motor relations and
@@ -311,6 +329,21 @@ attested measurement.
   and contact weights into the plan instead of dropping them. Synthetic
   multi-room/branch/level/outdoor capture tests; Q2/Wolf measured graph report.
   Contacts are the level seed, not a route list.
+  **Progress (2026-12-17):** `observe_world` now measures per-region portal
+  geometry (width share, wall-band gap height share, centered offset,
+  open-sky share from ceiling openness) and populates `RegionSupport.portal`
+  plus averaged `ContactRelation.portal` on contacts; `sky_openness` remains
+  carried; `ObservedWorld::contact_graph_metrics()` exposes regions/edges/
+  components/branch/leaf/isolated counts, loops (`E-V+C`), max/mean degree,
+  neighbor-slot symmetry and chronology contact coverage; `world report`
+  carries `observed_world.graph`. Synthetic tests cover neutral gray portal
+  geometry and a branch/loop chronology graph; Q2 graph 14 regions/50
+  contacts/1 component/14 branch/37 loops/degree 7.14/coverage 1.0 (2 region
+  portals, 8 related contacts, mean sky 0.624); Wolf 15/51/1/15/37/6.80/1.0
+  (5 portals, 27 contacts, mean sky 0.945). Remaining: depth/pose-observable
+  floor-level/dihedral/motor values (currently explicit `None`, honest
+  unknown in the 2D scan), source-order held-out prediction helper (gate
+  covers it), and closure-plan consumption (F4).
 - [x] **F1.4 — Migrate every consumer to the one record.** `seed build`,
   `wholeness` fusion, `world report`, `--unfold-scene`, closure/route/play
   consume the same record/digest; fix `append_observed_world` atom/material
@@ -343,7 +376,10 @@ attested measurement.
   conformance 25/25, lawful 34/34, single-world 9/9, diversity 35/35,
   source-fidelity 24/24); evidence
   `/mnt/storage/opencode/source_fidelity/f1_4_v2_rebuild.json`; whitepaper
-  §3.1.4 + ledger updated.
+  §3.1.4 + ledger updated. Canonical bundles refreshed after the F1.2/F1.3
+  observed-enrichment slice below: Q2 `bda224e53abc…` (world `ad21c501e6a6…`)
+  and Wolf `c6e127d4ae85…` (`95ae5c2cd1cb…`); closure/route digests unchanged;
+  prior v2 bundles kept as `*_v2.lvl`.
 
 ### F2 — One material p-set, one surface form
 

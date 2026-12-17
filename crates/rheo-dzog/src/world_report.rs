@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::implicate::{ImplicateSeed, SeedBiome};
 use crate::observed_level::ObservedRoomSet;
-use crate::observed_world::{MaterialMergePolicy, ObservedWorld, RegionSupport};
+use crate::observed_world::{
+    ContactGraphMetrics, MaterialMergePolicy, ObservedWorld, RegionSupport,
+};
 
 pub const WORLD_REPORT_SCHEMA: &str = "rheo-world-report/1";
 
@@ -121,6 +123,7 @@ pub struct ObservedWorldReport {
     pub material_appearance_count: usize,
     pub object_detail_count: usize,
     pub contact_relation_count: usize,
+    pub graph: ContactGraphMetrics,
     pub regions: Vec<ObservedWorldRegionReport>,
     pub chronology: Vec<u16>,
 }
@@ -387,6 +390,7 @@ fn observed_world_report(world: &ObservedWorld) -> ObservedWorldReport {
             .iter()
             .filter(|c| c.relation.is_some())
             .count(),
+        graph: world.contact_graph_metrics(),
         regions,
         chronology: world.chronology.clone(),
     }
