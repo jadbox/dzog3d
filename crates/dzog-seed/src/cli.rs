@@ -14,6 +14,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         [verb, path, rest @ ..] if verb == "inspect" => inspect(path, rest),
         [verb, bundle, seed, rest @ ..] if verb == "audit" => audit(bundle, seed, rest),
         [verb, seed, out] if verb == "shuffle" => shuffle(seed, out),
+        [verb, seed, rest @ ..] if verb == "biome-unfold" => biome_unfold(seed, rest),
         [verb, bundle, rest @ ..] if verb == "assess" => assess(bundle, rest),
         [verb, bundle, rest @ ..] if verb == "factor-graph" => factor_graph(bundle, rest),
         [verb, bundle, rest @ ..] if verb == "observe" => observe(bundle, rest),
@@ -23,7 +24,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         [verb, rest @ ..] if verb == "capture-controls" => capture_controls(rest),
         [verb, seed, rest @ ..] if verb == "agreement" => agreement(seed, rest),
         _ => Err(
-            "usage: dzog-gen seed <enfold <bundle> <out.seed> [options] | calibrate <bundle> [--scales] | inspect <seed> [--json] | audit <bundle> <seed> [options] | shuffle <seed> <out.seed> | assess <bundle> [--json] [--max-points N] [--no-calibrate] | factor-graph <bundle> [--json] [--sigma PX] [--max-iterations N] [--associate] [--association-radius M] [--association-reprojection PX] | --pixel-tracks [--pixel-min-ncc F] [--pixel-search-radius N] [--pixel-grid-stride N] [--pixel-max-tracks N] [--pixel-max-new N] [--prune-view-support N] [--holdout-mod N --holdout-phase P] [--max-points N] [--no-calibrate] | observe <bundle> [--json] [--fps F] [--max-points N] [--no-calibrate] | wholeness <bundle> [--json] [--ablate CHANNEL] [--shuffle-frames] [--fps F] [--max-points N] [--no-calibrate] | observe-calibrate <bundle>... [--split F] [--json] [--fps F] [--max-points N] [--no-calibrate] | moments [--json] [--seed <path>] | agreement <seed> [--json] | capture-controls [--json]>"
+            "usage: dzog-gen seed <enfold <bundle> <out.seed> [options] | calibrate <bundle> [--scales] | inspect <seed> [--json] | audit <bundle> <seed> [options] | shuffle <seed> <out.seed> | biome-unfold <seed> [--from K] [--to K] [--swap-source] [--json] | assess <bundle> [--json] [--max-points N] [--no-calibrate] | factor-graph <bundle> [--json] [--sigma PX] [--max-iterations N] [--associate] [--association-radius M] [--association-reprojection PX] | --pixel-tracks [--pixel-min-ncc F] [--pixel-search-radius N] [--pixel-grid-stride N] [--pixel-max-tracks N] [--pixel-max-new N] [--prune-view-support N] [--holdout-mod N --holdout-phase P] [--max-points N] [--no-calibrate] | observe <bundle> [--json] [--fps F] [--max-points N] [--no-calibrate] | wholeness <bundle> [--json] [--ablate CHANNEL] [--shuffle-frames] [--fps F] [--max-points N] [--no-calibrate] | observe-calibrate <bundle>... [--split F] [--json] [--fps F] [--max-points N] [--no-calibrate] | moments [--json] [--seed <path>] | agreement <seed> [--json] | capture-controls [--json]>"
                 .into(),
         ),
     }
@@ -1176,6 +1177,79 @@ fn observe(bundle: &str, rest: &[String]) -> Result<(), String> {
                 frame.mask.as_ref().map(|mask| mask.coverage)
             );
         }
+    }
+    Ok(())
+}
+
+fn biome_unfold(path: &str, rest: &[String]) -> Result<(), String> {
+    use rheo_dzog::unfoldment::biome_continuation_report;
+    let mut k_lo = -16i32;
+    let mut k_hi = 64i32;
+    let mut json = false;
+    let mut swap_source = false;
+    let mut index = 0usize;
+    while index < rest.len() {
+        match rest[index].as_str() {
+            "--json" => {
+                json = true;
+                index += 1;
+            }
+            "--swap-source" => {
+                swap_source = true;
+                index += 1;
+            }
+            "--from" => {
+                let value = rest.get(index + 1).ok_or("--from needs a value")?;
+                k_lo = value
+                    .parse::<i32>()
+                    .map_err(|_| format!("invalid --from {value:?}"))?;
+                index += 2;
+            }
+            "--to" => {
+                let value = rest.get(index + 1).ok_or("--to needs a value")?;
+                k_hi = value
+                    .parse::<i32>()
+                    .map_err(|_| format!("invalid --to {value:?}"))?;
+                index += 2;
+            }
+            other => return Err(format!("unknown biome-unfold option {other}")),
+        }
+    }
+    let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
+    let mut seed = ImplicateSeed::decode(&bytes)?;
+    if swap_source {
+        // Video-swap control: change only the source digest while keeping the
+        // observed biome regions/contacts intact; inferred continuation must
+        // differ.
+        seed.source_digest[0] ^= 0x5a;
+    }
+    let report = biome_continuation_report(&seed, k_lo, k_hi)?;
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).map_err(|error| error.to_string())?
+        );
+    } else {
+        let seq: Vec<String> = report
+            .sequence
+            .iter()
+            .map(|id| id.to_string())
+            .collect();
+        println!(
+            "biome unfold: regions {} bays {}..={} distinct {} transitions {} contact followed/breaks {}/{} max_run {} period {:?}",
+            report.regions,
+            report.k_lo,
+            report.k_hi,
+            report.distinct_regions,
+            report.transitions,
+            report.contact_followed,
+            report.contact_breaks,
+            report.max_run,
+            report.period
+        );
+        println!("sequence: {}", seq.join(" "));
+        println!("region materials: {:?}", report.region_materials);
+        println!("region contacts: {:?}", report.region_contacts);
     }
     Ok(())
 }

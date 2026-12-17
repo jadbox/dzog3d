@@ -6,7 +6,9 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::implicate::{ImplicateSeed, SeedBiome};
+use crate::implicate::{
+    BiomeContact, BiomeMotor, BiomeRegion, ImplicateSeed, SeedBiome,
+};
 use crate::observed_level::ObservedRoomSet;
 use crate::observer::ObserverRecord;
 use crate::provenance::Origin;
@@ -406,6 +408,330 @@ pub fn extract_wholeness_channels(
     })
 }
 
+/// Deterministic digest of the observer record JSON. Used when the biome is
+/// extracted directly from the raw observer record without an observed-room
+/// section.
+pub fn observer_record_digest(record: &ObserverRecord) -> Result<[u8; 32], String> {
+    let bytes = serde_json::to_vec(record)
+        .map_err(|error| format!("observer record digest: {error}"))?;
+    Ok(Sha256::digest(&bytes).into())
+}
+
+fn first_visible_frame(record: &ObserverRecord, point: [f32; 3]) -> usize {
+    for frame in &record.frames {
+        let v = &frame.view;
+        let d = [
+            point[0] - v.center[0],
+            point[1] - v.center[1],
+            point[2] - v.center[2],
+        ];
+        let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        if len <= 1.0e-6 {
+            return frame.index;
+        }
+        let f = v.forward;
+        let flen = (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt();
+        if flen <= 1.0e-6 || !v.fov_y.is_finite() || v.fov_y <= 0.0 {
+            continue;
+        }
+        let cos_angle = (d[0] * f[0] + d[1] * f[1] + d[2] * f[2]) / (len * flen);
+        let max_angle = (v.fov_y * 0.75).max(0.25).min(std::f32::consts::PI * 0.48);
+        if cos_angle >= max_angle.cos() {
+            return frame.index;
+        }
+    }
+    record.frames.len()
+}
+
+/// C3 raw observer-record p-set extraction: derive the compact `SeedBiome`
+/// directly from observed seed atoms grouped by spatial material p-sets,
+/// ordered by the causal observer route (first frame seeing each p-set
+/// centroid). This replaces the legacy observed-room heuristic fallback when
+/// a bundle carries no `observed/rooms` section; it uses only observed atoms
+/// and the observer record, labels every region/contact/motor `Observed`,
+/// and never consults frame-local colors or a game profile. When the seed
+/// already carries ordered observed rooms it delegates to
+/// `SeedBiome::from_implicate` so existing observed-room material roles stay
+/// lossless.
+pub fn extract_biome_from_observer(
+    seed: &ImplicateSeed,
+    record: &ObserverRecord,
+) -> Result<SeedBiome, String> {
+    validate_causal_record(record)?;
+    for attachment in &record.attachments {
+        attachment.validate()?;
+    }
+    let digest = observer_record_digest(record)?;
+    if !seed.rooms.is_empty() {
+        return SeedBiome::from_implicate(seed, digest);
+    }
+    // Group spatially observed p-set atoms by material index.
+    let mut groups: std::collections::BTreeMap<u16, Vec<&crate::implicate::SeedAtom>> =
+        std::collections::BTreeMap::new();
+    for atom in &seed.atoms {
+        if atom.provenance != Origin::Observed
+            || atom.observations == 0
+            || atom.plane.is_free_space()
+            || atom.material as usize >= seed.materials.len()
+        {
+            continue;
+        }
+        groups.entry(atom.material).or_default().push(atom);
+    }
+    if groups.is_empty() {
+        // Honest empty biome for a seed with no observed material p-sets.
+        let biome = SeedBiome::from_implicate(seed, digest)?;
+        return Ok(biome);
+    }
+    let total_atoms: usize = groups.values().map(Vec::len).sum();
+    // Global support roles: dominant observed floor (normal +y) and ceiling
+    // (normal -y) materials, if present.
+    let mut floor_counts = vec![0usize; seed.materials.len()];
+    let mut ceil_counts = vec![0usize; seed.materials.len()];
+    for atom in seed.atoms.iter().filter(|a| {
+        a.provenance == Origin::Observed
+            && a.observations > 0
+            && !a.plane.is_free_space()
+            && (a.material as usize) < seed.materials.len()
+    }) {
+        let ny = atom.plane.normal[1];
+        if ny > 0.65 {
+            floor_counts[atom.material as usize] += 1;
+        } else if ny < -0.65 {
+            ceil_counts[atom.material as usize] += 1;
+        }
+    }
+    let dominant = |counts: &[usize]| -> u16 {
+        counts
+            .iter()
+            .enumerate()
+            .max_by(|(ia, a), (ib, b)| a.cmp(b).then_with(|| ib.cmp(ia)))
+            .map(|(index, _)| index as u16)
+            .unwrap_or(0)
+    };
+    let floor_material = dominant(&floor_counts);
+    let ceil_material = dominant(&ceil_counts);
+    struct GroupStat {
+        material: u16,
+        atoms: usize,
+        centroid: [f32; 3],
+        size: [f32; 3],
+        normal: [f32; 3],
+        aperture: f32,
+        order: usize,
+    }
+    let mut stats: Vec<GroupStat> = Vec::with_capacity(groups.len());
+    for (&material, atoms) in &groups {
+        let mut min = [f32::INFINITY; 3];
+        let mut max = [f32::NEG_INFINITY; 3];
+        let mut center = [0.0f64; 3];
+        let mut normal_sum = [0.0f64; 3];
+        let mut aperture_sum = 0.0f32;
+        for atom in atoms {
+            for axis in 0..3 {
+                min[axis] = min[axis].min(atom.position[axis]);
+                max[axis] = max[axis].max(atom.position[axis]);
+                center[axis] += atom.position[axis] as f64;
+            }
+            let n = atom.plane.normal;
+            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            if len > 1.0e-6 && n[1].abs() <= 0.75 {
+                for axis in 0..3 {
+                    normal_sum[axis] += (n[axis] / len) as f64;
+                }
+            }
+            aperture_sum += atom.plane.aperture.clamp(0.0, 1.0);
+        }
+        let inv = 1.0 / atoms.len() as f64;
+        let centroid = [
+            (center[0] * inv) as f32,
+            (center[1] * inv) as f32,
+            (center[2] * inv) as f32,
+        ];
+        let nlen = (normal_sum[0] * normal_sum[0]
+            + normal_sum[1] * normal_sum[1]
+            + normal_sum[2] * normal_sum[2])
+            .sqrt();
+        let normal = if nlen > 1.0e-5 {
+            [
+                (normal_sum[0] / nlen) as f32,
+                (normal_sum[1] / nlen) as f32,
+                (normal_sum[2] / nlen) as f32,
+            ]
+        } else {
+            [0.0, 0.0, 1.0]
+        };
+        stats.push(GroupStat {
+            material,
+            atoms: atoms.len(),
+            centroid,
+            size: [
+                (max[0] - min[0]).max(0.0),
+                (max[1] - min[1]).max(0.0),
+                (max[2] - min[2]).max(0.0),
+            ],
+            normal,
+            aperture: (aperture_sum / atoms.len() as f32).clamp(0.0, 1.0),
+            order: first_visible_frame(record, centroid),
+        });
+    }
+    // Order regions by the causal observer route (first seeing frame), then
+    // material index. The order is a whole-video invariant.
+    stats.sort_by(|a, b| {
+        a.order
+            .cmp(&b.order)
+            .then_with(|| a.material.cmp(&b.material))
+    });
+    let axis_median = |axis: usize| -> f32 {
+        let mut values: Vec<f32> = stats.iter().map(|g| g.size[axis]).collect();
+        values.sort_by(f32::total_cmp);
+        let median = values[values.len() / 2];
+        if median.is_finite() && median > 1.0e-4 {
+            median
+        } else {
+            seed.support_cell.max(1.0e-4)
+        }
+    };
+    let medians = [axis_median(0), axis_median(2), axis_median(1)];
+    // Spatial nearest-neighbour contact graph from region centroids.
+    let n = stats.len();
+    let mut adjacency: Vec<Vec<(f32, usize)>> = vec![Vec::new(); n];
+    for i in 0..n {
+        for j in i + 1..n {
+            let d = closure_dist(stats[i].centroid, stats[j].centroid);
+            adjacency[i].push((d, j));
+            adjacency[j].push((d, i));
+        }
+    }
+    for edges in &mut adjacency {
+        edges.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    }
+    let mut contact_sets: Vec<std::collections::BTreeSet<usize>> =
+        vec![std::collections::BTreeSet::new(); n];
+    for i in 0..n {
+        if let Some((_, nearest)) = adjacency[i].first().copied() {
+            contact_sets[i].insert(nearest);
+            contact_sets[nearest].insert(i);
+        }
+    }
+    let mut pairs: Vec<(f32, usize, usize)> = Vec::new();
+    for i in 0..n {
+        for &(d, j) in &adjacency[i] {
+            if i < j {
+                pairs.push((d, i, j));
+            }
+        }
+    }
+    pairs.sort_by(|a, b| {
+        a.0.total_cmp(&b.0)
+            .then_with(|| a.1.cmp(&b.1))
+            .then_with(|| a.2.cmp(&b.2))
+    });
+    for (_, i, j) in pairs {
+        if contact_sets[i].len() < 4 && contact_sets[j].len() < 4 {
+            contact_sets[i].insert(j);
+            contact_sets[j].insert(i);
+        }
+    }
+    let mut regions = Vec::with_capacity(n);
+    let mut slot_neighbors = vec![[u16::MAX; 4]; n];
+    for i in 0..n {
+        let mut ordered: Vec<usize> = contact_sets[i].iter().copied().collect();
+        ordered.sort_by(|a, b| {
+            let da = closure_dist(stats[i].centroid, stats[*a].centroid);
+            let db = closure_dist(stats[i].centroid, stats[*b].centroid);
+            da.total_cmp(&db).then_with(|| a.cmp(b))
+        });
+        for (slot, neighbor) in ordered.iter().take(4).enumerate() {
+            slot_neighbors[i][slot] = *neighbor as u16;
+        }
+    }
+    for (index, stat) in stats.iter().enumerate() {
+        let extent = [
+            (stat.size[0] / medians[0]).clamp(0.82, 1.30),
+            (stat.size[2] / medians[2]).clamp(0.82, 1.30),
+            (stat.size[1] / medians[1]).clamp(0.82, 1.30),
+        ];
+        let extent = extent.map(|v| if v.is_finite() && v > 0.0 { v } else { 1.0 });
+        let form = seed
+            .materials
+            .get(stat.material as usize)
+            .map(|m| m.form)
+            .unwrap_or(0);
+        regions.push(BiomeRegion {
+            id: index as u16,
+            materials: [stat.material, stat.material, floor_material, ceil_material],
+            plane_family: stat.normal,
+            extent,
+            contact: slot_neighbors[index],
+            form,
+            aperture: stat.aperture,
+            light: [0.0, 0.0],
+            weight: stat.atoms as f32 / total_atoms.max(1) as f32,
+            provenance: Origin::Observed,
+        });
+    }
+    let mut contacts = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for (index, region) in regions.iter().enumerate() {
+        for neighbor in region.contact {
+            if neighbor == u16::MAX || neighbor as usize >= regions.len() {
+                continue;
+            }
+            if neighbor as usize == index {
+                continue;
+            }
+            let pair = if index < neighbor as usize {
+                (index as u16, neighbor)
+            } else {
+                (neighbor, index as u16)
+            };
+            if !seen.insert(pair) {
+                continue;
+            }
+            let other = &regions[pair.1 as usize];
+            let aperture = 0.5 * (region.aperture + other.aperture);
+            contacts.push(BiomeContact {
+                a: pair.0,
+                b: pair.1,
+                aperture,
+                transmission: (1.0 - aperture).clamp(0.0, 1.0),
+                weight: region.weight.min(other.weight),
+                provenance: Origin::Observed,
+            });
+        }
+    }
+    let motors = if regions.is_empty() {
+        Vec::new()
+    } else {
+        seed.motors
+            .iter()
+            .map(|motor| BiomeMotor {
+                region: 0,
+                rotor: motor.rotor,
+                translation: motor.translation,
+                weight: motor.weight,
+                scale: motor.scale,
+                provenance: Origin::Observed,
+            })
+            .collect()
+    };
+    let biome = SeedBiome {
+        source_digest: seed.source_digest,
+        observer_digest: digest,
+        regions,
+        contacts,
+        motors,
+    };
+    biome.validate(seed.materials.len(), seed.levels)?;
+    Ok(biome)
+}
+
+fn closure_dist(a: [f32; 3], b: [f32; 3]) -> f32 {
+    let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+}
+
 /// Fuse observer channels with the enfolded seed/observed room support into
 /// one `WholenessBiome`. World-channel ablations change the projected seed
 /// biome; observer/persistent-event ablations leave the world seed unchanged
@@ -661,6 +987,124 @@ mod tests {
         let shuffled = shuffle_observer_frames(&record).unwrap();
         let error = fuse_wholeness_biome(&seed, &rooms, &shuffled, ChannelAblation::None).unwrap_err();
         assert!(error.contains("causal"), "unexpected error {error}");
+    }
+
+    #[test]
+    fn static_clip_control_has_zero_motion_but_valid_biome() {
+        let seed = seed();
+        let rooms = rooms();
+        let moving = record();
+        let mut static_capture = capture();
+        static_capture.motion_rank = 0;
+        static_capture.route_closure = 0.0;
+        let inputs: Vec<ObserverFrameInput> = (0..3)
+            .map(|index| ObserverFrameInput {
+                time_s: index as f32 * 0.2,
+                step_s: 0.2,
+                view: crate::capture::CaptureView {
+                    center: [0.0, 1.6, 0.0],
+                    right: [1.0, 0.0, 0.0],
+                    up: [0.0, 1.0, 0.0],
+                    forward: [0.0, 0.0, 1.0],
+                    fov_y: 70.0f32.to_radians(),
+                    width: 64,
+                    height: 48,
+                },
+                coverage: 0.9,
+                mask: Some(ObserverMaskSummary {
+                    coverage: 0.1,
+                    bottom_share: 0.5,
+                    center_share: 0.1,
+                    bbox: Some([0.0, 0.8, 1.0, 1.0]),
+                    provenance: Origin::Inferred,
+                }),
+                attention: Some([0.5, 0.5]),
+                flow: (index > 0).then_some(ObserverMotionSummary {
+                    mean_flow: [0.0, 0.0],
+                    residual: 0.0,
+                    dynamic_fraction: 0.0,
+                    confidence: 0.7,
+                }),
+                pose_sigma: None,
+            })
+            .collect();
+        let static_record = build_observer_record(&inputs, static_capture).unwrap();
+        let still = fuse_wholeness_biome(&seed, &rooms, &static_record, ChannelAblation::None).unwrap();
+        assert_eq!(still.channels.motion_parallax.motion_rank, 0);
+        assert_eq!(still.channels.motion_parallax.mean_flow_magnitude, 0.0);
+        assert_eq!(still.channels.motion_parallax.mean_dynamic_fraction, 0.0);
+        assert!(!still.channels.motion_parallax.cycle_detected);
+        assert!(!still.seed_biome.regions.is_empty());
+        let moving_biome = fuse_wholeness_biome(&seed, &rooms, &moving, ChannelAblation::None).unwrap();
+        assert_ne!(still.channel_digest, moving_biome.channel_digest);
+    }
+
+    #[test]
+    fn raw_observer_record_extracts_ordered_biome_p_sets_without_room_heuristics() {
+        let mut seed = seed();
+        seed.rooms.clear();
+        seed.materials.clear();
+        seed.atoms.clear();
+        for material in 0..3u16 {
+            seed.push_material(SeedMaterial {
+                albedo: [0.2 + 0.2 * material as f32, 0.3, 0.4],
+                roughness: 0.7,
+                form: material as u32,
+                weight: 0.5,
+            })
+            .unwrap();
+        }
+        let push = |seed: &mut ImplicateSeed,
+                    material: u16,
+                    position: [f32; 3],
+                    normal: [f32; 3],
+                    aperture: f32| {
+            let offset = -(normal[0] * position[0] + normal[1] * position[1] + normal[2] * position[2]);
+            seed.push_atom(SeedAtom {
+                position,
+                plane: SeedPlane::new(normal, offset, aperture, 0.0).unwrap(),
+                distinction: [0.8, 0.4, 0.2, 0.8],
+                heat: SeedHeat::new(0.7, 0.5, 0.2, 0.4).unwrap(),
+                scale: 0,
+                material,
+                provenance: Origin::Observed,
+                observations: 3,
+                residual: 0.01,
+            })
+            .unwrap();
+        };
+        for i in 0..3 {
+            push(&mut seed, 0, [i as f32 * 0.5, 1.0, 0.0], [0.0, 0.0, 1.0], 0.1);
+            push(&mut seed, 1, [i as f32 * 0.5, 1.0, 1.0], [1.0, 0.0, 0.0], 0.2);
+            push(&mut seed, 2, [i as f32 * 0.5, 0.0, -1.0], [0.0, 1.0, 0.0], 0.3);
+        }
+        let record = record();
+        let biome = extract_biome_from_observer(&seed, &record).unwrap();
+        assert_eq!(biome.regions.len(), 3);
+        assert_eq!(biome.observer_digest.len(), 32);
+        let mut extracted: Vec<u16> = biome
+            .regions
+            .iter()
+            .map(|region| region.materials[0])
+            .collect();
+        extracted.sort_unstable();
+        assert_eq!(extracted, vec![0, 1, 2]);
+        assert_eq!(biome.regions[0].materials[0], 1, "first observer-visible p-set leads");
+        assert!(biome.regions.iter().all(|r| r.provenance == Origin::Observed));
+        assert!(!biome.contacts.is_empty());
+        assert_eq!(biome.contacts[0].provenance, Origin::Observed);
+        assert!(biome.validate(seed.materials.len(), seed.levels).is_ok());
+        let again = extract_biome_from_observer(&seed, &record).unwrap();
+        assert_eq!(biome, again, "observer p-set extraction is deterministic");
+        let shuffled = shuffle_observer_frames(&record).unwrap();
+        assert!(extract_biome_from_observer(&seed, &shuffled).is_err());
+        // Video-swap control: source digest change alters the biome digest
+        // while observed region p-sets stay identical.
+        let mut swapped = seed.clone();
+        swapped.source_digest[0] ^= 0x5a;
+        let swapped_biome = extract_biome_from_observer(&swapped, &record).unwrap();
+        assert_eq!(biome.regions, swapped_biome.regions);
+        assert_eq!(biome.source_digest != swapped_biome.source_digest, true);
     }
 
     #[test]

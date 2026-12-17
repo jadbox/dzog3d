@@ -2774,6 +2774,26 @@ shuffle is refused as non-causal. `dzog-gen seed wholeness` exposes the
 projection; `scripts/wholeness_channel_gate.py` passes 11/11 on Q2+Wolf
 (`/mnt/storage/opencode/wholeness_gate/`).
 
+**Biome seed extraction and held-out biome unfold (C3/C5, 2026-12-17).**
+`SeedBiome` binds the ordered whole-video p-set invariants (regions:
+materials, plane family, extent, contact aperture, form/light/weight; contact
+matrix edges; recurrent motors; source and observer digests) in SEED version
+3 with legacy SEED2 decode unchanged. Production `--unfold-scene` fuses the
+observer wholeness record; if a bundle carries no `observed/rooms` section it
+extracts the biome directly from raw observed p-set atoms ordered by the
+causal observer route (`wholeness::extract_biome_from_observer`), so the
+legacy observed-room extractor is off the production path. The inference
+closure walks the biome contact matrix deterministically
+(`unfoldment::biome_theme_sequence`; `biome_continuation_report` /
+`dzog-gen seed biome-unfold`) so bounded chambers follow observed region
+transitions, visit held-out source regions with the source's global order,
+and are not a periodic room/palette grammar. `scripts/biome_unfold_gate.py`
+passes 13/13 on Q2+Wolf: held-out bays -32..128 follow 160/160 contacts with
+0 breaks; Wolf 4/4 regions aperiodic; Q2 2-room single-edge alternation;
+video-swap changes inferred continuation while preserving observed invariants;
+static-clip control keeps motion rank 0 and a valid biome; raw observer p-set
+fallback unfolds without `observed/rooms`.
+
 **Observer world-frame overlay mask + unified corpus metrics (2026-12-17).**
 `observed_level::observe_room_set` now filters screen-space non-world frames
 using only generic image statistics over the central world window: spatial

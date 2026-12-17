@@ -6238,6 +6238,259 @@ fn closure_vent_panel(
     );
 }
 
+/// Deterministic counter-keyed maximum-entropy theme sequence over an
+/// observed contact graph. Walk forward from the anchor via observed
+/// contact-matrix neighbours (weighted by region weight and keyed by
+/// `source_digest`), and backward via reverse edges. Used by the production
+/// inference closure; exposed through `biome_continuation_report` for gates.
+fn biome_theme_sequence(
+    seed: &ImplicateSeed,
+    themes: &[SeedRoom],
+    k_lo: i32,
+    k_hi: i32,
+) -> Vec<usize> {
+    if themes.is_empty() || k_lo > 0 || k_hi < 0 || k_lo > k_hi {
+        return Vec::new();
+    }
+    let weighted_theme = |ordinal: i32| -> usize {
+        if themes.len() == 1 {
+            return 0;
+        }
+        let total: f32 = themes.iter().map(|t| t.weight.max(1.0e-6)).sum();
+        let phase = cell_hash01(seed, 0, 0, 211);
+        let unit = (ordinal as f32 * 0.61803399 + phase).rem_euclid(1.0) * total;
+        let mut cursor = 0.0f32;
+        for (index, theme) in themes.iter().enumerate() {
+            cursor += theme.weight.max(1.0e-6);
+            if unit < cursor {
+                return index;
+            }
+        }
+        themes.len().saturating_sub(1)
+    };
+    let seq_len = (k_hi - k_lo + 1) as usize;
+    let mut theme_seq = vec![0usize; seq_len];
+    let seq_idx = |k: i32| (k - k_lo) as usize;
+    theme_seq[seq_idx(0)] = weighted_theme(0);
+    for k in 1..=k_hi {
+        let prev = theme_seq[seq_idx(k - 1)];
+        let mut candidates: Vec<usize> = themes[prev]
+            .neighbors
+            .iter()
+            .filter_map(|neighbor| {
+                if *neighbor == u16::MAX {
+                    None
+                } else {
+                    let index = *neighbor as usize;
+                    (index < themes.len() && index != prev).then_some(index)
+                }
+            })
+            .collect();
+        candidates.sort_unstable();
+        candidates.dedup();
+        let chosen = if candidates.is_empty() {
+            weighted_theme(k)
+        } else if candidates.len() == 1 {
+            candidates[0]
+        } else {
+            let total: f32 = candidates
+                .iter()
+                .map(|index| themes[*index].weight.max(1.0e-6))
+                .sum();
+            let mut cursor = cell_hash01(seed, k, 11, 29) * total;
+            let mut pick = candidates[0];
+            for index in candidates {
+                cursor -= themes[index].weight.max(1.0e-6);
+                if cursor <= 0.0 {
+                    pick = index;
+                    break;
+                }
+            }
+            pick
+        };
+        theme_seq[seq_idx(k)] = chosen;
+    }
+    for k in (k_lo..0).rev() {
+        let current = theme_seq[seq_idx(k + 1)];
+        let mut candidates: Vec<usize> = themes
+            .iter()
+            .enumerate()
+            .filter(|(index, theme)| {
+                *index != current
+                    && theme
+                        .neighbors
+                        .iter()
+                        .any(|neighbor| *neighbor != u16::MAX && *neighbor as usize == current)
+            })
+            .map(|(index, _)| index)
+            .collect();
+        candidates.sort_unstable();
+        candidates.dedup();
+        theme_seq[seq_idx(k)] = if candidates.is_empty() {
+            weighted_theme(k)
+        } else {
+            candidates[(cell_hash01(seed, k, 13, 31) * candidates.len() as f32) as usize
+                % candidates.len()]
+        };
+    }
+    theme_seq
+}
+
+/// Measured biome continuation over a held-out bay range: the projected
+/// region sequence plus contact-graph order and repetition diagnostics.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct BiomeContinuationReport {
+    pub regions: usize,
+    pub k_lo: i32,
+    pub k_hi: i32,
+    /// Region ids per bay index `k_lo..=k_hi`.
+    pub sequence: Vec<u16>,
+    pub distinct_regions: usize,
+    pub transitions: usize,
+    pub contact_followed: usize,
+    pub contact_breaks: usize,
+    pub max_run: usize,
+    /// Smallest exact period of the sequence, if periodic.
+    pub period: Option<usize>,
+    pub region_materials: Vec<[u16; 4]>,
+    pub region_contacts: Vec<[u16; 4]>,
+    /// Digest of the deterministic inferred bay layout (depth/width/height
+    /// jitter keyed by the seed source digest and region sequence). Changes on
+    /// a video swap even when a two-region contact graph forces the same room
+    /// alternation.
+    pub layout_digest: String,
+}
+
+/// Extract the ordered biome region themes from the seed (biome invariants
+/// first, then legacy rooms). Empty when the seed has neither.
+fn seed_biome_themes(seed: &ImplicateSeed) -> Vec<SeedRoom> {
+    if let Some(biome) = seed.biome.as_ref().filter(|b| !b.regions.is_empty()) {
+        return biome
+            .regions
+            .iter()
+            .map(|region| SeedRoom {
+                wall: region.materials[0],
+                accent: region.materials[1],
+                floor: region.materials[2],
+                ceiling: region.materials[3],
+                weight: region.weight,
+                width_scale: region.extent[0],
+                depth_scale: region.extent[1],
+                height_scale: region.extent[2],
+                opening_share: region.aperture,
+                neighbors: region.contact,
+            })
+            .collect();
+    }
+    seed.rooms.clone()
+}
+
+/// Public C3/C5 diagnostic: project the seed's `SeedBiome` through the same
+/// inference closure continuation for a held-out bay range `k_lo..=k_hi`.
+pub fn biome_continuation_report(
+    seed: &ImplicateSeed,
+    k_lo: i32,
+    k_hi: i32,
+) -> Result<BiomeContinuationReport, String> {
+    if k_lo > 0 || k_hi < 0 || k_lo > k_hi {
+        return Err("biome continuation range must satisfy k_lo <= 0 <= k_hi".into());
+    }
+    if (k_hi as i64 - k_lo as i64) > 8192 {
+        return Err("biome continuation range exceeds 8192 bays".into());
+    }
+    let themes = seed_biome_themes(seed);
+    if themes.is_empty() {
+        return Err("seed carries no biome regions or observed rooms".into());
+    }
+    let raw = biome_theme_sequence(seed, &themes, k_lo, k_hi);
+    let sequence: Vec<u16> = raw.iter().map(|index| *index as u16).collect();
+    let mut distinct = std::collections::BTreeSet::new();
+    let mut transitions = 0usize;
+    let mut followed = 0usize;
+    let mut breaks = 0usize;
+    let mut max_run = 0usize;
+    let mut run = 0usize;
+    for (position, &index) in raw.iter().enumerate() {
+        distinct.insert(index);
+        if position > 0 {
+            let prev = raw[position - 1];
+            if prev != index {
+                transitions += 1;
+                run = 1;
+            } else {
+                run += 1;
+            }
+            let prev_theme = &themes[prev];
+            let linked = prev_theme.neighbors.iter().any(|neighbor| {
+                *neighbor != u16::MAX
+                    && (*neighbor as usize) < themes.len()
+                    && *neighbor as usize == index
+            }) || themes[index].neighbors.iter().any(|neighbor| {
+                *neighbor != u16::MAX
+                    && (*neighbor as usize) < themes.len()
+                    && *neighbor as usize == prev
+            });
+            if linked {
+                followed += 1;
+            } else {
+                breaks += 1;
+            }
+        } else {
+            run = 1;
+        }
+        max_run = max_run.max(run);
+    }
+    let n = sequence.len();
+    let mut period = None;
+    for p in 1..=n / 2 {
+        if (0..n - p).all(|i| sequence[i] == sequence[i + p]) {
+            period = Some(p);
+            break;
+        }
+    }
+    let region_materials = if let Some(biome) = seed.biome.as_ref().filter(|b| !b.regions.is_empty()) {
+        biome.regions.iter().map(|r| r.materials).collect()
+    } else {
+        themes
+            .iter()
+            .map(|room| [room.wall, room.accent, room.floor, room.ceiling])
+            .collect()
+    };
+    let region_contacts = themes.iter().map(|room| room.neighbors).collect();
+    let mut layout = sha2::Sha256::new();
+    use sha2::Digest as _;
+    let seq_idx = |k: i32| (k - k_lo) as usize;
+    for k in k_lo..=k_hi {
+        let theme = &themes[raw[seq_idx(k)]];
+        let bay = theme.depth_scale
+            * (1.0 + (cell_hash01(seed, k, 43, 19) - 0.5) * 0.14);
+        let width = theme.width_scale
+            * (1.0 + (cell_hash01(seed, k, 47, 23) - 0.5) * 0.10);
+        let height = theme.height_scale
+            * (1.0 + (cell_hash01(seed, k, 53, 29) - 0.5) * 0.10);
+        for value in [bay, width, height] {
+            layout.update(value.to_le_bytes());
+        }
+        layout.update([raw[seq_idx(k)] as u8]);
+    }
+    let layout_digest = format!("{:x}", layout.finalize());
+    Ok(BiomeContinuationReport {
+        regions: themes.len(),
+        k_lo,
+        k_hi,
+        sequence,
+        distinct_regions: distinct.len(),
+        transitions,
+        contact_followed: followed,
+        contact_breaks: breaks,
+        max_run,
+        period,
+        region_materials,
+        region_contacts,
+        layout_digest,
+    })
+}
+
 #[derive(Clone, Copy)]
 struct ClosureAnnex {
     side: f32,
@@ -6451,90 +6704,11 @@ fn inferred_surface_closure(
     let k_lo = search_lo.min(0) - 1;
     let k_hi = search_hi.max(0) + 1;
     // Observed room adjacency walk: the room motif sequence follows the seed's
-    // measured room-neighbor transitions where present, falling back to a
+    // measured contact-matrix transitions where present, falling back to a
     // low-discrepancy weighted sequence. This keeps the observed level's
     // room-to-room variety instead of repeating the dominant room forever.
-    let weighted_theme = |ordinal: i32| -> usize {
-        if themes.len() == 1 {
-            return 0;
-        }
-        let total: f32 = themes.iter().map(|t| t.weight.max(1.0e-6)).sum();
-        let phase = cell_hash01(seed, 0, 0, 211);
-        let unit = (ordinal as f32 * 0.61803399 + phase).rem_euclid(1.0) * total;
-        let mut cursor = 0.0f32;
-        for (index, theme) in themes.iter().enumerate() {
-            cursor += theme.weight.max(1.0e-6);
-            if unit < cursor {
-                return index;
-            }
-        }
-        themes.len().saturating_sub(1)
-    };
-    let seq_len = (k_hi - k_lo + 1) as usize;
-    let mut theme_seq = vec![0usize; seq_len];
     let seq_idx = |k: i32| (k - k_lo) as usize;
-    theme_seq[seq_idx(0)] = weighted_theme(0);
-    for k in 1..=k_hi {
-        let prev = theme_seq[seq_idx(k - 1)];
-        let mut candidates: Vec<usize> = themes[prev]
-            .neighbors
-            .iter()
-            .filter_map(|neighbor| {
-                if *neighbor == u16::MAX {
-                    None
-                } else {
-                    let index = *neighbor as usize;
-                    (index < themes.len() && index != prev).then_some(index)
-                }
-            })
-            .collect();
-        candidates.sort_unstable();
-        candidates.dedup();
-        let chosen = if candidates.is_empty() {
-            weighted_theme(k)
-        } else if candidates.len() == 1 {
-            candidates[0]
-        } else {
-            let total: f32 = candidates
-                .iter()
-                .map(|index| themes[*index].weight.max(1.0e-6))
-                .sum();
-            let mut cursor = cell_hash01(seed, k, 11, 29) * total;
-            let mut pick = candidates[0];
-            for index in candidates {
-                cursor -= themes[index].weight.max(1.0e-6);
-                if cursor <= 0.0 {
-                    pick = index;
-                    break;
-                }
-            }
-            pick
-        };
-        theme_seq[seq_idx(k)] = chosen;
-    }
-    for k in (k_lo..0).rev() {
-        let current = theme_seq[seq_idx(k + 1)];
-        let mut candidates: Vec<usize> = themes
-            .iter()
-            .enumerate()
-            .filter(|(index, theme)| {
-                *index != current
-                    && theme
-                        .neighbors
-                        .iter()
-                        .any(|neighbor| *neighbor != u16::MAX && *neighbor as usize == current)
-            })
-            .map(|(index, _)| index)
-            .collect();
-        candidates.sort_unstable();
-        candidates.dedup();
-        theme_seq[seq_idx(k)] = if candidates.is_empty() {
-            weighted_theme(k)
-        } else {
-            candidates[(cell_hash01(seed, k, 13, 31) * candidates.len() as f32) as usize
-                % candidates.len()]
-        };
-    }
+    let theme_seq = biome_theme_sequence(seed, &themes, k_lo, k_hi);
     let theme_index_for = |k: i32| -> usize { theme_seq[seq_idx(k)] };
     let theme_for = |k: i32| -> SeedRoom { themes[theme_index_for(k)] };
     // Observed room motifs vary footprint and height; the extent scales are
@@ -10860,6 +11034,187 @@ mod tests {
         let changed_quads = inferred_surface_closure(&changed, options, &frame);
         assert!(!base.is_empty());
         assert_ne!(base, changed_quads);
+    }
+
+    #[test]
+    fn c5_biome_contact_order_projects_through_inferred_closure() {
+        let mut seed = feature_closure_seed();
+        let mat_b = seed
+            .push_material(SeedMaterial {
+                albedo: [0.25, 0.55, 0.3],
+                roughness: 0.7,
+                form: 0,
+                weight: 1.0,
+            })
+            .unwrap();
+        let mat_c = seed
+            .push_material(SeedMaterial {
+                albedo: [0.55, 0.3, 0.25],
+                roughness: 0.7,
+                form: 0,
+                weight: 1.0,
+            })
+            .unwrap();
+        let base_room = seed.rooms[0];
+        seed.rooms = vec![
+            SeedRoom {
+                wall: base_room.wall,
+                accent: base_room.accent,
+                floor: base_room.floor,
+                ceiling: base_room.ceiling,
+                weight: 0.5,
+                width_scale: 1.0,
+                depth_scale: 1.0,
+                height_scale: 1.0,
+                opening_share: 0.12,
+                neighbors: [1, u16::MAX, u16::MAX, u16::MAX],
+            },
+            SeedRoom {
+                wall: mat_b,
+                accent: mat_b,
+                floor: mat_b,
+                ceiling: base_room.ceiling,
+                weight: 0.3,
+                width_scale: 1.1,
+                depth_scale: 0.95,
+                height_scale: 1.05,
+                opening_share: 0.2,
+                neighbors: [0, 2, u16::MAX, u16::MAX],
+            },
+            SeedRoom {
+                wall: mat_c,
+                accent: mat_c,
+                floor: mat_c,
+                ceiling: base_room.ceiling,
+                weight: 0.2,
+                width_scale: 0.9,
+                depth_scale: 1.08,
+                height_scale: 0.95,
+                opening_share: 0.28,
+                neighbors: [1, u16::MAX, u16::MAX, u16::MAX],
+            },
+        ];
+        seed.biome = Some(crate::implicate::SeedBiome::from_implicate(&seed, [5u8; 32]).unwrap());
+        let origin = [-1.0, -1.0, -1.0];
+        let high = [8.0, 4.0, 8.0];
+        let options = UnfoldOptions {
+            observed_projection: false,
+            ..UnfoldOptions::default()
+        };
+        let frame = derive_seed_frame(&seed, options, origin, high);
+        let closure = inferred_surface_closure(&seed, options, &frame);
+        assert!(!closure.is_empty());
+        let floor_materials: std::collections::BTreeSet<u16> = closure
+            .iter()
+            .filter(|q| q.role == 1)
+            .map(|q| q.material)
+            .collect();
+        assert!(floor_materials.len() >= 2, "biome rooms must reach chambers: {floor_materials:?}");
+        // Changing the observed contact order changes the unfolded chamber
+        // sequence (global biome order, not a repeated palette/room grammar).
+        let mut reordered = seed.clone();
+        let regions = &mut reordered.biome.as_mut().unwrap().regions;
+        regions[1].contact = [2, 0, u16::MAX, u16::MAX];
+        regions[0].contact = [2, 1, u16::MAX, u16::MAX];
+        let changed = inferred_surface_closure(&reordered, options, &frame);
+        assert_ne!(closure, changed);
+    }
+
+    #[test]
+    fn biome_continuation_projects_contact_order_and_rejects_periodic_grammar() {
+        let mut seed = feature_closure_seed();
+        let m1 = seed
+            .push_material(SeedMaterial {
+                albedo: [0.2, 0.5, 0.3],
+                roughness: 0.7,
+                form: 0,
+                weight: 1.0,
+            })
+            .unwrap();
+        let m2 = seed
+            .push_material(SeedMaterial {
+                albedo: [0.5, 0.3, 0.2],
+                roughness: 0.7,
+                form: 0,
+                weight: 1.0,
+            })
+            .unwrap();
+        let base = seed.rooms[0];
+        seed.rooms = vec![
+            SeedRoom {
+                wall: base.wall,
+                accent: base.accent,
+                floor: base.floor,
+                ceiling: base.ceiling,
+                weight: 0.5,
+                width_scale: 1.0,
+                depth_scale: 1.0,
+                height_scale: 1.0,
+                opening_share: 0.12,
+                neighbors: [1, 2, u16::MAX, u16::MAX],
+            },
+            SeedRoom {
+                wall: m1,
+                accent: m1,
+                floor: base.floor,
+                ceiling: base.ceiling,
+                weight: 0.3,
+                width_scale: 1.1,
+                depth_scale: 0.95,
+                height_scale: 1.05,
+                opening_share: 0.2,
+                neighbors: [0, 2, u16::MAX, u16::MAX],
+            },
+            SeedRoom {
+                wall: m2,
+                accent: m2,
+                floor: base.floor,
+                ceiling: base.ceiling,
+                weight: 0.2,
+                width_scale: 0.9,
+                depth_scale: 1.08,
+                height_scale: 0.95,
+                opening_share: 0.28,
+                neighbors: [0, 1, u16::MAX, u16::MAX],
+            },
+        ];
+        seed.biome = Some(crate::implicate::SeedBiome::from_implicate(&seed, [5u8; 32]).unwrap());
+        let report = biome_continuation_report(&seed, -32, 64).unwrap();
+        assert_eq!(report.regions, 3);
+        assert_eq!(report.distinct_regions, 3, "held-out bays visit every source region");
+        assert_eq!(report.contact_breaks, 0, "every transition follows the contact graph");
+        assert!(report.contact_followed > 60);
+        assert!(report.transitions > 20);
+        assert!(report.max_run <= 4, "no repeated single-region room block: {}", report.max_run);
+        assert_eq!(report.period, None, "not a periodic room grammar");
+        // Every adjacent pair is an observed contact-matrix edge.
+        for pair in report.sequence.windows(2) {
+            let (a, b) = (pair[0] as usize, pair[1] as usize);
+            if a != b {
+                assert!(
+                    report.region_contacts[a].contains(&(b as u16))
+                        || report.region_contacts[b].contains(&(a as u16)),
+                    "transition {a}->{b} must be an observed contact"
+                );
+            }
+        }
+        // Video-swap control: only the source digest changes; observed biome
+        // regions/contacts stay identical while inferred continuation changes.
+        let mut swapped = seed.clone();
+        swapped.source_digest[0] ^= 0x5a;
+        let swapped_report = biome_continuation_report(&swapped, -32, 64).unwrap();
+        assert_eq!(report.region_materials, swapped_report.region_materials);
+        assert_eq!(report.region_contacts, swapped_report.region_contacts);
+        assert_ne!(report.sequence, swapped_report.sequence);
+        assert_ne!(report.layout_digest, swapped_report.layout_digest);
+        // Contact topology is authoritative: removing the 0-2 edge changes
+        // the projected chamber order (a path 0-1-2, not the triangle).
+        let mut reordered = seed.clone();
+        reordered.biome.as_mut().unwrap().regions[0].contact = [1, u16::MAX, u16::MAX, u16::MAX];
+        reordered.biome.as_mut().unwrap().regions[1].contact = [0, 2, u16::MAX, u16::MAX];
+        reordered.biome.as_mut().unwrap().regions[2].contact = [1, u16::MAX, u16::MAX, u16::MAX];
+        let reordered_report = biome_continuation_report(&reordered, -32, 64).unwrap();
+        assert_ne!(report.sequence, reordered_report.sequence);
     }
 
     #[test]

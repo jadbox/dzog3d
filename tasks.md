@@ -41,9 +41,13 @@ Grouped active phase; work in this order before fine-grain Q2 RTX tuning.
    in P1 queue. `observe-video-room-set` now caps scan rates to ~300 frames
    (was 6 fps full decode before decimating); observed scan costs 8–72 s
    across 9.6–40.6 min sources.
-3. [ ] **C3 + C5 — SeedBiome / HolomovementSeed + biome unfold.** Compact
+3. [x] **C3 + C5 — SeedBiome / HolomovementSeed + biome unfold.** Compact
    biome record/codec (BiomeRegion/Contact/Motor) and biome-driven
    continuation; no palette/grammar fallback.
+   **Completed (2026-12-17):** see P2 C3/C5 notes below; production unfold now
+   extracts through the observer wholeness record and raw observer-record
+   p-set fallback, and projects biome contact order through the inference
+   closure over held-out bays (`scripts/biome_unfold_gate.py` 13/13 PASS).
    **Progress (2026-12-16):** `ImplicateSeed` now carries optional `SeedBiome`
    (`BiomeRegion` material/plane-family/extent/contact/aperture/light/weight,
    `BiomeContact` matrix edges, `BiomeMotor` recurrent projective motors,
@@ -2034,7 +2038,7 @@ whole scene's biome/order, not a single-frame palette heuristic.
   `/mnt/storage/opencode/current_demo_c2b2_4s.mp4`: clean (no popping, flicker,
   tearing, holes, occlusion errors, camera artifacts). Rendering unchanged from
   `out/1173_wolf3d_masked_trim.mp4`.
-- [ ] **C3 — `SeedBiome` / `HolomovementSeed` (P2).**
+- [x] **C3 — `SeedBiome` / `HolomovementSeed` (P2).**
   Extend `crates/rheo-dzog/src/implicate.rs` with a compact biome record and
   a new seed codec version that decodes legacy `SEED2` bundles unchanged:
   - `BiomeRegion`: observed p-set/plane-family/contact relation, aperture
@@ -2048,6 +2052,22 @@ whole scene's biome/order, not a single-frame palette heuristic.
   heuristics on the production path. Gate: encode/decode/validation tests;
   Q2/Wolf biome summaries differ by source; video-swap and static-clip
   controls behave.
+  **Landed (2026-12-17):** `SeedBiome` (regions/contacts/motors + source/
+  observer digests) is carried by SEED version 3 with legacy SEED2 decode
+  unchanged (`biome_round_trips_in_seed_v3_and_legacy_v2_decodes`, validation
+  rejections). `wholeness::extract_biome_from_observer` extracts raw p-set
+  regions directly from observed seed atoms ordered by the causal observer
+  route (observer digest from the record), replacing `observed_level::
+  extract_seed_biome` on the production path (no call in `dzog_gen.rs`);
+  production `--unfold-scene` uses observer-wholeness fusion when rooms are
+  present and raw observer p-set extraction when `observed/rooms` is absent.
+  `scripts/biome_unfold_gate.py` **13/13 PASS** (`/mnt/storage/opencode/
+  biome_unfold_gate/`): Q2/Wolf biome summaries/digests/region materials
+  differ by source; deterministic repeat; video-swap preserves observed
+  biome invariants while changing inferred continuation; static clip control
+  motion rank 0 and static biome test pass; observer p-set fallback unfolds
+  Wolf-without-rooms with 8 regions/15 contacts from 16 frames. Rust tests
+  `wholeness` 5/5 and seed codec roundtrip pass.
 - [x] **C4 — Observer-perfect gates (P2).**
   Script/tests in `scripts/observer_perfect_gate.py` + Rust assertions:
   per-view pose/projection residuals, global cycle closure, mask/actor
@@ -2067,12 +2087,33 @@ whole scene's biome/order, not a single-frame palette heuristic.
   sign 0.9994; Wolf conf 0.969 / heldout 1.45e-5 px / envelope 1.0 sign
   0.9999. Reader binds exact observed-room section bytes (wolf observer
   digest 1806dc0b).
-- [ ] **C5 — Unfold the biome, not a palette (P2–P3).**
+- [x] **C5 — Unfold the biome, not a palette (P2–P3).**
   Infinite continuation projects `SeedBiome` through the same Holon closure;
   validate held-out source regions/dynamics appear with the source's global
   order (not a repeated room/palette grammar). Replace production
   `plan_masonry`/`plan_corridor` input with biome invariants; keep A/B
   baselines archived.
+  **Landed (2026-12-17):** production `inferred_surface_closure` consumes
+  biome region themes through a shared deterministic contact-graph walk
+  (`biome_theme_sequence`; public `biome_continuation_report` + CLI
+  `dzog-gen seed biome-unfold <seed> [--from K] [--to K] [--swap-source]
+  [--json]`). `scripts/biome_unfold_gate.py` **13/13 PASS** on Q2+Wolf
+  (`/mnt/storage/opencode/biome_unfold_gate/{report.json,summary.md}`):
+  production unfolds emit observer-wholeness biome seeds (Q2 2 regions/1
+  contact/192 motors, source `ed0d05cd`, observer `59ec10d9`; Wolf 4/6/130,
+  source `2f540f3d`, observer `d1226eb5`, both 16 observer frames); held-out
+  bays -32..128 follow observed contacts **160/160 with 0 breaks** on both
+  sources; Wolf visits all 4 regions aperiodically (period None, max_run 1),
+  Q2's two-region single-edge graph alternates exactly as the contact walk
+  permits; deterministic byte-identical repeat; video-swap preserves observed
+  regions/contacts while changing Wolf order and both layout digests; static
+  clip control motion rank 0 + Rust static biome test passes; raw observer-
+  record p-set fallback (Wolf with `observed/rooms` removed) extracts 8
+  regions / 15 contacts from 16 observer frames and unfolds with 0 contact
+  breaks. Rust tests: `wholeness` 5/5, `c5_biome_contact_order` and
+  `biome_continuation_projects_contact_order_and_rejects_periodic_grammar`
+  pass; production `dzog_gen.rs` no longer calls
+  `observed_level::extract_seed_biome`.
 
 ## 3. Workstream 0 — Make the observed Holon order primary (P3)
 

@@ -664,9 +664,55 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
             }
             seed.features.push(feature);
         }
-        let biome = rheo_dzog::observed_level::extract_seed_biome(&seed, &set, &room_bytes)?;
-        eprintln!("dzog-gen unfold: {}", biome.summary());
-        seed.biome = Some(biome);
+        // C3/C5 production path: extract the biome through the observer
+        // wholeness-channel fusion (one observer support), not the
+        // room-heuristic extractor. The fused model carries channel digests
+        // and rejects non-causal frame order; observer-attached channels never
+        // enter the world biome.
+        let record = dzog_seed::observer::observe_bundle(
+            &bundle_bytes,
+            &dzog_seed::observer::ObserverOptions::default(),
+        )
+        .map_err(|error| format!("unfold observer record: {error}"))?;
+        let wholeness = rheo_dzog::wholeness::fuse_wholeness_biome(
+            &seed,
+            &set,
+            &record,
+            rheo_dzog::wholeness::ChannelAblation::None,
+        )?;
+        let hex = |d: &[u8; 32]| -> String {
+            d[..4].iter().map(|b| format!("{b:02x}")).collect()
+        };
+        eprintln!(
+            "dzog-gen unfold: {} wholeness channels {} biome {} combined {} (observer {} frames)",
+            wholeness.seed_biome.summary(),
+            hex(&wholeness.channel_digest),
+            hex(&wholeness.biome_digest),
+            hex(&wholeness.combined_digest),
+            wholeness.channels.persistent_events.frame_count
+        );
+        seed.biome = Some(wholeness.seed_biome);
+    } else {
+        // No observed-room section: extract the biome directly from the raw
+        // observer record + observed p-set atoms (C3). Observer causality is
+        // enforced; the extraction is absent if evidence is missing.
+        match dzog_seed::observer::observe_bundle(
+            &bundle_bytes,
+            &dzog_seed::observer::ObserverOptions::default(),
+        ) {
+            Ok(record) => {
+                let biome = rheo_dzog::wholeness::extract_biome_from_observer(&seed, &record)?;
+                eprintln!(
+                    "dzog-gen unfold: observer p-set {} ({} observer frames)",
+                    biome.summary(),
+                    record.frames.len()
+                );
+                seed.biome = Some(biome);
+            }
+            Err(error) => {
+                eprintln!("dzog-gen unfold: no observed rooms or observer record: {error}");
+            }
+        }
     }
     eprintln!(
         "dzog-gen unfold: enfolded {} atoms, {} motors, {} materials, {} bands, {} observed rooms ({:.1}s)",
