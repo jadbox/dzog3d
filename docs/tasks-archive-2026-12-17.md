@@ -4587,3 +4587,86 @@ Q2 infinite-video-world plan:
 - Observed never upgrades; inferred geometry carries no observed radiance.
 - Prefer one general camera/material law; keep gates green and storage under
   `/mnt/storage/opencode` < 10 GB.
+
+## F0–F6 Fidelity Closure Archive (2026-12-17 session)
+
+Active plan moved here from `tasks.md` after the F6 closure run. Evidence lives in
+`/mnt/storage/opencode/world_build/{q2_f6,wolf3d_f6,raptor_2d_f6}`,
+`/mnt/storage/opencode/source_fidelity/`, `/mnt/storage/opencode/level_topology_gate/`,
+`/mnt/storage/opencode/observed_contact/`, `/mnt/storage/opencode/world_diversity_gate/`,
+and `docs/gates.json` (`rheo-gates/2`, 28 gates + `f6_closure` manifest).
+
+### Completed
+- **F0.1–F0.3:** frozen 2026-12-17 F0.2 baseline (`source_fidelity_f0_2_baseline.json`),
+  frozen-weight source-fidelity gate with negative controls, `rheo-observed-world/2`
+  additive schema (`RegionSupport`, `MaterialAppearance`, `ObjectDetail`, `ContactRelation`,
+  graph metrics), lossless biome/world binding. Commits `345270ef`, `89e5aabe`.
+- **F1.1–F1.4:** one observer pass with scan masks/motion-edge descriptors/evidence pose+depth
+  plane lifting (`SupportSpace::{Planar,Metric3D}`), depth-variance guard, contact graph/
+  portals/levels, production migration off legacy `observed/rooms`. Commits `9542a1b9`,
+  `a8bd0205`, `532399b2`.
+- **F1.2:** 16x16 per-material de-lit field atlas (2048² separate texture + 8 mips, bindings
+  64/65, observed-only sampling, legacy five-swatch normalization), wall spatial form p-sets,
+  door form `MATERIAL_FORM_DOOR=10`, neutral-gray door test. Commits `a8bd0205`, `8c1fcb9f`,
+  `f7b52c7b`.
+- **F2.1/F2.2 (progress + tested core):** `SurfaceForm` compiler/document (`rheo-surface-form/1`)
+  with serialization/merge/atlas-mip/seed-digest tests, direct `compile_surface_form`, one GPU
+  `SurfaceForm` table/evaluator with provenance-gated appearance, no role/Q2/green-marble shader
+  branches, conformance/lawful gates reject role tokens, `ARCH_FORM_DOOR=45` profile. Commits
+  `4c580c61`, `64bea8f2`.
+- **F2.3 (live observed material loop):** `SurfaceForm::predicted_spatial`,
+  `refine_observed_world` bounded 10-step observer loop into observed reflectance forms,
+  additive prior/residual records, held-out `residual_fidelity_gate.py` 8/8 (Q2 88%, Wolf 77.7%
+  form improvement, shuffle/swap controls). Commit `8a47a4b2`.
+- **F2.4/F3.4/F4.4 evidence:** `source_fidelity_gate.py` 39/39 with material/object crop sheets,
+  aliasing/clipping/radiance bounds, object placement/attachment/observer evidence, plan
+  topology/component agreement and per-component baseline gap closure; plan-node/edge contact
+  sheets; JSON-only `level_topology_gate.py` 14/14 (plan contact Jaccard Q2 .961/Wolf .900,
+  holds out contact order above generic cycle, rejects linear kit). Commits `69a7689e`,
+  `410b586f`.
+- **F3.1/F3.2:** tracked residual components -> `ObjectDetail`/observer processes (free/attached,
+  HUD excluded from world), one generic support-attached oriented volume carrier for observed/
+  inferred objects (`feature_object_quads`, `CarrierEnvelope`, per-room ownership, provenance/
+  material/emission preserved, no max-feature pick, no observer/free leak), play decal skip
+  removed, shadow BVH and walk/support tests. Commits `532399b2`, `725c7e6e`, `210d4097`.
+- **F4.1–F4.2:** pure deterministic `RegionComplexPlan` over measured region/contact graph
+  (branches/loops/levels/sky/portals), plan-driven thick wall/portal/stair/open-sky emitter,
+  `ChamberSpec::as_room` retired, diversity gate 39/39. Commit `4c580c61`.
+- **F4.3 partial (route/walk/report):** route report/tree path/edges/branches/loops/levels,
+  `route_walk_path` floor-following waypoints in play walk fallback, plan contact sheets and
+  topology gate; residual: headless `--walk` local support and Holon/observed nav authority
+  collapse not unified.
+- **F5.1 partial:** `scene_runtime.rs` shared DMESH1-4/DDENS1-2 decoders, grid dims, `FrameClock`,
+  observed carrier/witness/support/route adapters, headless/window `SceneRuntime` state and
+  fixed-clock walk parity tests (4/4), legacy tables explicit unsupported states; residual:
+  headless `--walk` candidate support, window field-atlas/route/observed-depth presentation,
+  no Rust `SurfaceQuery` GPU registry. Commit `8728bd63`.
+- **F3.3/F5.3 progress:** `rheo-process/1` `ProcessRecord`/`ProcessSet`/`ProcessClock` with
+  deterministic timeline/rebase/branch-restore tests; robustness tests for budgets/atomic
+  refusal, unknown frames, legacy/truncated observed-world/bundle/SEED/assessment decode,
+  missing/invalid pose/depth/normal/view refusal, zero-spread depth, legacy DMESH/DDENS. Commits
+  `7cc7088e`, `0e36e24d`; residual: runtime manifest/trace process wiring and full clock parity.
+- **F6.1–F6.3:** rebuilt Q2/Wolf/2D f6 worlds/clips (bundles `6da63e1b7296…`/`5cb0b64e3f6b…`,
+  clips `64a799342d7d…`/`a602a71cf4a3…`/`78546665b9ea…` in `out/1327`–`1329`), all 11 standard
+  gates pass, source fidelity 39/39; `docs/gates.json` refreshed and archive/prune done.
+
+### Final measured fidelity (frozen F0.2 baseline)
+- Q2: overall `0.4926 -> 0.6024`, gap `0.5074 -> 0.3976` (ratio 0.784), level `0.3207 -> 0.4264`,
+  surface `0.6348 -> 0.6743`, objects `0.5271 -> 0.7238`, controls margin `0.0173`.
+- Wolf: overall `0.4467 -> 0.6027`, gap `0.5533 -> 0.3973` (ratio 0.718), level `0.1916 -> 0.4306`,
+  surface `0.6541 -> 0.6490` (-0.0051), objects `0.5025 -> 0.7493`, controls margin `0.0192`.
+- Targets not reached: ≤0.5x baseline gap not met; Wolf surface/chronology components slight
+  regression; Q2 clip visual review flagged seams/floating panels; Wolf aliasing/seams; 2D
+  holdout grey-box; `frame_audit.py` scene-floor/clearance residual documented.
+
+### Remaining unchecked in `tasks.md`
+- F2.1/F2.2 direct play-row SurfaceForm emission and GPU atlas/mip owner fields.
+- F2.3 live renderer/projector high-pass carry and object residual maps.
+- F3.1 fission/fusion and actor silhouette/trajectory residuals.
+- F3.3 runtime actor/HUD/viewmodel/billboard/body-plan collapse and manifest/trace process wiring.
+- F4.3 Holon/observed nav authority collapse and headless/window walk presentation parity.
+- F5.1 Rust `SurfaceQuery`/`SurfaceHit` GPU registry and complete window/headless carrier parity.
+- F5.2 typed config precedence/env consolidation and frame-audit JSON-only migration.
+- F5.3 full clock/rebase slide-return and observed-start/frame-audit regression closure.
+- F6.1 frame-audit clearance/shadow-floor residual and observed-start/timing regression rerun.
+

@@ -1220,7 +1220,13 @@ material-identity seed and provenance. Legacy materials without v2 detail
 compile as `Unknown` provenance (never observed), and validation rejects an
 inferred form carrying an observed radiance face; `ObservedWorld::surface_forms()`
 provides the table for architecture, observed surfaces, objects and actors.
-Renderer/`ArchQuad` consumers migrate to this table in F2.2.
+`SurfaceFormDocument` (`rheo-surface-form/1`) carries schema/table-digest
+serialization, merged-carrier form/roughness/scale preservation and
+atlas/mip/sample-before-form ownership tests (stable seed golden
+`0xf1ba_0485`); `room.rs::compile_surface_form` converts a CPU `SurfaceForm`
+directly into a validated GPU row (observed radiance pages preserved only for
+evidence provenance; inferred pages stripped/rejected). Play-path direct row
+emission remains the residual.
 **Bounded residual re-enfolding (2026-12-17, F2.3 progress).**
 `rheo_dzog::residual_refine::refine_surface_forms` is the deterministic
 image-form residual step: an observed reflectance `SurfaceForm` blends its
@@ -1284,6 +1290,25 @@ no longer skips `ARCH_FORM_DECAL` carriers; objects enter architecture/shadow
 BVH and walk-support geometry with observed-only field tiles and isolated
 inferred reflectance; generic role-6 form-0 maps to `ARCH_FORM_DECAL`. 59
 unfoldment tests, 126 dzog-play tests and 248 renderer tests pass.
+**Canonical F6 rebuild and honest gap closure (2026-12-17).**
+Through the one observed-world → seed → region-complex unfold → clip chain,
+Q2 (`q2_f6`: unfolded `6da63e1b7296…`, world `42dc31be7637…`, closure
+`f83ff8069066…`, route `b89b32bdc8ed…`), Wolf (`wolf3d_f6`: `5cb0b64e3f6b…`,
+world `ca84a31503a3…`, closure `afabb01a0acc…`, route `41c268b74114…`) and a
+2D platformer source holdout (`raptor_2d_f6`: world `6c53937a172b…`, 1 node)
+were rebuilt; 6 s AV1-Main/AAC-LC clips saved as `out/1327`/`1328` and 2 s
+640×360 clip as `out/1329`. All 11 standard gates pass (source 39/39, topology
+14/14, residual 8/8, conformance 25/25, lawful 34/34, wholeness 13/13,
+observation 17/17, contact 8/8, single-world 9/9, diversity pass, biome pass).
+Final source-fidelity: Q2 `0.6024` (gap `0.3976`, baseline `0.4926`/`0.5074`,
+closure `0.216`), Wolf `0.6027` (gap `0.3973`, baseline `0.4467`/`0.5533`,
+closure `0.282`); controls reject with margins `0.0173`/`0.0192`. Honest
+residuals: half-baseline gap target not reached (gap ratios `0.784`/`0.718`),
+Wolf surface component regressed `-0.0051`, chronology skill regressed,
+frame-audit scene-floor/clearance residual (`0.12 m < 0.25 m`), and Rheo
+`inspect_media` flagged Q2 seams/floating panels, Wolf aliasing/seams and
+grey-box 2D holdout. `docs/gates.json` (`rheo-gates/2`, 28 gates + `f6_closure`
+manifest) and `docs/tasks-archive-2026-12-17.md` record the closure.
 **Fidelity evidence closure (2026-12-17, F2.4/F3.4/F4.4).**
 `source_fidelity_gate.py` now writes per-world material and object crop
 sheets (`source_vs_render_materials.png`, `source_vs_render_objects.png`),
@@ -1304,11 +1329,15 @@ bands/lattice/mottle, relief/cavity normal, roughness/sheen/emission, and an
 appearance lookup gated by provenance (observed supports may read a material
 atlas page or reserved de-lit field tile; inferred supports return before the
 observed atlas). Role/descriptor shading branches, Q2 priors, floor/ceiling
-gains and the green-marble branch are gone; shader parse/test 242/242 and
-`demo3d --fixture` pass. Host builders still translate legacy form/pattern
-hints into table rows; direct emission from unfoldment/play is the next step.
-This is the current material law and supersedes the earlier role/Q2 material
-law descriptions in the historical progression above.
+gains and the green-marble branch are gone; conformance/lawful gates reject
+role/descriptor/Q2 tokens and require the one evaluator; shader/render tests
+246/246 and `demo3d --fixture` pass. `compile_surface_form` converts CPU
+SurfaceForm rows directly (observed pages preserved only for evidence
+provenance, inferred pages stripped); door form maps to `ARCH_FORM_DOOR = 45`
+with a distinct measured frame/inset/bevel profile. Host/play builders still
+translate legacy role/pattern hints into rows; direct play row emission is
+the residual. This is the current material law and supersedes the earlier
+role/Q2 material law descriptions in the historical progression above.
 **Tracked object p-sets and observer processes (2026-12-17, F3.1 progress).**
 `observed_level` replaces colour-bin feature peaks with localized residual
 connected components tracked across frames by bbox IoU/centroid; each track
@@ -1323,10 +1352,11 @@ trajectory fields and feature-quad provenance remain open.
 **Measured wall form on a canonical analysis grid (2026-12-17, F1.2/F2.4).**
 Observed wall texture (detail/anisotropy form classification) is evaluated on
 a 320x180 bilinear resampling of the central world window, not capture pixel
-scale, so form thresholds are resolution-independent and agree with the
-source-fidelity measurement (form agreement Q2 `0.923`, Wolf `1.0`; canonical
-Q2 overall `0.6072`/gap `0.3928`, Wolf `0.6165`/gap `0.3835`, worst control
-margins `0.0195`/`0.0243`).
+scale, using the per-frame measured class majority (deterministic lowest-id
+tie break), so form thresholds are resolution-independent and agree with the
+source-fidelity measurement (final form agreement Q2 `1.0`, Wolf `1.0`;
+canonical f6 Q2 overall `0.6024`/gap `0.3976`, Wolf `0.6027`/gap `0.3973`,
+worst control margins `0.0173`/`0.0192`).
 **Contact-graph region-complex unfoldment (2026-12-17, F4.1–F4.3 progress).**
 `unfoldment.rs` plans levels from the measured region/contact graph:
 `RegionComplexPlan` nodes carry measured extents/aspect/openness/ceiling/sky/

@@ -2473,6 +2473,7 @@ pub fn observe_world_with_observer(
         let mut ceil_bins: [BinStat; QUANT_BINS] = std::array::from_fn(|_| BinStat::new());
         let mut grad_ratios: Vec<f64> = Vec::new();
         let mut wall_details: Vec<f64> = Vec::new();
+        let mut wall_classes: Vec<u32> = Vec::new();
         let mut cluster_luma_sum = 0.0f64;
         let mut cluster_luma_sum2 = 0.0f64;
         let mut cluster_luma_count = 0.0f64;
@@ -2532,6 +2533,13 @@ pub fn observe_world_with_observer(
             if let Some((detail, anisotropy)) = analysis_wall_texture(frame) {
                 grad_ratios.push(anisotropy);
                 wall_details.push(detail);
+                wall_classes.push(if anisotropy > WALL_PLANK_ANISOTROPY {
+                    crate::material::MaterialForm::WOOD
+                } else if detail < WALL_PANEL_DETAIL_RATIO {
+                    MATERIAL_FORM_PANEL
+                } else {
+                    0
+                });
             }
         }
         let cluster_luma_mean = cluster_luma_sum / cluster_luma_count.max(1.0);
@@ -2634,11 +2642,16 @@ pub fn observe_world_with_observer(
         };
         let base = set.materials.len() as u16;
         let mut wall_material = material_from_radiance(wall_colour, wall_weight);
-        if wall_anisotropy > WALL_PLANK_ANISOTROPY {
-            wall_material.form = crate::material::MaterialForm::WOOD;
-        } else if wall_detail < WALL_PANEL_DETAIL_RATIO {
-            wall_material.form = MATERIAL_FORM_PANEL;
-        }
+        // Majority per-frame measured wall class (deterministic lowest-id tie
+        // break) keeps borderline rooms aligned with the source-class law.
+        let wall_form = [0u32, crate::material::MaterialForm::WOOD, MATERIAL_FORM_PANEL]
+            .into_iter()
+            .max_by(|a, b| {
+                let count = |value: u32| wall_classes.iter().filter(|v| **v == value).count();
+                count(*a).cmp(&count(*b)).then_with(|| b.cmp(a))
+            })
+            .unwrap_or(0);
+        wall_material.form = wall_form;
         set.materials.push(wall_material);
         let accent_material = material_from_radiance(accent_colour, accent_weight);
         let floor_material = material_from_radiance(floor_colour, floor_weight);

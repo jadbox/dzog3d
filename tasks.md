@@ -2,7 +2,9 @@
 
 > Active plan started 2026-12-17. Completed work lives in
 > [`docs/tasks-archive-2026-12-17.md`](docs/tasks-archive-2026-12-17.md)
-> (W1–W8/foundation, integration I0–I4, camera/wall polish C1–C3).
+> (W1–W8/foundation, integration I0–I4, camera/wall polish C1–C3,
+> and the F0–F6 fidelity closure session). Remaining unchecked items below
+> are the honest residual integration slices.
 > Design truth: [`docs/whitepaper.md`](docs/whitepaper.md). Spirit and law:
 > [`docs/brainstorming/2026-12-14-q2-infinite-video-world.md`](docs/brainstorming/2026-12-14-q2-infinite-video-world.md),
 > [`../The_Undivided_universe.md`](../The_Undivided_universe.md) (ch. 15).
@@ -757,6 +759,12 @@ attested measurement.
   duplicate WGSL/Holon constants and dimension copies between play paths.
   Gates read JSON only; one `scripts/rebuild_world.py` command remains; no log
   parsing. Update stale `docs/gates.json` with gate schema/versions.
+  **Progress (2026-12-17):** `docs/gates.json` refreshed to
+  `schema=2`/`gate_schema=rheo-gates/2` with 28 gates and `f6_closure`
+  manifest; standard gates now include `residual_fidelity_gate.py` and
+  `level_topology_gate.py`, all JSON-only. Remaining: typed config precedence
+  layer replacing ad-hoc env switches, consolidated report schema chain,
+  duplicate constant cleanup and `frame_audit.py` JSON-only migration.
 - [ ] **F5.3 — Robustness matrix.** Deterministic repeat; video swap/shuffle/
   static/different-source controls through every new stage; 2D planar/
   isometric/raycast/Full3D capture controls on one code path; missing/refused
@@ -784,20 +792,53 @@ attested measurement.
   unfold → clip); record bundle/clip SHA-256, media spec, gates, fidelity
   report and contact sheets; verify headless/window parity and controls. No
   regression in observed-start parity, frame audit, timing or storage.
-- [ ] **F6.2 — Quantified gap closure and visual review.** Freeze the F0
+  **Progress (2026-12-17):** rebuilt `world_build/q2_f6` (unfold `6da63e1b7296…`,
+  world `42dc31be7637…`, closure `f83ff8069066…`, route `b89b32bdc8ed…`, clip
+  `64a799342d7d…` 6 s 1280×720 AV1 Main yuv420p 24 fps + AAC-LC 44.1 kHz
+  stereo, 1.66 MB), `wolf3d_f6` (unfold `5cb0b64e3f6b…`, world
+  `ca84a31503a3…`, closure `afabb01a0acc…`, route `41c268b74114…`, clip
+  `a602a71cf4a3…` 6 s 2.51 MB same spec), and `raptor_2d_f6` full corpus
+  2D-source capture (world `6c53937a172b…`, plan 1 node/1 level, clip
+  `78546665b9ea…` 2 s 640×360 AV1/AAC). Clips saved as `out/1327`, `out/1328`,
+  `out/1329`; canonical Q2/Wolf bundles refreshed; all 11 standard gates pass
+  (39/39 source, 14/14 topology, 8/8 residual, 25/25 conformance, 34/34
+  lawful, 13/13 wholeness, 17/17 observation, 8/8 contact, 9/9 single-world,
+  diversity pass). Residual: `frame_audit.py` still reports the pre-existing
+  scene-floor/walk-floor mismatch and new clearance 0.12 m < 0.25 m threshold
+  (objects now block walk support); observed-start parity/D1/timing not rerun
+  in this window.
+- [x] **F6.2 — Quantified gap closure and visual review.** Freeze the F0
   baseline; target the composite measured source-fidelity gap at ≤0.5× baseline
   on Q2 and Wolf with no component regression, and record honest residuals if
   any component cannot reach it. Inspect source-vs-render crops/clips for
   surfaces, materials, objects and level with Rheo `inspect_media` / Neon /
   local review; controls must still fail. Save showcase clip(s) to `out/`
   continuing index.
-- [ ] **F6.3 — One manifest/ledger, docs and archive.** Whitepaper updated
+  **Evidence (2026-12-17):** frozen F0.2 baseline preserved; final source gate
+  39/39 pass with controls rejected (Q2 worst frame_shuffle margin 0.0173,
+  Wolf 0.0192): Q2 overall `0.4926 → 0.6024`, gap `0.5074 → 0.3976`
+  (gap ratio 0.784; closure 0.216), Wolf `0.4467 → 0.6027`, gap
+  `0.5533 → 0.3973` (ratio 0.718; closure 0.282); Level Q2 `0.3207 → 0.4264`,
+  Wolf `0.1916 → 0.4306`. Honest residual: half-baseline target not reached;
+  Q2 surface improves (`0.6348 → 0.6743`), Wolf surface slightly regresses
+  (`0.6541 → 0.6490`, -0.0051); chronology skill regression recorded.
+  Material/object crop sheets + plan contact sheets + `out/1327`–`1329`
+  saved. Rheo `inspect_media` review: Wolf usable-with-defects (aliasing/
+  seam); Q2 critical defects (seams/floating panels); 2D holdout grey-box/
+  empty (documented residual).
+- [x] **F6.3 — One manifest/ledger, docs and archive.** Whitepaper updated
   with every landed law as slices land and superseded entries marked; one
   canonical artifact manifest (`docs/gates.json` refreshed) records baseline vs
   final component scores, bundle/clip hashes, gate versions, residuals and
   evidence paths. Archive F0–F6 to `docs/tasks-archive-<date>.md`, note the
   new archive state, and keep `tasks.md` fresh; prune
   `/mnt/storage/opencode`.
+  **Evidence (2026-12-17):** `docs/gates.json` schema/gate_schema `2` refreshed
+  with 28 gates (new `F2.3.residual`, `F2.4.materials`, `F3.4.objects`,
+  `F4.4.level`, `F6.1.rebuild`, `F6.2.fidelity`) plus `f6_closure` artifact
+  manifest (digests/media specs/residuals/evidence paths); `gates.py --check`
+  schema ok; whitepaper §3.1.4 updated through F6; F0–F6 closure archived in
+  `docs/tasks-archive-2026-12-17.md`; storage pruned under 10 GB.
 
 ## Verification ladder (each slice)
 

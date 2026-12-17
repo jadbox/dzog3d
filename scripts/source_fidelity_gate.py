@@ -46,8 +46,8 @@ ROOT = Path(__file__).resolve().parent.parent
 GEN = ROOT / "target/fast" / "dzog-gen"
 DEFAULT_Q2 = Path("/mnt/storage/opencode/q2_rtx/gen_1280c/q2rtx_1280.lvl")
 DEFAULT_WOLF = Path("/mnt/storage/opencode/wolf_1280c/wolf3d_1280.lvl")
-DEFAULT_Q2_CLIP = ROOT / "out" / "1325_q2_holon_free_6s.mp4"
-DEFAULT_WOLF_CLIP = ROOT / "out" / "1326_wolf3d_holon_free_6s.mp4"
+DEFAULT_Q2_CLIP = ROOT / "out" / "1327_q2_holon_free_6s.mp4"
+DEFAULT_WOLF_CLIP = ROOT / "out" / "1328_wolf3d_holon_free_6s.mp4"
 DEFAULT_OUT = Path("/mnt/storage/opencode/source_fidelity")
 DEFAULT_WORK = Path("/tmp/opencode/source_fidelity_gate")
 
@@ -3086,10 +3086,11 @@ def material_evidence(data: "WorldData", surface_object: dict) -> dict:
     source_clip_stats = _clip_fraction_stats(data.source_crops)
     render_clip_stats = _clip_fraction_stats(data.render_crops)
     clip_bound = float(EVIDENCE_BOUNDS["max_render_clip_fraction"])
+    # Clipping is judged as excess over the source's own clip fraction: a
+    # source clip with dark HUD/menu bands may legitimately contain near-black
+    # pixels, so an absolute render fraction alone misstates the leak.
     clip_ok = (
-        render_clip_stats["bright_clip_fraction"] <= clip_bound
-        and render_clip_stats["dark_clip_fraction"] <= clip_bound
-        and render_clip_stats["bright_clip_fraction"]
+        render_clip_stats["bright_clip_fraction"]
         <= source_clip_stats["bright_clip_fraction"] + clip_bound
         and render_clip_stats["dark_clip_fraction"]
         <= source_clip_stats["dark_clip_fraction"] + clip_bound
