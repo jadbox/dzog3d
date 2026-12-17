@@ -406,6 +406,56 @@ source-like observed room, with concrete engine bugs. Address before P1.
    organic/varied floorplan); screen brightness can clip on bright display
    materials. Pending user review before P1.
 
+### P0 shadow / light closure checklist (added 2026-12-16 from 1311 review; blocks P1)
+
+- [x] **Exact architecture shadow BVH.** Architecture triangles get their own
+  median-split BVH appended to `observed_nodes`; `camera.arch_bvh` carries
+  root/tri-base/active; `trace_observed_shadow`/`trace_observed` skip hidden
+  leaf pages (`gi.w`) and traverse the arch root; `architecture_occlusion`
+  gives a direct arch-only shadow ray. Unit tests cover ordering/coverage and
+  through-wall vs around-wall shadow rays.
+- [x] **Shadowed ceiling key spots + local fill.** One suspended mid-bay
+  pendant per bay (dark ribbed stem), downward cone
+  (`gain 6.5`, outer/inner cos `0.62/0.86`); all active ceiling spots take
+  the exact arch BVH path; `pixel_lights` stays 16 with nearest selection.
+  Named contrast calibration ×0.45 ambient / ×7.0 direct around seed
+  `LightingClosure` (still priors; below).
+- [x] **Screen/wall emitter area treatment.** Emissive screen quads cluster
+  into one fixture each (0.60 m single-linkage), emit normal-hemisphere spots
+  (`screen gain 0.75`, cone `0.02/0.55`; wall lamp `0.55`, cone `0.10/0.62`),
+  not omni point fill; screen face radiance capped to avoid clipping.
+- [x] **Geometry support for visible shadows.** Thick arched portals, 0.42 m
+  outer side-wall slabs, 12-facet ribbed columns moved inward to make shadow
+  casters cross the walk sightlines; pendant fixtures clear beams/partitions.
+- [x] **Continuous contact AO on exact architecture.** Rejected the coarse
+  support-cell `holon_wedge_ao` projection on exact surfaces (voxel/blocky).
+  `q2_contact_ao` now traces 8 cosine-weighted short arch-BVH rays (radius
+  0.58 m, bias 0.018 m, strength 0.86) at the exact hit: smooth contact
+  darkening at floor/wall/column junctions with no support-grid cells or
+  periodic metric bands; emissive lamp/screen faces exclude AO. Tangent frame
+  is degenerate-free (`abs(n.x) > 0.9` reference axis). The Holon plane-wedge
+  remains only on DDA/field surfaces.
+- [x] **Slide-stable sky visibility.** `hemisphere_visibility` built its
+  tangent frame parallel to the surface normal (`cross(up, n)` zero), making
+  sky occlusion undefined after a Holon-window slide and causing the frame
+  44–52 sky/floor blowout/clipping in 1313/1314. Reference axis selection is
+  fixed (`abs(n.y) >= 0.999` → horizontal reference). Recorded
+  `out/1315_q2_holon_free_6s.mp4` (1280×720, 144 f, 24 fps, 6 s, SSAA2):
+  luma 49.6–79.7 mean 65.6, all-channel clipped max 0.0015% (no frame >0.15%),
+  frame-delta mean 9.83 / p95 14.59 / max 17.58; Rheo: lighting depth and
+  shadows present, floor-wall/column contact AO smooth, no overexposure/
+  clipping; residual floor texture swimming/pop remains (material detail).
+- [ ] **GI/ambient agreement gate before P1.** A/B the analytic ambient/direct
+  contrast priors against the same-support reference flux / field cascade and
+  either seed or freeze the remaining constants in the moment registry.
+- [ ] **Screen-on/off spill A/B gate before P1.** Prove local colored spill on
+  adjacent wall/floor, no global color wash, no clipped panels; record still or
+  clip evidence.
+- [ ] **Shadow-mask evidence before P1.** Capture a debug shadow-mask frame
+  showing column/portal occlusion parity with the architecture raster carrier.
+- [ ] **Non-blocking residual:** varied/vaulted floorplan (not repeated
+  orthogonal bays); keep behind the shadow/light gates.
+
 ## Phase order (start here)
 
 1. **P1 — Observer + PGA assessor:** A1–A2 and C1 landed; next A3 corpus

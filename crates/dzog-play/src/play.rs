@@ -142,8 +142,8 @@ pub struct PlayOptions {
 /// closure needs the ambient lowered and the direct luminaires raised to keep
 /// the same exposure while restoring pools and crevice contrast. Named
 /// priors (recorded in the transport-moment registry).
-const ARCH_AMBIENT_CONTRAST: f32 = 0.15;
-const ARCH_LIGHT_CONTRAST: f32 = 1.9;
+const ARCH_AMBIENT_CONTRAST: f32 = 0.45;
+const ARCH_LIGHT_CONTRAST: f32 = 7.0;
 
 /// One excitation read from the scene record. The radius is the canonical
 /// `rheo_dzog::pulse::FieldPulse::radius` value on the delivered-frame clock.

@@ -6172,8 +6172,8 @@ fn inferred_surface_closure(
         .map(|feature| feature.material)
         .filter(|material| (*material as usize) < seed.materials.len())
         .unwrap_or(trim_material);
-    let column_radius = (bay_pitch * 0.050).clamp(0.26, 0.38);
-    let column_inset = (half_w * 0.22).clamp(0.95, 1.35);
+    let column_radius = (bay_pitch * 0.070).clamp(0.34, 0.46);
+    let column_inset = (half_w * 0.46).clamp(1.80, 2.60);
     let column_u_l = u_lo + column_inset;
     let column_u_r = u_hi - column_inset;
     let column_sides = 12usize;
@@ -6408,27 +6408,64 @@ fn inferred_surface_closure(
                 );
             }
             if has_ceiling {
-                let ceil_half_u = (half_w * INFERRED_CEILING_WIDTH_FRAC).clamp(0.18, 0.5);
-                let ceil_half_v = (bay_pitch * INFERRED_CEILING_PITCH_FRAC).clamp(0.18, 0.5);
-                // Two ceiling fixtures per bay flank the cross-beam and clear
-                // both the beam and the thick partition slabs; each becomes a
-                // shadowed downward spotlight in the shared transport.
-                for frac in [0.28f32, 0.72f32] {
-                    let v_lamp = v + bay_pitch * frac;
-                    if v_lamp < v_lo + ceil_half_v || v_lamp > v_hi - ceil_half_v {
-                        continue;
-                    }
+                let ceil_half_u = (half_w * 0.12).clamp(0.22, 0.46);
+                let ceil_half_v = (bay_pitch * 0.085).clamp(0.22, 0.42);
+                // One suspended pendant fixture per bay, alternating either
+                // side of the cross-beam. Lowering the emitter creates a
+                // stronger pool and larger crisp shadows from columns/beams;
+                // a dark ribbed stem joins it to the ceiling.
+                let frac = if k.rem_euclid(2) == 0 { 0.28f32 } else { 0.72f32 };
+                let v_lamp = v + bay_pitch * frac;
+                if v_lamp >= v_lo + ceil_half_v && v_lamp <= v_hi - ceil_half_v {
+                    let suspend = (height * 0.22).clamp(1.2, 2.2);
+                    let lamp_quad_y = ceil_y - suspend;
                     push(
                         [
-                            wp(u_center - ceil_half_u, v_lamp - ceil_half_v, ceil_y - 0.02),
-                            wp(u_center + ceil_half_u, v_lamp - ceil_half_v, ceil_y - 0.02),
-                            wp(u_center + ceil_half_u, v_lamp + ceil_half_v, ceil_y - 0.02),
-                            wp(u_center - ceil_half_u, v_lamp + ceil_half_v, ceil_y - 0.02),
+                            wp(u_center - ceil_half_u, v_lamp - ceil_half_v, lamp_quad_y),
+                            wp(u_center + ceil_half_u, v_lamp - ceil_half_v, lamp_quad_y),
+                            wp(u_center + ceil_half_u, v_lamp + ceil_half_v, lamp_quad_y),
+                            wp(u_center - ceil_half_u, v_lamp + ceil_half_v, lamp_quad_y),
                         ],
                         [0.0, -1.0, 0.0],
                         8,
                         lamp_material,
                         INFERRED_CEILING_LUMINAIRE_EMISSION,
+                    );
+                    let stem = 0.065f32;
+                    let su0 = u_center - stem;
+                    let su1 = u_center + stem;
+                    let sv0 = v_lamp - stem;
+                    let sv1 = v_lamp + stem;
+                    let sy0 = lamp_quad_y + 0.03;
+                    let neg_v_dir = [-n_v[0], 0.0, -n_v[2]];
+                    let neg_u_dir = [-n_u[0], 0.0, -n_u[2]];
+                    push(
+                        [wp(su0, sv0, sy0), wp(su1, sv0, sy0), wp(su1, sv0, ceil_y), wp(su0, sv0, ceil_y)],
+                        neg_v_dir,
+                        14,
+                        rib_material,
+                        0.0,
+                    );
+                    push(
+                        [wp(su0, sv1, sy0), wp(su1, sv1, sy0), wp(su1, sv1, ceil_y), wp(su0, sv1, ceil_y)],
+                        n_v,
+                        14,
+                        rib_material,
+                        0.0,
+                    );
+                    push(
+                        [wp(su0, sv0, sy0), wp(su0, sv1, sy0), wp(su0, sv1, ceil_y), wp(su0, sv0, ceil_y)],
+                        neg_u_dir,
+                        14,
+                        rib_material,
+                        0.0,
+                    );
+                    push(
+                        [wp(su1, sv0, sy0), wp(su1, sv1, sy0), wp(su1, sv1, ceil_y), wp(su1, sv0, ceil_y)],
+                        n_u,
+                        14,
+                        rib_material,
+                        0.0,
                     );
                 }
             }
@@ -6830,7 +6867,8 @@ fn unfold_planar_continuation(
         if !is_horizontal_role && (cell_key[1] == floor_cell_y || cell_key[1] == ceil_cell_y) {
             // Keep the horizontal layer's material/role but append the wall
             // plane so the cell carries the floor/ceiling-wall contact wedge
-            // that drives contact AO (holon_wedge_ao).
+            // for field-surface wedge AO (holon_wedge_ao). Exact architecture
+            // uses arch-BVH contact rays instead.
             if let Some(existing) = complex.get(cell_key).copied() {
                 if existing.provenance == Origin::Inferred
                     && matches!(existing.memory_slot, 1 | 2 | 3 | 9)

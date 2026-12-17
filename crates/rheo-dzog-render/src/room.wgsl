@@ -58,6 +58,7 @@ struct Camera {
     pulse: vec4<f32>,         // xyz origin, w front radius
     pulse_params: vec4<f32>,  // width, intensity, enabled, reserved
     pulse_color: vec4<f32>,   // rgb
+    arch_bvh: vec4<u32>,      // architecture BVH root node, triangle base, pad, active
 };
 
 /// One field excitation: the emissive front every projection reads. The radius
@@ -916,13 +917,44 @@ fn trace_observed_shadow(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> ShadowHit {
     let inv = 1.0 / (rd + vec3<f32>(1.0e-9));
     var stack: array<u32, 32>;
     var top = 0u;
-    // One traversal loop for both the paged and the single-root frontier.
-    // The dynamic slot count keeps the same order without a second copy.
-    let paged = page_bvh.count > 0u;
-    let slot_count = select(1u, page_bvh.count, paged);
-    for (var slot = 0u; slot < slot_count; slot = slot + 1u) {
-        let tri_base = select(0u, page_bvh.tri_base[slot], paged);
-        stack[0] = select(0u, page_bvh.roots[slot], paged);
+    // Leaf pages are skipped when the observed leaf is hidden (`gi.w`);
+    // exact architecture keeps its own BVH root and still shadows.
+    if (holon_params.gi.w == 0u) {
+        let paged = page_bvh.count > 0u;
+        let slot_count = select(1u, page_bvh.count, paged);
+        for (var slot = 0u; slot < slot_count; slot = slot + 1u) {
+            let tri_base = select(0u, page_bvh.tri_base[slot], paged);
+            stack[0] = select(0u, page_bvh.roots[slot], paged);
+            top = 1u;
+            while (top > 0u) {
+                top = top - 1u;
+                let node = observed_nodes[stack[top]];
+                if (!observed_aabb(node.min.xyz, node.max.xyz, ro, inv, hit.t)) {
+                    continue;
+                }
+                if (node.count > 0u) {
+                    let start = node.first;
+                    for (var i = 0u; i < node.count; i = i + 1u) {
+                        let index = tri_base + start + i;
+                        if (index >= triangle_count) {
+                            break;
+                        }
+                        observed_intersect_shadow(&hit, index, ro, rd);
+                    }
+                } else {
+                    if (top + 2u > 31u) {
+                        break;
+                    }
+                    stack[top] = node.right;
+                    stack[top + 1u] = node.first;
+                    top = top + 2u;
+                }
+            }
+        }
+    }
+    if (camera.arch_bvh.w != 0u) {
+        let tri_base = camera.arch_bvh.y;
+        stack[0] = camera.arch_bvh.x;
         top = 1u;
         while (top > 0u) {
             top = top - 1u;
@@ -947,6 +979,53 @@ fn trace_observed_shadow(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> ShadowHit {
                 stack[top + 1u] = node.first;
                 top = top + 2u;
             }
+        }
+    }
+    return hit;
+}
+
+/// Exact-architecture-only shadow query for short-range contact visibility.
+/// It never traverses observed leaf pages, so contact AO measures the visible
+/// architecture support and cannot pick up hidden fit evidence.
+fn trace_architecture_shadow(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> ShadowHit {
+    var hit: ShadowHit;
+    hit.valid = false;
+    hit.t = tmax;
+    hit.p = ro;
+    hit.glass = 0u;
+    hit.emission = 0.0;
+    let triangle_count = u32(camera.level_params.y);
+    let node_count = u32(camera.level_params.z);
+    if (camera.arch_bvh.w == 0u || triangle_count == 0u || node_count == 0u) {
+        return hit;
+    }
+    let inv = 1.0 / (rd + vec3<f32>(1.0e-9));
+    var stack: array<u32, 32>;
+    stack[0] = camera.arch_bvh.x;
+    var top = 1u;
+    let tri_base = camera.arch_bvh.y;
+    while (top > 0u) {
+        top = top - 1u;
+        let node = observed_nodes[stack[top]];
+        if (!observed_aabb(node.min.xyz, node.max.xyz, ro, inv, hit.t)) {
+            continue;
+        }
+        if (node.count > 0u) {
+            let start = node.first;
+            for (var i = 0u; i < node.count; i = i + 1u) {
+                let index = tri_base + start + i;
+                if (index >= triangle_count) {
+                    break;
+                }
+                observed_intersect_shadow(&hit, index, ro, rd);
+            }
+        } else {
+            if (top + 2u > 31u) {
+                break;
+            }
+            stack[top] = node.right;
+            stack[top + 1u] = node.first;
+            top = top + 2u;
         }
     }
     return hit;
@@ -1454,12 +1533,46 @@ fn trace_observed(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
     // it. 64 entries spilled to local memory and cost ~3 ms per frame.
     var stack: array<u32, 32>;
     var top = 0u;
-    // One traversal loop for both the paged and the single-root frontier.
-    let paged = page_bvh.count > 0u;
-    let slot_count = select(1u, page_bvh.count, paged);
-    for (var slot = 0u; slot < slot_count; slot = slot + 1u) {
-        let tri_base = select(0u, page_bvh.tri_base[slot], paged);
-        stack[0] = select(0u, page_bvh.roots[slot], paged);
+    if (holon_params.gi.w == 0u) {
+        let paged = page_bvh.count > 0u;
+        let slot_count = select(1u, page_bvh.count, paged);
+        for (var slot = 0u; slot < slot_count; slot = slot + 1u) {
+            let tri_base = select(0u, page_bvh.tri_base[slot], paged);
+            stack[0] = select(0u, page_bvh.roots[slot], paged);
+            top = 1u;
+            while (top > 0u) {
+                top = top - 1u;
+                let node = observed_nodes[stack[top]];
+                if (!observed_aabb(node.min.xyz, node.max.xyz, ro, inv, hit.t)) {
+                    continue;
+                }
+                if (node.count > 0u) {
+                    let start = node.first;
+                    for (var i = 0u; i < node.count; i = i + 1u) {
+                        let index = tri_base + start + i;
+                        if (index >= triangle_count) {
+                            break;
+                        }
+                        let before = hit.t;
+                        observed_intersect(&hit, observed_tris[index], ro, rd);
+                        if (hit.t < before) {
+                            hit.base = select(0u, 1u, paged && slot == 0u && page_bvh.base > 0u);
+                        }
+                    }
+                } else {
+                    if (top + 2u > 31u) {
+                        break;
+                    }
+                    stack[top] = node.right;
+                    stack[top + 1u] = node.first;
+                    top = top + 2u;
+                }
+            }
+        }
+    }
+    if (camera.arch_bvh.w != 0u) {
+        let tri_base = camera.arch_bvh.y;
+        stack[0] = camera.arch_bvh.x;
         top = 1u;
         while (top > 0u) {
             top = top - 1u;
@@ -1474,11 +1587,7 @@ fn trace_observed(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
                     if (index >= triangle_count) {
                         break;
                     }
-                    let before = hit.t;
                     observed_intersect(&hit, observed_tris[index], ro, rd);
-                    if (hit.t < before) {
-                        hit.base = select(0u, 1u, paged && slot == 0u && page_bvh.base > 0u);
-                    }
                 }
             } else {
                 if (top + 2u > 31u) {
@@ -3395,81 +3504,56 @@ fn role_luma_base(seed_rgb: vec3<f32>, level: f32) -> vec3<f32> {
     return clamp(tint * level * ROLE_REFLECTANCE_GAIN, vec3<f32>(0.012), vec3<f32>(0.90));
 }
 
-/// Analytic contact ambient occlusion for the exact continuous architecture:
-/// darkens wall/floor/ceiling junctions and bay/portal corners from the seed
-/// metric frame (floor/ceiling height, corridor half-width, bay pitch).
-fn q2_contact_ao(p: vec3<f32>, n: vec3<f32>, role: u32) -> f32 {
-    if (holon_params.arch.x == 0u || role == 8u) {
-        return 1.0;
-    }
+/// Exact-architecture contact ambient occlusion: short cosine-weighted rays
+/// against the arch BVH. Continuous in world space and driven by the actual
+/// floor/wall/column geometry, so there is no support-cell grid or periodic
+/// metric banding. Rays that hit near the surface occlude strongly; the
+/// contribution falls smoothly to zero at the contact radius.
+const ARCH_CONTACT_AO_ENABLED: u32 = 1u;
+const ARCH_CONTACT_AO_STRENGTH: f32 = 0.86;
+const ARCH_CONTACT_AO_RADIUS: f32 = 0.58;
+const ARCH_CONTACT_AO_BIAS: f32 = 0.018;
+const ARCH_CONTACT_AO_RAYS: u32 = 8u;
 
-    let ax = bitcast<f32>(holon_params.arch.y);
-    let az = bitcast<f32>(holon_params.arch.z);
-    if (ax * ax + az * az < 0.5) {
+fn architecture_contact_ao(p: vec3<f32>, n: vec3<f32>) -> f32 {
+    if (ARCH_CONTACT_AO_ENABLED == 0u || camera.arch_bvh.w == 0u) {
         return 1.0;
     }
-    let floor_y = holon_params.arch2.x;
-    let ceil_y = holon_params.arch2.y;
-    let half_w = max(holon_params.arch2.z, 0.5);
-    let has_ceil = holon_params.arch2.w > 0.5;
-    let u = dot(p.xz, vec2<f32>(az, -ax)) - holon_params.arch3.x;
-    let v = dot(p.xz, vec2<f32>(ax, az));
-    let pitch = max(holon_params.arch3.z, 0.5);
-    // Side-wall grid repeats every 2*half_w (corridor sides or room cells).
-    let u_phase = fract((u + half_w) / (2.0 * half_w));
-    let d_u = min(u_phase, 1.0 - u_phase) * (2.0 * half_w);
-    let v_ph = fract((v - holon_params.arch3.y) / pitch);
-    let d_v = min(v_ph, 1.0 - v_ph) * pitch;
-    let d_floor = max(p.y - floor_y, 0.0);
-    let d_ceil = max(ceil_y - p.y, 0.0);
-    let near_floor = exp(-d_floor / 0.42);
-    // A facade rising above the corridor ceiling is open to the sky; it does
-    // not touch a ceiling plane, so no ceiling corner AO applies there.
-    let has_cover = has_ceil && p.y <= ceil_y + 0.05;
-    let near_ceil = select(0.0, exp(-d_ceil / 0.42), has_cover);
-    let near_u = exp(-d_u / 0.68);
-    let near_v = exp(-d_v / 0.86);
-    var occ = 0.0;
-    if (n.y > 0.65) {
-        // Floor: only side-wall (U) contact AO. V boundaries are doorway
-        // thresholds and must not paint bands under openings.
-        occ = 0.52 * near_u;
-    } else if (n.y < -0.65) {
-        // Ceiling: side-wall contact plus soft header/portal falloff.
-        occ = 0.90 * near_u + 0.45 * near_v + 0.14 * near_u * near_v;
-    } else {
-        let along_v = abs(dot(n.xz, vec2<f32>(ax, az)));
-        if (along_v > 0.7) {
-            // V-wall (portal/facade): floor, ceiling, and side-wall corners.
-            occ = max(0.84 * near_floor, max(0.64 * near_ceil, 0.68 * near_u));
-            occ += 0.28 * near_u * near_floor;
-        } else {
-            // U-wall (side wall): floor, ceiling, and bay-boundary corners.
-            occ = max(0.84 * near_floor, max(0.64 * near_ceil, 0.62 * near_v));
-            occ += 0.28 * near_v * near_floor;
+    let origin = p + n * ARCH_CONTACT_AO_BIAS;
+    let reference = select(
+        vec3<f32>(1.0, 0.0, 0.0),
+        vec3<f32>(0.0, 0.0, 1.0),
+        abs(n.x) > 0.9,
+    );
+    let tangent = normalize(cross(reference, n));
+    let bitangent = cross(n, tangent);
+    var occlusion = 0.0;
+    for (var i = 0u; i < ARCH_CONTACT_AO_RAYS; i = i + 1u) {
+        let fi = f32(i) + 0.5;
+        let cosine = sqrt(fi / f32(ARCH_CONTACT_AO_RAYS));
+        let radial = sqrt(max(1.0 - cosine * cosine, 0.0));
+        let azimuth = f32(i) * 2.39996323;
+        let dir = normalize(
+            tangent * (cos(azimuth) * radial)
+            + bitangent * (sin(azimuth) * radial)
+            + n * cosine
+        );
+        let hit = trace_architecture_shadow(origin, dir, ARCH_CONTACT_AO_RADIUS);
+        if (hit.valid && hit.glass == 0u && hit.emission <= 0.0) {
+            let weight = clamp(1.0 - hit.t / ARCH_CONTACT_AO_RADIUS, 0.0, 1.0);
+            occlusion += weight;
         }
     }
-    // Crisp contact crease at the exact floor/wall/ceiling seam, independent
-    // of the broader corner falloff: surfaces visibly touch the support.
-    var contact_d = 0.0;
-    if (n.y > 0.65) {
-        contact_d = d_u;
-    } else if (n.y < -0.65) {
-        contact_d = min(d_u, d_v);
-    } else {
-        contact_d = min(d_floor, select(1.0e3, d_ceil, has_cover));
+    occlusion /= f32(ARCH_CONTACT_AO_RAYS);
+    return clamp(1.0 - ARCH_CONTACT_AO_STRENGTH * occlusion, 0.0, 1.0);
+}
+
+fn q2_contact_ao(p: vec3<f32>, n: vec3<f32>, role: u32) -> f32 {
+    // Emissive fixture/screen faces are sources, not occluded receivers.
+    if (role == 8u || role == 13u) {
+        return 1.0;
     }
-    let contact = exp(-contact_d / 0.34) * select(0.88, 0.58, n.y > 0.65);
-    occ = clamp(max(occ, contact), 0.0, 1.0);
-    // Floor seams keep deep contact; wall/ceiling corners stay legible rather
-    // than collapsing to pure black voids.
-    var min_ao = 0.22;
-    if (n.y > 0.65) {
-        min_ao = 0.48;
-    } else if (n.y < -0.65) {
-        min_ao = 0.38;
-    }
-    return clamp(1.0 - occ, min_ao, 1.0);
+    return architecture_contact_ao(p, n);
 }
 
 /// Band-limit a procedural sine by its screen-space phase derivative: the
@@ -3721,7 +3805,7 @@ fn q2_role_reflectance(
         let field = value_noise2(vec2<f32>(wall_coord * 6.0, p_hit.y * 8.0));
         let glow = 0.78 + 0.14 * scan + 0.12 * (field - 0.5);
         let bars = step(0.72, fract(p_hit.y * 9.0 + wall_coord * 0.3));
-        radiance = clamp(rgb * glow * (0.84 + 0.16 * bars) + vec3<f32>(0.010), vec3<f32>(0.0), vec3<f32>(1.25));
+        radiance = clamp(rgb * glow * (0.72 + 0.14 * bars) + vec3<f32>(0.010), vec3<f32>(0.0), vec3<f32>(1.10));
     } else if (descriptor == ARCH_FORM_RIB) {
         // Ribbed structural member: vertical flutes, horizontal collars and
         // a dark painted metal/stone response driven by the seed material.
@@ -4234,6 +4318,32 @@ fn holon_gi_visibility(p: vec3<f32>, n: vec3<f32>) -> f32 {
     return visibility * 0.2;
 }
 
+fn architecture_occlusion(
+    p: vec3<f32>,
+    light: vec3<f32>,
+    n: vec3<f32>,
+    light_index: u32,
+) -> f32 {
+    let origin = p + n * SHADOW_EPSILON;
+    let delta = light - origin;
+    let distance = length(delta);
+    if (distance <= SURFACE_EPSILON) {
+        return 1.0;
+    }
+    let radius = select(
+        0.0,
+        lights[light_index].position.w,
+        light_index != 0xFFFFFFFFu,
+    );
+    let reach = max(distance - max(radius, SURFACE_EPSILON), 0.0);
+    if (reach <= 0.0) {
+        return 1.0;
+    }
+    let dir = delta / distance;
+    let blocked = trace_observed_shadow(origin + dir * SHADOW_EPSILON, dir, reach);
+    return select(1.0, 0.0, blocked.valid && blocked.glass == 0u && blocked.emission <= 0.0);
+}
+
 fn opaque_occlusion_dir(
     origin: vec3<f32>,
     dir: vec3<f32>,
@@ -4292,8 +4402,12 @@ fn opaque_occlusion_dir(
 const HEMISPHERE_STEPS: u32 = 8u;
 
 fn hemisphere_visibility(p: vec3<f32>, n: vec3<f32>, occupied: bool) -> f32 {
-    let up = select(vec3<f32>(0.0, 1.0, 0.0), n, abs(n.y) < 0.999);
-    let t = normalize(cross(up, n));
+    let reference = select(
+        vec3<f32>(0.0, 1.0, 0.0),
+        vec3<f32>(1.0, 0.0, 0.0),
+        abs(n.y) >= 0.999,
+    );
+    let t = normalize(cross(reference, n));
     let b = cross(n, t);
     let reach = max(length(camera.room_max.xyz - camera.room_min.xyz), 0.25);
     let origin = p + n * SHADOW_EPSILON;
@@ -4991,15 +5105,25 @@ fn shade(
         // The field is computed for one section-table light, while shadow0 is
         // the strongest light at this surface. Apply the field to both so the
         // two choices cannot silently miss each other.
+        let architectural_light = light_i.spot_inner.w >= 4095.0;
+        let architectural_ceiling_spot = architectural_light
+            && light_i.direction_outer.w > -0.999
+            && light_i.direction_outer.y < -0.5;
         var shadowed = i == shadow0 || i == shadow1;
         for (var slot = 0u; slot < section_table.shadow_light_count; slot = slot + 1u) {
             shadowed = shadowed || i == section_table.shadow_lights[slot];
         }
-        if (cast_shadows && camera.options.y > 0.5 && light_i.spot_inner.y > 0.5 && shadowed) {
-            // One structural ray, for the strongest light: that is where the
-            // sharper shadow changes the image. The other shadowed lights keep
-            // the field's coarse stratum and the capsule boundary.
-            if (i == shadow0) {
+        if (cast_shadows
+            && camera.options.y > 0.5
+            && light_i.spot_inner.y > 0.5
+            && (shadowed || architectural_ceiling_spot))
+        {
+            // Exact architecture ceiling spots all traverse the arch BVH:
+            // the capsule-only coarse field cannot see walls/arches/columns,
+            // so leaving any spot on it leaks fill through every partition.
+            if (architectural_ceiling_spot) {
+                occlusion = architecture_occlusion(p, light_i.position.xyz, n, i);
+            } else if (i == shadow0) {
                 // V2.4 boundary refinement: the field carries the interior; the
                 // exact ray is cast only where the field is in transition.
                 // Refine off pays no field sample at all.
@@ -6877,8 +7001,10 @@ fn resolve_shade_out(
         let terms = residual_appearance(hit.p);
         base_color = base_color * terms.tint + terms.emission;
     }
-    // Contact AO is a field term: the direct boundary remains exact.
-    if (CONTACT_AO == 1u && hit.valid) {
+    // Contact AO is a field term on field surfaces. Exact architecture uses
+    // the continuous arch-BVH contact visibility in q2_contact_ao instead;
+    // the coarse support-cell wedge must not project onto exact surfaces.
+    if (CONTACT_AO == 1u && hit.valid && hit.arch_role == 0u) {
         field_color *= 1.0 - CONTACT_AO_STRENGTH * holon_wedge_ao(hit.p);
     }
     // V2.2 directional GI visibility from the same complex.

@@ -1015,11 +1015,13 @@ Wolf/Q2 GI support now covers closed geometry); the masonry analytic bounce
 and sky-bleed constants are removed, sky uses the hemisphere operator over
 the unified support, brick pitch reads measured `form_scale` with the
 authored fallback, masonry door/lamp scale derives from seed pitch/cell, and
-exact-architecture contact AO is the smooth seed-metric wedge-distance closure
-(`q2_contact_ao`) aligned to the masonry room grid (`half_w = cell_u/2`,
-`v_stage = v_anchor - cell_v/2`) with periodic U-wall distance; wall planes
-are also appended to floor/ceiling layer cells (preserving the layer
-material) so the complex carries wall-floor/ceiling contact wedges.
+exact-architecture contact AO is `q2_contact_ao`, eight cosine-weighted
+short rays against the exact architecture BVH (radius 0.58 m, strength 0.86):
+continuous world-space contact darkening at floor/wall/column junctions with
+no support-cell grid or periodic metric bands. The coarse Holon plane-wedge
+AO remains only on DDA/field surfaces; wall planes are appended to
+floor/ceiling layer cells (preserving the layer material) for that field
+wedge, not for exact surfaces.
 Synth handle-range checks were replaced by an explicit decoded
 `Hit.arch_role` carrier field (bevel exclusion uses it). The
 `axis_count/sat_sum` builder threshold and palette-hue role picks were
@@ -2659,7 +2661,16 @@ SSAA2, same ~19.3 m free path): luma 75.7–101.0 mean 87.3, all-channel
 clipped max 1.10%, frame-delta mean 14.35 / max 23.75; Rheo clean —
 lighting depth present (arch shadows, pillar highlights), wall thickness
 visible at arches, angled/curved geometry present (arches, cylindrical
-pillars), no motion artifacts. Gates: observer-perfect 18/18,
+pillars), no motion artifacts. Follow-up shadow/light/AO pass recorded
+`out/1315_q2_holon_free_6s.mp4` (same format/path): exact architecture BVH
+ceiling-spot shadows, calibrated normal-hemisphere screen/wall spill
+(gain 0.75/0.55), and continuous arch-BVH contact AO (8 cosine-weighted
+short rays, radius 0.58 m, strength 0.86; coarse support-cell wedge removed
+from exact surfaces). Fixed a degenerate `hemisphere_visibility` tangent
+frame that produced a slide-time sky/floor blowout. 1315 metrics: luma
+49.6–79.7 mean 65.6, all-channel clipped max 0.0015%, frame-delta mean
+9.83 / p95 14.59 / max 17.58; Rheo reports lighting depth/shadows present,
+contact AO smooth, no clipping; residual floor texture swimming/pop. Gates: observer-perfect 18/18,
 observed-contact 8/8 (Q2 residual 0.282, mixed 18 quads / 0.17% envelope;
 Wolf refused), p1 refinement PASS, D1 baseline PASS, lawful projection 33/33,
 holon conformance 9/9; Rust rheo-dzog 450, rheo-dzog-render 231, dzog-seed 50,

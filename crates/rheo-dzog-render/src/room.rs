@@ -3042,9 +3042,18 @@ pub const EMISSIVE_LIGHT_FLOOR: f32 = 0.10;
 /// Ceiling luminaires in the inferred architecture are downward spots: the
 /// cone bounds the pool, boosts the direct-to-ambient contrast and lets the
 /// shared structural shadow stratum throw real column/portal shadows.
-pub const ARCH_CEILING_SPOT_GAIN: f32 = 5.0;
-pub const ARCH_CEILING_OUTER_COS: f32 = 0.42;
-pub const ARCH_CEILING_INNER_COS: f32 = 0.78;
+pub const ARCH_CEILING_SPOT_GAIN: f32 = 6.5;
+pub const ARCH_CEILING_OUTER_COS: f32 = 0.62;
+pub const ARCH_CEILING_INNER_COS: f32 = 0.86;
+/// Display panels are local area emitters: a hemisphere lobe along the
+/// observed/constructed panel normal with modest spill, not an omni bulb.
+pub const ARCH_SCREEN_SPILL_GAIN: f32 = 0.75;
+pub const ARCH_SCREEN_OUTER_COS: f32 = 0.02;
+pub const ARCH_SCREEN_INNER_COS: f32 = 0.55;
+/// Wall sconces use the same hemisphere relation with a smaller lobe.
+pub const ARCH_WALL_LAMP_GAIN: f32 = 0.55;
+pub const ARCH_WALL_LAMP_OUTER_COS: f32 = 0.10;
+pub const ARCH_WALL_LAMP_INNER_COS: f32 = 0.62;
 /// Radiance-to-light calibration: emitted power × this is the light intensity
 /// at unit falloff. Derived once, from the same record.
 pub const EMISSIVE_LIGHT_GAIN: f32 = 12.0;
@@ -4770,7 +4779,10 @@ pub struct RoomRenderer {
     observed_lightmaps: wgpu::Texture,
     observed_triangles: usize,
     observed_leaf_triangles: usize,
+    observed_leaf_nodes: usize,
     architecture_triangles: usize,
+    architecture_nodes: usize,
+    architecture_root: u32,
     architecture_generation: u64,
     architecture_axis: [f32; 2],
     architecture_center_u: f32,
@@ -7444,7 +7456,7 @@ impl RoomRenderer {
         });
         let camera = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dzog room camera"),
-            size: 944,
+            size: 960,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -9150,7 +9162,10 @@ impl RoomRenderer {
             observed_lightmaps,
             observed_triangles: 0,
             observed_leaf_triangles: 0,
+            observed_leaf_nodes: 0,
             architecture_triangles: 0,
+            architecture_nodes: 0,
+            architecture_root: 0,
             architecture_generation: 0,
             architecture_axis: [0.0, 0.0],
             architecture_center_u: 0.0,
@@ -11490,7 +11505,8 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
         }
         // Exact architecture emission enters the same active set. Pick the
         // nearest sources to the camera so the per-pixel key-light bound sees
-        // the corridor luminaires that actually light the frame.
+        // the corridor luminaires that actually light the frame; every active
+        // ceiling spot takes the exact arch-BVH shadow path.
         if !self.architecture_lights.is_empty() {
             let cam = scene.camera.position;
             let mut nearby: Vec<(f32, RoomLight)> = self
@@ -12939,9 +12955,13 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                     0,
                     bytemuck::cast_slice(observed.nodes.as_slice()),
                 );
-                self.observed_nodes_len = observed.nodes.len();
+                self.observed_leaf_nodes = observed.nodes.len();
+                self.observed_nodes_len =
+                    self.observed_leaf_nodes + self.architecture_nodes;
             } else if geometry_unchanged {
-                self.observed_nodes_len = observed.nodes.len();
+                self.observed_leaf_nodes = observed.nodes.len();
+                self.observed_nodes_len =
+                    self.observed_leaf_nodes + self.architecture_nodes;
             }
             // The lightmap atlas is static observed data: a page's lightmap
             // does not change when residency does. Hash it and upload only on
@@ -13439,6 +13459,101 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
         queue.write_buffer(&self.holons.params, 56, &axis[1].to_bits().to_le_bytes());
     }
 
+/// Build a deterministic median-split BVH for exact architecture triangles.
+/// Returns triangles reordered to leaf order, nodes appended to the tail of
+/// `observed_nodes` at `node_base`, and the absolute root node index. Leaf
+/// `first` values are local to the ordered architecture triangle array.
+fn build_architecture_bvh(
+    triangles: &[ObservedTriangle],
+    node_base: u32,
+) -> (Vec<ObservedTriangle>, Vec<ObservedNode>, u32) {
+    fn bounds(tri: &ObservedTriangle) -> ([f32; 3], [f32; 3]) {
+        let mut lo = [f32::INFINITY; 3];
+        let mut hi = [f32::NEG_INFINITY; 3];
+        for p in [tri.p0, tri.p1, tri.p2] {
+            for axis in 0..3 {
+                lo[axis] = lo[axis].min(p[axis]);
+                hi[axis] = hi[axis].max(p[axis]);
+            }
+        }
+        (lo, hi)
+    }
+    fn build(
+        order: &mut [usize],
+        triangles: &[ObservedTriangle],
+        nodes: &mut Vec<ObservedNode>,
+        node_base: u32,
+        depth: u32,
+    ) -> u32 {
+        let slot = nodes.len() as u32;
+        nodes.push(ObservedNode::default());
+        let mut lo = [f32::INFINITY; 3];
+        let mut hi = [f32::NEG_INFINITY; 3];
+        let mut clo = [f32::INFINITY; 3];
+        let mut chi = [f32::NEG_INFINITY; 3];
+        for &index in order.iter() {
+            let (a, b) = bounds(&triangles[index]);
+            for axis in 0..3 {
+                lo[axis] = lo[axis].min(a[axis]);
+                hi[axis] = hi[axis].max(b[axis]);
+                let c = 0.5 * (a[axis] + b[axis]);
+                clo[axis] = clo[axis].min(c);
+                chi[axis] = chi[axis].max(c);
+            }
+        }
+        nodes[slot as usize].min = [lo[0], lo[1], lo[2], 0.0];
+        nodes[slot as usize].max = [hi[0], hi[1], hi[2], 0.0];
+        if order.len() <= 8 || depth >= 24 {
+            nodes[slot as usize].count = order.len() as u32;
+            return node_base + slot;
+        }
+        let axis = (0..3)
+            .max_by(|&a, &b| (chi[a] - clo[a]).total_cmp(&(chi[b] - clo[b])))
+            .unwrap_or(0);
+        let centroid = |index: usize| -> f32 {
+            let (a, b) = bounds(&triangles[index]);
+            0.5 * (a[axis] + b[axis])
+        };
+        order.sort_by(|&a, &b| {
+            centroid(a)
+                .total_cmp(&centroid(b))
+                .then_with(|| a.cmp(&b))
+        });
+        let mid = order.len() / 2;
+        let (left_order, right_order) = order.split_at_mut(mid);
+        let left = build(left_order, triangles, nodes, node_base, depth + 1);
+        let right = build(right_order, triangles, nodes, node_base, depth + 1);
+        nodes[slot as usize].first = left;
+        nodes[slot as usize].right = right;
+        nodes[slot as usize].count = 0;
+        node_base + slot
+    }
+    fn patch(nodes: &mut [ObservedNode], root: u32, node_base: u32, offset: &mut u32) {
+        let index = (root - node_base) as usize;
+        if nodes[index].count > 0 {
+            nodes[index].first = *offset;
+            *offset += nodes[index].count;
+            return;
+        }
+        let (left, right) = (nodes[index].first, nodes[index].right);
+        patch(nodes, left, node_base, offset);
+        patch(nodes, right, node_base, offset);
+    }
+    if triangles.is_empty() {
+        return (Vec::new(), Vec::new(), 0);
+    }
+    let mut order: Vec<usize> = (0..triangles.len()).collect();
+    let mut nodes = Vec::new();
+    let root = build(&mut order, triangles, &mut nodes, node_base, 0);
+    let ordered: Vec<ObservedTriangle> = order
+        .iter()
+        .map(|&index| triangles[index].clone())
+        .collect();
+    let mut offset = 0u32;
+    patch(&mut nodes, root, node_base, &mut offset);
+    (ordered, nodes, root)
+}
+
     /// Upload the exact continuous architecture triangles as the inferred
     /// tail of the observed carrier buffer. They use the same 176-byte layout
     /// and hardware raster visibility path; role material handles and the
@@ -13456,6 +13571,8 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
         #[derive(Clone, Copy)]
         struct Sample {
             center: [f32; 3],
+            normal: [f32; 3],
+            role: u32,
             area: f32,
             emission: f32,
             color: [f32; 3],
@@ -13489,20 +13606,27 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
             if area <= 1.0e-9 {
                 continue;
             }
+            let role = if tri.normal[3] <= -4100.0 {
+                (-tri.normal[3] - 4100.0).round().max(0.0) as u32
+            } else {
+                0
+            };
             samples.push(Sample {
                 center: [
                     (tri.p0[0] + tri.p1[0] + tri.p2[0]) / 3.0,
                     (tri.p0[1] + tri.p1[1] + tri.p2[1]) / 3.0,
                     (tri.p0[2] + tri.p1[2] + tri.p2[2]) / 3.0,
                 ],
+                normal: [tri.normal[0], tri.normal[1], tri.normal[2]],
+                role,
                 area,
                 emission,
                 color: [tri.albedo[0], tri.albedo[1], tri.albedo[2]],
             });
         }
-        // Single-linkage clusters within one luminaire (all cross arms and
-        // duplicate faces lie within ~0.12 m of its centre, while separate
-        // lamps are metres apart).
+        // Single-linkage clusters within one fixture: the two triangle
+        // centroids of one quad are <=~0.5 m apart, while separate fixtures
+        // are metres apart. One fixture becomes one physical source.
         fn find(parent: &mut [usize], mut index: usize) -> usize {
             while parent[index] != index {
                 parent[index] = parent[parent[index]];
@@ -13532,7 +13656,7 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                                 let d2 = (center[0] - oc[0]).powi(2)
                                     + (center[1] - oc[1]).powi(2)
                                     + (center[2] - oc[2]).powi(2);
-                                if d2 <= 0.22 * 0.22 {
+                                if d2 <= 0.60 * 0.60 {
                                     let a = find(&mut parent, index);
                                     let b = find(&mut parent, other);
                                     if a != b {
@@ -13550,8 +13674,10 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
         struct Acc {
             area: f32,
             center: [f64; 3],
+            normal: [f64; 3],
             color: [f64; 3],
             emission: f32,
+            role: u32,
             weight: f64,
         }
         let mut groups: HashMap<usize, Acc> = HashMap::new();
@@ -13561,9 +13687,11 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
             let w = f64::from(sample.area);
             entry.area += sample.area;
             entry.emission = entry.emission.max(sample.emission);
+            entry.role = entry.role.max(sample.role);
             entry.weight += w;
             for axis in 0..3 {
                 entry.center[axis] += f64::from(sample.center[axis]) * w;
+                entry.normal[axis] += f64::from(sample.normal[axis]) * w;
                 entry.color[axis] += f64::from(sample.color[axis]) * w;
             }
         }
@@ -13581,32 +13709,72 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                 }
                 let inv = 1.0 / entry.weight;
                 let mut px = (entry.center[0] * inv) as f32;
-                let py = (entry.center[1] * inv) as f32;
+                let mut py = (entry.center[1] * inv) as f32;
                 let mut pz = (entry.center[2] * inv) as f32;
-                // A wall-mounted luminaire's cross is coplanar with the wall,
-                // so its centroid sits on the surface. Move the source a
-                // short distance toward the corridor centre along the seed
-                // metric frame's U axis so it lights the wall, floor and
-                // ceiling like a real fixture, not a plane emitter in the wall.
-                let ax = self.architecture_axis[0];
-                let az = self.architecture_axis[1];
-                if ax * ax + az * az > 0.5 {
-                    let ux = az;
-                    let uz = -ax;
-                    let u = px * ux + pz * uz - self.architecture_center_u;
-                    let inward = if u >= 0.0 { -1.0 } else { 1.0 };
-                    px += inward * ux * 0.22;
-                    pz += inward * uz * 0.22;
+                let normal_sum = [
+                    (entry.normal[0] * inv) as f32,
+                    (entry.normal[1] * inv) as f32,
+                    (entry.normal[2] * inv) as f32,
+                ];
+                let normal_len = (normal_sum[0] * normal_sum[0]
+                    + normal_sum[1] * normal_sum[1]
+                    + normal_sum[2] * normal_sum[2])
+                    .sqrt();
+                let normal = if normal_len > 1.0e-5 {
+                    [
+                        normal_sum[0] / normal_len,
+                        normal_sum[1] / normal_len,
+                        normal_sum[2] / normal_len,
+                    ]
+                } else {
+                    [0.0; 3]
+                };
+                // Emitters are coplanar with their fixture. Move the source a
+                // short distance off the surface along its own normal into the
+                // room so it lights the front hemisphere rather than the wall
+                // plane it sits in.
+                if normal_len > 1.0e-5 {
+                    px += normal[0] * 0.14;
+                    py += normal[1] * 0.14;
+                    pz += normal[2] * 0.14;
+                } else {
+                    let ax = self.architecture_axis[0];
+                    let az = self.architecture_axis[1];
+                    if ax * ax + az * az > 0.5 {
+                        let ux = az;
+                        let uz = -ax;
+                        let u = px * ux + pz * uz - self.architecture_center_u;
+                        let inward = if u >= 0.0 { -1.0 } else { 1.0 };
+                        px += inward * ux * 0.22;
+                        pz += inward * uz * 0.22;
+                    }
                 }
                 let height = (self.architecture_ceil_y - self.architecture_floor_y).max(0.5);
                 let ceiling_lamp = self.architecture_ceil_y > self.architecture_floor_y + 0.2
                     && py > self.architecture_floor_y + 0.72 * height;
+                let is_screen = entry.role == 13;
+                let is_wall_lamp =
+                    entry.role == 8 && !ceiling_lamp && normal_len > 1.0e-5;
                 let (direction, outer_cos, inner_cos, spot_gain) = if ceiling_lamp {
                     (
                         [0.0, -1.0, 0.0],
                         ARCH_CEILING_OUTER_COS,
                         ARCH_CEILING_INNER_COS,
                         ARCH_CEILING_SPOT_GAIN,
+                    )
+                } else if is_screen && normal_len > 1.0e-5 {
+                    (
+                        normal,
+                        ARCH_SCREEN_OUTER_COS,
+                        ARCH_SCREEN_INNER_COS,
+                        ARCH_SCREEN_SPILL_GAIN,
+                    )
+                } else if is_wall_lamp {
+                    (
+                        normal,
+                        ARCH_WALL_LAMP_OUTER_COS,
+                        ARCH_WALL_LAMP_INNER_COS,
+                        ARCH_WALL_LAMP_GAIN,
                     )
                 } else {
                     ([0.0, 0.0, 0.0], -1.0, -1.0, 1.0)
@@ -13629,7 +13797,11 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                     // and does not read as flat ambient fill.
                     shadows: true,
                     caustics: false,
-                    room: 0,
+                    // Architecture source sentinel + explicit closure role;
+                    // the shader uses it to route shadowed ceiling spots
+                    // through the exact arch BVH instead of the capsule-only
+                    // coarse shadow field.
+                    room: 4096 + entry.role,
                 })
             })
             .collect();
@@ -13659,18 +13831,30 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
             if let Some(l) = lights.first() { eprintln!("  first: pos {:?} int {} col {:?}", l.position, l.intensity, l.color); }
         }
         self.architecture_lights = lights;
+        let (ordered, arch_nodes, arch_root) =
+            Self::build_architecture_bvh(triangles, self.observed_leaf_nodes as u32);
         let size = std::mem::size_of::<ObservedTriangle>() as u64;
         let offset = self.observed_leaf_triangles as u64 * size;
-        if !triangles.is_empty() {
+        if !ordered.is_empty() {
             queue.write_buffer(
                 &self.observed_tris,
                 offset,
-                bytemuck::cast_slice(triangles),
+                bytemuck::cast_slice(&ordered),
             );
         }
-        self.architecture_triangles = triangles.len();
+        if !arch_nodes.is_empty() {
+            queue.write_buffer(
+                &self.observed_nodes,
+                (self.observed_leaf_nodes * std::mem::size_of::<ObservedNode>()) as u64,
+                bytemuck::cast_slice(&arch_nodes),
+            );
+        }
+        self.architecture_triangles = ordered.len();
+        self.architecture_nodes = arch_nodes.len();
+        self.architecture_root = if arch_nodes.is_empty() { 0 } else { arch_root };
         self.architecture_generation = self.architecture_generation.wrapping_add(1);
         self.observed_triangles = self.observed_leaf_triangles + self.architecture_triangles;
+        self.observed_nodes_len = self.observed_leaf_nodes + self.architecture_nodes;
         queue.write_buffer(
             &self.holons.params,
             48,
@@ -14205,7 +14389,7 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
         } else {
             [0.0, 0.0]
         };
-        let mut bytes = [0u8; 944];
+        let mut bytes = [0u8; 960];
         write_vec4(
             &mut bytes[0..16],
             [
@@ -14762,27 +14946,28 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                 },
             ],
         );
-        // A hidden observed leaf is fit evidence, not a world surface: raster
-        // skips its leaf draw range, so shader trace/shadow rays must not walk
-        // its BVH either (the 627k-tri Q2 leaf cost seconds per frame at
-        // 640x360 while contributing no pixels). Exact architecture triangles
-        // are rasterized by id and are not part of this BVH.
-        let hidden_leaf_bvh =
-            self.observed_hidden && self.dynamic_mesh_triangles == 0;
+        // A hidden observed leaf is fit evidence, not a world surface: the
+        // shader skips its leaf page roots when `holon_params.gi.w` is set.
+        // Exact architecture has its own BVH root (`camera.arch_bvh`) and is
+        // traversed for primary secondary and shadow rays either way, so its
+        // thick walls/arches/columns cast real structural shadows instead of
+        // relying on the coarse Holon cell march.
         let triangle_limit = if self.dynamic_mesh_triangles > 0 {
             DYNAMIC_TRI_BASE as f32 + self.dynamic_next_tri as f32
-        } else if hidden_leaf_bvh {
-            0.0
         } else {
             self.observed_triangles as f32
         };
         let node_limit = if self.dynamic_mesh_triangles > 0 {
             DYNAMIC_NODE_BASE as f32 + 1.0
-        } else if hidden_leaf_bvh {
-            0.0
         } else {
             self.observed_nodes_len as f32
         };
+        let architecture_bvh_active =
+            self.architecture_nodes > 0 && self.architecture_triangles > 0;
+        bytes[944..948].copy_from_slice(&self.architecture_root.to_le_bytes());
+        bytes[948..952].copy_from_slice(&(self.observed_leaf_triangles as u32).to_le_bytes());
+        bytes[952..956].copy_from_slice(&0u32.to_le_bytes());
+        bytes[956..960].copy_from_slice(&u32::from(architecture_bvh_active).to_le_bytes());
         write_vec4(
             &mut bytes[688..704],
             [
@@ -19217,6 +19402,158 @@ mod architecture_closure_tests {
         let visibility = visibility_shader_source(SHADER);
         assert!(!visibility.contains("fn shade("));
         assert!(!visibility.contains("ambient_field("));
+    }
+
+    #[test]
+    fn architecture_bvh_orders_and_covers_all_triangles() {
+        let tri = |x0: f32, x1: f32, role: f32| ObservedTriangle {
+            p0: [x0, 0.0, 0.0, 0.0],
+            p1: [x1, 0.0, 0.0, 0.0],
+            p2: [x0, 1.0, 0.0, 0.0],
+            normal: [0.0, 0.0, 1.0, -(4100.0 + role)],
+            ..ObservedTriangle::default()
+        };
+        let triangles: Vec<ObservedTriangle> = (0..20)
+            .map(|index| tri(index as f32 * 2.0, index as f32 * 2.0 + 1.0, 10.0))
+            .collect();
+        let node_base = 100u32;
+        let (ordered, nodes, root) =
+            RoomRenderer::build_architecture_bvh(&triangles, node_base);
+        assert_eq!(ordered.len(), triangles.len());
+        assert_eq!(root, node_base);
+        assert!(!nodes.is_empty());
+        assert!(nodes[0].min[0] <= 0.0 && nodes[0].max[0] >= 39.0);
+        let mut seen = vec![0u8; triangles.len()];
+        fn walk(nodes: &[ObservedNode], root: u32, base: u32, seen: &mut [u8]) {
+            let index = (root - base) as usize;
+            let node = nodes[index];
+            if node.count > 0 {
+                for offset in 0..node.count {
+                    let tri_index = (node.first + offset) as usize;
+                    assert!(tri_index < seen.len());
+                    seen[tri_index] += 1;
+                }
+            } else {
+                walk(nodes, node.first, base, seen);
+                walk(nodes, node.right, base, seen);
+            }
+        }
+        walk(&nodes, root, node_base, &mut seen);
+        assert!(seen.iter().all(|count| *count == 1));
+        assert!(
+            ordered
+                .iter()
+                .all(|triangle| triangle.normal[3] <= -4100.0)
+        );
+    }
+
+    #[test]
+    fn architecture_bvh_blocks_shadow_through_wall_not_around_it() {
+        let wall = |z0: f32, z1: f32, y0: f32, y1: f32| {
+            let mut a = ObservedTriangle {
+                p0: [1.0, y0, z0, 0.0],
+                p1: [1.0, y0, z1, 0.0],
+                p2: [1.0, y1, z1, 0.0],
+                normal: [1.0, 0.0, 0.0, -4110.0],
+                ..ObservedTriangle::default()
+            };
+            let mut b = a;
+            b.p1 = [1.0, y0, z0, 0.0];
+            b.p2 = [1.0, y1, z0, 0.0];
+            std::mem::swap(&mut a.p1, &mut b.p1);
+            // Two triangles of one quad (both windings unnecessary for the test).
+            vec![a, ObservedTriangle { p0: [1.0, y0, z0, 0.0], p1: [1.0, y1, z1, 0.0], p2: [1.0, y0, z1, 0.0], normal: [1.0, 0.0, 0.0, -4110.0], ..ObservedTriangle::default() }]
+                .into_iter()
+                .chain(std::iter::once(b))
+                .collect::<Vec<_>>()
+        };
+        let triangles = wall(-1.0, 1.0, 0.0, 2.0);
+        let (ordered, nodes, root) = RoomRenderer::build_architecture_bvh(&triangles, 40);
+        let hit = |origin: [f32; 3], target: [f32; 3]| -> bool {
+            let d = [target[0] - origin[0], target[1] - origin[1], target[2] - origin[2]];
+            let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            let rd = [d[0] / dist, d[1] / dist, d[2] / dist];
+            let inv = [1.0 / (rd[0] + 1.0e-9), 1.0 / (rd[1] + 1.0e-9), 1.0 / (rd[2] + 1.0e-9)];
+            fn aabb(n: &ObservedNode, o: [f32; 3], inv: [f32; 3], tmax: f32) -> bool {
+                let mut near = 0.0f32;
+                let mut far = tmax;
+                for axis in 0..3 {
+                    let t0 = (n.min[axis] - o[axis]) * inv[axis];
+                    let t1 = (n.max[axis] - o[axis]) * inv[axis];
+                    near = near.max(t0.min(t1));
+                    far = far.min(t0.max(t1));
+                }
+                far >= near
+            }
+            fn traverse(
+                nodes: &[ObservedNode],
+                ordered: &[ObservedTriangle],
+                root: u32,
+                node_base: u32,
+                o: [f32; 3],
+                rd: [f32; 3],
+                inv: [f32; 3],
+                tmax: f32,
+                out: &mut bool,
+            ) {
+                let node = nodes[(root - node_base) as usize];
+                if !aabb(&node, o, inv, tmax) { return; }
+                if node.count > 0 {
+                    for i in 0..node.count {
+                        let tri = &ordered[(node.first + i) as usize];
+                        let p0 = [tri.p0[0], tri.p0[1], tri.p0[2]];
+                        let p1 = [tri.p1[0], tri.p1[1], tri.p1[2]];
+                        let p2 = [tri.p2[0], tri.p2[1], tri.p2[2]];
+                        let e1 = [p1[0]-p0[0], p1[1]-p0[1], p1[2]-p0[2]];
+                        let e2 = [p2[0]-p0[0], p2[1]-p0[1], p2[2]-p0[2]];
+                        let pv = [rd[1]*e2[2]-rd[2]*e2[1], rd[2]*e2[0]-rd[0]*e2[2], rd[0]*e2[1]-rd[1]*e2[0]];
+                        let det = e1[0]*pv[0]+e1[1]*pv[1]+e1[2]*pv[2];
+                        if det.abs() < 1.0e-7 { continue; }
+                        let invd = 1.0 / det;
+                        let tv = [o[0]-p0[0], o[1]-p0[1], o[2]-p0[2]];
+                        let u = (tv[0]*pv[0]+tv[1]*pv[1]+tv[2]*pv[2])*invd;
+                        if !(-1.0e-6..=1.000001).contains(&u) { continue; }
+                        let qv = [tv[1]*e1[2]-tv[2]*e1[1], tv[2]*e1[0]-tv[0]*e1[2], tv[0]*e1[1]-tv[1]*e1[0]];
+                        let v = (rd[0]*qv[0]+rd[1]*qv[1]+rd[2]*qv[2])*invd;
+                        if v < -1.0e-6 || u + v > 1.000001 { continue; }
+                        let t = (e2[0]*qv[0]+e2[1]*qv[1]+e2[2]*qv[2])*invd;
+                        if t > 1.0e-4 && t < tmax { *out = true; }
+                    }
+                } else {
+                    traverse(nodes, ordered, node.first, node_base, o, rd, inv, tmax, out);
+                    traverse(nodes, ordered, node.right, node_base, o, rd, inv, tmax, out);
+                }
+            }
+            let mut blocked = false;
+            traverse(&nodes, &ordered, root, 40, origin, rd, inv, dist - 0.05, &mut blocked);
+            blocked
+        };
+        assert!(hit([0.0, 1.0, 0.0], [2.0, 1.0, 0.0]), "ray through wall is blocked");
+        assert!(!hit([0.0, 1.0, 2.0], [2.0, 1.0, 2.0]), "ray around wall passes");
+    }
+
+    #[test]
+    fn exact_architecture_shadow_bvh_and_spot_rig_tokens_present() {
+        let source = include_str!("room.wgsl");
+        assert!(source.contains("arch_bvh: vec4<u32>"));
+        assert!(source.contains("fn architecture_occlusion("));
+        assert!(source.contains("let architectural_ceiling_spot"));
+        assert!(source.contains("camera.arch_bvh.x"));
+        assert!(source.contains("camera.arch_bvh.y"));
+    }
+
+    #[test]
+    fn exact_architecture_contact_ao_uses_bvh_rays_not_support_cells() {
+        let source = include_str!("room.wgsl");
+        assert!(source.contains("fn trace_architecture_shadow("));
+        assert!(source.contains("fn architecture_contact_ao("));
+        assert!(source.contains("ARCH_CONTACT_AO_RAYS"));
+        assert!(source.contains("trace_architecture_shadow(origin, dir, ARCH_CONTACT_AO_RADIUS)"));
+        assert!(source.contains("abs(n.x) > 0.9"));
+        assert!(source.contains("role == 8u || role == 13u"));
+        assert!(source.contains("abs(n.y) >= 0.999"));
+        assert!(source.contains("hit.arch_role == 0u"));
+        assert!(!source.contains("ARCH_WEDGE_AO_STRENGTH"));
     }
 
     #[test]

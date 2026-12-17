@@ -327,7 +327,7 @@ pub fn transport_moment_registry() -> Vec<TransportMoment> {
         TransportMoment {
             kind: TransportMomentKind::ContactAo,
             id: "contact_ao".into(),
-            measure: "seed-metric seam contact darkening (q2_contact_ao) + Holon plane-wedge crease AO; horizontal floor mask disabled to avoid open-doorway threshold bands".into(),
+            measure: "continuous exact-architecture contact AO (q2_contact_ao: 8 cosine-weighted short arch-BVH rays, radius 0.58 m, strength 0.86, no support-cell grid) + Holon plane-wedge field AO on DDA/field surfaces only".into(),
             inputs: vec![
                 "holon_support_plane_wedge".into(),
                 "room_metric_frame".into(),
@@ -339,7 +339,7 @@ pub fn transport_moment_registry() -> Vec<TransportMoment> {
             seed_derived: true,
             reads_shared_support: true,
             fixed_priors: vec![
-                "contact falloff scales 0.42/0.68/0.86/0.34 m".into(),
+                "contact falloff scales 0.42/0.68/0.86/0.34 m; arch BVH contact radius 0.58 m strength 0.86; DDA wedge cell*1.5".into(),
                 "wall/ceiling AO weights and min AO floors".into(),
             ],
             agreement_tolerance: None,
@@ -427,8 +427,9 @@ pub fn transport_moment_registry() -> Vec<TransportMoment> {
                 "emissive light gain 12.0".into(),
                 "default ambient [0.04,0.05,0.035] / light gain 0.75 fallback when no fit override; LightingClosure seed default 0.35/0.20/0.35 etc".into(),
                 "arch luminaire quad emission 2.0; observed ceiling-feature emission gain 4.0; lamp white mix/radiance seed-closed via MaterialClosure".into(),
-                "architecture ceiling spots: gain 5.0, outer_cos 0.42, inner_cos 0.78 (downward cone; structural shadows shared)".into(),
-                "architecture contrast calibration: ambient scale 0.15, direct light scale 1.9 around seed LightingClosure (ceiling-spot/thick-wall exposure balance)".into(),
+                "architecture ceiling spots: gain 6.5, outer_cos 0.62, inner_cos 0.86 (downward cone; exact arch BVH shadows)".into(),
+                "architecture contrast calibration: ambient scale 0.45, direct light scale 7.0 around seed LightingClosure (ceiling-spot/thick-wall exposure balance)".into(),
+                "architecture screen/wall emitters are normal-hemisphere spots: screen spill gain 0.75 cone 0.02/0.55; wall lamp gain 0.55 cone 0.10/0.62".into(),
             ],
             agreement_tolerance: None,
         },
