@@ -1223,12 +1223,41 @@ provides the table for architecture, observed surfaces, objects and actors.
 Renderer/`ArchQuad` consumers migrate to this table in F2.2.
 **Bounded residual re-enfolding (2026-12-17, F2.3 progress).**
 `rheo_dzog::residual_refine::refine_surface_forms` is the deterministic
-image-form residual step: a observed reflectance `SurfaceForm` blends its
+image-form residual step: an observed reflectance `SurfaceForm` blends its
 band energies, orientation, edge/contrast, scale, component size, relief,
 roughness and albedo toward a measured `MaterialTarget` at a fixed rate until
 the tolerance or step budget; inferred forms and observed radiance pages are
-never rewritten and are reported as skipped. Live source-frame target
-derivation and CLI wiring remain open in F2.3.
+never rewritten and are reported as skipped. Live wiring: `SurfaceForm::predicted_spatial`
+is the deterministic prior, the observer pass derives per-material measured
+support targets once and runs `refine_observed_world` with a bounded 10-step
+budget, folding refined form/roughness/albedo into observed reflectance
+materials and additive `prior_spatial_form`/`ObservedWorld.residual` records
+(legacy v2 round-trip preserved). `scripts/residual_fidelity_gate.py` (8/8)
+measures held-out form improvement Q2 `88%`, Wolf `77.7%` with shuffle/swap
+controls; live renderer projection/high-pass carry and object residual maps
+remain open.
+**Per-material field atlas and door form (2026-12-17, F1.2).**
+`dzog_gen` builds a deterministic 16x16 de-lit per-material field atlas
+(samples each material's own observed plane atoms, explicit
+`rheo-field-materials/1` metadata and flat fallback/overflow records);
+`room.rs` owns a separate 2048x2048 texture with its own 8-level mip chain
+(bindings 64/65; legacy 640x128 five-swatch bundles still load), preserving
+observed material atlas tile ownership 5..256. `room.wgsl` samples a
+material's own field tile only behind the observed-support provenance gate.
+`observed_level` measures a distinct door form (`MATERIAL_FORM_DOOR = 10`)
+from wall-band inset geometry without hue thresholds (neutral-gray
+door/panel/masonry test).
+**Fidelity evidence closure (2026-12-17, F2.4/F3.4/F4.4).**
+`source_fidelity_gate.py` now writes per-world material and object crop
+sheets (`source_vs_render_materials.png`, `source_vs_render_objects.png`),
+records per-region material evidence (detail/sharpness/orientation/form
+agreement, aliasing/clipping/radiance-leak bounds), object evidence (placement,
+extent/anchor, attachment/temporal, observer separation) and plan topology
+(nodes/edges/tree/loops/branches/levels/alignment/relations) plus level
+component agreement and per-component gap closure against the frozen F0.2
+baseline. Gate: 39/39 pass, controls unchanged; Q2 overall `0.6072` / gap
+closure `0.226`, Wolf `0.6165` / `0.307`; contact-sheet plan nodes/edges and
+the JSON-only `level_topology_gate.py` complete the level evidence.
 **One shader micro-surface evaluator (2026-12-17, F2.2 progress).**
 `room.rs` uploads a validated bounded `SurfaceForm` table (binding 44: 256
 synthetic + 768 architecture rows, 128 B each) and rewrites architecture

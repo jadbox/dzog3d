@@ -661,6 +661,33 @@ mod tests {
     }
 
     #[test]
+    fn legacy_v1_bundle_decodes_and_rejects_bad_version_or_short_header() {
+        let frames = b"legacy-frame-bytes";
+        let mut bytes = write_bundle(
+            serde_json::json!({"projection": "plane"}),
+            &[BundleSection {
+                name: "frames",
+                role: "record",
+                bytes: frames,
+            }],
+        )
+        .unwrap();
+        // Patch the format version to the supported legacy v1 value; the
+        // manifest sections and hashes remain valid.
+        bytes[4..6].copy_from_slice(&LEGACY_VERSION.to_le_bytes());
+        assert_eq!(BundleHeader::parse(&bytes).unwrap().version, LEGACY_VERSION);
+        assert_eq!(read_section(&bytes, "frames").unwrap(), frames);
+        assert!(read_manifest(&bytes).is_ok());
+        let mut unsupported = bytes.clone();
+        unsupported[4..6].copy_from_slice(&99u16.to_le_bytes());
+        assert!(BundleHeader::parse(&unsupported).is_err());
+        assert!(BundleHeader::parse(&bytes[..10]).is_err());
+        let mut bad = bytes.clone();
+        bad[0] ^= 0xff;
+        assert!(BundleHeader::parse(&bad).is_err());
+    }
+
+    #[test]
     fn legacy_fixture_reads_when_present() {
         let path = Path::new("/mnt/storage/opencode/migration_fixtures/legacy_mario_truth.rheob");
         if !path.exists() {

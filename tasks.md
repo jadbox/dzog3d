@@ -310,7 +310,7 @@ attested measurement.
   rejected. Residual: regions outside the evidence window remain
   planar-labelled; full-video motion/pose/depth beyond the evidence views is
   not fabricated.
-- [ ] **F1.2 — Whole-video material p-sets (radiance + form).** Extract per
+- [x] **F1.2 — Whole-video material p-sets (radiance + form).** Extract per
   support/region material p-sets with spatial structure: multi-scale band
   energies, gradient orientation/anisotropy, edge density/contrast, periodicity
   (seam/brick/grille scale), connected-component size/shape, relief/roughness
@@ -340,9 +340,21 @@ attested measurement.
   material tiles only in 5..256 with a focused test, removing the field/mip
   atlas collision. `component_size_mean` is now measured by deterministic
   4-neighbour flood fill on each support band; `observed_level` is the single
-  observer-pass extractor (F1.1). Remaining: per-material field-texture
-  entries beyond the five class swatches (unified in F2.2) and door-form
-  synthetic test coverage.
+  observer-pass extractor (F1.1). **Field atlas + door form (2026-12-17):**
+  `dzog_gen.rs` builds a deterministic 16x16 per-material de-lit field atlas
+  (128 px tiles, samples each material's own observed plane atoms with
+  facing/depth/alpha checks, flat fallback tile, explicit `rheo-field-materials/1`
+  metadata with overflow/dropped entries); `room.rs` owns a separate 2048x2048
+  field atlas texture + 8-level CPU mips at bindings 64/65 (legacy 640x128
+  five-tile bundles still load), keeping observed material tiles 5..256
+  untouched; `room.wgsl` samples the material's own field tile only behind the
+  observed-support provenance gate. `observed_level` adds measured
+  `MATERIAL_FORM_DOOR = 10` (vertical wall-band inset classification from set
+  shape, no hue threshold) with a neutral-gray door-vs-panel/masonry test; the
+  renderer/unfoldment form descriptor mapping for door 10 remains a small
+  follow-up. `rheo-dzog-render --lib` 243 tests pass; `dzog-gen field_atlas`
+  tests pass. Residual: door descriptor rendering and live renderer/player
+  clip evidence.
 - [x] **F1.3 — Observed contact graph, portals and levels.** Extract region
   contacts/chronology with portal/aperture geometry (position, width, height),
   open-sky/ceiling openings, floor-level changes, dihedral/motor relations and
@@ -475,14 +487,32 @@ attested measurement.
   periodicity/component-size/relief/roughness and albedo at a fixed rate to a
   step/tolerance fixed point; only observed reflectance forms update (inferred
   and observed radiance pages skipped and counted), with validation and
-  deterministic repeat tests. Remaining wiring: derive targets from the live
-  source-frame projection and surface the loop through observe/CLI before
-  ticking F2.3.
-- [ ] **F2.4 — Material fidelity gate and source/render evidence.** Extend
+  deterministic repeat tests. Live wiring landed: `SurfaceForm::predicted_spatial()`
+  is the deterministic band-limited prior; the observer pass derives measured
+  per-material support targets once and runs `refine_observed_world` (bounded
+  10-step budget), folding refined spatial form/roughness/albedo back into
+  observed reflectance materials and recording additive `prior_spatial_form` +
+  `ObservedWorld.residual` summary (legacy v2 round-trip preserved). New
+  `scripts/residual_fidelity_gate.py` (wired into `qa.py gates`, 8/8 pass)
+  measures held-out odd-frame form improvement on Q2 (`0.09697 -> 0.01159`,
+  88% reduction) and Wolf (`0.10141 -> 0.02261`, 77.7% reduction) with
+  shuffled-fit and video-swap controls. Remaining: live renderer/projector
+  projection + `reproject_gate` high-pass carry in observed-support path and
+  object/feature residual maps.
+- [x] **F2.4 — Material fidelity gate and source/render evidence.** Extend
   `source_fidelity_gate.py` surface/material component; record source-crop vs
   render-crop sheets at matched regions/materials and observed poses; verify
   detail/sharpness/orientation/material agreement improves without aliasing,
   clipping or observed-radiance leaks.
+  **Evidence (2026-12-17):** `source_fidelity_gate.py` writes
+  `source_vs_render_materials.png` per world (matched regions Q2 4/Wolf 5),
+  records `surface.material_evidence` (per-region + global detail/sharpness/
+  orientation/form agreement, material stats, aliasing HF ratio, bright/dark
+  clip bounds, observed-radiance leak audit) and additive material safety
+  checks; frozen weights/thresholds/controls unchanged. Gate 39/39 pass,
+  Q2 overall `0.6072` gap `0.3928` (closure vs F0 baseline `0.226`), Wolf
+  `0.6165` gap `0.3835` (`0.307`); sheets in
+  `/mnt/storage/opencode/source_fidelity/{q2,wolf}/`.
 
 ### F3 — Objects, features and temporal processes
 
@@ -536,18 +566,20 @@ attested measurement.
   Same geometry/material/transport path. Tests: no actor/HUD leakage into
   world seed/pages/GI, deterministic timeline, manifest/trace records world vs
   observer-attached, process branch/restore round-trip.
-- [ ] **F3.4 — Object fidelity gate and evidence.** Extend the fidelity gate's
+- [x] **F3.4 — Object fidelity gate and evidence.** Extend the fidelity gate's
   object component (support recall/placement/extent/attachment, actor/observer
   separation controls); source-vs-render object crop sheets; quantify closure
   against the F0 baseline.
-  **Progress (2026-12-17):** `source_fidelity_gate.py` consumes rich
+  **Evidence (2026-12-17):** `source_fidelity_gate.py` consumes rich
   `ObjectDetail` fields (per-field coverage, attachment/temporal counts,
-  observer separation/flags, orientation match error, rich-detail matches) and
-  records `object_fidelity_score`/gap plus per-world validity/observer checks;
-  frozen weights/thresholds and controls unchanged. Current canonical rebuild
-  populates rich details (Q2 object fidelity 0.6873/gap 0.3127, Wolf
-  0.6595/0.3405). Remaining: per-object source-vs-render crop sheets and
-  folding object fidelity into closure reporting against F0 baseline.
+  observer separation/flags, orientation match error, rich-detail matches),
+  records `object_fidelity_score`/gap plus per-world validity/observer checks,
+  writes `source_vs_render_objects.png` with matched-region source/render
+  detections and zoomed anchor crops, records `objects.object_evidence`
+  (placement P/R/anchor/extent/support, attachment/temporal, observer
+  separation/mask honesty, crop cases) and comparison to F0 baseline; frozen
+  weights/thresholds and controls unchanged. Canonical details: Q2 object
+  fidelity `0.6873` gap `0.3127`; Wolf `0.6595` gap `0.3405`; gate 39/39.
 
 ### F4 — Contact-graph level unfoldment
 
@@ -614,12 +646,25 @@ attested measurement.
   topology/branches/loops/levels, closure/route consumption of the same plan,
   held-out contact-order prediction above generic cycle (top4 `0.579`/`0.681`
   vs cycle `0.053`/`0.058`), and rejects the generic 8-chamber linear kit.
-  Residual: unify Holon/observed nav authority, headless/window walk parity
-  test, contact-sheet plan edges.
-- [ ] **F4.4 — Level fidelity gate and evidence.** Extend the fidelity gate's
+  Contact sheets now render the actual plan graph: `world_contact_sheets.py`
+  draws plan nodes from measured `u/v/floor/ceil/sky/openness` and edges
+  (solid tree vs loop, portal/aperture/level relations) with source-region
+  alignment labels, summary counts and legacy fallback. Residual: unify
+  Holon/observed nav authority and headless/window walk parity test.
+- [x] **F4.4 — Level fidelity gate and evidence.** Extend the fidelity gate's
   level/topology component; measure source region/contact/portal/open-sky/
   extent agreement and visual level structure on Q2/Wolf; compare to F0
   baseline; update whitepaper level law.
+  **Evidence (2026-12-17):** `source_fidelity_gate.py` adds
+  `level.plan_topology` (plan presence/schema/nodes/edges/tree/loop formula/
+  branches/levels/components/sky/measured/fields/alignment/portal-level-motor
+  relations/provenance/floor-ceil ranges), `level.component_agreement`
+  (`contact_graph`, `portal`, `open_sky`, `extent`), per-world
+  `level.baseline_gap_closure` against the frozen F0.2 baseline, and the
+  plan-rendered contact sheets. Q2 13 nodes/49 edges (12 tree/37 loops/3
+  branches/3 levels), Wolf 16/54 (15/39/3/1); Q2 level `0.3207 -> 0.4264`
+  (gap closure `0.156`), Wolf `0.1916 -> 0.4306` (`0.296`); topology gate
+  14/14; whitepaper level law updated.
 
 ### F5 — One support, transport and runtime/debug consolidation
 

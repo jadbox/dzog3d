@@ -27,6 +27,7 @@ STANDARD_GATES = [
     "wholeness_channel_gate.py",
     "biome_unfold_gate.py",
     "observation_gate.py",
+    "residual_fidelity_gate.py",
     "observed_contact_gate.py",
     "holon_conformance_gate.py",
     "lawful_projection_gate.py",
