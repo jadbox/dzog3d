@@ -1667,7 +1667,7 @@ whole scene's biome/order, not a single-frame palette heuristic.
   cycle prior), 15/15 continuous, refusal none. JSON byte-identical repeat.
   C1 is mask-level observer/actor separation; C2b still splits HUD, viewmodel
   and dynamic supports into their own Holomovement substructures.
-- [ ] **C2 — Wholeness observation channels (P2).**
+- [x] **C2 — Wholeness observation channels (P2).**
   Fuse on one support (`rheo-dzog::observer` + `observed_level` replacement):
   geometry/contacts (planes, dihedrals, apertures), motion/parallax/flow,
   appearance/radiance/material/form/harmonic bands, observer/HUD/viewmodel vs
@@ -1675,6 +1675,24 @@ whole scene's biome/order, not a single-frame palette heuristic.
   events, and long-range temporal/structural recurrences. No single-frame
   palette/room heuristic may feed the world seed. Gate: channel ablations
   change the biome seed; frame-shuffle control breaks the seed.
+  **Landed (2026-12-17):** new `rheo_dzog::wholeness` module defines the six
+  channels on one observer support — geometry/contacts, motion/parallax,
+  appearance/material/form, observer/world separation, persistent events and
+  temporal/structural recurrence — plus `fuse_wholeness_biome(seed, rooms,
+  observer, ablation)` and deterministic digests. Observer frame causality is
+  validated before fusion; frame-order shuffle is refused as non-causal.
+  Observer-attached and persistent-event ablations change wholeness/channel
+  digests while leaving the world biome digest unchanged (no observer leak);
+  geometry, motion, appearance and temporal ablations change the world biome
+  digest. CLI `dzog-gen seed wholeness <bundle> [--json] [--ablate CHANNEL]
+  [--shuffle-frames]`. New `scripts/wholeness_channel_gate.py` PASS
+  **11/11** on Q2+Wolf (`/mnt/storage/opencode/wholeness_gate/{report.json,summary.md}`):
+  deterministic baselines (Q2 frames 16/regions 2, Wolf 16/4), all four
+  world-channel ablations change biome/combined digests on both sources,
+  observer/event ablations preserve world biome while changing channel
+  digests, both frame-shuffle controls refuse with
+  `observer frame order is not causal`, and Q2/Wolf digests/channels differ.
+  Rust tests `wholeness::tests` 3/3.
 - [x] **C2b — Observer-attached Holomovement substructures: core layered/support slice (landed 2026-12-15).**
   Represent HUD and first-person viewmodel with the same Holon components as
   the world, but as separate observer-attached supports, never baked into the
@@ -1762,7 +1780,15 @@ whole scene's biome/order, not a single-frame palette heuristic.
   flicker, tearing, holes, occlusion errors or camera artifacts. Rendering is
   unchanged from `out/1173_wolf3d_masked_trim.mp4`; foundation work is observer/
   capture only.
-- [ ] **C2b2 — Full multi-model/flow/matte/observed-page layer inference (partial).**
+- [x] **C2b2 — Full multi-model/flow/matte/observed-page layer inference (completed 2026-12-17).**
+  **Completed (2026-12-17):** all listed layer-inference slices landed
+  (per-cell flow + affine/homography/depth-aware hypothesis bank,
+  MLESAC/T-Linkage selection, temporal linking/occlusion order, shape/text
+  cues + boundary matte, observed-page carriers, 3D held support plane,
+  held-out/multi-clip/real Q2+Wolf calibration, and whole-video observer
+  overlay masking); wider corpus coverage closed by the A3 100-source gate
+  (`capture_model/corpus100/report.json`, 9/9 PASS). Rust tests cover all
+  listed slices; observer gate 18/18 and A3 gate PASS.
   **Observer-mask tightening progress (2026-12-17):** whole-video room frame
   mask rejects flat/spatial-std, coarse-modal UI cards (glyph edges or
   shared top/bottom background) and transient single-channel color washes;

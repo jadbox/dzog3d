@@ -2758,6 +2758,22 @@ evidence: screen spill fixed-exposure A/B luma 54.20→56.36 / 66.51→67.87
 99.12/0.88% and 98.20/1.80%, background 0%; moment agreement gate PASS (Q2
 contact_ao 0.0536, GPU cascade parity 0.001042).
 
+**Wholeness observation channels (C2, 2026-12-17).** `rheo_dzog::wholeness`
+fuses six channels over one observer support before a biome seed is formed:
+geometry/contacts (rank, contact edges, aperture, plane normal), motion/
+parallax (flow, dynamic fraction, route closure/cycle, continuity),
+appearance/material/form (materials, rooms, bands, luma/chroma, panel/wood/
+stone forms), observer/world separation (mask coverage, attachments, layer
+coverage), persistent events (frames, intervals, observed pages, attention)
+and temporal/structural recurrence (time step, room-neighbor edges, biome
+contacts/motors). `fuse_wholeness_biome` validates causal frame order and
+returns a `WholenessBiome` with channel/biome/combined digests; world-channel
+ablations change the biome digest, while observer-attached and event-channel
+ablations leave it unchanged (no leak into the world seed), and frame-order
+shuffle is refused as non-causal. `dzog-gen seed wholeness` exposes the
+projection; `scripts/wholeness_channel_gate.py` passes 11/11 on Q2+Wolf
+(`/mnt/storage/opencode/wholeness_gate/`).
+
 **Observer world-frame overlay mask + unified corpus metrics (2026-12-17).**
 `observed_level::observe_room_set` now filters screen-space non-world frames
 using only generic image statistics over the central world window: spatial

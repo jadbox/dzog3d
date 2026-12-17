@@ -17,12 +17,13 @@ pub fn run(args: &[String]) -> Result<(), String> {
         [verb, bundle, rest @ ..] if verb == "assess" => assess(bundle, rest),
         [verb, bundle, rest @ ..] if verb == "factor-graph" => factor_graph(bundle, rest),
         [verb, bundle, rest @ ..] if verb == "observe" => observe(bundle, rest),
+        [verb, bundle, rest @ ..] if verb == "wholeness" => wholeness(bundle, rest),
         [verb, rest @ ..] if verb == "observe-calibrate" => observe_calibrate(rest),
         [verb, rest @ ..] if verb == "moments" => moments(rest),
         [verb, rest @ ..] if verb == "capture-controls" => capture_controls(rest),
         [verb, seed, rest @ ..] if verb == "agreement" => agreement(seed, rest),
         _ => Err(
-            "usage: dzog-gen seed <enfold <bundle> <out.seed> [options] | calibrate <bundle> [--scales] | inspect <seed> [--json] | audit <bundle> <seed> [options] | shuffle <seed> <out.seed> | assess <bundle> [--json] [--max-points N] [--no-calibrate] | factor-graph <bundle> [--json] [--sigma PX] [--max-iterations N] [--associate] [--association-radius M] [--association-reprojection PX] | --pixel-tracks [--pixel-min-ncc F] [--pixel-search-radius N] [--pixel-grid-stride N] [--pixel-max-tracks N] [--pixel-max-new N] [--prune-view-support N] [--holdout-mod N --holdout-phase P] [--max-points N] [--no-calibrate] | observe <bundle> [--json] [--fps F] [--max-points N] [--no-calibrate] | observe-calibrate <bundle>... [--split F] [--json] [--fps F] [--max-points N] [--no-calibrate] | moments [--json] [--seed <path>] | agreement <seed> [--json] | capture-controls [--json]>"
+            "usage: dzog-gen seed <enfold <bundle> <out.seed> [options] | calibrate <bundle> [--scales] | inspect <seed> [--json] | audit <bundle> <seed> [options] | shuffle <seed> <out.seed> | assess <bundle> [--json] [--max-points N] [--no-calibrate] | factor-graph <bundle> [--json] [--sigma PX] [--max-iterations N] [--associate] [--association-radius M] [--association-reprojection PX] | --pixel-tracks [--pixel-min-ncc F] [--pixel-search-radius N] [--pixel-grid-stride N] [--pixel-max-tracks N] [--pixel-max-new N] [--prune-view-support N] [--holdout-mod N --holdout-phase P] [--max-points N] [--no-calibrate] | observe <bundle> [--json] [--fps F] [--max-points N] [--no-calibrate] | wholeness <bundle> [--json] [--ablate CHANNEL] [--shuffle-frames] [--fps F] [--max-points N] [--no-calibrate] | observe-calibrate <bundle>... [--split F] [--json] [--fps F] [--max-points N] [--no-calibrate] | moments [--json] [--seed <path>] | agreement <seed> [--json] | capture-controls [--json]>"
                 .into(),
         ),
     }
@@ -1175,6 +1176,119 @@ fn observe(bundle: &str, rest: &[String]) -> Result<(), String> {
                 frame.mask.as_ref().map(|mask| mask.coverage)
             );
         }
+    }
+    Ok(())
+}
+
+fn wholeness(bundle: &str, rest: &[String]) -> Result<(), String> {
+    use rheo_dzog::observed_level::ObservedRoomSet;
+    use rheo_dzog::wholeness::{
+        ChannelAblation, fuse_wholeness_biome, shuffle_observer_frames,
+    };
+    let mut options = crate::observer::ObserverOptions::default();
+    let mut json = false;
+    let mut ablation = ChannelAblation::None;
+    let mut shuffle_frames = false;
+    let mut index = 0usize;
+    while index < rest.len() {
+        match rest[index].as_str() {
+            "--json" => {
+                json = true;
+                index += 1;
+            }
+            "--shuffle-frames" => {
+                shuffle_frames = true;
+                index += 1;
+            }
+            "--no-calibrate" => {
+                options.capture.calibrate = false;
+                index += 1;
+            }
+            "--ablate" => {
+                let value = rest.get(index + 1).ok_or("--ablate needs a value")?;
+                ablation = ChannelAblation::from_name(value)
+                    .ok_or_else(|| format!("unknown wholeness channel {value:?}"))?;
+                index += 2;
+            }
+            "--fps" => {
+                let value = rest.get(index + 1).ok_or("--fps needs a value")?;
+                options.fps = parse(value, "--fps")?;
+                index += 2;
+            }
+            "--max-points" => {
+                let value = rest.get(index + 1).ok_or("--max-points needs a value")?;
+                options.capture.max_points = parse(value, "--max-points")?;
+                index += 2;
+            }
+            other => return Err(format!("unknown wholeness option {other}")),
+        }
+    }
+    let bytes = std::fs::read(bundle).map_err(|error| error.to_string())?;
+    let seed_bytes = rheo_bundle::read_section(&bytes, "implicate")
+        .map_err(|error| format!("wholeness: no implicate section: {error}"))?;
+    let seed = ImplicateSeed::decode(&seed_bytes)?;
+    let room_bytes = rheo_bundle::read_section(&bytes, "observed/rooms")
+        .map_err(|error| format!("wholeness: no observed/rooms section: {error}"))?;
+    let rooms = ObservedRoomSet::decode(&room_bytes)?;
+    let record = crate::observer::observe_bundle(&bytes, &options)?;
+    let record = if shuffle_frames {
+        shuffle_observer_frames(&record)?
+    } else {
+        record
+    };
+    let fused = fuse_wholeness_biome(&seed, &rooms, &record, ablation)?;
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&fused).map_err(|error| error.to_string())?
+        );
+    } else {
+        let hex = |d: &[u8; 32]| -> String {
+            d[..8].iter().map(|b| format!("{b:02x}")).collect()
+        };
+        println!(
+            "wholeness: {} regions {} contacts {} motors, ablation {}, provenance {}",
+            fused.seed_biome.regions.len(),
+            fused.seed_biome.contacts.len(),
+            fused.seed_biome.motors.len(),
+            fused.ablation.name(),
+            fused.provenance.label()
+        );
+        println!(
+            "digests: channel {} biome {} combined {} observer {}",
+            hex(&fused.channel_digest),
+            hex(&fused.biome_digest),
+            hex(&fused.combined_digest),
+            hex(&fused.observer_digest)
+        );
+        println!(
+            "geometry/contacts: plane_rank {} geom_rank {} contacts {} aperture {:.3}; motion: rank {} flow {:.3} dynamic {:.3} cycle {}; appearance: mats {} rooms {} luma {:.3} forms panel/wood/stone {}/{}/{}; observer: mask {:?} attachments {} pages viewport/held {:.3}/{:.3}; events: frames {} intervals {} observed_pages {}; temporal: span {:.2}s edges {} biome_contacts {} motors {}",
+            fused.channels.geometry_contacts.plane_rank,
+            fused.channels.geometry_contacts.geometry_rank,
+            fused.channels.geometry_contacts.contact_edges,
+            fused.channels.geometry_contacts.mean_aperture,
+            fused.channels.motion_parallax.motion_rank,
+            fused.channels.motion_parallax.mean_flow_magnitude,
+            fused.channels.motion_parallax.mean_dynamic_fraction,
+            fused.channels.motion_parallax.cycle_detected,
+            fused.channels.appearance_material.materials,
+            fused.channels.appearance_material.rooms,
+            fused.channels.appearance_material.mean_luma,
+            fused.channels.appearance_material.panel_forms,
+            fused.channels.appearance_material.wood_forms,
+            fused.channels.appearance_material.masonry_forms,
+            fused.channels.observer_separation.mask_coverage,
+            fused.channels.observer_separation.attachments,
+            fused.channels.observer_separation.viewport_pages,
+            fused.channels.observer_separation.held_pages,
+            fused.channels.persistent_events.frame_count,
+            fused.channels.persistent_events.intervals,
+            fused.channels.persistent_events.observed_page_refs,
+            fused.channels.temporal_recurrence.time_span_s,
+            fused.channels.temporal_recurrence.room_neighbor_edges,
+            fused.channels.temporal_recurrence.biome_contacts,
+            fused.channels.temporal_recurrence.biome_motors,
+        );
     }
     Ok(())
 }

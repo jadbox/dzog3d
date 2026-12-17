@@ -48,6 +48,7 @@ pub mod multi_view;
 pub mod observed_level;
 pub mod observer;
 pub mod plane_fit;
+pub mod wholeness;
 pub mod optics;
 pub mod pilot;
 pub mod portal;
