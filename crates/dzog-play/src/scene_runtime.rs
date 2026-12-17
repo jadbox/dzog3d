@@ -1585,6 +1585,67 @@ impl SceneRuntime {
         effective_observed_carrier(self.carrier, &self.config.config.carrier)
     }
 
+    /// Shared exact architecture/object `SurfaceForm` rows + carrier triangles
+    /// computed from the runtime seed and resident Holon window. Headless and
+    /// window both use this law so the exact carrier registry row is compiled
+    /// from the same surface forms rather than a bootstrap placeholder.
+    pub fn architecture_surface_form_carriers(
+        &self,
+    ) -> Result<
+        (
+            Vec<rheo_dzog::surface_form::SurfaceForm>,
+            Vec<rheo_dzog_render::room::SurfaceFormCarrierTriangle>,
+        ),
+        String,
+    > {
+        let (forms, carriers, _metrics) = self.architecture_surface_form_carriers_with_metrics()?;
+        Ok((forms, carriers))
+    }
+
+    /// As [`Self::architecture_surface_form_carriers`], also returning the
+    /// seed-derived architecture metrics so the window can publish the same
+    /// axis/frame data the headless exact carrier upload uses.
+    pub fn architecture_surface_form_carriers_with_metrics(
+        &self,
+    ) -> Result<
+        (
+            Vec<rheo_dzog::surface_form::SurfaceForm>,
+            Vec<rheo_dzog_render::room::SurfaceFormCarrierTriangle>,
+            rheo_dzog::unfoldment::ArchMetrics,
+        ),
+        String,
+    > {
+        let Some(seed) = self.seed.as_ref() else {
+            return Ok((Vec::new(), Vec::new(), Default::default()));
+        };
+        if seed.atoms.is_empty() {
+            return Ok((Vec::new(), Vec::new(), Default::default()));
+        }
+        let mut options = WindowOptions::default();
+        if let Some(pack) = self.scene.options.holon_pack.as_deref() {
+            options.dims = [
+                pack.dims[0] as usize,
+                pack.dims[1] as usize,
+                pack.dims[2] as usize,
+            ];
+            options.cell = pack.support_cell;
+            options.origin = Some(pack.support_origin);
+        }
+        options.observed_projection =
+            self.config.config.legacy.grammar_baseline != Some(true);
+        let (triangles, metrics) =
+            rheo_dzog::unfoldment::planar_architecture_triangles(seed, options);
+        if triangles.is_empty() {
+            return Ok((Vec::new(), Vec::new(), metrics));
+        }
+        let (forms, carriers) = crate::play::architecture_triangles_to_surface_form_carriers(
+            &triangles,
+            Some(seed),
+            self.field_texture.as_ref(),
+        )?;
+        Ok((forms, carriers, metrics))
+    }
+
     /// Shared route/closure diagnostics for a runtime, derived from the decoded
     /// seed and the resident Holon window when present. Window and headless
     /// consume this one computation instead of each inventing an option set.

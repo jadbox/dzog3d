@@ -4169,6 +4169,7 @@ fn composite_overlay(frame: &mut [u8], width: usize, height: usize, overlay: &Pl
     composite_overlay_at(frame, width, height, overlay, overlay.rect, 1.0);
 }
 
+#[allow(dead_code)]
 fn composite_overlay_at(
     frame: &mut [u8],
     width: usize,
@@ -8740,7 +8741,7 @@ fn architecture_triangles_to_observed_with_fields(
 /// `rheo_dzog::surface_form::SurfaceForm` rows plus carrier triangles. All
 /// rendering data flows through one compiled SurfaceForm table; no renderer
 /// role/descriptor prior is re-derived at upload.
-fn architecture_triangles_to_surface_form_carriers(
+pub(crate) fn architecture_triangles_to_surface_form_carriers(
     tris: &[rheo_dzog::unfoldment::ArchTriangle],
     seed: Option<&ImplicateSeed>,
     field: Option<&FieldTextureUpload>,
@@ -10056,6 +10057,32 @@ fn record(
         })
         .unwrap_or([0.12, 0.88, 1.0, 0.38]);
     let mut architecture_uploaded = false;
+    // One validated carrier registry for the five renderer carrier classes.
+    // Exact architecture/object rows come from the same compiled SurfaceForm
+    // table the direct renderer upload consumes (digest/tile/provenance
+    // parity); the remaining classes come from the shared SceneRuntime inputs.
+    let exact_architecture = (!architecture_carriers.is_empty()).then_some(
+        crate::carriers::ExactArchitectureCarriers {
+            forms: &architecture_forms,
+            carriers: &architecture_carriers,
+        },
+    );
+    let carrier_sources = crate::carriers::CarrierSources {
+        observed: &observed_field,
+        mesh: runtime_mesh.as_ref(),
+        density: runtime_density.as_ref(),
+        seed: runtime_seed.as_ref(),
+        field_texture: field_texture_upload.as_ref(),
+        scene: authored,
+        support: runtime_support.as_ref(),
+        exact_architecture,
+    };
+    let mut carrier_records = crate::carriers::build_carrier_records(&carrier_sources)?;
+    let mut carrier_dispatch = crate::carriers::build_carrier_dispatch(&carrier_records)?;
+    let mut exact_carrier_records = crate::carriers::exact_architecture_carrier_records(
+        &architecture_forms,
+        &architecture_carriers,
+    )?;
     let pulse_spec = load_pulse_spec(&options.bundle);
     let cloth_spec = load_cloth_spec(&options.bundle);
     let wood_spec = load_wood_spec(&options.bundle);
@@ -10730,6 +10757,17 @@ fn record(
         field_texture_upload.as_ref(),
         &config.config.carrier,
     );
+    // Register every carrier class into the GPU table atomically; the exact
+    // architecture/object row/tile additionally takes the direct upload path
+    // so it is never bootstrap-only.
+    renderer
+        .upload_surface_carrier_dispatch(&queue, &carrier_dispatch)
+        .map_err(|error| format!("surface carrier dispatch: {error}"))?;
+    if !exact_carrier_records.is_empty() {
+        renderer
+            .update_surface_carriers_atomic(&queue, &exact_carrier_records)
+            .map_err(|error| format!("exact architecture carriers: {error}"))?;
+    }
     // Display identity is per-frame carrier state: observed-radiance frames
     // are display-referred footage; inferred reflectance frames take the one
     // filmic display curve and linear radiance.
@@ -11597,10 +11635,29 @@ fn record(
                                 Some(&stream.seed),
                                 field_texture_upload.as_ref(),
                             )?;
+                        let next_exact =
+                            crate::carriers::replace_exact_architecture_records(
+                                &mut carrier_records,
+                                &next_forms,
+                                &next_carriers,
+                            )?;
                         architecture_forms = next_forms;
                         architecture_carriers = next_carriers;
                         architecture_metrics = metrics;
                         architecture_uploaded = false;
+                        exact_carrier_records = next_exact;
+                        carrier_dispatch =
+                            crate::carriers::build_carrier_dispatch(&carrier_records)?;
+                        renderer
+                            .upload_surface_carrier_dispatch(&queue, &carrier_dispatch)
+                            .map_err(|error| format!("surface carrier dispatch: {error}"))?;
+                        if !exact_carrier_records.is_empty() {
+                            renderer
+                                .update_surface_carriers_atomic(&queue, &exact_carrier_records)
+                                .map_err(|error| {
+                                    format!("exact architecture carriers: {error}")
+                                })?;
+                        }
                         stream.slides += 1;
                         eprintln!(
                             "stream slide #{}: cam {{{:.1}, {:.1}, {:.1}}} -> origin {{{:.1}, {:.1}, {:.1}}}, {} regions ({} obs, {} inf)",
@@ -11737,6 +11794,7 @@ fn record(
             }
         }
         let presentation = crate::presentation::PresentationFrame::compose(&process_timeline);
+        let mut dynamic_capsule_entries: Vec<crate::presentation::ComposedCapsule> = Vec::new();
         if let Some((lf, actor)) = learned_actor.as_ref() {
             let mut bound: Vec<(u32, Vec<Capsule>)> = Vec::new();
             let mut unbound: Vec<Capsule> = Vec::new();
@@ -11770,9 +11828,11 @@ fn record(
                 &built_yaws,
                 scene.camera.position,
             ));
-            let dynamic =
-                crate::presentation::compose_capsules(&presentation, &bound, &unbound);
+            let entries =
+                crate::presentation::compose_capsules_with_processes(&presentation, &bound, &unbound);
+            let dynamic: Vec<Capsule> = entries.iter().map(|entry| entry.capsule.clone()).collect();
             complex.set_dynamic(&mut level_frame, &dynamic);
+            dynamic_capsule_entries = entries;
         } else if let Some(actor) = actor.as_ref() {
             let mut bound: Vec<(u32, Vec<Capsule>)> = Vec::new();
             let mut unbound: Vec<Capsule> = Vec::new();
@@ -11852,9 +11912,11 @@ fn record(
                 &built_yaws,
                 scene.camera.position,
             ));
-            let dynamic =
-                crate::presentation::compose_capsules(&presentation, &bound, &unbound);
+            let entries =
+                crate::presentation::compose_capsules_with_processes(&presentation, &bound, &unbound);
+            let dynamic: Vec<Capsule> = entries.iter().map(|entry| entry.capsule.clone()).collect();
             complex.set_dynamic(&mut level_frame, &dynamic);
+            dynamic_capsule_entries = entries;
         }
         // A body is the frame's dynamic section, however the mode reached this
         // loop: the renderer's implicit sections come from there, not from the
@@ -11866,6 +11928,14 @@ fn record(
                 &built_yaws,
                 scene.camera.position,
             );
+            dynamic_capsule_entries = faced
+                .iter()
+                .cloned()
+                .map(|capsule| crate::presentation::ComposedCapsule {
+                    process_id: None,
+                    capsule,
+                })
+                .collect();
             complex.set_dynamic(&mut level_frame, &faced);
         }
         let time = frame.saturating_sub(warmup) as f32 / options.fps.max(1.0);
@@ -11936,15 +12006,17 @@ fn record(
                 .set_dynamic_mesh(matter_triangles, matter_min, matter_max, matter_generation)?;
         }
         if let Some(swarm) = swarm_spec.as_ref() {
-            let mut matter = level_frame
-                .field
-                .dynamic
-                .as_ref()
-                .map(|section| section.capsules.clone())
-                .unwrap_or_default();
-            matter.extend(swarm.capsules(time, pulse_spec.as_ref()));
+            let mut entries = dynamic_capsule_entries.clone();
+            entries.extend(swarm.capsules(time, pulse_spec.as_ref()).into_iter().map(|capsule| {
+                crate::presentation::ComposedCapsule {
+                    process_id: None,
+                    capsule,
+                }
+            }));
+            let matter: Vec<Capsule> = entries.iter().map(|entry| entry.capsule.clone()).collect();
             if !matter.is_empty() {
                 complex.set_dynamic(&mut level_frame, &matter);
+                dynamic_capsule_entries = entries;
             }
         }
         // The observed leaf is the capture's own projection around the first
@@ -12106,12 +12178,12 @@ fn record(
             if !billboards_uploaded || taken != taken_supports {
                 billboards_uploaded = true;
                 taken_supports = taken;
-                let sprites = presentation.compose_billboards(
-                    &style,
-                    &runtime_layers,
-                    &taken_supports,
-                );
-                renderer.set_billboards(&device, &queue, &sprites);
+                let billboards = presentation
+                    .compose_presented_billboards(&style, &runtime_layers, &taken_supports)
+                    .map_err(|error| format!("presented billboards: {error}"))?;
+                renderer
+                    .set_billboards_presented(&device, &queue, &billboards)
+                    .map_err(|error| format!("presented billboards: {error}"))?;
             }
         }
         if timing && frame == warmup {
@@ -12255,57 +12327,8 @@ fn record(
             }),
         );
     }
-    // Cross-fade reference: during the observed->inferred handoff, render the
-    // pure inferred Holon carrier into a second frame so the observed frame
-    // can dissolve into it over the transition interval instead of popping.
-    let holon_reference = if observed_transition {
-        renderer.set_observed_hidden_now(&queue, true);
-        let _ = renderer.render(&device, &queue, &view, render_w, render_h, &scene)?;
-        let base = readback_rgba(
-            &device,
-            &queue,
-            &texture,
-            &readback,
-            render_w,
-            render_h,
-            padded,
-            options,
-            ssaa,
-        )?;
-        renderer.set_observed_hidden_now(&queue, false);
-        Some(base)
-    } else {
-        None
-    };
-    let report = renderer.render(&device, &queue, &view, render_w, render_h, &scene)?;
-    // One-hit provenance lens: the base field already resolved the closest
-    // hit's page state. Product pixels with base/outside (3/4) are not
-    // observed pages; the appearance projector must leave them to the base
-    // scene. Diagnostic for now; a warm-session gate decides whether it
-    // becomes the product path.
-    let prov_mask = if diagnostics.prov_mask == Some(true) {
-        crate::render::read_provenance(&device, &queue, &renderer, render_w, render_h).ok()
-    } else {
-        None
-    };
-        // Field-surface appearance: the density march is the geometry (one
-        // surface crossing per ray); the footage is its radiance. Set when the
-        // observed views have textured the field's own face this frame.
-        let mut field_textured = false;
-        if page_stats {
-            eprintln!(
-                "page: frame {frame} pages {}r/{}p/{}s bricks_dropped {} dirty {} obs_stale {} obs_overflow {} mats_dropped {} tex {}ev",
-                complex.scene.resident_count(),
-                complex.scene.pending_count(),
-                complex.scene.stale_count(),
-                report.gi_dropped_bricks,
-                report.gi_dirty_bricks,
-                report.observed_stale as u8,
-                report.observed_overflow as u8,
-                report.materials_dropped,
-                report.textures_evicted
-            );
-        }
+    let observed_idx = crate::play::nearest_matching_view(observed_views, &scene.camera);
+    let observed = observed_idx.map(|index| &observed_views[index]);
         let (hp, hp_max, enemy, enemy_max, ammo, weapon) = if let Some(combat) = combat.as_ref() {
             (
                 combat.actor_health,
@@ -12356,6 +12379,98 @@ fn record(
             distance: actor.as_ref().map_or(0.0, |actor| actor.distance),
             style: style.hud,
         };
+    // Cross-fade reference: during the observed->inferred handoff, render the
+    // pure inferred Holon carrier into a second frame so the observed frame
+    // can dissolve into it over the transition interval instead of popping.
+    let holon_reference = if observed_transition {
+        renderer.set_observed_hidden_now(&queue, true);
+        let _ = renderer.render(&device, &queue, &view, render_w, render_h, &scene)?;
+        let base = readback_rgba(
+            &device,
+            &queue,
+            &texture,
+            &readback,
+            render_w,
+            render_h,
+            padded,
+            options,
+            ssaa,
+        )?;
+        renderer.set_observed_hidden_now(&queue, false);
+        Some(base)
+    } else {
+        None
+    };
+    // Observer HUD/overlay screen layers through the shared presentation
+    // transport: rect/alpha/provenance come from the composed PresentationFrame,
+    // form is an isolated reflectance placeholder (never an observed page).
+    let mut screen_layers = Vec::new();
+    if config.config.legacy.no_overlay != Some(true) {
+        if let Some(overlay) = overlay.as_ref()
+            && let Some(layer) = presentation.overlay_screen_layer(
+                &runtime_layers,
+                overlay,
+                options.width,
+                options.height,
+            )?
+        {
+            screen_layers.push(layer);
+        }
+        if observed.is_none() && density_carrier.is_none() && !renderer.density_active() {
+            if let Some(layer) = presentation.hud_screen_layer(
+                &runtime_layers,
+                &status,
+                options.width,
+                options.height,
+            )? {
+                screen_layers.push(layer);
+            }
+        }
+    }
+    renderer
+        .set_screen_layers(&device, &queue, &screen_layers)
+        .map_err(|error| format!("screen layers: {error}"))?;
+    // Dynamic capsule/sphere/panel process metadata rows indexed to the
+    // renderer's dynamic arrays; observer rows keep their provenance explicit.
+    let process_records = crate::presentation::process_metadata_records(
+        &process_timeline,
+        &dynamic_capsule_entries,
+        scene.spheres.len(),
+        scene.panels.len(),
+    )
+    .map_err(|error| format!("process metadata: {error}"))?;
+    renderer
+        .set_process_metadata(&queue, &process_records)
+        .map_err(|error| format!("process metadata: {error}"))?;
+    let report = renderer.render(&device, &queue, &view, render_w, render_h, &scene)?;
+    // One-hit provenance lens: the base field already resolved the closest
+    // hit's page state. Product pixels with base/outside (3/4) are not
+    // observed pages; the appearance projector must leave them to the base
+    // scene. Diagnostic for now; a warm-session gate decides whether it
+    // becomes the product path.
+    let prov_mask = if diagnostics.prov_mask == Some(true) {
+        crate::render::read_provenance(&device, &queue, &renderer, render_w, render_h).ok()
+    } else {
+        None
+    };
+        // Field-surface appearance: the density march is the geometry (one
+        // surface crossing per ray); the footage is its radiance. Set when the
+        // observed views have textured the field's own face this frame.
+        let mut field_textured = false;
+        if page_stats {
+            eprintln!(
+                "page: frame {frame} pages {}r/{}p/{}s bricks_dropped {} dirty {} obs_stale {} obs_overflow {} mats_dropped {} tex {}ev",
+                complex.scene.resident_count(),
+                complex.scene.pending_count(),
+                complex.scene.stale_count(),
+                report.gi_dropped_bricks,
+                report.gi_dirty_bricks,
+                report.observed_stale as u8,
+                report.observed_overflow as u8,
+                report.materials_dropped,
+                report.textures_evicted
+            );
+        }
         let mut rgba = readback_rgba(
             &device,
             &queue,
@@ -12665,8 +12780,6 @@ fn record(
         // proxy render as the inferred fill. The source radiance already carries
         // its own weapon and HUD, so the synthetic faces are skipped when the
         // observation is used directly.
-        let observed_idx = crate::play::nearest_matching_view(observed_views, &scene.camera);
-        let observed = observed_idx.map(|index| &observed_views[index]);
         // A/B control for the mesh carrier: the surfel/panel reprojector is
         // the legacy appearance path and it paints over whatever the renderer
         // resolved. Measured: two different meshes (TSDF 481k tris, density
@@ -12726,50 +12839,6 @@ fn record(
                     options.width as usize,
                     options.height as usize,
                     &observed_views[index],
-                );
-            }
-        }
-        // The observer's own appearance is screen-fixed, so it composites after
-        // the world's roll and *on top of* the observed field: one is the
-        // level's appearance, the other is the observer's face, and neither
-        // replaces the other. RHEO_NO_OVERLAY is the A/B control.
-        if config.config.legacy.no_overlay != Some(true) {
-            if let Some(overlay) = overlay.as_ref() {
-                if let Some((rect, alpha)) =
-                    presentation.overlay_rect(&runtime_layers, options.width, options.height)
-                {
-                    composite_overlay_at(
-                        &mut rgba,
-                        options.width as usize,
-                        options.height as usize,
-                        overlay,
-                        rect,
-                        alpha,
-                    );
-                }
-            }
-        }
-        // The observer's face is a screen-fixed inference, not world content.
-        // RHEO_NO_OVERLAY is the documented A/B control: a measurement of the
-        // world must not include a bar the footage never showed (measured:
-        // the synthetic bar alone cost 118 MAE over the bottom 10% of frame).
-        if observed.is_none()
-            && density_carrier.is_none()
-            && !renderer.density_active()
-            && config.config.legacy.no_overlay != Some(true)
-        {
-            let hud_alpha = presentation.viewport_opacity(&runtime_layers);
-            if hud_alpha > 0.0 {
-                let hud = crate::overlay::rasterize_status(&status);
-                let hud_y = options.height.saturating_sub(300);
-                crate::overlay::composite_scaled(
-                    &mut rgba,
-                    options.width,
-                    options.height,
-                    &hud,
-                    8,
-                    hud_y,
-                    hud_alpha,
                 );
             }
         }

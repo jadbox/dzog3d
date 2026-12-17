@@ -1,6 +1,7 @@
 //! Playable dzog tech demos: the archery range and the field Breakout player.
 
 pub mod body;
+pub mod carriers;
 pub mod config;
 pub mod demo3d;
 pub mod holon_tree;

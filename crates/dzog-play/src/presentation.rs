@@ -12,6 +12,11 @@ use rheo_dzog::process::{
     CompositionRelation, ProcessClock, ProcessRecord, SupportTransform,
 };
 use rheo_dzog::provenance::{Origin, ProducerRelation, ProvenanceRecord};
+use rheo_dzog::surface_form::SurfaceForm;
+use rheo_dzog_render::presentation_transport::{
+    PresentedBillboard, ProcessPresentationRecord, ProcessPrimitiveKind, ScreenLayer,
+    presentation_form_placeholder,
+};
 use rheo_dzog_render::room::{BillboardSprite, Capsule};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
@@ -116,13 +121,31 @@ pub fn ingest_runtime_layers(
         .cloned()
         .unwrap_or_default();
     let viewport = next_id;
-    timeline.ingest(process_runtime::hud_process(
-        viewport,
-        &hud,
-        inputs.width,
-        inputs.height,
-        0,
-    ))?;
+    // The HUD texture quad placement is carried by the composed support
+    // transform (screen-pixel centre/half extent), so consumers derive its
+    // normalized rect/alpha from the PresentationFrame rather than a layout
+    // branch. The raster is fixed-size (WIDTH x HEIGHT) placed at x=8,
+    // y=height-HEIGHT, matching the previous screen-fixed placement.
+    let mut viewport_process =
+        process_runtime::hud_process(viewport, &hud, inputs.width, inputs.height, 0);
+    let w = inputs.width.max(1) as f32;
+    let h = inputs.height.max(1) as f32;
+    let x0 = 8.0f32.min(w);
+    let y0 = h - crate::overlay::HEIGHT as f32;
+    viewport_process.support_transform = SupportTransform {
+        translation: [
+            x0 + crate::overlay::WIDTH as f32 * 0.5,
+            y0 + crate::overlay::HEIGHT as f32 * 0.5,
+            0.0,
+        ],
+        orientation: [0.0; 3],
+        scale: [
+            crate::overlay::WIDTH as f32 * 0.5,
+            crate::overlay::HEIGHT as f32 * 0.5,
+            1.0,
+        ],
+    };
+    timeline.ingest(viewport_process)?;
     next_id = next_id.saturating_add(1);
     let mut ids = RuntimeLayerIds {
         viewport,
@@ -261,6 +284,8 @@ pub struct ComposedLayer {
     pub material: u16,
     pub form: u32,
     pub emission: f32,
+    /// Direct compiled form carried by the process record, when present.
+    pub surface_form: Option<SurfaceForm>,
     pub depth: Option<f32>,
     pub relief: Option<f32>,
     pub phase: f32,
@@ -368,6 +393,7 @@ impl PresentationFrame {
                 material: process.material,
                 form: process.form,
                 emission: process.emission,
+                surface_form: process.surface_form,
                 depth: process.depth,
                 relief: process.relief,
                 phase: state.phase,
@@ -539,14 +565,36 @@ impl PresentationFrame {
         }
     }
 
-    /// World geometry billboards composed from the world process records'
-    /// support transforms/alpha; observer/free records never enter this list.
-    pub fn compose_billboards(
+    /// Isolated reflectance form for observer/UI or world presentation layers:
+    /// the record's compiled form when lawful, else a neutral placeholder that
+    /// owns no observed radiance face or page. Provenance is carried verbatim.
+    pub fn isolated_form(layer: &ComposedLayer) -> Result<SurfaceForm, String> {
+        if !layer.observer_attached
+            && let Some(form) = layer.surface_form
+        {
+            let joined = rheo_dzog_render::surface_query::join_provenance(
+                layer.provenance,
+                form.provenance,
+            );
+            let isolated = form.appearance.face
+                == rheo_dzog::observed_world::AppearanceFace::Reflectance
+                && form.observed_page_slot().is_none()
+                && form.appearance.coverage <= 0.0
+                && form.appearance.atlas_slot == 0;
+            if joined.is_ok() && (layer.provenance.origin.writes_evidence() || isolated) {
+                return Ok(form);
+            }
+        }
+        presentation_form_placeholder(layer.provenance, layer.form, layer.emission)
+            .map_err(|error| format!("presentation layer {} form: {error}", layer.id))
+    }
+
+    fn composed_billboard_entries(
         &self,
         style: &StyleData,
         ids: &RuntimeLayerIds,
         taken_supports: &[[f32; 3]],
-    ) -> Vec<BillboardSprite> {
+    ) -> Vec<(ComposedLayer, BillboardSprite, f32)> {
         style
             .billboards
             .iter()
@@ -558,7 +606,7 @@ impl PresentationFrame {
                 })
             })
             .filter_map(|(board, id)| {
-                let layer = self.layer(id)?;
+                let layer = self.layer(id)?.clone();
                 if !layer.world || !layer.visible {
                     return None;
                 }
@@ -577,24 +625,251 @@ impl PresentationFrame {
                     board.up
                 };
                 let alpha = layer.alpha.clamp(0.0, 1.0);
-                let mut rgba = board.rgba.clone();
-                if alpha < 1.0 {
-                    for pixel in rgba.chunks_exact_mut(4) {
-                        pixel[3] = ((pixel[3] as f32) * alpha).round().clamp(0.0, 255.0) as u8;
-                    }
-                }
-                Some(BillboardSprite {
+                // Alpha stays in the presentation record; the crop RGBA is
+                // never premultiplied here.
+                let sprite = BillboardSprite {
                     position: transform.translation,
                     up,
                     width: (2.0 * transform.scale[0].abs()).max(board.width.min(0.01)),
                     height: (2.0 * transform.scale[1].abs()).max(board.height.min(0.01)),
                     width_px: board.width_px,
                     height_px: board.height_px,
-                    rgba,
-                })
+                    rgba: board.rgba.clone(),
+                };
+                Some((layer, sprite, alpha))
             })
             .collect()
     }
+
+    /// World geometry billboards composed from the world process records'
+    /// support transforms/alpha; observer/free records never enter this list.
+    /// The crop RGBA stays unpremultiplied; alpha rides the sprite payload.
+    pub fn compose_billboards(
+        &self,
+        style: &StyleData,
+        ids: &RuntimeLayerIds,
+        taken_supports: &[[f32; 3]],
+    ) -> Vec<BillboardSprite> {
+        self.composed_billboard_entries(style, ids, taken_supports)
+            .into_iter()
+            .map(|(_, sprite, _)| sprite)
+            .collect()
+    }
+
+    /// Presented world billboards carrying explicit alpha, composition,
+    /// provenance and isolated `SurfaceForm` for the shared transport.
+    pub fn compose_presented_billboards(
+        &self,
+        style: &StyleData,
+        ids: &RuntimeLayerIds,
+        taken_supports: &[[f32; 3]],
+    ) -> Result<Vec<PresentedBillboard>, String> {
+        let mut out = Vec::new();
+        for (layer, sprite, alpha) in
+            self.composed_billboard_entries(style, ids, taken_supports)
+        {
+            let form = Self::isolated_form(&layer)?;
+            let mut billboard = PresentedBillboard::new(
+                sprite,
+                alpha,
+                layer.composition,
+                layer.provenance,
+                form,
+            )
+            .map_err(|error| format!("presented billboard {}: {error}", layer.id))?;
+            billboard.process_id = layer.id;
+            out.push(billboard);
+        }
+        Ok(out)
+    }
+
+    /// Composed normalized screen rect + alpha of one observer layer derived
+    /// from its support transform (screen-pixel centre/half extent).
+    pub fn layer_rect(
+        &self,
+        id: u32,
+        width: u32,
+        height: u32,
+    ) -> Option<([f32; 4], f32)> {
+        let layer = self.layer(id)?;
+        if !layer.observer_attached || !layer.visible {
+            return None;
+        }
+        let transform = layer.resolved_transform();
+        let w = width.max(1) as f32;
+        let h = height.max(1) as f32;
+        let cx = transform.translation[0];
+        let cy = transform.translation[1];
+        let hx = transform.scale[0].abs();
+        let hy = transform.scale[1].abs();
+        Some((
+            [
+                ((cx - hx) / w).clamp(0.0, 1.0),
+                ((cy - hy) / h).clamp(0.0, 1.0),
+                ((cx + hx) / w).clamp(0.0, 1.0),
+                ((cy + hy) / h).clamp(0.0, 1.0),
+            ],
+            layer.alpha.clamp(0.0, 1.0),
+        ))
+    }
+
+    fn screen_layer_from_composed(
+        layer: &ComposedLayer,
+        rect: [f32; 4],
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+        alpha: f32,
+    ) -> Result<ScreenLayer, String> {
+        let form = Self::isolated_form(layer)?;
+        let mut screen = ScreenLayer::new(
+            rect,
+            width,
+            height,
+            rgba,
+            alpha.clamp(0.0, 1.0),
+            layer.composition,
+            layer.provenance,
+            form,
+        )
+        .map_err(|error| format!("screen layer {}: {error}", layer.id))?;
+        screen.process_id = layer.id;
+        Ok(screen)
+    }
+
+    /// Observer overlay layer from the composed overlay process: rect/alpha
+    /// come from the support transform, provenance/form from the record.
+    pub fn overlay_screen_layer(
+        &self,
+        ids: &RuntimeLayerIds,
+        overlay: &PlayOverlay,
+        width: u32,
+        height: u32,
+    ) -> Result<Option<ScreenLayer>, String> {
+        let Some((rect, alpha)) = self.overlay_rect(ids, width, height) else {
+            return Ok(None);
+        };
+        let Some(id) = ids.overlay else {
+            return Ok(None);
+        };
+        let Some(layer) = self.layer(id) else {
+            return Ok(None);
+        };
+        if overlay.width == 0 || overlay.height == 0 || overlay.rgba.is_empty() {
+            return Ok(None);
+        }
+        if rect[2] <= rect[0] || rect[3] <= rect[1] {
+            return Ok(None);
+        }
+        Self::screen_layer_from_composed(
+            layer,
+            rect,
+            overlay.width as u32,
+            overlay.height as u32,
+            overlay.rgba.clone(),
+            alpha,
+        )
+        .map(Some)
+    }
+
+    /// Same observer overlay layer from an already-rasterized RGBA texture
+    /// (window text overlay) at the composed rect/alpha/provenance.
+    pub fn overlay_screen_layer_rgba(
+        &self,
+        ids: &RuntimeLayerIds,
+        rgba: Vec<u8>,
+        width: u32,
+        height: u32,
+        output_width: u32,
+        output_height: u32,
+    ) -> Result<Option<ScreenLayer>, String> {
+        let Some((rect, alpha)) = self.overlay_rect(ids, output_width, output_height) else {
+            return Ok(None);
+        };
+        let Some(id) = ids.overlay else {
+            return Ok(None);
+        };
+        let Some(layer) = self.layer(id) else {
+            return Ok(None);
+        };
+        if width == 0 || height == 0 || rgba.is_empty() || rect[2] <= rect[0] || rect[3] <= rect[1]
+        {
+            return Ok(None);
+        }
+        Self::screen_layer_from_composed(layer, rect, width, height, rgba, alpha).map(Some)
+    }
+
+    /// Observer HUD layer from the composed viewport process rect/alpha/
+    /// provenance and the rasterized status texture in an isolated form.
+    pub fn hud_screen_layer(
+        &self,
+        ids: &RuntimeLayerIds,
+        status: &crate::overlay::HudStatus,
+        output_width: u32,
+        output_height: u32,
+    ) -> Result<Option<ScreenLayer>, String> {
+        let alpha = self.viewport_opacity(ids);
+        if alpha <= 0.0 {
+            return Ok(None);
+        }
+        let Some(layer) = self.layer(ids.viewport) else {
+            return Ok(None);
+        };
+        let Some((rect, layer_alpha)) = self.layer_rect(ids.viewport, output_width, output_height)
+        else {
+            return Ok(None);
+        };
+        if rect[2] <= rect[0] || rect[3] <= rect[1] {
+            return Ok(None);
+        }
+        let rgba = crate::overlay::rasterize_status(status);
+        Self::screen_layer_from_composed(
+            layer,
+            rect,
+            crate::overlay::WIDTH,
+            crate::overlay::HEIGHT,
+            rgba,
+            layer_alpha * alpha,
+        )
+        .map(Some)
+    }
+}
+
+/// One composed capsule payload paired with the process that bound it, when
+/// the capsule came from a process layer. Unbound payloads keep `None`.
+#[derive(Clone, Debug)]
+pub struct ComposedCapsule {
+    pub process_id: Option<u32>,
+    pub capsule: Capsule,
+}
+
+/// Compose support-local capsule payloads bound to process ids through the one
+/// composition law. Unbound payloads (entities without a process record yet)
+/// keep their transient geometry without silently joining the process timeline.
+pub fn compose_capsules_with_processes(
+    frame: &PresentationFrame,
+    bound: &[(u32, Vec<Capsule>)],
+    unbound: &[Capsule],
+) -> Vec<ComposedCapsule> {
+    let mut out = Vec::new();
+    for (id, capsules) in bound {
+        let Some(layer) = frame.layer(*id) else {
+            continue;
+        };
+        for capsule in capsules {
+            if let Some(composed) = layer.compose_capsule(capsule) {
+                out.push(ComposedCapsule {
+                    process_id: Some(*id),
+                    capsule: composed,
+                });
+            }
+        }
+    }
+    out.extend(unbound.iter().cloned().map(|capsule| ComposedCapsule {
+        process_id: None,
+        capsule,
+    }));
+    out
 }
 
 /// Compose support-local capsule payloads bound to process ids through the one
@@ -605,19 +880,87 @@ pub fn compose_capsules(
     bound: &[(u32, Vec<Capsule>)],
     unbound: &[Capsule],
 ) -> Vec<Capsule> {
-    let mut out = Vec::new();
-    for (id, capsules) in bound {
-        let Some(layer) = frame.layer(*id) else {
-            continue;
-        };
-        for capsule in capsules {
-            if let Some(composed) = layer.compose_capsule(capsule) {
-                out.push(composed);
-            }
+    compose_capsules_with_processes(frame, bound, unbound)
+        .into_iter()
+        .map(|entry| entry.capsule)
+        .collect()
+}
+
+/// Build the dynamic process metadata table records for the dynamic capsule
+/// array (composed with process bindings), followed by the scene's sphere and
+/// panel arrays. Observer/UI rows preserve observer provenance/attachment and
+/// never claim observed pages; unbound world rows carry inferred continuation.
+pub fn process_metadata_records(
+    timeline: &ProcessTimeline,
+    capsules: &[ComposedCapsule],
+    sphere_count: usize,
+    panel_count: usize,
+) -> Result<Vec<ProcessPresentationRecord>, String> {
+    let mut records = Vec::with_capacity(capsules.len() + sphere_count + panel_count);
+    for (index, entry) in capsules.iter().enumerate() {
+        let index = index as u32;
+        let process = entry
+            .process_id
+            .and_then(|id| timeline.set.processes.iter().find(|process| process.id == id));
+        if let Some(process) = process {
+            records.push(ProcessPresentationRecord::from_process(
+                process,
+                ProcessPrimitiveKind::Capsule,
+                index,
+            )?);
+        } else {
+            let provenance = ProvenanceRecord::inferred_closure(0);
+            let form = presentation_form_placeholder(
+                provenance,
+                0,
+                entry.capsule.material.emission.max(0.0),
+            )?;
+            records.push(ProcessPresentationRecord::new(
+                0x8000_0000u32.saturating_add(index),
+                ProcessPrimitiveKind::Capsule,
+                index,
+                0,
+                1.0,
+                CompositionRelation::Opaque,
+                provenance,
+                false,
+                form,
+            )?);
         }
     }
-    out.extend(unbound.iter().cloned());
-    out
+    for index in 0..sphere_count {
+        let index = index as u32;
+        let provenance = ProvenanceRecord::inferred_closure(0);
+        let form = presentation_form_placeholder(provenance, 0, 0.0)?;
+        records.push(ProcessPresentationRecord::new(
+            0x9000_0000u32.saturating_add(index),
+            ProcessPrimitiveKind::Sphere,
+            index,
+            0,
+            1.0,
+            CompositionRelation::Opaque,
+            provenance,
+            false,
+            form,
+        )?);
+    }
+    for index in 0..panel_count {
+        let index = index as u32;
+        let provenance = ProvenanceRecord::inferred_closure(0);
+        let form = presentation_form_placeholder(provenance, 0, 0.0)?;
+        records.push(ProcessPresentationRecord::new(
+            0xa000_0000u32.saturating_add(index),
+            ProcessPrimitiveKind::Panel,
+            index,
+            0,
+            1.0,
+            CompositionRelation::Opaque,
+            provenance,
+            false,
+            form,
+        )?);
+    }
+    Ok(records)
 }
 
 /// World-only capsule composition used by world geometry consumers.
@@ -1046,4 +1389,242 @@ mod tests {
         }
         assert_eq!(frame.world_digest(), world_before);
     }
+
+    #[test]
+    fn screen_layers_use_composed_rect_alpha_provenance_and_isolated_form() {
+        use rheo_dzog::observed_world::AppearanceFace;
+        let (tl, ids, _, _, _) = with_layers();
+        let frame = PresentationFrame::compose(&tl);
+        let overlay = overlay();
+        let layer = frame
+            .overlay_screen_layer(&ids, &overlay, 640, 360)
+            .unwrap()
+            .expect("overlay screen layer");
+        let (rect, alpha) = frame.overlay_rect(&ids, 640, 360).unwrap();
+        assert_eq!(layer.rect, rect);
+        assert_eq!(layer.alpha, alpha);
+        assert_eq!(layer.process_id, ids.overlay.unwrap());
+        assert_eq!(layer.provenance.producer, ProducerRelation::ObserverViewport);
+        assert_eq!(layer.provenance, frame.layer(ids.overlay.unwrap()).unwrap().provenance);
+        assert_eq!(layer.form.appearance.face, AppearanceFace::Reflectance);
+        assert!(layer.form.observed_page_slot().is_none());
+        assert_eq!(layer.form.appearance.atlas_slot, 0);
+        assert_eq!(layer.form.appearance.coverage, 0.0);
+        layer.validate().unwrap();
+
+        let status = crate::overlay::HudStatus {
+            hp: 3,
+            hp_max: 3,
+            enemy: 0,
+            enemy_max: 3,
+            ammo: 12,
+            weapon: "TEST".into(),
+            items: 0,
+            mission: "FREE".into(),
+            distance: 0.0,
+            style: HudStyle::default(),
+        };
+        let hud = frame
+            .hud_screen_layer(&ids, &status, 640, 360)
+            .unwrap()
+            .expect("hud screen layer");
+        assert_eq!(hud.process_id, ids.viewport);
+        assert_eq!(hud.alpha, frame.viewport_opacity(&ids));
+        assert_eq!(hud.provenance.producer, ProducerRelation::ObserverViewport);
+        assert_eq!(hud.form.appearance.face, AppearanceFace::Reflectance);
+        assert!(hud.form.observed_page_slot().is_none());
+        assert_eq!(hud.width, crate::overlay::WIDTH);
+        assert_eq!(hud.height, crate::overlay::HEIGHT);
+        hud.validate().unwrap();
+
+        let window_layer = frame
+            .overlay_screen_layer_rgba(&ids, vec![10, 20, 30, 255], 1, 1, 640, 360)
+            .unwrap()
+            .expect("window overlay layer");
+        assert_eq!(window_layer.rect, rect);
+        assert_eq!(window_layer.process_id, ids.overlay.unwrap());
+        window_layer.validate().unwrap();
+
+        // Observer/UI layers never accept world observed provenance or pages.
+        let observed_world = ProvenanceRecord::new(
+            Origin::Observed,
+            ProducerRelation::ObservedEvidence,
+            1,
+        );
+        let error = ScreenLayer::new(
+            [0.0, 0.0, 1.0, 1.0],
+            1,
+            1,
+            vec![255; 4],
+            1.0,
+            CompositionRelation::Blend,
+            observed_world,
+            presentation_form_placeholder(ProvenanceRecord::inferred_closure(0), 0, 0.0).unwrap(),
+        )
+        .unwrap_err();
+        assert!(error.contains("world observed radiance"), "{error}");
+    }
+
+    #[test]
+    fn presented_billboards_keep_alpha_record_and_isolated_provenance() {
+        use rheo_dzog::observed_world::AppearanceFace;
+        let (tl, ids, _, style, _) = with_layers();
+        let mut frame = PresentationFrame::compose(&tl);
+        let id = ids.billboards[0];
+        for layer in &mut frame.layers {
+            if layer.id == id {
+                layer.alpha = 0.5;
+                layer.composition = CompositionRelation::Additive;
+            }
+        }
+        let presented = frame
+            .compose_presented_billboards(&style, &ids, &[])
+            .unwrap();
+        assert_eq!(presented.len(), 1);
+        let billboard = &presented[0];
+        assert_eq!(billboard.process_id, id);
+        assert_eq!(billboard.alpha, 0.5);
+        assert_eq!(billboard.composition, CompositionRelation::Additive);
+        // Crop alpha is untouched: presentation alpha lives in the record.
+        assert_eq!(billboard.sprite.rgba[3], 255);
+        assert_eq!(billboard.provenance.origin, Origin::Inferred);
+        assert_eq!(billboard.form.appearance.face, AppearanceFace::Reflectance);
+        assert!(billboard.form.observed_page_slot().is_none());
+        billboard.validate().unwrap();
+        let sprites = frame.compose_billboards(&style, &ids, &[]);
+        assert_eq!(sprites.len(), 1);
+        assert_eq!(sprites[0].rgba[3], 255);
+
+        // Observer-attached records are refused by the world billboard scope.
+        let mut spoofed = frame.clone();
+        for layer in &mut spoofed.layers {
+            if layer.id == id {
+                layer.world = false;
+                layer.observer_attached = true;
+                layer.provenance = ProvenanceRecord::new(
+                    Origin::Observed,
+                    ProducerRelation::ObserverViewport,
+                    0,
+                );
+            }
+        }
+        assert!(spoofed
+            .compose_presented_billboards(&style, &ids, &[])
+            .unwrap()
+            .is_empty());
+        // Inferred presented billboard refuses an observed world form/page.
+        let inferred = ProvenanceRecord::inferred_closure(0);
+        let mut observed_form =
+            presentation_form_placeholder(inferred, 0, 0.0).unwrap();
+        observed_form.provenance = ProvenanceRecord::new(
+            Origin::Observed,
+            ProducerRelation::ObservedEvidence,
+            1,
+        );
+        observed_form.appearance = rheo_dzog::observed_world::AppearanceRecord::observed_reflectance(0.8, 7);
+        observed_form.coverage = 0.8;
+        assert!(PresentedBillboard::new(
+            billboard.sprite.clone(),
+            1.0,
+            CompositionRelation::Blend,
+            inferred,
+            observed_form,
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn process_metadata_keeps_observer_rows_isolated_and_world_rows_provenanced() {
+        use rheo_dzog_render::presentation_transport::ProcessMetadataGpuTable;
+        use rheo_dzog_render::room::{
+            MAX_CAPSULES, MAX_SPHERES, SURFACE_ATLAS_NONE,
+        };
+        let (tl, ids, _, _, _) = with_layers();
+        let frame = PresentationFrame::compose(&tl);
+        let held_id = ids.held[0];
+        let actor_id = ids.actor.expect("actor process");
+        let held = vec![Capsule::new(
+            [0.0, 0.0, 0.0],
+            [0.0, 0.3, 0.0],
+            0.05,
+            [0.8, 0.7, 0.6],
+            0.0,
+        )];
+        let actor = vec![Capsule::new(
+            [0.0, 0.9, 0.0],
+            [0.0, 1.4, 0.0],
+            0.3,
+            [0.5, 0.4, 0.3],
+            0.0,
+        )];
+        let unbound = vec![Capsule::new(
+            [2.0, 0.0, 0.0],
+            [2.0, 1.0, 0.0],
+            0.2,
+            [0.4, 0.4, 0.4],
+            0.2,
+        )];
+        let entries = compose_capsules_with_processes(
+            &frame,
+            &[(held_id, held), (actor_id, actor)],
+            &unbound,
+        );
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0].process_id, Some(held_id));
+        assert_eq!(entries[1].process_id, Some(actor_id));
+        assert_eq!(entries[2].process_id, None);
+        let records = process_metadata_records(&tl, &entries, 1, 2).unwrap();
+        let table = ProcessMetadataGpuTable::from_records(&records).unwrap();
+        let held_row = table.row(0).unwrap();
+        assert!(held_row.present());
+        assert_eq!(held_row.process_id(), held_id);
+        assert!(held_row.observer_attached());
+        assert!(!held_row.writes_world_evidence());
+        assert_eq!(held_row.field_tile(), SURFACE_ATLAS_NONE);
+        assert_eq!(
+            held_row.provenance().unwrap().producer,
+            ProducerRelation::ObserverHeld
+        );
+        assert_eq!(held_row.composition(), Some(CompositionRelation::Blend));
+        let actor_row = table.row(1).unwrap();
+        assert!(!actor_row.observer_attached());
+        assert!(!actor_row.writes_world_evidence());
+        assert_eq!(actor_row.field_tile(), SURFACE_ATLAS_NONE);
+        assert_eq!(actor_row.provenance().unwrap().origin, Origin::Inferred);
+        assert_eq!(actor_row.composition(), Some(CompositionRelation::Opaque));
+        let unbound_row = table.row(2).unwrap();
+        assert_eq!(unbound_row.process_id(), 0x8000_0002);
+        assert!(!unbound_row.observer_attached());
+        assert_eq!(unbound_row.field_tile(), SURFACE_ATLAS_NONE);
+        let sphere_row = table.row(MAX_CAPSULES).unwrap();
+        assert!(sphere_row.present());
+        assert!(!sphere_row.observer_attached());
+        assert_eq!(sphere_row.field_tile(), SURFACE_ATLAS_NONE);
+        let panel_row = table.row(MAX_CAPSULES + MAX_SPHERES).unwrap();
+        assert!(panel_row.present());
+        assert!(!panel_row.observer_attached());
+        assert_eq!(panel_row.field_tile(), SURFACE_ATLAS_NONE);
+
+        // Observer metadata cannot claim observed world provenance/radiance.
+        let observer_form = presentation_form_placeholder(
+            ProvenanceRecord::new(Origin::Observed, ProducerRelation::ObserverViewport, 0),
+            0,
+            0.0,
+        )
+        .unwrap();
+        let error = ProcessPresentationRecord::new(
+            9,
+            ProcessPrimitiveKind::Capsule,
+            0,
+            0,
+            1.0,
+            CompositionRelation::Blend,
+            ProvenanceRecord::new(Origin::Observed, ProducerRelation::ObservedEvidence, 1),
+            true,
+            observer_form,
+        )
+        .unwrap_err();
+        assert!(error.contains("world observed radiance"), "{error}");
+    }
+
 }

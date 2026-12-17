@@ -17,7 +17,6 @@ use winit::window::{Window, WindowId};
 
 use crate::config::{ResolvedConfig, RunConfig};
 use crate::nav::field_walk;
-use crate::overlay::Overlay;
 use crate::play::{
     ActionKind, Combat, Control, Interactable, PlayOptions, SessionActor, SessionBot, analog_axis,
     door_block,
@@ -331,7 +330,6 @@ struct WindowState {
     device: wgpu::Device,
     queue: wgpu::Queue,
     renderer: RoomRenderer,
-    overlay: Overlay,
     complex: FieldComplex,
     authored: RoomScene,
     /// The full authored world when the scene is larger than the renderer's
@@ -367,6 +365,7 @@ struct WindowState {
     billboards_uploaded: bool,
     billboard_taken: Vec<[f32; 3]>,
     carrier: crate::scene_runtime::ObservedCarrier,
+    carrier_dispatch: rheo_dzog_render::room::RoomSurfaceDispatch,
     walk_speed: f32,
     walk_speed_override: Option<f32>,
     stream_step: Option<f32>,
@@ -787,6 +786,18 @@ impl WindowState {
             run_config,
         )?;
         log_runtime_diagnostics(&runtime);
+        let (arch_forms, arch_carriers, arch_metrics) =
+            runtime.architecture_surface_form_carriers_with_metrics()?;
+        let exact_arch = (!arch_carriers.is_empty()).then_some(
+            crate::carriers::ExactArchitectureCarriers {
+                forms: &arch_forms,
+                carriers: &arch_carriers,
+            },
+        );
+        let carrier_records = crate::carriers::runtime_carrier_records(&runtime, exact_arch)?;
+        let exact_carrier_records =
+            crate::carriers::exact_architecture_carrier_records(&arch_forms, &arch_carriers)?;
+        let carrier_dispatch = crate::carriers::build_carrier_dispatch(&carrier_records)?;
         let crate::scene_runtime::SceneRuntime {
             scene: _,
             observed,
@@ -827,6 +838,42 @@ impl WindowState {
             field_texture.as_ref(),
             &run_config.config.carrier,
         );
+        renderer
+            .upload_surface_carrier_dispatch(&queue, &carrier_dispatch)
+            .map_err(|error| format!("window surface carriers: {error}"))?;
+        if !exact_carrier_records.is_empty() {
+            renderer
+                .update_surface_carriers_atomic(&queue, &exact_carrier_records)
+                .map_err(|error| format!("window exact carriers: {error}"))?;
+        }
+        if !arch_carriers.is_empty() {
+            let axis = observed
+                .views
+                .first()
+                .map(|view| [view.yaw.sin(), view.yaw.cos()])
+                .unwrap_or([0.0, 1.0]);
+            renderer.set_architecture_axis(&queue, axis);
+            renderer.set_architecture_metrics(
+                &queue,
+                [
+                    arch_metrics.floor_y,
+                    arch_metrics.ceil_y,
+                    arch_metrics.half_w,
+                    if arch_metrics.has_ceiling { 1.0 } else { 0.0 },
+                    arch_metrics.u_center,
+                    arch_metrics.v_stage,
+                    arch_metrics.pitch,
+                    arch_metrics.lamp_y_offset,
+                ],
+            );
+            renderer
+                .set_architecture_triangles_with_surface_forms(
+                    &queue,
+                    &arch_forms,
+                    &arch_carriers,
+                )
+                .map_err(|error| format!("window architecture carriers: {error}"))?;
+        }
         let mesh_geometry = mesh_carrier.map(|carrier| carrier.geometry);
         if mesh_geometry.is_none()
             && let Some(grid) = density.as_ref()
@@ -840,7 +887,6 @@ impl WindowState {
                 &run_config.config.density,
             );
         }
-        let overlay = Overlay::new(&device, format);
         let mut world_scene = None;
         let mut authored_window = None;
         if run_config.config.window.scene_window == Some(true) && authored.panels.len() > 900 {
@@ -990,7 +1036,6 @@ impl WindowState {
             device,
             queue,
             renderer,
-            overlay,
             complex,
             authored: authored.clone(),
             world_scene,
@@ -1019,6 +1064,7 @@ impl WindowState {
             billboards_uploaded: false,
             billboard_taken: Vec::new(),
             carrier: applied_carrier,
+            carrier_dispatch,
             stream_step,
             stream_min_z,
             stream_offset: 0.0,
@@ -1678,6 +1724,7 @@ impl WindowState {
             }
         }
         let mut level_frame = self.complex.prepare(self.scene.camera.position);
+        let mut dynamic_capsule_entries: Vec<crate::presentation::ComposedCapsule> = Vec::new();
         if let Some(actor) = self.actor.as_ref() {
             let mut bound: Vec<(u32, Vec<rheo_dzog_render::room::Capsule>)> = Vec::new();
             let mut unbound: Vec<rheo_dzog_render::room::Capsule> = Vec::new();
@@ -1724,9 +1771,12 @@ impl WindowState {
                     _ => unbound.extend(held),
                 }
             }
-            let dynamic =
-                crate::presentation::compose_capsules(&presentation, &bound, &unbound);
+            let entries =
+                crate::presentation::compose_capsules_with_processes(&presentation, &bound, &unbound);
+            let dynamic: Vec<rheo_dzog_render::room::Capsule> =
+                entries.iter().map(|entry| entry.capsule.clone()).collect();
             self.complex.set_dynamic(&mut level_frame, &dynamic);
+            dynamic_capsule_entries = entries;
         }
         if self.carrier.witness_warp || self.mesh_collider.is_some() {
             let slots = if self.carrier.witness_warp {
@@ -1749,6 +1799,104 @@ impl WindowState {
                 self.carrier.observed_depth_pass,
             );
         }
+        let mut lines = menu_lines(
+            &self.bundle,
+            self.frame_index,
+            self.config.width,
+            self.config.height,
+            self.playing,
+            self.recording,
+            self.error.as_deref(),
+            if self.picker_open {
+                Some((&self.bundles, self.picker_index))
+            } else {
+                None
+            },
+        );
+        if self.first_person {
+            lines.push("FIRST PERSON".to_string());
+        }
+        if let Some(combat) = self.combat.as_ref() {
+            lines.push(format!(
+                "HP {}/3   ENEMY {}/{}   X ATTACK   G FIRE   {}",
+                combat.actor_health,
+                combat.enemy_health,
+                combat.enemy_max,
+                combat.weapon().label
+            ));
+        }
+        if let Some(_) = self.gamepad.as_ref() {
+            lines.push(format!(
+                "PAD {:+.2} {:+.2} {:+.2}",
+                self.pad.forward, self.pad.strafe, self.pad.turn
+            ));
+        }
+        if let Some(actor) = self.actor.as_ref() {
+            lines.push(format!(
+                "ACTOR {:.2},{:.2} Y {:.2}  DIST {:.2} m",
+                actor.position[0], actor.position[2], actor.position[1], actor.distance
+            ));
+            if !self.interactables.is_empty() {
+                let active = self
+                    .interactables
+                    .iter()
+                    .filter(|interactable| interactable.active())
+                    .count();
+                let ready = self
+                    .interactables
+                    .iter()
+                    .find(|interactable| interactable.near(actor))
+                    .map(Interactable::label)
+                    .unwrap_or("");
+                let inventory = self
+                    .interactables
+                    .iter()
+                    .filter(|interactable| {
+                        interactable.action == ActionKind::Pickup && interactable.active()
+                    })
+                    .count();
+                lines.push(format!(
+                    "INTERACT {active}/{}  INVENTORY {inventory}  {ready}",
+                    self.interactables.len()
+                ));
+            }
+        }
+        // Observer text overlay through the shared screen-layer transport:
+        // composed rect/alpha/provenance, isolated reflectance form, drawn by
+        // the renderer's final screen pass (no separate overlay pass).
+        let mut screen_layers = Vec::new();
+        if self.resolved_config.config.legacy.no_overlay != Some(true) {
+            let image = crate::overlay::rasterize(&lines);
+            if let Some(mut layer) = presentation.overlay_screen_layer_rgba(
+                &self.runtime_layers,
+                image,
+                crate::overlay::WIDTH,
+                crate::overlay::HEIGHT,
+                self.config.width,
+                self.config.height,
+            )? {
+                layer.alpha = (layer.alpha
+                    * presentation.viewport_opacity(&self.runtime_layers))
+                .clamp(0.0, 1.0);
+                screen_layers.push(layer);
+            }
+        }
+        self.renderer
+            .set_screen_layers(&self.device, &self.queue, &screen_layers)
+            .map_err(|error| format!("window screen layers: {error}"))?;
+        let process_records = crate::presentation::process_metadata_records(
+            &self.processes,
+            &dynamic_capsule_entries,
+            self.scene.spheres.len(),
+            self.scene.panels.len(),
+        )
+        .map_err(|error| format!("window process metadata: {error}"))?;
+        self.renderer
+            .set_process_metadata(&self.queue, &process_records)
+            .map_err(|error| format!("window process metadata: {error}"))?;
+        self.renderer
+            .upload_surface_carrier_dispatch(&self.queue, &self.carrier_dispatch)
+            .map_err(|error| format!("window surface carriers: {error}"))?;
         self.renderer
             .update_with_frame(&self.queue, &self.scene, &level_frame.field)?;
         let frame = match self.surface.get_current_texture() {
@@ -2192,123 +2340,6 @@ impl WindowState {
                 );
             }
         }
-        let mut lines = menu_lines(
-            &self.bundle,
-            self.frame_index,
-            self.config.width,
-            self.config.height,
-            self.playing,
-            self.recording,
-            self.error.as_deref(),
-            if self.picker_open {
-                Some((&self.bundles, self.picker_index))
-            } else {
-                None
-            },
-        );
-        if self.first_person {
-            lines.push("FIRST PERSON".to_string());
-        }
-        if let Some(combat) = self.combat.as_ref() {
-            lines.push(format!(
-                "HP {}/3   ENEMY {}/{}   X ATTACK   G FIRE   {}",
-                combat.actor_health,
-                combat.enemy_health,
-                combat.enemy_max,
-                combat.weapon().label
-            ));
-        }
-        if let Some(_) = self.gamepad.as_ref() {
-            lines.push(format!(
-                "PAD {:+.2} {:+.2} {:+.2}",
-                self.pad.forward, self.pad.strafe, self.pad.turn
-            ));
-        }
-        if let Some(actor) = self.actor.as_ref() {
-            lines.push(format!(
-                "ACTOR {:.2},{:.2} Y {:.2}  DIST {:.2} m",
-                actor.position[0], actor.position[2], actor.position[1], actor.distance
-            ));
-            if !self.interactables.is_empty() {
-                let active = self
-                    .interactables
-                    .iter()
-                    .filter(|interactable| interactable.active())
-                    .count();
-                let ready = self
-                    .interactables
-                    .iter()
-                    .find(|interactable| interactable.near(actor))
-                    .map(Interactable::label)
-                    .unwrap_or("");
-                let inventory = self
-                    .interactables
-                    .iter()
-                    .filter(|interactable| {
-                        interactable.action == ActionKind::Pickup && interactable.active()
-                    })
-                    .count();
-                lines.push(format!(
-                    "INTERACT {active}/{}  INVENTORY {inventory}  {ready}",
-                    self.interactables.len()
-                ));
-            }
-        }
-        let (overlay_rect, overlay_layer_alpha) = presentation
-            .overlay_rect(
-                &self.runtime_layers,
-                self.config.width,
-                self.config.height,
-            )
-            .unwrap_or_else(|| {
-                (
-                    crate::overlay::layout_rect(self.config.width, self.config.height),
-                    1.0,
-                )
-            });
-        let overlay_opacity =
-            if self.resolved_config.config.legacy.no_overlay != Some(true) {
-                overlay_layer_alpha * presentation.viewport_opacity(&self.runtime_layers)
-            } else {
-                0.0
-            };
-        self.overlay.update_with_bounds(
-            &self.queue,
-            &lines,
-            self.config.width,
-            self.config.height,
-            overlay_rect,
-            overlay_opacity,
-        );
-        {
-            let mut encoder = self
-                .device
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("dzog-play overlay"),
-                });
-            {
-                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("dzog-play overlay pass"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &view,
-                        resolve_target: None,
-                        depth_slice: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Load,
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: None,
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                });
-                if overlay_opacity > 0.0 {
-                    self.overlay.draw(&mut pass);
-                }
-            }
-            self.queue.submit(Some(encoder.finish()));
-        }
         if self.recording {
             if let Some(dir) = self.record_dir.clone() {
                 let _ = std::fs::create_dir_all(&dir);
@@ -2501,6 +2532,18 @@ impl WindowState {
         .map_err(|error| error.to_string())?;
         let runtime = crate::scene_runtime::window_scene_runtime(path, None, &resolved)?;
         log_runtime_diagnostics(&runtime);
+        let (arch_forms, arch_carriers, arch_metrics) =
+            runtime.architecture_surface_form_carriers_with_metrics()?;
+        let exact_arch = (!arch_carriers.is_empty()).then_some(
+            crate::carriers::ExactArchitectureCarriers {
+                forms: &arch_forms,
+                carriers: &arch_carriers,
+            },
+        );
+        let carrier_records = crate::carriers::runtime_carrier_records(&runtime, exact_arch)?;
+        let exact_carrier_records =
+            crate::carriers::exact_architecture_carrier_records(&arch_forms, &arch_carriers)?;
+        let carrier_dispatch = crate::carriers::build_carrier_dispatch(&carrier_records)?;
         let crate::scene_runtime::SceneRuntime {
             mut scene,
             observed,
@@ -2526,6 +2569,42 @@ impl WindowState {
             field_texture.as_ref(),
             &resolved.config.carrier,
         );
+        self.renderer
+            .upload_surface_carrier_dispatch(&self.queue, &carrier_dispatch)
+            .map_err(|error| format!("window surface carriers: {error}"))?;
+        if !exact_carrier_records.is_empty() {
+            self.renderer
+                .update_surface_carriers_atomic(&self.queue, &exact_carrier_records)
+                .map_err(|error| format!("window exact carriers: {error}"))?;
+        }
+        if !arch_carriers.is_empty() {
+            let axis = observed
+                .views
+                .first()
+                .map(|view| [view.yaw.sin(), view.yaw.cos()])
+                .unwrap_or([0.0, 1.0]);
+            self.renderer.set_architecture_axis(&self.queue, axis);
+            self.renderer.set_architecture_metrics(
+                &self.queue,
+                [
+                    arch_metrics.floor_y,
+                    arch_metrics.ceil_y,
+                    arch_metrics.half_w,
+                    if arch_metrics.has_ceiling { 1.0 } else { 0.0 },
+                    arch_metrics.u_center,
+                    arch_metrics.v_stage,
+                    arch_metrics.pitch,
+                    arch_metrics.lamp_y_offset,
+                ],
+            );
+            self.renderer
+                .set_architecture_triangles_with_surface_forms(
+                    &self.queue,
+                    &arch_forms,
+                    &arch_carriers,
+                )
+                .map_err(|error| format!("window architecture carriers: {error}"))?;
+        }
         let mut complex = FieldComplex::from_scene_sections(
             &scene,
             FIELD_COMPLEX_RADIUS,
@@ -2566,6 +2645,7 @@ impl WindowState {
         self.mesh_collider = mesh_collider;
         self.witness_mesh = has_mesh && applied_carrier.witness_warp;
         self.carrier = applied_carrier;
+        self.carrier_dispatch = carrier_dispatch;
         if has_mesh {
             self.density_grid = density;
         } else {
@@ -2648,18 +2728,28 @@ impl WindowState {
     }
 
     /// Compose world billboards through the shared PresentationFrame support
-    /// transform/alpha/provenance path and upload them with the renderer API.
+    /// transform/alpha/provenance path and upload them with the presented
+    /// billboard transport (alpha stays in the record, crop RGBA unpremultiplied).
     fn upload_runtime_billboards(&mut self, taken: &[[f32; 3]]) {
-        let sprites = match self.style.as_ref() {
+        let billboards = match self.style.as_ref() {
             Some(style) if !style.billboards.is_empty() => {
                 let presentation =
                     crate::presentation::PresentationFrame::compose(&self.processes);
-                presentation.compose_billboards(style, &self.runtime_layers, taken)
+                presentation.compose_presented_billboards(style, &self.runtime_layers, taken)
             }
-            _ => Vec::new(),
+            _ => Ok(Vec::new()),
         };
-        self.renderer
-            .set_billboards(&self.device, &self.queue, &sprites);
+        match billboards {
+            Ok(billboards) => {
+                if let Err(error) = self
+                    .renderer
+                    .set_billboards_presented(&self.device, &self.queue, &billboards)
+                {
+                    eprintln!("window presented billboards: {error}");
+                }
+            }
+            Err(error) => eprintln!("window presented billboards: {error}"),
+        }
         self.billboards_uploaded = true;
         self.billboard_taken = taken.to_vec();
     }
