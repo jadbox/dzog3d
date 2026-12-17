@@ -273,6 +273,9 @@ struct Hit {
     /// Per-hit carrier provenance origin code; CARRIER_ORIGIN_NONE uses the
     /// carrier table row (registry truth) instead of an implicit path rule.
     carrier_origin: u32,
+    /// Slot in the bounded dynamic process metadata table (binding 67), or
+    /// PROCESS_METADATA_NONE when no process record addresses this primitive.
+    process: u32,
 };
 
 @group(0) @binding(0) var<uniform> camera: Camera;
@@ -394,7 +397,7 @@ struct SurfaceForm {
 /// digest_lo/digest_hi (support digest), identity [kind, enabled, parity,
 /// observed_class], surface [material, form, seed, confidence bits],
 /// provenance [origin code, producer code, generation, writes_evidence],
-/// support [primitive lo, primitive hi, reserved, reserved]. Rows are indexed
+/// support [primitive lo, primitive hi, field_tile, reserved]. Rows are indexed
 /// by carrier kind rank (ObservedWitnessDepth .. ImplicitShell).
 struct CarrierRecord {
     digest_lo: vec4<u32>,
@@ -405,6 +408,19 @@ struct CarrierRecord {
     support: vec4<u32>,
 };
 @group(0) @binding(66) var<storage, read> surface_carriers: array<CarrierRecord, SURFACE_CARRIER_SLOTS>;
+
+/// One row of the bounded dynamic process metadata table (48 bytes, three
+/// vec4<u32>): identity [process_id, kind, index, flags], provenance [origin,
+/// producer, generation, composition], surface [material, form, field_tile,
+/// alpha bits]. Flags bit0 present, bit1 observer_attached, bit2
+/// writes_world_evidence. Observer/UI rows never write world evidence or feed
+/// observed radiance pages.
+struct ProcessMetadata {
+    identity: vec4<u32>,
+    provenance: vec4<u32>,
+    surface: vec4<u32>,
+};
+@group(0) @binding(67) var<storage, read> process_metadata: array<ProcessMetadata, PROCESS_METADATA_SLOTS>;
 
 @group(0) @binding(46) var gi_aperture_tex: texture_3d<f32>;
 
@@ -1018,6 +1034,7 @@ fn empty_hit(tmax: f32) -> Hit {
     hit.carrier = CARRIER_NONE;
     hit.parity = 0u;
     hit.carrier_origin = CARRIER_ORIGIN_NONE;
+    hit.process = PROCESS_METADATA_NONE;
     return hit;
 }
 
@@ -1346,6 +1363,7 @@ fn trace_holon_field(
             hit.carrier = CARRIER_KIND_EXACT_ARCHITECTURE_OBJECT;
             hit.parity = hit_parity_for_ray(n, rd);
             hit.carrier_origin = CARRIER_ORIGIN_INFERRED;
+            hit.process = process_metadata_slot(PROCESS_PRIMITIVE_CAPSULE, base);
             return hit;
         }
         t += max(d * 0.85, 0.002);
@@ -1363,8 +1381,9 @@ fn trace_implicit_rigid(
     var hit = empty_hit(tmax);
     for (var i = 0u; i < count; i = i + 1u) {
         let c = capsules[base + i];
-        let candidate = implicit_capsule_hit(ro, rd, hit.t, c);
+        var candidate = implicit_capsule_hit(ro, rd, hit.t, c);
         if (candidate.valid) {
+            candidate.process = process_metadata_slot(PROCESS_PRIMITIVE_CAPSULE, base + i);
             hit = candidate;
         }
     }
@@ -1386,8 +1405,9 @@ fn trace_implicit(
             has_field = true;
             continue;
         }
-        let candidate = implicit_capsule_hit(ro, rd, hit.t, c);
+        var candidate = implicit_capsule_hit(ro, rd, hit.t, c);
         if (candidate.valid) {
+            candidate.process = process_metadata_slot(PROCESS_PRIMITIVE_CAPSULE, base + i);
             hit = candidate;
         }
     }
@@ -1431,6 +1451,7 @@ fn trace_sphere(
         hit.carrier = CARRIER_KIND_EXACT_ARCHITECTURE_OBJECT;
         hit.parity = hit_parity_for_ray(hit.n, rd);
         hit.carrier_origin = CARRIER_ORIGIN_INFERRED;
+        hit.process = process_metadata_slot(PROCESS_PRIMITIVE_SPHERE, base + i);
     }
     return hit;
 }
@@ -1463,6 +1484,7 @@ fn observed_hit_blank(ro: vec3<f32>, tmax: f32) -> Hit {
     hit.carrier = CARRIER_NONE;
     hit.parity = 0u;
     hit.carrier_origin = CARRIER_ORIGIN_NONE;
+    hit.process = PROCESS_METADATA_NONE;
     return hit;
 }
 
@@ -1662,6 +1684,7 @@ fn intersected_room(ro: vec3<f32>, rd: vec3<f32>) -> Hit {
     hit.carrier = CARRIER_KIND_IMPLICIT_SHELL;
     hit.parity = hit_parity_for_ray(n, rd);
     hit.carrier_origin = CARRIER_ORIGIN_NONE;
+    hit.process = PROCESS_METADATA_NONE;
     if (hit.valid && room_aperture(hit.p)) {
         hit.valid = false;
     }
@@ -1793,6 +1816,7 @@ fn trace_terrain(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
     hit.carrier = CARRIER_KIND_EXACT_ARCHITECTURE_OBJECT;
     hit.parity = 0u;
     hit.carrier_origin = CARRIER_ORIGIN_INFERRED;
+    hit.process = PROCESS_METADATA_NONE;
     if (camera.terrain_params.z < 0.5) {
         return hit;
     }
@@ -2453,6 +2477,7 @@ fn trace_glass(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
         hit.carrier = CARRIER_KIND_EXACT_ARCHITECTURE_OBJECT;
         hit.parity = hit_parity_for_ray(hit.n, rd);
         hit.carrier_origin = CARRIER_ORIGIN_INFERRED;
+        hit.process = process_metadata_slot(PROCESS_PRIMITIVE_SPHERE, i);
     }
     return hit;
 }
@@ -3418,6 +3443,10 @@ fn hit_carrier_ready(hit: Hit) -> bool {
 /// Per-hit carrier origin: a registered per-hit join (exact architecture
 /// triangle encode) supplies it; otherwise the registry row is the one truth.
 fn carrier_hit_origin(hit: Hit) -> u32 {
+    let process_origin = process_hit_origin(hit.process);
+    if (process_origin != CARRIER_ORIGIN_NONE) {
+        return process_origin;
+    }
     if (hit.carrier_origin != CARRIER_ORIGIN_NONE) {
         if (hit.carrier_origin <= CARRIER_ORIGIN_UNKNOWN) {
             return hit.carrier_origin;
@@ -3435,6 +3464,53 @@ fn carrier_hit_writes_evidence(hit: Hit) -> bool {
         return false;
     }
     return carrier_origin_writes_evidence(carrier_hit_origin(hit));
+}
+
+/// Slot of a dynamic capsule/sphere/panel process metadata record; mirrors
+/// `ProcessPrimitiveKind::slot` in presentation_transport.rs.
+fn process_metadata_slot(kind: u32, index: u32) -> u32 {
+    if (kind == PROCESS_PRIMITIVE_CAPSULE) {
+        return index;
+    }
+    if (kind == PROCESS_PRIMITIVE_SPHERE) {
+        return MAX_CAPSULES + index;
+    }
+    return MAX_CAPSULES + MAX_SPHERES + index;
+}
+
+fn process_metadata_present(row: ProcessMetadata) -> bool {
+    return (row.identity.w & 1u) != 0u;
+}
+
+fn process_metadata_observer_attached(row: ProcessMetadata) -> bool {
+    return (row.identity.w & 2u) != 0u;
+}
+
+fn process_metadata_writes_world_evidence(row: ProcessMetadata) -> bool {
+    return process_metadata_present(row)
+        && !process_metadata_observer_attached(row)
+        && (row.identity.w & 4u) != 0u
+        && carrier_origin_writes_evidence(row.provenance.x);
+}
+
+/// Per-hit process origin: world processes may carry observed/inferred
+/// provenance; observer-attached processes are isolated from world observed
+/// radiance and resolve as inferred for surface shading.
+fn process_hit_origin(process: u32) -> u32 {
+    if (process == PROCESS_METADATA_NONE || process >= PROCESS_METADATA_SLOTS) {
+        return CARRIER_ORIGIN_NONE;
+    }
+    let process_row = process_metadata[process];
+    if (!process_metadata_present(process_row)) {
+        return CARRIER_ORIGIN_NONE;
+    }
+    if (process_metadata_observer_attached(process_row)) {
+        return CARRIER_ORIGIN_INFERRED;
+    }
+    if (process_row.provenance.x <= CARRIER_ORIGIN_UNKNOWN) {
+        return process_row.provenance.x;
+    }
+    return CARRIER_ORIGIN_NONE;
 }
 
 /// Ray-relative parity matching `surface_query::parity_for_ray`: 0 = front
@@ -3585,6 +3661,23 @@ fn hit_is_observed_support(hit: Hit, form: SurfaceForm) -> bool {
     }
     if (!hit_carrier_ready(hit)) {
         return false;
+    }
+    // Dynamic process metadata is the per-primitive provenance authority:
+    // observer-attached/UI processes never read observed world pages, and
+    // inferred world processes never upgrade to observed radiance.
+    if (hit.process != PROCESS_METADATA_NONE) {
+        if (hit.process >= PROCESS_METADATA_SLOTS) {
+            return false;
+        }
+        let process_row = process_metadata[hit.process];
+        if (process_metadata_present(process_row)) {
+            if (process_metadata_observer_attached(process_row)) {
+                return false;
+            }
+            if (!process_metadata_writes_world_evidence(process_row)) {
+                return false;
+            }
+        }
     }
     let row = carrier_row(hit.carrier);
     let carrier_origin = carrier_hit_origin(hit);

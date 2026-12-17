@@ -486,6 +486,9 @@ pub struct SurfaceCarrierRecord {
     pub point: [f32; 3],
     pub normal: [f32; 3],
     pub t: f32,
+    /// Optional explicit observed field-atlas tile. `None` derives the tile
+    /// from `form.observed_page_slot()` under the provenance join.
+    pub field_tile: Option<u32>,
 }
 
 impl SurfaceCarrierRecord {
@@ -536,6 +539,7 @@ impl SurfaceCarrierRecord {
             point,
             normal,
             t,
+            field_tile: None,
         })
     }
 
@@ -555,6 +559,57 @@ impl SurfaceCarrierRecord {
 
     pub fn joined_provenance(&self) -> Result<ProvenanceRecord, String> {
         join_provenance(self.carrier_provenance, self.form.provenance)
+    }
+
+    /// Observed field-atlas tile carried by this record, or
+    /// [`crate::room::SURFACE_ATLAS_NONE`] when the joined provenance does not
+    /// write evidence or the form owns no page.
+    pub fn field_tile(&self) -> u32 {
+        let evidence = self
+            .joined_provenance()
+            .is_ok_and(|p| p.origin.writes_evidence())
+            && self.form.provenance.origin.writes_evidence();
+        if !evidence {
+            return crate::room::SURFACE_ATLAS_NONE;
+        }
+        match self.field_tile {
+            Some(tile) => tile,
+            None => carrier_tile_for_form(&self.form, true),
+        }
+    }
+
+    /// Attach an explicit observed field-atlas tile to this record. Inferred
+    /// carriers/forms refuse any observed tile (inferred-on-observed); the
+    /// form row itself is preserved verbatim.
+    pub fn with_field_tile(mut self, tile: u32) -> Result<Self, String> {
+        self = Self::new(
+            self.carrier,
+            self.primitive,
+            self.material,
+            self.form,
+            self.carrier_provenance,
+            self.confidence,
+            self.point,
+            self.normal,
+            self.t,
+        )?;
+        let none = crate::room::SURFACE_ATLAS_NONE;
+        if tile == none {
+            self.field_tile = None;
+            return Ok(self);
+        }
+        if tile as usize >= crate::room::FIELD_ATLAS_SLOTS {
+            return Err(format!("surface carrier field tile {tile} is out of bounds"));
+        }
+        let joined = self.joined_provenance()?;
+        if !joined.origin.writes_evidence() || !self.form.provenance.origin.writes_evidence() {
+            return Err(format!(
+                "surface carrier {} cannot claim observed field tile {tile} on inferred provenance",
+                self.carrier.label()
+            ));
+        }
+        self.field_tile = Some(tile);
+        Ok(self)
     }
 
     /// Produce the protocol hit for a query direction. Geometry is the
@@ -602,12 +657,44 @@ impl SurfaceQueryRegistry {
             record.normal,
             record.t,
         )?;
+        if let Some(tile) = record.field_tile {
+            if tile != crate::room::SURFACE_ATLAS_NONE {
+                if tile as usize >= crate::room::FIELD_ATLAS_SLOTS {
+                    return Err(format!("surface carrier field tile {tile} is out of bounds"));
+                }
+                let joined = join_provenance(record.carrier_provenance, record.form.provenance)?;
+                if !joined.origin.writes_evidence()
+                    || !record.form.provenance.origin.writes_evidence()
+                {
+                    return Err(format!(
+                        "surface carrier {} cannot claim observed field tile {tile} on inferred provenance",
+                        record.carrier.label()
+                    ));
+                }
+            }
+        }
         self.entries.push(record);
         Ok(())
     }
 
     pub fn entries(&self) -> &[SurfaceCarrierRecord] {
         &self.entries
+    }
+
+    /// Replace the complete carrier set atomically. Every record is validated
+    /// through the join law before the previous set is swapped out.
+    pub fn replace(&mut self, records: &[SurfaceCarrierRecord]) -> Result<(), String> {
+        let mut next = Self::new();
+        for (index, record) in records.iter().enumerate() {
+            next.register(record.clone())
+                .map_err(|error| format!("surface carrier record {index}: {error}"))?;
+        }
+        *self = next;
+        Ok(())
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
     }
 
     /// Project the registry onto the bounded GPU carrier table.
@@ -699,11 +786,23 @@ pub fn joined_origin(carrier: Origin, form: Origin) -> Origin {
     carrier.join(form)
 }
 
+/// Derive the observed field-atlas tile carried by a form under an evidence
+/// join. Inferred records never expose an observed tile.
+fn carrier_tile_for_form(form: &SurfaceForm, writes_evidence: bool) -> u32 {
+    if !writes_evidence || !form.provenance.origin.writes_evidence() {
+        return crate::room::SURFACE_ATLAS_NONE;
+    }
+    match form.observed_page_slot() {
+        Some(tile) if (tile as usize) < crate::room::FIELD_ATLAS_SLOTS => u32::from(tile),
+        _ => crate::room::SURFACE_ATLAS_NONE,
+    }
+}
+
 /// One GPU carrier registry row (96 bytes, six `vec4<u32>` in WGSL).
 ///
 /// The row is the one GPU-side provenance/digest/parity/confidence/material/
-/// form/enabled record for its carrier kind. `surface_carriers[rank]` is the
-/// single truth the shader reads: it gates carrier paths, supplies fallback
+/// form/enabled/tile record for its carrier kind. `surface_carriers[rank]` is
+/// the single truth the shader reads: it gates carrier paths, supplies fallback
 /// form provenance and carries the support digest/parity metadata.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -718,7 +817,7 @@ pub struct SurfaceCarrierGpu {
     pub surface: [u32; 4],
     /// `[origin_code, producer_code, generation, writes_evidence]`.
     pub provenance: [u32; 4],
-    /// `[primitive_lo, primitive_hi, reserved, reserved]`.
+    /// `[primitive_lo, primitive_hi, field_tile, reserved]`.
     pub support: [u32; 4],
 }
 
@@ -749,7 +848,7 @@ impl SurfaceCarrierGpu {
                 0,
                 0,
             ],
-            support: [0; 4],
+            support: [0, 0, crate::room::SURFACE_ATLAS_NONE, 0],
         }
     }
 
@@ -783,6 +882,28 @@ impl SurfaceCarrierGpu {
         let joined = validated.joined_provenance()?;
         let key = validated.support_key();
         let digest = key.digest();
+        let tile = if joined.origin.writes_evidence()
+            && validated.form.provenance.origin.writes_evidence()
+        {
+            match record.field_tile {
+                Some(tile) => {
+                    if tile != crate::room::SURFACE_ATLAS_NONE
+                        && tile as usize >= crate::room::FIELD_ATLAS_SLOTS
+                    {
+                        return Err(format!("surface carrier GPU field tile {tile} is out of bounds"));
+                    }
+                    tile
+                }
+                None => carrier_tile_for_form(&validated.form, true),
+            }
+        } else {
+            if record.field_tile.is_some_and(|tile| tile != crate::room::SURFACE_ATLAS_NONE) {
+                return Err(
+                    "surface carrier GPU inferred row cannot carry an observed field tile".into(),
+                );
+            }
+            crate::room::SURFACE_ATLAS_NONE
+        };
         let row = Self {
             digest_lo: digest.low_words(),
             digest_hi: digest.high_words(),
@@ -807,7 +928,7 @@ impl SurfaceCarrierGpu {
             support: [
                 validated.primitive as u32,
                 (validated.primitive >> 32) as u32,
-                0,
+                tile,
                 0,
             ],
         };
@@ -819,6 +940,7 @@ impl SurfaceCarrierGpu {
     /// digest and joined provenance propagate verbatim into the GPU table.
     pub fn from_hit(hit: &SurfaceHit, enabled: bool) -> Result<Self, String> {
         hit.validate()?;
+        let tile = carrier_tile_for_form(&hit.form, hit.provenance.origin.writes_evidence());
         let row = Self {
             digest_lo: hit.support_digest.low_words(),
             digest_hi: hit.support_digest.high_words(),
@@ -843,7 +965,7 @@ impl SurfaceCarrierGpu {
             support: [
                 hit.support.primitive as u32,
                 (hit.support.primitive >> 32) as u32,
-                0,
+                tile,
                 0,
             ],
         };
@@ -920,6 +1042,12 @@ impl SurfaceCarrierGpu {
         u64::from(self.support[0]) | (u64::from(self.support[1]) << 32)
     }
 
+    /// Observed field-atlas tile carried by this row, or
+    /// [`crate::room::SURFACE_ATLAS_NONE`].
+    pub fn field_tile(&self) -> u32 {
+        self.support[2]
+    }
+
     pub fn support_key(&self) -> Option<SupportKey> {
         Some(SupportKey {
             carrier: self.carrier()?,
@@ -961,6 +1089,17 @@ impl SurfaceCarrierGpu {
         let expected_flag = u32::from(provenance.origin.writes_evidence());
         if self.provenance[3] != expected_flag {
             return Err("surface carrier GPU provenance evidence flag is inconsistent".into());
+        }
+        let tile = self.field_tile();
+        if tile != crate::room::SURFACE_ATLAS_NONE {
+            if tile as usize >= crate::room::FIELD_ATLAS_SLOTS {
+                return Err("surface carrier GPU field tile is out of bounds".into());
+            }
+            if !provenance.origin.writes_evidence() {
+                return Err(
+                    "surface carrier GPU inferred row cannot carry an observed field tile".into(),
+                );
+            }
         }
         if self.digest() != self.support_key().unwrap().digest() {
             return Err("surface carrier GPU digest does not match its support".into());
@@ -1009,6 +1148,58 @@ impl SurfaceCarrierGpuTable {
         Ok(())
     }
 
+    /// Update any subset of carrier rows atomically. Every row is validated
+    /// before the table mutates; a rejected row leaves the previous table
+    /// intact.
+    pub fn update_rows_atomic(&mut self, rows: &[SurfaceCarrierGpu]) -> Result<(), String> {
+        let mut next = self.clone();
+        for (index, row) in rows.iter().enumerate() {
+            row.validate()
+                .map_err(|error| format!("surface carrier row {index}: {error}"))?;
+            let carrier = row
+                .carrier()
+                .ok_or_else(|| format!("surface carrier row {index}: GPU kind is invalid"))?;
+            next.rows[carrier.rank() as usize] = *row;
+        }
+        next.validate()?;
+        *self = next;
+        Ok(())
+    }
+
+    /// Project a batch of carrier records onto the existing table atomically.
+    /// Kinds named by the batch are folded deterministically; unmentioned
+    /// kinds and each row's explicit enabled flag are preserved. A rejected
+    /// record leaves the previous table intact.
+    pub fn update_records_atomic(
+        &mut self,
+        records: &[SurfaceCarrierRecord],
+    ) -> Result<(), String> {
+        let mut grouped: [Vec<SurfaceCarrierRecord>; SURFACE_CARRIER_KIND_COUNT] =
+            std::array::from_fn(|_| Vec::new());
+        for (index, record) in records.iter().enumerate() {
+            let projected = SurfaceCarrierGpu::from_record(record, true)
+                .map_err(|error| format!("surface carrier record {index}: {error}"))?;
+            let carrier = projected
+                .carrier()
+                .ok_or_else(|| format!("surface carrier record {index}: kind is invalid"))?;
+            grouped[carrier.rank() as usize].push(record.clone());
+        }
+        let mut next = self.clone();
+        for (index, subset) in grouped.iter().enumerate() {
+            if subset.is_empty() {
+                continue;
+            }
+            let projected = Self::from_records(subset)?;
+            let mut row = *projected.row(SurfaceCarrier::ALL[index]);
+            row.identity[1] = self.rows[index].identity[1];
+            row.validate()?;
+            next.rows[index] = row;
+        }
+        next.validate()?;
+        *self = next;
+        Ok(())
+    }
+
     pub fn set_enabled(&mut self, carrier: SurfaceCarrier, enabled: bool) -> &mut Self {
         self.rows[carrier.rank() as usize].identity[1] = u32::from(enabled);
         self
@@ -1033,6 +1224,16 @@ impl SurfaceCarrierGpuTable {
 
     pub fn bytes(&self) -> &[u8] {
         bytemuck::cast_slice(&self.rows)
+    }
+
+    /// Validated upload payload padded to the fixed GPU table byte size.
+    pub fn upload_bytes(&self) -> Result<Vec<u8>, String> {
+        self.validate()?;
+        let bytes = self.bytes();
+        let mut padded = vec![0u8; SURFACE_CARRIER_KIND_COUNT * SURFACE_CARRIER_GPU_ROW_BYTES];
+        let len = bytes.len().min(padded.len());
+        padded[..len].copy_from_slice(&bytes[..len]);
+        Ok(padded)
     }
 
     /// Project a list of validated carrier records onto the bounded table.
@@ -1086,6 +1287,9 @@ impl SurfaceCarrierGpuTable {
                 u32::from(provenance.origin.writes_evidence()),
             ];
             merged.surface[3] = confidence.to_bits();
+            if !provenance.origin.writes_evidence() {
+                merged.support[2] = crate::room::SURFACE_ATLAS_NONE;
+            }
             merged.validate()?;
             if merged.identity[0] as usize != index {
                 return Err("surface carrier GPU table slot mismatch".into());
@@ -1150,6 +1354,9 @@ impl SurfaceCarrierGpuTable {
                 u32::from(provenance.origin.writes_evidence()),
             ];
             merged.surface[3] = confidence.to_bits();
+            if !provenance.origin.writes_evidence() {
+                merged.support[2] = crate::room::SURFACE_ATLAS_NONE;
+            }
             merged.validate()?;
             table.rows[index] = merged;
         }

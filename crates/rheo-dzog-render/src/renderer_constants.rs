@@ -11,14 +11,20 @@
 //! is used verbatim for development.
 
 use crate::field_scene::{SECTION_PRIMITIVE_MASK, SECTION_PRIMITIVE_SPHERE};
+use crate::presentation_transport::{
+    COMPOSITION_ADDITIVE, COMPOSITION_BLEND, COMPOSITION_CUTOUT, COMPOSITION_OPAQUE,
+    MAX_PRESENTED_BILLBOARDS, MAX_SCREEN_LAYERS, PROCESS_METADATA_NONE, PROCESS_METADATA_SLOTS,
+    PROCESS_PRIMITIVE_CAPSULE, PROCESS_PRIMITIVE_PANEL, PROCESS_PRIMITIVE_SPHERE,
+};
 use crate::room::{
     ARCH_PROVENANCE_BASE, CHART_EDGE_MARGIN, FIELD_ATLAS_COLUMNS, FIELD_ATLAS_DIMS,
     FIELD_ATLAS_LOD_MAX, FIELD_ATLAS_MIPS, FIELD_ATLAS_ROWS, FIELD_ATLAS_SLOTS,
     FIELD_ATLAS_TILES, FIELD_CHART_DIMS, FIELD_INDEX_DIMS, FIELD_SLOTS_X, FIELD_TILE_SIZE,
-    MAX_CAPSULES, MAX_FIELD_CHARTS, MAX_MATERIAL_INDICES, MAX_PAGE_RECORDS, MAX_PORTALS,
-    MAX_SPHERES, SYNTH_MATERIALS, SYNTH_SURFACE_FORM_SLOTS, SURFACE_APPEARANCE_SAMPLE_BEFORE_FORM,
-    SURFACE_ATLAS_NONE, SURFACE_FACE_RADIANCE, SURFACE_FACE_REFLECTANCE, SURFACE_FORM_ARCH_BASE,
-    SURFACE_FORM_SLOTS, WITNESS_COLOR_H, WITNESS_COLOR_W,
+    MAX_CAPSULES, MAX_FIELD_CHARTS, MAX_MATERIAL_INDICES, MAX_PAGE_RECORDS, MAX_PANELS,
+    MAX_PORTALS, MAX_SPHERES, SYNTH_MATERIALS, SYNTH_SURFACE_FORM_SLOTS,
+    SURFACE_APPEARANCE_SAMPLE_BEFORE_FORM, SURFACE_ATLAS_NONE, SURFACE_FACE_RADIANCE,
+    SURFACE_FACE_REFLECTANCE, SURFACE_FORM_ARCH_BASE, SURFACE_FORM_SLOTS, WITNESS_COLOR_H,
+    WITNESS_COLOR_W,
 };
 use crate::surface_query::{
     SurfaceCarrier, SURFACE_CARRIER_KIND_COUNT, SURFACE_CARRIER_ORIGIN_EVIDENCE_MAX,
@@ -348,7 +354,24 @@ pub fn renderer_constants_wgsl() -> String {
     u32_const(&mut out, "MAX_MATERIAL_INDICES", MAX_MATERIAL_INDICES);
     u32_const(&mut out, "MAX_SPHERES", MAX_SPHERES);
     u32_const(&mut out, "MAX_CAPSULES", MAX_CAPSULES);
+    u32_const(&mut out, "MAX_PANELS", MAX_PANELS);
     u32_const(&mut out, "MAX_PORTALS", MAX_PORTALS);
+
+    // Shared presentation transport (F3.3): dynamic process metadata table
+    // (binding 67), primitive kinds and composition relation codes.
+    u32_const(&mut out, "PROCESS_METADATA_SLOTS", PROCESS_METADATA_SLOTS);
+    out.push_str(&format!(
+        "const PROCESS_METADATA_NONE: u32 = 0x{PROCESS_METADATA_NONE:X}u;\n"
+    ));
+    u32_const_value(&mut out, "PROCESS_PRIMITIVE_CAPSULE", PROCESS_PRIMITIVE_CAPSULE);
+    u32_const_value(&mut out, "PROCESS_PRIMITIVE_SPHERE", PROCESS_PRIMITIVE_SPHERE);
+    u32_const_value(&mut out, "PROCESS_PRIMITIVE_PANEL", PROCESS_PRIMITIVE_PANEL);
+    u32_const_value(&mut out, "COMPOSITION_OPAQUE", COMPOSITION_OPAQUE);
+    u32_const_value(&mut out, "COMPOSITION_CUTOUT", COMPOSITION_CUTOUT);
+    u32_const_value(&mut out, "COMPOSITION_BLEND", COMPOSITION_BLEND);
+    u32_const_value(&mut out, "COMPOSITION_ADDITIVE", COMPOSITION_ADDITIVE);
+    u32_const(&mut out, "MAX_SCREEN_LAYERS", MAX_SCREEN_LAYERS);
+    u32_const(&mut out, "MAX_PRESENTED_BILLBOARDS", MAX_PRESENTED_BILLBOARDS);
     u32_const(&mut out, "MAX_PAGE_RECORDS", MAX_PAGE_RECORDS);
     u32_const(&mut out, "SYNTH_MATERIALS", SYNTH_MATERIALS);
     u32_const_value(&mut out, "WITNESS_COLOR_W", WITNESS_COLOR_W);
@@ -536,6 +559,37 @@ mod tests {
         assert!(prelude.contains(&format!(
             "const CARRIER_ORIGIN_EVIDENCE_MAX: u32 = {SURFACE_CARRIER_ORIGIN_EVIDENCE_MAX}u;"
         )));
+        assert!(prelude.contains(&format!(
+            "const PROCESS_METADATA_SLOTS: u32 = {PROCESS_METADATA_SLOTS}u;"
+        )));
+        assert!(prelude.contains("const PROCESS_METADATA_NONE: u32 = 0xFFFFFFFFu;"));
+        assert!(prelude.contains(&format!(
+            "const PROCESS_PRIMITIVE_CAPSULE: u32 = {PROCESS_PRIMITIVE_CAPSULE}u;"
+        )));
+        assert!(prelude.contains(&format!(
+            "const PROCESS_PRIMITIVE_SPHERE: u32 = {PROCESS_PRIMITIVE_SPHERE}u;"
+        )));
+        assert!(prelude.contains(&format!(
+            "const PROCESS_PRIMITIVE_PANEL: u32 = {PROCESS_PRIMITIVE_PANEL}u;"
+        )));
+        assert!(prelude.contains(&format!(
+            "const COMPOSITION_OPAQUE: u32 = {COMPOSITION_OPAQUE}u;"
+        )));
+        assert!(prelude.contains(&format!(
+            "const COMPOSITION_CUTOUT: u32 = {COMPOSITION_CUTOUT}u;"
+        )));
+        assert!(prelude.contains(&format!(
+            "const COMPOSITION_BLEND: u32 = {COMPOSITION_BLEND}u;"
+        )));
+        assert!(prelude.contains(&format!(
+            "const COMPOSITION_ADDITIVE: u32 = {COMPOSITION_ADDITIVE}u;"
+        )));
+        assert!(prelude.contains(&format!(
+            "const MAX_SCREEN_LAYERS: u32 = {MAX_SCREEN_LAYERS}u;"
+        )));
+        assert!(prelude.contains(&format!(
+            "const MAX_PRESENTED_BILLBOARDS: u32 = {MAX_PRESENTED_BILLBOARDS}u;"
+        )));
         assert!(prelude.contains("const ARCH_PROVENANCE_BASE: f32 = -4.0;"));
         assert!(prelude.contains("const GI_DISPLAY_GAIN: f32 = 0.16;"));
         assert_eq!(CAMERA_BYTES, 960);
@@ -572,6 +626,10 @@ mod tests {
             "const SURFACE_CARRIER_SLOTS:",
             "const CARRIER_KIND_OBSERVED_WITNESS_DEPTH:",
             "const CARRIER_ORIGIN_OBSERVED:",
+            "const PROCESS_METADATA_SLOTS:",
+            "const PROCESS_METADATA_NONE:",
+            "const PROCESS_PRIMITIVE_CAPSULE:",
+            "const COMPOSITION_OPAQUE:",
         ] {
             assert!(!raw.contains(token), "raw room.wgsl mirrors generated token: {token}");
         }

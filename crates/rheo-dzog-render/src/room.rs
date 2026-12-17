@@ -19,6 +19,11 @@ use crate::field_scene::{
 };
 use crate::holon_upload::HolonTable;
 use crate::pages::PageLod;
+use crate::presentation_transport::{
+    composition_index, ProcessMetadataGpuTable, ProcessPresentationRecord, ScreenLayer,
+    PresentedBillboard, MAX_PRESENTED_BILLBOARDS, MAX_SCREEN_LAYERS, PROCESS_METADATA_ROW_BYTES,
+    PROCESS_METADATA_SLOTS,
+};
 use crate::renderer_constants::{CameraField, CAMERA_BYTES};
 use crate::residency::{Residency, Resident, ResidentKind};
 use crate::surface_query::{
@@ -36,6 +41,7 @@ use rheo_dzog::volumetric::ParticipatingMedium;
 pub const ROOM_WGSL_TEMPLATE: &str = include_str!("room.wgsl");
 pub const FXAA_SHADER: &str = include_str!("fxaa.wgsl");
 pub const BILLBOARD_SHADER: &str = include_str!("billboard.wgsl");
+pub const SCREEN_SHADER: &str = include_str!("screen.wgsl");
 pub const BLOOM_SHADER: &str = include_str!("bloom.wgsl");
 pub const TAA_SHADER: &str = include_str!("taa.wgsl");
 pub const FXAA_LDR_SHADER: &str = include_str!("fxaa_ldr.wgsl");
@@ -129,6 +135,13 @@ pub fn room_shader_source() -> String {
 
 fn room_shader_text() -> std::borrow::Cow<'static, str> {
     std::borrow::Cow::Owned(room_shader_source())
+}
+
+/// Complete deterministic screen-layer shader source (generated prelude +
+/// raw `screen.wgsl`, or an external `RHEO_SHADER_DIR` override).
+pub fn screen_shader_source() -> String {
+    let raw = shader_text("screen.wgsl", SCREEN_SHADER);
+    crate::renderer_constants::expand_room_shader(raw.as_ref())
 }
 
 // One active-set light pool. Scenes may declare more; the frame selects the
@@ -3774,7 +3787,7 @@ fn prepare_surface_form_carriers(
             .map_err(|error| format!("surface carrier {index}: {error}"))?;
         let mut gpu = compiled[carrier.form_row as usize];
         let writes_evidence = joined.origin.writes_evidence();
-        if let Some(tile) = carrier.field_tile {
+        let record = if let Some(tile) = carrier.field_tile {
             if tile as usize >= FIELD_ATLAS_SLOTS {
                 return Err(format!(
                     "surface carrier {index}: field atlas tile {tile} out of bounds"
@@ -3786,11 +3799,17 @@ fn prepare_surface_form_carriers(
                 ));
             }
             gpu.appearance[1] = tile;
-        } else if !writes_evidence {
-            // Inferred carriers own no observed radiance face or page.
-            gpu.appearance[0] = SURFACE_FACE_REFLECTANCE;
-            gpu.appearance[1] = SURFACE_ATLAS_NONE;
-        }
+            record
+                .with_field_tile(tile)
+                .map_err(|error| format!("surface carrier {index}: {error}"))?
+        } else {
+            if !writes_evidence {
+                // Inferred carriers own no observed radiance face or page.
+                gpu.appearance[0] = SURFACE_FACE_REFLECTANCE;
+                gpu.appearance[1] = SURFACE_ATLAS_NONE;
+            }
+            record
+        };
         gpu.validate()
             .map_err(|error| format!("surface carrier {index}: {error}"))?;
         if !unique.iter().any(|existing| *existing == gpu) {
@@ -3935,6 +3954,24 @@ impl RoomSurfaceDispatch {
         records: &[SurfaceCarrierRecord],
     ) -> Result<(), String> {
         self.register_atomic(records)
+    }
+
+    /// Replace the complete renderer carrier set atomically. Used when play
+    /// uploads a fresh scene: every record is validated before the previous
+    /// carrier set is swapped out.
+    pub fn replace_atomic(&mut self, records: &[SurfaceCarrierRecord]) -> Result<(), String> {
+        self.registry.replace(records)
+    }
+
+    pub fn replace_renderer_carriers(
+        &mut self,
+        records: &[SurfaceCarrierRecord],
+    ) -> Result<(), String> {
+        self.replace_atomic(records)
+    }
+
+    pub fn clear(&mut self) {
+        self.registry.clear();
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -4193,6 +4230,31 @@ fn carrier_row_from_records(
     row.identity[1] = u32::from(enabled);
     row.validate()?;
     Ok(Some(row))
+}
+
+/// Validate and upload a complete carrier registry table into the renderer's
+/// GPU table buffer (binding 66). The payload is padded to the fixed table
+/// byte size; an invalid table is refused before any write.
+pub fn upload_surface_carrier_table(
+    queue: &wgpu::Queue,
+    buffer: &wgpu::Buffer,
+    table: &SurfaceCarrierGpuTable,
+) -> Result<(), String> {
+    let bytes = table.upload_bytes()?;
+    queue.write_buffer(buffer, 0, &bytes);
+    Ok(())
+}
+
+/// Validate and upload a complete dynamic process metadata table into its GPU
+/// buffer (binding 67). An invalid table is refused before any write.
+pub fn upload_process_metadata_table(
+    queue: &wgpu::Queue,
+    buffer: &wgpu::Buffer,
+    table: &ProcessMetadataGpuTable,
+) -> Result<(), String> {
+    let bytes = table.upload_bytes()?;
+    queue.write_buffer(buffer, 0, &bytes);
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -6826,6 +6888,11 @@ pub struct RoomRenderer {
     surface_carriers: wgpu::Buffer,
     surface_carrier_table: SurfaceCarrierGpuTable,
     surface_carrier_hash: u64,
+    /// Bounded dynamic process metadata table (binding 67) for capsules,
+    /// spheres and panels; absent rows leave the legacy path untouched.
+    process_metadata: wgpu::Buffer,
+    process_metadata_table: ProcessMetadataGpuTable,
+    process_metadata_hash: u64,
     observed_texture_hash: u64,
     observed_texture_count: usize,
     /// Material -> texture index from the observed scene (rebuilt on change).
@@ -6988,14 +7055,24 @@ pub struct RoomRenderer {
     /// Hash of the chart-index relation.
     field_index_hash: u64,
     format: wgpu::TextureFormat,
-    billboards: Vec<BillboardSprite>,
-    billboard_pipeline: Option<wgpu::RenderPipeline>,
+    billboards: Vec<PresentedBillboard>,
+    billboard_pipelines: [Option<wgpu::RenderPipeline>; 4],
     billboard_layout: Option<wgpu::BindGroupLayout>,
     billboard_bind: Option<wgpu::BindGroup>,
     billboard_uniform: Option<wgpu::Buffer>,
     billboard_vertices: Option<wgpu::Buffer>,
     billboard_vertex_count: u32,
     billboard_atlas: (u32, u32),
+    /// Observer/UI screen layers composited after the scene (shared transport,
+    /// isolated from world radiance/GI/depth). Four blend-state pipelines key
+    /// by `composition_index`.
+    screen_layers: Vec<ScreenLayer>,
+    screen_pipelines: [Option<wgpu::RenderPipeline>; 4],
+    screen_layout: Option<wgpu::BindGroupLayout>,
+    screen_bind: Option<wgpu::BindGroup>,
+    screen_vertices: Option<wgpu::Buffer>,
+    screen_vertex_count: u32,
+    screen_atlas: (u32, u32),
 }
 
 /// Still-frame 2x lattice: the four subpixel positions of a 2x supersample.
@@ -7150,6 +7227,109 @@ fn field_atlas_mip_chain(rgba: &[u8], width: u32, height: u32) -> Vec<(u32, u32,
         level_h = nh;
     }
     levels
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+struct ScreenVertex {
+    position: [f32; 2],
+    uv: [f32; 2],
+    alpha: f32,
+    mode: u32,
+}
+
+/// Pack RGBA8 presentation textures into one atlas texture rows in input
+/// order. Shared by world billboards and observer/UI screen layers.
+fn create_presentation_atlas(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    items: &[(u32, u32, &[u8])],
+) -> Result<(wgpu::TextureView, u32, u32, Vec<usize>), String> {
+    if items.is_empty() {
+        return Err("presentation atlas needs at least one texture".into());
+    }
+    let max_dim = device.limits().max_texture_dimension_2d;
+    let max_width = items.iter().map(|(width, _, _)| *width).max().unwrap_or(1);
+    if max_width == 0 {
+        return Err("presentation atlas width must be non-zero".into());
+    }
+    let aw = max_width.div_ceil(64) * 64;
+    let mut offsets = Vec::with_capacity(items.len());
+    let mut total = 0u32;
+    for (_, height, _) in items {
+        if *height == 0 {
+            return Err("presentation atlas height must be non-zero".into());
+        }
+        offsets.push(total as usize);
+        total = total
+            .checked_add(*height)
+            .ok_or_else(|| "presentation atlas height overflow".to_string())?;
+    }
+    if aw > max_dim || total > max_dim {
+        return Err(format!(
+            "presentation atlas {aw}x{total} exceeds device limit {max_dim}"
+        ));
+    }
+    let ah = total.max(1);
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width: aw,
+            height: ah,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    for ((width, height, rgba), offset) in items.iter().zip(offsets.iter()) {
+        let expected = (*width as usize)
+            .checked_mul(*height as usize)
+            .and_then(|pixels| pixels.checked_mul(4))
+            .ok_or_else(|| "presentation texture dimensions overflow".to_string())?;
+        if rgba.len() != expected {
+            return Err(format!(
+                "presentation texture has {} rgba bytes, expected {expected}",
+                rgba.len()
+            ));
+        }
+        let mut data = vec![0u8; aw as usize * *height as usize * 4];
+        for row in 0..*height as usize {
+            let src = row * *width as usize * 4;
+            let dst = row * aw as usize * 4;
+            let len = *width as usize * 4;
+            data[dst..dst + len].copy_from_slice(&rgba[src..src + len]);
+        }
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: 0,
+                    y: *offset as u32,
+                    z: 0,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            &data,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(aw * 4),
+                rows_per_image: Some(*height),
+            },
+            wgpu::Extent3d {
+                width: *width,
+                height: *height,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+    Ok((view, aw, ah, offsets))
 }
 
 impl RoomRenderer {
@@ -7775,6 +7955,9 @@ impl RoomRenderer {
                 // Bounded GPU carrier registry (one validated row per carrier
                 // kind, indexed by SurfaceCarrier::rank).
                 entry(66, storage(true)),
+                // Dynamic process metadata channel (capsules/spheres/panels)
+                // with provenance, composition and process id.
+                entry(67, storage(true)),
             ],
         });
         let extra_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -9728,6 +9911,12 @@ impl RoomRenderer {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let process_metadata = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room process metadata"),
+            size: (PROCESS_METADATA_SLOTS * PROCESS_METADATA_ROW_BYTES) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let observed_page_roots = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dzog room observed page roots"),
             size: 528,
@@ -10461,6 +10650,10 @@ impl RoomRenderer {
                 wgpu::BindGroupEntry {
                     binding: 66,
                     resource: surface_carriers.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 67,
+                    resource: process_metadata.as_entire_binding(),
                 },
             ],
         });
@@ -11316,15 +11509,25 @@ impl RoomRenderer {
             surface_carriers,
             surface_carrier_table: default_renderer_carrier_table(),
             surface_carrier_hash: 0,
+            process_metadata,
+            process_metadata_table: ProcessMetadataGpuTable::new(),
+            process_metadata_hash: 0,
             observed_texture_hash: 0,
             billboards: Vec::new(),
-            billboard_pipeline: None,
+            billboard_pipelines: [None, None, None, None],
             billboard_layout: None,
             billboard_bind: None,
             billboard_uniform: None,
             billboard_vertices: None,
             billboard_vertex_count: 0,
             billboard_atlas: (1, 1),
+            screen_layers: Vec::new(),
+            screen_pipelines: [None, None, None, None],
+            screen_layout: None,
+            screen_bind: None,
+            screen_vertices: None,
+            screen_vertex_count: 0,
+            screen_atlas: (1, 1),
             observed_lightmap_hash: 0,
             gi_albedo_hash: 0,
             gi_albedo_cache: Vec::new(),
@@ -12248,17 +12451,34 @@ impl RoomRenderer {
             hash = hash.wrapping_mul(1099511628211);
         }
         if hash != self.surface_carrier_hash {
-            let mut padded = vec![0u8; SURFACE_CARRIER_KIND_COUNT * SURFACE_CARRIER_GPU_ROW_BYTES];
-            let len = bytes.len().min(padded.len());
-            padded[..len].copy_from_slice(&bytes[..len]);
-            queue.write_buffer(&self.surface_carriers, 0, &padded);
+            upload_surface_carrier_table(queue, &self.surface_carriers, &self.surface_carrier_table)
+                .expect("validated carrier table upload");
             self.surface_carrier_hash = hash;
+        }
+    }
+
+    fn upload_process_metadata(&mut self, queue: &wgpu::Queue) {
+        let bytes = self.process_metadata_table.bytes();
+        let mut hash = 1469598103934665603u64;
+        for &byte in bytes {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(1099511628211);
+        }
+        if hash != self.process_metadata_hash {
+            upload_process_metadata_table(queue, &self.process_metadata, &self.process_metadata_table)
+                .expect("validated process metadata upload");
+            self.process_metadata_hash = hash;
         }
     }
 
     /// The bounded GPU carrier registry currently uploaded by this renderer.
     pub fn surface_carrier_table(&self) -> &SurfaceCarrierGpuTable {
         &self.surface_carrier_table
+    }
+
+    /// The bounded process metadata table currently uploaded by this renderer.
+    pub fn process_metadata_table(&self) -> &ProcessMetadataGpuTable {
+        &self.process_metadata_table
     }
 
     /// Replace the GPU carrier registry atomically and upload it.
@@ -12303,6 +12523,68 @@ impl RoomRenderer {
         self.surface_carrier_table = table;
         self.upload_surface_carriers(queue);
         Ok(())
+    }
+
+    /// Update any subset of carrier kinds from validated records atomically,
+    /// preserving existing enabled flags and unmentioned kinds, then upload.
+    /// Rejected batches leave the previous GPU table intact.
+    pub fn update_surface_carriers_atomic(
+        &mut self,
+        queue: &wgpu::Queue,
+        records: &[SurfaceCarrierRecord],
+    ) -> Result<(), String> {
+        let mut table = self.surface_carrier_table.clone();
+        table.update_records_atomic(records)?;
+        table.validate()?;
+        self.surface_carrier_table = table;
+        self.upload_surface_carriers(queue);
+        Ok(())
+    }
+
+    /// Update prebuilt GPU carrier rows atomically (full digest/parity/
+    /// confidence/material/form/provenance/tile control), then upload.
+    pub fn update_surface_carrier_rows_atomic(
+        &mut self,
+        queue: &wgpu::Queue,
+        rows: &[SurfaceCarrierGpu],
+    ) -> Result<(), String> {
+        let mut table = self.surface_carrier_table.clone();
+        table.update_rows_atomic(rows)?;
+        table.validate()?;
+        self.surface_carrier_table = table;
+        self.upload_surface_carriers(queue);
+        Ok(())
+    }
+
+    /// Upload every carrier record held by a `RoomSurfaceDispatch` into the
+    /// GPU table atomically (unmentioned kinds and enabled flags preserved).
+    pub fn upload_surface_carrier_dispatch(
+        &mut self,
+        queue: &wgpu::Queue,
+        dispatch: &RoomSurfaceDispatch,
+    ) -> Result<(), String> {
+        self.update_surface_carriers_atomic(queue, dispatch.entries())
+    }
+
+    /// Upload a complete dynamic process metadata table (capsules, spheres,
+    /// panels). Validation and slot uniqueness are atomic; an invalid batch
+    /// leaves the previous table untouched.
+    pub fn set_process_metadata(
+        &mut self,
+        queue: &wgpu::Queue,
+        records: &[ProcessPresentationRecord],
+    ) -> Result<(), String> {
+        let table = ProcessMetadataGpuTable::from_records(records)?;
+        table.validate()?;
+        self.process_metadata_table = table;
+        self.upload_process_metadata(queue);
+        Ok(())
+    }
+
+    /// Clear the process metadata table (legacy capsule/sphere/panel path).
+    pub fn clear_process_metadata(&mut self, queue: &wgpu::Queue) {
+        self.process_metadata_table = ProcessMetadataGpuTable::new();
+        self.upload_process_metadata(queue);
     }
 
     /// Upload the de-lit field atlas into its own texture and mip chain.
@@ -16491,88 +16773,95 @@ fn build_architecture_bvh(
         Ok(samples[((samples.len() - 1) as f64 * 0.95).round() as usize])
     }
 
-    /// Place the observed crops at their supports. The atlas, pipeline and
-    /// vertex buffer are built once; the quads are oriented per observer in
-    /// `render`. Appearance is observed; the support stays labelled inference.
+    /// Compatibility wrapper for callers supplying only `BillboardSprite`s.
+    /// Each sprite enters the shared presented-billboard transport as an
+    /// inferred world record with an isolated reflectance form (no observed
+    /// page); callers with provenance should use [`Self::set_billboards_presented`].
     pub fn set_billboards(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         sprites: &[BillboardSprite],
     ) {
-        self.billboards = sprites.to_vec();
-        self.billboard_bind = None;
-        self.billboard_vertex_count = 0;
+        let mut presented = Vec::with_capacity(sprites.len());
+        for (index, sprite) in sprites.iter().enumerate() {
+            match PresentedBillboard::legacy(sprite.clone()) {
+                Ok(billboard) => presented.push(billboard),
+                Err(error) => {
+                    eprintln!("billboards: sprite {index} refused: {error}");
+                    self.billboards.clear();
+                    self.billboard_bind = None;
+                    self.billboard_vertex_count = 0;
+                    return;
+                }
+            }
+        }
+        if let Err(error) = self.set_billboards_presented(device, queue, &presented) {
+            eprintln!("billboards refused: {error}");
+            self.billboards.clear();
+            self.billboard_bind = None;
+            self.billboard_vertex_count = 0;
+        }
+    }
+
+    /// Place world presented billboards at their supports through the shared
+    /// presentation transport. Every billboard carries alpha, composition,
+    /// provenance and a `SurfaceForm`; validation and atlas upload are atomic,
+    /// so a rejected batch leaves the previous billboards intact.
+    pub fn set_billboards_presented(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        billboards: &[PresentedBillboard],
+    ) -> Result<(), String> {
+        if billboards.len() > MAX_PRESENTED_BILLBOARDS {
+            return Err(format!(
+                "presented billboard count {} exceeds {MAX_PRESENTED_BILLBOARDS}",
+                billboards.len()
+            ));
+        }
+        for (index, billboard) in billboards.iter().enumerate() {
+            billboard
+                .validate()
+                .map_err(|error| format!("presented billboard {index}: {error}"))?;
+        }
         if std::env::var("DZOG_BILLBOARD_DEBUG").is_ok() {
-            eprintln!("billboards: {} sprites", sprites.len());
-            for sprite in sprites {
+            eprintln!("billboards: {} sprites", billboards.len());
+            for billboard in billboards {
+                let sprite = &billboard.sprite;
                 eprintln!(
-                    "  at {:?} w {:.3} h {:.3} px {}x{} rgba {}",
-                    sprite.position, sprite.width, sprite.height,
-                    sprite.width_px, sprite.height_px, sprite.rgba.len()
+                    "  at {:?} w {:.3} h {:.3} px {}x{} rgba {} alpha {:.3}",
+                    sprite.position,
+                    sprite.width,
+                    sprite.height,
+                    sprite.width_px,
+                    sprite.height_px,
+                    sprite.rgba.len(),
+                    billboard.alpha
                 );
             }
         }
-        if sprites.is_empty() {
-            return;
+        if billboards.is_empty() {
+            self.billboards.clear();
+            self.billboard_bind = None;
+            self.billboard_vertex_count = 0;
+            return Ok(());
         }
-        let aw = ((sprites.iter().map(|s| s.width_px).max().unwrap_or(1) + 63) / 64) * 64;
-        let mut offsets = Vec::with_capacity(sprites.len());
-        let mut total = 0usize;
-        for sprite in sprites {
-            offsets.push(total);
-            total += sprite.height_px.max(1);
-        }
-        let ah = total.max(1);
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("dzog billboard crops"),
-            size: wgpu::Extent3d {
-                width: aw as u32,
-                height: ah as u32,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        for (sprite, offset) in sprites.iter().zip(offsets.iter()) {
-            let mut data = vec![0u8; aw * sprite.height_px.max(1) * 4];
-            for row in 0..sprite.height_px {
-                let src = row * sprite.width_px * 4;
-                let dst = row * aw * 4;
-                let len = sprite.width_px * 4;
-                if src + len <= sprite.rgba.len() {
-                    data[dst..dst + len].copy_from_slice(&sprite.rgba[src..src + len]);
-                }
-            }
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &texture,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d {
-                        x: 0,
-                        y: *offset as u32,
-                        z: 0,
-                    },
-                    aspect: wgpu::TextureAspect::All,
-                },
-                &data,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some((aw * 4) as u32),
-                    rows_per_image: Some(sprite.height_px.max(1) as u32),
-                },
-                wgpu::Extent3d {
-                    width: sprite.width_px as u32,
-                    height: sprite.height_px.max(1) as u32,
-                    depth_or_array_layers: 1,
-                },
-            );
-        }
+        let items: Vec<(u32, u32, &[u8])> = billboards
+            .iter()
+            .map(|billboard| {
+                (
+                    billboard.sprite.width_px as u32,
+                    billboard.sprite.height_px as u32,
+                    billboard.sprite.rgba.as_slice(),
+                )
+            })
+            .collect();
+        let (view, aw, ah, offsets) =
+            create_presentation_atlas(device, queue, "dzog billboard crops", &items)?;
+        self.billboards = billboards.to_vec();
+        self.billboard_bind = None;
+        self.billboard_vertex_count = 0;
         let uniform = self.billboard_uniform.get_or_insert_with(|| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("dzog billboard camera"),
@@ -16582,15 +16871,12 @@ fn build_architecture_bvh(
             })
         });
         let _ = uniform;
-        let vertices = self.billboard_vertices.get_or_insert_with(|| {
-            device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("dzog billboard vertices"),
-                size: (sprites.len() * 120).max(120) as u64,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })
+        let billboard_vertices = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog billboard vertices"),
+            size: (billboards.len() * 6 * 24).max(24) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
         });
-        let _ = vertices;
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("dzog billboard sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -16643,56 +16929,84 @@ fn build_architecture_bvh(
                     bind_group_layouts: &[Some(&layout)],
                     immediate_size: 0,
                 });
-            let pipeline = timed_render(
-                device,
-                &wgpu::RenderPipelineDescriptor {
-                    label: Some("dzog billboard pipeline"),
-                    layout: Some(&pipeline_layout),
-                    vertex: wgpu::VertexState {
-                        module: &module,
-                        entry_point: Some("vs_billboard"),
-                        compilation_options: Default::default(),
-                        buffers: &[Some(wgpu::VertexBufferLayout {
-                            array_stride: 20,
-                            step_mode: wgpu::VertexStepMode::Vertex,
-                            attributes: &[
-                                wgpu::VertexAttribute {
-                                    format: wgpu::VertexFormat::Float32x3,
-                                    offset: 0,
-                                    shader_location: 0,
-                                },
-                                wgpu::VertexAttribute {
-                                    format: wgpu::VertexFormat::Float32x2,
-                                    offset: 12,
-                                    shader_location: 1,
-                                },
-                            ],
-                        })],
+            let make_pipeline = |label: &'static str, entry: &'static str, blend: wgpu::BlendState| {
+                timed_render(
+                    device,
+                    &wgpu::RenderPipelineDescriptor {
+                        label: Some(label),
+                        layout: Some(&pipeline_layout),
+                        vertex: wgpu::VertexState {
+                            module: &module,
+                            entry_point: Some("vs_billboard"),
+                            compilation_options: Default::default(),
+                            buffers: &[Some(wgpu::VertexBufferLayout {
+                                array_stride: 24,
+                                step_mode: wgpu::VertexStepMode::Vertex,
+                                attributes: &[
+                                    wgpu::VertexAttribute {
+                                        format: wgpu::VertexFormat::Float32x3,
+                                        offset: 0,
+                                        shader_location: 0,
+                                    },
+                                    wgpu::VertexAttribute {
+                                        format: wgpu::VertexFormat::Float32x2,
+                                        offset: 12,
+                                        shader_location: 1,
+                                    },
+                                    wgpu::VertexAttribute {
+                                        format: wgpu::VertexFormat::Float32,
+                                        offset: 20,
+                                        shader_location: 2,
+                                    },
+                                ],
+                            })],
+                        },
+                        primitive: wgpu::PrimitiveState::default(),
+                        depth_stencil: Some(wgpu::DepthStencilState {
+                            format: wgpu::TextureFormat::Depth32Float,
+                            depth_write_enabled: Some(false),
+                            depth_compare: Some(wgpu::CompareFunction::Less),
+                            stencil: wgpu::StencilState::default(),
+                            bias: wgpu::DepthBiasState::default(),
+                        }),
+                        multisample: wgpu::MultisampleState::default(),
+                        fragment: Some(wgpu::FragmentState {
+                            module: &module,
+                            entry_point: Some(entry),
+                            compilation_options: Default::default(),
+                            targets: &[Some(wgpu::ColorTargetState {
+                                format: self.format,
+                                blend: Some(blend),
+                                write_mask: wgpu::ColorWrites::ALL,
+                            })],
+                        }),
+                        multiview_mask: None,
+                        cache: Some(&self.pipeline_cache),
                     },
-                    primitive: wgpu::PrimitiveState::default(),
-                    depth_stencil: Some(wgpu::DepthStencilState {
-                        format: wgpu::TextureFormat::Depth32Float,
-                        depth_write_enabled: Some(false),
-                        depth_compare: Some(wgpu::CompareFunction::Less),
-                        stencil: wgpu::StencilState::default(),
-                        bias: wgpu::DepthBiasState::default(),
-                    }),
-                    multisample: wgpu::MultisampleState::default(),
-                    fragment: Some(wgpu::FragmentState {
-                        module: &module,
-                        entry_point: Some("fs_billboard"),
-                        compilation_options: Default::default(),
-                        targets: &[Some(wgpu::ColorTargetState {
-                            format: self.format,
-                            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                            write_mask: wgpu::ColorWrites::ALL,
-                        })],
-                    }),
-                    multiview_mask: None,
-                    cache: Some(&self.pipeline_cache),
-                },
-            );
-            self.billboard_pipeline = Some(pipeline);
+                )
+            };
+            self.billboard_pipelines = [
+                Some(make_pipeline(
+                    "dzog billboard opaque",
+                    "fs_billboard",
+                    wgpu::BlendState::REPLACE,
+                )),
+                Some(make_pipeline(
+                    "dzog billboard cutout",
+                    "fs_billboard_cutout",
+                    wgpu::BlendState::ALPHA_BLENDING,
+                )),
+                Some(make_pipeline(
+                    "dzog billboard blend",
+                    "fs_billboard",
+                    wgpu::BlendState::ALPHA_BLENDING,
+                )),
+                Some(make_pipeline(
+                    "dzog billboard additive",
+                    "fs_billboard_additive",
+                    wgpu::BlendState::ADDITIVE,
+                )),
+            ];
             self.billboard_layout = Some(layout);
         }
         let layout = self.billboard_layout.as_ref().expect("billboard layout");
@@ -16718,9 +17032,209 @@ fn build_architecture_bvh(
                 },
             ],
         });
+        let _ = offsets;
         self.billboard_bind = Some(bind);
-        self.billboard_vertex_count = (sprites.len() * 6) as u32;
-        self.billboard_atlas = (aw as u32, ah as u32);
+        self.billboard_vertices = Some(billboard_vertices);
+        self.billboard_vertex_count = (billboards.len() * 6) as u32;
+        self.billboard_atlas = (aw, ah);
+        Ok(())
+    }
+
+    /// Replace observer/UI screen layers through the shared presentation
+    /// transport. Layers carry normalized rect, RGBA texture, alpha,
+    /// composition, provenance and `SurfaceForm`; validation/upload are atomic.
+    pub fn set_screen_layers(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        layers: &[ScreenLayer],
+    ) -> Result<(), String> {
+        if layers.len() > MAX_SCREEN_LAYERS {
+            return Err(format!(
+                "screen layer count {} exceeds {MAX_SCREEN_LAYERS}",
+                layers.len()
+            ));
+        }
+        for (index, layer) in layers.iter().enumerate() {
+            layer
+                .validate()
+                .map_err(|error| format!("screen layer {index}: {error}"))?;
+        }
+        if layers.is_empty() {
+            self.screen_layers.clear();
+            self.screen_bind = None;
+            self.screen_vertex_count = 0;
+            return Ok(());
+        }
+        let items: Vec<(u32, u32, &[u8])> = layers
+            .iter()
+            .map(|layer| (layer.width, layer.height, layer.rgba.as_slice()))
+            .collect();
+        let (view, aw, ah, offsets) =
+            create_presentation_atlas(device, queue, "dzog screen layers", &items)?;
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("dzog screen sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+        if self.screen_layout.is_none() {
+            let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("dzog screen layout"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                ],
+            });
+            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("dzog screen shader"),
+                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(screen_shader_source())),
+            });
+            let pipeline_layout =
+                device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("dzog screen pipeline layout"),
+                    bind_group_layouts: &[Some(&layout)],
+                    immediate_size: 0,
+                });
+            let mut pipelines: [Option<wgpu::RenderPipeline>; 4] = [None, None, None, None];
+            let blends = [
+                ("dzog screen opaque", wgpu::BlendState::REPLACE),
+                ("dzog screen cutout", wgpu::BlendState::ALPHA_BLENDING),
+                ("dzog screen blend", wgpu::BlendState::ALPHA_BLENDING),
+                ("dzog screen additive", wgpu::BlendState::ADDITIVE),
+            ];
+            for (index, (label, blend)) in blends.into_iter().enumerate() {
+                pipelines[index] = Some(timed_render(
+                    device,
+                    &wgpu::RenderPipelineDescriptor {
+                        label: Some(label),
+                        layout: Some(&pipeline_layout),
+                        vertex: wgpu::VertexState {
+                            module: &module,
+                            entry_point: Some("vs_screen"),
+                            compilation_options: Default::default(),
+                            buffers: &[Some(wgpu::VertexBufferLayout {
+                                array_stride: std::mem::size_of::<ScreenVertex>() as u64,
+                                step_mode: wgpu::VertexStepMode::Vertex,
+                                attributes: &[
+                                    wgpu::VertexAttribute {
+                                        format: wgpu::VertexFormat::Float32x2,
+                                        offset: 0,
+                                        shader_location: 0,
+                                    },
+                                    wgpu::VertexAttribute {
+                                        format: wgpu::VertexFormat::Float32x2,
+                                        offset: 8,
+                                        shader_location: 1,
+                                    },
+                                    wgpu::VertexAttribute {
+                                        format: wgpu::VertexFormat::Float32,
+                                        offset: 16,
+                                        shader_location: 2,
+                                    },
+                                    wgpu::VertexAttribute {
+                                        format: wgpu::VertexFormat::Uint32,
+                                        offset: 20,
+                                        shader_location: 3,
+                                    },
+                                ],
+                            })],
+                        },
+                        primitive: wgpu::PrimitiveState::default(),
+                        depth_stencil: None,
+                        multisample: wgpu::MultisampleState::default(),
+                        fragment: Some(wgpu::FragmentState {
+                            module: &module,
+                            entry_point: Some("fs_screen"),
+                            compilation_options: Default::default(),
+                            targets: &[Some(wgpu::ColorTargetState {
+                                format: self.format,
+                                blend: Some(blend),
+                                write_mask: wgpu::ColorWrites::ALL,
+                            })],
+                        }),
+                        multiview_mask: None,
+                        cache: Some(&self.pipeline_cache),
+                    },
+                ));
+            }
+            self.screen_pipelines = pipelines;
+            self.screen_layout = Some(layout);
+        }
+        let mut vertices: Vec<ScreenVertex> = Vec::with_capacity(layers.len() * 6);
+        for (layer, offset) in layers.iter().zip(offsets.iter()) {
+            let x0 = layer.rect[0] * 2.0 - 1.0;
+            let x1 = layer.rect[2] * 2.0 - 1.0;
+            let y_top = 1.0 - layer.rect[1] * 2.0;
+            let y_bottom = 1.0 - layer.rect[3] * 2.0;
+            let u0 = 0.0f32;
+            let u1 = layer.width as f32 / aw as f32;
+            let v0 = *offset as f32 / ah as f32;
+            let v1 = (*offset + layer.height as usize) as f32 / ah as f32;
+            let alpha = layer.alpha;
+            let mode = crate::presentation_transport::composition_code(layer.composition);
+            for (x, y, u, v) in [
+                (x0, y_top, u0, v0),
+                (x1, y_top, u1, v0),
+                (x1, y_bottom, u1, v1),
+                (x0, y_top, u0, v0),
+                (x1, y_bottom, u1, v1),
+                (x0, y_bottom, u0, v1),
+            ] {
+                vertices.push(ScreenVertex {
+                    position: [x, y],
+                    uv: [u, v],
+                    alpha,
+                    mode,
+                });
+            }
+        }
+        let vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog screen vertices"),
+            size: (vertices.len() * std::mem::size_of::<ScreenVertex>()).max(24) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&vertex_buffer, 0, bytemuck::cast_slice(&vertices));
+        let layout = self.screen_layout.as_ref().expect("screen layout");
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("dzog screen bind"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+            ],
+        });
+        self.screen_layers = layers.to_vec();
+        self.screen_bind = Some(bind);
+        self.screen_vertices = Some(vertex_buffer);
+        self.screen_vertex_count = (layers.len() * 6) as u32;
+        self.screen_atlas = (aw, ah);
+        Ok(())
     }
 
     pub fn render(
@@ -17321,6 +17835,7 @@ fn build_architecture_bvh(
         );
         queue.write_buffer(&self.camera, 0, &bytes);
         self.upload_surface_carriers(queue);
+        self.upload_process_metadata(queue);
         let mut portal_bytes = [0u8; MAX_PORTALS * 32];
         for (index, portal) in portals.iter().take(MAX_PORTALS).enumerate() {
             let offset = index * 32;
@@ -19030,14 +19545,7 @@ fn build_architecture_bvh(
             }
         }
         if !self.billboards.is_empty() {
-            if let (
-                Some(pipeline),
-                Some(bind),
-                Some(depth),
-                Some(uniform),
-                Some(vertices),
-            ) = (
-                self.billboard_pipeline.as_ref(),
+            if let (Some(bind), Some(depth), Some(uniform), Some(vertices)) = (
                 self.billboard_bind.as_ref(),
                 self.gbuffer_depth_view.as_ref(),
                 self.billboard_uniform.as_ref(),
@@ -19095,9 +19603,10 @@ fn build_architecture_bvh(
                         u[0] * v[1] - u[1] * v[0],
                     ]
                 };
-                let mut data: Vec<f32> = Vec::with_capacity(self.billboards.len() * 30);
+                let mut data: Vec<f32> = Vec::with_capacity(self.billboards.len() * 36);
                 let mut v_offset = 0usize;
-                for sprite in &self.billboards {
+                for billboard in &self.billboards {
+                    let sprite = &billboard.sprite;
                     let up_b = normalize(sprite.up);
                     let mut right_b = cross(up_b, forward);
                     if dot3(right_b, right_b) < 1.0e-8 {
@@ -19136,6 +19645,7 @@ fn build_architecture_bvh(
                     let v0 = v_offset as f32 / ah;
                     let v1 = (v_offset + sprite.height_px.max(1)) as f32 / ah;
                     v_offset += sprite.height_px.max(1);
+                    let alpha = billboard.alpha;
                     for (p, u, v) in [
                         (tl, u0, v0),
                         (bl, u0, v1),
@@ -19144,7 +19654,7 @@ fn build_architecture_bvh(
                         (br, u1, v1),
                         (tr, u1, v0),
                     ] {
-                        data.extend_from_slice(&[p[0], p[1], p[2], u, v]);
+                        data.extend_from_slice(&[p[0], p[1], p[2], u, v, alpha]);
                     }
                 }
                 queue.write_buffer(vertices, 0, bytemuck::cast_slice(&data));
@@ -19171,13 +19681,22 @@ fn build_architecture_bvh(
                     timestamp_writes: None,
                     occlusion_query_set: None,
                 });
-                pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, bind, &[]);
                 pass.set_vertex_buffer(0, vertices.slice(..));
                 if std::env::var("DZOG_BILLBOARD_DEBUG").is_ok() {
                     eprintln!("billboard pass: draw {} vertices", self.billboard_vertex_count);
                 }
-                pass.draw(0..self.billboard_vertex_count, 0..1);
+                for (index, billboard) in self.billboards.iter().enumerate() {
+                    let Some(pipeline) = self.billboard_pipelines
+                        [composition_index(billboard.composition)]
+                    .as_ref()
+                    else {
+                        continue;
+                    };
+                    pass.set_pipeline(pipeline);
+                    let start = (index * 6) as u32;
+                    pass.draw(start..start + 6, 0..1);
+                }
             }
         }
         // Density composite: blend the march texture over the finished
@@ -19205,6 +19724,43 @@ fn build_architecture_bvh(
             pass.set_pipeline(&self.density_comp_pipeline);
             pass.set_bind_group(0, &self.density_bind, &[]);
             pass.draw(0..3, 0..1);
+        }
+        // Observer/UI screen layers: shared presentation transport, last in
+        // the frame, no depth/GI/observed-page bindings. Observer radiance
+        // never enters the world paths.
+        if !self.screen_layers.is_empty() {
+            if let (Some(bind), Some(vertices)) =
+                (self.screen_bind.as_ref(), self.screen_vertices.as_ref())
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("dzog screen layer pass"),
+                    multiview_mask: None,
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                pass.set_bind_group(0, bind, &[]);
+                pass.set_vertex_buffer(0, vertices.slice(..));
+                for (index, layer) in self.screen_layers.iter().enumerate() {
+                    let Some(pipeline) = self.screen_pipelines[composition_index(layer.composition)]
+                        .as_ref()
+                    else {
+                        continue;
+                    };
+                    pass.set_pipeline(pipeline);
+                    let start = (index * 6) as u32;
+                    pass.draw(start..start + 6, 0..1);
+                }
+            }
         }
         queue.submit(Some(encoder.finish()));
         report.gi_updates = self.gi_updates;
@@ -23231,6 +23787,7 @@ mod surface_form_tests {
                 point: [0.0, 0.0, 1.0],
                 normal: [0.0, 0.0, -1.0],
                 t: 1.0,
+                field_tile: None,
             })
             .unwrap_err();
         assert!(error.contains("inferred-on-observed"), "{error}");
@@ -23245,6 +23802,7 @@ mod surface_form_tests {
                 point: [0.0, 0.0, 1.0],
                 normal: [0.0, 0.0, -1.0],
                 t: 1.0,
+                field_tile: None,
             })
             .unwrap_err();
         assert!(error.contains("observed carrier"), "{error}");
@@ -23536,6 +24094,7 @@ mod carrier_registry_tests {
             point: [0.0, 0.0, 1.0],
             normal: [0.0, 0.0, -1.0],
             t: 1.0,
+            field_tile: None,
         };
         let good_shell = SurfaceCarrierRecord::new(
             SurfaceCarrier::ImplicitShell,
@@ -23685,5 +24244,388 @@ mod carrier_registry_tests {
             SURFACE_CARRIER_ORIGIN_INFERRED);
         assert_eq!(bootstrap.row(SurfaceCarrier::ObservedMeshLeaf).provenance[0],
             SURFACE_CARRIER_ORIGIN_OBSERVED);
+    }
+}
+
+#[cfg(test)]
+mod presentation_transport_tests {
+    use super::*;
+    use crate::presentation_transport::{
+        composition_code, ProcessMetadataGpu, ProcessPresentationRecord,
+        ProcessPrimitiveKind, ProcessMetadataGpuTable as ProcessTable, PROCESS_METADATA_ROW_BYTES,
+        PROCESS_METADATA_SLOTS,
+    };
+    use crate::surface_query::{
+        carrier_form_placeholder, SurfaceCarrier, SurfaceCarrierGpu, SurfaceCarrierGpuTable,
+        SurfaceCarrierRecord,
+    };
+    use rheo_dzog::observed_world::AppearanceRecord;
+    use rheo_dzog::process::CompositionRelation;
+    use rheo_dzog::provenance::{Origin, ProducerRelation, ProvenanceRecord};
+
+    fn observed_provenance() -> ProvenanceRecord {
+        ProvenanceRecord::new(Origin::Observed, ProducerRelation::ObservedEvidence, 1)
+    }
+
+    fn inferred_provenance() -> ProvenanceRecord {
+        ProvenanceRecord::inferred_closure(2)
+    }
+
+    fn observed_form_with_page() -> rheo_dzog::surface_form::SurfaceForm {
+        let mut form = carrier_form_placeholder(observed_provenance(), 0x1111).unwrap();
+        form.appearance = AppearanceRecord::observed_reflectance(0.8, 7);
+        form.coverage = 0.8;
+        form.confidence = 0.9;
+        form
+    }
+
+    fn isolated_form(provenance: ProvenanceRecord) -> rheo_dzog::surface_form::SurfaceForm {
+        let mut form = carrier_form_placeholder(provenance, 0x2222).unwrap();
+        form.appearance = AppearanceRecord::observed_reflectance(0.0, 0);
+        form.coverage = 0.0;
+        form.confidence = 0.5;
+        form
+    }
+
+    fn carrier_record(
+        carrier: SurfaceCarrier,
+        primitive: u64,
+        material: u32,
+        form: rheo_dzog::surface_form::SurfaceForm,
+        provenance: ProvenanceRecord,
+        confidence: f32,
+    ) -> SurfaceCarrierRecord {
+        SurfaceCarrierRecord::new(
+            carrier,
+            primitive,
+            material,
+            form,
+            provenance,
+            confidence,
+            [0.0, 0.0, 1.0],
+            [0.0, 0.0, -1.0],
+            1.0,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn carrier_table_atomic_updates_tiles_parity_and_enabled_flags() {
+        let observed = carrier_record(
+            SurfaceCarrier::ObservedMeshLeaf,
+            42,
+            9,
+            observed_form_with_page(),
+            observed_provenance(),
+            0.8,
+        )
+        .with_field_tile(17)
+        .unwrap();
+        assert_eq!(observed.field_tile(), 17);
+        let hit = observed.to_hit([0.0, 0.0, -1.0]).unwrap();
+        let hit_row = SurfaceCarrierGpu::from_hit(&hit, true).unwrap();
+        assert_eq!(hit_row.field_tile(), 7, "hit row derives the form page tile");
+        let table = SurfaceCarrierGpuTable::from_records(&[observed.clone()]).unwrap();
+        table.validate().unwrap();
+        assert_eq!(table.row(SurfaceCarrier::ObservedMeshLeaf).field_tile(), 17);
+        assert_eq!(table.upload_bytes().unwrap().len(), SURFACE_CARRIER_KIND_COUNT * SURFACE_CARRIER_GPU_ROW_BYTES);
+
+        // Explicit disable survives a later record update; unmentioned kinds
+        // stay as they were.
+        let mut updated = SurfaceCarrierGpuTable::new();
+        updated
+            .update_rows_atomic(&[*table.row(SurfaceCarrier::ObservedMeshLeaf)])
+            .unwrap();
+        updated.set_enabled(SurfaceCarrier::ObservedMeshLeaf, false);
+        let mut next_record = carrier_record(
+            SurfaceCarrier::ObservedMeshLeaf,
+            43,
+            10,
+            observed_form_with_page(),
+            observed_provenance(),
+            0.7,
+        )
+        .with_field_tile(19)
+        .unwrap();
+        next_record.point = [0.0, 0.0, 2.0];
+        updated.update_records_atomic(&[next_record.clone()]).unwrap();
+        updated.validate().unwrap();
+        let row = updated.row(SurfaceCarrier::ObservedMeshLeaf);
+        assert!(!row.enabled(), "explicit disable must survive update");
+        assert_eq!(row.material(), 10);
+        assert_eq!(row.field_tile(), 19);
+        assert!(!updated.enabled(SurfaceCarrier::ImplicitShell));
+        // Old table was not mutated by the clone/update tests above.
+        assert!(table.row(SurfaceCarrier::ObservedMeshLeaf).enabled());
+
+        // Inferred records never carry observed tiles and invalid batches are
+        // atomic (previous table intact).
+        let inferred = carrier_record(
+            SurfaceCarrier::HolonFieldDda,
+            5,
+            4,
+            isolated_form(inferred_provenance()),
+            inferred_provenance(),
+            0.4,
+        );
+        assert!(inferred.clone().with_field_tile(3).is_err());
+        let before = updated.clone();
+        let bad = SurfaceCarrierRecord {
+            carrier: SurfaceCarrier::HolonFieldDda,
+            primitive: 6,
+            material: 4,
+            form: observed_form_with_page(),
+            carrier_provenance: inferred_provenance(),
+            confidence: 0.4,
+            point: [0.0, 0.0, 1.0],
+            normal: [0.0, 0.0, -1.0],
+            t: 1.0,
+            field_tile: None,
+        };
+        assert!(updated.update_records_atomic(&[inferred.clone(), bad.clone()]).is_err());
+        assert_eq!(updated, before);
+        // update_rows_atomic validates every row before any write.
+        let mut row = SurfaceCarrierGpu::from_record(&inferred, true).unwrap();
+        row.support[2] = 3;
+        assert!(row.validate().is_err(), "inferred row cannot carry an observed tile");
+        row.support[2] = SURFACE_ATLAS_NONE;
+        row.identity[2] = 1;
+        let mut bad_row = row;
+        bad_row.digest_lo[0] ^= 0xDEAD_BEEF;
+        assert!(updated.update_rows_atomic(&[row, bad_row]).is_err());
+        assert_eq!(updated, before);
+        updated.update_rows_atomic(&[row]).unwrap();
+        assert_eq!(updated.row(SurfaceCarrier::HolonFieldDda).parity(), 1);
+        assert_eq!(updated.row(SurfaceCarrier::HolonFieldDda).field_tile(), SURFACE_ATLAS_NONE);
+
+        // Dispatch replacement is atomic and projects all kinds to a table.
+        let mut dispatch = RoomSurfaceDispatch::new();
+        dispatch
+            .register(carrier_record(
+                SurfaceCarrier::ImplicitShell,
+                1,
+                1,
+                isolated_form(inferred_provenance()),
+                inferred_provenance(),
+                0.2,
+            ))
+            .unwrap();
+        let before_len = dispatch.entries().len();
+        let bad_dispatch = dispatch.replace_atomic(&[observed.clone(), bad.clone()]);
+        assert!(bad_dispatch.is_err());
+        assert_eq!(dispatch.entries().len(), before_len);
+        dispatch.replace_atomic(&[observed.clone(), inferred.clone()]).unwrap();
+        assert_eq!(dispatch.entries().len(), 2);
+        let projected = dispatch.gpu_table().unwrap();
+        assert_eq!(
+            projected.row(SurfaceCarrier::ObservedMeshLeaf).field_tile(),
+            17
+        );
+        assert_eq!(
+            projected.row(SurfaceCarrier::HolonFieldDda).provenance().unwrap().origin,
+            Origin::Inferred
+        );
+    }
+
+    #[test]
+    fn carrier_and_process_tables_upload_byte_exact_to_gpu_buffers() {
+        let observed = carrier_record(
+            SurfaceCarrier::ObservedMeshLeaf,
+            42,
+            9,
+            observed_form_with_page(),
+            observed_provenance(),
+            0.8,
+        )
+        .with_field_tile(17)
+        .unwrap();
+        let table = SurfaceCarrierGpuTable::from_records(&[observed]).unwrap();
+        let inferred = inferred_provenance();
+        let process = ProcessPresentationRecord::new(
+            5,
+            ProcessPrimitiveKind::Capsule,
+            2,
+            3,
+            0.5,
+            CompositionRelation::Blend,
+            inferred,
+            false,
+            isolated_form(inferred),
+        )
+        .unwrap();
+        let process_table = ProcessTable::from_records(&[process]).unwrap();
+
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        }))
+        .expect("adapter");
+        let limits = adapter.limits();
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("dzog carrier upload test"),
+            required_features: wgpu::Features::empty(),
+            required_limits: limits,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            memory_hints: wgpu::MemoryHints::Performance,
+            trace: wgpu::Trace::Off,
+        }))
+        .expect("device");
+
+        let upload = |bytes: &[u8],
+                      write: &dyn Fn(&wgpu::Queue, &wgpu::Buffer) -> Result<(), String>| {
+            let size = bytes.len() as u64;
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("table upload"),
+                size,
+                usage: wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_DST
+                    | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            });
+            let staging = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("table readback"),
+                size,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            write(&queue, &buffer).unwrap();
+            let mut encoder = device.create_command_encoder(
+                &wgpu::CommandEncoderDescriptor { label: Some("table upload copy") },
+            );
+            encoder.copy_buffer_to_buffer(&buffer, 0, &staging, 0, size);
+            queue.submit(Some(encoder.finish()));
+            let slice = staging.slice(..);
+            slice.map_async(wgpu::MapMode::Read, |_| {});
+            device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .unwrap();
+            {
+                let data = slice.get_mapped_range().unwrap();
+                assert_eq!(&*data, bytes);
+            }
+            staging.unmap();
+        };
+        let carrier_bytes = table.upload_bytes().unwrap();
+        assert_eq!(
+            carrier_bytes.len(),
+            SURFACE_CARRIER_KIND_COUNT * SURFACE_CARRIER_GPU_ROW_BYTES
+        );
+        upload(&carrier_bytes, &|queue, buffer| {
+            upload_surface_carrier_table(queue, buffer, &table)
+        });
+        let process_bytes = process_table.upload_bytes().unwrap();
+        assert_eq!(
+            process_bytes.len(),
+            PROCESS_METADATA_SLOTS * PROCESS_METADATA_ROW_BYTES
+        );
+        upload(&process_bytes, &|queue, buffer| {
+            upload_process_metadata_table(queue, buffer, &process_table)
+        });
+        assert_eq!(std::mem::size_of::<ProcessMetadataGpu>(), PROCESS_METADATA_ROW_BYTES);
+        assert_eq!(composition_code(CompositionRelation::Additive), 3);
+    }
+
+    #[test]
+    fn presentation_shaders_and_process_metadata_layout_parse() {
+        let source = room_shader_source();
+        let module = naga::front::wgsl::parse_str(&source).expect("room shader parses");
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .expect("room shader validates");
+        for token in [
+            "@group(0) @binding(67) var<storage, read> process_metadata: array<ProcessMetadata, PROCESS_METADATA_SLOTS>;",
+            "struct ProcessMetadata",
+            "fn process_metadata_slot(",
+            "fn process_metadata_present(",
+            "fn process_metadata_observer_attached(",
+            "fn process_metadata_writes_world_evidence(",
+            "fn process_hit_origin(",
+            "hit.process = PROCESS_METADATA_NONE;",
+            "candidate.process = process_metadata_slot(PROCESS_PRIMITIVE_CAPSULE, base + i);",
+            "hit.process = process_metadata_slot(PROCESS_PRIMITIVE_CAPSULE, base);",
+            "hit.process = process_metadata_slot(PROCESS_PRIMITIVE_SPHERE, base + i);",
+            "if (process_metadata_observer_attached(process_row)) {",
+            "let process_origin = process_hit_origin(hit.process);",
+        ] {
+            assert!(source.contains(token), "missing process metadata contract: {token}");
+        }
+        let mut found_process = false;
+        for (_, ty) in module.types.iter() {
+            let naga::TypeInner::Struct { members, span } = &ty.inner else {
+                continue;
+            };
+            if members.first().and_then(|m| m.name.as_deref()) != Some("identity")
+                || members.len() != 3
+            {
+                continue;
+            }
+            found_process = true;
+            assert_eq!(*span as usize, PROCESS_METADATA_ROW_BYTES);
+            for (index, name) in ["identity", "provenance", "surface"].iter().enumerate() {
+                let member = members
+                    .iter()
+                    .find(|member| member.name.as_deref() == Some(*name))
+                    .unwrap_or_else(|| panic!("missing ProcessMetadata.{name}"));
+                assert_eq!(member.offset as usize, index * 16);
+            }
+        }
+        assert!(found_process, "ProcessMetadata parsed");
+        for (name, projected) in [
+            ("visibility", visibility_shader_source(&source)),
+            ("resolve", resolve_shader_source(&source)),
+            ("transport", transport_shader_source(&source)),
+            ("diagnostic", diagnostic_shader_source(&source)),
+        ] {
+            naga::front::wgsl::parse_str(&projected)
+                .unwrap_or_else(|error| panic!("{name} projection: {error}"));
+        }
+
+        let screen = screen_shader_source();
+        naga::front::wgsl::parse_str(&screen).expect("screen shader parses");
+        for token in [
+            "fn vs_screen",
+            "fn fs_screen",
+            "COMPOSITION_CUTOUT",
+            "COMPOSITION_ADDITIVE",
+            "screen_atlas",
+        ] {
+            assert!(screen.contains(token), "missing screen transport token: {token}");
+        }
+        for forbidden in [
+            "observed_textures",
+            "observed_tris",
+            "field_atlas_tex",
+            "gi_tex",
+            "surface_forms",
+            "surface_carriers",
+        ] {
+            assert!(
+                !screen.contains(forbidden),
+                "screen shader must not bind world radiance/support: {forbidden}"
+            );
+        }
+        let billboard = BILLBOARD_SHADER;
+        naga::front::wgsl::parse_str(billboard).expect("billboard shader parses");
+        for token in [
+            "fs_billboard_cutout",
+            "fs_billboard_additive",
+            "@location(2) alpha: f32",
+        ] {
+            assert!(billboard.contains(token), "missing presented billboard token: {token}");
+        }
+        // Metadata table rows are 48 bytes and slot usage matches the Rust
+        // capsulation of capsules, spheres and panels.
+        let metadata_table = ProcessTable::new();
+        metadata_table.validate().unwrap();
+        assert_eq!(
+            metadata_table.rows().len(),
+            MAX_CAPSULES + MAX_SPHERES + MAX_PANELS
+        );
     }
 }

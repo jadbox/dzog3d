@@ -24,6 +24,7 @@ pub mod holon_upload;
 pub mod level;
 pub mod material;
 pub mod pages;
+pub mod presentation_transport;
 pub mod probe;
 pub mod q2;
 pub mod renderer_constants;
@@ -43,10 +44,20 @@ pub use gpu::{FieldChannel, GpuComposite, gpe_field_values};
 pub use material::MaterialSection;
 pub use pages::FieldFrame;
 pub use pages::{FieldPage, FieldPageTable, PageLod, PageProvenance};
+pub use presentation_transport::{
+    COMPOSITION_ADDITIVE, COMPOSITION_BLEND, COMPOSITION_CUTOUT, COMPOSITION_OPAQUE,
+    MAX_PRESENTED_BILLBOARDS, MAX_SCREEN_LAYERS, PROCESS_METADATA_NONE,
+    PROCESS_METADATA_ROW_BYTES, PROCESS_METADATA_SLOTS, PROCESS_PRIMITIVE_CAPSULE,
+    PROCESS_PRIMITIVE_PANEL, PROCESS_PRIMITIVE_SPHERE, PresentedBillboard,
+    ProcessMetadataGpu, ProcessMetadataGpuTable, ProcessPresentationRecord,
+    ProcessPrimitiveKind, ScreenComposite, ScreenLayer, composite_screen_layers,
+    composition_code, composition_from_code, presentation_form_placeholder,
+};
 pub use probe::{RailHit, RailProbe, RailSample, WolfRoom, rail_cast, ray_aabb, room_certificate};
 pub use room::{
     Capsule, MAX_CAPSULES, MAX_PANELS, Panel, PanelKind, RenderReport, RoomCamera, RoomLight,
-    RoomRenderer, RoomScene, RoomSurfaceDispatch,
+    RoomRenderer, RoomScene, RoomSurfaceDispatch, upload_process_metadata_table,
+    upload_surface_carrier_table,
 };
 pub use shade3d::{
     BrickShadeGpu, GBuffer, ShadeCamera, ShadeFrame, ShadeParams, gbuffer_cpu, shade_cpu,
