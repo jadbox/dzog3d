@@ -1227,7 +1227,7 @@ atlas/mip/sample-before-form ownership tests (stable seed golden
 directly into a validated GPU row (observed radiance pages preserved only for
 evidence provenance; inferred pages stripped/rejected). Play-path direct row
 emission remains the residual.
-**Bounded residual re-enfolding (2026-12-17, F2.3 progress).**
+**Bounded residual re-enfolding (2026-12-17, F2.3).**
 `rheo_dzog::residual_refine::refine_surface_forms` is the deterministic
 image-form residual step: an observed reflectance `SurfaceForm` blends its
 band energies, orientation, edge/contrast, scale, component size, relief,
@@ -1355,7 +1355,7 @@ component agreement and per-component gap closure against the frozen F0.2
 baseline. Gate: 39/39 pass, controls unchanged; Q2 overall `0.6072` / gap
 closure `0.226`, Wolf `0.6165` / `0.307`; contact-sheet plan nodes/edges and
 the JSON-only `level_topology_gate.py` complete the level evidence.
-**One shader micro-surface evaluator (2026-12-17, F2.2 progress).**
+**One shader micro-surface evaluator (2026-12-17, F2.2).**
 `room.rs` uploads a validated bounded `SurfaceForm` table (binding 44: 256
 synthetic + 768 architecture rows, 128 B each) and rewrites architecture
 carrier `normal.w` to the row index. `room.wgsl` resolves every hit through
@@ -1373,7 +1373,7 @@ with a distinct measured frame/inset/bevel profile. Host/play builders still
 translate legacy role/pattern hints into rows; direct play row emission is
 the residual. This is the current material law and supersedes the earlier
 role/Q2 material law descriptions in the historical progression above.
-**Tracked object p-sets and observer processes (2026-12-17, F3.1 progress).**
+**Tracked object p-sets and observer processes (2026-12-17, F3.1).**
 `observed_level` replaces colour-bin feature peaks with localized residual
 connected components tracked across frames by bbox IoU/centroid; each track
 fills `ObjectDetail` orientation, extent, relief, emission, lifetime/cadence,
@@ -1395,7 +1395,7 @@ tie break), so form thresholds are resolution-independent and agree with the
 source-fidelity measurement (final form agreement Q2 `1.0`, Wolf `1.0`;
 canonical f6 Q2 overall `0.6024`/gap `0.3976`, Wolf `0.6027`/gap `0.3973`,
 worst control margins `0.0173`/`0.0192`).
-**Contact-graph region-complex unfoldment (2026-12-17, F4.1–F4.3 progress).**
+**Contact-graph region-complex unfoldment (2026-12-17, F4.1–F4.3).**
 `unfoldment.rs` plans levels from the measured region/contact graph:
 `RegionComplexPlan` nodes carry measured extents/aspect/openness/ceiling/sky/
 floor/materials/features/objects/provenance; edges carry contact weight,

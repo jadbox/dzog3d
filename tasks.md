@@ -574,8 +574,8 @@ attested measurement.
   orientation/form agreement, material stats, aliasing HF ratio, bright/dark
   clip bounds, observed-radiance leak audit) and additive material safety
   checks; frozen weights/thresholds/controls unchanged. Gate 39/39 pass,
-  Q2 overall `0.6072` gap `0.3928` (closure vs F0 baseline `0.226`), Wolf
-  `0.6165` gap `0.3835` (`0.307`); sheets in
+  final f7 source gate: Q2 overall `0.6071` gap `0.3929` (closure vs F0
+  baseline `0.226`), Wolf `0.6088` gap `0.3912` (`0.293`); sheets in
   `/mnt/storage/opencode/source_fidelity/{q2,wolf}/`.
 
 ### F3 — Objects, features and temporal processes
