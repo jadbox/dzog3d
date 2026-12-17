@@ -29,6 +29,7 @@ pub mod q2;
 pub mod residency;
 pub mod room;
 pub mod shade3d;
+pub mod surface_query;
 pub mod topology;
 pub mod terrain;
 
@@ -48,6 +49,10 @@ pub use room::{
 };
 pub use shade3d::{
     BrickShadeGpu, GBuffer, ShadeCamera, ShadeFrame, ShadeParams, gbuffer_cpu, shade_cpu,
+};
+pub use surface_query::{
+    SURFACE_QUERY_SCHEMA, SupportDigest, SupportKey, SurfaceCarrier, SurfaceHit, SurfaceQuery,
+    SurfaceRay, join_provenance, select_surface_hit,
 };
 
 /// Plugin identity carried by the renderer adapter.

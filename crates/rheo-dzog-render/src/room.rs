@@ -3132,10 +3132,13 @@ pub fn material_record_bytes(
 }
 
 /// Bounded surface-form table uploaded to room.wgsl (`SurfaceForm`, binding 44).
-/// Bank 0 holds the 256 resident synthetic material slots; bank 1 holds exact
-/// architecture form descriptors (base `SURFACE_FORM_ARCH_BASE`, slot 0 of the
-/// bank is the neutral fallback). Values are validated before upload; inferred
-/// forms never carry an observed radiance face or atlas page.
+/// Bank 0 holds the 256 resident synthetic/observed material slots; bank 1
+/// holds exact architecture/object form descriptors (base
+/// `SURFACE_FORM_ARCH_BASE`, slot 0 of the bank is the neutral fallback).
+/// Values are validated before upload; inferred forms never carry an observed
+/// radiance face or atlas page. `appearance.z` packs flags (bit 0 =
+/// sample-before-form) with `atlas_owner` in bits 1..=16; `appearance.w` packs
+/// mip bias (1/100 level) in bits 0..=15 with `mip_owner` in bits 16..=31.
 pub const SURFACE_FORM_SLOTS: usize = 1024;
 pub const SURFACE_FORM_ARCH_BASE: usize = 256;
 pub const SYNTH_SURFACE_FORM_SLOTS: usize = 256;
@@ -3144,6 +3147,12 @@ pub const SURFACE_FACE_REFLECTANCE: u32 = 0;
 pub const SURFACE_FACE_RADIANCE: u32 = 1;
 pub const SURFACE_ATLAS_NONE: u32 = u32::MAX;
 pub const SURFACE_APPEARANCE_SAMPLE_BEFORE_FORM: u32 = 1;
+/// `appearance.z` bits `1..=16` carry the CPU `AppearanceRecord::atlas_owner`.
+pub const SURFACE_APPEARANCE_ATLAS_OWNER_SHIFT: u32 = 1;
+pub const SURFACE_APPEARANCE_ATLAS_OWNER_MASK: u32 = 0xFFFFu32 << SURFACE_APPEARANCE_ATLAS_OWNER_SHIFT;
+/// `appearance.w` low 16 bits are the mip bias in 1/100 levels; high 16 bits
+/// carry the CPU `AppearanceRecord::mip_owner`.
+pub const SURFACE_APPEARANCE_MIP_OWNER_SHIFT: u32 = 16;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -3266,11 +3275,11 @@ impl SurfaceFormGpu {
         {
             return Err("surface form field atlas tile is out of bounds".into());
         }
-        if self.appearance[2] & !SURFACE_APPEARANCE_SAMPLE_BEFORE_FORM != 0 {
+        if self.appearance[2]
+            & !(SURFACE_APPEARANCE_SAMPLE_BEFORE_FORM | SURFACE_APPEARANCE_ATLAS_OWNER_MASK)
+            != 0
+        {
             return Err("surface form appearance flags are invalid".into());
-        }
-        if self.appearance[3] > 0xFFFF {
-            return Err("surface form appearance mip bias is out of bounds".into());
         }
         if !origin.writes_evidence() {
             if self.appearance[0] == SURFACE_FACE_RADIANCE {
@@ -3288,6 +3297,22 @@ impl SurfaceFormGpu {
 
     pub fn writes_evidence(&self) -> bool {
         origin_from_form_code(self.seed[1]).is_some_and(|origin| origin.writes_evidence())
+    }
+
+    pub fn sample_before_form(&self) -> bool {
+        self.appearance[2] & SURFACE_APPEARANCE_SAMPLE_BEFORE_FORM != 0
+    }
+
+    pub fn atlas_owner(&self) -> u16 {
+        ((self.appearance[2] >> SURFACE_APPEARANCE_ATLAS_OWNER_SHIFT) & 0xFFFF) as u16
+    }
+
+    pub fn mip_bias_centi_levels(&self) -> u16 {
+        (self.appearance[3] & 0xFFFF) as u16
+    }
+
+    pub fn mip_owner(&self) -> u16 {
+        (self.appearance[3] >> SURFACE_APPEARANCE_MIP_OWNER_SHIFT) as u16
     }
 }
 
@@ -3629,6 +3654,100 @@ pub struct ArchitectureSurfaceInput {
     pub closure: [f32; 4],
     /// Per-material field atlas tile granted only to observed provenance.
     pub field_atlas: Option<u32>,
+}
+
+/// One exact-architecture/object carrier triangle paired with a direct CPU
+/// `rheo_dzog::SurfaceForm` row. `form_row` indexes the `forms` slice passed
+/// to [`RoomRenderer::set_architecture_triangles_with_surface_forms`];
+/// `field_tile` is the optional observed field atlas tile; `provenance` is the
+/// carrier's own record and is joined with the form provenance.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SurfaceFormCarrierTriangle {
+    pub triangle: ObservedTriangle,
+    pub form_row: u32,
+    pub provenance: rheo_dzog::provenance::ProvenanceRecord,
+    pub field_tile: Option<u32>,
+}
+
+/// Validate and compile direct CPU `SurfaceForm` rows plus per-carrier
+/// triangle provenance/field tile without touching GPU state. All carriers and
+/// rows are checked before any mutation (atomic refusal). Returns the prepared
+/// `(triangle, compiled row)` pairs (with provenance/p2.w encoded) and the
+/// number of unique compiled rows required by the architecture bank.
+fn prepare_surface_form_carriers(
+    forms: &[rheo_dzog::surface_form::SurfaceForm],
+    carriers: &[SurfaceFormCarrierTriangle],
+) -> Result<(Vec<(ObservedTriangle, SurfaceFormGpu)>, usize), String> {
+    let compiled: Vec<SurfaceFormGpu> = forms
+        .iter()
+        .enumerate()
+        .map(|(index, form)| {
+            compile_surface_form(form)
+                .map_err(|error| format!("architecture surface form row {index}: {error}"))
+        })
+        .collect::<Result<_, _>>()?;
+    let capacity = SURFACE_FORM_SLOTS - SURFACE_FORM_ARCH_BASE - 1;
+    let mut prepared = Vec::with_capacity(carriers.len());
+    let mut unique: Vec<SurfaceFormGpu> = Vec::new();
+    for (index, carrier) in carriers.iter().enumerate() {
+        carrier
+            .provenance
+            .validate()
+            .map_err(|error| format!("surface carrier {index}: {error}"))?;
+        let form = forms.get(carrier.form_row as usize).ok_or_else(|| {
+            format!(
+                "surface carrier {index}: form row {} out of bounds",
+                carrier.form_row
+            )
+        })?;
+        let mut gpu = compiled[carrier.form_row as usize];
+        let joined = crate::surface_query::join_provenance(carrier.provenance, form.provenance)
+            .map_err(|error| format!("surface carrier {index}: {error}"))?;
+        let writes_evidence = joined.origin.writes_evidence();
+        if let Some(tile) = carrier.field_tile {
+            if tile as usize >= FIELD_ATLAS_SLOTS {
+                return Err(format!(
+                    "surface carrier {index}: field atlas tile {tile} out of bounds"
+                ));
+            }
+            if !writes_evidence || !form.provenance.origin.writes_evidence() {
+                return Err(format!(
+                    "surface carrier {index}: inferred carrier cannot claim an observed field tile"
+                ));
+            }
+            gpu.appearance[1] = tile;
+        } else if !writes_evidence {
+            // Inferred carriers own no observed radiance face or page.
+            gpu.appearance[0] = SURFACE_FACE_REFLECTANCE;
+            gpu.appearance[1] = SURFACE_ATLAS_NONE;
+        }
+        gpu.validate()
+            .map_err(|error| format!("surface carrier {index}: {error}"))?;
+        if !unique.iter().any(|existing| *existing == gpu) {
+            unique.push(gpu);
+        }
+        let mut triangle = carrier.triangle;
+        triangle.p2[3] = encode_architecture_provenance(joined.origin);
+        prepared.push((triangle, gpu));
+    }
+    if unique.len() > capacity {
+        return Err(format!(
+            "architecture surface form table has {} unique rows, capacity {}",
+            unique.len(),
+            capacity
+        ));
+    }
+    Ok((prepared, unique.len()))
+}
+
+/// CPU carrier-selection adapter for the unified `surface_query` protocol.
+/// Carrier precedence and provenance joins are the same law the shader carrier
+/// ladder projects.
+pub fn select_room_surface_carrier(
+    candidates: &[crate::surface_query::SurfaceHit],
+    ray: crate::surface_query::SurfaceRay,
+) -> Result<Option<crate::surface_query::SurfaceHit>, String> {
+    crate::surface_query::select_surface_hit(candidates, ray)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -4043,8 +4162,13 @@ pub fn compile_surface_form(
         Some(tile) if (tile as usize) < FIELD_ATLAS_SLOTS => tile as u32,
         _ => SURFACE_ATLAS_NONE,
     };
-    let flags = if form.appearance.sample_before_form {
-        SURFACE_APPEARANCE_SAMPLE_BEFORE_FORM
+    let writes_evidence = form.provenance.origin.writes_evidence();
+    let flags = if writes_evidence {
+        (if form.appearance.sample_before_form {
+            SURFACE_APPEARANCE_SAMPLE_BEFORE_FORM
+        } else {
+            0
+        }) | (u32::from(form.appearance.atlas_owner) << SURFACE_APPEARANCE_ATLAS_OWNER_SHIFT)
     } else {
         0
     };
@@ -4098,7 +4222,16 @@ pub fn compile_surface_form(
             u32::from(form.provenance.producer.code()),
             form.provenance.generation,
         ],
-        appearance: [face, atlas_tile, flags, 0],
+        appearance: [
+            face,
+            atlas_tile,
+            flags,
+            if writes_evidence {
+                u32::from(form.appearance.mip_owner) << SURFACE_APPEARANCE_MIP_OWNER_SHIFT
+            } else {
+                0
+            },
+        ],
         uv: [
             uv_length(form.appearance.uv_u),
             uv_length(form.appearance.uv_v),
@@ -4108,6 +4241,55 @@ pub fn compile_surface_form(
     };
     gpu.validate()?;
     Ok(gpu)
+}
+
+/// Observed-support high-pass carrier constants (mirror room.wgsl F2.3).
+pub const OBSERVED_DETAIL_GAIN: f32 = 0.80;
+pub const OBSERVED_DETAIL_FOOTPRINT_FULL: f32 = 1.0;
+pub const OBSERVED_DETAIL_FOOTPRINT_ZERO: f32 = 3.0;
+
+/// CPU mirror of `observed_detail_keep`: footprint rolloff in source texels
+/// per pixel. Full band retention at <= 1 texel/pixel, zero at >= 3.
+pub fn observed_detail_keep(texel_foot: f32) -> f32 {
+    if !texel_foot.is_finite() || texel_foot <= OBSERVED_DETAIL_FOOTPRINT_FULL {
+        return 1.0;
+    }
+    if texel_foot >= OBSERVED_DETAIL_FOOTPRINT_ZERO {
+        return 0.0;
+    }
+    let t = (texel_foot - OBSERVED_DETAIL_FOOTPRINT_FULL)
+        / (OBSERVED_DETAIL_FOOTPRINT_ZERO - OBSERVED_DETAIL_FOOTPRINT_FULL);
+    (1.0 - t * t * (3.0 - 2.0 * t)).clamp(0.0, 1.0)
+}
+
+/// CPU mirror of the shader's observed-support band-limited high-pass carrier.
+/// `hi` and `lo` are the footprint-LOD and next-coarser observed page/field
+/// samples. Provenance gates before the residual: inferred supports and zero
+/// coverage return zero regardless of the page data.
+pub fn observed_detail_residual(
+    observed_support: bool,
+    coverage: f32,
+    texel_foot: f32,
+    hi: [f32; 3],
+    lo: [f32; 3],
+) -> [f32; 3] {
+    if !observed_support || !coverage.is_finite() {
+        return [0.0; 3];
+    }
+    let coverage = coverage.clamp(0.0, 1.0);
+    if coverage <= 0.0 {
+        return [0.0; 3];
+    }
+    let keep = observed_detail_keep(texel_foot);
+    if keep <= 0.0 {
+        return [0.0; 3];
+    }
+    let scale = keep * coverage * OBSERVED_DETAIL_GAIN;
+    [
+        (hi[0] - lo[0]) * scale,
+        (hi[1] - lo[1]) * scale,
+        (hi[2] - lo[2]) * scale,
+    ]
 }
 
 /// Bounded CPU mirror of the shader's surface-form table.
@@ -4151,6 +4333,117 @@ impl SurfaceFormTable {
         form.validate()?;
         self.forms[slot] = form;
         Ok(())
+    }
+
+    /// Compile one CPU `rheo_dzog::SurfaceForm` row into bank 0 at `slot`.
+    /// Measured reflectance/roughness/form/scale/atlas/mip/owner data pass
+    /// through `compile_surface_form`; no architecture role prior is derived.
+    pub fn set_observed_form(
+        &mut self,
+        slot: usize,
+        form: &rheo_dzog::surface_form::SurfaceForm,
+    ) -> Result<u32, String> {
+        if slot >= SYNTH_SURFACE_FORM_SLOTS {
+            return Err("surface form observed slot is out of bounds".into());
+        }
+        let gpu = compile_surface_form(form)?;
+        self.forms[slot] = gpu;
+        Ok(slot as u32)
+    }
+
+    /// Replace the observed/synthetic carrier bank (slots `0..256`) with direct
+    /// CPU `rheo_dzog::SurfaceForm` rows. All rows are validated through
+    /// `compile_surface_form` before any mutation (atomic refusal); input row
+    /// index is the table row index. Observed rows preserve measured form and
+    /// ownership data; inferred rows never carry radiance or observed pages.
+    pub fn set_observed_forms(
+        &mut self,
+        forms: &[rheo_dzog::surface_form::SurfaceForm],
+    ) -> Result<Vec<u32>, String> {
+        if forms.len() > SYNTH_SURFACE_FORM_SLOTS {
+            return Err(format!(
+                "observed surface form table has {} rows, capacity {}",
+                forms.len(),
+                SYNTH_SURFACE_FORM_SLOTS
+            ));
+        }
+        let mut compiled = Vec::with_capacity(forms.len());
+        for (index, form) in forms.iter().enumerate() {
+            let gpu = compile_surface_form(form)
+                .map_err(|error| format!("observed surface form row {index}: {error}"))?;
+            compiled.push(gpu);
+        }
+        self.forms[..SYNTH_SURFACE_FORM_SLOTS].fill(SurfaceFormGpu::default());
+        for (slot, gpu) in compiled.into_iter().enumerate() {
+            self.forms[slot] = gpu;
+        }
+        Ok((0..forms.len() as u32).collect())
+    }
+
+    /// Replace the architecture/object form bank (base `SURFACE_FORM_ARCH_BASE`,
+    /// slot 0 is the neutral fallback) with direct CPU `rheo_dzog::SurfaceForm`
+    /// rows. Rows are compiled through `compile_surface_form` with no role or
+    /// descriptor prior; identical compiled rows share a slot. Returns the row
+    /// index for each input. Capacity overflow and validation errors are atomic.
+    pub fn set_architecture_surface_forms(
+        &mut self,
+        forms: &[rheo_dzog::surface_form::SurfaceForm],
+    ) -> Result<Vec<u32>, String> {
+        let capacity = SURFACE_FORM_SLOTS - SURFACE_FORM_ARCH_BASE - 1;
+        let mut compiled = Vec::with_capacity(forms.len());
+        for (index, form) in forms.iter().enumerate() {
+            let gpu = compile_surface_form(form)
+                .map_err(|error| format!("architecture surface form row {index}: {error}"))?;
+            compiled.push(gpu);
+        }
+        let mut unique: Vec<SurfaceFormGpu> = Vec::new();
+        let mut rows = Vec::with_capacity(compiled.len());
+        for gpu in compiled {
+            let position = match unique.iter().position(|existing| *existing == gpu) {
+                Some(position) => position,
+                None => {
+                    unique.push(gpu);
+                    unique.len() - 1
+                }
+            };
+            rows.push(position);
+        }
+        if unique.len() > capacity {
+            return Err(format!(
+                "architecture surface form table has {} unique rows, capacity {}",
+                unique.len(),
+                capacity
+            ));
+        }
+        self.reset_arch();
+        for (offset, gpu) in unique.iter().copied().enumerate() {
+            self.forms[SURFACE_FORM_ARCH_BASE + 1 + offset] = gpu;
+        }
+        self.arch_next = SURFACE_FORM_ARCH_BASE + 1 + unique.len();
+        Ok(rows
+            .into_iter()
+            .map(|position| (SURFACE_FORM_ARCH_BASE + 1 + position) as u32)
+            .collect())
+    }
+
+    /// Intern one already-compiled form row into the architecture bank,
+    /// deduplicating identical compiled records. Overflow reports the drop and
+    /// returns the neutral fallback row.
+    fn intern_arch_compiled(&mut self, form: SurfaceFormGpu) -> Result<u32, String> {
+        form.validate()?;
+        if let Some(index) = (SURFACE_FORM_ARCH_BASE + 1..self.arch_next)
+            .find(|&index| self.forms[index] == form)
+        {
+            return Ok(index as u32);
+        }
+        if self.arch_next >= SURFACE_FORM_SLOTS {
+            self.arch_dropped += 1;
+            return Ok(SURFACE_FORM_ARCH_BASE as u32);
+        }
+        let index = self.arch_next;
+        self.arch_next += 1;
+        self.forms[index] = form;
+        Ok(index as u32)
     }
 
     pub fn intern_arch(
@@ -14800,6 +15093,21 @@ fn build_architecture_bvh(
         self.set_architecture_triangles_with_field_tiles(queue, triangles, &[]);
     }
 
+    /// Upload direct CPU `rheo_dzog::SurfaceForm` rows for observed surfaces,
+    /// objects and actors into the observed/synthetic carrier bank (slots
+    /// `0..256`). Rows are validated through `compile_surface_form`; measured
+    /// reflectance/roughness/form/scale/atlas/mip/sample-before-form/owner data
+    /// pass through, and inferred rows never carry radiance or observed pages.
+    pub fn set_observed_surface_forms(
+        &mut self,
+        queue: &wgpu::Queue,
+        forms: &[rheo_dzog::surface_form::SurfaceForm],
+    ) -> Result<Vec<u32>, String> {
+        let rows = self.surface_form_table.set_observed_forms(forms)?;
+        self.upload_surface_forms(queue);
+        Ok(rows)
+    }
+
     /// Same upload, with the optional per-triangle field atlas tile for
     /// observed architecture carriers (`SURFACE_ATLAS_NONE` = no field tile).
     /// Inferred carriers never receive a field tile regardless of the input.
@@ -14808,6 +15116,114 @@ fn build_architecture_bvh(
         queue: &wgpu::Queue,
         triangles: &[ObservedTriangle],
         field_tiles: &[u32],
+    ) {
+        // Compile one surface-form descriptor per unique architecture material
+        // and rewrite the uploaded carrier to point at its table row. The
+        // shader sees a data row, never a semantic role.
+        self.surface_form_table.reset_arch();
+        let closure = self.architecture_material;
+        let field_enabled = self.field_texture_enabled;
+        let mut gpu_triangles = Vec::with_capacity(triangles.len());
+        for (tri_index, tri) in triangles.iter().enumerate() {
+            let role = if tri.normal[3] <= -4100.0 {
+                (-tri.normal[3] - 4100.0).round().max(0.0) as u32
+            } else {
+                0
+            };
+            let origin = decode_architecture_provenance(tri.p2[3])
+                .unwrap_or(rheo_dzog::provenance::Origin::Inferred);
+            let material_form = if tri.uv0[1].is_finite() {
+                tri.uv0[1].round().max(0.0) as u32
+            } else {
+                0
+            };
+            let field_tile = match field_tiles.get(tri_index).copied() {
+                Some(tile) if tile != SURFACE_ATLAS_NONE => Some(tile),
+                Some(_) => None,
+                // Legacy callers without a per-triangle map retain the old
+                // reserved swatch 0 on observed carriers only.
+                None => Some(0),
+            };
+            let input = ArchitectureSurfaceInput {
+                role,
+                material_form,
+                form_scale: tri.uv0[0],
+                roughness: tri.uv0[2],
+                metallic: tri.uv0[3],
+                albedo: [tri.albedo[0], tri.albedo[1], tri.albedo[2]],
+                emission: tri.albedo[3],
+                origin,
+                generation: 0,
+                closure,
+                field_atlas: if field_enabled
+                    && origin.writes_evidence()
+                    && tri.normal[3] <= -4100.0
+                {
+                    field_tile
+                } else {
+                    None
+                },
+            };
+            let form = compile_architecture_surface_form(&input).unwrap_or_default();
+            let index = self
+                .surface_form_table
+                .intern_arch(&input, form)
+                .unwrap_or(SURFACE_FORM_ARCH_BASE as u32);
+            let mut gpu = *tri;
+            gpu.normal[3] = -(4100.0 + index as f32);
+            if tri.normal[3] <= -4100.0 {
+                // The compiled form albedo is the carrier colour; the emission
+                // scalar stays in albedo.w.
+                gpu.albedo[0] = form.albedo[0];
+                gpu.albedo[1] = form.albedo[1];
+                gpu.albedo[2] = form.albedo[2];
+            }
+            gpu_triangles.push(gpu);
+        }
+        self.upload_architecture_prepared(queue, triangles, gpu_triangles);
+    }
+
+    /// Upload exact architecture/object carrier triangles from direct CPU
+    /// `rheo_dzog::SurfaceForm` rows. Each carrier names its row index into
+    /// `forms`, its provenance, and an optional observed field atlas tile. Rows
+    /// are validated through `compile_surface_form` directly; no architecture
+    /// role or descriptor prior is re-derived. The unified provenance join
+    /// rejects an inferred carrier claiming an observed form/page. All inputs
+    /// are validated before table or GPU mutation (atomic refusal). Returns the
+    /// number of carrier triangles uploaded.
+    pub fn set_architecture_triangles_with_surface_forms(
+        &mut self,
+        queue: &wgpu::Queue,
+        forms: &[rheo_dzog::surface_form::SurfaceForm],
+        carriers: &[SurfaceFormCarrierTriangle],
+    ) -> Result<usize, String> {
+        let (prepared, _) = prepare_surface_form_carriers(forms, carriers)?;
+        self.surface_form_table.reset_arch();
+        let mut gpu_triangles = Vec::with_capacity(prepared.len());
+        for (mut triangle, gpu) in prepared {
+            let row = self.surface_form_table.intern_arch_compiled(gpu)?;
+            triangle.normal[3] = -(4100.0 + row as f32);
+            // The compiled form albedo is the carrier colour; emission stays in
+            // the carrier's own albedo.w record.
+            triangle.albedo[0] = gpu.albedo[0];
+            triangle.albedo[1] = gpu.albedo[1];
+            triangle.albedo[2] = gpu.albedo[2];
+            gpu_triangles.push(triangle);
+        }
+        let uploaded = gpu_triangles.len();
+        let light_triangles = gpu_triangles.clone();
+        self.upload_architecture_prepared(queue, &light_triangles, gpu_triangles);
+        Ok(uploaded)
+    }
+
+    /// Shared architecture upload after the carrier triangle has been pointed
+    /// at its compiled form row. `light_triangles` supplies emissive geometry
+    /// records; `gpu_triangles` are uploaded and indexed by the exact-arch BVH.
+    fn upload_architecture_prepared(
+        &mut self,
+        queue: &wgpu::Queue,
+        light_triangles: &[ObservedTriangle],
+        gpu_triangles: Vec<ObservedTriangle>,
     ) {
         // Exact architecture is emitted in both windings; every emissive
         // luminaire quad appears twice. Cluster emissive area (half-counted
@@ -14824,7 +15240,7 @@ fn build_architecture_bvh(
             color: [f32; 3],
         }
         let mut samples: Vec<Sample> = Vec::new();
-        for tri in triangles {
+        for tri in light_triangles {
             let emission = tri.albedo[3];
             if emission <= 0.0 {
                 continue;
@@ -15086,73 +15502,10 @@ fn build_architecture_bvh(
             bytemuck::cast_slice(&self.architecture_material),
         );
         if std::env::var_os("RHEO_DEBUG_LIGHTS").is_some() {
-            eprintln!("architecture lights: {} from {} tris", lights.len(), triangles.len());
+            eprintln!("architecture lights: {} from {} tris", lights.len(), light_triangles.len());
             if let Some(l) = lights.first() { eprintln!("  first: pos {:?} int {} col {:?}", l.position, l.intensity, l.color); }
         }
         self.architecture_lights = lights;
-        // Compile one surface-form descriptor per unique architecture material
-        // and rewrite the uploaded carrier to point at its table row. The
-        // shader sees a data row, never a semantic role.
-        self.surface_form_table.reset_arch();
-        let closure = self.architecture_material;
-        let field_enabled = self.field_texture_enabled;
-        let mut gpu_triangles = Vec::with_capacity(triangles.len());
-        for (tri_index, tri) in triangles.iter().enumerate() {
-            let role = if tri.normal[3] <= -4100.0 {
-                (-tri.normal[3] - 4100.0).round().max(0.0) as u32
-            } else {
-                0
-            };
-            let origin = decode_architecture_provenance(tri.p2[3])
-                .unwrap_or(rheo_dzog::provenance::Origin::Inferred);
-            let material_form = if tri.uv0[1].is_finite() {
-                tri.uv0[1].round().max(0.0) as u32
-            } else {
-                0
-            };
-            let field_tile = match field_tiles.get(tri_index).copied() {
-                Some(tile) if tile != SURFACE_ATLAS_NONE => Some(tile),
-                Some(_) => None,
-                // Legacy callers without a per-triangle map retain the old
-                // reserved swatch 0 on observed carriers only.
-                None => Some(0),
-            };
-            let input = ArchitectureSurfaceInput {
-                role,
-                material_form,
-                form_scale: tri.uv0[0],
-                roughness: tri.uv0[2],
-                metallic: tri.uv0[3],
-                albedo: [tri.albedo[0], tri.albedo[1], tri.albedo[2]],
-                emission: tri.albedo[3],
-                origin,
-                generation: 0,
-                closure,
-                field_atlas: if field_enabled
-                    && origin.writes_evidence()
-                    && tri.normal[3] <= -4100.0
-                {
-                    field_tile
-                } else {
-                    None
-                },
-            };
-            let form = compile_architecture_surface_form(&input).unwrap_or_default();
-            let index = self
-                .surface_form_table
-                .intern_arch(&input, form)
-                .unwrap_or(SURFACE_FORM_ARCH_BASE as u32);
-            let mut gpu = *tri;
-            gpu.normal[3] = -(4100.0 + index as f32);
-            if tri.normal[3] <= -4100.0 {
-                // The compiled form albedo is the carrier colour; the emission
-                // scalar stays in albedo.w.
-                gpu.albedo[0] = form.albedo[0];
-                gpu.albedo[1] = form.albedo[1];
-                gpu.albedo[2] = form.albedo[2];
-            }
-            gpu_triangles.push(gpu);
-        }
         self.upload_surface_forms(queue);
         let (ordered, arch_nodes, arch_root) =
             Self::build_architecture_bvh(&gpu_triangles, self.observed_leaf_nodes as u32);
@@ -15181,7 +15534,7 @@ fn build_architecture_bvh(
         queue.write_buffer(
             &self.holons.params,
             48,
-            &u32::from(!triangles.is_empty()).to_le_bytes(),
+            &u32::from(!light_triangles.is_empty()).to_le_bytes(),
         );
         queue.write_buffer(
             &self.holons.params,
@@ -15193,8 +15546,8 @@ fn build_architecture_bvh(
             56,
             &self.architecture_axis[1].to_bits().to_le_bytes(),
         );
+    
     }
-
 
     pub fn upload_holons(
         &mut self,
@@ -21486,8 +21839,17 @@ mod surface_form_tests {
         assert_eq!(gpu.seed, [0x1234_5678, 0, 0, 2]);
         assert_eq!(
             gpu.appearance,
-            [SURFACE_FACE_RADIANCE, 7, SURFACE_APPEARANCE_SAMPLE_BEFORE_FORM, 0]
+            [
+                SURFACE_FACE_RADIANCE,
+                7,
+                SURFACE_APPEARANCE_SAMPLE_BEFORE_FORM
+                    | (2 << SURFACE_APPEARANCE_ATLAS_OWNER_SHIFT),
+                3 << SURFACE_APPEARANCE_MIP_OWNER_SHIFT,
+            ]
         );
+        assert_eq!(gpu.atlas_owner(), 2);
+        assert_eq!(gpu.mip_owner(), 3);
+        assert!(gpu.sample_before_form());
         let u = 0.8_f32.hypot(0.1);
         let v = 0.1_f32.hypot(0.9);
         assert!((gpu.uv[0] - u).abs() < 1.0e-5);
@@ -21591,5 +21953,431 @@ mod surface_form_tests {
             assert!(!shader.contains(token), "shader carries form role branch: {token}");
         }
         assert!(shader.contains("fn surface_form_for_hit(hit: Hit) -> SurfaceForm"));
+    }
+
+    fn direct_cpu_form(
+        form: u32,
+        provenance: rheo_dzog::provenance::ProvenanceRecord,
+        face: rheo_dzog::observed_world::AppearanceFace,
+        atlas_slot: u16,
+        roughness: f32,
+        form_scale: f32,
+        albedo: [f32; 3],
+    ) -> rheo_dzog::surface_form::SurfaceForm {
+        use rheo_dzog::observed_world::{
+            AppearanceRecord, SpatialFormStats,
+        };
+        rheo_dzog::surface_form::SurfaceForm {
+            albedo,
+            roughness,
+            metallic: 0.23,
+            emission: 0.12,
+            form,
+            form_scale,
+            spatial: SpatialFormStats {
+                band_energy: [0.1, 0.2, 0.3, 0.4],
+                orientation_anisotropy: -0.31,
+                edge_density: 0.27,
+                contrast: 0.33,
+                periodicity_scale: form_scale,
+                component_size_mean: 0.14,
+                relief: 0.61,
+                roughness,
+            },
+            appearance: AppearanceRecord {
+                face,
+                coverage: 0.8,
+                uv_u: [0.8, 0.1, 0.0],
+                uv_v: [-0.1, 0.9, 0.0],
+                atlas_owner: 2,
+                atlas_slot,
+                mip_owner: 3,
+                sample_before_form: true,
+            },
+            coverage: 0.8,
+            confidence: 0.7,
+            seed: 0x1234_5678 ^ form,
+            provenance,
+        }
+    }
+
+    #[test]
+    fn direct_cpu_surface_form_rows_preserve_carriers_and_isolate_inferred() {
+        use rheo_dzog::observed_world::AppearanceFace;
+        use rheo_dzog::provenance::{
+            Origin as DzOrigin, ProducerRelation, ProvenanceRecord,
+        };
+        use rheo_dzog::surface_form::SurfaceForm;
+        let observed_provenance = ProvenanceRecord::new(
+            DzOrigin::Observed,
+            ProducerRelation::ObservedEvidence,
+            2,
+        );
+        let surface = direct_cpu_form(
+            9,
+            observed_provenance,
+            AppearanceFace::Radiance,
+            37,
+            0.44,
+            0.56,
+            [0.11, 0.22, 0.33],
+        );
+        let door = direct_cpu_form(
+            10,
+            observed_provenance,
+            AppearanceFace::Reflectance,
+            23,
+            0.41,
+            0.37,
+            [0.31, 0.28, 0.25],
+        );
+        let machine = direct_cpu_form(
+            12,
+            observed_provenance,
+            AppearanceFace::Reflectance,
+            51,
+            0.62,
+            0.68,
+            [0.20, 0.24, 0.19],
+        );
+        let mut table = SurfaceFormTable::new();
+        let rows = table
+            .set_observed_forms(&[surface, door, machine])
+            .expect("direct observed rows");
+        assert_eq!(rows, vec![0, 1, 2]);
+        for (row, cpu) in [surface, door, machine].iter().enumerate() {
+            let gpu = table.form(row).expect("row");
+            let compiled = compile_surface_form(cpu).expect("compiled");
+            assert_eq!(*gpu, compiled);
+            assert_eq!(gpu.albedo[0..3], cpu.albedo);
+            assert_eq!(gpu.albedo[3], cpu.roughness);
+            assert_eq!(gpu.optics[0], cpu.metallic);
+            assert_eq!(gpu.optics[1], cpu.emission);
+            assert_eq!(gpu.optics[2], cpu.form_scale);
+            assert_eq!(gpu.optics[3], cpu.coverage);
+            assert_eq!(gpu.seed[0], cpu.seed);
+            assert_eq!(gpu.appearance[1], cpu.appearance.atlas_slot as u32);
+            assert_eq!(gpu.atlas_owner(), 2);
+            assert_eq!(gpu.mip_owner(), 3);
+            assert!(gpu.sample_before_form());
+            assert!(gpu.validate().is_ok());
+        }
+        assert_eq!(
+            table.form(0).unwrap().appearance[0],
+            SURFACE_FACE_RADIANCE
+        );
+        assert_eq!(table.form(1).unwrap().albedo[3], 0.41);
+        assert_eq!(table.form(1).unwrap().optics[2], 0.37);
+        assert_eq!(table.form(2).unwrap().optics[2], 0.68);
+        // Direct architecture rows are compiled without architecture role
+        // priors; identical rows share a slot and each row equals the direct
+        // CPU compiler output.
+        let arch_rows = table
+            .set_architecture_surface_forms(&[door, machine, door])
+            .expect("direct arch rows");
+        assert!(arch_rows[0] >= SURFACE_FORM_ARCH_BASE as u32 + 1);
+        assert_eq!(arch_rows[0], arch_rows[2], "identical rows dedupe");
+        assert_ne!(arch_rows[0], arch_rows[1]);
+        assert_eq!(
+            *table.form(arch_rows[0] as usize).unwrap(),
+            compile_surface_form(&door).unwrap()
+        );
+        assert_eq!(
+            *table.form(arch_rows[1] as usize).unwrap(),
+            compile_surface_form(&machine).unwrap()
+        );
+        // Setting one observed row preserves its measured fields too.
+        assert_eq!(table.set_observed_form(9, &door).unwrap(), 9);
+        assert_eq!(*table.form(9).unwrap(), compile_surface_form(&door).unwrap());
+
+        // Inferred forms never carry radiance or observed pages/owners.
+        let mut inferred = surface;
+        inferred.provenance = ProvenanceRecord::inferred_closure(4);
+        inferred.appearance.face = AppearanceFace::Reflectance;
+        let inferred_gpu = compile_surface_form(&inferred).expect("inferred row");
+        assert_eq!(inferred_gpu.appearance[0], SURFACE_FACE_REFLECTANCE);
+        assert_eq!(inferred_gpu.appearance[1], SURFACE_ATLAS_NONE);
+        assert_eq!(inferred_gpu.atlas_owner(), 0);
+        assert_eq!(inferred_gpu.mip_owner(), 0);
+        assert!(!inferred_gpu.sample_before_form());
+        assert!(!inferred_gpu.writes_evidence());
+        let inferred_rows = table.set_observed_forms(&[inferred]).expect("inferred table");
+        assert_eq!(inferred_rows, vec![0]);
+        assert_eq!(table.form(0).unwrap().appearance[1], SURFACE_ATLAS_NONE);
+        // Inferred radiance face is refused and the table stays unchanged.
+        let before = *table.form(0).unwrap();
+        let mut bad = inferred;
+        bad.appearance.face = AppearanceFace::Radiance;
+        let error = table.set_observed_forms(&[bad]).unwrap_err();
+        assert!(error.contains("radiance face"), "{error}");
+        assert_eq!(*table.form(0).unwrap(), before);
+        assert!(compile_surface_form(&bad).is_err());
+
+        // Per-carrier direct upload: provenance join law rejects an inferred
+        // carrier claiming an observed form (inferred-on-observed) and an
+        // inferred carrier claiming a field tile.
+        let carrier_tri = ObservedTriangle {
+            p0: [0.0, 0.0, 0.0, 0.0],
+            p1: [1.0, 0.0, 0.0, 0.0],
+            p2: [0.0, 1.0, 0.0, encode_architecture_provenance(DzOrigin::Observed)],
+            normal: [0.0, 0.0, 1.0, -4100.0],
+            albedo: [0.5, 0.5, 0.5, 0.0],
+            uv0: [0.4, 10.0, 0.41, 0.0],
+            ..ObservedTriangle::default()
+        };
+        let observed_carrier = SurfaceFormCarrierTriangle {
+            triangle: carrier_tri,
+            form_row: 0,
+            provenance: observed_provenance,
+            field_tile: Some(17),
+        };
+        let (prepared, unique) =
+            prepare_surface_form_carriers(&[door], &[observed_carrier]).expect("prepare");
+        assert_eq!(unique, 1);
+        assert_eq!(prepared.len(), 1);
+        assert_eq!(prepared[0].1.appearance[1], 17);
+        assert_eq!(prepared[0].1.albedo[3], 0.41);
+        assert_eq!(prepared[0].1.optics[2], 0.37);
+        assert_eq!(
+            prepared[0].0.p2[3],
+            encode_architecture_provenance(DzOrigin::Observed)
+        );
+        let inferred_carrier = SurfaceFormCarrierTriangle {
+            provenance: ProvenanceRecord::inferred_closure(0),
+            ..observed_carrier
+        };
+        let error =
+            prepare_surface_form_carriers(&[door], &[inferred_carrier]).unwrap_err();
+        assert!(error.contains("inferred-on-observed"), "{error}");
+        // Observed carrier with an inferred form may not claim a field tile.
+        let inferred_form = SurfaceForm {
+            provenance: ProvenanceRecord::inferred_closure(0),
+            ..door
+        };
+        let error = prepare_surface_form_carriers(
+            &[inferred_form],
+            &[SurfaceFormCarrierTriangle {
+                field_tile: Some(17),
+                ..observed_carrier
+            }],
+        )
+        .unwrap_err();
+        assert!(error.contains("field tile"), "{error}");
+        // Out-of-range field tile and form row are refused.
+        let error = prepare_surface_form_carriers(
+            &[door],
+            &[SurfaceFormCarrierTriangle {
+                field_tile: Some(FIELD_ATLAS_SLOTS as u32),
+                ..observed_carrier
+            }],
+        )
+        .unwrap_err();
+        assert!(error.contains("out of bounds"), "{error}");
+        let error = prepare_surface_form_carriers(
+            &[door],
+            &[SurfaceFormCarrierTriangle {
+                form_row: 9,
+                ..observed_carrier
+            }],
+        )
+        .unwrap_err();
+        assert!(error.contains("out of bounds"), "{error}");
+    }
+
+    #[test]
+    fn observed_detail_carrier_is_band_limited_and_provenance_isolated() {
+        let mut energy_full = 0.0f32;
+        let mut energy_mid = 0.0f32;
+        let mut energy_coarse = 0.0f32;
+        for y in 0..16 {
+            for x in 0..16 {
+                let hi = if (x + y) % 2 == 0 { 0.55 } else { 0.45 };
+                let residual_full =
+                    observed_detail_residual(true, 0.8, 1.0, [hi; 3], [0.50; 3]);
+                let residual_mid =
+                    observed_detail_residual(true, 0.8, 2.0, [hi; 3], [0.50; 3]);
+                let residual_coarse =
+                    observed_detail_residual(true, 0.8, 3.0, [hi; 3], [0.50; 3]);
+                energy_full += residual_full[0] * residual_full[0];
+                energy_mid += residual_mid[0] * residual_mid[0];
+                if residual_coarse[0] != 0.0 {
+                    energy_coarse += residual_coarse[0] * residual_coarse[0];
+                }
+            }
+        }
+        assert!(energy_full > 0.0, "high-pass band is not retained");
+        assert!(
+            energy_mid > 0.0 && energy_mid < energy_full,
+            "footprint rolloff missing: {energy_full} vs {energy_mid}"
+        );
+        assert_eq!(energy_coarse, 0.0, "coarse footprint aliases the band");
+        assert_eq!(observed_detail_keep(1.0), 1.0);
+        assert!((observed_detail_keep(2.0) - 0.5).abs() < 1.0e-6);
+        assert_eq!(observed_detail_keep(3.0), 0.0);
+        assert_eq!(observed_detail_keep(16.0), 0.0);
+        // Provenance gates before the residual: inferred supports never carry
+        // observed high-pass detail, and zero coverage carries nothing.
+        assert_eq!(
+            observed_detail_residual(false, 1.0, 1.0, [0.9; 3], [0.1; 3]),
+            [0.0; 3]
+        );
+        assert_eq!(
+            observed_detail_residual(true, 0.0, 1.0, [0.9; 3], [0.1; 3]),
+            [0.0; 3]
+        );
+        assert_eq!(
+            observed_detail_residual(true, 1.0, 1.0, [0.9; 3], [0.1; 3]),
+            [0.64; 3]
+        );
+        // The shader implements the same law with the provenance gate before
+        // any observed atlas/field sample read and screen-derivative footprint
+        // limiting.
+        let source = include_str!("room.wgsl");
+        let function = source
+            .split("fn observed_detail_band(")
+            .nth(1)
+            .expect("observed_detail_band");
+        let gate = function
+            .find("if (!observed_support")
+            .expect("observed detail provenance gate");
+        let material_sample = function
+            .find("textureSampleLevel(observed_textures")
+            .expect("observed atlas sample");
+        let field_sample = function
+            .find("textureSampleLevel(field_atlas_tex")
+            .expect("field atlas sample");
+        assert!(gate < material_sample, "atlas read before provenance gate");
+        assert!(gate < field_sample, "field atlas read before provenance gate");
+        assert!(function.contains("fwidth(hit.tex_uv.x)"));
+        assert!(function.contains("observed_detail_keep(texel_foot)"));
+        assert!(function.contains("observed_detail_keep(texels)"));
+        assert!(source.contains("fn observed_detail_keep(texel_foot: f32) -> f32"));
+        assert!(source.contains("OBSERVED_DETAIL_GAIN"));
+        for forbidden in ["role ==", "descriptor ==", "ARCH_FORM_", "hue="] {
+            assert!(
+                !function.contains(forbidden),
+                "observed detail carrier gained role/hue branch: {forbidden}"
+            );
+        }
+    }
+
+    #[test]
+    fn room_surface_query_adapter_enforces_precedence_and_join_law() {
+        use crate::surface_query::{
+            SurfaceCarrier, SurfaceHit, SurfaceRay, SupportKey,
+        };
+        use rheo_dzog::observed_world::AppearanceFace;
+        use rheo_dzog::provenance::{
+            Origin as DzOrigin, ProducerRelation, ProvenanceRecord,
+        };
+        let observed_provenance = ProvenanceRecord::new(
+            DzOrigin::Observed,
+            ProducerRelation::ObservedEvidence,
+            1,
+        );
+        let observed = direct_cpu_form(
+            9,
+            observed_provenance,
+            AppearanceFace::Reflectance,
+            37,
+            0.44,
+            0.56,
+            [0.11, 0.22, 0.33],
+        );
+        let inferred = direct_cpu_form(
+            9,
+            ProvenanceRecord::inferred_closure(0),
+            AppearanceFace::Reflectance,
+            0,
+            0.44,
+            0.56,
+            [0.11, 0.22, 0.33],
+        );
+        let ray = SurfaceRay {
+            origin: [0.0; 3],
+            direction: [0.0, 0.0, 1.0],
+            tmax: 100.0,
+        };
+        let make_hit = |carrier: SurfaceCarrier,
+                        primitive: u64,
+                        t: f32,
+                        form: rheo_dzog::surface_form::SurfaceForm,
+                        provenance: ProvenanceRecord| {
+            SurfaceHit::new(
+                carrier,
+                t,
+                [0.0, 0.0, t],
+                [0.0, 0.0, -1.0],
+                4,
+                form,
+                provenance,
+                SupportKey {
+                    carrier,
+                    primitive,
+                    material: 4,
+                    form: form.form,
+                    seed: form.seed,
+                },
+                0.8,
+                ray.direction,
+            )
+            .expect("valid hit")
+        };
+        let shell = make_hit(
+            SurfaceCarrier::ImplicitShell,
+            1,
+            1.0,
+            inferred,
+            ProvenanceRecord::inferred_closure(0),
+        );
+        let arch = make_hit(
+            SurfaceCarrier::ExactArchitectureObject,
+            2,
+            2.0,
+            inferred,
+            ProvenanceRecord::inferred_closure(0),
+        );
+        let mesh = make_hit(
+            SurfaceCarrier::ObservedMeshLeaf,
+            3,
+            5.0,
+            observed,
+            observed_provenance,
+        );
+        assert_eq!(
+            select_room_surface_carrier(&[shell, arch], ray)
+                .unwrap()
+                .unwrap()
+                .carrier,
+            SurfaceCarrier::ExactArchitectureObject
+        );
+        assert_eq!(
+            select_room_surface_carrier(&[shell, arch, mesh], ray)
+                .unwrap()
+                .unwrap()
+                .carrier,
+            SurfaceCarrier::ObservedMeshLeaf
+        );
+        // Inferred carrier borrowing an observed form is refused by the join.
+        let error = SurfaceHit::new(
+            SurfaceCarrier::HolonFieldDda,
+            2.0,
+            [0.0, 0.0, 2.0],
+            [0.0, 0.0, -1.0],
+            4,
+            observed,
+            ProvenanceRecord::inferred_closure(0),
+            SupportKey {
+                carrier: SurfaceCarrier::HolonFieldDda,
+                primitive: 4,
+                material: 4,
+                form: observed.form,
+                seed: observed.seed,
+            },
+            0.8,
+            ray.direction,
+        )
+        .unwrap_err();
+        assert!(error.contains("inferred-on-observed"), "{error}");
     }
 }

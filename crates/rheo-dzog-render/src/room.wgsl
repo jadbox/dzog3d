@@ -444,7 +444,7 @@ struct SurfaceForm {
     stats: vec4<f32>,      // anisotropy, edge_density, contrast, periodicity_scale
     relief: vec4<f32>,     // component_size_mean, relief, spatial_roughness, flow
     seed: vec4<u32>,       // seed, provenance origin, producer, generation
-    appearance: vec4<u32>, // face, field atlas tile, flags, mip bias (1/100 level)
+    appearance: vec4<u32>, // face, field atlas tile, flags|atlas_owner<<1, mip_bias|mip_owner<<16
     uv: vec4<f32>,         // u scale, v scale, angle, detail_gain
 };
 @group(0) @binding(44) var<storage, read> surface_forms: array<SurfaceForm, SURFACE_FORM_SLOTS>;
@@ -625,6 +625,13 @@ const CAVITY_GAIN: f32 = 0.12;
 // The form's height is a colour boundary too: grain and pores read as tone,
 // not only as a tilt. One law, every material.
 const RELIEF_TINT_GAIN: f32 = 0.28;
+/// Band-limited observed high-pass carrier (F2.3). The residual is the
+/// difference between two footprint-LOD samples of the observed page/field
+/// tile; the footprint window rolls it to zero before the pixel footprint
+/// aliases the carried band.
+const OBSERVED_DETAIL_GAIN: f32 = 0.80;
+const OBSERVED_DETAIL_FOOTPRINT_FULL: f32 = 1.0;
+const OBSERVED_DETAIL_FOOTPRINT_ZERO: f32 = 3.0;
 
 /// Ambient occlusion is a *visibility*, not a tint. Applied to albedo at full
 /// strength it double-counts the field's own occlusion and reads as dirt in
@@ -3520,6 +3527,86 @@ fn surface_page_sample(
     return AppearanceSample(false, vec3<f32>(0.0), false, false);
 }
 
+/// Footprint rolloff for the observed high-pass carrier. Full-retained while
+/// the footprint is at most one source texel per pixel; zero once it reaches
+/// the band's aliasing limit.
+fn observed_detail_keep(texel_foot: f32) -> f32 {
+    return 1.0 - smoothstep(
+        OBSERVED_DETAIL_FOOTPRINT_FULL,
+        OBSERVED_DETAIL_FOOTPRINT_ZERO,
+        max(texel_foot, 0.0),
+    );
+}
+
+/// Generic deterministic observed-support detail carrier (F2.3). Samples the
+/// observed page/field tile at the footprint LOD and one coarser level and
+/// returns their band-limited residual. Provenance gates before any texture
+/// read: inferred supports return zero and never touch observed pages. No hue
+/// or role branch.
+fn observed_detail_band(
+    hit: Hit,
+    form: SurfaceForm,
+    observed_support: bool,
+    frame_coord: vec2<f32>,
+) -> vec3<f32> {
+    if (!observed_support || camera.sky_zenith.w < 0.5) {
+        return vec3<f32>(0.0);
+    }
+    let coverage = clamp(form.optics.w, 0.0, 1.0);
+    if (coverage <= 0.0) {
+        return vec3<f32>(0.0);
+    }
+    let mip_bias = f32(form.appearance.w & 0xFFFFu) * 0.01;
+    let tile = material_tile(hit.tex);
+    if (tile < 256u) {
+        let texel_foot = max(fwidth(hit.tex_uv.x), fwidth(hit.tex_uv.y)) * 128.0;
+        let keep = observed_detail_keep(texel_foot);
+        if (keep <= 0.0) {
+            return vec3<f32>(0.0);
+        }
+        let tile_xy = vec2<f32>(f32(tile % 16u), f32(tile / 16u));
+        let inset = (fract(hit.tex_uv) * 126.0 + 1.0) / 128.0;
+        let atlas_uv = (tile_xy + inset) / 16.0;
+        let lod = clamp(log2(max(texel_foot, 1.0)) + mip_bias, 0.0, 6.0);
+        let hi = textureSampleLevel(observed_textures, samp, atlas_uv, lod);
+        let lo = textureSampleLevel(
+            observed_textures,
+            samp,
+            atlas_uv,
+            min(lod + 1.0, 7.0),
+        );
+        let residual = hi.rgb - lo.rgb;
+        return residual * (keep * coverage * OBSERVED_DETAIL_GAIN);
+    }
+    let field_tile = form.appearance.y;
+    if (camera.field_tex.x > 0.5 && field_tile < FIELD_ATLAS_SLOTS) {
+        let tile_xy = vec2<f32>(
+            f32(field_tile % FIELD_ATLAS_COLUMNS),
+            f32(field_tile / FIELD_ATLAS_COLUMNS),
+        );
+        let tiled = fract(frame_coord * camera.field_tex.y);
+        let atlas_uv = (tile_xy + (tiled * 126.0 + 1.0) / 128.0)
+            / f32(FIELD_ATLAS_COLUMNS);
+        let dist = length(hit.p - camera.position_time.xyz);
+        let focal = camera.resolution.y * 0.5 / max(camera.forward_tan.w, 1.0e-4);
+        let texels = dist / max(focal, 1.0) * 128.0 * camera.field_tex.y;
+        let keep = observed_detail_keep(texels);
+        if (keep <= 0.0) {
+            return vec3<f32>(0.0);
+        }
+        let lod = clamp(log2(max(texels, 1.0)) + mip_bias, 0.0, 7.0);
+        let hi = textureSampleLevel(field_atlas_tex, field_atlas_samp, atlas_uv, lod);
+        let lo = textureSampleLevel(
+            field_atlas_tex,
+            field_atlas_samp,
+            atlas_uv,
+            min(lod + 1.0, 7.0),
+        );
+        return (hi.rgb - lo.rgb) * (keep * coverage * OBSERVED_DETAIL_GAIN);
+    }
+    return vec3<f32>(0.0);
+}
+
 /// Footprint-limited spatial terms. Every frequency resolves to its mean
 /// before the pixel footprint aliases: the lattice tone/seam, the four
 /// material bands and the broad mottle share one aperture.
@@ -3670,6 +3757,11 @@ fn evaluate_micro_surface(
             radiance_page = page.radiance;
         }
     }
+    // Observed-support band-limited high-pass carrier: zero on inferred
+    // supports; a luma residual multiplicative modulation on observed pages.
+    let detail_band = observed_detail_band(hit, form, observed_support, frame.coord);
+    let detail_luma = dot(detail_band, vec3<f32>(0.2126, 0.7152, 0.0722));
+    albedo *= clamp(1.0 + detail_luma, 0.65, 1.35);
     albedo = clamp(albedo, vec3<f32>(0.0), vec3<f32>(1.0));
     // Observed lightmap / witness-radiance fallback lives on observed supports
     // only. A fused witness surface carries radiance directly; a page-less
