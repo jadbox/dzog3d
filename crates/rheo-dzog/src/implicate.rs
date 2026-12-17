@@ -832,6 +832,67 @@ impl BiomeObject {
     }
 }
 
+/// One observed actor/process track carried by the biome record (non-surface
+/// provenance; never a world-surface object or seed feature).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BiomeProcessTrack {
+    pub region: u16,
+    pub support: u16,
+    pub material: u16,
+    pub anchor: [f32; 2],
+    pub half_extent: [f32; 2],
+    pub emission: f32,
+    pub weight: f32,
+    pub support_count: u32,
+    pub confidence: f32,
+    pub attachment: ObjectAttachment,
+    pub temporal: TemporalMode,
+    pub lifetime_s: Option<[f32; 2]>,
+    pub cadence_hz: Option<f32>,
+    pub observer_attached: bool,
+    pub provenance: ProvenanceRecord,
+    pub track: crate::observed_world::ProcessTrack,
+}
+
+impl BiomeProcessTrack {
+    pub fn validate(&self, regions: usize, materials: usize) -> Result<(), String> {
+        if self.region as usize >= regions || self.material as usize >= materials || self.support > 2 {
+            return Err("biome process track region/support/material is outside bounds".into());
+        }
+        if self.anchor.iter().chain(self.half_extent.iter()).any(|v| !v.is_finite())
+            || self.half_extent.iter().any(|v| *v < 0.0)
+            || !self.emission.is_finite()
+            || self.emission < 0.0
+            || !self.weight.is_finite()
+            || self.weight < 0.0
+            || !self.confidence.is_finite()
+            || !(0.0..=1.0).contains(&self.confidence)
+            || self
+                .lifetime_s
+                .is_some_and(|l| l.iter().any(|v| !v.is_finite()) || l[1] < l[0])
+            || self.cadence_hz.is_some_and(|v| !v.is_finite() || v < 0.0)
+        {
+            return Err("biome process track fields are invalid".into());
+        }
+        if !crate::observed_world::process_provenance_allowed(
+            &self.provenance,
+            self.observer_attached,
+        ) {
+            return Err("biome process track provenance is invalid".into());
+        }
+        self.track.validate()?;
+        if self.track.events.iter().any(|event| {
+            !crate::observed_world::process_provenance_allowed(
+                &event.provenance,
+                self.observer_attached,
+            )
+        }) {
+            return Err("biome process track event provenance is invalid".into());
+        }
+        Ok(())
+    }
+}
+
 /// Preserved world material-merge policy bound to the observed digest.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BiomeMergePolicy {
@@ -840,6 +901,10 @@ pub struct BiomeMergePolicy {
     pub retained: usize,
     pub merged: u32,
     pub strategy: String,
+    /// Observed actor/process tracks carried additively by the biome record
+    /// (observer/free processes only; never world-surface objects).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub process_tracks: Vec<BiomeProcessTrack>,
 }
 
 /// Ordered whole-video biome invariants with source and observer digests.
@@ -891,6 +956,14 @@ impl SeedBiome {
             object.validate(self.regions.len(), materials)?;
             if object.observer_attached {
                 return Err("observer-attached object cannot enter the world biome".into());
+            }
+        }
+        if let Some(meta) = &self.world_merge {
+            if meta.process_tracks.len() > MAX_SEED_FEATURES {
+                return Err("seed biome process track set exceeds its record bound".into());
+            }
+            for track in &meta.process_tracks {
+                track.validate(self.regions.len(), materials)?;
             }
         }
         Ok(())
@@ -1118,6 +1191,43 @@ impl SeedBiome {
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
+        let process_tracks = world
+            .features
+            .iter()
+            .filter_map(|feature| -> Option<Result<BiomeProcessTrack, String>> {
+                let track = feature.track.as_ref()?;
+                let detail = feature.object.unwrap_or(crate::observed_world::ObjectDetail {
+                    anchor_world: None,
+                    orientation: None,
+                    extent_world: None,
+                    depth: None,
+                    relief: None,
+                    attachment: ObjectAttachment::Surface,
+                    temporal: TemporalMode::Static,
+                    lifetime_s: None,
+                    cadence_hz: None,
+                    observer_attached: false,
+                });
+                Some(map_mat(feature.material).map(|material| BiomeProcessTrack {
+                    region: feature.region,
+                    support: feature.support,
+                    material,
+                    anchor: feature.anchor,
+                    half_extent: feature.half_extent,
+                    emission: feature.emission,
+                    weight: feature.weight,
+                    support_count: feature.support_count,
+                    confidence: feature.confidence,
+                    attachment: detail.attachment,
+                    temporal: detail.temporal,
+                    lifetime_s: detail.lifetime_s,
+                    cadence_hz: detail.cadence_hz,
+                    observer_attached: detail.observer_attached,
+                    provenance: feature.provenance,
+                    track: track.clone(),
+                }))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
         let biome = Self {
             source_digest: seed.source_digest,
             observer_digest,
@@ -1131,6 +1241,7 @@ impl SeedBiome {
                 retained: world.merge_policy.retained,
                 merged: world.merge_policy.merged,
                 strategy: world.merge_policy.strategy.clone(),
+                process_tracks,
             }),
         };
         biome.validate(seed.materials.len(), seed.levels)?;

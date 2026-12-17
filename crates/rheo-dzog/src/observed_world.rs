@@ -33,6 +33,10 @@ pub const OBSERVED_WORLD_SECTION: &str = "observed/world";
 pub const MAX_OBSERVED_WORLD_REGIONS: usize = 64;
 /// Maximum observed features bound.
 pub const MAX_OBSERVED_WORLD_FEATURES: usize = 1024;
+/// Maximum stored trajectory samples per tracked process.
+pub const MAX_TRACK_SAMPLES: usize = 32;
+/// Maximum stored events per tracked process.
+pub const MAX_TRACK_EVENTS: usize = 64;
 
 /// Whether an appearance record holds radiative observations or de-lit
 /// reflectance. Light is applied once to reflectance pages only.
@@ -373,6 +377,219 @@ impl ObjectDetail {
     }
 }
 
+/// One bounded silhouette/bbox/scale trajectory sample of a tracked process.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TrackSample {
+    /// Source frame index this sample was observed in.
+    pub frame: usize,
+    /// Normalised window bbox `[x0, y0, x1, y1]`.
+    pub bbox: [f32; 4],
+    /// Support-local anchor `[across, vertical]`.
+    pub anchor: [f32; 2],
+    /// Support-local half extent scale `[across, vertical]`.
+    pub scale: [f32; 2],
+    /// Component pixel fill inside its bbox `[0, 1]`.
+    pub silhouette_fill: f32,
+    /// Component pixel share of its frame `[0, 1]`.
+    pub area_share: f32,
+}
+
+impl TrackSample {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.bbox.iter().any(|v| !v.is_finite())
+            || self.bbox[0] > self.bbox[2]
+            || self.bbox[1] > self.bbox[3]
+            || self
+                .anchor
+                .iter()
+                .chain(self.scale.iter())
+                .any(|v| !v.is_finite())
+            || self.scale.iter().any(|v| *v < 0.0)
+            || !self.silhouette_fill.is_finite()
+            || !(0.0..=1.0).contains(&self.silhouette_fill)
+            || !self.area_share.is_finite()
+            || !(0.0..=1.0).contains(&self.area_share)
+        {
+            return Err("track sample is invalid".into());
+        }
+        Ok(())
+    }
+}
+
+/// Deterministic summary of a process trajectory.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TrackTrajectory {
+    /// Number of associated observations behind the summary.
+    pub samples: usize,
+    pub start_frame: usize,
+    pub end_frame: usize,
+    pub start_anchor: [f32; 2],
+    pub end_anchor: [f32; 2],
+    pub path_length: f32,
+    pub endpoint_displacement: f32,
+    pub mean_scale: [f32; 2],
+    pub min_scale: [f32; 2],
+    pub max_scale: [f32; 2],
+    pub mean_area_share: f32,
+    pub mean_silhouette_fill: f32,
+}
+
+impl TrackTrajectory {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.start_frame > self.end_frame
+            || [
+                self.start_anchor[0],
+                self.start_anchor[1],
+                self.end_anchor[0],
+                self.end_anchor[1],
+                self.path_length,
+                self.endpoint_displacement,
+                self.mean_scale[0],
+                self.mean_scale[1],
+                self.min_scale[0],
+                self.min_scale[1],
+                self.max_scale[0],
+                self.max_scale[1],
+                self.mean_area_share,
+                self.mean_silhouette_fill,
+            ]
+            .iter()
+            .any(|v| !v.is_finite())
+            || self.path_length < 0.0
+            || self.endpoint_displacement < 0.0
+            || self.mean_scale.iter().any(|v| *v < 0.0)
+            || self.min_scale.iter().any(|v| *v < 0.0)
+            || self.max_scale.iter().any(|v| *v < 0.0)
+            || !(0.0..=1.0).contains(&self.mean_area_share)
+            || !(0.0..=1.0).contains(&self.mean_silhouette_fill)
+        {
+            return Err("track trajectory is invalid".into());
+        }
+        Ok(())
+    }
+}
+
+/// Honest observed process event kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrackEventKind {
+    Appearance,
+    Disappearance,
+    Fission,
+    Fusion,
+}
+
+impl TrackEventKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Appearance => "appearance",
+            Self::Disappearance => "disappearance",
+            Self::Fission => "fission",
+            Self::Fusion => "fusion",
+        }
+    }
+
+    pub fn rank(self) -> u8 {
+        match self {
+            Self::Appearance => 0,
+            Self::Fission => 1,
+            Self::Fusion => 2,
+            Self::Disappearance => 3,
+        }
+    }
+}
+
+/// One measured temporal process event with frame/lifetime and provenance.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TrackEvent {
+    pub kind: TrackEventKind,
+    /// Source frame index where the event was observed.
+    pub frame: usize,
+    /// Lifetime window of the track carrying this event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lifetime_s: Option<[f32; 2]>,
+    /// Support-local anchor of the related track at a fission/fusion event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub related_anchor: Option<[f32; 2]>,
+    pub confidence: f32,
+    pub provenance: ProvenanceRecord,
+}
+
+/// Measured actor/process track evidence: bounded trajectory samples,
+/// summary, IoU track confidence and honest events. Legacy records omit it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct ProcessTrack {
+    #[serde(default)]
+    pub samples: Vec<TrackSample>,
+    #[serde(default)]
+    pub trajectory: TrackTrajectory,
+    /// Mean bbox IoU of associated observations in `[0, 1]`.
+    #[serde(default)]
+    pub iou_confidence: f32,
+    #[serde(default)]
+    pub events: Vec<TrackEvent>,
+}
+
+/// Observed/mirrored provenance with an observer producer is lawful only on
+/// observer-attached processes; event provenance follows the same rule.
+pub(crate) fn process_provenance_allowed(
+    provenance: &ProvenanceRecord,
+    observer_attached: bool,
+) -> bool {
+    if provenance.validate().is_ok() {
+        return true;
+    }
+    observer_attached
+        && provenance.origin == Origin::Observed
+        && matches!(
+            provenance.producer,
+            ProducerRelation::ObserverViewport | ProducerRelation::ObserverHeld
+        )
+}
+
+impl ProcessTrack {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.samples.len() > MAX_TRACK_SAMPLES || self.events.len() > MAX_TRACK_EVENTS {
+            return Err("process track exceeds record bounds".into());
+        }
+        for sample in &self.samples {
+            sample.validate()?;
+        }
+        self.trajectory.validate()?;
+        if !self.iou_confidence.is_finite() || !(0.0..=1.0).contains(&self.iou_confidence) {
+            return Err("process track iou confidence is invalid".into());
+        }
+        for event in &self.events {
+            if !event.confidence.is_finite() || !(0.0..=1.0).contains(&event.confidence) {
+                return Err("process track event confidence is invalid".into());
+            }
+            if event
+                .lifetime_s
+                .is_some_and(|l| l.iter().any(|v| !v.is_finite()) || l[1] < l[0])
+            {
+                return Err("process track event lifetime is invalid".into());
+            }
+            if event
+                .related_anchor
+                .is_some_and(|a| a.iter().any(|v| !v.is_finite()))
+            {
+                return Err("process track event related anchor is invalid".into());
+            }
+            if !process_provenance_allowed(&event.provenance, true) {
+                return Err("process track event provenance is invalid".into());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn event_count(&self, kind: TrackEventKind) -> usize {
+        self.events
+            .iter()
+            .filter(|event| event.kind == kind)
+            .count()
+    }
+}
+
 /// Recurrent projective motor relation between two contacted regions.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TransitionMotor {
@@ -626,6 +843,10 @@ pub struct ObservedFeature {
     /// v2 object/feature attachment, geometry and temporal detail.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub object: Option<ObjectDetail>,
+    /// Measured actor/process track evidence (observer/free processes only;
+    /// world-surface objects leave this absent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track: Option<ProcessTrack>,
 }
 
 /// Whether a feature p-set is a world-surface object that may be baked into
@@ -658,6 +879,23 @@ impl ObservedFeature {
         }
         if let Some(object) = &self.object {
             object.validate()?;
+        }
+        if let Some(track) = &self.track {
+            track.validate()?;
+            let observer_attached = self
+                .object
+                .as_ref()
+                .is_some_and(|object| object.observer_attached || object.attachment != ObjectAttachment::Surface);
+            if !process_provenance_allowed(&self.provenance, observer_attached) {
+                return Err("observed feature track provenance is invalid".into());
+            }
+            if track
+                .events
+                .iter()
+                .any(|event| !process_provenance_allowed(&event.provenance, observer_attached))
+            {
+                return Err("observed feature track event provenance is invalid".into());
+            }
         }
         Ok(())
     }
@@ -1371,6 +1609,7 @@ mod tests {
                 confidence: 0.05,
                 provenance: observed_evidence_provenance(),
                 object: object(),
+                track: None,
             }],
             contacts: vec![ObservedContact {
                 a: 0,
@@ -1417,6 +1656,8 @@ mod tests {
             "\"relation\":",
             "\"residual\":",
             "\"prior_spatial_form\":",
+            "\"track\":",
+            "\"process_tracks\":",
         ] {
             if let Some(pos) = text.find(key) {
                 panic!(
@@ -1928,5 +2169,186 @@ mod tests {
         legacy_feature
             .validate(world.regions.len(), world.materials.len())
             .unwrap();
+    }
+
+    fn sample_track(provenance: ProvenanceRecord, frame_base: usize) -> ProcessTrack {
+        let sample = |frame: usize, shift: f32| TrackSample {
+            frame: frame_base + frame,
+            bbox: [0.2 + shift, 0.2, 0.4 + shift, 0.5],
+            anchor: [0.1 + shift, 0.5],
+            scale: [0.05, 0.08],
+            silhouette_fill: 0.8,
+            area_share: 0.03,
+        };
+        ProcessTrack {
+            samples: vec![sample(0, 0.0), sample(1, 0.02), sample(2, 0.04)],
+            trajectory: TrackTrajectory {
+                samples: 3,
+                start_frame: frame_base,
+                end_frame: frame_base + 2,
+                start_anchor: [0.1, 0.5],
+                end_anchor: [0.14, 0.5],
+                path_length: 0.08,
+                endpoint_displacement: 0.04,
+                mean_scale: [0.05, 0.08],
+                min_scale: [0.05, 0.08],
+                max_scale: [0.05, 0.08],
+                mean_area_share: 0.03,
+                mean_silhouette_fill: 0.8,
+            },
+            iou_confidence: 0.85,
+            events: vec![
+                TrackEvent {
+                    kind: TrackEventKind::Appearance,
+                    frame: frame_base,
+                    lifetime_s: Some([frame_base as f32, (frame_base + 2) as f32]),
+                    related_anchor: None,
+                    confidence: 0.8,
+                    provenance,
+                },
+                TrackEvent {
+                    kind: TrackEventKind::Disappearance,
+                    frame: frame_base + 2,
+                    lifetime_s: Some([frame_base as f32, (frame_base + 2) as f32]),
+                    related_anchor: None,
+                    confidence: 0.8,
+                    provenance,
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn actor_process_tracks_carry_through_biome_and_process_without_seed_leak() {
+        use crate::provenance::ProducerRelation;
+        let mut world = world();
+        assert!(world.features[0].track.is_none());
+        let mut observer = world.features[0].clone();
+        observer.anchor = [0.25, 0.4];
+        observer.object = Some(ObjectDetail {
+            anchor_world: None,
+            orientation: Some([1.0, 0.0, 0.0]),
+            extent_world: None,
+            depth: None,
+            relief: Some(0.3),
+            attachment: ObjectAttachment::CameraViewport,
+            temporal: TemporalMode::ObserverAttached,
+            lifetime_s: Some([0.0, 3.0]),
+            cadence_hz: None,
+            observer_attached: true,
+        });
+        observer.provenance =
+            ProvenanceRecord::new(Origin::Observed, ProducerRelation::ObserverViewport, 0);
+        observer.track = Some(sample_track(observer.provenance, 0));
+        let mut actor = world.features[0].clone();
+        actor.anchor = [-0.25, 0.5];
+        actor.object = Some(ObjectDetail {
+            anchor_world: None,
+            orientation: Some([0.0, 1.0, 0.0]),
+            extent_world: None,
+            depth: None,
+            relief: Some(0.4),
+            attachment: ObjectAttachment::Free,
+            temporal: TemporalMode::Moving,
+            lifetime_s: Some([0.0, 5.0]),
+            cadence_hz: None,
+            observer_attached: false,
+        });
+        actor.track = Some(sample_track(actor.provenance, 2));
+        world.features.push(observer);
+        world.features.push(actor);
+        world.validate().unwrap();
+        let bytes = world.encode().unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.contains("\"track\""));
+        assert!(text.contains("\"events\""));
+        let decoded = ObservedWorld::decode(&bytes).unwrap();
+        assert_eq!(decoded, world);
+        assert_eq!(decoded.features[1].track, world.features[1].track);
+        assert_eq!(decoded.features[2].track, world.features[2].track);
+        // World-surface projection and seed keep only the surface feature.
+        let projected = world.project_room_set().unwrap();
+        assert_eq!(projected.features.len(), 1);
+        let mut seed = ImplicateSeed::new(
+            0.25,
+            SeedBounds::new([-2.0; 3], [2.0; 3]).unwrap(),
+            1,
+            [3u8; 32],
+        )
+        .unwrap();
+        let binding = append_observed_world(&mut seed, &world).unwrap();
+        assert_eq!(seed.features.len(), 1);
+        // Biome carries both actor/observer tracks additively in metadata,
+        // never as world-surface objects or seed features.
+        let biome = crate::implicate::SeedBiome::from_observed_world(
+            &seed,
+            &world,
+            &binding.material_map,
+            [9u8; 32],
+        )
+        .unwrap();
+        biome.validate(seed.materials.len(), seed.levels).unwrap();
+        assert_eq!(biome.objects.len(), 2);
+        assert!(biome.objects.iter().all(|object| !object.observer_attached));
+        let meta = biome.world_merge.as_ref().expect("biome world meta");
+        assert_eq!(meta.process_tracks.len(), 2);
+        assert_eq!(meta.process_tracks[0].track, *world.features[1].track.as_ref().unwrap());
+        assert_eq!(meta.process_tracks[1].track, *world.features[2].track.as_ref().unwrap());
+        let biome_json = serde_json::to_vec(&biome).unwrap();
+        let biome_decoded: crate::implicate::SeedBiome =
+            serde_json::from_slice(&biome_json).unwrap();
+        assert_eq!(biome_decoded, biome);
+        biome_decoded
+            .validate(seed.materials.len(), seed.levels)
+            .unwrap();
+        seed.biome = Some(biome.clone());
+        let report =
+            crate::world_report::build_world_report_with_observed_world(Some(&seed), None, Some(&world), None);
+        let observed_report = report.observed_world.expect("observed world report");
+        assert_eq!(observed_report.process_track_count, 2);
+        assert_eq!(observed_report.process_event_count, 4);
+        assert_eq!(observed_report.process_appearance_count, 2);
+        assert_eq!(observed_report.process_disappearance_count, 2);
+        assert!((observed_report.process_track_confidence_mean - 0.85).abs() < 1.0e-6);
+        assert_eq!(
+            report.biome.expect("biome report").process_track_count,
+            2
+        );
+        // Process conversion carries the same measured track evidence for
+        // observed-world features and for biome-preserved processes.
+        let clock = crate::process::ProcessClock::at_zero(30.0).unwrap();
+        let processes = crate::process::ProcessSet::from_observed_world(&world, clock).unwrap();
+        assert_eq!(processes.processes.len(), 3);
+        assert!(processes.processes[0].track.is_none());
+        assert_eq!(processes.processes[1].track, world.features[1].track);
+        assert_eq!(processes.processes[2].track, world.features[2].track);
+        let process_bytes = processes.encode().unwrap();
+        let process_decoded = crate::process::ProcessSet::decode(&process_bytes).unwrap();
+        assert_eq!(process_decoded, processes);
+        let from_biome = crate::process::ProcessSet::from_seed_biome(&biome, clock).unwrap();
+        assert_eq!(from_biome.processes.len(), 3);
+        assert_eq!(
+            from_biome
+                .processes
+                .iter()
+                .filter(|record| record.track.is_some())
+                .count(),
+            2
+        );
+        assert!(from_biome
+            .processes
+            .iter()
+            .filter(|record| record.is_world_geometry())
+            .all(|record| record.track.is_none()));
+
+        // Legacy v2 decode: the same bytes without any added track keys
+        // decode with defaults absent and re-encode without injecting fields.
+        let legacy = self::world();
+        let legacy_bytes = legacy.encode().unwrap();
+        let legacy_text = String::from_utf8_lossy(&legacy_bytes);
+        assert!(!legacy_text.contains("\"track\""));
+        let legacy_decoded = ObservedWorld::decode(&legacy_bytes).unwrap();
+        assert_eq!(legacy_decoded, legacy);
+        assert_eq!(legacy_decoded.encode().unwrap(), legacy_bytes);
     }
 }

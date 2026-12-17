@@ -9,7 +9,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::observed_world::{AppearanceFace, ObservedWorld, SpatialFormStats};
+use crate::observed_world::{
+    AppearanceFace, ObservedFeature, ObservedMaterial, ObservedWorld, SpatialFormStats,
+    feature_is_world_surface,
+};
 use crate::provenance::Origin;
 use crate::surface_form::SurfaceForm;
 
@@ -54,6 +57,48 @@ pub struct MaterialTarget {
     pub weight: f32,
 }
 
+/// One measured object/feature-form target computed from observed residual
+/// masks (extent, relief, albedo, material form and spatial-form statistics).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ObjectTarget {
+    pub half_extent: [f32; 2],
+    pub relief: f32,
+    pub albedo: [f32; 3],
+    pub form: u32,
+    pub spatial: SpatialFormStats,
+    pub weight: f32,
+}
+
+impl ObjectTarget {
+    pub fn validate(&self) -> Result<(), String> {
+        if self
+            .half_extent
+            .iter()
+            .any(|v| !v.is_finite() || *v < 0.0)
+            || !self.relief.is_finite()
+            || !(0.0..=1.0).contains(&self.relief)
+            || self
+                .albedo
+                .iter()
+                .any(|v| !v.is_finite() || !(0.0..=1.0).contains(v))
+            || !self.weight.is_finite()
+            || self.weight < 0.0
+        {
+            return Err("object residual target is invalid".into());
+        }
+        self.spatial.validate()?;
+        Ok(())
+    }
+}
+
+fn is_zero_usize(value: &usize) -> bool {
+    *value == 0
+}
+
+fn is_zero_f32(value: &f32) -> bool {
+    *value == 0.0
+}
+
 /// Result of one residual loop run.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ResidualReport {
@@ -65,6 +110,19 @@ pub struct ResidualReport {
     pub converged: bool,
     pub skipped_inferred: usize,
     pub skipped_radiance: usize,
+    /// Additive observed object/feature residual counts and deltas.
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub updated_objects: usize,
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub skipped_object_inferred: usize,
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub skipped_object_radiance: usize,
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub skipped_object_process: usize,
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub object_mean_delta_before: f32,
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub object_mean_delta_after: f32,
 }
 
 impl ResidualReport {
@@ -82,6 +140,10 @@ impl ResidualReport {
             || self.mean_delta_before < 0.0
             || !self.mean_delta_after.is_finite()
             || self.mean_delta_after < 0.0
+            || !self.object_mean_delta_before.is_finite()
+            || self.object_mean_delta_before < 0.0
+            || !self.object_mean_delta_after.is_finite()
+            || self.object_mean_delta_after < 0.0
         {
             return Err("residual report delta is invalid".into());
         }
@@ -253,6 +315,12 @@ pub fn refine_surface_forms(
         converged,
         skipped_inferred,
         skipped_radiance,
+        updated_objects: 0,
+        skipped_object_inferred: 0,
+        skipped_object_radiance: 0,
+        skipped_object_process: 0,
+        object_mean_delta_before: 0.0,
+        object_mean_delta_after: 0.0,
     })
 }
 
@@ -262,7 +330,7 @@ pub fn refine_surface_forms(
 /// targets through the bounded fixed-point loop and fold the refined spatial
 /// form, roughness and albedo mix back into the world's material p-sets.
 /// Inferred forms and observed radiance pages are untouched and counted.
-pub fn refine_observed_world(
+fn refine_observed_world_materials(
     world: &mut ObservedWorld,
     targets: &[Option<MaterialTarget>],
     config: ResidualConfig,
@@ -317,6 +385,302 @@ pub fn refine_observed_world(
             appearance.prior_spatial_form = priors[index];
         }
     }
+    Ok(report)
+}
+
+pub fn refine_observed_world(
+    world: &mut ObservedWorld,
+    targets: &[Option<MaterialTarget>],
+    config: ResidualConfig,
+) -> Result<ResidualReport, String> {
+    let report = refine_observed_world_materials(world, targets, config)?;
+    world.residual = Some(report.clone());
+    Ok(report)
+}
+
+enum ObjectClass {
+    Eligible,
+    Process,
+    Inferred,
+    Radiance,
+}
+
+fn classify_observed_object(
+    feature: &ObservedFeature,
+    material: Option<&ObservedMaterial>,
+) -> ObjectClass {
+    if !feature_is_world_surface(feature) {
+        return ObjectClass::Process;
+    }
+    if feature.provenance.origin != Origin::Observed {
+        return ObjectClass::Inferred;
+    }
+    let Some(appearance) = material.and_then(|material| material.appearance.as_ref()) else {
+        return ObjectClass::Inferred;
+    };
+    if appearance.provenance.origin != Origin::Observed {
+        return ObjectClass::Inferred;
+    }
+    if appearance.appearance.face == AppearanceFace::Radiance {
+        return ObjectClass::Radiance;
+    }
+    ObjectClass::Eligible
+}
+
+fn object_delta(feature: &ObservedFeature, material: &ObservedMaterial, target: &ObjectTarget) -> f32 {
+    let extent = 0.5
+        * ((feature.half_extent[0] - target.half_extent[0]).abs()
+            + (feature.half_extent[1] - target.half_extent[1]).abs());
+    let relief = (feature
+        .object
+        .as_ref()
+        .and_then(|object| object.relief)
+        .unwrap_or(0.0)
+        - target.relief)
+        .abs();
+    let albedo = (0..3)
+        .map(|channel| (material.albedo[channel] - target.albedo[channel]).abs())
+        .sum::<f32>()
+        / 3.0;
+    let spatial = match material.appearance.as_ref() {
+        Some(appearance) => form_delta(&appearance.spatial_form, &target.spatial),
+        None => form_delta(
+            &SpatialFormStats {
+                roughness: material.roughness,
+                ..SpatialFormStats::default()
+            },
+            &target.spatial,
+        ),
+    };
+    let form = if material.form == target.form { 0.0 } else { 0.25 };
+    (extent + relief + albedo + spatial + form) / 5.0
+}
+
+fn refine_observed_objects_impl(
+    world: &mut ObservedWorld,
+    targets: &[Option<ObjectTarget>],
+    config: ResidualConfig,
+) -> Result<ResidualReport, String> {
+    config.validate()?;
+    if world.features.len() != targets.len() {
+        return Err("residual features and object targets length mismatch".into());
+    }
+    for target in targets.iter().flatten() {
+        target.validate()?;
+    }
+    let mut skipped_object_inferred = 0usize;
+    let mut skipped_object_radiance = 0usize;
+    let mut skipped_object_process = 0usize;
+    let mut before_sum = 0.0f32;
+    let mut count = 0usize;
+    let mut updated_flags = vec![false; world.features.len()];
+    let mut steps_run = 0usize;
+    let mut converged = false;
+    for step in 1..=config.max_steps as usize {
+        let mut max_delta = 0.0f32;
+        let mut step_updated = 0usize;
+        for index in 0..world.features.len() {
+            // Classify without holding a mutable borrow of the feature.
+            let class = classify_observed_object(
+                &world.features[index],
+                world.materials.get(world.features[index].material as usize),
+            );
+            match class {
+                ObjectClass::Process => {
+                    if step == 1 {
+                        skipped_object_process += 1;
+                    }
+                    continue;
+                }
+                ObjectClass::Inferred => {
+                    if step == 1 {
+                        skipped_object_inferred += 1;
+                    }
+                    continue;
+                }
+                ObjectClass::Radiance => {
+                    if step == 1 {
+                        skipped_object_radiance += 1;
+                    }
+                    continue;
+                }
+                ObjectClass::Eligible => {}
+            }
+            if world.features[index].object.is_none() {
+                continue;
+            }
+            let Some(target) = targets[index] else {
+                continue;
+            };
+            if !target.weight.is_finite() || target.weight <= 0.0 {
+                continue;
+            }
+            let material_index = world.features[index].material as usize;
+            let before = object_delta(
+                &world.features[index],
+                &world.materials[material_index],
+                &target,
+            );
+            if step == 1 {
+                before_sum += before;
+                count += 1;
+            }
+            if before <= config.tolerance {
+                max_delta = max_delta.max(before);
+                continue;
+            }
+            let feature = &mut world.features[index];
+            feature.half_extent[0] =
+                blend_f32(feature.half_extent[0], target.half_extent[0], config.rate, 0.0, 1.0);
+            feature.half_extent[1] =
+                blend_f32(feature.half_extent[1], target.half_extent[1], config.rate, 0.0, 1.0);
+            if let Some(object) = feature.object.as_mut() {
+                object.relief = Some(blend_f32(
+                    object.relief.unwrap_or(0.0),
+                    target.relief,
+                    config.rate,
+                    0.0,
+                    1.0,
+                ));
+            }
+            let material = &mut world.materials[material_index];
+            for channel in 0..3 {
+                material.albedo[channel] = blend_f32(
+                    material.albedo[channel],
+                    target.albedo[channel],
+                    config.rate * 0.5,
+                    0.0,
+                    1.0,
+                );
+            }
+            material.form = target.form;
+            material.roughness = highlight_spatial_step(material, &target.spatial, config.rate);
+            updated_flags[index] = true;
+            step_updated += 1;
+            let after = object_delta(
+                &world.features[index],
+                &world.materials[material_index],
+                &target,
+            );
+            max_delta = max_delta.max(after);
+        }
+        steps_run = step;
+        if step_updated == 0 || max_delta <= config.tolerance {
+            converged = true;
+            break;
+        }
+    }
+    for (index, feature) in world.features.iter().enumerate() {
+        let material_index = feature.material as usize;
+        let class = classify_observed_object(feature, world.materials.get(material_index));
+        if !matches!(class, ObjectClass::Eligible) || feature.object.is_none() {
+            continue;
+        }
+        let Some(target) = targets[index] else {
+            continue;
+        };
+        if target.weight.is_finite() && target.weight > 0.0 {
+            feature.validate(world.regions.len(), world.materials.len())?;
+        }
+    }
+    for material in &world.materials {
+        material.validate()?;
+    }
+    let mut after_sum = 0.0f32;
+    for (index, feature) in world.features.iter().enumerate() {
+        let material_index = feature.material as usize;
+        let class = classify_observed_object(feature, world.materials.get(material_index));
+        if !matches!(class, ObjectClass::Eligible) || feature.object.is_none() {
+            continue;
+        }
+        let Some(target) = targets[index] else {
+            continue;
+        };
+        if target.weight.is_finite() && target.weight > 0.0 {
+            after_sum += object_delta(feature, &world.materials[material_index], &target);
+        }
+    }
+    let updated_objects = updated_flags.into_iter().filter(|flag| *flag).count();
+    Ok(ResidualReport {
+        schema: RESIDUAL_SCHEMA.into(),
+        steps: steps_run,
+        updated_materials: 0,
+        mean_delta_before: 0.0,
+        mean_delta_after: 0.0,
+        converged,
+        skipped_inferred: 0,
+        skipped_radiance: 0,
+        updated_objects,
+        skipped_object_inferred,
+        skipped_object_radiance,
+        skipped_object_process,
+        object_mean_delta_before: if count > 0 {
+            before_sum / count as f32
+        } else {
+            0.0
+        },
+        object_mean_delta_after: if count > 0 {
+            after_sum / count as f32
+        } else {
+            0.0
+        },
+    })
+}
+
+fn highlight_spatial_step(
+    material: &mut ObservedMaterial,
+    target: &SpatialFormStats,
+    rate: f32,
+) -> f32 {
+    if let Some(appearance) = material.appearance.as_mut() {
+        appearance.spatial_form = step_spatial(&appearance.spatial_form, target, rate);
+        appearance.spatial_form.roughness = appearance.spatial_form.roughness.clamp(0.05, 0.95);
+        appearance.spatial_form.relief = appearance.spatial_form.relief.clamp(0.0, 1.0);
+        appearance.spatial_form.roughness
+    } else {
+        material.roughness
+    }
+}
+
+/// Refine observed-support object/feature p-sets toward measured residual-mask
+/// targets. Only observed world-surface objects with observed reflectance
+/// materials are updated; inferred forms, observed radiance pages and
+/// observer/free processes are untouched and counted. Deterministic bounded
+/// fixed point / step budget.
+pub fn refine_observed_objects(
+    world: &mut ObservedWorld,
+    targets: &[Option<ObjectTarget>],
+    config: ResidualConfig,
+) -> Result<ResidualReport, String> {
+    let report = refine_observed_objects_impl(world, targets, config)?;
+    world.residual = Some(report.clone());
+    Ok(report)
+}
+
+/// Combined material + object residual re-enfolding on observed supports.
+/// Additive counts/deltas from both passes live in one report.
+pub fn refine_observed_world_with_objects(
+    world: &mut ObservedWorld,
+    material_targets: &[Option<MaterialTarget>],
+    object_targets: &[Option<ObjectTarget>],
+    config: ResidualConfig,
+) -> Result<ResidualReport, String> {
+    config.validate()?;
+    if world.features.len() != object_targets.len() {
+        return Err("residual features and object targets length mismatch".into());
+    }
+    let mut report = refine_observed_world_materials(world, material_targets, config)?;
+    if !world.features.is_empty() {
+        let object_report = refine_observed_objects_impl(world, object_targets, config)?;
+        report.updated_objects = object_report.updated_objects;
+        report.skipped_object_inferred = object_report.skipped_object_inferred;
+        report.skipped_object_radiance = object_report.skipped_object_radiance;
+        report.skipped_object_process = object_report.skipped_object_process;
+        report.object_mean_delta_before = object_report.object_mean_delta_before;
+        report.object_mean_delta_after = object_report.object_mean_delta_after;
+        report.steps = report.steps.max(object_report.steps);
+        report.converged = report.converged && object_report.converged;
+    }
     world.residual = Some(report.clone());
     Ok(report)
 }
@@ -327,7 +691,8 @@ mod tests {
     use crate::implicate::MAX_SEED_MATERIALS;
     use crate::observed_world::{
         AppearanceRecord, MaterialAppearance, MaterialMergePolicy, OBSERVED_WORLD_SCHEMA,
-        ObservedMaterial, ObservedRegion, RegionSupport, SupportSpace, observed_evidence_provenance,
+        ObjectAttachment, ObjectDetail, ObservedFeature, ObservedMaterial, ObservedRegion,
+        RegionSupport, SupportSpace, TemporalMode, observed_evidence_provenance,
     };
     use crate::provenance::{ProducerRelation, ProvenanceRecord};
 
@@ -701,5 +1066,231 @@ mod tests {
         assert!(!report.converged);
         assert!(report.mean_delta_after < report.mean_delta_before);
         report.validate().unwrap();
+    }
+
+    fn residual_feature(
+        material: u16,
+        provenance: ProvenanceRecord,
+        attachment: ObjectAttachment,
+        temporal: TemporalMode,
+        observer_attached: bool,
+    ) -> ObservedFeature {
+        ObservedFeature {
+            region: 0,
+            support: 1,
+            material,
+            anchor: [0.0, 0.5],
+            half_extent: [0.05, 0.05],
+            emission: 0.1,
+            weight: 0.5,
+            support_count: 8,
+            confidence: 0.8,
+            provenance,
+            object: Some(ObjectDetail {
+                relief: Some(0.1),
+                attachment,
+                temporal,
+                observer_attached,
+                ..ObjectDetail::default()
+            }),
+            track: None,
+        }
+    }
+
+    fn world_with_object_features() -> ObservedWorld {
+        let prior = SpatialFormStats {
+            edge_density: 0.1,
+            contrast: 0.15,
+            relief: 0.2,
+            roughness: 0.3,
+            ..SpatialFormStats::default()
+        };
+        let mut world = world_with_materials(vec![
+            world_material(
+                Origin::Observed,
+                AppearanceFace::Reflectance,
+                prior,
+                [0.2, 0.2, 0.2],
+                0,
+            ),
+            world_material(
+                Origin::Inferred,
+                AppearanceFace::Reflectance,
+                prior,
+                [0.25, 0.25, 0.25],
+                1,
+            ),
+            world_material(
+                Origin::Observed,
+                AppearanceFace::Radiance,
+                prior,
+                [0.3, 0.3, 0.3],
+                2,
+            ),
+            world_material(
+                Origin::Observed,
+                AppearanceFace::Reflectance,
+                prior,
+                [0.35, 0.35, 0.35],
+                3,
+            ),
+        ]);
+        let observer_provenance = ProvenanceRecord::new(
+            Origin::Observed,
+            ProducerRelation::ObserverViewport,
+            0,
+        );
+        world.features = vec![
+            residual_feature(
+                0,
+                observed_evidence_provenance(),
+                ObjectAttachment::Surface,
+                TemporalMode::Static,
+                false,
+            ),
+            residual_feature(
+                1,
+                ProvenanceRecord::inferred_closure(1),
+                ObjectAttachment::Surface,
+                TemporalMode::Static,
+                false,
+            ),
+            residual_feature(
+                2,
+                observed_evidence_provenance(),
+                ObjectAttachment::Surface,
+                TemporalMode::Static,
+                false,
+            ),
+            residual_feature(
+                3,
+                observed_evidence_provenance(),
+                ObjectAttachment::Free,
+                TemporalMode::Moving,
+                false,
+            ),
+            residual_feature(
+                3,
+                observer_provenance,
+                ObjectAttachment::CameraViewport,
+                TemporalMode::ObserverAttached,
+                true,
+            ),
+        ];
+        world.regions[0].features_by_support = [0, 5, 0];
+        world.validate().unwrap();
+        world
+    }
+
+    #[test]
+    fn observed_object_residual_updates_observed_surface_and_skips_other_records() {
+        let measured = SpatialFormStats {
+            band_energy: [0.1, 0.2, 0.4, 0.3],
+            orientation_anisotropy: 1.2,
+            edge_density: 0.8,
+            contrast: 0.85,
+            periodicity_scale: 0.05,
+            component_size_mean: 0.03,
+            relief: 0.9,
+            roughness: 0.85,
+        };
+        let target = ObjectTarget {
+            half_extent: [0.15, 0.12],
+            relief: 0.8,
+            albedo: [0.7, 0.5, 0.3],
+            form: 10,
+            spatial: measured,
+            weight: 1.0,
+        };
+        let targets = vec![
+            Some(target),
+            Some(target),
+            Some(target),
+            Some(target),
+            Some(target),
+        ];
+        let material_targets = vec![None; 4];
+        let config = ResidualConfig {
+            max_steps: 12,
+            rate: 0.7,
+            tolerance: 1.0e-3,
+        };
+        let mut world = world_with_object_features();
+        let untouched_features: Vec<ObservedFeature> = world.features[1..].to_vec();
+        let untouched_materials: Vec<ObservedMaterial> = world.materials[1..].to_vec();
+        let before = object_delta(
+            &world.features[0],
+            &world.materials[0],
+            &target,
+        );
+        let report =
+            refine_observed_world_with_objects(&mut world, &material_targets, &targets, config)
+                .unwrap();
+        assert!(report.converged);
+        assert_eq!(report.updated_objects, 1);
+        assert_eq!(report.skipped_object_inferred, 1);
+        assert_eq!(report.skipped_object_radiance, 1);
+        assert_eq!(report.skipped_object_process, 2);
+        assert_eq!(report.updated_materials, 0);
+        assert!(report.object_mean_delta_after < report.object_mean_delta_before);
+        assert!(report.object_mean_delta_before > 0.01);
+        assert_eq!(world.residual.as_ref(), Some(&report));
+        let updated = &world.features[0];
+        let updated_material = &world.materials[0];
+        let after = object_delta(updated, updated_material, &target);
+        assert!(
+            after < before * 0.05,
+            "object delta before {before} after {after}"
+        );
+        assert!((updated.half_extent[0] - target.half_extent[0]).abs() < 1.0e-2);
+        assert!((updated.half_extent[1] - target.half_extent[1]).abs() < 1.0e-2);
+        assert!(
+            (updated.object.as_ref().unwrap().relief.unwrap() - target.relief).abs() < 1.0e-2
+        );
+        assert_eq!(updated_material.form, target.form);
+        assert!(updated_material.albedo[0] > 0.5);
+        assert!(
+            updated_material
+                .appearance
+                .as_ref()
+                .unwrap()
+                .spatial_form
+                .edge_density
+                > 0.6
+        );
+        // Inferred, radiance and observer/free records stay untouched.
+        assert_eq!(&world.features[1..], untouched_features.as_slice());
+        assert_eq!(&world.materials[1..], untouched_materials.as_slice());
+        world.validate().unwrap();
+        let encoded = world.encode().unwrap();
+        let decoded = ObservedWorld::decode(&encoded).unwrap();
+        assert_eq!(decoded, world);
+        assert_eq!(decoded.residual.as_ref(), Some(&report));
+        // Deterministic repeat.
+        let mut repeat = world_with_object_features();
+        let repeat_report = refine_observed_world_with_objects(
+            &mut repeat,
+            &material_targets,
+            &targets,
+            config,
+        )
+        .unwrap();
+        assert_eq!(report, repeat_report);
+        assert_eq!(world, repeat);
+        // Direct object pass exposes the same additive fields.
+        let mut direct = world_with_object_features();
+        let direct_report = refine_observed_objects(&mut direct, &targets, config).unwrap();
+        assert_eq!(direct_report.updated_objects, 1);
+        assert_eq!(direct_report.skipped_object_process, 2);
+        assert_eq!(direct_report.object_mean_delta_after, report.object_mean_delta_after);
+        assert_eq!(direct.features, world.features);
+        // Legacy residual summary JSON without additive object fields decodes
+        // with zero defaults and re-encodes compactly without injecting them.
+        let legacy = r#"{"schema":"rheo-residual-refine/1","steps":4,"updated_materials":2,"mean_delta_before":0.08,"mean_delta_after":0.002,"converged":true,"skipped_inferred":1,"skipped_radiance":1}"#;
+        let decoded: ResidualReport = serde_json::from_str(legacy).unwrap();
+        decoded.validate().unwrap();
+        assert_eq!(decoded.updated_objects, 0);
+        assert_eq!(decoded.skipped_object_process, 0);
+        assert_eq!(serde_json::to_string(&decoded).unwrap(), legacy);
     }
 }

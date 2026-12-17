@@ -61,6 +61,9 @@ pub struct BiomeReport {
     pub dominant_theme_weight: f32,
     pub form_weights: BTreeMap<String, f32>,
     pub contacts_symmetric: bool,
+    /// Additive count of tracked actor/process records carried by the biome.
+    #[serde(default)]
+    pub process_track_count: usize,
     pub regions: Vec<RegionReport>,
 }
 
@@ -135,6 +138,23 @@ pub struct ObservedWorldReport {
     /// observed worlds that carry no residual pass).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub residual: Option<ResidualReport>,
+    /// Additive process track evidence counts (0 for legacy/untracked worlds).
+    #[serde(default)]
+    pub process_track_count: usize,
+    #[serde(default)]
+    pub process_track_sample_count: usize,
+    #[serde(default)]
+    pub process_event_count: usize,
+    #[serde(default)]
+    pub process_appearance_count: usize,
+    #[serde(default)]
+    pub process_disappearance_count: usize,
+    #[serde(default)]
+    pub process_fission_count: usize,
+    #[serde(default)]
+    pub process_fusion_count: usize,
+    #[serde(default)]
+    pub process_track_confidence_mean: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -275,6 +295,10 @@ fn biome_report(seed: &ImplicateSeed, biome: &SeedBiome) -> BiomeReport {
         dominant_theme_weight,
         form_weights,
         contacts_symmetric,
+        process_track_count: biome
+            .world_merge
+            .as_ref()
+            .map_or(0, |meta| meta.process_tracks.len()),
         regions,
     }
 }
@@ -370,6 +394,33 @@ fn observed_world_report(world: &ObservedWorld) -> ObservedWorldReport {
             }
         })
         .collect();
+    let mut process_track_count = 0usize;
+    let mut process_track_sample_count = 0usize;
+    let mut process_event_count = 0usize;
+    let mut process_appearance_count = 0usize;
+    let mut process_disappearance_count = 0usize;
+    let mut process_fission_count = 0usize;
+    let mut process_fusion_count = 0usize;
+    let mut process_track_confidence_sum = 0.0f32;
+    for feature in &world.features {
+        let Some(track) = feature.track.as_ref() else {
+            continue;
+        };
+        process_track_count += 1;
+        process_track_sample_count += track.samples.len();
+        process_event_count += track.events.len();
+        process_appearance_count += track.event_count(crate::observed_world::TrackEventKind::Appearance);
+        process_disappearance_count +=
+            track.event_count(crate::observed_world::TrackEventKind::Disappearance);
+        process_fission_count += track.event_count(crate::observed_world::TrackEventKind::Fission);
+        process_fusion_count += track.event_count(crate::observed_world::TrackEventKind::Fusion);
+        process_track_confidence_sum += track.iou_confidence;
+    }
+    let process_track_confidence_mean = if process_track_count > 0 {
+        process_track_confidence_sum / process_track_count as f32
+    } else {
+        0.0
+    };
     ObservedWorldReport {
         schema: world.schema.clone(),
         world_digest: world
@@ -409,6 +460,14 @@ fn observed_world_report(world: &ObservedWorld) -> ObservedWorldReport {
         regions,
         chronology: world.chronology.clone(),
         residual: world.residual.clone(),
+        process_track_count,
+        process_track_sample_count,
+        process_event_count,
+        process_appearance_count,
+        process_disappearance_count,
+        process_fission_count,
+        process_fusion_count,
+        process_track_confidence_mean,
     }
 }
 
@@ -701,6 +760,12 @@ mod tests {
             converged: true,
             skipped_inferred: 1,
             skipped_radiance: 1,
+            updated_objects: 0,
+            skipped_object_inferred: 0,
+            skipped_object_radiance: 0,
+            skipped_object_process: 0,
+            object_mean_delta_before: 0.0,
+            object_mean_delta_after: 0.0,
         };
         let world = ObservedWorld {
             schema: OBSERVED_WORLD_SCHEMA.into(),

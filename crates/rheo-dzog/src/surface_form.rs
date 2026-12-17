@@ -645,6 +645,7 @@ mod tests {
                 confidence: 0.8,
                 provenance: observed_evidence_provenance(),
                 object: Some(ObjectDetail::default()),
+                track: None,
             },
             ObservedFeature {
                 region: 0,
@@ -658,6 +659,7 @@ mod tests {
                 confidence: 0.6,
                 provenance: observed_evidence_provenance(),
                 object: Some(ObjectDetail::default()),
+                track: None,
             },
         ];
         let world = test_world(materials, features);

@@ -27,13 +27,14 @@ use crate::implicate::{
 };
 use crate::observed_world::{
     AppearanceRecord, ContactRelation, MaterialAppearance, MaterialMergePolicy,
-    OBSERVED_WORLD_SCHEMA, ObjectAttachment, ObjectDetail, ObservedContact, ObservedFeature,
-    ObservedMaterial, ObservedRegion, ObservedWorld, PortalGeometry, RegionSupport,
-    SpatialFormStats, SupportSpace, SurfacePatch, TemporalMode, observed_evidence_provenance,
+    MAX_TRACK_SAMPLES, OBSERVED_WORLD_SCHEMA, ObjectAttachment, ObjectDetail, ObservedContact,
+    ObservedFeature, ObservedMaterial, ObservedRegion, ObservedWorld, PortalGeometry,
+    ProcessTrack, RegionSupport, SpatialFormStats, SupportSpace, SurfacePatch, TemporalMode,
+    TrackEvent, TrackEventKind, TrackSample, TrackTrajectory, observed_evidence_provenance,
 };
 use crate::provenance::{Origin, ProvenanceRecord};
 use crate::residual_refine::{
-    MaterialTarget, ResidualConfig, refine_observed_world,
+    MaterialTarget, ObjectTarget, ResidualConfig, refine_observed_world_with_objects,
 };
 
 /// Magic of a bundle `observed/rooms` section.
@@ -1059,6 +1060,8 @@ struct ComponentObs {
     mean_luma: f32,
     residual_contrast: f32,
     spatial_form: SpatialFormStats,
+    /// Component pixel fill inside its bounding box.
+    silhouette_fill: f32,
     /// Vertically elongated wall-band inset silhouette (door-like geometry).
     door_like: bool,
 }
@@ -1074,7 +1077,7 @@ struct ComponentTrack {
 }
 
 /// One object/feature p-set draft before materialization into the world.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct FeatureDraft {
     region_index: usize,
     support: u16,
@@ -1089,6 +1092,9 @@ struct FeatureDraft {
     object: ObjectDetail,
     spatial_form: SpatialFormStats,
     form: u32,
+    /// Measured track evidence for observer/free processes (`None` for
+    /// world-surface objects, which stay unchanged).
+    track: Option<ProcessTrack>,
     /// Window-normalized bbox for metric depth lifting (`None` for mask
     /// processes, which are observer/actor layers rather than world surfaces).
     lift_bbox: Option<([f32; 2], [f32; 2])>,
@@ -1138,11 +1144,55 @@ fn bbox_iou(a: [f32; 4], b: [f32; 4]) -> f32 {
     }
 }
 
+/// One raw track event recorded while associating components, keyed by
+/// stable track indices (assigned in creation order).
+#[derive(Clone, Copy, Debug)]
+struct RawTrackEvent {
+    kind: TrackEventKind,
+    track: usize,
+    frame: usize,
+    frame_order: usize,
+    related_anchor: [f32; 2],
+    absorbed: bool,
+}
+
+fn track_candidate(
+    comp: &ComponentObs,
+    last: &ComponentObs,
+    max_gap: usize,
+) -> Option<(f32, f32)> {
+    let order = comp.frame_order;
+    if order <= last.frame_order || order - last.frame_order > max_gap + 1 {
+        return None;
+    }
+    let a = comp.area_share.max(1.0e-6);
+    let b = last.area_share.max(1.0e-6);
+    let area_ratio = (a / b).max(b / a);
+    if area_ratio > 5.0 {
+        return None;
+    }
+    let iou = bbox_iou(last.bbox_norm, comp.bbox_norm);
+    let dx = comp.center_norm[0] - last.center_norm[0];
+    let dy = comp.center_norm[1] - last.center_norm[1];
+    let dist = (dx * dx + dy * dy).sqrt();
+    if iou < FEATURE_TRACK_IOU_MIN && dist > FEATURE_TRACK_MATCH_DISTANCE {
+        return None;
+    }
+    Some((iou, dist))
+}
+
 /// Track localized components across frames by normalized bbox IoU and
 /// centroid proximity. Deterministic: frame order, component area/center
-/// order and lower-index tie breaks fully determine association.
-fn track_components(per_frame: Vec<Vec<ComponentObs>>, max_gap: usize) -> Vec<ComponentTrack> {
+/// order and lower-index tie breaks fully determine association. Fission
+/// (one track splitting into two) and fusion (two tracks merging) are emitted
+/// honestly from the same association pass.
+fn track_components(
+    per_frame: Vec<Vec<ComponentObs>>,
+    max_gap: usize,
+) -> (Vec<ComponentTrack>, Vec<RawTrackEvent>) {
     let mut tracks: Vec<ComponentTrack> = Vec::new();
+    let mut absorbed_tracks: Vec<bool> = Vec::new();
+    let mut events: Vec<RawTrackEvent> = Vec::new();
     for mut comps in per_frame {
         comps.sort_by(|a, b| {
             b.area_share
@@ -1152,33 +1202,26 @@ fn track_components(per_frame: Vec<Vec<ComponentObs>>, max_gap: usize) -> Vec<Co
                 .then_with(|| a.centroid_px.0.total_cmp(&b.centroid_px.0))
                 .then_with(|| a.centroid_px.1.total_cmp(&b.centroid_px.1))
         });
+        // Snapshot each track's state before this frame so fission/fusion
+        // detection sees only the previous observation, never a same-frame
+        // association.
+        let previous: Vec<Option<ComponentObs>> =
+            tracks.iter().map(|track| track.obs.last().copied()).collect();
+        let existing_tracks = tracks.len();
         let mut matched: Vec<usize> = Vec::new();
+        let mut frame_matches: Vec<(usize, ComponentObs)> = Vec::new();
         for comp in comps {
-            let order = comp.frame_order;
             let mut best: Option<(usize, f32, f32)> = None;
             for (ti, track) in tracks.iter().enumerate() {
-                if matched.contains(&ti) {
+                if matched.contains(&ti) || absorbed_tracks.get(ti).copied().unwrap_or(false) {
                     continue;
                 }
                 let Some(last) = track.obs.last() else {
                     continue;
                 };
-                if order <= last.frame_order || order - last.frame_order > max_gap + 1 {
+                let Some((iou, dist)) = track_candidate(&comp, last, max_gap) else {
                     continue;
-                }
-                let a = comp.area_share.max(1.0e-6);
-                let b = track.last_area_share.max(1.0e-6);
-                let area_ratio = (a / b).max(b / a);
-                if area_ratio > 5.0 {
-                    continue;
-                }
-                let iou = bbox_iou(track.last_bbox_norm, comp.bbox_norm);
-                let dx = comp.center_norm[0] - track.last_center_norm[0];
-                let dy = comp.center_norm[1] - track.last_center_norm[1];
-                let dist = (dx * dx + dy * dy).sqrt();
-                if iou < FEATURE_TRACK_IOU_MIN && dist > FEATURE_TRACK_MATCH_DISTANCE {
-                    continue;
-                }
+                };
                 let better = match best {
                     None => true,
                     Some((_, best_iou, best_dist)) => {
@@ -1199,7 +1242,57 @@ fn track_components(per_frame: Vec<Vec<ComponentObs>>, max_gap: usize) -> Vec<Co
                 track.last_center_norm = comp.center_norm;
                 track.last_area_share = comp.area_share;
                 track.obs.push(comp);
+                frame_matches.push((ti, comp));
             } else {
+                // A new component overlapping a track already matched in this
+                // frame is a fission of that matched parent.
+                let mut fission_parent: Option<(usize, f32, f32)> = None;
+                for (ti, last) in previous.iter().enumerate() {
+                    if !matched.contains(&ti) {
+                        continue;
+                    }
+                    let Some(last) = last else {
+                        continue;
+                    };
+                    let Some((iou, dist)) = track_candidate(&comp, last, max_gap) else {
+                        continue;
+                    };
+                    let better = match fission_parent {
+                        None => true,
+                        Some((_, best_iou, best_dist)) => {
+                            iou > best_iou + 1.0e-6
+                                || ((iou - best_iou).abs() <= 1.0e-6
+                                    && dist < best_dist - 1.0e-6)
+                        }
+                    };
+                    if better {
+                        fission_parent = Some((ti, iou, dist));
+                    }
+                }
+                let child = tracks.len();
+                if let Some((parent, _, _)) = fission_parent {
+                    let parent_anchor = frame_matches
+                        .iter()
+                        .find(|(ti, _)| *ti == parent)
+                        .map(|(_, obs)| obs.anchor)
+                        .unwrap_or(comp.anchor);
+                    events.push(RawTrackEvent {
+                        kind: TrackEventKind::Fission,
+                        track: parent,
+                        frame: comp.frame_index,
+                        frame_order: comp.frame_order,
+                        related_anchor: comp.anchor,
+                        absorbed: false,
+                    });
+                    events.push(RawTrackEvent {
+                        kind: TrackEventKind::Fission,
+                        track: child,
+                        frame: comp.frame_index,
+                        frame_order: comp.frame_order,
+                        related_anchor: parent_anchor,
+                        absorbed: false,
+                    });
+                }
                 tracks.push(ComponentTrack {
                     obs: vec![comp],
                     last_bbox_norm: comp.bbox_norm,
@@ -1208,10 +1301,64 @@ fn track_components(per_frame: Vec<Vec<ComponentObs>>, max_gap: usize) -> Vec<Co
                     iou_sum: 0.0,
                     iou_count: 0.0,
                 });
+                absorbed_tracks.push(false);
+            }
+        }
+        // Fusion: a track from a previous frame unmatched in this frame whose
+        // prior bbox substantially overlaps a component now owned by another
+        // track was absorbed into that surviving track.
+        for ti in 0..existing_tracks {
+            if matched.contains(&ti)
+                || events.iter().any(|event| {
+                    event.track == ti && event.kind == TrackEventKind::Fusion && event.absorbed
+                })
+            {
+                continue;
+            }
+            let Some(last) = previous[ti] else {
+                continue;
+            };
+            let mut best_merge: Option<(usize, f32, f32, ComponentObs)> = None;
+            for (survivor, comp) in &frame_matches {
+                let Some((iou, dist)) = track_candidate(comp, &last, max_gap) else {
+                    continue;
+                };
+                let better = match best_merge {
+                    None => true,
+                    Some((_, best_iou, best_dist, _)) => {
+                        iou > best_iou + 1.0e-6
+                            || ((iou - best_iou).abs() <= 1.0e-6
+                                && dist < best_dist - 1.0e-6)
+                    }
+                };
+                if better {
+                    best_merge = Some((*survivor, iou, dist, *comp));
+                }
+            }
+            if let Some((survivor, _, _, comp)) = best_merge {
+                if let Some(flag) = absorbed_tracks.get_mut(ti) {
+                    *flag = true;
+                }
+                events.push(RawTrackEvent {
+                    kind: TrackEventKind::Fusion,
+                    track: ti,
+                    frame: comp.frame_index,
+                    frame_order: comp.frame_order,
+                    related_anchor: comp.anchor,
+                    absorbed: true,
+                });
+                events.push(RawTrackEvent {
+                    kind: TrackEventKind::Fusion,
+                    track: survivor,
+                    frame: comp.frame_index,
+                    frame_order: comp.frame_order,
+                    related_anchor: last.anchor,
+                    absorbed: false,
+                });
             }
         }
     }
-    tracks
+    (tracks, events)
 }
 
 fn aggregate_track(track: &ComponentTrack, denominator_frames: usize) -> TrackAggregate {
@@ -1502,11 +1649,152 @@ fn finalize_world_track(track: &ComponentTrack, agg: &TrackAggregate) -> Feature
         } else {
             0
         },
+        track: None,
         lift_bbox: Some((agg.mean_center_window, agg.mean_half_window)),
     }
 }
 
-fn finalize_mask_process(track: &ComponentTrack, agg: &TrackAggregate) -> FeatureDraft {
+fn bounded_track_samples(obs: &[ComponentObs]) -> Vec<TrackSample> {
+    let n = obs.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let chosen: Vec<usize> = if n <= MAX_TRACK_SAMPLES {
+        (0..n).collect()
+    } else {
+        (0..MAX_TRACK_SAMPLES)
+            .map(|i| i * (n - 1) / (MAX_TRACK_SAMPLES - 1))
+            .collect()
+    };
+    chosen
+        .into_iter()
+        .map(|index| {
+            let ob = obs[index];
+            TrackSample {
+                frame: ob.frame_index,
+                bbox: ob.bbox_norm,
+                anchor: ob.anchor,
+                scale: ob.half_extent,
+                silhouette_fill: ob.silhouette_fill,
+                area_share: ob.area_share,
+            }
+        })
+        .collect()
+}
+
+fn track_trajectory(obs: &[ComponentObs], agg: &TrackAggregate) -> TrackTrajectory {
+    let first = &obs[0];
+    let last = &obs[obs.len() - 1];
+    let mut min_scale = [f32::INFINITY; 2];
+    let mut max_scale = [0.0f32; 2];
+    let mut area_sum = 0.0f32;
+    let mut fill_sum = 0.0f32;
+    for ob in obs {
+        for axis in 0..2 {
+            min_scale[axis] = min_scale[axis].min(ob.half_extent[axis]);
+            max_scale[axis] = max_scale[axis].max(ob.half_extent[axis]);
+        }
+        area_sum += ob.area_share;
+        fill_sum += ob.silhouette_fill;
+    }
+    let inv = 1.0 / obs.len() as f32;
+    TrackTrajectory {
+        samples: obs.len(),
+        start_frame: first.frame_index,
+        end_frame: last.frame_index,
+        start_anchor: first.anchor,
+        end_anchor: last.anchor,
+        path_length: agg.path_len.max(0.0),
+        endpoint_displacement: agg.endpoint_disp.max(0.0),
+        mean_scale: agg.mean_half_extent,
+        min_scale,
+        max_scale,
+        mean_area_share: (area_sum * inv).clamp(0.0, 1.0),
+        mean_silhouette_fill: (fill_sum * inv).clamp(0.0, 1.0),
+    }
+}
+
+fn build_process_track(
+    track: &ComponentTrack,
+    agg: &TrackAggregate,
+    track_id: usize,
+    raw_events: &[RawTrackEvent],
+    last_sequence_order: usize,
+    base_confidence: f32,
+    provenance: ProvenanceRecord,
+) -> ProcessTrack {
+    let obs = &track.obs;
+    let first_order = obs.first().map_or(0, |ob| ob.frame_order);
+    let last_order = obs.last().map_or(0, |ob| ob.frame_order);
+    let lifetime_s = Some([agg.first_frame as f32, agg.last_frame as f32]);
+    let own_events: Vec<&RawTrackEvent> = raw_events
+        .iter()
+        .filter(|event| event.track == track_id)
+        .collect();
+    let absorbed = own_events
+        .iter()
+        .any(|event| event.kind == TrackEventKind::Fusion && event.absorbed);
+    let fission_at_start = own_events
+        .iter()
+        .any(|event| event.kind == TrackEventKind::Fission && event.frame_order == first_order);
+    let mut events: Vec<TrackEvent> = own_events
+        .iter()
+        .map(|event| TrackEvent {
+            kind: event.kind,
+            frame: event.frame,
+            lifetime_s,
+            related_anchor: Some(event.related_anchor),
+            confidence: base_confidence.clamp(0.0, 1.0),
+            provenance,
+        })
+        .collect();
+    if first_order > 0 && !fission_at_start {
+        let frame = obs.first().map_or(0, |ob| ob.frame_index);
+        events.push(TrackEvent {
+            kind: TrackEventKind::Appearance,
+            frame,
+            lifetime_s,
+            related_anchor: None,
+            confidence: base_confidence.clamp(0.0, 1.0),
+            provenance,
+        });
+    }
+    if last_order < last_sequence_order && !absorbed {
+        let frame = obs.last().map_or(0, |ob| ob.frame_index);
+        events.push(TrackEvent {
+            kind: TrackEventKind::Disappearance,
+            frame,
+            lifetime_s,
+            related_anchor: None,
+            confidence: base_confidence.clamp(0.0, 1.0),
+            provenance,
+        });
+    }
+    events.sort_by(|a, b| {
+        a.frame
+            .cmp(&b.frame)
+            .then_with(|| a.kind.rank().cmp(&b.kind.rank()))
+            .then_with(|| {
+                let aa = a.related_anchor.unwrap_or([0.0, 0.0]);
+                let ba = b.related_anchor.unwrap_or([0.0, 0.0]);
+                aa[0].total_cmp(&ba[0]).then_with(|| aa[1].total_cmp(&ba[1]))
+            })
+    });
+    ProcessTrack {
+        samples: bounded_track_samples(obs),
+        trajectory: track_trajectory(obs, agg),
+        iou_confidence: agg.iou_mean.clamp(0.0, 1.0),
+        events,
+    }
+}
+
+fn finalize_mask_process(
+    track: &ComponentTrack,
+    agg: &TrackAggregate,
+    track_id: usize,
+    raw_events: &[RawTrackEvent],
+    last_sequence_order: usize,
+) -> FeatureDraft {
     let moving = agg.endpoint_disp > FEATURE_MOTION_THRESHOLD
         || (agg.path_len > FEATURE_MOTION_THRESHOLD * 2.0
             && agg.endpoint_disp > FEATURE_MOTION_THRESHOLD * 0.5);
@@ -1562,6 +1850,15 @@ fn finalize_mask_process(track: &ComponentTrack, agg: &TrackAggregate) -> Featur
         cadence_hz,
         observer_attached,
     };
+    let track = Some(build_process_track(
+        track,
+        agg,
+        track_id,
+        raw_events,
+        last_sequence_order,
+        confidence,
+        provenance,
+    ));
     let mut spatial_form = agg.spatial_form;
     spatial_form.roughness = spatial_form.roughness.clamp(0.05, 0.95);
     spatial_form.relief = spatial_form.relief.clamp(0.0, 1.0);
@@ -1585,6 +1882,7 @@ fn finalize_mask_process(track: &ComponentTrack, agg: &TrackAggregate) -> Featur
         object,
         spatial_form,
         form: 0,
+        track,
         lift_bbox: None,
     }
 }
@@ -1934,6 +2232,7 @@ fn extract_support_feature_drafts(
                 mean_luma,
                 residual_contrast,
                 spatial_form,
+                silhouette_fill: (n as f32 / (bbox_w * bbox_h).max(1) as f32).clamp(0.0, 1.0),
                 door_like,
             });
         }
@@ -1948,7 +2247,7 @@ fn extract_support_feature_drafts(
         per_frame.push(comps);
         sequence += 1;
     }
-    let tracks = track_components(per_frame, FEATURE_TRACK_MAX_GAP);
+    let (tracks, _events) = track_components(per_frame, FEATURE_TRACK_MAX_GAP);
     let mut drafts: Vec<FeatureDraft> = tracks
         .iter()
         .map(|track| {
@@ -2139,6 +2438,7 @@ fn extract_mask_process_drafts(
                 mean_luma,
                 residual_contrast,
                 spatial_form,
+                silhouette_fill: (n as f32 / (bbox_w * bbox_h).max(1) as f32).clamp(0.0, 1.0),
                 door_like: false,
             });
         }
@@ -2157,15 +2457,19 @@ fn extract_mask_process_drafts(
         return Vec::new();
     }
     let mask_frame_count = per_frame.len();
-    let tracks = track_components(per_frame, FEATURE_TRACK_MAX_GAP);
+    let last_sequence_order = mask_frame_count.saturating_sub(1);
+    let (tracks, events) = track_components(per_frame, FEATURE_TRACK_MAX_GAP);
     let mut drafts: Vec<FeatureDraft> = tracks
         .iter()
-        .map(|track| {
+        .enumerate()
+        .map(|(track_id, track)| {
             let agg = aggregate_track(track, mask_frame_count);
-            (track, agg)
+            (track_id, track, agg)
         })
-        .filter(|(_, agg)| agg.obs_len >= 1)
-        .map(|(track, agg)| finalize_mask_process(track, &agg))
+        .filter(|(_, _, agg)| agg.obs_len >= 1)
+        .map(|(track_id, track, agg)| {
+            finalize_mask_process(track, &agg, track_id, &events, last_sequence_order)
+        })
         .collect();
     drafts.sort_by(|a, b| {
         let sa = a.weight * (0.5 + a.confidence);
@@ -3120,6 +3424,27 @@ pub fn observe_world_with_observer(
             })
         })
         .collect();
+    // One measured residual target per observed feature/object p-set, derived
+    // from its localized residual-mask aggregate (extent, relief, albedo,
+    // material form). Observer/free processes carry targets too; the residual
+    // pass skips and counts them without mutating them.
+    let object_targets: Vec<Option<ObjectTarget>> = feature_meta
+        .iter()
+        .map(|meta| {
+            let measured = material_from_radiance(meta.colour_lifted, meta.weight);
+            let weight = (meta.weight.clamp(0.0, 1.0)
+                * (0.25 + 0.75 * meta.confidence.clamp(0.0, 1.0)))
+            .clamp(1.0e-4, 1.0);
+            Some(ObjectTarget {
+                half_extent: meta.half_extent,
+                relief: meta.object.relief.unwrap_or(meta.spatial_form.relief),
+                albedo: measured.albedo,
+                form: meta.form,
+                spatial: meta.spatial_form,
+                weight,
+            })
+        })
+        .collect();
     let features_world: Vec<ObservedFeature> = set
         .features
         .iter()
@@ -3136,6 +3461,7 @@ pub fn observe_world_with_observer(
             confidence: meta.confidence.clamp(0.0, 1.0),
             provenance: feature.provenance,
             object: Some(meta.object),
+            track: meta.track.clone(),
         })
         .collect();
     let mut regions: Vec<ObservedRegion> = Vec::with_capacity(n_rooms);
@@ -3226,15 +3552,16 @@ pub fn observe_world_with_observer(
         residual: None,
     };
     attach_observer_support(&mut world, &room_centroids, views);
-    lift_observed_feature_details(&mut world, &feature_meta, &room_centroids, views);
-    refine_observed_world(
+    refine_observed_world_with_objects(
         &mut world,
         &residual_targets,
+        &object_targets,
         ResidualConfig {
             max_steps: 10,
             ..ResidualConfig::default()
         },
     )?;
+    lift_observed_feature_details(&mut world, &feature_meta, &room_centroids, views);
     world.validate()?;
     Ok(world)
 }
@@ -5248,6 +5575,247 @@ mod tests {
                 .unwrap()
                 .anchor_world,
             None
+        );
+    }
+
+    fn mask_box(frame: &RoomFrame, x0: usize, x1: usize, y0: usize, y1: usize) -> Vec<bool> {
+        let mut mask = vec![false; frame.width * frame.height];
+        for y in y0..y1.min(frame.height) {
+            for x in x0..x1.min(frame.width) {
+                mask[y * frame.width + x] = true;
+            }
+        }
+        mask
+    }
+
+    fn track_features(world: &ObservedWorld) -> Vec<&ObservedFeature> {
+        world
+            .features
+            .iter()
+            .filter(|feature| feature.track.is_some())
+            .collect()
+    }
+
+    #[test]
+    fn process_tracks_carry_silhouette_trajectory_iou_and_lifetime_events() {
+        // Static observer-attached layer across the whole observed sequence.
+        let mut static_frames = Vec::new();
+        let mut static_masks = Vec::new();
+        for _ in 0..4 {
+            let frame = synthetic_room([80, 90, 100], [90, 90, 90], [35, 35, 35]);
+            static_masks.push(Some(mask_box(&frame, 110, 150, 50, 80)));
+            static_frames.push(frame);
+        }
+        let static_world = observe_world_with_observer(&static_frames, &static_masks, &[])
+            .expect("static observer track");
+        let static_features = track_features(&static_world);
+        assert_eq!(static_features.len(), 1);
+        let static_track = static_features[0].track.as_ref().unwrap();
+        let static_detail = static_features[0].object.as_ref().unwrap();
+        assert!(static_detail.observer_attached);
+        assert_eq!(static_detail.temporal, TemporalMode::ObserverAttached);
+        assert_eq!(static_track.samples.len(), 4);
+        assert_eq!(static_track.trajectory.samples, 4);
+        assert!(static_track.iou_confidence > 0.9);
+        assert!(static_track.events.is_empty());
+        assert_eq!(static_track.samples[0].bbox, static_track.samples[3].bbox);
+        assert!(static_track.samples.iter().all(|sample| {
+            sample.silhouette_fill > 0.9 && sample.area_share > 0.0 && sample.scale[0] > 0.0
+        }));
+        static_track.validate().unwrap();
+        assert_eq!(
+            observe_world_with_observer(&static_frames, &static_masks, &[])
+                .expect("repeat")
+                .features,
+            static_world.features
+        );
+
+        // Free moving actor across the whole sequence: trajectory advances.
+        let mut moving_frames = Vec::new();
+        let mut moving_masks = Vec::new();
+        for k in 0..4usize {
+            let frame = synthetic_room([80, 90, 100], [90, 90, 90], [35, 35, 35]);
+            let x0 = 80 + 12 * k;
+            moving_masks.push(Some(mask_box(&frame, x0, x0 + 30, 60, 90)));
+            moving_frames.push(frame);
+        }
+        let moving_world = observe_world_with_observer(&moving_frames, &moving_masks, &[])
+            .expect("moving actor track");
+        let moving_features = track_features(&moving_world);
+        assert_eq!(moving_features.len(), 1);
+        let moving = moving_features[0];
+        let moving_detail = moving.object.as_ref().unwrap();
+        assert_eq!(moving_detail.attachment, ObjectAttachment::Free);
+        assert!(!moving_detail.observer_attached);
+        let moving_track = moving.track.as_ref().unwrap();
+        assert_eq!(moving_track.samples.len(), 4);
+        assert!(moving_track.trajectory.endpoint_displacement > 0.05);
+        assert!(
+            moving_track.trajectory.path_length
+                >= moving_track.trajectory.endpoint_displacement - 1.0e-5
+        );
+        assert!(
+            moving_track.trajectory.start_anchor[0] < moving_track.trajectory.end_anchor[0],
+            "free actor trajectory must advance across the window"
+        );
+        assert!(moving_track.samples[0].bbox != moving_track.samples[3].bbox);
+        assert!(moving_track.events.is_empty());
+
+        // Mid-sequence appearance and disappearance with frame/lifetime/provenance.
+        let mut event_frames = Vec::new();
+        let mut event_masks = Vec::new();
+        for k in 0..4usize {
+            let frame = synthetic_room([80, 90, 100], [90, 90, 90], [35, 35, 35]);
+            let mask = if (1..=2).contains(&k) {
+                mask_box(&frame, 120, 160, 55, 85)
+            } else {
+                vec![false; frame.width * frame.height]
+            };
+            event_masks.push(Some(mask));
+            event_frames.push(frame);
+        }
+        let event_world = observe_world_with_observer(&event_frames, &event_masks, &[])
+            .expect("appearing process");
+        let event_features = track_features(&event_world);
+        assert_eq!(event_features.len(), 1);
+        let event_feature = event_features[0];
+        let event_track = event_feature.track.as_ref().unwrap();
+        assert_eq!(event_track.samples.len(), 2);
+        assert_eq!(event_track.trajectory.start_frame, 1);
+        assert_eq!(event_track.trajectory.end_frame, 2);
+        let appearance = event_track
+            .events
+            .iter()
+            .find(|event| event.kind == TrackEventKind::Appearance)
+            .expect("appearance event");
+        let disappearance = event_track
+            .events
+            .iter()
+            .find(|event| event.kind == TrackEventKind::Disappearance)
+            .expect("disappearance event");
+        assert_eq!(appearance.frame, 1);
+        assert_eq!(appearance.lifetime_s, Some([1.0, 2.0]));
+        assert_eq!(appearance.provenance, event_feature.provenance);
+        assert_eq!(disappearance.frame, 2);
+        assert_eq!(disappearance.lifetime_s, Some([1.0, 2.0]));
+        assert_eq!(disappearance.provenance, event_feature.provenance);
+        assert_eq!(
+            observe_world_with_observer(&event_frames, &event_masks, &[])
+                .expect("repeat")
+                .features,
+            event_world.features
+        );
+    }
+
+    #[test]
+    fn process_tracks_record_fission_and_fusion_honestly() {
+        // Fission: one component splits into two components that persist.
+        let mut fission_frames = Vec::new();
+        let mut fission_masks = Vec::new();
+        for k in 0..4usize {
+            let frame = synthetic_room([80, 90, 100], [90, 90, 90], [35, 35, 35]);
+            let mask = if k < 2 {
+                mask_box(&frame, 100, 180, 60, 90)
+            } else {
+                let mut mask = mask_box(&frame, 100, 138, 60, 90);
+                let right = mask_box(&frame, 142, 180, 60, 90);
+                for (a, b) in mask.iter_mut().zip(right) {
+                    *a |= b;
+                }
+                mask
+            };
+            fission_masks.push(Some(mask));
+            fission_frames.push(frame);
+        }
+        let fission_world = observe_world_with_observer(&fission_frames, &fission_masks, &[])
+            .expect("fission world");
+        let fission_features = track_features(&fission_world);
+        assert_eq!(fission_features.len(), 2);
+        let fission_events: Vec<(&ObservedFeature, &TrackEvent)> = fission_features
+            .iter()
+            .flat_map(|feature| {
+                feature
+                    .track
+                    .as_ref()
+                    .unwrap()
+                    .events
+                    .iter()
+                    .filter(|event| event.kind == TrackEventKind::Fission)
+                    .map(move |event| (*feature, event))
+            })
+            .collect();
+        assert_eq!(fission_events.len(), 2, "parent and child record fission");
+        for (feature, event) in &fission_events {
+            assert_eq!(event.frame, 2);
+            assert!(event.related_anchor.is_some());
+            assert_eq!(event.provenance, feature.provenance);
+            assert_eq!(event.lifetime_s, feature.object.unwrap().lifetime_s);
+        }
+        assert_eq!(
+            observe_world_with_observer(&fission_frames, &fission_masks, &[])
+                .expect("repeat")
+                .features,
+            fission_world.features
+        );
+
+        // Fusion: two components merge into one component that persists.
+        let mut fusion_frames = Vec::new();
+        let mut fusion_masks = Vec::new();
+        for k in 0..4usize {
+            let frame = synthetic_room([80, 90, 100], [90, 90, 90], [35, 35, 35]);
+            let mask = if k < 2 {
+                let mut mask = mask_box(&frame, 90, 128, 60, 90);
+                let right = mask_box(&frame, 152, 190, 60, 90);
+                for (a, b) in mask.iter_mut().zip(right) {
+                    *a |= b;
+                }
+                mask
+            } else {
+                mask_box(&frame, 90, 190, 60, 90)
+            };
+            fusion_masks.push(Some(mask));
+            fusion_frames.push(frame);
+        }
+        let fusion_world = observe_world_with_observer(&fusion_frames, &fusion_masks, &[])
+            .expect("fusion world");
+        let fusion_features = track_features(&fusion_world);
+        assert_eq!(fusion_features.len(), 2);
+        let fusion_events: Vec<(&ObservedFeature, &TrackEvent)> = fusion_features
+            .iter()
+            .flat_map(|feature| {
+                feature
+                    .track
+                    .as_ref()
+                    .unwrap()
+                    .events
+                    .iter()
+                    .filter(|event| event.kind == TrackEventKind::Fusion)
+                    .map(move |event| (*feature, event))
+            })
+            .collect();
+        assert_eq!(fusion_events.len(), 2, "absorbed and surviving tracks record fusion");
+        for (feature, event) in &fusion_events {
+            assert_eq!(event.frame, 2);
+            assert!(event.related_anchor.is_some());
+            assert_eq!(event.provenance, feature.provenance);
+        }
+        // World-surface objects stay unchanged: no track evidence is attached.
+        let mut surface_frames = Vec::new();
+        for _ in 0..4 {
+            let mut frame = synthetic_room([80, 90, 100], [90, 90, 90], [35, 35, 35]);
+            paint_rect(&mut frame, 120, 168, 62, 86, [230, 190, 50]);
+            surface_frames.push(frame);
+        }
+        let surface_world = observe_world(&surface_frames).expect("surface world");
+        assert!(surface_world
+            .features
+            .iter()
+            .all(|feature| feature.track.is_none()));
+        assert_eq!(
+            observe_world_with_observer(&fusion_frames, &fusion_masks, &[])
+                .expect("repeat")
+                .features,
+            fusion_world.features
         );
     }
 }

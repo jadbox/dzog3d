@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::implicate::{BiomeObject, SeedBiome};
 use crate::observed_world::{
-    ObjectAttachment, ObjectDetail, ObservedFeature, ObservedWorld, TemporalMode,
+    ObjectAttachment, ObjectDetail, ObservedFeature, ObservedWorld, ProcessTrack, TemporalMode,
 };
 use crate::provenance::{Origin, ProducerRelation, ProvenanceRecord};
 use crate::surface_form::SurfaceForm;
@@ -153,6 +153,9 @@ pub struct ProcessRecord {
     /// Stable phase seed derived deterministically from id/anchor/provenance.
     #[serde(default)]
     pub seed: u32,
+    /// Measured actor/process track evidence (observer/free processes only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track: Option<ProcessTrack>,
 }
 
 fn fnv_bytes(hash: &mut u64, bytes: &[u8]) {
@@ -260,6 +263,7 @@ impl ProcessRecord {
             support_count: 0,
             confidence: 1.0,
             seed: 0,
+            track: None,
         };
         record.apply_object_detail(detail);
         record.seed = process_seed(
@@ -291,6 +295,7 @@ impl ProcessRecord {
         record.weight = feature.weight;
         record.support_count = feature.support_count;
         record.confidence = feature.confidence;
+        record.track = feature.track.clone();
         record
     }
 
@@ -473,6 +478,23 @@ impl ProcessRecord {
         }
         if self.temporal == TemporalMode::ObserverAttached && !self.observer_attached {
             return Err("observer-attached temporal mode requires observer_attached".into());
+        }
+        if let Some(track) = &self.track {
+            track.validate()?;
+            if !crate::observed_world::process_provenance_allowed(
+                &self.provenance,
+                self.observer_attached,
+            ) {
+                return Err("process track provenance is invalid".into());
+            }
+            if track.events.iter().any(|event| {
+                !crate::observed_world::process_provenance_allowed(
+                    &event.provenance,
+                    self.observer_attached,
+                )
+            }) {
+                return Err("process track event provenance is invalid".into());
+            }
         }
         self.support_transform.validate()?;
         Ok(())
@@ -765,12 +787,75 @@ impl ProcessSet {
         Self::new(clock, processes)
     }
 
-    /// Deterministic conversion of the preserved world-object biome record.
+    /// Deterministic conversion of the preserved world-object biome record and
+    /// its carried actor/process track metadata.
     pub fn from_seed_biome(biome: &SeedBiome, clock: ProcessClock) -> Result<Self, String> {
         let mut processes = Vec::with_capacity(biome.objects.len());
-        for (index, object) in biome.objects.iter().enumerate() {
-            let id = u32::try_from(index).map_err(|_| "process id overflow".to_string())?;
-            processes.push(ProcessRecord::from_biome_object(id, object));
+        let mut track_used = vec![
+            false;
+            biome
+                .world_merge
+                .as_ref()
+                .map_or(0, |meta| meta.process_tracks.len())
+        ];
+        for object in &biome.objects {
+            let id = u32::try_from(processes.len())
+                .map_err(|_| "process id overflow".to_string())?;
+            let mut record = ProcessRecord::from_biome_object(id, object);
+            if let Some(meta) = biome.world_merge.as_ref() {
+                if let Some((index, track)) = meta.process_tracks.iter().enumerate().find(
+                    |(index, track)| {
+                        !track_used[*index]
+                            && track.region == object.region
+                            && track.support == object.support
+                            && track.material == object.material
+                            && (track.anchor[0] - object.anchor[0]).abs() <= 1.0e-6
+                            && (track.anchor[1] - object.anchor[1]).abs() <= 1.0e-6
+                            && track.provenance == object.provenance
+                    },
+                ) {
+                    track_used[index] = true;
+                    record.track = Some(track.track.clone());
+                }
+            }
+            processes.push(record);
+        }
+        if let Some(meta) = biome.world_merge.as_ref() {
+            for (index, track) in meta.process_tracks.iter().enumerate() {
+                if track_used[index] {
+                    continue;
+                }
+                let id = u32::try_from(processes.len())
+                    .map_err(|_| "process id overflow".to_string())?;
+                let detail = ObjectDetail {
+                    anchor_world: None,
+                    orientation: None,
+                    extent_world: None,
+                    depth: None,
+                    relief: None,
+                    attachment: track.attachment,
+                    temporal: track.temporal,
+                    lifetime_s: track.lifetime_s,
+                    cadence_hz: track.cadence_hz,
+                    observer_attached: track.observer_attached,
+                };
+                let mut record = ProcessRecord::from_object_detail(
+                    id,
+                    track.region,
+                    track.support,
+                    track.material,
+                    track.anchor,
+                    track.half_extent,
+                    track.emission,
+                    track.provenance,
+                    &detail,
+                );
+                record.weight = track.weight;
+                record.support_count = track.support_count;
+                record.confidence = track.confidence;
+                record.track = Some(track.track.clone());
+                processes.push(record);
+            }
         }
         Self::new(clock, processes)
     }
@@ -887,6 +972,7 @@ mod tests {
             confidence: 0.8,
             provenance,
             object: Some(detail(attachment, temporal, observer_attached)),
+            track: None,
         }
     }
 
