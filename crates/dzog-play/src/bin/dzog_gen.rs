@@ -727,6 +727,10 @@ fn unfold_field_scene(
         &dzog_seed::enfold::EnfoldOptions::default(),
     )?;
     let mut observed_world_binding = None;
+    let mut observed_world_for_fields: Option<rheo_dzog::observed_world::ObservedWorld> = None;
+    let mut observed_world_binding_for_fields: Option<
+        rheo_dzog::observed_world::ObservedWorldBinding,
+    > = None;
     let mut observer_record_for_diag: Option<rheo_dzog::observer::ObserverRecord> = None;
     let world_section = rheo_bundle::read_section(
         &bundle_bytes,
@@ -770,7 +774,9 @@ fn unfold_field_scene(
             wholeness.channels.persistent_events.frame_count
         );
         seed.biome = Some(wholeness.seed_biome);
+        observed_world_binding_for_fields = Some(binding.clone());
         observed_world_binding = Some(binding);
+        observed_world_for_fields = Some(world);
         observer_record_for_diag = Some(record);
     } else {
         // No observed-world contract: extract the biome directly from the raw
@@ -965,7 +971,14 @@ fn unfold_field_scene(
         calibration.before_median_abs_log_ratio
     );
     let frame = rheo_dzog::frame::FrameVersor::identity();
-    let field_texture = build_material_tiles(&seed, &views, &depths, &frame);
+    let field_texture = build_material_tiles(
+        &seed,
+        observed_world_for_fields.as_ref(),
+        observed_world_binding_for_fields.as_ref(),
+        &views,
+        &depths,
+        &frame,
+    );
     let base_mesh: rheo_dzog::unfoldment::SeedMesh = if replace_mesh {
         let mesh = if use_forms {
             let clean_forms: Vec<_> = brick
@@ -1063,14 +1076,14 @@ fn unfold_field_scene(
         .map(|v| [v.position[0], v.position[2]])
         .unwrap_or([0.0, 0.0]);
     if std::env::var_os("DZOG_LEAF_COPY").is_some() {
-        if let Some((texture_rgba, thresholds)) = field_texture.as_ref() {
+        if let Some(atlas) = field_texture.as_ref() {
         let added = append_periodic_inferred_copy(
             &mut tiled_mesh,
             &base_mesh,
+            &seed,
             axis_v,
             start,
-            texture_rgba,
-            *thresholds,
+            atlas,
             1_400_000,
         );
         if added > 0 {
@@ -1223,23 +1236,31 @@ fn unfold_field_scene(
     if replacement_dmesh.is_some() {
         sections.push((&mesh_path, "evidence/mesh"));
     }
-    let field_texture_sections = if let Some((rgba, thresholds)) = field_texture.as_ref() {
+    let field_texture_sections = if let Some(field) = field_texture.as_ref() {
         image::save_buffer(
             &texture_path,
-            rgba,
-            640,
-            128,
+            &field.rgba,
+            field.width as u32,
+            field.height as u32,
             image::ColorType::Rgba8,
         )
         .map_err(|e| e.to_string())?;
-        let meta = serde_json::json!({
-            "thresholds": [thresholds[0], thresholds[1]]
-        })
-        .to_string();
+        let meta = serde_json::to_string(&field.metadata).map_err(|e| e.to_string())?;
         std::fs::write(&materials_path, meta).map_err(|e| e.to_string())?;
+        let retained = field.material_tiles.iter().filter(|tile| tile.is_some()).count();
+        let dropped = field
+            .material_tiles
+            .iter()
+            .filter(|tile| tile.is_none())
+            .count();
         eprintln!(
-            "dzog-gen unfold: source-derived material tiles baked (640x128 RGBA, thresholds {:.2}/{:.2})",
-            thresholds[0], thresholds[1]
+            "dzog-gen unfold: per-material field atlas baked ({}x{} RGBA, {} tiles, {} dropped, thresholds {:.2}/{:.2})",
+            field.width,
+            field.height,
+            retained,
+            dropped,
+            field.thresholds[0],
+            field.thresholds[1]
         );
         true
     } else {
@@ -1338,19 +1359,85 @@ fn surface_field_mesh_fallback(
     mesh
 }
 
+/// One generated per-material field atlas plus its explicit structured
+/// material->tile metadata. The layout is deterministic: retained seed
+/// material `m` owns tile `m` in a row-major 16x16 grid.
+#[derive(Clone, Debug)]
+struct MaterialFieldAtlas {
+    rgba: Vec<u8>,
+    width: usize,
+    height: usize,
+    columns: usize,
+    rows: usize,
+    tile_size: usize,
+    thresholds: [f32; 2],
+    /// Seed material index -> field atlas tile. `None` is an explicit dropped
+    /// entry beyond the bounded atlas capacity.
+    material_tiles: Vec<Option<u32>>,
+    metadata: serde_json::Value,
+}
+
+const FIELD_TARGET_LUMA: f32 = 0.42;
+const FIELD_PATCH_HALF: f32 = 0.30;
+const MAX_FIELD_ATOMS_PER_MATERIAL: usize = 2;
+const MAX_FIELD_VIEWS_PER_ATOM: usize = 4;
+
+struct FieldViewProjector<'a> {
+    view: &'a dzog_seed::evidence::ObservedView,
+    forward: [f32; 3],
+    right: [f32; 3],
+    up: [f32; 3],
+    inv_z_x: f32,
+    inv_z_y: f32,
+    depth: Option<&'a dzog_seed::evidence::DepthView>,
+    border: [u8; 3],
+}
+
+impl<'a> FieldViewProjector<'a> {
+    fn project(&self, p: [f32; 3]) -> Option<[f32; 3]> {
+        let delta = [
+            p[0] - self.view.position[0],
+            p[1] - self.view.position[1],
+            p[2] - self.view.position[2],
+        ];
+        let z = delta[0] * self.forward[0]
+            + delta[1] * self.forward[1]
+            + delta[2] * self.forward[2];
+        if z <= 1.0e-3 || !z.is_finite() {
+            return None;
+        }
+        let sx = (delta[0] * self.right[0]
+            + delta[1] * self.right[1]
+            + delta[2] * self.right[2])
+            / (z * self.inv_z_x);
+        let sy = (delta[0] * self.up[0] + delta[1] * self.up[1] + delta[2] * self.up[2])
+            / (z * self.inv_z_y);
+        let px = (sx * 0.5 + 0.5) * self.view.width as f32;
+        let py = (0.5 - sy * 0.5) * self.view.height as f32;
+        if px < 0.0
+            || py < 0.0
+            || px >= self.view.width as f32
+            || py >= self.view.height as f32
+        {
+            return None;
+        }
+        Some([px, py, z])
+    }
+}
+
 /// Append one forward motor-period copy of the observed leaf mesh, labelled
-/// inferred and recolored from the source material swatch atlas (never from
-/// observed pages). Returns the number of appended triangles.
+/// inferred and recolored from the per-material field atlas (nearest seed
+/// material p-set, never from observed pages). Returns appended triangles.
 fn append_periodic_inferred_copy(
     out: &mut rheo_dzog::unfoldment::SeedMesh,
     base: &rheo_dzog::unfoldment::SeedMesh,
+    seed: &rheo_dzog::implicate::ImplicateSeed,
     axis_v: [f32; 3],
     start: [f32; 2],
-    swatches: &[u8],
-    thresholds: [f32; 2],
+    atlas: &MaterialFieldAtlas,
     max_tris: usize,
 ) -> usize {
-    if base.positions.is_empty() || base.indices.is_empty() {
+    if base.positions.is_empty() || base.indices.is_empty() || seed.materials.is_empty() {
         return 0;
     }
     let budget = max_tris.saturating_sub(out.indices.len());
@@ -1371,36 +1458,57 @@ fn append_periodic_inferred_copy(
     for (index, p) in base.positions.iter().enumerate() {
         let wp = [p[0] + shift[0], p[1] + shift[1], p[2] + shift[2]];
         let n = base.normals.get(index).copied().unwrap_or([0.0, 1.0, 0.0]);
-        let lum = base
+        let source_color = base
             .colors
             .get(index)
-            .map(|c| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2])
-            .unwrap_or(0.3);
-        let tile: usize = if n[1] > 0.5 {
-            0
-        } else if n[1] < -0.5 {
-            2
-        } else if lum > thresholds[1] {
-            4
-        } else if lum > thresholds[0] {
-            3
-        } else {
-            1
-        };
+            .copied()
+            .unwrap_or([0.35, 0.3, 0.25]);
+        let material = seed
+            .materials
+            .iter()
+            .enumerate()
+            .min_by(|(ia, a), (ib, b)| {
+                let da = (source_color[0] - a.albedo[0]).powi(2)
+                    + (source_color[1] - a.albedo[1]).powi(2)
+                    + (source_color[2] - a.albedo[2]).powi(2);
+                let db = (source_color[0] - b.albedo[0]).powi(2)
+                    + (source_color[1] - b.albedo[1]).powi(2)
+                    + (source_color[2] - b.albedo[2]).powi(2);
+                da.total_cmp(&db).then_with(|| ia.cmp(ib))
+            })
+            .map(|(index, _)| index)
+            .unwrap_or(0);
+        let tile = atlas
+            .material_tiles
+            .get(material)
+            .copied()
+            .flatten()
+            .unwrap_or(0) as usize;
+        let tile_col = tile % atlas.columns;
+        let tile_row = (tile / atlas.columns).min(atlas.rows.saturating_sub(1));
         let wc = if n[0].abs() > n[2].abs() { wp[2] } else { wp[0] };
         let (u, v) = if n[1].abs() > 0.5 {
             (wp[0], wp[2])
         } else {
             (wc, wp[1])
         };
-        let sx = (frac(u * 1.8) * 128.0).floor().clamp(0.0, 127.0) as usize;
-        let sy = (frac(v * 1.8) * 128.0).floor().clamp(0.0, 127.0) as usize;
-        let px = (sy * 640 + tile * 128 + sx) * 4;
-        let color = if px + 3 < swatches.len() {
+        let sx = (frac(u * 1.8) * 128.0)
+            .floor()
+            .clamp(0.0, atlas.tile_size.saturating_sub(1) as f32)
+            as usize;
+        let sy = (frac(v * 1.8) * 128.0)
+            .floor()
+            .clamp(0.0, atlas.tile_size.saturating_sub(1) as f32)
+            as usize;
+        let px = ((tile_row * atlas.tile_size + sy) * atlas.width
+            + tile_col * atlas.tile_size
+            + sx)
+            * 4;
+        let color = if px + 3 < atlas.rgba.len() {
             [
-                swatches[px] as f32 / 255.0,
-                swatches[px + 1] as f32 / 255.0,
-                swatches[px + 2] as f32 / 255.0,
+                atlas.rgba[px] as f32 / 255.0,
+                atlas.rgba[px + 1] as f32 / 255.0,
+                atlas.rgba[px + 2] as f32 / 255.0,
             ]
         } else {
             [0.35, 0.3, 0.25]
@@ -1428,53 +1536,34 @@ fn append_periodic_inferred_copy(
     added
 }
 
-/// Sample source-video material swatches for the inferred Holon continuation.
-/// Five 128x128 RGBA tiles laid out horizontally (floor, dark wall, ceiling,
-/// mid wall, light wall) are projected from the calibrated views through the
-/// observed seed atoms' own planes.
+/// Sample a de-lit monochrome reflectance tile for every seed material from
+/// the observed views through that material's own observed plane atoms. No
+/// role or luma buckets: each retained material owns tile `material_index` in
+/// a deterministic 16x16 field atlas, and the structured metadata records the
+/// full material->tile map plus every dropped/overflow entry explicitly.
 fn build_material_tiles(
     seed: &rheo_dzog::implicate::ImplicateSeed,
+    world: Option<&rheo_dzog::observed_world::ObservedWorld>,
+    binding: Option<&rheo_dzog::observed_world::ObservedWorldBinding>,
     views: &[dzog_seed::evidence::ObservedView],
     depths: &std::collections::BTreeMap<String, dzog_seed::evidence::DepthView>,
     _frame: &rheo_dzog::frame::FrameVersor,
-) -> Option<(Vec<u8>, [f32; 2])> {
-    if views.is_empty() || seed.atoms.is_empty() {
+) -> Option<MaterialFieldAtlas> {
+    use dzog_seed::evidence::{ObservedView, alpha_observed_at};
+    use rheo_dzog_render::room::{
+        FIELD_ATLAS_COLUMNS, FIELD_ATLAS_ROWS, FIELD_ATLAS_SIZE, FIELD_ATLAS_SLOTS,
+        FIELD_TILE_SIZE,
+    };
+    if views.is_empty() || seed.materials.is_empty() {
         return None;
     }
-    let camera = views[0].position;
-    let luma = |m: u16| -> f32 {
-        seed.materials
-            .get(m as usize)
-            .map(|x| 0.2126 * x.albedo[0] + 0.7152 * x.albedo[1] + 0.0722 * x.albedo[2])
-            .unwrap_or(0.0)
-    };
-    let dist = |p: [f32; 3]| -> f32 {
-        let dx = p[0] - camera[0];
-        let dy = p[1] - camera[1];
-        let dz = p[2] - camera[2];
-        dx * dx + dy * dy + dz * dz
-    };
-    let pick = |pred: &dyn Fn(&rheo_dzog::implicate::SeedAtom) -> bool| {
-        seed.atoms
-            .iter()
-            .filter(|a| a.scale == 0 && pred(a))
-            .max_by(|a, b| {
-                a.observations
-                    .cmp(&b.observations)
-                    .then_with(|| a.residual.total_cmp(&b.residual))
-                    .then_with(|| dist(b.position).total_cmp(&dist(a.position)))
-            })
-            .copied()
-    };
-    let floor_atom = pick(&|a| a.plane.normal[1] > 0.65);
-    let ceil_atom = pick(&|a| a.plane.normal[1] < -0.65);
-    let wall_dark = pick(&|a| a.plane.normal[1].abs() < 0.35 && luma(a.material) < 0.24);
-    let wall_light = pick(&|a| a.plane.normal[1].abs() < 0.35 && luma(a.material) >= 0.24);
-    let wall_mid = pick(&|a| {
-        a.plane.normal[1].abs() < 0.35
-            && luma(a.material) >= 0.16
-            && luma(a.material) < 0.36
-    });
+    const TILE: usize = FIELD_TILE_SIZE;
+    const COLS: usize = FIELD_ATLAS_COLUMNS;
+    const ROWS: usize = FIELD_ATLAS_ROWS;
+    const CAP: usize = FIELD_ATLAS_SLOTS;
+    const WIDTH: usize = FIELD_ATLAS_SIZE;
+    const HEIGHT: usize = FIELD_ATLAS_SIZE;
+
     let cross = |a: [f32; 3], b: [f32; 3]| {
         [
             a[1] * b[2] - a[2] * b[1],
@@ -1488,23 +1577,8 @@ fn build_material_tiles(
             .max(1.0e-5);
         [v[0] / len, v[1] / len, v[2] / len]
     };
-    let view_forward = |view: &dzog_seed::evidence::ObservedView| -> [f32; 3] {
-        let (sy, cy) = view.yaw.sin_cos();
-        let (sp, cp) = view.pitch.sin_cos();
-        [sy * cp, sp, cy * cp]
-    };
-    // 640x128 atlas of five 128x128 tiles.
-    let mut out = vec![0u8; 640 * 128 * 4];
-    let mut any = false;
-    let sources = [
-        floor_atom,
-        wall_dark,
-        ceil_atom,
-        wall_mid.or(wall_dark),
-        wall_light.or(wall_dark),
-    ];
-    const TARGET_LUMA: f32 = 0.42;
-    const PATCH_HALF: f32 = 0.30;
+    let luma = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+
     let border_colors: Vec<[u8; 3]> = views
         .iter()
         .map(|view| {
@@ -1535,14 +1609,93 @@ fn build_material_tiles(
             ]
         })
         .collect();
-    for (tile, atom) in sources.iter().enumerate() {
-        let fallback = atom
-            .and_then(|a| seed.materials.get(a.material as usize).map(|m| m.albedo))
-            .unwrap_or([0.42, 0.40, 0.36]);
-        let mut sum = vec![0.0f32; 128 * 128 * 3];
-        let mut weight = vec![0.0f32; 128 * 128];
-        if let Some(atom) = atom {
+    let projectors: Vec<FieldViewProjector> = views
+        .iter()
+        .enumerate()
+        .filter_map(|(index, view)| {
+            let width = view.width as usize;
+            let height = view.height as usize;
+            if width == 0 || height == 0 || view.rgb.len() != width * height {
+                return None;
+            }
+            let (forward, right, up) = dzog_seed::evidence::camera_basis(view);
+            let tan_half = (0.5 * view.fov_deg.to_radians()).tan().abs().max(1.0e-6);
+            let aspect = view.width as f32 / view.height.max(1) as f32;
+            Some(FieldViewProjector {
+                view,
+                forward,
+                right,
+                up,
+                inv_z_x: tan_half * aspect,
+                inv_z_y: tan_half,
+                depth: depths.get(&view.name),
+                border: border_colors.get(index).copied().unwrap_or([0, 0, 0]),
+            })
+        })
+        .collect();
+
+    let material_count = seed.materials.len();
+    let retained = material_count.min(CAP);
+    let mut material_tiles: Vec<Option<u32>> = vec![None; material_count];
+    let mut entries: Vec<serde_json::Value> = Vec::with_capacity(retained);
+    let mut dropped_entries: Vec<serde_json::Value> = Vec::new();
+    let mut out = vec![0u8; WIDTH * HEIGHT * 4];
+
+    let mut world_index_for_seed: Vec<Option<usize>> = vec![None; material_count];
+    if let (Some(world), Some(binding)) = (world, binding) {
+        for (world_index, &seed_index) in binding.material_map.iter().enumerate() {
+            let seed_index = seed_index as usize;
+            if seed_index < material_count
+                && world_index < world.materials.len()
+                && world_index_for_seed[seed_index].is_none()
+            {
+                world_index_for_seed[seed_index] = Some(world_index);
+            }
+        }
+    }
+
+    let mut atoms_by_material: Vec<Vec<usize>> = vec![Vec::new(); retained];
+    for (atom_index, atom) in seed.atoms.iter().enumerate() {
+        let material = atom.material as usize;
+        if atom.scale == 0
+            && atom.observations > 0
+            && material < retained
+            && !atom.plane.is_free_space()
+        {
+            atoms_by_material[material].push(atom_index);
+        }
+    }
+    for group in &mut atoms_by_material {
+        group.sort_by(|&a, &b| {
+            let left = &seed.atoms[a];
+            let right = &seed.atoms[b];
+            right
+                .observations
+                .cmp(&left.observations)
+                .then_with(|| left.residual.total_cmp(&right.residual))
+                .then_with(|| left.position[0].total_cmp(&right.position[0]))
+                .then_with(|| left.position[1].total_cmp(&right.position[1]))
+                .then_with(|| left.position[2].total_cmp(&right.position[2]))
+                .then_with(|| a.cmp(&b))
+        });
+        group.truncate(MAX_FIELD_ATOMS_PER_MATERIAL);
+    }
+
+    for material_index in 0..retained {
+        let material = seed.materials[material_index];
+        let tile = material_index as u32;
+        material_tiles[material_index] = Some(tile);
+        let mut sum = vec![0.0f32; TILE * TILE * 3];
+        let mut weight = vec![0.0f32; TILE * TILE];
+        let mut sampled_pixels = 0usize;
+        let mut sampled_weight = 0.0f32;
+        let atom_indices = &atoms_by_material[material_index];
+        for &atom_index in atom_indices {
+            let atom = &seed.atoms[atom_index];
             let normal = normalize(atom.plane.normal);
+            if !normal.iter().all(|v| v.is_finite()) {
+                continue;
+            }
             let reference = if normal[1].abs() > 0.9 {
                 [1.0, 0.0, 0.0]
             } else {
@@ -1550,18 +1703,21 @@ fn build_material_tiles(
             };
             let tu = normalize(cross(normal, reference));
             let tv = normalize(cross(normal, tu));
-            for (view_index, view) in views.iter().enumerate() {
-                let Some(depth) = depths.get(&view.name) else {
+            let mut scored: Vec<(f32, f32, usize)> = Vec::new();
+            for (view_index, projector) in projectors.iter().enumerate() {
+                let Some(depth) = projector.depth else {
                     continue;
                 };
-                let border = border_colors.get(view_index).copied().unwrap_or([0, 0, 0]);
-                if depth.width == 0 || depth.height == 0 {
+                if depth.width == 0
+                    || depth.height == 0
+                    || depth.depth.len() < depth.width as usize * depth.height as usize
+                {
                     continue;
                 }
                 let to_atom = normalize([
-                    atom.position[0] - view.position[0],
-                    atom.position[1] - view.position[1],
-                    atom.position[2] - view.position[2],
+                    atom.position[0] - projector.view.position[0],
+                    atom.position[1] - projector.view.position[1],
+                    atom.position[2] - projector.view.position[2],
                 ]);
                 let facing = (normal[0] * to_atom[0]
                     + normal[1] * to_atom[1]
@@ -1570,35 +1726,63 @@ fn build_material_tiles(
                 if facing < 0.25 {
                     continue;
                 }
-                let fwd = view_forward(view);
-                // Front-facing view of the plane patch only; prevents copying
-                // silhouette/UI colours through to a plane the camera cannot see.
-                if (fwd[0] * to_atom[0] + fwd[1] * to_atom[1] + fwd[2] * to_atom[2]).abs() < 0.20 {
+                let fwd_dot = projector.forward[0] * to_atom[0]
+                    + projector.forward[1] * to_atom[1]
+                    + projector.forward[2] * to_atom[2];
+                if fwd_dot.abs() < 0.20 {
                     continue;
                 }
-                for y in 0..128usize {
-                    let sv = (y as f32 + 0.5) / 128.0 * 2.0 - 1.0;
-                    for x in 0..128usize {
-                        let su = (x as f32 + 0.5) / 128.0 * 2.0 - 1.0;
+                let z_atom = ((atom.position[0] - projector.view.position[0])
+                    * projector.forward[0]
+                    + (atom.position[1] - projector.view.position[1]) * projector.forward[1]
+                    + (atom.position[2] - projector.view.position[2]) * projector.forward[2])
+                    .abs()
+                    .max(0.25);
+                let score = facing * facing / (1.0 + 0.15 * z_atom);
+                if score.is_finite() {
+                    scored.push((score, facing, view_index));
+                }
+            }
+            scored.sort_by(|a, b| {
+                b.0.total_cmp(&a.0)
+                    .then_with(|| a.2.cmp(&b.2))
+                    .then_with(|| a.1.total_cmp(&b.1))
+            });
+            scored.truncate(MAX_FIELD_VIEWS_PER_ATOM);
+            for (_, facing, view_index) in scored {
+                let projector = &projectors[view_index];
+                let Some(depth) = projector.depth else {
+                    continue;
+                };
+                let view: &ObservedView = projector.view;
+                for y in 0..TILE {
+                    let sv = (y as f32 + 0.5) / TILE as f32 * 2.0 - 1.0;
+                    let base = [
+                        atom.position[0] + tv[0] * sv * FIELD_PATCH_HALF,
+                        atom.position[1] + tv[1] * sv * FIELD_PATCH_HALF,
+                        atom.position[2] + tv[2] * sv * FIELD_PATCH_HALF,
+                    ];
+                    for x in 0..TILE {
+                        let su = (x as f32 + 0.5) / TILE as f32 * 2.0 - 1.0;
                         let p = [
-                            atom.position[0] + tu[0] * su * PATCH_HALF + tv[0] * sv * PATCH_HALF,
-                            atom.position[1] + tu[1] * su * PATCH_HALF + tv[1] * sv * PATCH_HALF,
-                            atom.position[2] + tu[2] * su * PATCH_HALF + tv[2] * sv * PATCH_HALF,
+                            base[0] + tu[0] * su * FIELD_PATCH_HALF,
+                            base[1] + tu[1] * su * FIELD_PATCH_HALF,
+                            base[2] + tu[2] * su * FIELD_PATCH_HALF,
                         ];
-                        let Some([px, py, z]) = dzog_seed::evidence::project_point(view, p) else {
+                        let Some([px, py, z]) = projector.project(p) else {
                             continue;
                         };
-                        if z <= 0.25
-                            || !dzog_seed::evidence::alpha_observed_at(view, px, py)
-                        {
+                        if z <= 0.25 || !alpha_observed_at(view, px, py) {
                             continue;
                         }
                         let du = ((px / view.width as f32) * depth.width as f32)
                             .floor()
-                            .clamp(0.0, depth.width as f32 - 1.0) as u32;
+                            .clamp(0.0, depth.width as f32 - 1.0)
+                            as u32;
                         let dv = ((py / view.height as f32) * depth.height as f32)
                             .floor()
-                            .clamp(0.0, depth.height as f32 - 1.0) as u32;
+                            .clamp(0.0, depth.height as f32 - 1.0)
+                            as u32;
                         let d = depth.at(du as usize, dv as usize);
                         if !(d.is_finite() && (d - z).abs() <= 0.12 + 0.04 * z) {
                             continue;
@@ -1607,14 +1791,14 @@ fn build_material_tiles(
                         let sy = (py as usize).min(view.height as usize - 1);
                         let rgb = view.rgb[sy * view.width as usize + sx];
                         let border_distance = (0..3)
-                            .map(|c| rgb[c].abs_diff(border[c]))
+                            .map(|c| rgb[c].abs_diff(projector.border[c]))
                             .max()
                             .unwrap_or(0);
                         if rgb.iter().all(|c| *c < 10) || border_distance <= 18 {
                             continue;
                         }
                         let w = facing * facing / (1.0 + 0.15 * z);
-                        let index = y * 128 + x;
+                        let index = y * TILE + x;
                         for c in 0..3 {
                             sum[index * 3 + c] += rgb[c] as f32 / 255.0 * w;
                         }
@@ -1623,85 +1807,151 @@ fn build_material_tiles(
                 }
             }
         }
-        // Build the tile: accumulated multi-view radiance, fallback where no
-        // frontal measured sample exists, mean-luma normalised to a neutral
-        // de-lit reflectance, and border-faded so the 128px tile wraps cleanly.
-        let mut sampled = vec![false; 128 * 128];
-        let mut tile_rgb = vec![[0.0f32; 3]; 128 * 128];
-        let mut sampled_w = 0.0f32;
+        let mut sampled = vec![false; TILE * TILE];
+        let mut tile_rgb = vec![[0.0f32; 3]; TILE * TILE];
         let mut mean_sum = [0.0f32; 3];
-        for i in 0..128 * 128 {
+        for i in 0..TILE * TILE {
             if weight[i] > 1.0e-4 {
                 let inv = 1.0 / weight[i];
                 let c = [sum[i * 3] * inv, sum[i * 3 + 1] * inv, sum[i * 3 + 2] * inv];
                 tile_rgb[i] = c;
                 sampled[i] = true;
+                sampled_pixels += 1;
                 for k in 0..3 {
                     mean_sum[k] += c[k] * weight[i];
                 }
-                sampled_w += weight[i];
+                sampled_weight += weight[i];
             }
         }
-        if sampled_w > 1.0e-4 {
-            any = true;
-        }
-        let mut mean = if sampled_w > 1.0e-4 {
-            [
-                mean_sum[0] / sampled_w,
-                mean_sum[1] / sampled_w,
-                mean_sum[2] / sampled_w,
-            ]
-        } else {
-            fallback
-        };
-        let mean_luma = (0.2126 * mean[0] + 0.7152 * mean[1] + 0.0722 * mean[2]).max(0.04);
-        let gain = TARGET_LUMA / mean_luma;
-        for c in &mut mean {
-            *c = (*c * gain).clamp(0.0, 1.0);
-        }
-        for i in 0..128 * 128 {
-            let mut c = if sampled[i] {
-                tile_rgb[i]
-            } else {
-                // Unsampled patch texels inherit the tile's measured mean,
-                // never the raw seed fallback (neon accent materials leaked
-                // through as lime/blue blocks).
-                mean
-            };
-            if sampled[i] {
-                for k in 0..3 {
-                    c[k] = (c[k] * gain).clamp(0.0, 1.0);
+        let (mean, source) = if sampled_weight > 1.0e-4 {
+            let raw_mean = [
+                mean_sum[0] / sampled_weight,
+                mean_sum[1] / sampled_weight,
+                mean_sum[2] / sampled_weight,
+            ];
+            let mean_luma = luma(raw_mean).max(0.04);
+            let gain = FIELD_TARGET_LUMA / mean_luma;
+            let mut mean = [0.0f32; 3];
+            for k in 0..3 {
+                mean[k] = (raw_mean[k] * gain).clamp(0.0, 1.0);
+            }
+            for i in 0..TILE * TILE {
+                if sampled[i] {
+                    for k in 0..3 {
+                        tile_rgb[i][k] = (tile_rgb[i][k] * gain).clamp(0.0, 1.0);
+                    }
+                } else {
+                    tile_rgb[i] = mean;
                 }
             }
-            tile_rgb[i] = c;
-        }
-        // Seamless border: fade to the tile mean over 10 pixels.
-        for y in 0..128usize {
-            for x in 0..128usize {
-                let edge = x.min(127 - x).min(y).min(127 - y) as f32;
+            (mean, "observed_plane_samples")
+        } else {
+            let mean = [FIELD_TARGET_LUMA; 3];
+            for pixel in &mut tile_rgb {
+                *pixel = mean;
+            }
+            (mean, "material_pset_fallback")
+        };
+        let tile_x0 = (tile as usize % COLS) * TILE;
+        let tile_y0 = ((tile as usize / COLS).min(ROWS - 1)) * TILE;
+        for y in 0..TILE {
+            for x in 0..TILE {
+                let edge = x.min(TILE - 1 - x).min(y).min(TILE - 1 - y) as f32;
                 let blend = (edge / 10.0).clamp(0.0, 1.0);
-                let mut c = tile_rgb[y * 128 + x];
+                let mut c = tile_rgb[y * TILE + x];
                 for k in 0..3 {
                     c[k] = mean[k] * (1.0 - blend) + c[k] * blend;
                 }
-                // Monochrome de-lit grain only: the shader modulates seed
-                // reflectance by this luminance detail, never by a raw
-                // spill/chroma crop.
-                let luma = (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2])
-                    .clamp(0.10, 0.90);
-                let byte = (luma * 255.0).round() as u8;
-                let dst = (y * 640 + tile * 128 + x) * 4;
+                let value = luma(c).clamp(0.10, 0.90);
+                let byte = (value * 255.0).round() as u8;
+                let dst = ((tile_y0 + y) * WIDTH + tile_x0 + x) * 4;
                 out[dst] = byte;
                 out[dst + 1] = byte;
                 out[dst + 2] = byte;
                 out[dst + 3] = 255;
             }
         }
+        let observed_material = world_index_for_seed[material_index]
+            .and_then(|index| world.and_then(|world| world.materials.get(index)));
+        let observed_pset = observed_material
+            .and_then(|material| material.appearance.as_ref())
+            .map(|appearance| {
+                serde_json::json!({
+                    "metallic": appearance.metallic,
+                    "emission": appearance.emission,
+                    "coverage": appearance.coverage,
+                    "confidence": appearance.confidence,
+                    "spatial_form": {
+                        "band_energy": appearance.spatial_form.band_energy,
+                        "orientation_anisotropy": appearance.spatial_form.orientation_anisotropy,
+                        "edge_density": appearance.spatial_form.edge_density,
+                        "contrast": appearance.spatial_form.contrast,
+                        "periodicity_scale": appearance.spatial_form.periodicity_scale,
+                        "component_size_mean": appearance.spatial_form.component_size_mean,
+                        "relief": appearance.spatial_form.relief,
+                        "roughness": appearance.spatial_form.roughness,
+                    },
+                })
+            });
+        entries.push(serde_json::json!({
+            "material": material_index,
+            "tile": tile,
+            "source": source,
+            "sampled_weight": sampled_weight,
+            "coverage": sampled_pixels as f32 / (TILE * TILE) as f32,
+            "atoms": atom_indices.len(),
+            "albedo": material.albedo,
+            "roughness": material.roughness,
+            "form": material.form,
+            "weight": material.weight,
+            "observed_material": world_index_for_seed[material_index],
+            "observed_pset": observed_pset,
+        }));
     }
-    if !any {
-        return None;
+    for material_index in retained..material_count {
+        dropped_entries.push(serde_json::json!({
+            "material": material_index,
+            "tile": null,
+            "reason": "field_atlas_capacity_exceeded",
+        }));
     }
-    Some((out, [0.20, 0.36]))
+    let dropped = dropped_entries.len();
+    let thresholds = [0.20f32, 0.36f32];
+    let metadata = serde_json::json!({
+        "schema": "rheo-field-materials/1",
+        "legacy": false,
+        "layout": {
+            "tile_size": TILE,
+            "columns": COLS,
+            "rows": ROWS,
+            "width": WIDTH,
+            "height": HEIGHT,
+            "order": "row_major_material_index",
+        },
+        "requested": material_count,
+        "retained": retained,
+        "capacity": CAP,
+        "overflow": {
+            "requested": material_count,
+            "capacity": CAP,
+            "retained": retained,
+            "dropped": dropped,
+        },
+        "materials": entries,
+        "dropped": dropped_entries,
+        "material_tile_map": material_tiles,
+    });
+    Some(MaterialFieldAtlas {
+        rgba: out,
+        width: WIDTH,
+        height: HEIGHT,
+        columns: COLS,
+        rows: ROWS,
+        tile_size: TILE,
+        thresholds,
+        material_tiles,
+        metadata,
+    })
 }
 
 /// Observe the full source video's ordered room set at 1 fps. The section is
@@ -3024,5 +3274,192 @@ mod motor_tests {
         let back = rotor_to_quat(&quat_to_rotor(q));
         let dot: f32 = q.iter().zip(&back).map(|(a, b)| a * b).sum::<f32>().abs();
         assert!((dot - 1.0).abs() < 1e-5, "roundtrip dot {dot}");
+    }
+}
+
+#[cfg(test)]
+mod field_atlas_tests {
+    use super::*;
+    use dzog_seed::evidence::{DepthView, ObservedView};
+    use rheo_dzog::frame::FrameVersor;
+    use rheo_dzog::implicate::{
+        ImplicateSeed, SeedAtom, SeedBounds, SeedHeat, SeedMaterial, SeedPlane,
+    };
+    use rheo_dzog::provenance::Origin;
+
+    fn synthetic_inputs() -> (ImplicateSeed, Vec<ObservedView>, std::collections::BTreeMap<String, DepthView>) {
+        let width = 64usize;
+        let height = 64usize;
+        let mut rgb = vec![[0u8; 3]; width * height];
+        for y in 0..height {
+            for x in 0..width {
+                let border = x < 2 || y < 2 || x + 2 >= width || y + 2 >= height;
+                rgb[y * width + x] = if border {
+                    [240, 240, 240]
+                } else {
+                    let v = 80 + ((x * 3 + y * 5) % 120) as u8;
+                    [v, v, v]
+                };
+            }
+        }
+        let view = ObservedView {
+            name: "v0".into(),
+            position: [0.0, 0.0, 0.0],
+            yaw: 0.0,
+            pitch: 0.0,
+            fov_deg: 60.0,
+            roll: 0.0,
+            width: width as u32,
+            height: height as u32,
+            rgb,
+            alpha: vec![255u8; width * height],
+        };
+        let depth = DepthView {
+            width: width as u32,
+            height: height as u32,
+            depth: vec![3.0f32; width * height],
+        };
+        let mut depths = std::collections::BTreeMap::new();
+        depths.insert("v0".to_string(), depth);
+        let bounds = SeedBounds::new([-2.0, -2.0, 0.0], [2.0, 2.0, 4.0]).expect("bounds");
+        let mut seed = ImplicateSeed::new(0.25, bounds, 1, [7u8; 32]).expect("seed");
+        seed.push_material(SeedMaterial {
+            albedo: [0.8, 0.2, 0.2],
+            roughness: 0.4,
+            form: 3,
+            weight: 1.0,
+        })
+        .expect("material 0");
+        seed.push_material(SeedMaterial {
+            albedo: [0.1, 0.2, 0.8],
+            roughness: 0.7,
+            form: 5,
+            weight: 0.5,
+        })
+        .expect("material 1");
+        seed.push_material(SeedMaterial {
+            albedo: [0.3, 0.3, 0.3],
+            roughness: 0.5,
+            form: 1,
+            weight: 0.25,
+        })
+        .expect("material 2");
+        for (x, material, observations) in [(-0.2f32, 0u16, 4u16), (0.2f32, 1u16, 3u16)] {
+            seed.push_atom(SeedAtom {
+                position: [x, 0.0, 3.0],
+                plane: SeedPlane::new([0.0, 0.0, -1.0], 3.0, 1.0, 0.0).expect("plane"),
+                distinction: [0.5, 0.5, 0.0, 1.0],
+                heat: SeedHeat::default(),
+                scale: 0,
+                material,
+                provenance: Origin::Observed,
+                observations,
+                residual: 0.01,
+            })
+            .expect("atom");
+        }
+        (seed, vec![view], depths)
+    }
+
+    #[test]
+    fn per_material_field_atlas_maps_tiles_and_is_deterministic() {
+        let (seed, views, depths) = synthetic_inputs();
+        let frame = FrameVersor::identity();
+        let atlas =
+            build_material_tiles(&seed, None, None, &views, &depths, &frame).expect("atlas");
+        assert_eq!(
+            (atlas.width, atlas.height, atlas.columns, atlas.rows, atlas.tile_size),
+            (2048, 2048, 16, 16, 128)
+        );
+        assert_eq!(atlas.material_tiles, vec![Some(0), Some(1), Some(2)]);
+        let meta = &atlas.metadata;
+        assert_eq!(meta["schema"], "rheo-field-materials/1");
+        assert_eq!(meta["legacy"], false);
+        assert_eq!(meta["layout"]["tile_size"], 128);
+        assert_eq!(meta["layout"]["columns"], 16);
+        assert_eq!(meta["layout"]["rows"], 16);
+        assert_eq!(meta["requested"], 3);
+        assert_eq!(meta["retained"], 3);
+        assert_eq!(meta["capacity"], 256);
+        assert_eq!(meta["overflow"]["dropped"], 0);
+        assert_eq!(meta["dropped"].as_array().map(Vec::len), Some(0));
+        let materials = meta["materials"].as_array().expect("materials");
+        assert_eq!(materials.len(), 3);
+        for (index, entry) in materials.iter().enumerate() {
+            assert_eq!(entry["material"], index);
+            assert_eq!(entry["tile"], index);
+        }
+        assert_eq!(materials[0]["source"], "observed_plane_samples");
+        assert_eq!(materials[1]["source"], "observed_plane_samples");
+        assert_eq!(materials[2]["source"], "material_pset_fallback");
+        assert!(materials[0]["coverage"].as_f64().unwrap() > 0.2);
+        assert!(materials[1]["coverage"].as_f64().unwrap() > 0.2);
+        assert_eq!(materials[2]["coverage"], 0.0);
+        assert_eq!(meta["material_tile_map"].as_array().unwrap().len(), 3);
+
+        let byte = |tile: usize, x: usize, y: usize| -> u8 {
+            let col = tile % atlas.columns;
+            let row = tile / atlas.columns;
+            atlas.rgba[((row * atlas.tile_size + y) * atlas.width + col * atlas.tile_size + x) * 4]
+        };
+        let mut min = 255u8;
+        let mut max = 0u8;
+        for y in 20..108 {
+            for x in 20..108 {
+                let value = byte(0, x, y);
+                min = min.min(value);
+                max = max.max(value);
+            }
+        }
+        assert!(max > min + 2, "sampled material tile carries no measured detail");
+        for y in 0..atlas.tile_size {
+            for x in 0..atlas.tile_size {
+                assert_eq!(byte(2, x, y), byte(2, 0, 0), "fallback tile is not flat");
+            }
+        }
+        // Repeat produces the same pixels and structured metadata bytes.
+        let again =
+            build_material_tiles(&seed, None, None, &views, &depths, &frame).expect("atlas");
+        assert_eq!(atlas.rgba, again.rgba);
+        assert_eq!(atlas.material_tiles, again.material_tiles);
+        assert_eq!(atlas.metadata, again.metadata);
+        assert_eq!(
+            serde_json::to_string(&atlas.metadata).unwrap(),
+            serde_json::to_string(&again.metadata).unwrap()
+        );
+    }
+
+    #[test]
+    fn field_atlas_reports_overflow_explicitly_without_silent_truncation() {
+        let (mut seed, views, depths) = synthetic_inputs();
+        seed.materials.clear();
+        for index in 0..257usize {
+            seed.materials.push(SeedMaterial {
+                albedo: [index as f32 / 512.0, 0.4, 0.3],
+                roughness: 0.5,
+                form: (index % 7) as u32,
+                weight: 1.0,
+            });
+        }
+        seed.atoms.retain(|atom| atom.material == 0);
+        let frame = FrameVersor::identity();
+        let atlas =
+            build_material_tiles(&seed, None, None, &views, &depths, &frame).expect("atlas");
+        let meta = &atlas.metadata;
+        assert_eq!(atlas.material_tiles.len(), 257);
+        assert_eq!(atlas.material_tiles[255], Some(255));
+        assert_eq!(atlas.material_tiles[256], None);
+        assert_eq!(meta["requested"], 257);
+        assert_eq!(meta["retained"], 256);
+        assert_eq!(meta["overflow"]["dropped"], 1);
+        assert_eq!(meta["materials"].as_array().unwrap().len(), 256);
+        let dropped = meta["dropped"].as_array().expect("dropped entries");
+        assert_eq!(dropped.len(), 1);
+        assert_eq!(dropped[0]["material"], 256);
+        assert!(dropped[0]["tile"].is_null());
+        assert_eq!(dropped[0]["reason"], "field_atlas_capacity_exceeded");
+        let map = meta["material_tile_map"].as_array().unwrap();
+        assert_eq!(map.len(), 257);
+        assert!(map[256].is_null());
     }
 }

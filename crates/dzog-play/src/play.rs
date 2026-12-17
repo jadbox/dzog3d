@@ -940,26 +940,148 @@ pub fn load_doors(path: &Path) -> Vec<([f32; 3], f32, u32)> {
         .unwrap_or_default()
 }
 
-/// Load the overlay section, if the seed carries one. A seed without it (every
-/// world-only reconstruction) is unchanged.
-/// The baked per-plane material atlas (floor, wall, ceiling tiles).
-fn load_field_texture(path: &Path) -> Option<(Vec<u8>, [f32; 2])> {
-    let bytes = std::fs::read(path).ok()?;
-    let png = read_section(&bytes, "field_texture").ok()?;
-    let image = image::load_from_memory(&png).ok()?.to_rgba8();
-    let image = image::imageops::resize(&image, 640, 128, image::imageops::FilterType::Triangle);
-    let meta = read_section(&bytes, "field_materials")
-        .ok()
-        .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok());
-    let thresholds = meta
-        .as_ref()
-        .and_then(|value| value.get("thresholds")?.as_array().cloned())
+/// The field atlas section: production bundles carry a structured
+/// `rheo-field-materials/1` material->tile map and a 16x16 tile atlas; legacy
+/// bundles carry only a 640x128 five-tile role swatch row and thresholds.
+struct FieldTextureUpload {
+    rgba: Vec<u8>,
+    width: u32,
+    height: u32,
+    thresholds: [f32; 2],
+    /// Legacy five-tile bundle layout (fallback input only, never production).
+    legacy: bool,
+    /// Seed material index -> field atlas tile, loaded from structured metadata.
+    material_tiles: Vec<Option<u32>>,
+}
+
+impl FieldTextureUpload {
+    fn tile_for_material(&self, material: usize) -> Option<u32> {
+        self.material_tiles.get(material).copied().flatten()
+    }
+}
+
+fn field_thresholds(meta: Option<&serde_json::Value>) -> Option<[f32; 2]> {
+    meta.and_then(|value| value.get("thresholds")?.as_array().cloned())
         .map(|values| {
             let at = |index: usize| values.get(index).and_then(|v| v.as_f64()).unwrap_or(0.1) as f32;
             [at(0), at(1)]
         })
-        .unwrap_or([0.08, 0.16]);
-    Some((image.into_raw(), thresholds))
+}
+
+fn parse_field_material_tiles(meta: Option<&serde_json::Value>) -> Vec<Option<u32>> {
+    let Some(meta) = meta else {
+        return Vec::new();
+    };
+    let capacity = rheo_dzog_render::room::FIELD_ATLAS_SLOTS;
+    if let Some(map) = meta.get("material_tile_map").and_then(|v| v.as_array()) {
+        return map
+            .iter()
+            .map(|value| {
+                value
+                    .as_u64()
+                    .map(|tile| tile as u32)
+                    .filter(|tile| (*tile as usize) < capacity)
+            })
+            .collect();
+    }
+    if let Some(entries) = meta.get("materials").and_then(|v| v.as_array()) {
+        let mut tiles: Vec<Option<u32>> = Vec::new();
+        for entry in entries {
+            let Some(material) = entry.get("material").and_then(|v| v.as_u64()) else {
+                continue;
+            };
+            let material = material as usize;
+            if material >= rheo_dzog::implicate::MAX_SEED_MATERIALS * 4 {
+                continue;
+            }
+            if tiles.len() <= material {
+                tiles.resize(material + 1, None);
+            }
+            tiles[material] = entry
+                .get("tile")
+                .and_then(|v| v.as_u64())
+                .map(|tile| tile as u32)
+                .filter(|tile| (*tile as usize) < capacity);
+        }
+        return tiles;
+    }
+    Vec::new()
+}
+
+/// Load the overlay section, if the seed carries one. A seed without it (every
+/// world-only reconstruction) is unchanged.
+/// The baked per-material field atlas (de-lit reflectance detail tiles).
+fn load_field_texture(path: &Path) -> Option<FieldTextureUpload> {
+    let bytes = std::fs::read(path).ok()?;
+    let png = read_section(&bytes, "field_texture").ok()?;
+    let image = image::load_from_memory(&png).ok()?.to_rgba8();
+    let meta = read_section(&bytes, "field_materials")
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok());
+    let structured = meta.as_ref().is_some_and(|value| {
+        value.get("schema").and_then(|v| v.as_str()) == Some("rheo-field-materials/1")
+            || value.get("layout").is_some()
+            || value.get("material_tile_map").is_some()
+    });
+    let thresholds = field_thresholds(meta.as_ref()).unwrap_or(if structured {
+        [0.20, 0.36]
+    } else {
+        [0.08, 0.16]
+    });
+    if structured {
+        let tile_size = meta
+            .as_ref()
+            .and_then(|v| v.get("layout")?.get("tile_size")?.as_u64())
+            .unwrap_or(rheo_dzog_render::room::FIELD_TILE_SIZE as u64)
+            as u32;
+        let columns = meta
+            .as_ref()
+            .and_then(|v| v.get("layout")?.get("columns")?.as_u64())
+            .unwrap_or(rheo_dzog_render::room::FIELD_ATLAS_COLUMNS as u64)
+            as u32;
+        let rows = meta
+            .as_ref()
+            .and_then(|v| v.get("layout")?.get("rows")?.as_u64())
+            .unwrap_or(rheo_dzog_render::room::FIELD_ATLAS_ROWS as u64)
+            as u32;
+        if columns == 0 || rows == 0 || tile_size == 0 {
+            return None;
+        }
+        let width = columns * tile_size;
+        let height = rows * tile_size;
+        if width > rheo_dzog_render::room::FIELD_ATLAS_SIZE as u32
+            || height > rheo_dzog_render::room::FIELD_ATLAS_SIZE as u32
+        {
+            return None;
+        }
+        let image = if image.width() == width && image.height() == height {
+            image
+        } else {
+            image::imageops::resize(
+                &image,
+                width,
+                height,
+                image::imageops::FilterType::Triangle,
+            )
+        };
+        return Some(FieldTextureUpload {
+            rgba: image.into_raw(),
+            width,
+            height,
+            thresholds,
+            legacy: false,
+            material_tiles: parse_field_material_tiles(meta.as_ref()),
+        });
+    }
+    let image = image::imageops::resize(&image, 640, 128, image::imageops::FilterType::Triangle);
+    Some(FieldTextureUpload {
+        rgba: image.into_raw(),
+        width: 640,
+        height: 128,
+        thresholds,
+        legacy: true,
+        material_tiles: Vec::new(),
+    })
 }
 
 pub fn load_overlay(path: &Path) -> Result<Option<PlayOverlay>, String> {
@@ -8998,18 +9120,64 @@ fn holon_field_support(
     Ok(support)
 }
 
+/// Resolve one observed architecture triangle's field atlas tile from the one
+/// seed material p-set table. Inferred carriers never receive a field tile;
+/// legacy five-tile bundles map observed carriers to the old tile 0.
+fn architecture_material_field_tile(
+    t: &rheo_dzog::unfoldment::ArchTriangle,
+    seed: Option<&ImplicateSeed>,
+    field: &FieldTextureUpload,
+) -> Option<u32> {
+    if !t.provenance.origin.writes_evidence() {
+        return None;
+    }
+    if field.legacy {
+        return Some(0);
+    }
+    let seed = seed?;
+    let mut fallback = None;
+    for (index, material) in seed.materials.iter().enumerate() {
+        let Some(tile) = field.tile_for_material(index) else {
+            continue;
+        };
+        if material.albedo == t.color && material.roughness == t.roughness {
+            return Some(tile);
+        }
+        if fallback.is_none()
+            && material.roughness == t.roughness
+            && t.form == rheo_dzog::unfoldment::surface_form_descriptor(t.role, material.form)
+        {
+            fallback = Some(tile);
+        }
+    }
+    fallback
+}
+
 /// Convert neutral exact architecture triangles into the renderer's
 /// inferred carrier layout: p2.w marks inferred (skipped by observed
 /// projection), normal.w encodes the material role, albedo carries the
 /// seed-derived material essence, and lamp emission is preserved.
+#[cfg(test)]
 fn architecture_triangles_to_observed(
     tris: &[rheo_dzog::unfoldment::ArchTriangle],
 ) -> Result<Vec<rheo_dzog_render::room::ObservedTriangle>, String> {
-    use rheo_dzog_render::room::ObservedTriangle;
+    Ok(architecture_triangles_to_observed_with_fields(tris, None, None)?.0)
+}
+
+/// Same conversion, returning the parallel per-triangle field atlas tiles for
+/// the one SurfaceForm table (observed carriers only; `SURFACE_ATLAS_NONE`
+/// elsewhere).
+fn architecture_triangles_to_observed_with_fields(
+    tris: &[rheo_dzog::unfoldment::ArchTriangle],
+    seed: Option<&ImplicateSeed>,
+    field: Option<&FieldTextureUpload>,
+) -> Result<(Vec<rheo_dzog_render::room::ObservedTriangle>, Vec<u32>), String> {
+    use rheo_dzog_render::room::{ObservedTriangle, SURFACE_ATLAS_NONE};
     // Raster visibility culls back faces, so every continuous planar
     // primitive is emitted in both windings; shading orients the normal
     // toward the ray (two-sided contact boundary).
     let mut out = Vec::with_capacity(tris.len() * 2);
+    let mut tiles = Vec::with_capacity(tris.len() * 2);
     for t in tris {
         t.provenance.validate()?;
         // Non-emissive observed colour-histogram patches are surface notes,
@@ -9019,6 +9187,9 @@ fn architecture_triangles_to_observed(
         if t.role == 6 && t.form == rheo_dzog::unfoldment::ARCH_FORM_DECAL {
             continue;
         }
+        let field_tile = field
+            .and_then(|field| architecture_material_field_tile(t, seed, field))
+            .unwrap_or(SURFACE_ATLAS_NONE);
         for rev in [false, true] {
             let (i0, i1, i2) = if rev { (2, 1, 0) } else { (0, 1, 2) };
             out.push(ObservedTriangle {
@@ -9042,15 +9213,16 @@ fn architecture_triangles_to_observed(
                 // they have no texture UV. All corners carry the constant
                 // record so barycentric interpolation returns the material.
                 // Texture uv carries (roughness, metallic); the arch lightmap
-                // slot carries the measured FormSpec micro-form scale.
+                // slot carries the measured FormSpec micro-scale.
                 uv0: [t.form_scale, t.form as f32, t.roughness, t.metallic],
                 uv1: [t.form_scale, t.form as f32, t.roughness, t.metallic],
                 uv2: [t.form_scale, t.form as f32, t.roughness, t.metallic],
                 corner_normals: [[t.normal[0], t.normal[1], t.normal[2], 0.0]; 3],
             });
+            tiles.push(field_tile);
         }
     }
-    Ok(out)
+    Ok((out, tiles))
 }
 
 struct StreamState {
@@ -9913,6 +10085,13 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     }
     let stream_disabled = std::env::var_os("RHEO_NO_STREAM").is_some()
         || std::env::var_os("RHEO_NO_HOLON").is_some();
+    // One field atlas load feeds both the architecture form compile (per
+    // material field tile) and the renderer texture upload.
+    let field_texture_upload = if std::env::var_os("RHEO_NO_FIELD_TEXTURE").is_none() {
+        load_field_texture(&options.bundle)
+    } else {
+        None
+    };
     // Per-seed solver result lives next to the bundle (`<stem>.fit.json`) or
     // at RHEO_ARCH_FIT; env RHEO_FIT_* overrides still win for solver trials.
     let mut bundle_arch_fit = rheo_dzog::unfoldment::ArchFit::default();
@@ -10004,7 +10183,12 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     let mut closure_digest: Option<String> = None;
     let mut route_digest: Option<String> = None;
     let mut route_visited: Vec<usize> = Vec::new();
-    let (mut stream_state, mut architecture_triangles, mut architecture_metrics) = if !stream_disabled
+    let (
+        mut stream_state,
+        mut architecture_triangles,
+        mut architecture_field_tiles,
+        mut architecture_metrics,
+    ) = if !stream_disabled
         && authored.options.holon_pack.is_some()
         && let Ok(bytes) = std::fs::read(&options.bundle)
         && let Ok(seed_bytes) = read_section(&bytes, "implicate")
@@ -10154,7 +10338,11 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         );
         let (arch, arch_metrics) =
             rheo_dzog::unfoldment::planar_architecture_triangles(&seed, win_options);
-        let arch_tris = architecture_triangles_to_observed(&arch)?;
+        let (arch_tris, arch_field_tiles) = architecture_triangles_to_observed_with_fields(
+            &arch,
+            Some(&seed),
+            field_texture_upload.as_ref(),
+        )?;
         eprintln!(
             "exact architecture carrier: {} triangles",
             arch_tris.len()
@@ -10229,10 +10417,16 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 route,
             }),
             arch_tris,
+            arch_field_tiles,
             arch_metrics,
         )
     } else {
-        (None, Vec::new(), rheo_dzog::unfoldment::ArchMetrics::default())
+        (
+            None,
+            Vec::new(),
+            Vec::new(),
+            rheo_dzog::unfoldment::ArchMetrics::default(),
+        )
     };
     let architecture_haze = stream_state
         .as_ref()
@@ -11159,12 +11353,24 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             }
         }
     }
-    // The observed material atlas, carried onto the generated surfaces.
-    if std::env::var_os("RHEO_NO_FIELD_TEXTURE").is_none()
-        && let Some((texture, thresholds)) = load_field_texture(&options.bundle)
-    {
-        eprintln!("field texture loaded: 640x128 rgba {} bytes thresholds {:?}", texture.len(), thresholds);
-        renderer.set_field_texture(&queue, &texture, thresholds);
+    // The field atlas, carried onto the generated surfaces.
+    if let Some(field) = field_texture_upload.as_ref() {
+        let tiles = field.material_tiles.iter().filter(|tile| tile.is_some()).count();
+        eprintln!(
+            "field texture loaded: {}x{} rgba {} bytes, {} material tiles, legacy {}",
+            field.width,
+            field.height,
+            field.rgba.len(),
+            tiles,
+            field.legacy
+        );
+        renderer.set_field_texture(
+            &queue,
+            &field.rgba,
+            field.width,
+            field.height,
+            field.thresholds,
+        );
     }
     // The observed crops are drawn by the renderer's own depth-tested pass.
     // Appearance is observed; the support remains a labelled inference.
@@ -11948,7 +12154,14 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                                 &stream.seed,
                                 opts,
                             );
-                        architecture_triangles = architecture_triangles_to_observed(&arch)?;
+                        let (next_tris, next_tiles) =
+                            architecture_triangles_to_observed_with_fields(
+                                &arch,
+                                Some(&stream.seed),
+                                field_texture_upload.as_ref(),
+                            )?;
+                        architecture_triangles = next_tris;
+                        architecture_field_tiles = next_tiles;
                         architecture_metrics = metrics;
                         architecture_uploaded = false;
                         stream.slides += 1;
@@ -12389,7 +12602,11 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 !(total_weight > 0.0 && panel_weight >= 0.5 * total_weight)
             });
             renderer.set_architecture_surface_family(&queue, stone_surface_family);
-            renderer.set_architecture_triangles(&queue, &architecture_triangles);
+            renderer.set_architecture_triangles_with_field_tiles(
+                &queue,
+                &architecture_triangles,
+                &architecture_field_tiles,
+            );
             architecture_uploaded = true;
         }
         // A sprite is an appearance; its support is what the world can take. Once
@@ -14816,6 +15033,91 @@ mod overlay_tests {
         assert_eq!(&frame[0..4], &[255, 0, 0, 255], "the opaque pixel lands");
         assert_eq!(&frame[4..8], &[0, 0, 0, 255], "transparent leaves the frame");
     }
+    #[test]
+    fn field_material_map_parses_structured_metadata_and_legacy_fallback() {
+        let meta = serde_json::json!({
+            "schema": "rheo-field-materials/1",
+            "material_tile_map": [0, 7, null, 300],
+            "layout": {"tile_size": 128, "columns": 16, "rows": 16}
+        });
+        assert_eq!(
+            super::parse_field_material_tiles(Some(&meta)),
+            vec![Some(0), Some(7), None, None]
+        );
+        let legacy = serde_json::json!({"thresholds": [0.1, 0.2]});
+        assert!(super::parse_field_material_tiles(Some(&legacy)).is_empty());
+    }
+
+    #[test]
+    fn architecture_field_tiles_follow_material_map_for_observed_only() {
+        use crate::play::{
+            architecture_triangles_to_observed_with_fields, FieldTextureUpload,
+        };
+        use rheo_dzog::implicate::{ImplicateSeed, SeedBounds, SeedMaterial};
+        use rheo_dzog::provenance::{Origin, ProducerRelation, ProvenanceRecord};
+        use rheo_dzog::unfoldment::ArchTriangle;
+
+        let bounds = SeedBounds::new([-1.0; 3], [1.0; 3]).expect("bounds");
+        let mut seed = ImplicateSeed::new(0.25, bounds, 1, [0u8; 32]).expect("seed");
+        let material = SeedMaterial {
+            albedo: [0.5, 0.25, 0.125],
+            roughness: 0.42,
+            form: 3,
+            weight: 1.0,
+        };
+        seed.push_material(material).expect("material");
+        let make = |provenance| ArchTriangle {
+            positions: [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            normal: [0.0, 0.0, 1.0],
+            color: material.albedo,
+            emission: 0.0,
+            role: 10,
+            roughness: material.roughness,
+            metallic: 0.0,
+            form_scale: 0.0,
+            form: rheo_dzog::unfoldment::surface_form_descriptor(10, material.form),
+            provenance,
+        };
+        let field = FieldTextureUpload {
+            rgba: Vec::new(),
+            width: 2048,
+            height: 2048,
+            thresholds: [0.2, 0.36],
+            legacy: false,
+            material_tiles: vec![Some(7)],
+        };
+        let observed = make(ProvenanceRecord::new(
+            Origin::Observed,
+            ProducerRelation::ObservedEvidence,
+            3,
+        ));
+        let inferred = make(ProvenanceRecord::template_grammar(0));
+        let (tris, tiles) = architecture_triangles_to_observed_with_fields(
+            &[observed, inferred],
+            Some(&seed),
+            Some(&field),
+        )
+        .expect("convert");
+        assert_eq!(tris.len(), 4);
+        assert_eq!(tiles, vec![7, 7, u32::MAX, u32::MAX]);
+        let legacy = FieldTextureUpload {
+            rgba: Vec::new(),
+            width: 640,
+            height: 128,
+            thresholds: [0.1, 0.2],
+            legacy: true,
+            material_tiles: Vec::new(),
+        };
+        let (_, legacy_tiles) = architecture_triangles_to_observed_with_fields(
+            &[observed, inferred],
+            Some(&seed),
+            Some(&legacy),
+        )
+        .expect("legacy");
+        assert_eq!(legacy_tiles[..2], [0, 0]);
+        assert_eq!(legacy_tiles[2..], [u32::MAX, u32::MAX]);
+    }
+
     #[test]
     fn architecture_provenance_rejects_unlawful_pair_and_round_trips_carrier() {
         use crate::play::architecture_triangles_to_observed;

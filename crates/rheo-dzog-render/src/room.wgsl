@@ -335,6 +335,10 @@ struct Hit {
 @group(0) @binding(4) var gi_tex: texture_3d<f32>;
 @group(0) @binding(6) var observed_textures: texture_2d<f32>;
 @group(0) @binding(7) var samp: sampler;
+// Separate de-lit per-material field atlas (F1.2): own texture and mip chain,
+// never the observed material atlas.
+@group(0) @binding(64) var field_atlas_tex: texture_2d<f32>;
+@group(0) @binding(65) var field_atlas_samp: sampler;
 @group(0) @binding(8) var optics_tex: texture_3d<f32>;
 // The buffer is MAX_SPHERES = 512 records; the shader window must match it.
 // A 32-record window silently dropped the tree and hedge clumps beyond the
@@ -424,10 +428,15 @@ struct SynthMaterial {
 /// provenance and appearance face/atlas/coverage are data compiled by the host
 /// (`room.rs::SurfaceFormGpu`). Shading branches only on provenance and geometry,
 /// never on a material role or descriptor id.
-// Mirrors room.rs::SURFACE_FORM_SLOTS / SURFACE_FORM_ARCH_BASE / FIELD_ATLAS_TILES.
+// Mirrors room.rs::SURFACE_FORM_SLOTS / SURFACE_FORM_ARCH_BASE and field
+// atlas geometry. FIELD_ATLAS_TILES is the legacy five-swatch count reserved
+// in the observed material atlas; production per-material field tiles live in
+// the separate 16x16 field atlas (256 slots).
 const SURFACE_FORM_SLOTS: u32 = 1024u;
 const SURFACE_FORM_ARCH_BASE: u32 = 256u;
 const FIELD_ATLAS_TILES: u32 = 5u;
+const FIELD_ATLAS_COLUMNS: u32 = 16u;
+const FIELD_ATLAS_SLOTS: u32 = 256u;
 struct SurfaceForm {
     albedo: vec4<f32>,     // rgb linear reflectance, a roughness
     optics: vec4<f32>,     // metallic, emission, form_scale, coverage
@@ -435,7 +444,7 @@ struct SurfaceForm {
     stats: vec4<f32>,      // anisotropy, edge_density, contrast, periodicity_scale
     relief: vec4<f32>,     // component_size_mean, relief, spatial_roughness, flow
     seed: vec4<u32>,       // seed, provenance origin, producer, generation
-    appearance: vec4<u32>, // face, atlas_tile, flags, reserved
+    appearance: vec4<u32>, // face, field atlas tile, flags, mip bias (1/100 level)
     uv: vec4<f32>,         // u scale, v scale, angle, detail_gain
 };
 @group(0) @binding(44) var<storage, read> surface_forms: array<SurfaceForm, SURFACE_FORM_SLOTS>;
@@ -3461,8 +3470,9 @@ struct AppearanceSample {
 };
 
 /// The one observed-appearance lookup: a material atlas page for observed
-/// supports or a reserved de-lit field swatch tile whose coverage is confident.
-/// Inferred supports return invalid before touching the atlas texture.
+/// supports, or that material's own de-lit field atlas tile (appearance.y)
+/// whose coverage is confident. Inferred supports return invalid before
+/// touching either the observed material atlas or the field atlas.
 fn surface_page_sample(
     hit: Hit,
     form: SurfaceForm,
@@ -3491,16 +3501,20 @@ fn surface_page_sample(
         );
     }
     let field_tile = form.appearance.y;
-    if (camera.field_tex.x > 0.5 && field_tile < FIELD_ATLAS_TILES && form.optics.w > 0.0) {
+    if (camera.field_tex.x > 0.5 && field_tile < FIELD_ATLAS_SLOTS && form.optics.w > 0.0) {
+        let tile_xy = vec2<f32>(
+            f32(field_tile % FIELD_ATLAS_COLUMNS),
+            f32(field_tile / FIELD_ATLAS_COLUMNS),
+        );
         let tiled = fract(frame_coord * camera.field_tex.y);
-        let atlas_uv = (vec2<f32>(f32(field_tile), 0.0)
-            + (tiled * 126.0 + 1.0) / 128.0) / 16.0;
+        let atlas_uv = (tile_xy + (tiled * 126.0 + 1.0) / 128.0)
+            / f32(FIELD_ATLAS_COLUMNS);
         let dist = length(hit.p - camera.position_time.xyz);
         let focal = camera.resolution.y * 0.5 / max(camera.forward_tan.w, 1.0e-4);
         let texels = dist / max(focal, 1.0) * 128.0 * camera.field_tex.y;
         let mip_bias = f32(form.appearance.w & 0xFFFFu) * 0.01;
         let lod = clamp(log2(max(texels, 1.0)) + mip_bias, 0.0, 7.0);
-        let sampled = textureSampleLevel(observed_textures, samp, atlas_uv, lod);
+        let sampled = textureSampleLevel(field_atlas_tex, field_atlas_samp, atlas_uv, lod);
         return AppearanceSample(true, sampled.rgb, false, true);
     }
     return AppearanceSample(false, vec3<f32>(0.0), false, false);

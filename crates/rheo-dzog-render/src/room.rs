@@ -140,22 +140,33 @@ pub const FIELD_CHART_BOUNCES: u32 = 2;
 /// 128 MB of triangle records; page residency, not this cap, is the budget.
 pub const MAX_OBSERVED_TEXTURES: usize = 256;
 pub const OBSERVED_TEXTURE_SIZE: usize = 128;
-/// Tile columns owned by the field swatch atlas. `set_field_texture` uploads
-/// five 128px swatches, 640px wide at level 0, at origin (0, 0). Each CPU mip
-/// level halves both axes, so its width stays `FIELD_ATLAS_TILES * lw` while
-/// the tile pitch is `lw`: it always covers row 0, columns 0..=4 — tile
-/// indices 0..5 at every level. Reserving those five tiles keeps field mips
-/// clear of material tiles and their mip chains.
+/// Legacy five-tile field swatch layout: `set_field_texture` uploads a legacy
+/// 640x128 bundle texture into the field atlas at origin (0, 0). Its mip
+/// levels stay row 0 columns 0..=4. Kept as the reserved columns of the
+/// observed material atlas so old bundles and the material-atlas ownership
+/// test stay valid; the production field atlas is a separate texture with its
+/// own mip chain and never shares `observed_textures` storage.
 pub const FIELD_ATLAS_TILES: usize = 5;
+/// Production field atlas tile geometry (F1.2): one 128px de-lit reflectance
+/// tile per seed material, row-major in a 16x16 grid. The texture is separate
+/// from `observed_textures`, so field mips never collide with material atlas
+/// tiles 5..256.
+pub const FIELD_TILE_SIZE: usize = OBSERVED_TEXTURE_SIZE;
+pub const FIELD_ATLAS_COLUMNS: usize = 16;
+pub const FIELD_ATLAS_ROWS: usize = 16;
+pub const FIELD_ATLAS_SLOTS: usize = FIELD_ATLAS_COLUMNS * FIELD_ATLAS_ROWS;
+pub const FIELD_ATLAS_SIZE: usize = FIELD_TILE_SIZE * FIELD_ATLAS_COLUMNS;
+pub const FIELD_ATLAS_MIPS: usize = 8;
 pub const OBSERVED_ATLAS_TILES: usize = 16;
 /// Upper bound on the material -> tile map the shader can index. A level with
 /// more materials than this falls back to mean colour above the bound.
 pub const MAX_MATERIAL_INDICES: usize = 4096;
 pub const OBSERVED_ATLAS_SIZE: usize = OBSERVED_TEXTURE_SIZE * OBSERVED_ATLAS_TILES;
 
-/// Material tile candidates in the 16x16 atlas tile grid: tiles 5..256.
-/// Tiles 0..5 are row 0 columns 0..=4, reserved for the field swatch atlas
-/// and all of its mip levels.
+/// Material tile candidates in the observed material atlas tile grid:
+/// tiles 5..256. Tiles 0..5 remain reserved row 0 columns 0..=4 for legacy
+/// field swatch input; the production field atlas is a separate texture and
+/// has its own 256-slot ownership.
 pub fn material_tile_candidates() -> std::ops::Range<usize> {
     FIELD_ATLAS_TILES..OBSERVED_ATLAS_TILES * OBSERVED_ATLAS_TILES
 }
@@ -3251,9 +3262,9 @@ impl SurfaceFormGpu {
             return Err("surface form appearance face is invalid".into());
         }
         if self.appearance[1] != SURFACE_ATLAS_NONE
-            && self.appearance[1] as usize >= OBSERVED_ATLAS_TILES * OBSERVED_ATLAS_TILES
+            && self.appearance[1] as usize >= FIELD_ATLAS_SLOTS
         {
-            return Err("surface form atlas tile is out of bounds".into());
+            return Err("surface form field atlas tile is out of bounds".into());
         }
         if self.appearance[2] & !SURFACE_APPEARANCE_SAMPLE_BEFORE_FORM != 0 {
             return Err("surface form appearance flags are invalid".into());
@@ -3266,7 +3277,7 @@ impl SurfaceFormGpu {
                 return Err("inferred surface form cannot carry a radiance face".into());
             }
             if self.appearance[1] != SURFACE_ATLAS_NONE {
-                return Err("inferred surface form cannot claim an observed page".into());
+                return Err("inferred surface form cannot claim an observed page or field tile".into());
             }
         }
         if origin == Origin::Observed && !producer.allows_observed() {
@@ -3616,7 +3627,7 @@ pub struct ArchitectureSurfaceInput {
     pub generation: u32,
     /// Seed-measured closure record `[lamp_white_mix, lamp_radiance, trim_level, trim_neutral_mix]`.
     pub closure: [f32; 4],
-    /// Reserved field swatch tile granted only to observed provenance.
+    /// Per-material field atlas tile granted only to observed provenance.
     pub field_atlas: Option<u32>,
 }
 
@@ -3909,7 +3920,7 @@ pub fn compile_architecture_surface_form(
     };
     let (coverage, atlas_tile, flags) = if input.origin.writes_evidence() {
         if let Some(tile) = input.field_atlas {
-            if tile < FIELD_ATLAS_TILES as u32 {
+            if (tile as usize) < FIELD_ATLAS_SLOTS {
                 (1.0, tile, SURFACE_APPEARANCE_SAMPLE_BEFORE_FORM)
             } else {
                 (1.0, SURFACE_ATLAS_NONE, SURFACE_APPEARANCE_SAMPLE_BEFORE_FORM)
@@ -5795,6 +5806,9 @@ pub struct RoomRenderer {
     observed_node_cap: usize,
     observed_page_roots: wgpu::Buffer,
     observed_textures: wgpu::Texture,
+    /// Separate per-material de-lit field atlas (F1.2). It owns its mip
+    /// chain; observed material atlas tiles never share this storage.
+    field_atlas: wgpu::Texture,
     /// Witness-warp view arrays (fixed 32 layers, written in place so the
     /// main bind group never needs rebuilding) + slot params uniform.
     wit_color_tex: wgpu::Texture,
@@ -6085,6 +6099,50 @@ mod support_authority_tests {
         );
         assert!(selected_support.1[2] > 0, "the blocked count must be derived");
     }
+}
+
+/// CPU box-filter mip chain for the field atlas. Returns `(width, height,
+/// rgba)` per level, including level 0. The chain owns its own texture and is
+/// independent of the observed material atlas mips.
+fn field_atlas_mip_chain(rgba: &[u8], width: u32, height: u32) -> Vec<(u32, u32, Vec<u8>)> {
+    if width == 0 || height == 0 || rgba.len() != (width as usize * height as usize * 4) {
+        return Vec::new();
+    }
+    let mut levels = Vec::with_capacity(FIELD_ATLAS_MIPS);
+    let mut level_w = width;
+    let mut level_h = height;
+    let mut current = rgba.to_vec();
+    levels.push((level_w, level_h, current.clone()));
+    while levels.len() < FIELD_ATLAS_MIPS && (level_w > 1 || level_h > 1) {
+        let nw = (level_w / 2).max(1);
+        let nh = (level_h / 2).max(1);
+        let mut next = vec![0u8; (nw as usize * nh as usize * 4) as usize];
+        for y in 0..nh {
+            for x in 0..nw {
+                for channel in 0..4 {
+                    let mut sum = 0u32;
+                    for dy in 0..2 {
+                        for dx in 0..2 {
+                            let sx = (x * 2 + dx).min(level_w - 1);
+                            let sy = (y * 2 + dy).min(level_h - 1);
+                            let src = ((sy as usize * level_w as usize + sx as usize) * 4
+                                + channel as usize)
+                                as usize;
+                            sum += current[src] as u32;
+                        }
+                    }
+                    let dst = ((y as usize * nw as usize + x as usize) * 4 + channel as usize)
+                        as usize;
+                    next[dst] = (sum / 4) as u8;
+                }
+            }
+        }
+        levels.push((nw, nh, next.clone()));
+        current = next;
+        level_w = nw;
+        level_h = nh;
+    }
+    levels
 }
 
 impl RoomRenderer {
@@ -6693,6 +6751,20 @@ impl RoomRenderer {
                     },
                 ),
                 entry(63, storage(true)),
+                // Separate per-material field atlas and sampler (F1.2): its
+                // own texture + mip chain, never the observed material atlas.
+                entry(
+                    64,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                ),
+                entry(
+                    65,
+                    wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                ),
             ],
         });
         let extra_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -8606,6 +8678,22 @@ impl RoomRenderer {
         });
         let observed_texture_view =
             observed_textures.create_view(&wgpu::TextureViewDescriptor::default());
+        let field_atlas = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog room field atlas"),
+            size: wgpu::Extent3d {
+                width: FIELD_ATLAS_SIZE as u32,
+                height: FIELD_ATLAS_SIZE as u32,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: FIELD_ATLAS_MIPS as u32,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let field_atlas_view =
+            field_atlas.create_view(&wgpu::TextureViewDescriptor::default());
         let material_tiles = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dzog room material tile map"),
             size: (MAX_MATERIAL_INDICES * std::mem::size_of::<u32>()) as u64,
@@ -9046,6 +9134,16 @@ impl RoomRenderer {
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
+        let field_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("dzog room field atlas sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
         let residual_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("dzog room residual channels"),
             size: wgpu::Extent3d {
@@ -9335,6 +9433,14 @@ impl RoomRenderer {
                 wgpu::BindGroupEntry {
                     binding: 46,
                     resource: wgpu::BindingResource::TextureView(&gi_aperture_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 64,
+                    resource: wgpu::BindingResource::TextureView(&field_atlas_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 65,
+                    resource: wgpu::BindingResource::Sampler(&field_sampler),
                 },
             ],
         });
@@ -10178,6 +10284,7 @@ impl RoomRenderer {
             observed_node_cap: MAX_OBSERVED_NODES,
             observed_page_roots,
             observed_textures,
+            field_atlas,
             wit_color_tex,
             wit_depth_tex,
             wit_params,
@@ -11110,70 +11217,47 @@ impl RoomRenderer {
         }
     }
 
-    pub fn set_field_texture(&mut self, queue: &wgpu::Queue, rgba: &[u8], thresholds: [f32; 2]) {
-        let tile = OBSERVED_TEXTURE_SIZE as u32;
-        let width = tile * FIELD_ATLAS_TILES as u32;
-        let height = tile;
-        if rgba.len() != (width * height * 4) as usize {
+    /// Upload the de-lit field atlas into its own texture and mip chain.
+    /// `width`/`height` are the active atlas dimensions in pixels: production
+    /// per-material atlases are `FIELD_ATLAS_SIZE` square (16x16 tiles of
+    /// 128px), while legacy bundles upload their 640x128 five-tile swatch row
+    /// at origin (0, 0), which occupies field tiles 0..5 of row 0.
+    pub fn set_field_texture(
+        &mut self,
+        queue: &wgpu::Queue,
+        rgba: &[u8],
+        width: u32,
+        height: u32,
+        thresholds: [f32; 2],
+    ) {
+        let max_dim = FIELD_ATLAS_SIZE as u32;
+        if width == 0
+            || height == 0
+            || width > max_dim
+            || height > max_dim
+            || width % FIELD_TILE_SIZE as u32 != 0
+            || height % FIELD_TILE_SIZE as u32 != 0
+            || rgba.len() != (width as usize * height as usize * 4)
+        {
             return;
         }
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &self.observed_textures,
-                mip_level: 0,
-                origin: wgpu::Origin3d { x: 0, y: 0, z: 0 },
-                aspect: wgpu::TextureAspect::All,
-            },
-            rgba,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(width * 4),
-                rows_per_image: Some(height),
-            },
-            wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-        );
-        // Mip chain: the field texture is minified under motion, and level 0
-        // alone shimmers. Box-downsample on the CPU and upload each level.
-        let mut level_w = width;
-        let mut level_h = height;
-        let mut current = rgba.to_vec();
-        let mut level = 1u32;
-        while level < 8 && level_w > 1 && level_h > 1 {
-            let nw = (level_w / 2).max(1);
-            let nh = (level_h / 2).max(1);
-            let mut next = vec![0u8; (nw * nh * 4) as usize];
-            for y in 0..nh {
-                for x in 0..nw {
-                    for channel in 0..4 {
-                        let mut sum = 0u32;
-                        for dy in 0..2 {
-                            for dx in 0..2 {
-                                let sx = (x * 2 + dx).min(level_w - 1);
-                                let sy = (y * 2 + dy).min(level_h - 1);
-                                sum += current[((sy * level_w + sx) * 4 + channel) as usize] as u32;
-                            }
-                        }
-                        next[((y * nw + x) * 4 + channel) as usize] = (sum / 4) as u8;
-                    }
-                }
-            }
-            let row_bytes = nw * 4;
-            let padded = ((row_bytes + 255) / 256) * 256;
-            let mut upload = vec![0u8; (padded * nh) as usize];
-            for y in 0..nh {
-                let src = (y * row_bytes) as usize;
-                let dst = (y * padded) as usize;
+        for (level, (level_w, level_h, next)) in field_atlas_mip_chain(rgba, width, height)
+            .into_iter()
+            .enumerate()
+        {
+            let row_bytes = level_w * 4;
+            let padded = row_bytes.div_ceil(256) * 256;
+            let mut upload = vec![0u8; (padded * level_h) as usize];
+            for y in 0..level_h as usize {
+                let src = y * row_bytes as usize;
+                let dst = y * padded as usize;
                 upload[dst..dst + row_bytes as usize]
                     .copy_from_slice(&next[src..src + row_bytes as usize]);
             }
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
-                    texture: &self.observed_textures,
-                    mip_level: level,
+                    texture: &self.field_atlas,
+                    mip_level: level as u32,
                     origin: wgpu::Origin3d { x: 0, y: 0, z: 0 },
                     aspect: wgpu::TextureAspect::All,
                 },
@@ -11181,18 +11265,14 @@ impl RoomRenderer {
                 wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(padded),
-                    rows_per_image: Some(nh),
+                    rows_per_image: Some(level_h),
                 },
                 wgpu::Extent3d {
-                    width: nw,
-                    height: nh,
+                    width: level_w,
+                    height: level_h,
                     depth_or_array_layers: 1,
                 },
             );
-            current = next;
-            level_w = nw;
-            level_h = nh;
-            level += 1;
         }
         self.field_texture_enabled = true;
         self.field_thresholds = thresholds;
@@ -14566,6 +14646,18 @@ fn build_architecture_bvh(
         queue: &wgpu::Queue,
         triangles: &[ObservedTriangle],
     ) {
+        self.set_architecture_triangles_with_field_tiles(queue, triangles, &[]);
+    }
+
+    /// Same upload, with the optional per-triangle field atlas tile for
+    /// observed architecture carriers (`SURFACE_ATLAS_NONE` = no field tile).
+    /// Inferred carriers never receive a field tile regardless of the input.
+    pub fn set_architecture_triangles_with_field_tiles(
+        &mut self,
+        queue: &wgpu::Queue,
+        triangles: &[ObservedTriangle],
+        field_tiles: &[u32],
+    ) {
         // Exact architecture is emitted in both windings; every emissive
         // luminaire quad appears twice. Cluster emissive area (half-counted
         // for the duplicate winding) into one physical source per luminaire
@@ -14854,7 +14946,7 @@ fn build_architecture_bvh(
         let closure = self.architecture_material;
         let field_enabled = self.field_texture_enabled;
         let mut gpu_triangles = Vec::with_capacity(triangles.len());
-        for tri in triangles {
+        for (tri_index, tri) in triangles.iter().enumerate() {
             let role = if tri.normal[3] <= -4100.0 {
                 (-tri.normal[3] - 4100.0).round().max(0.0) as u32
             } else {
@@ -14866,6 +14958,13 @@ fn build_architecture_bvh(
                 tri.uv0[1].round().max(0.0) as u32
             } else {
                 0
+            };
+            let field_tile = match field_tiles.get(tri_index).copied() {
+                Some(tile) if tile != SURFACE_ATLAS_NONE => Some(tile),
+                Some(_) => None,
+                // Legacy callers without a per-triangle map retain the old
+                // reserved swatch 0 on observed carriers only.
+                None => Some(0),
             };
             let input = ArchitectureSurfaceInput {
                 role,
@@ -14882,7 +14981,7 @@ fn build_architecture_bvh(
                     && origin.writes_evidence()
                     && tri.normal[3] <= -4100.0
                 {
-                    Some(0)
+                    field_tile
                 } else {
                     None
                 },
@@ -20561,13 +20660,67 @@ mod architecture_closure_tests {
         let first_sample = function
             .find("textureSampleLevel(observed_textures")
             .expect("observed page sample");
+        let field_sample = function
+            .find("textureSampleLevel(field_atlas_tex")
+            .expect("field atlas sample");
         assert!(gate < first_sample, "atlas is read before the provenance gate");
+        assert!(gate < field_sample, "field atlas is read before the provenance gate");
+        assert!(function.contains("let field_tile = form.appearance.y;"));
+        assert!(function.contains("field_tile < FIELD_ATLAS_SLOTS"));
+        assert!(!function.contains("observed_textures, samp, atlas_uv, lod);\n        return AppearanceSample(true, sampled.rgb, false, true);"));
         assert!(source.contains("if (hit.page == 0xFFFFFFFDu || hit.synth == 4098u)"));
         assert!(!source.contains("synth == 4098u && camera.field_tex.x > 0.5"));
         assert!(source.contains("surface_origin_writes_evidence(form)"));
         let visibility = visibility_shader_source(SHADER);
         assert!(!visibility.contains("fn shade("));
         assert!(!visibility.contains("ambient_field("));
+    }
+
+    #[test]
+    fn field_atlas_owns_separate_texture_layout_and_mips() {
+        assert_eq!(FIELD_ATLAS_COLUMNS * FIELD_ATLAS_ROWS, FIELD_ATLAS_SLOTS);
+        assert_eq!(FIELD_ATLAS_SIZE, FIELD_TILE_SIZE * FIELD_ATLAS_COLUMNS);
+        assert_eq!(FIELD_ATLAS_SLOTS, 256);
+        // The observed material atlas keeps its legacy reserved row for the
+        // old five swatches; production field tiles live in the separate atlas.
+        assert_eq!(FIELD_ATLAS_TILES, 5);
+        assert_eq!(material_tile_candidates().start, FIELD_ATLAS_TILES);
+        assert_eq!(
+            material_tile_candidates().end,
+            OBSERVED_ATLAS_TILES * OBSERVED_ATLAS_TILES
+        );
+        assert_eq!(OBSERVED_ATLAS_TILES * OBSERVED_ATLAS_TILES, FIELD_ATLAS_SLOTS);
+        let production = vec![128u8; FIELD_ATLAS_SIZE * FIELD_ATLAS_SIZE * 4];
+        let chain = field_atlas_mip_chain(&production, FIELD_ATLAS_SIZE as u32, FIELD_ATLAS_SIZE as u32);
+        assert_eq!(chain.len(), FIELD_ATLAS_MIPS);
+        let again = field_atlas_mip_chain(&production, FIELD_ATLAS_SIZE as u32, FIELD_ATLAS_SIZE as u32);
+        assert_eq!(chain, again, "field mip chain is not deterministic");
+        for (level, (w, h, bytes)) in chain.iter().enumerate() {
+            let expected = (FIELD_ATLAS_SIZE as u32) >> level;
+            assert_eq!((*w, *h), (expected, expected));
+            assert_eq!(bytes.len(), (w * h * 4) as usize);
+            assert_eq!(*w % FIELD_ATLAS_COLUMNS as u32, 0);
+            assert_eq!(*h % FIELD_ATLAS_ROWS as u32, 0);
+        }
+        // Legacy five-tile layout: 640x128 at origin (0,0), each CPU mip
+        // keeps width 5 * tile_w and covers only row 0 columns 0..5.
+        let legacy = vec![200u8; 640 * 128 * 4];
+        let legacy_chain = field_atlas_mip_chain(&legacy, 640, 128);
+        assert_eq!(legacy_chain.len(), FIELD_ATLAS_MIPS);
+        for (level, (w, h, bytes)) in legacy_chain.iter().enumerate() {
+            let tile_w = (128u32 >> level).max(1);
+            assert_eq!(*w, FIELD_ATLAS_TILES as u32 * tile_w);
+            assert_eq!(*h, tile_w);
+            assert_eq!(bytes.len(), (w * h * 4) as usize);
+        }
+        let shader = include_str!("room.wgsl");
+        assert!(shader.contains("@group(0) @binding(64) var field_atlas_tex"));
+        assert!(shader.contains("@group(0) @binding(65) var field_atlas_samp"));
+        let function = shader
+            .split("fn surface_page_sample(")
+            .nth(1)
+            .expect("surface_page_sample");
+        assert!(function.contains("textureSampleLevel(field_atlas_tex, field_atlas_samp"));
     }
 
     #[test]
@@ -20829,9 +20982,18 @@ mod surface_form_tests {
         assert!(shader.contains("const SURFACE_FORM_SLOTS: u32 = 1024u;"));
         assert!(shader.contains("const SURFACE_FORM_ARCH_BASE: u32 = 256u;"));
         assert!(shader.contains("const FIELD_ATLAS_TILES: u32 = 5u;"));
+        assert!(shader.contains("const FIELD_ATLAS_COLUMNS: u32 = 16u;"));
+        assert!(shader.contains("const FIELD_ATLAS_SLOTS: u32 = 256u;"));
+        assert!(shader.contains("@binding(64) var field_atlas_tex: texture_2d<f32>;"));
+        assert!(shader.contains("@binding(65) var field_atlas_samp: sampler;"));
         assert_eq!(SURFACE_FORM_SLOTS, 1024);
         assert_eq!(SURFACE_FORM_ARCH_BASE, 256);
         assert_eq!(FIELD_ATLAS_TILES, 5);
+        assert_eq!(FIELD_ATLAS_COLUMNS, 16);
+        assert_eq!(FIELD_ATLAS_ROWS, 16);
+        assert_eq!(FIELD_ATLAS_SLOTS, 256);
+        assert_eq!(FIELD_ATLAS_SIZE, 2048);
+        assert_eq!(FIELD_TILE_SIZE, 128);
     }
 
     #[test]
@@ -20928,17 +21090,26 @@ mod surface_form_tests {
         let mut broken = base;
         broken.albedo[0] = f32::NAN;
         assert!(compile_architecture_surface_form(&broken).is_err());
-        // An observed support may sample a reserved de-lit field swatch tile.
+        // An observed support may sample its material's own field atlas tile.
         let mut observed = base;
         observed.origin = Origin::Observed;
-        observed.field_atlas = Some(0);
+        observed.field_atlas = Some(37);
         let observed_form = compile_architecture_surface_form(&observed).expect("observed");
         assert!(observed_form.writes_evidence());
-        assert_eq!(observed_form.appearance[1], 0);
+        assert_eq!(observed_form.appearance[1], 37);
         assert!(observed_form.validate().is_ok());
-        // A non-reserved tile is not silently used as a field swatch.
+        // Inferred supports never receive a field tile, even if one is passed.
+        let mut inferred_with_tile = base;
+        inferred_with_tile.origin = Origin::Inferred;
+        inferred_with_tile.field_atlas = Some(37);
+        let inferred_form =
+            compile_architecture_surface_form(&inferred_with_tile).expect("inferred");
+        assert!(!inferred_form.writes_evidence());
+        assert_eq!(inferred_form.appearance[1], SURFACE_ATLAS_NONE);
+        assert!(inferred_form.validate().is_ok());
+        // An out-of-range field tile is not silently used.
         let mut outside = observed;
-        outside.field_atlas = Some(FIELD_ATLAS_TILES as u32 + 1);
+        outside.field_atlas = Some(FIELD_ATLAS_SLOTS as u32);
         let outside_form = compile_architecture_surface_form(&outside).expect("observed");
         assert_eq!(outside_form.appearance[1], SURFACE_ATLAS_NONE);
     }
