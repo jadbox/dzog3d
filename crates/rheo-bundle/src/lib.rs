@@ -28,10 +28,11 @@ pub mod seed {
     /// Accepted fidelity profiles. There is no exact-replay profile.
     pub const FIDELITIES: [&str; 2] = ["inspired", "constrained"];
     /// Sections the seed writer may emit.
-    pub const ALLOWED: [&str; 23] = [
+    pub const ALLOWED: [&str; 24] = [
         "relations",
         "family",
         "constraints",
+        "config",
         "scene",
         "overlay",
         "style",
@@ -604,6 +605,50 @@ mod tests {
         assert_eq!(parsed["schema"], seed::SCHEMA);
         seed::validate(&parsed).unwrap();
         assert_eq!(read_section(&bytes, "relations").unwrap(), b"relations");
+    }
+
+    #[test]
+    fn seed_accepts_typed_config_section() {
+        let manifest = serde_json::json!({"fidelity": "inspired"});
+        let sections = [
+            BundleSection {
+                name: "relations",
+                role: "inferred",
+                bytes: b"relations",
+            },
+            BundleSection {
+                name: "family",
+                role: "inferred",
+                bytes: b"family",
+            },
+            BundleSection {
+                name: "constraints",
+                role: "design",
+                bytes: b"constraints",
+            },
+            BundleSection {
+                name: "provenance",
+                role: "primary",
+                bytes: b"provenance",
+            },
+            BundleSection {
+                name: "config",
+                role: "inferred",
+                bytes: br#"{"schema":"rheo-run-config/1","render":{"exposure":0.4}}"#,
+            },
+        ];
+        let bytes = write_seed_bundle(manifest, &sections).unwrap();
+        let parsed = read_manifest(&bytes).unwrap();
+        seed::validate(&parsed).unwrap();
+        assert!(parsed["sections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|section| section["name"] == "config"));
+        let raw = read_section(&bytes, "config").unwrap();
+        let config: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(config["schema"], "rheo-run-config/1");
+        assert_eq!(config["render"]["exposure"], 0.4);
     }
 
     #[test]
