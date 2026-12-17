@@ -13,9 +13,35 @@
 
 ## Current status (2026-12-17, final f8 pass)
 
-- **F0–F6: 25/25 tasks checked**; the new **G0–G9 truth-closure plan** below is
-  active (0/10 landed) and closes the two measured truth gaps without adding
-  capability: held-out inverse evidence and structural one-field enforcement.
+- **F0–F6: 25/25 tasks checked**; **G0–G9 truth-closure plan** is active:
+  **G0 `[x]`**; **G1/G2/G5/G6/G8/G9 `[~]`**; **G3/G4/G7 `[ ]`**. The plan closes
+  the two measured truth gaps without adding capability: held-out inverse
+  evidence and structural one-field enforcement.
+- **Resume checkpoint (2026-12-17, commit `afc95405`)**: working tree clean;
+  storage baseline `/mnt/storage/opencode/truth_closure/baseline.json` holds
+  source-fidelity gaps, residual ratios, 3-world held-out truth split
+  (`heldout_truth.json`), ontology witness inventory (`ontology_sweep.json`,
+  `167` red witnesses, digest `8ddd5ac97cbe…`) and cascade parity
+  (`cascade_parity.json`: red `406` px >2, peak `95`, 2× ratio `1.638`).
+  `truth_closure_gate.py --baseline` writes `ledger.json` and reports `open`
+  (only `interventions` artifact missing). Deterministic scripts to resume:
+  `heldout_truth_gate.py`, `ontology_sweep_gate.py --self-test`, `cascade_parity_gate.py`,
+  `truth_closure_gate.py --self-test`; `demo3d --emitters` writes
+  `out/demo3d_emitters_report.json`. Focused tests already green:
+  `room::surface_form_tests` 15/15, `room::architecture_closure_tests` 9/9,
+  `residual_accept` 1/1; `dzog-play` fast check and `demo3d` build pass.
+  Next resume slices: (1) G1 fold held-out axis scores into the source-fidelity
+  composite; (2) G2 wire `ResidualAcceptance` into observer/residual loop and
+  broaden the sparse residual channels; (3) G3 intervention gate using
+  `intervention_sequence.py` / `RHEO_SPAWN_LIGHT`, door and cloth controls;
+  (4) G4 wire flat-heat/shuffled-motor/single-scale/observed-only controls;
+  (5) G5 drive edge parity 406→0 and 2× ratio →2.0 then delete key ray and
+  16-light loop; (6) G6 delete `ROLE_FALLBACK_PROFILES`/descriptor role paths
+  and fold HUD/billboard/query/env switches; (7) G7 GI sub-cell aperture and
+  floor-wall refinement; (8) G8 wire ontology sweep into `STANDARD_GATES` after
+  green and enforce provenance/carrier types; (9) G9 refresh green artifacts,
+  `docs/gates.json`, whitepaper and archive. Rheo companion fix: `for`-cue
+  misread of question as spec doc fixed in `rheo-effect` commit `ca631558`.
 - **All 11 standard gates pass**; crate tests:
   `rheo-dzog` 534, `rheo-dzog-render` 274, `dzog-play` 167, `rheo-bundle` 12;
   `demo3d --fixture` pass.
@@ -1017,7 +1043,8 @@ attested measurement.
     0.3902; residual held-out ratios Q2 0.88 / Wolf 0.777; held-out truth gate
     split digests and metrics; ontology sweep `167` red witnesses
     `{env_switch:81, fixed_style_constant:28, gi_limit:2, light_loop:6,
-    parallel_transport:27, role_branch:23}`, digest `8ddd5ac97cbe…`).
+    parallel_transport:27, role_branch:23}`, digest `8ddd5ac97cbe…`; baseline
+    refreshed through 3-world held-out truth and cascade parity).
 
 - [~] **G1 — Held-out view and unseen-pose evaluation.** Score the unfolded
   world on held-out views and held-out poses/regions with a digest-bound
@@ -1037,19 +1064,12 @@ attested measurement.
   - Progress (2026-12-17): `scripts/heldout_truth_gate.py` hashes the evidence
     fit/holdout split (`evidence.json`), calibrates exposure on fit poses only,
     renders fit and held-out poses in one process, scores MAE/IoU/SSIM/MS-SSIM
-    beside the in-fit `source_fidelity_gate.py` gap, verifies disjoint split
-    and deterministic repeat; Q2/Wolf/2D have 16 fit + 4 holdout cameras.
-    Baseline evidence (`/mnt/storage/opencode/truth_closure/heldout_truth.json`)
-    records the truth gap; remaining: composite held-out source-fidelity gap
-    and residual loop acceptance in G2/G4.
-  - Progress (2026-12-17): `scripts/heldout_truth_gate.py` is landed with
-    digest-bound fit/holdout camera split (16/4 per corpus), fit-only exposure
-    calibration, one-process pose rendering, MAE/IoU/SSIM/MS-SSIM component
-    table, deterministic repeat check and Q2/Wolf/2D path. Baseline artifact
+    beside the in-fit source-fidelity gap, verifies disjoint split and
+    deterministic repeat, on Q2/Wolf/2D. Baseline artifact
     `/mnt/storage/opencode/truth_closure/heldout_truth.json`: Q2 fit/held-out
-    SSIM `0.4066/0.4068`, Wolf `0.4284/0.3855`, 2D `1.0000/0.3158`; remaining:
-    compose the same held-out axis scores into the source-fidelity composite
-    gap and wire residual acceptance/G4 controls.
+    SSIM `0.4066/0.4068`; Wolf `0.4284/0.3855`; 2D `1.0000/0.3158`.
+    Remaining: compose the same held-out axis scores into the source-fidelity
+    composite gap and wire residual acceptance/G4 controls.
 
 - [~] **G2 — Sparse provenance-labelled residual re-enfold loop.** Add one
   sparse residual record over geometry, material, aperture, light, objects and
