@@ -1,65 +1,4 @@
-struct Camera {
-    position_time: vec4<f32>,
-    forward_tan: vec4<f32>,
-    right_aspect: vec4<f32>,
-    up_pad: vec4<f32>,
-    room_min: vec4<f32>,      // xyz, panel count
-    room_max: vec4<f32>,      // xyz, capsule count
-    resolution: vec4<f32>,    // width, height, light count, max chart extinction
-    misc: vec4<f32>,          // gi scale, optical scale, has optics, sphere count
-    optics_min: vec4<f32>,    // xyz
-    optics_max: vec4<f32>,    // xyz
-    optics_dims: vec4<f32>,   // xyz
-    options: vec4<f32>,       // caustics, structural shadows, metal reflections, volumetric
-    scatter_min: vec4<f32>,   // xyz
-    scatter_max: vec4<f32>,   // xyz
-    scatter_params: vec4<f32>,// density, encoding scale, has scatter
-    scatter_dims: vec4<f32>,  // xyz
-    scatter_albedo: vec4<f32>,// rgb
-    local_min: vec4<f32>,     // xyz
-    local_max: vec4<f32>,     // xyz
-    local_dims: vec4<f32>,    // xyz, enabled
-    gi_dims: vec4<f32>,       // xyz, field chart count
-    side_min: vec4<f32>,      // xyz side-room min
-    side_max: vec4<f32>,      // xyz side-room max
-    portal_min: vec4<f32>,    // xyz doorway min
-    portal_max: vec4<f32>,    // xyz doorway max
-    field_params: vec4<f32>,  // field gain, reserved
-    gi_flags: vec4<f32>,      // sparse, active brick count, reserved
-    sky_sun: vec4<f32>,       // xyz toward sun, w enabled
-    sky_sun_color: vec4<f32>, // rgb, intensity
-    sky_horizon: vec4<f32>,   // rgb, aerial-perspective density
-    sky_zenith: vec4<f32>,    // rgb
-    sky_ground: vec4<f32>,    // rgb
-    terrain_min: vec4<f32>,   // xyz
-    terrain_max: vec4<f32>,   // xyz
-    terrain_params: vec4<f32>,// nx, nz, enabled, roughness
-    terrain_albedo: vec4<f32>,// rgb, reserved
-    terrain_near_min: vec4<f32>,
-    terrain_near_max: vec4<f32>,
-    terrain_near_params: vec4<f32>, // nx, nz, enabled, blend metres
-    terrain_near_albedo: vec4<f32>,
-    gi_coarse: vec4<f32>,     // xyz coarse dims, w enabled
-    coarse_params: vec4<f32>, // albedo, threshold, bounces, reserved
-    level_params: vec4<f32>,  // enabled, triangle count, node count, lightmaps
-    field_page: vec4<f32>,    // z extension, w enabled
-    medium_min: vec4<f32>,    // xyz, step cell
-    medium_max: vec4<f32>,    // xyz, present
-    light_split: vec4<f32>,   // x, per-pixel key light limit; y, total
-    moment_params: vec4<f32>, // x, grade-1 moment enabled
-    sky_params: vec4<f32>,    // x, sky emitter enabled; y, reserved
-    ambient: vec4<f32>,       // rgb additive ambient base, w reserved
-    field_tex: vec4<f32>,     // x enabled, y tiling scale
-    motor0: vec4<f32>,        // PGA motor blades 0-3 (scalar, e0, e1, e2)
-    motor1: vec4<f32>,        // blades 4-7 (e3, e01, e02, e03)
-    motor2: vec4<f32>,        // blades 8-11 (e12, e13, e23, e012)
-    motor3: vec4<f32>,        // blades 12-15 (e013, e023, e123, e0123)
-    motor_params: vec4<f32>,  // x: 1 = primary rays from the motor, 0 = baked basis
-    pulse: vec4<f32>,         // xyz origin, w front radius
-    pulse_params: vec4<f32>,  // width, intensity, enabled, reserved
-    pulse_color: vec4<f32>,   // rgb
-    arch_bvh: vec4<u32>,      // architecture BVH root node, triangle base, pad, active
-};
+// @rheo-renderer-prelude
 
 /// One field excitation: the emissive front every projection reads. The radius
 /// is computed on the one clock by the player; the shader only measures the
@@ -331,7 +270,7 @@ struct Hit {
 
 @group(0) @binding(0) var<uniform> camera: Camera;
 @group(0) @binding(1) var<storage, read> lights: array<Light>;
-@group(0) @binding(3) var<uniform> capsules: array<Capsule, 1024>;
+@group(0) @binding(3) var<uniform> capsules: array<Capsule, MAX_CAPSULES>;
 @group(0) @binding(4) var gi_tex: texture_3d<f32>;
 @group(0) @binding(6) var observed_textures: texture_2d<f32>;
 @group(0) @binding(7) var samp: sampler;
@@ -343,7 +282,7 @@ struct Hit {
 // The buffer is MAX_SPHERES = 512 records; the shader window must match it.
 // A 32-record window silently dropped the tree and hedge clumps beyond the
 // first page even though the host validated them.
-@group(0) @binding(9) var<uniform> spheres: array<Sphere, 512>;
+@group(0) @binding(9) var<uniform> spheres: array<Sphere, MAX_SPHERES>;
 @group(0) @binding(10) var scatter_tex: texture_3d<f32>;
 @group(0) @binding(11) var scatter_storage: texture_storage_3d<rgba8unorm, write>;
 @group(0) @binding(12) var local_storage: texture_storage_3d<rgba8unorm, write>;
@@ -359,7 +298,7 @@ struct Hit {
 @group(0) @binding(22) var field_gi_storage: texture_storage_3d<rgba16float, write>;
 @group(0) @binding(23) var field_gi_direct_tex: texture_3d<f32>;
 @group(0) @binding(24) var field_gi_previous: texture_3d<f32>;
-@group(0) @binding(25) var<uniform> portals: array<Portal, 8>;
+@group(0) @binding(25) var<uniform> portals: array<Portal, MAX_PORTALS>;
 @group(0) @binding(26) var scatter_support: texture_3d<u32>;
 @group(0) @binding(27) var optics_support: texture_3d<u32>;
 @group(0) @binding(28) var brick_index: texture_3d<u32>;
@@ -376,7 +315,7 @@ struct PageTable {
     pad0: u32,
     pad1: u32,
     frame: vec4<f32>, // origin xyz, scale
-    pages: array<PageRecord, 64>,
+    pages: array<PageRecord, MAX_PAGE_RECORDS>,
 };
 
 struct SectionTemplate {
@@ -422,21 +361,16 @@ struct SynthMaterial {
     form: vec4<f32>,      // micro-form kind, depth, scale, anisotropy
     extra: vec4<f32>,     // dispersion, reserved
 };
-@group(0) @binding(45) var<storage, read> synth_materials: array<SynthMaterial, 256>;
+@group(0) @binding(45) var<storage, read> synth_materials: array<SynthMaterial, SYNTH_MATERIALS>;
 
 /// One compiled surface form. Reflectance, optics, band-limited spatial form,
 /// provenance and appearance face/atlas/coverage are data compiled by the host
 /// (`room.rs::SurfaceFormGpu`). Shading branches only on provenance and geometry,
 /// never on a material role or descriptor id.
-// Mirrors room.rs::SURFACE_FORM_SLOTS / SURFACE_FORM_ARCH_BASE and field
-// atlas geometry. FIELD_ATLAS_TILES is the legacy five-swatch count reserved
-// in the observed material atlas; production per-material field tiles live in
-// the separate 16x16 field atlas (256 slots).
-const SURFACE_FORM_SLOTS: u32 = 1024u;
-const SURFACE_FORM_ARCH_BASE: u32 = 256u;
-const FIELD_ATLAS_TILES: u32 = 5u;
-const FIELD_ATLAS_COLUMNS: u32 = 16u;
-const FIELD_ATLAS_SLOTS: u32 = 256u;
+// Surface-form/field-atlas constants are generated from renderer_constants.rs
+// (injected at the prelude placeholder). FIELD_ATLAS_TILES is the legacy
+// five-swatch count reserved in the observed material atlas; production
+// per-material field tiles live in the separate 16x16 field atlas.
 struct SurfaceForm {
     albedo: vec4<f32>,     // rgb linear reflectance, a roughness
     optics: vec4<f32>,     // metallic, emission, form_scale, coverage
@@ -454,14 +388,14 @@ struct SurfaceForm {
 // low 16 (appearance). A material that is not resident falls back to its
 // mean colour.
 fn material_slot(index: u32) -> u32 {
-    if (index >= 4096u) {
+    if (index >= MAX_MATERIAL_INDICES) {
         return 0xFFFFu;
     }
     return material_tiles[index] >> 16u;
 }
 
 fn material_tile(index: u32) -> u32 {
-    if (index >= 4096u) {
+    if (index >= MAX_MATERIAL_INDICES) {
         return 0xFFFFu;
     }
     return material_tiles[index] & 0xFFFFu;
@@ -572,7 +506,7 @@ fn witness_color(p: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
         if (u < 0.0 || v < 0.0 || u >= src.x || v >= src.y) { continue; }
         in_frame = true;
         let uv01 = vec2<f32>(u / src.x, v / src.y);
-        let cc = vec2<i32>(uv01 * vec2<f32>(960.0, 540.0));
+        let cc = vec2<i32>(uv01 * vec2<f32>(f32(WITNESS_COLOR_W), f32(WITNESS_COLOR_H)));
         let texel = textureLoad(wit_color, cc, layer, 0);
         // Alpha 0 is the observer's own face (viewmodel, HUD, crosshair):
         // it is not an observed world colour. Skip the view and let another
@@ -609,88 +543,11 @@ fn witness_color(p: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
 @group(0) @binding(40) var<uniform> caustics: array<Caustic, 8>;
 @group(0) @binding(41) var<storage, read> page_bvh: PageBvh;
 
-// The probe volume is a broad ambient term; direct light carries the shadows.
-// This is the display mapping from probe irradiance to ambient radiance, not a
-// bounce count. The cascade's termination is energy-derived.
-const GI_DISPLAY_GAIN: f32 = 0.16;
-/// Presentation gain on the normalized crease: the fold's form is the
-/// measurement, the tilt is how strongly the image shows it.
-const CREASE_GAIN: f32 = 0.5;
-/// Presentation gain and tint for the terrain's dust form.
-const DUST_GAIN: f32 = 0.35;
-/// The surface-relief projection: the height relation's gradient tilts the
-/// normal; its low cells darken the crevice.
-const RELIEF_GAIN: f32 = 0.5;
-const CAVITY_GAIN: f32 = 0.12;
-// The form's height is a colour boundary too: grain and pores read as tone,
-// not only as a tilt. One law, every material.
-const RELIEF_TINT_GAIN: f32 = 0.28;
-/// Band-limited observed high-pass carrier (F2.3). The residual is the
-/// difference between two footprint-LOD samples of the observed page/field
-/// tile; the footprint window rolls it to zero before the pixel footprint
-/// aliases the carried band.
-const OBSERVED_DETAIL_GAIN: f32 = 0.80;
-const OBSERVED_DETAIL_FOOTPRINT_FULL: f32 = 1.0;
-const OBSERVED_DETAIL_FOOTPRINT_ZERO: f32 = 3.0;
-
-/// Ambient occlusion is a *visibility*, not a tint. Applied to albedo at full
-/// strength it double-counts the field's own occlusion and reads as dirt in
-/// every crevice. Blend it toward open, so a cavity darkens without staining.
-const AO_BLEND: f32 = 0.75;
+// GI/render tuning constants, screen/chart geometry and primitive bits are
+// generated from Rust (renderer_constants.rs) in the prelude.
 fn soften_ao(ao: f32) -> f32 {
     return mix(1.0, clamp(ao, 0.0, 1.0), AO_BLEND);
 }
-const DUST_TINT: vec3<f32> = vec3<f32>(0.62, 0.56, 0.44);
-/// Display exposure before the filmic curve. The field values are linear; the
-/// curve is presentation, not transport. The camera uniform carries the
-/// scene's exposure so authored exteriors and dim rooms share one curve.
-
-const DIRECT_GAIN: f32 = 1.0;
-const DIELECTRIC_F0: f32 = 0.04;
-// Near the focal plane the ideal ball-lens gain diverges; the finite light
-// disk supplies the soft edge, and the clamp keeps the sample stable.
-const CAUSTIC_EDGE: f32 = 0.35;
-const TRANSMISSIVE_OPAQUE: f32 = 0.999;
-const MIN_LIGHT_RADIUS: f32 = 0.05;
-const SHADOW_EPSILON: f32 = 0.05;
-const SURFACE_EPSILON: f32 = 0.02;
-const GLASS_EPSILON: f32 = 0.01;
-/// The smaller Fresnel lobe below this energy is a display-invisible trace.
-/// It is an energy threshold, not a material or object switch.
-const GLASS_LOBE_CUTOFF: f32 = 0.08;
-/// At grazing incidence the transmitted terrain is a tint under a dominant
-/// reflection; below this lobe it is skipped. A named LOD, falsified by the
-/// pool's A/B and capture.
-const GLASS_GRAZING_CUTOFF: f32 = 1.0;
-const MIN_MARCH_STEP: f32 = 0.01;
-const MAX_GLASS_BOUNCES: u32 = 3;
-const SPHERE_MARCH_STEPS: u32 = 24;
-const SPHERE_EXIT_STEPS: u32 = 64;
-const SPHERE_EXIT_STEP: f32 = 0.04;
-const BISECTION_STEPS: u32 = 6;
-const OPTICAL_STEPS: u32 = 24;
-// Mirror of room.rs: sixteen 16^3 charts in a 4x4 atlas of 64x64x16.
-const MAX_FIELD_CHARTS: u32 = 16u;
-const FIELD_CHART: u32 = 16u;
-const FIELD_SLOTS_X: u32 = 4u;
-const FIELD_ATLAS: vec3<f32> = vec3<f32>(64.0, 64.0, 16.0);
-const FIELD_INDEX: vec3<f32> = vec3<f32>(32.0, 16.0, 32.0);
-// Mirrors room::CHART_EDGE_MARGIN; the CPU seam fixture asserts this string.
-const FIELD_EDGE: f32 = 0.12;
-const SCATTER_STEPS: u32 = 24;
-const SCATTER_SECONDARY_STEPS: u32 = 10;
-const SCATTER_PHASE: f32 = 1.0 / (4.0 * 3.14159265);
-/// The sun is a distant disc; a local medium sees the sky's in-scattered
-/// radiance, not the direct beam. One calibration for every outdoor page.
-const SUN_SCATTER_GAIN: f32 = 6.0;
-// Mirrors field_scene::SECTION_PRIMITIVE_*; the primitive is the local field
-// law an implicit section samples, not an object type.
-const SECTION_PRIMITIVE_MASK: u32 = 0xF00u;
-const SECTION_PRIMITIVE_SPHERE: u32 = 0x100u;
-// The synthetic material array is 256 entries; the procedural encoding is the
-// array's length, not an arbitrary smaller cap. A dynamic section appends its
-// material after the observed level's slots.
-const SYNTH_MATERIALS: u32 = 256u;
 
 fn hash21(p: vec2<f32>) -> f32 {
     var v = fract(p * vec2<f32>(123.34, 456.21));
@@ -3070,7 +2927,7 @@ fn sky_blocked(p: vec3<f32>, d: vec3<f32>, reach: f32) -> bool {
         }
     }
     let limit = reach / cell;
-    for (var i = 0u; i < 256u; i = i + 1u) {
+    for (var i = 0u; i < SYNTH_MATERIALS; i = i + 1u) {
         let axis = select(select(2u, 1u, t_max[1] < t_max[2]), 0u,
                           t_max[0] < min(t_max[1], t_max[2]));
         if (t_max[axis] > limit) {
@@ -3104,10 +2961,7 @@ fn aperture_fraction_at(p: vec3<f32>) -> f32 {
     return textureLoad(gi_aperture_tex, cell, 0).r;
 }
 
-// V2.2 contact AO. One plane is a wall; two or more planes form a wedge.
-const CONTACT_AO: u32 = 1u;
-const CONTACT_AO_STRENGTH: f32 = 0.5;
-const CONTACT_BEVEL: u32 = 1u;
+// V2.2 contact AO constants are generated from renderer_constants.rs.
 
 /// The one Field–Region Complex's boundary transmission along a shadow ray.
 /// It is a read-only stratum: a 3D DDA over the dense cell index, multiplying
@@ -3280,11 +3134,6 @@ fn holon_region_hit(
 /// floor/wall/column geometry, so there is no support-cell grid or periodic
 /// metric banding. Rays that hit near the surface occlude strongly; the
 /// contribution falls smoothly to zero at the contact radius.
-const ARCH_CONTACT_AO_ENABLED: u32 = 1u;
-const ARCH_CONTACT_AO_STRENGTH: f32 = 0.86;
-const ARCH_CONTACT_AO_RADIUS: f32 = 0.58;
-const ARCH_CONTACT_AO_BIAS: f32 = 0.018;
-const ARCH_CONTACT_AO_RAYS: u32 = 8u;
 
 fn architecture_contact_ao(p: vec3<f32>, n: vec3<f32>) -> f32 {
     if (ARCH_CONTACT_AO_ENABLED == 0u || camera.arch_bvh.w == 0u) {
@@ -3330,7 +3179,7 @@ fn surface_form_default() -> SurfaceForm {
         vec4<f32>(0.0, 0.05, 0.10, 0.0),
         vec4<f32>(0.45, 0.10, 0.70, 0.0),
         vec4<u32>(0u, 2u, 2u, 0u),
-        vec4<u32>(0u, 0xFFFFFFFFu, 0u, 0u),
+        vec4<u32>(0u, SURFACE_ATLAS_NONE, 0u, 0u),
         vec4<f32>(1.0, 1.0, 0.0, 1.0),
     );
 }
@@ -3434,7 +3283,7 @@ fn surface_fallback_form(hit: Hit) -> SurfaceForm {
         ),
         vec4<f32>(0.35, 0.15 + 0.25 * cloth + 0.15 * metal, rough, 0.0),
         vec4<u32>(seed, 2u, 2u, 0u),
-        vec4<u32>(0u, 0xFFFFFFFFu, 0u, 0u),
+        vec4<u32>(0u, SURFACE_ATLAS_NONE, 0u, 0u),
         vec4<f32>(1.0, 1.0, 0.0, 1.0),
     );
 }
@@ -3443,9 +3292,9 @@ fn surface_form_for_hit(hit: Hit) -> SurfaceForm {
     if (hit.kind == 9u && hit.arch_form > 0u) {
         return surface_form_at(hit.arch_form);
     }
-    if (hit.kind == 9u && hit.synth < 4096u) {
+    if (hit.kind == 9u && hit.synth < MAX_MATERIAL_INDICES) {
         let slot = material_slot(hit.synth);
-        if (slot < 256u) {
+        if (slot < SYNTH_SURFACE_FORM_SLOTS) {
             return surface_form_at(slot);
         }
     }
@@ -3490,20 +3339,20 @@ fn surface_page_sample(
         return AppearanceSample(false, vec3<f32>(0.0), false, false);
     }
     let tile = material_tile(hit.tex);
-    if (tile < 256u) {
-        let tile_xy = vec2<f32>(f32(tile % 16u), f32(tile / 16u));
-        let inset = (fract(hit.tex_uv) * 126.0 + 1.0) / 128.0;
-        let atlas_uv = (tile_xy + inset) / 16.0;
+    if (tile < OBSERVED_ATLAS_SLOTS) {
+        let tile_xy = vec2<f32>(f32(tile % OBSERVED_ATLAS_TILES), f32(tile / OBSERVED_ATLAS_TILES));
+        let inset = (fract(hit.tex_uv) * (FIELD_TILE_SIZE - 2.0) + 1.0) / FIELD_TILE_SIZE;
+        let atlas_uv = (tile_xy + inset) / f32(OBSERVED_ATLAS_TILES);
         // Analytic LOD: a texel footprint of one is level 0; 128 texels level 7.
         // `appearance.w` carries the form record's mip bias in 1/100 levels.
         let mip_bias = f32(form.appearance.w & 0xFFFFu) * 0.01;
-        let texel_foot = max(fwidth(hit.tex_uv.x), fwidth(hit.tex_uv.y)) * 128.0;
-        let lod = clamp(log2(max(texel_foot, 1.0)) + mip_bias, 0.0, 6.0);
+        let texel_foot = max(fwidth(hit.tex_uv.x), fwidth(hit.tex_uv.y)) * FIELD_TILE_SIZE;
+        let lod = clamp(log2(max(texel_foot, 1.0)) + mip_bias, 0.0, FIELD_ATLAS_LOD_MAX - 1.0);
         let sampled = textureSampleLevel(observed_textures, samp, atlas_uv, lod);
         return AppearanceSample(
             true,
             sampled.rgb,
-            sampled.a > 0.5 || form.appearance.x == 1u,
+            sampled.a > 0.5 || form.appearance.x == SURFACE_FACE_RADIANCE,
             false,
         );
     }
@@ -3514,13 +3363,13 @@ fn surface_page_sample(
             f32(field_tile / FIELD_ATLAS_COLUMNS),
         );
         let tiled = fract(frame_coord * camera.field_tex.y);
-        let atlas_uv = (tile_xy + (tiled * 126.0 + 1.0) / 128.0)
+        let atlas_uv = (tile_xy + (tiled * (FIELD_TILE_SIZE - 2.0) + 1.0) / FIELD_TILE_SIZE)
             / f32(FIELD_ATLAS_COLUMNS);
         let dist = length(hit.p - camera.position_time.xyz);
         let focal = camera.resolution.y * 0.5 / max(camera.forward_tan.w, 1.0e-4);
-        let texels = dist / max(focal, 1.0) * 128.0 * camera.field_tex.y;
+        let texels = dist / max(focal, 1.0) * FIELD_TILE_SIZE * camera.field_tex.y;
         let mip_bias = f32(form.appearance.w & 0xFFFFu) * 0.01;
-        let lod = clamp(log2(max(texels, 1.0)) + mip_bias, 0.0, 7.0);
+        let lod = clamp(log2(max(texels, 1.0)) + mip_bias, 0.0, FIELD_ATLAS_LOD_MAX);
         let sampled = textureSampleLevel(field_atlas_tex, field_atlas_samp, atlas_uv, lod);
         return AppearanceSample(true, sampled.rgb, false, true);
     }
@@ -3558,22 +3407,22 @@ fn observed_detail_band(
     }
     let mip_bias = f32(form.appearance.w & 0xFFFFu) * 0.01;
     let tile = material_tile(hit.tex);
-    if (tile < 256u) {
-        let texel_foot = max(fwidth(hit.tex_uv.x), fwidth(hit.tex_uv.y)) * 128.0;
+    if (tile < OBSERVED_ATLAS_SLOTS) {
+        let texel_foot = max(fwidth(hit.tex_uv.x), fwidth(hit.tex_uv.y)) * FIELD_TILE_SIZE;
         let keep = observed_detail_keep(texel_foot);
         if (keep <= 0.0) {
             return vec3<f32>(0.0);
         }
-        let tile_xy = vec2<f32>(f32(tile % 16u), f32(tile / 16u));
-        let inset = (fract(hit.tex_uv) * 126.0 + 1.0) / 128.0;
-        let atlas_uv = (tile_xy + inset) / 16.0;
-        let lod = clamp(log2(max(texel_foot, 1.0)) + mip_bias, 0.0, 6.0);
+        let tile_xy = vec2<f32>(f32(tile % OBSERVED_ATLAS_TILES), f32(tile / OBSERVED_ATLAS_TILES));
+        let inset = (fract(hit.tex_uv) * (FIELD_TILE_SIZE - 2.0) + 1.0) / FIELD_TILE_SIZE;
+        let atlas_uv = (tile_xy + inset) / f32(OBSERVED_ATLAS_TILES);
+        let lod = clamp(log2(max(texel_foot, 1.0)) + mip_bias, 0.0, FIELD_ATLAS_LOD_MAX - 1.0);
         let hi = textureSampleLevel(observed_textures, samp, atlas_uv, lod);
         let lo = textureSampleLevel(
             observed_textures,
             samp,
             atlas_uv,
-            min(lod + 1.0, 7.0),
+            min(lod + 1.0, FIELD_ATLAS_LOD_MAX),
         );
         let residual = hi.rgb - lo.rgb;
         return residual * (keep * coverage * OBSERVED_DETAIL_GAIN);
@@ -3585,22 +3434,22 @@ fn observed_detail_band(
             f32(field_tile / FIELD_ATLAS_COLUMNS),
         );
         let tiled = fract(frame_coord * camera.field_tex.y);
-        let atlas_uv = (tile_xy + (tiled * 126.0 + 1.0) / 128.0)
+        let atlas_uv = (tile_xy + (tiled * (FIELD_TILE_SIZE - 2.0) + 1.0) / FIELD_TILE_SIZE)
             / f32(FIELD_ATLAS_COLUMNS);
         let dist = length(hit.p - camera.position_time.xyz);
         let focal = camera.resolution.y * 0.5 / max(camera.forward_tan.w, 1.0e-4);
-        let texels = dist / max(focal, 1.0) * 128.0 * camera.field_tex.y;
+        let texels = dist / max(focal, 1.0) * FIELD_TILE_SIZE * camera.field_tex.y;
         let keep = observed_detail_keep(texels);
         if (keep <= 0.0) {
             return vec3<f32>(0.0);
         }
-        let lod = clamp(log2(max(texels, 1.0)) + mip_bias, 0.0, 7.0);
+        let lod = clamp(log2(max(texels, 1.0)) + mip_bias, 0.0, FIELD_ATLAS_LOD_MAX);
         let hi = textureSampleLevel(field_atlas_tex, field_atlas_samp, atlas_uv, lod);
         let lo = textureSampleLevel(
             field_atlas_tex,
             field_atlas_samp,
             atlas_uv,
-            min(lod + 1.0, 7.0),
+            min(lod + 1.0, FIELD_ATLAS_LOD_MAX),
         );
         return (hi.rgb - lo.rgb) * (keep * coverage * OBSERVED_DETAIL_GAIN);
     }
@@ -3752,7 +3601,7 @@ fn evaluate_micro_surface(
                 mix(albedo, page.rgb, clamp(weight, 0.0, 1.0)),
                 vec3<f32>(0.0),
             );
-            let sample_before = (form.appearance.z & 1u) != 0u;
+            let sample_before = (form.appearance.z & SURFACE_APPEARANCE_SAMPLE_BEFORE_FORM) != 0u;
             albedo = select(form_first, page_first, sample_before);
             radiance_page = page.radiance;
         }
@@ -3767,8 +3616,8 @@ fn evaluate_micro_surface(
     // only. A fused witness surface carries radiance directly; a page-less
     // observed triangle falls back to its baked lightmap when the atlas is off
     // or the material has no synthetic form record.
-    let has_synth_form = hit.kind == 9u && hit.arch_form == 0u && hit.synth < 4096u
-        && material_slot(hit.synth) < 256u;
+    let has_synth_form = hit.kind == 9u && hit.arch_form == 0u && hit.synth < MAX_MATERIAL_INDICES
+        && material_slot(hit.synth) < SYNTH_SURFACE_FORM_SLOTS;
     if (hit.kind == 9u && hit.arch_form == 0u && observed_support && !page.valid) {
         if (fused_radiance) {
             albedo = clamp(hit.color, vec3<f32>(0.0), vec3<f32>(1.0));
@@ -3789,7 +3638,7 @@ fn evaluate_micro_surface(
     let sheen_weight = clamp(abs(form.stats.x) * 0.55, 0.0, 0.65) * (1.0 - metallic);
     let sheen_tangent = tangent_from_normal(normal, frame.tangent);
     let observed_light = observed_support
-        && (radiance_page || fused_radiance || form.appearance.x == 1u);
+        && (radiance_page || fused_radiance || form.appearance.x == SURFACE_FACE_RADIANCE);
     let video_radiance = observed_support && hit.arch_form == 0u && hit.page == 0xFFFFFFFEu;
     return MicroSurface(
         albedo,
@@ -4192,7 +4041,6 @@ fn opaque_occlusion_dir(
 /// ray/segment test. A cosine-weighted quadrature of order N is the measure's
 /// discretisation, not a quality knob; the directions are a fixed lattice in the
 /// surface frame, so the seed stays a function of its inputs.
-const HEMISPHERE_STEPS: u32 = 8u;
 
 fn hemisphere_visibility(p: vec3<f32>, n: vec3<f32>, occupied: bool) -> f32 {
     let reference = select(
@@ -5026,7 +4874,7 @@ fn water_form_normal(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
 fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
     var result = GlassResult(false, vec3<f32>(0.0));
     let slot = material_slot(hit.synth);
-    if (slot >= 256u) {
+    if (slot >= SYNTH_MATERIALS) {
         return result;
     }
     let material = synth_materials[slot];
@@ -5218,7 +5066,7 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
     // record seen from behind, so a tumbling shard reads as itself.
     if (hit.kind == 9u && dot(normal, rd) > 0.0) {
         let slot = material_slot(hit.synth);
-        if (slot < 256u && synth_materials[slot].back.w > 0.5) {
+        if (slot < SYNTH_MATERIALS && synth_materials[slot].back.w > 0.5) {
             normal = -normal;
             albedo = synth_materials[slot].back.rgb;
             observed_light = true;
@@ -6848,7 +6696,6 @@ fn read_visibility(coord: vec2<u32>) -> u32 {
 /// An exact tie belongs to the section drawn first, which is the observed shell.
 /// The product trace also keeps the observed hit on a strict tie, so the
 /// prepass and the trace agree on which surface owns the pixel.
-const SECTION_TIE_BIAS: f32 = 0.0;
 
 /// The window depth the shell vertex stage writes. That stage emits
 /// clip.z / clip.w directly, and wgpu maps clip z to [0, 1] without the OpenGL
@@ -7075,7 +6922,7 @@ fn needs_secondary(hit: Hit) -> bool {
     }
     if (hit.kind == 9u) {
         let slot = material_slot(hit.synth);
-        if (slot < 256u) {
+        if (slot < SYNTH_MATERIALS) {
             let material = synth_materials[slot];
             if (camera.coarse_params.w > 0.5 && material.medium.x > 0.0) {
                 return true;

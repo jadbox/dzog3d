@@ -26,6 +26,7 @@ pub mod material;
 pub mod pages;
 pub mod probe;
 pub mod q2;
+pub mod renderer_constants;
 pub mod residency;
 pub mod room;
 pub mod shade3d;
@@ -45,14 +46,15 @@ pub use pages::{FieldPage, FieldPageTable, PageLod, PageProvenance};
 pub use probe::{RailHit, RailProbe, RailSample, WolfRoom, rail_cast, ray_aabb, room_certificate};
 pub use room::{
     Capsule, MAX_CAPSULES, MAX_PANELS, Panel, PanelKind, RenderReport, RoomCamera, RoomLight,
-    RoomRenderer, RoomScene,
+    RoomRenderer, RoomScene, RoomSurfaceDispatch,
 };
 pub use shade3d::{
     BrickShadeGpu, GBuffer, ShadeCamera, ShadeFrame, ShadeParams, gbuffer_cpu, shade_cpu,
 };
 pub use surface_query::{
-    SURFACE_QUERY_SCHEMA, SupportDigest, SupportKey, SurfaceCarrier, SurfaceHit, SurfaceQuery,
-    SurfaceRay, join_provenance, select_surface_hit,
+    SURFACE_QUERY_SCHEMA, SupportDigest, SupportKey, SurfaceCarrier, SurfaceCarrierRecord,
+    SurfaceHit, SurfaceQuery, SurfaceQueryRegistry, SurfaceRay, join_provenance,
+    select_surface_hit,
 };
 
 /// Plugin identity carried by the renderer adapter.

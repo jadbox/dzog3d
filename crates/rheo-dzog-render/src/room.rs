@@ -19,12 +19,17 @@ use crate::field_scene::{
 };
 use crate::holon_upload::HolonTable;
 use crate::pages::PageLod;
+use crate::renderer_constants::{CameraField, CAMERA_BYTES};
 use crate::residency::{Residency, Resident, ResidentKind};
 use rheo_dzog::optics::OpticalField;
 pub use rheo_dzog::optics::SurfaceDetail;
 use rheo_dzog::volumetric::ParticipatingMedium;
 
-pub const SHADER: &str = include_str!("room.wgsl");
+/// Raw WGSL template for the room shader. Its generated prelude (shared
+/// constants and camera layout) is injected by
+/// [`crate::renderer_constants::expand_room_shader`]; [`room_shader_source`]
+/// returns the complete deterministic source.
+pub const ROOM_WGSL_TEMPLATE: &str = include_str!("room.wgsl");
 pub const FXAA_SHADER: &str = include_str!("fxaa.wgsl");
 pub const BILLBOARD_SHADER: &str = include_str!("billboard.wgsl");
 pub const BLOOM_SHADER: &str = include_str!("bloom.wgsl");
@@ -110,6 +115,18 @@ fn shader_text(file: &str, embedded: &'static str) -> std::borrow::Cow<'static, 
     }
 }
 
+/// Complete deterministic room shader source: the shared constants/camera
+/// prelude generated from Rust plus the raw `room.wgsl` template (or an
+/// external `RHEO_SHADER_DIR` override expanded through the same path).
+pub fn room_shader_source() -> String {
+    let raw = shader_text("room.wgsl", ROOM_WGSL_TEMPLATE);
+    crate::renderer_constants::expand_room_shader(raw.as_ref())
+}
+
+fn room_shader_text() -> std::borrow::Cow<'static, str> {
+    std::borrow::Cow::Owned(room_shader_source())
+}
+
 // One active-set light pool. Scenes may declare more; the frame selects the
 // most important lights and labels the remainder `Stale`. This is streaming
 // capacity, not a scene cap.
@@ -157,6 +174,8 @@ pub const FIELD_ATLAS_ROWS: usize = 16;
 pub const FIELD_ATLAS_SLOTS: usize = FIELD_ATLAS_COLUMNS * FIELD_ATLAS_ROWS;
 pub const FIELD_ATLAS_SIZE: usize = FIELD_TILE_SIZE * FIELD_ATLAS_COLUMNS;
 pub const FIELD_ATLAS_MIPS: usize = 8;
+/// Highest LOD index of the 8-level field atlas mip chain.
+pub const FIELD_ATLAS_LOD_MAX: f32 = (FIELD_ATLAS_MIPS - 1) as f32;
 pub const OBSERVED_ATLAS_TILES: usize = 16;
 /// Upper bound on the material -> tile map the shader can index. A level with
 /// more materials than this falls back to mean colour above the bound.
@@ -226,6 +245,8 @@ pub const DYNAMIC_NODE_BASE: usize = MAX_OBSERVED_NODES - MAX_DYNAMIC_NODES;
 pub const MAX_OBSERVED_LIGHTMAPS: usize = 32;
 pub const OBSERVED_LIGHTMAP_DIMS: usize = 128;
 pub const FIELD_CHART_DIMS: [usize; 3] = [16, 16, 16];
+/// Field chart columns in the 4x4 chart atlas (`MAX_FIELD_CHARTS` charts).
+pub const FIELD_SLOTS_X: usize = 4;
 pub const FIELD_ATLAS_DIMS: [usize; 3] = [64, 64, 16];
 pub const FIELD_INDEX_DIMS: [usize; 3] = [32, 16, 32];
 /// GI active-brick dimensions for the sparse allocation model.
@@ -266,8 +287,10 @@ pub const GI_MAX_BOUNCES: u32 = 64;
 pub const OPTICAL_SCALE: f32 = 1.0;
 const SCATTER_SCALE: f32 = 0.2;
 const FIELD_SCATTER_SCALE: f32 = 0.5;
-const SHADOW_EPSILON: f32 = 0.05;
-const SURFACE_EPSILON: f32 = 0.01;
+pub(crate) const SHADOW_EPSILON: f32 = 0.05;
+/// Shared ray-origin offset (Rust CPU shadow query and WGSL shader). One
+/// value; the old dual 0.01/0.02 mirror is gone.
+pub(crate) const SURFACE_EPSILON: f32 = 0.02;
 const GI_OPTICAL_STEPS: usize = 12;
 const SHADOW_DIMS: [u32; 3] = [16, 16, 16];
 const SHADOW_WGSL: &str = include_str!("shadow_field.wgsl");
@@ -3087,6 +3110,8 @@ pub const EMISSIVE_LIGHT_GAIN: f32 = 12.0;
 /// One material record and the resident pool that shares its packing.
 pub const MATERIAL_SLOT_BYTES: usize = 112;
 pub const MATERIAL_SLOTS: usize = 256;
+/// Synthetic/observed material capacity (`synth_materials`/bank 0).
+pub const SYNTH_MATERIALS: usize = MATERIAL_SLOTS;
 
 /// One material's slot record. The same packing feeds the storage pool for
 /// every resident slot.
@@ -3669,15 +3694,65 @@ pub struct SurfaceFormCarrierTriangle {
     pub field_tile: Option<u32>,
 }
 
+/// One validated carrier triangle ready for the architecture bank, paired
+/// with its unified protocol record so upload and query share one join law.
+#[derive(Debug)]
+struct PreparedSurfaceCarrier {
+    triangle: ObservedTriangle,
+    gpu: SurfaceFormGpu,
+    /// Protocol record that certified eligibility/join/digest for this carrier.
+    #[allow(dead_code)]
+    record: crate::surface_query::SurfaceCarrierRecord,
+}
+
+/// Deterministic hit point/normal for one carrier triangle. The normal is the
+/// authored face normal when finite/non-zero, else the geometric winding
+/// normal; the point is the triangle centroid.
+fn triangle_carrier_frame(triangle: &ObservedTriangle) -> ([f32; 3], [f32; 3]) {
+    let point = [
+        (triangle.p0[0] + triangle.p1[0] + triangle.p2[0]) / 3.0,
+        (triangle.p0[1] + triangle.p1[1] + triangle.p2[1]) / 3.0,
+        (triangle.p0[2] + triangle.p1[2] + triangle.p2[2]) / 3.0,
+    ];
+    let mut normal = [triangle.normal[0], triangle.normal[1], triangle.normal[2]];
+    let mut len2 = normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2];
+    if !len2.is_finite() || len2 <= 1.0e-16 {
+        let e1 = [
+            triangle.p1[0] - triangle.p0[0],
+            triangle.p1[1] - triangle.p0[1],
+            triangle.p1[2] - triangle.p0[2],
+        ];
+        let e2 = [
+            triangle.p2[0] - triangle.p0[0],
+            triangle.p2[1] - triangle.p0[1],
+            triangle.p2[2] - triangle.p0[2],
+        ];
+        normal = [
+            e1[1] * e2[2] - e1[2] * e2[1],
+            e1[2] * e2[0] - e1[0] * e2[2],
+            e1[0] * e2[1] - e1[1] * e2[0],
+        ];
+        len2 = normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2];
+    }
+    if len2.is_finite() && len2 > 1.0e-16 {
+        let inv = 1.0 / len2.sqrt();
+        normal = [normal[0] * inv, normal[1] * inv, normal[2] * inv];
+    } else {
+        normal = [0.0, 0.0, 1.0];
+    }
+    (point, normal)
+}
+
 /// Validate and compile direct CPU `SurfaceForm` rows plus per-carrier
 /// triangle provenance/field tile without touching GPU state. All carriers and
-/// rows are checked before any mutation (atomic refusal). Returns the prepared
-/// `(triangle, compiled row)` pairs (with provenance/p2.w encoded) and the
-/// number of unique compiled rows required by the architecture bank.
+/// rows are checked before any mutation (atomic refusal) through the unified
+/// `SurfaceQuery` carrier record law: carrier eligibility, provenance join
+/// (inferred-on-observed refused), support digest, confidence and geometry.
+/// Returns the prepared carriers and the number of unique compiled rows.
 fn prepare_surface_form_carriers(
     forms: &[rheo_dzog::surface_form::SurfaceForm],
     carriers: &[SurfaceFormCarrierTriangle],
-) -> Result<(Vec<(ObservedTriangle, SurfaceFormGpu)>, usize), String> {
+) -> Result<(Vec<PreparedSurfaceCarrier>, usize), String> {
     let compiled: Vec<SurfaceFormGpu> = forms
         .iter()
         .enumerate()
@@ -3700,9 +3775,25 @@ fn prepare_surface_form_carriers(
                 carrier.form_row
             )
         })?;
-        let mut gpu = compiled[carrier.form_row as usize];
-        let joined = crate::surface_query::join_provenance(carrier.provenance, form.provenance)
+        let (point, normal) = triangle_carrier_frame(&carrier.triangle);
+        // The direct carrier triangle has no separate material handle; the
+        // SurfaceForm's form id is its material/form record identity.
+        let record = crate::surface_query::SurfaceCarrierRecord::new(
+            crate::surface_query::SurfaceCarrier::ExactArchitectureObject,
+            index as u64,
+            form.form,
+            *form,
+            carrier.provenance,
+            form.confidence,
+            point,
+            normal,
+            0.0,
+        )
+        .map_err(|error| format!("surface carrier {index}: {error}"))?;
+        let joined = record
+            .joined_provenance()
             .map_err(|error| format!("surface carrier {index}: {error}"))?;
+        let mut gpu = compiled[carrier.form_row as usize];
         let writes_evidence = joined.origin.writes_evidence();
         if let Some(tile) = carrier.field_tile {
             if tile as usize >= FIELD_ATLAS_SLOTS {
@@ -3728,7 +3819,11 @@ fn prepare_surface_form_carriers(
         }
         let mut triangle = carrier.triangle;
         triangle.p2[3] = encode_architecture_provenance(joined.origin);
-        prepared.push((triangle, gpu));
+        prepared.push(PreparedSurfaceCarrier {
+            triangle,
+            gpu,
+            record,
+        });
     }
     if unique.len() > capacity {
         return Err(format!(
@@ -3740,6 +3835,78 @@ fn prepare_surface_form_carriers(
     Ok((prepared, unique.len()))
 }
 
+/// Pure legacy carrier preparation: derive one CPU `SurfaceForm` row per
+/// exact-architecture triangle and route it through the same
+/// `prepare_surface_form_carriers` protocol join law as the direct path.
+/// Returns an error (atomic refusal) instead of bypassing the join law.
+fn prepare_legacy_architecture_carriers(
+    triangles: &[ObservedTriangle],
+    field_tiles: &[u32],
+    closure: [f32; 4],
+    field_enabled: bool,
+) -> Result<(Vec<PreparedSurfaceCarrier>, usize), String> {
+    let mut forms = Vec::with_capacity(triangles.len());
+    let mut carriers = Vec::with_capacity(triangles.len());
+    for (tri_index, tri) in triangles.iter().enumerate() {
+        let role = if tri.normal[3] <= -4100.0 {
+            (-tri.normal[3] - 4100.0).round().max(0.0) as u32
+        } else {
+            0
+        };
+        let origin = decode_architecture_provenance(tri.p2[3])
+            .unwrap_or(rheo_dzog::provenance::Origin::Inferred);
+        let material_form = if tri.uv0[1].is_finite() {
+            tri.uv0[1].round().max(0.0) as u32
+        } else {
+            0
+        };
+        let field_tile = match field_tiles.get(tri_index).copied() {
+            Some(tile) if tile != SURFACE_ATLAS_NONE => Some(tile),
+            Some(_) => None,
+            // Legacy callers without a per-triangle map retain the old
+            // reserved swatch 0 on observed carriers only.
+            None => Some(0),
+        };
+        let input = ArchitectureSurfaceInput {
+            role,
+            material_form,
+            form_scale: tri.uv0[0],
+            roughness: tri.uv0[2],
+            metallic: tri.uv0[3],
+            albedo: [tri.albedo[0], tri.albedo[1], tri.albedo[2]],
+            emission: tri.albedo[3],
+            origin,
+            generation: 0,
+            closure,
+            field_atlas: if field_enabled
+                && origin.writes_evidence()
+                && tri.normal[3] <= -4100.0
+            {
+                field_tile
+            } else {
+                None
+            },
+        };
+        let form = architecture_surface_form(&input)
+            .map_err(|error| format!("legacy architecture carrier {tri_index}: {error}"))?;
+        forms.push(form);
+        carriers.push(SurfaceFormCarrierTriangle {
+            triangle: *tri,
+            form_row: tri_index as u32,
+            provenance: form.provenance,
+            field_tile: if field_enabled
+                && origin.writes_evidence()
+                && tri.normal[3] <= -4100.0
+            {
+                field_tile
+            } else {
+                None
+            },
+        });
+    }
+    prepare_surface_form_carriers(&forms, &carriers)
+}
+
 /// CPU carrier-selection adapter for the unified `surface_query` protocol.
 /// Carrier precedence and provenance joins are the same law the shader carrier
 /// ladder projects.
@@ -3748,6 +3915,69 @@ pub fn select_room_surface_carrier(
     ray: crate::surface_query::SurfaceRay,
 ) -> Result<Option<crate::surface_query::SurfaceHit>, String> {
     crate::surface_query::select_surface_hit(candidates, ray)
+}
+
+/// Unified room carrier dispatch. Visibility, shadow, GI and walk-facing
+/// selection all call the same `SurfaceQuery` precedence/provenance/parity law
+/// over registered observed-witness/mesh, exact architecture/object, Holon DDA
+/// and implicit-shell carrier records. No purpose or carrier-role branch.
+#[derive(Clone, Debug, Default)]
+pub struct RoomSurfaceDispatch {
+    registry: crate::surface_query::SurfaceQueryRegistry,
+}
+
+impl RoomSurfaceDispatch {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn register(
+        &mut self,
+        record: crate::surface_query::SurfaceCarrierRecord,
+    ) -> Result<(), String> {
+        self.registry.register(record)
+    }
+
+    pub fn select(
+        &self,
+        ray: crate::surface_query::SurfaceRay,
+    ) -> Result<Option<crate::surface_query::SurfaceHit>, String> {
+        self.registry.select(ray)
+    }
+
+    pub fn select_visibility(
+        &self,
+        ray: crate::surface_query::SurfaceRay,
+    ) -> Result<Option<crate::surface_query::SurfaceHit>, String> {
+        self.select(ray)
+    }
+
+    pub fn select_shadow(
+        &self,
+        ray: crate::surface_query::SurfaceRay,
+    ) -> Result<Option<crate::surface_query::SurfaceHit>, String> {
+        self.select(ray)
+    }
+
+    pub fn select_gi(
+        &self,
+        ray: crate::surface_query::SurfaceRay,
+    ) -> Result<Option<crate::surface_query::SurfaceHit>, String> {
+        self.select(ray)
+    }
+
+    pub fn select_walk(
+        &self,
+        ray: crate::surface_query::SurfaceRay,
+    ) -> Result<Option<crate::surface_query::SurfaceHit>, String> {
+        self.select(ray)
+    }
+}
+
+impl crate::surface_query::SurfaceQuery for RoomSurfaceDispatch {
+    fn query(&self, ray: crate::surface_query::SurfaceRay) -> Option<crate::surface_query::SurfaceHit> {
+        self.select(ray).ok().flatten()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -3804,6 +4034,285 @@ fn architecture_albedo(seed_rgb: [f32; 3], level: f32, gain: f32) -> [f32; 3] {
     out
 }
 
+#[derive(Clone, Copy)]
+struct SpatialFormProfile {
+    bands: [f32; 4],
+    anisotropy: f32,
+    edge_density: f32,
+    contrast: f32,
+    periodicity_scale: f32,
+    component_size_mean: f32,
+    relief: f32,
+    uv: [f32; 4],
+    /// Form scale used when no measured scale is supplied; `0.5` is neutral.
+    fallback_scale: f32,
+}
+
+const DEFAULT_SPATIAL_PROFILE: SpatialFormProfile = SpatialFormProfile {
+    bands: [0.25, 0.25, 0.25, 0.25],
+    anisotropy: 0.0,
+    edge_density: 0.05,
+    contrast: 0.10,
+    periodicity_scale: 0.0,
+    component_size_mean: 0.45,
+    relief: 0.10,
+    uv: [1.0, 1.0, 0.0, 1.0],
+    fallback_scale: 0.5,
+};
+
+/// Form-profile table: descriptor/material form id -> spatial data. This is
+/// host compilation data, not a shader role branch; the shader receives only
+/// the compiled `SurfaceForm` row.
+const SPATIAL_FORM_PROFILES: &[(u32, SpatialFormProfile)] = &[
+    (
+        1,
+        SpatialFormProfile {
+            bands: [0.38, 0.42, 0.30, 0.18],
+            anisotropy: 0.78,
+            edge_density: 0.16,
+            contrast: 0.32,
+            periodicity_scale: 1.0,
+            component_size_mean: 0.26,
+            relief: 0.50,
+            uv: [0.35, 1.0, 0.0, 1.0],
+            fallback_scale: 0.26,
+        },
+    ),
+    (
+        2,
+        SpatialFormProfile {
+            bands: [0.16, 0.28, 0.36, 0.20],
+            anisotropy: 0.40,
+            edge_density: 0.10,
+            contrast: 0.28,
+            periodicity_scale: 1.0,
+            component_size_mean: 0.45,
+            relief: 0.35,
+            uv: [1.0, 1.0, 0.0, 1.0],
+            fallback_scale: 0.5,
+        },
+    ),
+    (
+        3,
+        SpatialFormProfile {
+            bands: [0.30, 0.35, 0.22, 0.12],
+            anisotropy: 0.55,
+            edge_density: 0.38,
+            contrast: 0.34,
+            periodicity_scale: 1.0,
+            component_size_mean: 0.52,
+            relief: 0.55,
+            uv: [1.0, 0.5, 0.0, 1.0],
+            fallback_scale: 0.52,
+        },
+    ),
+    (
+        4,
+        SpatialFormProfile {
+            bands: [0.20, 0.28, 0.22, 0.12],
+            anisotropy: 0.10,
+            edge_density: 0.32,
+            contrast: 0.28,
+            periodicity_scale: 1.0,
+            component_size_mean: 0.60,
+            relief: 0.32,
+            uv: [1.0, 1.0, 0.0, 1.0],
+            fallback_scale: 1.28,
+        },
+    ),
+    (
+        5,
+        SpatialFormProfile {
+            bands: [0.10, 0.28, 0.34, 0.20],
+            anisotropy: 0.80,
+            edge_density: 0.35,
+            contrast: 0.30,
+            periodicity_scale: 1.0,
+            component_size_mean: 0.18,
+            relief: 0.40,
+            uv: [1.0, 1.0, 0.0, 1.0],
+            fallback_scale: 0.16,
+        },
+    ),
+    (
+        6,
+        SpatialFormProfile {
+            bands: [0.18, 0.22, 0.22, 0.14],
+            anisotropy: 0.20,
+            edge_density: 0.28,
+            contrast: 0.22,
+            periodicity_scale: 1.0,
+            component_size_mean: 0.45,
+            relief: 0.25,
+            uv: [1.0, 1.0, 0.0, 1.0],
+            fallback_scale: 0.65,
+        },
+    ),
+    (
+        7,
+        SpatialFormProfile {
+            bands: [0.24, 0.32, 0.24, 0.12],
+            anisotropy: 0.50,
+            edge_density: 0.36,
+            contrast: 0.30,
+            periodicity_scale: 1.0,
+            component_size_mean: 0.45,
+            relief: 0.45,
+            uv: [1.0, 0.5, 0.0, 1.0],
+            fallback_scale: 0.48,
+        },
+    ),
+    (
+        9,
+        SpatialFormProfile {
+            bands: [0.20, 0.30, 0.28, 0.16],
+            anisotropy: 0.30,
+            edge_density: 0.42,
+            contrast: 0.30,
+            periodicity_scale: 1.0,
+            component_size_mean: 0.45,
+            relief: 0.45,
+            uv: [1.0, 1.0, 0.0, 1.0],
+            fallback_scale: 0.62,
+        },
+    ),
+    (
+        11,
+        SpatialFormProfile {
+            // Door frame/inset/bevel relief: vertical leaf anisotropy with
+            // fine bevel edges and a deeper inset than panel or masonry.
+            bands: [0.08, 0.14, 0.28, 0.40],
+            anisotropy: 0.68,
+            edge_density: 0.56,
+            contrast: 0.42,
+            periodicity_scale: 1.0,
+            component_size_mean: 0.30,
+            relief: 0.72,
+            uv: [0.55, 1.0, 0.0, 1.0],
+            fallback_scale: 0.68,
+        },
+    ),
+];
+
+fn spatial_form_profile(form: u32) -> SpatialFormProfile {
+    SPATIAL_FORM_PROFILES
+        .iter()
+        .find(|(id, _)| *id == form)
+        .map_or(DEFAULT_SPATIAL_PROFILE, |(_, profile)| *profile)
+}
+
+#[derive(Clone, Copy)]
+enum NeutralTone {
+    Trim,
+    White,
+}
+
+#[derive(Clone, Copy)]
+enum LevelRule {
+    Fixed(f32),
+    Trim,
+}
+
+#[derive(Clone, Copy)]
+enum MixRule {
+    Zero,
+    TrimMix,
+    Closure0,
+}
+
+#[derive(Clone, Copy)]
+struct DescriptorProfile {
+    material_form: u32,
+    level: LevelRule,
+    gain: f32,
+    mix: MixRule,
+    neutral: NeutralTone,
+    spatial_form: u32,
+    /// Role-only luminaire fallback: emission floors at the closure lamp flux.
+    lamp_closure: bool,
+}
+
+use rheo_dzog::observed_level::{MATERIAL_FORM_DOOR, MATERIAL_FORM_PANEL};
+use rheo_dzog::unfoldment::{
+    ARCH_FORM_ACCENT, ARCH_FORM_CROWN_TRIM, ARCH_FORM_DARK_REVEAL, ARCH_FORM_DECAL,
+    ARCH_FORM_DOOR, ARCH_FORM_MACHINE, ARCH_FORM_RIB, ARCH_FORM_SCREEN, ARCH_FORM_VENT,
+    ARCH_FORM_WALL_MASONRY, ARCH_FORM_WALL_PANEL, ARCH_FORM_WALL_TIMBER,
+};
+
+/// Descriptor -> compiled surface profile table. Observed/measured form ids
+/// use the same table; the host compiles data once, and no shader branch
+/// selects a descriptor.
+const DESCRIPTOR_PROFILES: &[DescriptorProfile] = &[
+    DescriptorProfile { material_form: ARCH_FORM_WALL_MASONRY, level: LevelRule::Fixed(0.36), gain: 0.62, mix: MixRule::Zero, neutral: NeutralTone::Trim, spatial_form: 3, lamp_closure: false },
+    DescriptorProfile { material_form: 3, level: LevelRule::Fixed(0.36), gain: 0.62, mix: MixRule::Zero, neutral: NeutralTone::Trim, spatial_form: 3, lamp_closure: false },
+    DescriptorProfile { material_form: ARCH_FORM_WALL_TIMBER, level: LevelRule::Fixed(0.36), gain: 0.62, mix: MixRule::Zero, neutral: NeutralTone::Trim, spatial_form: 1, lamp_closure: false },
+    DescriptorProfile { material_form: 1, level: LevelRule::Fixed(0.36), gain: 0.62, mix: MixRule::Zero, neutral: NeutralTone::Trim, spatial_form: 1, lamp_closure: false },
+    DescriptorProfile { material_form: ARCH_FORM_CROWN_TRIM, level: LevelRule::Trim, gain: 1.16, mix: MixRule::TrimMix, neutral: NeutralTone::Trim, spatial_form: 0, lamp_closure: false },
+    DescriptorProfile { material_form: ARCH_FORM_DARK_REVEAL, level: LevelRule::Fixed(0.07), gain: 0.62, mix: MixRule::Zero, neutral: NeutralTone::Trim, spatial_form: 0, lamp_closure: false },
+    DescriptorProfile { material_form: ARCH_FORM_DECAL, level: LevelRule::Fixed(0.42), gain: 0.62, mix: MixRule::Zero, neutral: NeutralTone::Trim, spatial_form: 0, lamp_closure: false },
+    DescriptorProfile { material_form: ARCH_FORM_WALL_PANEL, level: LevelRule::Fixed(0.56), gain: 0.62, mix: MixRule::Zero, neutral: NeutralTone::Trim, spatial_form: 9, lamp_closure: false },
+    DescriptorProfile { material_form: MATERIAL_FORM_PANEL, level: LevelRule::Fixed(0.56), gain: 0.62, mix: MixRule::Zero, neutral: NeutralTone::Trim, spatial_form: 9, lamp_closure: false },
+    DescriptorProfile { material_form: ARCH_FORM_SCREEN, level: LevelRule::Fixed(0.36), gain: 0.62, mix: MixRule::Zero, neutral: NeutralTone::White, spatial_form: 9, lamp_closure: false },
+    DescriptorProfile { material_form: ARCH_FORM_RIB, level: LevelRule::Fixed(0.22), gain: 0.62, mix: MixRule::Zero, neutral: NeutralTone::Trim, spatial_form: 5, lamp_closure: false },
+    DescriptorProfile { material_form: 5, level: LevelRule::Fixed(0.22), gain: 0.62, mix: MixRule::Zero, neutral: NeutralTone::Trim, spatial_form: 5, lamp_closure: false },
+    DescriptorProfile { material_form: ARCH_FORM_ACCENT, level: LevelRule::Fixed(0.42), gain: 0.62, mix: MixRule::Zero, neutral: NeutralTone::Trim, spatial_form: 2, lamp_closure: false },
+    DescriptorProfile { material_form: 2, level: LevelRule::Fixed(0.42), gain: 0.62, mix: MixRule::Zero, neutral: NeutralTone::Trim, spatial_form: 2, lamp_closure: false },
+    DescriptorProfile { material_form: ARCH_FORM_VENT, level: LevelRule::Fixed(0.56), gain: 0.62, mix: MixRule::Zero, neutral: NeutralTone::Trim, spatial_form: 9, lamp_closure: false },
+    DescriptorProfile { material_form: ARCH_FORM_MACHINE, level: LevelRule::Fixed(0.22), gain: 0.62, mix: MixRule::Zero, neutral: NeutralTone::Trim, spatial_form: 9, lamp_closure: false },
+    DescriptorProfile { material_form: ARCH_FORM_DOOR, level: LevelRule::Fixed(0.40), gain: 0.62, mix: MixRule::Zero, neutral: NeutralTone::Trim, spatial_form: 11, lamp_closure: false },
+    DescriptorProfile { material_form: MATERIAL_FORM_DOOR, level: LevelRule::Fixed(0.40), gain: 0.62, mix: MixRule::Zero, neutral: NeutralTone::Trim, spatial_form: 11, lamp_closure: false },
+    DescriptorProfile { material_form: 4, level: LevelRule::Fixed(1.12), gain: 0.62, mix: MixRule::Zero, neutral: NeutralTone::Trim, spatial_form: 4, lamp_closure: false },
+    DescriptorProfile { material_form: 6, level: LevelRule::Fixed(0.30), gain: 0.62, mix: MixRule::Zero, neutral: NeutralTone::Trim, spatial_form: 7, lamp_closure: false },
+];
+
+/// Role fallback profile used only when no material form is measured
+/// (`material_form == 0`).
+const ROLE_FALLBACK_PROFILES: &[(u32, LevelRule, MixRule, NeutralTone, u32, bool)] = &[
+    (1, LevelRule::Fixed(1.12), MixRule::Zero, NeutralTone::Trim, 4, false),
+    (9, LevelRule::Fixed(1.12), MixRule::Zero, NeutralTone::Trim, 4, false),
+    (3, LevelRule::Fixed(0.125), MixRule::Zero, NeutralTone::Trim, 6, false),
+    (4, LevelRule::Fixed(0.50), MixRule::Zero, NeutralTone::Trim, 5, false),
+    (5, LevelRule::Fixed(0.30), MixRule::Zero, NeutralTone::Trim, 7, false),
+    (6, LevelRule::Fixed(0.22), MixRule::Zero, NeutralTone::Trim, 5, false),
+    (7, LevelRule::Fixed(0.085), MixRule::Zero, NeutralTone::Trim, 5, false),
+    (8, LevelRule::Fixed(0.70), MixRule::Closure0, NeutralTone::White, 0, true),
+];
+
+fn descriptor_profile(material_form: u32, role: u32) -> DescriptorProfile {
+    if let Some(profile) = DESCRIPTOR_PROFILES
+        .iter()
+        .find(|profile| profile.material_form == material_form)
+    {
+        return *profile;
+    }
+    if material_form == 0 {
+        if let Some(&(_, level, mix, neutral, spatial_form, lamp_closure)) =
+            ROLE_FALLBACK_PROFILES
+                .iter()
+                .find(|(candidate, ..)| *candidate == role)
+        {
+            return DescriptorProfile {
+                material_form,
+                level,
+                gain: 0.62,
+                mix,
+                neutral,
+                spatial_form,
+                lamp_closure,
+            };
+        }
+    }
+    DescriptorProfile {
+        material_form,
+        level: LevelRule::Fixed(0.36),
+        gain: 0.62,
+        mix: MixRule::Zero,
+        neutral: NeutralTone::Trim,
+        spatial_form: 0,
+        lamp_closure: false,
+    }
+}
+
 fn architecture_spatial_data(
     role: u32,
     material_form: u32,
@@ -3811,208 +4320,45 @@ fn architecture_spatial_data(
     rough: f32,
     closure: [f32; 4],
 ) -> (f32, f32, f32, [f32; 3], SurfaceSpatialData) {
-    use rheo_dzog::observed_level::{MATERIAL_FORM_DOOR, MATERIAL_FORM_PANEL};
-    use rheo_dzog::unfoldment::{
-        ARCH_FORM_ACCENT, ARCH_FORM_CROWN_TRIM, ARCH_FORM_DARK_REVEAL, ARCH_FORM_DECAL,
-        ARCH_FORM_DOOR, ARCH_FORM_MACHINE, ARCH_FORM_RIB, ARCH_FORM_SCREEN, ARCH_FORM_VENT,
-        ARCH_FORM_WALL_MASONRY, ARCH_FORM_WALL_PANEL, ARCH_FORM_WALL_TIMBER,
-    };
-    const DOOR_FORM: u32 = 11;
-    // (level, gain, neutral_mix, neutral_color, spatial)
+    let profile = descriptor_profile(material_form, role);
     let trim_level = if closure[2].is_finite() && closure[2] >= 0.0 {
         closure[2]
     } else {
         1.0
     };
-    let trim_mix = clamp01(closure[3]);
-    let neutral_trim = [0.96, 0.92, 0.84];
-    let neutral_white = [1.0, 1.0, 1.0];
-    let std = |form_scale: f32| {
-        let scale = if form_scale.is_finite() && form_scale > 0.0 {
-            form_scale.clamp(0.02, 8.0)
-        } else {
-            0.5
-        };
-        SurfaceSpatialData {
-            bands: [0.25, 0.25, 0.25, 0.25],
-            anisotropy: 0.0,
-            edge_density: 0.05,
-            contrast: 0.10,
-            periodicity_scale: 0.0,
-            component_size_mean: 0.45,
-            relief: 0.10,
-            spatial_roughness: clamp01(rough),
-            flow: 0.0,
-            form_scale: scale,
-            uv: [1.0, 1.0, 0.0, 1.0],
-        }
+    let level = match profile.level {
+        LevelRule::Fixed(value) => value,
+        LevelRule::Trim => trim_level,
     };
-    // Explicit material-form descriptors are the primary data source; raw
-    // material-form ids (seed/observed carriers) keep their form instead of
-    // collapsing to form 0. Role priors apply only where no form is measured.
-    let (level, gain, neutral_mix, neutral_color, form): (f32, f32, f32, [f32; 3], u32) =
-        match material_form {
-            ARCH_FORM_WALL_MASONRY | 3 => (0.36, 0.62, 0.0, neutral_trim, 3),
-            ARCH_FORM_WALL_TIMBER | 1 => (0.36, 0.62, 0.0, neutral_trim, 1),
-            ARCH_FORM_CROWN_TRIM => (trim_level, 1.16, trim_mix, neutral_trim, 0),
-            ARCH_FORM_DARK_REVEAL => (0.07, 0.62, 0.0, neutral_trim, 0),
-            ARCH_FORM_DECAL => (0.42, 0.62, 0.0, neutral_trim, 0),
-            ARCH_FORM_WALL_PANEL | MATERIAL_FORM_PANEL => (0.56, 0.62, 0.0, neutral_trim, 9),
-            ARCH_FORM_SCREEN => (0.36, 0.62, 0.0, neutral_white, 9),
-            ARCH_FORM_RIB | 5 => (0.22, 0.62, 0.0, neutral_trim, 5),
-            ARCH_FORM_ACCENT | 2 => (0.42, 0.62, 0.0, neutral_trim, 2),
-            ARCH_FORM_VENT => (0.56, 0.62, 0.0, neutral_trim, 9),
-            ARCH_FORM_MACHINE => (0.22, 0.62, 0.0, neutral_trim, 9),
-            ARCH_FORM_DOOR | MATERIAL_FORM_DOOR => (0.40, 0.62, 0.0, neutral_trim, DOOR_FORM),
-            4 => (1.12, 0.62, 0.0, neutral_trim, 4),
-            6 => (0.30, 0.62, 0.0, neutral_trim, 7),
-            0 => match role {
-                1 | 9 => (1.12, 0.62, 0.0, neutral_trim, 4), // floor tiles
-                3 => (0.125, 0.62, 0.0, neutral_trim, 6),    // ceiling
-                4 => (0.50, 0.62, 0.0, neutral_trim, 5),     // facade slats
-                5 => (0.30, 0.62, 0.0, neutral_trim, 7),     // stone
-                6 => (0.22, 0.62, 0.0, neutral_trim, 5),     // beam
-                7 => (0.085, 0.62, 0.0, neutral_trim, 5),    // portal frame
-                8 => (0.70, 0.62, clamp01(closure[0]), neutral_white, 0), // luminaire
-                _ => (0.36, 0.62, 0.0, neutral_trim, 0),
-            },
-            _ => (0.36, 0.62, 0.0, neutral_trim, 0),
-        };
-    let mut spatial = match form {
-        1 => {
-            let mut s = std(form_scale);
-            s.bands = normalized_bands([0.38, 0.42, 0.30, 0.18]);
-            s.anisotropy = 0.78;
-            s.edge_density = 0.16;
-            s.contrast = 0.32;
-            s.periodicity_scale = 1.0;
-            s.relief = 0.50;
-            s.component_size_mean = 0.26;
-            s.uv = [0.35, 1.0, 0.0, 1.0];
-            if !(form_scale.is_finite() && form_scale > 0.0) {
-                s.form_scale = 0.26;
-            }
-            s
-        }
-        2 => {
-            let mut s = std(form_scale);
-            s.bands = normalized_bands([0.16, 0.28, 0.36, 0.20]);
-            s.anisotropy = 0.40;
-            s.edge_density = 0.10;
-            s.contrast = 0.28;
-            s.periodicity_scale = 1.0;
-            s.relief = 0.35;
-            s.uv = [1.0, 1.0, 0.0, 1.0];
-            s
-        }
-        3 => {
-            let mut s = std(form_scale);
-            s.bands = normalized_bands([0.30, 0.35, 0.22, 0.12]);
-            s.anisotropy = 0.55;
-            s.edge_density = 0.38;
-            s.contrast = 0.34;
-            s.periodicity_scale = 1.0;
-            s.relief = 0.55;
-            s.component_size_mean = 0.52;
-            s.uv = [1.0, 0.5, 0.0, 1.0];
-            if !(form_scale.is_finite() && form_scale > 0.0) {
-                s.form_scale = 0.52;
-            }
-            s
-        }
-        4 => {
-            let mut s = std(form_scale);
-            s.bands = normalized_bands([0.20, 0.28, 0.22, 0.12]);
-            s.anisotropy = 0.10;
-            s.edge_density = 0.32;
-            s.contrast = 0.28;
-            s.periodicity_scale = 1.0;
-            s.relief = 0.32;
-            s.component_size_mean = 0.60;
-            s.uv = [1.0, 1.0, 0.0, 1.0];
-            if !(form_scale.is_finite() && form_scale > 0.0) {
-                s.form_scale = 1.28;
-            }
-            s
-        }
-        5 => {
-            let mut s = std(form_scale);
-            s.bands = normalized_bands([0.10, 0.28, 0.34, 0.20]);
-            s.anisotropy = 0.80;
-            s.edge_density = 0.35;
-            s.contrast = 0.30;
-            s.periodicity_scale = 1.0;
-            s.relief = 0.40;
-            s.component_size_mean = 0.18;
-            s.uv = [1.0, 1.0, 0.0, 1.0];
-            if !(form_scale.is_finite() && form_scale > 0.0) {
-                s.form_scale = 0.16;
-            }
-            s
-        }
-        6 => {
-            let mut s = std(form_scale);
-            s.bands = normalized_bands([0.18, 0.22, 0.22, 0.14]);
-            s.anisotropy = 0.20;
-            s.edge_density = 0.28;
-            s.contrast = 0.22;
-            s.periodicity_scale = 1.0;
-            s.relief = 0.25;
-            s.uv = [1.0, 1.0, 0.0, 1.0];
-            if !(form_scale.is_finite() && form_scale > 0.0) {
-                s.form_scale = 0.65;
-            }
-            s
-        }
-        7 => {
-            let mut s = std(form_scale);
-            s.bands = normalized_bands([0.24, 0.32, 0.24, 0.12]);
-            s.anisotropy = 0.50;
-            s.edge_density = 0.36;
-            s.contrast = 0.30;
-            s.periodicity_scale = 1.0;
-            s.relief = 0.45;
-            s.uv = [1.0, 0.5, 0.0, 1.0];
-            if !(form_scale.is_finite() && form_scale > 0.0) {
-                s.form_scale = 0.48;
-            }
-            s
-        }
-        9 => {
-            let mut s = std(form_scale);
-            s.bands = normalized_bands([0.20, 0.30, 0.28, 0.16]);
-            s.anisotropy = 0.30;
-            s.edge_density = 0.42;
-            s.contrast = 0.30;
-            s.periodicity_scale = 1.0;
-            s.relief = 0.45;
-            s.uv = [1.0, 1.0, 0.0, 1.0];
-            if !(form_scale.is_finite() && form_scale > 0.0) {
-                s.form_scale = 0.62;
-            }
-            s
-        }
-        DOOR_FORM => {
-            // Door frame/inset/bevel relief: vertical leaf anisotropy with
-            // fine bevel edges and a deeper inset than panel or masonry.
-            let mut s = std(form_scale);
-            s.bands = normalized_bands([0.08, 0.14, 0.28, 0.40]);
-            s.anisotropy = 0.68;
-            s.edge_density = 0.56;
-            s.contrast = 0.42;
-            s.periodicity_scale = 1.0;
-            s.relief = 0.72;
-            s.component_size_mean = 0.30;
-            s.uv = [0.55, 1.0, 0.0, 1.0];
-            if !(form_scale.is_finite() && form_scale > 0.0) {
-                s.form_scale = 0.68;
-            }
-            s
-        }
-        _ => std(form_scale),
+    let neutral_mix = match profile.mix {
+        MixRule::Zero => 0.0,
+        MixRule::TrimMix => clamp01(closure[3]),
+        MixRule::Closure0 => clamp01(closure[0]),
     };
-    spatial.spatial_roughness = clamp01(rough);
-    (level, gain, neutral_mix, neutral_color, spatial)
+    let neutral_color = match profile.neutral {
+        NeutralTone::Trim => [0.96, 0.92, 0.84],
+        NeutralTone::White => [1.0, 1.0, 1.0],
+    };
+    let spatial_profile = spatial_form_profile(profile.spatial_form);
+    let scale = if form_scale.is_finite() && form_scale > 0.0 {
+        form_scale.clamp(0.02, 8.0)
+    } else {
+        spatial_profile.fallback_scale
+    };
+    let spatial = SurfaceSpatialData {
+        bands: normalized_bands(spatial_profile.bands),
+        anisotropy: spatial_profile.anisotropy,
+        edge_density: spatial_profile.edge_density,
+        contrast: spatial_profile.contrast,
+        periodicity_scale: spatial_profile.periodicity_scale,
+        component_size_mean: spatial_profile.component_size_mean,
+        relief: spatial_profile.relief,
+        spatial_roughness: clamp01(rough),
+        flow: 0.0,
+        form_scale: scale,
+        uv: spatial_profile.uv,
+    };
+    (level, profile.gain, neutral_mix, neutral_color, spatial)
 }
 
 /// Compile one exact-architecture carrier into a CPU `rheo_dzog::SurfaceForm`
@@ -4076,7 +4422,8 @@ pub fn architecture_surface_form(
     } else {
         FIELD_ATLAS_SLOTS as u16
     };
-    let emission = if input.role == 8 && input.material_form == 0 {
+    let descriptor = descriptor_profile(input.material_form, input.role);
+    let emission = if descriptor.lamp_closure {
         input.emission.max(if closure[1] > 0.0 { closure[1] } else { 0.88 })
     } else {
         input.emission.max(0.0)
@@ -4470,6 +4817,14 @@ impl SurfaceFormTable {
         form: SurfaceFormGpu,
     ) -> Result<u32, String> {
         form.validate()?;
+        // The compiled form's provenance must be the same record that the
+        // carrier input declares; a table intern cannot relabel a form.
+        if form.seed[1] != origin_form_code(input.origin) || form.seed[3] != input.generation {
+            return Err(
+                "architecture form provenance does not match its carrier input (join law)"
+                    .into(),
+            );
+        }
         let key = architecture_form_key(input);
         if let Some(&index) = self.arch_slots.get(&key) {
             return Ok(index);
@@ -6739,7 +7094,7 @@ impl RoomRenderer {
         if local_dims.contains(&0) || local_dims.iter().any(|size| *size > 64) {
             return Err("local scatter dims must be in 1..=64".into());
         }
-        let shader = shader_text("room.wgsl", SHADER);
+        let shader = room_shader_text();
         // Pipeline cache, keyed by the shader source itself. Every probe in a
         // fresh process pays the driver's full pipeline compile (measured 15 s
         // for a 9-frame probe, 120 s+ when the driver takes a bad path). The
@@ -15129,72 +15484,44 @@ fn build_architecture_bvh(
     /// Same upload, with the optional per-triangle field atlas tile for
     /// observed architecture carriers (`SURFACE_ATLAS_NONE` = no field tile).
     /// Inferred carriers never receive a field tile regardless of the input.
+    /// This compatibility path compiles through the same protocol join law as
+    /// the direct `SurfaceForm` upload; an invalid carrier is refused atomically.
     pub fn set_architecture_triangles_with_field_tiles(
         &mut self,
         queue: &wgpu::Queue,
         triangles: &[ObservedTriangle],
         field_tiles: &[u32],
     ) {
-        // Compile one surface-form descriptor per unique architecture material
-        // and rewrite the uploaded carrier to point at its table row. The
-        // shader sees a data row, never a semantic role.
-        self.surface_form_table.reset_arch();
         let closure = self.architecture_material;
         let field_enabled = self.field_texture_enabled;
-        let mut gpu_triangles = Vec::with_capacity(triangles.len());
-        for (tri_index, tri) in triangles.iter().enumerate() {
-            let role = if tri.normal[3] <= -4100.0 {
-                (-tri.normal[3] - 4100.0).round().max(0.0) as u32
-            } else {
-                0
-            };
-            let origin = decode_architecture_provenance(tri.p2[3])
-                .unwrap_or(rheo_dzog::provenance::Origin::Inferred);
-            let material_form = if tri.uv0[1].is_finite() {
-                tri.uv0[1].round().max(0.0) as u32
-            } else {
-                0
-            };
-            let field_tile = match field_tiles.get(tri_index).copied() {
-                Some(tile) if tile != SURFACE_ATLAS_NONE => Some(tile),
-                Some(_) => None,
-                // Legacy callers without a per-triangle map retain the old
-                // reserved swatch 0 on observed carriers only.
-                None => Some(0),
-            };
-            let input = ArchitectureSurfaceInput {
-                role,
-                material_form,
-                form_scale: tri.uv0[0],
-                roughness: tri.uv0[2],
-                metallic: tri.uv0[3],
-                albedo: [tri.albedo[0], tri.albedo[1], tri.albedo[2]],
-                emission: tri.albedo[3],
-                origin,
-                generation: 0,
-                closure,
-                field_atlas: if field_enabled
-                    && origin.writes_evidence()
-                    && tri.normal[3] <= -4100.0
-                {
-                    field_tile
-                } else {
-                    None
-                },
-            };
-            let form = compile_architecture_surface_form(&input).unwrap_or_default();
-            let index = self
+        let (prepared, _) = match prepare_legacy_architecture_carriers(
+            triangles,
+            field_tiles,
+            closure,
+            field_enabled,
+        ) {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                eprintln!("architecture carriers refused: {error}");
+                return;
+            }
+        };
+        self.surface_form_table.reset_arch();
+        let mut gpu_triangles = Vec::with_capacity(prepared.len());
+        for carrier in prepared {
+            let had_role = carrier.triangle.normal[3] <= -4100.0;
+            let row = self
                 .surface_form_table
-                .intern_arch(&input, form)
+                .intern_arch_compiled(carrier.gpu)
                 .unwrap_or(SURFACE_FORM_ARCH_BASE as u32);
-            let mut gpu = *tri;
-            gpu.normal[3] = -(4100.0 + index as f32);
-            if tri.normal[3] <= -4100.0 {
+            let mut gpu = carrier.triangle;
+            gpu.normal[3] = -(4100.0 + row as f32);
+            if had_role {
                 // The compiled form albedo is the carrier colour; the emission
                 // scalar stays in albedo.w.
-                gpu.albedo[0] = form.albedo[0];
-                gpu.albedo[1] = form.albedo[1];
-                gpu.albedo[2] = form.albedo[2];
+                gpu.albedo[0] = carrier.gpu.albedo[0];
+                gpu.albedo[1] = carrier.gpu.albedo[1];
+                gpu.albedo[2] = carrier.gpu.albedo[2];
             }
             gpu_triangles.push(gpu);
         }
@@ -15218,8 +15545,10 @@ fn build_architecture_bvh(
         let (prepared, _) = prepare_surface_form_carriers(forms, carriers)?;
         self.surface_form_table.reset_arch();
         let mut gpu_triangles = Vec::with_capacity(prepared.len());
-        for (mut triangle, gpu) in prepared {
+        for carrier in prepared {
+            let gpu = carrier.gpu;
             let row = self.surface_form_table.intern_arch_compiled(gpu)?;
+            let mut triangle = carrier.triangle;
             triangle.normal[3] = -(4100.0 + row as f32);
             // The compiled form albedo is the carrier colour; emission stays in
             // the carrier's own albedo.w record.
@@ -16091,9 +16420,8 @@ fn build_architecture_bvh(
         } else {
             [0.0, 0.0]
         };
-        let mut bytes = [0u8; 960];
-        write_vec4(
-            &mut bytes[0..16],
+        let mut bytes = [0u8; CAMERA_BYTES];
+        write_camera_vec4(&mut bytes, CameraField::PositionTime,
             [
                 camera.position[0],
                 camera.position[1],
@@ -16101,21 +16429,18 @@ fn build_architecture_bvh(
                 jitter[0],
             ],
         );
-        write_vec4(
-            &mut bytes[16..32],
+        write_camera_vec4(&mut bytes, CameraField::ForwardTan,
             [forward[0], forward[1], forward[2], tan],
         );
-        write_vec4(&mut bytes[32..48], [right[0], right[1], right[2], aspect]);
-        write_vec4(
-            &mut bytes[48..64],
+        write_camera_vec4(&mut bytes, CameraField::RightAspect, [right[0], right[1], right[2], aspect]);
+        write_camera_vec4(&mut bytes, CameraField::UpPad,
             [up[0], up[1], up[2], scene.options.exposure.max(1.0e-4)],
         );
         if std::env::var("DZOG_OPT_DEBUG").is_ok() {
             eprintln!("options: exposure {:.4} ambient {:?} bloom {}",
                 scene.options.exposure, scene.options.ambient, scene.options.bloom);
         }
-        write_vec4(
-            &mut bytes[64..80],
+        write_camera_vec4(&mut bytes, CameraField::RoomMin,
             [
                 scene.room_min[0],
                 scene.room_min[1],
@@ -16123,8 +16448,7 @@ fn build_architecture_bvh(
                 scene.panels.len() as f32,
             ],
         );
-        write_vec4(
-            &mut bytes[80..96],
+        write_camera_vec4(&mut bytes, CameraField::RoomMax,
             [
                 scene.room_max[0],
                 scene.room_max[1],
@@ -16137,8 +16461,7 @@ fn build_architecture_bvh(
             .iter()
             .map(|chart| chart.medium_extinction)
             .fold(0.0f32, f32::max);
-        write_vec4(
-            &mut bytes[96..112],
+        write_camera_vec4(&mut bytes, CameraField::Resolution,
             [
                 width as f32,
                 height as f32,
@@ -16146,8 +16469,7 @@ fn build_architecture_bvh(
                 max_chart_extinction,
             ],
         );
-        write_vec4(
-            &mut bytes[112..128],
+        write_camera_vec4(&mut bytes, CameraField::Misc,
             [
                 GI_SCALE,
                 self.optical_scale,
@@ -16167,16 +16489,13 @@ fn build_architecture_bvh(
                 None => ([0.0; 3], [0.0; 3], [0; 3]),
             }
         };
-        write_vec4(
-            &mut bytes[128..144],
+        write_camera_vec4(&mut bytes, CameraField::OpticsMin,
             [optics_min[0], optics_min[1], optics_min[2], jitter[1]],
         );
-        write_vec4(
-            &mut bytes[144..160],
+        write_camera_vec4(&mut bytes, CameraField::OpticsMax,
             [optics_max[0], optics_max[1], optics_max[2], 0.0],
         );
-        write_vec4(
-            &mut bytes[160..176],
+        write_camera_vec4(&mut bytes, CameraField::OpticsDims,
             [
                 optics_dims[0] as f32,
                 optics_dims[1] as f32,
@@ -16184,8 +16503,7 @@ fn build_architecture_bvh(
                 if scene.options.baseboard { 1.0 } else { 0.0 },
             ],
         );
-        write_vec4(
-            &mut bytes[176..192],
+        write_camera_vec4(&mut bytes, CameraField::Options,
             [
                 if scene.options.caustics { 1.0 } else { 0.0 },
                 if scene.options.structural_shadows {
@@ -16266,17 +16584,14 @@ fn build_architecture_bvh(
             if has_global { 1.0 } else { 0.0 },
             if has_medium { 1.0 } else { 0.0 },
         ];
-        write_vec4(
-            &mut bytes[192..208],
+        write_camera_vec4(&mut bytes, CameraField::ScatterMin,
             [scatter_min[0], scatter_min[1], scatter_min[2], 0.0],
         );
-        write_vec4(
-            &mut bytes[208..224],
+        write_camera_vec4(&mut bytes, CameraField::ScatterMax,
             [scatter_max[0], scatter_max[1], scatter_max[2], 0.0],
         );
-        write_vec4(&mut bytes[224..240], scatter_params);
-        write_vec4(
-            &mut bytes[240..256],
+        write_camera_vec4(&mut bytes, CameraField::ScatterParams, scatter_params);
+        write_camera_vec4(&mut bytes, CameraField::ScatterDims,
             [
                 self.scatter_dims[0] as f32,
                 self.scatter_dims[1] as f32,
@@ -16284,13 +16599,11 @@ fn build_architecture_bvh(
                 0.0,
             ],
         );
-        write_vec4(&mut bytes[256..272], scatter_albedo);
-        write_vec4(
-            &mut bytes[704..720],
+        write_camera_vec4(&mut bytes, CameraField::ScatterAlbedo, scatter_albedo);
+        write_camera_vec4(&mut bytes, CameraField::MediumMin,
             [medium_min[0], medium_min[1], medium_min[2], medium_cell],
         );
-        write_vec4(
-            &mut bytes[720..736],
+        write_camera_vec4(&mut bytes, CameraField::MediumMax,
             [
                 medium_max[0],
                 medium_max[1],
@@ -16300,8 +16613,7 @@ fn build_architecture_bvh(
         );
         // The per-pixel key loop keeps the 16-light bound; the field's direct
         // term reads every source in the one buffer.
-        write_vec4(
-            &mut bytes[736..752],
+        write_camera_vec4(&mut bytes, CameraField::LightSplit,
             [
                 self.active_light_count
                     .min(scene.options.pixel_lights.max(1) as usize) as f32,
@@ -16314,8 +16626,7 @@ fn build_architecture_bvh(
                 scene.options.key_refine_band.clamp(0.0, 0.5),
             ],
         );
-        write_vec4(
-            &mut bytes[752..768],
+        write_camera_vec4(&mut bytes, CameraField::MomentParams,
             [
                 if scene.options.gi_moment { 1.0 } else { 0.0 },
                 0.0,
@@ -16327,8 +16638,7 @@ fn build_architecture_bvh(
                 0.0,
             ],
         );
-        write_vec4(
-            &mut bytes[768..784],
+        write_camera_vec4(&mut bytes, CameraField::SkyParams,
             [
                 if scene.options.sky_emitter { 1.0 } else { 0.0 },
                 if scene.options.sky_debug { 1.0 } else { 0.0 },
@@ -16336,8 +16646,7 @@ fn build_architecture_bvh(
                 scene.options.occupancy.as_ref().map_or(0.0, |o| o.cell),
             ],
         );
-        write_vec4(
-            &mut bytes[784..800],
+        write_camera_vec4(&mut bytes, CameraField::Ambient,
             [
                 scene.options.ambient[0],
                 scene.options.ambient[1],
@@ -16345,8 +16654,7 @@ fn build_architecture_bvh(
                 scene.options.grain,
             ],
         );
-        write_vec4(
-            &mut bytes[800..816],
+        write_camera_vec4(&mut bytes, CameraField::FieldTex,
             [
                 if self.field_texture_enabled { 1.0 } else { 0.0 },
                 1.0,
@@ -16360,9 +16668,11 @@ fn build_architecture_bvh(
         let motor = rheo_dzog::FieldFrame::look_motor(camera.yaw, camera.pitch)
             .unwrap_or_else(rheo_dzog::Pga3::identity);
         for chunk in 0..4 {
-            let base = 816 + chunk * 16;
-            write_vec4(
-                &mut bytes[base..base + 16],
+            let field = CameraField::from_index(CameraField::Motor0.index() + chunk)
+                .expect("motor field");
+            write_camera_vec4(
+                &mut bytes,
+                field,
                 [
                     motor.blades[chunk * 4],
                     motor.blades[chunk * 4 + 1],
@@ -16371,8 +16681,7 @@ fn build_architecture_bvh(
                 ],
             );
         }
-        write_vec4(
-            &mut bytes[880..896],
+        write_camera_vec4(&mut bytes, CameraField::MotorParams,
             [
                 if std::env::var_os("RHEO_CAMERA_MOTOR").is_some_and(|v| v == "0") {
                     0.0
@@ -16388,23 +16697,20 @@ fn build_architecture_bvh(
         );
         match self.pulse {
             Some(pulse) => {
-                write_vec4(
-                    &mut bytes[896..912],
+                write_camera_vec4(&mut bytes, CameraField::Pulse,
                     [pulse.origin[0], pulse.origin[1], pulse.origin[2], pulse.radius],
                 );
-                write_vec4(
-                    &mut bytes[912..928],
+                write_camera_vec4(&mut bytes, CameraField::PulseParams,
                     [pulse.width, pulse.intensity, 1.0, pulse.air],
                 );
-                write_vec4(
-                    &mut bytes[928..944],
+                write_camera_vec4(&mut bytes, CameraField::PulseColor,
                     [pulse.color[0], pulse.color[1], pulse.color[2], pulse.form],
                 );
             }
             None => {
-                write_vec4(&mut bytes[896..912], [0.0, 0.0, 0.0, 0.0]);
-                write_vec4(&mut bytes[912..928], [1.0, 0.0, 0.0, 0.0]);
-                write_vec4(&mut bytes[928..944], [0.0, 0.0, 0.0, 1.0]);
+                write_camera_vec4(&mut bytes, CameraField::Pulse, [0.0, 0.0, 0.0, 0.0]);
+                write_camera_vec4(&mut bytes, CameraField::PulseParams, [1.0, 0.0, 0.0, 0.0]);
+                write_camera_vec4(&mut bytes, CameraField::PulseColor, [0.0, 0.0, 0.0, 1.0]);
             }
         }
         let (local_min, local_max, local_dims) = match &scene.local_scatter {
@@ -16420,17 +16726,14 @@ fn build_architecture_bvh(
             ),
             None => ([0.0; 3], [0.0; 3], [0.0; 4]),
         };
-        write_vec4(
-            &mut bytes[272..288],
+        write_camera_vec4(&mut bytes, CameraField::LocalMin,
             [local_min[0], local_min[1], local_min[2], 0.0],
         );
-        write_vec4(
-            &mut bytes[288..304],
+        write_camera_vec4(&mut bytes, CameraField::LocalMax,
             [local_max[0], local_max[1], local_max[2], 0.0],
         );
-        write_vec4(&mut bytes[304..320], local_dims);
-        write_vec4(
-            &mut bytes[320..336],
+        write_camera_vec4(&mut bytes, CameraField::LocalDims, local_dims);
+        write_camera_vec4(&mut bytes, CameraField::GiDims,
             [
                 self.gi_dims[0] as f32,
                 self.gi_dims[1] as f32,
@@ -16439,21 +16742,17 @@ fn build_architecture_bvh(
             ],
         );
         let (side_min, side_max) = scene.side_room.unwrap_or(([0.0; 3], [0.0; 3]));
-        write_vec4(
-            &mut bytes[336..352],
+        write_camera_vec4(&mut bytes, CameraField::SideMin,
             [side_min[0], side_min[1], side_min[2], 0.0],
         );
-        write_vec4(
-            &mut bytes[352..368],
+        write_camera_vec4(&mut bytes, CameraField::SideMax,
             [side_max[0], side_max[1], side_max[2], 0.0],
         );
         let (portal_min, portal_max) = scene.portal.unwrap_or(([0.0; 3], [0.0; 3]));
-        write_vec4(
-            &mut bytes[368..384],
+        write_camera_vec4(&mut bytes, CameraField::PortalMin,
             [portal_min[0], portal_min[1], portal_min[2], 0.0],
         );
-        write_vec4(
-            &mut bytes[384..400],
+        write_camera_vec4(&mut bytes, CameraField::PortalMax,
             [portal_max[0], portal_max[1], portal_max[2], 0.0],
         );
         let portals = scene_portals(scene);
@@ -16462,8 +16761,7 @@ fn build_architecture_bvh(
         } else {
             (portals.len() + 1) as f32
         };
-        write_vec4(
-            &mut bytes[400..416],
+        write_camera_vec4(&mut bytes, CameraField::FieldParams,
             [
                 scene.options.field_gain.clamp(0.0, 1.0),
                 if scene.options.chart_gi { 1.0 } else { 0.0 },
@@ -16475,8 +16773,7 @@ fn build_architecture_bvh(
                 portal_count,
             ],
         );
-        write_vec4(
-            &mut bytes[416..432],
+        write_camera_vec4(&mut bytes, CameraField::GiFlags,
             [
                 if self.gi_sparse { 1.0 } else { 0.0 },
                 self.gi_active_count as f32,
@@ -16494,8 +16791,7 @@ fn build_architecture_bvh(
             haze: 0.0,
             radiance_scale: 1.0,
         });
-        write_vec4(
-            &mut bytes[432..448],
+        write_camera_vec4(&mut bytes, CameraField::SkySun,
             [
                 sky.sun_direction[0],
                 sky.sun_direction[1],
@@ -16503,8 +16799,7 @@ fn build_architecture_bvh(
                 if scene.sky.is_some() { 1.0 } else { 0.0 },
             ],
         );
-        write_vec4(
-            &mut bytes[448..464],
+        write_camera_vec4(&mut bytes, CameraField::SkySunColor,
             [
                 sky.sun_color[0],
                 sky.sun_color[1],
@@ -16512,8 +16807,7 @@ fn build_architecture_bvh(
                 sky.sun_intensity,
             ],
         );
-        write_vec4(
-            &mut bytes[464..480],
+        write_camera_vec4(&mut bytes, CameraField::SkyHorizon,
             [
                 sky.horizon_color[0],
                 sky.horizon_color[1],
@@ -16521,8 +16815,7 @@ fn build_architecture_bvh(
                 sky.haze,
             ],
         );
-        write_vec4(
-            &mut bytes[480..496],
+        write_camera_vec4(&mut bytes, CameraField::SkyZenith,
             [
                 sky.zenith_color[0],
                 sky.zenith_color[1],
@@ -16530,8 +16823,7 @@ fn build_architecture_bvh(
                 if scene.options.textures { 1.0 } else { 0.0 },
             ],
         );
-        write_vec4(
-            &mut bytes[496..512],
+        write_camera_vec4(&mut bytes, CameraField::SkyGround,
             [
                 sky.ground_color[0],
                 sky.ground_color[1],
@@ -16541,20 +16833,16 @@ fn build_architecture_bvh(
         );
         if let Some(terrain) = &scene.terrain {
             let far = &terrain.far;
-            write_vec4(
-                &mut bytes[512..528],
+            write_camera_vec4(&mut bytes, CameraField::TerrainMin,
                 [far.min[0], far.min[1], far.min[2], 0.0],
             );
-            write_vec4(
-                &mut bytes[528..544],
+            write_camera_vec4(&mut bytes, CameraField::TerrainMax,
                 [far.max[0], far.max[1], far.max[2], 0.0],
             );
-            write_vec4(
-                &mut bytes[544..560],
+            write_camera_vec4(&mut bytes, CameraField::TerrainParams,
                 [far.dims[0] as f32, far.dims[1] as f32, 1.0, far.roughness],
             );
-            write_vec4(
-                &mut bytes[560..576],
+            write_camera_vec4(&mut bytes, CameraField::TerrainAlbedo,
                 [
                     far.albedo[0],
                     far.albedo[1],
@@ -16563,20 +16851,16 @@ fn build_architecture_bvh(
                 ],
             );
             if let Some(near) = &terrain.near {
-                write_vec4(
-                    &mut bytes[576..592],
+                write_camera_vec4(&mut bytes, CameraField::TerrainNearMin,
                     [near.min[0], near.min[1], near.min[2], 0.0],
                 );
-                write_vec4(
-                    &mut bytes[592..608],
+                write_camera_vec4(&mut bytes, CameraField::TerrainNearMax,
                     [near.max[0], near.max[1], near.max[2], 0.0],
                 );
-                write_vec4(
-                    &mut bytes[608..624],
+                write_camera_vec4(&mut bytes, CameraField::TerrainNearParams,
                     [near.dims[0] as f32, near.dims[1] as f32, 1.0, TERRAIN_BLEND],
                 );
-                write_vec4(
-                    &mut bytes[624..640],
+                write_camera_vec4(&mut bytes, CameraField::TerrainNearAlbedo,
                     [
                         near.albedo[0],
                         near.albedo[1],
@@ -16589,11 +16873,10 @@ fn build_architecture_bvh(
                     ],
                 );
             } else {
-                write_vec4(&mut bytes[576..592], [0.0; 4]);
-                write_vec4(&mut bytes[592..608], [0.0; 4]);
-                write_vec4(&mut bytes[608..624], [0.0; 4]);
-                write_vec4(
-                    &mut bytes[624..640],
+                write_camera_vec4(&mut bytes, CameraField::TerrainNearMin, [0.0; 4]);
+                write_camera_vec4(&mut bytes, CameraField::TerrainNearMax, [0.0; 4]);
+                write_camera_vec4(&mut bytes, CameraField::TerrainNearParams, [0.0; 4]);
+                write_camera_vec4(&mut bytes, CameraField::TerrainNearAlbedo,
                     [
                         0.0,
                         0.0,
@@ -16607,13 +16890,20 @@ fn build_architecture_bvh(
                 );
             }
         } else {
-            for offset in (512..624).step_by(16) {
-                write_vec4(&mut bytes[offset..offset + 16], [0.0; 4]);
+            for field in [
+                CameraField::TerrainMin,
+                CameraField::TerrainMax,
+                CameraField::TerrainParams,
+                CameraField::TerrainAlbedo,
+                CameraField::TerrainNearMin,
+                CameraField::TerrainNearMax,
+                CameraField::TerrainNearParams,
+            ] {
+                write_camera_vec4(&mut bytes, field, [0.0; 4]);
             }
             // The relief gain is a material option, not a terrain field. It
             // must reach the shader even when no terrain layer exists.
-            write_vec4(
-                &mut bytes[624..640],
+            write_camera_vec4(&mut bytes, CameraField::TerrainNearAlbedo,
                 [
                     0.0,
                     0.0,
@@ -16626,8 +16916,7 @@ fn build_architecture_bvh(
                 ],
             );
         }
-        write_vec4(
-            &mut bytes[640..656],
+        write_camera_vec4(&mut bytes, CameraField::GiCoarse,
             [
                 self.gi_coarse_dims[0] as f32,
                 self.gi_coarse_dims[1] as f32,
@@ -16635,8 +16924,7 @@ fn build_architecture_bvh(
                 if self.gi_sparse { 1.0 } else { 0.0 },
             ],
         );
-        write_vec4(
-            &mut bytes[656..672],
+        write_camera_vec4(&mut bytes, CameraField::CoarseParams,
             [
                 scene.options.gi_albedo.clamp(0.0, 0.999),
                 scene.options.gi_threshold.clamp(0.0, 1.0),
@@ -16666,12 +16954,15 @@ fn build_architecture_bvh(
         };
         let architecture_bvh_active =
             self.architecture_nodes > 0 && self.architecture_triangles > 0;
-        bytes[944..948].copy_from_slice(&self.architecture_root.to_le_bytes());
-        bytes[948..952].copy_from_slice(&(self.observed_leaf_triangles as u32).to_le_bytes());
-        bytes[952..956].copy_from_slice(&u32::from(self.shadow_mask_debug).to_le_bytes());
-        bytes[956..960].copy_from_slice(&u32::from(architecture_bvh_active).to_le_bytes());
-        write_vec4(
-            &mut bytes[688..704],
+        let arch = CameraField::ArchBvh.offset();
+        bytes[arch..arch + 4].copy_from_slice(&self.architecture_root.to_le_bytes());
+        bytes[arch + 4..arch + 8]
+            .copy_from_slice(&(self.observed_leaf_triangles as u32).to_le_bytes());
+        bytes[arch + 8..arch + 12]
+            .copy_from_slice(&u32::from(self.shadow_mask_debug).to_le_bytes());
+        bytes[arch + 12..arch + 16]
+            .copy_from_slice(&u32::from(architecture_bvh_active).to_le_bytes());
+        write_camera_vec4(&mut bytes, CameraField::FieldPage,
             [
                 page_depth,
                 0.0,
@@ -16679,8 +16970,7 @@ fn build_architecture_bvh(
                 if scene.options.outdoor_page { 1.0 } else { 0.0 },
             ],
         );
-        write_vec4(
-            &mut bytes[672..688],
+        write_camera_vec4(&mut bytes, CameraField::LevelParams,
             [
                 if self.observed_triangles + self.dynamic_mesh_triangles > 0 {
                     1.0
@@ -17924,7 +18214,7 @@ fn build_architecture_bvh(
                         &self.resolve_module
                     } else {
                         self.secondary_module.get_or_insert_with(|| {
-                            let shader = shader_text("room.wgsl", SHADER);
+                            let shader = room_shader_text();
                             let source = secondary_shader_source(shader.as_ref());
                             if std::env::var("DZOG_PIPELINE_TIME").is_ok() {
                                 eprintln!("secondary shader {} bytes", source.len());
@@ -18618,6 +18908,13 @@ fn write_vec4(target: &mut [u8], values: [f32; 4]) {
     }
 }
 
+/// Write one `Camera` uniform field at its generated Rust offset.
+fn write_camera_vec4(bytes: &mut [u8], field: CameraField, values: [f32; 4]) {
+    debug_assert!(bytes.len() >= CAMERA_BYTES);
+    let at = field.offset();
+    write_vec4(&mut bytes[at..at + 16], values);
+}
+
 /// The one 96-byte sphere record: six `vec4<f32>` fields, in WGSL order.
 fn sphere_record(sphere: &Sphere) -> [u8; 96] {
     let mut bytes = [0u8; 96];
@@ -18864,7 +19161,7 @@ mod tests {
 
     #[test]
     fn surface_form_frame_uses_one_geometry_projection() {
-        let shader = include_str!("room.wgsl");
+        let shader = room_shader_source();
         assert!(shader.contains("fn surface_frame(p: vec3<f32>, n: vec3<f32>) -> SurfaceFrame"));
         assert!(shader.contains("fn surface_form_for_hit(hit: Hit) -> SurfaceForm"));
         assert!(shader.contains("let coord = vec2<f32>(dot(p, t), dot(p, b));"));
@@ -18874,7 +19171,7 @@ mod tests {
 
     #[test]
     fn surface_form_evaluator_is_band_limited_and_data_driven() {
-        let shader = include_str!("room.wgsl");
+        let shader = room_shader_source();
         for token in [
             "fn evaluate_micro_surface(",
             "fn micro_terms(",
@@ -18898,7 +19195,7 @@ mod tests {
 
     #[test]
     fn field_chart_gpu_layout_matches_cpu() {
-        let module = naga::front::wgsl::parse_str(include_str!("room.wgsl")).expect("wgsl");
+        let module = naga::front::wgsl::parse_str(&room_shader_source()).expect("wgsl");
         let mut found = false;
         for (_, ty) in module.types.iter() {
             let naga::TypeInner::Struct { members, span } = &ty.inner else {
@@ -18934,7 +19231,7 @@ mod tests {
 
     #[test]
     fn sphere_gpu_layout_matches_the_host_record() {
-        let module = naga::front::wgsl::parse_str(include_str!("room.wgsl")).expect("wgsl");
+        let module = naga::front::wgsl::parse_str(&room_shader_source()).expect("wgsl");
         let mut found = false;
         for (_, ty) in module.types.iter() {
             let naga::TypeInner::Struct { members, span } = &ty.inner else {
@@ -19444,11 +19741,11 @@ mod gi_tests {
     fn shader_uses_the_chart_edge_margin() {
         let declaration = format!("const FIELD_EDGE: f32 = {CHART_EDGE_MARGIN};");
         assert!(
-            SHADER.contains(&declaration),
+            room_shader_source().contains(&declaration),
             "shader edge constant drifted"
         );
         assert!(
-            SHADER.contains("smoothstep(0.0, FIELD_EDGE, chart_edge(uv))"),
+            room_shader_source().contains("smoothstep(0.0, FIELD_EDGE, chart_edge(uv))"),
             "shader blend does not use the edge constant"
         );
     }
@@ -20041,14 +20338,14 @@ mod section_primitive_tests {
             "const SECTION_PRIMITIVE_SPHERE: u32 = 0x{:X}u;",
             SECTION_PRIMITIVE_SPHERE
         );
-        assert!(SHADER.contains(&mask), "shader primitive mask drifted");
-        assert!(SHADER.contains(&sphere), "shader sphere primitive drifted");
+        assert!(room_shader_source().contains(&mask), "shader primitive mask drifted");
+        assert!(room_shader_source().contains(&sphere), "shader sphere primitive drifted");
         assert!(
-            SHADER.contains("trace_sphere(ro, rd, hit.t, instance.base, instance.count)"),
+            room_shader_source().contains("trace_sphere(ro, rd, hit.t, instance.base, instance.count)"),
             "the one traversal does not dispatch the sphere primitive"
         );
         assert!(
-            SHADER.contains("(section.flags & SECTION_PRIMITIVE_MASK) != 0u"),
+            room_shader_source().contains("(section.flags & SECTION_PRIMITIVE_MASK) != 0u"),
             "the shadow loop does not skip non-capsule implicit primitives"
         );
     }
@@ -20065,7 +20362,7 @@ mod section_primitive_tests {
             "element.scalar_coherence.rgb * element.flux_dir_conc.w",
             "vec4<f32>(path, jacobian, length(exit_p - hit.p), 0.0)",
         ] {
-            assert!(SHADER.contains(needle), "missing {needle}");
+            assert!(room_shader_source().contains(needle), "missing {needle}");
         }
     }
 
@@ -21117,8 +21414,8 @@ mod architecture_closure_tests {
 
     #[test]
     fn surface_shader_parses_and_has_no_role_or_descriptor_branches() {
-        let source = include_str!("room.wgsl");
-        let module = naga::front::wgsl::parse_str(source).expect("room.wgsl parses");
+        let source = room_shader_source();
+        let module = naga::front::wgsl::parse_str(&source).expect("room.wgsl parses");
         naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),
             naga::valid::Capabilities::all(),
@@ -21126,10 +21423,10 @@ mod architecture_closure_tests {
         .validate(&module)
         .expect("room.wgsl validates");
         for (name, projected) in [
-            ("visibility", visibility_shader_source(source)),
-            ("resolve", resolve_shader_source(source)),
-            ("transport", transport_shader_source(source)),
-            ("diagnostic", diagnostic_shader_source(source)),
+            ("visibility", visibility_shader_source(&source)),
+            ("resolve", resolve_shader_source(&source)),
+            ("transport", transport_shader_source(&source)),
+            ("diagnostic", diagnostic_shader_source(&source)),
         ] {
             naga::front::wgsl::parse_str(&projected)
                 .unwrap_or_else(|error| panic!("{name} projection: {error}"));
@@ -21173,7 +21470,7 @@ mod architecture_closure_tests {
 
     #[test]
     fn surface_provenance_gates_observed_pages_before_sampling() {
-        let source = include_str!("room.wgsl");
+        let source = room_shader_source();
         let function = source
             .split("fn surface_page_sample(")
             .nth(1)
@@ -21193,7 +21490,7 @@ mod architecture_closure_tests {
         assert!(source.contains("if (hit.page == 0xFFFFFFFDu || hit.synth == 4098u)"));
         assert!(!source.contains("synth == 4098u && camera.field_tex.x > 0.5"));
         assert!(source.contains("surface_origin_writes_evidence(form)"));
-        let visibility = visibility_shader_source(SHADER);
+        let visibility = visibility_shader_source(&room_shader_source());
         assert!(!visibility.contains("fn shade("));
         assert!(!visibility.contains("ambient_field("));
     }
@@ -21235,7 +21532,7 @@ mod architecture_closure_tests {
             assert_eq!(*h, tile_w);
             assert_eq!(bytes.len(), (w * h * 4) as usize);
         }
-        let shader = include_str!("room.wgsl");
+        let shader = room_shader_source();
         assert!(shader.contains("@group(0) @binding(64) var field_atlas_tex"));
         assert!(shader.contains("@group(0) @binding(65) var field_atlas_samp"));
         let function = shader
@@ -21435,7 +21732,7 @@ mod architecture_closure_tests {
 
     #[test]
     fn exact_architecture_shadow_bvh_and_spot_rig_tokens_present() {
-        let source = include_str!("room.wgsl");
+        let source = room_shader_source();
         assert!(source.contains("arch_bvh: vec4<u32>"));
         assert!(source.contains("fn architecture_occlusion("));
         assert!(source.contains("let architectural_ceiling_spot"));
@@ -21448,7 +21745,7 @@ mod architecture_closure_tests {
 
     #[test]
     fn exact_architecture_contact_ao_uses_bvh_rays_not_support_cells() {
-        let source = include_str!("room.wgsl");
+        let source = room_shader_source();
         assert!(source.contains("fn trace_architecture_shadow("));
         assert!(source.contains("fn architecture_contact_ao("));
         assert!(source.contains("ARCH_CONTACT_AO_RAYS"));
@@ -21462,7 +21759,7 @@ mod architecture_closure_tests {
 
     #[test]
     fn architecture_luminaire_and_trim_closure_is_compiled_into_the_form() {
-        let source = include_str!("room.wgsl");
+        let source = room_shader_source();
         assert!(source.contains("arch6: vec4<f32>"));
         assert!(!source.contains("holon_params.arch6"));
         assert!(source.contains("holon_params.arch5.y"));
@@ -21528,7 +21825,7 @@ mod surface_form_tests {
 
     #[test]
     fn surface_form_shader_layout_and_constants_match_host() {
-        let module = naga::front::wgsl::parse_str(include_str!("room.wgsl")).expect("wgsl");
+        let module = naga::front::wgsl::parse_str(&room_shader_source()).expect("wgsl");
         let mut found = false;
         for (_, ty) in module.types.iter() {
             let naga::TypeInner::Struct { members, span } = &ty.inner else {
@@ -21560,7 +21857,7 @@ mod surface_form_tests {
         assert!(found, "SurfaceForm struct not found");
         assert_eq!(std::mem::size_of::<SurfaceFormGpu>(), SURFACE_FORM_SLOT_BYTES);
         assert_eq!(SURFACE_FORM_SLOT_BYTES, 128);
-        let shader = include_str!("room.wgsl");
+        let shader = room_shader_source();
         assert!(shader.contains("const SURFACE_FORM_SLOTS: u32 = 1024u;"));
         assert!(shader.contains("const SURFACE_FORM_ARCH_BASE: u32 = 256u;"));
         assert!(shader.contains("const FIELD_ATLAS_TILES: u32 = 5u;"));
@@ -21712,6 +22009,14 @@ mod surface_form_tests {
         let first = table.intern_arch(&a, form_a).expect("intern");
         let second = table.intern_arch(&a, form_a).expect("intern");
         assert_eq!(first, second, "identical architecture form is not deduped");
+        // A table intern cannot relabel a compiled form's provenance relative
+        // to its carrier input (join law).
+        let mut relabelled = form_a;
+        relabelled.seed[1] = 0;
+        relabelled.seed[2] = 0;
+        relabelled.validate().expect("observed relabel validates");
+        let error = table.intern_arch(&a, relabelled).unwrap_err();
+        assert!(error.contains("join law"), "{error}");
         let mut b = a;
         b.form_scale = 0.75;
         let form_b = compile_architecture_surface_form(&b).expect("form");
@@ -21959,7 +22264,7 @@ mod surface_form_tests {
 
     #[test]
     fn shader_has_no_door_form_or_role_branch() {
-        let shader = include_str!("room.wgsl");
+        let shader = room_shader_source();
         for token in [
             "ARCH_FORM_DOOR",
             "MATERIAL_FORM_DOOR",
@@ -22153,13 +22458,28 @@ mod surface_form_tests {
             prepare_surface_form_carriers(&[door], &[observed_carrier]).expect("prepare");
         assert_eq!(unique, 1);
         assert_eq!(prepared.len(), 1);
-        assert_eq!(prepared[0].1.appearance[1], 17);
-        assert_eq!(prepared[0].1.albedo[3], 0.41);
-        assert_eq!(prepared[0].1.optics[2], 0.37);
+        assert_eq!(prepared[0].gpu.appearance[1], 17);
+        assert_eq!(prepared[0].gpu.albedo[3], 0.41);
+        assert_eq!(prepared[0].gpu.optics[2], 0.37);
         assert_eq!(
-            prepared[0].0.p2[3],
+            prepared[0].triangle.p2[3],
             encode_architecture_provenance(DzOrigin::Observed)
         );
+        // The prepared carrier is a validated protocol record: support digest,
+        // provenance join, material/form identity and confidence propagate.
+        let record = &prepared[0].record;
+        assert_eq!(record.carrier, crate::surface_query::SurfaceCarrier::ExactArchitectureObject);
+        assert_eq!(record.material, door.form);
+        assert_eq!(record.form, door);
+        assert_eq!(record.confidence, door.confidence);
+        assert_eq!(record.support_digest(), record.support_key().digest());
+        assert_eq!(record.joined_provenance().unwrap().origin, DzOrigin::Observed);
+        let hit = record.to_hit([0.0, 0.0, -1.0]).expect("protocol hit");
+        assert_eq!(hit.support_digest, record.support_digest());
+        assert_eq!(hit.parity, 0);
+        assert_eq!(hit.material, door.form);
+        assert_eq!(hit.form, door);
+        assert_eq!(hit.confidence, door.confidence);
         let inferred_carrier = SurfaceFormCarrierTriangle {
             provenance: ProvenanceRecord::inferred_closure(0),
             ..observed_carrier
@@ -22250,7 +22570,7 @@ mod surface_form_tests {
         // The shader implements the same law with the provenance gate before
         // any observed atlas/field sample read and screen-derivative footprint
         // limiting.
-        let source = include_str!("room.wgsl");
+        let source = room_shader_source();
         let function = source
             .split("fn observed_detail_band(")
             .nth(1)
@@ -22397,5 +22717,276 @@ mod surface_form_tests {
         )
         .unwrap_err();
         assert!(error.contains("inferred-on-observed"), "{error}");
+    }
+
+    #[test]
+    fn room_surface_dispatch_uses_one_law_for_visibility_shadow_gi_walk() {
+        use crate::surface_query::{
+            SurfaceCarrier, SurfaceCarrierRecord, SurfaceRay, SurfaceQuery,
+        };
+        use rheo_dzog::observed_world::AppearanceFace;
+        use rheo_dzog::provenance::{
+            Origin as DzOrigin, ProducerRelation, ProvenanceRecord,
+        };
+        let observed_provenance = ProvenanceRecord::new(
+            DzOrigin::Observed,
+            ProducerRelation::ObservedEvidence,
+            1,
+        );
+        let observed = direct_cpu_form(
+            9,
+            observed_provenance,
+            AppearanceFace::Reflectance,
+            37,
+            0.44,
+            0.56,
+            [0.11, 0.22, 0.33],
+        );
+        let inferred = direct_cpu_form(
+            9,
+            ProvenanceRecord::inferred_closure(0),
+            AppearanceFace::Reflectance,
+            0,
+            0.44,
+            0.56,
+            [0.11, 0.22, 0.33],
+        );
+        let ray = SurfaceRay {
+            origin: [0.0; 3],
+            direction: [0.0, 0.0, 1.0],
+            tmax: 100.0,
+        };
+        let record = |carrier: SurfaceCarrier,
+                      primitive: u64,
+                      t: f32,
+                      material: u32,
+                      form: rheo_dzog::surface_form::SurfaceForm,
+                      provenance: ProvenanceRecord,
+                      confidence: f32| {
+            SurfaceCarrierRecord::new(
+                carrier,
+                primitive,
+                material,
+                form,
+                provenance,
+                confidence,
+                [0.0, 0.0, t],
+                [0.0, 0.0, -1.0],
+                t,
+            )
+            .expect("valid carrier record")
+        };
+        // Stronger carriers are farther: precedence, not distance, selects.
+        let shell = record(
+            SurfaceCarrier::ImplicitShell,
+            1,
+            1.0,
+            7,
+            inferred,
+            ProvenanceRecord::inferred_closure(0),
+            0.20,
+        );
+        let holon = record(
+            SurfaceCarrier::HolonFieldDda,
+            2,
+            1.5,
+            6,
+            inferred,
+            ProvenanceRecord::inferred_closure(0),
+            0.30,
+        );
+        let arch = record(
+            SurfaceCarrier::ExactArchitectureObject,
+            3,
+            2.0,
+            5,
+            inferred,
+            ProvenanceRecord::inferred_closure(0),
+            0.40,
+        );
+        let mesh = record(
+            SurfaceCarrier::ObservedMeshLeaf,
+            4,
+            5.0,
+            4,
+            observed,
+            observed_provenance,
+            0.75,
+        );
+        let witness = record(
+            SurfaceCarrier::ObservedWitnessDepth,
+            5,
+            6.0,
+            3,
+            observed,
+            observed_provenance,
+            0.90,
+        );
+        for order in [
+            vec![shell.clone(), arch.clone(), mesh.clone(), holon.clone(), witness.clone()],
+            vec![witness.clone(), holon.clone(), mesh.clone(), arch.clone(), shell.clone()],
+        ] {
+            let mut dispatch = RoomSurfaceDispatch::new();
+            for entry in order {
+                dispatch.register(entry).expect("register");
+            }
+            let visibility = dispatch.select_visibility(ray).unwrap().unwrap();
+            let shadow = dispatch.select_shadow(ray).unwrap().unwrap();
+            let gi = dispatch.select_gi(ray).unwrap().unwrap();
+            let walk = dispatch.select_walk(ray).unwrap().unwrap();
+            assert_eq!(visibility, shadow);
+            assert_eq!(visibility, gi);
+            assert_eq!(visibility, walk);
+            assert_eq!(dispatch.query(ray).unwrap(), visibility);
+            assert_eq!(visibility.carrier, SurfaceCarrier::ObservedWitnessDepth);
+            assert_eq!(visibility.material, 3);
+            assert_eq!(visibility.form, observed);
+            assert_eq!(visibility.confidence, 0.90);
+            assert_eq!(visibility.support.carrier, SurfaceCarrier::ObservedWitnessDepth);
+            assert_eq!(visibility.support.primitive, 5);
+            assert_eq!(visibility.support.material, 3);
+            assert_eq!(visibility.support.form, observed.form);
+            assert_eq!(visibility.support.seed, observed.seed);
+            assert_eq!(visibility.parity, 0);
+            // Digest is deterministic from carrier identity and sensitive.
+            let digest = visibility.support_digest;
+            assert_eq!(digest, witness.support_digest());
+            assert_ne!(digest, mesh.support_digest());
+        }
+        // Within one carrier class the nearest hit wins deterministically.
+        let near = record(
+            SurfaceCarrier::ExactArchitectureObject,
+            10,
+            2.0,
+            5,
+            inferred,
+            ProvenanceRecord::inferred_closure(0),
+            0.40,
+        );
+        let far = record(
+            SurfaceCarrier::ExactArchitectureObject,
+            11,
+            4.0,
+            5,
+            inferred,
+            ProvenanceRecord::inferred_closure(0),
+            0.40,
+        );
+        for order in [vec![far.clone(), near.clone()], vec![near.clone(), far.clone()]] {
+            let mut dispatch = RoomSurfaceDispatch::new();
+            for entry in order {
+                dispatch.register(entry).unwrap();
+            }
+            assert_eq!(dispatch.select(ray).unwrap().unwrap().t, 2.0);
+        }
+        // Inferred-on-observed and observed-carrier-with-inferred-provenance
+        // are refused at dispatch registration.
+        let mut dispatch = RoomSurfaceDispatch::new();
+        let error = dispatch
+            .register(SurfaceCarrierRecord {
+                carrier: SurfaceCarrier::HolonFieldDda,
+                primitive: 2,
+                material: 4,
+                form: observed,
+                carrier_provenance: ProvenanceRecord::inferred_closure(0),
+                confidence: 0.5,
+                point: [0.0, 0.0, 1.0],
+                normal: [0.0, 0.0, -1.0],
+                t: 1.0,
+            })
+            .unwrap_err();
+        assert!(error.contains("inferred-on-observed"), "{error}");
+        let error = dispatch
+            .register(SurfaceCarrierRecord {
+                carrier: SurfaceCarrier::ObservedMeshLeaf,
+                primitive: 3,
+                material: 4,
+                form: observed,
+                carrier_provenance: ProvenanceRecord::inferred_closure(0),
+                confidence: 0.5,
+                point: [0.0, 0.0, 1.0],
+                normal: [0.0, 0.0, -1.0],
+                t: 1.0,
+            })
+            .unwrap_err();
+        assert!(error.contains("observed carrier"), "{error}");
+        // Parity is ray-relative: the same support from behind flips parity
+        // while keeping digest and support identity.
+        let back_ray = SurfaceRay {
+            direction: [0.0, 0.0, -1.0],
+            ..ray
+        };
+        let back = witness.to_hit(back_ray.direction).unwrap();
+        assert_eq!(back.parity, 1);
+        assert_eq!(back.support_digest, witness.support_digest());
+        let front = witness.to_hit(ray.direction).unwrap();
+        assert_eq!(front.parity, 0);
+    }
+
+    #[test]
+    fn legacy_architecture_carriers_route_through_the_protocol_join_law() {
+        use rheo_dzog::provenance::Origin as DzOrigin;
+        let make = |origin: DzOrigin, z: f32| ObservedTriangle {
+            p0: [0.0, 0.0, z, 0.0],
+            p1: [1.0, 0.0, z, 0.0],
+            p2: [0.0, 1.0, z, encode_architecture_provenance(origin)],
+            normal: [0.0, 0.0, 1.0, -4110.0],
+            albedo: [0.42, 0.36, 0.28, 0.0],
+            uv0: [0.5, 45.0, 0.55, 0.0],
+            ..ObservedTriangle::default()
+        };
+        let triangles = vec![make(DzOrigin::Observed, 0.0), make(DzOrigin::Inferred, 1.0)];
+        let field_tiles = [17u32, 19u32];
+        let (prepared, unique) = prepare_legacy_architecture_carriers(
+            &triangles,
+            &field_tiles,
+            [0.12, 0.88, 1.0, 0.38],
+            true,
+        )
+        .expect("legacy prepare");
+        assert_eq!(unique, 2);
+        assert_eq!(prepared.len(), 2);
+        assert_eq!(prepared[0].gpu.appearance[1], 17);
+        assert_eq!(prepared[1].gpu.appearance[1], SURFACE_ATLAS_NONE);
+        assert_eq!(prepared[0].record.joined_provenance().unwrap().origin, DzOrigin::Observed);
+        assert_eq!(prepared[1].record.joined_provenance().unwrap().origin, DzOrigin::Inferred);
+        assert_eq!(
+            prepared[0].triangle.p2[3],
+            encode_architecture_provenance(DzOrigin::Observed)
+        );
+        assert_eq!(
+            prepared[1].triangle.p2[3],
+            encode_architecture_provenance(DzOrigin::Inferred)
+        );
+        // Deterministic repeat and digest sensitivity.
+        let (again, _) = prepare_legacy_architecture_carriers(
+            &triangles,
+            &field_tiles,
+            [0.12, 0.88, 1.0, 0.38],
+            true,
+        )
+        .expect("repeat");
+        assert_eq!(prepared[0].record.support_digest(), again[0].record.support_digest());
+        assert_ne!(prepared[0].record.support_digest(), prepared[1].record.support_digest());
+        // Same legacy path with field tiles disabled strips observed pages too.
+        let (strip, _) = prepare_legacy_architecture_carriers(
+            &triangles,
+            &[],
+            [0.12, 0.88, 1.0, 0.38],
+            false,
+        )
+        .expect("strip");
+        assert_eq!(strip[0].gpu.appearance[1], SURFACE_ATLAS_NONE);
+        assert_eq!(strip[1].gpu.appearance[1], SURFACE_ATLAS_NONE);
+        // Invalid geometry is refused atomically instead of bypassing the law.
+        let mut bad = triangles.clone();
+        bad[0].p0[0] = f32::NAN;
+        assert!(prepare_legacy_architecture_carriers(
+            &bad,
+            &field_tiles,
+            [0.12, 0.88, 1.0, 0.38],
+            true
+        )
+        .is_err());
     }
 }

@@ -233,6 +233,13 @@ impl SurfaceHit {
         {
             return Err("surface query support key does not match the hit".into());
         }
+        if !carrier_is_eligible(carrier, carrier_provenance) {
+            return Err(format!(
+                "surface query: observed carrier {} cannot carry inferred provenance {} (inferred-on-observed)",
+                carrier.label(),
+                carrier_provenance.origin.label()
+            ));
+        }
         let provenance = join_provenance(carrier_provenance, form.provenance)?;
         let len2 = normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2];
         if !len2.is_finite() || len2 <= 1.0e-16 {
@@ -294,6 +301,13 @@ impl SurfaceHit {
         }
         self.form.validate()?;
         self.carrier_provenance.validate()?;
+        if !carrier_is_eligible(self.carrier, self.carrier_provenance) {
+            return Err(format!(
+                "surface query: observed carrier {} cannot carry inferred provenance {} (inferred-on-observed)",
+                self.carrier.label(),
+                self.carrier_provenance.origin.label()
+            ));
+        }
         if self.support.carrier != self.carrier
             || self.support.material != self.material
             || self.support.form != self.form.form
@@ -329,6 +343,161 @@ impl SurfaceHit {
 /// One surface-query provider (a carrier, a registry, or a CPU reference).
 pub trait SurfaceQuery {
     fn query(&self, ray: SurfaceRay) -> Option<SurfaceHit>;
+}
+
+/// Static carrier record before ray selection. Every carrier class presents
+/// this one row; the provenance join, observed-carrier eligibility, support
+/// digest and ray-relative parity are derived from it, so visibility, shadow,
+/// GI and walk dispatch cannot choose a different law.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SurfaceCarrierRecord {
+    pub carrier: SurfaceCarrier,
+    pub primitive: u64,
+    pub material: u32,
+    pub form: SurfaceForm,
+    pub carrier_provenance: ProvenanceRecord,
+    pub confidence: f32,
+    pub point: [f32; 3],
+    pub normal: [f32; 3],
+    pub t: f32,
+}
+
+impl SurfaceCarrierRecord {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        carrier: SurfaceCarrier,
+        primitive: u64,
+        material: u32,
+        form: SurfaceForm,
+        carrier_provenance: ProvenanceRecord,
+        confidence: f32,
+        point: [f32; 3],
+        normal: [f32; 3],
+        t: f32,
+    ) -> Result<Self, String> {
+        form.validate()?;
+        carrier_provenance.validate()?;
+        if !carrier_is_eligible(carrier, carrier_provenance) {
+            return Err(format!(
+                "surface query: observed carrier {} cannot carry inferred provenance {} (inferred-on-observed)",
+                carrier.label(),
+                carrier_provenance.origin.label()
+            ));
+        }
+        // Refuse an inferred-on-observed carrier/form pair at registration,
+        // not only when a ray happens to reach the hit.
+        join_provenance(carrier_provenance, form.provenance)?;
+        if !confidence.is_finite() || !(0.0..=1.0).contains(&confidence) {
+            return Err("surface query carrier confidence is invalid".into());
+        }
+        if !t.is_finite() || t < 0.0 {
+            return Err("surface query carrier distance is invalid".into());
+        }
+        if point.iter().chain(normal.iter()).any(|value| !value.is_finite()) {
+            return Err("surface query carrier geometry is not finite".into());
+        }
+        let len2 = normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2];
+        if len2 <= 1.0e-16 {
+            return Err("surface query carrier normal is zero".into());
+        }
+        Ok(Self {
+            carrier,
+            primitive,
+            material,
+            form,
+            carrier_provenance,
+            confidence,
+            point,
+            normal,
+            t,
+        })
+    }
+
+    pub fn support_key(&self) -> SupportKey {
+        SupportKey {
+            carrier: self.carrier,
+            primitive: self.primitive,
+            material: self.material,
+            form: self.form.form,
+            seed: self.form.seed,
+        }
+    }
+
+    pub fn support_digest(&self) -> SupportDigest {
+        self.support_key().digest()
+    }
+
+    pub fn joined_provenance(&self) -> Result<ProvenanceRecord, String> {
+        join_provenance(self.carrier_provenance, self.form.provenance)
+    }
+
+    /// Produce the protocol hit for a query direction. Geometry is the
+    /// carrier's own recorded hit point/normal/distance; parity is relative to
+    /// the query ray.
+    pub fn to_hit(&self, ray_direction: [f32; 3]) -> Result<SurfaceHit, String> {
+        SurfaceHit::new(
+            self.carrier,
+            self.t,
+            self.point,
+            self.normal,
+            self.material,
+            self.form,
+            self.carrier_provenance,
+            self.support_key(),
+            self.confidence,
+            ray_direction,
+        )
+    }
+}
+
+/// One deterministic carrier registry implementing [`SurfaceQuery`]. Entries
+/// are validated at registration; selection is always
+/// [`select_surface_hit`]'s explicit precedence law.
+#[derive(Clone, Debug, Default)]
+pub struct SurfaceQueryRegistry {
+    entries: Vec<SurfaceCarrierRecord>,
+}
+
+impl SurfaceQueryRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn register(&mut self, record: SurfaceCarrierRecord) -> Result<(), String> {
+        // Re-run the same law even if the caller built the struct directly.
+        SurfaceCarrierRecord::new(
+            record.carrier,
+            record.primitive,
+            record.material,
+            record.form,
+            record.carrier_provenance,
+            record.confidence,
+            record.point,
+            record.normal,
+            record.t,
+        )?;
+        self.entries.push(record);
+        Ok(())
+    }
+
+    pub fn entries(&self) -> &[SurfaceCarrierRecord] {
+        &self.entries
+    }
+
+    pub fn select(&self, ray: SurfaceRay) -> Result<Option<SurfaceHit>, String> {
+        ray.validate()?;
+        let mut hits = Vec::with_capacity(self.entries.len());
+        for entry in &self.entries {
+            hits.push(entry.to_hit(ray.direction)?);
+        }
+        select_surface_hit(&hits, ray)
+    }
+}
+
+impl SurfaceQuery for SurfaceQueryRegistry {
+    fn query(&self, ray: SurfaceRay) -> Option<SurfaceHit> {
+        self.select(ray).ok().flatten()
+    }
 }
 
 /// Choose one hit under the explicit carrier precedence law. All candidates
@@ -741,5 +910,84 @@ mod tests {
             SurfaceCarrier::ImplicitShell,
             ProvenanceRecord::inferred_closure(0)
         ));
+    }
+
+    #[test]
+    fn observed_carrier_requires_observed_provenance_and_registry_validates_all() {
+        // An observed carrier cannot claim an inferred carrier provenance even
+        // when the form itself is observed.
+        let support = SupportKey {
+            carrier: SurfaceCarrier::ObservedMeshLeaf,
+            primitive: 9,
+            material: 4,
+            form: 9,
+            seed: 0x1234_5678,
+        };
+        let error = SurfaceHit::new(
+            SurfaceCarrier::ObservedMeshLeaf,
+            2.0,
+            [0.0, 0.0, 2.0],
+            [0.0, 0.0, -1.0],
+            4,
+            observed_form(),
+            ProvenanceRecord::inferred_closure(0),
+            support,
+            0.8,
+            ray().direction,
+        )
+        .unwrap_err();
+        assert!(error.contains("observed carrier"), "{error}");
+        assert!(error.contains("inferred-on-observed"), "{error}");
+        let error = SurfaceCarrierRecord::new(
+            SurfaceCarrier::ObservedWitnessDepth,
+            1,
+            4,
+            observed_form(),
+            ProvenanceRecord::inferred_closure(0),
+            0.7,
+            [0.0, 0.0, 1.0],
+            [0.0, 0.0, -1.0],
+            1.0,
+        )
+        .unwrap_err();
+        assert!(error.contains("observed carrier"), "{error}");
+        // Inferred carriers with observed forms are refused at registration.
+        let error = SurfaceCarrierRecord::new(
+            SurfaceCarrier::HolonFieldDda,
+            2,
+            4,
+            observed_form(),
+            ProvenanceRecord::inferred_closure(0),
+            0.7,
+            [0.0, 0.0, 1.0],
+            [0.0, 0.0, -1.0],
+            1.0,
+        )
+        .unwrap_err();
+        assert!(error.contains("inferred-on-observed"), "{error}");
+        // A valid registry preserves digest/parity/confidence/material/form.
+        let record = SurfaceCarrierRecord::new(
+            SurfaceCarrier::ObservedMeshLeaf,
+            9,
+            4,
+            observed_form(),
+            observed_provenance(),
+            0.63,
+            [0.0, 0.0, 2.0],
+            [0.0, 0.0, -1.0],
+            2.0,
+        )
+        .expect("valid record");
+        let hit = record.to_hit(ray().direction).expect("hit");
+        assert_eq!(hit.support_digest, record.support_digest());
+        assert_eq!(hit.parity, 0);
+        assert_eq!(hit.confidence, 0.63);
+        assert_eq!(hit.material, 4);
+        assert_eq!(hit.form, observed_form());
+        let mut registry = SurfaceQueryRegistry::new();
+        registry.register(record).expect("register");
+        let selected = registry.select(ray()).unwrap().expect("selected");
+        assert_eq!(selected, hit);
+        assert_eq!(registry.query(ray()).unwrap(), hit);
     }
 }
