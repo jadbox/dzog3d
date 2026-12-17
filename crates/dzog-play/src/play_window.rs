@@ -37,9 +37,10 @@ pub fn run(options: &PlayOptions, authored: RoomScene, config: &ResolvedConfig) 
         authored,
         config: config.clone(),
         started: Instant::now(),
-        close_deadline: std::env::var("RHEOPLAY_CLOSE_MS")
-            .ok()
-            .and_then(|value| value.parse::<u64>().ok())
+        close_deadline: config
+            .config
+            .window
+            .close_ms
             .map(std::time::Duration::from_millis),
     };
     event_loop
@@ -407,7 +408,7 @@ struct WindowState {
     finished: bool,
     /// Control protocol (headless parity): a JSON file named by RHEO_CONTROL
     /// carries {pose, shot, quit}; read only when it changes.
-    control_path: Option<String>,
+    control_path: Option<PathBuf>,
     control_last: String,
     pend_shot: Option<String>,
     readback: wgpu::Buffer,
@@ -461,15 +462,17 @@ fn cull_scene(scene: &RoomScene, center_z: f32, ahead: f32, behind: f32) -> Room
 
 /// Auto-walk goal. `RHEOPLAY_AUTOWALK_ZIGZAG` targets alternating lanes at the
 /// court entry so the actor exercises x and z together, not one corridor.
-fn autowalk_goal(actor: [f32; 3], spawn_x: f32, step: f32, frame_index: u32) -> [f32; 3] {
-    let x = if std::env::var_os("RHEOPLAY_AUTOWALK_ZIGZAG").is_some() {
+fn autowalk_goal(
+    actor: [f32; 3],
+    spawn_x: f32,
+    step: f32,
+    frame_index: u32,
+    autowalk: &crate::config::AutowalkConfig,
+) -> [f32; 3] {
+    let x = if autowalk.zigzag == Some(true) {
         // The lane half-width is a walk parameter: a court with a stair tower
         // must place both lanes on treads, not on the eroded wall margin.
-        let lane = std::env::var("RHEOPLAY_AUTOWALK_LANE")
-            .ok()
-            .and_then(|value| value.parse::<f32>().ok())
-            .unwrap_or(2.5)
-            .abs();
+        let lane = autowalk.lane.unwrap_or(2.5).abs();
         let side = if (frame_index / 120) % 2 == 0 { lane } else { -lane };
         spawn_x + side
     } else {
@@ -478,8 +481,8 @@ fn autowalk_goal(actor: [f32; 3], spawn_x: f32, step: f32, frame_index: u32) -> 
     [x, actor[1], actor[2] - step]
 }
 /// Diagnostic: count the observed triangles that entered the glass path.
-fn glass_debug(label: &str, scene: &RoomScene) {
-    if std::env::var_os("RHEO_GLASS_DEBUG").is_none() {
+fn glass_debug(label: &str, scene: &RoomScene, debug: bool) {
+    if !debug {
         return;
     }
     if let Some(observed) = scene.observed.as_ref() {
@@ -840,7 +843,7 @@ impl WindowState {
         let overlay = Overlay::new(&device, format);
         let mut world_scene = None;
         let mut authored_window = None;
-        if std::env::var_os("RHEO_SCENE_WINDOW").is_some() && authored.panels.len() > 900 {
+        if run_config.config.window.scene_window == Some(true) && authored.panels.len() > 900 {
             world_scene = Some(authored.clone());
             authored_window = Some(cull_scene(authored, authored.camera.position[2], 22.0, 6.0));
             eprintln!(
@@ -863,7 +866,7 @@ impl WindowState {
         // once, as the breakout reference path does.
         let level_frame = complex.prepare(authored.camera.position);
         scene.observed = Some(complex.observed_geometry_pages(&level_frame));
-        glass_debug("load", &scene);
+        glass_debug("load", &scene, run_config.config.window.glass_debug == Some(true));
         let has_mesh = mesh_geometry.is_some();
         if has_mesh {
             renderer.set_display_identity(true);
@@ -919,12 +922,18 @@ impl WindowState {
             None
         };
         let mut initial_stream_path = Vec::new();
-        if std::env::var_os("RHEOPLAY_AUTOWALK_PATH").is_some()
+        if run_config.config.autowalk.path == Some(true)
             && let (Some((support, _)), Some(actor)) = (support.as_ref(), actor_init.as_ref())
             && let Some(walk) = field_walk(
                 support,
                 actor.position,
-                autowalk_goal(actor.position, support.spawn[0], 8.0, 0),
+                autowalk_goal(
+                    actor.position,
+                    support.spawn[0],
+                    8.0,
+                    0,
+                    &run_config.config.autowalk,
+                ),
             )
         {
             let mut path = walk.path;
@@ -991,7 +1000,7 @@ impl WindowState {
             picker_open: false,
             picker_index,
             error: None,
-            script: std::env::var("RHEOPLAY_SCRIPT").as_deref() == Ok("picker"),
+            script: run_config.config.window.script.as_deref() == Some("picker"),
             script_frame: 0,
             keys: Keys::default(),
             actor: actor_init,
@@ -1078,7 +1087,7 @@ impl WindowState {
                 120
             },
             finished: false,
-            control_path: std::env::var("RHEO_CONTROL").ok(),
+            control_path: run_config.config.control.path.clone(),
             control_last: String::new(),
             pend_shot: None,
             readback,
@@ -1087,7 +1096,7 @@ impl WindowState {
         };
         state.ingest_runtime_processes();
         state.upload_runtime_billboards(&[]);
-        if std::env::var("RHEO_WARP_DEBUG").is_ok() {
+        if run_config.config.diagnostic.warp_debug == Some(true) {
             eprintln!(
                 "window spawn: camera pos {:?} yaw {:.3} pitch {:.3} fov {:.2} actor {}",
                 state.scene.camera.position,
@@ -1156,7 +1165,11 @@ impl WindowState {
         let level_frame = complex.prepare(eye);
         let observed = complex.observed_geometry_pages(&level_frame);
         self.scene.observed = Some(observed);
-        glass_debug("slide", &self.scene);
+        glass_debug(
+            "slide",
+            &self.scene,
+            self.resolved_config.config.window.glass_debug == Some(true),
+        );
         self.scene.field_charts = complex.field_charts.clone();
         self.scene.room_min = next.room_min;
         self.scene.room_max = next.room_max;
@@ -1203,6 +1216,11 @@ impl WindowState {
     }
 
     fn render(&mut self) -> Result<(), String> {
+        let autowalk = self.resolved_config.config.autowalk.clone();
+        let window_debug = self.resolved_config.config.window.window_debug == Some(true);
+        let warp_debug = self.resolved_config.config.diagnostic.warp_debug == Some(true);
+        let wasd_script = self.resolved_config.config.control.wasd_script.clone();
+        let depth_readback = self.resolved_config.config.window.depth_readback == Some(true);
         if self.script {
             self.script_frame += 1;
             match self.script_frame {
@@ -1294,9 +1312,9 @@ impl WindowState {
         // 0.25 rad/s, so a click (which toggled it) set the view spinning on
         // its own - reported from the window. The camera moves only from
         // keys, gamepad, scripted Keys, or a control pose.
-        if std::env::var("RHEOPLAY_AUTOWALK").is_ok() {
+        if autowalk.enabled == Some(true) {
             self.keys.forward = true;
-            if std::env::var_os("RHEOPLAY_AUTOWALK_PATH").is_some() {
+            if autowalk.path == Some(true) {
                 if let (Some(actor), Some((support, _))) =
                     (self.actor.as_mut(), self.support.as_ref())
                 {
@@ -1309,6 +1327,7 @@ impl WindowState {
                                 support.spawn[0],
                                 8.0,
                                 (self.clock.time() * 30.0) as u32,
+                                &autowalk,
                             ),
                         )
                     {
@@ -1331,7 +1350,7 @@ impl WindowState {
                     }
                 }
             }
-            if std::env::var_os("RHEOPLAY_AUTOWALK_STRAIGHT").is_none() {
+            if autowalk.straight != Some(true) {
                 self.scene.camera.yaw += 0.0008;
                 self.mouse_turn += 0.0012;
             }
@@ -1340,7 +1359,7 @@ impl WindowState {
         // key:seconds starting at t=8s (after load), e.g. "w:6,a:2,d:4,s:2".
         // Synthetic OS keys cannot reach a native Wayland window here (no
         // virtual-keyboard protocol), so the schedule drives Keys directly.
-        if let Ok(spec) = std::env::var("RHEO_WASD_SCRIPT") {
+        if let Some(spec) = wasd_script.as_deref() {
             let t = self.clock.time();
             let mut acc = 8.0f32;
             self.keys.forward = false;
@@ -1418,7 +1437,7 @@ impl WindowState {
                         dt,
                         &self.resolved_config.config.walk,
                     );
-                    if std::env::var_os("RHEO_ACTOR_DEBUG").is_some() {
+                    if self.resolved_config.config.actor.debug == Some(true) {
                         eprintln!("after support step {:?}", actor.position);
                     }
                 } else {
@@ -1431,20 +1450,20 @@ impl WindowState {
                 }
                 self.mouse_turn = 0.0;
             }
-            if std::env::var("RHEOPLAY_AUTOWALK").is_ok() {
+            if autowalk.enabled == Some(true) {
                 for door in self.interactables.iter_mut() {
                     if door.action == ActionKind::Door && door.state % 2 == 0 && door.near(actor) {
                         door.apply();
                     }
                 }
             }
-            if std::env::var("RHEOPLAY_AUTOWALK").is_err() {
+            if autowalk.enabled != Some(true) {
                 door_block(actor, &self.interactables);
             }
             if let Some(combat) = self.combat.as_mut() {
                 combat.tick(actor, &self.scene, dt);
             }
-            if std::env::var("RHEOPLAY_SESSION_INTERACT").is_ok()
+            if self.resolved_config.config.control.session_interact == Some(true)
                 && let Some(interactable) = self
                     .interactables
                     .iter_mut()
@@ -1509,7 +1528,7 @@ impl WindowState {
             self.scene.camera.yaw +=
                 (f32::from(self.keys.yaw_right) - f32::from(self.keys.yaw_left)) * 1.2 * dt;
         }
-        if std::env::var_os("RHEO_WINDOW_DEBUG").is_some() && self.frame_index % 30 == 0 {
+        if window_debug && self.frame_index % 30 == 0 {
             let (actor_debug, support_debug) = match (self.actor.as_ref(), self.support.as_ref()) {
                 (Some(actor), Some((support, _))) => (
                     format!(
@@ -1590,7 +1609,7 @@ impl WindowState {
                         self.scene.camera.position[0] = x;
                         self.scene.camera.position[2] = z;
                     }
-                    if std::env::var_os("RHEOPLAY_AUTOWALK_PATH").is_some()
+                    if autowalk.path == Some(true)
                         && let Some(actor) = self.actor.as_ref()
                         && let Some(walk) = field_walk(
                             support,
@@ -1600,6 +1619,7 @@ impl WindowState {
                                 support.spawn[0],
                                 step,
                                 (self.clock.time() * 30.0) as u32,
+                                &autowalk,
                             ),
                         )
                     {
@@ -1768,8 +1788,8 @@ impl WindowState {
         // inverse warp remains the A/B control (RHEO_CPU_WARP=1).
         let want_gpu = !self.observed.views.is_empty()
             && self.renderer.density_active()
-            && std::env::var("RHEO_CPU_WARP").is_err()
-            && std::env::var("RHEO_WARP_SPLAT").is_err();
+            && self.resolved_config.config.field.cpu_warp != Some(true)
+            && self.resolved_config.config.field.warp_splat != Some(true);
         let mut gpu_observed = false;
         if want_gpu {
             if self.observed_gpu.is_none() {
@@ -1784,9 +1804,11 @@ impl WindowState {
             let mut candidates: Vec<(f32, usize)> = Vec::new();
             // RHEO_GPU_STRIDE simulates a sparser capture: only every Nth view
             // is a witness, so the nearest one is N times farther away.
-            let stride: usize = std::env::var("RHEO_GPU_STRIDE")
-                .ok()
-                .and_then(|value| value.parse().ok())
+            let stride: usize = self
+                .resolved_config
+                .config
+                .field
+                .gpu_stride
                 .unwrap_or(1)
                 .max(1);
             for (index, observed) in self.observed.views.iter().enumerate() {
@@ -1806,9 +1828,11 @@ impl WindowState {
                 candidates.push((d[0] * d[0] + d[1] * d[1] + d[2] * d[2], index));
             }
             candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let witnesses: usize = std::env::var("RHEO_GPU_VIEWS")
-                .ok()
-                .and_then(|value| value.parse().ok())
+            let witnesses: usize = self
+                .resolved_config
+                .config
+                .field
+                .gpu_views
                 .unwrap_or(3)
                 .clamp(1, 3);
             candidates.truncate(witnesses);
@@ -1816,7 +1840,14 @@ impl WindowState {
                 let indices: Vec<usize> = candidates.iter().map(|c| c.1).collect();
                 let og = self.observed_gpu.as_mut().unwrap();
                 og.ensure_scene(&self.device, width, height, self.config.format);
-                og.ensure_views(&self.device, &self.queue, &indices, &self.observed.views);
+                og.ensure_views(
+                    &self.device,
+                    &self.queue,
+                    &indices,
+                    &self.observed.views,
+                    window_debug,
+                    depth_readback,
+                );
                 let scene_view = og
                     .scene
                     .as_ref()
@@ -1845,9 +1876,11 @@ impl WindowState {
                 // poses and the frame falls back to raw voxel surface -
                 // the melted walk. The bundle's own frame scale is that
                 // gauge by construction (world = frame_scale * evidence).
-                let gauge: f32 = std::env::var("RHEO_FIELD_GAUGE")
-                    .ok()
-                    .and_then(|value| value.parse().ok())
+                let gauge: f32 = self
+                    .resolved_config
+                    .config
+                    .field
+                    .field_gauge
                     .or(self.frame_scale)
                     .unwrap_or(1.0);
                 let mut params = [0.0f32; 84];
@@ -1862,13 +1895,11 @@ impl WindowState {
                 put(2, [up[0], up[1], up[2], tan_half]);
                 put(3, [forward[0], forward[1], forward[2], 0.0]);
                 put(4, [width as f32, height as f32, 0.0, 0.0]);
-                let debug_level: f32 = std::env::var("RHEO_GPU_DEBUG")
-                    .ok()
-                    .and_then(|value| value.parse::<f32>().ok())
-                    .unwrap_or(0.0);
+                let debug_level: f32 =
+                    self.resolved_config.config.field.gpu_debug.unwrap_or(0.0);
                 static DEBUG_ONCE: std::sync::Once = std::sync::Once::new();
                 DEBUG_ONCE.call_once(|| {
-                    if std::env::var("RHEO_WINDOW_DEBUG").is_ok() {
+                    if window_debug {
                         eprintln!("gpu observed: debug level {debug_level}");
                     }
                 });
@@ -2098,7 +2129,9 @@ impl WindowState {
                     // is the geometry, the footage is its radiance. The splat
                     // warp is the fallback only when no field is carried.
                     let mut textured = false;
-                    if self.renderer.density_active() && std::env::var("RHEO_WARP_SPLAT").is_err() {
+                    if self.renderer.density_active()
+                        && self.resolved_config.config.field.warp_splat != Some(true)
+                    {
                         if let Some((hit_w, hit_h, hits)) =
                             self.renderer.density_hits(&self.device, &self.queue)
                         {
@@ -2113,6 +2146,7 @@ impl WindowState {
                                     cam.forward(),
                                     &cam,
                                     &self.observed.views,
+                                    &self.resolved_config.config,
                                 );
                                 textured = covered > 0.0;
                             }
@@ -2128,6 +2162,7 @@ impl WindowState {
                             &self.observed.views,
                             &self.observed.surfels,
                             self.observed.cell,
+                            &self.resolved_config.config,
                         );
                     }
                 }
@@ -2349,7 +2384,7 @@ impl WindowState {
                         eprintln!("dzog-play record {}: {error}", path.display());
                     }
                     self.frame_index += 1;
-                    if std::env::var("RHEO_WINDOW_DEBUG").is_ok() && self.frame_index % 30 == 0 {
+                    if window_debug && self.frame_index % 30 == 0 {
                         let elapsed = self.started.elapsed().as_secs_f32().max(1e-3);
                         eprintln!(
                             "window: frame {} at {:.1} fps ({:.1}% GPU observed)",
@@ -2403,7 +2438,7 @@ impl WindowState {
         // back afresh when a shot is pending so it works with or without a
         // record session.
         if let Some(shot) = self.pend_shot.take() {
-            if std::env::var("RHEO_WARP_DEBUG").is_ok() {
+            if warp_debug {
                 eprintln!(
                     "shot {} camera pos {:?} yaw {:.3} pitch {:.3} keys fwd {} yawr {} actor {} session {}",
                     shot,
@@ -3070,6 +3105,8 @@ impl ObservedGpu {
         queue: &wgpu::Queue,
         indices: &[usize],
         views: &[crate::play::ObservedView],
+        window_debug: bool,
+        depth_readback: bool,
     ) {
         if self.indices == indices {
             return;
@@ -3080,7 +3117,7 @@ impl ObservedGpu {
         self.sizes.clear();
         for &index in indices {
             let view = &views[index];
-            if std::env::var("RHEO_WINDOW_DEBUG").is_ok() {
+            if window_debug {
                 let valid = view.depth.iter().filter(|d| **d > 0.05).count();
                 eprintln!(
                     "gpu observed: {} depth {}x{} valid {:.3} ({} samples)",
@@ -3171,7 +3208,7 @@ impl ObservedGpu {
                     depth_or_array_layers: 1,
                 },
             );
-            if std::env::var("RHEO_DEPTH_READBACK").is_ok() {
+            if depth_readback {
                 let read = device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("depth readback"),
                     size: (padded_row * view.depth_height) as u64,

@@ -1156,7 +1156,7 @@ pub fn load_support_for_bundle_with_config(
     let bytes = std::fs::read(bundle).ok()?;
     let (_, scene, _, _) = crate::play::scene_from_bundle_bytes_with_config(&bytes, config).ok()?;
     let scene = scene?;
-    let observed = crate::play::load_observed_field_bytes(&bytes);
+    let observed = crate::play::load_observed_field_bytes_with_config(&bytes, config);
     let density = if config.density.disable == Some(true) {
         None
     } else {
@@ -1455,7 +1455,7 @@ impl SceneRuntime {
             seed.as_ref(),
             ProcessClock::at_zero(30.0)?,
         )?;
-        let observed = crate::play::load_observed_field_bytes(bytes);
+        let observed = crate::play::load_observed_field_bytes_with_config(bytes, typed);
         let mesh = load_mesh_carrier_from_bytes(bytes, &typed.carrier);
         let density = if typed.density.disable == Some(true) {
             None

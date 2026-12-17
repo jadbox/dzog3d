@@ -459,6 +459,252 @@ pub struct LegacyConfig {
     pub no_light_calib: Option<bool>,
 }
 
+/// Facet complex switches (`RHEO_NO_FACETS`, `RHEO_DEBUG_FACETS`,
+/// `RHEO_FACETS_MAX`). `None` keeps the scene's authored facet set.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct FacetConfig {
+    pub no_facets: Option<bool>,
+    pub debug: Option<bool>,
+    pub max: Option<usize>,
+}
+
+impl FacetConfig {
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        Ok(())
+    }
+}
+
+/// Forward-warp and fused-surfel support switches (`RHEO_WARP_*`,
+/// `RHEO_BUILD_SURFELS`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WarpConfig {
+    pub coverage: Option<bool>,
+    pub fusion: Option<bool>,
+    pub views: Option<usize>,
+    pub build_surfels: Option<bool>,
+}
+
+impl WarpConfig {
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        Ok(())
+    }
+}
+
+/// Field-surface appearance, observed carrier and A/B diagnostic controls
+/// (`RHEO_FIELD_*`, `RHEO_WITNESS_SLACK`, `RHEO_*_VIEW`, `RHEO_SYNTH_*`,
+/// `RHEO_GPU_*`, `RHEO_OBSERVED_*`, `RHEO_*_REPROJECT`). Presence switches
+/// retain their historical semantics: `env_present` stores `true`, and the
+/// runtime tests `== Some(true)` / `!= Some(true)` as the switch originally
+/// required.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct FieldConfig {
+    pub witness_slack: Option<f32>,
+    pub provenance_view: Option<bool>,
+    pub excitation_view: Option<bool>,
+    pub exclude_view: Option<Vec<String>>,
+    pub field_views: Option<usize>,
+    pub field_gauge: Option<f32>,
+    pub field_noinverse: Option<bool>,
+    pub inverse_views: Option<usize>,
+    pub field_nodepth: Option<bool>,
+    pub field_nomiss: Option<bool>,
+    pub scan_seed: Option<bool>,
+    pub edge_guard: Option<bool>,
+    pub corroborate: Option<bool>,
+    pub fade: Option<bool>,
+    pub no_warp_fallback: Option<bool>,
+    pub pixel_debug: Option<bool>,
+    pub field_at_observed: Option<bool>,
+    pub no_reproject: Option<bool>,
+    pub no_roll_rot: Option<bool>,
+    pub no_dense_appearance: Option<bool>,
+    pub observed_gauge: Option<f32>,
+    pub observed_start: Option<bool>,
+    pub stabilize_evidence: Option<bool>,
+    pub synth_gauge: Option<f32>,
+    pub synth_views: Option<usize>,
+    pub synth_stride: Option<usize>,
+    pub cpu_warp: Option<bool>,
+    pub warp_splat: Option<bool>,
+    pub gpu_stride: Option<usize>,
+    pub gpu_views: Option<usize>,
+    pub gpu_debug: Option<f32>,
+}
+
+impl FieldConfig {
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        for (name, value) in [
+            ("field.witness_slack", self.witness_slack),
+            ("field.field_gauge", self.field_gauge),
+            ("field.observed_gauge", self.observed_gauge),
+            ("field.synth_gauge", self.synth_gauge),
+            ("field.gpu_debug", self.gpu_debug),
+        ] {
+            finite_opt(name, value)?;
+        }
+        Ok(())
+    }
+}
+
+/// Observed-actor placement and first-person camera switches (`RHEO_ACTOR_*`,
+/// `RHEO_HEAD_DEBUG`, `RHEO_CAMERA_Y`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ActorConfig {
+    pub iou: Option<bool>,
+    pub debug: Option<bool>,
+    pub solve: Option<bool>,
+    pub nocap: Option<bool>,
+    pub head_debug: Option<bool>,
+    pub camera_y: Option<f32>,
+}
+
+impl ActorConfig {
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        finite_opt("actor.camera_y", self.camera_y)?;
+        Ok(())
+    }
+}
+
+/// Runtime diagnostics and A/B lenses (`RHEO_WARP_DEBUG`, `RHEO_WARP_*`,
+/// timers, traces, dumped carriers and the V7 sun relight lens).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DiagnosticConfig {
+    pub warp_debug: Option<bool>,
+    pub startup_timing: Option<bool>,
+    pub timing: Option<bool>,
+    pub session_debug: Option<bool>,
+    pub page_stats: Option<bool>,
+    pub matter_trace: Option<bool>,
+    pub shadow_mask: Option<bool>,
+    pub prov_mask: Option<bool>,
+    pub keep_frames: Option<bool>,
+    pub mover_trace: Option<PathBuf>,
+    pub dump_surfels: Option<PathBuf>,
+    pub warmup: Option<u32>,
+    pub sun_dir: Option<[f32; 3]>,
+    pub sun_az: Option<f32>,
+    pub sun_alt: Option<f32>,
+    pub arch_light_gain: Option<bool>,
+    pub no_cloth_support: Option<bool>,
+}
+
+impl DiagnosticConfig {
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        if let Some(dir) = self.sun_dir {
+            finite3("diagnostic.sun_dir", dir)?;
+        }
+        finite_opt("diagnostic.sun_az", self.sun_az)?;
+        finite_opt("diagnostic.sun_alt", self.sun_alt)?;
+        Ok(())
+    }
+}
+
+/// Window transport/script switches (`RHEOPLAY_CLOSE_MS`, `RHEOPLAY_SCRIPT`,
+/// `RHEO_SCENE_WINDOW`, `RHEO_WINDOW_DEBUG`, `RHEO_GLASS_DEBUG`,
+/// `RHEO_DEPTH_READBACK`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WindowConfig {
+    pub scene_window: Option<bool>,
+    pub close_ms: Option<u64>,
+    pub script: Option<String>,
+    pub window_debug: Option<bool>,
+    pub glass_debug: Option<bool>,
+    pub depth_readback: Option<bool>,
+}
+
+impl WindowConfig {
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        Ok(())
+    }
+}
+
+/// Control protocol and scripted input (`RHEO_CONTROL`, `RHEO_WASD_SCRIPT`,
+/// `RHEO_SPAWN_LIGHT`, `RHEOPLAY_SESSION_INTERACT`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ControlConfig {
+    pub path: Option<PathBuf>,
+    pub wasd_script: Option<String>,
+    pub spawn_light: Option<String>,
+    pub session_interact: Option<bool>,
+}
+
+impl ControlConfig {
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        Ok(())
+    }
+}
+
+/// Showcase auto-walk switches (`RHEOPLAY_AUTOWALK*`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AutowalkConfig {
+    pub enabled: Option<bool>,
+    pub path: Option<bool>,
+    pub straight: Option<bool>,
+    pub zigzag: Option<bool>,
+    pub lane: Option<f32>,
+}
+
+impl AutowalkConfig {
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        finite_opt("autowalk.lane", self.lane)?;
+        Ok(())
+    }
+}
+
+/// Generator process switches (`DZOG_*`, `RHEO_UNFOLD_DIAGNOSTICS`, `HOME`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct GeneratorConfig {
+    pub python: Option<String>,
+    pub home: Option<String>,
+    pub chain: Option<String>,
+    pub no_mesh: Option<bool>,
+    pub periodic: Option<bool>,
+    pub unfold_breadth: Option<u32>,
+    pub unfold_diagnostics: Option<PathBuf>,
+    pub unfold_forms: Option<bool>,
+    pub replace_mesh: Option<bool>,
+    pub leaf_copy: Option<bool>,
+    pub no_observer_mask: Option<bool>,
+    pub no_actor_mask: Option<bool>,
+}
+
+impl GeneratorConfig {
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        Ok(())
+    }
+
+    /// Python for stages whose historical fallback was `python3`.
+    pub fn python(&self) -> String {
+        self.python.clone().unwrap_or_else(|| "python3".into())
+    }
+
+    /// Python for the depth/native stages: `$DZOG_GEN_PYTHON`, else
+    /// `$HOME/.venvs/depthpro/bin/python`, else `python3`.
+    pub fn depth_python(&self) -> String {
+        self.python
+            .clone()
+            .or_else(|| {
+                self.home
+                    .as_ref()
+                    .map(|home| format!("{home}/.venvs/depthpro/bin/python"))
+            })
+            .unwrap_or_else(|| "python3".into())
+    }
+
+    pub fn chain(&self) -> String {
+        self.chain.clone().unwrap_or_else(|| "20".into())
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RunConfig {
@@ -471,6 +717,15 @@ pub struct RunConfig {
     pub stream: StreamConfig,
     pub fit: FitConfig,
     pub legacy: LegacyConfig,
+    pub facets: FacetConfig,
+    pub warp: WarpConfig,
+    pub field: FieldConfig,
+    pub actor: ActorConfig,
+    pub diagnostic: DiagnosticConfig,
+    pub window: WindowConfig,
+    pub control: ControlConfig,
+    pub autowalk: AutowalkConfig,
+    pub generator: GeneratorConfig,
 }
 
 impl RunConfig {
@@ -489,6 +744,15 @@ impl RunConfig {
         self.walk.validate()?;
         self.stream.validate()?;
         self.fit.validate()?;
+        self.facets.validate()?;
+        self.warp.validate()?;
+        self.field.validate()?;
+        self.actor.validate()?;
+        self.diagnostic.validate()?;
+        self.window.validate()?;
+        self.control.validate()?;
+        self.autowalk.validate()?;
+        self.generator.validate()?;
         Ok(())
     }
 }
@@ -915,6 +1179,36 @@ fn env_vec_f32(get: &dyn Fn(&str) -> Option<String>, name: &str) -> Option<Vec<f
     (!values.is_empty()).then_some(values)
 }
 
+fn env_u32(get: &dyn Fn(&str) -> Option<String>, name: &str) -> Option<u32> {
+    get(name)?.trim().parse::<u32>().ok()
+}
+
+fn env_u64(get: &dyn Fn(&str) -> Option<String>, name: &str) -> Option<u64> {
+    get(name)?.trim().parse::<u64>().ok()
+}
+
+fn env_string(get: &dyn Fn(&str) -> Option<String>, name: &str) -> Option<String> {
+    get(name)
+}
+
+fn env_path_raw(get: &dyn Fn(&str) -> Option<String>, name: &str) -> Option<PathBuf> {
+    get(name).map(PathBuf::from)
+}
+
+fn env_csv(get: &dyn Fn(&str) -> Option<String>, name: &str) -> Option<Vec<String>> {
+    get(name).map(|raw| raw.split(',').map(|part| part.trim().to_string()).collect())
+}
+
+fn env_triple_f32(get: &dyn Fn(&str) -> Option<String>, name: &str) -> Option<[f32; 3]> {
+    let raw = get(name)?;
+    let mut it = raw.split(',');
+    let mut next = || -> Option<f32> {
+        let value = it.next()?.trim().parse::<f32>().ok()?;
+        value.is_finite().then_some(value)
+    };
+    Some([next()?, next()?, next()?])
+}
+
 fn env_dims3(get: &dyn Fn(&str) -> Option<String>, name: &str) -> Option<[usize; 3]> {
     let value = get(name)?;
     let parts: Vec<usize> = value
@@ -1050,7 +1344,111 @@ fn env_patch_with(get: &dyn Fn(&str) -> Option<String>) -> RunConfig {
     config.legacy.no_overlay = env_present(get, "RHEO_NO_OVERLAY");
     config.legacy.no_light_calib = env_present(get, "RHEO_NO_LIGHT_CALIB");
 
+    config.facets.no_facets = env_present(get, "RHEO_NO_FACETS");
+    config.facets.debug = env_present(get, "RHEO_DEBUG_FACETS");
+    config.facets.max = env_usize(get, "RHEO_FACETS_MAX");
+
+    config.warp.coverage = env_present(get, "RHEO_WARP_COVERAGE");
+    config.warp.fusion = env_present(get, "RHEO_WARP_FUSION");
+    config.warp.views = env_usize(get, "RHEO_WARP_VIEWS");
+    config.warp.build_surfels = env_present(get, "RHEO_BUILD_SURFELS");
+
+    config.field.witness_slack = env_f32(get, "RHEO_WITNESS_SLACK");
+    config.field.provenance_view = env_present(get, "RHEO_PROVENANCE_VIEW");
+    config.field.excitation_view = env_present(get, "RHEO_EXCITATION_VIEW");
+    config.field.exclude_view = env_csv(get, "RHEO_EXCLUDE_VIEW");
+    config.field.field_views = env_usize(get, "RHEO_FIELD_VIEWS");
+    config.field.field_gauge = env_f32(get, "RHEO_FIELD_GAUGE");
+    config.field.field_noinverse = env_present(get, "RHEO_FIELD_NOINVERSE");
+    config.field.inverse_views = env_usize(get, "RHEO_INVERSE_VIEWS");
+    config.field.field_nodepth = env_present(get, "RHEO_FIELD_NODEPTH");
+    config.field.field_nomiss = env_present(get, "RHEO_FIELD_NOMISS");
+    config.field.scan_seed = env_present(get, "RHEO_SCAN_SEED");
+    config.field.edge_guard = env_present(get, "RHEO_EDGE_GUARD");
+    config.field.corroborate = env_present(get, "RHEO_CORROBORATE");
+    config.field.fade = env_present(get, "RHEO_FADE");
+    config.field.no_warp_fallback = env_present(get, "RHEO_NO_WARP_FALLBACK");
+    config.field.pixel_debug = env_present(get, "RHEO_PIXEL_DEBUG");
+    config.field.field_at_observed = env_present(get, "RHEO_FIELD_AT_OBSERVED");
+    config.field.no_reproject = env_present(get, "RHEO_NO_REPROJECT");
+    config.field.no_roll_rot = env_present(get, "RHEO_NO_ROLL_ROT");
+    config.field.no_dense_appearance = env_present(get, "RHEO_NO_DENSE_APPEARANCE");
+    config.field.observed_gauge = env_pos_f32(get, "RHEO_OBSERVED_GAUGE");
+    config.field.observed_start = env_present(get, "RHEO_OBSERVED_START");
+    config.field.stabilize_evidence = env_present(get, "RHEO_STABILIZE_EVIDENCE");
+    config.field.synth_gauge = env_f32(get, "RHEO_SYNTH_GAUGE");
+    config.field.synth_views = env_usize(get, "RHEO_SYNTH_VIEWS");
+    config.field.synth_stride = env_usize(get, "RHEO_SYNTH_STRIDE");
+    config.field.cpu_warp = env_present(get, "RHEO_CPU_WARP");
+    config.field.warp_splat = env_present(get, "RHEO_WARP_SPLAT");
+    config.field.gpu_stride = env_usize(get, "RHEO_GPU_STRIDE");
+    config.field.gpu_views = env_usize(get, "RHEO_GPU_VIEWS");
+    config.field.gpu_debug = env_f32(get, "RHEO_GPU_DEBUG");
+
+    config.actor.iou = env_present(get, "RHEO_ACTOR_IOU");
+    config.actor.debug = env_present(get, "RHEO_ACTOR_DEBUG");
+    config.actor.solve = env_present(get, "RHEO_ACTOR_SOLVE");
+    config.actor.nocap = env_present(get, "RHEO_ACTOR_NOCAP");
+    config.actor.head_debug = env_present(get, "RHEO_HEAD_DEBUG");
+    config.actor.camera_y = env_f32(get, "RHEO_CAMERA_Y");
+
+    config.diagnostic.warp_debug = env_present(get, "RHEO_WARP_DEBUG");
+    config.diagnostic.startup_timing = env_present(get, "RHEO_STARTUP_TIMING");
+    config.diagnostic.timing = env_present(get, "RHEOPLAY_TIMING");
+    config.diagnostic.session_debug = env_present(get, "RHEO_SESSION_DEBUG");
+    config.diagnostic.page_stats = env_present(get, "RHEO_PAGE_STATS");
+    config.diagnostic.matter_trace = env_present(get, "RHEO_MATTER_TRACE");
+    config.diagnostic.shadow_mask = env_present(get, "RHEO_SHADOW_MASK");
+    config.diagnostic.prov_mask = env_present(get, "RHEO_PROV_MASK");
+    config.diagnostic.keep_frames = env_present(get, "RHEO_KEEP_FRAMES");
+    config.diagnostic.mover_trace = env_path_raw(get, "RHEO_MOVER_TRACE");
+    config.diagnostic.dump_surfels = env_path_raw(get, "RHEO_DUMP_SURFELS");
+    config.diagnostic.warmup = env_u32(get, "RHEO_WARMUP");
+    config.diagnostic.sun_dir = env_triple_f32(get, "RHEO_SUN_DIR");
+    config.diagnostic.sun_az = env_f32(get, "RHEO_SUN_AZ");
+    config.diagnostic.sun_alt = env_f32(get, "RHEO_SUN_ALT");
+    config.diagnostic.arch_light_gain = env_present(get, "RHEO_ARCH_LIGHT_GAIN");
+    config.diagnostic.no_cloth_support = env_present(get, "RHEO_NO_CLOTH_SUPPORT");
+
+    config.window.scene_window = env_present(get, "RHEO_SCENE_WINDOW");
+    config.window.close_ms = env_u64(get, "RHEOPLAY_CLOSE_MS");
+    config.window.script = env_string(get, "RHEOPLAY_SCRIPT");
+    config.window.window_debug = env_present(get, "RHEO_WINDOW_DEBUG");
+    config.window.glass_debug = env_present(get, "RHEO_GLASS_DEBUG");
+    config.window.depth_readback = env_present(get, "RHEO_DEPTH_READBACK");
+
+    config.control.path = env_path_raw(get, "RHEO_CONTROL");
+    config.control.wasd_script = env_string(get, "RHEO_WASD_SCRIPT");
+    config.control.spawn_light = env_string(get, "RHEO_SPAWN_LIGHT");
+    config.control.session_interact = env_present(get, "RHEOPLAY_SESSION_INTERACT");
+
+    config.autowalk.enabled = env_present(get, "RHEOPLAY_AUTOWALK");
+    config.autowalk.path = env_present(get, "RHEOPLAY_AUTOWALK_PATH");
+    config.autowalk.straight = env_present(get, "RHEOPLAY_AUTOWALK_STRAIGHT");
+    config.autowalk.zigzag = env_present(get, "RHEOPLAY_AUTOWALK_ZIGZAG");
+    config.autowalk.lane = env_f32(get, "RHEOPLAY_AUTOWALK_LANE");
+
     config
+}
+
+/// Parse the generator's compatibility switches into one typed layer. Kept
+/// out of the player's `env_patch` so machine-local paths like `HOME` never
+/// enter the run manifest digest.
+fn env_generator_patch_with(get: &dyn Fn(&str) -> Option<String>) -> GeneratorConfig {
+    GeneratorConfig {
+        python: env_string(get, "DZOG_GEN_PYTHON"),
+        home: env_string(get, "HOME"),
+        chain: env_string(get, "DZOG_CHAIN"),
+        no_mesh: env_present(get, "DZOG_NO_MESH"),
+        periodic: env_present(get, "DZOG_PERIODIC"),
+        unfold_breadth: env_u32(get, "DZOG_UNFOLD_BREADTH"),
+        unfold_diagnostics: env_path_raw(get, "RHEO_UNFOLD_DIAGNOSTICS"),
+        unfold_forms: env_present(get, "DZOG_UNFOLD_FORMS"),
+        replace_mesh: env_present(get, "DZOG_REPLACE_MESH"),
+        leaf_copy: env_present(get, "DZOG_LEAF_COPY"),
+        no_observer_mask: env_present(get, "DZOG_NO_OBSERVER_MASK"),
+        no_actor_mask: env_present(get, "DZOG_NO_ACTOR_MASK"),
+    }
 }
 
 /// Parse the legacy environment switches into one typed override layer.
@@ -1062,6 +1460,37 @@ pub fn env_patch() -> RunConfig {
     })
 }
 
+/// Serialize a test that temporarily sets compatibility env switches, then
+/// restore the process environment before releasing the lock. Test-only.
+#[cfg(test)]
+pub(crate) fn with_env_switches<T>(
+    pairs: &[(&str, &str)],
+    f: impl FnOnce() -> T,
+) -> T {
+    let guard = env_compat_lock();
+    let saved: Vec<(String, Option<std::ffi::OsString>)> = pairs
+        .iter()
+        .map(|(name, value)| {
+            let old = std::env::var_os(name);
+            // SAFETY: serialized by env_compat_lock against compatibility reads.
+            unsafe { std::env::set_var(name, value) };
+            ((*name).to_string(), old)
+        })
+        .collect();
+    let result = f();
+    for (name, old) in saved {
+        // SAFETY: serialized by env_compat_lock against compatibility reads.
+        unsafe {
+            match old {
+                Some(value) => std::env::set_var(&name, value),
+                None => std::env::remove_var(&name),
+            }
+        }
+    }
+    drop(guard);
+    result
+}
+
 #[cfg(test)]
 fn env_patch_from(
     pairs: &[(&str, &str)],
@@ -1071,6 +1500,15 @@ fn env_patch_from(
         .map(|(name, value)| ((*name).to_string(), (*value).to_string()))
         .collect();
     env_patch_with(&|name| map.get(name).cloned())
+}
+
+#[cfg(test)]
+fn generator_patch_from(pairs: &[(&str, &str)]) -> GeneratorConfig {
+    let map: BTreeMap<String, String> = pairs
+        .iter()
+        .map(|(name, value)| ((*name).to_string(), (*value).to_string()))
+        .collect();
+    env_generator_patch_with(&|name| map.get(name).cloned())
 }
 
 pub fn env_render() -> RenderConfig {
@@ -1091,6 +1529,13 @@ pub fn env_stream() -> StreamConfig {
 
 pub fn env_legacy() -> LegacyConfig {
     env_patch().legacy
+}
+
+pub fn env_generator() -> GeneratorConfig {
+    let _guard = env_compat_lock();
+    env_generator_patch_with(&|name| {
+        std::env::var_os(name).map(|value| value.to_string_lossy().into_owned())
+    })
 }
 
 #[cfg(test)]
@@ -1445,6 +1890,333 @@ mod tests {
         assert_eq!(resolved.config.render.exposure, Some(0.65));
         assert_eq!(resolved.provenance["walk.speed"], ValueSource::Env);
         assert_eq!(resolved.provenance["render.exposure"], ValueSource::Env);
+    }
+
+    #[test]
+    fn runtime_diagnostic_actor_window_control_autowalk_and_generator_envs_parse() {
+        let env = env_patch_from(&[
+            ("RHEO_NO_FACETS", "1"),
+            ("RHEO_DEBUG_FACETS", ""),
+            ("RHEO_FACETS_MAX", "12"),
+            ("RHEO_WARP_COVERAGE", "1"),
+            ("RHEO_WARP_FUSION", "1"),
+            ("RHEO_WARP_VIEWS", "5"),
+            ("RHEO_BUILD_SURFELS", "1"),
+            ("RHEO_WITNESS_SLACK", "2.5"),
+            ("RHEO_PROVENANCE_VIEW", "1"),
+            ("RHEO_EXCITATION_VIEW", "1"),
+            ("RHEO_EXCLUDE_VIEW", " v1, v2 "),
+            ("RHEO_FIELD_VIEWS", "4"),
+            ("RHEO_FIELD_GAUGE", "1.7"),
+            ("RHEO_FIELD_NOINVERSE", "1"),
+            ("RHEO_INVERSE_VIEWS", "2"),
+            ("RHEO_FIELD_NODEPTH", "1"),
+            ("RHEO_FIELD_NOMISS", "1"),
+            ("RHEO_SCAN_SEED", "1"),
+            ("RHEO_EDGE_GUARD", "1"),
+            ("RHEO_CORROBORATE", "1"),
+            ("RHEO_FADE", "1"),
+            ("RHEO_NO_WARP_FALLBACK", "1"),
+            ("RHEO_PIXEL_DEBUG", "1"),
+            ("RHEO_FIELD_AT_OBSERVED", "1"),
+            ("RHEO_NO_REPROJECT", "1"),
+            ("RHEO_NO_ROLL_ROT", "1"),
+            ("RHEO_NO_DENSE_APPEARANCE", "1"),
+            ("RHEO_OBSERVED_GAUGE", "1.25"),
+            ("RHEO_OBSERVED_START", "1"),
+            ("RHEO_STABILIZE_EVIDENCE", "1"),
+            ("RHEO_SYNTH_GAUGE", "0.9"),
+            ("RHEO_SYNTH_VIEWS", "6"),
+            ("RHEO_SYNTH_STRIDE", "3"),
+            ("RHEO_CPU_WARP", "1"),
+            ("RHEO_WARP_SPLAT", "1"),
+            ("RHEO_GPU_STRIDE", "2"),
+            ("RHEO_GPU_VIEWS", "2"),
+            ("RHEO_GPU_DEBUG", "3.5"),
+            ("RHEO_ACTOR_IOU", "1"),
+            ("RHEO_ACTOR_DEBUG", "1"),
+            ("RHEO_ACTOR_SOLVE", "1"),
+            ("RHEO_ACTOR_NOCAP", "1"),
+            ("RHEO_HEAD_DEBUG", "1"),
+            ("RHEO_CAMERA_Y", "1.8"),
+            ("RHEO_WARP_DEBUG", "1"),
+            ("RHEO_STARTUP_TIMING", "1"),
+            ("RHEOPLAY_TIMING", "1"),
+            ("RHEO_SESSION_DEBUG", "1"),
+            ("RHEO_PAGE_STATS", "1"),
+            ("RHEO_MATTER_TRACE", "1"),
+            ("RHEO_SHADOW_MASK", "1"),
+            ("RHEO_PROV_MASK", "1"),
+            ("RHEO_KEEP_FRAMES", "1"),
+            ("RHEO_MOVER_TRACE", "/tmp/mover.jsonl"),
+            ("RHEO_DUMP_SURFELS", "/tmp/surfels.bin"),
+            ("RHEO_WARMUP", "7"),
+            ("RHEO_SUN_DIR", "0,1,0"),
+            ("RHEO_SUN_AZ", "180"),
+            ("RHEO_SUN_ALT", "30"),
+            ("RHEO_ARCH_LIGHT_GAIN", "1"),
+            ("RHEO_NO_CLOTH_SUPPORT", "1"),
+            ("RHEO_SCENE_WINDOW", "1"),
+            ("RHEOPLAY_CLOSE_MS", "1500"),
+            ("RHEOPLAY_SCRIPT", "picker"),
+            ("RHEO_WINDOW_DEBUG", "1"),
+            ("RHEO_GLASS_DEBUG", "1"),
+            ("RHEO_DEPTH_READBACK", "1"),
+            ("RHEO_CONTROL", "/tmp/control.json"),
+            ("RHEO_WASD_SCRIPT", "w:2,a:1"),
+            ("RHEO_SPAWN_LIGHT", "1,2,3,4,5,6,7"),
+            ("RHEOPLAY_SESSION_INTERACT", "1"),
+            ("RHEOPLAY_AUTOWALK", "1"),
+            ("RHEOPLAY_AUTOWALK_PATH", "1"),
+            ("RHEOPLAY_AUTOWALK_STRAIGHT", "1"),
+            ("RHEOPLAY_AUTOWALK_ZIGZAG", "1"),
+            ("RHEOPLAY_AUTOWALK_LANE", "3.5"),
+            ("DZOG_GEN_PYTHON", "/opt/python"),
+            ("HOME", "/home/tester"),
+            ("DZOG_CHAIN", "42"),
+            ("DZOG_NO_MESH", "1"),
+            ("DZOG_PERIODIC", "1"),
+            ("DZOG_UNFOLD_BREADTH", "9"),
+            ("RHEO_UNFOLD_DIAGNOSTICS", "/tmp/diag.json"),
+            ("DZOG_UNFOLD_FORMS", "1"),
+            ("DZOG_REPLACE_MESH", "1"),
+            ("DZOG_LEAF_COPY", "1"),
+            ("DZOG_NO_OBSERVER_MASK", "1"),
+            ("DZOG_NO_ACTOR_MASK", "1"),
+            ("RHEO_FACETS_MAX_BOGUS", "x"),
+            ("RHEO_WITNESS_SLACK_BOGUS", "x"),
+        ]);
+        assert_eq!(env.facets.no_facets, Some(true));
+        assert_eq!(env.facets.debug, Some(true));
+        assert_eq!(env.facets.max, Some(12));
+        assert_eq!(env.warp.coverage, Some(true));
+        assert_eq!(env.warp.fusion, Some(true));
+        assert_eq!(env.warp.views, Some(5));
+        assert_eq!(env.warp.build_surfels, Some(true));
+        assert_eq!(env.field.witness_slack, Some(2.5));
+        assert_eq!(env.field.provenance_view, Some(true));
+        assert_eq!(env.field.excitation_view, Some(true));
+        assert_eq!(
+            env.field.exclude_view,
+            Some(vec!["v1".to_string(), "v2".to_string()])
+        );
+        assert_eq!(env.field.field_views, Some(4));
+        assert_eq!(env.field.field_gauge, Some(1.7));
+        assert_eq!(env.field.field_noinverse, Some(true));
+        assert_eq!(env.field.inverse_views, Some(2));
+        assert_eq!(env.field.field_nodepth, Some(true));
+        assert_eq!(env.field.field_nomiss, Some(true));
+        assert_eq!(env.field.scan_seed, Some(true));
+        assert_eq!(env.field.edge_guard, Some(true));
+        assert_eq!(env.field.corroborate, Some(true));
+        assert_eq!(env.field.fade, Some(true));
+        assert_eq!(env.field.no_warp_fallback, Some(true));
+        assert_eq!(env.field.pixel_debug, Some(true));
+        assert_eq!(env.field.field_at_observed, Some(true));
+        assert_eq!(env.field.no_reproject, Some(true));
+        assert_eq!(env.field.no_roll_rot, Some(true));
+        assert_eq!(env.field.no_dense_appearance, Some(true));
+        assert_eq!(env.field.observed_gauge, Some(1.25));
+        assert_eq!(env.field.observed_start, Some(true));
+        assert_eq!(env.field.stabilize_evidence, Some(true));
+        assert_eq!(env.field.synth_gauge, Some(0.9));
+        assert_eq!(env.field.synth_views, Some(6));
+        assert_eq!(env.field.synth_stride, Some(3));
+        assert_eq!(env.field.cpu_warp, Some(true));
+        assert_eq!(env.field.warp_splat, Some(true));
+        assert_eq!(env.field.gpu_stride, Some(2));
+        assert_eq!(env.field.gpu_views, Some(2));
+        assert_eq!(env.field.gpu_debug, Some(3.5));
+        assert_eq!(env.actor.iou, Some(true));
+        assert_eq!(env.actor.debug, Some(true));
+        assert_eq!(env.actor.solve, Some(true));
+        assert_eq!(env.actor.nocap, Some(true));
+        assert_eq!(env.actor.head_debug, Some(true));
+        assert_eq!(env.actor.camera_y, Some(1.8));
+        assert_eq!(env.diagnostic.warp_debug, Some(true));
+        assert_eq!(env.diagnostic.startup_timing, Some(true));
+        assert_eq!(env.diagnostic.timing, Some(true));
+        assert_eq!(env.diagnostic.session_debug, Some(true));
+        assert_eq!(env.diagnostic.page_stats, Some(true));
+        assert_eq!(env.diagnostic.matter_trace, Some(true));
+        assert_eq!(env.diagnostic.shadow_mask, Some(true));
+        assert_eq!(env.diagnostic.prov_mask, Some(true));
+        assert_eq!(env.diagnostic.keep_frames, Some(true));
+        assert_eq!(env.diagnostic.mover_trace, Some(PathBuf::from("/tmp/mover.jsonl")));
+        assert_eq!(env.diagnostic.dump_surfels, Some(PathBuf::from("/tmp/surfels.bin")));
+        assert_eq!(env.diagnostic.warmup, Some(7));
+        assert_eq!(env.diagnostic.sun_dir, Some([0.0, 1.0, 0.0]));
+        assert_eq!(env.diagnostic.sun_az, Some(180.0));
+        assert_eq!(env.diagnostic.sun_alt, Some(30.0));
+        assert_eq!(env.diagnostic.arch_light_gain, Some(true));
+        assert_eq!(env.diagnostic.no_cloth_support, Some(true));
+        assert_eq!(env.window.scene_window, Some(true));
+        assert_eq!(env.window.close_ms, Some(1500));
+        assert_eq!(env.window.script.as_deref(), Some("picker"));
+        assert_eq!(env.window.window_debug, Some(true));
+        assert_eq!(env.window.glass_debug, Some(true));
+        assert_eq!(env.window.depth_readback, Some(true));
+        assert_eq!(env.control.path, Some(PathBuf::from("/tmp/control.json")));
+        assert_eq!(env.control.wasd_script.as_deref(), Some("w:2,a:1"));
+        assert_eq!(env.control.spawn_light.as_deref(), Some("1,2,3,4,5,6,7"));
+        assert_eq!(env.control.session_interact, Some(true));
+        assert_eq!(env.autowalk.enabled, Some(true));
+        assert_eq!(env.autowalk.path, Some(true));
+        assert_eq!(env.autowalk.straight, Some(true));
+        assert_eq!(env.autowalk.zigzag, Some(true));
+        assert_eq!(env.autowalk.lane, Some(3.5));
+        // Generator switches live in their own typed parser so machine-local
+        // paths like HOME never enter the player's run-config digest.
+        assert_eq!(env.generator.python, None);
+        let generator = generator_patch_from(&[
+            ("DZOG_GEN_PYTHON", "/opt/python"),
+            ("HOME", "/home/tester"),
+            ("DZOG_CHAIN", "42"),
+            ("DZOG_NO_MESH", "1"),
+            ("DZOG_PERIODIC", "1"),
+            ("DZOG_UNFOLD_BREADTH", "9"),
+            ("RHEO_UNFOLD_DIAGNOSTICS", "/tmp/diag.json"),
+            ("DZOG_UNFOLD_FORMS", "1"),
+            ("DZOG_REPLACE_MESH", "1"),
+            ("DZOG_LEAF_COPY", "1"),
+            ("DZOG_NO_OBSERVER_MASK", "1"),
+            ("DZOG_NO_ACTOR_MASK", "1"),
+        ]);
+        assert_eq!(generator.python.as_deref(), Some("/opt/python"));
+        assert_eq!(generator.home.as_deref(), Some("/home/tester"));
+        assert_eq!(generator.chain.as_deref(), Some("42"));
+        assert_eq!(generator.no_mesh, Some(true));
+        assert_eq!(generator.periodic, Some(true));
+        assert_eq!(generator.unfold_breadth, Some(9));
+        assert_eq!(
+            generator.unfold_diagnostics,
+            Some(PathBuf::from("/tmp/diag.json"))
+        );
+        assert_eq!(generator.unfold_forms, Some(true));
+        assert_eq!(generator.replace_mesh, Some(true));
+        assert_eq!(generator.leaf_copy, Some(true));
+        assert_eq!(generator.no_observer_mask, Some(true));
+        assert_eq!(generator.no_actor_mask, Some(true));
+        assert_eq!(generator.depth_python(), "/opt/python");
+        assert_eq!(generator.python(), "/opt/python");
+        assert_eq!(generator.chain(), "42");
+
+        // Generator python/chain fallbacks preserve each historical path.
+        let home_only = generator_patch_from(&[("HOME", "/home/tester")]);
+        assert_eq!(
+            home_only.depth_python(),
+            "/home/tester/.venvs/depthpro/bin/python"
+        );
+        assert_eq!(home_only.python(), "python3");
+        assert_eq!(home_only.chain(), "20");
+        let empty = generator_patch_from(&[]);
+        assert_eq!(empty.depth_python(), "python3");
+        assert_eq!(empty.python(), "python3");
+    }
+
+    #[test]
+    fn migrated_switch_sections_resolve_with_precedence_and_manifest_provenance() {
+        let mut bundle = RunConfig::default();
+        bundle.facets.max = Some(3);
+        bundle.render.exposure = Some(0.4);
+        let mut params = RunConfig::default();
+        params.field.witness_slack = Some(1.5);
+        params.walk.speed = Some(2.0);
+        let mut cli = RunConfig::default();
+        cli.actor.camera_y = Some(1.7);
+        cli.diagnostic.warp_debug = Some(false);
+        let mut run = RunConfig::default();
+        run.window.close_ms = Some(250);
+        run.autowalk.lane = Some(4.0);
+        let env = env_patch_from(&[
+            ("RHEO_WITNESS_SLACK", "9.0"),
+            ("RHEO_WARP_DEBUG", "1"),
+            ("RHEO_FIELD_GAUGE", "1.69"),
+            ("RHEO_NO_FACETS", "1"),
+            ("RHEO_AUTOWALK_LANE", "2.0"),
+            ("RHEOPLAY_CLOSE_MS", "999"),
+            ("RHEO_OVERLAY", "1"),
+            ("RHEO_WALK_FLOOR", "0.1,-0.2"),
+        ]);
+        let resolved = resolve_layers(ConfigLayers {
+            bundle: Some(bundle),
+            params: Some(params),
+            cli: Some(cli),
+            env: Some(env),
+            run: Some(run),
+        })
+        .expect("resolve");
+        assert_eq!(resolved.config.facets.max, Some(3));
+        assert_eq!(resolved.config.field.witness_slack, Some(9.0));
+        assert_eq!(resolved.config.field.field_gauge, Some(1.69));
+        assert_eq!(resolved.config.facets.no_facets, Some(true));
+        assert_eq!(resolved.config.actor.camera_y, Some(1.7));
+        assert_eq!(resolved.config.diagnostic.warp_debug, Some(true));
+        assert_eq!(resolved.config.autowalk.lane, Some(4.0));
+        assert_eq!(resolved.config.window.close_ms, Some(250));
+        assert_eq!(resolved.config.render.exposure, Some(0.4));
+        assert_eq!(resolved.config.walk.speed, Some(2.0));
+        assert_eq!(resolved.config.legacy.overlay, Some(true));
+        assert_eq!(resolved.config.walk.floor, Some([0.1, -0.2]));
+        assert_eq!(resolved.provenance["facets.max"], ValueSource::Bundle);
+        assert_eq!(resolved.provenance["render.exposure"], ValueSource::Bundle);
+        assert_eq!(resolved.provenance["field.witness_slack"], ValueSource::Env);
+        assert_eq!(resolved.provenance["field.field_gauge"], ValueSource::Env);
+        assert_eq!(resolved.provenance["facets.no_facets"], ValueSource::Env);
+        assert_eq!(resolved.provenance["actor.camera_y"], ValueSource::Cli);
+        assert_eq!(resolved.provenance["diagnostic.warp_debug"], ValueSource::Env);
+        assert_eq!(resolved.provenance["autowalk.lane"], ValueSource::Run);
+        assert_eq!(resolved.provenance["window.close_ms"], ValueSource::Run);
+        assert_eq!(resolved.provenance["walk.speed"], ValueSource::Params);
+        assert_eq!(resolved.provenance["legacy.overlay"], ValueSource::Env);
+        assert_eq!(resolved.provenance["walk.floor"], ValueSource::Env);
+        let manifest = resolved.manifest_json();
+        let gauge = manifest["values"]["field"]["field_gauge"]
+            .as_f64()
+            .expect("field_gauge value");
+        assert!((gauge - 1.69).abs() < 1.0e-6, "{gauge}");
+        assert_eq!(manifest["values"]["facets"]["no_facets"], true);
+        assert_eq!(manifest["values"]["legacy"]["overlay"], true);
+        assert_eq!(manifest["provenance"]["field.field_gauge"], "env");
+        assert_eq!(manifest["provenance"]["legacy.overlay"], "env");
+    }
+
+    #[test]
+    fn runtime_sources_have_no_direct_env_reads() {
+        for (name, source) in [
+            ("play.rs", include_str!("play.rs")),
+            ("play_window.rs", include_str!("play_window.rs")),
+            ("presentation.rs", include_str!("presentation.rs")),
+            ("overlay.rs", include_str!("overlay.rs")),
+            ("body.rs", include_str!("body.rs")),
+            ("lib.rs", include_str!("lib.rs")),
+            ("bin/dzog-play.rs", include_str!("bin/dzog-play.rs")),
+            ("bin/dzog_gen.rs", include_str!("bin/dzog_gen.rs")),
+        ] {
+            for needle in ["std::env::var", "env::var(", "env!(", "std::env::set_var"] {
+                assert!(
+                    !source.contains(needle),
+                    "{name} contains direct environment access `{needle}`"
+                );
+            }
+        }
+        let scene_runtime = include_str!("scene_runtime.rs");
+        let test_module = scene_runtime
+            .find("#[cfg(test)]\npub(crate) mod tests")
+            .expect("scene_runtime test module");
+        let runtime_source = &scene_runtime[..test_module];
+        for needle in ["std::env::var", "env::var(", "env!(", "std::env::set_var"] {
+            assert!(
+                !runtime_source.contains(needle),
+                "scene_runtime.rs runtime code contains direct environment access `{needle}`"
+            );
+        }
+        // The one remaining env mutation is the serialized compatibility test
+        // that proves resolved config ignores direct environment switches.
+        assert!(scene_runtime[test_module..].contains("std::env::set_var"));
+        // Production env access lives in the compatibility parser only.
+        let config_source = include_str!("config.rs");
+        assert!(config_source.contains("std::env::var_os"));
     }
 
     #[test]

@@ -1504,8 +1504,11 @@ pub struct Surfel {
 
 /// The generator's facet complex from the scene's program: boundary planes
 /// `[nx, ny, nz, d]` that the level build clips into the triangle store.
-fn load_facets(bundle: &Path) -> Vec<rheo_dzog_render::level::FacetPlane> {
-    if std::env::var("RHEO_NO_FACETS").is_ok() {
+fn load_facets(
+    bundle: &Path,
+    config: &crate::config::FacetConfig,
+) -> Vec<rheo_dzog_render::level::FacetPlane> {
+    if config.no_facets == Some(true) {
         return Vec::new();
     }
     let Ok(bytes) = std::fs::read(bundle) else {
@@ -1517,6 +1520,16 @@ fn load_facets(bundle: &Path) -> Vec<rheo_dzog_render::level::FacetPlane> {
     let Ok(scene) = serde_json::from_slice::<serde_json::Value>(&scene) else {
         return Vec::new();
     };
+    facets_from_scene(&scene, config)
+}
+
+fn facets_from_scene(
+    scene: &serde_json::Value,
+    config: &crate::config::FacetConfig,
+) -> Vec<rheo_dzog_render::level::FacetPlane> {
+    if config.no_facets == Some(true) {
+        return Vec::new();
+    }
     // The shell facets belong to the first region; without bounds they would
     // clip to the union box and slice the corridor and the second region.
     let region = scene.get("regions").and_then(|regions| regions.get(0));
@@ -1529,10 +1542,8 @@ fn load_facets(bundle: &Path) -> Vec<rheo_dzog_render::level::FacetPlane> {
     let region_max = region.map(|region| {
         [at(&region["max"], 0), at(&region["max"], 1), at(&region["max"], 2)]
     });
-    let debug = std::env::var("RHEO_DEBUG_FACETS").is_ok();
-    let limit: Option<usize> = std::env::var("RHEO_FACETS_MAX")
-        .ok()
-        .and_then(|value| value.parse().ok());
+    let debug = config.debug == Some(true);
+    let limit: Option<usize> = config.max;
     scene
         .get("program")
         .and_then(|program| program.get("facets"))
@@ -1658,10 +1669,20 @@ pub fn load_observed_field(path: &Path) -> ObservedField {
             cell: 0.0,
         };
     };
-    load_observed_field_bytes(&bytes)
+    let config = crate::config::env_patch();
+    load_observed_field_bytes_with_config(&bytes, &config)
 }
 
+#[allow(dead_code)]
 pub(crate) fn load_observed_field_bytes(bytes: &[u8]) -> ObservedField {
+    let config = crate::config::env_patch();
+    load_observed_field_bytes_with_config(bytes, &config)
+}
+
+pub(crate) fn load_observed_field_bytes_with_config(
+    bytes: &[u8],
+    config: &RunConfig,
+) -> ObservedField {
     let mut views = read_section(bytes, "evidence/appearance")
         .ok()
         .and_then(|section| parse_observed_views(&section))
@@ -1740,8 +1761,8 @@ pub(crate) fn load_observed_field_bytes(bytes: &[u8]) -> ObservedField {
     // Voxelising 12M depth samples cost 30 s of a 40 s startup, so it is
     // built only when a caller asks for fusion (or the window's legacy path
     // via RHEO_BUILD_SURFELS).
-    let need_surfels = std::env::var_os("RHEO_WARP_FUSION").is_some()
-        || std::env::var_os("RHEO_BUILD_SURFELS").is_some();
+    let need_surfels = config.warp.fusion == Some(true)
+        || config.warp.build_surfels == Some(true);
     let (surfels, cell) = if !need_surfels {
         // Cell from the depth median only (the warp's footprint law needs
         // it); the voxelisation itself is skipped.
@@ -2090,6 +2111,7 @@ fn forward_warp_observed(
     views: &[ObservedView],
     surfels: &[Surfel],
     cell: f32,
+    config: &RunConfig,
 ) -> Vec<f32> {
     if width < 2 || height < 2 || rgba.len() < width * height * 4 {
         return Vec::new();
@@ -2128,15 +2150,12 @@ fn forward_warp_observed(
         dot(da, da).total_cmp(&dot(db, db))
     });
     let mut zbuf = vec![f32::INFINITY; width * height];
-    let coverage_priority = std::env::var("RHEO_WARP_COVERAGE").is_ok();
+    let debug = config.diagnostic.warp_debug == Some(true);
+    let coverage_priority = config.warp.coverage == Some(true);
     // Fusion is the whole field: every observed view is one support. The
     // fused surface is the measured face; the proxy render stays the fill.
-    let fuse = std::env::var("RHEO_WARP_FUSION").is_ok();
-    let view_count: usize = std::env::var("RHEO_WARP_VIEWS")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(3)
-        .max(1);
+    let fuse = config.warp.fusion == Some(true);
+    let view_count: usize = config.warp.views.unwrap_or(3).max(1);
     let warp_count = if fuse { 0 } else { view_count };
     for &index in order.iter().take(warp_count) {
         let view = &views[index];
@@ -2238,7 +2257,7 @@ fn forward_warp_observed(
             }
         }
     }
-    if std::env::var("RHEO_WARP_DEBUG").is_ok() {
+    if debug {
         let filled = zbuf.iter().filter(|value| value.is_finite()).count();
         eprintln!(
             "warp: {} views, filled {:.3}",
@@ -2247,7 +2266,7 @@ fn forward_warp_observed(
         );
     }
     if fuse {
-        fuse_light_field(rgba, width, height, camera, views, surfels, cell, &mut zbuf);
+        fuse_light_field(rgba, width, height, camera, views, surfels, cell, &mut zbuf, debug);
     }
     zbuf
 }
@@ -2266,6 +2285,7 @@ fn fuse_light_field(
     surfels: &[Surfel],
     cell: f32,
     zbuf: &mut [f32],
+    debug: bool,
 ) {
     if views.is_empty() || width < 2 || height < 2 || rgba.len() < width * height * 4 {
         return;
@@ -2638,7 +2658,7 @@ fn fuse_light_field(
             rgba[target + 3] = 255;
         }
     }
-    if std::env::var("RHEO_WARP_DEBUG").is_ok() {
+    if debug {
         let filled = zbuf.iter().filter(|value| value.is_finite()).count();
         let fused = fused_depth.iter().filter(|value| value.is_finite()).count();
         eprintln!(
@@ -2717,34 +2737,33 @@ pub(crate) fn project_field_observed(
     forward: [f32; 3],
     camera: &rheo_dzog_render::room::RoomCamera,
     views: &[ObservedView],
+    config: &RunConfig,
 ) -> f32 {
     if width < 2 || height < 2 || rgba.len() < width * height * 4 || hits.len() != width * height {
         return 0.0;
     }
+    let field = &config.field;
+    let debug = config.diagnostic.warp_debug == Some(true);
     // Witness slack: the depth-agreement tolerance is a measurement (0.12 m +
     // 4%), not a law. Widening it trades a looser visibility claim for radiance
     // where the fused surface is a voxel or two off the view's own depth.
-    let witness_slack: f32 = std::env::var("RHEO_WITNESS_SLACK")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(1.0_f32)
-        .clamp(0.25, 16.0);
+    let witness_slack: f32 = field.witness_slack.unwrap_or(1.0_f32).clamp(0.25, 16.0);
     // Synthesis mode: even pixels the single-view inverse path filled also
     // gather every depth-warped view that vouches, so the result is a blend
     // rather than one witness's warp.
-    let synth = crate::config::env_legacy().field_synth == Some(true);
+    let synth = config.legacy.field_synth == Some(true);
     // Provenance view: tint every pixel by how its radiance was earned -
     // observed (a view's depth vouches for the surface point: inverse-warp
     // landing or a depth-agreeing fallback sample), inferred (radiance
     // borrowed by warp where depth disagrees), hypothesised (the field
     // alone, no view vouches). Rendered from the same counts the appearance
     // law already computes; no second pass over the scene.
-    let prov_view = std::env::var("RHEO_PROVENANCE_VIEW").is_ok();
+    let prov_view = field.provenance_view == Some(true);
     let mut prov_map: Vec<u8> = if prov_view { vec![0u8; width * height] } else { Vec::new() };
     // Excitation view: cross-view temporal variance at the surface point.
     // Luminance variance = flicker (animated texture); chromaticity variance
     // = a different surface stood there in another view (a moving entity).
-    let excite = std::env::var("RHEO_EXCITATION_VIEW").is_ok();
+    let excite = field.excitation_view == Some(true);
     let mut exc_map: Vec<[f32; 2]> = if excite { vec![[0.0f32; 2]; width * height] } else { Vec::new() };
     let mut exc_sec: Vec<[f32; 3]> = if excite { vec![[0.0f32; 3]; width * height] } else { Vec::new() };
     let exc_owner: Option<usize> = if excite {
@@ -2752,7 +2771,7 @@ pub(crate) fn project_field_observed(
     } else {
         None
     };
-    if excite && std::env::var("RHEO_WARP_DEBUG").is_ok() {
+    if excite && debug {
         eprintln!(
             "excitation: owner {:?} views {} exc lens {:?}",
             exc_owner,
@@ -2784,9 +2803,7 @@ pub(crate) fn project_field_observed(
     // Holdout instrument: exclude one named view from witnessing (its depth
     // and radiance cannot be borrowed), so a pose it took becomes a true
     // held-out test without rebuilding the bundle.
-    let exclude_view: Vec<String> = std::env::var("RHEO_EXCLUDE_VIEW")
-        .map(|v| v.split(',').map(|x| x.trim().to_string()).collect())
-        .unwrap_or_default();
+    let exclude_view: Vec<String> = field.exclude_view.clone().unwrap_or_default();
     let mut frames: Vec<ViewFrame> = views
         .iter()
         .enumerate()
@@ -2828,16 +2845,12 @@ pub(crate) fn project_field_observed(
     // The nearest views are the same surface seen recently; a distant view is
     // a different face, not a second opinion.
     frames.sort_by(|a, b| a.distance.total_cmp(&b.distance));
-    let keep: usize = std::env::var("RHEO_FIELD_VIEWS")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(3)
-        .clamp(1, 6);
+    let keep: usize = field.field_views.unwrap_or(3).clamp(1, 6);
     frames.truncate(keep);
     if frames.is_empty() {
         return 0.0;
     }
-    if std::env::var("RHEO_WARP_DEBUG").is_ok() {
+    if debug {
         let view = &views[frames[0].index];
         let mut vals: Vec<f32> = view.depth.iter().copied().filter(|d| d.is_finite()).collect();
         vals.sort_by(f32::total_cmp);
@@ -2871,9 +2884,8 @@ pub(crate) fn project_field_observed(
     // drifts with the nearest view and ghosts the radiance.
     static WORLD_GAUGE: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
     let mut ratios: Vec<f32> = Vec::new();
-    let mut gauge = std::env::var("RHEO_FIELD_GAUGE")
-        .ok()
-        .and_then(|value| value.parse().ok())
+    let mut gauge = field
+        .field_gauge
         .or_else(|| WORLD_GAUGE.get().copied())
         .unwrap_or(0.0);
     for frame in frames.iter() {
@@ -2960,7 +2972,7 @@ pub(crate) fn project_field_observed(
         let ratio = if count > 0 { sum / count as f32 } else { at(peak) };
         gauge = (1.0 / ratio).clamp(0.2, 8.0);
         let _ = WORLD_GAUGE.set(gauge);
-        if std::env::var("RHEO_WARP_DEBUG").is_ok() {
+        if debug {
             eprintln!(
                 "field gauge: mode bin {peak} ratio {ratio:.3} from {count} of {} samples -> gauge {gauge:.3}",
                 ratios.len()
@@ -2970,18 +2982,14 @@ pub(crate) fn project_field_observed(
     if gauge <= 0.0 {
         gauge = 1.0;
     }
-    let inverse_views = std::env::var("RHEO_FIELD_NOINVERSE").is_err();
+    let inverse_views = field.field_noinverse != Some(true);
     // Only the nearest view inverse-warps by default: a second view landing
     // closer along the ray with a wrong depth steals the pixel (measured on
     // the native bundle: 21 cm holdout 22.9 -> 18.7, true 2 cm 6.7 -> 3.5
     // with take=1; the 96-view product is neutral, 23.0 -> 23.9). When the
     // nearest view does not land, the depth-vouched fallback still gathers
     // the other views, so coverage is preserved.
-    let inverse_take: usize = std::env::var("RHEO_INVERSE_VIEWS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(1)
-        .clamp(0, 6);
+    let inverse_take: usize = field.inverse_views.unwrap_or(1).clamp(0, 6);
     let mut filled = 0usize;
     let mut inverse_filled = 0usize;
     let mut finite_hits = 0usize;
@@ -2997,8 +3005,14 @@ pub(crate) fn project_field_observed(
     let mut depth_ok = 0usize;
     let mut err_sum = 0.0f32;
     let mut err_n = 0usize;
-    let skip_depth = std::env::var("RHEO_FIELD_NODEPTH").is_ok();
-    let debug = std::env::var("RHEO_WARP_DEBUG").is_ok();
+    let skip_depth = field.field_nodepth == Some(true);
+    let no_miss = field.field_nomiss == Some(true);
+    let scan_on = field.scan_seed == Some(true);
+    let guard_on = field.edge_guard == Some(true);
+    let corroborate = field.corroborate == Some(true);
+    let fade = field.fade == Some(true);
+    let pixel_debug = field.pixel_debug == Some(true);
+    let no_warp_fallback = field.no_warp_fallback == Some(true);
     for y in 0..height {
         let gy = (1.0 - 2.0 * (y as f32 + 0.5) / height as f32) * tan_half;
         let row = y * width;
@@ -3016,7 +3030,7 @@ pub(crate) fn project_field_observed(
             // crossing (residual sign change), then let the inverse warp seed
             // from it. Gated by RHEO_FIELD_NOMISS for the A/B control.
             if !(t.is_finite() && t > 0.0 && t < 65000.0) {
-                if std::env::var("RHEO_FIELD_NOMISS").is_ok() || frames.is_empty() {
+                if no_miss || frames.is_empty() {
                     continue;
                 }
                 let frame = &frames[0];
@@ -3332,7 +3346,7 @@ pub(crate) fn project_field_observed(
                 // (measured: observed-pose MAE 13.93 vs a blit of ~0).
                 let landed = if witness_distance < 0.05 {
                     identity_hits += 1;
-                    if std::env::var("RHEO_PIXEL_DEBUG").is_ok() {
+                    if pixel_debug {
                         static ONCE: std::sync::Once = std::sync::Once::new();
                         ONCE.call_once(|| {
                             let sx_scale = view.width as f32 / width as f32;
@@ -3378,8 +3392,6 @@ pub(crate) fn project_field_observed(
                 // if that fails does
                 // the opt-in guard (RHEO_EDGE_GUARD=1) reject the view.
                 {
-                    let scan_on = std::env::var("RHEO_SCAN_SEED").is_ok();
-                    let guard_on = std::env::var("RHEO_EDGE_GUARD").is_ok();
                     if scan_on || guard_on {
                         let dx = (su / view.width as f32 * dw as f32 - 0.5)
                             .clamp(0.0, dw as f32 - 1.001);
@@ -3447,7 +3459,7 @@ pub(crate) fn project_field_observed(
                     ];
                     dot(d, d).sqrt()
                 };
-                if std::env::var("RHEO_CORROBORATE").is_ok()
+                if corroborate
                     && frames.len() > 1
                     && witness_distance > 0.05
                 {
@@ -3511,7 +3523,7 @@ pub(crate) fn project_field_observed(
                 let u_raw = u;
                 let u = (u - 0.5).clamp(0.0, view.width as f32 - 1.001);
                 let v = (v - 0.5).clamp(0.0, view.height as f32 - 1.001);
-                if std::env::var("RHEO_PIXEL_DEBUG").is_ok()
+                if pixel_debug
                     && (x == 0 || x == width - 1)
                     && y == height / 2
                 {
@@ -3550,7 +3562,7 @@ pub(crate) fn project_field_observed(
                 // *only* near the Voronoi boundary. The plane averages the
                 // voxel quantisation, so the two projections agree and the
                 // boundary stops popping without ghosting the cell interior.
-                if std::env::var("RHEO_FADE").is_ok() && frames.len() > 1 && !synth {
+                if fade && frames.len() > 1 && !synth {
                     let t_at = |xx: isize, yy: isize| -> Option<f32> {
                         if xx < 0 || yy < 0 || xx >= width as isize || yy >= height as isize {
                             return None;
@@ -3715,7 +3727,7 @@ pub(crate) fn project_field_observed(
                 // Same edge guard as the inverse warp: a straddled
                 // discontinuity must not supply the pixel here either (the
                 // unguarded fallback was measurably worse on the bench).
-                if std::env::var("RHEO_EDGE_GUARD").is_ok() {
+                if guard_on {
                     let cx = dx.round() as i64;
                     let cy = dy.round() as i64;
                     let raw_at = |px: i64, py: i64| -> Option<f32> {
@@ -3817,7 +3829,7 @@ pub(crate) fn project_field_observed(
                 weight_sum += weight;
             }
             if weight_sum == 0.0
-                && std::env::var("RHEO_NO_WARP_FALLBACK").is_err()
+                && !no_warp_fallback
                 && let Some((_, index, gu, gv)) = guess
             {
                 let view = &views[index];
@@ -3879,7 +3891,7 @@ pub(crate) fn project_field_observed(
                         (acc[channel] / weight_sum).round().clamp(0.0, 255.0) as u8;
                 }
                 rgba[target + 3] = 255;
-                if std::env::var("RHEO_PIXEL_DEBUG").is_ok()
+                if pixel_debug
                     && (x == 0 || x == width - 1)
                     && y == height / 2
                 {
@@ -3919,14 +3931,14 @@ pub(crate) fn project_field_observed(
         chrs.sort_by(f32::total_cmp);
         let at = |v: &[f32], q: f32| v.get(((v.len() - 1) as f32 * q) as usize).copied().unwrap_or(0.0);
         let (lp90, cp90) = (at(&lums, 0.9).max(1.0e-6), at(&chrs, 0.9).max(1.0e-6));
-        if std::env::var("RHEO_WARP_DEBUG").is_ok() {
+        if debug {
             eprintln!(
                 "excitation: lum p50 {:.2} p90 {:.2}; chroma p50 {:.4} p90 {:.4}",
                 at(&lums, 0.5), lp90, at(&chrs, 0.5), cp90
             );
         }
         let sampled = exc_sec.iter().filter(|v| v[0] > 0.0 || v[1] > 0.0).count();
-        if std::env::var("RHEO_WARP_DEBUG").is_ok() {
+        if debug {
             eprintln!("excitation: sampled {} pixels from the section", sampled);
         }
         for k in 0..width * height {
@@ -3955,7 +3967,7 @@ pub(crate) fn project_field_observed(
             }
         }
     }
-    if std::env::var("RHEO_WARP_DEBUG").is_ok() {
+    if debug {
         eprintln!(
             "field appearance stats (gauge {:.3}): inverse {:.3}, identity {}, covered {:.3}, fallback {:.3}, warp-fallback {:.3}, miss-filled {:.3}, edge {} (reseeds {}), uncorroborated {}, hits {:.3}, in-bounds {:.3}, depth-ok {:.3}, err mean {:.3} (n {})",
             gauge,
@@ -3993,6 +4005,7 @@ pub(crate) fn reproject_observed(
     views: &[ObservedView],
     surfels: &[Surfel],
     cell: f32,
+    config: &RunConfig,
 ) -> Option<Vec<f32>> {
     if views.is_empty() || width < 2 || height < 2 {
         return None;
@@ -4007,7 +4020,7 @@ pub(crate) fn reproject_observed(
             && view.depth_height > 0
             && view.depth.len() == view.depth_width * view.depth_height
     }) {
-        return Some(forward_warp_observed(rgba, width, height, camera, views, surfels, cell));
+        return Some(forward_warp_observed(rgba, width, height, camera, views, surfels, cell, config));
     }
     if panels.is_empty() {
         return None;
@@ -5289,6 +5302,7 @@ fn actor_bodies(
     scene: &RoomScene,
     actors: &[ActorJson],
     frame_size: [u32; 2],
+    actor_config: &crate::config::ActorConfig,
 ) -> Vec<([f32; 3], CreatureSpec, f32)> {
     let (width, height) = (frame_size[0].max(1) as f32, frame_size[1].max(1) as f32);
     // `fov_deg` is the renderer's full vertical field of view.
@@ -5388,7 +5402,7 @@ fn actor_bodies(
         let position = [clamp(hit[0], 0), scene.room_min[1], clamp(hit[2], 2)];
         bodies.push((position, result.spec, result.silhouette_iou));
     }
-    if std::env::var("RHEO_ACTOR_IOU").is_ok() && !bodies.is_empty() {
+    if actor_config.iou == Some(true) && !bodies.is_empty() {
         let mut ious: Vec<f32> = bodies.iter().map(|(_, _, iou)| *iou).collect();
         ious.sort_by(f32::total_cmp);
         let median = ious[ious.len() / 2];
@@ -5703,20 +5717,10 @@ pub fn parse_scene_with_config(bytes: &[u8], config: &RunConfig) -> Result<RoomS
     // in degrees `RHEO_SUN_AZ`, `RHEO_SUN_ALT` (elevation). A diagnostic, not a
     // second light law.
     if let Some(sky) = scene.sky.as_mut() {
-        if let Some(dir) = std::env::var("RHEO_SUN_DIR")
-            .ok()
-            .and_then(|v| parse_vec3(&v))
-        {
+        if let Some(dir) = config.diagnostic.sun_dir {
             sky.sun_direction = dir;
         }
-        let (az, alt) = (
-            std::env::var("RHEO_SUN_AZ")
-                .ok()
-                .and_then(|v| v.parse::<f32>().ok()),
-            std::env::var("RHEO_SUN_ALT")
-                .ok()
-                .and_then(|v| v.parse::<f32>().ok()),
-        );
+        let (az, alt) = (config.diagnostic.sun_az, config.diagnostic.sun_alt);
         if let (Some(az), Some(alt)) = (az, alt) {
             let (az, alt) = (az.to_radians(), alt.to_radians());
             sky.sun_direction = [
@@ -5745,7 +5749,7 @@ pub fn parse_scene_with_config(bytes: &[u8], config: &RunConfig) -> Result<RoomS
             .filter(|actor| actor.world.is_none())
             .cloned()
             .collect();
-        let bodies = actor_bodies(&scene, &placed, frame_size);
+        let bodies = actor_bodies(&scene, &placed, frame_size, &config.actor);
         for (position, spec, _) in &bodies {
             let dx = scene.camera.position[0] - position[0];
             let dz = scene.camera.position[2] - position[2];
@@ -5871,14 +5875,14 @@ pub fn parse_scene_with_config(bytes: &[u8], config: &RunConfig) -> Result<RoomS
         if fit.bands > 0 && fit.clamped * 2 > fit.bands {
             spec.plan = inferred;
             fitted = 0.0;
-            if std::env::var("RHEO_ACTOR_DEBUG").is_ok() {
+            if config.actor.debug == Some(true) {
                 eprintln!(
                     "  silhouette refused: {}/{} bands beyond the anatomy",
                     fit.clamped, fit.bands
                 );
             }
         }
-        if std::env::var("RHEO_ACTOR_SOLVE").is_ok() {
+        if config.actor.solve == Some(true) {
             // A diagnostic: the silhouette's own winning hypothesis, kept so the
             // measured alternative can be inspected rather than argued about.
             spec.plan = measured_plan;
@@ -5912,12 +5916,12 @@ pub fn parse_scene_with_config(bytes: &[u8], config: &RunConfig) -> Result<RoomS
         if let Ok(mut slot) = ACTOR_SPEC.lock() {
             *slot = Some(spec.clone());
         }
-        let body = if std::env::var("RHEO_ACTOR_NOCAP").is_ok() {
+        let body = if config.actor.nocap == Some(true) {
             Vec::new()
         } else {
             enemy_body(position, yaw, 0.0, 0.0, 0.0, 0.0, &spec)
         };
-        if std::env::var("RHEO_HEAD_DEBUG").is_ok() {
+        if config.actor.head_debug == Some(true) {
             for capsule in body.iter().filter(|c| c.a[1] > 1.9 || c.b[1] > 1.9) {
                 eprintln!(
                     "  head capsule a {:?} r {:.3} b {:?} rb {:.3} blend {:.3}",
@@ -5929,7 +5933,7 @@ pub fn parse_scene_with_config(bytes: &[u8], config: &RunConfig) -> Result<RoomS
                 );
             }
         }
-        if std::env::var("RHEO_ACTOR_DEBUG").is_ok() {
+        if config.actor.debug == Some(true) {
             let top = body.iter().map(|c| c.b[1]).fold(f32::NEG_INFINITY, f32::max);
             let bottom = body.iter().map(|c| c.a[1]).fold(f32::INFINITY, f32::min);
             eprintln!(
@@ -5976,21 +5980,10 @@ pub fn parse_scene_with_config(bytes: &[u8], config: &RunConfig) -> Result<RoomS
     }
     // A world scene may exceed the renderer's fixed arrays; the window player
     // culls it to a resident band. Everything else validates at load.
-    if std::env::var_os("RHEO_SCENE_WINDOW").is_none() {
+    if config.window.scene_window != Some(true) {
         scene.validate()?;
     }
     Ok(scene)
-}
-
-/// Parse `x,y,z` into a world direction; the relight override and the pose
-/// share the one relation.
-fn parse_vec3(text: &str) -> Option<[f32; 3]> {
-    let mut it = text.split(',');
-    Some([
-        it.next()?.trim().parse().ok()?,
-        it.next()?.trim().parse().ok()?,
-        it.next()?.trim().parse().ok()?,
-    ])
 }
 
 /// Derive a schematic room from a relation graph.
@@ -6312,12 +6305,20 @@ impl SessionActor {
 
     /// First-person observer at eye height, with the same gait offsets.
     pub fn first_person_camera(&self, scene: &RoomScene) -> RoomCamera {
+        let actor = crate::config::env_patch().actor;
+        self.first_person_camera_with_config(scene, &actor)
+    }
+
+    pub fn first_person_camera_with_config(
+        &self,
+        scene: &RoomScene,
+        actor: &crate::config::ActorConfig,
+    ) -> RoomCamera {
         let forward = [self.yaw.sin(), 0.0, self.yaw.cos()];
         let right = [forward[2], 0.0, -forward[0]];
         let (bob, sway) = self.gait_offsets();
-        let eye_y = std::env::var("RHEO_CAMERA_Y")
-            .ok()
-            .and_then(|v| v.parse().ok())
+        let eye_y = actor
+            .camera_y
             .unwrap_or(self.position[1] + 1.6 + bob);
         let position = [
             (self.position[0] + right[0] * sway)
@@ -6482,6 +6483,18 @@ impl SessionActor {
         dt: f32,
         walk: &crate::config::WalkConfig,
     ) {
+        let actor = crate::config::env_patch().actor;
+        self.step_control_on_support_typed_config(support, control, dt, walk, &actor);
+    }
+
+    pub fn step_control_on_support_typed_config(
+        &mut self,
+        support: &crate::nav::FieldSupport,
+        control: Control,
+        dt: f32,
+        walk: &crate::config::WalkConfig,
+        actor_config: &crate::config::ActorConfig,
+    ) {
         self.yaw += control.turn * dt;
         let control = Control {
             forward: control.forward.clamp(-1.0, 1.0),
@@ -6507,7 +6520,7 @@ impl SessionActor {
                     .ground_at(px, pz)
                     .is_some_and(|ground| (ground - foot).abs() <= crate::nav::STEP_HEIGHT)
         };
-        if std::env::var_os("RHEO_ACTOR_DEBUG").is_some() {
+        if actor_config.debug == Some(true) {
             eprintln!(
                 "actor step pos {:?} yaw {:.3} control {:?} delta {:?} ok {}",
                 self.position,
@@ -8571,6 +8584,7 @@ pub(crate) fn ground_plane_y(scene: &RoomScene) -> Option<f32> {
 fn holon_field_support(
     pack: &rheo_dzog::holon::HolonPack,
     floor_y: f32,
+    matter_trace: bool,
 ) -> Result<rheo_dzog::projection::FieldSupport, String> {
     let dims = [
         pack.dims[0] as usize,
@@ -8609,7 +8623,7 @@ fn holon_field_support(
             }
         }
     }
-    if std::env::var_os("RHEO_MATTER_TRACE").is_some() {
+    if matter_trace {
         for iy in 0..dims[1] {
             let blocked = (0..dims[2])
                 .flat_map(|iz| (0..dims[0]).map(move |ix| (ix, iz)))
@@ -9154,13 +9168,14 @@ fn display_luma_radiance(luma: f32) -> f32 {
 fn evidence_pose_sequence(
     bundle: &std::path::Path,
     frames: usize,
+    config: &RunConfig,
 ) -> Result<Vec<rheo_dzog_render::room::RoomCamera>, String> {
     let bytes = std::fs::read(bundle).map_err(|error| format!("evidence poses: {error}"))?;
     let raw = read_section(&bytes, "evidence/appearance")
         .map_err(|error| format!("evidence poses: no evidence/appearance section: {error}"))?;
     let mut views = dzog_seed::evidence::parse_obsv(&raw)
         .map_err(|error| format!("evidence poses: {error}"))?;
-    if std::env::var_os("RHEO_STABILIZE_EVIDENCE").is_some() {
+    if config.field.stabilize_evidence == Some(true) {
         stabilize_evidence_positions(&mut views);
     }
     let poses = interpolate_evidence_poses(&views, frames);
@@ -9631,6 +9646,9 @@ fn record(
         scene_floor_source: runtime_scene_floor_source,
         processes: mut process_timeline,
     } = runtime;
+    let diagnostics = &config.config.diagnostic;
+    let field_config = &config.config.field;
+    let actor_config = &config.config.actor;
     let observed_first_pose = runtime_observed
         .views
         .first()
@@ -9651,8 +9669,8 @@ fn record(
     };
     // The field is camera-independent; a dump lets the generator segment the
     // live support outside the player (measurement, not eyesight).
-    if let Ok(path) = std::env::var("RHEO_DUMP_SURFELS") {
-        if let Err(error) = dump_surfels(Path::new(&path), &observed_field) {
+    if let Some(path) = diagnostics.dump_surfels.as_deref() {
+        if let Err(error) = dump_surfels(path, &observed_field) {
             eprintln!("surfel dump: {error}");
         }
     }
@@ -10043,7 +10061,7 @@ fn record(
     let wood_spec = load_wood_spec(&options.bundle);
     let swarm_spec = load_swarm_spec(&options.bundle);
     let startup = std::time::Instant::now();
-    let timing = std::env::var("RHEO_STARTUP_TIMING").is_ok();
+    let timing = diagnostics.startup_timing == Some(true);
     let style = load_style(&options.bundle)?;
     // The observer's face is measured but its identity is not settled: on Doom
     // the extractor picks a region that reads as the status bar, whose black UI
@@ -10715,7 +10733,7 @@ fn record(
     // Display identity is per-frame carrier state: observed-radiance frames
     // are display-referred footage; inferred reflectance frames take the one
     // filmic display curve and linear radiance.
-    renderer.set_shadow_mask(std::env::var_os("RHEO_SHADOW_MASK").is_some());
+    renderer.set_shadow_mask(diagnostics.shadow_mask == Some(true));
     // The fused surface's own quantisation, read from the support the bundle
     // carries: a depth crossing within two cells of the mesh is the same
     // surface, so the crossing (not the quantised mesh) is the hit.
@@ -10751,7 +10769,7 @@ fn record(
     // (one process support transform/alpha/provenance path, no raw shortcut).
     // Diagnostic: per-frame page residency. A non-zero `pending` or `stale`
     // count under motion means a surface is sampling a fallback page.
-    let page_stats = std::env::var("RHEO_PAGE_STATS").is_ok();
+    let page_stats = diagnostics.page_stats == Some(true);
     // Diagnostic: `RHEO_OPT_shadow_field=0` drops the coarse shadow stratum so
     // its contribution can be ablated against the exact rays.
     if config.config.render.shadow_field == Some(false) {
@@ -10787,7 +10805,12 @@ fn record(
     // Control protocol: one running player, many experiments. A JSON file
     // named by RHEO_CONTROL carries {pose, shot, quit}; the apply is read only
     // when the file changes, so tuning costs a render, not a rebuild.
-    let control = std::env::var("RHEO_CONTROL").ok();
+    let control = config
+        .config
+        .control
+        .path
+        .as_ref()
+        .map(|path| path.to_string_lossy().into_owned());
     let mut control_last = String::new();
     let mut controlled: Option<rheo_dzog_render::room::RoomCamera> = None;
     let mut pending_shot: Option<String> = None;
@@ -10804,7 +10827,7 @@ fn record(
     if let Some(dir) = record_dir.as_ref() {
         std::fs::create_dir_all(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
     }
-    let facets = load_facets(&options.bundle);
+    let facets = load_facets(&options.bundle, &config.config.facets);
     // The level's explicate mesh is static geometry. A body is not: it moves, it
     // is a field, and baking it into the level pages drew it from a coarse
     // triangle mesh -- the figure the eye saw was the mesh, not the smin field.
@@ -10832,7 +10855,7 @@ fn record(
         .iter()
         .map(|(support, _)| (seed_eye[0] - support[0]).atan2(seed_eye[2] - support[2]))
         .collect();
-    if std::env::var("RHEO_ACTOR_DEBUG").is_ok() {
+    if actor_config.debug == Some(true) {
         eprintln!(
             "  bodies {} supports {:?} capsules {} body capsules {}",
             bodies.len(),
@@ -10889,6 +10912,7 @@ fn record(
             holon_field_support(
                 pack,
                 ground_plane_y(&authored).unwrap_or(authored.room_min[1]),
+                config.config.diagnostic.matter_trace == Some(true),
             )
         })
         .transpose()?;
@@ -10921,7 +10945,11 @@ fn record(
         .as_deref()
         == Some(std::path::Path::new("evidence"))
     {
-        let poses = evidence_pose_sequence(&options.bundle, options.frames.max(1) as usize)?;
+        let poses = evidence_pose_sequence(
+            &options.bundle,
+            options.frames.max(1) as usize,
+            &config.config,
+        )?;
         let count = poses.len();
         (poses, vec![None; count], vec![0.0; count])
     } else {
@@ -11044,7 +11072,7 @@ fn record(
         (options.session && !options.combat && !options.learned)
             .then(|| Interactable::for_world(authored, &supports))
     };
-    if std::env::var("RHEO_SESSION_DEBUG").is_ok() {
+    if diagnostics.session_debug == Some(true) {
         for (index, object) in interactables.iter().flatten().enumerate() {
             eprintln!(
                 "session: interactable {index} {:?} at {:?} radius {:.2}",
@@ -11158,7 +11186,7 @@ fn record(
         .as_ref()
         .map(|path| load_palette(path))
         .transpose()?;
-    let timing = std::env::var("RHEOPLAY_TIMING").is_ok();
+    let timing = diagnostics.timing == Some(true);
     let mut frame_times = Vec::new();
     let mut render_times = Vec::new();
     let props = authored.capsules.clone();
@@ -11166,10 +11194,7 @@ fn record(
     // convergence, not the scene. Step and render it before recording so the
     // delivered frames begin converged.
     let warmup = if record_dir.is_some() || options.record_video.is_some() {
-        std::env::var("RHEO_WARMUP")
-            .ok()
-            .and_then(|v| v.parse::<u32>().ok())
-            .unwrap_or(90)
+        diagnostics.warmup.unwrap_or(90)
     } else {
         0
     };
@@ -11362,7 +11387,7 @@ fn record(
                 speed: 0.0,
             };
             scene.camera = if options.first_person {
-                actor.first_person_camera(&scene)
+                actor.first_person_camera_with_config(&scene, &config.config.actor)
             } else {
                 actor.follow_camera(&scene)
             };
@@ -11400,11 +11425,12 @@ fn record(
                     }
                 };
                 if let Some(runtime) = runtime_support.as_ref() {
-                    actor.step_control_on_support_config(
+                    actor.step_control_on_support_typed_config(
                         &runtime.support,
                         control,
                         dt,
                         &config.config.walk,
+                        &config.config.actor,
                     );
                 } else if options.analog {
                     actor.step_control_config(&scene, control, dt, &config.config.walk);
@@ -11434,7 +11460,7 @@ fn record(
                         &runtime.support,
                         runtime.eye,
                     ),
-                    None => actor.first_person_camera(&scene),
+                    None => actor.first_person_camera_with_config(&scene, &config.config.actor),
                 }
             } else {
                 actor.follow_camera(&scene)
@@ -11465,7 +11491,7 @@ fn record(
                     scene.camera.pitch = look * near;
                 }
             }
-            if std::env::var("RHEO_SESSION_DEBUG").is_ok() && frame % 30 == 0 {
+            if diagnostics.session_debug == Some(true) && frame % 30 == 0 {
                 eprintln!(
                     "session: camera at {:?} yaw {:.2} pitch {:.2}",
                     scene.camera.position, scene.camera.yaw, scene.camera.pitch
@@ -11652,7 +11678,7 @@ fn record(
         // with; this adds a new source to the same field, so the surface the
         // footage measured receives it and casts its shadow. Spec: six world
         // coordinates (start xyz, end xyz), optional 7th = intensity.
-        if let Ok(spec) = std::env::var("RHEO_SPAWN_LIGHT") {
+        if let Some(spec) = config.config.control.spawn_light.as_deref() {
             let v: Vec<f32> = spec
                 .split(',')
                 .filter_map(|x| x.trim().parse::<f32>().ok())
@@ -11850,7 +11876,7 @@ fn record(
         if let (Some(shell), Some(index), Some(cloth)) =
             (cloth_shell.as_mut(), cloth_material, cloth_spec.as_ref())
         {
-            let cloth_support = if std::env::var_os("RHEO_NO_CLOTH_SUPPORT").is_some() {
+            let cloth_support = if diagnostics.no_cloth_support == Some(true) {
                 None
             } else {
                 shell_support.as_ref()
@@ -11870,7 +11896,7 @@ fn record(
                 matter_max[axis] = matter_max[axis].max(max[axis]);
             }
             matter_generation ^= shell.content_generation();
-            if std::env::var_os("RHEO_MATTER_TRACE").is_some() && frame % 6 == 0 {
+            if diagnostics.matter_trace == Some(true) && frame % 6 == 0 {
                 eprintln!("cloth frame {frame} t {time:.2} tris {shell_tris} min {:?} max {:?}", min, max);
             }
         }
@@ -11892,11 +11918,11 @@ fn record(
                 matter_max[axis] = matter_max[axis].max(max[axis]);
             }
             matter_generation = matter_generation.rotate_left(1) ^ shell.content_generation();
-            if std::env::var_os("RHEO_MATTER_TRACE").is_some() && frame % 6 == 0 {
+            if diagnostics.matter_trace == Some(true) && frame % 6 == 0 {
                 eprintln!("wood frame {frame} t {time:.2} tris {shell_tris} min {:?} max {:?}", min, max);
             }
         }
-        if std::env::var_os("RHEO_MATTER_TRACE").is_some() && frame % 6 == 0 {
+        if diagnostics.matter_trace == Some(true) && frame % 6 == 0 {
             eprintln!(
                 "matter frame {frame} t {time:.2} tris {} min {:?} max {:?}",
                 matter_triangles.len(),
@@ -11942,7 +11968,7 @@ fn record(
         // continuation after walking past the observed envelope; the pure
         // inferred start remains an explicit diagnostic opt-in.
         let inferred_start = config.config.legacy.holon_start == Some(true)
-            && std::env::var_os("RHEO_OBSERVED_START").is_none();
+            && field_config.observed_start != Some(true);
         // Evidence poses are observed traffic: never replace the observed
         // carrier with an inferred tube there (flat-depth 2D captures have
         // no 3-D continuation to offer).
@@ -11999,10 +12025,8 @@ fn record(
             // Measured ranges live in the capture's metric frame; the scene's
             // one gauge converts them to world units (same law as the seeds,
             // mesh and density). RHEO_OBSERVED_GAUGE is the A/B override.
-            let gauge = std::env::var("RHEO_OBSERVED_GAUGE")
-                .ok()
-                .and_then(|value| value.parse::<f32>().ok())
-                .filter(|value| value.is_finite() && *value > 0.0)
+            let gauge = field_config
+                .observed_gauge
                 .unwrap_or_else(|| bundle_frame_scale(&options.bundle).unwrap_or(1.0));
             renderer.set_witness_slots(
                 &queue,
@@ -12114,7 +12138,7 @@ fn record(
         && config.config.render.ambient.is_none()
         && config.config.render.exposure.is_none()
         && config.config.fit.lighting.is_none()
-        && std::env::var_os("RHEO_ARCH_LIGHT_GAIN").is_none()
+        && diagnostics.arch_light_gain != Some(true)
         && config.config.fit.light_gain.is_none()
         && config.config.fit.ambient.is_none()
         && config.config.fit.ambient_r.is_none()
@@ -12259,7 +12283,7 @@ fn record(
     // observed pages; the appearance projector must leave them to the base
     // scene. Diagnostic for now; a warm-session gate decides whether it
     // becomes the product path.
-    let prov_mask = if std::env::var_os("RHEO_PROV_MASK").is_some() {
+    let prov_mask = if diagnostics.prov_mask == Some(true) {
         crate::render::read_provenance(&device, &queue, &renderer, render_w, render_h).ok()
     } else {
         None
@@ -12361,7 +12385,7 @@ fn record(
         // projector is the older replacement and must not paint over it.
         let (dense_hits, hit_ids) = if base_scene
             || observed_depth_pass
-            || std::env::var_os("RHEO_NO_DENSE_APPEARANCE").is_some()
+            || field_config.no_dense_appearance == Some(true)
         {
             (None, None)
         } else if renderer.density_active() {
@@ -12377,7 +12401,7 @@ fn record(
         let hits_from_mesh = !renderer.density_active() && mesh_geometry.is_some();
         if !observed_depth_pass
             && !observed_views.is_empty()
-            && std::env::var("RHEO_WARP_SPLAT").is_err()
+            && field_config.warp_splat != Some(true)
         {
             if let Some((hit_w, hit_h, raw_hits)) = dense_hits {
                 let centre = (ssaa / 2) as usize;
@@ -12445,8 +12469,9 @@ fn record(
                     cam.forward(),
                     cam,
                     observed_views,
+                    &config.config,
                 );
-                if std::env::var("RHEO_WARP_DEBUG").is_ok() {
+                if diagnostics.warp_debug == Some(true) {
                     eprintln!(
                         "field appearance: {:.3} of the marched surface textured from {} views",
                         covered,
@@ -12461,18 +12486,9 @@ fn record(
         // occlusion and depth agreement, then fills holes. It composes a view
         // instead of selecting one.
         if config.config.legacy.forward_synth == Some(true) && !observed_views.is_empty() {
-            let gauge: f32 = std::env::var("RHEO_SYNTH_GAUGE")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(1.0);
-            let views: usize = std::env::var("RHEO_SYNTH_VIEWS")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(8);
-            let stride: usize = std::env::var("RHEO_SYNTH_STRIDE")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(2);
+            let gauge: f32 = field_config.synth_gauge.unwrap_or(1.0);
+            let views: usize = field_config.synth_views.unwrap_or(8);
+            let stride: usize = field_config.synth_stride.unwrap_or(2);
             let filled = crate::synth::forward_synthesize(
                 &mut rgba,
                 options.width as usize,
@@ -12483,7 +12499,7 @@ fn record(
                 views,
                 stride,
             );
-            if std::env::var("RHEO_WARP_DEBUG").is_ok() {
+            if diagnostics.warp_debug == Some(true) {
                 eprintln!("forward synth: {filled:.3} pixels written");
             }
         }
@@ -12661,7 +12677,7 @@ fn record(
             && !observed_views.is_empty()
             && !field_textured
             && !observed_depth_pass
-            && std::env::var_os("RHEO_NO_REPROJECT").is_none()
+            && field_config.no_reproject != Some(true)
         {
             reproject_observed(
                 &mut rgba,
@@ -12672,6 +12688,7 @@ fn record(
                 observed_views,
                 &observed_field.surfels,
                 observed_field.cell,
+                &config.config,
             );
         }
         if let Some(base) = holon_reference.as_ref() {
@@ -12686,7 +12703,7 @@ fn record(
                 }
             }
         }
-        if roll.abs() > 1.0e-5 && std::env::var("RHEO_NO_ROLL_ROT").is_err() {
+        if roll.abs() > 1.0e-5 && field_config.no_roll_rot != Some(true) {
             rotate_rgba(&mut rgba, options.width as usize, options.height as usize, roll);
         }
         let mut observed_blitted = false;
@@ -12694,7 +12711,7 @@ fn record(
             // The blit is the identity control (a recorded pose shows its own
             // frame). RHEO_FIELD_AT_OBSERVED=1 removes it so the projection law
             // itself can be scored at an observed pose.
-            if !observed_hidden && std::env::var("RHEO_FIELD_AT_OBSERVED").is_err() {
+            if !observed_hidden && field_config.field_at_observed != Some(true) {
                 view.blit(&mut rgba, options.width as usize, options.height as usize);
                 observed_blitted = true;
             }
@@ -12842,7 +12859,7 @@ fn record(
     }
     // A scene-level mover trace: what moved, frame by frame, and whether it was
     // answered. This is the evidence P3 asks for; a bundle carries none today.
-    if let Some(path) = std::env::var_os("RHEO_MOVER_TRACE") {
+    if let Some(path) = diagnostics.mover_trace.as_deref() {
         let mut out = String::new();
         for (frame, xyz, hit) in mover_trace.iter() {
             out.push_str(&format!(
@@ -12850,7 +12867,7 @@ fn record(
                 xyz[0], xyz[1], xyz[2]
             ));
         }
-        std::fs::write(&path, out).map_err(|e| format!("mover trace: {e}"))?;
+        std::fs::write(path, out).map_err(|e| format!("mover trace: {e}"))?;
     }
     if options.extent {
         if let Some(actor) = actor.as_ref() {
@@ -12867,7 +12884,7 @@ fn record(
     }
     if let (Some(dir), Some(video)) = (record_dir.as_ref(), options.record_video.as_ref()) {
         encode_video(dir, video, options.fps)?;
-        if std::env::var("RHEO_KEEP_FRAMES").is_err() {
+        if diagnostics.keep_frames != Some(true) {
             let _ = std::fs::remove_dir_all(dir);
         }
     }
@@ -13508,6 +13525,7 @@ mod tests {
             &surfels,
             cell,
             &mut zbuf,
+            false,
         );
         let centre = 18 * 64 + 32;
         assert!((zbuf[centre] - 4.0).abs() < 0.1, "depth {}", zbuf[centre]);
@@ -15146,5 +15164,110 @@ mod walk_camera_tests {
         assert!(max_pos_step < 0.12, "position popped: {max_pos_step}");
         assert!(poses.last().unwrap().pitch.abs() < 1.0e-4);
         assert!((poses.last().unwrap().position[1] - 1.6).abs() < 0.05);
+    }
+}
+
+#[cfg(test)]
+mod typed_config_behavior_tests {
+    use super::*;
+    use crate::config::{ActorConfig, DiagnosticConfig, FacetConfig, RunConfig};
+
+    #[test]
+    fn typed_config_drives_facets_sun_and_camera_without_env_reads() {
+        let facet_scene = serde_json::json!({
+            "program": {
+                "facets": [
+                    {"normal": [1.0, 0.0, 0.0], "offset": 0.5, "bounds": [-2.0, 2.0, -2.0, 2.0]},
+                    {"normal": [0.0, 1.0, 0.0], "offset": 0.5, "bounds": [-2.0, 2.0, -2.0, 2.0]}
+                ]
+            }
+        });
+        let scene_json = br#"{
+            "room": {"min": [-6.0, 0.0, -6.0], "max": [6.0, 3.0, 6.0]},
+            "camera": {"position": [0.0, 1.6, 4.0], "yaw": 0.0, "pitch": 0.0, "fov_deg": 60.0},
+            "sky": {}
+        }"#;
+        crate::config::with_env_switches(
+            &[
+                ("RHEO_NO_FACETS", "1"),
+                ("RHEO_DEBUG_FACETS", "1"),
+                ("RHEO_FACETS_MAX", "1"),
+                ("RHEO_SUN_DIR", "1,0,0"),
+                ("RHEO_SUN_AZ", "0"),
+                ("RHEO_SUN_ALT", "0"),
+                ("RHEO_CAMERA_Y", "9.5"),
+            ],
+            || {
+                // Typed facet values drive the facet plane set; the conflicting
+                // environment switches above are not consulted.
+                let all = facets_from_scene(&facet_scene, &FacetConfig::default());
+                assert_eq!(all.len(), 2);
+                let limited = facets_from_scene(
+                    &facet_scene,
+                    &FacetConfig {
+                        max: Some(1),
+                        ..Default::default()
+                    },
+                );
+                assert_eq!(limited.len(), 1);
+                let disabled = facets_from_scene(
+                    &facet_scene,
+                    &FacetConfig {
+                        no_facets: Some(true),
+                        ..Default::default()
+                    },
+                );
+                assert!(disabled.is_empty());
+
+                // Typed sun override drives the sky, not RHEO_SUN_*.
+                let mut config = RunConfig::default();
+                config.diagnostic = DiagnosticConfig {
+                    sun_az: Some(90.0),
+                    sun_alt: Some(0.0),
+                    ..Default::default()
+                };
+                let scene = parse_scene_with_config(scene_json, &config).expect("scene");
+                let sky = scene.sky.expect("sky");
+                assert!(sky.sun_direction[0].abs() < 1.0e-5, "{:?}", sky.sun_direction);
+                assert!(sky.sun_direction[1].abs() < 1.0e-5, "{:?}", sky.sun_direction);
+                assert!(
+                    (sky.sun_direction[2] - 1.0).abs() < 1.0e-5,
+                    "{:?}",
+                    sky.sun_direction
+                );
+                let mut dir_config = RunConfig::default();
+                dir_config.diagnostic.sun_dir = Some([0.0, 1.0, 0.0]);
+                let scene =
+                    parse_scene_with_config(scene_json, &dir_config).expect("scene");
+                assert_eq!(scene.sky.unwrap().sun_direction, [0.0, 1.0, 0.0]);
+
+                // Typed actor camera height drives the first-person observer;
+                // the conflicting RHEO_CAMERA_Y above is not consulted.
+                let actor = SessionActor {
+                    position: [0.0, 0.0, 0.0],
+                    yaw: 0.0,
+                    radius: 0.3,
+                    distance: 0.0,
+                    speed: 0.0,
+                };
+                let scene = parse_scene_with_config(scene_json, &RunConfig::default())
+                    .expect("scene");
+                let camera = actor.first_person_camera_with_config(
+                    &scene,
+                    &ActorConfig {
+                        camera_y: Some(2.25),
+                        ..Default::default()
+                    },
+                );
+                assert!((camera.position[1] - 2.25).abs() < 1.0e-5);
+                let default_camera =
+                    actor.first_person_camera_with_config(&scene, &ActorConfig::default());
+                assert!(
+                    (default_camera.position[1] - 1.6).abs() < 1.0e-5,
+                    "env camera height leaked into typed path: {}",
+                    default_camera.position[1]
+                );
+            },
+        );
     }
 }

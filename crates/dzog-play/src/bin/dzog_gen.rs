@@ -126,6 +126,9 @@ fn real_main_with_args(args: Vec<String>) -> Result<(), String> {
         let _ = std::fs::remove_dir_all(&work);
         return Ok(());
     }
+    // Parse every generator compatibility switch once through the typed config
+    // layer; no stage reads the process environment directly.
+    let generator = dzog_play::config::env_generator();
     if args.first().map(String::as_str) == Some("--unfold-scene") {
         let input = args
             .get(1)
@@ -147,6 +150,7 @@ fn real_main_with_args(args: Vec<String>) -> Result<(), String> {
             Path::new(output),
             texels,
             diagnostics.as_deref(),
+            &generator,
         );
     }
     let mut video: Option<PathBuf> = None;
@@ -265,11 +269,7 @@ fn real_main_with_args(args: Vec<String>) -> Result<(), String> {
                 return Err(format!("ffmpeg frame extraction failed: {status}"));
             }
         }
-        let depth_python = std::env::var("DZOG_GEN_PYTHON").unwrap_or_else(|_| {
-            std::env::var("HOME")
-                .map(|h| format!("{h}/.venvs/depthpro/bin/python"))
-                .unwrap_or_else(|_| "python3".into())
-        });
+        let depth_python = generator.depth_python();
         let depth_fx = (width as f64 * 0.5) / (0.5 * hfov.to_radians()).tan();
         run_logged(
             &depth_python,
@@ -286,7 +286,7 @@ fn real_main_with_args(args: Vec<String>) -> Result<(), String> {
         // depth before the metric chain also keeps the held viewmodel out of
         // the translation baselines; the frames stay raw for the matcher and
         // are masked only after the evidence is certified.
-        let mut observer = observer_stage(&work)?;
+        let mut observer = observer_stage(&work, &generator)?;
         let chain = std::env::current_exe()
             .map_err(|e| e.to_string())?
             .parent()
@@ -301,7 +301,7 @@ fn real_main_with_args(args: Vec<String>) -> Result<(), String> {
                 "--width".into(),
                 "480".into(),
                 "--chain".into(),
-                std::env::var("DZOG_CHAIN").unwrap_or_else(|_| "20".into()),
+                generator.chain(),
                 "--hfov".into(),
                 hfov.to_string(),
                 "--certify".into(),
@@ -318,7 +318,13 @@ fn real_main_with_args(args: Vec<String>) -> Result<(), String> {
                  overlap, or take a contiguous span."
             ));
         }
-        reprojected_actor_stage(&work, &evidence_path, hfov as f32, observer.as_mut())?;
+        reprojected_actor_stage(
+            &work,
+            &evidence_path,
+            hfov as f32,
+            observer.as_mut(),
+            &generator,
+        )?;
         apply_observer_frames(&work, observer.as_ref())?;
         eprintln!(
             "dzog-gen: native front-end ({:.1}s)",
@@ -384,12 +390,7 @@ fn real_main_with_args(args: Vec<String>) -> Result<(), String> {
     let stage_t0 = std::time::Instant::now();
     let repo = repo_root()?;
     let primitives_path = if dense {
-        let python = std::env::var("DZOG_GEN_PYTHON")
-            .unwrap_or_else(|_| {
-                std::env::var("HOME")
-                    .map(|h| format!("{h}/.venvs/depthpro/bin/python"))
-                    .unwrap_or_else(|_| "python3".into())
-            });
+        let python = generator.depth_python();
         run_logged(
             &python,
             &[repo.join("scripts/dp2_depth_all.py").to_string_lossy().into_owned(), work.to_string_lossy().into_owned()],
@@ -500,7 +501,7 @@ fn real_main_with_args(args: Vec<String>) -> Result<(), String> {
     //      solves' similarity, rebuilt as the density section.
     if native {
         let stage = std::time::Instant::now();
-        let python = std::env::var("DZOG_GEN_PYTHON").unwrap_or_else(|_| "python3".into());
+        let python = generator.python();
         let uprighted = work.join("evidence.json");
         run_logged(
             &python,
@@ -565,7 +566,7 @@ fn real_main_with_args(args: Vec<String>) -> Result<(), String> {
         // signed-distance fusion of the measured depth contacts, coherent
         // from any angle and collidable. Appearance is sampled from the
         // dense face at this surface's hit, so the two faces are one world.
-        if std::env::var_os("DZOG_NO_MESH").is_none() {
+        if generator.no_mesh != Some(true) {
             let mesh = work.join("mesh_section.bin");
             run_logged(
                 &python,
@@ -676,12 +677,7 @@ fn real_main_with_args(args: Vec<String>) -> Result<(), String> {
     }
     // Pack the typed run config into the new bundle so every generated world
     // carries its config layer for `RunConfig` loading and manifest provenance.
-    pack_typed_config_section(
-        &repo,
-        &work,
-        &out,
-        &dzog_play::config::default_bundle_config(),
-    )?;
+    pack_typed_config_section(&out, &dzog_play::config::default_bundle_config())?;
     println!(
         "dzog-gen: wrote {} from {}",
         out.display(),
@@ -699,6 +695,7 @@ fn unfold_field_scene(
     output: &Path,
     texels: u32,
     diagnostics_path: Option<&Path>,
+    generator: &dzog_play::config::GeneratorConfig,
 ) -> Result<(), String> {
     let t0 = std::time::Instant::now();
     let bundle_bytes = std::fs::read(input).map_err(|e| format!("{}: {e}", input.display()))?;
@@ -864,12 +861,9 @@ fn unfold_field_scene(
     options.progression_origin = views
         .first()
         .map(|view| [view.position[0], view.position[2]]);
-    options.periodic_tiling = std::env::var_os("DZOG_PERIODIC").is_some();
+    options.periodic_tiling = generator.periodic == Some(true);
     options.capture_subspace = Some(capture_subspace);
-    options.max_breadth = std::env::var("DZOG_UNFOLD_BREADTH")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(6);
+    options.max_breadth = generator.unfold_breadth.unwrap_or(6);
     options.origin = Some([
         bound_min[0] - margin,
         bound_min[1] - 1.0,
@@ -894,7 +888,7 @@ fn unfold_field_scene(
     );
     let diagnostics_path = diagnostics_path
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("RHEO_UNFOLD_DIAGNOSTICS").map(PathBuf::from));
+        .or_else(|| generator.unfold_diagnostics.clone());
     if let Some(path) = diagnostics_path.as_deref() {
         let origin = options.origin.unwrap_or(seed.bounds.min);
         let high = [
@@ -956,9 +950,9 @@ fn unfold_field_scene(
             .map_err(|e| format!("{}: {e}", path.display()))?;
     }
 
-    let use_forms = std::env::var_os("DZOG_UNFOLD_FORMS").is_some();
+    let use_forms = generator.unfold_forms == Some(true);
     let replace_mesh = use_forms
-        || std::env::var_os("DZOG_REPLACE_MESH").is_some()
+        || generator.replace_mesh == Some(true)
         || rheo_bundle::read_section(&bundle_bytes, "evidence/mesh").is_err();
     let mut depths = dzog_seed::evidence::parse_dnsv(&dns_bytes)?;
     let frame_scale = scene
@@ -1083,7 +1077,7 @@ fn unfold_field_scene(
         .first()
         .map(|v| [v.position[0], v.position[2]])
         .unwrap_or([0.0, 0.0]);
-    if std::env::var_os("DZOG_LEAF_COPY").is_some() {
+    if generator.leaf_copy == Some(true) {
         if let Some(atlas) = field_texture.as_ref() {
         let added = append_periodic_inferred_copy(
             &mut tiled_mesh,
@@ -1296,12 +1290,7 @@ fn unfold_field_scene(
         )?;
     }
     if !input_has_config {
-        pack_typed_config_section(
-            &repo,
-            &tmp_dir,
-            output,
-            &dzog_play::config::default_bundle_config(),
-        )?;
+        pack_typed_config_section(output, &dzog_play::config::default_bundle_config())?;
     }
     let _ = std::fs::remove_dir_all(&tmp_dir);
     println!(
@@ -2468,8 +2457,9 @@ fn list_frames(dir: &Path) -> Result<Vec<PathBuf>, String> {
 
 fn observer_stage(
     work: &Path,
+    generator: &dzog_play::config::GeneratorConfig,
 ) -> Result<Option<rheo_track::observer::ObserverMasks>, String> {
-    if std::env::var_os("DZOG_NO_OBSERVER_MASK").is_some() {
+    if generator.no_observer_mask == Some(true) {
         return Ok(None);
     }
     let frames_dir = work.join("frames");
@@ -2583,8 +2573,9 @@ fn reprojected_actor_stage(
     evidence_path: &Path,
     hfov_deg: f32,
     masks: Option<&mut rheo_track::observer::ObserverMasks>,
+    generator: &dzog_play::config::GeneratorConfig,
 ) -> Result<(), String> {
-    if std::env::var_os("DZOG_NO_ACTOR_MASK").is_some() || work.join("actor_masks").exists() {
+    if generator.no_actor_mask == Some(true) || work.join("actor_masks").exists() {
         return Ok(());
     }
     let Some(masks) = masks else {
@@ -2712,31 +2703,15 @@ fn apply_observer_frames(
     Ok(())
 }
 
-/// Pack an explicit typed config section into a generated bundle using the
-/// same section packer as every other producer step.
+/// Compose the typed config section into a generated bundle in-process with
+/// the one bundle config packer (replacing any prior config section).
 fn pack_typed_config_section(
-    repo: &Path,
-    work: &Path,
     out: &Path,
     config: &dzog_play::config::RunConfig,
 ) -> Result<(), String> {
-    let path = work.join("run_config.json");
-    let bytes =
-        dzog_play::config::encode_bundle_config(config).map_err(|error| error.to_string())?;
-    std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-    run_logged(
-        "python3",
-        &[
-            repo.join("scripts/pack_section.py")
-                .to_string_lossy()
-                .into_owned(),
-            path.to_string_lossy().into_owned(),
-            "config".into(),
-            out.to_string_lossy().into_owned(),
-            out.to_string_lossy().into_owned(),
-        ],
-        repo,
-    )
+    let bytes = std::fs::read(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let packed = dzog_play::config::bundle_with_config(&bytes, config)?;
+    std::fs::write(out, packed).map_err(|e| format!("{}: {e}", out.display()))
 }
 
 fn run_logged(program: &str, args: &[String], cwd: &Path) -> Result<(), String> {
