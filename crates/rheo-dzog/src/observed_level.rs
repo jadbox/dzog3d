@@ -32,6 +32,9 @@ use crate::observed_world::{
     SpatialFormStats, SupportSpace, SurfacePatch, TemporalMode, observed_evidence_provenance,
 };
 use crate::provenance::{Origin, ProvenanceRecord};
+use crate::residual_refine::{
+    MaterialTarget, ResidualConfig, refine_observed_world,
+};
 
 /// Magic of a bundle `observed/rooms` section.
 pub const ROOM_SECTION_MAGIC: [u8; 4] = *b"ROOM";
@@ -140,6 +143,9 @@ const WORLD_WINDOW_BOX: [f64; 4] = [0.10, 0.08, 0.90, 0.70];
 /// Seed material form id for observed flat industrial wall panelling. The
 /// renderer's analytic form registry reserves kind 9 for techbase panels.
 pub const MATERIAL_FORM_PANEL: u32 = 9;
+/// Measured form id for a vertically elongated inset/feature on a wall (door
+/// leaf / hatch silhouette), inferred from support geometry, never hue.
+pub const MATERIAL_FORM_DOOR: u32 = 10;
 
 /// One decoded video frame (RGB24) supplied to the room observer.
 #[derive(Clone, Debug)]
@@ -1053,6 +1059,8 @@ struct ComponentObs {
     mean_luma: f32,
     residual_contrast: f32,
     spatial_form: SpatialFormStats,
+    /// Vertically elongated wall-band inset silhouette (door-like geometry).
+    door_like: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -1080,6 +1088,7 @@ struct FeatureDraft {
     provenance: ProvenanceRecord,
     object: ObjectDetail,
     spatial_form: SpatialFormStats,
+    form: u32,
     /// Window-normalized bbox for metric depth lifting (`None` for mask
     /// processes, which are observer/actor layers rather than world surfaces).
     lift_bbox: Option<([f32; 2], [f32; 2])>,
@@ -1110,6 +1119,7 @@ struct TrackAggregate {
     last_frame: usize,
     iou_mean: f32,
     obs_len: usize,
+    door_like: bool,
 }
 
 fn bbox_iou(a: [f32; 4], b: [f32; 4]) -> f32 {
@@ -1226,7 +1236,11 @@ fn aggregate_track(track: &ComponentTrack, denominator_frames: usize) -> TrackAg
     let mut region_counts = std::collections::BTreeMap::new();
     let mut support_counts = std::collections::BTreeMap::new();
     let mut spatial = [0.0f64; 11];
+    let mut door_votes = 0usize;
     for (i, ob) in obs.iter().enumerate() {
+        if ob.door_like {
+            door_votes += 1;
+        }
         total_pixels = total_pixels.saturating_add(ob.area_px as u32);
         let w = ob.area_px.max(1) as f64;
         weight_w += w;
@@ -1357,6 +1371,7 @@ fn aggregate_track(track: &ComponentTrack, denominator_frames: usize) -> TrackAg
             1.0
         },
         obs_len: obs.len(),
+        door_like: door_votes * 2 >= obs.len(),
     }
 }
 
@@ -1482,6 +1497,11 @@ fn finalize_world_track(track: &ComponentTrack, agg: &TrackAggregate) -> Feature
         provenance: observed_evidence_provenance(),
         object,
         spatial_form,
+        form: if agg.support == 1 && agg.door_like {
+            MATERIAL_FORM_DOOR
+        } else {
+            0
+        },
         lift_bbox: Some((agg.mean_center_window, agg.mean_half_window)),
     }
 }
@@ -1564,6 +1584,7 @@ fn finalize_mask_process(track: &ComponentTrack, agg: &TrackAggregate) -> Featur
         provenance,
         object,
         spatial_form,
+        form: 0,
         lift_bbox: None,
     }
 }
@@ -1866,6 +1887,9 @@ fn extract_support_feature_drafts(
                 .fold(0.0f32, f32::max);
             let residual_contrast = (mean_luma - band_luma).abs().max(colour_dev);
             let spatial_form = component_spatial_form(frame, &pixels);
+            let door_like = support == 1
+                && bbox_h >= (band_h * 55) / 100
+                && bbox_h * 10 >= bbox_w * 12;
             let center_window = [
                 ((cx - item.x0 as f64) / w as f64) as f32,
                 ((cy - item.y0 as f64) / h as f64) as f32,
@@ -1910,6 +1934,7 @@ fn extract_support_feature_drafts(
                 mean_luma,
                 residual_contrast,
                 spatial_form,
+                door_like,
             });
         }
         comps.sort_by(|a, b| {
@@ -2114,6 +2139,7 @@ fn extract_mask_process_drafts(
                 mean_luma,
                 residual_contrast,
                 spatial_form,
+                door_like: false,
             });
         }
         comps.sort_by(|a, b| {
@@ -2935,6 +2961,7 @@ pub fn observe_world_with_observer(
         let material = if feature_index < keep_features {
             let index = set.materials.len() as u16;
             let mut material = material_from_radiance(draft.colour_lifted, draft.weight);
+            material.form = draft.form;
             material.roughness = draft.spatial_form.roughness;
             material_spatial.push(draft.spatial_form);
             material_emission.push(draft.emission);
@@ -3050,6 +3077,33 @@ pub fn observe_world_with_observer(
                     coverage,
                     index.min(u16::MAX as usize) as u16,
                 ),
+                prior_spatial_form: None,
+            })
+        })
+        .collect();
+    // One measured residual target per observed material/support, derived from
+    // the source support pixels (the measured spatial form already accumulated
+    // by the observer pass) and its measured reflectance albedo.
+    let residual_targets: Vec<Option<MaterialTarget>> = set
+        .materials
+        .iter()
+        .enumerate()
+        .map(|(index, material)| {
+            let spatial = material_spatial
+                .get(index)
+                .copied()
+                .unwrap_or(SpatialFormStats {
+                    roughness: material.roughness,
+                    ..SpatialFormStats::default()
+                });
+            let support = material_support.get(index).copied().unwrap_or(0) as f32;
+            let coverage = material_coverage.get(index).copied().unwrap_or(1.0);
+            let support_conf = (support / (support + 3.0)).clamp(0.0, 1.0);
+            let weight = (coverage.clamp(0.0, 1.0) * support_conf).clamp(1.0e-4, 1.0);
+            Some(MaterialTarget {
+                spatial,
+                albedo: material.albedo,
+                weight,
             })
         })
         .collect();
@@ -3156,9 +3210,18 @@ pub fn observe_world_with_observer(
         contacts: world_contacts,
         merge_policy,
         provenance: Origin::Observed,
+        residual: None,
     };
     attach_observer_support(&mut world, &room_centroids, views);
     lift_observed_feature_details(&mut world, &feature_meta, &room_centroids, views);
+    refine_observed_world(
+        &mut world,
+        &residual_targets,
+        ResidualConfig {
+            max_steps: 10,
+            ..ResidualConfig::default()
+        },
+    )?;
     world.validate()?;
     Ok(world)
 }
@@ -4585,6 +4648,137 @@ mod tests {
             );
             assert!(patch.coverage.is_finite() && patch.confidence.is_finite());
         }
+    }
+
+    #[test]
+    fn live_observer_residual_improves_measured_wall_form_without_hue_roles() {
+        let mut frames = Vec::new();
+        for _ in 0..4 {
+            let mut frame = synthetic_room([120, 120, 120], [112, 112, 112], [55, 55, 55]);
+            for y in 42..116 {
+                for x in 32..288 {
+                    frame.rgb[y * frame.width + x] = if (x / 4 + y / 5) % 2 == 0 {
+                        [170, 170, 170]
+                    } else {
+                        [80, 80, 80]
+                    };
+                }
+            }
+            frames.push(frame);
+        }
+        let world = observe_world(&frames).expect("observed world");
+        assert_eq!(world.regions.len(), 1);
+        let residual = world.residual.as_ref().expect("residual summary");
+        residual.validate().unwrap();
+        assert!(residual.steps >= 1 && residual.steps <= 10);
+        assert!(residual.updated_materials >= 1);
+        assert_eq!(residual.skipped_inferred, 0);
+        assert_eq!(residual.skipped_radiance, 0);
+        assert!(residual.mean_delta_after < residual.mean_delta_before);
+        assert!(residual.converged);
+        // Reproduce the source-pixel wall target independently.
+        let mut stat = BandStat::default();
+        for frame in &frames {
+            let (x0, x1, y0, y1) = world_bounds(frame).expect("world bounds");
+            let h = y1 - y0;
+            stat.add_rect(
+                frame,
+                x0,
+                x1,
+                y0 + (h * 30) / 100,
+                y0 + (h * 70) / 100,
+                None,
+            );
+        }
+        let mut measured = stat.to_spatial_form();
+        let first = &frames[0];
+        let (x0, x1, y0, y1) = world_bounds(first).expect("world bounds");
+        let h = y1 - y0;
+        measured.component_size_mean = component_size_mean(
+            first,
+            x0,
+            x1,
+            y0 + (h * 30) / 100,
+            y0 + (h * 70) / 100,
+            None,
+        );
+        let wall_index = world.regions[0].materials[0] as usize;
+        let appearance = world.materials[wall_index]
+            .appearance
+            .as_ref()
+            .expect("observed wall appearance");
+        let prior = appearance.prior_spatial_form.expect("prediction prior");
+        let before = crate::residual_refine::form_delta(&prior, &measured);
+        let after = crate::residual_refine::form_delta(&appearance.spatial_form, &measured);
+        assert!(before > 1.0e-3, "prior must mismatch measured form: {before}");
+        assert!(
+            after < before * 0.05,
+            "residual must fold measured wall detail: {before} -> {after}"
+        );
+        let direction = measured.edge_density - prior.edge_density;
+        let moved = appearance.spatial_form.edge_density - prior.edge_density;
+        assert!(
+            direction * moved > 0.0,
+            "edge residual moved {prior:?} -> {} toward {measured:?}",
+            appearance.spatial_form.edge_density
+        );
+        assert_eq!(
+            world.surface_forms()[wall_index].spatial,
+            appearance.spatial_form
+        );
+        assert_eq!(appearance.provenance.origin, Origin::Observed);
+        assert_eq!(observe_world(&frames).expect("deterministic repeat"), world);
+    }
+
+    #[test]
+    fn door_form_is_measured_from_wall_set_geometry_not_hue() {
+        let mut frames = Vec::new();
+        for _ in 0..4 {
+            let mut frame = synthetic_room([120, 120, 120], [112, 112, 112], [55, 55, 55]);
+            // Neutral panel seams plus a tall door-like inset in the wall band.
+            for y in 16..140 {
+                for x in 32..288 {
+                    if x % 64 == 0 || y % 50 == 0 {
+                        frame.rgb[y * frame.width + x] = [96, 96, 96];
+                    }
+                }
+            }
+            for y in 56..102 {
+                for x in 150..184 {
+                    frame.rgb[y * frame.width + x] = [230, 230, 230];
+                }
+            }
+            frames.push(frame);
+        }
+        let world = observe_world(&frames).expect("door world");
+        assert_eq!(world.regions.len(), 1);
+        let wall_form = world.regions[0].wall_form;
+        assert_ne!(
+            wall_form, MATERIAL_FORM_DOOR,
+            "the wall p-set is not itself a door form"
+        );
+        let door_materials: Vec<&ObservedMaterial> = world
+            .features
+            .iter()
+            .filter(|feature| feature.support == 1)
+            .map(|feature| &world.materials[feature.material as usize])
+            .filter(|material| material.form == MATERIAL_FORM_DOOR)
+            .collect();
+        assert!(
+            !door_materials.is_empty(),
+            "door-like wall inset must be classified as door form; wall form {wall_form}; features {:?}",
+            world
+                .features
+                .iter()
+                .map(|f| (f.support, f.material, world.materials[f.material as usize].form, f.anchor))
+                .collect::<Vec<_>>()
+        );
+        assert_ne!(door_materials[0].form, MATERIAL_FORM_PANEL);
+        assert_ne!(door_materials[0].form, 0);
+        let door_appearance = door_materials[0].appearance.as_ref().expect("door appearance");
+        assert!(door_appearance.spatial_form.contrast > 0.0);
+        assert!(door_materials[0].roughness > 0.0);
+        assert_eq!(observe_world(&frames).expect("repeat"), world);
     }
 
     #[test]

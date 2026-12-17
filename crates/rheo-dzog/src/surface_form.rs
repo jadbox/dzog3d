@@ -53,6 +53,18 @@ fn surface_seed(slot: u16, albedo: [f32; 3], form: u32) -> u32 {
     hash
 }
 
+fn hash32(mut value: u32) -> u32 {
+    value ^= value >> 16;
+    value = value.wrapping_mul(0x7feb_352d);
+    value ^= value >> 15;
+    value = value.wrapping_mul(0x846c_a68b);
+    value ^ value >> 16
+}
+
+fn unit_hash(value: u32) -> f32 {
+    (hash32(value) & 0x00ff_ffff) as f32 / 16_777_215.0
+}
+
 impl SurfaceForm {
     /// Compile a current observed material p-set (v2 detail present).
     pub fn from_observed_material(slot: u16, material: &ObservedMaterial) -> Self {
@@ -72,6 +84,7 @@ impl SurfaceForm {
                 0,
             ),
             appearance: AppearanceRecord::observed_reflectance(1.0, slot),
+            prior_spatial_form: None,
         });
         SurfaceForm {
             albedo: material.albedo,
@@ -79,7 +92,7 @@ impl SurfaceForm {
             metallic: detail.metallic,
             emission: detail.emission,
             form: material.form,
-            form_scale: 0.0,
+            form_scale: detail.spatial_form.periodicity_scale,
             spatial: detail.spatial_form,
             appearance: detail.appearance,
             coverage: detail.coverage,
@@ -163,6 +176,63 @@ impl SurfaceForm {
         Ok(())
     }
 
+    /// Deterministic band-limited synthesis prior for this compiled form.
+    /// A residual pass compares this prediction with the source measurement
+    /// and folds the difference back into the observed reflectance row.
+    pub fn predicted_spatial(&self) -> SpatialFormStats {
+        let mut state = self.seed
+            ^ self.form.wrapping_mul(0x9e37_79b9)
+            ^ self.form_scale.to_bits().rotate_left(7);
+        let mut next = || {
+            state = state.wrapping_add(0x9e37_79b9);
+            unit_hash(state)
+        };
+        let noise: [f32; 4] = std::array::from_fn(|_| next());
+        let form_band = (self.form as usize) % 4;
+        let mut band_energy = [0.0f32; 4];
+        for (index, energy) in band_energy.iter_mut().enumerate() {
+            let basis = if index == form_band { 0.48 } else { 0.17 };
+            let measured_hint = self.spatial.band_energy[index].clamp(0.0, 1.0);
+            *energy = (0.45 * basis + 0.35 * measured_hint + 0.20 * noise[index]).max(0.0);
+        }
+        let total: f32 = band_energy.iter().sum();
+        if total > 1.0e-6 {
+            for energy in &mut band_energy {
+                *energy /= total;
+            }
+        }
+        let form_unit = (self.form % 11) as f32 / 10.0;
+        let edge_density = (0.025 + 0.10 * form_unit + 0.035 * noise[0]).clamp(0.0, 1.0);
+        let contrast = (0.06 + 0.22 * form_unit + 0.08 * noise[1]).clamp(0.0, 1.0);
+        let roughness = (0.30 + 0.30 * form_unit + 0.15 * noise[2]).clamp(0.05, 0.95);
+        let relief = (0.45 * edge_density + 0.55 * roughness).clamp(0.0, 1.0);
+        let orientation_anisotropy =
+            ((noise[3] * 2.0 - 1.0) * 2.0 + (form_unit * 2.0 - 1.0) * 0.8).clamp(-4.0, 4.0);
+        let scale = if self.form_scale.is_finite() && self.form_scale > 0.0 {
+            self.form_scale
+        } else if self.spatial.periodicity_scale.is_finite()
+            && self.spatial.periodicity_scale > 0.0
+        {
+            self.spatial.periodicity_scale
+        } else {
+            (4 + (self.form % 5) * 4) as f32 / 320.0
+        };
+        let periodicity_scale = (scale * (0.8 + 0.4 * noise[0])).clamp(0.0, 1.0);
+        let component_size_mean =
+            (0.008 + 0.035 * noise[1] + 0.5 * periodicity_scale * periodicity_scale)
+                .clamp(0.0, 1.0);
+        SpatialFormStats {
+            band_energy,
+            orientation_anisotropy,
+            edge_density,
+            contrast,
+            periodicity_scale,
+            component_size_mean,
+            relief,
+            roughness,
+        }
+    }
+
     /// Dominant band index (`0..4` coarse -> fine), if any band is measured.
     pub fn dominant_band(&self) -> Option<usize> {
         let (mut best, mut value) = (None, 0.0f32);
@@ -210,6 +280,7 @@ mod tests {
                     0,
                 ),
                 appearance: AppearanceRecord::observed_reflectance(0.8, 5),
+                prior_spatial_form: None,
             }),
         }
     }
@@ -240,6 +311,25 @@ mod tests {
         assert_eq!(form.provenance.origin, Origin::Unknown);
         assert_eq!(form.appearance.face, AppearanceFace::Reflectance);
         assert_eq!(form.coverage, 1.0);
+    }
+
+    #[test]
+    fn predicted_spatial_form_is_deterministic_band_prior_from_identity() {
+        let form = SurfaceForm::from_observed_material(5, &material(9));
+        let first = form.predicted_spatial();
+        let second = form.predicted_spatial();
+        assert_eq!(first, second);
+        first.validate().unwrap();
+        let band_sum: f32 = first.band_energy.iter().sum();
+        assert!((band_sum - 1.0).abs() < 1.0e-4, "band sum {band_sum}");
+        assert!(first.roughness >= 0.05 && first.roughness <= 0.95);
+        assert!(first.relief >= 0.0 && first.relief <= 1.0);
+        let mut other_form = form;
+        other_form.form = 1;
+        assert_ne!(first, other_form.predicted_spatial());
+        let mut other_seed = form;
+        other_seed.seed ^= 1;
+        assert_ne!(first, other_seed.predicted_spatial());
     }
 
     #[test]

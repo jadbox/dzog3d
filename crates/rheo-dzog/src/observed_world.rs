@@ -21,6 +21,7 @@ use crate::implicate::{
 };
 use crate::observed_level::ObservedRoomSet;
 use crate::provenance::{Origin, ProducerRelation, ProvenanceRecord};
+use crate::residual_refine::ResidualReport;
 
 /// Schema string carried by every current `ObservedWorld` and its JSON section.
 pub const OBSERVED_WORLD_SCHEMA: &str = "rheo-observed-world/2";
@@ -143,6 +144,10 @@ pub struct MaterialAppearance {
     pub confidence: f32,
     pub provenance: ProvenanceRecord,
     pub appearance: AppearanceRecord,
+    /// Deterministic form prediction before residual re-enfolding. Absent on
+    /// legacy records and on forms the residual pass skipped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prior_spatial_form: Option<SpatialFormStats>,
 }
 
 impl MaterialAppearance {
@@ -159,6 +164,9 @@ impl MaterialAppearance {
             return Err("material appearance is invalid".into());
         }
         self.spatial_form.validate()?;
+        if let Some(prior) = &self.prior_spatial_form {
+            prior.validate()?;
+        }
         self.provenance.validate()?;
         self.appearance.validate()?;
         Ok(())
@@ -704,6 +712,9 @@ pub struct ObservedWorld {
     pub contacts: Vec<ObservedContact>,
     pub merge_policy: MaterialMergePolicy,
     pub provenance: Origin,
+    /// Live observed-support residual refinement summary (additive, v2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub residual: Option<ResidualReport>,
 }
 
 impl ObservedWorld {
@@ -778,6 +789,9 @@ impl ObservedWorld {
             || self.merge_policy.strategy.trim().is_empty()
         {
             return Err("observed world material merge policy is invalid".into());
+        }
+        if let Some(residual) = &self.residual {
+            residual.validate()?;
         }
         Ok(())
     }
@@ -1244,6 +1258,7 @@ mod tests {
                 confidence: 0.75,
                 provenance: observed_evidence_provenance(),
                 appearance: AppearanceRecord::observed_reflectance(1.0, 0),
+                prior_spatial_form: None,
             }),
         };
         let support = || {
@@ -1372,6 +1387,7 @@ mod tests {
                 strategy: "support-ranked retain, nearest-albedo+form merge (deterministic)".into(),
             },
             provenance: Origin::Observed,
+            residual: None,
         }
     }
 
@@ -1399,6 +1415,8 @@ mod tests {
             "\"surface_patches\":",
             "\"object\":",
             "\"relation\":",
+            "\"residual\":",
+            "\"prior_spatial_form\":",
         ] {
             if let Some(pos) = text.find(key) {
                 panic!(

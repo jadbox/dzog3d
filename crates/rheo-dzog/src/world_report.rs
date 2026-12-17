@@ -14,6 +14,7 @@ use crate::observed_level::ObservedRoomSet;
 use crate::observed_world::{
     ContactGraphMetrics, MaterialMergePolicy, ObservedWorld, RegionSupport,
 };
+use crate::residual_refine::ResidualReport;
 
 pub const WORLD_REPORT_SCHEMA: &str = "rheo-world-report/1";
 
@@ -130,6 +131,10 @@ pub struct ObservedWorldReport {
     pub graph: ContactGraphMetrics,
     pub regions: Vec<ObservedWorldRegionReport>,
     pub chronology: Vec<u16>,
+    /// Additive observed-support residual summary (absent for legacy/older
+    /// observed worlds that carry no residual pass).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub residual: Option<ResidualReport>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -148,6 +153,7 @@ pub fn form_label(form: u32) -> String {
         0 => "default".to_string(),
         1 => "wood".to_string(),
         9 => "panel".to_string(),
+        10 => "door".to_string(),
         other => format!("form-{other}"),
     }
 }
@@ -402,6 +408,7 @@ fn observed_world_report(world: &ObservedWorld) -> ObservedWorldReport {
         graph: world.contact_graph_metrics(),
         regions,
         chronology: world.chronology.clone(),
+        residual: world.residual.clone(),
     }
 }
 
@@ -536,7 +543,13 @@ mod tests {
     };
     use crate::implicate::SeedFeature;
     use crate::observed_level::ObservedRoomSet;
+    use crate::observed_world::{
+        AppearanceRecord, MaterialAppearance, MaterialMergePolicy, OBSERVED_WORLD_SCHEMA,
+        ObservedMaterial, ObservedRegion, RegionSupport, SpatialFormStats, SupportSpace,
+        observed_evidence_provenance,
+    };
     use crate::provenance::{Origin, ProvenanceRecord};
+    use crate::residual_refine::{RESIDUAL_SCHEMA, ResidualReport};
 
     fn test_seed() -> ImplicateSeed {
         let mut seed = ImplicateSeed::new(
@@ -675,6 +688,106 @@ mod tests {
             .iter()
             .any(|w| w.contains("dominant observed theme weight")));
         assert!(!report.warnings.iter().any(|w| w.contains("single observed")));
+    }
+
+    #[test]
+    fn world_report_exposes_residual_summary_additively() {
+        let residual = ResidualReport {
+            schema: RESIDUAL_SCHEMA.into(),
+            steps: 4,
+            updated_materials: 2,
+            mean_delta_before: 0.08,
+            mean_delta_after: 0.002,
+            converged: true,
+            skipped_inferred: 1,
+            skipped_radiance: 1,
+        };
+        let world = ObservedWorld {
+            schema: OBSERVED_WORLD_SCHEMA.into(),
+            frame_count: 1,
+            valid_frames: 1,
+            unknown_frames: 0,
+            unknown_fraction: 0.0,
+            dropped_frames: [0; 4],
+            chronology: vec![0],
+            regions: vec![ObservedRegion {
+                id: 0,
+                materials: [0, 0, 0, 0],
+                forms: [9; 4],
+                wall_form: 9,
+                weight: 1.0,
+                support_count: 1,
+                confidence: 0.5,
+                extent: [1.0; 3],
+                aspect: 1.0,
+                openness: 0.1,
+                ceiling_openness: 0.1,
+                aperture: 0.1,
+                portal_width: 0.1,
+                light: [0.4, 0.2],
+                features_by_support: [0; 3],
+                max_feature_emission: 0.0,
+                contact: [u16::MAX; 4],
+                contact_weights: [0.0; 4],
+                support: Some(RegionSupport {
+                    support_space: SupportSpace::Planar,
+                    surface_patches: Vec::new(),
+                    support_materials: [0, 0, 0],
+                    feature_refs: Vec::new(),
+                    floor_level: None,
+                    ceiling_level: None,
+                    sky_openness: 0.1,
+                    portal: None,
+                    plane_family: [0.0, 0.0, 1.0],
+                    provenance: observed_evidence_provenance(),
+                }),
+            }],
+            materials: vec![ObservedMaterial {
+                albedo: [0.4, 0.4, 0.4],
+                roughness: 0.5,
+                form: 9,
+                weight: 1.0,
+                support_count: 1,
+                merged_from: 0,
+                appearance: Some(MaterialAppearance {
+                    metallic: 0.0,
+                    emission: 0.0,
+                    spatial_form: SpatialFormStats {
+                        roughness: 0.5,
+                        ..SpatialFormStats::default()
+                    },
+                    coverage: 1.0,
+                    confidence: 0.5,
+                    provenance: observed_evidence_provenance(),
+                    appearance: AppearanceRecord::observed_reflectance(1.0, 0),
+                    prior_spatial_form: None,
+                }),
+            }],
+            features: Vec::new(),
+            contacts: Vec::new(),
+            merge_policy: MaterialMergePolicy {
+                budget: crate::implicate::MAX_SEED_MATERIALS,
+                requested: 1,
+                retained: 1,
+                merged: 0,
+                strategy: "test".into(),
+            },
+            provenance: Origin::Observed,
+            residual: Some(residual.clone()),
+        };
+        world.validate().unwrap();
+        let report = build_world_report_with_observed_world(None, None, Some(&world), None);
+        let observed = report.observed_world.expect("observed world report");
+        assert_eq!(observed.residual, Some(residual));
+        let json = serde_json::to_string(&observed).unwrap();
+        assert!(json.contains("\"residual\""));
+        assert!(json.contains("\"updated_materials\":2"));
+        // A world without a residual pass keeps the report field omitted.
+        let mut plain = world.clone();
+        plain.residual = None;
+        let report = build_world_report_with_observed_world(None, None, Some(&plain), None);
+        let json = serde_json::to_string(&report.observed_world.unwrap()).unwrap();
+        assert!(!json.contains("\"residual\""));
     }
 
     #[test]
