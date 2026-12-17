@@ -6753,6 +6753,26 @@ caustic; no per-material timer and no scripted tear frame. Silk tear amplitude
 A/B is **240/240 pixel-identical**; `out/1095_one_wave_silk.mp4` is the 35 s
 cut. A full anisotropic silk/sheen model remains open; the wood plank splinters through the same Shell damage law.
 
+**Sub-cell aperture record (2026-12-17).** The one aperture relation is now a
+sub-cell grid shared by GI and direct rays, not one scalar per coarse GI cell.
+`APERTURE_SUB = 4`; `HolonPack::project_support_sub` projects every fine region
+into the `4^3` sub-cells of each coarse cell (coarse support/aperture derived
+from the sub-cell average; a fully blocked sub-cell layer remains a separating
+wall, a wall cell with an opening becomes a directional aperture), and
+`expand_aperture_sub` carries the frame/authored path. Dense and sparse
+`gi_cascade.wgsl` read `boundary_transmission` (four patch rays x four segment
+samples through the sub-cell grid, averaged; mirrored on CPU by
+`aperture_transmission_between`); direct `aperture_fraction_at` and
+`holon_transmission` read the same record. GPU cascade parity passes
+(`mean_abs 0.000879`, `max_abs 0.015625`), the directional test distinguishes a
+`0.5` coarse aperture into `1` through the opening and `0` through the solid
+side, and demo3d's pack projection moves `949 blocked` to `925 blocked + 24
+sub-cell apertures`; the fixture base was refreshed (`39,733` changed pixels
+localized bottom-right, max delta `24`, p95 `8.99 ms`). The cell-scale aperture
+limit stays recorded in `accepted-limits.md` until a valid pinned wall A/B gate
+replaces the historical `--wall` measurement (that A/B was masked by pack
+support authority).
+
 **Rust sky and occupancy (2026-12-12).** The pavilion exporter now writes the
 scene's own sky and occupancy instead of inheriting them from the Python
 template. The sky is the film-run fit carried in Rust: elevation 38°, azimuth

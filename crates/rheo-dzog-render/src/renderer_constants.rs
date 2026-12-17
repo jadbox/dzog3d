@@ -17,7 +17,7 @@ use crate::presentation_transport::{
     PROCESS_PRIMITIVE_CAPSULE, PROCESS_PRIMITIVE_PANEL, PROCESS_PRIMITIVE_SPHERE,
 };
 use crate::room::{
-    ARCH_PROVENANCE_BASE, CHART_EDGE_MARGIN, FIELD_ATLAS_COLUMNS, FIELD_ATLAS_DIMS,
+    APERTURE_SUB, ARCH_PROVENANCE_BASE, CHART_EDGE_MARGIN, FIELD_ATLAS_COLUMNS, FIELD_ATLAS_DIMS,
     FIELD_ATLAS_LOD_MAX, FIELD_ATLAS_MIPS, FIELD_ATLAS_ROWS, FIELD_ATLAS_SLOTS,
     FIELD_ATLAS_TILES, FIELD_CHART_DIMS, FIELD_INDEX_DIMS, FIELD_SLOTS_X, FIELD_TILE_SIZE,
     MAX_CAPSULES, MAX_FIELD_CHARTS, MAX_MATERIAL_INDICES, MAX_PAGE_RECORDS, MAX_PANELS,
@@ -356,6 +356,7 @@ pub fn renderer_constants_wgsl() -> String {
     u32_const(&mut out, "MAX_CAPSULES", MAX_CAPSULES);
     u32_const(&mut out, "MAX_PANELS", MAX_PANELS);
     u32_const(&mut out, "MAX_PORTALS", MAX_PORTALS);
+    u32_const(&mut out, "APERTURE_SUB", APERTURE_SUB);
 
     // Shared presentation transport (F3.3): dynamic process metadata table
     // (binding 67), primitive kinds and composition relation codes.

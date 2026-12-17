@@ -293,6 +293,10 @@ pub const GI_COARSE_DIV: usize = 4;
 /// The WGSL `FIELD_EDGE` constant mirrors this value.
 pub const CHART_EDGE_MARGIN: f32 = 0.12;
 pub const GI_SCALE: f32 = 16.0;
+/// Sub-cell sampling factor of the one aperture record shared by GI and direct
+/// shadow rays. One coarse support cell is represented as APERTURE_SUB^3
+/// sub-cells; the coarse byte/fraction is their derived average.
+pub const APERTURE_SUB: usize = 4;
 /// Bytes per radiance texel: RGBA16Float.
 const GI_RADIANCE_BYTES: usize = 8;
 /// Bytes per moment texel: RGBA8.
@@ -1514,6 +1518,108 @@ fn hash_mix(hash: &mut u64, value: u64) {
 
 fn hash_f32(hash: &mut u64, value: f32) {
     hash_mix(hash, u64::from(value.to_bits()));
+}
+
+/// Expand a coarse support/aperture record into the sub-cell aperture grid.
+/// Each coarse cell's value is replicated to its sub-cells; the renderer's
+/// holon path replaces this with the pack's fine projection.
+pub fn expand_aperture_sub(
+    support: &[u8],
+    aperture: &[f32],
+    dims: [usize; 3],
+    sub: usize,
+) -> Vec<f32> {
+    let sub_dims = [dims[0] * sub, dims[1] * sub, dims[2] * sub];
+    let mut out = vec![0.0f32; sub_dims[0] * sub_dims[1] * sub_dims[2]];
+    for z in 0..dims[2] {
+        for y in 0..dims[1] {
+            for x in 0..dims[0] {
+                let index = (z * dims[1] + y) * dims[0] + x;
+                let value = if support.get(index).copied().unwrap_or(0) == 0 {
+                    0.0
+                } else {
+                    aperture.get(index).copied().unwrap_or(1.0).clamp(0.0, 1.0)
+                };
+                for sz in 0..sub {
+                    for sy in 0..sub {
+                        for sx in 0..sub {
+                            let fx = x * sub + sx;
+                            let fy = y * sub + sy;
+                            let fz = z * sub + sz;
+                            out[(fz * sub_dims[1] + fy) * sub_dims[0] + fx] = value;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Boundary transmission between a coarse cell and its 3x3x3 neighbor from the
+/// shared sub-cell aperture grid. Four rays across the coupling patch sample
+/// four points between the coarse cell centres through the sub-cell record;
+/// each ray's minimum is its path transmission and the four are averaged. The
+/// result is the open fraction of the face path, not a cell-scale scalar.
+/// Mirrors `boundary_transmission` in `gi_cascade.wgsl`.
+pub fn aperture_transmission_between(
+    aperture_sub: &[f32],
+    dims: [usize; 3],
+    sub: usize,
+    cell: [usize; 3],
+    offset: [i32; 3],
+) -> f32 {
+    let sub_dims = [dims[0] * sub, dims[1] * sub, dims[2] * sub];
+    if sub == 0 || aperture_sub.len() != sub_dims[0] * sub_dims[1] * sub_dims[2] {
+        return 1.0;
+    }
+    for axis in 0..3 {
+        let n = cell[axis] as i32 + offset[axis];
+        if n < 0 || n >= dims[axis] as i32 {
+            return 0.0;
+        }
+    }
+    if offset == [0, 0, 0] {
+        let mut coord = [0usize; 3];
+        for axis in 0..3 {
+            let fine = (cell[axis] as f32 + 0.5) * sub as f32;
+            coord[axis] = (fine.floor() as i32).clamp(0, sub_dims[axis] as i32 - 1) as usize;
+        }
+        return aperture_sub[(coord[2] * sub_dims[1] + coord[1]) * sub_dims[0] + coord[0]];
+    }
+    // The two patch axes are the zero-offset axes first, then lowest active axis.
+    let zeros: Vec<usize> = (0..3).filter(|&axis| offset[axis] == 0).collect();
+    let active: Vec<usize> = (0..3).filter(|&axis| offset[axis] != 0).collect();
+    let patch = match zeros.len() {
+        0 => [0usize, 1usize],
+        1 => [zeros[0], active[0]],
+        _ => [zeros[0], zeros[1]],
+    };
+    let mut total = 0.0f32;
+    for ray in 0..4 {
+        let mut lateral = [0.0f32; 3];
+        lateral[patch[0]] = if ray & 1 == 0 { -0.25 } else { 0.25 };
+        lateral[patch[1]] = if ray & 2 == 0 { -0.25 } else { 0.25 };
+        let mut path = 1.0f32;
+        for sample in 0..4 {
+            let t = (sample as f32 + 0.5) * 0.25;
+            let mut coord = [0usize; 3];
+            for axis in 0..3 {
+                let fine = (cell[axis] as f32
+                    + 0.5
+                    + lateral[axis]
+                    + offset[axis] as f32 * t)
+                    * sub as f32;
+                let index = fine.floor() as i32;
+                coord[axis] = index.clamp(0, sub_dims[axis] as i32 - 1) as usize;
+            }
+            let value =
+                aperture_sub[(coord[2] * sub_dims[1] + coord[1]) * sub_dims[0] + coord[0]];
+            path = path.min(value);
+        }
+        total += path;
+    }
+    total * 0.25
 }
 
 pub fn build_gi_support_mask(support: &[u8], dims: [usize; 3]) -> Vec<u32> {
@@ -6793,6 +6899,7 @@ pub struct RoomRenderer {
     /// One open fraction per portal, cached from the one support's aperture.
     portal_state: [f32; MAX_PORTALS],
     base_aperture: Vec<f32>,
+    base_aperture_sub: Vec<f32>,
     base_room: ([f32; 3], [f32; 3]),
     holon_support_cells: usize,
     holon_generation_seen: u64,
@@ -7145,12 +7252,22 @@ fn select_support_authority(
     room_min: [f32; 3],
     room_max: [f32; 3],
     frame: Option<(&[u8], [usize; 3], &[f32])>,
-) -> Result<Option<(Vec<u8>, [usize; 3], Vec<f32>)>, String> {
+) -> Result<Option<(Vec<u8>, [usize; 3], Vec<f32>, Option<Vec<f32>>)>, String> {
     if let Some(pack) = pack {
         let cells = dims[0] * dims[1] * dims[2];
+        let sub_cells = cells * APERTURE_SUB * APERTURE_SUB * APERTURE_SUB;
         let mut support = vec![1u8; cells];
         let mut aperture = vec![1.0f32; cells];
-        pack.project_support(dims, room_min, room_max, &mut support, &mut aperture)?;
+        let mut aperture_sub = vec![0.0f32; sub_cells];
+        pack.project_support_sub(
+            dims,
+            room_min,
+            room_max,
+            APERTURE_SUB,
+            &mut support,
+            &mut aperture,
+            &mut aperture_sub,
+        )?;
         let mut counts = [0usize; 3];
         for value in &support {
             match *value {
@@ -7159,16 +7276,16 @@ fn select_support_authority(
                 _ => counts[0] += 1,
             }
         }
-        return Ok(Some((support, counts, aperture)));
+        return Ok(Some((support, counts, aperture, Some(aperture_sub))));
     }
     Ok(frame.map(|(support, counts, aperture)| {
-        (support.to_vec(), counts, aperture.to_vec())
+        (support.to_vec(), counts, aperture.to_vec(), None)
     }))
 }
 
 #[cfg(test)]
 mod support_authority_tests {
-    use super::select_support_authority;
+    use super::{select_support_authority, APERTURE_SUB};
     use rheo_dzog::holon::{HolonComplex, HolonPlane, HolonRegion, HolonSupport};
     use rheo_dzog::provenance::Origin;
 
@@ -7188,6 +7305,36 @@ mod support_authority_tests {
         assert_eq!(selected_support.0, support);
         assert_eq!(selected_support.1, [2, 1, 2]);
         assert_eq!(selected_support.2, aperture);
+        assert!(selected_support.3.is_none());
+    }
+
+    #[test]
+    fn subcell_aperture_transmission_is_directional() {
+        use super::{aperture_transmission_between, APERTURE_SUB};
+        let dims = [3, 1, 1];
+        let sub = APERTURE_SUB;
+        let sub_dims = [dims[0] * sub, dims[1] * sub, dims[2] * sub];
+        let mut fine = vec![1.0f32; sub_dims[0] * sub_dims[1] * sub_dims[2]];
+        let index = |x: usize, y: usize, z: usize| (z * sub_dims[1] + y) * sub_dims[0] + x;
+        // Center cell [1,0,0] has its low-x sub-cell slab blocked: a coarse
+        // average of 0.5 that must not leak through the solid side.
+        for z in 0..sub {
+            for y in 0..sub {
+                for x in 0..(sub / 2) {
+                    fine[index(sub + x, y, z)] = 0.0;
+                }
+            }
+        }
+        assert_eq!(
+            aperture_transmission_between(&fine, dims, sub, [1, 0, 0], [1, 0, 0]),
+            1.0,
+            "the open high-x side transmits to its free neighbor"
+        );
+        assert_eq!(
+            aperture_transmission_between(&fine, dims, sub, [1, 0, 0], [-1, 0, 0]),
+            0.0,
+            "the blocked low-x slab stops transmission"
+        );
     }
 
     #[test]
@@ -7210,10 +7357,15 @@ mod support_authority_tests {
         .expect("selection")
         .expect("pack authority");
         assert_eq!(
-            selected_support.0[0], 0,
-            "the pack's blocked cell must survive"
+            selected_support.0[0], 2,
+            "a pack cell with a partial fine wall is a coarse aperture"
         );
-        assert!(selected_support.1[2] > 0, "the blocked count must be derived");
+        assert!(selected_support.1[1] > 0, "the aperture count must be derived");
+        assert!(
+            selected_support.3.as_ref().is_some_and(|fine| fine.len()
+                == 4 * APERTURE_SUB * APERTURE_SUB * APERTURE_SUB),
+            "the pack path carries the sub-cell aperture grid"
+        );
     }
 }
 
@@ -9229,9 +9381,15 @@ impl RoomRenderer {
                 },
             ],
         });
+        let gi_cascade_raw = shader_text("gi_cascade.wgsl", GI_CASCADE_SHADER);
+        let gi_cascade_owned = if gi_cascade_raw.contains("const APERTURE_SUB") {
+            gi_cascade_raw.into_owned()
+        } else {
+            format!("const APERTURE_SUB: u32 = {APERTURE_SUB}u;\n{gi_cascade_raw}")
+        };
         let gi_cascade_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("dzog room gi cascade shader"),
-            source: wgpu::ShaderSource::Wgsl(shader_text("gi_cascade.wgsl", GI_CASCADE_SHADER)),
+            source: wgpu::ShaderSource::Wgsl(gi_cascade_owned.into()),
         });
         let gi_cascade_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -10139,9 +10297,9 @@ impl RoomRenderer {
         let gi_aperture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("dzog room gi aperture"),
             size: wgpu::Extent3d {
-                width: gi_dims[0] as u32,
-                height: gi_dims[1] as u32,
-                depth_or_array_layers: gi_dims[2] as u32,
+                width: (gi_dims[0] * APERTURE_SUB) as u32,
+                height: (gi_dims[1] * APERTURE_SUB) as u32,
+                depth_or_array_layers: (gi_dims[2] * APERTURE_SUB) as u32,
             },
             mip_level_count: 1,
             sample_count: 1,
@@ -11543,6 +11701,7 @@ impl RoomRenderer {
             base_support: Vec::new(),
             portal_state: [0.0; MAX_PORTALS],
             base_aperture: Vec::new(),
+            base_aperture_sub: Vec::new(),
             base_room: ([0.0; 3], [0.0; 3]),
             holon_support_cells: 0,
             holon_generation_seen: 0,
@@ -13063,6 +13222,7 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
         queue: &wgpu::Queue,
         support_bytes: &[u8],
         support_aperture: &[f32],
+        support_aperture_sub: &[f32],
     ) {
         let mut support_hash = 1469598103934665603u64;
         for value in support_bytes {
@@ -13078,6 +13238,20 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                 .collect()
         };
         for value in &aperture {
+            hash_f32(&mut support_hash, *value);
+        }
+        let sub_dims = [
+            self.gi_dims[0] * APERTURE_SUB,
+            self.gi_dims[1] * APERTURE_SUB,
+            self.gi_dims[2] * APERTURE_SUB,
+        ];
+        let expected_sub = sub_dims[0] * sub_dims[1] * sub_dims[2];
+        let aperture_sub: Vec<f32> = if support_aperture_sub.len() == expected_sub {
+            support_aperture_sub.to_vec()
+        } else {
+            expand_aperture_sub(support_bytes, &aperture, self.gi_dims, APERTURE_SUB)
+        };
+        for value in &aperture_sub {
             hash_f32(&mut support_hash, *value);
         }
         for value in self.gi_dims {
@@ -13118,16 +13292,16 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
             },
-            bytemuck::cast_slice(&aperture),
+            bytemuck::cast_slice(&aperture_sub),
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(self.gi_dims[0] as u32 * 4),
-                rows_per_image: Some(self.gi_dims[1] as u32),
+                bytes_per_row: Some(sub_dims[0] as u32 * 4),
+                rows_per_image: Some(sub_dims[1] as u32),
             },
             wgpu::Extent3d {
-                width: self.gi_dims[0] as u32,
-                height: self.gi_dims[1] as u32,
-                depth_or_array_layers: self.gi_dims[2] as u32,
+                width: sub_dims[0] as u32,
+                height: sub_dims[1] as u32,
+                depth_or_array_layers: sub_dims[2] as u32,
             },
         );
         self.support_mask_hash = support_hash;
@@ -14468,7 +14642,7 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                 )
             }),
         )?;
-        let (mut support_bytes, support_counts, mut support_aperture) =
+        let (mut support_bytes, support_counts, mut support_aperture, selected_aperture_sub) =
             if let Some(selected) = selected_support {
                 selected
             } else {
@@ -14485,7 +14659,7 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                     apertures: &scene.options.apertures,
                     fractional_apertures: &scene.options.fractional_apertures,
                 });
-                (cells, counts, aperture)
+                (cells, counts, aperture, None)
             };
         // An observed frame carries no aperture plane; its binary support is
         // the whole record. Normalize once so the projection has both faces.
@@ -14495,20 +14669,31 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                 .map(|value| if *value == 0 { 0.0 } else { 1.0 })
                 .collect();
         }
+        let mut support_aperture_sub = selected_aperture_sub
+            .unwrap_or_else(|| expand_aperture_sub(&support_bytes, &support_aperture, self.gi_dims, APERTURE_SUB));
         // The coarse support is a projection of the one complex. Keep the
         // scene's base so an upload can reproject without rebuilding it.
         self.base_support = support_bytes.clone();
         self.base_aperture = support_aperture.clone();
+        self.base_aperture_sub = support_aperture_sub.clone();
         self.base_room = (scene.room_min, scene.room_max);
         if !self.holons.support_projected {
             if let Some(pack) = self.holons.pack.as_ref() {
-                self.holon_support_cells = pack.project_support(
+                let mut projected_support = support_bytes.clone();
+                let mut projected_aperture = support_aperture.clone();
+                let mut projected_sub = support_aperture_sub.clone();
+                self.holon_support_cells = pack.project_support_sub(
                     self.gi_dims,
                     scene.room_min,
                     scene.room_max,
-                    &mut support_bytes,
-                    &mut support_aperture,
+                    APERTURE_SUB,
+                    &mut projected_support,
+                    &mut projected_aperture,
+                    &mut projected_sub,
                 )?;
+                support_bytes = projected_support;
+                support_aperture = projected_aperture;
+                support_aperture_sub = projected_sub;
             }
         }
         self.gi_support_counts = support_counts;
@@ -14637,7 +14822,12 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
             active.resize(MAX_GI_BRICKS * 16, 0);
             queue.write_buffer(&self.gi_active, 0, &active);
         }
-        self.upload_gi_support(queue, &support_bytes, &support_aperture);
+        self.upload_gi_support(
+            queue,
+            &support_bytes,
+            &support_aperture,
+            &support_aperture_sub,
+        );
         let up_t3 = std::time::Instant::now();
         // The support texture is a static relation of the room and the portal
         // state; rebuild and upload only when that relation changes.
@@ -15979,10 +16169,23 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                 .map(|value| if *value == 0 { 0.0 } else { 1.0 })
                 .collect();
         }
+        let mut aperture_sub = self.base_aperture_sub.clone();
+        let sub_cells = self.gi_dims[0] * self.gi_dims[1] * self.gi_dims[2]
+            * APERTURE_SUB * APERTURE_SUB * APERTURE_SUB;
+        if aperture_sub.len() != sub_cells {
+            aperture_sub = expand_aperture_sub(&support, &aperture, self.gi_dims, APERTURE_SUB);
+        }
         let (min, max) = self.base_room;
-        self.holon_support_cells =
-            pack.project_support(self.gi_dims, min, max, &mut support, &mut aperture)?;
-        self.upload_gi_support(queue, &support, &aperture);
+        self.holon_support_cells = pack.project_support_sub(
+            self.gi_dims,
+            min,
+            max,
+            APERTURE_SUB,
+            &mut support,
+            &mut aperture,
+            &mut aperture_sub,
+        )?;
+        self.upload_gi_support(queue, &support, &aperture, &aperture_sub);
         Ok(())
     }
 

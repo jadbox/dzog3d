@@ -6,8 +6,8 @@
 
 use rheo_dzog_render::level::observe_scene;
 use rheo_dzog_render::room::{
-    build_gi_support_mask, Panel, PanelKind, RoomCamera, RoomLight, RoomOptions, RoomRenderer,
-    RoomScene, GI_SCALE,
+    aperture_transmission_between, build_gi_support_mask, expand_aperture_sub, Panel, PanelKind,
+    RoomCamera, RoomLight, RoomOptions, RoomRenderer, RoomScene, APERTURE_SUB, GI_SCALE,
 };
 
 const GI_DIMS: [usize; 3] = [16, 10, 20];
@@ -195,6 +195,12 @@ fn main() -> Result<(), String> {
             .map(|value| if *value == 0 { 0.0 } else { 1.0 })
             .collect()
     };
+    let aperture_sub = expand_aperture_sub(
+        &frame.field.support,
+        &aperture,
+        dims,
+        APERTURE_SUB,
+    );
     let mut albedo = vec![[0.0f32; 3]; cells];
     for z in 0..dims[2] {
         for y in 0..dims[1] {
@@ -278,7 +284,13 @@ fn main() -> Result<(), String> {
                                 if support_mask[linear] & (1u32 << bit) == 0 {
                                     continue;
                                 }
-                                let transmission = aperture[nlinear];
+                                let transmission = aperture_transmission_between(
+                                    &aperture_sub,
+                                    dims,
+                                    APERTURE_SUB,
+                                    [x, y, z],
+                                    [dx, dy, dz],
+                                );
                                 if transmission <= 0.0 {
                                     continue;
                                 }

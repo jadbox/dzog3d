@@ -27,6 +27,73 @@ struct GiParams {
 @group(0) @binding(9) var moment_storage: texture_storage_3d<rgba8unorm, write>;
 @group(0) @binding(32) var coarse_tex: texture_3d<f32>;
 
+/// Transmission of the shared sub-cell aperture record between a coarse cell
+/// and one of its 3x3x3 neighbors. Four rays across the coupling patch sample
+/// four points between the coarse cell centres through the sub-cell grid; each
+/// ray's minimum is its path transmission and the four are averaged. Mirrors
+/// `aperture_transmission_between` on the CPU.
+fn boundary_transmission(center: vec3<u32>, dims: vec3<u32>, offset: vec3<i32>) -> f32 {
+    let n = vec3<i32>(center) + offset;
+    if (any(n < vec3<i32>(0)) || any(n >= vec3<i32>(dims))) {
+        return 0.0;
+    }
+    let sub = f32(APERTURE_SUB);
+    let sub_dims = vec3<i32>(dims) * i32(APERTURE_SUB);
+    if (all(offset == vec3<i32>(0))) {
+        let fine = (vec3<f32>(center) + vec3<f32>(0.5)) * sub;
+        let coord = clamp(
+            vec3<i32>(floor(fine)),
+            vec3<i32>(0),
+            sub_dims - vec3<i32>(1),
+        );
+        return textureLoad(aperture_tex, vec3<u32>(coord), 0).r;
+    }
+    // The two patch axes are the zero-offset axes first, then lowest active axis.
+    var p0 = 0u;
+    var p1 = 1u;
+    if (offset.x == 0 && offset.y == 0) {
+        p0 = 0u;
+        p1 = 1u;
+    } else if (offset.x == 0 && offset.z == 0) {
+        p0 = 0u;
+        p1 = 2u;
+    } else if (offset.y == 0 && offset.z == 0) {
+        p0 = 1u;
+        p1 = 2u;
+    } else if (offset.x == 0) {
+        p0 = 0u;
+        p1 = 1u;
+    } else if (offset.y == 0) {
+        p0 = 0u;
+        p1 = 1u;
+    } else if (offset.z == 0) {
+        p0 = 0u;
+        p1 = 2u;
+    }
+    var total = 0.0;
+    for (var ray = 0u; ray < 4u; ray = ray + 1u) {
+        var lateral = vec3<f32>(0.0);
+        let a0 = select(0.25, -0.25, (ray & 1u) == 0u);
+        let a1 = select(0.25, -0.25, (ray & 2u) == 0u);
+        lateral[p0] = a0;
+        lateral[p1] = a1;
+        var path = 1.0;
+        for (var sample = 0u; sample < 4u; sample = sample + 1u) {
+            let t = (f32(sample) + 0.5) * 0.25;
+            let fine = (vec3<f32>(center) + vec3<f32>(0.5) + lateral
+                + vec3<f32>(offset) * t) * sub;
+            let coord = clamp(
+                vec3<i32>(floor(fine)),
+                vec3<i32>(0),
+                sub_dims - vec3<i32>(1),
+            );
+            path = min(path, textureLoad(aperture_tex, vec3<u32>(coord), 0).r);
+        }
+        total += path;
+    }
+    return total * 0.25;
+}
+
 @compute @workgroup_size(4, 4, 4)
 fn gi_cascade(@builtin(global_invocation_id) id: vec3<u32>) {
     let dims = vec3<u32>(params.dims.xyz);
@@ -60,7 +127,7 @@ fn gi_cascade(@builtin(global_invocation_id) id: vec3<u32>) {
                 if ((support & (1u << bit)) == 0u) {
                     continue;
                 }
-                let transmission = textureLoad(aperture_tex, neighbor, 0).r;
+                let transmission = boundary_transmission(vec3<u32>(id), dims, vec3<i32>(dx, dy, dz));
                 // A blocked aperture is an absent neighbour, not a black one:
                 // counting it in the normalizer would darken the boundary.
                 if (transmission <= 0.0) {
@@ -163,7 +230,7 @@ fn gi_cascade_sparse(
                 if (neighbor_support == 0u) {
                     continue;
                 }
-                let transmission = textureLoad(aperture_tex, nc, 0).r;
+                let transmission = boundary_transmission(cell, dims, vec3<i32>(dx, dy, dz));
                 if (transmission <= 0.0) {
                     continue;
                 }

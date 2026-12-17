@@ -864,6 +864,227 @@ impl HolonPack {
         Ok(touched)
     }
 
+    /// Sub-cell aperture projection of the same fine complex. Each packed
+    /// region stamps its transmission into the sub-cell grid its world cell
+    /// overlaps; the coarse support and aperture are then derived as the
+    /// average of their sub-cells. This is one projection at finer sampling,
+    /// not a third occupancy authority.
+    pub fn project_support_sub(
+        &self,
+        dims: [usize; 3],
+        room_min: [f32; 3],
+        room_max: [f32; 3],
+        sub: usize,
+        support: &mut [u8],
+        aperture: &mut [f32],
+        aperture_sub: &mut [f32],
+    ) -> Result<usize, String> {
+        if dims.contains(&0) || sub == 0 {
+            return Err("holon support projection grid is invalid".into());
+        }
+        let cells = dims[0] * dims[1] * dims[2];
+        let sub_dims = [dims[0] * sub, dims[1] * sub, dims[2] * sub];
+        let sub_cells = sub_dims[0] * sub_dims[1] * sub_dims[2];
+        if support.len() != cells
+            || aperture.len() != cells
+            || aperture_sub.len() != sub_cells
+        {
+            return Err("holon support projection grid is invalid".into());
+        }
+        if (0..3).any(|axis| !(room_max[axis] > room_min[axis])) {
+            return Err("holon support projection bounds are invalid".into());
+        }
+        let regions = self.region_count as usize;
+        if self.cells.len() < regions * HOLON_CELL_BYTES
+            || self.headers.len() < regions * HOLON_HEADER_BYTES
+        {
+            return Err("holon pack tables are shorter than the region count".into());
+        }
+        let u32_at = |bytes: &[u8], offset: usize| -> u32 {
+            u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+        };
+        let f32_at = |bytes: &[u8], offset: usize| -> f32 {
+            f32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+        };
+        // Seed the fine grid from the current coarse authority so an overlay
+        // never opens what the base support closed.
+        for z in 0..dims[2] {
+            for y in 0..dims[1] {
+                for x in 0..dims[0] {
+                    let index = (z * dims[1] + y) * dims[0] + x;
+                    let value = if support[index] == 0 {
+                        0.0
+                    } else {
+                        aperture[index].clamp(0.0, 1.0)
+                    };
+                    for sz in 0..sub {
+                        for sy in 0..sub {
+                            for sx in 0..sub {
+                                let fx = x * sub + sx;
+                                let fy = y * sub + sy;
+                                let fz = z * sub + sz;
+                                aperture_sub[(fz * sub_dims[1] + fy) * sub_dims[0] + fx] = value;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let sub_grid = [
+            (room_max[0] - room_min[0]) / sub_dims[0] as f32,
+            (room_max[1] - room_min[1]) / sub_dims[1] as f32,
+            (room_max[2] - room_min[2]) / sub_dims[2] as f32,
+        ];
+        let fine = self.support_cell.max(1.0e-4);
+        let mut touched = 0usize;
+        for region in 0..regions {
+            let header = region * HOLON_HEADER_BYTES;
+            let plane_count = u32_at(&self.headers, header + 32) as usize;
+            if plane_count == 0 {
+                continue;
+            }
+            let plane_offset = u32_at(&self.headers, header + 52) as usize;
+            if self.planes.len() < (plane_offset + plane_count) * HOLON_PLANE_BYTES {
+                return Err("holon pack plane table is short".into());
+            }
+            let mut transmission = 1.0f32;
+            for plane in 0..plane_count {
+                let offset = (plane_offset + plane) * HOLON_PLANE_BYTES;
+                transmission = transmission.min(f32_at(&self.planes, offset + 20));
+            }
+            if transmission >= 1.0 - 1.0e-6 {
+                continue;
+            }
+            let cell = region * HOLON_CELL_BYTES;
+            let mut low = [0usize; 3];
+            let mut high = [0usize; 3];
+            let mut inside = true;
+            for axis in 0..3 {
+                let index = i32::from_le_bytes(
+                    self.cells[cell + axis * 4..cell + axis * 4 + 4]
+                        .try_into()
+                        .unwrap(),
+                ) as f32;
+                let min = self.support_origin[axis] + index * fine;
+                let max = min + fine;
+                if max <= room_min[axis] || min >= room_max[axis] {
+                    inside = false;
+                    break;
+                }
+                // Sample the sub-cells whose centres lie inside the region's
+                // world cell; the fallback keeps a sub-cell-thin region present.
+                let mut lo = ((min - room_min[axis]) / sub_grid[axis] - 0.5).ceil();
+                let mut hi = ((max - room_min[axis]) / sub_grid[axis] - 0.5).floor();
+                if hi < lo {
+                    let middle = 0.5 * (min + max);
+                    lo = ((middle - room_min[axis]) / sub_grid[axis]).floor();
+                    hi = lo;
+                }
+                lo = lo.max(0.0);
+                hi = hi.min(sub_dims[axis] as f32 - 1.0);
+                if hi < lo {
+                    inside = false;
+                    break;
+                }
+                low[axis] = lo as usize;
+                high[axis] = hi as usize;
+            }
+            if !inside {
+                continue;
+            }
+            for fz in low[2]..=high[2] {
+                for fy in low[1]..=high[1] {
+                    for fx in low[0]..=high[0] {
+                        let index = (fz * sub_dims[1] + fy) * sub_dims[0] + fx;
+                        if transmission <= 1.0e-4 {
+                            aperture_sub[index] = 0.0;
+                        } else if aperture_sub[index] > 0.0 {
+                            aperture_sub[index] = aperture_sub[index].min(transmission);
+                        }
+                    }
+                }
+            }
+        }
+        // Coarse support and aperture are derived from the fine grid: a cell
+        // with mixed blocked/free sub-cells is an aperture of the open fraction.
+        let per_cell = sub * sub * sub;
+        for z in 0..dims[2] {
+            for y in 0..dims[1] {
+                for x in 0..dims[0] {
+                    let index = (z * dims[1] + y) * dims[0] + x;
+                    let mut sum = 0.0f32;
+                    for sz in 0..sub {
+                        for sy in 0..sub {
+                            for sx in 0..sub {
+                                let fx = x * sub + sx;
+                                let fy = y * sub + sy;
+                                let fz = z * sub + sz;
+                                sum += aperture_sub
+                                    [(fz * sub_dims[1] + fy) * sub_dims[0] + fx];
+                            }
+                        }
+                    }
+                    let average = (sum / per_cell as f32).clamp(0.0, 1.0);
+                    // A fully blocked sub-cell layer perpendicular to any axis
+                    // is a separating wall sheet, not an open cell with average
+                    // transmission: keep the coarse cell closed like the wall
+                    // strata it projects. A hole in the sheet leaves the layer
+                    // incomplete, so the cell becomes a sub-cell aperture.
+                    let mut barrier = false;
+                    if average > 1.0e-6 && average < 1.0 - 1.0e-6 {
+                        for axis in 0..3 {
+                            for slab in 0..sub {
+                                let mut plane_blocked = true;
+                                'slab: for b in 0..sub {
+                                    for a in 0..sub {
+                                        let mut coord = [x * sub, y * sub, z * sub];
+                                        let other = match axis {
+                                            0 => (1usize, 2usize),
+                                            1 => (0usize, 2usize),
+                                            _ => (0usize, 1usize),
+                                        };
+                                        coord[axis] += slab;
+                                        coord[other.0] += a;
+                                        coord[other.1] += b;
+                                        let value = aperture_sub
+                                            [(coord[2] * sub_dims[1] + coord[1])
+                                                * sub_dims[0]
+                                                + coord[0]];
+                                        if value > 1.0e-4 {
+                                            plane_blocked = false;
+                                            break 'slab;
+                                        }
+                                    }
+                                }
+                                if plane_blocked {
+                                    barrier = true;
+                                    break;
+                                }
+                            }
+                            if barrier {
+                                break;
+                            }
+                        }
+                    }
+                    let value = if average <= 1.0e-6 || barrier {
+                        0u8
+                    } else if average >= 1.0 - 1.0e-6 {
+                        1u8
+                    } else {
+                        2u8
+                    };
+                    let average = if value == 0 { 0.0 } else { average };
+                    if support[index] == 1 && value != 1 {
+                        touched += 1;
+                    }
+                    support[index] = value;
+                    aperture[index] = average;
+                }
+            }
+        }
+        Ok(touched)
+    }
+
     /// Serialize the pack for a bundle section. One header, then the four
     /// tables; the format is transport, not a second structure.
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -1266,6 +1487,38 @@ mod tests {
         let index = (0 * 8 + 5) * 8 + 0;
         assert_eq!(cells[index], 2);
         assert!((aperture[index] - 0.4).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn subcell_projection_keeps_a_hole_inside_a_coarse_cell() {
+        let support = HolonSupport::new([8, 8, 8], [0.0; 3], 0.5).expect("support");
+        let mut complex = HolonComplex::new(support);
+        let opaque = HolonPlane::new([0.0, 1.0, 0.0], 0.0, 1.0, 0.0).expect("opaque");
+        let region = HolonRegion::from_planes(&[opaque], 0, Origin::Observed).expect("region");
+        complex.insert([0, 0, 0], region).expect("insert");
+        let pack = complex.pack();
+        let dims = [2, 2, 2];
+        let sub = 4usize;
+        let mut cells = vec![1u8; 8];
+        let mut aperture = vec![1.0f32; 8];
+        let mut fine = vec![1.0f32; 8 * sub * sub * sub];
+        pack.project_support_sub(
+            dims,
+            [0.0; 3],
+            [4.0; 3],
+            sub,
+            &mut cells,
+            &mut aperture,
+            &mut fine,
+        )
+        .expect("project");
+        // The coarse cell contains one blocked 0.5m sub-cell and 63 free
+        // sub-cells: the derived coarse record is a partial aperture, not a wall.
+        assert_eq!(cells[0], 2);
+        assert!((aperture[0] - 63.0 / 64.0).abs() < 1.0e-5);
+        assert_eq!(fine[0], 0.0);
+        assert_eq!(fine[1], 1.0, "adjacent sub-cell stays free");
+        assert_eq!(cells[1], 1, "untouched coarse cell stays free");
     }
 
     #[test]

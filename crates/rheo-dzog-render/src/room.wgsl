@@ -3159,9 +3159,9 @@ fn sky_blocked(p: vec3<f32>, d: vec3<f32>, reach: f32) -> bool {
 /// the one Occupancy::Aperture record the GI probes already read; the direct
 /// shadow ray reads the same record, so a partial cell is not binary twice.
 fn aperture_fraction_at(p: vec3<f32>) -> f32 {
-    let dims = vec3<u32>(camera.gi_dims.xyz);
+    let dims = vec3<u32>(camera.gi_dims.xyz) * APERTURE_SUB;
     let uv = (p - camera.room_min.xyz)
-        / (camera.room_max.xyz - camera.room_min.xyz);
+        / max(camera.room_max.xyz - camera.room_min.xyz, vec3<f32>(1.0e-5));
     if (any(uv < vec3<f32>(0.0)) || any(uv > vec3<f32>(1.0))) {
         return 0.0;
     }
@@ -4709,14 +4709,23 @@ fn holon_transmission(origin: vec3<f32>, dir: vec3<f32>, sealed: bool) -> f32 {
             let linear = u32(v.z) * dims.x * dims.y + u32(v.y) * dims.x + u32(v.x);
             let id = holon_index[linear];
             if (id != 0u) {
-                let header = holon_headers[id - 1u];
-                let offset = header.aux.y;
-                let plane_count = header.counts.x;
-                for (var k = 0u; k < plane_count; k = k + 1u) {
-                    let plane = holon_planes[offset + k];
-                    let facing = dot(plane.plane.xyz, rd);
-                    if (abs(facing) > 1.0e-6) {
-                        transmission *= plane.ap.y;
+                let pp = origin + rd * t;
+                let uv = (pp - camera.room_min.xyz)
+                    / max(camera.room_max.xyz - camera.room_min.xyz, vec3<f32>(1.0e-5));
+                if (camera.gi_dims.w > 0.5
+                    && all(uv >= vec3<f32>(0.0))
+                    && all(uv <= vec3<f32>(1.0))) {
+                    transmission *= aperture_fraction_at(pp);
+                } else {
+                    let header = holon_headers[id - 1u];
+                    let offset = header.aux.y;
+                    let plane_count = header.counts.x;
+                    for (var k = 0u; k < plane_count; k = k + 1u) {
+                        let plane = holon_planes[offset + k];
+                        let facing = dot(plane.plane.xyz, rd);
+                        if (abs(facing) > 1.0e-6) {
+                            transmission *= plane.ap.y;
+                        }
                     }
                 }
                 if (transmission <= 0.0) {

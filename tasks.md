@@ -1262,6 +1262,26 @@ attested measurement.
     free motion: a door opens and GI lags, or the floor-wall junction flashes on
     a smooth walk. The sub-cell aperture representation and finer junction
     field must remove the leak/band in free roam, not merely in a fixed pose.
+  - Progress (2026-12-17): sub-cell aperture representation landed.
+    `HolonPack::project_support_sub` projects the fine complex into a
+    `4^3` sub-cell grid per coarse GI cell (coarse support/aperture derived;
+    a complete blocked sub-cell plane stays a closed wall, a wall with a hole
+    becomes a directional sub-cell aperture); `expand_aperture_sub` carries the
+    frame/authored path; dense/sparse `gi_cascade.wgsl` and direct
+    `aperture_fraction_at`/`holon_transmission` read the same `R32Float`
+    sub-cell record. `boundary_transmission` averages four patch rays x four
+    segment samples and is mirrored by `aperture_transmission_between`; GPU
+    cascade parity passes (`mean_abs 0.000879`, `max_abs 0.015625`, tolerance
+    `0.02`/`0.25`), directional test passes (solid side `0`, opening `1` from a
+    coarse aperture `0.5`), and holon projection test keeps a hole inside a
+    coarse cell. Demo3d pack projection changes `6251 free / 0 aperture /
+    949 blocked` -> `6251 / 24 / 925`; fixture base refreshed (39,733 changed
+    pixels localized to bottom-right, max delta 24, p95 8.99 ms within 3.00 ms
+    noise). **Still open:** valid aperture A/B gate on a pinned fixture (the
+    historical `demo3d --wall` A/B remains invalid because `run_wall` zeroes
+    `frame.field` while the pack wins support authority; current `0.013` mean
+    `|d|` / `2 > 3` is not a replacement measurement). Floor-wall refinement
+    and accepted-limit deletion remain open.
 
 - [~] **G8 — Enforce the ontology in the type system and gates.** Provenance
   cannot silently upgrade (compile/type error); adding a second carrier or a
