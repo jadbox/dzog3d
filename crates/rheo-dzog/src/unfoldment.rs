@@ -5122,10 +5122,12 @@ fn oriented_quad(mut corners: [[f32; 3]; 4], normal: [f32; 3]) -> [[f32; 3]; 4] 
     corners
 }
 
-/// Project every seed feature/lamp closure record into one exact quad with
-/// its recorded provenance (observed features stay Observed; inferred
-/// feature closures stay InferredClosure). Placement uses the observed seed
-/// bounds and the feature's normalized anchor/extent, never grammar ratios.
+/// Project every seed feature/lamp closure record with its recorded
+/// provenance (observed features stay Observed; inferred feature closures
+/// stay InferredClosure): a measured biome object emits the generic
+/// support-attached volume carrier, while legacy seeds keep the single-quad
+/// fallback. Placement uses the observed seed bounds and the feature's
+/// normalized anchor/extent, never grammar ratios.
 /// Named prior for the inferred luminaire flux closure: observed feature
 /// emission values are normalized evidence cues; ceiling fixtures use this
 /// gain so the emitted light participates in localized transport/shadows.
@@ -5145,6 +5147,306 @@ fn projected_feature_emission(feature: &SeedFeature) -> f32 {
     } else {
         raw
     }
+}
+
+/// One support-plane carrier envelope in the derived horizontal frame. Object
+/// carriers are clamped inside this envelope and stay attached to their
+/// support plane.
+#[derive(Clone, Copy)]
+struct CarrierEnvelope {
+    axis_u: [f32; 3],
+    axis_v: [f32; 3],
+    u_min: f32,
+    u_max: f32,
+    v_min: f32,
+    v_max: f32,
+    y_min: f32,
+    y_max: f32,
+}
+
+/// World-surface object p-sets only: free actors and observer-attached layers
+/// never enter world geometry.
+fn world_surface_biome_object(object: &crate::implicate::BiomeObject) -> bool {
+    object.attachment == crate::observed_world::ObjectAttachment::Surface
+        && !object.observer_attached
+}
+
+fn biome_room_offset(seed: &ImplicateSeed) -> usize {
+    let biome_regions = seed.biome.as_ref().map_or(0, |biome| biome.regions.len());
+    seed.rooms.len().saturating_sub(biome_regions)
+}
+
+fn feature_biome_region(seed: &ImplicateSeed, feature_room: u16) -> Option<usize> {
+    let biome = seed.biome.as_ref()?;
+    let region = (feature_room as usize).checked_sub(biome_room_offset(seed))?;
+    (region < biome.regions.len()).then_some(region)
+}
+
+/// Resolve the measured object p-set owned by a seed feature. Matching is
+/// one-to-one and deterministic (nearest anchor, then weight, then seed order)
+/// within the same biome region/support/material; legacy seeds without biome
+/// objects return `None` and keep the compact feature fallback.
+fn match_feature_biome_object_index(
+    seed: &ImplicateSeed,
+    feature: &SeedFeature,
+    biome_region: usize,
+    used: &mut [bool],
+) -> Option<usize> {
+    let biome = seed.biome.as_ref()?;
+    let anchor = feature.anchor;
+    let (index, _) = biome
+        .objects
+        .iter()
+        .enumerate()
+        .filter(|(index, object)| {
+            !used.get(*index).copied().unwrap_or(true)
+                && world_surface_biome_object(object)
+                && object.region as usize == biome_region
+                && object.support == feature.support
+                && object.material == feature.material
+        })
+        .min_by(|a, b| {
+            let da = (a.1.anchor[0] - anchor[0]).abs() + (a.1.anchor[1] - anchor[1]).abs();
+            let db = (b.1.anchor[0] - anchor[0]).abs() + (b.1.anchor[1] - anchor[1]).abs();
+            da.total_cmp(&db)
+                .then_with(|| b.1.weight.total_cmp(&a.1.weight))
+                .then_with(|| a.0.cmp(&b.0))
+        })?;
+    used[index] = true;
+    Some(index)
+}
+
+fn feature_biome_object<'a>(
+    seed: &'a ImplicateSeed,
+    feature: &SeedFeature,
+    used: &mut [bool],
+) -> Option<&'a crate::implicate::BiomeObject> {
+    let region = feature_biome_region(seed, feature.room)?;
+    let index = match_feature_biome_object_index(seed, feature, region, used)?;
+    seed.biome.as_ref()?.objects.get(index)
+}
+
+fn carrier_local(p: [f32; 3], bounds: &CarrierEnvelope) -> [f32; 3] {
+    [
+        p[0] * bounds.axis_u[0] + p[2] * bounds.axis_u[2],
+        p[0] * bounds.axis_v[0] + p[2] * bounds.axis_v[2],
+        p[1],
+    ]
+}
+
+/// One generic object carrier from a measured `ObjectDetail` (or compact
+/// feature fallback): an oriented, support-attached volume with a front face
+/// and extruded bevel sides. The back face sits on the support plane, corners
+/// are clamped inside the room envelope, and every face carries the feature
+/// record's provenance/material/form/emission unchanged.
+fn feature_object_quads(
+    seed: &ImplicateSeed,
+    feature: &SeedFeature,
+    object: Option<&crate::implicate::BiomeObject>,
+    base_center: [f32; 3],
+    normal: [f32; 3],
+    tangent_u: [f32; 3],
+    tangent_v: [f32; 3],
+    half_u: f32,
+    half_v: f32,
+    role: u32,
+    material: &SeedMaterial,
+    emission: f32,
+    bounds: Option<CarrierEnvelope>,
+) -> Vec<ArchQuad> {
+    let normal = closure_normalize(normal);
+    let mut tu = closure_normalize(tangent_u);
+    let mut tv = closure_normalize(tangent_v);
+    let mut hu = half_u;
+    let mut hv = half_v;
+    let mut thickness = 0.015;
+    if let Some(object) = object {
+        if let Some(orientation) = object.orientation {
+            let ou = closure_dot(orientation, tu);
+            let ov = closure_dot(orientation, tv);
+            let len = (ou * ou + ov * ov).sqrt();
+            if len > 0.25 {
+                let c = ou / len;
+                let s = ov / len;
+                let rotated_u = [
+                    tu[0] * c + tv[0] * s,
+                    tu[1] * c + tv[1] * s,
+                    tu[2] * c + tv[2] * s,
+                ];
+                let rotated_v = [
+                    -tu[0] * s + tv[0] * c,
+                    -tu[1] * s + tv[1] * c,
+                    -tu[2] * s + tv[2] * c,
+                ];
+                tu = closure_normalize(rotated_u);
+                tv = closure_normalize(rotated_v);
+            }
+        }
+        if let Some(extent) = object.extent_world {
+            let extent_along = |direction: [f32; 3]| -> f32 {
+                extent[0].abs() * direction[0].abs()
+                    + extent[1].abs() * direction[1].abs()
+                    + extent[2].abs() * direction[2].abs()
+            };
+            let extent_u = extent_along(tu);
+            let extent_v = extent_along(tv);
+            let normal_extent = extent_along(normal);
+            if extent_u.is_finite() && extent_u > 0.0 {
+                hu = extent_u.clamp(0.02, (hu * 2.5).max(0.05));
+            }
+            if extent_v.is_finite() && extent_v > 0.0 {
+                hv = extent_v.clamp(0.02, (hv * 2.5).max(0.05));
+            }
+            if normal_extent.is_finite() && normal_extent > 0.0 {
+                thickness = normal_extent.clamp(0.015, 0.40);
+            }
+        }
+        if let Some(relief) = object.relief {
+            thickness = thickness.max((0.015 + relief.clamp(0.0, 1.0) * 0.12).min(0.40));
+        }
+        if let Some(depth) = object.depth {
+            // Stereo depth varies across the object; use it only to bound a
+            // measured protrusion, never as a floating offset.
+            thickness = thickness.max((depth * 0.015).clamp(0.015, 0.25));
+        }
+    }
+    let mut base_center = base_center;
+    if let Some(bounds) = bounds {
+        let local_u = carrier_local(tu, &bounds);
+        let local_v = carrier_local(tv, &bounds);
+        let local_n = carrier_local(normal, &bounds);
+        let mut local_c = carrier_local(base_center, &bounds);
+        let bmin = [bounds.u_min, bounds.v_min, bounds.y_min];
+        let bmax = [bounds.u_max, bounds.v_max, bounds.y_max];
+        let mut hu_l = hu.max(0.0);
+        let mut hv_l = hv.max(0.0);
+        for _ in 0..3 {
+            let mut adjusted = false;
+            for axis in 0..3 {
+                let avail = 0.5 * (bmax[axis] - bmin[axis]).max(0.0);
+                let a = local_u[axis].abs();
+                let b = local_v[axis].abs();
+                let spread = a * hu_l + b * hv_l;
+                if spread > avail + 1.0e-6 {
+                    if a <= 1.0e-6 && b > 1.0e-6 {
+                        hv_l = (avail / b).max(0.0);
+                    } else if b <= 1.0e-6 && a > 1.0e-6 {
+                        hu_l = (avail / a).max(0.0);
+                    } else if spread > 0.0 {
+                        let scale = (avail / spread).max(0.0);
+                        hu_l *= scale;
+                        hv_l *= scale;
+                    }
+                    adjusted = true;
+                }
+            }
+            if !adjusted {
+                break;
+            }
+        }
+        hu = hu_l;
+        hv = hv_l;
+        for axis in 0..3 {
+            let spread = local_u[axis].abs() * hu + local_v[axis].abs() * hv;
+            let lo = bmin[axis] + spread;
+            let hi = bmax[axis] - spread;
+            local_c[axis] = if lo <= hi {
+                local_c[axis].clamp(lo, hi)
+            } else {
+                0.5 * (bmin[axis] + bmax[axis])
+            };
+        }
+        for axis in 0..3 {
+            let spread = local_u[axis].abs() * hu + local_v[axis].abs() * hv;
+            if local_n[axis] > 1.0e-4 {
+                let upper = bmax[axis] - (local_c[axis] + spread);
+                let allowed = (upper / local_n[axis] - 0.001).max(0.0);
+                thickness = thickness.min(allowed);
+            } else if local_n[axis] < -1.0e-4 {
+                let lower = (local_c[axis] - spread) - bmin[axis];
+                let allowed = (lower / -local_n[axis] - 0.001).max(0.0);
+                thickness = thickness.min(allowed);
+            }
+        }
+        base_center = [
+            bounds.axis_u[0] * local_c[0] + bounds.axis_v[0] * local_c[1],
+            local_c[2],
+            bounds.axis_u[2] * local_c[0] + bounds.axis_v[2] * local_c[1],
+        ];
+    }
+    let thickness = thickness.max(0.001);
+    let color = if role == 8 {
+        seed_lamp_color(seed)
+    } else {
+        material.albedo
+    };
+    let form = surface_form_descriptor(role, material.form);
+    let provenance = feature.provenance;
+    let du = closure_scale(tu, hu);
+    let dv = closure_scale(tv, hv);
+    let back = [
+        base_center[0] + normal[0] * 0.001,
+        base_center[1] + normal[1] * 0.001,
+        base_center[2] + normal[2] * 0.001,
+    ];
+    let front = [
+        base_center[0] + normal[0] * thickness,
+        base_center[1] + normal[1] * thickness,
+        base_center[2] + normal[2] * thickness,
+    ];
+    let corner = |center: [f32; 3], su: f32, sv: f32| -> [f32; 3] {
+        [
+            center[0] + du[0] * su + dv[0] * sv,
+            center[1] + du[1] * su + dv[1] * sv,
+            center[2] + du[2] * su + dv[2] * sv,
+        ]
+    };
+    let mut quads = Vec::with_capacity(5);
+    let mut push = |corners: [[f32; 3]; 4], quad_normal: [f32; 3]| {
+        quads.push(ArchQuad {
+            corners: oriented_quad(corners, quad_normal),
+            normal: quad_normal,
+            color,
+            emission,
+            role,
+            material: feature.material,
+            roughness: material.roughness,
+            metallic: 0.0,
+            form_scale: 0.0,
+            form,
+            provenance,
+        });
+    };
+    push(
+        [
+            corner(front, -1.0, -1.0),
+            corner(front, 1.0, -1.0),
+            corner(front, 1.0, 1.0),
+            corner(front, -1.0, 1.0),
+        ],
+        normal,
+    );
+    let edges = [
+        (-1.0f32, -1.0f32, 1.0, -1.0, closure_scale(tv, -1.0)),
+        (1.0, -1.0, 1.0, 1.0, tu),
+        (1.0, 1.0, -1.0, 1.0, tv),
+        (-1.0, 1.0, -1.0, -1.0, closure_scale(tu, -1.0)),
+    ];
+    for (su0, sv0, su1, sv1, hint) in edges {
+        let back_a = corner(back, su0, sv0);
+        let back_b = corner(back, su1, sv1);
+        let front_b = corner(front, su1, sv1);
+        let front_a = corner(front, su0, sv0);
+        let mut side_normal = closure_normalize(closure_cross(
+            closure_sub(back_b, back_a),
+            closure_sub(front_a, back_a),
+        ));
+        if closure_dot(side_normal, hint) < 0.0 {
+            side_normal = closure_scale(side_normal, -1.0);
+        }
+        push([back_a, back_b, front_b, front_a], side_normal);
+    }
+    quads
 }
 
 /// Neutral seed-derived luminaire colour: the weighted mean material
@@ -5199,6 +5501,20 @@ fn observed_feature_projection_plan_in_frame(
     let mid_z = 0.5 * (bounds.min[2] + bounds.max[2]);
     let mut quads = Vec::with_capacity(seed.features.len());
     let lamp_color = seed_lamp_color(seed);
+    let mut used_objects = vec![
+        false;
+        seed.biome.as_ref().map_or(0, |biome| biome.objects.len())
+    ];
+    let carrier_bounds = frame.map(|frame| CarrierEnvelope {
+        axis_u: frame.axis_u,
+        axis_v: frame.axis_v,
+        u_min: frame.u_center - frame.half_w,
+        u_max: frame.u_center + frame.half_w,
+        v_min: frame.v_min,
+        v_max: frame.v_max,
+        y_min: frame.floor_y,
+        y_max: frame.ceil_y,
+    });
     for (feature_index, feature) in seed.features.iter().enumerate() {
         feature.validate(seed.rooms.len(), seed.materials.len())?;
         let material = seed
@@ -5327,6 +5643,47 @@ fn observed_feature_projection_plan_in_frame(
                 }
             }
         };
+        let color = if role == 8 {
+            lamp_color
+        } else {
+            material.albedo
+        };
+        if let Some(object) = feature_biome_object(seed, feature, &mut used_objects) {
+            let carrier_center = match feature.support {
+                0 => [
+                    center[0],
+                    frame.map_or(bounds.min[1], |frame| frame.floor_y),
+                    center[2],
+                ],
+                1 => [
+                    center[0] - normal[0] * 0.025,
+                    center[1],
+                    center[2] - normal[2] * 0.025,
+                ],
+                _ => [
+                    center[0],
+                    frame.map_or(bounds.max[1], |frame| frame.ceil_y),
+                    center[2],
+                ],
+            };
+            let carrier = feature_object_quads(
+                seed,
+                feature,
+                Some(object),
+                carrier_center,
+                normal,
+                tangent_u,
+                tangent_v,
+                hu,
+                hv,
+                role,
+                material,
+                projected_feature_emission(feature),
+                carrier_bounds,
+            );
+            quads.extend(carrier);
+            continue;
+        }
         // Non-emissive observed colour patches are surface detail, not
         // props: keep them small and lift each one a hair off its support
         // plane so overlapping patches/planes cannot z-fight.
@@ -5361,11 +5718,6 @@ fn observed_feature_projection_plan_in_frame(
         // Lamps use a seed-tinted warm-white core (same relation as the
         // architecture luminaire law) so an emissive feature reads as a
         // fixture, not a grey decal; emission parity stays the raw record.
-        let color = if role == 8 {
-            lamp_color
-        } else {
-            material.albedo
-        };
         quads.push(ArchQuad {
             corners,
             normal,
@@ -5416,12 +5768,9 @@ fn observed_feature_projection_gate_in_frame(
         }
         match seed.materials.get(quad.material as usize) {
             Some(material) => {
-                let expected = if quad.role == 6 {
-                    ARCH_FORM_DECAL
-                } else {
-                    surface_form_descriptor(quad.role, material.form)
-                };
-                if quad.form != expected {
+                let descriptor = surface_form_descriptor(quad.role, material.form);
+                let expected_decal = quad.role == 6 && quad.form == ARCH_FORM_DECAL;
+                if quad.form != descriptor && !expected_decal {
                     parity.form_mismatch += 1;
                 }
             }
@@ -5871,6 +6220,7 @@ fn closure_box(
 
 /// Extrude a feature/relief carrier from a back plane to its front decal
 /// plane: four side quads with outward normals, one provenance law.
+#[cfg(test)]
 fn closure_relief_frame(
     out: &mut Vec<ArchQuad>,
     seed: &ImplicateSeed,
@@ -7722,9 +8072,12 @@ pub fn region_complex_plan_for_frame(
 
     // Feature/object ownership by biome region.
     let mut features_by_region: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let room_offset = seed.rooms.len().saturating_sub(n);
     for (index, feature) in seed.features.iter().enumerate() {
-        let region = feature.room as usize;
-        if region < n {
+        if let Some(region) = (feature.room as usize)
+            .checked_sub(room_offset)
+            .filter(|region| *region < n)
+        {
             features_by_region[region].push(index);
         }
     }
@@ -8172,13 +8525,17 @@ fn node_variant(plan: &RegionComplexPlan, node: &RegionComplexNode) -> u8 {
 }
 
 fn node_pylon_side(seed: &ImplicateSeed, node: &RegionComplexNode) -> f32 {
+    let mut wall_bias = 0.0f32;
     for index in &node.features {
         if let Some(feature) = seed.features.get(*index)
             && feature.support == 1
             && feature.anchor[0].abs() > 0.05
         {
-            return if feature.anchor[0] >= 0.0 { 1.0 } else { -1.0 };
+            wall_bias += feature.anchor[0].signum();
         }
+    }
+    if wall_bias.abs() > 1.0e-4 {
+        return wall_bias.signum();
     }
     if node.region % 2 == 0 {
         1.0
@@ -9272,13 +9629,6 @@ fn inferred_surface_closure_impl(
     let portal_builds = plan_portal_builds(&plan, frame);
     let rib_material = mat_wall_dark;
     let detail_material = |ordinal: i32| -> u16 { closure_detail_material(seed, ordinal) };
-    let feature_for = |room_index: usize, support: u16| -> Option<SeedFeature> {
-        seed.features
-            .iter()
-            .filter(|feature| feature.room as usize == room_index && feature.support == support)
-            .max_by(|a, b| a.weight.total_cmp(&b.weight))
-            .copied()
-    };
     let lamp_material = plan.lamp_material;
 
     for node in &plan.nodes {
@@ -9308,7 +9658,6 @@ fn inferred_surface_closure_impl(
             opening_share: node.aperture,
             neighbors: [u16::MAX; 4],
         };
-        let theme_idx = node.region;
         let panel_here = node.material_form == crate::observed_level::MATERIAL_FORM_PANEL;
         let k = node.k;
         let (u_lo, u_hi, f0, f1) = node_interior_bounds_for_node(&plan, node);
@@ -9410,71 +9759,120 @@ fn inferred_surface_closure_impl(
             let db = wp(duct_u, f1 - 0.22, duct_y);
             closure_tube(&mut out, seed, da, db, 0.115, 12, rib_material, 17, 0.0);
         }
-        let floor_feature = feature_for(theme_idx, 0);
-        let wall_feature = feature_for(theme_idx, 1);
-        let ceiling_feature = feature_for(theme_idx, 2);
-        let bank_inward = -bank_side;
-        let pylon_center_u = if bank_side > 0.0 { column_u_r } else { column_u_l };
-        let bank_wall_u = pylon_center_u - bank_inward * 0.15;
-        let extent_scale = floor_feature
-            .map(|f| (0.80 + 2.4 * f.half_extent[0].clamp(0.02, 0.20)).clamp(0.80, 1.25))
-            .unwrap_or(1.0);
-        let available_bank = (f1 - f0 - 0.8).max(0.8);
-        let bank_len = ((room_len * 0.40).clamp(2.4, 3.5) * extent_scale)
-            .clamp(1.4, 3.8)
-            .min(available_bank);
-        let bank_margin = bank_len * 0.5 + 0.25;
-        let (bank_lo, bank_hi) = if f1 - f0 > 2.0 * bank_margin {
-            (f0 + bank_margin, f1 - bank_margin)
-        } else {
-            (v_mid, v_mid)
+        let floor_features: Vec<&SeedFeature> = node
+            .features
+            .iter()
+            .filter_map(|&index| {
+                seed.features
+                    .get(index)
+                    .filter(|feature| feature.support == 0)
+            })
+            .collect();
+        let wall_features: Vec<&SeedFeature> = node
+            .features
+            .iter()
+            .filter_map(|&index| {
+                seed.features
+                    .get(index)
+                    .filter(|feature| feature.support == 1)
+            })
+            .collect();
+        let max_bank_len = |feature: Option<&SeedFeature>| -> f32 {
+            let extent_scale = feature
+                .map(|f| (0.80 + 2.4 * f.half_extent[0].clamp(0.02, 0.20)).clamp(0.80, 1.25))
+                .unwrap_or(1.0);
+            let available_bank = (f1 - f0 - 0.8).max(0.8);
+            ((room_len * 0.40).clamp(2.4, 3.5) * extent_scale)
+                .clamp(1.4, 3.8)
+                .min(available_bank)
         };
-        let bank_v = if let Some(f) = floor_feature {
-            (f0 + f.anchor[1].clamp(0.18, 0.82) * room_len).clamp(bank_lo, bank_hi)
-        } else {
-            v_mid
+        let bank_v_for = |feature: &SeedFeature, bank_len: f32| -> f32 {
+            let margin = bank_len * 0.5 + 0.25;
+            let (lo, hi) = if f1 - f0 > 2.0 * margin {
+                (f0 + margin, f1 - margin)
+            } else {
+                (v_mid, v_mid)
+            };
+            (f0 + feature.anchor[1].clamp(0.18, 0.82) * room_len).clamp(lo, hi)
         };
-        let accent_mat = floor_feature
-            .map(|f| f.material)
-            .filter(|m| (*m as usize) < seed.materials.len())
-            .unwrap_or(theme.accent);
         if panel_here {
-            closure_console_bank(
-                &mut out,
-                seed,
-                frame,
-                bank_wall_u,
-                bank_inward,
-                bank_v,
-                bank_len,
-                floor_y,
-                cy,
-                rib_material,
-                accent_mat,
-                k * 97 + 3,
-            );
+            let bank_sites: Vec<(f32, f32, f32, u16, i32)> = if floor_features.is_empty() {
+                let bank_len = max_bank_len(None);
+                vec![(v_mid, bank_len, bank_side, theme.accent, k * 97 + 3)]
+            } else {
+                floor_features
+                    .iter()
+                    .enumerate()
+                    .map(|(slot, f)| {
+                        let side = if f.anchor[0].abs() > 0.05 {
+                            f.anchor[0].signum()
+                        } else {
+                            bank_side
+                        };
+                        let bank_len = max_bank_len(Some(f));
+                        let v = bank_v_for(f, bank_len);
+                        let accent = if (f.material as usize) < seed.materials.len() {
+                            f.material
+                        } else {
+                            theme.accent
+                        };
+                        (v, bank_len, side, accent, k * 97 + 3 + slot as i32 * 7)
+                    })
+                    .collect()
+            };
+            for (bank_v, bank_len, side, accent_mat, ordinal) in bank_sites {
+                let bank_inward = -side;
+                let pylon_center_u = if side > 0.0 { column_u_r } else { column_u_l };
+                let bank_wall_u = pylon_center_u - bank_inward * 0.15;
+                closure_console_bank(
+                    &mut out,
+                    seed,
+                    frame,
+                    bank_wall_u,
+                    bank_inward,
+                    bank_v,
+                    bank_len,
+                    floor_y,
+                    cy,
+                    rib_material,
+                    accent_mat,
+                    ordinal,
+                );
+            }
         }
-        let stack_side = -bank_side;
-        let stack_wall_u = if stack_side > 0.0 { u_hi } else { u_lo };
-        let stack_inward = -stack_side;
-        let stack_v = if let Some(f) = wall_feature {
-            f0 + ((0.5 + f.anchor[0].clamp(-0.35, 0.35) * 0.85) * room_len)
-        } else {
-            v_mid
-        };
-        if panel_here && stack_v > f0 + 0.6 && stack_v < f1 - 0.6 {
-            closure_monitor_stack(
-                &mut out,
-                seed,
-                frame,
-                stack_wall_u,
-                stack_inward,
-                stack_v,
-                floor_y,
-                cy,
-                rib_material,
-                k * 101 + 7,
-            );
+        if panel_here {
+            let stack_sites: Vec<(f32, f32, i32)> = if wall_features.is_empty() {
+                vec![(v_mid, -bank_side, k * 101 + 7)]
+            } else {
+                wall_features
+                    .iter()
+                    .enumerate()
+                    .map(|(slot, f)| {
+                        let side = if f.anchor[0] >= 0.0 { 1.0 } else { -1.0 };
+                        let v = f0
+                            + (0.5 + f.anchor[0].clamp(-0.35, 0.35) * 0.85) * room_len;
+                        (v, side, k * 101 + 7 + slot as i32 * 11)
+                    })
+                    .collect()
+            };
+            for (stack_v, stack_side, ordinal) in stack_sites {
+                if stack_v > f0 + 0.6 && stack_v < f1 - 0.6 {
+                    let stack_wall_u = if stack_side > 0.0 { u_hi } else { u_lo };
+                    let stack_inward = -stack_side;
+                    closure_monitor_stack(
+                        &mut out,
+                        seed,
+                        frame,
+                        stack_wall_u,
+                        stack_inward,
+                        stack_v,
+                        floor_y,
+                        cy,
+                        rib_material,
+                        ordinal,
+                    );
+                }
+            }
         }
         if panel_here {
             for (side, wall_u, inward) in [(0usize, u_lo, 1.0f32), (1usize, u_hi, -1.0f32)] {
@@ -9544,57 +9942,67 @@ fn inferred_surface_closure_impl(
             }
         }
         if !panel_here {
-            let side = bank_side;
-            let wall_u = if side > 0.0 { u_hi } else { u_lo };
-            let inward = -side;
-            let banner_mat = wall_feature
-                .map(|f| f.material)
-                .filter(|m| (*m as usize) < seed.materials.len())
-                .unwrap_or(theme.accent);
-            let banner_v = if let Some(f) = wall_feature {
-                (f0 + f.anchor[1].clamp(0.18, 0.82) * room_len)
-                    .clamp(f0 + 0.75, f1 - 0.75)
+            let banner_sites: Vec<(f32, f32, u16)> = if wall_features.is_empty() {
+                vec![(v_mid, bank_side, theme.accent)]
             } else {
-                v_mid
+                wall_features
+                    .iter()
+                    .map(|f| {
+                        let side = if f.anchor[0] >= 0.0 { 1.0 } else { -1.0 };
+                        let v = (f0
+                            + (0.5 + f.anchor[0].clamp(-0.35, 0.35) * 0.85) * room_len)
+                            .clamp(f0 + 0.75, f1 - 0.75);
+                        let material = if (f.material as usize) < seed.materials.len() {
+                            f.material
+                        } else {
+                            theme.accent
+                        };
+                        (v, side, material)
+                    })
+                    .collect()
             };
-            let banner_half = (room_len * 0.12).clamp(0.22, 0.48);
-            let banner_h = (room_h * 0.22).clamp(0.45, 1.15);
-            let banner_y = floor_y + room_h * 0.45;
-            let bu = wall_u + inward * 0.020;
-            let bn = closure_scale(n_u, inward);
-            let b0 = (banner_v - banner_half).max(f0 + 0.28);
-            let b1 = (banner_v + banner_half).min(f1 - 0.28);
-            if b1 - b0 > 0.25 {
-                push(
-                    &mut out,
-                    [
-                        wp(bu, b0, banner_y - banner_h),
-                        wp(bu, b1, banner_y - banner_h),
-                        wp(bu, b1, banner_y + banner_h),
-                        wp(bu, b0, banner_y + banner_h),
-                    ],
-                    bn,
-                    15,
-                    banner_mat,
-                    0.0,
-                );
-                let ec = 0.5 * (b0 + b1);
-                let eh_u = ((b1 - b0) * 0.28).clamp(0.12, 0.28);
-                let eh_y = (banner_h * 0.28).clamp(0.16, 0.36);
-                let eu = bu + inward * 0.012;
-                push(
-                    &mut out,
-                    [
-                        wp(eu, ec - eh_u, banner_y - eh_y),
-                        wp(eu, ec + eh_u, banner_y - eh_y),
-                        wp(eu, ec + eh_u, banner_y + eh_y),
-                        wp(eu, ec - eh_u, banner_y + eh_y),
-                    ],
-                    bn,
-                    15,
-                    theme.accent,
-                    0.0,
-                );
+            for (banner_v, side, banner_mat) in banner_sites {
+                let wall_u = if side > 0.0 { u_hi } else { u_lo };
+                let inward = -side;
+                let banner_half = (room_len * 0.12).clamp(0.22, 0.48);
+                let banner_h = (room_h * 0.22).clamp(0.45, 1.15);
+                let banner_y = floor_y + room_h * 0.45;
+                let bu = wall_u + inward * 0.020;
+                let bn = closure_scale(n_u, inward);
+                let b0 = (banner_v - banner_half).max(f0 + 0.28);
+                let b1 = (banner_v + banner_half).min(f1 - 0.28);
+                if b1 - b0 > 0.25 {
+                    push(
+                        &mut out,
+                        [
+                            wp(bu, b0, banner_y - banner_h),
+                            wp(bu, b1, banner_y - banner_h),
+                            wp(bu, b1, banner_y + banner_h),
+                            wp(bu, b0, banner_y + banner_h),
+                        ],
+                        bn,
+                        15,
+                        banner_mat,
+                        0.0,
+                    );
+                    let ec = 0.5 * (b0 + b1);
+                    let eh_u = ((b1 - b0) * 0.28).clamp(0.12, 0.28);
+                    let eh_y = (banner_h * 0.28).clamp(0.16, 0.36);
+                    let eu = bu + inward * 0.012;
+                    push(
+                        &mut out,
+                        [
+                            wp(eu, ec - eh_u, banner_y - eh_y),
+                            wp(eu, ec + eh_u, banner_y - eh_y),
+                            wp(eu, ec + eh_u, banner_y + eh_y),
+                            wp(eu, ec - eh_u, banner_y + eh_y),
+                        ],
+                        bn,
+                        15,
+                        theme.accent,
+                        0.0,
+                    );
+                }
             }
             let pil_v = f0 + (room_len * 0.20);
             let pil_v2 = f1 - (room_len * 0.20);
@@ -9608,7 +10016,14 @@ fn inferred_surface_closure_impl(
                     }
                 }
             }
-            if let Some(f) = floor_feature {
+            for f in &floor_features {
+                let side = if f.anchor[0].abs() > 0.05 {
+                    f.anchor[0].signum()
+                } else {
+                    bank_side
+                };
+                let wall_u = if side > 0.0 { u_hi } else { u_lo };
+                let inward = -side;
                 let pv = (f0 + f.anchor[1].clamp(0.22, 0.78) * room_len)
                     .clamp(f0 + 0.55, f1 - 0.55);
                 let depth = (hw * 0.22).clamp(0.32, 0.55);
@@ -9618,6 +10033,7 @@ fn inferred_surface_closure_impl(
                 let half_v = (room_len * 0.10).clamp(0.26, 0.44);
                 closure_box(&mut out, seed, frame, umin, umax, pv - half_v, pv + half_v, floor_y, floor_y + 0.72, theme.wall, 10, 0.0);
                 let top_u = wall_u + inward * (depth * 0.55);
+                let bn = closure_scale(n_u, inward);
                 push(
                     &mut out,
                     [
@@ -9651,9 +10067,7 @@ fn inferred_surface_closure_impl(
                 let ceil_half_u = (hw * 0.12).clamp(0.22, 0.46);
                 let ceil_half_v = (room_len * 0.07).clamp(0.22, 0.42);
                 let frac = if node.id % 2 == 0 { 0.32f32 } else { 0.68f32 };
-                let v_lamp = ceiling_feature
-                    .map(|f| f0 + f.anchor[1].clamp(0.18, 0.82) * room_len)
-                    .unwrap_or(f0 + room_len * frac);
+                let v_lamp = f0 + room_len * frac;
                 if v_lamp >= f0 + ceil_half_v && v_lamp <= f1 - ceil_half_v {
                     let suspend = (room_h * 0.10).clamp(0.60, 1.10);
                     let lamp_quad_y = cy - suspend;
@@ -9688,18 +10102,85 @@ fn inferred_surface_closure_impl(
             let room_len = (f1 - f0).max(0.5);
             let width = (u_hi - u_lo).max(0.5);
             let height = (cy - floor_y).max(0.5);
+            let carrier_bounds = CarrierEnvelope {
+                axis_u: frame.axis_u,
+                axis_v: frame.axis_v,
+                u_min: u_lo,
+                u_max: u_hi,
+                v_min: f0,
+                v_max: f1,
+                y_min: floor_y,
+                y_max: cy,
+            };
+            let mut used_objects = vec![
+                false;
+                seed.biome.as_ref().map_or(0, |biome| biome.objects.len())
+            ];
+            let mut sites: Vec<(SeedFeature, Option<usize>)> = Vec::new();
             for &feature_index in &node.features {
-                let feature = &seed.features[feature_index];
+                let Some(feature) = seed.features.get(feature_index) else {
+                    continue;
+                };
+                let object_index = match_feature_biome_object_index(
+                    seed,
+                    feature,
+                    node.region,
+                    &mut used_objects,
+                );
+                sites.push((*feature, object_index));
+            }
+            if let Some(biome) = seed.biome.as_ref() {
+                for &object_index in &node.objects {
+                    if used_objects.get(object_index).copied().unwrap_or(true) {
+                        continue;
+                    }
+                    let Some(object) = biome.objects.get(object_index) else {
+                        continue;
+                    };
+                    if !world_surface_biome_object(object)
+                        || object.region as usize != node.region
+                    {
+                        continue;
+                    }
+                    used_objects[object_index] = true;
+                    sites.push((
+                        SeedFeature {
+                            room: node.region as u16,
+                            support: object.support,
+                            material: object.material,
+                            anchor: object.anchor,
+                            half_extent: object.half_extent,
+                            emission: object.emission,
+                            weight: object.weight,
+                            provenance: object.provenance,
+                        },
+                        Some(object_index),
+                    ));
+                }
+            }
+            let fallback_material = SeedMaterial {
+                albedo: [0.45; 3],
+                roughness: 0.75,
+                form: 0,
+                weight: 0.0,
+            };
+            for (feature, object_index) in sites {
+                let object = object_index
+                    .and_then(|index| seed.biome.as_ref()?.objects.get(index));
+                let material = seed
+                    .materials
+                    .get(feature.material as usize)
+                    .unwrap_or(&fallback_material);
+                let luminaire = feature_is_luminaire(&feature);
+                let role = if luminaire { 8 } else { 6 };
                 let anchor_x = feature.anchor[0].clamp(-0.5, 0.5);
                 let anchor_v = feature.anchor[1].clamp(0.0, 1.0);
-                let luminaire = feature_is_luminaire(feature);
-                let role = if luminaire { 8 } else { 6 };
-                let (base_center, normal, tangent_u, tangent_v, hu, hv) = match feature.support {
+                let (center, normal, tangent_u, tangent_v, hu, hv) = match feature.support {
                     0 => {
                         let u = node.u_center + anchor_x * width * 0.8;
-                        let v = f0 + anchor_v * room_len;
+                        let v = (f0 + anchor_v * room_len).clamp(f0, f1);
                         (
-                            wp(u, v, floor_y + 0.02),
+                            wp(u, v, floor_y),
                             [0.0, 1.0, 0.0],
                             axis_u,
                             axis_v,
@@ -9709,9 +10190,7 @@ fn inferred_surface_closure_impl(
                     }
                     1 => {
                         let positive = feature.anchor[0] >= 0.0;
-                        let u = node.u_center
-                            + (if positive { 1.0 } else { -1.0 })
-                                * ((u_hi - u_lo) * 0.5 - 0.025).max(0.05);
+                        let u = if positive { u_hi } else { u_lo };
                         let v = (f0 + (0.5 + anchor_x * 0.85) * room_len)
                             .clamp(f0 + 0.20, f1 - 0.20);
                         let y = floor_y + anchor_v * height;
@@ -9730,10 +10209,9 @@ fn inferred_surface_closure_impl(
                             continue;
                         }
                         let u = node.u_center + anchor_x * width * 0.8;
-                        let v = (f0 + anchor_v * room_len).clamp(f0 + 0.20, f1 - 0.20);
-                        let y = if luminaire { cy - 0.10 } else { cy - 0.025 };
+                        let v = (f0 + anchor_v * room_len).clamp(f0, f1);
                         (
-                            wp(u, v, y),
+                            wp(u, v, cy),
                             [0.0, -1.0, 0.0],
                             axis_u,
                             axis_v,
@@ -9742,151 +10220,22 @@ fn inferred_surface_closure_impl(
                         )
                     }
                 };
-                let (hu, hv) = if role == 6 {
-                    (hu * 0.55, hv * 0.55)
-                } else {
-                    (hu, hv)
-                };
-                let relief_depth = match feature.support {
-                    0 => (0.020 + feature.half_extent[1].clamp(0.02, 0.20) * 0.30)
-                        .clamp(0.020, 0.085),
-                    1 => (0.018 + feature.half_extent[0].clamp(0.02, 0.20) * 0.20)
-                        .clamp(0.018, 0.060),
-                    _ => {
-                        if luminaire {
-                            (base_center[1] - cy).abs().max(0.04).min(0.22)
-                        } else {
-                            (0.018 + feature.half_extent[1].clamp(0.02, 0.20) * 0.20)
-                                .clamp(0.018, 0.060)
-                        }
-                    }
-                };
-                let mut decal_center;
-                if role == 6 {
-                    match feature.support {
-                        0 => {
-                            let (u, v) = (
-                                node.u_center + anchor_x * width * 0.8,
-                                f0 + anchor_v * room_len,
-                            );
-                            let top = floor_y + relief_depth;
-                            closure_box(
-                                &mut out,
-                                seed,
-                                frame,
-                                u - hu * 0.88,
-                                u + hu * 0.88,
-                                v - hv * 0.88,
-                                v + hv * 0.88,
-                                floor_y,
-                                top,
-                                theme.wall,
-                                10,
-                                0.0,
-                            );
-                            decal_center = wp(u, v, top + 0.002);
-                        }
-                        1 => {
-                            let front = [
-                                base_center[0] + normal[0] * relief_depth,
-                                base_center[1] + normal[1] * relief_depth,
-                                base_center[2] + normal[2] * relief_depth,
-                            ];
-                            closure_relief_frame(
-                                &mut out,
-                                seed,
-                                front,
-                                base_center,
-                                tangent_u,
-                                tangent_v,
-                                hu,
-                                hv,
-                                feature.material,
-                                15,
-                            );
-                            decal_center = front;
-                        }
-                        _ => {
-                            let (u, v) = (
-                                node.u_center + anchor_x * width * 0.8,
-                                (f0 + anchor_v * room_len).clamp(f0 + 0.20, f1 - 0.20),
-                            );
-                            let underside = cy - relief_depth;
-                            closure_box(
-                                &mut out,
-                                seed,
-                                frame,
-                                u - hu * 0.88,
-                                u + hu * 0.88,
-                                v - hv * 0.88,
-                                v + hv * 0.88,
-                                underside,
-                                cy,
-                                theme.wall,
-                                14,
-                                0.0,
-                            );
-                            decal_center = wp(u, v, underside - 0.002);
-                        }
-                    }
-                } else {
-                    decal_center = base_center;
-                    if feature.support == 2 && has_ceiling {
-                        let ceiling_center = wp(
-                            node.u_center + anchor_x * width * 0.8,
-                            (f0 + anchor_v * room_len).clamp(f0 + 0.20, f1 - 0.20),
-                            cy,
-                        );
-                        closure_relief_frame(
-                            &mut out,
-                            seed,
-                            decal_center,
-                            ceiling_center,
-                            tangent_u,
-                            tangent_v,
-                            hu,
-                            hv,
-                            rib_material,
-                            14,
-                        );
-                    } else if feature.support == 1 {
-                        let front = [
-                            base_center[0] + normal[0] * relief_depth.min(0.05),
-                            base_center[1] + normal[1] * relief_depth.min(0.05),
-                            base_center[2] + normal[2] * relief_depth.min(0.05),
-                        ];
-                        closure_relief_frame(
-                            &mut out,
-                            seed,
-                            front,
-                            base_center,
-                            tangent_u,
-                            tangent_v,
-                            hu,
-                            hv,
-                            feature.material,
-                            15,
-                        );
-                        decal_center = front;
-                    }
-                }
-                let du = [tangent_u[0] * hu, tangent_u[1] * hu, tangent_u[2] * hu];
-                let dv = [tangent_v[0] * hv, tangent_v[1] * hv, tangent_v[2] * hv];
-                let pt = |su: f32, sv: f32| -> [f32; 3] {
-                    [
-                        decal_center[0] + du[0] * su + dv[0] * sv,
-                        decal_center[1] + du[1] * su + dv[1] * sv,
-                        decal_center[2] + du[2] * su + dv[2] * sv,
-                    ]
-                };
-                push(
-                    &mut out,
-                    [pt(-1.0, -1.0), pt(1.0, -1.0), pt(1.0, 1.0), pt(-1.0, 1.0)],
+                let carrier = feature_object_quads(
+                    seed,
+                    &feature,
+                    object,
+                    center,
                     normal,
+                    tangent_u,
+                    tangent_v,
+                    hu,
+                    hv,
                     role,
-                    feature.material,
-                    projected_feature_emission(feature),
+                    material,
+                    projected_feature_emission(&feature),
+                    Some(carrier_bounds),
                 );
+                out.extend(carrier);
                 emitted_features += 1;
             }
         }
@@ -13501,6 +13850,791 @@ mod tests {
     }
 
     #[test]
+    fn observed_object_carrier_is_support_attached_volume_with_provenance_and_no_actor_leak() {
+        use crate::implicate::{BiomeObject, BiomeRegion, SeedBiome};
+        use crate::observed_world::{ObjectAttachment, TemporalMode};
+        use crate::provenance::{Origin, ProducerRelation, ProvenanceRecord};
+
+        let mut seed = feature_closure_seed();
+        let material = seed.features[1].material;
+        let observed = ProvenanceRecord::new(Origin::Observed, ProducerRelation::ObservedEvidence, 0);
+        seed.features[1].provenance = observed;
+        let object = BiomeObject {
+            region: 0,
+            support: 1,
+            material,
+            anchor: seed.features[1].anchor,
+            half_extent: seed.features[1].half_extent,
+            emission: 0.0,
+            weight: 1.0,
+            support_count: 8,
+            confidence: 0.9,
+            anchor_world: None,
+            orientation: Some([1.0, 0.0, 0.0]),
+            extent_world: Some([0.10, 0.55, 0.12]),
+            depth: Some(2.0),
+            relief: Some(0.6),
+            attachment: ObjectAttachment::Surface,
+            temporal: TemporalMode::Static,
+            lifetime_s: Some([0.0, 4.0]),
+            cadence_hz: None,
+            observer_attached: false,
+            provenance: observed,
+        };
+        let region = BiomeRegion {
+            id: 0,
+            materials: [material; 4],
+            plane_family: [0.0, 0.0, 1.0],
+            extent: [1.0, 1.0, 1.0],
+            contact: [u16::MAX; 4],
+            form: 0,
+            aperture: 0.1,
+            light: [0.0, 1.0],
+            weight: 1.0,
+            provenance: Origin::Observed,
+            detail: None,
+        };
+        let mut observer = object;
+        observer.anchor = seed.features[0].anchor;
+        observer.support = seed.features[0].support;
+        observer.attachment = ObjectAttachment::CameraHeld;
+        observer.temporal = TemporalMode::ObserverAttached;
+        observer.observer_attached = true;
+        let mut free = object;
+        free.anchor = seed.features[0].anchor;
+        free.support = seed.features[0].support;
+        free.attachment = ObjectAttachment::Free;
+        free.temporal = TemporalMode::Moving;
+        seed.biome = Some(SeedBiome {
+            source_digest: [0; 32],
+            observer_digest: [0; 32],
+            regions: vec![region],
+            contacts: Vec::new(),
+            motors: Vec::new(),
+            objects: vec![object, observer, free],
+            world_merge: None,
+        });
+        let frame = derive_seed_frame(&seed, default_options(), [-2.0; 3], [2.0, 5.0, 3.0]);
+        let quads = observed_feature_projection_plan_in_frame(&seed, Some(&frame)).unwrap();
+        let carrier: Vec<&ArchQuad> = quads
+            .iter()
+            .filter(|quad| quad.material == material && quad.provenance == observed)
+            .collect();
+        assert_eq!(carrier.len(), 5, "one front + four bevel sides");
+        assert!(carrier.iter().all(|quad| {
+            quad.provenance.origin == Origin::Observed
+                && quad.provenance.validate().is_ok()
+                && quad.role == 6
+                && quad.normal.iter().all(|v| v.is_finite())
+        }));
+        // Observer-attached and free actor objects never enter world geometry:
+        // the ceiling feature stays a single legacy quad.
+        assert_eq!(quads.len(), 6);
+        let floor_y = frame.floor_y;
+        let ceil_y = frame.ceil_y;
+        for quad in &carrier {
+            for corner in &quad.corners {
+                assert!(corner[0].is_finite() && corner[1].is_finite() && corner[2].is_finite());
+                assert!(
+                    corner[1] >= floor_y - 1.0e-3 && corner[1] <= ceil_y + 1.0e-3,
+                    "object corner outside room envelope: {corner:?}"
+                );
+            }
+        }
+        assert_eq!(
+            observed_feature_projection_plan_in_frame(&seed, Some(&frame)).unwrap(),
+            quads,
+            "object carrier must be deterministic"
+        );
+    }
+
+    #[test]
+    fn observed_object_carriers_attach_to_every_support_with_emission_and_no_actor_leak() {
+        use crate::implicate::{BiomeObject, BiomeRegion, SeedBiome};
+        use crate::observed_world::{ObjectAttachment, TemporalMode};
+        use crate::provenance::{Origin, ProducerRelation, ProvenanceRecord};
+
+        let mut seed = feature_closure_seed();
+        let base = seed.materials[0];
+        let floor_material = 0u16;
+        let wall_material = seed
+            .push_material(SeedMaterial {
+                albedo: [0.55, 0.38, 0.26],
+                ..base
+            })
+            .unwrap();
+        let ceiling_material = seed
+            .push_material(SeedMaterial {
+                albedo: [0.72, 0.68, 0.55],
+                ..base
+            })
+            .unwrap();
+        seed.features.clear();
+        let observed =
+            ProvenanceRecord::new(Origin::Observed, ProducerRelation::ObservedEvidence, 0);
+        for (support, material, anchor, emission) in [
+            (0u16, floor_material, [0.05f32, 0.35f32], 0.0f32),
+            (1, wall_material, [-0.22, 0.55], 0.0),
+            (2, ceiling_material, [0.10, 0.50], 0.80),
+        ] {
+            seed.features.push(SeedFeature {
+                room: 0,
+                support,
+                material,
+                anchor,
+                half_extent: [0.06, 0.08],
+                emission,
+                weight: 0.5,
+                provenance: observed,
+            });
+        }
+        let object = |support: u16,
+                      material: u16,
+                      anchor: [f32; 2],
+                      emission: f32,
+                      extent_world: [f32; 3],
+                      attachment: ObjectAttachment,
+                      temporal: TemporalMode,
+                      observer_attached: bool,
+                      weight: f32,
+                      provenance: ProvenanceRecord| BiomeObject {
+            region: 0,
+            support,
+            material,
+            anchor,
+            half_extent: [0.06, 0.08],
+            emission,
+            weight,
+            support_count: 8,
+            confidence: 0.9,
+            anchor_world: None,
+            orientation: None,
+            extent_world: Some(extent_world),
+            depth: Some(1.0),
+            relief: Some(0.4),
+            attachment,
+            temporal,
+            lifetime_s: Some([0.0, 4.0]),
+            cadence_hz: None,
+            observer_attached,
+            provenance,
+        };
+        let surface = |support, material, anchor, emission, extent_world| {
+            object(
+                support,
+                material,
+                anchor,
+                emission,
+                extent_world,
+                ObjectAttachment::Surface,
+                TemporalMode::Static,
+                false,
+                1.0,
+                observed,
+            )
+        };
+        // Competing actor/observer objects carry huge extents and higher weight:
+        // only surface objects may own observed world geometry.
+        let wall_free = object(
+            1,
+            wall_material,
+            [-0.22, 0.55],
+            0.0,
+            [0.90, 0.90, 0.90],
+            ObjectAttachment::Free,
+            TemporalMode::Moving,
+            false,
+            100.0,
+            observed,
+        );
+        let ceiling_observer = object(
+            2,
+            ceiling_material,
+            [0.10, 0.50],
+            0.80,
+            [0.90, 0.90, 0.90],
+            ObjectAttachment::CameraHeld,
+            TemporalMode::ObserverAttached,
+            true,
+            100.0,
+            observed,
+        );
+        let region = BiomeRegion {
+            id: 0,
+            materials: [floor_material; 4],
+            plane_family: [0.0, 0.0, 1.0],
+            extent: [1.0, 1.0, 1.0],
+            contact: [u16::MAX; 4],
+            form: base.form,
+            aperture: 0.1,
+            light: [0.0, 1.0],
+            weight: 1.0,
+            provenance: Origin::Observed,
+            detail: None,
+        };
+        seed.biome = Some(SeedBiome {
+            source_digest: [0; 32],
+            observer_digest: [0; 32],
+            regions: vec![region],
+            contacts: Vec::new(),
+            motors: Vec::new(),
+            objects: vec![
+                surface(0, floor_material, [0.05, 0.35], 0.0, [0.05, 0.04, 0.05]),
+                surface(1, wall_material, [-0.22, 0.55], 0.0, [0.07, 0.28, 0.07]),
+                surface(2, ceiling_material, [0.10, 0.50], 0.80, [0.05, 0.04, 0.05]),
+                wall_free,
+                ceiling_observer,
+            ],
+            world_merge: None,
+        });
+        let frame = derive_seed_frame(&seed, default_options(), [-2.0; 3], [2.0, 5.0, 3.0]);
+        let quads = observed_feature_projection_plan_in_frame(&seed, Some(&frame)).unwrap();
+        assert_eq!(quads.len(), 15, "three support-attached object carriers");
+        let parity = observed_feature_projection_gate_in_frame(&seed, &quads, frame.has_ceiling)
+            .unwrap();
+        assert_eq!((parity.features, parity.projected_quads), (3, 15));
+        assert_eq!(
+            (
+                parity.material_mismatch,
+                parity.form_mismatch,
+                parity.provenance_mismatch,
+                parity.emission_mismatch,
+                parity.lamp_mismatch
+            ),
+            (0, 0, 0, 0, 0)
+        );
+        let axis_u = frame.axis_u;
+        let axis_v = frame.axis_v;
+        let local = |p: [f32; 3]| -> [f32; 3] {
+            [
+                p[0] * axis_u[0] + p[2] * axis_u[2],
+                p[0] * axis_v[0] + p[2] * axis_v[2],
+                p[1],
+            ]
+        };
+        let u_min = frame.u_center - frame.half_w;
+        let u_max = frame.u_center + frame.half_w;
+        for (material, role, emission, support) in [
+            (floor_material, 6u32, 0.0f32, 0u16),
+            (wall_material, 6, 0.0, 1),
+            (
+                ceiling_material,
+                8,
+                0.80 * OBSERVED_LUMINAIRE_EMISSION_GAIN,
+                2,
+            ),
+        ] {
+            let carrier: Vec<&ArchQuad> = quads
+                .iter()
+                .filter(|quad| quad.material == material)
+                .collect();
+            assert_eq!(carrier.len(), 5, "one front + four bevel side quads");
+            assert!(carrier.iter().all(|quad| {
+                quad.role == role
+                    && (quad.emission - emission).abs() <= 1.0e-5
+                    && quad.provenance == observed
+                    && quad.provenance.validate().is_ok()
+                    && quad
+                        .provenance
+                        .producer
+                        != ProducerRelation::InferredClosure
+                    && quad.form == surface_form_descriptor(role, base.form)
+            }));
+            let mut y_span = (f32::INFINITY, f32::NEG_INFINITY);
+            let mut v_span = (f32::INFINITY, f32::NEG_INFINITY);
+            for quad in &carrier {
+                for corner in &quad.corners {
+                    let p = local(*corner);
+                    assert!(
+                        p[0] >= u_min - 1.0e-3
+                            && p[0] <= u_max + 1.0e-3
+                            && p[1] >= frame.v_min - 1.0e-3
+                            && p[1] <= frame.v_max + 1.0e-3
+                            && p[2] >= frame.floor_y - 1.0e-3
+                            && p[2] <= frame.ceil_y + 1.0e-3,
+                        "carrier corner outside observed envelope: {p:?}"
+                    );
+                    y_span.0 = y_span.0.min(p[2]);
+                    y_span.1 = y_span.1.max(p[2]);
+                    v_span.0 = v_span.0.min(p[1]);
+                    v_span.1 = v_span.1.max(p[1]);
+                }
+            }
+            match support {
+                0 => assert!(
+                    (y_span.0 - frame.floor_y).abs() <= 0.01,
+                    "floor carrier floats: {:?}",
+                    y_span
+                ),
+                1 => {
+                    let back = carrier
+                        .iter()
+                        .flat_map(|quad| quad.corners)
+                        .map(local)
+                        .map(|p| (p[0] - u_min).abs())
+                        .fold(f32::INFINITY, f32::min);
+                    assert!(back <= 0.01, "wall carrier floats: {back}");
+                    assert!(
+                        y_span.1 - y_span.0 < 1.0,
+                        "free actor leaked into wall carrier: {:?}",
+                        y_span
+                    );
+                }
+                _ => {
+                    assert!(
+                        (y_span.1 - frame.ceil_y).abs() <= 0.01,
+                        "ceiling carrier floats: {:?}",
+                        y_span
+                    );
+                    let v_extent = v_span.1 - v_span.0;
+                    assert!(
+                        v_extent < 0.5,
+                        "observer layer leaked into ceiling carrier: {v_extent}"
+                    );
+                }
+            }
+        }
+        assert_eq!(
+            observed_feature_projection_plan_in_frame(&seed, Some(&frame)).unwrap(),
+            quads,
+            "observed object carriers must be deterministic"
+        );
+    }
+
+    #[test]
+    fn inferred_object_carriers_cover_features_objects_provenance_and_no_actor_leak() {
+        use crate::implicate::{BiomeObject, BiomeRegion, SeedBiome};
+        use crate::observed_world::{ObjectAttachment, TemporalMode};
+        use crate::provenance::{Origin, ProducerRelation, ProvenanceRecord};
+
+        let mut seed = feature_closure_seed();
+        seed.features.clear();
+        let material = 0u16;
+        let observed =
+            ProvenanceRecord::new(Origin::Observed, ProducerRelation::ObservedEvidence, 0);
+        let inferred_feature = ProvenanceRecord::inferred_closure(1);
+        let inferred_extra = ProvenanceRecord::inferred_closure(2);
+        seed.features.push(SeedFeature {
+            room: 0,
+            support: 1,
+            material,
+            anchor: [-0.25, 0.40],
+            half_extent: [0.05, 0.08],
+            emission: 0.0,
+            weight: 0.3,
+            provenance: observed,
+        });
+        // Higher weight than the first feature: old max-feature selection lost
+        // the lower-weight object.
+        seed.features.push(SeedFeature {
+            room: 0,
+            support: 1,
+            material,
+            anchor: [0.25, 0.65],
+            half_extent: [0.05, 0.08],
+            emission: 0.35,
+            weight: 2.0,
+            provenance: inferred_feature,
+        });
+        let object = |anchor: [f32; 2],
+                      half_extent: [f32; 2],
+                      emission: f32,
+                      extent_world: [f32; 3],
+                      attachment: ObjectAttachment,
+                      temporal: TemporalMode,
+                      observer_attached: bool,
+                      weight: f32,
+                      provenance: ProvenanceRecord| BiomeObject {
+            region: 0,
+            support: 1,
+            material,
+            anchor,
+            half_extent,
+            emission,
+            weight,
+            support_count: 6,
+            confidence: 0.9,
+            anchor_world: None,
+            orientation: None,
+            extent_world: Some(extent_world),
+            depth: Some(1.0),
+            relief: Some(0.4),
+            attachment,
+            temporal,
+            lifetime_s: Some([0.0, 5.0]),
+            cadence_hz: None,
+            observer_attached,
+            provenance,
+        };
+        let region = BiomeRegion {
+            id: 0,
+            materials: [material; 4],
+            plane_family: [0.0, 0.0, 1.0],
+            extent: [1.0, 1.0, 1.0],
+            contact: [u16::MAX; 4],
+            form: seed.materials[material as usize].form,
+            aperture: 0.1,
+            light: [0.0, 1.0],
+            weight: 1.0,
+            provenance: Origin::Observed,
+            detail: None,
+        };
+        seed.biome = Some(SeedBiome {
+            source_digest: [0; 32],
+            observer_digest: [0; 32],
+            regions: vec![region],
+            contacts: Vec::new(),
+            motors: Vec::new(),
+            objects: vec![
+                object(
+                    [-0.25, 0.40],
+                    [0.05, 0.08],
+                    0.0,
+                    [0.08, 0.25, 0.08],
+                    ObjectAttachment::Surface,
+                    TemporalMode::Static,
+                    false,
+                    1.0,
+                    observed,
+                ),
+                object(
+                    [0.25, 0.65],
+                    [0.05, 0.08],
+                    0.35,
+                    [0.10, 0.22, 0.06],
+                    ObjectAttachment::Surface,
+                    TemporalMode::Static,
+                    false,
+                    2.0,
+                    inferred_feature,
+                ),
+                // Surface object without a matching seed feature: still emitted
+                // from the object list with its own provenance.
+                object(
+                    [0.0, 0.30],
+                    [0.05, 0.08],
+                    0.0,
+                    [0.06, 0.18, 0.06],
+                    ObjectAttachment::Surface,
+                    TemporalMode::Static,
+                    false,
+                    1.0,
+                    inferred_extra,
+                ),
+                object(
+                    [-0.25, 0.40],
+                    [0.05, 0.08],
+                    0.0,
+                    [0.90, 0.90, 0.90],
+                    ObjectAttachment::Free,
+                    TemporalMode::Moving,
+                    false,
+                    100.0,
+                    observed,
+                ),
+                object(
+                    [0.25, 0.65],
+                    [0.05, 0.08],
+                    0.35,
+                    [0.90, 0.90, 0.90],
+                    ObjectAttachment::CameraHeld,
+                    TemporalMode::ObserverAttached,
+                    true,
+                    100.0,
+                    observed,
+                ),
+            ],
+            world_merge: None,
+        });
+        let options = UnfoldOptions {
+            observed_projection: false,
+            ..UnfoldOptions::default()
+        };
+        let origin = [-1.0, -1.0, -1.0];
+        let high = [8.0, 4.0, 8.0];
+        let frame = derive_seed_frame(&seed, options, origin, high);
+        let (quads, emitted, report) =
+            inferred_surface_closure_with_features(&seed, options, &frame, true);
+        assert_eq!(
+            emitted, 3,
+            "two features plus one object-only surface object; actors excluded"
+        );
+        let carriers: Vec<&ArchQuad> = quads
+            .iter()
+            .filter(|quad| quad.role == 6 || quad.role == 8)
+            .collect();
+        assert_eq!(carriers.len(), 15, "no max-feature loss and no actor leak");
+        let observed_quads: Vec<&ArchQuad> = carriers
+            .iter()
+            .copied()
+            .filter(|quad| quad.provenance == observed)
+            .collect();
+        let inferred_feature_quads: Vec<&ArchQuad> = carriers
+            .iter()
+            .copied()
+            .filter(|quad| quad.provenance == inferred_feature)
+            .collect();
+        let inferred_extra_quads: Vec<&ArchQuad> = carriers
+            .iter()
+            .copied()
+            .filter(|quad| quad.provenance == inferred_extra)
+            .collect();
+        assert_eq!(observed_quads.len(), 5, "observed feature stays observed");
+        assert_eq!(inferred_feature_quads.len(), 5);
+        assert_eq!(inferred_extra_quads.len(), 5);
+        assert!(observed_quads.iter().all(|quad| {
+            quad.role == 6
+                && quad.emission == 0.0
+                && quad.provenance.validate().is_ok()
+                && quad.provenance.origin == Origin::Observed
+        }));
+        let expected_luminaire = 0.35 * OBSERVED_LUMINAIRE_EMISSION_GAIN;
+        assert!(inferred_feature_quads.iter().all(|quad| {
+            quad.role == 8
+                && (quad.emission - expected_luminaire).abs() <= 1.0e-5
+                && quad.provenance.origin == Origin::Inferred
+                && quad.provenance.producer == ProducerRelation::InferredClosure
+                && quad.provenance.validate().is_ok()
+        }));
+        assert!(inferred_extra_quads.iter().all(|quad| {
+            quad.role == 6
+                && quad.emission == 0.0
+                && quad.provenance.origin == Origin::Inferred
+                && quad.provenance.producer == ProducerRelation::InferredClosure
+        }));
+        // All observed quads in inferred closure come from the observed feature
+        // record, never from observer/free actors.
+        assert_eq!(
+            quads
+                .iter()
+                .filter(|quad| quad.provenance.origin == Origin::Observed)
+                .count(),
+            5
+        );
+        assert!(quads
+            .iter()
+            .all(|quad| quad.provenance.validate().is_ok()
+                && quad.provenance.producer != ProducerRelation::TemplateGrammar));
+        let plan = region_complex_plan_for_frame(&seed, &frame).unwrap();
+        assert_eq!(plan.nodes.len(), 1);
+        let node = &plan.nodes[0];
+        let (u_lo, u_hi, f0, f1) = node_interior_bounds_for_node(&plan, node);
+        let axis_u = frame.axis_u;
+        let axis_v = frame.axis_v;
+        let local = |p: [f32; 3]| -> [f32; 3] {
+            [
+                p[0] * axis_u[0] + p[2] * axis_u[2],
+                p[0] * axis_v[0] + p[2] * axis_v[2],
+                p[1],
+            ]
+        };
+        for (group, wall_u) in [
+            (&observed_quads, u_lo),
+            (&inferred_feature_quads, u_hi),
+            (&inferred_extra_quads, u_hi),
+        ] {
+            let mut back_distance = f32::INFINITY;
+            let mut v_center = 0.0;
+            let mut v_count = 0.0;
+            for quad in group {
+                for corner in &quad.corners {
+                    let p = local(*corner);
+                    assert!(
+                        p[0] >= u_lo - 1.0e-3
+                            && p[0] <= u_hi + 1.0e-3
+                            && p[1] >= f0 - 1.0e-3
+                            && p[1] <= f1 + 1.0e-3
+                            && p[2] >= node.floor_y - 1.0e-3
+                            && p[2] <= node.ceil_y + 1.0e-3,
+                        "inferred carrier corner outside room envelope: {p:?}"
+                    );
+                    back_distance = back_distance.min((p[0] - wall_u).abs());
+                    v_center += p[1];
+                    v_count += 1.0;
+                }
+            }
+            assert!(
+                back_distance <= 0.01,
+                "inferred object carrier floats off its support plane: {back_distance}"
+            );
+            assert!(v_center / v_count > f0);
+        }
+        let centroid_v = |group: &[&ArchQuad]| -> f32 {
+            let sum: f32 = group
+                .iter()
+                .flat_map(|quad| quad.corners)
+                .map(|p| local(p)[1])
+                .sum();
+            sum / (group.len() * 4) as f32
+        };
+        let v_obs = centroid_v(&observed_quads);
+        let v_inf = centroid_v(&inferred_feature_quads);
+        let v_extra = centroid_v(&inferred_extra_quads);
+        assert!(
+            v_obs < v_extra && v_extra < v_inf,
+            "each feature/object must be placed by its own anchor: {v_obs} {v_extra} {v_inf}"
+        );
+        // Each of the two wall features drives its own banner dressing rather
+        // than a single max-weight representative.
+        assert!(
+            quads.iter().filter(|quad| quad.role == 15).count() >= 4,
+            "per-object wall dressing covers both features"
+        );
+        let (quads_again, emitted_again, report_again) =
+            inferred_surface_closure_with_features(&seed, options, &frame, true);
+        assert_eq!(quads, quads_again);
+        assert_eq!(emitted, emitted_again);
+        assert_eq!(report, report_again);
+    }
+
+    #[test]
+    fn inferred_object_carriers_stay_in_own_region_without_cross_room_tiling() {
+        use crate::implicate::{BiomeObject, SeedBiome};
+        use crate::observed_world::{ObjectAttachment, TemporalMode};
+        use crate::provenance::{Origin, ProvenanceRecord};
+
+        let mut seed = feature_closure_seed();
+        let material = seed.rooms[0].wall;
+        seed.rooms[0].weight = 0.5;
+        seed.rooms[0].neighbors = [1, u16::MAX, u16::MAX, u16::MAX];
+        seed.rooms.push(SeedRoom {
+            wall: material,
+            accent: material,
+            floor: material,
+            ceiling: material,
+            weight: 0.5,
+            width_scale: 1.1,
+            depth_scale: 0.95,
+            height_scale: 1.05,
+            opening_share: 0.2,
+            neighbors: [0, u16::MAX, u16::MAX, u16::MAX],
+        });
+        seed.features.clear();
+        let mut add = |room: u16,
+                       anchor: [f32; 2],
+                       emission: f32,
+                       weight: f32,
+                       generation: u32| {
+            seed.features.push(SeedFeature {
+                room,
+                support: 1,
+                material,
+                anchor,
+                half_extent: [0.05, 0.08],
+                emission,
+                weight,
+                provenance: ProvenanceRecord::inferred_closure(generation),
+            });
+        };
+        add(0, [-0.22, 0.40], 0.0, 0.4, 10);
+        add(0, [0.22, 0.62], 0.35, 0.9, 10);
+        add(1, [-0.22, 0.45], 0.0, 0.5, 11);
+        add(1, [0.22, 0.66], 0.35, 0.8, 11);
+        let mut biome = SeedBiome::from_implicate(&seed, [3u8; 32]).unwrap();
+        let object = |region: u16,
+                      anchor: [f32; 2],
+                      emission: f32,
+                      provenance: ProvenanceRecord| BiomeObject {
+            region,
+            support: 1,
+            material,
+            anchor,
+            half_extent: [0.05, 0.08],
+            emission,
+            weight: 1.0,
+            support_count: 6,
+            confidence: 0.9,
+            anchor_world: None,
+            orientation: None,
+            extent_world: Some([0.08, 0.22, 0.07]),
+            depth: Some(1.0),
+            relief: Some(0.35),
+            attachment: ObjectAttachment::Surface,
+            temporal: TemporalMode::Static,
+            lifetime_s: None,
+            cadence_hz: None,
+            observer_attached: false,
+            provenance,
+        };
+        let provenance = |generation| ProvenanceRecord::inferred_closure(generation);
+        biome.objects = vec![
+            object(0, [-0.22, 0.40], 0.0, provenance(10)),
+            object(0, [0.22, 0.62], 0.35, provenance(10)),
+            object(1, [-0.22, 0.45], 0.0, provenance(11)),
+            object(1, [0.22, 0.66], 0.35, provenance(11)),
+            // Free actor object owned by region 0 must not tile into either room.
+            BiomeObject {
+                attachment: ObjectAttachment::Free,
+                temporal: TemporalMode::Moving,
+                weight: 100.0,
+                extent_world: Some([0.9, 0.9, 0.9]),
+                ..object(0, [-0.22, 0.40], 0.0, provenance(10))
+            },
+        ];
+        seed.biome = Some(biome);
+        let options = UnfoldOptions {
+            observed_projection: false,
+            ..UnfoldOptions::default()
+        };
+        let origin = [-1.0, -1.0, -1.0];
+        let high = [8.0, 4.0, 8.0];
+        let frame = derive_seed_frame(&seed, options, origin, high);
+        let (quads, emitted, _) =
+            inferred_surface_closure_with_features(&seed, options, &frame, true);
+        assert_eq!(emitted, 4, "two features per region, no actor leak");
+        let plan = region_complex_plan_for_frame(&seed, &frame).unwrap();
+        assert_eq!(plan.nodes.len(), 2);
+        let axis_u = frame.axis_u;
+        let axis_v = frame.axis_v;
+        let local = |p: [f32; 3]| -> [f32; 3] {
+            [
+                p[0] * axis_u[0] + p[2] * axis_u[2],
+                p[0] * axis_v[0] + p[2] * axis_v[2],
+                p[1],
+            ]
+        };
+        for node in &plan.nodes {
+            let (u_lo, u_hi, f0, f1) = node_interior_bounds_for_node(&plan, node);
+            let feature_generation = 10 + node.region as u32;
+            let group: Vec<&ArchQuad> = quads
+                .iter()
+                .filter(|quad| {
+                    quad.provenance.origin == Origin::Inferred
+                        && quad.provenance.producer
+                            == ProducerRelation::InferredClosure
+                        && quad.provenance.generation == feature_generation
+                })
+                .collect();
+            assert_eq!(
+                group.len(),
+                10,
+                "region {} owns exactly its two object carriers",
+                node.region
+            );
+            for quad in group {
+                for corner in &quad.corners {
+                    let p = local(*corner);
+                    assert!(
+                        p[0] >= u_lo - 1.0e-3
+                            && p[0] <= u_hi + 1.0e-3
+                            && p[1] >= f0 - 1.0e-3
+                            && p[1] <= f1 + 1.0e-3
+                            && p[2] >= node.floor_y - 1.0e-3
+                            && p[2] <= node.ceil_y + 1.0e-3,
+                        "region {} carrier leaked outside its room: {p:?}",
+                        node.region
+                    );
+                }
+            }
+        }
+        assert_eq!(
+            inferred_surface_closure_with_features(&seed, options, &frame, true).0,
+            quads,
+            "multi-region inferred object carriers are deterministic"
+        );
+    }
+
+    #[test]
     fn observed_default_path_keeps_feature_closure_and_no_template_grammar() {
         let seed = feature_closure_seed();
         let mut options = default_options();
@@ -14895,10 +16029,24 @@ mod tests {
         assert_eq!(report.chambers.len(), plan.nodes.len());
         assert_eq!(report.edges.len(), plan.edges.len());
         assert!(emitted >= plan.nodes.len());
+        // One provenance law: measured feature records keep their recorded
+        // provenance (observed stays observed); inferred continuation closure
+        // remains InferredClosure.
         assert!(quads.iter().all(|quad| {
+            quad.provenance.validate().is_ok()
+                && (quad.provenance == ProvenanceRecord::inferred_closure(0)
+                    || (quad.provenance.origin == Origin::Observed
+                        && seed.features.iter().any(|feature| {
+                            feature.provenance == quad.provenance
+                                && feature.material == quad.material
+                        })))
+        }));
+        assert!(quads
+            .iter()
+            .any(|quad| quad.provenance.origin == Origin::Observed));
+        assert!(quads.iter().any(|quad| {
             quad.provenance.origin == Origin::Inferred
                 && quad.provenance.producer == ProducerRelation::InferredClosure
-                && quad.provenance.validate().is_ok()
         }));
         let open_sky = plan.nodes.iter().find(|node| node.region == 4).unwrap();
         let low_node = plan.nodes.iter().find(|node| node.region == 2).unwrap();
