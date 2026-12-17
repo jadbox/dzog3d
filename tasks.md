@@ -1,30 +1,30 @@
-# Tasks — Rheo-gen integration (complete)
+# Tasks
 
-All planned work (I0–I4) is complete and archived in
-[`docs/tasks-archive-2026-12-17.md`](docs/tasks-archive-2026-12-17.md)
-("Integration plan I0–I4"), alongside the W1–W8/foundation archive
-(`docs/tasks-archive-2026-12-13.md` and `docs/archive/`).
+> Fresh active task file started 2026-12-17. All completed work lives in
+> [`docs/tasks-archive-2026-12-17.md`](docs/tasks-archive-2026-12-17.md):
+> the W1–W8/foundation archive, the Rheo-gen integration plan (I0–I4), and
+> the follow-up camera cinematic polish + Q2 wall texture plan (C1–C3).
+> Design truth remains [`docs/whitepaper.md`](docs/whitepaper.md).
 
-**Landed result (2026-12-17):** one versioned `ObservedWorld` contract
-(`observed/world`, legacy `observed/rooms` diagnostic projection), rich
-per-region invariants with explicit 256-material merge policy, single
-`wholeness::bind_observed_world_seed` builder and CLI chain, pure
-`ChamberSpec` closure with per-chamber form/style/variant/portal/headroom and
-feature relief carriers, same-report `closure_report`/`route_report`,
-`dzog-play` route visits + route-pose exposure calibration + `--manifest`/
-`--trace`, structured `--diagnostics` with closure/route, deterministic source
-region vs closed chamber contact sheets, and manifest-driven
-`scripts/rebuild_world.py` builds.
+## Active work
 
-**Canonical evidence:**
-- Q2 `q2rtx_1280.lvl` SHA `98b98c58b87c...` (102,358 regions / 1,707 planes;
-  14 regions, closure digest `6dae09bac3eb`, route `db7ed4954485`);
-  `out/1323_q2_holon_free_6s.mp4` SHA `cc5b2b05ef0f...`.
-- Wolf `wolf3d_1280.lvl` SHA `a35d1abff585...` (38,254 regions / 410 planes;
-  15 regions, closure `ddb221db61b1`, route `197eed202b0e`);
-  `out/1324_wolf3d_holon_free_6s.mp4` SHA `892e058a23c3...`.
-- Gates: wholeness 11/11, biome 13/13, observation 17/17, observed-contact
-  8/8, conformance 25/25, lawful 33/33, single-world 9/9, observer 18/18,
-  world diversity 35/35; `qa.py test` product crates pass; storage 1.8 GiB.
+No active tasks remain.
 
-No active tasks remain. Design truth: [`docs/whitepaper.md`](docs/whitepaper.md).
+## Latest evidence (2026-12-17)
+
+- Cinematic walk camera: smoothed walkable path, forward look-ahead heading,
+  damped rate-limited turning (`<=1.15 rad/s`, Q2 equivalent max 2.74°/frame
+  vs ~10°/frame grid whips), exact observed first view with 0.55 s intro blend.
+- Q2 polished clip `out/1325_q2_holon_free_6s.mp4` (`3b3b2de2163e...`):
+  delta mean 8.49 / p95 14.83 / max 20.89 (was 11.21 / 28.89 / 34.83); luma
+  35.31–91.31 mean 64.64, central 44.73, clip 0.0001%; AV1 Main yuv420p
+  1280×720 24 fps + AAC-LC 44.1 kHz stereo.
+- Wolf polished clip `out/1326_wolf3d_holon_free_6s.mp4` (`beb8234d5aba...`):
+  luma 64.35–140.71 mean 95.73, central 87.70, clip 0.0001%, exposure 1.062;
+  same media spec.
+- Walls: `ArchReflectance` normals + layered procedural panel/masonry/timber
+  detail (seams, service bays, plates, paint wear, brick grain/mortar relief)
+  with footprint band-limiting, wall-only monochrome de-lit grain, and no
+  observed radiance on inferred geometry.
+- Tests/gates: `qa.py test` passes all four product crates; `qa.py gates`,
+  lawful 33/33 and single-world 9/9 pass.

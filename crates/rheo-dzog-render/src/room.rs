@@ -17181,6 +17181,23 @@ mod tests {
     }
 
     #[test]
+    fn arch_wall_forms_carry_layered_relief_detail() {
+        let shader = include_str!("room.wgsl");
+        for token in [
+            "struct ArchReflectance",
+            "fn arch_panel_height",
+            "fn arch_brick_height",
+            "n_bump = normalize(n - grad * (0.055 * pdetail)",
+            "n_bump = normalize(n - grad * (0.075 * resolved)",
+            "plate_edge",
+            "face_grain",
+            "n_bump = normalize(n - wall_tangent * (grain - 0.5)",
+        ] {
+            assert!(shader.contains(token), "missing wall relief law: {token}");
+        }
+    }
+
+    #[test]
     fn field_chart_gpu_layout_matches_cpu() {
         let module = naga::front::wgsl::parse_str(include_str!("room.wgsl")).expect("wgsl");
         let mut found = false;

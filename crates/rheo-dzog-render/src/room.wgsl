@@ -3612,6 +3612,62 @@ fn arch_role_form_descriptor(role: u32) -> f32 {
     return 0.0;
 }
 
+fn drip_masonry(wall_coord: f32, y: f32) -> f32 {
+    return value_noise2(vec2<f32>(wall_coord * 8.0, y * 0.32));
+}
+
+struct ArchReflectance {
+    radiance: vec3<f32>,
+    normal: vec3<f32>,
+};
+
+/// Panel wall relief height: raised coated face, recessed seam, eased bevel.
+fn arch_panel_height(wall_coord: f32, y: f32, floor_y: f32, pw: f32) -> f32 {
+    let ph = pw * 0.58;
+    let u = wall_coord / pw;
+    let v = (y - floor_y) / ph;
+    let fu = fract(u);
+    let fv = fract(v);
+    let cel = vec2<f32>(floor(u), floor(v));
+    let ex = min(fu, 1.0 - fu);
+    let ey = min(fv, 1.0 - fv);
+    let seam = max(
+        1.0 - smoothstep(0.004, 0.030, ex),
+        1.0 - smoothstep(0.005, 0.030, ey),
+    );
+    let bevel = smoothstep(0.0, 0.12, min(ex, ey));
+    var h = 0.55 + 0.45 * bevel - 0.32 * seam;
+    let vent_sel = step(0.46, hash21(cel + vec2<f32>(13.0, 7.0)));
+    let in_vent = step(0.15, fu) * step(fu, 0.85) * step(0.22, fv) * step(fv, 0.78);
+    let slat_v = fract(v * 5.0);
+    let slat = smoothstep(0.34, 0.42, min(slat_v, 1.0 - slat_v));
+    h -= vent_sel * in_vent * (0.16 + 0.08 * slat);
+    let plate_sel = step(0.62, hash21(cel + vec2<f32>(19.0, 5.0)));
+    let plate = plate_sel * step(0.10, fu) * step(fu, 0.90) * step(0.10, fv) * step(fv, 0.24);
+    h += 0.11 * plate;
+    return h;
+}
+
+/// Running-bond masonry relief height: raised brick face, recessed mortar and
+/// softened arrises.
+fn arch_brick_height(wall_coord: f32, y: f32, bw: f32, bh: f32) -> f32 {
+    let base_u = wall_coord / bw;
+    let base_v = y / bh;
+    let row = floor(base_v);
+    let odd = row - 2.0 * floor(row * 0.5);
+    let bu = base_u + 0.5 * odd;
+    let fx = fract(bu);
+    let fy = fract(base_v);
+    let ex = min(fx, 1.0 - fx);
+    let ey = min(fy, 1.0 - fy);
+    let joint = max(
+        1.0 - smoothstep(0.012, 0.060, ex),
+        1.0 - smoothstep(0.014, 0.060, ey),
+    );
+    let bevel = smoothstep(0.03, 0.14, min(ex, ey));
+    return 0.55 + 0.30 * bevel - 0.28 * joint;
+}
+
 fn q2_role_reflectance(
     role: u32,
     seed_rgb: vec3<f32>,
@@ -3620,7 +3676,7 @@ fn q2_role_reflectance(
     ao: f32,
     form_scale: f32,
     form_kind: f32,
-) -> vec3<f32> {
+) -> ArchReflectance {
     // Distance band-limit: fine material bands fade to their mean before the
     // pixel footprint aliases, preventing texture crawling at depth.
     let detail_fade = 1.0 - smoothstep(10.0, 36.0, length(p_hit - camera.position_time.xyz));
@@ -3639,6 +3695,9 @@ fn q2_role_reflectance(
     let mottle_keep = 1.0 - smoothstep(0.8, 2.4, pixel_span * 9.0);
     let grain = mix(0.5, holon_fbm3(p_hit * 41.0), grain_keep);
     let mottle = mix(0.5, holon_fbm3(p_hit * 9.0), mottle_keep);
+    let mid_keep = 1.0 - smoothstep(0.8, 2.4, pixel_span * 17.0);
+    let mid = mix(0.5, holon_fbm3(p_hit * 17.0), mid_keep);
+    let patina = holon_fbm3(vec3<f32>(p_hit.x * 1.7, p_hit.y * 1.1, p_hit.z * 1.7 + 4.0));
     let s_eps = 0.015;
     let s_gh = holon_fbm3(p_hit * 41.0);
     let s_gx = holon_fbm3((p_hit + vec3<f32>(s_eps, 0.0, 0.0)) * 41.0) - s_gh;
@@ -3660,6 +3719,7 @@ fn q2_role_reflectance(
             let fine = value_noise2(p_hit.xz * 13.0);
             radiance = base * (0.92 + 0.12 * (slab - 0.5) + 0.05 * (fine - 0.5))
                 * (0.96 + 0.06 * (mottle - 0.5));
+            n_bump = normalize(n + grain_bump * 0.12);
         } else {
         // Q2 sandstone tile floor: large square tiles, recessed dark
         // grout, warm mottled face and a slight bevel.
@@ -3731,6 +3791,7 @@ fn q2_role_reflectance(
             * (0.90 + 0.16 * (mottle - 0.5));
         c = mix(c, c * vec3<f32>(1.22, 0.88, 0.62), 0.30);
         radiance = c;
+        n_bump = normalize(n + grain_bump * 0.10 + vec3<f32>(0.0, 0.0, 0.04) * (rib - 0.5));
         }
     } else if (role == 4u) {
         // Courtyard facade louver blades: warm orange-brown slat reflectance;
@@ -3940,11 +4001,30 @@ fn q2_role_reflectance(
         let pid = vec2<f32>(floor(u), floor(v));
         let tone = 0.88 + 0.22 * hash21(pid);
         let brushed = value_noise2(vec2<f32>(wall_coord * 38.0, p_hit.y * 2.2));
+        let brushed_fine = value_noise2(vec2<f32>(wall_coord * 96.0, p_hit.y * 2.6));
         let streaks = value_noise2(vec2<f32>(wall_coord * 5.0, p_hit.y * 0.9));
-        var c = base * tone
+        let scuff = smoothstep(0.62, 0.90, value_noise2(vec2<f32>(wall_coord * 2.4, p_hit.y * 0.85)));
+        let chip_noise = holon_fbm3(vec3<f32>(wall_coord * 23.0, p_hit.y * 19.0, 7.0));
+        let block = vec2<f32>(
+            floor(wall_coord / (pw * 3.0)),
+            floor((p_hit.y - floor_y) / (ph * 2.5)),
+        );
+        let block_tone = 0.86 + 0.26 * hash21(block + vec2<f32>(2.0, 8.0));
+        let wash = smoothstep(0.42, 0.88, holon_fbm3(vec3<f32>(wall_coord * 0.7, p_hit.y * 0.5, 5.0)));
+        let drip = value_noise2(vec2<f32>(wall_coord * 9.0, p_hit.y * 0.35));
+        var c = base * tone * block_tone
             * mix(1.0, 0.92 + 0.08 * bevel, pdetail)
-            * (0.94 + 0.10 * (mottle - 0.5))
-            * (1.0 + (0.05 * (grain - 0.5) + 0.025 * (brushed - 0.5)) * pdetail);
+            * (0.91 + 0.18 * (mottle - 0.5))
+            * (0.92 + 0.16 * (mid - 0.5))
+            * (0.88 + 0.24 * patina)
+            * (1.0 + (0.07 * (grain - 0.5) + 0.035 * (brushed - 0.5) + 0.02 * (brushed_fine - 0.5) * pdetail) * pdetail);
+        c *= 1.0 - 0.20 * wash * (0.45 + 0.55 * drip);
+        c = mix(c, c * vec3<f32>(1.06, 1.0, 0.92), 0.30 * (patina - 0.5) + 0.14 * (block_tone - 1.0));
+        // Recessed inner panel field and rounded frame shadow.
+        let frame_shadow = 1.0 - smoothstep(0.015, 0.085, min(ex, ey));
+        c *= 1.0 - 0.16 * frame_shadow * pdetail;
+        let inner_panel = smoothstep(0.10, 0.16, min(ex, ey));
+        c *= mix(1.0, 0.94 + 0.10 * patina, (1.0 - inner_panel) * pdetail);
         let rel_y = clamp((p_hit.y - floor_y) / wall_height, 0.0, 1.0);
         let kick = 1.0 - smoothstep(0.0, 0.12, rel_y);
         let rail_low = 1.0 - smoothstep(0.0, 0.035, abs(rel_y - 0.18));
@@ -3952,19 +4032,67 @@ fn q2_role_reflectance(
         let band = clamp(kick * 0.55 + rail_low * 0.75 + rail_high * 0.65, 0.0, 1.0);
         let accent = base * vec3<f32>(0.68, 0.74, 0.88);
         c = mix(c, accent, band * 0.78);
+        // Chipped paint along panel edges and worn high spots.
+        let chip = smoothstep(0.66, 0.92, chip_noise)
+            * (1.0 - smoothstep(0.0, 0.055, min(ex, ey))) * pdetail;
+        c = mix(c, mix(c * 0.52, base * 1.05, 0.35), chip * 0.72);
+        c = mix(c, c * 1.10 + vec3<f32>(0.012), smoothstep(0.72, 0.96, bevel) * 0.22 * pdetail);
+        // Horizontal service slot / vent bay on selected panels, plus a
+        // recessed secondary seam and a small bolted access plate.
         let vent_sel = step(0.46, hash21(pid + vec2<f32>(13.0, 7.0)));
         let in_vent = step(0.15, fu) * step(fu, 0.85) * step(0.22, fv) * step(fv, 0.78);
         let slat_phase = fract(v * 5.0);
         let slat_aa = max(fwidth(v * 5.0), 1.0e-4);
         let slat = smoothstep(0.34 - slat_aa, 0.42 + slat_aa, min(slat_phase, 1.0 - slat_phase));
         let vent = vent_sel * in_vent * pdetail;
-        let vent_col = base * mix(0.18, 0.82, slat * 0.85 + 0.15);
+        let vent_edge = max(
+            max(1.0 - smoothstep(0.0, 0.025, abs(fu - 0.15)), 1.0 - smoothstep(0.0, 0.025, abs(fu - 0.85))),
+            max(1.0 - smoothstep(0.0, 0.025, abs(fv - 0.22)), 1.0 - smoothstep(0.0, 0.025, abs(fv - 0.78))),
+        ) * vent_sel * pdetail;
+        let vent_col = base * mix(0.14, 0.86, slat * 0.85 + 0.15);
         c = mix(c, vent_col, vent * 0.94);
+        c = mix(c, c * 0.42, vent_edge * 0.7);
+        c = mix(c, c * 1.15 + vec3<f32>(0.012), vent_edge * smoothstep(0.5, 0.9, slat) * 0.25);
+        let sub_sel = step(0.55, hash21(pid + vec2<f32>(3.0, 11.0)));
+        let sub_seam = (1.0 - smoothstep(0.003, 0.008 + fw_u, abs(fu - 0.5))) * sub_sel * pdetail;
+        let sub_horiz = (1.0 - smoothstep(0.004, 0.010 + fw_v, abs(fv - 0.5))) * (1.0 - sub_sel) * pdetail;
+        c = mix(c, c * 0.56, max(sub_seam, sub_horiz) * 0.72);
+        let plate_sel = step(0.62, hash21(pid + vec2<f32>(19.0, 5.0)));
+        let plate_window = step(0.10, fu) * step(fu, 0.90) * step(0.10, fv) * step(fv, 0.24);
+        let plate = plate_sel * plate_window * pdetail;
+        let plate_edge = plate_sel * plate_window * pdetail * max(
+            max(
+                1.0 - smoothstep(0.006, 0.020, abs(fu - 0.10)),
+                1.0 - smoothstep(0.006, 0.020, abs(fu - 0.90)),
+            ),
+            max(
+                1.0 - smoothstep(0.006, 0.020, abs(fv - 0.10)),
+                1.0 - smoothstep(0.006, 0.020, abs(fv - 0.24)),
+            ),
+        );
+        c = mix(c, c * 0.82 + base * 0.06, plate * 0.55);
+        c = mix(c, c * 0.35, plate_edge * 0.45);
         let rv = length(vec2<f32>((ex - 0.055) * pw, (ey - 0.055) * ph));
         let rivet = (1.0 - smoothstep(0.010, 0.019, rv)) * pdetail;
         c = mix(c, c * 1.35 + vec3<f32>(0.015), rivet * 0.55);
         c = mix(c, c * 0.28, seam * 0.82);
+        // Grime gathers at seams, rails and the kick plate.
+        let seam_grime = max(band * 0.55, frame_shadow * 0.4);
         c *= 1.0 - 0.22 * exp(-max(p_hit.y - floor_y, 0.0) / 0.35) * (0.5 + 0.5 * streaks);
+        c = mix(c, c * vec3<f32>(0.76, 0.69, 0.58), seam_grime * (0.22 + 0.22 * patina) * (0.6 + 0.4 * streaks));
+        c = mix(c, c * 0.74, scuff * kick * 0.45);
+        // Real relief normal from panel bevel and seams, band-limited by the
+        // panel detail footprint so it never shimmers with distance.
+        let e_h = 0.012;
+        let h0 = arch_panel_height(wall_coord, p_hit.y, floor_y, pw);
+        let hx = arch_panel_height(wall_coord + e_h, p_hit.y, floor_y, pw) - h0;
+        let hy = arch_panel_height(wall_coord, p_hit.y + e_h, floor_y, pw) - h0;
+        let grad = clamp(
+            wall_tangent * (hx / e_h) + vec3<f32>(0.0, hy / e_h, 0.0),
+            vec3<f32>(-4.0),
+            vec3<f32>(4.0),
+        );
+        n_bump = normalize(n - grad * (0.055 * pdetail) + grain_bump * 0.12);
         radiance = c;
     } else if (descriptor == ARCH_FORM_WALL_MASONRY || descriptor == ARCH_FORM_WALL_TIMBER) {
         // Observed room wall material. The wall micro-form comes from the
@@ -3991,12 +4119,15 @@ fn q2_role_reflectance(
             let end_seam = smoothstep(WOOD_END_SEAM - fw_v, WOOD_END_SEAM + fw_v, min(fv, 1.0 - fv));
             let grain = value_noise2(vec2<f32>(u * 7.0, v * 5.0));
             let fine = value_noise2(vec2<f32>(u * 19.0 + pid, v * 17.0));
+            let knot = smoothstep(0.72, 0.96, value_noise2(vec2<f32>(u * 3.0 + pid, v * 2.0)));
             let bevel = 0.86 + 0.14 * smoothstep(0.0, 0.22, min(fu, 1.0 - fu));
             let tone = 0.72 + 0.26 * hash21(vec2<f32>(pid, vid + 3.0));
             var c = base * tone * bevel * (0.88 + (0.10 * (grain - 0.5) + 0.04 * (fine - 0.5)) * wood_fade)
                 * mix(0.95, mix(0.68, 1.0, seam), wood_fade)
                 * mix(0.93, mix(0.80, 1.0, end_seam), wood_fade)
-                * (0.94 + 0.12 * (mottle - 0.5));
+                * (0.94 + 0.12 * (mottle - 0.5))
+                * (1.0 - 0.14 * knot * wood_fade);
+            n_bump = normalize(n - wall_tangent * (grain - 0.5) * 0.10 * wood_fade + grain_bump * 0.12);
             radiance = c;
         } else {
             let bw = clamp(select(BRICK_BASE_WIDTH, 1.0 / max(form_scale, 1.0e-4), form_scale > 0.0), 0.08, 2.0);
@@ -4035,11 +4166,38 @@ fn q2_role_reflectance(
             // brick-id discontinuity lands inside antialiased mortar rather
             // than on the visible face edge.
             let face_mix = resolved * (1.0 - joint);
-            var c = base
+            let mortar_tex = 0.78 + 0.44 * hash21(vec2<f32>(floor(bu), -floor(base_v)) + vec2<f32>(3.0, 19.0));
+            let face_grain = mix(0.5, holon_fbm3(vec3<f32>(bu * 19.0, base_v * 19.0, 2.0)), 1.0 - smoothstep(0.8, 2.4, pixel_span * 19.0));
+            let brick_pit = smoothstep(0.78, 0.96, value_noise2(vec2<f32>(bu * 37.0, base_v * 37.0))) * resolved;
+            let brick_warm = hash21(bid + vec2<f32>(4.0, 21.0));
+            let grime_noise = value_noise2(vec2<f32>(wall_coord * 2.1, p_hit.y * 0.55));
+            let floor_y = holon_params.arch2.x;
+            let grime_h = 1.0 - smoothstep(0.0, 1.4, max(p_hit.y - floor_y, 0.0));
+            let block = vec2<f32>(floor(wall_coord / 1.9), floor((p_hit.y - floor_y) / 1.3));
+            let block_tone = 0.84 + 0.30 * hash21(block + vec2<f32>(7.0, 3.0));
+            let wash = smoothstep(0.40, 0.88, holon_fbm3(vec3<f32>(wall_coord * 0.8, p_hit.y * 0.55, 11.0)));
+            var c = base * block_tone
                 * mix(1.0, bvar, face_mix)
-                * mix(1.0, 1.0 - 0.24 * joint, resolved)
-                * mix(1.0, 0.97 + 0.05 * bevel, resolved)
-                * (0.97 + 0.06 * (mottle - 0.5) + 0.03 * (grain - 0.5));
+                * mix(1.0, 0.88 + 0.24 * hash21(bid * 2.3 + vec2<f32>(5.0, 7.0)), face_mix)
+                * mix(1.0, 1.0 - 0.36 * joint, resolved)
+                * mix(1.0, mortar_tex, joint * resolved)
+                * mix(1.0, 0.97 + 0.07 * bevel, resolved)
+                * (0.95 + 0.10 * (mottle - 0.5) + 0.06 * (face_grain - 0.5) + 0.04 * (grain - 0.5))
+                * (1.0 - 0.16 * brick_pit)
+                * (0.93 + 0.08 * (mid - 0.5));
+            c *= mix(vec3<f32>(1.0), vec3<f32>(1.06, 1.0, 0.92), (brick_warm - 0.5) * 0.55 * face_mix);
+            c = mix(c, c * 1.14 + vec3<f32>(0.012), smoothstep(0.72, 0.96, bevel) * 0.24 * resolved);
+            c = mix(c, c * vec3<f32>(0.72, 0.67, 0.60), grime_h * (0.20 + 0.26 * grime_noise) + 0.18 * wash * drip_masonry(wall_coord, p_hit.y));
+            let e_h = 0.012;
+            let h0 = arch_brick_height(wall_coord, p_hit.y, bw, bh);
+            let hx = arch_brick_height(wall_coord + e_h, p_hit.y, bw, bh) - h0;
+            let hy = arch_brick_height(wall_coord, p_hit.y + e_h, bw, bh) - h0;
+            let grad = clamp(
+                wall_tangent * (hx / e_h) + vec3<f32>(0.0, hy / e_h, 0.0),
+                vec3<f32>(-4.0),
+                vec3<f32>(4.0),
+            );
+            n_bump = normalize(n - grad * (0.075 * resolved) + grain_bump * 0.15);
             radiance = c;
         }
     } else {
@@ -4077,7 +4235,7 @@ fn q2_role_reflectance(
     // Reflectance only: the seed material's micro-form and contact
     // occlusion; all light (lamps, sun, sky, GI) is applied once by shade().
     radiance = clamp(radiance * ao, vec3<f32>(0.0), vec3<f32>(1.0));
-    return radiance;
+    return ArchReflectance(radiance, normalize(n_bump));
 }
 
 /// Direct primary-ray intersection against the uploaded `HolonComplex`
@@ -4196,14 +4354,14 @@ fn trace_holon_complex(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
                 let bump = vec3<f32>(gx, gy, gz);
 
                 let role = chosen.role;
-                let radiance = q2_role_reflectance(
+                let arch = q2_role_reflectance(
                     role, seed_rgb, p_hit, n, ao, 0.0, arch_role_form_descriptor(role),
                 );
                 hit.valid = true;
                 hit.t = t_hit;
                 hit.p = p_hit;
-                hit.n = n;
-                hit.color = radiance;
+                hit.n = arch.normal;
+                hit.color = arch.radiance;
                 hit.roughness = seed_rough;
                 hit.kind = 9u;
                 hit.page = 0xFFFFFFFEu;
@@ -5025,8 +5183,9 @@ fn shade(
     // Architecture passes the seed material colour so procedural mortar and
     // bevel variation cannot flip the material page mid-surface.
     field_material_lum: f32,
-    // Exact architecture uses its procedural seed material forms; the tiled
-    // source swatches are for observed/projected carriers only.
+    // Exact architecture uses its procedural seed material forms; wall role 10
+    // additionally modulates with band-limited monochrome de-lit source grain
+    // (never observed chroma or radiance). The swatched carriers use full tile.
     use_field_texture: bool,
 ) -> Shade {
     var albedo = albedo_in;
@@ -5091,7 +5250,7 @@ fn shade(
         let page = textureSampleLevel(observed_textures, samp, atlas_uv, lod).rgb;
         let page_l = dot(page, vec3<f32>(0.2126, 0.7152, 0.0722));
         let detail = clamp(page_l / 0.42, 0.86, 1.14);
-        albedo = clamp(albedo * mix(1.0, detail, 0.55), vec3<f32>(0.02), vec3<f32>(1.4));
+        albedo = clamp(albedo * mix(1.0, detail, 0.50), vec3<f32>(0.02), vec3<f32>(1.4));
     }
     // The measured grain: the observed radiance's high-frequency residual,
     // carried onto the reflectance surface as a neutral tonal texture.
@@ -6293,7 +6452,9 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
         if (is_arch) {
             let arch_role = hit.arch_role;
             let ao = q2_contact_ao(hit.p, normal, arch_role);
-            albedo = q2_role_reflectance(arch_role, hit.color, hit.p, normal, ao, hit.lm_uv.x, hit.lm_uv.y);
+            let arch = q2_role_reflectance(arch_role, hit.color, hit.p, normal, ao, hit.lm_uv.x, hit.lm_uv.y);
+            albedo = arch.radiance;
+            normal = arch.normal;
         }
         // Video-derived radiance already carries its own floor/ceiling
         // exposure; the class factor is for unlit synthetic room albedo.
@@ -6504,7 +6665,7 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
                 !cheap,
                 field_uv,
                 field_material_lum,
-                hit.arch_role == 0u,
+                hit.arch_role == 10u,
             );
         }
     }

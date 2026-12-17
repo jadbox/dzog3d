@@ -9608,6 +9608,259 @@ impl RuntimeTrace {
     }
 }
 
+/// Cinematic first-person walk camera shaping.
+///
+/// The walk planner returns a 4-neighbour grid path: its raw per-cell tangent
+/// alternates in 90° steps and a per-waypoint yaw clamp turns that into
+/// back-and-forth whip. The camera is not the planner: it samples a smoothed
+/// path with forward look-ahead and a damped, rate-limited heading (one
+/// continuous physical law, no per-game branch). Positions stay on walkable
+/// support cells; the initial observed view blends out over a short intro.
+const WALK_POSITION_SMOOTH_M: f32 = 0.42;
+const WALK_CAMERA_SAMPLE_M: f32 = 0.08;
+const WALK_YAW_LOOKAHEAD_S: f32 = 0.55;
+const WALK_YAW_TAU_S: f32 = 0.40;
+const WALK_YAW_RATE_TAU_S: f32 = 0.10;
+const WALK_YAW_RATE_LIMIT: f32 = 1.15;
+const WALK_INTRO_BLEND_S: f32 = 0.55;
+
+fn wrap_angle(angle: f32) -> f32 {
+    let mut out = angle;
+    while out > std::f32::consts::PI {
+        out -= std::f32::consts::TAU;
+    }
+    while out < -std::f32::consts::PI {
+        out += std::f32::consts::TAU;
+    }
+    out
+}
+
+fn polyline_cumulative(points: &[[f32; 2]]) -> (Vec<f32>, f32) {
+    let mut cumulative = Vec::with_capacity(points.len());
+    cumulative.push(0.0f32);
+    for pair in points.windows(2) {
+        let d = (pair[1][0] - pair[0][0]).hypot(pair[1][1] - pair[0][1]);
+        cumulative.push(cumulative.last().copied().unwrap_or(0.0) + d);
+    }
+    let total = cumulative.last().copied().unwrap_or(0.0);
+    (cumulative, total)
+}
+
+fn sample_polyline(points: &[[f32; 2]], cumulative: &[f32], s: f32) -> [f32; 2] {
+    if points.is_empty() {
+        return [0.0, 0.0];
+    }
+    if s <= 0.0 || cumulative.len() <= 1 {
+        return points[0];
+    }
+    let total = *cumulative.last().unwrap_or(&0.0);
+    if s >= total {
+        return *points.last().unwrap_or(&points[0]);
+    }
+    let mut lo = 0usize;
+    let mut hi = cumulative.len() - 1;
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2;
+        if cumulative[mid] <= s {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    let span = (cumulative[hi] - cumulative[lo]).max(1.0e-9);
+    let t = ((s - cumulative[lo]) / span).clamp(0.0, 1.0);
+    [
+        points[lo][0] + (points[hi][0] - points[lo][0]) * t,
+        points[lo][1] + (points[hi][1] - points[lo][1]) * t,
+    ]
+}
+
+fn cinematic_walk_poses(
+    raw_path: &[[f32; 3]],
+    support: &crate::nav::FieldSupport,
+    eye: f32,
+    speed: f32,
+    fov_deg: f32,
+    roll: f32,
+    first_view: Option<&ObservedView>,
+) -> Vec<rheo_dzog_render::room::RoomCamera> {
+    let mut raw: Vec<[f32; 2]> = Vec::new();
+    for point in raw_path {
+        if !point[0].is_finite() || !point[2].is_finite() {
+            continue;
+        }
+        if raw
+            .last()
+            .is_none_or(|last| (point[0] - last[0]).hypot(point[2] - last[1]) > 1.0e-4)
+        {
+            raw.push([point[0], point[2]]);
+        }
+    }
+    if raw.is_empty() {
+        return Vec::new();
+    }
+    let speed = speed.max(0.2);
+    // 1) Uniform arc sampling of the planner path, then a Gaussian smooth of
+    // the horizontal path accepted only where the support remains walkable.
+    let (raw_cum, raw_total) = polyline_cumulative(&raw);
+    let raw_count = ((raw_total / WALK_CAMERA_SAMPLE_M).ceil() as usize).max(1) + 1;
+    let raw_uniform: Vec<[f32; 2]> = (0..raw_count)
+        .map(|i| sample_polyline(&raw, &raw_cum, i as f32 * WALK_CAMERA_SAMPLE_M))
+        .collect();
+    let sigma = WALK_POSITION_SMOOTH_M;
+    let radius = ((3.0 * sigma / WALK_CAMERA_SAMPLE_M).ceil() as usize).max(1);
+    let mut smooth = Vec::with_capacity(raw_uniform.len());
+    for i in 0..raw_uniform.len() {
+        if i == 0 || i + 1 == raw_uniform.len() {
+            smooth.push(raw_uniform[i]);
+            continue;
+        }
+        let mut sum = [0.0f64; 2];
+        let mut total_w = 0.0f64;
+        for offset in -(radius as i32)..=(radius as i32) {
+            let j = (i as i32 + offset).clamp(0, raw_uniform.len() as i32 - 1) as usize;
+            let d = offset as f32 * WALK_CAMERA_SAMPLE_M;
+            let w = (-0.5 * (d / sigma).powi(2)).exp() as f64;
+            sum[0] += raw_uniform[j][0] as f64 * w;
+            sum[1] += raw_uniform[j][1] as f64 * w;
+            total_w += w;
+        }
+        let avg = [
+            (sum[0] / total_w) as f32,
+            (sum[1] / total_w) as f32,
+        ];
+        // Preserve collision clearance: accept the smoothed point when the
+        // eroded walkable support allows it, else blend back toward the raw
+        // planner cell (never step through a wall for a prettier curve).
+        let mut accepted = raw_uniform[i];
+        for alpha in [1.0f32, 0.65, 0.35] {
+            let candidate = [
+                raw_uniform[i][0] + (avg[0] - raw_uniform[i][0]) * alpha,
+                raw_uniform[i][1] + (avg[1] - raw_uniform[i][1]) * alpha,
+            ];
+            if support.walkable_at(candidate[0], candidate[1]) {
+                accepted = candidate;
+                break;
+            }
+        }
+        smooth.push(accepted);
+    }
+    // 2) Re-sample the smoothed path at a fine uniform arc step for the
+    // camera; ground height comes from the support so eye height is constant.
+    let (smooth_cum, smooth_total) = polyline_cumulative(&smooth);
+    let sample_count = ((smooth_total / WALK_CAMERA_SAMPLE_M).ceil() as usize).max(1) + 1;
+    let mut positions: Vec<[f32; 2]> = Vec::with_capacity(sample_count);
+    let mut camera_y: Vec<f32> = Vec::with_capacity(sample_count);
+    let mut arcs: Vec<f32> = Vec::with_capacity(sample_count);
+    for i in 0..sample_count {
+        let s = (i as f32 * WALK_CAMERA_SAMPLE_M).min(smooth_total);
+        let point = sample_polyline(&smooth, &smooth_cum, s);
+        positions.push(point);
+        arcs.push(s);
+    }
+    // Start the camera path on the observed first view's xz (a cell-centre
+    // offset at most); translate the whole path only when every shifted sample
+    // remains on walkable support, else decay the small offset over the intro.
+    let mut start_offset = [0.0f32; 2];
+    if let Some(first) = first_view {
+        let dx = first.position[0] - positions[0][0];
+        let dz = first.position[2] - positions[0][1];
+        let shifted: Vec<[f32; 2]> = positions
+            .iter()
+            .map(|point| [point[0] + dx, point[1] + dz])
+            .collect();
+        if shifted
+            .iter()
+            .all(|point| support.walkable_at(point[0], point[1]))
+        {
+            positions = shifted;
+        } else {
+            start_offset = [dx, dz];
+        }
+    }
+    for point in &positions {
+        let ground = support
+            .ground_at(point[0], point[1])
+            .unwrap_or(support.floor_y);
+        camera_y.push(ground - support.down_y * eye);
+    }
+    // 3) Heading target: look-ahead tangent (leads into a turn instead of
+    // snapping at the corner), then a critically damped rate-limited tracker.
+    let lookahead = (speed * WALK_YAW_LOOKAHEAD_S).clamp(1.2, 3.2);
+    let mut targets = Vec::with_capacity(sample_count);
+    for i in 0..sample_count {
+        let s = arcs[i];
+        let ahead = (s + lookahead).min(smooth_total);
+        let pa = positions[i];
+        let pb = sample_polyline(&smooth, &smooth_cum, ahead);
+        let (mut dx, mut dz) = (pb[0] - pa[0], pb[1] - pa[1]);
+        if dx.hypot(dz) < 0.02 {
+            let behind = (s - lookahead * 0.5).max(0.0);
+            let p0 = sample_polyline(&smooth, &smooth_cum, behind);
+            dx = pa[0] - p0[0];
+            dz = pa[1] - p0[1];
+        }
+        if dx.hypot(dz) >= 1.0e-4 {
+            targets.push(dx.atan2(dz));
+        } else if let Some(previous) = targets.last().copied() {
+            targets.push(previous);
+        } else {
+            targets.push(0.0);
+        }
+    }
+    let mut yaws = vec![targets[0]; sample_count];
+    // When starting on an observed view, its recorded heading is the initial
+    // camera state; the rate-limited tracker smoothly turns onto the path.
+    let mut yaw = first_view.map_or(targets[0], |first| first.yaw);
+    yaws[0] = yaw;
+    let mut rate = 0.0f32;
+    for i in 1..sample_count {
+        let dt = ((arcs[i] - arcs[i - 1]) / speed).max(1.0e-4);
+        let error = wrap_angle(targets[i] - yaw);
+        let desired_rate =
+            (error / WALK_YAW_TAU_S).clamp(-WALK_YAW_RATE_LIMIT, WALK_YAW_RATE_LIMIT);
+        let alpha = 1.0 - (-dt / WALK_YAW_RATE_TAU_S).exp();
+        rate += (desired_rate - rate) * alpha;
+        rate = rate.clamp(-WALK_YAW_RATE_LIMIT, WALK_YAW_RATE_LIMIT);
+        yaw = wrap_angle(yaw + rate * dt);
+        yaws[i] = yaw;
+    }
+    // 4) Build camera poses. When a measured first view exists (forward
+    // showcase), start on it and blend to the smoothed walk camera over the
+    // intro; this removes the old first-frame position/yaw pop while keeping
+    // the observed start pose exact for capture playback.
+    let mut poses = Vec::with_capacity(sample_count);
+    for i in 0..sample_count {
+        let t = arcs[i] / speed;
+        let w = if first_view.is_some() {
+            let u = (t / WALK_INTRO_BLEND_S).clamp(0.0, 1.0);
+            u * u * (3.0 - 2.0 * u)
+        } else {
+            1.0
+        };
+        let mut pose = rheo_dzog_render::room::RoomCamera {
+            position: [
+                positions[i][0] + start_offset[0] * (1.0 - w),
+                camera_y[i],
+                positions[i][1] + start_offset[1] * (1.0 - w),
+            ],
+            yaw: yaws[i],
+            pitch: 0.0,
+            fov_deg,
+        };
+        if let Some(first) = first_view {
+            // At sample 0 this is exactly the observed view (start offset and
+            // height/pitch ease out over the intro; no speed lurch).
+            pose.position[1] = first.position[1] + (pose.position[1] - first.position[1]) * w;
+            pose.pitch = first.pitch * (1.0 - w);
+            pose.fov_deg = first.fov_deg + (fov_deg - first.fov_deg) * w;
+        }
+        poses.push(pose);
+        let _ = roll;
+    }
+    poses
+}
+
 fn source_walk_speed(bundle: &Path, record: Option<&rheo_dzog::observer::ObserverRecord>) -> f32 {
     if let Ok(value) = std::env::var("RHEO_WALK_SPEED")
         && let Ok(speed) = value.parse::<f32>()
@@ -10518,6 +10771,28 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                         // The showcase walks outbound: the closed-tour return
                         // half re-traverses the same corridor backwards.
                         let n = if forward_default { (all + 1) / 2 } else { all };
+                        let cinematic = std::env::var_os("RHEO_WALK_CAPTURE").is_none()
+                            && std::env::var_os("RHEO_WALK_SOURCE_POS").is_none();
+                        if cinematic {
+                            let forward_path = &walk.path[..n.min(walk.path.len())];
+                            let fov = observed_views
+                                .first()
+                                .map_or(62.0, |view| view.fov_deg);
+                            walk_poses = cinematic_walk_poses(
+                                forward_path,
+                                &support,
+                                eye,
+                                walk_speed,
+                                fov,
+                                walk_roll,
+                                if forward_default {
+                                    observed_views.first()
+                                } else {
+                                    None
+                                },
+                            );
+                            walk_rolls = vec![walk_roll; walk_poses.len()];
+                        } else {
                         for i in 0..n {
                             let p = walk.path[i];
                             let q = walk.path[(i + 1).min(n - 1)];
@@ -10603,6 +10878,21 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                                 fov_deg: cam_fov,
                             });
                             walk_rolls.push(cam_roll);
+                        }
+                        }
+                        if cinematic {
+                            let yaw_changes = walk_poses
+                                .windows(2)
+                                .filter(|pair| {
+                                    wrap_angle(pair[1].yaw - pair[0].yaw).abs() > 1.0e-4
+                                })
+                                .count();
+                            eprintln!(
+                                "walk: cinematic camera path {} samples, {} turning segments (damped look-ahead, rate limit {:.2} rad/s)",
+                                walk_poses.len(),
+                                yaw_changes,
+                                WALK_YAW_RATE_LIMIT
+                            );
                         }
                         eprintln!(
                             "walk: support {} cells, walkable {}, path {:.1} m, max step {:.2} m, min clearance {:.2} m, apertures {}, reached {}",
@@ -14660,5 +14950,138 @@ mod lighting_closure_tests {
 
     fn clamp_f(v: f32, lo: f32, hi: f32) -> f32 {
         v.max(lo).min(hi)
+    }
+
+
+}
+
+#[cfg(test)]
+mod walk_camera_tests {
+    use super::*;
+
+    fn flat_support(width: usize, height: usize, cell: f32) -> crate::nav::FieldSupport {
+        crate::nav::FieldSupport {
+            min_x: -10.0,
+            min_z: -10.0,
+            cell,
+            width,
+            height,
+            ground: vec![Some(0.0); width * height],
+            walkable: vec![true; width * height],
+            blocked: vec![false; width * height],
+            floor_y: 0.0,
+            down_y: -1.0,
+            spawn: [0.0; 3],
+            spawn_yaw: 0.0,
+            capture: Vec::new(),
+        }
+    }
+
+    fn max_frame_yaw_step(poses: &[rheo_dzog_render::room::RoomCamera], speed: f32, fps: f32) -> f32 {
+        let frame_ds = speed / fps;
+        let mut max_step = 0.0f32;
+        for pair in poses.windows(2) {
+            let d = (pair[1].position[0] - pair[0].position[0])
+                .hypot(pair[1].position[2] - pair[0].position[2]);
+            if d <= 1.0e-4 {
+                continue;
+            }
+            // Convert the dense sample yaw rate to a per-frame change at fps.
+            let span = (WALK_CAMERA_SAMPLE_M / frame_ds).max(1.0);
+            let _ = span;
+            max_step = max_step.max(wrap_angle(pair[1].yaw - pair[0].yaw).abs());
+        }
+        // dense samples span 0.08 m; per frame travel is speed / fps;
+        // scaling gives the equivalent frame-to-frame yaw step.
+        max_step * (speed / fps) / WALK_CAMERA_SAMPLE_M
+    }
+
+    #[test]
+    fn cinematic_walk_smooths_grid_corner_turning() {
+        let support = flat_support(80, 80, 0.5);
+        // A 4-neighbour planner path with a hard 90-degree corner.
+        let mut raw = Vec::new();
+        for k in 0..10 {
+            raw.push([-4.0 + k as f32 * 0.5, 0.0, -2.0]);
+        }
+        for k in 1..10 {
+            raw.push([1.0, 0.0, -2.0 + k as f32 * 0.5]);
+        }
+        let poses = cinematic_walk_poses(&raw, &support, 1.6, 3.55, 80.0, 0.0, None);
+        assert!(poses.len() > 100);
+        let max_step = max_frame_yaw_step(&poses, 3.55, 24.0);
+        assert!(
+            max_step <= WALK_YAW_RATE_LIMIT / 24.0 * 1.35,
+            "camera yaw turn too harsh: {:.3} rad/frame (limit {:.3})",
+            max_step,
+            WALK_YAW_RATE_LIMIT / 24.0
+        );
+        // Dense sample angular rate is bounded by the named rate limit.
+        for pair in poses.windows(2) {
+            let ds = (pair[1].position[0] - pair[0].position[0])
+                .hypot(pair[1].position[2] - pair[0].position[2]);
+            if ds > 1.0e-4 {
+                let dt = (ds / 3.55).max(1.0e-4);
+                let rate = wrap_angle(pair[1].yaw - pair[0].yaw).abs() / dt;
+                assert!(
+                    rate <= WALK_YAW_RATE_LIMIT * 1.25,
+                    "angular rate {rate:.2} exceeds cinematic limit"
+                );
+            }
+        }
+        // Smoothed positions stay on the walkable support and eye height is
+        // consistent (no vertical stair-step jump along the flat floor).
+        for pose in &poses {
+            assert!(support.walkable_at(pose.position[0], pose.position[2]));
+            assert!((pose.position[1] - 1.6).abs() < 0.02);
+            assert!(pose.pitch.abs() < 1.0e-5);
+        }
+    }
+
+    #[test]
+    fn cinematic_walk_blends_observed_first_view_without_a_pop() {
+        let support = flat_support(80, 80, 0.5);
+        let raw: Vec<[f32; 3]> = (0..30)
+            .map(|k| [k as f32 * 0.25, 0.0, 0.0])
+            .collect();
+        let first = ObservedView {
+            name: "first".into(),
+            position: [0.0, 2.05, 0.0],
+            yaw: 0.35,
+            pitch: 0.12,
+            fov_deg: 66.4,
+            roll: 0.0,
+            width: 0,
+            height: 0,
+            rgba: Vec::new(),
+            depth_width: 0,
+            depth_height: 0,
+            depth: Vec::new(),
+            excitation: Vec::new(),
+            excitation_width: 0,
+            excitation_height: 0,
+        };
+        let poses = cinematic_walk_poses(&raw, &support, 1.6, 3.55, 66.4, 0.0, Some(&first));
+        assert!(poses.len() > 30);
+        // Frame 0 is the exact observed view (no pop at clip start).
+        assert_eq!(poses[0].position, first.position);
+        assert!((poses[0].yaw - first.yaw).abs() < 1.0e-5);
+        assert!((poses[0].pitch - first.pitch).abs() < 1.0e-5);
+        // The intro blends pitch to level and position to the constant-eye
+        // walk height without any large single-step jump.
+        let mut max_pitch_step = 0.0f32;
+        let mut max_pos_step = 0.0f32;
+        for pair in poses.windows(2) {
+            max_pitch_step = max_pitch_step.max((pair[1].pitch - pair[0].pitch).abs());
+            max_pos_step = max_pos_step.max(
+                (pair[1].position[0] - pair[0].position[0])
+                    .hypot(pair[1].position[1] - pair[0].position[1])
+                    .hypot(pair[1].position[2] - pair[0].position[2]),
+            );
+        }
+        assert!(max_pitch_step < 0.02, "pitch popped: {max_pitch_step}");
+        assert!(max_pos_step < 0.12, "position popped: {max_pos_step}");
+        assert!(poses.last().unwrap().pitch.abs() < 1.0e-4);
+        assert!((poses.last().unwrap().position[1] - 1.6).abs() < 0.05);
     }
 }

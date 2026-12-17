@@ -6,6 +6,11 @@
 > Design truth: [`whitepaper.md`](whitepaper.md).
 > Active plan: [`tasks.md`](tasks.md).
 
+> **Note (2026-12-17, after integration closure):** the I0–I4 integration
+> plan below is complete and archived. The follow-up camera cinematic polish
+> and Q2 wall-texture plan (C1–C3) is also complete and archived at the end of
+> this file; [`tasks.md`](tasks.md) now starts fresh with no active tasks.
+
 ## Tasks — Pure Dzog Holon Foundation & Infinite Video World
 
 > **Before working a slice:** read `AGENTS.md`, *The Undivided Universe*
@@ -4506,3 +4511,78 @@ Q2 infinite-video-world plan:
 - No observed page or `Observed` provenance on inferred geometry.
 - No second transport/support world; no gate that parses human log wording
   when a structured diagnostic is available.
+
+
+---
+
+## Camera cinematic polish and Q2 wall texture richness (completed 2026-12-17)
+
+# Tasks — camera cinematic polish and Q2 wall texture richness
+
+> Active plan started 2026-12-17 after archiving the completed Rheo-gen
+> integration plan (I0–I4) in
+> [`docs/tasks-archive-2026-12-17.md`](docs/tasks-archive-2026-12-17.md).
+> Design truth remains [`docs/whitepaper.md`](docs/whitepaper.md).
+
+## Active work
+
+- [x] **C1 — Cinematic walk camera path.** Replace grid-tangent yaw with a
+  smoothed camera path: Gaussian-smoothed walkable positions, forward
+  look-ahead path tangent, rate-limited damped heading, and observed-first-view
+  intro blend with no position/height pop. Keep capture/source-pose modes
+  intact; add unit tests for corner turning, rate limit, walkable positions,
+  and intro continuity; verify Q2 pose yaw max step drops from ~10°/frame to
+  <=~3°/frame. Re-render Q2 6 s showcase clip and inspect motion.
+  **Evidence (2026-12-17):** `cinematic_walk_poses` in `play.rs` samples the
+  planner path at 0.08 m, Gaussian-smooths xz (sigma 0.42 m) only where
+  `support.walkable_at` accepts the candidate (partial blend fallback), derives
+  heading from a 0.55 s look-ahead tangent, and tracks it with a damped
+  rate-limited heading (`tau` 0.40 s, rate cap 1.15 rad/s, rate tau 0.10 s);
+  the first observed view is exact at frame 0 and its height/pitch/offset ease
+  out over 0.55 s without xz speed lurch. `walk_camera_tests` (2 tests) passes.
+  Real Q2 pose dump: raw grid walk was 235 poses with ±0.18 rad waypoint
+  clamps; smoothed path is 316 samples / 25.1 m with dense max 1.48°/sample,
+  equivalent max 2.74°/frame (57°/s mean ~1.4°/frame). Re-rendered
+  `out/1325_q2_holon_free_6s.mp4` SHA `3b3b2de2163e...`: delta mean
+  11.21→8.49 (-24%), p95 28.89→14.83, max 34.83→20.89, 84.1 s render
+  (p50 153.8 ms/p95 165.9 ms).
+- [x] **C2 — Q2 wall texture richness.** Improve wall texture detail on the
+  inferred closure path (currently flat procedural panel/masonry patterns with
+  source-derived field texture disabled on exact architecture). Keep observed
+  radiance off inferred geometry, use measured/seed material forms and
+  band-limited detail; verify panels, vents, seams and masonry read richer and
+  less "basic" in Q2 screenshots/clips without aliasing or popping.
+  **Evidence (2026-12-17):** `q2_role_reflectance` now returns `ArchReflectance`
+  (radiance + perturbed normal); panel walls add recessed inner-panel frame
+  shadows, layered grain/brushed/mottle/patina, seam edge chips and wear,
+  service slots, alternating sub-seams, bolted access plates, kick/scuff/seam
+  grime, and relief normals from `arch_panel_height` seams/bevels; masonry adds
+  mortar variation, brick face grain/pits/warmth, stronger joint/mortise
+  shading, bevel highlights, floor grime, and `arch_brick_height` course
+  normals; timber adds grain/knot bump; floor/ceiling get grain normals. All
+  details are band-limited by pixel footprint; exact architecture stays
+  seed-procedural, with wall role 10 additionally modulating by band-limited
+  monochrome de-lit source grain (never observed chroma/radiance). New
+  `arch_wall_forms_carry_layered_relief_detail` shader test passes; full
+  `rheo-dzog-render` 235 tests pass; Q2 still/clip sheets and Wolf clip show
+  richer vents/plates/seams/bricks with no new aliasing or holes.
+- [x] **C3 — Validation and records.** Update tests, gates/visual contact
+  sheets and whitepaper/ledger; record final clip metrics, SHA-256s and
+  artifacts; archive this plan when complete.
+  **Evidence (2026-12-17):** whitepaper law + ledger updated; new polished
+  clips `out/1325_q2_holon_free_6s.mp4` SHA `3b3b2de2163e...` (luma
+  35.31–91.31 mean 64.64, central 44.73, clip 0.0001%, exposure 0.407) and
+  `out/1326_wolf3d_holon_free_6s.mp4` SHA `beb8234d5aba...` (luma
+  64.35–140.71 mean 95.73, central 87.70, clip 0.0001%, exposure 1.062),
+  both AV1 Main yuv420p 1280×720 24 fps + AAC-LC 44.1 kHz stereo; manifests
+  under `/mnt/storage/opencode/world_build/{q2_polish,wolf3d_polish}`;
+  `qa.py test` and full gates green (see final verification log). Plan
+  archived to `docs/tasks-archive-2026-12-17.md`.
+
+## Working rules
+
+- No game-specific/profile branches, palette-hue role thresholds or
+  hand-authored room grammar on the production path.
+- Observed never upgrades; inferred geometry carries no observed radiance.
+- Prefer one general camera/material law; keep gates green and storage under
+  `/mnt/storage/opencode` < 10 GB.
