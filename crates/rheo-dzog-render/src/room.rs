@@ -11241,9 +11241,39 @@ impl RoomRenderer {
         {
             return;
         }
-        for (level, (level_w, level_h, next)) in field_atlas_mip_chain(rgba, width, height)
-            .into_iter()
-            .enumerate()
+        // Normalize both layouts onto the shader's fixed 16-column atlas grid:
+        // production is already 16x16; legacy 640x128 five-swatch rows fill
+        // row 0 columns 0..5 and leave the rest transparent.
+        let canonical = if width == max_dim && height == max_dim {
+            rgba.to_vec()
+        } else {
+            let mut atlas = vec![0u8; max_dim as usize * max_dim as usize * 4];
+            let src_tiles_x = (width / FIELD_TILE_SIZE as u32) as usize;
+            let src_tiles_y = (height / FIELD_TILE_SIZE as u32) as usize;
+            let tile_bytes = FIELD_TILE_SIZE * 4;
+            for tile_y in 0..src_tiles_y.min(FIELD_ATLAS_ROWS) {
+                for tile_x in 0..src_tiles_x.min(FIELD_ATLAS_COLUMNS) {
+                    for row in 0..FIELD_TILE_SIZE {
+                        let src = ((tile_y * FIELD_TILE_SIZE + row) * width as usize
+                            + tile_x * FIELD_TILE_SIZE)
+                            * 4;
+                        let dst = ((tile_y * FIELD_TILE_SIZE + row) * max_dim as usize
+                            + tile_x * FIELD_TILE_SIZE)
+                            * 4;
+                        atlas[dst..dst + tile_bytes]
+                            .copy_from_slice(&rgba[src..src + tile_bytes]);
+                    }
+                }
+            }
+            atlas
+        };
+        for (level, (level_w, level_h, next)) in field_atlas_mip_chain(
+            &canonical,
+            max_dim,
+            max_dim,
+        )
+        .into_iter()
+        .enumerate()
         {
             let row_bytes = level_w * 4;
             let padded = row_bytes.div_ceil(256) * 256;
