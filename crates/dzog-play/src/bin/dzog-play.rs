@@ -109,6 +109,7 @@ fn parse(args: &[String]) -> Result<PlayOptions, String> {
             }
             ("--walk", _) => {
                 options.walk = true;
+                options.cli_config.walk.enabled = Some(true);
                 index += 1;
                 continue;
             }
@@ -165,6 +166,7 @@ fn parse(args: &[String]) -> Result<PlayOptions, String> {
             ("--trace", Some(value)) => options.trace = Some(PathBuf::from(value)),
             ("--pose", Some(value)) => options.pose = Some(PathBuf::from(value)),
             ("--poses", Some(value)) => options.poses = Some(PathBuf::from(value)),
+            ("--params", Some(value)) => options.params = Some(PathBuf::from(value)),
             ("--window", _) => {
                 options.window = true;
                 options.play = true;

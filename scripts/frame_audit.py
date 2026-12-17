@@ -97,11 +97,63 @@ def parse_density(path):
     }
 
 
+def structured_walk(trace_path, manifest_path):
+    """Read the typed walk summary from trace JSONL or the run manifest."""
+    def convert(raw):
+        if not isinstance(raw, dict):
+            return {}
+        keys = ("cells", "walkable", "path", "max_step", "clearance", "apertures", "reached")
+        if not all(key in raw and raw[key] is not None for key in keys):
+            return {}
+        out = {
+            "cells": int(raw["cells"]),
+            "walkable": int(raw["walkable"]),
+            "path": float(raw["path"]),
+            "max_step": float(raw["max_step"]),
+            "clearance": float(raw["clearance"]),
+            "apertures": int(raw["apertures"]),
+            "reached": bool(raw["reached"]),
+        }
+        if raw.get("floor") is not None:
+            out["floor"] = float(raw["floor"])
+        return out
+
+    if trace_path.exists():
+        try:
+            for line in trace_path.read_text().splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                event = json.loads(line)
+                if event.get("event") == "walk":
+                    walk = convert(event)
+                    if walk:
+                        return walk
+        except Exception:
+            pass
+    if manifest_path.exists():
+        try:
+            manifest = json.loads(manifest_path.read_text())
+            walk = convert(manifest.get("walk"))
+            if walk:
+                return walk
+        except Exception:
+            pass
+    return {}
+
+
 def run_walk():
-    env = {"RHEO_NO_OVERLAY": "1"}
     import os
 
-    env = {**os.environ, **env}
+    WORK.mkdir(parents=True, exist_ok=True)
+    trace_path = WORK / "walk_trace.jsonl"
+    manifest_path = WORK / "walk_manifest.json"
+    for path in (trace_path, manifest_path):
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+    env = {**os.environ, "RHEO_NO_OVERLAY": "1"}
     result = subprocess.run(
         [
             str(PLAY),
@@ -115,6 +167,10 @@ def run_walk():
             "320",
             "--height",
             "180",
+            "--trace",
+            str(trace_path),
+            "--manifest",
+            str(manifest_path),
         ],
         capture_output=True,
         text=True,
@@ -122,28 +178,30 @@ def run_walk():
         timeout=180,
     )
     text = result.stdout + result.stderr
-    summary = {}
-    floor = re.search(r"walk: floor from .*? depth: y ([-\d.]+),", text)
-    if floor:
-        summary["floor"] = float(floor.group(1))
-    support = re.search(
-        r"walk: support (\d+) cells, walkable (\d+), path ([\d.]+) m, "
-        r"max step ([\d.]+) m, min clearance ([\d.]+) m, apertures (\d+), "
-        r"reached (\w+)",
-        text,
-    )
-    if support:
-        summary.update(
-            {
-                "cells": int(support.group(1)),
-                "walkable": int(support.group(2)),
-                "path": float(support.group(3)),
-                "max_step": float(support.group(4)),
-                "clearance": float(support.group(5)),
-                "apertures": int(support.group(6)),
-                "reached": support.group(7),
-            }
+    summary = structured_walk(trace_path, manifest_path)
+    if not summary:
+        # Backward compatibility: old players emit only stderr summaries.
+        floor = re.search(r"walk: floor from .*? depth: y ([-\d.]+),", text)
+        if floor:
+            summary["floor"] = float(floor.group(1))
+        support = re.search(
+            r"walk: support (\d+) cells, walkable (\d+), path ([\d.]+) m, "
+            r"max step ([\d.]+) m, min clearance ([\d.]+) m, apertures (\d+), "
+            r"reached (\w+)",
+            text,
         )
+        if support:
+            summary.update(
+                {
+                    "cells": int(support.group(1)),
+                    "walkable": int(support.group(2)),
+                    "path": float(support.group(3)),
+                    "max_step": float(support.group(4)),
+                    "clearance": float(support.group(5)),
+                    "apertures": int(support.group(6)),
+                    "reached": support.group(7).lower() == "true",
+                }
+            )
     return result.returncode, summary, text
 
 
@@ -218,10 +276,12 @@ def main():
     rc, walk, text = run_walk()
     check(rc == 0, "walk process", f"exit {rc}")
     if walk:
+        reached = walk.get("reached")
+        reached_text = str(reached).lower() if isinstance(reached, bool) else reached
         print(
             f"  walk: floor {walk.get('floor')} cells {walk.get('cells')} "
             f"walkable {walk.get('walkable')} path {walk.get('path')} m "
-            f"clearance {walk.get('clearance')} reached {walk.get('reached')}"
+            f"clearance {walk.get('clearance')} reached {reached_text}"
         )
 
     walk_floor = walk.get("floor")
@@ -240,7 +300,7 @@ def main():
             f"  observed walk baseline: {walk['path']} m of the capture envelope; "
             "the extension must add the rest"
         )
-        check(walk["reached"], "walk reaches a target")
+        check(bool(walk["reached"]), "walk reaches a target")
         check(walk["max_step"] <= 0.35, "walk max step", f"{walk['max_step']} m")
         check(walk["clearance"] >= 0.25, "walk clearance", f"{walk['clearance']} m")
     else:

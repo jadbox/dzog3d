@@ -33,6 +33,13 @@ def sha256_file(path: Path) -> str | None:
     return h.hexdigest()
 
 
+def sha256_json(value) -> str | None:
+    if value is None:
+        return None
+    data = json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(data).hexdigest()
+
+
 def run_step(name: str, cmd: list[str], timeout: float = 1800.0, env: dict | None = None) -> dict:
     t0 = time.perf_counter()
     try:
@@ -318,8 +325,10 @@ def main() -> int:
         "play_manifest": play_manifest if args.clip else None,
         "play_trace": play_trace if args.clip else None,
     }
+    play_reports = play.get("reports")
+    play_config = play.get("config")
     manifest = {
-        "schema": "rheo-world-build-manifest/1",
+        "schema": "rheo-world-build-manifest/2",
         "name": args.name,
         "config": {
             "video": args.video or None,
@@ -335,6 +344,34 @@ def main() -> int:
             "dense": args.dense,
             "clip": args.clip,
         },
+        "reports": {
+            "schema": "rheo-report-chain/1",
+            "observed_report": {"path": str(observed_report), "schema": report.get("schema")} if report else None,
+            "diagnostics": {"path": str(diagnostics), "schema": diag.get("schema")} if diag else None,
+            "play_manifest": {
+                "path": str(play_manifest),
+                "schema": play.get("schema"),
+                "reports": play_reports,
+            } if play else None,
+            "summary": {
+                "world": play.get("world") or {
+                    "schema": "rheo-world-summary/1",
+                    "world_schema": world_obs.get("schema"),
+                    "digest": world_obs.get("world_digest"),
+                },
+                "seed": play.get("seed") or {
+                    "schema": "rheo-seed-summary/1",
+                    "source_digest": (unfolded_meta.get("seed") or report.get("seed") or {}).get("source_digest"),
+                    "observer_digest": (unfolded_meta.get("biome") or report.get("biome") or {}).get("observer_digest"),
+                },
+                "closure": play.get("closure") or closure,
+                "route": play.get("route") or route,
+                "fidelity": play.get("fidelity"),
+                "config": play_config,
+                "process": play.get("processes"),
+                "walk": play.get("walk"),
+            },
+        },
         "steps": steps,
         "digests": {
             "source": (unfolded_meta.get("seed") or report.get("seed") or {}).get("source_digest"),
@@ -342,6 +379,7 @@ def main() -> int:
             "world": world_obs.get("world_digest"),
             "closure": closure.get("digest"),
             "route": route.get("digest"),
+            "config": sha256_json(play_config),
             "render": (play.get("bundle_sha256") or (play.get("source") or {}).get("bundle_sha256")),
         },
         "artifacts": {

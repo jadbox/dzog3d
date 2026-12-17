@@ -21,7 +21,11 @@ use crate::learn;
 use crate::nav::{BODY_HEIGHT, STEP_HEIGHT};
 use serde::Deserialize;
 
-use crate::scene_runtime::GI_DIMS;
+use crate::config::{ResolvedConfig, RunConfig};
+use crate::scene_runtime::{
+    DEFAULT_STREAM_STEP, DEFAULT_WALK_SPEED, FIELD_COMPLEX_BOUNCES, FIELD_COMPLEX_RADIUS,
+    GI_DIMS,
+};
 
 /// The seed's playable extent: its own span, not a target.
 ///
@@ -137,6 +141,10 @@ pub struct PlayOptions {
     /// Unified runtime trace (JSONL events): route visits, lighting closure
     /// and completion, replacing ad-hoc debug environment switches.
     pub trace: Option<PathBuf>,
+    /// Parameters JSON layer; precedence is bundle/config < params < CLI < run.
+    pub params: Option<PathBuf>,
+    /// Explicit CLI config overlay (only flags actually provided).
+    pub cli_config: RunConfig,
 }
 
 /// Inferred exact-architecture lighting contrast calibration. The seed
@@ -595,6 +603,8 @@ impl Default for PlayOptions {
             export_plan: None,
             manifest: None,
             trace: None,
+            params: None,
+            cli_config: RunConfig::default(),
         }
     }
 }
@@ -625,13 +635,27 @@ pub fn run(options: &PlayOptions) -> Result<(), String> {
     let mut scene = scene.ok_or(
         "play: bundle has neither a usable `scene` section nor a relation graph with a ground plane. Run --menu to inspect.",
     )?;
+    let resolved = crate::config::resolve_run_config(
+        &options.bundle,
+        options.params.as_deref(),
+        &options.cli_config,
+    )
+    .map_err(|error| error.to_string())?;
+    let mut options = options.clone();
+    if let Some(enabled) = resolved.config.walk.enabled {
+        options.walk = enabled;
+    }
+    resolved
+        .config
+        .render
+        .apply_to_room_options(&mut scene.options);
     if options.sky_emitter {
         scene.options.sky_emitter = true;
     }
     if options.window {
-        return crate::play_window::run(options, scene);
+        return crate::play_window::run(&options, scene, &resolved);
     }
-    record(&scene, &bodies, options)
+    record(&scene, &bodies, &options, &resolved)
 }
 
 #[derive(serde::Deserialize)]
@@ -2705,7 +2729,7 @@ pub(crate) fn project_field_observed(
     // Synthesis mode: even pixels the single-view inverse path filled also
     // gather every depth-warped view that vouches, so the result is a blend
     // rather than one witness's warp.
-    let synth = std::env::var("RHEO_FIELD_SYNTH").is_ok();
+    let synth = crate::config::env_legacy().field_synth == Some(true);
     // Provenance view: tint every pixel by how its radiance was earned -
     // observed (a view's depth vouches for the surface point: inverse-warp
     // landing or a depth-agreeing fallback sample), inferred (radiance
@@ -4221,7 +4245,7 @@ pub(crate) fn scene_from_bundle_bytes(
     // The region/contact complex is the support authority. A bundle may carry
     // one HOLN section; the renderer then projects support, GI and shadows from
     // the same complex the visible panels were projected from.
-    if std::env::var_os("RHEO_NO_HOLON").is_none()
+    if crate::config::env_legacy().no_holon != Some(true)
         && let (Some(pack_bytes), Some(scene)) = (read_section(bytes, "holon").ok(), scene.as_mut())
     {
         match rheo_dzog::holon::HolonPack::from_bytes(&pack_bytes) {
@@ -5352,6 +5376,7 @@ fn actor_bodies(
 pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
     let mut json: SceneJson =
         serde_json::from_slice(bytes).map_err(|error| format!("scene: {error}"))?;
+    let env_config = crate::config::env_patch();
     // The observed/density frame measured the floor; the seed scene may have
     // been authored with its own floor datum. One datum, applied to every
     // scene projection; the observed field is untouched.
@@ -5626,7 +5651,7 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
         terrain: None,
         page_snapshot: None,
     };
-    apply_option_env(&mut scene.options);
+    env_config.render.apply_to_room_options(&mut scene.options);
     // V7 relight lens: override the seed's sun so the same scene can be rendered
     // under a moved sun. `RHEO_SUN_DIR=x,y,z` (world direction) or azimuth+alt
     // in degrees `RHEO_SUN_AZ`, `RHEO_SUN_ALT` (elevation). A diagnostic, not a
@@ -5778,7 +5803,7 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
         // *width*, which is what it actually measures.
         spec.plan = actor_plan();
         let inferred = spec.plan.clone();
-        let fit = if std::env::var("RHEO_NO_FIT").is_ok() {
+        let fit = if env_config.legacy.no_fit == Some(true) {
             crate::body::SilhouetteFit {
                 height: 0.0,
                 bands: 0,
@@ -5897,10 +5922,10 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
     }
     // Isolation switches: each removes exactly one light path so a gate gap can be
     // assigned to a path instead of remaining unattributed. Diagnostics, not tuning.
-    if std::env::var("RHEO_NO_LAMP").is_ok() {
+    if env_config.legacy.no_lamp == Some(true) {
         scene.lights.clear();
     }
-    if std::env::var("RHEO_NO_SUN").is_ok() {
+    if env_config.legacy.no_sun == Some(true) {
         scene.sky = None;
     }
     // A world scene may exceed the renderer's fixed arrays; the window player
@@ -6286,14 +6311,11 @@ impl SessionActor {
             strafe: control.strafe.clamp(-1.0, 1.0),
             turn: control.turn,
         };
-        let max_speed = std::env::var("RHEO_WALK_SPEED")
-            .ok()
-            .and_then(|value| value.parse::<f32>().ok())
-            .unwrap_or(2.0)
+        let max_speed = crate::config::env_walk()
+            .speed
+            .unwrap_or(DEFAULT_WALK_SPEED)
             .max(0.1);
-        let fixed_step = std::env::var("RHEO_AUTOWALK_STEP")
-            .ok()
-            .and_then(|value| value.parse::<f32>().ok());
+        let fixed_step = crate::config::env_walk().autowalk_step;
         let (speed, dt) = match fixed_step {
             Some(step) => (1.0, step),
             None => (max_speed, dt),
@@ -6309,7 +6331,7 @@ impl SessionActor {
             scene.room_max,
             self.radius + 0.05,
         );
-        if std::env::var("RHEO_NO_COLLISION").is_err() {
+        if crate::config::env_walk().no_collision != Some(true) {
             resolve_panels(
                 &mut self.position,
                 self.radius + 0.05,
@@ -6324,10 +6346,8 @@ impl SessionActor {
             self.position[2],
             &scene.panels,
         );
-        if let Ok(v) = std::env::var("RHEO_WALK_FLOOR")
-            && let Some(y) = v.split(',').next().and_then(|s| s.parse::<f32>().ok())
-        {
-            self.position[1] = y;
+        if let Some(floor) = crate::config::env_walk().floor {
+            self.position[1] = floor[0];
         }
         self.distance += ((self.position[0] - before[0]).powi(2)
             + (self.position[2] - before[2]).powi(2))
@@ -6390,14 +6410,11 @@ impl SessionActor {
             strafe: control.strafe.clamp(-1.0, 1.0),
             turn: control.turn,
         };
-        let max_speed = std::env::var("RHEO_WALK_SPEED")
-            .ok()
-            .and_then(|value| value.parse::<f32>().ok())
-            .unwrap_or(2.0)
+        let max_speed = crate::config::env_walk()
+            .speed
+            .unwrap_or(DEFAULT_WALK_SPEED)
             .max(0.1);
-        let fixed_step = std::env::var("RHEO_AUTOWALK_STEP")
-            .ok()
-            .and_then(|value| value.parse::<f32>().ok());
+        let fixed_step = crate::config::env_walk().autowalk_step;
         let (speed, dt) = match fixed_step {
             Some(step) => (1.0, step),
             None => (max_speed, dt),
@@ -8035,56 +8052,10 @@ impl Combat {
 /// Runtime ablation of any `RoomOptions` field, by environment: `RHEO_OPT_bloom=0`,
 /// `RHEO_OPT_bloom_strength=0.05`. A diagnostic lens for finding which pass owns a
 /// visible feature, so no per-scene edit and repack is needed. Never a product path.
+/// Parsed through the typed config compatibility layer (`config.rs`).
+#[allow(dead_code)]
 fn apply_option_env(options: &mut RoomOptions) {
-    let flag = |name: &str, current: bool| -> bool {
-        std::env::var(name)
-            .ok()
-            .and_then(|v| match v.as_str() {
-                "0" | "off" | "false" => Some(false),
-                "1" | "on" | "true" => Some(true),
-                _ => None,
-            })
-            .unwrap_or(current)
-    };
-    let gain = |name: &str, current: f32| -> f32 {
-        std::env::var(name)
-            .ok()
-            .and_then(|v| v.parse::<f32>().ok())
-            .unwrap_or(current)
-    };
-    options.bloom = flag("RHEO_OPT_bloom", options.bloom);
-    options.taa = flag("RHEO_OPT_taa", options.taa);
-    options.sky_debug = flag("RHEO_OPT_sky_debug", options.sky_debug);
-    options.metal_reflections = flag("RHEO_OPT_metal_reflections", options.metal_reflections);
-    options.relief_reflections = flag("RHEO_OPT_relief_reflections", options.relief_reflections);
-    options.caustics = flag("RHEO_OPT_caustics", options.caustics);
-    options.structural_shadows = flag("RHEO_OPT_structural_shadows", options.structural_shadows);
-    options.volumetric = flag("RHEO_OPT_volumetric", options.volumetric);
-    options.chart_gi = flag("RHEO_OPT_chart_gi", options.chart_gi);
-    options.gi_support = flag("RHEO_OPT_gi_support", options.gi_support);
-    options.gi_aperture = flag("RHEO_OPT_gi_aperture", options.gi_aperture);
-    options.surface_relief = flag("RHEO_OPT_surface_relief", options.surface_relief);
-    options.terrain_dust = flag("RHEO_OPT_terrain_dust", options.terrain_dust);
-    options.observed_glass = flag("RHEO_OPT_observed_glass", options.observed_glass);
-    options.textures = flag("RHEO_OPT_textures", options.textures);
-    options.fxaa = flag("RHEO_OPT_fxaa", options.fxaa);
-    options.baseboard = flag("RHEO_OPT_baseboard", options.baseboard);
-    options.bloom_strength = gain("RHEO_OPT_bloom_strength", options.bloom_strength);
-    options.bloom_threshold = gain("RHEO_OPT_bloom_threshold", options.bloom_threshold);
-    options.field_gain = gain("RHEO_OPT_field_gain", options.field_gain);
-    options.exposure = gain("RHEO_OPT_exposure", options.exposure);
-    options.display_gain = gain("RHEO_OPT_display_gain", options.display_gain);
-    options.surface_relief_gain = gain("RHEO_OPT_surface_relief_gain", options.surface_relief_gain);
-    options.dither = gain("RHEO_OPT_dither", options.dither);
-    options.grain = gain("RHEO_OPT_grain", options.grain);
-    // Every other float option is a setter; this one multiplied the scene's own
-    // ambient, so RHEO_OPT_ambient=0.02 on a scene at 0.02 produced 0.0004 and the
-    // same value set two ways gave two different images. One convention: set.
-    if let Ok(value) = std::env::var("RHEO_OPT_ambient") {
-        if let Ok(level) = value.parse::<f32>() {
-            options.ambient = [level, level, level];
-        }
-    }
+    crate::config::env_render().apply_to_room_options(options);
 }
 
 pub(crate) fn swept_move(
@@ -9061,11 +9032,11 @@ fn evidence_pose_sequence(
     Ok(poses)
 }
 
+#[allow(dead_code)]
 fn walk_floor_env() -> Option<(f32, f32)> {
-    std::env::var("RHEO_WALK_FLOOR").ok().and_then(|value| {
-        let parts: Vec<f32> = value.split(',').filter_map(|x| x.parse().ok()).collect();
-        (parts.len() == 2).then(|| (parts[0], parts[1]))
-    })
+    crate::config::env_walk()
+        .floor
+        .map(|floor| (floor[0], floor[1]))
 }
 
 /// Lowest observed-leaf vertex height: the floor datum when a capture's
@@ -9167,7 +9138,7 @@ fn measured_walk_floor(views: &[ObservedView]) -> Option<(f32, f32, f32)> {
         }
     }
     ys.sort_by(f32::total_cmp);
-    if std::env::var("RHEO_WALK_DEBUG").is_ok() {
+    if crate::config::env_walk().debug == Some(true) {
         let n = ys.len();
         eprintln!(
             "walk: floor samples n {n} min {:.2} p25 {:.2} p50 {:.2} p75 {:.2} max {:.2}",
@@ -9484,12 +9455,12 @@ fn cinematic_walk_poses(
     poses
 }
 
-fn source_walk_speed(bundle: &Path, record: Option<&rheo_dzog::observer::ObserverRecord>) -> f32 {
-    if let Ok(value) = std::env::var("RHEO_WALK_SPEED")
-        && let Ok(speed) = value.parse::<f32>()
-        && speed.is_finite()
-        && speed > 0.0
-    {
+fn source_walk_speed(
+    bundle: &Path,
+    record: Option<&rheo_dzog::observer::ObserverRecord>,
+    override_speed: Option<f32>,
+) -> f32 {
+    if let Some(speed) = override_speed.filter(|speed| speed.is_finite() && *speed > 0.0) {
         return speed;
     }
     if let Some(record) = record {
@@ -9508,9 +9479,15 @@ fn source_walk_speed(bundle: &Path, record: Option<&rheo_dzog::observer::Observe
         .unwrap_or(rheo_dzog::observer::SOURCE_WALK_FALLBACK_SPEED)
 }
 
-fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> Result<(), String> {
+fn record(
+    authored: &RoomScene,
+    bodies: &[BodyTrack],
+    options: &PlayOptions,
+    config: &ResolvedConfig,
+) -> Result<(), String> {
     let record_start = std::time::Instant::now();
     let mut trace = RuntimeTrace::new(options.trace.as_deref());
+    trace.event("config", config.manifest_json());
     let observer_record = load_observer_record(&options.bundle);
     let scene_base = authored.options.scene_base;
     // One runtime adapter for every bundle input: scene/observed/mesh/density/
@@ -9556,8 +9533,8 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             eprintln!("surfel dump: {error}");
         }
     }
-    let stream_disabled = std::env::var_os("RHEO_NO_STREAM").is_some()
-        || std::env::var_os("RHEO_NO_HOLON").is_some();
+    let stream_disabled = config.config.stream.disable == Some(true)
+        || config.config.legacy.no_holon == Some(true);
     // One field atlas load feeds both the architecture form compile (per
     // material field tile) and the renderer texture upload.
     let field_texture_upload = runtime_field_texture;
@@ -9570,14 +9547,14 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     let mut fit_light_gain: Option<f32> = None;
     let mut fit_bounce_gain: Option<f32> = None;
     let mut fit_sky_gain: Option<f32> = None;
+    let fit_cfg = &config.config.fit;
     {
-        let explicit_fit = std::env::var_os("RHEO_ARCH_FIT").is_some();
-        let allow_fit_geometry =
-            explicit_fit || std::env::var_os("RHEO_FIT_GEOMETRY").is_some();
-        let allow_fit_lighting =
-            explicit_fit || std::env::var_os("RHEO_FIT_LIGHTING").is_some();
-        let fit_path = std::env::var_os("RHEO_ARCH_FIT")
-            .map(std::path::PathBuf::from)
+        let explicit_fit = fit_cfg.path.is_some();
+        let allow_fit_geometry = explicit_fit || fit_cfg.geometry.unwrap_or(false);
+        let allow_fit_lighting = explicit_fit || fit_cfg.lighting.unwrap_or(false);
+        let fit_path = fit_cfg
+            .path
+            .clone()
             .unwrap_or_else(|| options.bundle.with_extension("fit.json"));
         if let Ok(text) = std::fs::read_to_string(&fit_path)
             && let Ok(value) = serde_json::from_str::<serde_json::Value>(&text)
@@ -9616,7 +9593,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 eprintln!("architecture fit loaded from {}", fit_path.display());
             }
         }
-        bundle_arch_fit.apply_env();
+        fit_cfg.apply_to_arch_fit(&mut bundle_arch_fit);
     }
     let measured_floor = if options.walk {
         measured_walk_floor(&observed_field.views).or_else(|| {
@@ -9634,7 +9611,15 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     } else {
         None
     };
-    let env_walk_floor = walk_floor_env();
+    let env_walk_floor = config
+        .config
+        .walk
+        .floor
+        .map(|floor| (floor[0], floor[1]));
+    let mut walk_summary = serde_json::json!({
+        "schema": "rheo-walk-summary/1",
+        "enabled": options.walk,
+    });
     if options.walk
         && env_walk_floor.is_none()
         && let Some((floor_y, down, eye)) = measured_floor
@@ -9645,11 +9630,18 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             .find(|v| v.depth_width > 0 && v.depth_height > 0 && !v.depth.is_empty())
             .map(|v| v.name.as_str())
             .unwrap_or("view");
+        if let Some(object) = walk_summary.as_object_mut() {
+            object.insert("floor".into(), serde_json::json!(floor_y));
+            object.insert("floor_down".into(), serde_json::json!(down));
+            object.insert("floor_eye".into(), serde_json::json!(eye));
+            object.insert("floor_view".into(), serde_json::json!(view));
+        }
         eprintln!(
             "walk: floor from {view} depth: y {floor_y:.2}, down {down:+.0}, eye {eye:.2} m"
         );
     }
     let mut closure_digest: Option<String> = None;
+    let mut closure_summary: Option<serde_json::Value> = None;
     let mut route_digest: Option<String> = None;
     let mut route_visited: Vec<usize> = Vec::new();
     let (
@@ -9680,7 +9672,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         bundle_arch_fit.light_gain = lighting.light_gain;
         bundle_arch_fit.bounce_gain = lighting.bounce_gain;
         bundle_arch_fit.sky_gain = lighting.sky_gain;
-        if std::env::var_os("RHEO_FIT_LIGHTING").is_some() {
+        if fit_cfg.lighting == Some(true) {
             if let Some(v) = fit_ambient_r { bundle_arch_fit.ambient[0] = v; }
             if let Some(v) = fit_ambient_g { bundle_arch_fit.ambient[1] = v; }
             if let Some(v) = fit_ambient_b { bundle_arch_fit.ambient[2] = v; }
@@ -9688,13 +9680,14 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             if let Some(v) = fit_bounce_gain { bundle_arch_fit.bounce_gain = v; }
             if let Some(v) = fit_sky_gain { bundle_arch_fit.sky_gain = v; }
         }
-        // Environment overrides still win for solver trials.
-        bundle_arch_fit.apply_env();
-        let step: f32 = std::env::var("RHEO_STREAM_STEP")
-            .ok()
-            .and_then(|v| v.parse().ok())
+        // Configured fit overrides still win for solver trials.
+        fit_cfg.apply_to_arch_fit(&mut bundle_arch_fit);
+        let step: f32 = config
+            .config
+            .stream
+            .step
             .filter(|v: &f32| v.is_finite() && *v >= 1.0)
-            .unwrap_or(6.0);
+            .unwrap_or(DEFAULT_STREAM_STEP);
         let pack = authored.options.holon_pack.as_ref().unwrap().clone();
         // One floor datum for walk support and architecture: the measured
         // depth floor (or explicit RHEO_WALK_FLOOR) feeds derive_seed_frame
@@ -9732,7 +9725,11 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             // Size the resident window to the whole source-paced walk span so
             // recording never recenters mid-clip (recentering re-uploads the
             // GI/shadow support and pops lighting for one frame).
-            let speed = source_walk_speed(&options.bundle, observer_record.as_ref());
+            let speed = source_walk_speed(
+                &options.bundle,
+                observer_record.as_ref(),
+                config.config.walk.speed,
+            );
             let span = (speed * options.frames.max(1) as f32 / options.fps.max(1.0e-3))
                 .clamp(4.0, 64.0);
             let axis = first_view.map_or(
@@ -9775,12 +9772,12 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             max_breadth: 6,
             progression_axis,
             progression_origin,
-            periodic_tiling: std::env::var_os("RHEO_PERIODIC").is_some(),
+            periodic_tiling: config.config.legacy.periodic == Some(true),
             // Production default: observed-contact projection (with observed
             // feature/lamp closure and periodic seed-motor continuation) is
             // the exact architecture path; RHEO_GRAMMAR_BASELINE=1 keeps the
             // archived grammar plan for A/B comparison.
-            observed_projection: std::env::var_os("RHEO_GRAMMAR_BASELINE").is_none(),
+            observed_projection: config.config.legacy.grammar_baseline != Some(true),
             arch_fit: bundle_arch_fit,
             capture_subspace,
             origin: Some(window_origin),
@@ -9828,6 +9825,20 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         };
         let route = route_input.report(observer_record.as_ref());
         closure_digest = Some(closure.digest.clone());
+        closure_summary = Some(serde_json::json!({
+            "schema": "rheo-closure-summary/1",
+            "digest": closure.digest,
+            "chambers": closure.chambers.len(),
+            "edges": closure.edges.len(),
+            "branches": closure.branches,
+            "loops": closure.loops,
+            "components": closure.components,
+            "levels": closure.levels,
+            "distinct_signatures": closure.distinct_signatures,
+            "repeated_ratio": closure.repeated_ratio,
+            "style_counts": closure.style_counts,
+            "variant_counts": closure.variant_counts,
+        }));
         route_digest = Some(route.digest.clone());
         eprintln!(
             "closure: {} chambers, {} distinct signatures, repeat {:.2}, styles {:?}, variants {:?}, digest {}",
@@ -9977,13 +9988,14 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     let mut density_grid: Option<(Vec<f32>, [f32; 3], [u32; 3], f32, f32)> = None;
     // RHEO_NO_DENSITY: score the mesh carrier (evidence/mesh) headless
     // without the density march shadowing it.
-    let density_source = if std::env::var_os("RHEO_NO_DENSITY").is_some() {
+    let density_cfg = &config.config.density;
+    let density_source = if density_cfg.disable == Some(true) {
         None
-    } else if let Ok(path) = std::env::var("RHEO_DENSITY_FILE") {
-        let raw = std::fs::read(&path).map_err(|e| format!("density {path}: {e}"))?;
+    } else if let Some(path) = density_cfg.file.as_ref() {
+        let raw = std::fs::read(path).map_err(|e| format!("density {}: {e}", path.display()))?;
         Some(
             crate::scene_runtime::decode_density(&raw)
-                .map_err(|error| format!("density {path}: {error}"))?,
+                .map_err(|error| format!("density {}: {error}", path.display()))?,
         )
     } else {
         runtime_density
@@ -9998,8 +10010,8 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 dims[2]
             };
             let cut = split_z as usize * layer * 4;
-            let gain = grid.gain();
-            if std::env::var_os("RHEO_DENSITY_BYPASS").is_none() {
+            let gain = grid.gain_with(density_cfg.gain);
+            if density_cfg.bypass != Some(true) {
                 density_grid = Some((
                     grid.data.clone(),
                     grid.lo,
@@ -10052,17 +10064,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                     dims,
                     voxel: grid.voxel,
                     gain,
-                    bg: std::env::var("RHEO_DENSITY_BG")
-                        .ok()
-                        .and_then(|v| {
-                            let p: Vec<f32> = v.split(',').filter_map(|s| s.parse().ok()).collect();
-                            if p.len() == 3 {
-                                Some([p[0], p[1], p[2]])
-                            } else {
-                                None
-                            }
-                        })
-                        .unwrap_or([0.42, 0.46, 0.48]),
+                    bg: density_cfg.background.unwrap_or([0.42, 0.46, 0.48]),
                 })
             }
         }
@@ -10093,12 +10095,16 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     let mut walk_poses: Vec<rheo_dzog_render::room::RoomCamera> = Vec::new();
     let mut walk_rolls: Vec<f32> = Vec::new();
     let mut walk_roll = 0.0f32;
-    let mut walk_speed = 2.0f32;
+    let mut walk_speed = DEFAULT_WALK_SPEED;
     if options.walk {
         // Source-paced showcase walk: derive camera speed from the measured
         // observer optical-flow pace (fallback route speed/default), not a
-        // fixed creep. `RHEO_WALK_SPEED` overrides for experiments.
-        walk_speed = source_walk_speed(&options.bundle, observer_record.as_ref());
+        // fixed creep. `walk.speed` overrides for experiments.
+        walk_speed = source_walk_speed(
+            &options.bundle,
+            observer_record.as_ref(),
+            config.config.walk.speed,
+        );
         let walk_duration = options.frames.max(1) as f32 / options.fps.max(1.0e-3);
         // One support authority for headless and window: SceneRuntime already
         // merged density field + observed envelope + scene floor + Holon pack.
@@ -10108,10 +10114,23 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 let floor_y = support.floor_y;
                 let down_y = support.down_y;
                 let eye = runtime.eye;
-                walk_roll = std::env::var("RHEO_WALK_ROLL")
-                    .ok()
-                    .and_then(|v| v.parse().ok())
-                    .unwrap_or(0.0);
+                walk_roll = config.config.walk.roll.unwrap_or(0.0);
+                if let Some(object) = walk_summary.as_object_mut() {
+                    object.insert("support_authority".into(), serde_json::json!(runtime.source));
+                    object.insert(
+                        "support".into(),
+                        serde_json::json!({
+                            "source": runtime.source,
+                            "width": support.width,
+                            "height": support.height,
+                            "cell": support.cell,
+                            "floor_y": floor_y,
+                            "down_y": down_y,
+                            "eye": eye,
+                        }),
+                    );
+                    object.insert("walk_speed_mps".into(), serde_json::json!(walk_speed));
+                }
                 eprintln!(
                     "walk: support authority {} ({}x{} cell {:.2} floor {:.2} down {:+.0} eye {:.2})",
                     runtime.source,
@@ -10122,7 +10141,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                     down_y,
                     eye
                 );
-                if std::env::var("RHEO_WALK_DEBUG").is_ok() {
+                if config.config.walk.debug == Some(true) {
                     eprintln!(
                         "walk: camera Y {:.2} room {:?}..{:?}",
                         authored.camera.position[1], authored.room_min, authored.room_max
@@ -10148,19 +10167,13 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                         eprintln!("walk map {row}");
                     }
                 }
-                if let Ok(value) = std::env::var("RHEO_WALK_TILE")
-                    && let Ok(count) = value.parse::<usize>()
+                if let Some(count) = config.config.walk.tile
                     && count > 1
                 {
-                    let step = std::env::var("RHEO_WALK_STEP")
-                        .ok()
-                        .and_then(|value| {
-                            let parts: Vec<f32> = value
-                                .split(',')
-                                .filter_map(|part| part.trim().parse().ok())
-                                .collect();
-                            (parts.len() == 3).then(|| [parts[0], parts[1], parts[2]])
-                        })
+                    let step = config
+                        .config
+                        .walk
+                        .tile_step
                         .unwrap_or([0.0, 0.0, support.cell * 32.0]);
                     let before = support.height;
                     support = support.tiled(count, step);
@@ -10178,23 +10191,14 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 // along the first certified camera's progression axis into the
                 // observed world / inferred extension instead of following a
                 // near-static end pose or walking backward out of the frustum.
-                let goal_override = std::env::var("RHEO_WALK_GOAL").ok().and_then(|value| {
-                    let p: Vec<f32> = value
-                        .split(',')
-                        .filter_map(|v| v.trim().parse().ok())
-                        .collect();
-                    match p.len() {
-                        2 => Some([p[0], 0.0, p[1]]),
-                        3.. => Some([p[0], p[1], p[2]]),
-                        _ => None,
-                    }
-                });
+                let goal_override = config.config.walk.goal;
                 let duration = walk_duration;
                 let default_distance = (walk_speed * duration).clamp(4.0, 64.0);
                 let forward_goal = observed_views.first().map_or(observed_end, |first| {
-                    let distance = std::env::var("RHEO_WALK_DISTANCE")
-                        .ok()
-                        .and_then(|v| v.parse::<f32>().ok())
+                    let distance = config
+                        .config
+                        .walk
+                        .distance
                         .filter(|v| v.is_finite() && *v > 0.0)
                         .unwrap_or(default_distance);
                     [
@@ -10205,14 +10209,10 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 });
                 let forward_default = goal_override.is_none();
                 let walk_goal = goal_override.unwrap_or(forward_goal);
-                if let Ok(value) = std::env::var("RHEO_WALK_STREAM")
-                    && let Ok(steps) = value.parse::<usize>()
+                if let Some(steps) = config.config.walk.stream
                     && steps > 0
                 {
-                    let step = std::env::var("RHEO_WALK_STREAM_STEP")
-                        .ok()
-                        .and_then(|value| value.parse::<f32>().ok())
-                        .unwrap_or(8.0);
+                    let step = config.config.walk.stream_step.unwrap_or(8.0);
                     let stream = crate::nav::stream_walk(support.clone(), walk_start, steps, step);
                     eprintln!(
                         "walk stream: {} steps x {:.2} m = {:.1} m forward, planner {:.1} m, apertures {}, reached {}",
@@ -10230,8 +10230,8 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                         // The showcase walks outbound: the closed-tour return
                         // half re-traverses the same corridor backwards.
                         let n = if forward_default { (all + 1) / 2 } else { all };
-                        let cinematic = std::env::var_os("RHEO_WALK_CAPTURE").is_none()
-                            && std::env::var_os("RHEO_WALK_SOURCE_POS").is_none();
+                        let cinematic = config.config.walk.capture != Some(true)
+                            && config.config.walk.source_pos != Some(true);
                         if cinematic {
                             let forward_path = &walk.path[..n.min(walk.path.len())];
                             let fov = observed_views
@@ -10267,7 +10267,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                             // nearest view carries the tour, so the observed
                             // radiance reprojection has a source pose to
                             // unfold. Free-look is the interactive step.
-                            let capture = if std::env::var("RHEO_WALK_CAPTURE").is_ok() {
+                            let capture = if config.config.walk.capture == Some(true) {
                                 observed_views
                                     .iter()
                                     .min_by(|a, b| {
@@ -10283,7 +10283,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                             // view (a capture replay). The free-roam novelty
                             // stays the coverage gate; this proves the product
                             // is source-faithful along the path.
-                            let source_pos = std::env::var_os("RHEO_WALK_SOURCE_POS").is_some();
+                            let source_pos = config.config.walk.source_pos == Some(true);
                             let (pos, cam_yaw, cam_pitch, cam_roll, cam_fov) = match capture {
                                 // The OBSV is already in the renderer frame
                                 // (rewritten through pose_of); no second
@@ -10353,12 +10353,23 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                                 WALK_YAW_RATE_LIMIT
                             );
                         }
+                        if let Some(object) = walk_summary.as_object_mut() {
+                            object.insert("cells".into(), serde_json::json!(walk.support_cells));
+                            object.insert("walkable".into(), serde_json::json!(walk.walkable_cells));
+                            object.insert("path".into(), serde_json::json!(walk.length_m));
+                            object.insert("max_step".into(), serde_json::json!(walk.max_step));
+                            object.insert("clearance".into(), serde_json::json!(walk.min_clearance));
+                            object.insert("apertures".into(), serde_json::json!(walk.apertures));
+                            object.insert("reached".into(), serde_json::json!(walk.reached));
+                            object.insert("poses".into(), serde_json::json!(walk_poses.len()));
+                            object.insert("authority".into(), serde_json::json!("support"));
+                        }
                         eprintln!(
                             "walk: support {} cells, walkable {}, path {:.1} m, max step {:.2} m, min clearance {:.2} m, apertures {}, reached {}",
                             walk.support_cells, walk.walkable_cells, walk.length_m,
                             walk.max_step, walk.min_clearance, walk.apertures, walk.reached
                         );
-                        if let Ok(path) = std::env::var("RHEO_WALK_POSES") {
+                        if let Some(path) = config.config.walk.poses_path.as_ref() {
                             let values: Vec<serde_json::Value> = walk_poses
                                 .iter()
                                 .map(|c| {
@@ -10377,7 +10388,15 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                             );
                         }
                     }
-                    None => eprintln!("walk: no walkable support found"),
+                    None => {
+                        if let Some(object) = walk_summary.as_object_mut() {
+                            object.insert(
+                                "error".into(),
+                                serde_json::json!("no walkable support found"),
+                            );
+                        }
+                        eprintln!("walk: no walkable support found");
+                    }
                 }
                 // Source-paced spine showcase: when the collision support
                 // exposes only a small observed pocket (flat/short captures),
@@ -10397,7 +10416,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                         })
                         .sum();
                     let target = walk_speed * walk_duration;
-                    let force_spine = std::env::var_os("RHEO_WALK_SPINE").is_some();
+                    let force_spine = config.config.walk.spine == Some(true);
                     if force_spine || available < 0.75 * target {
                         if let Some(stream) = stream_state.as_ref() {
                             let opts = stream.options;
@@ -10491,7 +10510,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                                         stream.route.stops.len(),
                                         stream.route.portal_count,
                                     );
-                                    if std::env::var("RHEO_WALK_DEBUG").is_ok() {
+                                    if config.config.walk.debug == Some(true) {
                                         eprintln!(
                                             "walk: route start {:?} yaw {:.2} pitch {:.2} -> origin {:?} floor {:.2}",
                                             start.position,
@@ -10503,7 +10522,13 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                                     }
                                     walk_poses = poses;
                                     walk_rolls = vec![walk_roll; walk_poses.len()];
-                                    if let Ok(path) = std::env::var("RHEO_WALK_POSES") {
+                                    if let Some(object) = walk_summary.as_object_mut() {
+                                        object.insert("authority".into(), serde_json::json!("route_fallback"));
+                                        object.insert("route_fallback".into(), serde_json::json!(true));
+                                        object.insert("route_target_m".into(), serde_json::json!(target));
+                                        object.insert("route_traversed_m".into(), serde_json::json!(traversed));
+                                    }
+                                    if let Some(path) = config.config.walk.poses_path.as_ref() {
                                         let values: Vec<serde_json::Value> = walk_poses
                                             .iter()
                                             .map(|c| {
@@ -10528,8 +10553,19 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                     }
                 }
             }
-            None => eprintln!("walk: needs shared support authority (no measured floor)"),
+            None => {
+                if let Some(object) = walk_summary.as_object_mut() {
+                    object.insert(
+                        "error".into(),
+                        serde_json::json!("needs shared support authority (no measured floor)"),
+                    );
+                }
+                eprintln!("walk: needs shared support authority (no measured floor)");
+            }
         }
+    }
+    if options.walk {
+        trace.event("walk", walk_summary.clone());
     }
     if density_carrier.is_some() {
         eprintln!("density carrier: perspective march active (RHEO_DENSITY_FILE)");
@@ -10633,7 +10669,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     let page_stats = std::env::var("RHEO_PAGE_STATS").is_ok();
     // Diagnostic: `RHEO_OPT_shadow_field=0` drops the coarse shadow stratum so
     // its contribution can be ablated against the exact rays.
-    if std::env::var("RHEO_OPT_shadow_field").ok().as_deref() == Some("0") {
+    if config.config.render.shadow_field == Some(false) {
         renderer.set_shadow_field(false);
     }
     let ssaa = options.ssaa.max(1);
@@ -10726,8 +10762,8 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     let mut complex = FieldComplex::from_scene_sections_with_facets(
         &static_scene,
         &facets,
-        16.0,
-        24,
+        FIELD_COMPLEX_RADIUS,
+        FIELD_COMPLEX_BOUNCES,
         GI_DIMS,
     )?;
     let cloth_material = cloth_spec.as_ref().map(|cloth| {
@@ -11096,9 +11132,10 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     let mut roll = 0.0f32;
     let mut last_route_stop: Option<usize> = None;
     let mut lighting_calibrated = false;
-    let mut inferred_exposure = std::env::var("RHEO_OPT_exposure")
-        .ok()
-        .and_then(|v| v.parse::<f32>().ok())
+    let mut inferred_exposure = config
+        .config
+        .render
+        .exposure
         .filter(|v: &f32| v.is_finite() && *v > 0.0)
         .unwrap_or(1.0);
     let mut clock = crate::scene_runtime::FrameClock::new(options.fps);
@@ -11170,7 +11207,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         // ambient fill unless a diagnostic env override is set.
         if !stream_disabled && authored.options.holon_pack.is_some() {
             scene.options.sky_emitter = true;
-            if std::env::var_os("RHEO_OPT_ambient").is_none() {
+            if config.config.render.ambient.is_none() {
                 scene.options.ambient = [
                     bundle_arch_fit.ambient[0] * ARCH_AMBIENT_CONTRAST,
                     bundle_arch_fit.ambient[1] * ARCH_AMBIENT_CONTRAST,
@@ -11800,7 +11837,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         // Observed captures start visible and hand off to the inferred
         // continuation after walking past the observed envelope; the pure
         // inferred start remains an explicit diagnostic opt-in.
-        let inferred_start = std::env::var_os("RHEO_HOLON_START").is_some()
+        let inferred_start = config.config.legacy.holon_start == Some(true)
             && std::env::var_os("RHEO_OBSERVED_START").is_none();
         // Evidence poses are observed traffic: never replace the observed
         // carrier with an inferred tube there (flat-depth 2D captures have
@@ -11809,7 +11846,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         // instead of registered observed-pose playback.
         let observed_playback = options.poses.is_some()
             && !options.walk
-            && std::env::var_os("RHEO_HOLON_START").is_none();
+            && config.config.legacy.holon_start != Some(true);
         let observed_hidden = !observed_playback
             && observed_inferred_world
             && (moved_distance >= OBSERVED_FADE_END
@@ -11819,7 +11856,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         // inferred architecture ghosted LEDs/monitors onto bricks. The
         // observed depth carrier is the continuous handoff instead.
         let observed_transition = false;
-        if std::env::var("RHEO_WALK_DEBUG").is_ok() {
+        if config.config.walk.debug == Some(true) {
             eprintln!(
                 "frame {frame} moved {moved_distance:.3} flat_depth {flat_depth} stream {} hidden {observed_hidden} transition {observed_transition} obs_pass {observed_depth_pass}",
                 observed_inferred_world
@@ -11831,7 +11868,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         };
         let base_scene = observed_hidden
             || scene_base
-            || (std::env::var_os("RHEO_BASE_SCENE").is_some()
+            || (config.config.legacy.base_scene == Some(true)
                 && scene.camera.position[2] < observed_far_z - 0.05);
         // The base scene's panels/capsules are the complex pages; only the
         // observed mesh/field/density are disabled. The renderer hides the
@@ -11981,14 +12018,15 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         && authored.options.holon_pack.is_some()
         && !observed_field.views.is_empty()
         && std::env::var_os("RHEO_NO_LIGHT_CALIB").is_none()
-        && std::env::var_os("RHEO_OPT_ambient").is_none()
-        && std::env::var_os("RHEO_OPT_exposure").is_none()
-        && std::env::var_os("RHEO_FIT_LIGHTING").is_none()
+        && config.config.render.ambient.is_none()
+        && config.config.render.exposure.is_none()
+        && config.config.fit.lighting.is_none()
         && std::env::var_os("RHEO_ARCH_LIGHT_GAIN").is_none()
-        && std::env::var_os("RHEO_FIT_LIGHT_GAIN").is_none()
-        && std::env::var_os("RHEO_FIT_AMBIENT_R").is_none()
-        && std::env::var_os("RHEO_FIT_AMBIENT_G").is_none()
-        && std::env::var_os("RHEO_FIT_AMBIENT_B").is_none()
+        && config.config.fit.light_gain.is_none()
+        && config.config.fit.ambient.is_none()
+        && config.config.fit.ambient_r.is_none()
+        && config.config.fit.ambient_g.is_none()
+        && config.config.fit.ambient_b.is_none()
         && !still_exposures.iter().any(Option::is_some);
     if calibration_allowed
         && let Some(target) = observed_bundle_world_luma(&observed_field.views)
@@ -12329,7 +12367,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         // depth and radiance into this camera; the target reconciles them by
         // occlusion and depth agreement, then fills holes. It composes a view
         // instead of selecting one.
-        if std::env::var("RHEO_FORWARD_SYNTH").is_ok() && !observed_views.is_empty() {
+        if config.config.legacy.forward_synth == Some(true) && !observed_views.is_empty() {
             let gauge: f32 = std::env::var("RHEO_SYNTH_GAUGE")
                 .ok()
                 .and_then(|v| v.parse().ok())
@@ -12723,9 +12761,142 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             let _ = std::fs::remove_dir_all(dir);
         }
     }
-    let bundle_sha256 = std::fs::read(&options.bundle)
-        .map(|bytes| sha256_hex(&bytes))
-        .unwrap_or_default();
+    let bundle_bytes = std::fs::read(&options.bundle).ok();
+    let bundle_sha256 = bundle_bytes.as_deref().map(sha256_hex).unwrap_or_default();
+    let bundle_manifest = bundle_bytes
+        .as_deref()
+        .and_then(|bytes| read_manifest(bytes).ok());
+    let fidelity_summary = serde_json::json!({
+        "schema": "rheo-fidelity-summary/1",
+        "label": bundle_manifest.as_ref().and_then(|manifest| manifest.get("fidelity")).cloned().unwrap_or(serde_json::Value::Null),
+        "bundle_schema": bundle_manifest.as_ref().and_then(|manifest| manifest.get("schema")).cloned().unwrap_or(serde_json::Value::Null),
+        "sections": bundle_manifest.as_ref().and_then(|manifest| manifest.get("sections")).and_then(|sections| sections.as_array()).map(|sections| sections.len()),
+    });
+    let world_summary = match bundle_bytes.as_deref().and_then(|bytes| {
+        read_section(bytes, rheo_dzog::observed_world::OBSERVED_WORLD_SECTION).ok()
+    }) {
+        Some(raw) => match rheo_dzog::observed_world::ObservedWorld::decode(&raw) {
+            Ok(world) => {
+                let digest = world
+                    .digest()
+                    .map(|digest| digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>())
+                    .unwrap_or_default();
+                serde_json::json!({
+                    "schema": "rheo-world-summary/1",
+                    "present": true,
+                    "world_schema": world.schema,
+                    "digest": digest,
+                    "frames": world.frame_count,
+                    "valid_frames": world.valid_frames,
+                    "unknown_frames": world.unknown_frames,
+                    "unknown_fraction": world.unknown_fraction,
+                    "dropped_frames": world.dropped_frames,
+                    "regions": world.regions.len(),
+                    "materials": world.materials.len(),
+                    "features": world.features.len(),
+                    "contacts": world.contacts.len(),
+                    "residual": world.residual,
+                })
+            }
+            Err(error) => serde_json::json!({
+                "schema": "rheo-world-summary/1",
+                "present": true,
+                "error": error,
+            }),
+        },
+        None => serde_json::json!({
+            "schema": "rheo-world-summary/1",
+            "present": false,
+        }),
+    };
+    let seed_summary = match runtime_seed.as_ref() {
+        Some(seed) => serde_json::json!({
+            "schema": "rheo-seed-summary/1",
+            "present": true,
+            "source_digest": seed.source_digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>(),
+            "observer_digest": seed.biome.as_ref().map(|biome| biome.observer_digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>()).unwrap_or_default(),
+            "levels": seed.levels,
+            "support_cell": seed.support_cell,
+            "bounds_min": seed.bounds.min,
+            "bounds_max": seed.bounds.max,
+            "atoms": seed.atoms.len(),
+            "motors": seed.motors.len(),
+            "materials": seed.materials.len(),
+            "features": seed.features.len(),
+            "rooms": seed.rooms.len(),
+        }),
+        None => serde_json::json!({
+            "schema": "rheo-seed-summary/1",
+            "present": false,
+        }),
+    };
+    let route_visit_detail: Vec<serde_json::Value> = route_visited
+        .iter()
+        .filter_map(|&index| {
+            stream_state
+                .as_ref()
+                .and_then(|stream| stream.route.stops.get(index))
+                .map(|stop| {
+                    serde_json::json!({
+                        "stop": index,
+                        "node": stop.node,
+                        "k": stop.k,
+                        "region": stop.region,
+                        "layer": stop.layer,
+                        "floor_y": stop.floor_y,
+                        "sky_openness": stop.sky_openness,
+                        "signature": stop.signature,
+                        "portal_kind": stop.portal_kind,
+                        "observed_luminaire": stop.observed_luminaire,
+                        "feature_count": stop.feature_count,
+                    })
+                })
+        })
+        .collect();
+    let process_manifest = process_timeline.manifest_json();
+    let closure_manifest = closure_summary.unwrap_or_else(|| {
+        serde_json::json!({
+            "schema": "rheo-closure-summary/1",
+            "digest": closure_digest,
+        })
+    });
+    let route_manifest = match stream_state.as_ref() {
+        Some(stream) => {
+            let route = &stream.route;
+            serde_json::json!({
+                "schema": "rheo-route-summary/1",
+                "digest": route_digest,
+                "visited_stops": route_visit_detail,
+                "stops": route.stops.len(),
+                "path_steps": route.path.len(),
+                "edges": route.edges.len(),
+                "branches": route.branches,
+                "loops": route.loops,
+                "levels": route.levels,
+                "components": route.components,
+                "distinct_regions": route.distinct_regions,
+                "biome_regions": route.biome_regions,
+                "coverage": route.route_theme_coverage,
+                "portals": route.portal_count,
+                "observed_luminaires": route.observed_luminaires,
+                "feature_count": route.feature_count,
+                "walk_speed_mps": route.walk_speed_mps,
+                "source_frames": route.source_frames,
+            })
+        }
+        None => serde_json::json!({
+            "schema": "rheo-route-summary/1",
+            "digest": route_digest,
+            "visited_stops": route_visit_detail,
+            "stops": 0,
+            "path_steps": 0,
+            "edges": 0,
+            "branches": 0,
+            "loops": 0,
+            "levels": 0,
+            "components": 0,
+        }),
+    };
     let (source_digest, observer_digest, biome_digest, implicate_sha256) =
         if let Some(stream) = stream_state.as_ref() {
             let seed = &stream.seed;
@@ -12754,29 +12925,6 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         } else {
             (String::new(), String::new(), String::new(), String::new())
         };
-    let route_visit_detail: Vec<serde_json::Value> = route_visited
-        .iter()
-        .filter_map(|&index| {
-            stream_state
-                .as_ref()
-                .and_then(|stream| stream.route.stops.get(index))
-                .map(|stop| {
-                    serde_json::json!({
-                        "stop": index,
-                        "node": stop.node,
-                        "k": stop.k,
-                        "region": stop.region,
-                        "layer": stop.layer,
-                        "floor_y": stop.floor_y,
-                        "sky_openness": stop.sky_openness,
-                        "signature": stop.signature,
-                        "portal_kind": stop.portal_kind,
-                        "observed_luminaire": stop.observed_luminaire,
-                        "feature_count": stop.feature_count,
-                    })
-                })
-        })
-        .collect();
     let mut sorted_frame_times = frame_times.clone();
     sorted_frame_times.sort_by(f32::total_cmp);
     let frame_ms_p50 = if sorted_frame_times.is_empty() {
@@ -12790,7 +12938,18 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         Some(sorted_frame_times[(sorted_frame_times.len() * 95 / 100).min(sorted_frame_times.len() - 1)])
     };
     let manifest = serde_json::json!({
-        "schema": "rheo-run-manifest/1",
+        "schema": "rheo-run-manifest/2",
+        "reports": {
+            "schema": "rheo-report-chain/1",
+            "world": { "field": "world", "schema": "rheo-world-summary/1" },
+            "seed": { "field": "seed", "schema": "rheo-seed-summary/1" },
+            "closure": { "field": "closure", "schema": "rheo-closure-summary/1" },
+            "route": { "field": "route", "schema": "rheo-route-summary/1" },
+            "fidelity": { "field": "fidelity", "schema": "rheo-fidelity-summary/1" },
+            "config": { "field": "config", "schema": crate::config::CONFIG_SCHEMA },
+            "process": { "field": "processes", "schema": process_manifest["schema"] },
+            "walk": { "field": "walk", "schema": "rheo-walk-summary/1" },
+        },
         "source": {
             "bundle": options.bundle,
             "bundle_sha256": bundle_sha256,
@@ -12801,20 +12960,15 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             "frames": observer_record.as_ref().map_or(0, |record| record.frames.len()),
         },
         "biome": { "digest": biome_digest },
-        "closure": { "digest": closure_digest },
-        "route": {
-            "digest": route_digest,
-            "visited_stops": route_visit_detail,
-            "stops": stream_state.as_ref().map_or(0, |stream| stream.route.stops.len()),
-            "path_steps": stream_state.as_ref().map_or(0, |stream| stream.route.path.len()),
-            "edges": stream_state.as_ref().map_or(0, |stream| stream.route.edges.len()),
-            "branches": stream_state.as_ref().map_or(0, |stream| stream.route.branches),
-            "loops": stream_state.as_ref().map_or(0, |stream| stream.route.loops),
-            "levels": stream_state.as_ref().map_or(0, |stream| stream.route.levels),
-            "components": stream_state.as_ref().map_or(0, |stream| stream.route.components),
-        },
+        "world": world_summary,
+        "seed": seed_summary,
+        "fidelity": fidelity_summary,
+        "config": config.manifest_json(),
+        "closure": closure_manifest,
+        "route": route_manifest,
         "implicate_sha256": implicate_sha256,
-        "processes": process_timeline.manifest_json(),
+        "processes": process_manifest,
+        "walk": walk_summary,
         "render": {
             "width": options.width,
             "height": options.height,
@@ -13031,7 +13185,7 @@ pub fn render_sculpt_studio(out_path: &Path) -> Result<(), String> {
     renderer.set_gi_period(gi_period);
     // Diagnostic: `RHEO_OPT_shadow_field=0` drops the coarse shadow stratum so
     // its contribution can be ablated against the exact rays.
-    if std::env::var("RHEO_OPT_shadow_field").ok().as_deref() == Some("0") {
+    if crate::config::env_render().shadow_field == Some(false) {
         renderer.set_shadow_field(false);
     }
 

@@ -1,0 +1,1009 @@
+//! Typed run configuration with one explicit precedence:
+//! `bundle/config < params json < CLI < run overrides`.
+//!
+//! The legacy `RHEO_*` environment switches are a compatibility transport: they
+//! are parsed into the same typed fields, applied as the last override layer,
+//! and exposed with per-field provenance in the run manifest.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use rheo_dzog::unfoldment::ArchFit;
+use rheo_dzog_render::room::RoomOptions;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+pub const CONFIG_SCHEMA: &str = "rheo-run-config/1";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ValueSource {
+    Bundle,
+    Params,
+    Cli,
+    Env,
+    Run,
+}
+
+impl ValueSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Bundle => "bundle",
+            Self::Params => "params",
+            Self::Cli => "cli",
+            Self::Env => "env",
+            Self::Run => "run",
+        }
+    }
+}
+
+pub const PRECEDENCE: [ValueSource; 5] = [
+    ValueSource::Bundle,
+    ValueSource::Params,
+    ValueSource::Cli,
+    ValueSource::Env,
+    ValueSource::Run,
+];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConfigError {
+    pub field: String,
+    pub message: String,
+}
+
+impl ConfigError {
+    pub fn new(field: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            field: field.into(),
+            message: message.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "config {}: {}", self.field, self.message)
+    }
+}
+
+impl std::error::Error for ConfigError {}
+
+/// Typed render/presentation overrides. Every field is optional: `None` keeps
+/// the scene's authored `RoomOptions` value.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RenderConfig {
+    pub bloom: Option<bool>,
+    pub taa: Option<bool>,
+    pub sky_debug: Option<bool>,
+    pub metal_reflections: Option<bool>,
+    pub relief_reflections: Option<bool>,
+    pub caustics: Option<bool>,
+    pub structural_shadows: Option<bool>,
+    pub volumetric: Option<bool>,
+    pub chart_gi: Option<bool>,
+    pub gi_support: Option<bool>,
+    pub gi_aperture: Option<bool>,
+    pub surface_relief: Option<bool>,
+    pub terrain_dust: Option<bool>,
+    pub observed_glass: Option<bool>,
+    pub textures: Option<bool>,
+    pub fxaa: Option<bool>,
+    pub baseboard: Option<bool>,
+    pub shadow_field: Option<bool>,
+    pub bloom_strength: Option<f32>,
+    pub bloom_threshold: Option<f32>,
+    pub field_gain: Option<f32>,
+    pub exposure: Option<f32>,
+    pub display_gain: Option<f32>,
+    pub surface_relief_gain: Option<f32>,
+    pub dither: Option<f32>,
+    pub grain: Option<f32>,
+    pub ambient: Option<[f32; 3]>,
+}
+
+impl RenderConfig {
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        finite_opt("render.bloom_strength", self.bloom_strength)?;
+        finite_opt("render.bloom_threshold", self.bloom_threshold)?;
+        finite_opt("render.field_gain", self.field_gain)?;
+        finite_opt("render.exposure", self.exposure)?;
+        finite_opt("render.display_gain", self.display_gain)?;
+        finite_opt("render.surface_relief_gain", self.surface_relief_gain)?;
+        finite_opt("render.dither", self.dither)?;
+        finite_opt("render.grain", self.grain)?;
+        if let Some(ambient) = self.ambient {
+            finite3("render.ambient", ambient)?;
+        }
+        Ok(())
+    }
+
+    /// Apply only fields explicitly set by a config layer.
+    pub fn apply_to_room_options(&self, options: &mut RoomOptions) {
+        macro_rules! flag {
+            ($field:ident) => {
+                if let Some(value) = self.$field {
+                    options.$field = value;
+                }
+            };
+        }
+        macro_rules! gain {
+            ($field:ident) => {
+                if let Some(value) = self.$field {
+                    options.$field = value;
+                }
+            };
+        }
+        flag!(bloom);
+        flag!(taa);
+        flag!(sky_debug);
+        flag!(metal_reflections);
+        flag!(relief_reflections);
+        flag!(caustics);
+        flag!(structural_shadows);
+        flag!(volumetric);
+        flag!(chart_gi);
+        flag!(gi_support);
+        flag!(gi_aperture);
+        flag!(surface_relief);
+        flag!(terrain_dust);
+        flag!(observed_glass);
+        flag!(textures);
+        flag!(fxaa);
+        flag!(baseboard);
+        gain!(bloom_strength);
+        gain!(bloom_threshold);
+        gain!(field_gain);
+        gain!(exposure);
+        gain!(display_gain);
+        gain!(surface_relief_gain);
+        gain!(dither);
+        gain!(grain);
+        if let Some(ambient) = self.ambient {
+            options.ambient = ambient;
+        }
+    }
+}
+
+/// Field-density carrier switches (`RHEO_NO_DENSITY`, `RHEO_DENSITY_*`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DensityConfig {
+    pub disable: Option<bool>,
+    pub gain: Option<f32>,
+    pub background: Option<[f32; 3]>,
+    pub file: Option<PathBuf>,
+    pub bypass: Option<bool>,
+}
+
+impl DensityConfig {
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        finite_opt("density.gain", self.gain)?;
+        if let Some(background) = self.background {
+            finite3("density.background", background)?;
+        }
+        Ok(())
+    }
+}
+
+/// Walk support and showcase-walk overrides (`RHEO_WALK_*`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WalkConfig {
+    pub enabled: Option<bool>,
+    pub speed: Option<f32>,
+    pub floor: Option<[f32; 2]>,
+    pub cell: Option<f32>,
+    pub eye: Option<f32>,
+    pub roll: Option<f32>,
+    pub goal: Option<[f32; 3]>,
+    pub distance: Option<f32>,
+    pub stream: Option<usize>,
+    pub stream_step: Option<f32>,
+    pub tile: Option<usize>,
+    pub tile_step: Option<[f32; 3]>,
+    pub capture: Option<bool>,
+    pub source_pos: Option<bool>,
+    pub spine: Option<bool>,
+    pub debug: Option<bool>,
+    pub poses_path: Option<PathBuf>,
+    pub scene_support: Option<bool>,
+    pub no_scene_support: Option<bool>,
+    pub autowalk_step: Option<f32>,
+    pub no_collision: Option<bool>,
+}
+
+impl WalkConfig {
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        positive_opt("walk.speed", self.speed)?;
+        if let Some(floor) = self.floor {
+            finite2("walk.floor", floor)?;
+        }
+        positive_opt("walk.cell", self.cell)?;
+        positive_opt("walk.eye", self.eye)?;
+        finite_opt("walk.roll", self.roll)?;
+        if let Some(goal) = self.goal {
+            finite3("walk.goal", goal)?;
+        }
+        positive_opt("walk.distance", self.distance)?;
+        if let Some(steps) = self.stream {
+            if steps == 0 {
+                return Err(ConfigError::new("walk.stream", "must be greater than zero"));
+            }
+        }
+        positive_opt("walk.stream_step", self.stream_step)?;
+        if let Some(step) = self.tile_step {
+            finite3("walk.tile_step", step)?;
+        }
+        positive_opt("walk.autowalk_step", self.autowalk_step)?;
+        Ok(())
+    }
+}
+
+/// Stream/closure window switches (`RHEO_STREAM_*`, `RHEO_SCENE_STEP`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct StreamConfig {
+    pub step: Option<f32>,
+    pub scene_step: Option<f32>,
+    pub min_z: Option<f32>,
+    pub disable: Option<bool>,
+}
+
+impl StreamConfig {
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        positive_opt("stream.step", self.step)?;
+        positive_opt("stream.scene_step", self.scene_step)?;
+        finite_opt("stream.min_z", self.min_z)?;
+        Ok(())
+    }
+}
+
+/// Architecture fit solver overrides (`RHEO_FIT_*`, `RHEO_ARCH_FIT`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct FitConfig {
+    pub path: Option<PathBuf>,
+    pub geometry: Option<bool>,
+    pub lighting: Option<bool>,
+    pub stage_fraction: Option<f32>,
+    pub half_width: Option<f32>,
+    pub floor_y: Option<f32>,
+    pub ceil_y: Option<f32>,
+    pub door_bottom: Option<f32>,
+    pub door_top: Option<f32>,
+    pub panel_offset: Option<f32>,
+    pub panel_half: Option<f32>,
+    pub lamp_y_offset: Option<f32>,
+    pub gain: Option<f32>,
+    pub wall_gain: Option<f32>,
+    pub floor_gain: Option<f32>,
+    pub facade_gain: Option<f32>,
+    pub stone_gain: Option<f32>,
+    pub ambient: Option<[f32; 3]>,
+    pub ambient_r: Option<f32>,
+    pub ambient_g: Option<f32>,
+    pub ambient_b: Option<f32>,
+    pub light_gain: Option<f32>,
+    pub bounce_gain: Option<f32>,
+    pub sky_gain: Option<f32>,
+    pub sky_visual_gain: Option<f32>,
+}
+
+impl FitConfig {
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        for (name, value) in [
+            ("fit.stage_fraction", self.stage_fraction),
+            ("fit.half_width", self.half_width),
+            ("fit.floor_y", self.floor_y),
+            ("fit.ceil_y", self.ceil_y),
+            ("fit.door_bottom", self.door_bottom),
+            ("fit.door_top", self.door_top),
+            ("fit.panel_offset", self.panel_offset),
+            ("fit.panel_half", self.panel_half),
+            ("fit.lamp_y_offset", self.lamp_y_offset),
+            ("fit.gain", self.gain),
+            ("fit.wall_gain", self.wall_gain),
+            ("fit.floor_gain", self.floor_gain),
+            ("fit.facade_gain", self.facade_gain),
+            ("fit.stone_gain", self.stone_gain),
+            ("fit.ambient_r", self.ambient_r),
+            ("fit.ambient_g", self.ambient_g),
+            ("fit.ambient_b", self.ambient_b),
+            ("fit.light_gain", self.light_gain),
+            ("fit.bounce_gain", self.bounce_gain),
+            ("fit.sky_gain", self.sky_gain),
+            ("fit.sky_visual_gain", self.sky_visual_gain),
+        ] {
+            finite_opt(name, value)?;
+        }
+        if let Some(ambient) = self.ambient {
+            finite3("fit.ambient", ambient)?;
+        }
+        Ok(())
+    }
+
+    pub fn apply_to_arch_fit(&self, fit: &mut ArchFit) {
+        if let Some(value) = self.stage_fraction {
+            fit.stage_fraction = value;
+        }
+        if let Some(value) = self.half_width {
+            fit.half_width = Some(value);
+        }
+        if let Some(value) = self.floor_y {
+            fit.floor_y = Some(value);
+        }
+        if let Some(value) = self.ceil_y {
+            fit.ceil_y = Some(value);
+        }
+        if let Some(value) = self.door_bottom {
+            fit.door_bottom = value;
+        }
+        if let Some(value) = self.door_top {
+            fit.door_top = value;
+        }
+        if let Some(value) = self.panel_offset {
+            fit.panel_offset = value;
+        }
+        if let Some(value) = self.panel_half {
+            fit.panel_half = value;
+        }
+        if let Some(value) = self.lamp_y_offset {
+            fit.lamp_y_offset = value;
+        }
+        if let Some(value) = self.gain {
+            fit.gain = value;
+        }
+        if let Some(value) = self.wall_gain {
+            fit.wall_gain = value;
+        }
+        if let Some(value) = self.floor_gain {
+            fit.floor_gain = value;
+        }
+        if let Some(value) = self.facade_gain {
+            fit.facade_gain = value;
+        }
+        if let Some(value) = self.stone_gain {
+            fit.stone_gain = value;
+        }
+        if let Some(ambient) = self.ambient {
+            fit.ambient = ambient;
+        }
+        if let Some(value) = self.ambient_r {
+            fit.ambient[0] = value;
+        }
+        if let Some(value) = self.ambient_g {
+            fit.ambient[1] = value;
+        }
+        if let Some(value) = self.ambient_b {
+            fit.ambient[2] = value;
+        }
+        if let Some(value) = self.light_gain {
+            fit.light_gain = value;
+        }
+        if let Some(value) = self.bounce_gain {
+            fit.bounce_gain = value;
+        }
+        if let Some(value) = self.sky_gain {
+            fit.sky_gain = value;
+        }
+        if let Some(value) = self.sky_visual_gain {
+            fit.sky_visual_gain = value;
+        }
+    }
+}
+
+/// Explicit fields for legacy grammar/style/feature toggles. These used to be
+/// bare environment presences; typed fields keep their values and provenance
+/// visible in the manifest.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LegacyConfig {
+    pub grammar_baseline: Option<bool>,
+    pub base_scene: Option<bool>,
+    pub holon_start: Option<bool>,
+    pub periodic: Option<bool>,
+    pub no_holon: Option<bool>,
+    pub no_fit: Option<bool>,
+    pub no_lamp: Option<bool>,
+    pub no_sun: Option<bool>,
+    pub field_synth: Option<bool>,
+    pub forward_synth: Option<bool>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RunConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    pub render: RenderConfig,
+    pub density: DensityConfig,
+    pub walk: WalkConfig,
+    pub stream: StreamConfig,
+    pub fit: FitConfig,
+    pub legacy: LegacyConfig,
+}
+
+impl RunConfig {
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        if let Some(schema) = &self.schema {
+            if schema != CONFIG_SCHEMA {
+                return Err(ConfigError::new(
+                    "schema",
+                    format!("expected {CONFIG_SCHEMA}, got {schema}"),
+                ));
+            }
+        }
+        self.render.validate()?;
+        self.density.validate()?;
+        self.walk.validate()?;
+        self.stream.validate()?;
+        self.fit.validate()?;
+        Ok(())
+    }
+}
+
+fn finite_opt(field: &str, value: Option<f32>) -> Result<(), ConfigError> {
+    if let Some(value) = value {
+        if !value.is_finite() {
+            return Err(ConfigError::new(field, "must be finite"));
+        }
+    }
+    Ok(())
+}
+
+fn positive_opt(field: &str, value: Option<f32>) -> Result<(), ConfigError> {
+    if let Some(value) = value {
+        if !value.is_finite() || value <= 0.0 {
+            return Err(ConfigError::new(field, "must be finite and greater than zero"));
+        }
+    }
+    Ok(())
+}
+
+fn finite2(field: &str, value: [f32; 2]) -> Result<(), ConfigError> {
+    if value.iter().all(|v| v.is_finite()) {
+        Ok(())
+    } else {
+        Err(ConfigError::new(field, "must be finite"))
+    }
+}
+
+fn finite3(field: &str, value: [f32; 3]) -> Result<(), ConfigError> {
+    if value.iter().all(|v| v.is_finite()) {
+        Ok(())
+    } else {
+        Err(ConfigError::new(field, "must be finite"))
+    }
+}
+
+/// One resolved configuration plus per-field provenance.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResolvedConfig {
+    pub config: RunConfig,
+    pub provenance: BTreeMap<String, ValueSource>,
+}
+
+impl ResolvedConfig {
+    pub fn manifest_json(&self) -> Value {
+        let mut values = serde_json::to_value(&self.config).unwrap_or(Value::Null);
+        if let Some(object) = values.as_object_mut() {
+            object.remove("schema");
+        }
+        serde_json::json!({
+            "schema": CONFIG_SCHEMA,
+            "values": values,
+            "provenance": self.provenance,
+            "precedence": PRECEDENCE.iter().map(|source| source.as_str()).collect::<Vec<_>>(),
+        })
+    }
+}
+
+/// Layers in precedence order. `env` is the legacy environment transport and
+/// `run` is the explicit run-override layer above it.
+#[derive(Clone, Debug, Default)]
+pub struct ConfigLayers {
+    pub bundle: Option<RunConfig>,
+    pub params: Option<RunConfig>,
+    pub cli: Option<RunConfig>,
+    pub env: Option<RunConfig>,
+    pub run: Option<RunConfig>,
+}
+
+pub fn resolve_layers(layers: ConfigLayers) -> Result<ResolvedConfig, ConfigError> {
+    let ordered = [
+        (ValueSource::Bundle, layers.bundle),
+        (ValueSource::Params, layers.params),
+        (ValueSource::Cli, layers.cli),
+        (ValueSource::Env, layers.env),
+        (ValueSource::Run, layers.run),
+    ];
+    let mut merged = Value::Object(serde_json::Map::new());
+    let mut provenance = BTreeMap::new();
+    for (source, layer) in ordered {
+        let Some(layer) = layer else {
+            continue;
+        };
+        let mut patch = serde_json::to_value(&layer)
+            .map_err(|error| ConfigError::new("config", error.to_string()))?;
+        prune_nulls(&mut patch);
+        merge_value(&mut merged, &patch, source, "", &mut provenance);
+    }
+    provenance.remove("schema");
+    let mut config: RunConfig = serde_json::from_value(merged)
+        .map_err(|error| ConfigError::new("config", error.to_string()))?;
+    config.validate()?;
+    config.schema = Some(CONFIG_SCHEMA.to_string());
+    Ok(ResolvedConfig {
+        config,
+        provenance,
+    })
+}
+
+fn prune_nulls(value: &mut Value) {
+    match value {
+        Value::Null => {}
+        Value::Object(map) => {
+            map.retain(|_, v| !v.is_null());
+            for v in map.values_mut() {
+                prune_nulls(v);
+            }
+            // An empty section after pruning is unset, not an empty override.
+            let empty: Vec<String> = map
+                .iter()
+                .filter(|(_, v)| matches!(v, Value::Object(o) if o.is_empty()))
+                .map(|(k, _)| k.clone())
+                .collect();
+            for key in empty {
+                map.remove(&key);
+            }
+        }
+        Value::Array(_) => {}
+        _ => {}
+    }
+}
+
+fn merge_value(
+    base: &mut Value,
+    patch: &Value,
+    source: ValueSource,
+    prefix: &str,
+    provenance: &mut BTreeMap<String, ValueSource>,
+) {
+    let Value::Object(patch_map) = patch else {
+        if !prefix.is_empty() {
+            *base = patch.clone();
+            provenance.insert(prefix.to_string(), source);
+        }
+        return;
+    };
+    if patch_map.is_empty() {
+        return;
+    }
+    if !base.is_object() {
+        *base = Value::Object(serde_json::Map::new());
+    }
+    let base_map = base.as_object_mut().expect("object");
+    for (key, value) in patch_map {
+        let path = if prefix.is_empty() {
+            key.clone()
+        } else {
+            format!("{prefix}.{key}")
+        };
+        if value.is_object() {
+            let entry = base_map
+                .entry(key.clone())
+                .or_insert_with(|| Value::Object(serde_json::Map::new()));
+            merge_value(entry, value, source, &path, provenance);
+        } else {
+            base_map.insert(key.clone(), value.clone());
+            let descendant_prefix = format!("{path}.");
+            provenance.retain(|existing, _| {
+                existing != &path && !existing.starts_with(&descendant_prefix)
+            });
+            provenance.insert(path, source);
+        }
+    }
+}
+
+/// Read a bundle config layer: manifest `config`, a `config` section, or the
+/// `config` field of the scene record. Missing is `None`.
+pub fn load_bundle_config(path: &Path) -> Result<Option<RunConfig>, ConfigError> {
+    let bytes = std::fs::read(path).map_err(|error| ConfigError::new("bundle", error.to_string()))?;
+    load_bundle_config_bytes(&bytes)
+}
+
+pub fn load_bundle_config_bytes(bytes: &[u8]) -> Result<Option<RunConfig>, ConfigError> {
+    let manifest = rheo_bundle::read_manifest(bytes)
+        .map_err(|error| ConfigError::new("bundle", error))?;
+    let mut raw: Option<Vec<u8>> = None;
+    if let Some(value) = manifest.get("config") {
+        raw = Some(
+            serde_json::to_vec(value)
+                .map_err(|error| ConfigError::new("bundle/config", error.to_string()))?,
+        );
+    }
+    if raw.is_none() {
+        if let Ok(section) = rheo_bundle::read_section(bytes, "config") {
+            raw = Some(section);
+        }
+    }
+    if raw.is_none() {
+        if let Ok(scene) = rheo_bundle::read_section(bytes, "scene") {
+            if let Ok(value) = serde_json::from_slice::<Value>(&scene) {
+                if let Some(config) = value.get("config") {
+                    raw = Some(
+                        serde_json::to_vec(config)
+                            .map_err(|error| ConfigError::new("bundle/config", error.to_string()))?,
+                    );
+                }
+            }
+        }
+    }
+    match raw {
+        None => Ok(None),
+        Some(raw) => {
+            let config: RunConfig = serde_json::from_slice(&raw)
+                .map_err(|error| ConfigError::new("bundle/config", error.to_string()))?;
+            Ok(Some(config))
+        }
+    }
+}
+
+pub fn load_params_config(path: &Path) -> Result<RunConfig, ConfigError> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|error| ConfigError::new("params", error.to_string()))?;
+    serde_json::from_str(&text).map_err(|error| ConfigError::new("params", error.to_string()))
+}
+
+/// Resolve the real run layers for a player invocation.
+pub fn resolve_run_config(
+    bundle: &Path,
+    params: Option<&Path>,
+    cli: &RunConfig,
+) -> Result<ResolvedConfig, ConfigError> {
+    let bundle_layer = load_bundle_config(bundle)?;
+    let params_layer = params.map(load_params_config).transpose()?;
+    resolve_layers(ConfigLayers {
+        bundle: bundle_layer,
+        params: params_layer,
+        cli: Some(cli.clone()),
+        env: Some(env_patch()),
+        run: None,
+    })
+}
+
+fn env_flag(name: &str) -> Option<bool> {
+    match std::env::var(name).ok()?.as_str() {
+        "0" | "off" | "false" => Some(false),
+        "1" | "on" | "true" => Some(true),
+        _ => None,
+    }
+}
+
+fn env_present(name: &str) -> Option<bool> {
+    std::env::var_os(name).map(|_| true)
+}
+
+fn env_f32(name: &str) -> Option<f32> {
+    std::env::var(name)
+        .ok()?
+        .trim()
+        .parse::<f32>()
+        .ok()
+        .filter(|value| value.is_finite())
+}
+
+fn env_pos_f32(name: &str) -> Option<f32> {
+    env_f32(name).filter(|value| *value > 0.0)
+}
+
+fn env_usize(name: &str) -> Option<usize> {
+    std::env::var(name).ok()?.trim().parse::<usize>().ok()
+}
+
+fn env_path(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from)
+}
+
+fn env_vec_f32(name: &str) -> Option<Vec<f32>> {
+    let raw = std::env::var(name).ok()?;
+    let values: Vec<f32> = raw
+        .split(',')
+        .filter_map(|part| part.trim().parse::<f32>().ok())
+        .filter(|value| value.is_finite())
+        .collect();
+    (!values.is_empty()).then_some(values)
+}
+
+/// Parse the legacy environment switches into one typed override layer.
+/// Invalid values are ignored, preserving the historical lenient behavior.
+pub fn env_patch() -> RunConfig {
+    let mut config = RunConfig::default();
+
+    config.render.bloom = env_flag("RHEO_OPT_bloom");
+    config.render.taa = env_flag("RHEO_OPT_taa");
+    config.render.sky_debug = env_flag("RHEO_OPT_sky_debug");
+    config.render.metal_reflections = env_flag("RHEO_OPT_metal_reflections");
+    config.render.relief_reflections = env_flag("RHEO_OPT_relief_reflections");
+    config.render.caustics = env_flag("RHEO_OPT_caustics");
+    config.render.structural_shadows = env_flag("RHEO_OPT_structural_shadows");
+    config.render.volumetric = env_flag("RHEO_OPT_volumetric");
+    config.render.chart_gi = env_flag("RHEO_OPT_chart_gi");
+    config.render.gi_support = env_flag("RHEO_OPT_gi_support");
+    config.render.gi_aperture = env_flag("RHEO_OPT_gi_aperture");
+    config.render.surface_relief = env_flag("RHEO_OPT_surface_relief");
+    config.render.terrain_dust = env_flag("RHEO_OPT_terrain_dust");
+    config.render.observed_glass = env_flag("RHEO_OPT_observed_glass");
+    config.render.textures = env_flag("RHEO_OPT_textures");
+    config.render.fxaa = env_flag("RHEO_OPT_fxaa");
+    config.render.baseboard = env_flag("RHEO_OPT_baseboard");
+    config.render.shadow_field = env_flag("RHEO_OPT_shadow_field");
+    config.render.bloom_strength = env_f32("RHEO_OPT_bloom_strength");
+    config.render.bloom_threshold = env_f32("RHEO_OPT_bloom_threshold");
+    config.render.field_gain = env_f32("RHEO_OPT_field_gain");
+    config.render.exposure = env_f32("RHEO_OPT_exposure");
+    config.render.display_gain = env_f32("RHEO_OPT_display_gain");
+    config.render.surface_relief_gain = env_f32("RHEO_OPT_surface_relief_gain");
+    config.render.dither = env_f32("RHEO_OPT_dither");
+    config.render.grain = env_f32("RHEO_OPT_grain");
+    config.render.ambient = env_f32("RHEO_OPT_ambient").map(|level| [level; 3]);
+
+    config.density.disable = env_present("RHEO_NO_DENSITY");
+    config.density.gain = env_f32("RHEO_DENSITY_GAIN");
+    config.density.background = env_vec_f32("RHEO_DENSITY_BG").and_then(|parts| {
+        (parts.len() == 3).then(|| [parts[0], parts[1], parts[2]])
+    });
+    config.density.file = env_path("RHEO_DENSITY_FILE");
+    config.density.bypass = env_present("RHEO_DENSITY_BYPASS");
+
+    config.walk.speed = env_pos_f32("RHEO_WALK_SPEED");
+    config.walk.floor = env_vec_f32("RHEO_WALK_FLOOR").and_then(|parts| {
+        (parts.len() == 2).then(|| [parts[0], parts[1]])
+    });
+    config.walk.cell = env_pos_f32("RHEO_WALK_CELL");
+    config.walk.eye = env_pos_f32("RHEO_WALK_EYE");
+    config.walk.roll = env_f32("RHEO_WALK_ROLL");
+    config.walk.goal = env_vec_f32("RHEO_WALK_GOAL").and_then(|parts| match parts.len() {
+        2 => Some([parts[0], 0.0, parts[1]]),
+        3.. => Some([parts[0], parts[1], parts[2]]),
+        _ => None,
+    });
+    config.walk.distance = env_pos_f32("RHEO_WALK_DISTANCE");
+    config.walk.stream = env_usize("RHEO_WALK_STREAM").filter(|steps| *steps > 0);
+    config.walk.stream_step = env_pos_f32("RHEO_WALK_STREAM_STEP");
+    config.walk.tile = env_usize("RHEO_WALK_TILE");
+    config.walk.tile_step = env_vec_f32("RHEO_WALK_STEP").and_then(|parts| {
+        (parts.len() == 3).then(|| [parts[0], parts[1], parts[2]])
+    });
+    config.walk.capture = env_present("RHEO_WALK_CAPTURE");
+    config.walk.source_pos = env_present("RHEO_WALK_SOURCE_POS");
+    config.walk.spine = env_present("RHEO_WALK_SPINE");
+    config.walk.debug = env_present("RHEO_WALK_DEBUG");
+    config.walk.poses_path = env_path("RHEO_WALK_POSES");
+    config.walk.scene_support = env_present("RHEO_SCENE_SUPPORT");
+    config.walk.no_scene_support = env_present("RHEO_NO_SCENE_SUPPORT");
+    config.walk.autowalk_step = env_pos_f32("RHEO_AUTOWALK_STEP");
+    config.walk.no_collision = env_present("RHEO_NO_COLLISION");
+
+    config.stream.step = env_pos_f32("RHEO_STREAM_STEP");
+    config.stream.scene_step = env_pos_f32("RHEO_SCENE_STEP");
+    config.stream.min_z = env_f32("RHEO_STREAM_MIN_Z");
+    config.stream.disable = env_present("RHEO_NO_STREAM");
+
+    config.fit.path = env_path("RHEO_ARCH_FIT");
+    config.fit.geometry = env_present("RHEO_FIT_GEOMETRY");
+    config.fit.lighting = env_present("RHEO_FIT_LIGHTING");
+    config.fit.stage_fraction = env_f32("RHEO_FIT_STAGE_FRACTION");
+    config.fit.half_width = env_f32("RHEO_FIT_HALF_W");
+    config.fit.floor_y = env_f32("RHEO_FIT_FLOOR_Y");
+    config.fit.ceil_y = env_f32("RHEO_FIT_CEIL_Y");
+    config.fit.door_bottom = env_f32("RHEO_FIT_DOOR_BOTTOM");
+    config.fit.door_top = env_f32("RHEO_FIT_DOOR_TOP");
+    config.fit.panel_offset = env_f32("RHEO_FIT_PANEL_OFFSET");
+    config.fit.panel_half = env_f32("RHEO_FIT_PANEL_HALF");
+    config.fit.lamp_y_offset = env_f32("RHEO_FIT_LAMP_Y");
+    config.fit.gain = env_f32("RHEO_FIT_GAIN");
+    config.fit.wall_gain = env_f32("RHEO_FIT_WALL_GAIN");
+    config.fit.floor_gain = env_f32("RHEO_FIT_FLOOR_GAIN");
+    config.fit.facade_gain = env_f32("RHEO_FIT_FACADE_GAIN");
+    config.fit.stone_gain = env_f32("RHEO_FIT_STONE_GAIN");
+    config.fit.ambient_r = env_f32("RHEO_FIT_AMBIENT_R");
+    config.fit.ambient_g = env_f32("RHEO_FIT_AMBIENT_G");
+    config.fit.ambient_b = env_f32("RHEO_FIT_AMBIENT_B");
+    config.fit.light_gain = env_f32("RHEO_FIT_LIGHT_GAIN");
+    config.fit.bounce_gain = env_f32("RHEO_FIT_BOUNCE_GAIN");
+    config.fit.sky_gain = env_f32("RHEO_FIT_SKY_GAIN");
+    config.fit.sky_visual_gain = env_f32("RHEO_FIT_SKY_VISUAL_GAIN");
+
+    config.legacy.grammar_baseline = env_present("RHEO_GRAMMAR_BASELINE");
+    config.legacy.base_scene = env_present("RHEO_BASE_SCENE");
+    config.legacy.holon_start = env_present("RHEO_HOLON_START");
+    config.legacy.periodic = env_present("RHEO_PERIODIC");
+    config.legacy.no_holon = env_present("RHEO_NO_HOLON");
+    config.legacy.no_fit = env_present("RHEO_NO_FIT");
+    config.legacy.no_lamp = env_present("RHEO_NO_LAMP");
+    config.legacy.no_sun = env_present("RHEO_NO_SUN");
+    config.legacy.field_synth = env_present("RHEO_FIELD_SYNTH");
+    config.legacy.forward_synth = env_present("RHEO_FORWARD_SYNTH");
+
+    config
+}
+
+pub fn env_render() -> RenderConfig {
+    env_patch().render
+}
+
+pub fn env_density() -> DensityConfig {
+    env_patch().density
+}
+
+pub fn env_walk() -> WalkConfig {
+    env_patch().walk
+}
+
+pub fn env_stream() -> StreamConfig {
+    env_patch().stream
+}
+
+pub fn env_legacy() -> LegacyConfig {
+    env_patch().legacy
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn precedence_is_bundle_then_params_then_cli_then_run() {
+        let mut bundle = RunConfig::default();
+        bundle.render.bloom = Some(true);
+        bundle.render.exposure = Some(0.5);
+        bundle.walk.speed = Some(1.0);
+        bundle.walk.cell = Some(0.8);
+        let mut params = RunConfig::default();
+        params.render.exposure = Some(0.75);
+        params.walk.speed = Some(2.0);
+        params.density.gain = Some(1.5);
+        let mut cli = RunConfig::default();
+        cli.walk.speed = Some(3.0);
+        cli.stream.step = Some(8.0);
+        let mut env = RunConfig::default();
+        env.walk.speed = Some(3.5);
+        env.stream.step = Some(6.0);
+        let mut run = RunConfig::default();
+        run.walk.speed = Some(4.0);
+        run.render.bloom = Some(false);
+        let resolved = resolve_layers(ConfigLayers {
+            bundle: Some(bundle),
+            params: Some(params),
+            cli: Some(cli),
+            env: Some(env),
+            run: Some(run),
+        })
+        .expect("resolve");
+        assert_eq!(resolved.config.render.bloom, Some(false));
+        assert_eq!(resolved.config.render.exposure, Some(0.75));
+        assert_eq!(resolved.config.walk.speed, Some(4.0));
+        assert_eq!(resolved.config.walk.cell, Some(0.8));
+        assert_eq!(resolved.config.density.gain, Some(1.5));
+        assert_eq!(resolved.config.stream.step, Some(6.0));
+        assert_eq!(resolved.provenance["render.bloom"], ValueSource::Run);
+        assert_eq!(resolved.provenance["render.exposure"], ValueSource::Params);
+        assert_eq!(resolved.provenance["walk.speed"], ValueSource::Run);
+        assert_eq!(resolved.provenance["walk.cell"], ValueSource::Bundle);
+        assert_eq!(resolved.provenance["density.gain"], ValueSource::Params);
+        assert_eq!(resolved.provenance["stream.step"], ValueSource::Env);
+        // Unset values stay absent and default to the scene/runtime default.
+        assert_eq!(resolved.config.render.bloom_strength, None);
+        assert!(!resolved.provenance.contains_key("render.bloom_strength"));
+    }
+
+    #[test]
+    fn cli_overrides_params_and_env_is_overridable_by_run() {
+        let mut params = RunConfig::default();
+        params.walk.enabled = Some(true);
+        params.walk.speed = Some(2.0);
+        let mut cli = RunConfig::default();
+        cli.walk.enabled = Some(false);
+        let resolved = resolve_layers(ConfigLayers {
+            params: Some(params),
+            cli: Some(cli),
+            ..ConfigLayers::default()
+        })
+        .expect("resolve");
+        assert_eq!(resolved.config.walk.enabled, Some(false));
+        assert_eq!(resolved.config.walk.speed, Some(2.0));
+        assert_eq!(resolved.provenance["walk.enabled"], ValueSource::Cli);
+        assert_eq!(resolved.provenance["walk.speed"], ValueSource::Params);
+    }
+
+    #[test]
+    fn validation_rejects_bad_values_with_field_provenance() {
+        let mut config = RunConfig::default();
+        config.walk.speed = Some(0.0);
+        let error = config.validate().expect_err("zero speed rejected");
+        assert_eq!(error.field, "walk.speed");
+        let mut config = RunConfig::default();
+        config.stream.step = Some(-2.0);
+        assert_eq!(config.validate().unwrap_err().field, "stream.step");
+        let mut config = RunConfig::default();
+        config.fit.ambient = Some([0.1, f32::NAN, 0.2]);
+        assert_eq!(config.validate().unwrap_err().field, "fit.ambient");
+        let mut config = RunConfig::default();
+        config.walk.floor = Some([0.0, f32::INFINITY]);
+        assert_eq!(config.validate().unwrap_err().field, "walk.floor");
+        let config = RunConfig {
+            schema: Some("rheo-run-config/999".into()),
+            ..RunConfig::default()
+        };
+        assert_eq!(config.validate().unwrap_err().field, "schema");
+    }
+
+    #[test]
+    fn serde_roundtrip_is_deterministic_and_unknown_fields_fail() {
+        let mut config = RunConfig::default();
+        config.render.exposure = Some(0.9);
+        config.walk.speed = Some(2.5);
+        config.fit.gain = Some(1.1);
+        config.legacy.grammar_baseline = Some(true);
+        let json = serde_json::to_string(&config).unwrap();
+        let again: RunConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(again, config);
+        assert!(serde_json::from_str::<RunConfig>(r#"{"render":{"bogus":1}}"#).is_err());
+    }
+
+    #[test]
+    fn render_and_fit_apply_only_explicit_fields() {
+        let mut options = RoomOptions::default();
+        let original_bloom = options.bloom;
+        let original_exposure = options.exposure;
+        let mut render = RenderConfig::default();
+        render.exposure = Some(2.0);
+        render.apply_to_room_options(&mut options);
+        assert_eq!(options.exposure, 2.0);
+        assert_eq!(options.bloom, original_bloom);
+        assert_ne!(original_exposure, 2.0);
+
+        let mut fit = ArchFit::default();
+        let original_gain = fit.gain;
+        let mut config = FitConfig::default();
+        config.light_gain = Some(0.9);
+        config.ambient_r = Some(0.2);
+        config.apply_to_arch_fit(&mut fit);
+        assert_eq!(fit.gain, original_gain);
+        assert_eq!(fit.light_gain, 0.9);
+        assert_eq!(fit.ambient[0], 0.2);
+    }
+
+    #[test]
+    fn manifest_json_exposes_values_and_provenance() {
+        let mut params = RunConfig::default();
+        params.walk.speed = Some(2.0);
+        let resolved = resolve_layers(ConfigLayers {
+            params: Some(params),
+            ..ConfigLayers::default()
+        })
+        .unwrap();
+        let manifest = resolved.manifest_json();
+        assert_eq!(manifest["schema"], CONFIG_SCHEMA);
+        assert_eq!(manifest["values"]["walk"]["speed"], 2.0);
+        assert_eq!(manifest["provenance"]["walk.speed"], "params");
+        assert_eq!(manifest["precedence"][0], "bundle");
+        assert_eq!(manifest["precedence"][3], "env");
+    }
+
+    #[test]
+    fn params_json_file_loads_typed_patch() {
+        let path = std::env::temp_dir().join(format!(
+            "dzog-play-params-{}.json",
+            std::process::id()
+        ));
+        std::fs::write(&path, r#"{"walk":{"speed":2.25},"render":{"bloom":false}}"#).unwrap();
+        let config = load_params_config(&path).expect("params");
+        assert_eq!(config.walk.speed, Some(2.25));
+        assert_eq!(config.render.bloom, Some(false));
+        let _ = std::fs::remove_file(path);
+        assert!(load_params_config(Path::new("/nonexistent/params.json")).is_err());
+    }
+}

@@ -24,6 +24,13 @@ pub const OPTICS_DIMS: [usize; 3] = [4, 4, 4];
 pub const SCATTER_DIMS: [usize; 3] = [32, 24, 32];
 pub const LOCAL_DIMS: [usize; 3] = [4, 4, 4];
 pub const DEFAULT_WALK_CELL: f32 = 0.8;
+pub const DEFAULT_FPS: f32 = 30.0;
+pub const DEFAULT_WALK_SPEED: f32 = 2.0;
+pub const SCENE_WALK_SPEED_SCALE: f32 = 1.4;
+pub const DEFAULT_STREAM_STEP: f32 = 6.0;
+pub const WINDOW_STREAM_STEP: f32 = 8.0;
+pub const FIELD_COMPLEX_RADIUS: f32 = 16.0;
+pub const FIELD_COMPLEX_BOUNCES: usize = 24;
 
 /// The single frame clock. Source playback, walk cadence, streaming advance
 /// and window input all advance by one fixed step per frame, so a fixed seed
@@ -36,12 +43,12 @@ pub struct FrameClock {
 
 impl FrameClock {
     pub fn new(fps: f32) -> Self {
-        let fps = if fps.is_finite() && fps > 0.0 { fps } else { 30.0 };
+        let fps = if fps.is_finite() && fps > 0.0 { fps } else { DEFAULT_FPS };
         Self { step: 1.0 / fps, frame: 0 }
     }
 
     pub fn with_step(step: f32) -> Self {
-        let step = if step.is_finite() && step > 0.0 { step } else { 1.0 / 30.0 };
+        let step = if step.is_finite() && step > 0.0 { step } else { 1.0 / DEFAULT_FPS };
         Self { step, frame: 0 }
     }
 
@@ -119,11 +126,7 @@ impl DensityGrid {
     /// The carrier gain: `RHEO_DENSITY_GAIN` overrides the stored DDENS2 value;
     /// DDENS1 defaults volumetric (1.2).
     pub fn gain(&self) -> f32 {
-        self.gain_with(
-            std::env::var("RHEO_DENSITY_GAIN")
-                .ok()
-                .and_then(|value| value.parse().ok()),
-        )
+        self.gain_with(crate::config::env_density().gain)
     }
 
     pub fn gain_with(&self, override_gain: Option<f32>) -> f32 {
@@ -1024,10 +1027,7 @@ pub fn scene_support(scene: &RoomScene, cell: f32, body: f32) -> FieldSupport {
 }
 
 fn walk_floor_env() -> Option<(f32, f32)> {
-    std::env::var("RHEO_WALK_FLOOR").ok().and_then(|value| {
-        let parts: Vec<f32> = value.split(',').filter_map(|x| x.parse().ok()).collect();
-        (parts.len() == 2).then(|| (parts[0], parts[1]))
-    })
+    crate::config::env_walk().floor.map(|floor| (floor[0], floor[1]))
 }
 
 /// Measured floor datum from the first observed view carrying dense depth:
@@ -1140,7 +1140,7 @@ fn build_support_with_fallback(
     cell: f32,
     fallback_floor: Option<(f32, f32)>,
 ) -> Option<SupportRuntime> {
-    if std::env::var_os("RHEO_SCENE_SUPPORT").is_some() {
+    if crate::config::env_walk().scene_support == Some(true) {
         let support = scene_support(scene, cell, 0.35);
         eprintln!(
             "support: scene floor {:.2}, {} x {} cells, spawn {:?}",
@@ -1169,9 +1169,8 @@ fn build_support_with_fallback(
         ys.sort_by(f32::total_cmp);
         ys[ys.len() / 2]
     };
-    let eye = std::env::var("RHEO_WALK_EYE")
-        .ok()
-        .and_then(|v| v.parse().ok())
+    let eye = crate::config::env_walk()
+        .eye
         .unwrap_or_else(|| ((observer - floor.0) * floor.1).abs().clamp(0.3, 2.6));
     let gain = grid.gain();
     let mut support = crate::nav::field_support(
@@ -1187,7 +1186,7 @@ fn build_support_with_fallback(
     support.expand_to(scene.room_min[0], scene.room_max[0], scene.room_min[2], scene.room_max[2]);
     support.fill_floor(floor.0, &envelope, 5.0);
     support.restrict_to_path(&envelope, 5.0);
-    if std::env::var_os("RHEO_NO_SCENE_SUPPORT").is_none() {
+    if crate::config::env_walk().no_scene_support != Some(true) {
         support.add_floor_rect(
             scene.room_min[0],
             scene.room_max[0],
@@ -1350,7 +1349,7 @@ impl SceneRuntime {
         )?;
         let observed = crate::play::load_observed_field_bytes(bytes);
         let mesh = load_mesh_carrier_from_bytes(bytes);
-        let density = if std::env::var_os("RHEO_NO_DENSITY").is_some() {
+        let density = if crate::config::env_density().disable == Some(true) {
             None
         } else {
             read_section(bytes, "evidence/density").ok().and_then(|raw| {
@@ -1363,10 +1362,7 @@ impl SceneRuntime {
                 }
             })
         };
-        let walk_cell = std::env::var("RHEO_WALK_CELL")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(DEFAULT_WALK_CELL);
+        let walk_cell = crate::config::env_walk().cell.unwrap_or(DEFAULT_WALK_CELL);
         let fallback_floor = mesh.as_ref().and_then(|carrier| {
             let y = mesh_floor_y(&carrier.geometry)?;
             let eye = (y - scene.camera.position[1]).abs();

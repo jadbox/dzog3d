@@ -15,6 +15,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
+use crate::config::ResolvedConfig;
 use crate::nav::field_walk;
 use crate::overlay::Overlay;
 use crate::play::{
@@ -22,15 +23,19 @@ use crate::play::{
     door_block,
 };
 
-use crate::scene_runtime::{FrameClock, GI_DIMS};
+use crate::scene_runtime::{
+    DEFAULT_WALK_SPEED, FIELD_COMPLEX_BOUNCES, FIELD_COMPLEX_RADIUS, FrameClock, GI_DIMS,
+    SCENE_WALK_SPEED_SCALE, WINDOW_STREAM_STEP,
+};
 
-pub fn run(options: &PlayOptions, authored: RoomScene) -> Result<(), String> {
+pub fn run(options: &PlayOptions, authored: RoomScene, config: &ResolvedConfig) -> Result<(), String> {
     let event_loop = EventLoop::new().map_err(|error| format!("event loop: {error}"))?;
     event_loop.set_control_flow(ControlFlow::Wait);
     let mut app = App {
         state: None,
         options: options.clone(),
         authored,
+        config: config.clone(),
         started: Instant::now(),
         close_deadline: std::env::var("RHEOPLAY_CLOSE_MS")
             .ok()
@@ -46,6 +51,7 @@ struct App {
     state: Option<WindowState>,
     options: PlayOptions,
     authored: RoomScene,
+    config: ResolvedConfig,
     started: Instant,
     close_deadline: Option<std::time::Duration>,
 }
@@ -64,7 +70,7 @@ impl App {
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.state.is_none() {
-            match WindowState::new(event_loop, &self.options, &self.authored) {
+            match WindowState::new(event_loop, &self.options, &self.authored, &self.config) {
                 Ok(state) => self.state = Some(state),
                 Err(error) => {
                     eprintln!("dzog-play window: {error}");
@@ -324,6 +330,7 @@ struct WindowState {
     /// One runtime process channel (world + observer-attached/free layers).
     processes: crate::process_runtime::ProcessTimeline,
     walk_speed: f32,
+    walk_speed_override: Option<f32>,
     stream_step: Option<f32>,
     stream_min_z: f32,
     stream_offset: f32,
@@ -684,6 +691,7 @@ impl WindowState {
         event_loop: &ActiveEventLoop,
         options: &PlayOptions,
         authored: &RoomScene,
+        run_config: &ResolvedConfig,
     ) -> Result<Self, String> {
         let attributes = Window::default_attributes()
             .with_title("RheoPlay")
@@ -783,7 +791,8 @@ impl WindowState {
             );
         }
         let authored = authored_window.as_ref().unwrap_or(authored);
-        let mut complex = FieldComplex::from_scene_sections(authored, 16.0, 24, GI_DIMS)?;
+        let mut complex =
+            FieldComplex::from_scene_sections(authored, FIELD_COMPLEX_RADIUS, FIELD_COMPLEX_BOUNCES, GI_DIMS)?;
         complex.update(authored.camera.position, authored.camera.forward(), 64.0);
         complex.flush();
         let mut scene = authored.clone();
@@ -881,29 +890,23 @@ impl WindowState {
             scene.camera.fov_deg = first.fov_deg;
         }
         let density_grid = density;
-        let stream_step = std::env::var("RHEO_STREAM_STEP")
-            .ok()
-            .and_then(|value| value.parse::<f32>().ok())
-            .or_else(|| {
-                std::env::var("RHEO_SCENE_STEP")
-                    .ok()
-                    .and_then(|value| value.parse::<f32>().ok())
-            })
-            .or_else(|| world_scene.as_ref().map(|_| 8.0));
-        let stream_min_z = std::env::var("RHEO_STREAM_MIN_Z")
-            .ok()
-            .and_then(|value| value.parse::<f32>().ok())
-            .unwrap_or_else(|| {
-                if world_scene.is_some() {
-                    actor_init
-                        .as_ref()
-                        .map_or(scene.room_min[2] + 0.35, |actor| {
-                            actor.position[2] - stream_step.unwrap_or(8.0)
-                        })
-                } else {
-                    scene.room_min[2] + 0.35
-                }
-            });
+        let stream_step = run_config
+            .config
+            .stream
+            .step
+            .or(run_config.config.stream.scene_step)
+            .or_else(|| world_scene.as_ref().map(|_| WINDOW_STREAM_STEP));
+        let stream_min_z = run_config.config.stream.min_z.unwrap_or_else(|| {
+            if world_scene.is_some() {
+                actor_init
+                    .as_ref()
+                    .map_or(scene.room_min[2] + 0.35, |actor| {
+                        actor.position[2] - stream_step.unwrap_or(WINDOW_STREAM_STEP)
+                    })
+            } else {
+                scene.room_min[2] + 0.35
+            }
+        });
         let stream_pack = scene.options.holon_pack.clone();
         if let Some(pack) = scene.options.holon_pack.as_ref()
             && (pack.dims.iter().any(|dim| *dim as usize > 192) || pack.region_count > 262144)
@@ -948,7 +951,10 @@ impl WindowState {
             stream_pack,
             stream_path: initial_stream_path,
             stream_waypoint: 0,
-            walk_speed: frame_scale.map(|scale| 1.4 * scale).unwrap_or(2.0),
+            walk_speed: frame_scale
+                .map(|scale| SCENE_WALK_SPEED_SCALE * scale)
+                .unwrap_or(DEFAULT_WALK_SPEED),
+            walk_speed_override: run_config.config.walk.speed,
             density_grid,
             mesh_collider,
             frame_scale,
@@ -1073,7 +1079,12 @@ impl WindowState {
             ),
             _ => (self.scene.camera.position, self.scene.camera.forward()),
         };
-        let mut complex = FieldComplex::from_scene_sections(&next, 16.0, 24, GI_DIMS)?;
+        let mut complex = FieldComplex::from_scene_sections(
+            &next,
+            FIELD_COMPLEX_RADIUS,
+            FIELD_COMPLEX_BOUNCES,
+            GI_DIMS,
+        )?;
         complex.update(eye, forward, 64.0);
         complex.flush();
         let level_frame = complex.prepare(eye);
@@ -1300,9 +1311,8 @@ impl WindowState {
             self.scene.camera.yaw.cos(),
         ];
         let right = [forward[2], 0.0, -forward[0]];
-        let speed = std::env::var("RHEO_WALK_SPEED")
-            .ok()
-            .and_then(|value| value.parse::<f32>().ok())
+        let speed = self
+            .walk_speed_override
             .map(|value| value * dt)
             .unwrap_or(walk_speed * dt);
         if let Some(gamepad) = self.gamepad.as_mut() {
@@ -1380,9 +1390,7 @@ impl WindowState {
         } else {
             let move_forward = f32::from(self.keys.forward) - f32::from(self.keys.back);
             let move_right = f32::from(self.keys.right) - f32::from(self.keys.left);
-            let fixed_step = std::env::var("RHEO_AUTOWALK_STEP")
-                .ok()
-                .and_then(|value| value.parse::<f32>().ok());
+            let fixed_step = crate::config::env_walk().autowalk_step;
             let mut delta = [0.0f32; 3];
             for axis in 0..3 {
                 delta[axis] = (forward[axis] * move_forward + right[axis] * move_right)
@@ -2292,7 +2300,12 @@ impl WindowState {
             bundle: _,
             processes: process_timeline,
         } = runtime;
-        let mut complex = FieldComplex::from_scene_sections(&scene, 16.0, 24, GI_DIMS)?;
+        let mut complex = FieldComplex::from_scene_sections(
+            &scene,
+            FIELD_COMPLEX_RADIUS,
+            FIELD_COMPLEX_BOUNCES,
+            GI_DIMS,
+        )?;
         complex.update(scene.camera.position, scene.camera.forward(), 64.0);
         complex.flush();
         let level_frame = complex.prepare(scene.camera.position);
@@ -2347,7 +2360,9 @@ impl WindowState {
             self.density_grid = density;
         }
         self.frame_scale = frame_scale;
-        self.walk_speed = frame_scale.map(|scale| 1.4 * scale).unwrap_or(2.0);
+        self.walk_speed = frame_scale
+            .map(|scale| SCENE_WALK_SPEED_SCALE * scale)
+            .unwrap_or(DEFAULT_WALK_SPEED);
         self.actor = if self.session {
             match self.support.as_ref() {
                 Some((field_support, _)) => Some(SessionActor::spawn_on_support(
