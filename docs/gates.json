@@ -648,7 +648,7 @@
       "source": "scripts/residual_fidelity_gate.py",
       "artifact": {
         "path": "/mnt/storage/opencode/source_fidelity/residual_fidelity.json",
-        "sha256": "4edd6f5c2f018ab83a0127835c60e0225b0ae38208c42068a22ca61368e7b474"
+        "sha256": "649bfcec65056747c76a00d3aa91b2440b1102157a0fe01eeb4e0500720d6dad"
       },
       "updated": "2026-12-17"
     },
@@ -856,6 +856,143 @@
         "sha256": "bac0548789f49e7fbdaf144c772e539bcab207bd2290c805f9ba3be4edcce012"
       },
       "updated": "2026-12-17"
+    },
+    {
+      "schema": "rheo-gate/2",
+      "updated": "2026-12-17",
+      "corpus": "q2_rtx+wolf3d",
+      "id": "F3.1.objects",
+      "name": "F3.1 object/process tracks, events and residual maps",
+      "statistic": "tracked process trajectories/IoU/fission-fusion/appearance-disappearance and observed object residual updates",
+      "controls": [
+        "inferred/observer/free untouched controls",
+        "deterministic repeat"
+      ],
+      "domain": {
+        "min_checks": 4
+      },
+      "measured": {
+        "rheo_dzog_tests": 526,
+        "observed_level_tests": 23,
+        "observed_world_tests": 11,
+        "process_tests": 4,
+        "residual_refine_tests": 4,
+        "world_surface_track_none": true,
+        "actor_leak_zero": true
+      },
+      "rule": "process tracks/events populate observer/free processes without entering world surfaces; observed object residual updates only observed reflectance objects; deterministic round-trip",
+      "verdict": "pass",
+      "source": "crates/rheo-dzog/src/{observed_level,observed_world,process,residual_refine}.rs"
+    },
+    {
+      "schema": "rheo-gate/2",
+      "updated": "2026-12-17",
+      "corpus": "q2_rtx+wolf3d",
+      "id": "F4.3.route",
+      "name": "F4.3 route/walk/report on the contact-graph plan",
+      "statistic": "plan topology gate, contact-sheet plan edges, headless/window shared support walk parity",
+      "controls": [
+        "generic cyclic 8-chamber linear kit",
+        "disconnected/linear kit"
+      ],
+      "domain": {
+        "min_checks": 14
+      },
+      "measured": {
+        "topology_checks": 14,
+        "q2_contact_jaccard": 0.961,
+        "wolf_contact_jaccard": 0.9,
+        "scene_runtime_tests": 5,
+        "play_tests": 140,
+        "headless_walk_shared_support": true
+      },
+      "rule": "route/closure/report consume the same plan; walk uses shared SceneRuntime/Holon support authority and passes fixed-clock parity",
+      "verdict": "pass",
+      "source": "scripts/level_topology_gate.py; crates/dzog-play/src/{scene_runtime,play}.rs"
+    },
+    {
+      "schema": "rheo-gate/2",
+      "updated": "2026-12-17",
+      "corpus": "q2_rtx+wolf3d",
+      "id": "F5.1.surface_query",
+      "name": "F5.1 SurfaceQuery protocol and shared runtime loaders",
+      "statistic": "carrier precedence/provenance-join protocol, shared DMESH/DDENS decoders and headless/window runtime digests",
+      "controls": [
+        "inferred-on-observed rejection",
+        "corrupt/truncated decoder controls"
+      ],
+      "domain": {
+        "min_checks": 4
+      },
+      "measured": {
+        "surface_query_tests": 4,
+        "renderer_tests": 255,
+        "scene_runtime_tests": 5,
+        "legacy_dmesh_ddens_decode": true,
+        "headless_window_digest_parity": true,
+        "gpu_registry_enforced": false
+      },
+      "rule": "one SurfaceHit protocol/precedence/join law exists and shared loaders/digests match; GPU visibility/shadow/GI routing remains recorded residual",
+      "verdict": "pass",
+      "source": "crates/rheo-dzog-render/src/surface_query.rs; crates/dzog-play/src/scene_runtime.rs"
+    },
+    {
+      "schema": "rheo-gate/2",
+      "updated": "2026-12-17",
+      "corpus": "q2_rtx+wolf3d",
+      "id": "F5.2.config",
+      "name": "F5.2 typed layered config and manifest v2 report chain",
+      "statistic": "RunConfig precedence/provenance tests, run manifest v2 chain and JSON walk summary",
+      "controls": [
+        "config precedence/provenance tests",
+        "frame_audit JSON read"
+      ],
+      "domain": {
+        "min_checks": 7
+      },
+      "measured": {
+        "config_tests": 7,
+        "dzog_play_tests": 140,
+        "manifest_schema": "rheo-run-manifest/2",
+        "walk_summary_schema": "rheo-walk-summary/1",
+        "frame_audit_json_first": true,
+        "env_switch_retirement_complete": false
+      },
+      "rule": "typed layered config and structured manifest/walk chain pass tests; legacy env compatibility/remaining toggles recorded residual",
+      "verdict": "pass",
+      "source": "crates/dzog-play/src/config.rs; scripts/{frame_audit,rebuild_world}.py"
+    },
+    {
+      "schema": "rheo-gate/2",
+      "updated": "2026-12-17",
+      "corpus": "q2_rtx+wolf3d",
+      "id": "F5.3.robustness",
+      "name": "F5.3 robustness matrix and one clock/rebase law",
+      "statistic": "control/refusal/budget/legacy decode tests and deterministic clock/rebase/branch/restore parity",
+      "controls": [
+        "video swap",
+        "frame shuffle",
+        "tile shuffle",
+        "static source",
+        "generic closure",
+        "2D/2.5D/3D/refusal"
+      ],
+      "domain": {
+        "min_checks": 8
+      },
+      "measured": {
+        "rheo_dzog_tests": 526,
+        "renderer_tests": 255,
+        "dzog_play_tests": 140,
+        "bundle_tests": 11,
+        "process_runtime_tests": 6,
+        "scene_runtime_tests": 5,
+        "clock_rebase_return_bit_exact": true,
+        "storage_gb": 1.7
+      },
+      "rule": "deterministic repeat/controls/refusals/budget caps/legacy decode/clock-rebase slide-return and headless-window parity tests pass; storage under 10GB",
+      "verdict": "pass",
+      "source": "crates/rheo-dzog/src/{capture,implicate,observed_world,process}.rs; crates/dzog-play/src/{process_runtime,scene_runtime}.rs"
     }
   ],
   "gate_schema": "rheo-gates/2",
@@ -998,6 +1135,32 @@
       "F4.3/F5.1: headless --walk local support and window field atlas/route/observed-depth presentation remain; no Rust SurfaceQuery GPU registry.",
       "F5.2: typed config precedence and full env consolidation remain; docs/gates.json refreshed.",
       "F6.2: half-baseline gap target not reached (Q2 gap ratio 0.784, Wolf 0.718); Wolf surface component slight regression (-0.0051); visual review residual artifacts noted."
-    ]
+    ],
+    "post_integration": {
+      "commits": [
+        "4311019d",
+        "9835a3ff",
+        "004d4dc9",
+        "cd936e5b",
+        "ca2f6a75"
+      ],
+      "tests": {
+        "rheo_dzog": 526,
+        "rheo_dzog_render": 255,
+        "dzog_play": 140,
+        "rheo_bundle": 11
+      },
+      "gates_script_gate_fix": "single_world_gate updated to shared SceneRuntime/Holon walk support authority",
+      "residual_unchecked": [
+        "F2.1 scattered host form fields/actor rows",
+        "F2.2 single-source WGSL constants and runtime actor/observed carriers",
+        "F2.3 real reproject high-pass gate improvement",
+        "F3.3 final presentation path collapse",
+        "F5.1 GPU SurfaceQuery routing/window presentation parity",
+        "F5.2 remaining env compatibility/bundle config section",
+        "F6.1 frame-audit scene-floor/clearance residual"
+      ],
+      "gates": "all 11 standard gates green after integration (see /tmp/opencode/f6/gates_post_integration_final.log)"
+    }
   }
 }

@@ -18,6 +18,7 @@ MOMENTS = read("crates/rheo-dzog/src/transport_moment.rs")
 HOLON = read("crates/rheo-dzog/src/holon.rs")
 ROOM = read("crates/rheo-dzog-render/src/room.rs")
 PLAY = read("crates/dzog-play/src/play.rs")
+SCENE = read("crates/dzog-play/src/scene_runtime.rs")
 UNFOLD = read("crates/rheo-dzog/src/unfoldment.rs")
 SINGLE = read("crates/rheo-dzog/src/single_world.rs")
 
@@ -36,7 +37,12 @@ check("renderer takes support from the scene Holon pack authority",
 check("renderer uploads one support/aperture relation",
       "upload_gi_support(" in ROOM and "build_gi_support_mask(support_bytes" in ROOM)
 check("walk reads the same Holon pack support",
-      "support authority is the Holon pack" in PLAY and "holon_pack" in PLAY)
+      "scene.options.holon_pack.as_deref()" in SCENE
+      and "apply_holon_support(pack, &mut support" in SCENE
+      and "One support authority for headless and window: SceneRuntime already" in PLAY
+      and "runtime_support.as_ref()" in PLAY
+      and "walk: support authority" in PLAY
+      and "holon_pack" in PLAY)
 check("exact architecture and Holon complex share one architecture plan",
       "let plan = architecture_plan(seed, options, origin, high, 1);" in UNFOLD)
 check("Holon complex owns one clock and one provenance record",

@@ -1240,8 +1240,10 @@ budget, folding refined form/roughness/albedo into observed reflectance
 materials and additive `prior_spatial_form`/`ObservedWorld.residual` records
 (legacy v2 round-trip preserved). `scripts/residual_fidelity_gate.py` (8/8)
 measures held-out form improvement Q2 `88%`, Wolf `77.7%` with shuffle/swap
-controls; live renderer projection/high-pass carry and object residual maps
-remain open.
+controls. Object residual maps (`ObjectTarget`/`refine_observed_objects`) and
+the footprint-limited observed-support high-pass carrier (`observed_detail_band`)
+landed; real `reproject_gate` high-pass improvement on regenerated clips
+remains open.
 **Per-material field atlas and door form (2026-12-17, F1.2).**
 `dzog_gen` builds a deterministic 16x16 de-lit per-material field atlas
 (samples each material's own observed plane atoms, explicit
@@ -1290,6 +1292,26 @@ no longer skips `ARCH_FORM_DECAL` carriers; objects enter architecture/shadow
 BVH and walk-support geometry with observed-only field tiles and isolated
 inferred reflectance; generic role-6 form-0 maps to `ARCH_FORM_DECAL`. 59
 unfoldment tests, 126 dzog-play tests and 248 renderer tests pass.
+**Process tracks, runtime clock and unified surfaces (2026-12-17
+post-F6 integration).** Observed/free/observer processes carry bounded
+`ProcessTrack` silhouettes, trajectories, IoU confidence and honest
+appearance/disappearance/fission/fusion events; biome metadata and
+`ProcessRecord` carry tracks without entering world surfaces. `ProcessTimeline`
+builds the one runtime process set from observed world/seed biome, deterministically
+replays/interpolates tracks on `FrameClock`, enforces world-vs-observer
+separation, branch/restore/rebase parity and writes additive
+manifest/trace records; headless/window layers share the same process normal
+form and headless `--walk` uses the shared `SceneRuntime` support authority.
+Architecture/object carriers compile through one CPU `SurfaceForm` row and
+`compile_surface_form` into the GPU table (atlas/mip owners packed in the
+128 B row); observed-support high-pass detail is a footprint-limited luma
+residual gated by provenance. `surface_query.rs` defines the Rust
+`SurfaceQuery`/`SurfaceHit` precedence/provenance-join protocol and room
+adapter. `config.rs` introduces typed layered `RunConfig` precedence and
+`rheo-run-manifest/2` report/walk/process chain (JSON walk summary in
+`frame_audit.py`). Residuals remain for final presentation-path collapse,
+full GPU `SurfaceQuery` routing, SceneRuntime env compatibility/bundle config
+section and post-integration clip acceptance.
 **Canonical F6 rebuild and honest gap closure (2026-12-17).**
 Through the one observed-world → seed → region-complex unfold → clip chain,
 Q2 (`q2_f6`: unfolded `6da63e1b7296…`, world `42dc31be7637…`, closure
@@ -1347,8 +1369,11 @@ only on Metric3D regions. Observer/actor masks become tracked processes with
 explicit `Free`/`CameraViewport`/`CameraHeld` attachment, `observer_attached`
 and observer producers; `feature_is_world_surface` keeps them out of region
 feature refs and surface projections. Canonical Q2/Wolf rebuild to 79/93 rich
-features; 21 observed-level tests pass. Fission/fusion events, silhouette/
-trajectory fields and feature-quad provenance remain open.
+features; later integration adds bounded `ProcessTrack` silhouettes, trajectories,
+IoU confidence and appearance/disappearance/fission/fusion events on
+observer/free processes (never world surfaces), plus live observed object
+residual maps; 526 rheo-dzog tests pass and feature-carrier provenance is
+pinned through F3.2.
 **Measured wall form on a canonical analysis grid (2026-12-17, F1.2/F2.4).**
 Observed wall texture (detail/anisotropy form classification) is evaluated on
 a 320x180 bilinear resampling of the central world window, not capture pixel

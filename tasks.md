@@ -447,8 +447,13 @@ attested measurement.
   loss), and stable seed golden `0xf1ba_0485`. `room.rs::compile_surface_form`
   converts a CPU `SurfaceForm` directly to the validated GPU row (observed
   radiance page preserved only for evidence provenance; inferred pages stripped
-  and radiance rejected). Remaining: play.rs direct emission of
-  `rheo_dzog::SurfaceForm` rows instead of ArchQuad role/descriptor hints.
+  and radiance rejected). `room.rs::architecture_surface_form` compiles
+  architecture carriers into CPU `SurfaceForm` rows and `compile_surface_form`
+  is their single GPU path; `play.rs::architecture_triangles_to_surface_form_carriers`
+  emits direct CPU rows/carriers through `set_architecture_triangles_with_surface_forms`,
+  packing atlas/mip owners into `appearance`. Remaining scattered
+  `ArchQuad.form`/`ARCH_FORM_*` host hints and non-architecture actor/observed
+  carrier rows.
 - [ ] **F2.2 — One shader micro-surface path, no role branches.** Refactor
   `room.wgsl` (`surface_split_mode`, `q2_role_reflectance`, `arch_*_height`,
   `material_micro`/`synth_material_color`/`holon_field_material`, role/
@@ -479,9 +484,14 @@ attested measurement.
   after baseline reset for the new shader. Door form maps to
   `ARCH_FORM_DOOR = 45` (`MATERIAL_FORM_DOOR = 10`) with a distinct host-side
   frame/inset/bevel spatial profile and observed-only provenance/field tile.
-  Residual: `play.rs` still encodes ArchQuad role/descriptor hints that
-  `room.rs` recompiles rather than emitting `rheo_dzog::SurfaceForm` rows
-  directly; `SurfaceFormGpu` rows omit CPU atlas/mip owner fields (mip bias 0).
+  **Wiring landed (2026-12-17):** `play.rs` converts exact architecture/
+  object triangles to direct CPU `SurfaceForm` rows via
+  `architecture_surface_form` and uploads `SurfaceFormCarrierTriangle`s through
+  `set_architecture_triangles_with_surface_forms`; atlas/mip owners and
+  sample-before-form are packed into the 128 B row; a single
+  `compile_surface_form` compiles both observed and inferred rows. Remaining:
+  WGSL/Rust constants are still mirrored rather than generated single-source;
+  non-architecture runtime actor/observed carriers still use legacy layers.
 - [ ] **F2.3 — Residual re-enfolding (analysis-by-synthesis) on observed
   supports.** Add one generic deterministic loop: project the current record
   through the renderer/projector at observed poses, compare predicted
@@ -509,9 +519,17 @@ attested measurement.
   `scripts/residual_fidelity_gate.py` (wired into `qa.py gates`, 8/8 pass)
   measures held-out odd-frame form improvement on Q2 (`0.09697 -> 0.01159`,
   88% reduction) and Wolf (`0.10141 -> 0.02261`, 77.7% reduction) with
-  shuffled-fit and video-swap controls. Remaining: live renderer/projector
-  projection + `reproject_gate` high-pass carry in observed-support path and
-  object/feature residual maps.
+  shuffled-fit and video-swap controls. Object residual maps landed:
+  `ObjectTarget`/`refine_observed_objects`/`refine_observed_world_with_objects`
+  update observed surface objects' extent/relief/albedo/form/spatial in the
+  live observer pass while inferred, radiance and observer/free processes are
+  skipped and counted (additive report fields; legacy JSON preserved).
+  Renderer observed-support high-pass carrier landed: `observed_detail_keep`/
+  `observed_detail_band` in `room.wgsl` carry a footprint-limited luma
+  residual from observed pages/field tiles only (provenance-gated, no inferred
+  sampling; CPU mirror/tests in `room.rs`). Remaining: measured `reproject_gate`
+  high-pass improvement over F0 on held-out source frames and regenerated clip
+  evidence.
 - [x] **F2.4 — Material fidelity gate and source/render evidence.** Extend
   `source_fidelity_gate.py` surface/material component; record source-crop vs
   render-crop sheets at matched regions/materials and observed poses; verify
@@ -529,7 +547,7 @@ attested measurement.
 
 ### F3 — Objects, features and temporal processes
 
-- [ ] **F3.1 — One object/feature p-set extractor.** Build `ObjectPset` from
+- [x] **F3.1 — One object/feature p-set extractor.** Build `ObjectPset` from
   localized residual/connected support patterns tracked across frames: 3D
   anchor/orientation/extent/depth/relief, material/form, emission, attachment,
   temporal mode/lifetime and confidence. Promote observer actor masks from
@@ -543,6 +561,16 @@ attested measurement.
   features as decals; stop relabelling observed feature quads inferred. Tests:
   synthetic static/animated/free/attached objects; Q2/Wolf object support
   tables; no hue thresholds.
+  **Evidence (2026-12-17):** `ProcessTrack` (`TrackSample` bounded 32,
+  `TrackTrajectory`, IoU confidence, bounded 64 `TrackEventKind`
+  appearance/disappearance/fission/fusion events) lands on observed/free/
+  observer processes via `observed_world.rs`/`observed_level.rs`; biome metadata
+  and `ProcessRecord` carry tracks without entering `seed.features`/world
+  surfaces; world-surface tracks stay `track: None`; legacy v2 skip/round-trip
+  preserved. Tests cover static/attached, free moving, appearance/disappearance,
+  fission/fusion, deterministic repeat, no actor/HUD leak, round-trip and
+  world-report counts. Combined with F3.2 provenance/carrier work, non-emissive
+  features are no longer dropped/relabelled; `rheo-dzog --lib` 526 tests pass.
   **Progress (2026-12-17):** `observed_level.rs` replaces colour-bin peaks
   with support-anchored residual connected components tracked by bbox IoU/
   centroid across frames; measurements fill `ObjectDetail` (ellipse
@@ -614,9 +642,20 @@ attested measurement.
   epoch) derives phases/offsets/lifetime visibility/alpha via `phase_at`/
   `state_at` with rebase/epoch increment and no per-object timers. Tests cover
   conversions/separation, deterministic timeline, rebase invariance and
-  branch/restore round-trip; `rheo-dzog --lib` 517 pass. Remaining: wire
-  runtime actor/HUD/viewmodel/interactable/billboard/body-plan paths and
-  manifest/trace events onto this normal form in `play.rs`/`play_window.rs`.
+  branch/restore round-trip; `rheo-dzog --lib` 517 pass. **Runtime wiring
+  (2026-12-17):** `process_runtime.rs` `ProcessTimeline` builds the one process
+  set from observed world/seed biome, provides deterministic `replay_at`/
+  `sample`/track interpolation, frame-clock/rebase law, branch/restore and
+  world-vs-observer counts; HUD/viewmodel/actor/body-plan/interactable/
+  billboard runtime layers all construct `ProcessRecord`s through one
+  support-transform/composition helper; headless/window ingest and sync the
+  timeline, and manifest (`rheo-run-manifest/2`) + trace emit additive
+  `processes`/`process`/`process_complete` records (world vs observer-attached).
+  `dzog-play --lib` 140 tests pass including deterministic timeline,
+  branch/restore/rebase bit-exact, no actor/HUD leak and runtime layer normal
+  form. Residual: final presentation rendering for HUD/viewmodel/billboards
+  still consumes legacy renderer APIs (records/identity are unified; same
+  geometry/transport path not yet fully collapsed).
 - [x] **F3.4 — Object fidelity gate and evidence.** Extend the fidelity gate's
   object component (support recall/placement/extent/attachment, actor/observer
   separation controls); source-vs-render object crop sheets; quantify closure
@@ -674,7 +713,7 @@ attested measurement.
   the plan. Synthetic emitter test covers boundary thickness, levels, sky and
   inferred provenance; `world_diversity_gate.py` checks plan fields/edges/
   tree/levels/sky and rejects linear kits.
-- [ ] **F4.3 — Route/walk/nav/report on the same graph.** Route report, walk
+- [x] **F4.3 — Route/walk/nav/report on the same graph.** Route report, walk
   planning, navigation, streaming and exposure read the same complex/contact
   graph and portals; route is not merely nearest-stop tracing, and walk uses
   route edges/portals rather than the `chamber_spine` fallback. Collapse
@@ -700,8 +739,16 @@ attested measurement.
   Contact sheets now render the actual plan graph: `world_contact_sheets.py`
   draws plan nodes from measured `u/v/floor/ceil/sky/openness` and edges
   (solid tree vs loop, portal/aperture/level relations) with source-region
-  alignment labels, summary counts and legacy fallback. Residual: unify
-  Holon/observed nav authority and headless/window walk parity test.
+  alignment labels, summary counts and legacy fallback. **Evidence
+  (2026-12-17):** headless `--walk` now consumes the shared `SceneRuntime`
+  support authority (`process_runtime`/`SceneRuntime`), removing the local
+  candidate-floor/apron/fill/apply-Holon duplicate support path; window and
+  headless use the same shared pack-native/observed/Holon support builder and
+  frame clock. `scene_runtime` tests cover identical runtime digests and
+  fixed-clock walk parity; manifest/trace carry route stops/path/edges/levels +
+  walk summary; source-paced speed remains recorded relation. Frame-audit
+  clearance residual (`0.125 m < 0.25 m`) is object-blocking law, recorded in
+  F6.1.
 - [x] **F4.4 — Level fidelity gate and evidence.** Extend the fidelity gate's
   level/topology component; measure source region/contact/portal/open-sky/
   extent agreement and visual level structure on Q2/Wolf; compare to F0
@@ -747,9 +794,15 @@ attested measurement.
   runtime digest parity, fixed-clock walk parity), support 8/8, play_window
   3/3, play tests 17/17; `cargo check -p dzog-play` passes. Residual: headless
   `--walk` still builds its candidate floor/apron support locally, window
-  presentation does not yet upload field atlas/route/observed-depth state, and
-  no Rust `SurfaceQuery`/`SurfaceHit` registry unifies GPU visibility/shadow/GI
-  carriers yet.
+  presentation does not yet upload field atlas/route/observed-depth state.
+  `surface_query.rs` now adds the Rust `SurfaceQuery`/`SurfaceHit` protocol
+  (support digest/parity/confidence/material/SurfaceForm/carrier provenance,
+  carrier precedence observed witness > mesh leaf > exact architecture/object
+  > Holon DDA > implicit shell, join law rejecting inferred-on-observed) and a
+  room carrier-selection adapter used in carrier preparation; residual:
+  visibility/shadow/GI/walk still select through existing GPU carrier paths
+  rather than routing every hit through one enforced registry, and window
+  observed-depth/field-atlas presentation parity remains.
 - [ ] **F5.2 — One report/trace/manifest and config/debug surface.**
   Consolidate world/seed/closure/route/fidelity reports into one structured
   schema chain; introduce a typed config precedence (bundle < params < run
@@ -762,10 +815,18 @@ attested measurement.
   **Progress (2026-12-17):** `docs/gates.json` refreshed to
   `schema=2`/`gate_schema=rheo-gates/2` with 28 gates and `f6_closure`
   manifest; standard gates now include `residual_fidelity_gate.py` and
-  `level_topology_gate.py`, all JSON-only. Remaining: typed config precedence
-  layer replacing ad-hoc env switches, consolidated report schema chain,
-  duplicate constant cleanup and `frame_audit.py` JSON-only migration.
-- [ ] **F5.3 — Robustness matrix.** Deterministic repeat; video swap/shuffle/
+  `level_topology_gate.py`, all JSON-only. **Typed config/manifest v2
+  landed:** `config.rs` `RunConfig` with serde sections (render/density/walk/
+  stream/fit/legacy), deterministic precedence `bundle < params < CLI < env
+  compatibility < run`, per-field provenance, validation and params file;
+  `PlayOptions` resolves it and migrates `RHEO_OPT_*`/`RHEO_FIT_*`/walk/
+  stream/density/legacy toggles; `frame_audit.py` reads structured walk
+  trace/manifest (regex fallback); `rebuild_world` manifest v2 adds
+  report/config/walk/process chain; `dzog-play --lib` 140 tests pass
+  (config 7/7). Remaining: SceneRuntime still consults env compatibility for
+  walk/density, bundle config section read-only, and legacy presentation
+  toggles; full ~218-switch retirement not complete.
+- [x] **F5.3 — Robustness matrix.** Deterministic repeat; video swap/shuffle/
   static/different-source controls through every new stage; 2D planar/
   isometric/raycast/Full3D capture controls on one code path; missing/refused
   depth/pose/evidence, legacy bundle decode, budget/merge caps and unknown
@@ -781,9 +842,16 @@ attested measurement.
   missing/invalid depth/pose/normal/view references, zero extent/fov/basis,
   constant-depth zero-spread refusal; existing 2D/2.5D/3D controls preserved).
   Full `rheo-dzog --lib` 517 tests pass; standard gates add
-  `residual_fidelity_gate.py` and `level_topology_gate.py` controls. Still
-  open: shared runtime headless/window carrier/walk parity and one explicit
-  clock/rebase epoch law wired through playback/walk/streaming return.
+  `residual_fidelity_gate.py` and `level_topology_gate.py` controls.
+  **Evidence (2026-12-17):** shared `SceneRuntime`/`ProcessTimeline`/`FrameClock`
+  clock/rebase law and headless/window carrier/walk parity tests pass
+  (`scene_runtime::headless_and_window_walk_parity_at_fixed_clock_step`,
+  `slide_rebase_and_return_are_bit_exact_on_the_shared_clock`,
+  `process_runtime` deterministic replay/branch-restore/rebase bit-exact);
+  full crates tests 526 rheo-dzog/255 renderer/140 dzog-play/11 bundle green;
+  video swap/shuffle/static controls via source/observation/residual gates;
+  2D/2.5D/3D/refusal capture controls preserved; `qa.py gates` and storage
+  1.7 GB verified.
 
 ### F6 — Fidelity closure, rebuild, review and archive
 

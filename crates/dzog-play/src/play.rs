@@ -8647,6 +8647,69 @@ fn architecture_triangles_to_observed_with_fields(
     Ok((out, tiles))
 }
 
+/// Convert exact-architecture/object triangles into direct CPU
+/// `rheo_dzog::surface_form::SurfaceForm` rows plus carrier triangles. All
+/// rendering data flows through one compiled SurfaceForm table; no renderer
+/// role/descriptor prior is re-derived at upload.
+fn architecture_triangles_to_surface_form_carriers(
+    tris: &[rheo_dzog::unfoldment::ArchTriangle],
+    seed: Option<&ImplicateSeed>,
+    field: Option<&FieldTextureUpload>,
+) -> Result<
+    (
+        Vec<rheo_dzog::surface_form::SurfaceForm>,
+        Vec<rheo_dzog_render::room::SurfaceFormCarrierTriangle>,
+    ),
+    String,
+> {
+    use rheo_dzog_render::room::{
+        ArchitectureSurfaceInput, SURFACE_ATLAS_NONE, SurfaceFormCarrierTriangle,
+    };
+    let (triangles, tiles) = architecture_triangles_to_observed_with_fields(tris, seed, field)?;
+    let closure = seed
+        .map(|seed| {
+            rheo_dzog::transport_moment::MaterialClosure::from_seed(seed).to_uniform()
+        })
+        .unwrap_or([0.12, 0.88, 1.0, 0.38]);
+    let mut forms = Vec::with_capacity(tris.len());
+    for t in tris {
+        t.provenance.validate()?;
+        let field_tile = field
+            .and_then(|field| architecture_material_field_tile(t, seed, field))
+            .unwrap_or(SURFACE_ATLAS_NONE);
+        let input = ArchitectureSurfaceInput {
+            role: t.role,
+            material_form: t.form,
+            form_scale: t.form_scale,
+            roughness: t.roughness,
+            metallic: t.metallic,
+            albedo: t.color,
+            emission: t.emission,
+            origin: t.provenance.origin,
+            generation: t.provenance.generation,
+            closure,
+            field_atlas: if field.is_some() && t.provenance.origin.writes_evidence() {
+                Some(field_tile)
+            } else {
+                None
+            },
+        };
+        forms.push(rheo_dzog_render::room::architecture_surface_form(&input)?);
+    }
+    let mut carriers = Vec::with_capacity(triangles.len());
+    for (index, triangle) in triangles.iter().copied().enumerate() {
+        let source = index / 2;
+        let tile = tiles.get(index).copied().unwrap_or(SURFACE_ATLAS_NONE);
+        carriers.push(SurfaceFormCarrierTriangle {
+            triangle,
+            form_row: source as u32,
+            provenance: tris[source].provenance,
+            field_tile: (tile != SURFACE_ATLAS_NONE).then_some(tile),
+        });
+    }
+    Ok((forms, carriers))
+}
+
 struct StreamState {
     step: f32,
     seed: ImplicateSeed,
@@ -9646,8 +9709,8 @@ fn record(
     let mut route_visited: Vec<usize> = Vec::new();
     let (
         mut stream_state,
-        mut architecture_triangles,
-        mut architecture_field_tiles,
+        mut architecture_forms,
+        mut architecture_carriers,
         mut architecture_metrics,
     ) = if !stream_disabled
         && authored.options.holon_pack.is_some()
@@ -9800,14 +9863,15 @@ fn record(
         );
         let (arch, arch_metrics) =
             rheo_dzog::unfoldment::planar_architecture_triangles(&seed, win_options);
-        let (arch_tris, arch_field_tiles) = architecture_triangles_to_observed_with_fields(
+        let (arch_forms, arch_carriers) = architecture_triangles_to_surface_form_carriers(
             &arch,
             Some(&seed),
             field_texture_upload.as_ref(),
         )?;
         eprintln!(
-            "exact architecture carrier: {} triangles",
-            arch_tris.len()
+            "exact architecture carrier: {} triangles, {} direct SurfaceForm rows",
+            arch_carriers.len(),
+            arch_forms.len()
         );
         let diag_origin = win_options.origin.unwrap_or(seed.bounds.min);
         let diag_high = [
@@ -9892,8 +9956,8 @@ fn record(
                 slides: 0,
                 route,
             }),
-            arch_tris,
-            arch_field_tiles,
+            arch_forms,
+            arch_carriers,
             arch_metrics,
         )
     } else {
@@ -11508,14 +11572,14 @@ fn record(
                                 &stream.seed,
                                 opts,
                             );
-                        let (next_tris, next_tiles) =
-                            architecture_triangles_to_observed_with_fields(
+                        let (next_forms, next_carriers) =
+                            architecture_triangles_to_surface_form_carriers(
                                 &arch,
                                 Some(&stream.seed),
                                 field_texture_upload.as_ref(),
                             )?;
-                        architecture_triangles = next_tris;
-                        architecture_field_tiles = next_tiles;
+                        architecture_forms = next_forms;
+                        architecture_carriers = next_carriers;
                         architecture_metrics = metrics;
                         architecture_uploaded = false;
                         stream.slides += 1;
@@ -11956,11 +12020,13 @@ fn record(
                 !(total_weight > 0.0 && panel_weight >= 0.5 * total_weight)
             });
             renderer.set_architecture_surface_family(&queue, stone_surface_family);
-            renderer.set_architecture_triangles_with_field_tiles(
-                &queue,
-                &architecture_triangles,
-                &architecture_field_tiles,
-            );
+            renderer
+                .set_architecture_triangles_with_surface_forms(
+                    &queue,
+                    &architecture_forms,
+                    &architecture_carriers,
+                )
+                .map_err(|error| format!("architecture surface forms: {error}"))?;
             architecture_uploaded = true;
         }
         // A sprite is an appearance; its support is what the world can take. Once
