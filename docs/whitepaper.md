@@ -1241,6 +1241,8 @@ observed atlas). Role/descriptor shading branches, Q2 priors, floor/ceiling
 gains and the green-marble branch are gone; shader parse/test 242/242 and
 `demo3d --fixture` pass. Host builders still translate legacy form/pattern
 hints into table rows; direct emission from unfoldment/play is the next step.
+This is the current material law and supersedes the earlier role/Q2 material
+law descriptions in the historical progression above.
 **Tracked object p-sets and observer processes (2026-12-17, F3.1 progress).**
 `observed_level` replaces colour-bin feature peaks with localized residual
 connected components tracked across frames by bbox IoU/centroid; each track
@@ -1272,8 +1274,11 @@ pinned and emitted closure labelled inferred. `ChamberStyle`, hash kits and
 walk waypoints over plan edges/portals and report/trace/manifest carry plan
 node/edge/level data. Q2 13 nodes/49 edges (12 tree, 37 loops, 3 branches, 3
 levels), Wolf 16/54 (15 tree, 39 loops, 3 branches, 1 level); unfoldment 55
-tests pass and diversity gate checks plan topology. Nav/support authority
-collapse, headless/window parity and contact-sheet plan edges remain open.
+tests pass and diversity gate checks plan topology. `scripts/level_topology_gate.py`
+verifies plan edges against measured source contacts (Jaccard Q2 `0.961`,
+Wolf `0.900`), closure/route plan consumption, held-out contact order above
+the generic cycle, and rejects linear kits. Nav/support authority collapse,
+headless/window parity and contact-sheet plan edges remain open.
 **Carried closure + final showcase (2026-12-17).** All carried items closed:
 the coarse-to-fine subdivision operator `holon::subdivide_region` is
 conditioned on heat `h_i` and contact wedge `|P_i ∧ P_j|` (geometry/scale

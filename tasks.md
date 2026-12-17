@@ -608,9 +608,14 @@ attested measurement.
   interpolated floor height, and `play.rs` walk fallback samples it instead of
   `chamber_spine` (compat helper kept); manifest/trace expose plan counts.
   Synthetic route test covers branches/levels without teleport; 55 unfoldment
-  tests pass. Residual: unify Holon/observed nav authority, headless/window
-  walk parity test, contact-sheet plan edges and held-out contact-order
-  topology gate.
+  tests pass. `scripts/level_topology_gate.py` (wired into `qa.py gates`,
+  14/14 on canonical f45) is JSON-only: checks plan nodes/edges against the
+  measured source contact graph (Jaccard Q2 `0.961`, Wolf `0.900`), non-linear
+  topology/branches/loops/levels, closure/route consumption of the same plan,
+  held-out contact-order prediction above generic cycle (top4 `0.579`/`0.681`
+  vs cycle `0.053`/`0.058`), and rejects the generic 8-chamber linear kit.
+  Residual: unify Holon/observed nav authority, headless/window walk parity
+  test, contact-sheet plan edges.
 - [ ] **F4.4 — Level fidelity gate and evidence.** Extend the fidelity gate's
   level/topology component; measure source region/contact/portal/open-sky/
   extent agreement and visual level structure on Q2/Wolf; compare to F0
