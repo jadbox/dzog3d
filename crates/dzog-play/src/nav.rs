@@ -1603,7 +1603,21 @@ pub fn field_walk(support: &FieldSupport, seed: [f32; 3], goal: [f32; 3]) -> Opt
     // should follow the recorded traversal, not wander to the envelope edge
     // and stare into the last hedge. Farthest-with-clearance remains the
     // fallback when the named goal is outside the support.
-    let named = nearest(goal[0], goal[2]).filter(|i| dist[*i] != u32::MAX);
+    // The named goal is a real target only when the nearest walkable cell is
+    // actually near it. A goal beyond the support edge or behind a wall clamps
+    // to an arbitrary boundary cell; fall through to the forward-reachable
+    // search instead of walking to that clamped cell (Wolf's near-static
+    // capture used to snap a 4 m forward goal back into a short 1.2 m creep).
+    let named = nearest(goal[0], goal[2]).filter(|i| {
+        if dist[*i] == u32::MAX {
+            return false;
+        }
+        let ix = (i % w) as f32;
+        let iz = (i / w) as f32;
+        let x = support.min_x + (ix + 0.5) * support.cell;
+        let z = support.min_z + (iz + 0.5) * support.cell;
+        (x - goal[0]).hypot(z - goal[2]) <= support.cell * 2.0
+    });
     let goal = named
         .or_else(|| {
             // The named goal can lie outside the support or behind an

@@ -35,19 +35,23 @@ pub const ROOM_SECTION_VERSION: u32 = 2;
 pub const MAX_OBSERVED_ROOMS: usize = 64;
 
 const QUANT_BINS: usize = 512;
-const COARSE_BINS: usize = 64;
+const COARSE_BINS: usize = 512;
 /// Total-variation radius (L1/2) of the coarse wall-band histogram. Two
 /// frames whose wall materials differ by more than one third of their
 /// histogram mass observe different room materials; this is the material
 /// partition radius, not a style switch.
-const ROOM_TV_RADIUS: f32 = 0.55;
+const ROOM_TV_RADIUS: f32 = 0.40;
 /// A room must persist for at least this many sampled frames (1 fps scan).
 const MIN_ROOM_FRAMES: usize = 3;
 /// Screen border/background distance (max channel diff, 0..255).
 const BORDER_DISTANCE: u8 = 14;
 /// A world window mostly equal to the screen border is a UI/menu card.
 const BORDER_FRACTION_LIMIT: f32 = 0.25;
-const MIN_MEAN: f32 = 10.0;
+/// A very dark outer ring is a dark scene, not a flat screen card; only
+/// chromatic/bright borders trigger the border-card rejection. Dark menus
+/// still fall out through the flat/card/overlay filters.
+const BORDER_MIN_LUMA: u8 = 24;
+const MIN_MEAN: f32 = 2.0;
 const MIN_STD: f32 = 5.0;
 /// A screen card/title/intermission frame has one coarse background color
 /// covering nearly half the world window (measured on a 16-level RGB cube).
@@ -57,6 +61,10 @@ const MIN_STD: f32 = 5.0;
 const CARD_MODAL_SHARE: f32 = 0.48;
 const CARD_EDGE_FRACTION: f32 = 0.20;
 const CARD_BAND_MODAL_SHARE: f32 = 0.30;
+/// A dark scene with black ceiling/floor shares one dark modal bin; only a
+/// genuinely lit flat background is a screen card by the band-share rule
+/// (dark cards with glyphs/edge detail are still caught by edge density).
+const CARD_MODAL_MIN_LUMA: f32 = 20.0;
 /// A full-screen color wash (damage flash / fade overlay) is one channel
 /// dominating the whole world window without the same-chroma persistence of a
 /// real coloured room in the adjacent sampled frames.
@@ -68,6 +76,10 @@ const OVERLAY_NEIGHBOR_LIMIT: f32 = 0.35;
 const SUPPORT_COLOUR_DISTANCE: f32 = 28.0;
 /// A secondary wall p-set needs this share of wall pixels to be the accent.
 const ACCENT_MIN_SHARE: f32 = 0.02;
+/// Observed feature emission is a normalized cue, capped so an isolated
+/// bright pixel cluster from one room cannot dominate the global light rig
+/// (the closure applies `OBSERVED_LUMINAIRE_EMISSION_GAIN` to lamp cues).
+const FEATURE_EMISSION_MAX: f32 = 0.18;
 const WALL_COVERAGE_DISTANCE: f32 = 55.0;
 const FEATURE_MIN_SHARE: f32 = 0.004;
 const FEATURE_MAX_SHARE: f32 = 0.08;
@@ -80,9 +92,10 @@ const WALL_PLANK_ANISOTROPY: f64 = 2.5;
 /// Normalised wall-band luma gradient (mean |dx|+|dy| divided by the floored
 /// wall-band standard deviation) below which the observed wall is smooth
 /// panelling rather than rough masonry. Measured texture detail, not colour:
-/// Q2 RTX concrete/metal panels sit near 0.14, Wolf3D masonry near 0.40 after
-/// the 8-bit luma floor.
-const WALL_PANEL_DETAIL_RATIO: f64 = 0.30;
+/// after fine room p-set clustering (512 bins, TV radius 0.40), Q2 RTX smooth
+/// coated metal panels measure 0.10-0.16 while Wolf3D masonry/brick rooms
+/// measure 0.20-0.70 after the 8-bit luma floor.
+const WALL_PANEL_DETAIL_RATIO: f64 = 0.18;
 /// 8-bit luma floor for the wall-detail normalisation so a genuinely flat
 /// wall is not mistaken for masonry merely because its contrast is tiny.
 const WALL_DETAIL_LUMA_FLOOR: f64 = 32.0;
@@ -236,6 +249,7 @@ fn frame_stats(frame: &RoomFrame, x0: usize, x1: usize, y0: usize, y1: usize) ->
 #[derive(Clone, Copy, Debug)]
 struct WorldFrameMetrics {
     modal_share: f32,
+    modal_luma: f32,
     modal_top_share: f32,
     modal_bottom_share: f32,
     edge_fraction: f32,
@@ -281,6 +295,12 @@ fn world_frame_metrics(
         .map(|(index, _)| index)
         .unwrap_or(0);
     let modal = bins[modal_bin] as f32 / total.max(1) as f32;
+    let modal_rgb = [
+        (((modal_bin >> 8) & 0xf) as f32 * 16.0 + 8.0),
+        (((modal_bin >> 4) & 0xf) as f32 * 16.0 + 8.0),
+        ((modal_bin & 0xf) as f32 * 16.0 + 8.0),
+    ];
+    let modal_luma = 0.2126 * modal_rgb[0] + 0.7152 * modal_rgb[1] + 0.0722 * modal_rgb[2];
     let mut mono_channel = 0usize;
     for c in 1..3 {
         if mono[c] > mono[mono_channel] {
@@ -334,6 +354,7 @@ fn world_frame_metrics(
     };
     WorldFrameMetrics {
         modal_share: modal,
+        modal_luma,
         modal_top_share: band_share(y0, (y0 + band).min(y1)),
         modal_bottom_share: band_share(y1.saturating_sub(band).max(y0), y1),
         edge_fraction,
@@ -503,12 +524,15 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
             dropped_flat += 1;
             continue;
         }
-        if border_fraction(frame, border, x0, x1, y0, y1) > BORDER_FRACTION_LIMIT {
+        if border.iter().copied().max().unwrap_or(0) >= BORDER_MIN_LUMA
+            && border_fraction(frame, border, x0, x1, y0, y1) > BORDER_FRACTION_LIMIT
+        {
             dropped_border += 1;
             continue;
         }
         let metrics = frame_metrics[index].unwrap_or(WorldFrameMetrics {
             modal_share: 0.0,
+            modal_luma: 0.0,
             modal_top_share: 0.0,
             modal_bottom_share: 0.0,
             edge_fraction: 0.0,
@@ -521,7 +545,8 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
         // ceiling/floor materials).
         if metrics.modal_share > CARD_MODAL_SHARE
             && (metrics.edge_fraction > CARD_EDGE_FRACTION
-                || (metrics.modal_top_share > CARD_BAND_MODAL_SHARE
+                || (metrics.modal_luma >= CARD_MODAL_MIN_LUMA
+                    && metrics.modal_top_share > CARD_BAND_MODAL_SHARE
                     && metrics.modal_bottom_share > CARD_BAND_MODAL_SHARE))
         {
             dropped_card += 1;
@@ -623,7 +648,7 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
             members.push(vec![slot]);
         }
     }
-    let support_floor = MIN_ROOM_FRAMES.max(valid.len() / 33);
+    let support_floor = MIN_ROOM_FRAMES.max(valid.len() / 64);
     let mut kept: Vec<Vec<usize>> = members
         .iter()
         .filter(|m| m.len() >= support_floor)
@@ -640,6 +665,15 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
         kept.truncate(MAX_OBSERVED_ROOMS);
     }
 
+    if std::env::var_os("RHEO_OBSERVER_DEBUG").is_some() {
+        let sizes: Vec<usize> = kept.iter().map(Vec::len).collect();
+        eprintln!(
+            "observed rooms: {} clusters kept (sizes {:?}) from {} valid frames",
+            kept.len(),
+            sizes,
+            valid.len()
+        );
+    }
     let mut set = ObservedRoomSet {
         materials: Vec::new(),
         rooms: Vec::new(),
@@ -710,6 +744,18 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
         } else {
             wall_details[wall_details.len() / 2]
         };
+        if std::env::var_os("RHEO_OBSERVER_DEBUG").is_some() {
+            let sample_frames: Vec<usize> = cluster
+                .iter()
+                .take(8)
+                .map(|&slot| valid[slot].index)
+                .collect();
+            eprintln!(
+                "observed room {room_index}: frames {} (sample {:?}) wall_detail {wall_detail:.3} anisotropy {wall_anisotropy:.3}",
+                cluster.len(),
+                sample_frames
+            );
+        }
         let wall_order = sorted_bins(&wall_bins);
         let wall_total: u64 = wall_bins.iter().map(|b| b.count).sum();
         let wall_bin = wall_order
@@ -926,7 +972,7 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
                     (share * 1.1).clamp(0.010, 0.12),
                 ];
                 let luma = (0.2126 * colour[0] + 0.7152 * colour[1] + 0.0722 * colour[2]) / 255.0;
-                let emission = ((luma - 0.55) * 3.0).max(0.0);
+                let emission = ((luma - 0.55) * 3.0).clamp(0.0, FEATURE_EMISSION_MAX);
                 pending_features.push((
                     room_index,
                     support,
@@ -1315,6 +1361,38 @@ mod tests {
         let set = observe_room_set(&frames).unwrap();
         assert_eq!(set.rooms.len(), 1);
         assert_eq!(
+            set.materials[set.rooms[0].wall as usize].form,
+            MATERIAL_FORM_PANEL
+        );
+    }
+
+    #[test]
+    fn block_masonry_with_flat_faces_stays_masonry() {
+        let mut frames = Vec::new();
+        for _ in 0..4 {
+            let mut frame = synthetic_room([110, 96, 82], [112, 112, 112], [55, 55, 55]);
+            // Coarse stone/brick blocks: large flat faces separated by dark
+            // mortar joints (a masonry grid, not a smooth coated panel).
+            // Varied face tones keep the frame's coarse modal share low, as
+            // in a real lit room.
+            let tones = [[90, 80, 70], [115, 100, 86], [135, 118, 100]];
+            for y in 42..116 {
+                for x in 32..288 {
+                    let row = y / 10;
+                    let col = (x + 8 * (row % 2)) / 16;
+                    let mortar = y % 10 == 0 || (x + 8 * (row % 2)) % 16 == 0;
+                    frame.rgb[y * frame.width + x] = if mortar {
+                        [24, 20, 18]
+                    } else {
+                        tones[((row * 7 + col * 3) % 3) as usize]
+                    };
+                }
+            }
+            frames.push(frame);
+        }
+        let set = observe_room_set(&frames).unwrap();
+        assert_eq!(set.rooms.len(), 1);
+        assert_ne!(
             set.materials[set.rooms[0].wall as usize].form,
             MATERIAL_FORM_PANEL
         );

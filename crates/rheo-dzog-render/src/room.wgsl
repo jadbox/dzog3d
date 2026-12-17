@@ -3496,11 +3496,11 @@ fn holon_region_hit(
 /// luminance for one architectural role.
 fn role_luma_base(seed_rgb: vec3<f32>, level: f32) -> vec3<f32> {
     let seed_luma = max(dot(seed_rgb, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.04);
-    // Architectural reflectance is a muted tint of the seed material: clamp
-    // extreme chromatic ratios before scaling to the requested luminance so
-    // saturated seed accents stay accents instead of neon wall paint.
-    let ratio = clamp(seed_rgb / max(seed_luma, 0.04), vec3<f32>(0.68), vec3<f32>(1.24));
-    let tint = mix(vec3<f32>(1.0), ratio, 0.28);
+    // Architectural reflectance carries the observed material's chromaticity:
+    // clamp extreme chromatic ratios before scaling to the requested luminance
+    // so observed walls keep their source colour without turning neon.
+    let ratio = clamp(seed_rgb / max(seed_luma, 0.04), vec3<f32>(0.50), vec3<f32>(2.00));
+    let tint = mix(vec3<f32>(1.0), ratio, 0.55);
     return clamp(tint * level * ROLE_REFLECTANCE_GAIN, vec3<f32>(0.012), vec3<f32>(0.90));
 }
 

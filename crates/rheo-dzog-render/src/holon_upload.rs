@@ -67,7 +67,7 @@ impl HolonBuffer {
 /// addressed by the dense cell index: 0 empty, `header + 1` otherwise.
 pub const MAX_HOLON_REGIONS: usize = 262144;
 pub const MAX_HOLON_PLANES: usize = 524288;
-pub const MAX_HOLON_DIMS: usize = 192;
+pub const MAX_HOLON_DIMS: usize = 256;
 
 pub struct HolonTable {
     pub cells: wgpu::Buffer,

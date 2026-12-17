@@ -6287,67 +6287,99 @@ fn biome_theme_sequence(
     let seq_len = (k_hi - k_lo + 1) as usize;
     let mut theme_seq = vec![0usize; seq_len];
     let seq_idx = |k: i32| (k - k_lo) as usize;
-    theme_seq[seq_idx(0)] = weighted_theme(0);
+    // Region 0 is the first observed room in temporal order; start the
+    // continuation at the observed level's first room and traverse the
+    // contact graph in observation order.
+    let start_theme = if themes.len() == 1 { 0 } else { 0 };
+    theme_seq[seq_idx(0)] = start_theme;
+    // Whole-level visitation: prefer the least-visited contact neighbour so
+    // the continuation walks through the entire observed level motif (all
+    // observed rooms / temporal states) instead of looping the dominant room.
+    // Ties use the seed-keyed weighted choice; the sequence stays deterministic
+    // and aperiodic for >=3 rooms.
+    let mut visits = vec![0u32; themes.len()];
+    visits[start_theme] += 1;
+    let choose_from = |seed: &ImplicateSeed,
+                       candidates: &[usize],
+                       themes: &[SeedRoom],
+                       visits: &[u32],
+                       k: i32,
+                       salt: i32|
+     -> usize {
+        if candidates.len() == 1 {
+            return candidates[0];
+        }
+        let least = candidates
+            .iter()
+            .map(|index| visits[*index])
+            .min()
+            .unwrap_or(0);
+        let mut pool: Vec<usize> = candidates
+            .iter()
+            .copied()
+            .filter(|index| visits[*index] == least)
+            .collect();
+        pool.sort_unstable();
+        if pool.len() == 1 {
+            return pool[0];
+        }
+        // First pass: visit unvisited observed rooms in observation order
+        // (region ids are first-appearance order along the source video).
+        if least == 0 {
+            return pool[0];
+        }
+        let total: f32 = pool
+            .iter()
+            .map(|index| themes[*index].weight.max(1.0e-6))
+            .sum();
+        let mut cursor = cell_hash01(seed, k, salt, 29) * total;
+        let mut pick = pool[0];
+        for index in pool {
+            cursor -= themes[index].weight.max(1.0e-6);
+            if cursor <= 0.0 {
+                pick = index;
+                break;
+            }
+        }
+        pick
+    };
     for k in 1..=k_hi {
         let prev = theme_seq[seq_idx(k - 1)];
-        let mut candidates: Vec<usize> = themes[prev]
-            .neighbors
-            .iter()
-            .filter_map(|neighbor| {
-                if *neighbor == u16::MAX {
-                    None
-                } else {
-                    let index = *neighbor as usize;
-                    (index < themes.len() && index != prev).then_some(index)
-                }
+        let mut candidates: Vec<usize> = (0..themes.len())
+            .filter(|index| {
+                *index != prev
+                    && (themes[prev].neighbors.contains(&(*index as u16))
+                        || themes[*index].neighbors.contains(&(prev as u16)))
             })
             .collect();
         candidates.sort_unstable();
         candidates.dedup();
         let chosen = if candidates.is_empty() {
             weighted_theme(k)
-        } else if candidates.len() == 1 {
-            candidates[0]
         } else {
-            let total: f32 = candidates
-                .iter()
-                .map(|index| themes[*index].weight.max(1.0e-6))
-                .sum();
-            let mut cursor = cell_hash01(seed, k, 11, 29) * total;
-            let mut pick = candidates[0];
-            for index in candidates {
-                cursor -= themes[index].weight.max(1.0e-6);
-                if cursor <= 0.0 {
-                    pick = index;
-                    break;
-                }
-            }
-            pick
+            choose_from(seed, &candidates, themes, &visits, k, 11)
         };
         theme_seq[seq_idx(k)] = chosen;
+        visits[chosen] += 1;
     }
     for k in (k_lo..0).rev() {
         let current = theme_seq[seq_idx(k + 1)];
-        let mut candidates: Vec<usize> = themes
-            .iter()
-            .enumerate()
-            .filter(|(index, theme)| {
+        let mut candidates: Vec<usize> = (0..themes.len())
+            .filter(|index| {
                 *index != current
-                    && theme
-                        .neighbors
-                        .iter()
-                        .any(|neighbor| *neighbor != u16::MAX && *neighbor as usize == current)
+                    && (themes[*index].neighbors.contains(&(current as u16))
+                        || themes[current].neighbors.contains(&(*index as u16)))
             })
-            .map(|(index, _)| index)
             .collect();
         candidates.sort_unstable();
         candidates.dedup();
-        theme_seq[seq_idx(k)] = if candidates.is_empty() {
+        let chosen = if candidates.is_empty() {
             weighted_theme(k)
         } else {
-            candidates[(cell_hash01(seed, k, 13, 31) * candidates.len() as f32) as usize
-                % candidates.len()]
+            choose_from(seed, &candidates, themes, &visits, k, 13)
         };
+        theme_seq[seq_idx(k)] = chosen;
+        visits[chosen] += 1;
     }
     theme_seq
 }
@@ -6507,6 +6539,54 @@ pub fn biome_continuation_report(
     })
 }
 
+/// The generated level's chamber spine: its floor starts at the certified
+/// origin and runs along the seed's progression axis through the centers of
+/// the portal sequence (`u_center`, `v_anchor`). Used by source-paced walk
+/// showcases to traverse the whole observed/biome level when the collision
+/// support only exposes a small observed pocket.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChamberSpine {
+    pub origin: [f32; 3],
+    pub axis_v: [f32; 3],
+    pub axis_u: [f32; 3],
+    pub yaw: f32,
+    pub floor_y: f32,
+}
+
+/// Compute the seed's chamber spine in the same frame as the inference
+/// closure. Pure and deterministic; no game/style branch.
+pub fn chamber_spine(
+    seed: &ImplicateSeed,
+    options: UnfoldOptions,
+    origin: [f32; 3],
+    high: [f32; 3],
+) -> Option<ChamberSpine> {
+    if seed.atoms.is_empty() {
+        return None;
+    }
+    let frame = derive_seed_frame(seed, options, origin, high);
+    // Start inside the first chamber, clear of the entry partition slab:
+    // v_anchor is the chamber boundary where the partition/end wall stands.
+    // Half the slab thickness plus a body margin puts the observer in the
+    // open chamber volume so the first frame is not inside a wall header.
+    let wall_thickness = (frame.pitch * 0.065).clamp(0.34, 0.48);
+    let entry_inset = wall_thickness * 0.5 + 0.35;
+    let point = closure_wp(
+        &frame,
+        frame.u_center,
+        frame.v_anchor + entry_inset,
+        frame.floor_y,
+    );
+    let yaw = frame.axis_v[0].atan2(frame.axis_v[2]);
+    Some(ChamberSpine {
+        origin: point,
+        axis_v: frame.axis_v,
+        axis_u: frame.axis_u,
+        yaw,
+        floor_y: frame.floor_y,
+    })
+}
+
 #[derive(Clone, Copy)]
 struct ClosureAnnex {
     side: f32,
@@ -6565,12 +6645,34 @@ fn closure_wall_face_opening(
 
 fn inferred_surface_closure(
     seed: &ImplicateSeed,
-    _options: UnfoldOptions,
+    options: UnfoldOptions,
     frame: &SeedFrame,
 ) -> Vec<ArchQuad> {
+    inferred_surface_closure_impl(seed, options, frame, false).0
+}
+
+/// Inferred closure plus each chamber's own observed feature records
+/// projected onto that chamber's actual walls/floor/ceiling. The feature
+/// projection gate still certifies every record; features are never tiled
+/// across other rooms' motifs (a room's lamp belongs to that room's theme).
+fn inferred_surface_closure_with_features(
+    seed: &ImplicateSeed,
+    options: UnfoldOptions,
+    frame: &SeedFrame,
+    include_features: bool,
+) -> (Vec<ArchQuad>, usize) {
+    inferred_surface_closure_impl(seed, options, frame, include_features)
+}
+
+fn inferred_surface_closure_impl(
+    seed: &ImplicateSeed,
+    _options: UnfoldOptions,
+    frame: &SeedFrame,
+    include_features: bool,
+) -> (Vec<ArchQuad>, usize) {
     let SeedFrame {
-        axis_u: _,
-        axis_v: _,
+        axis_u,
+        axis_v,
         u_center,
         v_anchor,
         floor_y,
@@ -6695,10 +6797,6 @@ fn inferred_surface_closure(
     let total_theme_weight: f32 = themes.iter().map(|theme| theme.weight.max(0.0)).sum();
     let industrial_world = total_theme_weight > 0.0
         && panel_weight >= 0.5 * total_theme_weight;
-    let observed_ceiling_luminaire = seed
-        .features
-        .iter()
-        .any(|feature| feature.support == 2 && feature.emission > 0.1);
     let lamp_material = seed
         .materials
         .iter()
@@ -6727,6 +6825,16 @@ fn inferred_surface_closure(
     let theme_seq = biome_theme_sequence(seed, &themes, k_lo, k_hi);
     let theme_index_for = |k: i32| -> usize { theme_seq[seq_idx(k)] };
     let theme_for = |k: i32| -> SeedRoom { themes[theme_index_for(k)] };
+    // Inferred luminaires are added per room where that observed room theme
+    // carries no measured luminaire feature; a bright fixture in one observed
+    // room never suppresses lights for the rest of the level.
+    let room_observed_luminaire = |k: i32| -> bool {
+        let room = theme_index_for(k);
+        seed.features
+            .iter()
+            .any(|feature| feature.room as usize == room && feature_is_luminaire(feature))
+    };
+
     // Observed room motifs vary footprint and height; the extent scales are
     // the measured module variation, amplified only through a named bounded
     // calibration so chambers read at the observed room scale instead of the
@@ -6768,8 +6876,9 @@ fn inferred_surface_closure(
             room_ks.push(k);
         }
     }
+    let mut emitted_features = 0usize;
     if room_ks.is_empty() {
-        return Vec::new();
+        return (Vec::new(), emitted_features);
     }
     let first_k = *room_ks.first().unwrap();
     let last_k = *room_ks.last().unwrap();
@@ -6941,7 +7050,7 @@ fn inferred_surface_closure(
                     closure_box(&mut out, seed, frame, cu0, cu1, a.v0 + 0.10, a.v0 + 0.55, floor_y, floor_y + 0.62, theme.wall, 10, 0.0);
                 }
             }
-            if !observed_ceiling_luminaire && has_ceiling {
+            if !room_observed_luminaire(k) && has_ceiling {
                 let lu = 0.5 * (a.outer_u + a.far_u);
                 let lv = 0.5 * (a.v0 + a.v1);
                 let half_v = ((a.v1 - a.v0) * 0.10).clamp(0.18, 0.28);
@@ -7066,9 +7175,13 @@ fn inferred_surface_closure(
         };
         let door_l = u_center - door_half;
         let door_r = u_center + door_half;
+        // Both faces of a partition share the incoming chamber's wall
+        // material so crossing the doorway plane does not flash a whole wall
+        // from one observed room material to another in a single frame.
+        let partition_mat = t_cur.wall;
         for (v_face, face_normal, wall_mat) in [
-            (v_front, neg_v, t_prev.wall),
-            (v_back, n_v, t_cur.wall),
+            (v_front, neg_v, partition_mat),
+            (v_back, n_v, partition_mat),
         ] {
             if door_l > u_lo + 1.0e-4 {
                 push(&mut out, [wp(u_lo, v_face, floor_y), wp(door_l, v_face, floor_y), wp(door_l, v_face, top), wp(u_lo, v_face, top)], face_normal, 10, wall_mat, 0.0);
@@ -7093,7 +7206,7 @@ fn inferred_surface_closure(
         // Threshold floor between the two room finishes under the slab.
         push(&mut out, [wp(u_lo, v_front, floor_y), wp(u_hi, v_front, floor_y), wp(u_hi, v_back, floor_y), wp(u_lo, v_back, floor_y)], [0.0, 1.0, 0.0], 1, t_prev.floor, 0.0);
         let reveal_role = if industrial_world { 14 } else { 10 };
-        let reveal_mat = if industrial_world { rib_material } else { t_prev.wall };
+        let reveal_mat = if industrial_world { rib_material } else { t_cur.wall };
         if open_portal {
             // Open bay: a structural header beam and soffit close the height
             // change; no wall blocks the sightline between chambers.
@@ -7546,7 +7659,7 @@ fn inferred_surface_closure(
             }
         }
         // Inferred side luminaires and suspended pendant per room.
-        if !observed_ceiling_luminaire {
+        if !room_observed_luminaire(k) {
             let lamp_half_w = (room_len * INFERRED_LUMINAIRE_WIDTH_FRAC).clamp(0.14, 0.34);
             let lamp_half_h = (room_h * INFERRED_LUMINAIRE_HEIGHT_FRAC).clamp(0.14, 0.34);
             let lamp_y = floor_y + room_h * 0.58;
@@ -7608,8 +7721,105 @@ fn inferred_surface_closure(
                 }
             }
         }
+        // Observed features of this chamber's theme, placed on this
+        // chamber's own support surfaces. Each observed room owns its
+        // features; they are not replicated into every other room's motif.
+        if include_features {
+            let room_len = (f1 - f0).max(0.5);
+            let width = (2.0 * hw).max(0.5);
+            let height = (cy - floor_y).max(0.5);
+            for (feature_index, feature) in seed.features.iter().enumerate() {
+                if feature.room as usize != theme_idx {
+                    continue;
+                }
+                let anchor_x = feature.anchor[0].clamp(-0.5, 0.5);
+                let anchor_v = feature.anchor[1].clamp(0.0, 1.0);
+                let luminaire = feature_is_luminaire(feature);
+                let role = if luminaire { 8 } else { 6 };
+                let (center, normal, tangent_u, tangent_v, hu, hv) = match feature.support {
+                    0 => {
+                        let u = u_center + anchor_x * width * 0.8;
+                        let v = f0 + anchor_v * room_len;
+                        (
+                            wp(u, v, floor_y + 0.02),
+                            [0.0, 1.0, 0.0],
+                            axis_u,
+                            axis_v,
+                            (feature.half_extent[0].clamp(0.02, 0.45) * width).max(0.02),
+                            (feature.half_extent[1].clamp(0.02, 0.45) * room_len).max(0.02),
+                        )
+                    }
+                    1 => {
+                        let positive = feature.anchor[0] >= 0.0;
+                        let u = u_center
+                            + (if positive { 1.0 } else { -1.0 }) * (hw - 0.025).max(0.05);
+                        let v = (f0 + (0.5 + anchor_x * 0.85) * room_len)
+                            .clamp(f0 + 0.20, f1 - 0.20);
+                        let y = floor_y + anchor_v * height;
+                        let normal = if positive { neg_u } else { n_u };
+                        (
+                            wp(u, v, y),
+                            normal,
+                            axis_v,
+                            [0.0, 1.0, 0.0],
+                            (feature.half_extent[0].clamp(0.02, 0.45) * room_len).max(0.02),
+                            (feature.half_extent[1].clamp(0.02, 0.35) * height).max(0.02),
+                        )
+                    }
+                    _ => {
+                        if !has_ceiling {
+                            continue;
+                        }
+                        let u = u_center + anchor_x * width * 0.8;
+                        let v = (f0 + anchor_v * room_len).clamp(f0 + 0.20, f1 - 0.20);
+                        let y = if luminaire { cy - 0.10 } else { cy - 0.025 };
+                        (
+                            wp(u, v, y),
+                            [0.0, -1.0, 0.0],
+                            axis_u,
+                            axis_v,
+                            (feature.half_extent[0].clamp(0.02, 0.45) * width).max(0.02),
+                            (feature.half_extent[1].clamp(0.02, 0.45) * room_len).max(0.02),
+                        )
+                    }
+                };
+                let (hu, hv) = if role == 6 {
+                    (hu * 0.55, hv * 0.55)
+                } else {
+                    (hu, hv)
+                };
+                let lift = if role == 6 {
+                    0.002 + 0.001 * (feature_index % 8) as f32
+                } else {
+                    0.0
+                };
+                let center = [
+                    center[0] + normal[0] * lift,
+                    center[1] + normal[1] * lift,
+                    center[2] + normal[2] * lift,
+                ];
+                let du = [tangent_u[0] * hu, tangent_u[1] * hu, tangent_u[2] * hu];
+                let dv = [tangent_v[0] * hv, tangent_v[1] * hv, tangent_v[2] * hv];
+                let pt = |su: f32, sv: f32| -> [f32; 3] {
+                    [
+                        center[0] + du[0] * su + dv[0] * sv,
+                        center[1] + du[1] * su + dv[1] * sv,
+                        center[2] + du[2] * su + dv[2] * sv,
+                    ]
+                };
+                push(
+                    &mut out,
+                    [pt(-1.0, -1.0), pt(1.0, -1.0), pt(1.0, 1.0), pt(-1.0, 1.0)],
+                    normal,
+                    role,
+                    feature.material,
+                    projected_feature_emission(feature),
+                );
+                emitted_features += 1;
+            }
+        }
     }
-    out
+    (out, emitted_features)
 }
 
 /// Archived grammar baseline, compiled only for parity/regression tests.
@@ -7746,8 +7956,8 @@ fn architecture_plan(
             }
             observed
         } else {
-            let mut surfaces = if std::env::var_os("RHEO_MIXED_CLOSURE").is_some() {
-                match mixed_surface_closure_plan(seed, options, &frame) {
+            let (mut surfaces, emitted_features) = if std::env::var_os("RHEO_MIXED_CLOSURE").is_some() {
+                let surfaces = match mixed_surface_closure_plan(seed, options, &frame) {
                     Ok(plan) => {
                         if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
                             eprintln!(
@@ -7768,28 +7978,20 @@ fn architecture_plan(
                         }
                         inferred_surface_closure(seed, options, &frame)
                     }
-                }
+                };
+                (surfaces, 0usize)
             } else {
-                inferred_surface_closure(seed, options, &frame)
+                inferred_surface_closure_with_features(seed, options, &frame, feature_ok)
             };
-            let tiled_features = tile_observed_quads(
-                &[],
-                &feature_quads,
-                seed,
-                options,
-                origin,
-                high,
-            );
             if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
                 eprintln!(
                     "observed projection: contact {} patches / {} atoms -> inferred surface closure {} + {} feature/lamp quads",
                     contact_quads.len(),
                     seed.atoms.len(),
                     surfaces.len(),
-                    tiled_features.len()
+                    emitted_features,
                 );
             }
-            surfaces.extend(tiled_features);
             surfaces
         };
         let metrics = ArchMetrics {

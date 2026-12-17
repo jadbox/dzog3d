@@ -657,6 +657,52 @@ impl ObserverAttachment {
     }
 }
 
+/// Named priors for source-paced demo walking: the observed capture's mean
+/// optical-flow magnitude (pixels/frame at the observer cadence) maps to a
+/// source-like metric walk speed; clamped to a sane room-traversal pace.
+pub const SOURCE_WALK_FLOW_GAIN: f32 = 1.2;
+pub const SOURCE_WALK_MIN_SPEED: f32 = 1.0;
+pub const SOURCE_WALK_MAX_SPEED: f32 = 8.0;
+/// Fallback source pace when no observer flow is present.
+pub const SOURCE_WALK_FALLBACK_SPEED: f32 = 2.0;
+
+/// Source camera pace for a walk showcase, measured from the observer record:
+/// mean optical-flow magnitude over sampled frames times a named gain. When
+/// flow is absent/unmeasured, falls back to the metric route speed and finally
+/// to the named default. Deterministic and independent of start pose.
+pub fn observer_walk_speed(record: &ObserverRecord) -> f32 {
+    let mut flow_sum = 0.0f32;
+    let mut flow_count = 0usize;
+    for frame in &record.frames {
+        if let Some(flow) = frame.flow.as_ref() {
+            flow_sum += flow.mean_flow[0].hypot(flow.mean_flow[1]);
+            flow_count += 1;
+        }
+    }
+    if flow_count > 0 {
+        let mean = flow_sum / flow_count as f32;
+        if mean.is_finite() && mean > 1.0e-3 {
+            return (mean * SOURCE_WALK_FLOW_GAIN)
+                .clamp(SOURCE_WALK_MIN_SPEED, SOURCE_WALK_MAX_SPEED);
+        }
+    }
+    let mut distance = 0.0f32;
+    let mut span = 0.0f32;
+    for pair in record.frames.windows(2) {
+        let a = pair[0].view.center;
+        let b = pair[1].view.center;
+        distance += (b[0] - a[0]).hypot(b[1] - a[1]).hypot(b[2] - a[2]);
+        span += (pair[1].time_s - pair[0].time_s).max(0.0);
+    }
+    if span > 1.0e-3 && distance.is_finite() {
+        let speed = distance / span;
+        if speed > 1.0e-3 {
+            return speed.clamp(SOURCE_WALK_MIN_SPEED, SOURCE_WALK_MAX_SPEED);
+        }
+    }
+    SOURCE_WALK_FALLBACK_SPEED
+}
+
 /// Summary of a screen-attached observer/HUD/actor mask (never world pixels).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ObserverMaskSummary {
@@ -1222,4 +1268,79 @@ mod tests {
         assert_eq!(summary.bbox, Some([0.7, 4.0 / 6.0, 0.9, 1.0]));
         assert_eq!(summary.provenance, Origin::Inferred);
     }
+    #[test]
+    fn observer_walk_speed_follows_source_flow_and_falls_back() {
+        let inputs: Vec<ObserverFrameInput> = (0..4)
+            .map(|index| ObserverFrameInput {
+                time_s: index as f32 * 0.2,
+                step_s: 0.2,
+                view: crate::capture::CaptureView {
+                    center: [index as f32 * 0.1, 1.6, 0.0],
+                    right: [1.0, 0.0, 0.0],
+                    up: [0.0, 1.0, 0.0],
+                    forward: [0.0, 0.0, 1.0],
+                    fov_y: 70.0f32.to_radians(),
+                    width: 64,
+                    height: 48,
+                },
+                coverage: 0.9,
+                mask: None,
+                attention: None,
+                flow: (index > 0).then_some(ObserverMotionSummary {
+                    mean_flow: [2.0, 1.5],
+                    residual: 0.1,
+                    dynamic_fraction: 0.2,
+                    confidence: 0.9,
+                }),
+                pose_sigma: None,
+            })
+            .collect();
+        let mut capture = crate::capture::CaptureModel {
+            views: 4,
+            points: 0,
+            observations: 0,
+            center_w: 1.0,
+            perspective_rms_px: 0.0,
+            affine_rms_px: 0.0,
+            incidence_rms_m: 0.0,
+            plane_rank: 0,
+            normal_span: [0.0; 3],
+            plane_normal: [0.0, 0.0, 1.0],
+            geometry_rank: 0,
+            geometry_span: [0.0; 3],
+            motion_rank: 0,
+            motion_span: [0.0; 3],
+            motion_axis: [0.0; 3],
+            motor_closure: 0.0,
+            route_closure: 0.0,
+            route_translation_m: 0.0,
+            route_rotation_rad: 0.0,
+            depth_spread_ratio: 0.0,
+            baseline_ratio: 0.0,
+            multi_view_tracks: 0,
+            full3d_observable: false,
+            pose_observability_rank: 0,
+            pose_min_singular_value: 0.0,
+            pose_condition_number: 0.0,
+            depth_observability: 0.0,
+            whitened_observability: None,
+            projection_hypotheses: Vec::new(),
+            projection_hypothesis_bootstrap: Vec::new(),
+            estimated_focal_px: None,
+            confidence: 0.8,
+            provenance: Origin::Inferred,
+            refusal: None,
+        };
+        let with_flow = build_observer_record(&inputs, capture.clone()).unwrap();
+        let speed = observer_walk_speed(&with_flow);
+        assert!((speed - 2.5 * SOURCE_WALK_FLOW_GAIN).abs() < 1.0e-3, "speed={speed}");
+        let mut no_flow = inputs.clone();
+        for input in &mut no_flow {
+            input.flow = None;
+        }
+        capture.route_translation_m = 1.0;
+        let fallback = observer_walk_speed(&build_observer_record(&no_flow, capture).unwrap());
+        assert!(fallback >= SOURCE_WALK_MIN_SPEED && fallback <= SOURCE_WALK_MAX_SPEED);
+    }
+
 }

@@ -8803,7 +8803,28 @@ fn observed_support_obstacle(
         .floor()
         .clamp(0.0, (observed.height - 1) as f32) as usize;
     let index = oiz * observed.width + oix;
-    observed.blocked[index] || observed.ground[index].is_none()
+    if observed.blocked[index] {
+        return true;
+    }
+    // A ground hole is an obstacle only when it is enclosed by observed
+    // ground on all four sides. Open unobserved regions at the footprint
+    // edge must not seal inferred portals (treating every missing ground cell
+    // as a wall trapped the walker in one observed room).
+    if observed.ground[index].is_none() {
+        let ix = oix as i32;
+        let iz = oiz as i32;
+        let some_ground = |x: i32, z: i32| -> bool {
+            if x < 0 || z < 0 || x >= observed.width as i32 || z >= observed.height as i32 {
+                return false;
+            }
+            observed.ground[z as usize * observed.width + x as usize].is_some()
+        };
+        return some_ground(ix - 1, iz)
+            && some_ground(ix + 1, iz)
+            && some_ground(ix, iz - 1)
+            && some_ground(ix, iz + 1);
+    }
+    false
 }
 
 pub(crate) fn apply_holon_support(
@@ -9307,30 +9328,24 @@ fn observed_view_central_luma(
     (count > 0).then(|| (sum / count as f64) as f32)
 }
 
-fn nearest_observed_world_luma(
-    views: &[ObservedView],
-    camera: &rheo_dzog_render::room::RoomCamera,
-) -> Option<f32> {
-    let mut best: Option<(f32, f32)> = None;
-    for view in views {
-        if view.width < 16 || view.height < 16 || view.rgba.len() != view.width * view.height * 4 {
-            continue;
-        }
-        let Some(luma) = observed_view_central_luma(&view.rgba, view.width, view.height) else {
-            continue;
-        };
-        let dx = view.position[0] - camera.position[0];
-        let dy = view.position[1] - camera.position[1];
-        let dz = view.position[2] - camera.position[2];
-        let yaw = (view.yaw - camera.yaw + std::f32::consts::PI)
-            .rem_euclid(std::f32::consts::TAU)
-            - std::f32::consts::PI;
-        let distance = dx * dx + dy * dy + dz * dz + 0.25 * yaw * yaw;
-        if best.is_none_or(|(best_d, _)| distance < best_d) {
-            best = Some((distance, luma));
-        }
+/// Bundle-level observed world luma: the median central-world luma over all
+/// observed views. Exposure is one observation-domain property of the bundle,
+/// not a pose-local nearest-frame lookup; a single dark or bright capture
+/// view must not swing the entire inferred world's display exposure.
+fn observed_bundle_world_luma(views: &[ObservedView]) -> Option<f32> {
+    let mut lumas: Vec<f32> = views
+        .iter()
+        .filter_map(|view| {
+            (view.width >= 16 && view.height >= 16 && view.rgba.len() == view.width * view.height * 4)
+                .then(|| observed_view_central_luma(&view.rgba, view.width, view.height))
+                .flatten()
+        })
+        .collect();
+    if lumas.is_empty() {
+        return None;
     }
-    best.map(|(_, luma)| luma)
+    lumas.sort_by(f32::total_cmp);
+    Some(lumas[lumas.len() / 2])
 }
 
 fn rgba_central_luma(rgba: &[u8], width: usize, height: usize) -> Option<f32> {
@@ -9538,6 +9553,27 @@ fn measured_walk_floor(views: &[ObservedView]) -> Option<(f32, f32, f32)> {
     (0.6..=2.6).contains(&eye).then_some((floor_y, down, eye))
 }
 
+fn source_walk_speed(bundle: &Path) -> f32 {
+    if let Ok(value) = std::env::var("RHEO_WALK_SPEED")
+        && let Ok(speed) = value.parse::<f32>()
+        && speed.is_finite()
+        && speed > 0.0
+    {
+        return speed;
+    }
+    std::fs::read(bundle)
+        .ok()
+        .and_then(|bytes| {
+            dzog_seed::observer::observe_bundle(
+                &bytes,
+                &dzog_seed::observer::ObserverOptions::default(),
+            )
+            .ok()
+        })
+        .map(|record| rheo_dzog::observer::observer_walk_speed(&record))
+        .unwrap_or(rheo_dzog::observer::SOURCE_WALK_FALLBACK_SPEED)
+}
+
 fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> Result<(), String> {
     let scene_base = authored.options.scene_base;
     // Views are needed even on the scene base: they are the camera envelope
@@ -9722,12 +9758,53 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             [authored.camera.position[0], authored.camera.position[2]],
             |view| [view.position[0], view.position[2]],
         ));
+        let mut window_dims = [
+            pack.dims[0] as usize,
+            pack.dims[1] as usize,
+            pack.dims[2] as usize,
+        ];
+        let mut window_origin = pack.support_origin;
+        if options.walk {
+            // Size the resident window to the whole source-paced walk span so
+            // recording never recenters mid-clip (recentering re-uploads the
+            // GI/shadow support and pops lighting for one frame).
+            let speed = source_walk_speed(&options.bundle);
+            let span = (speed * options.frames.max(1) as f32 / options.fps.max(1.0e-3))
+                .clamp(4.0, 64.0);
+            let axis = first_view.as_ref().map_or(
+                [authored.camera.yaw.sin(), authored.camera.yaw.cos()],
+                |view| [view.yaw.sin(), view.yaw.cos()],
+            );
+            let start = progression_origin.unwrap_or([0.0, 0.0]);
+            let end = [start[0] + axis[0] * span, start[1] + axis[1] * span];
+            // Forward/back margin along the source progression plus a lateral
+            // apron so a curved collision-free or spine path never crosses the
+            // window edge mid-recording.
+            let along = 2.0f32;
+            let lateral = 6.0f32;
+            let perp = [-axis[1], axis[0]];
+            let fwd0 = [start[0] - axis[0] * along, start[1] - axis[1] * along];
+            let fwd1 = [end[0] + axis[0] * along, end[1] + axis[1] * along];
+            let corners = [
+                [fwd0[0] + perp[0] * lateral, fwd0[1] + perp[1] * lateral],
+                [fwd0[0] - perp[0] * lateral, fwd0[1] - perp[1] * lateral],
+                [fwd1[0] + perp[0] * lateral, fwd1[1] + perp[1] * lateral],
+                [fwd1[0] - perp[0] * lateral, fwd1[1] - perp[1] * lateral],
+            ];
+            let min_x = corners.iter().map(|c| c[0]).fold(f32::INFINITY, f32::min);
+            let max_x = corners.iter().map(|c| c[0]).fold(f32::NEG_INFINITY, f32::max);
+            let min_z = corners.iter().map(|c| c[1]).fold(f32::INFINITY, f32::min);
+            let max_z = corners.iter().map(|c| c[1]).fold(f32::NEG_INFINITY, f32::max);
+            let cell = pack.support_cell.max(1.0e-4);
+            let need_x = ((max_x - min_x) / cell).ceil() as usize;
+            let need_z = ((max_z - min_z) / cell).ceil() as usize;
+            window_dims[0] = need_x.clamp(window_dims[0], 256);
+            window_dims[2] = need_z.clamp(window_dims[2], 256);
+            window_origin[0] = min_x;
+            window_origin[2] = min_z;
+        }
         let win_options = WindowOptions {
-            dims: [
-                pack.dims[0] as usize,
-                pack.dims[1] as usize,
-                pack.dims[2] as usize,
-            ],
+            dims: window_dims,
             cell: pack.support_cell,
             motor_min_scale: 0,
             max_regions: 250_000,
@@ -9742,7 +9819,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             observed_projection: std::env::var_os("RHEO_GRAMMAR_BASELINE").is_none(),
             arch_fit: bundle_arch_fit,
             capture_subspace,
-            origin: Some(pack.support_origin),
+            origin: Some(window_origin),
             floor,
             ..WindowOptions::default()
         };
@@ -10016,7 +10093,14 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     let mut walk_rolls: Vec<f32> = Vec::new();
     let mut walk_roll = 0.0f32;
     let mut walk_forward_default = false;
+    let mut walk_speed = 2.0f32;
     if options.walk {
+        // Source-paced showcase walk: derive camera speed from the measured
+        // observer optical-flow pace (fallback route speed/default), not a
+        // fixed creep. `RHEO_WALK_SPEED` overrides for experiments.
+        walk_speed = source_walk_speed(&options.bundle);
+        let walk_duration = options.frames.max(1) as f32 / options.fps.max(1.0e-3);
+        let walk_apron = (walk_speed * walk_duration * 1.25).max(5.0);
         match density_grid.as_ref() {
             Some((cells, lo, dims, voxel, gain)) => {
                 let cell = std::env::var("RHEO_WALK_CELL")
@@ -10133,8 +10217,8 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                     authored.room_max[2],
                 );
                 if envelope.len() >= 2 {
-                    support.fill_floor(floor_y, &envelope, 5.0);
-                    support.restrict_to_path(&envelope, 5.0);
+                    support.fill_floor(floor_y, &envelope, walk_apron);
+                    support.restrict_to_path(&envelope, walk_apron);
                     if std::env::var_os("RHEO_NO_SCENE_SUPPORT").is_none() {
                         support.add_floor_rect(
                             authored.room_min[0],
@@ -10148,9 +10232,9 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 if let Some(pack) = authored.options.holon_pack.as_deref() {
                     apply_holon_support(pack, &mut support, floor_y)?;
                     // The pack is the floor/obstacle authority; the observed
-                    // envelope still supplies the entry apron where the camera
-                    // stood. It fills holes, never displaces a blocked cell.
-                    support.fill_floor(floor_y, &envelope, 5.0);
+                    // envelope plus the source-paced walk apron supplies the
+                    // entry floor. It fills holes, never displaces a blocked cell.
+                    support.fill_floor(floor_y, &envelope, walk_apron);
                     support.recompute_walkable();
                     eprintln!(
                         "walk: support authority is the Holon pack ({} regions)",
@@ -10277,12 +10361,14 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                         _ => None,
                     }
                 });
+                let duration = walk_duration;
+                let default_distance = (walk_speed * duration).clamp(4.0, 64.0);
                 let forward_goal = observed_views.first().map_or(observed_end, |first| {
                     let distance = std::env::var("RHEO_WALK_DISTANCE")
                         .ok()
                         .and_then(|v| v.parse::<f32>().ok())
                         .filter(|v| v.is_finite() && *v > 0.0)
-                        .unwrap_or(4.0);
+                        .unwrap_or(default_distance);
                     [
                         walk_start[0] + first.yaw.sin() * distance,
                         0.0,
@@ -10428,6 +10514,105 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                         }
                     }
                     None => eprintln!("walk: no walkable support found"),
+                }
+                // Source-paced spine showcase: when the collision support
+                // exposes only a small observed pocket (flat/short captures),
+                // walk the generated level's chamber spine through the portal
+                // centers at the measured source speed. The support walk
+                // remains the default whenever it covers the pace distance.
+                if forward_default {
+                    let available: f32 = walk_poses
+                        .windows(2)
+                        .map(|w| {
+                            let d = [
+                                w[1].position[0] - w[0].position[0],
+                                w[1].position[1] - w[0].position[1],
+                                w[1].position[2] - w[0].position[2],
+                            ];
+                            d[0].hypot(d[1]).hypot(d[2])
+                        })
+                        .sum();
+                    let target = walk_speed * walk_duration;
+                    let force_spine = std::env::var_os("RHEO_WALK_SPINE").is_some();
+                    if force_spine || available < 0.75 * target {
+                        if let Some(stream) = stream_state.as_ref() {
+                            let opts = stream.options;
+                            let origin = opts.origin.unwrap_or(stream.seed.bounds.min);
+                            let high = [
+                                origin[0] + opts.dims[0] as f32 * opts.cell,
+                                origin[1] + opts.dims[1] as f32 * opts.cell,
+                                origin[2] + opts.dims[2] as f32 * opts.cell,
+                            ];
+                            if let Some(spine) = rheo_dzog::unfoldment::chamber_spine(
+                                &stream.seed,
+                                opts,
+                                origin,
+                                high,
+                            ) {
+                                let eye_y = spine.floor_y - support.down_y * eye;
+                                let start = rheo_dzog_render::room::RoomCamera {
+                                    position: [
+                                        spine.origin[0],
+                                        eye_y,
+                                        spine.origin[2],
+                                    ],
+                                    yaw: spine.yaw,
+                                    pitch: 0.0,
+                                    fov_deg: observed_views
+                                        .first()
+                                        .map_or(60.0, |v| v.fov_deg),
+                                };
+                                let step = 0.10f32;
+                                let count = ((target / step).ceil() as usize).max(2);
+                                let mut poses = Vec::with_capacity(count + 1);
+                                for index in 0..=count {
+                                    let s = (target * index as f32 / count as f32).min(target);
+                                    poses.push(rheo_dzog_render::room::RoomCamera {
+                                        position: [
+                                            spine.origin[0] + spine.axis_v[0] * s,
+                                            eye_y,
+                                            spine.origin[2] + spine.axis_v[2] * s,
+                                        ],
+                                        yaw: spine.yaw,
+                                        pitch: 0.0,
+                                        fov_deg: start.fov_deg,
+                                    });
+                                }
+                                let start = poses[0].clone();
+                                eprintln!(
+                                    "walk: source-paced spine fallback ({:.1} m support path < {:.1} m target), {:.1} m along axis {:?}",
+                                    available, target, target, spine.axis_v
+                                );
+                                if std::env::var("RHEO_WALK_DEBUG").is_ok() {
+                                    eprintln!(
+                                        "walk: spine start {:?} yaw {:.2} pitch {:.2} -> origin {:?} yaw {:.2} eye_y {:.2} floor {:.2}",
+                                        start.position, start.yaw, start.pitch,
+                                        spine.origin, spine.yaw, eye_y, spine.floor_y
+                                    );
+                                }
+                                walk_poses = poses;
+                                walk_rolls = vec![walk_roll; walk_poses.len()];
+                                if let Ok(path) = std::env::var("RHEO_WALK_POSES") {
+                                    let values: Vec<serde_json::Value> = walk_poses
+                                        .iter()
+                                        .map(|c| {
+                                            serde_json::json!({
+                                                "position": c.position,
+                                                "yaw": c.yaw,
+                                                "pitch": c.pitch,
+                                                "roll": walk_roll,
+                                                "fov_deg": c.fov_deg
+                                            })
+                                        })
+                                        .collect();
+                                    let _ = std::fs::write(
+                                        path,
+                                        serde_json::to_string_pretty(&values).unwrap_or_default(),
+                                    );
+                                }
+                            }
+                        }
+                    }
                 }
             }
             None => eprintln!("walk: needs a density grid section"),
@@ -10749,16 +10934,34 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             .unwrap_or_default()
     };
     if !walk_poses.is_empty() {
-        if walk_forward_default && options.frames >= 2 && walk_poses.len() > 1 {
+        if options.frames >= 2 && walk_poses.len() > 1 {
             let target = options.frames as usize;
-            let last = (walk_poses.len() - 1) as f32;
+            let duration = target as f32 / options.fps.max(1.0e-3);
+            let mut cumulative = Vec::with_capacity(walk_poses.len());
+            cumulative.push(0.0f32);
+            for pair in walk_poses.windows(2) {
+                let d = [pair[1].position[0] - pair[0].position[0],
+                         pair[1].position[1] - pair[0].position[1],
+                         pair[1].position[2] - pair[0].position[2]];
+                cumulative.push(cumulative.last().copied().unwrap_or(0.0) + d[0].hypot(d[1]).hypot(d[2]));
+            }
+            let available = cumulative.last().copied().unwrap_or(0.0);
+            let traversed = (walk_speed * duration).min(available).max(1.0e-4);
             let mut resampled = Vec::with_capacity(target);
+            let mut segment = 0usize;
             for k in 0..target {
-                let s = k as f32 / (target - 1) as f32 * last;
-                let i = (s.floor() as usize).min(walk_poses.len() - 2);
-                let t = (s - i as f32).clamp(0.0, 1.0);
-                let a = &walk_poses[i];
-                let b = &walk_poses[i + 1];
+                let s = if target > 1 {
+                    traversed * k as f32 / (target - 1) as f32
+                } else {
+                    0.0
+                };
+                while segment + 2 < walk_poses.len() && cumulative[segment + 1] < s {
+                    segment += 1;
+                }
+                let a = &walk_poses[segment];
+                let b = &walk_poses[segment + 1];
+                let span = (cumulative[segment + 1] - cumulative[segment]).max(1.0e-6);
+                let t = ((s - cumulative[segment]) / span).clamp(0.0, 1.0);
                 let mut yaw_delta = b.yaw - a.yaw;
                 while yaw_delta > std::f32::consts::PI {
                     yaw_delta -= std::f32::consts::TAU;
@@ -10777,6 +10980,14 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                     fov_deg: a.fov_deg + (b.fov_deg - a.fov_deg) * t,
                 });
             }
+            eprintln!(
+                "walk: source-paced {:.2} m/s, available {:.1} m, traversed {:.1} m in {:.2} s (actual {:.2} m/s)",
+                walk_speed,
+                available,
+                traversed,
+                duration,
+                traversed / duration.max(1.0e-6)
+            );
             walk_poses = resampled;
             walk_rolls = vec![walk_roll; target];
         }
@@ -11207,11 +11418,14 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             let cell = stream.pack.support_cell.max(1.0e-4);
             let half_x = stream.pack.dims[0] as f32 * cell * 0.5;
             let half_z = stream.pack.dims[2] as f32 * cell * 0.5;
-            let cx = stream.pack.support_origin[0] + half_x;
-            let cz = stream.pack.support_origin[2] + half_z;
-            let dx = scene.camera.position[0] - cx;
-            let dz = scene.camera.position[2] - cz;
-            if dx.hypot(dz) >= stream.step {
+            let edge_margin = stream.step.min(1.5).max(1.0);
+            let min_x = stream.pack.support_origin[0] + edge_margin;
+            let max_x = stream.pack.support_origin[0] + 2.0 * half_x - edge_margin;
+            let min_z = stream.pack.support_origin[2] + edge_margin;
+            let max_z = stream.pack.support_origin[2] + 2.0 * half_z - edge_margin;
+            let cam_x = scene.camera.position[0];
+            let cam_z = scene.camera.position[2];
+            if cam_x < min_x || cam_x > max_x || cam_z < min_z || cam_z > max_z {
                 let qx = (scene.camera.position[0] / cell).round() * cell - half_x;
                 let qz = (scene.camera.position[2] / cell).round() * cell - half_z;
                 let mut opts = stream.options;
@@ -11650,11 +11864,23 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             renderer.set_architecture_haze(architecture_haze);
             renderer.set_architecture_material(architecture_material);
             let stone_surface_family = stream_state.as_ref().is_some_and(|stream| {
-                !stream
+                // Same weighted-majority law as the closure: a minority of
+                // panel motifs in a mostly masonry/timber observed level must
+                // not flip the whole world into the industrial shader family.
+                let panel_weight: f32 = stream
                     .seed
                     .materials
                     .iter()
-                    .any(|m| m.form == rheo_dzog::observed_level::MATERIAL_FORM_PANEL)
+                    .filter(|m| m.form == rheo_dzog::observed_level::MATERIAL_FORM_PANEL)
+                    .map(|m| m.weight.max(0.0))
+                    .sum();
+                let total_weight: f32 = stream
+                    .seed
+                    .materials
+                    .iter()
+                    .map(|m| m.weight.max(0.0))
+                    .sum();
+                !(total_weight > 0.0 && panel_weight >= 0.5 * total_weight)
             });
             renderer.set_architecture_surface_family(&queue, stone_surface_family);
             renderer.set_architecture_triangles(&queue, &architecture_triangles);
@@ -11703,8 +11929,9 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     }
     let render_start = std::time::Instant::now();
     // Observed-radiance closure: when the exact architecture carrier is the
-    // frame, calibrate its display exposure against the nearest observed
-    // view's world luminance. Reflectance radiance takes the one filmic
+    // frame, calibrate its display exposure against the observed world's
+    // median central luminance over the poses the clip actually renders (the
+    // walk route when present). Reflectance radiance takes the one filmic
     // display curve; exposure scales all inferred light uniformly without
     // touching observed-radiance playback (which keeps exposure 1 and display
     // identity). Diagnostic env overrides skip this.
@@ -11725,13 +11952,35 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         && std::env::var_os("RHEO_FIT_AMBIENT_B").is_none()
         && !still_exposures.iter().any(Option::is_some);
     if calibration_allowed
-        && let Some(target) = nearest_observed_world_luma(&observed_field.views, &scene.camera)
+        && let Some(target) = observed_bundle_world_luma(&observed_field.views)
     {
         let base_ambient = scene.options.ambient;
         let base_light = bundle_arch_fit.light_gain * ARCH_LIGHT_CONTRAST;
         let mut exposure = 1.0f32;
         renderer.set_observed_hidden_now(&queue, true);
         renderer.set_display_identity(false);
+        // Probe the route the clip will actually render, not only pose 0: a
+        // walk through distinct observed rooms must not be exposed to one
+        // dark room's brightness (or overcook brighter rooms). Up to nine
+        // evenly spaced poses; a still clip probes its single camera.
+        let calibration_camera = scene.camera.clone();
+        let probe_poses: Vec<rheo_dzog_render::room::RoomCamera> =
+            if !still_poses.is_empty() {
+                let n = still_poses.len();
+                let count = n.min(9);
+                (0..count)
+                    .map(|i| {
+                        let index = if count > 1 {
+                            i * (n - 1) / (count - 1)
+                        } else {
+                            0
+                        };
+                        still_poses[index].clone()
+                    })
+                    .collect()
+            } else {
+                vec![calibration_camera.clone()]
+            };
         // Settle the field's GI cascade before measuring: the first rendered
         // frames of a cold world are its convergence, not its scene (measured:
         // Q2 central luma 67 -> 107 -> 107.8 over three renders).
@@ -11743,26 +11992,32 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             let _ = renderer.render(&device, &queue, &view, render_w, render_h, &scene)?;
         }
         for iter in 0..5 {
-            scene.options.ambient = base_ambient;
-            scene.options.exposure = exposure;
-            renderer.set_architecture_light_gain(base_light);
-            renderer.update_with_frame(&queue, &scene, &level_frame.field)?;
-            let _ = renderer.render(&device, &queue, &view, render_w, render_h, &scene)?;
-            let probe = readback_rgba(
-                &device,
-                &queue,
-                &texture,
-                &readback,
-                render_w,
-                render_h,
-                padded,
-                options,
-                ssaa,
-            )?;
-            let measured = rgba_central_luma(&probe, options.width as usize, options.height as usize)
-                .unwrap_or(0.0);
+            let mut sum = 0.0f32;
+            for pose in &probe_poses {
+                scene.camera = pose.clone();
+                scene.options.ambient = base_ambient;
+                scene.options.exposure = exposure;
+                renderer.set_architecture_light_gain(base_light);
+                renderer.update_with_frame(&queue, &scene, &level_frame.field)?;
+                let _ = renderer.render(&device, &queue, &view, render_w, render_h, &scene)?;
+                let probe = readback_rgba(
+                    &device,
+                    &queue,
+                    &texture,
+                    &readback,
+                    render_w,
+                    render_h,
+                    padded,
+                    options,
+                    ssaa,
+                )?;
+                sum += rgba_central_luma(&probe, options.width as usize, options.height as usize)
+                    .unwrap_or(0.0);
+            }
+            let measured = sum / probe_poses.len().max(1) as f32;
             eprintln!(
-                "lighting closure: iter {iter} target {target:.2} probe {measured:.2} exposure {exposure:.3}"
+                "lighting closure: iter {iter} target {target:.2} probe {measured:.2} exposure {exposure:.3} ({} poses)",
+                probe_poses.len()
             );
             if (measured - target).abs() <= 0.012 * target.max(1.0) {
                 break;
@@ -11778,6 +12033,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             }
             exposure = next;
         }
+        scene.camera = calibration_camera;
         inferred_exposure = exposure;
         let display_identity = observed_playback || !observed_hidden;
         scene.options.exposure = if display_identity {
