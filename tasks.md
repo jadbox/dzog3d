@@ -1,30 +1,480 @@
-# Tasks
+# Tasks — one observed world: source-faithful surfaces, objects and level order
 
-> Fresh active task file started 2026-12-17. All completed work lives in
-> [`docs/tasks-archive-2026-12-17.md`](docs/tasks-archive-2026-12-17.md):
-> the W1–W8/foundation archive, the Rheo-gen integration plan (I0–I4), and
-> the follow-up camera cinematic polish + Q2 wall texture plan (C1–C3).
-> Design truth remains [`docs/whitepaper.md`](docs/whitepaper.md).
+> Active plan started 2026-12-17. Completed work lives in
+> [`docs/tasks-archive-2026-12-17.md`](docs/tasks-archive-2026-12-17.md)
+> (W1–W8/foundation, integration I0–I4, camera/wall polish C1–C3).
+> Design truth: [`docs/whitepaper.md`](docs/whitepaper.md). Spirit and law:
+> [`docs/brainstorming/2026-12-14-q2-infinite-video-world.md`](docs/brainstorming/2026-12-14-q2-infinite-video-world.md),
+> [`../The_Undivided_universe.md`](../The_Undivided_universe.md) (ch. 15).
+> Read `AGENTS.md`, the book, the whitepaper and the spirit document before a
+> slice. Every landed law updates the whitepaper in the same work.
 
-## Active work
+## Mission
 
-No active tasks remain.
+Close the measured source-fidelity gap in **surface details, materials, objects
+and level structure** while collapsing the remaining parallel internal paths
+into one lawful pipeline:
 
-## Latest evidence (2026-12-17)
+> **One undivided pre-space, one generative pair, many lawful projections.**
+> One frame, one Field–Region Complex, one active set, one provenance channel,
+> one clock.
 
-- Cinematic walk camera: smoothed walkable path, forward look-ahead heading,
-  damped rate-limited turning (`<=1.15 rad/s`, Q2 equivalent max 2.74°/frame
-  vs ~10°/frame grid whips), exact observed first view with 0.55 s intro blend.
-- Q2 polished clip `out/1325_q2_holon_free_6s.mp4` (`3b3b2de2163e...`):
-  delta mean 8.49 / p95 14.83 / max 20.89 (was 11.21 / 28.89 / 34.83); luma
-  35.31–91.31 mean 64.64, central 44.73, clip 0.0001%; AV1 Main yuv420p
-  1280×720 24 fps + AAC-LC 44.1 kHz stereo.
-- Wolf polished clip `out/1326_wolf3d_holon_free_6s.mp4` (`beb8234d5aba...`):
-  luma 64.35–140.71 mean 95.73, central 87.70, clip 0.0001%, exposure 1.062;
-  same media spec.
-- Walls: `ArchReflectance` normals + layered procedural panel/masonry/timber
-  detail (seams, service bays, plates, paint wear, brick grain/mortar relief)
-  with footprint band-limiting, wall-only monochrome de-lit grain, and no
-  observed radiance on inferred geometry.
-- Tests/gates: `qa.py test` passes all four product crates; `qa.py gates`,
-  lawful 33/33 and single-world 9/9 pass.
+The engine already has the right contracts: one observed-world record, a pure
+closure planner, one Holon support, a deterministic rebuild chain. What remains
+is that the record is still mostly 2D colour clustering, the closure is still a
+linear chamber kit, materials are still role-branched procedural shaders, and
+objects/actors still live outside the world record. This plan integrates those
+systems rather than adding another layer onto them.
+
+### Theory grounding (book → engine law)
+
+- **Implicate/explicate order, holomovement.** One world record is enfolded
+  from the whole source process; geometry, material, objects and level are
+  lawful projections of it. Detail is recovered by **unfold → compare against
+  observation → re-enfold residual** (analysis-by-synthesis), not by painted
+  presets.
+- **Form, not magnitude.** Material and level laws take their parameters from
+  measured *form* (spatial structure, proportions, contact order, orientation,
+  scale, topology), not from brightness/tint scaling or palette categories.
+- **Process before objects.** An object/feature is a stable local p-set pattern
+  supported by the world (or attached to the observer), with provenance and a
+  temporal mode; it is not a primitive type branch. Fission/fusion and
+  appearance/disappearance are recorded as uncertainty.
+- **Field–region duality and the contact matrix.** Surface appearance and level
+  geometry are two faces of the same p-set/contact complex. Locality is a
+  *sparsity property* of the contact matrix, not an assumption; branches, loops,
+  level changes and open-sky relations are ordinary contact relations that must
+  not be forced into a corridor chain. Repeated motifs (orders of similar
+  differences) become structure only where they make contact.
+- **Wholeness is prior to parts.** A material p-set is radiance *and* form
+  together; a level is its contact complex, not a catalog of room templates.
+
+## Current diagnosis (measured 2026-12-17, commit `2f3766b3`)
+
+**Visual audit (Rheo `inspect_media`, advisory local model; `reaper`
+unavailable).** Paired source/render frames at 2.5 s confirm the measured gap
+qualitatively:
+- **Q2 pair:** source is a dark gritty industrial corridor — rusted riveted
+  metal walls, orange-tinted vents/grating, high-contrast directional shadow,
+  weapon/crosshair/HUD. Render is a clean, brighter olive/tan panel room with
+  a dark brick wall not in the source, flatter uniform light, a domestic/office
+  layout, and no weathered high-frequency detail or observer-attached weapon/HUD.
+- **Wolf pair:** source has saturated blue block-stone walls, a cyan/teal door
+  with keypad, green pendant lamp, grey floor, pistol and HUD bar. Render is a
+  smooth teal-grey tiled corridor with a generic arch/doorway, flat blue banner
+  panel and white floor; material, palette, doors/lamp and room structure do not
+  match.
+Treat the model read as advisory evidence only; the F0 gate supplies the
+attested measurement.
+
+1. **Observation is still 2D theme clustering, not one world on one support.**
+   `observed_level.rs` clusters sampled frames by four-band 64-bin lifted colour
+   histograms and derives extents/openness/portals from wall-band coverage.
+   Q2: 215/300 valid frames → 14 regions / 136 observed materials / 80 features
+   (world digest `f923b626…`); Wolf: 286/300 → 15 / 145 / 85 (`a74a4c26…`).
+   Production still runs a separate ~1 fps, ≤320 px RGB scan (`work/level_frames`)
+   disjoint from the 6 fps observer/evidence pass (`work/frames`, depth, masks),
+   so regions/features are not aligned to poses, depth or actor layers. The
+   separate `ObserverRecord` (poses, masks/layers, tracks), `capture` PGA
+   assessment, robust plane/contact extractors and wholeness channels are not
+   the source of region geometry, contacts or objects. `append_observed_world`
+   appends materials without remapping atoms, so `SeedBiome::from_implicate`
+   plane families mostly fall back; `wholeness` channels receive only material/
+   region/edge counts. `project_room_set()` drops openness, ceiling openness,
+   portal width, aspect, confidence, support counts, contact weights, light and
+   non-wall forms; `observed/rooms` is still packed/read as a fallback and
+   `lawful_projection_gate.py` still locks the legacy schema.
+2. **Closure is still a linear room kit.** `chamber_plan` lays one-dimensional
+   cells along one axis; portal kind is `k.rem_euclid(3)`, annexes/variants are
+   hash thresholds, `ChamberStyle::{Panel,Stone}` branches on material form,
+   and all chambers share one floor/ceiling frame. `ceiling_openness`,
+   `portal_width`, `light` and `contact_weights` are discarded or unused; sky is
+   guessed from the brightest material. The route visits 8 chambers across 7/14
+   (Q2) and 7/15 (Wolf) regions; `closure_report`/`route_report` recompute the
+   plan separately, and play uses the route mainly for tracing/fallback spine.
+   Source-region sheets show sky, courtyards, corridors, doors, varied machinery
+   and spaces; closed-chamber sheets show eight schematic boxes.
+3. **Materials are split, role-branched and lossy.** Four-band colour histograms
+   capture tint, not spatial structure. Observer roughness is fixed `0.75` and
+   form is inferred only for the wall role (accent/floor/ceiling stay 0). The
+   field-texture baker writes five fixed 128×128 luma swatches whose atlas
+   origin collides with observed material tiles 0–4; shader sampling reaches
+   only wall role 10 and a synth swatch. `SeedMaterial` / `ObservedMaterial` /
+   `ArchQuad.form` / `ARCH_FORM_*` constants / WGSL role 1–17 and descriptor
+   34–44 chains overlap. `surface_split_mode`, `q2_role_reflectance`,
+   `appearance_albedo`, `synth_material_color`, `material_micro` and
+   `holon_field_material` form multiple appearance laws; Q2 role priors, floor/
+   ceiling gains and a green-marble branch hardcode form. `reproject_gate.py`
+   shows source high-pass carries through recorded views (SSIM 0.7001 vs
+   styled 0.6517), but that path is offline, not live architecture/wall shading.
+4. **Objects and temporal processes are absent from the world record.**
+   `ObservedFeature` is a normalized 2D anchor/half-extent from at most two
+   colour-bin peaks per support (`FEATURE_MAX_PER_SUPPORT = 2`), stamped
+   `inferred_closure(0)` even from observation; closure maps every feature to
+   shallow relief boxes, banners, screens or lamp housings and re-labels emitted
+   quads inferred; `play.rs` drops observed non-emissive decal features
+   (`role == 6 && ARCH_FORM_DECAL`) from the rendered carrier. Observer actor
+   masks are used only to exclude pixels from depth/frames. HUD/viewmodel,
+   interactables, capsules, style billboards and `ActorJson`/`BodyTrack` bodies
+   follow separate paths. Source crates, consoles, doors, switches, lamps,
+   banners, furniture, machinery and enemies have no faithful p-set support,
+   geometry or temporal mode.
+5. **The one-support claim is still split by carrier, runtime and diagnostics.**
+   Observed mesh/DMESH, density DDENS, witness depth, Holon DDA, exact
+   architecture triangles and synth panels/capsules/spheres coexist with
+   `RHEO_*` toggles; `play.rs` mesh loaders leave textures/material maps/
+   synthetic data empty. Headless `play.rs` and interactive `play_window.rs` assemble different
+   scene carriers (window lacks architecture stream, field texture, route and
+   observed-depth setup). Navigation support has multiple builders (`NavField`,
+   `FieldSupport`, `scene_support`, `build_support_for_bundle`, Holon/observed
+   support helpers). ~218 unique `RHEO_*`/`DZOG_*` switches and partial config
+   types (`RoomOptions`, `ArchFit`, `SceneOptionsJson`) have inconsistent
+   precedence; WGSL constants/camera layout are hand-mirrored from Rust. The
+   closure projects quads separately from the support compiler and loses fields
+   in `ChamberSpec::as_room()`. Legacy `plan_corridor`/`plan_masonry` remain
+   `cfg(test)` fixtures only.
+6. **Fidelity is not measured.** Existing gates certify observer/world
+   consistency, diversity, provenance and closure digests — not proximity to
+   the source's surfaces, materials, objects or topology; `docs/gates.json` is
+   stale and canonical artifact hashes shifted several times on 2026-12-17.
+   Contact sheets are qualitative. Clips `out/1325_q2_holon_free_6s.mp4`
+   (`3b3b2de2163e…`) and `out/1326_wolf3d_holon_free_6s.mp4`
+   (`beb8234d5aba…`) still read as dark generic panel/stone boxes and pale
+   generic blocks beside the source's detailed riveted metal, stone, doors,
+   lamps, courtyard and machinery.
+
+## Non-negotiable laws
+
+- **One record.** Observer → seed → biome → unfoldment → route/play → reports
+  read one versioned world record; legacy records are projections/tests only.
+- **No branches on game/video/capture kind.** Observability (PGA capture
+  subspace, depth/pose/plane evidence) decides what is measured vs inferred;
+  one path handles 2D, 2.5D, raycast, isometric and 3D.
+- **No palette-hue semantics, magic style thresholds, hash-picked kits, or
+  hand-authored room/template grammar on the production path.** Priors must be
+  named, seed-derived where measured, and labelled where unmeasured.
+- **Observed never upgrades; inference is labelled.** Observed radiance/pages
+  only on observed geometry; inferred surfaces get de-lit statistical form and
+  albedo, never observed radiance copied; actors/HUD/viewmodel never enter
+  world seed/pages/GI/features.
+- **Form, not magnitude.** Surface/level/object parameters come from measured
+  spatial form, proportions and contacts; no brightness-scaled pseudo-detail.
+- **One support, one material law, one clock, one provenance channel.**
+- **Every slice** lands code + focused tests + a structured gate/report +
+  whitepaper law update; existing gates stay green; heavy artifacts under
+  `/mnt/storage/opencode` (< 10 GB); `/tmp/opencode` throwaway only.
+
+## Plan F0–F6
+
+### F0 — Freeze baseline, measure source fidelity, define the one record
+
+- [ ] **F0.1 — Freeze the 2026-12-17 baseline.** Commit the clean baseline
+  before edits; record canonical bundles (Q2 `98b98c58b87c…`, Wolf
+  `a35d1abff585…`), clips `1325`/`1326`, gate counts, storage size and the
+  visual/contact-sheet audit under `/mnt/storage/opencode/source_fidelity/`.
+  Keep old bundles/clips as comparison evidence; never overwrite history.
+- [ ] **F0.2 — Source-fidelity report and gate.** Add
+  `scripts/source_fidelity_gate.py` producing `rheo-source-fidelity/1` JSON,
+  wired into `qa.py gates`, measuring source vs world/render on **held-out**
+  source frames/windows and matched observed poses/regions:
+  - **Level/contact:** region/contact graph structure, held-out chronology
+    prediction, portal/aperture/open-sky/floor-level relations, room extent
+    and proportion distributions, route coverage of the region graph.
+  - **Surface/material:** multi-scale spatial detail (edge energy, sharpness,
+    frequency-band ratios), orientation/anisotropy statistics, albedo/chroma
+    and emission distributions, relief/roughness cues, material-form agreement
+    per support and source coverage of observed supports.
+  - **Objects/features:** per-region object support recall/precision,
+    anchor/extent/orientation/attachment match, static-object vs
+    actor/observer-layer separation.
+  - **Controls and honesty:** video swap, frame shuffle, static clip, generic
+    closure baseline and seed swap must fail or score worse; report per-region
+    tables and source/render crop sheets (including the three-axis visual audit:
+    surfaces/materials, objects, level structure). Thresholds are frozen with
+    the F0 baseline report and not moved mid-plan.
+- [ ] **F0.3 — One record schema (`rheo-observed-world/2`).** Promote
+  `ObservedWorld` into the single record carrying:
+  - `WorldRegion`: support surfaces/patches, measured extents/aspect/floor/
+    ceiling levels, openness/ceiling openness/sky, apertures/portals, per-
+    support material p-sets, object/feature references, contacts, light,
+    weight/confidence/unknown/provenance.
+  - `MaterialPset`: albedo/reflectance, roughness/metallic/emission, measured
+    spatial-form statistics, source coverage/confidence, observed vs inferred
+    provenance, explicit merge policy, and an `AppearanceRecord` face
+    (`radiance | reflectance`), UV basis, atlas/mip ownership and
+    sample-vs-form precedence so light applies once.
+  - `ObjectPset`: region/support, 3D anchor/orientation/extent/depth/relief
+    profile, material/form, emission, attachment relation, temporal mode and
+    lifetime/cadence, confidence/provenance, actor/observer-attached flag.
+  - `RegionContact`: transition weight/chronology, portal/aperture geometry,
+    dihedral/level delta/transition motor, confidence/provenance.
+  Make `SeedRoom` / `BiomeRegion` / `ChamberSpec` / `ObservedRoomSet` derived
+  views or versioned projections of this record, and make lossless
+  `ObservedWorld → SeedBiome` mapping (including atom/material remapping and
+  full field consumption in wholeness channels) part of the contract. Add
+  validation, round-trip, digest and legacy-v1 decode tests; update whitepaper
+  §3.1.4 and ledger.
+
+### F1 — One observed world on one support
+
+- [ ] **F1.1 — Single observer pass, 3D-capable regions.** Fuse
+  `ObserverRecord` (poses, masks/layers, flow/tracks), `capture` PGA
+  observability, robust plane/contact fitting and whole-video appearance into
+  one observer pass feeding the record. Drop the separate ~1 fps/≤320 px RGB
+  scan from production: observe from the same frames/evidence as pose, depth,
+  masks and actor layers. Assign frames/regions from whole-video motion/pose/
+  appearance order (not colour alone); exclude HUD/viewmodel/actor masks from
+  world pixels; lift observed surfaces, extents, openness, floor/ceiling levels
+  and apertures into world-space support where depth/pose/planes are observable,
+  and into an explicitly labelled planar/raycast subspace where they are not.
+  Preserve dark-frame retention, unknown/refusal coverage and determinism.
+  Tests: synthetic dark/bright/outdoor/multi-room scenes; Q2/Wolf coverage and
+  region counts; frame-shuffle/static/other-source refusal controls; headless/
+  observer mask alignment.
+- [ ] **F1.2 — Whole-video material p-sets (radiance + form).** Extract per
+  support/region material p-sets with spatial structure: multi-scale band
+  energies, gradient orientation/anisotropy, edge density/contrast, periodicity
+  (seam/brick/grille scale), connected-component size/shape, relief/roughness
+  and emission cues, plus de-lit albedo where light is inferable. Preserve
+  per-material source coverage and atlas/UV ownership (replace the five
+  fixed 128×128 luma swatches and tile 0–4 atlas collision with per-material
+  entries and separate field-texture/mip ownership). Keep radiance and
+  reflectance separate with coverage/confidence; merge policy explicit.
+  `observed_level` becomes the appearance-band extractor feeding this, not a
+  second world builder. Tests distinguish panel/masonry/timber/smooth/grille/
+  door forms and roughness/relief without hue thresholds; Q2/Wolf material
+  tables measured.
+- [ ] **F1.3 — Observed contact graph, portals and levels.** Extract region
+  contacts/chronology with portal/aperture geometry (position, width, height),
+  open-sky/ceiling openings, floor-level changes, dihedral/motor relations and
+  branch/loop topology where observable; mark unknown relations honestly.
+  Store in `RegionContact`/`WorldRegion`; expose graph metrics and
+  source-order prediction; carry `ceiling_openness`, `portal_width`, `light`
+  and contact weights into the plan instead of dropping them. Synthetic
+  multi-room/branch/level/outdoor capture tests; Q2/Wolf measured graph report.
+  Contacts are the level seed, not a route list.
+- [ ] **F1.4 — Migrate every consumer to the one record.** `seed build`,
+  `wholeness` fusion, `world report`, `--unfold-scene`, closure/route/play
+  consume the same record/digest; fix `append_observed_world` atom/material
+  remapping, make `SeedBiome` preserve all measured fields and make wholeness
+  channels read them. Stop packing/reading legacy `observed/rooms` in
+  production; update `lawful_projection_gate.py` to assert absence of
+  production legacy reads while keeping legacy projections test-only.
+  Observation/biome/wholeness/contact gates stay green; canonical bundles
+  rebuilt through the one chain.
+
+### F2 — One material p-set, one surface form
+
+- [ ] **F2.1 — Unified surface-form compiler.** Replace scattered material/
+  form fields (`SeedMaterial`, `ObservedMaterial`, `ArchQuad.form`,
+  `ARCH_FORM_*` maps) with one deterministic `SurfaceForm` derived from
+  `MaterialPset`: reflectance/roughness/metallic/emission, band-limited spatial
+  basis (frequencies/amplitudes/orientations/phase seeded by material identity),
+  edge/seam/relief/roughness profile, scale/anisotropy, coverage and provenance.
+  Include the `AppearanceRecord` face/UV/atlas/mip/sample-vs-form contract and
+  light-applies-once rule; preserve per-material roughness/form/scale on
+  architecture/feature/floor/ceiling carriers (no fixed `0.75`/form-0 loss).
+  One table feeds architecture, observed surfaces, objects and actors. Named
+  priors only where unmeasured; serialization, merge, atlas/mip and seed-digest
+  tests.
+- [ ] **F2.2 — One shader micro-surface path, no role branches.** Refactor
+  `room.wgsl` (`surface_split_mode`, `q2_role_reflectance`, `arch_*_height`,
+  `material_micro`/`synth_material_color`/`holon_field_material`, role/
+  descriptor chains) into one data-driven micro-surface evaluator over
+  `SurfaceForm` and pixel footprint: band-limited relief/normal/reflectance/
+  emission/roughness, no per-role or per-descriptor shading branches, no
+  hardcoded Q2 tile/coffer/facade/panel variants, role priors, floor/ceiling
+  gains or green-marble `kind == 6` branch. Single-source WGSL constants/
+  camera layout from Rust. Provenance gates the only split: observed supports
+  may sample de-lit observed detail/radiance where coverage is confident;
+  inferred supports synthesise form/albedo from measured material form and
+  never read observed radiance. Shader tests: band-limit/no-aliasing,
+  provenance isolation, deterministic repeat; extend conformance/lawful gates
+  to reject role-switch shading; update whitepaper material law.
+- [ ] **F2.3 — Residual re-enfolding (analysis-by-synthesis) on observed
+  supports.** Add one generic deterministic loop: project the current record
+  through the renderer/projector at observed poses, compare predicted
+  surface/material form to the source frames per region/support (residual
+  maps for structure, edges, albedo/detail), and update `MaterialPset`/
+  `SurfaceForm`/object p-sets with bounded steps to a fixed point/budget.
+  Residual detail stays on observed supports or is labelled inferred when
+  extrapolated. Bring the `reproject_gate` high-pass result (0.7001 vs 0.6517
+  styled) into the live observed-support path. Gate on held-out source frames
+  and controls (video swap, shuffled frames); measure improvement over F0
+  baseline; no per-game script.
+- [ ] **F2.4 — Material fidelity gate and source/render evidence.** Extend
+  `source_fidelity_gate.py` surface/material component; record source-crop vs
+  render-crop sheets at matched regions/materials and observed poses; verify
+  detail/sharpness/orientation/material agreement improves without aliasing,
+  clipping or observed-radiance leaks.
+
+### F3 — Objects, features and temporal processes
+
+- [ ] **F3.1 — One object/feature p-set extractor.** Build `ObjectPset` from
+  localized residual/connected support patterns tracked across frames: 3D
+  anchor/orientation/extent/depth/relief, material/form, emission, attachment,
+  temporal mode/lifetime and confidence. Promote observer actor masks from
+  exclusion-only masks into tracked free/attached processes with silhouette/
+  scale/trajectory and IoU/3D track evidence; keep HUD/viewmodel as the same
+  record with observer-attached provenance. Capture source objects (consoles,
+  crates, doors, switches, lamps, pillars, banners, machinery, furniture,
+  vegetation). Record fission/fusion and appearance/disappearance honestly;
+  never bake actors/observer into world surfaces. Fix observed feature
+  provenance (`inferred_closure(0)` bug) and do not drop non-emissive observed
+  features as decals; stop relabelling observed feature quads inferred. Tests:
+  synthetic static/animated/free/attached objects; Q2/Wolf object support
+  tables; no hue thresholds.
+- [ ] **F3.2 — One object geometry/material emitter through the support.**
+  Emit region-owned observed/inferred objects via a generic carrier from
+  `ObjectPset` (silhouette/extruded relief/bevel/fixture/volume profile) and
+  the same `SurfaceForm`; replace max-feature selection, shallow ad-hoc
+  boxes and the `play.rs` `role == 6 && ARCH_FORM_DECAL` skip with per-object
+  emitters using true provenance. Observed objects are pinned inside the
+  observed envelope; inferred continuation derives object distribution
+  (support/anchor/extent/form) from same-region invariants, labelled inferred;
+  no cross-room tiling; emissive objects feed luminaires by the same rule.
+  Tests: support attachment/no floaters, occlusion/shadow/walk support,
+  provenance/radiance isolation, feature-count and placement coverage.
+- [ ] **F3.3 — Temporal process channel on the one clock.** Carry observer
+  actor/object tracks and HUD/viewmodel layers as temporal processes attached
+  to supports/camera (static, animated, free, observer-attached) evaluated on
+  the one clock (master clock + derived phases, no per-object timers). Free
+  roam replays/interpolates observed processes in the observed timeline;
+  generated continuation processes are inferred/labelled. Collapse separate
+  interactable/capsule/style-billboard/`BodyPlan`/`EventGroupoid` paths onto
+  one process normal form where they duplicate support/identity; composition
+  by explicit support transform/alpha/provenance, never `if HUD`/`if weapon`.
+  Same geometry/material/transport path. Tests: no actor/HUD leakage into
+  world seed/pages/GI, deterministic timeline, manifest/trace records world vs
+  observer-attached, process branch/restore round-trip.
+- [ ] **F3.4 — Object fidelity gate and evidence.** Extend the fidelity gate's
+  object component (support recall/placement/extent/attachment, actor/observer
+  separation controls); source-vs-render object crop sheets; quantify closure
+  against the F0 baseline.
+
+### F4 — Contact-graph level unfoldment
+
+- [ ] **F4.1 — Pure region-complex planner.** Replace the `k`-chain
+  `chamber_plan` with a pure deterministic `RegionComplexPlan` over the world
+  record's region/contact graph: nodes carry measured region extents/
+  proportions/levels/openness/ceiling-openness/sky/materials/objects; edges
+  carry portal/aperture relations (position/width/height), transition motors,
+  dihedral/level deltas and confidence. Place region volumes by measured
+  relations and maximum-entropy closure for unobserved extents; support
+  branches, loops, steps/multi-level, courtyards and open-sky where measured;
+  derive sky from measured ceiling/openness evidence, not brightest material.
+  Remove `ChamberStyle`, hash annex/variant kits, `k.rem_euclid(3)` portals,
+  single-axis frame clamping and discarded `portal_width`/`light`/contact
+  weights. Pure plan exposed in diagnostics and computed once per
+  seed/options; synthetic topology tests.
+- [ ] **F4.2 — General boundary/aperture emitter.** Emit region boundaries,
+  floors/ceilings, thick partitions, steps/ramps, portals/doors/windows and
+  open-sky edges from the complex plan with one provenance law (observed
+  relations pinned, inferred labelled). Preserve walkability/headroom/
+  clearance, thick slabs, shadows/AO and material/object ownership. Retire
+  `ChamberSpec::as_room` lossy projections; closure/architecture/reports
+  consume the plan. Tests: branch/loop/level/outdoor synthetic worlds; no
+  game/name/hue branches or template kit; regenerate diversity checks on the
+  new plan.
+- [ ] **F4.3 — Route/walk/nav/report on the same graph.** Route report, walk
+  planning, navigation, streaming and exposure read the same complex/contact
+  graph and portals; route is not merely nearest-stop tracing, and walk uses
+  route edges/portals rather than the `chamber_spine` fallback. Collapse
+  parallel nav/support authorities (Holon pack + observed support as one
+  authority) and make headless/window walk parity tested. Route covers the
+  observed contact order and branches/levels without teleport/falling; source-
+  paced speed remains a recorded relation, not a game branch. Update manifest/
+  trace schema; contact sheets render source regions vs plan nodes/edges; new
+  topology gate checks held-out source contact-order prediction and fails on
+  linear-kit regression.
+- [ ] **F4.4 — Level fidelity gate and evidence.** Extend the fidelity gate's
+  level/topology component; measure source region/contact/portal/open-sky/
+  extent agreement and visual level structure on Q2/Wolf; compare to F0
+  baseline; update whitepaper level law.
+
+### F5 — One support, transport and runtime/debug consolidation
+
+- [ ] **F5.1 — One projection/hit/material/support path.** Collapse observed
+  mesh/DMESH, density DDENS, witness depth, inferred closure, Holon DDA,
+  exact architecture and object carriers into one explicit projection registry
+  + `SurfaceQuery` hit protocol (one `SurfaceHit` with support digest,
+  parity, confidence, material/form and provenance) across visibility, shadow,
+  GI, walk and transport. Define one carrier precedence and enforce it; renderer
+  selects by geometry form, provenance and material record only (no carrier/
+  role/game branch). Observed radiance stays on observed geometry; all inferred
+  geometry uses the same support/shading. Unify headless `play.rs` and
+  interactive `play_window.rs` on one `SceneRuntime` loader (architecture
+  stream, field texture, route, observed-depth/witness, actors identical);
+  fix mesh loaders that leave textures/material maps/synthetic data empty.
+  Unify provenance record/join law across carriers (including parent/source
+  digest, rejecting inferred-on-observed). Retire production grammar/legacy
+  fixtures; extend conformance/lawful/single-world/frame-audit gates.
+- [ ] **F5.2 — One report/trace/manifest and config/debug surface.**
+  Consolidate world/seed/closure/route/fidelity reports into one structured
+  schema chain; introduce a typed config precedence (bundle < params < run
+  overrides) replacing ~218 ad-hoc `RHEO_*`/`DZOG_*` switches and the split
+  `RoomOptions`/`ArchFit`/`SceneOptionsJson` types; migrate legacy grammar/
+  observation/feature/role toggles to manifest fields/test fixtures. Remove
+  duplicate WGSL/Holon constants and dimension copies between play paths.
+  Gates read JSON only; one `scripts/rebuild_world.py` command remains; no log
+  parsing. Update stale `docs/gates.json` with gate schema/versions.
+- [ ] **F5.3 — Robustness matrix.** Deterministic repeat; video swap/shuffle/
+  static/different-source controls through every new stage; 2D planar/
+  isometric/raycast/Full3D capture controls on one code path; missing/refused
+  depth/pose/evidence, legacy bundle decode, budget/merge caps and unknown
+  frames handled without panic/truncation. Specify one clock/rebase epoch law
+  covering source playback, walk cadence, streaming window advance and return
+  (slide/return bit-exact, no camera void); verify headless/window carrier and
+  walk parity. Warm QA (`qa.py`) and storage (<10 GB) stay healthy; record
+  measured costs.
+
+### F6 — Fidelity closure, rebuild, review and archive
+
+- [ ] **F6.1 — Rebuild canonical worlds through one chain.** Rebuild Q2, Wolf
+  and a 2D holdout from source via `rebuild_world.py` (observe → seed build →
+  unfold → clip); record bundle/clip SHA-256, media spec, gates, fidelity
+  report and contact sheets; verify headless/window parity and controls. No
+  regression in observed-start parity, frame audit, timing or storage.
+- [ ] **F6.2 — Quantified gap closure and visual review.** Freeze the F0
+  baseline; target the composite measured source-fidelity gap at ≤0.5× baseline
+  on Q2 and Wolf with no component regression, and record honest residuals if
+  any component cannot reach it. Inspect source-vs-render crops/clips for
+  surfaces, materials, objects and level with Rheo `inspect_media` / Neon /
+  local review; controls must still fail. Save showcase clip(s) to `out/`
+  continuing index.
+- [ ] **F6.3 — One manifest/ledger, docs and archive.** Whitepaper updated
+  with every landed law as slices land and superseded entries marked; one
+  canonical artifact manifest (`docs/gates.json` refreshed) records baseline vs
+  final component scores, bundle/clip hashes, gate versions, residuals and
+  evidence paths. Archive F0–F6 to `docs/tasks-archive-<date>.md`, note the
+  new archive state, and keep `tasks.md` fresh; prune
+  `/mnt/storage/opencode`.
+
+## Verification ladder (each slice)
+
+1. Warm targeted Rust tests (`python3 scripts/qa.py test` / `cargo test
+   --profile fast -p ...`); run `demo3d --fixture` after shader edits.
+2. New/updated structured gate with synthetic + real evidence and negative
+   controls; existing gates green: wholeness, biome, observation,
+   observed-contact, conformance, lawful projection, single-world, diversity;
+   observer-perfect, D1 baseline, moment agreement and render suite as touched.
+3. Store report JSON/digests under `/mnt/storage/opencode/...`; no gate passes
+   on stderr/log wording.
+4. Visual QA only after measured gates; source-vs-render crop/contact sheets
+   and clip metrics attached to evidence; update whitepaper law in same work.
+
+## Do Not
+
+- No game/video/profile branches, no `if wolf`/`if q2`/`if 2d`, no palette-hue
+  semantic thresholds, no hash-picked kit/style/variant, no hand-authored
+  room/template grammar or fixed corridor spine on production paths.
+- No separate world for 2D/2.5D/3D or for observed/inferred/objects/actors;
+  observability selects measured vs labelled inferred fields in one record.
+- No observed radiance/pages on inferred geometry; no actor/HUD/viewmodel
+  baked into world seed, pages, GI or features.
+- No silent truncation of materials/features/objects/regions; merge/budget
+  decisions explicit and digest-bound.
+- No second support/material/transport authority; no dead or stale toggle that
+  silently changes world law; no gate that parses human log text.
+- No fidelity claim from mean colour, diversity counts or a screenshot that is
+  not backed by the measured source-fidelity report and controls.

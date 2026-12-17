@@ -9,7 +9,8 @@
 > **Note (2026-12-17, after integration closure):** the I0–I4 integration
 > plan below is complete and archived. The follow-up camera cinematic polish
 > and Q2 wall-texture plan (C1–C3) is also complete and archived at the end of
-> this file; [`tasks.md`](tasks.md) now starts fresh with no active tasks.
+> this file. The next active plan, **F0–F6** (one observed world: source-faithful
+> surfaces, objects and level order), is recorded in [`tasks.md`](tasks.md).
 
 ## Tasks — Pure Dzog Holon Foundation & Infinite Video World
 
