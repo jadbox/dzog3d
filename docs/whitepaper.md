@@ -1272,15 +1272,18 @@ refusal, unknown frames, legacy/truncated bundle/SEED/assessment/observed-world
 decode, missing/invalid pose/depth/normal/view refusal and zero-spread depth
 controls; `rheo-dzog --lib` 517 tests pass. Runtime manifest/trace wiring and
 headless/window clock parity remain open.
-**One object carrier through the support (2026-12-17, F3.2 progress).**
+**One object carrier through the support (2026-12-17, F3.2).**
 `feature_object_quads` emits one support-attached oriented volume carrier
 (front + four bevel sides, back face on the support plane, room-envelope
 clamping) from measured `BiomeObject`/`ObjectDetail` (extent/orientation/
 relief/depth or bounded fallback) and carries the feature's material/form/
 provenance/emission unchanged. Observed/inferred paths share it; observer/free
 actors are filtered; inferred closure drops the max-feature pick and emits
-per-object carriers/dressings with per-room ownership. 59 unfoldment tests
-pass; removing the legacy decal skip and occlusion/walk evidence remain.
+per-object carriers/dressings with per-room ownership. Play carrier conversion
+no longer skips `ARCH_FORM_DECAL` carriers; objects enter architecture/shadow
+BVH and walk-support geometry with observed-only field tiles and isolated
+inferred reflectance; generic role-6 form-0 maps to `ARCH_FORM_DECAL`. 59
+unfoldment tests, 126 dzog-play tests and 248 renderer tests pass.
 **Fidelity evidence closure (2026-12-17, F2.4/F3.4/F4.4).**
 `source_fidelity_gate.py` now writes per-world material and object crop
 sheets (`source_vs_render_materials.png`, `source_vs_render_objects.png`),

@@ -554,7 +554,7 @@ attested measurement.
   metric lift, deterministic repeat). Canonical Q2 79/Wolf 93 rich features
   rebuild; remaining: explicit fission/fusion events, actor silhouette/
   trajectory fields, and feature-emission quad provenance in unfoldment.
-- [ ] **F3.2 — One object geometry/material emitter through the support.**
+- [x] **F3.2 — One object geometry/material emitter through the support.**
   Emit region-owned observed/inferred objects via a generic carrier from
   `ObjectPset` (silhouette/extruded relief/bevel/fixture/volume profile) and
   the same `SurfaceForm`; replace max-feature selection, shallow ad-hoc
@@ -576,8 +576,19 @@ attested measurement.
   pick and derives per-object dressing/carriers from actual node features/
   objects with per-room ownership; 59 unfoldment tests pass including new
   support/luminaire/provenance/determinism/no-actor-leak/no-max-loss tests.
-  Remaining: remove the legacy `play.rs` `role == 6 && ARCH_FORM_DECAL` skip,
-  and add explicit occlusion/shadow/walk-support evidence.
+  **Evidence (2026-12-17):** play carrier conversion drops the legacy
+  `role == 6 && ARCH_FORM_DECAL` skip so every feature/object carrier emits
+  both windings through the one architecture path with provenance/form/
+  roughness/metallic preserved and observed-only field tiles; inferred
+  carriers compile to reflectance with `SURFACE_ATLAS_NONE`. Tests
+  `feature_and_object_carriers_survive_conversion_with_provenance_and_tiles`
+  and `feature_object_carriers_enter_support_and_walk_geometry` cover
+  carrier emission, support/Holon stamping and walk blocking; renderer
+  `feature_object_carrier_geometry_enters_architecture_shadow_bvh` proves
+  front/bevel triangles block shadow rays; generic role-6 form-0 fallback
+  maps to `ARCH_FORM_DECAL`; `dzog-play --lib` 126, renderer 248, rheo-dzog
+  522 tests pass. Remaining residual: direct CPU `SurfaceForm` emission in
+  play path and producer-relation preservation in GPU `p2.w` sentinel.
 - [ ] **F3.3 — Temporal process channel on the one clock.** Carry observer
   actor/object tracks and HUD/viewmodel layers as temporal processes attached
   to supports/camera (static, animated, free, observer-attached) evaluated on
