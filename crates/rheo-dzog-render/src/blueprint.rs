@@ -402,7 +402,7 @@ impl HolonBlueprint {
                         part.material.albedo,
                         0.0,
                     );
-                    part.material.project(&mut panel);;
+                    part.material.project(&mut panel);
                     panels.push(panel);
                     self.insert_box_regions(
                         dims,

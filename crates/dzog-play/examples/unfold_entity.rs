@@ -300,7 +300,6 @@ fn main() -> Result<(), String> {
                         let col = rgb[gi];
                         let z = depth[gi];
                         if z >= best_z {
-                            best_z = z;
                             let shade = 0.45 + 0.55 * z;
                             best_rgb = [
                                 ((col[0] * shade).clamp(0.0, 1.0) * 255.0) as u8,

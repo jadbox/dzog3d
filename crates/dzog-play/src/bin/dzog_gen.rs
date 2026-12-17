@@ -78,8 +78,6 @@ fn real_main() -> Result<(), String> {
     let mut width = 1920usize;
     let mut dense = false;
     let mut fast = false;
-    let mut mask_bottom = 0.0f32;
-    let _ = &mut mask_bottom;
     let mut hfov = 90.0f64;
     let mut fps = 6.0f64;
     let mut solver = String::from("native");
@@ -112,7 +110,7 @@ fn real_main() -> Result<(), String> {
                 i += 1;
             }
             "--mask-bottom" => {
-                mask_bottom = args.get(i + 1).and_then(|v| v.parse().ok()).unwrap_or(0.0);
+                // Retained for CLI compatibility; the observer mask is measured.
                 i += 2;
             }
             "--hfov" => {
@@ -732,13 +730,6 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
     // 2. Unfold HolonComplex centred on the observed bounds so the seed's
     // repeat motors extend corridors, walls, floors, and apertures seamlessly
     // beyond the observed envelope (`Inferred` provenance).
-    let observed_floor_y = scene
-        .get("room")
-        .and_then(|room| room.get("min"))
-        .and_then(|min| min.get(1))
-        .and_then(|y| y.as_f64())
-        .map(|y| y as f32)
-        .filter(|y| y.is_finite());
     let views = dzog_seed::evidence::parse_obsv(&obs_bytes)?;
     let mut options = rheo_dzog::unfoldment::UnfoldOptions::default();
     // Window covers both the observed camera envelope and the metric seed
@@ -1017,7 +1008,7 @@ fn unfold_field_scene(input: &Path, output: &Path, texels: u32) -> Result<(), St
             .iter()
             .max_by(|a, b| {
                 let cool = |m: &rheo_dzog::implicate::SeedMaterial| {
-                    (0.5 - (m.albedo[0] - m.albedo[2]) * 0.5 + 0.5 * (m.albedo[0] + m.albedo[1] + m.albedo[2]) / 3.0)
+                    0.5 - (m.albedo[0] - m.albedo[2]) * 0.5 + 0.5 * (m.albedo[0] + m.albedo[1] + m.albedo[2]) / 3.0
                 };
                 cool(a).total_cmp(&cool(b))
             })
@@ -2174,13 +2165,6 @@ fn mean3(points: Vec<[f32; 3]>) -> [f32; 3] {
         s = [s[0] + p[0], s[1] + p[1], s[2] + p[2]];
     }
     scale3(s, 1.0 / n)
-}
-fn apply3(r: &[[f32; 3]; 3], p: [f32; 3]) -> [f32; 3] {
-    [
-        r[0][0] * p[0] + r[0][1] * p[1] + r[0][2] * p[2],
-        r[1][0] * p[0] + r[1][1] * p[1] + r[1][2] * p[2],
-        r[2][0] * p[0] + r[2][1] * p[1] + r[2][2] * p[2],
-    ]
 }
 /// PGA point embedding: e0 - x e023 + y e013 - z e012. The z sign
 /// is flipped vs the original embedding: with +z the rotor sandwich

@@ -13,14 +13,13 @@ mod light_tof;
 mod scene;
 mod window;
 
-use std::io::Write as _;
 use std::process::{Command, ExitCode};
 use std::time::Instant;
 
-use self::scene::{GI_DIMS, LOCAL_SCATTER_DIMS, ROOM_MAX, ROOM_MIN, SCATTER_DIMS, Scene};
+use self::scene::{GI_DIMS, LOCAL_SCATTER_DIMS, SCATTER_DIMS, Scene};
 use crate::render::{
     FrameTarget, headless_device, new_renderer, new_renderer_debug, new_renderer_full,
-    optical_difference, page_pixel_counts, read_provenance, render_frame, render_image,
+    optical_difference, read_provenance, render_frame, render_image,
 };
 use rheo_dzog::event::{EventGroupoid, Process, Transition, TransitionRelation};
 use rheo_dzog::provenance::Origin;
@@ -3071,7 +3070,6 @@ fn run_escorts() -> Result<(), String> {
         LOCAL_SCATTER_DIMS,
     )?;
     let path = |t: f32| [0.5 * t, 6.0 + 9.0 * t];
-    let mut last_rgba = Vec::new();
     let steps = 480;
     for step in 0..=steps {
         let t = step as f32 / steps as f32;
@@ -3104,7 +3102,7 @@ fn run_escorts() -> Result<(), String> {
         if step % 12 == 0 || step == steps {
             let (room, frame) = scene.prepare_room()?;
             renderer.update_with_frame(&queue, &room, &frame.field)?;
-            last_rgba = render_image(&device, &queue, &mut renderer, &room, 960, 540)?;
+            let _ = render_image(&device, &queue, &mut renderer, &room, 960, 540)?;
         }
     }
     // Parked at the destination, the formation settles to gradient ~0 in
@@ -3119,7 +3117,7 @@ fn run_escorts() -> Result<(), String> {
     scene.set_swarm_agents(&end_world, [0.0, 0.0, 0.0], Some((obstacle_world, 0.8)));
     let (room, frame) = scene.prepare_room()?;
     renderer.update_with_frame(&queue, &room, &frame.field)?;
-    last_rgba = render_image(&device, &queue, &mut renderer, &room, 960, 540)?;
+    let last_rgba = render_image(&device, &queue, &mut renderer, &room, 960, 540)?;
     let report = swarm.formation();
     println!(
         "demo3d escorts: settled {:.3} assignment rms {:.4} max {:.4} intrusions {} agents {}",
@@ -6106,6 +6104,7 @@ mod obs_timing_tests {
 }
 
 mod fit_pilot_tests {
+    #[cfg(test)]
     use super::*;
 
     /// Phase 9.3 pilot: calibrate the demo cloth material from its own

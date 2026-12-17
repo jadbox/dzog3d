@@ -216,7 +216,7 @@ fn main() -> Result<(), String> {
     // A sphere is a sphere: the analytic boundary is smoother than a
     // near-zero capsule and carries the same region. The scene's sphere list
     // is the one place the radial boundary lives.
-    let mut sphere_records: Vec<_> = projection
+    let sphere_records: Vec<_> = projection
         .spheres
         .iter()
         .map(|sphere| {
@@ -235,7 +235,7 @@ fn main() -> Result<(), String> {
             })
         })
         .collect();
-    let mut panels: Vec<_> = projection
+    let panels: Vec<_> = projection
         .panels
         .iter()
         .map(|panel| {

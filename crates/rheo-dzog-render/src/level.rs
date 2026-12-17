@@ -2686,7 +2686,7 @@ mod tests {
     fn a_sampled_panel_gets_its_own_texture_slot_and_normalized_uvs() {
         // An observed panel carries the footage's pixels; the adapter must give
         // it its own texture slot and fold its texel uv back to 0..1.
-        let mut scene = RoomScene {
+        let scene = RoomScene {
             residual: None,
             observed: None,
             camera: crate::room::RoomCamera {

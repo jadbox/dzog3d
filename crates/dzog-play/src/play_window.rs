@@ -10,7 +10,7 @@ use rheo_dzog_render::level::FieldComplex;
 use rheo_dzog_render::room::{RoomRenderer, RoomScene};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent};
+use winit::event::{DeviceEvent, DeviceId, ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
@@ -2673,6 +2673,7 @@ fn scan_bundles(dir: &Path) -> Vec<PathBuf> {
     bundles
 }
 
+#[cfg(test)]
 fn swept_move(position: &mut [f32; 3], delta: [f32; 3], min: [f32; 3], max: [f32; 3], radius: f32) {
     let mut t = 1.0f32;
     for axis in 0..3 {

@@ -92,6 +92,7 @@ impl TofField {
         best
     }
 
+    #[allow(dead_code)]
     pub fn max_finite(&self) -> f32 {
         self.time
             .iter()

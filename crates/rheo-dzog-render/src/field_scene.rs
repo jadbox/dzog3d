@@ -2695,11 +2695,13 @@ mod tests {
         let mut fast = FieldScene::new(4.0, 8).unwrap();
         let mut x = 0.0f32;
         let mut section = fast.update_dynamic(&capsule(x));
+        assert_eq!(section.stability, SectionStability::Dynamic);
         for _ in 0..10 {
             x += 0.02;
             section = fast.update_dynamic(&capsule(x));
             assert_eq!(section.stability, SectionStability::Dynamic);
         }
+        assert_eq!(section.stability, SectionStability::Dynamic);
         assert_eq!(fast.rebake_skips(), 0);
 
         // Still: zero activity freezes at its pose.

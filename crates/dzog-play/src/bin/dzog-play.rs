@@ -133,16 +133,6 @@ fn parse(args: &[String]) -> Result<PlayOptions, String> {
                 index += 2;
                 continue;
             }
-            ("--ssaa", Some(value)) => {
-                options.ssaa = value.parse().map_err(|_| "--ssaa must be an integer")?;
-                index += 2;
-                continue;
-            }
-            ("--render-scale", Some(value)) => {
-                options.render_scale = value.parse().map_err(|_| "--render-scale must be a number")?;
-                index += 2;
-                continue;
-            }
             ("--palette", Some(value)) => {
                 options.palette = Some(PathBuf::from(value));
                 index += 2;

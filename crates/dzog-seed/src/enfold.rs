@@ -2068,7 +2068,6 @@ pub fn audit_sections(
                 ];
                 let mut atom: Option<&SeedAtom> = None;
                 let mut best = f32::INFINITY;
-                let mut best_scale = u8::MAX;
                 for dz in -1..=1 {
                     for dy in -1..=1 {
                         for dx in -1..=1 {
@@ -2088,7 +2087,6 @@ pub fn audit_sections(
                                 let ratio = distance / (reach * 1.1);
                                 if ratio <= 1.0 && ratio < best {
                                     best = ratio;
-                                    best_scale = candidate.scale;
                                     atom = Some(candidate);
                                 }
                             }

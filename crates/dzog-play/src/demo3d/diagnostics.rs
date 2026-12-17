@@ -33,7 +33,7 @@ pub fn run_light_flight() -> Result<(), String> {
     // pages; keep the authored room for the support field, which still needs
     // every body as geometry.
     let authored = scene.room_scene();
-    let (mut room, frame) = scene.prepare_room()?;
+    let (room, frame) = scene.prepare_room()?;
     let (device, queue) = headless_device()?;
     let mut renderer = new_renderer(
         &device,
@@ -2433,7 +2433,7 @@ pub fn run_holon() -> Result<(), String> {
     // projection and the sealed GI projection key on the region's presence,
     // not on one plane's transmission. Clearing the cell is the cut the shell
     // path already uses (`clear_shell_component`).
-    let mut cut_complex = HolonComplex::new(HolonSupport::new(dims, min, cell)?);
+    let cut_complex = HolonComplex::new(HolonSupport::new(dims, min, cell)?);
     if std::env::var_os("DZOG_PHASE").is_some() {
         let pack = cut_complex.pack();
         eprintln!(
@@ -2844,7 +2844,7 @@ fn prespace_parity(
     authored_png: &str,
     derived_png: &str,
 ) -> Result<(), String> {
-    let (mut room, mut frame) = scene.prepare_room()?;
+    let (room, mut frame) = scene.prepare_room()?;
     let dims = GI_DIMS;
     let cells = dims[0] * dims[1] * dims[2];
     let authored_support = frame.field.support.clone();
@@ -3894,7 +3894,7 @@ pub fn run_forest() -> Result<(), String> {
     };
     use rheo_dzog_render::room::{BillboardSprite, RoomCamera, RoomOptions, RoomScene, Sky};
 
-    let mut scene = Scene::new()?;
+    let scene = Scene::new()?;
     let height = |x: f32, z: f32| scene_mod::outdoor_height_at(x, z);
     let mut terrain = scene.terrain.clone();
     terrain.far.albedo = [0.018, 0.040, 0.016];
@@ -7685,7 +7685,6 @@ pub fn run_twoslit_story() -> Result<(), String> {
         }
     }
     let hero_path = &paths[hero];
-    let classical_y = y0s[hero];
     let guided_contrast = fringe_contrast(&finals, (-5.4, 5.4), 48);
     let classical_contrast = fringe_contrast(&y0s, (-5.4, 5.4), 48);
     // The base plate is the field, the faint bundle, the slits and the

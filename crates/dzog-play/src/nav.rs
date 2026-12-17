@@ -1629,19 +1629,6 @@ pub fn field_walk(support: &FieldSupport, seed: [f32; 3], goal: [f32; 3]) -> Opt
             let len = (dx * dx + dz * dz).sqrt();
             if len > 1.0e-3 {
                 let (ux, uz) = (dx / len, dz / len);
-                let forward = |i: usize| -> f32 {
-                    let ix = i % w;
-                    let iz = i / w;
-                    let x = support.min_x + (ix as f32 + 0.5) * support.cell;
-                    let z = support.min_z + (iz as f32 + 0.5) * support.cell;
-                    let px = x - seed[0];
-                    let pz = z - seed[2];
-                    let along = px * ux + pz * uz;
-                    let lateral = (px * uz - pz * ux).abs();
-                    // Prefer forward progress, then stay on the requested
-                    // bearing instead of drifting to an arbitrary side cell.
-                    along - 0.25 * lateral
-                };
                 // Do not run past the requested goal distance when the exact
                 // goal cell is blocked/unreachable: cap forward progress to
                 // the requested span and prefer the bearing.
@@ -1843,7 +1830,6 @@ mod tests {
         assert!(!support.walkable[wall], "the wall is not walkable");
     }
 
-    use super::*;
     use rheo_dzog_render::room::{Panel, PanelKind};
 
     fn wall(a: [f32; 3], b: [f32; 3]) -> Panel {

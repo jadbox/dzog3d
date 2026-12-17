@@ -493,7 +493,6 @@ pub fn mesh_from_complex(complex: &HolonComplex, materials: &[SeedMaterial]) -> 
                     let a = p(ids[0]);
                     let b = p(ids[1]);
                     let c = p(ids[2]);
-                    let d = p(ids[3]);
                     let e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
                     let e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
                     let normal = cross(e1, e2);
@@ -2141,6 +2140,7 @@ fn room_theme_index(seed: &ImplicateSeed, i: i32, j: i32) -> Option<usize> {
     Some(n - 1)
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy)]
 struct MasonryStyle {
     wall_mat: u16,
@@ -2781,16 +2781,8 @@ fn plan_masonry(
             }
         };
         let _ = n_off;
-        let off = |d: f32| -> [f32; 3] {
-            if is_u {
-                [fixed + d * axis_u[0], 0.0, fixed * 0.0 + d * axis_u[2]]
-            } else {
-                [fixed * 0.0 + d * axis_v[0], 0.0, fixed + d * axis_v[2]]
-            }
-        };
         let frame_pt = |l: f32, y: f32, d: f32| -> [f32; 3] {
             let p = pt(l, y);
-            let o = off(d);
             // off returns a world x/z delta only because fixed is a line
             // coordinate; compute properly through wp instead.
             let _ = p;
@@ -4038,7 +4030,6 @@ fn observed_contact_projection_plan_filtered(
             if cluster.material != point.material {
                 continue;
             }
-            let m = cluster.members.len() as f64;
             let normal_len = (cluster.normal_sum[0] * cluster.normal_sum[0]
                 + cluster.normal_sum[1] * cluster.normal_sum[1]
                 + cluster.normal_sum[2] * cluster.normal_sum[2])
@@ -5029,7 +5020,7 @@ fn observed_feature_projection_plan_in_frame(
             .materials
             .get(feature.material as usize)
             .ok_or_else(|| format!("feature material {} is unavailable", feature.material))?;
-        let mut provenance = feature.provenance;
+        let provenance = feature.provenance;
         provenance.validate()?;
         let anchor_x = feature.anchor[0].clamp(-0.5, 0.5);
         let anchor_v = feature.anchor[1].clamp(0.0, 1.0);
@@ -5297,98 +5288,6 @@ fn observed_feature_projection_gate_in_frame(
         ));
     }
     Ok(parity)
-}
-
-fn observed_module_axis(seed: &ImplicateSeed, options: UnfoldOptions) -> ([f32; 3], f32, f32, f32) {
-    let axis_v = options
-        .progression_axis
-        .and_then(|axis| {
-            let len = axis[0].hypot(axis[2]);
-            (len > 1.0e-4).then_some([axis[0] / len, 0.0, axis[2] / len])
-        })
-        .unwrap_or([0.0, 0.0, 1.0]);
-    let mut v_min = f32::INFINITY;
-    let mut v_max = f32::NEG_INFINITY;
-    for atom in &seed.atoms {
-        let v = atom.position[0] * axis_v[0] + atom.position[2] * axis_v[2];
-        v_min = v_min.min(v);
-        v_max = v_max.max(v);
-    }
-    if !v_min.is_finite() || !v_max.is_finite() {
-        let corners = [
-            seed.bounds.min,
-            seed.bounds.max,
-        ];
-        for c in corners {
-            let v = c[0] * axis_v[0] + c[2] * axis_v[2];
-            if v_min.is_finite() { v_min = v_min.min(v); } else { v_min = v; }
-            if v_max.is_finite() { v_max = v_max.max(v); } else { v_max = v; }
-        }
-    }
-    let span = (v_max - v_min).max(0.0);
-    let pitch = if span > 1.0e-3 {
-        span.clamp(2.0, 12.0)
-    } else {
-        6.0
-    };
-    (axis_v, v_min, v_max, pitch)
-}
-
-fn tile_observed_quads(
-    contact_quads: &[ArchQuad],
-    feature_quads: &[ArchQuad],
-    seed: &ImplicateSeed,
-    options: UnfoldOptions,
-    origin: [f32; 3],
-    high: [f32; 3],
-) -> Vec<ArchQuad> {
-    let (axis_v, module_v_min, module_v_max, pitch) = observed_module_axis(seed, options);
-    let corners = [
-        [origin[0], origin[2]],
-        [high[0], origin[2]],
-        [origin[0], high[2]],
-        [high[0], high[2]],
-    ];
-    let (mut win_v_min, mut win_v_max) = (f32::INFINITY, f32::NEG_INFINITY);
-    for c in corners {
-        let v = c[0] * axis_v[0] + c[1] * axis_v[2];
-        win_v_min = win_v_min.min(v);
-        win_v_max = win_v_max.max(v);
-    }
-    let k_min = ((win_v_min - module_v_max) / pitch).floor() as i32 - 1;
-    let k_max = ((win_v_max - module_v_min) / pitch).ceil() as i32 + 1;
-    let margin = 0.5;
-    let inside_window = |q: &ArchQuad| -> bool {
-        let mut lo = [f32::INFINITY; 3];
-        let mut hi = [f32::NEG_INFINITY; 3];
-        for corner in q.corners {
-            for a in 0..3 {
-                lo[a] = lo[a].min(corner[a]);
-                hi[a] = hi[a].max(corner[a]);
-            }
-        }
-        (0..3).all(|a| hi[a] >= origin[a] - margin && lo[a] <= high[a] + margin)
-    };
-    let mut out = Vec::new();
-    for k in k_min..=k_max {
-        let shift = [axis_v[0] * pitch * k as f32, 0.0, axis_v[2] * pitch * k as f32];
-        for quad in contact_quads.iter().chain(feature_quads.iter()) {
-            let mut copy = *quad;
-            for corner in &mut copy.corners {
-                for a in 0..3 {
-                    corner[a] += shift[a];
-                }
-            }
-            if !inside_window(&copy) {
-                continue;
-            }
-            if k != 0 {
-                copy.provenance = ProvenanceRecord::inferred_closure(k.unsigned_abs());
-            }
-            out.push(copy);
-        }
-    }
-    out
 }
 
 /// Parity metrics for the observed-contact projection against the observed
@@ -6750,32 +6649,6 @@ fn inferred_surface_closure_impl(
             .filter(|feature| feature.room as usize == room_index && feature.support == support)
             .max_by(|a, b| a.weight.total_cmp(&b.weight))
             .copied()
-    };
-    let opening_share = if let Some(biome) = seed.biome.as_ref().filter(|b| !b.regions.is_empty()) {
-        let total: f32 = biome.regions.iter().map(|r| r.weight.max(0.0)).sum();
-        if total > 0.0 {
-            biome
-                .regions
-                .iter()
-                .map(|r| r.aperture.clamp(0.02, 0.6) * r.weight)
-                .sum::<f32>()
-                / total
-        } else {
-            biome.regions[0].aperture.clamp(0.02, 0.6)
-        }
-    } else if seed.rooms.is_empty() {
-        0.12
-    } else {
-        let total: f32 = seed.rooms.iter().map(|r| r.weight.max(0.0)).sum();
-        if total > 0.0 {
-            seed.rooms
-                .iter()
-                .map(|r| r.opening_share.clamp(0.02, 0.6) * r.weight)
-                .sum::<f32>()
-                / total
-        } else {
-            seed.rooms[0].opening_share.clamp(0.02, 0.6)
-        }
     };
     let height = (ceil_y - floor_y).max(1.0);
     let rib_material = mat_wall_dark;
@@ -8174,10 +8047,7 @@ fn unfold_planar_continuation(
     let floor_cell_y = ((plan.metrics.floor_y - origin[1]) / cell).floor() as i32;
     let ceil_cell_y = ((plan.metrics.ceil_y - origin[1]) / cell).floor() as i32;
     const ROLE_FLOOR_COVERED: u32 = 1;
-    const ROLE_CORRIDOR_WALL: u32 = 2;
     const ROLE_CORRIDOR_CEILING: u32 = 3;
-    const ROLE_PORTAL_FRAME: u32 = 7;
-    const ROLE_LAMP: u32 = 8;
     const ROLE_FLOOR_OPEN: u32 = 9;
     let mut inserted_count = 0u32;
     let mut stamp = |complex: &mut HolonComplex,
@@ -9163,7 +9033,7 @@ fn build_forms(complex: &HolonComplex, options: UnfoldOptions) -> Vec<FormSpec> 
                     width += 1;
                 }
                 let mut height = 1i32;
-                'grow: while true {
+                'grow: loop {
                     for du in 0..width {
                         if !unvisited.contains(&(u0 + du, v0 + height)) {
                             break 'grow;

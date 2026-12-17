@@ -1992,7 +1992,7 @@ pub fn pavilion_family_seeded(
     // The hedge is a clipped volume, but its top edge is a leaf boundary: a
     // run of clumps breaks the straight box line into a living silhouette.
     let mut clump = 0u32;
-    let mut hedge_clump = |center: [f32; 3], blueprint: &mut HolonBlueprint, clump: &mut u32| {
+    let hedge_clump = |center: [f32; 3], blueprint: &mut HolonBlueprint, clump: &mut u32| {
         let phase = *clump as f32 * 1.7;
         let radius = 0.13 + 0.07 * (phase.sin() * 0.5 + 0.5);
         let tint = 0.80 + 0.30 * (phase.cos() * 0.5 + 0.5);

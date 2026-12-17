@@ -193,6 +193,27 @@ scripted equivalent of the whole chain is
 `scripts/reconstruct_video.sh`; measured evidence for every stage lives
 in `tasks.md`'s ledger.
 
+## QA, review and storage tooling
+
+One warm entrypoint for day-to-day work (`scripts/qa.py`):
+
+```bash
+python3 scripts/qa.py build                 # fast dzog-gen / dzog-play / dzog-tool
+python3 scripts/qa.py warm                  # demo3d --fixture warms the GPU shader cache
+python3 scripts/qa.py test                  # warm cargo tests for product crates
+python3 scripts/qa.py test --packages rheo-dzog,dzog-seed --no-warm
+python3 scripts/qa.py gates --only lawful_projection_gate.py
+python3 scripts/qa.py gates                 # wholeness, biome, observed-contact, conformance
+python3 scripts/qa.py clip out/<clip>.mp4 --out /tmp/opencode/review --ref source.png
+python3 scripts/qa.py storage               # /mnt/storage/opencode usage + prune candidates
+```
+
+`scripts/review_clip.py` emits media metadata, luma/clip/frame-delta metrics
+(JSON), a frame sheet, an optional source-vs-render pair, and a short preview
+clip. `scripts/storage_status.py` is dry-run only; heavy artifacts stay under
+`/mnt/storage/opencode` (< 10 GB). Gates run sequentially without shell pipes,
+so the real script exit code is preserved.
+
 ## Layout
 
 ```text

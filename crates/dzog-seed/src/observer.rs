@@ -2549,7 +2549,7 @@ mod tests {
         let cells = width * height;
         assert!(cells > 64 * 4, "exercise multiple 64-bit preference words");
         let mut dx = vec![0.0f32; cells];
-        let mut dy = vec![0.0f32; cells];
+        let dy = vec![0.0f32; cells];
         for y in 0..height {
             for x in 0..width {
                 dx[y * width + x] = if x < width / 2 { 1.0 } else { 6.0 };

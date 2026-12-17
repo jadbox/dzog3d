@@ -8,7 +8,7 @@ use std::process::Command;
 
 use rheo_bundle::{read_manifest, read_section};
 use rheo_dzog::implicate::ImplicateSeed;
-use rheo_dzog::unfoldment::{StreamWindow, UnfoldOptions as WindowOptions};
+use rheo_dzog::unfoldment::UnfoldOptions as WindowOptions;
 use rheo_dzog_render::level::FieldComplex;
 use rheo_dzog_render::room::{Occupancy, 
     Capsule, Panel, PanelKind, RoomCamera, RoomLight, RoomOptions, RoomRenderer, RoomScene,
@@ -2714,12 +2714,12 @@ pub(crate) fn project_field_observed(
     // frame with enough crossings) and then reused; a per-frame estimate
     // drifts with the nearest view and ghosts the radiance.
     static WORLD_GAUGE: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    let mut ratios: Vec<f32> = Vec::new();
     let mut gauge = std::env::var("RHEO_FIELD_GAUGE")
         .ok()
         .and_then(|value| value.parse().ok())
         .or_else(|| WORLD_GAUGE.get().copied())
         .unwrap_or(0.0);
-    let mut ratios: Vec<f32> = Vec::new();
     for frame in frames.iter() {
         if gauge > 0.0 || ratios.len() > 4000 {
             break;
@@ -2841,7 +2841,6 @@ pub(crate) fn project_field_observed(
     let mut depth_ok = 0usize;
     let mut err_sum = 0.0f32;
     let mut err_n = 0usize;
-    let mut ratios: Vec<f32> = Vec::new();
     let skip_depth = std::env::var("RHEO_FIELD_NODEPTH").is_ok();
     let debug = std::env::var("RHEO_WARP_DEBUG").is_ok();
     for y in 0..height {
@@ -3181,9 +3180,7 @@ pub(crate) fn project_field_observed(
                         static ONCE: std::sync::Once = std::sync::Once::new();
                         ONCE.call_once(|| {
                             let sx_scale = view.width as f32 / width as f32;
-                            let sy_scale = view.height as f32 / height as f32;
                             let fx = (x as f32 + 0.5) * sx_scale - 0.5;
-                            let fy = (y as f32 + 0.5) * sy_scale - 0.5;
                             eprintln!(
                                 "pixel debug ({x},{y}) out {width}x{height}, view {}x{}: blit fx {fx:.3} x0 {} frac {:.3}; projection su {:.3} sv {:.3} (identity) -> u {:.3} v {:.3}",
                                 view.width,
@@ -3356,7 +3353,6 @@ pub(crate) fn project_field_observed(
                 // sample lands half a pixel off (measured: observed-pose MAE
                 // 13.94 vs the blit's 3.69).
                 let u_raw = u;
-                let v_raw = v;
                 let u = (u - 0.5).clamp(0.0, view.width as f32 - 1.001);
                 let v = (v - 0.5).clamp(0.0, view.height as f32 - 1.001);
                 if std::env::var("RHEO_PIXEL_DEBUG").is_ok()
@@ -8307,7 +8303,6 @@ fn load_mesh_geometry_v2(
     }
     let mut off = 0u32;
     patch(&mut nodes, root, &mut off);
-    let atlas = raw[14 + 24..14 + 24 + 128 * 128 * 4].to_vec();
     eprintln!("mesh carrier v2: {} tris, {} nodes", ordered.len(), nodes.len());
     Some(ObservedGeometry {
         triangles: std::sync::Arc::new(ordered),
@@ -9602,7 +9597,6 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     // Per-seed solver result lives next to the bundle (`<stem>.fit.json`) or
     // at RHEO_ARCH_FIT; env RHEO_FIT_* overrides still win for solver trials.
     let mut bundle_arch_fit = rheo_dzog::unfoldment::ArchFit::default();
-    let mut fit_loaded = false;
     let mut fit_ambient_r: Option<f32> = None;
     let mut fit_ambient_g: Option<f32> = None;
     let mut fit_ambient_b: Option<f32> = None;
@@ -9652,7 +9646,6 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 if let Some(v) = get("sky_visual_gain") { bundle_arch_fit.sky_visual_gain = v; }
             }
             if allow_fit_geometry || allow_fit_lighting {
-                fit_loaded = true;
                 eprintln!("architecture fit loaded from {}", fit_path.display());
             }
         }
@@ -10092,7 +10085,6 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     let mut walk_poses: Vec<rheo_dzog_render::room::RoomCamera> = Vec::new();
     let mut walk_rolls: Vec<f32> = Vec::new();
     let mut walk_roll = 0.0f32;
-    let mut walk_forward_default = false;
     let mut walk_speed = 2.0f32;
     if options.walk {
         // Source-paced showcase walk: derive camera speed from the measured
@@ -10123,7 +10115,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 // A measured datum may be supplied explicitly (the field's
                 // floor when the seed's plane is a scaffold base, not a room
                 // floor): RHEO_WALK_FLOOR="y,down" (+1 = floor at larger Y).
-                let mut floor_override: Option<(f32, f32)> = env_walk_floor
+                let floor_override: Option<(f32, f32)> = env_walk_floor
                     .or_else(|| measured_floor.map(|(y, down, _)| (y, down)));
                 let explicit_eye: Option<f32> = std::env::var("RHEO_WALK_EYE")
                     .ok()
@@ -10376,7 +10368,6 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                     ]
                 });
                 let forward_default = goal_override.is_none();
-                walk_forward_default = forward_default;
                 let walk_goal = goal_override.unwrap_or(forward_goal);
                 if let Ok(value) = std::env::var("RHEO_WALK_STREAM")
                     && let Ok(steps) = value.parse::<usize>()
@@ -11927,7 +11918,6 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         let time = frame.saturating_sub(warmup) as f32 / options.fps.max(1.0);
         renderer.set_pulse(spec.frame(time));
     }
-    let render_start = std::time::Instant::now();
     // Observed-radiance closure: when the exact architecture carrier is the
     // frame, calibrate its display exposure against the observed world's
     // median central luminance over the poses the clip actually renders (the
@@ -13043,14 +13033,13 @@ pub fn build_support_for_bundle(
         .unwrap_or(1.2);
     // Header-only scan: positions and yaws, no PNG decode. Decoding every
     // view to find the envelope made the window load take minutes.
-    let (envelope, first_yaw, view_yaws, view_pitch, view_fov, view_roll, view_names): (
-        Vec<[f32; 3]>, f32, Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<String>,
+    let (envelope, first_yaw, view_yaws, view_pitch, view_fov, view_names): (
+        Vec<[f32; 3]>, f32, Vec<f32>, Vec<f32>, Vec<f32>, Vec<String>,
     ) = {
         let mut env: Vec<[f32; 3]> = Vec::new();
         let mut yaws: Vec<f32> = Vec::new();
         let mut pitches: Vec<f32> = Vec::new();
         let mut fovs: Vec<f32> = Vec::new();
-        let mut rolls: Vec<f32> = Vec::new();
         let mut names: Vec<String> = Vec::new();
         let mut fyaw = 0.0f32;
         if let Ok(app) = read_section(&bytes, "evidence/appearance") {
@@ -13065,7 +13054,6 @@ pub fn build_support_for_bundle(
                     yaws.push(f(off + 12));
                     pitches.push(f(off + 16));
                     fovs.push(f(off + 20));
-                    rolls.push(f(off + 24));
                     names.push(String::from_utf8_lossy(&app[off + 32..off + 32 + u(off + 28)]).into_owned());
                     if env.len() == 1 { fyaw = f(off + 12); }
                     let nl = u(off + 28);
@@ -13076,7 +13064,7 @@ pub fn build_support_for_bundle(
                 }
             }
         }
-        (env, fyaw, yaws, pitches, fovs, rolls, names)
+        (env, fyaw, yaws, pitches, fovs, names)
     };
     let floor = match env_floor {
         Some(f) => f,
@@ -13105,11 +13093,8 @@ pub fn build_support_for_bundle(
                         let (yaw, pitch, fov) = (view_yaws[vi], view_pitch[vi], view_fov[vi]);
                         let fwd = [yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos()];
                         let right = {
-                            let r = [fwd[2] * 0.0 - fwd[1] * 0.0, 0.0, 0.0];
-                            let _ = r;
-                            let mut v = [fwd[1] * 0.0 - fwd[2] * 1.0, fwd[2] * 0.0 - fwd[0] * 0.0, fwd[0] * 1.0 - fwd[1] * 0.0];
                             // right = up0 x fwd with up0 = +Y (same basis as the walk)
-                            v = [1.0 * fwd[2] - 0.0 * fwd[1], 0.0 * fwd[0] - 0.0 * fwd[2], 0.0 * fwd[1] - 1.0 * fwd[0]];
+                            let v = [fwd[2], 0.0, -fwd[0]];
                             let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-9);
                             [v[0] / n, v[1] / n, v[2] / n]
                         };

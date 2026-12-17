@@ -215,10 +215,6 @@ pub(crate) fn assemble(
                 let dx = detection.centroid[0] - expected[0];
                 let dy = detection.centroid[1] - expected[1];
                 let distance = (dx * dx + dy * dy).sqrt();
-                let speed = (track.velocity[0] * track.velocity[0]
-                    + track.velocity[1] * track.velocity[1])
-                    .sqrt();
-                let gate = 30.0 + 0.8 * speed;
                 let similarity = ncc(&track.template, &detection.template);
                 (index, distance + (1.0 - similarity) * 24.0)
             })

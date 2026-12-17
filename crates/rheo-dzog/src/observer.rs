@@ -175,7 +175,7 @@ pub fn evaluate_observer_holdout(
             }
         }
     }
-    let (confidence_threshold, alpha_threshold, _, train_precision, train_recall) = best;
+    let (confidence_threshold, alpha_threshold, _, _, _) = best;
     let mut train_tp = 0usize;
     let mut train_fp = 0usize;
     let mut train_fn = 0usize;

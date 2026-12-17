@@ -101,14 +101,6 @@ fn rotor_matrix(q: [f32; 4]) -> [[f32; 3]; 3] {
     ]
 }
 
-fn mat_t_vec(m: &[[f32; 3]; 3], v: V3) -> V3 {
-    [
-        m[0][0] * v[0] + m[1][0] * v[1] + m[2][0] * v[2],
-        m[0][1] * v[0] + m[1][1] * v[1] + m[2][1] * v[2],
-        m[0][2] * v[0] + m[1][2] * v[1] + m[2][2] * v[2],
-    ]
-}
-
 // --- IO ---
 
 struct Evidence {
@@ -386,7 +378,7 @@ fn score_cams(
         let mut img = vec![[0.0f32; 3]; ev.w * ev.h];
         let mut covered = vec![false; ev.w * ev.h];
         let mut zbuf = vec![8.0f32; ev.w * ev.h];
-        for (hi, &(z, u, v, i)) in hits.iter().enumerate() {
+        for (hi, &(z, u, v, _i)) in hits.iter().enumerate() {
             for dy in -2i64..=2 {
                 for dx in -2i64..=2 {
                     let (uu, vv) = (u as i64 + dx, v as i64 + dy);
@@ -1004,7 +996,7 @@ fn rot_angle_between(a: [[f32; 3]; 3], b: [[f32; 3]; 3]) -> f32 {
 /// a perturbed pose recovers *below* the true energy while wandering
 /// 0.47 m); depth edges anchor it.
 fn cam_energy(
-    work: &Path,
+    _work: &Path,
     ev: &Evidence,
     f: &Field,
     cam: &Cam,
@@ -1253,7 +1245,7 @@ fn init_from_neighbors(all: &[Cam], name: &str) -> Option<Cam> {
             let next2 = sorted.iter().find(|c| frame_index(&c.name).map_or(false, |i| i > ni))?;
             let span = (frame_index(&next2.name)? - ni).max(1) as f32;
             let t = (ni - idx) as f32 / span;
-            let mut qa = quat_from_matrix(next.rot);
+            let qa = quat_from_matrix(next.rot);
             let mut qb = quat_from_matrix(next2.rot);
             if qa[0] * qb[0] + qa[1] * qb[1] + qa[2] * qb[2] + qa[3] * qb[3] < 0.0 {
                 for x in qb.iter_mut() { *x = -*x; }
@@ -1819,7 +1811,7 @@ fn run() -> Result<(), String> {
     // iterate is a valid field written atomically (anytime).
     let _ = offset;
     if let Some(name) = register_dropped.as_ref() {
-        let mut all: Vec<Cam> = ev.fit.iter().chain(ev.hold.iter()).cloned().collect();
+        let all: Vec<Cam> = ev.fit.iter().chain(ev.hold.iter()).cloned().collect();
         let init = init_from_neighbors(&all, name)
             .ok_or_else(|| format!("no registered neighbours for {name}"))?;
         let gt = load_rgb(&work, &ev, name)?;

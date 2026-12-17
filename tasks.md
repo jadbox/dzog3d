@@ -71,6 +71,19 @@ Q2 infinite-video-world plan:
 
 ### I0 — Freeze baseline, one contract, structured diagnostics
 
+- [x] **I0.0 — QA / review / storage housekeeping.** Added `scripts/qa.py`
+  (`build|warm|test|gates|clip|storage`, shell-free exit-code propagation),
+  `scripts/review_clip.py` (ffprobe media spec, luma/clip/frame-delta JSON,
+  frame sheet, source-vs-render pair, preview clip) and
+  `scripts/storage_status.py` (dry-run capacity/prune report). Cleaned
+  compiler/test warnings across touched crates (`rheo-dzog`, `dzog-play`,
+  `dzog-seed`, `rheo-track`, `rheo-dzog-render`, bins) so new warnings stand
+  out; pruned 4.7 GiB of stale `/mnt/storage/opencode/tmp/pack_*` scratch
+  (storage 8.62 → 3.88 GiB / 10 GiB); README QA section added. Verified
+  `review_clip.py` reproduces Q2 W8 metrics (luma 23.63–82.56 mean 56.24,
+  0% clip, delta 9.223/22.937/31.332), `qa.py test --packages dzog-seed`
+  passes and `qa.py gates --only lawful_projection_gate.py` passes 33/33.
+
 - [x] **I0.1 — Freeze the W8 baseline.** Record the W8 bundle/clip hashes,
   archive old completed tasks, keep a clean baseline commit before structural
   changes; quarantine/restore the lifted-kmeans prototype into the unified

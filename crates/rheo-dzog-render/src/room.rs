@@ -10763,7 +10763,7 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
         // the water page cost ~180 ms here (ledger 8.62); marks attribute it.
         let upload_timing = std::env::var_os("DEMO3D_UPLOAD_TIMING").is_some();
         let up_t0 = std::time::Instant::now();
-        let mut up_t1 = up_t0;
+        let up_t1;
         // A chart is authored against the scene's light order. Project its
         // source bits through the frame's active source order once, so the
         // rest of the frame reads one chart table.

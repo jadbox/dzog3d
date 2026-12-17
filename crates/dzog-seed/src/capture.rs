@@ -240,8 +240,6 @@ fn local_normal(
     if !zx.is_finite() || !zy.is_finite() || zx <= 0.05 || zy <= 0.05 {
         return None;
     }
-    let rx = camera_ray_at(view, (x + 1).min(width - 1) as f32 + 0.5, y as f32 + 0.5);
-    let ry = camera_ray_at(view, x as f32 + 0.5, (y + 1).min(height - 1) as f32 + 0.5);
     let px = point_at_axial_depth(view, (x + 1).min(width - 1) as f32 + 0.5, y as f32 + 0.5, zx);
     let py = point_at_axial_depth(view, x as f32 + 0.5, (y + 1).min(height - 1) as f32 + 0.5, zy);
     let ax = [px[0] - point[0], px[1] - point[1], px[2] - point[2]];

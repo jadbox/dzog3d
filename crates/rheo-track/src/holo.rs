@@ -2228,7 +2228,7 @@ fn extend_track(track: &mut RawTrack, lumas: &[Vec<u8>], width: usize, height: u
         ];
         let mut best: Option<(f32, [usize; 4])> = None;
         let mut scores: Vec<f32> = Vec::new();
-        let mut probe = |dx: i32, dy: i32, best: &mut Option<(f32, [usize; 4])>,
+        let probe = |dx: i32, dy: i32, best: &mut Option<(f32, [usize; 4])>,
                          scores: &mut Vec<f32>| {
             let origin = [
                 (predict[0] as i32 + dx).max(0) as usize,

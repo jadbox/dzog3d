@@ -771,7 +771,7 @@ fn update_breakout(
                         );
                         let w = state.width as usize;
                         let h = state.height as usize;
-                        let mut stats = |x0: usize, x1: usize, y0: usize, y1: usize| {
+                        let stats = |x0: usize, x1: usize, y0: usize, y1: usize| {
                             let mut sum = 0.0f64;
                             let mut strong = 0usize;
                             let mut count = 0usize;

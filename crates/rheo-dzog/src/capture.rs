@@ -2599,7 +2599,7 @@ fn fg_apply_step(
     out
 }
 
-fn fg_pose_observability(blocks: &FgBlocks, evidence: &CaptureEvidence) -> (usize, f32) {
+fn fg_pose_observability(blocks: &FgBlocks, _evidence: &CaptureEvidence) -> (usize, f32) {
     let n_pose = blocks.pose_blocks * 6;
     let n = n_pose + blocks.intrinsics;
     if n == 0 {
@@ -2926,9 +2926,6 @@ struct FgLmResult {
     evidence: CaptureEvidence,
     iterations: usize,
     initial_cost: f64,
-    initial_observations: usize,
-    final_cost: f64,
-    final_loop_cost: f64,
     final_focal_scale: f64,
     final_radial_k1: f64,
     converged: bool,
@@ -2958,7 +2955,6 @@ fn fg_lm_pass(
         None,
         loops,
     )?;
-    let initial_observations = initial_blocks.observations;
     let initial_cost = initial_blocks.cost;
     let gauge_center = [
         evidence.views[0].center[0] as f64,
@@ -3083,7 +3079,7 @@ fn fg_lm_pass(
             }
         }
     }
-    let final_blocks = fg_blocks(
+    let _ = fg_blocks(
         &current,
         sigma,
         focal_scale,
@@ -3099,9 +3095,6 @@ fn fg_lm_pass(
         evidence: current,
         iterations,
         initial_cost,
-        initial_observations,
-        final_cost: final_blocks.cost,
-        final_loop_cost: final_blocks.loop_cost,
         final_focal_scale: focal_scale,
         final_radial_k1: radial_k1,
         converged,
@@ -3310,7 +3303,7 @@ pub fn factor_graph_refine_with_loops(
         break;
     }
     let result = final_result.ok_or("factor graph: no refinement pass completed")?;
-    let mut current = result.evidence;
+    let current = result.evidence;
     let final_blocks = fg_blocks(
         &current,
         sigma,
@@ -3885,7 +3878,6 @@ fn fg_localize_view_robust(
         .iter()
         .map(|r| *r as f64 <= outlier_threshold_px)
         .collect();
-    let mut changed = true;
     for _ in 0..4 {
         let filtered: Vec<([f64; 3], [f64; 2])> = correspondences
             .iter()
@@ -3915,8 +3907,7 @@ fn fg_localize_view_robust(
         view = next_view;
         all_residuals = residuals;
         active = next_active;
-        changed = diff > 0;
-        if !changed {
+        if diff == 0 {
             break;
         }
     }

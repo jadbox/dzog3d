@@ -7,7 +7,6 @@
 use std::path::Path;
 
 use image::imageops::FilterType;
-use rheo_motion::{AgencyEvidence, MotionClass, TrackSample, agency, classify};
 
 use crate::{
     Detection, Injection, TrackOptions, TrackReport, apply_injection, assemble, global_motion,
