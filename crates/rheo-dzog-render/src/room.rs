@@ -4258,8 +4258,39 @@ pub fn upload_process_metadata_table(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct DescriptorProfileKey {
+    level: u32,
+    gain: u32,
+    mix: u32,
+    neutral: u32,
+    spatial_form: u32,
+    lamp_closure: u32,
+}
+
+fn descriptor_profile_key(profile: &DescriptorProfile) -> DescriptorProfileKey {
+    DescriptorProfileKey {
+        level: match profile.level {
+            LevelRule::Fixed(value) => value.to_bits(),
+            LevelRule::Trim => u32::MAX,
+        },
+        gain: profile.gain.to_bits(),
+        mix: match profile.mix {
+            MixRule::Zero => 0,
+            MixRule::TrimMix => 1,
+            MixRule::Closure0 => 2,
+        },
+        neutral: match profile.neutral {
+            NeutralTone::Trim => 0,
+            NeutralTone::White => 1,
+        },
+        spatial_form: profile.spatial_form,
+        lamp_closure: u32::from(profile.lamp_closure),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct ArchitectureFormKey {
-    role: u32,
+    descriptor: DescriptorProfileKey,
     material_form: u32,
     form_scale: u32,
     roughness: u32,
@@ -4273,8 +4304,9 @@ struct ArchitectureFormKey {
 }
 
 fn architecture_form_key(input: &ArchitectureSurfaceInput) -> ArchitectureFormKey {
+    let descriptor = descriptor_profile(input.material_form, input.role);
     ArchitectureFormKey {
-        role: input.role,
+        descriptor: descriptor_profile_key(&descriptor),
         material_form: input.material_form,
         form_scale: input.form_scale.to_bits(),
         roughness: input.roughness.to_bits(),
@@ -22823,6 +22855,21 @@ mod surface_form_tests {
             closure: [0.12, 0.88, 1.0, 0.38],
             field_atlas: None,
         }
+    }
+
+    #[test]
+    fn architecture_form_key_is_role_blind_for_measured_forms() {
+        let a = arch(10, ARCH_FORM_WALL_PANEL);
+        let b = arch(11, ARCH_FORM_WALL_PANEL);
+        assert_eq!(architecture_form_key(&a), architecture_form_key(&b));
+        let fa = architecture_surface_form(&a).expect("a form");
+        let fb = architecture_surface_form(&b).expect("b form");
+        let ga = compile_surface_form(&fa).expect("a gpu");
+        let gb = compile_surface_form(&fb).expect("b gpu");
+        assert_eq!(ga.albedo, gb.albedo);
+        assert_eq!(ga.optics, gb.optics);
+        assert_eq!(ga.seed, gb.seed);
+        assert_eq!(ga.appearance, gb.appearance);
     }
 
     #[test]

@@ -13,7 +13,10 @@
 
 ## Current status (2026-12-17, final f8 pass)
 
-- **25/25 tasks checked**; **all 11 standard gates pass**; crate tests:
+- **F0–F6: 25/25 tasks checked**; the new **G0–G9 truth-closure plan** below is
+  active (0/10 landed) and closes the two measured truth gaps without adding
+  capability: held-out inverse evidence and structural one-field enforcement.
+- **All 11 standard gates pass**; crate tests:
   `rheo-dzog` 534, `rheo-dzog-render` 274, `dzog-play` 167, `rheo-bundle` 12;
   `demo3d --fixture` pass.
 - Final f8 canonical rebuilds: Q2 unfolded `5a853ca91e3e…` / world
@@ -988,6 +991,229 @@ attested measurement.
   evidence paths); `gates.py --check` schema ok; whitepaper §3.1.4 updated
   through final f7; F0–F6 closure archived in
   `docs/tasks-archive-2026-12-17.md`; storage pruned under 10 GB.
+
+## Truth closure plan G0–G9 (2026-12-17, new active plan)
+
+> Two dual faces of one circuit: **observed → seed → complex → frame →
+> observed**. G-A makes the field truthful to observation (epistemic truth:
+> held-out evidence and interventions); G-B makes the renderer truthful to the
+> field (ontological truth: deletion of every hidden second path). The work
+> closes the distance between claim and measurement; no feature is added to
+> make a gate pass.
+
+### G-A — Inverse world-model: held-out views, residual, interventions
+
+- [x] **G0 — Freeze the truth-gap baseline and violation inventory.** Record
+  the current source-fidelity gap (~0.39 on Q2/Wolf; half-baseline target
+  missed), the existing held-out form gap, the exact ontology violations
+  (16-light per-pixel loop, exact key-light ray, role-branched material
+  shaders, HUD/billboard/query-registry/environment-switch paths, accepted
+  cell-scale GI aperture leaks and floor-wall GI band max frame-diff 13.43 vs
+  1.56 `field0`), current negative-control margins, digests and storage size.
+  **Falsifier:** a baseline number has no reproducible command/digest, or a
+  violation is reported without a file/line/symbol witness.
+  - Evidence (2026-12-17): baseline `/mnt/storage/opencode/truth_closure/baseline.json`
+    (commit `316868f3` frozen; source-fidelity gaps Q2 0.394962 / Wolf
+    0.3902; residual held-out ratios Q2 0.88 / Wolf 0.777; held-out truth gate
+    split digests and metrics; ontology sweep `167` red witnesses
+    `{env_switch:81, fixed_style_constant:28, gi_limit:2, light_loop:6,
+    parallel_transport:27, role_branch:23}`, digest `8ddd5ac97cbe…`).
+
+- [~] **G1 — Held-out view and unseen-pose evaluation.** Score the unfolded
+  world on held-out views and held-out poses/regions with a digest-bound
+  fit/test split; fit-frame or fit-pose views must not enter the reported
+  source-fidelity gap. Report the held-out gap and component table beside the
+  old in-fit score; keep Q2, Wolf and 2D holdout on one path.
+  **Falsifier:** the score uses fitted views/poses, the split can change
+  between runs without a digest, or an inferred/observed upgrade is needed to
+  lower the gap.
+  - Free-roam detail: free roam is an observer idempotent (`FieldView` pose
+    over the same `HolonComplex`); visibility, collision, GI, apertures and
+    audio query one support, nothing rebuilt per pose, no rails. Held-out
+    scoring must withhold observer poses/frames for free roam and, for
+    reproduction, score body/plan/policy predictions on held-out frames and
+    identical interventions (`agent` is inferred only from a measured
+    intervention, not a label).
+  - Progress (2026-12-17): `scripts/heldout_truth_gate.py` hashes the evidence
+    fit/holdout split (`evidence.json`), calibrates exposure on fit poses only,
+    renders fit and held-out poses in one process, scores MAE/IoU/SSIM/MS-SSIM
+    beside the in-fit `source_fidelity_gate.py` gap, verifies disjoint split
+    and deterministic repeat; Q2/Wolf/2D have 16 fit + 4 holdout cameras.
+    Baseline evidence (`/mnt/storage/opencode/truth_closure/heldout_truth.json`)
+    records the truth gap; remaining: composite held-out source-fidelity gap
+    and residual loop acceptance in G2/G4.
+  - Progress (2026-12-17): `scripts/heldout_truth_gate.py` is landed with
+    digest-bound fit/holdout camera split (16/4 per corpus), fit-only exposure
+    calibration, one-process pose rendering, MAE/IoU/SSIM/MS-SSIM component
+    table, deterministic repeat check and Q2/Wolf/2D path. Baseline artifact
+    `/mnt/storage/opencode/truth_closure/heldout_truth.json`: Q2 fit/held-out
+    SSIM `0.4066/0.4068`, Wolf `0.4284/0.3855`, 2D `1.0000/0.3158`; remaining:
+    compose the same held-out axis scores into the source-fidelity composite
+    gap and wire residual acceptance/G4 controls.
+
+- [~] **G2 — Sparse provenance-labelled residual re-enfold loop.** Add one
+  sparse residual record over geometry, material, aperture, light, objects and
+  level topology; run unfold → compare against held-out observation → re-enfold
+  one residual; accept a residual only when held-out error and whole-
+  consistency energy both fall and contact connectivity holds; otherwise
+  refuse with a named cause. Observed pixels/radiance never upgrade.
+  **Falsifier:** a residual is accepted with no held-out error drop, whole
+  consistency rises, contact connectivity breaks, or any accepted change
+  rewrites observed pixels instead of adding labelled inference.
+  - Unseen detail is lawful continuation, not hallucination: the seed stores
+    p-sets, planes, contact matrix `C_ij`, motors, distinction channels
+    `(H_g,H_m,H_a,H_s)`, appearance and provenance; `U(S,b,∂W)` extends into the
+    unobserved envelope by motor candidates accepted only when whole-
+    consistency energy falls and six-neighbour contact stays connected; depth
+    subdivides on the distinction signature. Measured envelope: Q2 `115,892`
+    regions (`20,192` observed / `95,700` inferred); Wolf `36,687` (`322` /
+    `36,365`); pavilion gate courtyard and Q2 corridor continuation are
+    expected; where no supported continuation exists stay `Unknown`/aperture,
+    never invent a wall; never promote an observed page onto unobserved
+    geometry.
+  - Residuals persist across streaming (`ResidualStore`, analytic
+    `exp(-dt/tau)` decay) and copy-on-write `ActiveSet` branches fork the same
+    present; accept residuals only when held-out error and whole-consistency
+    energy fall and contact connectivity holds. A wrong motor, chamber kit or
+    seam must appear as held-out error and be corrected, not hidden behind a
+    fixed observation envelope.
+  - Progress (2026-12-17): `rheo_dzog::residual_accept::{ResidualAcceptance,
+    ResidualChannel}` landed with the acceptance law and named refusals:
+    accept only when held-out error and whole-consistency energy both fall,
+    contact connectivity holds before/after, and `observed_pixels_upgraded == 0`.
+    Tests cover accept and each refusal (`residual_accept`). Remaining: extend
+    the sparse residual record over geometry/material/aperture/light/objects/
+    level topology and wire it into the observer loop and held-out gate.
+
+- [ ] **G3 — Intervention-faithful predictions.** Extend the same acceptance
+  criterion from appearance to interventions: the world must predict held-out
+  outcomes when a lamp moves, a door opens, or cloth tears (using the one
+  complex, active set and clock). Score predicted vs observed change and
+  reject a world that only renders a picture.
+  **Falsifier:** the world cannot answer an intervention, returns an
+  intervention-independent image, or mutates a separate presentation/layer
+  rather than the one field.
+  - Free roam makes interventions falsifiable: open a door, move the sun/lamp,
+    tear cloth; compare predicted consequences with observed outcomes on
+    held-out poses. For NPC/enemy reproduction, no enemy type exists: a torch
+    and enemy differ by support ownership and agency carried by the
+    `EventGroupoid`; observed actors enter as track + silhouette mask, bodies
+    are inferred as `BodyPlan` data (29–51 segments in Mass/Articulation/Armor/
+    Surface/Marker layers; one parameter space `clothing`, `headgear`, `jaw`,
+    `held_reach`, `hunch`, `armor`, `spikes`; Wolf guard, Quake ogre, Doom imp,
+    2D silhouette-IoU loop Blinky 0.934), motion class is static/translation/
+    periodic, and `agent` requires an intervention record (Q2 mover currently
+    `translation`/`animating_asset`, agency `Unknown` until P4 human retell and
+    real-video tracker pass).
+  - Reactive agency uses one field + `field_law`/Program Store: policy over
+    observations selects `EventGroupoid` transitions (`Contact`, `Impulse`,
+    `Tear`, `Fracture`, `Ignite`, `Portal`, `Consume`, `Collapse`, `Spawn`)
+    composing partially/associatively; navigation geodesic `NavField` over the
+    same support; tabular policy beats random 0.79 vs 0.12 on the same
+    relations. Held-out behavior must predict observed actor response under the
+    same perturbation; counterfactual branches share the exact present.
+
+- [ ] **G4 — Load-bearing inverse negative controls.** Wire shuffled motors,
+  flat heat, single-scale seeds and observed-only extensions through the
+  held-out/residual/intervention gates; every control must fail by the frozen
+  margin, and margins must be reported beside matched scores.
+  **Falsifier:** any negative control passes, matches the held-out gain, or
+  has its margin moved/thresholded mid-plan.
+
+### G-B — Structural one-field ontology: parity, deletion, refinement
+
+- [~] **G5 — Cascade edge parity to 0 px, then delete duplicate transport.**
+  Pass the cascade edge-parity gate at 0 px; delete the exact key-light ray and
+  the 16-light per-pixel loop; make emitter flatness and 2× scale invariance
+  hold on the same path at 200 sources, with one resolve cost independent of
+  emitter count.
+  **Falsifier:** edge parity is nonzero, any per-pixel light loop or exact key
+  ray remains, flatness/2× tests pass only on an alternate path, or 200 sources
+  use a separate loop/cap.
+  - Progress (2026-12-17): `demo3d --emitters` now writes structured
+    `out/demo3d_emitters_report.json` (width/height, key/field counts, exact vs
+    refined mode, p95, bounce invariance, 2× field ratio); added
+    `scripts/cascade_parity_gate.py` to compare exact vs refined pixels
+    (`>2` px), 2× ratio within 2% of 2.0, pass invariance and p95. Baseline
+    `/mnt/storage/opencode/truth_closure/cascade_parity.json`: red — exact vs
+    refined `406` px >2, peak `95`, 2× ratio `1.638`, passes invariant. Deleting
+    the key ray/16-light loop remains open until edge parity reaches 0 px.
+- [~] **G6 — One seed-derived material law; fold every transport into one
+  complex/active set.** Collapse materials into one seed-derived material law
+  with no role branch; fold billboards, HUD, query registries and environment
+  switches into the same complex and active set. No fixed per-style constant
+  may remain as a second transport.
+  **Falsifier:** a grep/compile/gate sweep finds a per-role shading branch,
+  descriptor/role chain, billboard/HUD transport, query-registry second set,
+  runtime environment switch or fixed per-style constant; or two forms with
+  the same seed-derived form law produce different results only by role.
+  - Free roam exposes every split cache: opening a door or streaming a region
+    must update geometry, GI support, collision, shadows and audio at once
+    through one support/clock/provenance; no separate presentation/actor path.
+    The `ProcessRecord` normal form and `ProcessClock` branch/restore carry
+    observed/inferred objects and observer/free processes on the same complex;
+    no per-object timers. An enemy is a pattern on the same support: casts GI,
+    collides through the same apertures, tears cloth and burns/dampens via one
+    `MaterialSection`, is seen by AI sensors as another `FieldView` projection.
+  - Progress (2026-12-17): deleted raw `role` from `ArchitectureFormKey` and
+    replaced it with a resolved `DescriptorProfileKey`; added
+    `architecture_form_key_is_role_blind_for_measured_forms` parity test
+    (`room.rs`). Role-branch sweep witnesses dropped 24→23; remaining:
+    delete `ROLE_FALLBACK_PROFILES`/descriptor role branches, fold
+    presentation/query/env paths into one complex/active set.
+
+- [ ] **G7 — Refine the accepted GI limits away.** Implement a sub-cell GI
+  aperture representation so the cell-scale aperture leak shrinks (does not
+  merely move); refine the GI field at the floor-wall junction so the accepted
+  13.43 max frame-diff falls to the `field0` 1.56 floor. Remove each entry from
+  `docs/accepted-limits.md` only after its gate passes.
+  **Falsifier:** the aperture leak only moves or shrinks by threshold change,
+  the floor-wall spike stays above the field0 level, or an accepted limit is
+  deleted without measured replacement.
+  - These accepted limits are the visible seams of non-unified transport in
+    free motion: a door opens and GI lags, or the floor-wall junction flashes on
+    a smooth walk. The sub-cell aperture representation and finer junction
+    field must remove the leak/band in free roam, not merely in a fixed pose.
+
+- [~] **G8 — Enforce the ontology in the type system and gates.** Provenance
+  cannot silently upgrade (compile/type error); adding a second carrier or a
+  fixed per-style constant fails a sweep/gate; one clock and one support are
+  invariants enforced by types plus sweep, not conventions. The sweep reports
+  every remaining parallel transport path and per-role branch as red.
+  **Falsifier:** a forbidden second path, role branch, style constant or
+  provenance upgrade compiles and passes; or the grep/compile/gate sweep does
+  not detect a seeded violation (mutant survives).
+  - No renderer branch on `Actor`, `Enemy`, or `AnimatedAsset`; no
+    game-specific policy/actor path survives. Deleting any policy or actor path
+    that is game-specific must leave the gate green. Provenance cannot silently
+    upgrade (no observed page on unobserved geometry; `agent` only from passed
+    intervention record).
+  - Progress (2026-12-17): added `scripts/ontology_sweep_gate.py` with seeded
+    `--self-test` (kills all 6 categories), file/line/token witnesses and
+    baseline mode; current baseline is red `167` witnesses (not yet in
+    `STANDARD_GATES` until G5–G7 deletions land). Remaining: wire mutant gate
+    into standard suite and enforce unrepresentable provenance/carrier/style
+    invariants in types/tests.
+
+- [~] **G9 — Truth-closure ledger, whitepaper and archive.** Publish one
+  structured ledger carrying held-out gap trajectory, residual accept/refuse
+  causes, intervention outcomes, control margins, ontology sweep counts and
+  bundle/clip digests; update whitepaper laws and `docs/gates.json`; archive
+  closed G tasks only after evidence. No claim without a cited source/projection
+  digest; volatile paths/timings do not enter the movement digest.
+  **Falsifier:** any truth claim lacks a digest/measurement, a refused residual
+  or control is hidden, or the ledger digest changes on volatile paths/timings.
+  - The truth-closure ledger also records free-roam held-out views,
+    unseen-continuation acceptance/Unknown/aperture counts, residual store decay
+    and ActiveSet branch parity, process/body/policy reproduction scores,
+    intervention records (including whether `agent` was earned), and the
+    ontology sweep counts for presentation/actor paths.
+  - Progress (2026-12-17): `scripts/truth_closure_gate.py` aggregates source
+    fidelity, residual, held-out truth, ontology sweep, cascade parity and
+    optional interventions into one ledger with artifact SHA-256 provenance and
+    a semantic `movement_digest`; `--self-test` proves volatile path/timing
+    stability and semantic sensitivity. Remaining: wire green ontology/cascade
+   /intervention artifacts and archive after G2–G8 land.
 
 ## Verification ladder (each slice)
 

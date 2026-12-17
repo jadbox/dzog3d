@@ -48,6 +48,7 @@ pub mod multi_view;
 pub mod observed_level;
 pub mod observed_world;
 pub mod residual_refine;
+pub mod residual_accept;
 pub mod surface_form;
 pub mod observer;
 pub mod plane_fit;

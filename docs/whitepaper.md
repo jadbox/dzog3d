@@ -1244,6 +1244,25 @@ controls. Object residual maps (`ObjectTarget`/`refine_observed_objects`) and
 the footprint-limited observed-support high-pass carrier (`observed_detail_band`)
 landed; real `reproject_gate` high-pass improvement on regenerated clips
 remains open.
+**Held-out truth split and ontology sweep (2026-12-17, G0/G1/G8 foundation).**
+A truth claim is scored on a digest-bound held-out view/pose split, never on
+the views used to fit it. `scripts/heldout_truth_gate.py` hashes the
+`evidence.json` fit/holdout camera split, calibrates exposure on fit poses only,
+renders fit and held-out poses in one process, and reports MAE/IoU/SSIM/MS-SSIM
+beside the source-fidelity score; the first frozen baseline is
+`/mnt/storage/opencode/truth_closure/baseline.json`. Ontology claims are
+similarly measured: `scripts/ontology_sweep_gate.py` emits file/line/token
+witnesses for every remaining second transport, role branch, per-style
+constant and accepted GI limit, with a seeded-mutant `--self-test`; the sweep
+is red until the witnesses are deleted or made unrepresentable, never masked by
+a threshold. This foundation adds measurement only; G2–G9 close the gaps. The sparse
+residual acceptance law (`rheo_dzog::residual_accept::ResidualAcceptance`) is
+now explicit and named: held-out error and whole-consistency energy must both
+fall, contact connectivity must hold before and after, and observed pixels may
+not upgrade; each refusal names its cause. The emitter diagnostic writes
+structured `rheo-emitter-parity/1`, and `scripts/cascade_parity_gate.py` records
+the exact-vs-refined edge mismatch and 2× field ratio; the current baseline is
+red (`406` px >2, peak `95`, 2× `1.638`), so G5 remains open.
 **Per-material field atlas and door form (2026-12-17, F1.2).**
 `dzog_gen` builds a deterministic 16x16 de-lit per-material field atlas
 (samples each material's own observed plane atoms, explicit

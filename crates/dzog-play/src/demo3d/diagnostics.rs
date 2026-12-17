@@ -5669,6 +5669,28 @@ pub fn run_emitters() -> Result<(), String> {
             "false"
         }
     );
+    let report = serde_json::json!({
+        "schema": "rheo-emitter-parity/1",
+        "width": width,
+        "height": height,
+        "key_lights": authored,
+        "field_emitters": emitters,
+        "key_mode": if room.options.key_ray_refine { "refined" } else { "exact" },
+        "pixel_lights": room.options.pixel_lights,
+        "p95_ms": p95,
+        "p95_update_ms": p95_update,
+        "p95_render_ms": p95_render,
+        "gi_bounces": bounces,
+        "gi_bounces_2x": bounces_two,
+        "bounce_invariant": bounces == bounces_two,
+        "field_2x_ratio": ratio,
+        "p95_gate": p95 <= 16.7,
+    });
+    std::fs::write(
+        "out/demo3d_emitters_report.json",
+        serde_json::to_string_pretty(&report).map_err(|error| error.to_string())?,
+    )
+    .map_err(|error| format!("emitters report: {error}"))?;
     if p95 > 16.7 {
         return Err(format!(
             "200 emitters p95 {p95:.2} ms > 16.7 ms at {width}x{height}"

@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""Truth-closure ledger: one structured digest over the two truth gaps.
+
+Reads the measured reports (source fidelity, residual, held-out truth,
+ontology sweep, cascade parity, optional interventions), hashes every artifact
+as provenance, and derives a movement digest over semantic content only so
+volatile paths and timings cannot move it. `--baseline` records an open
+ledger; default mode requires the ontology sweep to be green.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SCHEMA = "rheo-truth-closure-ledger/1"
+DEFAULT_OUT = "/mnt/storage/opencode/truth_closure/ledger.json"
+ARTS = {
+    "source_fidelity": "/mnt/storage/opencode/source_fidelity/source_fidelity.json",
+    "residual_fidelity": "/mnt/storage/opencode/source_fidelity/residual_fidelity.json",
+    "heldout_truth": "/mnt/storage/opencode/truth_closure/heldout_truth.json",
+    "ontology_sweep": "/mnt/storage/opencode/truth_closure/ontology_sweep.json",
+    "cascade_parity": "/mnt/storage/opencode/truth_closure/cascade_parity.json",
+    "interventions": "/mnt/storage/opencode/truth_closure/interventions.json",
+}
+
+
+def sha(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def canonical(value) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def digest(value) -> str:
+    return hashlib.sha256(canonical(value).encode()).hexdigest()
+
+
+def summarize(name: str, data: dict) -> dict:
+    """Extract semantic measurements; never include paths, roots or timings."""
+    if name == "source_fidelity":
+        worlds = {}
+        for label, row in (data.get("baseline_comparison") or {}).get("worlds", {}).items():
+            worlds[label] = {
+                "overall_gap": row.get("overall", {}).get("current_gap"),
+                "overall_score": row.get("overall", {}).get("current_score"),
+                "delta": row.get("overall", {}).get("delta"),
+            }
+        return {
+            "schema": data.get("schema"),
+            "weights_digest": data.get("weights_digest"),
+            "pass": data.get("pass"),
+            "worlds": worlds,
+            "controls": sorted((data.get("controls") or {}).keys()),
+            "checks": [
+                {"label": c.get("label"), "ok": c.get("ok")}
+                for c in data.get("checks", [])
+            ],
+        }
+    if name == "residual_fidelity":
+        canonical_rows = {}
+        for label, row in (data.get("canonical") or {}).items():
+            matched = row.get("matched", {})
+            shuffled = row.get("control_shuffled", {})
+            canonical_rows[label] = {
+                "residual": matched.get("residual"),
+                "heldout": matched.get("heldout"),
+                "shuffled_heldout": shuffled.get("heldout"),
+            }
+        return {
+            "schema": data.get("schema"),
+            "canonical": canonical_rows,
+            "controls": sorted((data.get("controls") or {}).keys()),
+        }
+    if name == "heldout_truth":
+        worlds = {}
+        for label, row in (data.get("worlds") or {}).items():
+            worlds[label] = {
+                "split_digest": row.get("split_digest"),
+                "fit_cameras": row.get("fit_cameras"),
+                "holdout_cameras": row.get("holdout_cameras"),
+                "fit_used": row.get("fit_used"),
+                "holdout_used": row.get("holdout_used"),
+                "fit_mean": row.get("fit", {}).get("mean"),
+                "holdout_mean": row.get("holdout", {}).get("mean"),
+                "repeat_ok": row.get("repeat_ok"),
+            }
+        return {
+            "schema": data.get("schema"),
+            "pass": data.get("pass"),
+            "fit_test_policy": data.get("fit_test_policy"),
+            "worlds": worlds,
+        }
+    if name == "ontology_sweep":
+        return {
+            "schema": data.get("schema"),
+            "verdict": data.get("verdict"),
+            "witnesses": data.get("witnesses"),
+            "by_category": data.get("by_category"),
+            "digest": data.get("digest"),
+        }
+    if name == "cascade_parity":
+        return {
+            "schema": data.get("schema"),
+            "verdict": data.get("verdict"),
+            "edge_mismatch_px": data.get("edge_mismatch_px"),
+            "edge_peak_diff": data.get("edge_peak_diff"),
+            "checks": [{"label": c.get("label"), "ok": c.get("ok")} for c in data.get("checks", [])],
+            "exact": {k: data.get("exact", {}).get(k) for k in (
+                "key_lights", "field_emitters", "p95_ms", "gi_bounces", "field_2x_ratio")},
+            "refined": {k: data.get("refined", {}).get(k) for k in (
+                "key_lights", "field_emitters", "p95_ms", "gi_bounces", "field_2x_ratio")},
+        }
+    if name == "interventions":
+        return {
+            "schema": data.get("schema"),
+            "pass": data.get("pass"),
+            "outcomes": data.get("outcomes"),
+            "checks": [{"label": c.get("label"), "ok": c.get("ok")} for c in data.get("checks", [])],
+        }
+    return {"keys": sorted(data.keys())}
+
+
+def build_ledger(artifacts: dict[str, Path]) -> dict:
+    provenance = {}
+    summaries = {}
+    missing = []
+    for name, path in artifacts.items():
+        if not path.exists():
+            missing.append(name)
+            continue
+        data = json.loads(path.read_text())
+        provenance[name] = {"sha256": sha(path), "schema": data.get("schema")}
+        summaries[name] = summarize(name, data)
+    movement = digest(summaries)
+    checks = []
+    checks.append({"label": "all required truth artifacts present",
+                   "ok": not any(name in missing for name in (
+                       "source_fidelity", "residual_fidelity", "heldout_truth", "ontology_sweep"))})
+    if "heldout_truth" in summaries:
+        h = summaries["heldout_truth"]
+        checks.append({"label": "held-out split recorded for every world",
+                       "ok": bool(h.get("worlds")) and all(
+                           row.get("split_digest") and row.get("fit_used") and row.get("holdout_used")
+                           and row.get("repeat_ok") for row in h["worlds"].values()),
+                       "detail": sorted((h.get("worlds") or {}).keys())})
+    if "ontology_sweep" in summaries:
+        o = summaries["ontology_sweep"]
+        checks.append({"label": "ontology sweep green (no parallel transport/role witness)",
+                       "ok": o.get("verdict") == "green" and o.get("witnesses") == 0,
+                       "detail": f"verdict={o.get('verdict')} witnesses={o.get('witnesses')}"})
+    if "cascade_parity" in summaries:
+        c = summaries["cascade_parity"]
+        checks.append({"label": "cascade edge parity and 2x invariance green",
+                       "ok": c.get("verdict") == "green",
+                       "detail": f"verdict={c.get('verdict')} px={c.get('edge_mismatch_px')}"})
+    return {
+        "schema": SCHEMA,
+        "artifacts": provenance,
+        "summaries": summaries,
+        "missing": missing,
+        "checks": checks,
+        "movement_digest": movement,
+        "status": "green" if all(c["ok"] for c in checks) else "open",
+    }
+
+
+def self_test() -> int:
+    base = {
+        "source_fidelity": {"schema": "s", "worlds": {"q2": {"overall_gap": 0.39}}},
+        "ontology_sweep": {"schema": "o", "verdict": "red", "witnesses": 167},
+        "heldout_truth": {"schema": "h", "worlds": {"q2": {"split_digest": "abc", "fit_mean": {"ssim": 0.4}}}},
+    }
+    moved = json.loads(json.dumps(base))
+    moved["_path"] = "/somewhere/else"
+    moved["_timing"] = 123.4
+    if digest(base) != digest({k: v for k, v in moved.items() if not k.startswith("_")}):
+        print("ledger self-test: volatile path/timing moved the digest")
+        return 1
+    changed = json.loads(json.dumps(base))
+    changed["ontology_sweep"]["witnesses"] = 166
+    if digest(base) == digest(changed):
+        print("ledger self-test: semantic change did not move the digest")
+        return 1
+    print("ledger self-test: volatile path/timing stable, semantic change moves digest")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--out", default=DEFAULT_OUT)
+    parser.add_argument("--baseline", action="store_true")
+    parser.add_argument("--self-test", action="store_true")
+    args = parser.parse_args()
+    if args.self_test:
+        return self_test()
+    artifacts = {name: Path(path) for name, path in ARTS.items()}
+    ledger = build_ledger(artifacts)
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(ledger, indent=2) + "\n")
+    print(f"truth closure ledger: {ledger['status']} movement {ledger['movement_digest'][:12]} "
+          f"artifacts {sorted(ledger['artifacts'])} missing {ledger['missing']}")
+    if args.baseline:
+        return 0
+    return 0 if ledger["status"] == "green" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
