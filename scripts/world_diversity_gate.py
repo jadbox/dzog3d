@@ -25,6 +25,8 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from unfold_cache import unfold_scene
 GEN = ROOT / "target/fast" / "dzog-gen"
 OUT = Path(os.environ.get("WORLD_DIVERSITY_DIR", "/mnt/storage/opencode/world_diversity_gate"))
 TMP = Path(os.environ.get("WORLD_DIVERSITY_WORK", "/tmp/opencode/world_diversity_gate"))
@@ -44,15 +46,9 @@ def collect(label: str, bundle: Path) -> dict:
         [str(GEN), "world", "report", str(bundle), "--json", "--out", str(report_path)]
     )
     world = json.loads(report_path.read_text()) if rc == 0 and report_path.exists() else None
-    rc2, out2, err2, t_unfold = run(
-        [
-            str(GEN),
-            "--unfold-scene",
-            str(bundle),
-            str(out_bundle),
-            "--diagnostics",
-            str(diag_path),
-        ]
+    rc2, out2, err2, t_unfold = unfold_scene(
+        GEN, bundle, out_bundle, diagnostics=diag_path, env=os.environ,
+        timeout=600, cwd=ROOT,
     )
     diag = json.loads(diag_path.read_text()) if rc2 == 0 and diag_path.exists() else None
     if diag_path.exists():

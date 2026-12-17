@@ -42,11 +42,53 @@ DEFAULT_WORLDS = {
 }
 WIDTH, HEIGHT = 640, 360
 WARMUP = "48"
+CONTROL_MARGIN = 0.01
+TILE_PX = 20
+TILE_SEED = 12345
+# Frozen held-out axis composition. These weights are not tuned to any world;
+# every held-out axis is already normalized to 0..1 (MAE similarity = 1 - mae/255).
+HELDOUT_WEIGHTS = {
+    "mae_similarity": 0.15,
+    "iou": 0.15,
+    "ssim": 0.35,
+    "ms_ssim": 0.35,
+}
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def canonical_digest(value) -> str:
     payload = json.dumps(value, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def heldout_axes(mean: dict) -> dict:
+    def clamp(value: float) -> float:
+        return max(0.0, min(1.0, float(value)))
+    return {
+        "mae_similarity": clamp(1.0 - float(mean.get("mae", 255.0)) / 255.0),
+        "iou": clamp(mean.get("iou", 0.0)),
+        "ssim": clamp(mean.get("ssim", 0.0)),
+        "ms_ssim": clamp(mean.get("ms_ssim", 0.0)),
+    }
+
+
+def heldout_composite(mean: dict) -> dict:
+    axes = heldout_axes(mean)
+    score = sum(HELDOUT_WEIGHTS[k] * axes[k] for k in HELDOUT_WEIGHTS)
+    return {
+        "axis_scores": axes,
+        "axis_gaps": {k: 1.0 - v for k, v in axes.items()},
+        "weights": dict(HELDOUT_WEIGHTS),
+        "composite_score": score,
+        "composite_gap": 1.0 - score,
+    }
 
 
 def split_digest(ev: dict) -> tuple[list[str], list[str], str]:
@@ -76,17 +118,18 @@ def sample_names(names: list[str], count: int) -> list[str]:
     return picks
 
 
-def render_poses(bundle: Path, frames_dir: Path, cameras: dict, names: list[str],
-                 fov: float, out_dir: Path, exposure: float | None = None) -> list[Path]:
+def pose_entry(cameras: dict, name: str, fov: float,
+               exposure: float | None = None) -> dict:
+    pose = M.pose_of(cameras[name], fov)
+    pose = {key: (value.tolist() if hasattr(value, "tolist") else value)
+            for key, value in pose.items()}
+    if exposure is not None:
+        pose["exposure"] = float(exposure)
+    return pose
+
+
+def render_pose_entries(bundle: Path, poses: list[dict], out_dir: Path) -> list[Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
-    poses = []
-    for name in names:
-        pose = M.pose_of(cameras[name], fov)
-        pose = {key: (value.tolist() if hasattr(value, "tolist") else value)
-                for key, value in pose.items()}
-        if exposure is not None:
-            pose["exposure"] = float(exposure)
-        poses.append(pose)
     pose_path = out_dir / "poses.json"
     pose_path.write_text(json.dumps(poses))
     record = out_dir / "record"
@@ -102,6 +145,12 @@ def render_poses(bundle: Path, frames_dir: Path, cameras: dict, names: list[str]
     if result.returncode != 0:
         raise RuntimeError(f"render failed: {result.stderr[-400:]}")
     return [record / f"frame_{index:04d}.png" for index in range(len(poses))]
+
+
+def render_poses(bundle: Path, frames_dir: Path, cameras: dict, names: list[str],
+                 fov: float, out_dir: Path, exposure: float | None = None) -> list[Path]:
+    poses = [pose_entry(cameras, name, fov, exposure) for name in names]
+    return render_pose_entries(bundle, poses, out_dir)
 
 
 def source_png(frames_dir: Path, name: str, cache: Path) -> Path | None:
@@ -137,6 +186,44 @@ def score_positions(names: list[str], frames_dir: Path, renders: list[Path], cac
     }
 
 
+def score_control_paths(source_paths: list[Path], renders: list[Path]) -> dict:
+    rows = []
+    for source, png in zip(source_paths, renders):
+        if source is None or not source.exists() or not png.exists():
+            continue
+        mae, iou, ssim, msssim = M.score_image(source, png)
+        rows.append({"name": source.name, "mae": mae, "iou": iou, "ssim": ssim, "ms_ssim": msssim})
+    def agg(key):
+        vals = [r[key] for r in rows if np.isfinite(r[key])]
+        return float(np.mean(vals)) if vals else float("nan")
+    mean = {key: agg(key) for key in ("mae", "iou", "ssim", "ms_ssim")}
+    return {"mean": mean, "composite": heldout_composite(mean)}
+
+
+def tile_shuffle_source(source: Path, out: Path) -> Path:
+    import random
+    from PIL import Image
+    if out.exists():
+        return out
+    out.parent.mkdir(parents=True, exist_ok=True)
+    arr = np.asarray(Image.open(source).convert("RGB"))
+    h, w = arr.shape[:2]
+    tiles = []
+    for y in range(0, h, TILE_PX):
+        for x in range(0, w, TILE_PX):
+            tiles.append(arr[y:y + TILE_PX, x:x + TILE_PX].copy())
+    random.Random(TILE_SEED).shuffle(tiles)
+    shuffled = np.zeros_like(arr)
+    index = 0
+    for y in range(0, h, TILE_PX):
+        for x in range(0, w, TILE_PX):
+            tile = tiles[index]
+            index += 1
+            shuffled[y:y + tile.shape[0], x:x + tile.shape[1]] = tile
+    Image.fromarray(shuffled).save(out)
+    return out
+
+
 def measure_world(label: str, bundle: Path, work: Path, tmp: Path,
                   fit_count: int, hold_count: int) -> dict:
     evidence_path = work / "evidence.json"
@@ -166,24 +253,79 @@ def measure_world(label: str, bundle: Path, work: Path, tmp: Path,
                 ratios.append(ratio)
     exposure = float(np.median(ratios)) if ratios else 1.0
 
-    fit_dir = tmp / label / "fit"
-    hold_dir = tmp / label / "holdout"
-    fit_renders = render_poses(bundle, frames_dir, cameras, fit_pick, fov, fit_dir, exposure)
-    hold_renders = render_poses(bundle, frames_dir, cameras, hold_pick, fov, hold_dir, exposure)
+    # One process renders fit + holdout + repeat with per-pose exposure after
+    # the fit-only calibration probe. Pose order does not affect static pixels
+    # (verified bit-identical against separate processes on Q2/Wolf/2D).
+    combined_poses = (
+        [pose_entry(cameras, name, fov, exposure) for name in fit_pick]
+        + [pose_entry(cameras, name, fov, exposure) for name in hold_pick]
+        + [pose_entry(cameras, hold_pick[0], fov, exposure)]
+    )
+    all_renders = render_pose_entries(bundle, combined_poses, tmp / label / "combined")
+    fit_renders = all_renders[: len(fit_pick)]
+    hold_renders = all_renders[len(fit_pick): len(fit_pick) + len(hold_pick)]
+    repeat_renders = [all_renders[-1]]
     source_cache = tmp / label / "sources_png"
     fit_scores = score_positions(fit_pick, frames_dir, fit_renders, source_cache)
     hold_scores = score_positions(hold_pick, frames_dir, hold_renders, source_cache)
+    # Held-out negative control: the same held-out renders scored against a
+    # deterministic 20-px tile-shuffled source (same distribution, no spatial
+    # structure). No fit view enters the matched held-out score; the control
+    # must lose by the frozen margin.
+    shuffled_paths = []
+    for name in hold_pick:
+        source = source_png(frames_dir, name, source_cache)
+        if source is None:
+            continue
+        shuffled_paths.append(
+            tile_shuffle_source(source, source_cache / (source.stem + "_tile_shuffle.png"))
+        )
+    tile_control = score_control_paths(shuffled_paths, hold_renders)
+    matched_comp = heldout_composite(hold_scores["mean"])
+    controls = {
+        "tile_shuffle": {
+            "tile_px": TILE_PX,
+            "seed": TILE_SEED,
+            "composite": tile_control["composite"],
+            "mean": tile_control["mean"],
+        },
+    }
     # Deterministic repeat on the first held-out pose: same pose -> same score.
-    repeat = render_poses(bundle, frames_dir, cameras, hold_pick[:1], fov,
-                          tmp / label / "repeat", exposure)
+    repeat = repeat_renders
     repeat_score = score_positions(hold_pick[:1], frames_dir, repeat, source_cache)
     repeat_first = hold_scores["poses"][0]
     repeat_second = repeat_score["poses"][0]
     repeat_delta = max(abs(repeat_first[k] - repeat_second[k])
                        for k in ("mae", "iou", "ssim", "ms_ssim"))
+    observer_residual = None
+    observed_path = work / "observed_world.json"
+    if observed_path.exists():
+        try:
+            observed = json.loads(observed_path.read_text())
+            residual = observed.get("residual")
+            if isinstance(residual, dict):
+                decision = residual.get("acceptance") or {}
+                channels = decision.get("channels") or []
+                observer_residual = {
+                    "schema": residual.get("schema"),
+                    "steps": residual.get("steps"),
+                    "converged": residual.get("converged"),
+                    "acceptance_present": bool(decision),
+                    "accepted": decision.get("accepted"),
+                    "refusal": decision.get("refusal"),
+                    "channels": len(channels),
+                    "measured_channels": sorted(
+                        channel.get("channel") for channel in channels
+                        if channel.get("measured")
+                    ),
+                }
+        except Exception:
+            observer_residual = None
     return {
         "bundle": str(bundle),
+        "bundle_sha256": sha256_file(bundle),
         "evidence": str(evidence_path),
+        "evidence_sha256": sha256_file(evidence_path),
         "split_digest": digest,
         "fit_cameras": fit,
         "holdout_cameras": hold,
@@ -199,6 +341,10 @@ def measure_world(label: str, bundle: Path, work: Path, tmp: Path,
             "ssim_gap": 1.0 - hold_scores["mean"]["ssim"],
             "ms_ssim_gap": 1.0 - hold_scores["mean"]["ms_ssim"],
         },
+        "fit_composite": heldout_composite(fit_scores["mean"]),
+        "holdout_composite": matched_comp,
+        "controls": controls,
+        "observer_residual": observer_residual,
         "repeat_pose_delta": repeat_delta,
         "repeat_ok": repeat_delta <= 1.0e-6,
     }
@@ -244,6 +390,16 @@ def main() -> int:
         row = measure_world(label, bundle, work, tmp, args.fit_poses, args.holdout_poses)
         row["in_fit_source_fidelity"] = source_gap.get(label)
         results[label] = row
+        matched_gap = row["holdout_composite"]["composite_gap"]
+        worst_margin = CONTROL_MARGIN
+        control_details = []
+        for control_name, control in row["controls"].items():
+            control_gap = control["composite"]["composite_gap"]
+            margin = control_gap - matched_gap
+            worst_margin = min(worst_margin, margin)
+            control_details.append(
+                f"{control_name}: control_gap={control_gap:.4f} margin={margin:.4f}"
+            )
         checks.extend([
             {"label": f"{label}: split disjoint and bindable", "ok": row["disjoint"] and bool(row["split_digest"]),
              "detail": f"fit={len(row['fit_cameras'])} holdout={len(row['holdout_cameras'])} digest={row['split_digest'][:12]}"},
@@ -253,12 +409,18 @@ def main() -> int:
              "detail": f"fit_ssim={row['fit']['mean']['ssim']:.4f} holdout_ssim={row['holdout']['mean']['ssim']:.4f}"},
             {"label": f"{label}: held-out deterministic repeat", "ok": row["repeat_ok"],
              "detail": f"repeat_delta={row['repeat_pose_delta']:.3e}"},
+            {"label": f"{label}: held-out composite beats tile-shuffle control by >= {CONTROL_MARGIN:.2f}",
+             "ok": worst_margin >= CONTROL_MARGIN - 1e-9,
+             "detail": f"matched_gap={matched_gap:.4f} " + "; ".join(control_details)},
         ])
     report = {
         "schema": SCHEMA,
         "verdict": "baseline" if results else "no-inputs",
         "checks": checks,
         "worlds": results,
+        "weights": HELDOUT_WEIGHTS,
+        "weights_digest": canonical_digest(HELDOUT_WEIGHTS),
+        "control_margin": CONTROL_MARGIN,
         "fit_test_policy": "split from evidence.json; exposure calibrated on fit only; holdout never fit",
         "pass": bool(results) and all(c["ok"] for c in checks),
     }

@@ -786,6 +786,7 @@ mod tests {
             skipped_object_process: 0,
             object_mean_delta_before: 0.0,
             object_mean_delta_after: 0.0,
+            acceptance: None,
         };
         let world = ObservedWorld {
             schema: OBSERVED_WORLD_SCHEMA.into(),

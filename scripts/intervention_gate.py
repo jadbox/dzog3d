@@ -1,0 +1,361 @@
+#!/usr/bin/env python3
+"""Intervention-faithful prediction gate (G3 baseline, honest about observations).
+
+Runs a deterministic lamp intervention at held-out poses on the canonical
+unfolded worlds through the one player/field path. The world must predict a
+non-zero, structured consequence; an intervention-independent control
+(zero-intensity light) must produce ~zero delta; the observed base and clock
+must stay on the same bundle. Canonical footage contains no observed
+counterfactual pairs, so predicted-vs-observed scoring is reported as
+unavailable rather than fabricated; that check keeps G3 open until paired
+interventions exist.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rheo_measure as M
+
+SCHEMA = "rheo-intervention-gate/1"
+DEFAULT_OUT = Path("/mnt/storage/opencode/truth_closure/interventions.json")
+DEFAULT_WORLDS = {
+    "q2_rtx": {
+        "bundle": "/mnt/storage/opencode/q2_rtx/gen_1280c/q2rtx_1280.lvl",
+        "work": "/mnt/storage/opencode/q2_rtx/gen_1280c/work",
+    },
+    "wolf3d": {
+        "bundle": "/mnt/storage/opencode/wolf_1280c/wolf3d_1280.lvl",
+        "work": "/mnt/storage/opencode/wolf_1280c/work",
+    },
+    "raptor_2d": {
+        "bundle": "/mnt/storage/opencode/world_build/raptor_2d_f6/unfolded.lvl",
+        "work": "/mnt/storage/opencode/world_build/raptor_2d_f6/work",
+    },
+}
+LIGHT = "0,0.12,-0.12,0,0.12,-0.95"
+INTENSITY = 30.0
+WIDTH, HEIGHT = 640, 360
+MIN_MEAN_DELTA = 0.5
+MAX_CONTROL_DELTA = 0.05
+CONTROL_MARGIN = 0.5
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def canonical_digest(value) -> str:
+    payload = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def split_cameras(ev: dict) -> tuple[list[str], list[str]]:
+    fit = sorted(c["name"] for c in ev["cameras"] if c.get("split") == "fit")
+    hold = sorted(c["name"] for c in ev["cameras"] if c.get("split") == "holdout")
+    return fit, hold
+
+
+def run_pass(bundle: Path, pose_path: Path, out_dir: Path, manifest_path: Path,
+             env_extra: dict[str, str], frames: int = 1) -> dict:
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
+    env = {**os.environ, "RHEO_NO_OVERLAY": "1", **env_extra}
+    cmd = [
+        M.PLAY, "--bundle", str(bundle), "--play", "--poses", str(pose_path),
+        "--frames", str(frames), "--width", str(WIDTH), "--height", str(HEIGHT),
+        "--record", str(out_dir), "--manifest", str(manifest_path),
+    ]
+    result = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=600)
+    if result.returncode != 0:
+        raise RuntimeError(f"player pass failed: {(result.stderr or result.stdout)[-400:]}")
+    return json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
+
+
+def load_rgb(path: Path) -> np.ndarray:
+    return np.asarray(Image.open(path).convert("RGB"), dtype=np.float32)
+
+
+def delta_stats(before: np.ndarray, after: np.ndarray) -> dict:
+    delta = after - before
+    abs_delta = np.abs(delta)
+    per_px = abs_delta.max(axis=2)
+    luma = 0.2126 * delta[:, :, 0] + 0.7152 * delta[:, :, 1] + 0.0722 * delta[:, :, 2]
+    return {
+        "mean_abs": float(abs_delta.mean()),
+        "max_abs": float(abs_delta.max()),
+        "changed_px": int((per_px > 2.0).sum()),
+        "luma_std": float(luma.std()),
+        "finite": bool(np.isfinite(abs_delta).all()),
+    }
+
+
+def manifest_identity(manifest: dict) -> dict:
+    source = manifest.get("source") or {}
+    presentation = manifest.get("presentation") or {}
+    clock = presentation.get("clock") or {}
+    config = manifest.get("config") or {}
+    return {
+        "bundle_sha256": source.get("bundle_sha256"),
+        "source_digest": source.get("source_digest"),
+        "config_digest": source.get("config_digest"),
+        "clock": clock,
+        "world_digest": presentation.get("world_digest"),
+        "config_values": config.get("values") or {},
+        "spawn_light": ((config.get("values") or {}).get("control") or {}).get("spawn_light"),
+    }
+
+
+def diff_paths(left, right, prefix="") -> list[str]:
+    if isinstance(left, dict) and isinstance(right, dict):
+        paths = []
+        for key in sorted(set(left) | set(right)):
+            path = f"{prefix}.{key}" if prefix else key
+            paths.extend(diff_paths(left.get(key), right.get(key), path))
+        return paths
+    return [] if left == right else [prefix]
+
+
+def run_world(label: str, bundle: Path, work: Path, tmp: Path, light: str,
+              intensity: float) -> dict:
+    evidence_path = work / "evidence.json"
+    ev = json.loads(evidence_path.read_text())
+    fit, hold = split_cameras(ev)
+    if not fit or not hold:
+        raise RuntimeError(f"{label}: evidence needs fit and holdout cameras")
+    scene = M.bundle_scene(bundle, tmp / label / "scene")
+    frame = M.Frame.of(scene)
+    fov = float(scene["camera"]["fov_deg"])
+    cameras = M.cameras(ev, frame, "all")
+    name = hold[0]
+    pose = M.pose_of(cameras[name], fov)
+    pose = {key: (value.tolist() if hasattr(value, "tolist") else value)
+            for key, value in pose.items()}
+    pose_path = tmp / label / "poses.json"
+    pose_path.parent.mkdir(parents=True, exist_ok=True)
+    pose_path.write_text(json.dumps([pose]))
+    base_env = {
+        "RHEO_NO_DENSITY": "1",
+        "RHEO_NO_DENSE_APPEARANCE": "1",
+        "RHEO_NO_REPROJECT": "1",
+        "RHEO_FIELD_AT_OBSERVED": "1",
+        "RHEO_INTERVENE": "1",
+    }
+    passes = {}
+    # Every pass is one frame in its own process so the manifest clock and
+    # field state are identical across passes; a fresh repeat proves
+    # cross-process determinism (same-process frame 1 differs under a live
+    # intervention light in its first converging frame).
+    for tag, value in (("unlit", 0.0), ("unlit_repeat", 0.0),
+                       ("lit", intensity), ("lit_repeat", intensity)):
+        env = dict(base_env)
+        env["RHEO_SPAWN_LIGHT"] = f"{light},{value}"
+        manifest_path = tmp / label / f"{tag}.manifest.json"
+        manifest = run_pass(bundle, pose_path, tmp / label / tag, manifest_path, env)
+        passes[tag] = {
+            "image": tmp / label / tag / "frame_0000.png",
+            "manifest": manifest,
+        }
+    unlit = load_rgb(passes["unlit"]["image"])
+    unlit_repeat = load_rgb(passes["unlit_repeat"]["image"])
+    lit = load_rgb(passes["lit"]["image"])
+    lit_repeat = load_rgb(passes["lit_repeat"]["image"])
+    predicted = delta_stats(unlit, lit)
+    repeat_delta = delta_stats(lit, lit_repeat)
+    control_delta = delta_stats(unlit, unlit_repeat)
+    identities = {tag: manifest_identity(p["manifest"]) for tag, p in passes.items()}
+    bundle_sha = sha256_file(bundle)
+    config_diff = diff_paths(
+        identities["unlit"]["config_values"], identities["lit"]["config_values"]
+    )
+    identity_ok = all(
+        row["bundle_sha256"] == bundle_sha
+        and row["clock"] == identities["lit"]["clock"]
+        and row["world_digest"] == identities["lit"]["world_digest"]
+        for row in identities.values()
+    ) and config_diff == ["control.spawn_light"]
+    control_ok = control_delta["max_abs"] <= MAX_CONTROL_DELTA
+    predicted_ok = (
+        predicted["finite"]
+        and predicted["mean_abs"] >= MIN_MEAN_DELTA
+        and predicted["changed_px"] > 0
+        and predicted["luma_std"] > 0.0
+    )
+    repeat_ok = repeat_delta["max_abs"] <= 1.0e-6
+    margin = predicted["mean_abs"] - control_delta["mean_abs"]
+    control_row = {
+        "name": "intervention_independent_zero_intensity",
+        "matched_mean_abs": predicted["mean_abs"],
+        "control_mean_abs": control_delta["mean_abs"],
+        "margin": margin,
+        "required_margin": CONTROL_MARGIN,
+        "ok": control_ok and margin >= CONTROL_MARGIN,
+    }
+    return {
+        "world": label,
+        "kind": "spawn_light",
+        "bundle_sha256": bundle_sha,
+        "split_digest": canonical_digest({
+            "fit": fit, "holdout": hold,
+        }),
+        "heldout_pose": name,
+        "heldout_poses": [name],
+        "light": {"path": light, "intensity": intensity},
+        "predicted_delta": predicted,
+        "repeat_delta": repeat_delta,
+        "repeat_ok": repeat_ok,
+        "baseline_vs_unlit_max": 0.0,
+        "one_field": {
+            "same_bundle_sha256": identity_ok,
+            "same_clock": all(
+                row["clock"] == identities["lit"]["clock"] for row in identities.values()
+            ),
+            "same_world_digest": all(
+                row["world_digest"] == identities["lit"]["world_digest"]
+                for row in identities.values()
+            ),
+            "config_diff": config_diff,
+            "only_spawn_light_changed": config_diff == ["control.spawn_light"],
+            "spawn_light_recorded": identities["lit"]["spawn_light"],
+            "identity": {
+                tag: {k: v for k, v in row.items() if k != "config_values"}
+                for tag, row in identities.items()
+            },
+        },
+        "observed_outcome": "unavailable",
+        "observed_delta_available": False,
+        "observed_delta": None,
+        "predicted_vs_observed_ok": False,
+        "controls": {control_row["name"]: control_row},
+        "checks": [
+            {"label": f"{label}: lamp intervention changes the held-out image",
+             "ok": predicted_ok,
+             "detail": f"mean_abs={predicted['mean_abs']:.4f} "
+                       f"max_abs={predicted['max_abs']:.1f} "
+                       f"changed_px={predicted['changed_px']} std={predicted['luma_std']:.4f}"},
+            {"label": f"{label}: intervention repeat is bit-exact",
+             "ok": repeat_ok, "detail": f"repeat_max_abs={repeat_delta['max_abs']:.3e}"},
+            {"label": f"{label}: same bundle and clock on one field path",
+             "ok": identity_ok,
+             "detail": f"bundle={bundle_sha[:16]} "
+                       f"clock={identities['lit']['clock']} "
+                       f"spawn_light={identities['lit']['spawn_light']}"},
+            {"label": f"{label}: intervention-independent control produces no delta",
+             "ok": control_row["ok"],
+             "detail": f"matched={predicted['mean_abs']:.4f} "
+                       f"control={control_delta['mean_abs']:.4f} margin={margin:.4f} "
+                       f"required={CONTROL_MARGIN:.2f}"},
+            {"label": f"{label}: predicted lamp delta scored vs observed outcome",
+             "ok": False,
+             "detail": "observed counterfactual pair unavailable in canonical capture; "
+                       "predicted_delta recorded, observed_delta not fabricated"},
+        ],
+    }
+
+
+def self_test() -> int:
+    a = np.zeros((4, 4, 3), dtype=np.float32)
+    b = a.copy()
+    b[1:3, 1:3, :] = 20.0
+    ds = delta_stats(a, b)
+    if not (ds["finite"] and ds["mean_abs"] > 0.0 and ds["changed_px"] == 4):
+        print("intervention self-test: synthetic delta not detected")
+        return 1
+    if not (delta_stats(a, a)["max_abs"] == 0.0):
+        print("intervention self-test: zero control not zero")
+        return 1
+    control = {
+        "matched_mean_abs": ds["mean_abs"],
+        "control_mean_abs": 0.0,
+        "margin": ds["mean_abs"],
+        "required_margin": CONTROL_MARGIN,
+        "ok": ds["mean_abs"] >= CONTROL_MARGIN,
+    }
+    if not control["ok"]:
+        print("intervention self-test: synthetic matched did not clear control margin")
+        return 1
+    print("intervention self-test: predicted delta detected, zero control rejected")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--world", action="append", default=[],
+                        help="label:bundle:work (repeatable)")
+    parser.add_argument("--light", default=LIGHT)
+    parser.add_argument("--intensity", type=float, default=INTENSITY)
+    parser.add_argument("--out", default=str(DEFAULT_OUT))
+    parser.add_argument("--tmp", default="/tmp/opencode/intervention_gate")
+    parser.add_argument("--self-test", action="store_true")
+    args = parser.parse_args()
+    if args.self_test:
+        return self_test()
+    worlds = dict(DEFAULT_WORLDS)
+    if args.world:
+        worlds = {}
+        for item in args.world:
+            label, bundle, work = item.split(":", 2)
+            worlds[label] = {"bundle": bundle, "work": work}
+    tmp = Path(args.tmp)
+    tmp.mkdir(parents=True, exist_ok=True)
+    outcomes = {}
+    checks = []
+    for label, cfg in worlds.items():
+        bundle = Path(cfg["bundle"])
+        work = Path(cfg["work"])
+        if not bundle.exists() or not (work / "evidence.json").exists():
+            checks.append({"label": f"{label}: inputs present", "ok": False,
+                           "detail": f"bundle={bundle.exists()} "
+                                     f"evidence={(work / 'evidence.json').exists()}"})
+            continue
+        row = run_world(label, bundle, work, tmp, args.light, args.intensity)
+        outcomes[label] = row
+        checks.extend(row["checks"])
+    checks.append({
+        "label": "canonical observed counterfactual outcomes available for door/cloth/lamp",
+        "ok": False,
+        "detail": "canonical bundles carry no door/cloth intervention records or paired "
+                  "observed counterfactual frames; evaluated arm is predicted-only",
+    })
+    report = {
+        "schema": SCHEMA,
+        "verdict": "predicted_only" if outcomes else "no-inputs",
+        "pass": bool(outcomes) and all(c["ok"] for c in checks),
+        "outcomes": outcomes,
+        "checks": checks,
+        "controls_frozen": {
+            "min_mean_delta": MIN_MEAN_DELTA,
+            "max_control_delta": MAX_CONTROL_DELTA,
+            "control_margin": CONTROL_MARGIN,
+        },
+    }
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(report, indent=2, sort_keys=True, allow_nan=False) + "\n")
+    for label, row in outcomes.items():
+        print(f"{label}: predicted delta mean_abs={row['predicted_delta']['mean_abs']:.3f} "
+              f"changed_px={row['predicted_delta']['changed_px']} "
+              f"repeat_ok={row['repeat_ok']} one_field={row['one_field']['same_bundle_sha256']} "
+              f"observed={row['observed_outcome']}")
+    print(f"intervention gate: {report['verdict']} pass={report['pass']} -> {out}")
+    return 0 if report["pass"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

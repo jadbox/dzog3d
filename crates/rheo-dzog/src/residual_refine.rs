@@ -14,6 +14,10 @@ use crate::observed_world::{
     feature_is_world_surface,
 };
 use crate::provenance::Origin;
+use crate::residual_accept::{
+    ResidualAcceptance, ResidualChannel, ResidualChannelSummary, ResidualDecision,
+    contacts_connected,
+};
 use crate::surface_form::SurfaceForm;
 
 /// Deterministic residual loop configuration.
@@ -123,6 +127,11 @@ pub struct ResidualReport {
     pub object_mean_delta_before: f32,
     #[serde(default, skip_serializing_if = "is_zero_f32")]
     pub object_mean_delta_after: f32,
+    /// Sparse acceptance decision for the residual pass. Absent on legacy
+    /// reports and on direct single-channel helpers that do not run the
+    /// acceptance law.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acceptance: Option<ResidualDecision>,
 }
 
 impl ResidualReport {
@@ -146,6 +155,9 @@ impl ResidualReport {
             || self.object_mean_delta_after < 0.0
         {
             return Err("residual report delta is invalid".into());
+        }
+        if let Some(decision) = &self.acceptance {
+            decision.validate()?;
         }
         Ok(())
     }
@@ -321,6 +333,7 @@ pub fn refine_surface_forms(
         skipped_object_process: 0,
         object_mean_delta_before: 0.0,
         object_mean_delta_after: 0.0,
+        acceptance: None,
     })
 }
 
@@ -624,6 +637,7 @@ fn refine_observed_objects_impl(
         } else {
             0.0
         },
+        acceptance: None,
     })
 }
 
@@ -657,21 +671,164 @@ pub fn refine_observed_objects(
     Ok(report)
 }
 
-/// Combined material + object residual re-enfolding on observed supports.
-/// Additive counts/deltas from both passes live in one report.
-pub fn refine_observed_world_with_objects(
+fn weighted_material_error(
+    world: &ObservedWorld,
+    targets: &[Option<MaterialTarget>],
+    prior: bool,
+    holdout: Option<&[Option<SpatialFormStats>]>,
+) -> (f32, f32) {
+    let mut sum = 0.0f32;
+    let mut weight_sum = 0.0f32;
+    for (index, form) in world.surface_forms().iter().enumerate() {
+        if form.provenance.origin != Origin::Observed
+            || form.appearance.face == AppearanceFace::Radiance
+        {
+            continue;
+        }
+        if let Some(holdout) = holdout {
+            let Some(Some(target)) = holdout.get(index) else {
+                continue;
+            };
+            if form.spatial == SpatialFormStats::default() {
+                continue;
+            }
+            let predicted = if prior { form.predicted_spatial() } else { form.spatial };
+            let delta = form_delta(&predicted, target);
+            if delta.is_finite() {
+                sum += delta;
+                weight_sum += 1.0;
+            }
+            continue;
+        }
+        let Some(target) = targets.get(index).and_then(|target| *target) else {
+            continue;
+        };
+        if !target.weight.is_finite() || target.weight <= 0.0 {
+            continue;
+        }
+        let predicted = if prior { form.predicted_spatial() } else { form.spatial };
+        let delta = form_delta(&predicted, &target.spatial);
+        if delta.is_finite() {
+            sum += delta * target.weight;
+            weight_sum += target.weight;
+        }
+    }
+    (sum, weight_sum)
+}
+
+fn weighted_object_error(
+    world: &ObservedWorld,
+    targets: &[Option<ObjectTarget>],
+) -> (f32, f32) {
+    let mut sum = 0.0f32;
+    let mut weight_sum = 0.0f32;
+    for (index, feature) in world.features.iter().enumerate() {
+        let material_index = feature.material as usize;
+        if !matches!(
+            classify_observed_object(feature, world.materials.get(material_index)),
+            ObjectClass::Eligible
+        ) || feature.object.is_none()
+        {
+            continue;
+        }
+        let Some(target) = targets.get(index).and_then(|target| *target) else {
+            continue;
+        };
+        if !target.weight.is_finite() || target.weight <= 0.0 {
+            continue;
+        }
+        let delta = object_delta(feature, &world.materials[material_index], &target);
+        if delta.is_finite() {
+            sum += delta * target.weight;
+            weight_sum += target.weight;
+        }
+    }
+    (sum, weight_sum)
+}
+
+fn observed_upgrade_count(original: &ObservedWorld, candidate: &ObservedWorld) -> usize {
+    let mut upgraded = 0usize;
+    for (before, after) in original.materials.iter().zip(candidate.materials.iter()) {
+        if before == after {
+            continue;
+        }
+        let eligible = before.appearance.as_ref().is_some_and(|appearance| {
+            appearance.provenance.origin == Origin::Observed
+                && appearance.appearance.face == AppearanceFace::Reflectance
+        });
+        if !eligible {
+            upgraded += 1;
+        }
+    }
+    for (before, after) in original.features.iter().zip(candidate.features.iter()) {
+        if before == after {
+            continue;
+        }
+        let material = original.materials.get(before.material as usize);
+        let eligible = matches!(
+            classify_observed_object(before, material),
+            ObjectClass::Eligible
+        );
+        if !eligible {
+            upgraded += 1;
+        }
+    }
+    upgraded
+}
+
+fn channel_summary(
+    channel: ResidualChannel,
+    measured: bool,
+    before_sum: f32,
+    before_weight: f32,
+    after_sum: f32,
+    after_weight: f32,
+    updates: usize,
+    skipped: usize,
+    note: Option<&str>,
+) -> ResidualChannelSummary {
+    ResidualChannelSummary {
+        channel,
+        measured,
+        error_before: if before_weight > 0.0 {
+            before_sum / before_weight
+        } else {
+            0.0
+        },
+        error_after: if after_weight > 0.0 {
+            after_sum / after_weight
+        } else {
+            0.0
+        },
+        updates,
+        skipped,
+        note: note.map(str::to_string),
+    }
+}
+
+/// Combined material + object residual re-enfolding on observed supports with
+/// the G2 sparse acceptance law. The candidate is applied to a clone; it is
+/// committed only when held-out error and whole-consistency energy both fall,
+/// the observed contact graph stays connected, and no observed pixel/radiance
+/// is upgraded. Otherwise the world is left unchanged and the refusal cause is
+/// recorded in the returned report.
+pub fn refine_observed_world_with_objects_and_holdout(
     world: &mut ObservedWorld,
     material_targets: &[Option<MaterialTarget>],
     object_targets: &[Option<ObjectTarget>],
+    holdout_targets: Option<&[Option<SpatialFormStats>]>,
     config: ResidualConfig,
 ) -> Result<ResidualReport, String> {
     config.validate()?;
     if world.features.len() != object_targets.len() {
         return Err("residual features and object targets length mismatch".into());
     }
-    let mut report = refine_observed_world_materials(world, material_targets, config)?;
-    if !world.features.is_empty() {
-        let object_report = refine_observed_objects_impl(world, object_targets, config)?;
+    let original = world.clone();
+    let mut candidate = original.clone();
+    let mut report = refine_observed_world_materials(&mut candidate, material_targets, config)?;
+    if !candidate.features.is_empty() {
+        let object_report =
+            refine_observed_objects_impl(&mut candidate, object_targets, config)?;
         report.updated_objects = object_report.updated_objects;
         report.skipped_object_inferred = object_report.skipped_object_inferred;
         report.skipped_object_radiance = object_report.skipped_object_radiance;
@@ -681,8 +838,168 @@ pub fn refine_observed_world_with_objects(
         report.steps = report.steps.max(object_report.steps);
         report.converged = report.converged && object_report.converged;
     }
+    let (mat_before, mat_w_before) = weighted_material_error(&original, material_targets, true, None);
+    let (mat_after, mat_w_after) =
+        weighted_material_error(&candidate, material_targets, false, None);
+    let (obj_before, obj_w_before) = weighted_object_error(&original, object_targets);
+    let (obj_after, obj_w_after) = weighted_object_error(&candidate, object_targets);
+    let consistency_before = (mat_before + obj_before) / (mat_w_before + obj_w_before).max(1.0);
+    let consistency_after = (mat_after + obj_after) / (mat_w_after + obj_w_after).max(1.0);
+    let holdout_used = holdout_targets.is_some();
+    let (held_before, held_w_before, held_after, held_w_after, heldout_supports) =
+        if let Some(holdout) = holdout_targets {
+            let (hb, hw_b) = weighted_material_error(&original, material_targets, true, Some(holdout));
+            let (ha, hw_a) =
+                weighted_material_error(&candidate, material_targets, false, Some(holdout));
+            if hw_b > 0.0 && hw_a > 0.0 {
+                (hb, hw_b, ha, hw_a, (hw_b.round() as usize).max(1))
+            } else {
+                (
+                    mat_before + obj_before,
+                    mat_w_before + obj_w_before,
+                    mat_after + obj_after,
+                    mat_w_after + obj_w_after,
+                    0,
+                )
+            }
+        } else {
+            (
+                mat_before + obj_before,
+                mat_w_before + obj_w_before,
+                mat_after + obj_after,
+                mat_w_after + obj_w_after,
+                0,
+            )
+        };
+    let heldout_error_before = held_before / held_w_before.max(1.0);
+    let heldout_error_after = held_after / held_w_after.max(1.0);
+    let contacts: Vec<(u16, u16)> = original
+        .contacts
+        .iter()
+        .map(|contact| (contact.a, contact.b))
+        .collect();
+    let connected_before = contacts_connected(original.regions.len(), &contacts);
+    let connected_after = contacts_connected(candidate.regions.len(), &contacts);
+    let upgraded = observed_upgrade_count(&original, &candidate);
+    let acceptance = ResidualAcceptance {
+        heldout_error_before,
+        heldout_error_after,
+        consistency_before,
+        consistency_after,
+        contact_connected_before: connected_before,
+        contact_connected_after: connected_after,
+        observed_pixels_upgraded: upgraded,
+    };
+    let channels = vec![
+        channel_summary(
+            ResidualChannel::Geometry,
+            false,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0,
+            0,
+            Some("no independent geometry residual target in observer pass"),
+        ),
+        channel_summary(
+            ResidualChannel::Material,
+            true,
+            mat_before,
+            mat_w_before,
+            mat_after,
+            mat_w_after,
+            report.updated_materials,
+            report.skipped_inferred + report.skipped_radiance,
+            if holdout_used && heldout_supports > 0 {
+                Some("held-out support stats from withheld cluster frames")
+            } else {
+                None
+            },
+        ),
+        channel_summary(
+            ResidualChannel::Aperture,
+            false,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0,
+            0,
+            Some("no independent aperture residual target in observer pass"),
+        ),
+        channel_summary(
+            ResidualChannel::Light,
+            false,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0,
+            0,
+            Some("no independent light residual target in observer pass"),
+        ),
+        channel_summary(
+            ResidualChannel::Objects,
+            true,
+            obj_before,
+            obj_w_before,
+            obj_after,
+            obj_w_after,
+            report.updated_objects,
+            report.skipped_object_inferred
+                + report.skipped_object_radiance
+                + report.skipped_object_process,
+            None,
+        ),
+        channel_summary(
+            ResidualChannel::LevelTopology,
+            false,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0,
+            0,
+            Some("contact connectivity checked; topology is not rewritten"),
+        ),
+    ];
+    let evaluated = acceptance.evaluate();
+    let accepted = evaluated.is_ok();
+    let decision = ResidualDecision {
+        acceptance,
+        accepted,
+        refusal: evaluated.err(),
+        channels,
+        heldout_supports,
+    };
+    decision.validate()?;
+    report.acceptance = Some(decision);
+    if accepted {
+        *world = candidate;
+    } else {
+        report.updated_materials = 0;
+        report.updated_objects = 0;
+    }
     world.residual = Some(report.clone());
     Ok(report)
+}
+
+/// Combined material + object residual re-enfolding on observed supports.
+/// Additive counts/deltas from both passes live in one report.
+pub fn refine_observed_world_with_objects(
+    world: &mut ObservedWorld,
+    material_targets: &[Option<MaterialTarget>],
+    object_targets: &[Option<ObjectTarget>],
+    config: ResidualConfig,
+) -> Result<ResidualReport, String> {
+    refine_observed_world_with_objects_and_holdout(
+        world,
+        material_targets,
+        object_targets,
+        None,
+        config,
+    )
 }
 
 #[cfg(test)]
@@ -1183,6 +1500,54 @@ mod tests {
     }
 
     #[test]
+    fn residual_refuses_when_heldout_error_rises_and_leaves_world_unchanged() {
+        let world = world_with_object_features();
+        let mut world = world;
+        let predicted = world.surface_forms()[0].predicted_spatial();
+        let measured = SpatialFormStats {
+            band_energy: [0.25; 4],
+            orientation_anisotropy: 1.0,
+            edge_density: 0.5,
+            contrast: 0.5,
+            periodicity_scale: 0.05,
+            component_size_mean: 0.05,
+            relief: 0.6,
+            roughness: 0.7,
+        };
+        let mut material_targets = vec![None; world.materials.len()];
+        material_targets[0] = Some(MaterialTarget {
+            spatial: measured,
+            albedo: [0.7, 0.6, 0.5],
+            weight: 1.0,
+        });
+        let mut holdout_targets = vec![None; world.materials.len()];
+        holdout_targets[0] = Some(predicted);
+        let object_targets = vec![None; world.features.len()];
+        let original = world.clone();
+        let report = refine_observed_world_with_objects_and_holdout(
+            &mut world,
+            &material_targets,
+            &object_targets,
+            Some(&holdout_targets),
+            ResidualConfig::default(),
+        )
+        .unwrap();
+        let decision = report.acceptance.as_ref().expect("decision");
+        decision.validate().unwrap();
+        assert!(!decision.accepted);
+        assert_eq!(report.updated_materials, 0);
+        assert_eq!(world.materials, original.materials);
+        assert_eq!(world.features, original.features);
+        assert_eq!(world.regions, original.regions);
+        assert!(decision
+            .refusal
+            .as_deref()
+            .unwrap_or("")
+            .contains("held-out error did not fall"));
+        assert_eq!(decision.channels.len(), 6);
+    }
+
+    #[test]
     fn observed_object_residual_updates_observed_surface_and_skips_other_records() {
         let measured = SpatialFormStats {
             band_energy: [0.1, 0.2, 0.4, 0.3],
@@ -1291,6 +1656,7 @@ mod tests {
         decoded.validate().unwrap();
         assert_eq!(decoded.updated_objects, 0);
         assert_eq!(decoded.skipped_object_process, 0);
+        assert!(decoded.acceptance.is_none());
         assert_eq!(serde_json::to_string(&decoded).unwrap(), legacy);
     }
 }

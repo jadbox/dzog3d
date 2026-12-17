@@ -399,13 +399,43 @@ def main() -> int:
     shuffled: dict[str, dict] = {}
     for label, work in sources:
         matched_ref, shuffled_ref = measure_source(label, work, tmp, args)
+        matched_heldout = measure_heldout(
+            matched_ref["world"], matched_ref["frames_dir"], matched_ref["holdout"]
+        )
+        matched_decision = (matched_ref["residual"] or {}).get("acceptance") or {}
         matched[label] = {
             **matched_ref,
-            "heldout": measure_heldout(matched_ref["world"], matched_ref["frames_dir"], matched_ref["holdout"]),
+            "heldout": matched_heldout,
+            "acceptance_binding": {
+                "heldout_error_before": matched_heldout["mean_delta_before"],
+                "heldout_error_after": matched_heldout["mean_delta_after"],
+                "heldout_error_fell": matched_heldout["mean_delta_after"]
+                < matched_heldout["mean_delta_before"],
+                "observer_accepted": matched_decision.get("accepted"),
+                "observer_refusal": matched_decision.get("refusal"),
+                "observer_acceptance": matched_decision.get("acceptance"),
+                "channels": matched_decision.get("channels") or [],
+                "heldout_supports": matched_decision.get("heldout_supports"),
+            },
         }
+        shuffled_heldout = measure_heldout(
+            shuffled_ref["world"], shuffled_ref["frames_dir"], shuffled_ref["holdout"]
+        )
+        shuffled_decision = (shuffled_ref["residual"] or {}).get("acceptance") or {}
         shuffled[label] = {
             **shuffled_ref,
-            "heldout": measure_heldout(shuffled_ref["world"], shuffled_ref["frames_dir"], shuffled_ref["holdout"]),
+            "heldout": shuffled_heldout,
+            "acceptance_binding": {
+                "heldout_error_before": shuffled_heldout["mean_delta_before"],
+                "heldout_error_after": shuffled_heldout["mean_delta_after"],
+                "heldout_error_fell": shuffled_heldout["mean_delta_after"]
+                < shuffled_heldout["mean_delta_before"],
+                "observer_accepted": shuffled_decision.get("accepted"),
+                "observer_refusal": shuffled_decision.get("refusal"),
+                "observer_acceptance": shuffled_decision.get("acceptance"),
+                "channels": shuffled_decision.get("channels") or [],
+                "heldout_supports": shuffled_decision.get("heldout_supports"),
+            },
         }
     swapped: dict[str, dict] = {}
     for label, work in sources:
@@ -415,6 +445,7 @@ def main() -> int:
         swapped[f"{label}_world_on_{other_label}_frames"] = measure_heldout(
             matched[label]["world"], other_frames, holdout
         )
+    controls_summary = {}
     report = {
         "schema": SCHEMA,
         "canonical": {
@@ -423,10 +454,12 @@ def main() -> int:
                 "matched": {
                     "residual": matched[label]["residual"],
                     "heldout": matched[label]["heldout"],
+                    "acceptance_binding": matched[label]["acceptance_binding"],
                 },
                 "control_shuffled": {
                     "residual": shuffled[label]["residual"],
                     "heldout": shuffled[label]["heldout"],
+                    "acceptance_binding": shuffled[label]["acceptance_binding"],
                 },
             }
             for label, work in sources
@@ -439,6 +472,17 @@ def main() -> int:
     for label, _ in sources:
         matched_heldout = matched[label]["heldout"]
         residual = matched[label]["residual"] or {}
+        controls_summary[label] = {
+            "shuffled_fit": {
+                "matched": matched[label]["heldout"]["improvement"],
+                "control": shuffled[label]["heldout"]["improvement"],
+                "required_max_fraction": CONTROL_MAX_FRACTION,
+                "margin": matched[label]["heldout"]["improvement"]
+                - shuffled[label]["heldout"]["improvement"],
+                "ok": shuffled[label]["heldout"]["improvement"]
+                < matched[label]["heldout"]["improvement"] * CONTROL_MAX_FRACTION,
+            }
+        }
         checks.append(
             {
                 "label": f"{label}: held-out form improves after residual",
@@ -463,6 +507,60 @@ def main() -> int:
                 "detail": json.dumps(residual, sort_keys=True),
             }
         )
+        binding = matched[label]["acceptance_binding"]
+        decision = binding.get("observer_acceptance") or {}
+        channels = binding.get("channels") or []
+        measured_channels = sorted(
+            channel.get("channel") for channel in channels if channel.get("measured")
+        )
+        decision_checked = (
+            binding.get("observer_accepted") is True
+            and decision.get("observed_pixels_upgraded") == 0
+            and decision.get("contact_connected_before") is True
+            and decision.get("contact_connected_after") is True
+            and len(channels) == 6
+            and "material" in measured_channels
+            and "objects" in measured_channels
+        )
+        checks.append(
+            {
+                "label": f"{label}: observer residual acceptance law accepted the pass",
+                "ok": decision_checked,
+                "detail": f"accepted={binding.get('observer_accepted')} "
+                f"channels={len(channels)} measured={measured_channels} "
+                f"upgraded={decision.get('observed_pixels_upgraded')} "
+                f"connectivity={decision.get('contact_connected_before')}/"
+                f"{decision.get('contact_connected_after')} "
+                f"refusal={binding.get('observer_refusal')}",
+            }
+        )
+        checks.append(
+            {
+                "label": f"{label}: accepted residual drops independently held-out error",
+                "ok": bool(binding.get("heldout_error_fell"))
+                and binding.get("heldout_error_after", 1.0)
+                < binding.get("heldout_error_before", 1.0),
+                "detail": f"heldout_before={binding.get('heldout_error_before', 0):.6f} "
+                f"heldout_after={binding.get('heldout_error_after', 0):.6f}",
+            }
+        )
+        decision = residual.get("acceptance") or {}
+        acceptance = decision.get("acceptance") or {}
+        checks.append(
+            {
+                "label": f"{label}: observed-only/inferred guard keeps inferred and radiance untouched",
+                "ok": residual.get("skipped_inferred", 0) == 0
+                and residual.get("skipped_radiance", 0) == 0
+                and residual.get("skipped_object_inferred", 0) == 0
+                and residual.get("skipped_object_radiance", 0) == 0
+                and acceptance.get("observed_pixels_upgraded", 0) == 0,
+                "detail": f"skipped_inferred={residual.get('skipped_inferred')} "
+                f"skipped_radiance={residual.get('skipped_radiance')} "
+                f"skipped_object_inferred={residual.get('skipped_object_inferred')} "
+                f"skipped_object_radiance={residual.get('skipped_object_radiance')} "
+                f"upgraded={acceptance.get('observed_pixels_upgraded')}",
+            }
+        )
         matched_improvement = matched_heldout["improvement"]
         shuffled_improvement = shuffled[label]["heldout"]["improvement"]
         checks.append(
@@ -484,6 +582,14 @@ def main() -> int:
                     f"fraction={swapped_heldout['improvement'] / max(matched_improvement, 1.0e-9):.3f}",
                 }
             )
+            controls_summary[label][key] = {
+                "matched": matched_improvement,
+                "control": swapped_heldout["improvement"],
+                "required_max_fraction": CONTROL_MAX_FRACTION,
+                "margin": matched_improvement - swapped_heldout["improvement"],
+                "ok": swapped_heldout["improvement"] < matched_improvement * CONTROL_MAX_FRACTION,
+            }
+    report["controls_summary"] = controls_summary
     report["checks"] = checks
     report["pass"] = all(check["ok"] for check in checks)
     out = Path(args.out)

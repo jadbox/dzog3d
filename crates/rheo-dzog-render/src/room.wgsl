@@ -3070,6 +3070,24 @@ fn field_visibility(p: vec3<f32>, light_index: u32) -> u32 {
     return shadow_visibility[index / 4u][index % 4u];
 }
 
+/// The coarse shadow stratum is authoritative only when every uploaded section
+/// template is a capsule primitive it actually evaluates. Observed meshes,
+/// Holon/architecture carriers and mixed scenes must fall back to the exact
+/// support ray in both exact and refined modes; otherwise missing visibility
+/// slots read as "visible" and leak shadow edges.
+fn field_visibility_authoritative() -> bool {
+    if (section_table.count == 0u || section_table.shadow_light_count == 0u) {
+        return false;
+    }
+    for (var i = 0u; i < section_table.template_count; i = i + 1u) {
+        let section = section_table.templates[i];
+        if ((section.flags & SECTION_PRIMITIVE_MASK) == 0u) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /// One occupancy bit of the point support, at the lattice the host baked.
 ///
 /// The lattice is the room box divided into `camera.sky_params.w` cells; the
@@ -3838,6 +3856,480 @@ fn observed_detail_band(
     return vec3<f32>(0.0);
 }
 
+// Synthetic material pattern forms: data-driven from the material record
+// (pattern kind, accent/bullseye, form kind/scale); no role or style branch.
+const BRICK_PITCH: f32 = 0.44;
+
+fn brick_width(form: vec4<f32>) -> f32 {
+    let observed = 1.0 / max(form.z, 1.0e-4);
+    return clamp(select(BRICK_PITCH, observed, form.z > 0.0), 0.08, 2.0);
+}
+
+fn brick_local(p: vec3<f32>, n: vec3<f32>, bw: f32) -> vec2<f32> {
+    var uv = vec2<f32>(p.x, p.y);
+    if (abs(n.x) > 0.5) {
+        uv = vec2<f32>(p.z, p.y);
+    }
+    let row = floor(uv.y / (bw * 0.5));
+    let offset = fract(row * 0.5);
+    let bu = uv.x / bw + offset;
+    let bv = uv.y / (bw * 0.5);
+    let seed = hash21(vec2<f32>(floor(bv), 1.7));
+    let wob = 0.018 * (seed - 0.5) + 0.008 * sin(bu * 5.3 + seed * 6.2831853);
+    return vec2<f32>(bu + wob * 0.5, bv + wob);
+}
+
+fn brick_cell(p: vec3<f32>, n: vec3<f32>, bw: f32) -> vec2<f32> {
+    var uv = vec2<f32>(p.x, p.y);
+    if (abs(n.x) > 0.5) {
+        uv = vec2<f32>(p.z, p.y);
+    }
+    let row = floor(uv.y / (bw * 0.5));
+    let offset = fract(row * 0.5);
+    return vec2<f32>(floor(uv.x / bw + offset), row);
+}
+
+fn brick_color(base: vec3<f32>, accent: vec3<f32>, p: vec3<f32>, n: vec3<f32>, bw: f32) -> vec3<f32> {
+    var uv = vec2<f32>(p.x, p.y);
+    if (abs(n.x) > 0.5) {
+        uv = vec2<f32>(p.z, p.y);
+    }
+    let c = brick_local(p, n, bw);
+    let bu = c.x;
+    let bv = c.y;
+    // The footprint in brick space: the joint's transition must be at least a
+    // pixel wide or it aliases under motion (the measured wall shimmer). The
+    // same smooth joint as the relief, widened by the footprint -- one aperture,
+    // the camera's, not the sampling grid's.
+    let footprint = max(pixel_footprint(p, n) / bw, 2.0 * pixel_footprint(p, n) / bw);
+    let joint = clamp(
+        smoothstep(0.90 - footprint, 0.96 + footprint, fract(bu))
+            + smoothstep(0.84 - footprint, 0.90 + footprint, fract(bv)),
+        0.0,
+        1.0,
+    );
+    let deep = joint * joint;
+    let id = brick_cell(p, n, bw);
+    // Per-brick identity fades with the footprint: a constant shade per
+    // cell jumps at the cell boundary and glimmers under motion, so the
+    // variation itself must resolve, not just the mortar line.
+    // A fired brick is one of a handful of tones, not a continuum. The tone is the
+    // brick's *identity* -- it must not move with the observer. What fades with
+    // distance is how much of that tone resolves, and it fades toward the brick's
+    // mean, so a wall's brightness is invariant as you walk up to it. Quantising a
+    // faded value instead made the mean rise from 0.50 to 0.75 with proximity: the
+    // wall brightened as the camera approached.
+    let tones = 2.0;
+    let resolved = detail_fade(footprint * 2.0);
+    let level = floor(hash21(id) * tones) / max(tones - 1.0, 1.0);
+    let shade = 0.68 + 0.20 * (level - 0.5) * 2.0 * resolved;
+    // A few bricks are overfired and read much darker. The same cell key seeds
+    // the hue scatter, so a brick keeps one identity across brightness, hue,
+    // and roughness.
+    let overfired = select(1.0, 0.62, hash21(id + vec2<f32>(5.3, 2.7)) > 0.86);
+    let warm = hash21(id + vec2<f32>(13.7, 7.1));
+    let tint = mix(
+        vec3<f32>(0.84, 1.00, 1.12),
+        vec3<f32>(1.16, 0.97, 0.84),
+        warm,
+    );
+    var brick = base * shade * overfired * tint;
+    // Fired clay is not a flat tint: a fine mottle and a sparse dark speckle
+    // ride the face, faded when the pixel footprint cannot resolve them.
+    let foot = pixel_footprint(p, n);
+    let mottle = (value_noise2(uv * 30.0) - 0.5)
+        * 0.14
+        * detail_fade(foot * 30.0);
+    // Pits are sparse and brick-dependent: some faces are pocked, most are
+    // nearly clean. The seed is the same cell identity.
+    let pit_gain = 0.35 + 0.85 * hash21(id + vec2<f32>(21.3, 11.9));
+    let speck = smoothstep(0.96, 0.995, hash21(floor(uv * 170.0)))
+        * 0.10
+        * pit_gain
+        * detail_fade(foot * 170.0);
+    brick = brick * (1.0 + mottle) * (1.0 - speck);
+    // Dust settles on the lower courses; it is strongest at the wall base and
+    // fades out above 2.2 m. The joint keeps its own deeper, darker floor.
+    let lower = 1.0 - smoothstep(0.2, 2.2, p.y);
+    brick = brick * (1.0 - 0.16 * lower);
+    var mortar_tone = mix(brick * 0.66, accent, deep);
+    // Sand grain in the mortar: a fine, low-amplitude mottle in the recess.
+    let grain = (value_noise2(uv * 80.0) - 0.5)
+        * 0.10
+        * detail_fade(foot * 80.0);
+    mortar_tone = mortar_tone * (1.0 + grain);
+    var color = mix(brick, mortar_tone, joint);
+    let chip = brick_chip(p, n, bw);
+    color = mix(color, color * 0.48, clamp(chip * 1.2, 0.0, 1.0));
+    // One brick per pixel or less carries no resolvable pattern. Sample the
+    // area mean instead of aliasing the hash; the pattern fades with distance
+    // and grazing angle, the material does not change.
+    let mean = mix(base * 0.69, accent, 0.12);
+    return mix(mean, color, detail_fade(footprint));
+}
+
+fn tile_local(p: vec3<f32>) -> vec2<f32> {
+    let cell = floor(p.xz);
+    let local = fract(p.xz);
+    let seed = hash21(cell);
+    let wob = 0.010 * (seed - 0.5) + 0.005 * sin(p.z * 4.1 + seed * 6.2831853);
+    let fine = 0.010 * (value_noise2(p.xz * 40.0) - 0.5);
+    return vec2<f32>(local.x + wob + fine, local.y + wob * 0.7 + fine * 0.6);
+}
+
+fn checker_color(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let footprint = pixel_footprint(p, n);
+    // The ceiling is dark plaster with a 2 m beam grid: a different material
+    // from the floor, not the floor's checker flipped.
+    if (n.y < -0.5) {
+        let fine = 0.004 * (value_noise2(p.xz * 18.0) - 0.5);
+        let beam_x = min(fract(p.x / 2.0 + fine), 1.0 - fract(p.x / 2.0 + fine));
+        let beam_z = min(fract(p.z / 2.0 + fine), 1.0 - fract(p.z / 2.0 + fine));
+        let beam = smoothstep(0.0, 0.025 + footprint, min(beam_x, beam_z));
+        let cell = floor(p.xz / 2.0);
+        let shade = 0.88 + 0.24 * hash21(cell + vec2<f32>(7.1, 2.3));
+        let warm = hash21(cell + vec2<f32>(23.7, 13.1));
+        let tint = mix(
+            vec3<f32>(0.95, 1.00, 1.03),
+            vec3<f32>(1.05, 0.99, 0.94),
+            warm,
+        );
+        var plaster = vec3<f32>(0.115, 0.105, 0.095) * shade * tint;
+        // Plaster is mottled and holds a few broad damp stains; the beam edge
+        // is not a ruler.
+        let mottle = (value_noise2(p.xz * 9.0) - 0.5)
+            * 0.22
+            * (1.0 - smoothstep(0.35, 1.0, footprint * 9.0));
+        let stain = smoothstep(0.62, 0.92, value_noise2(p.xz * 2.5 + vec2<f32>(3.0, 7.0)))
+            * 0.18
+            * (1.0 - smoothstep(0.35, 1.0, footprint * 2.5));
+        plaster = plaster * (1.0 + mottle) * (1.0 - stain);
+        let color = mix(plaster * 1.35, plaster, beam);
+        return mix(color, plaster, smoothstep(0.6, 1.4, footprint));
+    }
+    // The floor is stone tile: low-contrast per-tile variation and grout.
+    if (n.y > 0.5) {
+        let cell = floor(p.xz);
+        let local = tile_local(p);
+        let shade = 0.82 + 0.30 * hash21(cell + vec2<f32>(3.1, 1.7))
+            * detail_fade(footprint * 2.0);
+        let warm = hash21(cell + vec2<f32>(17.3, 9.1));
+        let tint = mix(
+            vec3<f32>(0.94, 1.00, 1.04),
+            vec3<f32>(1.06, 0.98, 0.92),
+            warm,
+        );
+        var stone = vec3<f32>(0.22, 0.20, 0.175) * shade * tint;
+        // Stone is mottled, not a flat plate: a broad mottle and a sparse pit.
+        let mottle = (value_noise2(p.xz * 26.0) - 0.5)
+            * 0.16
+            * (1.0 - smoothstep(0.35, 1.0, footprint * 26.0));
+        let speck = smoothstep(0.955, 0.995, hash21(floor(p.xz * 160.0)))
+            * 0.12
+            * (1.0 - smoothstep(0.35, 1.0, footprint * 160.0));
+        stone = stone * (1.0 + mottle) * (1.0 - speck);
+        let grout = min(min(local.x, 1.0 - local.x), min(local.y, 1.0 - local.y));
+        // The grout is a ~0.01 m hard edge; below a pixel it aliases under
+        // motion (the measured source of the pan's beat). Fade it at its own
+        // rate, the same law the speck and grain use, so the floor is smooth
+        // stone at distance and keeps its joints up close.
+        let joint = 1.0 - smoothstep(0.010 - footprint, 0.032 + footprint, grout);
+        let deep = joint * joint;
+        var grout_tone = mix(stone * 0.55, stone * 0.30, deep);
+        let grain = (value_noise2(p.xz * 80.0) - 0.5)
+            * 0.10
+            * (1.0 - smoothstep(0.35, 1.0, footprint * 80.0));
+        grout_tone = grout_tone * (1.0 + grain);
+        let color = mix(stone, grout_tone, joint);
+        return mix(
+            color,
+            vec3<f32>(0.205, 0.188, 0.165),
+            smoothstep(0.5, 1.2, footprint),
+        );
+    }
+    return vec3<f32>(0.2);
+}
+
+fn bullseye(uv: vec2<f32>, scale: f32, accent: vec3<f32>) -> vec3<f32> {
+    if (scale <= 0.0) {
+        return vec3<f32>(0.0);
+    }
+    let d = length((uv - vec2<f32>(0.5)) * scale);
+    let ring = floor(d / 0.18);
+    if (d < 0.05) {
+        return accent * 1.25;
+    }
+    return select(vec3<f32>(0.90, 0.84, 0.72), accent, (ring % 2.0) == 0.0);
+}
+
+fn pattern(
+    base: vec3<f32>,
+    uv: vec2<f32>,
+    scale: f32,
+    accent: vec3<f32>,
+    amount: f32,
+) -> vec3<f32> {
+    return mix(base, bullseye(uv, scale, accent), select(0.0, amount, scale > 0.0));
+}
+
+fn stone_block_uv(p: vec3<f32>, n: vec3<f32>, pitch: f32) -> vec2<f32> {
+    let a = abs(n);
+    var uv = vec2<f32>(p.x, p.y);
+    if (a.y > 0.5) {
+        uv = vec2<f32>(p.x, p.z);
+    } else if (a.x > 0.5) {
+        uv = vec2<f32>(p.z, p.y);
+    }
+    let row = floor(uv.y / pitch);
+    let offset = fract(row * 0.5);
+    return vec2<f32>(uv.x / (pitch * 2.0) + offset, uv.y / pitch);
+}
+
+fn stone_block_edge(c: vec2<f32>) -> f32 {
+    return min(
+        min(fract(c.x), 1.0 - fract(c.x)),
+        min(fract(c.y), 1.0 - fract(c.y)),
+    );
+}
+
+fn stone_block_color(material: SynthMaterial, p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let pitch = max(material.form.z, 0.05);
+    let c = stone_block_uv(p, n, pitch);
+    let id = vec2<f32>(floor(c.x), floor(c.y));
+    let edge = stone_block_edge(c);
+    let face = smoothstep(0.010, 0.060, edge);
+    let shade = 0.66 + 0.34 * hash21(id);
+    let warm = hash21(id + vec2<f32>(7.3, 3.1));
+    let tint = mix(vec3<f32>(0.90, 0.95, 1.04), vec3<f32>(1.04, 0.99, 0.92), warm);
+    let mottle = (value_noise2(p.xz * 9.0 + vec2<f32>(p.y * 3.0)) - 0.5) * 0.10;
+    var color = material.base.rgb * shade * tint * (1.0 + mottle);
+    // The joint holds dust and shadow; the face catches the light.
+    color = color * mix(0.62, 1.0, face);
+    // Sparse cells lose a corner, seeded by the same block identity.
+    let chip = smoothstep(0.88, 1.0, hash21(id + vec2<f32>(19.7, 5.9)));
+    color = color * (1.0 - 0.25 * chip * (1.0 - smoothstep(0.0, 0.2, edge)));
+    return color;
+}
+
+fn tech_horizontal(p: vec3<f32>, n: vec3<f32>) -> f32 {
+    if (abs(n.x) > 0.5) {
+        return p.z;
+    }
+    return p.x;
+}
+
+fn tech_band(y: f32) -> f32 {
+    let lower = smoothstep(0.66, 0.72, y) * (1.0 - smoothstep(0.94, 1.00, y));
+    let upper = smoothstep(2.00, 2.06, y) * (1.0 - smoothstep(2.26, 2.32, y));
+    return clamp(lower + upper, 0.0, 1.0);
+}
+
+fn tech_seam(p: vec3<f32>, n: vec3<f32>, width: f32) -> f32 {
+    let u = tech_horizontal(p, n) / width;
+    return 1.0 - smoothstep(0.0, 0.020, min(fract(u), 1.0 - fract(u)));
+}
+
+fn tech_panel_color(material: SynthMaterial, p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let width = max(material.form.z, 0.20);
+    let u = tech_horizontal(p, n) / width;
+    let seam = tech_seam(p, n, width);
+    let band = tech_band(p.y);
+    let shade = 0.88 + 0.12 * hash21(vec2<f32>(floor(u), 7.0));
+    var color = material.base.rgb * shade;
+    color = mix(color, material.accent.rgb, band * 0.85);
+    color = mix(color, color * 0.42, seam);
+    // Kick plate and grime at the floor.
+    let kick = 1.0 - smoothstep(0.14, 0.24, p.y);
+    color = mix(color, color * 0.55, kick * 0.75);
+    // One rivet per module, on the seam at 0.42 m.
+    let seam_dist = min(fract(u), 1.0 - fract(u));
+    let rivet = (1.0 - smoothstep(0.025, 0.055, seam_dist))
+        * (1.0 - smoothstep(0.025, 0.055, abs(p.y - 0.42)));
+    color = mix(color, vec3<f32>(0.56, 0.54, 0.47), rivet * 0.55);
+    return color;
+}
+
+fn corrugated_surface(material: SynthMaterial, p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let pitch = max(material.form.z, 0.02);
+    let axis = corrugation_axis(n);
+    let u = dot(p.xz, axis);
+    let q = u / pitch;
+    // One footprint law for every corrugation octave. The broad ridge is the
+    // measured form; the streak, fine-rib and paint grain (q·4, q·13, q·31) and
+    // the 9-10 mm panel seams are sub-pixel at range and alias under motion —
+    // each resolves to its mean (the region integral), the same law as concrete.
+    let foot = fwidth(q);
+    let ridge = smoothstep(-0.6, 0.6, sin(q * 6.2831853));
+    let streak = (value_noise2(vec2<f32>(q * 4.0, p.y * 0.7)) - 0.5)
+        * detail_fade(foot * 4.0);
+    let grime = (1.0 - smoothstep(0.05, 0.75, p.y))
+        * (0.35 + 0.65 * value_noise2(vec2<f32>(q * 1.7, p.y * 1.3)));
+    // Vertical and horizontal panel joints: one bolted techbase sheet. A joint is
+    // a line — widen by the footprint and fade its darkening when sub-pixel.
+    let seam_foot = fwidth(u / 2.4);
+    let seam_d = min(fract(u / 2.4), 1.0 - fract(u / 2.4));
+    let seam = 1.0 - smoothstep(0.0, 0.009 + seam_foot, seam_d);
+    let panel_foot = fwidth(p.y / 1.25);
+    let panel_d = min(fract(p.y / 1.25), 1.0 - fract(p.y / 1.25));
+    let hseam = 1.0 - smoothstep(0.0, 0.010 + panel_foot, panel_d);
+    let joint = max(seam, hseam)
+        * (1.0 - smoothstep(0.5, 1.2, max(seam_foot / 0.009, panel_foot / 0.010)));
+    let bevel = (1.0 - smoothstep(0.0, 0.026, abs(panel_d - 0.022)))
+        * detail_fade(panel_foot * 40.0);
+    let wear = clamp(material.form.w, 0.0, 1.0);
+    let scuff = smoothstep(0.74, 0.92, value_noise2(vec2<f32>(q * 2.2, p.y * 0.8)))
+        * detail_fade(foot * 2.2);
+    var color = material.base.rgb * (0.84 + 0.18 * ridge + 0.06 * streak);
+    color = mix(
+        color,
+        material.accent.rgb,
+        (0.06 + 0.28 * grime + 0.20 * joint) * wear,
+    );
+    color = color * (1.0 - 0.18 * joint);
+    color = mix(color, color * 1.30 + vec3<f32>(0.02), bevel * 0.35);
+    color = mix(color, color * 1.22 + vec3<f32>(0.02), scuff * wear * 0.20);
+    // Paint/aggregate micro-texture rides on the measured broad pitch. The form's
+    // scale sets the corrugation; these octaves set the surface grain, each faded
+    // at its own rate so no sub-pixel octave survives to alias.
+    let fine_rib = mix(0.5, smoothstep(-0.6, 0.6, sin(q * 4.0 * 6.2831853)),
+                       detail_fade(foot * 4.0));
+    let fine = (value_noise2(vec2<f32>(q * 13.0, p.y * 3.1)) - 0.5)
+        * detail_fade(foot * 13.0);
+    let micro = (value_noise2(vec2<f32>(q * 31.0, p.y * 9.0)) - 0.5)
+        * detail_fade(foot * 31.0);
+    color = color * (1.0 + 0.08 * fine_rib + 0.08 * fine + 0.04 * micro);
+    return color;
+}
+
+fn concrete_surface(material: SynthMaterial, p: vec3<f32>) -> vec3<f32> {
+    // One footprint law for every concrete feature. The fine/micro grain (33 &
+    // 80 per metre), the hard pit cells (42 per metre) and the 12 mm crack are
+    // all sub-pixel at the wall distance and alias under motion; each resolves
+    // to its mean (the region integral) instead of glimmering.
+    let foot = max(fwidth(p.x), fwidth(p.z));
+    let mottle = (value_noise2(p.xz * 2.6) - 0.5) * detail_fade(foot * 2.6);
+    let fine = (value_noise2(p.xz * 33.0) - 0.5) * detail_fade(foot * 33.0);
+    let micro = (value_noise2(p.xz * 80.0) - 0.5) * detail_fade(foot * 80.0);
+    let stain = smoothstep(0.55, 0.82, value_noise2(p.xz * 0.85 + vec2<f32>(3.1, 7.7)));
+    let pit = mix(0.06, step(0.94, hash21(floor(p.xz * 42.0))), detail_fade(foot * 42.0));
+    let warp = 0.10 * (value_noise2(p.xz * 1.1) - 0.5);
+    let line = abs(fract(p.z * 0.37 + warp) - 0.5);
+    let crack = (1.0 - smoothstep(0.0, 0.012, line))
+        * (1.0 - smoothstep(0.010, 0.030, foot));
+    var color = material.base.rgb * (1.0 + 0.14 * mottle + 0.12 * fine + 0.06 * micro);
+    color = mix(color, material.accent.rgb, stain * 0.32);
+    color = color * (1.0 - 0.22 * pit);
+    color = color * (1.0 - 0.28 * crack);
+    return color;
+}
+
+fn material_pattern_color(
+    material: SynthMaterial,
+    uv: vec2<f32>,
+    p: vec3<f32>,
+    n: vec3<f32>,
+) -> vec3<f32> {
+    let kind = u32(material.base.w);
+    let form_kind = u32(material.form.x + 0.5);
+    var base = material.base.rgb;
+    if (form_kind == 5u) {
+        base = corrugated_surface(material, p, n);
+    }
+    if (form_kind == 6u) {
+        base = concrete_surface(material, p);
+    }
+    if (form_kind == 7u) {
+        base = stone_block_color(material, p, n);
+    }
+    if (form_kind == 9u) {
+        base = tech_panel_color(material, p, n);
+    }
+    let accent = material.accent.rgb;
+    let scale = material.accent.w;
+    if (kind == 5u) {
+        // Flowing water: samples stream down the fall in world space while
+        // uv stays rest-anchored, so appearance carries the flow — streaks
+        // advect toward -v with frame time. Vertical boundaries flow; the
+        // horizontal pool (|n.y| ~ 1) is standing water: same law, the
+        // flow factor is the surface's own tilt, no per-object branch.
+        let flow = clamp(1.0 - abs(n.y), 0.0, 1.0);
+        // Standing water creeps almost imperceptibly; the fall streams.
+        let advected = uv.y + camera.position_time.w * mix(0.02, 0.55, flow);
+        let wander = 0.04 * sin(uv.x * 28.0 + advected * 6.0);
+        let foot = max(fwidth(uv.x), fwidth(uv.y)) * 38.0;
+        let gain = 1.0 - smoothstep(0.4, 1.0, foot);
+        let streak = 0.5 + 0.5 * sin((advected + wander) * 38.0 + 2.0 * sin(uv.x * 20.0));
+        let contrast = mix(0.15, 0.55, flow) * gain + (1.0 - gain) * 0.15 * (1.0 - flow);
+        var color = mix(base, accent, streak * 0.30 * contrast);
+        color *= 1.0 - 0.18 * contrast + 0.22 * streak * contrast;
+        return color;
+    }
+    if (kind == 3u) {
+        return brick_color(base, accent, p, n, brick_width(material.form));
+    }
+    if (kind == 4u) {
+        return checker_color(p, n);
+    }
+    if (kind == 6u) {
+        return base;
+    }
+    if (kind == 0u) {
+        let plank = floor(uv.y * 8.0);
+        let grain = hash21(vec2<f32>(plank, floor(uv.x * 40.0)));
+        var color = mix(base, base * 0.55, grain * 0.45);
+        if (fract(uv.y * 8.0) < 0.08) {
+            color *= 0.45;
+        }
+        let edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+        if (edge < 0.035) {
+            return color * 0.35;
+        }
+        return pattern(color, uv, scale, accent, 0.82);
+    }
+    if (kind == 2u) {
+        return pattern(base, uv, scale, accent, 0.82);
+    }
+    if (kind == 8u && u32(material.form.x + 0.5) == 1u) {
+        // One board: the same wander as the relief, no plank divisions.
+        let form_scale = max(material.form.z, 0.001);
+        let across = uv.y * form_scale;
+        let along = uv.x * form_scale * 0.18;
+        let wander = 0.10 * sin(along * 2.7 + 1.3) + 0.04 * sin(along * 7.1);
+        let grain = 0.5 + 0.5 * sin((across + wander) * 6.2831853);
+        let color = mix(base, base * 0.72, grain * 0.28);
+        return pattern(color, uv, scale, accent, 0.82);
+    }
+    let weave_footprint = max(fwidth(uv.x), fwidth(uv.y)) * 420.0;
+    let weave_gain = 1.0 - smoothstep(0.35, 0.9, weave_footprint);
+    let weave = 0.035 * weave_gain * sin(uv.x * 420.0) * sin(uv.y * 420.0);
+    var color = base + weave;
+    color *= 1.0 + 0.05 * sin(uv.x * 38.0);
+    return pattern(color, uv, scale, accent, 0.68);
+}
+
+fn brick_chip(p: vec3<f32>, n: vec3<f32>, bw: f32) -> f32 {
+    let c = brick_local(p, n, bw);
+    let bu = c.x;
+    let bv = c.y;
+    // One key per vertical mortar line, one per horizontal one; each is
+    // shared by both sides, so the two faces meet exactly.
+    let vertical = hash21(vec2<f32>(floor(bu), 7.7)) > 0.70;
+    let horizontal = hash21(vec2<f32>(floor(bv), 3.1)) > 0.70;
+    // A pit is half a pixel wide at minimum, or it is an area mean.
+    let reach = 0.10 + 2.0 * pixel_footprint(p, n) / max(bw, 1.0e-3);
+    let dv = min(fract(bu), 1.0 - fract(bu));
+    let dh = min(fract(bv), 1.0 - fract(bv));
+    let vpit = select(0.0, 1.0 - smoothstep(0.0, reach, dv), vertical);
+    let hpit = select(0.0, 1.0 - smoothstep(0.0, reach, dh), horizontal);
+    return max(vpit, hpit) * 0.45;
+}
+
+fn corrugation_axis(n: vec3<f32>) -> vec2<f32> {
+    let planar = vec2<f32>(n.z, -n.x);
+    let horizontal = planar / max(length(planar), 1.0e-4);
+    return select(horizontal, vec2<f32>(0.0, 1.0), abs(n.y) > 0.5);
+}
+
 /// Footprint-limited spatial terms. Every frequency resolves to its mean
 /// before the pixel footprint aliases: the lattice tone/seam, the four
 /// material bands and the broad mottle share one aperture.
@@ -3947,7 +4439,7 @@ fn evaluate_micro_surface(
     let tilt = gradient * inverseSqrt(dot(gradient, gradient) + 1.0);
     let relief_gain = clamp(camera.terrain_near_albedo.w, 0.0, 2.0)
         * clamp(form.relief.y, 0.0, 1.0);
-    let normal = normalize(n - tilt * RELIEF_GAIN * relief_gain);
+    var normal = normalize(n - tilt * RELIEF_GAIN * relief_gain);
 
     let contrast = clamp(form.stats.z, 0.0, 1.0);
     let edge_d = clamp(form.stats.y, 0.0, 1.0);
@@ -3964,6 +4456,20 @@ fn evaluate_micro_surface(
     albedo = albedo * soften_ao(1.0 - CAVITY_GAIN * relief_gain * cavity);
     albedo *= 1.0 + RELIEF_TINT_GAIN * (h0 - 0.5) * relief_gain * detail_gain;
 
+    // Synthetic material pattern forms from the same material record. The
+    // compiled SurfaceForm still owns relief/normal/provenance and observed
+    // page compositing; this restores the authored brick/wood/panel/bullseye
+    // pattern data that the generic micro-lattice otherwise flattens.
+    if (hit.kind == 9u && hit.arch_form == 0u && hit.synth < MAX_MATERIAL_INDICES) {
+        let synth_slot = material_slot(hit.synth);
+        if (synth_slot < SYNTH_MATERIALS) {
+            let material = synth_materials[synth_slot];
+            albedo = clamp(material_pattern_color(material, hit.tex_uv, p, n), vec3<f32>(0.0), vec3<f32>(1.5));
+            // The authored material pattern owns its own mortar/relief shading;
+            // do not stack the generic band-lattice normal on top of it.
+            normal = n;
+        }
+    }
     let observed_support = hit_is_observed_support(hit, form);
     let page = surface_page_sample(hit, form, observed_support, frame.coord);
     let fused_radiance = hit.arch_form == 0u && hit.page == 0xFFFFFFFEu;
@@ -5069,33 +5575,36 @@ fn shade(
             // Exact architecture ceiling spots all traverse the arch BVH:
             // the capsule-only coarse field cannot see walls/arches/columns,
             // so leaving any spot on it leaks fill through every partition.
+            let field_authoritative = field_visibility_authoritative();
             if (architectural_ceiling_spot) {
                 occlusion = architecture_occlusion(p, light_i.position.xyz, n, i);
-            } else if (i == shadow0) {
-                // V2.4 boundary refinement: the field carries the interior; the
-                // exact ray is cast only where the field is in transition.
-                // Refine off pays no field sample at all.
-                var refined = false;
-                if (camera.light_split.z > 0.5) {
-                    let coarse = f32(field_visibility(p, i));
-                    let band = clamp(camera.light_split.w, 0.0, 0.5);
-                    // V2.4 silhouette mask: a screen-space footprint far larger
-                    // than the surface differential marks a crease or a depth
-                    // step, where the coarse field is least reliable. The exact
-                    // ray is cast there even when the cell is confidently 0/1.
-                    let footprint = length(dpdx(p)) + length(dpdy(p));
-                    let normal_edge = length(dpdx(n)) + length(dpdy(n)) > 0.02;
-                    let silhouette = footprint > 0.0005 || normal_edge;
-                    if (!silhouette && (coarse < band || coarse > 1.0 - band)) {
-                        occlusion = coarse;
-                        refined = true;
+            } else {
+                var resolved = false;
+                if (i == shadow0) {
+                    // V2.4 boundary refinement: the field carries the interior
+                    // only when its stratum covers the scene's occluders.
+                    if (camera.light_split.z > 0.5 && field_authoritative) {
+                        let coarse = f32(field_visibility(p, i));
+                        let band = clamp(camera.light_split.w, 0.0, 0.5);
+                        // V2.4 silhouette mask: a screen-space footprint far
+                        // larger than the surface differential marks a crease
+                        // or depth step, where the coarse field is least
+                        // reliable. Cast the exact ray there even for 0/1.
+                        let footprint = length(dpdx(p)) + length(dpdy(p));
+                        let normal_edge = length(dpdx(n)) + length(dpdy(n)) > 0.02;
+                        let silhouette = footprint > 0.0005 || normal_edge;
+                        if (!silhouette && (coarse < band || coarse > 1.0 - band)) {
+                            occlusion = coarse;
+                            resolved = true;
+                        }
                     }
+                } else if (field_authoritative) {
+                    occlusion = f32(field_visibility(p, i));
+                    resolved = true;
                 }
-                if (!refined) {
+                if (!resolved) {
                     occlusion = opaque_occlusion(p, light_i.position.xyz, n, i, true);
                 }
-            } else {
-                occlusion = f32(field_visibility(p, i));
             }
             occlusion = min(
                 occlusion,

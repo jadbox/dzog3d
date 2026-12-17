@@ -19,6 +19,8 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from unfold_cache import unfold_scene
 GEN = ROOT / "target/fast/dzog-gen"
 OUT = Path(os.environ.get("OBSERVED_CONTACT_DIR", "/mnt/storage/opencode/observed_contact"))
 TMP = Path(os.environ.get("OBSERVED_CONTACT_WORK", "/tmp/opencode/observed_contact"))
@@ -26,7 +28,7 @@ RESIDUAL_LIMIT = 0.05
 MIXED_AREA_FRACTION_LIMIT = 0.01
 
 
-def unfold(bundle: Path, out: Path, mixed: bool, diag: Path) -> tuple[str, float, int, dict]:
+def unfold(bundle: Path, out: Path, mixed: bool, diag: Path, use_cache: bool = True) -> tuple[str, float, int, dict]:
     env = os.environ.copy()
     env["RHEO_OBSERVED_DEBUG"] = "1"
     if mixed:
@@ -35,13 +37,12 @@ def unfold(bundle: Path, out: Path, mixed: bool, diag: Path) -> tuple[str, float
         env.pop("RHEO_MIXED_CLOSURE", None)
     if diag.exists():
         diag.unlink()
-    t0 = time.perf_counter()
-    proc = subprocess.run(
-        [str(GEN), "--unfold-scene", str(bundle), str(out), "--diagnostics", str(diag)],
-        capture_output=True, text=True, timeout=300, cwd=ROOT, env=env,
+    rc, stdout, stderr, elapsed = unfold_scene(
+        GEN, bundle, out, diagnostics=diag, env=env, timeout=300, cwd=ROOT,
+        use_cache=use_cache,
     )
     data = json.loads(diag.read_text()) if diag.exists() else {}
-    return proc.stdout + "\n" + proc.stderr, time.perf_counter() - t0, proc.returncode, data
+    return stdout + "\n" + stderr, elapsed, rc, data
 
 
 def parse_diagnostics(data: dict) -> dict:
@@ -158,7 +159,9 @@ def main() -> int:
     wolf = bundles[1][1]
     repeat_out = TMP / "wolf3d_repeat.lvl"
     repeat_diag = TMP / "wolf3d_repeat.diagnostics.json"
-    _, sec_repeat, rc_repeat, _ = unfold(wolf, repeat_out, False, repeat_diag)
+    _, sec_repeat, rc_repeat, _ = unfold(
+        wolf, repeat_out, False, repeat_diag, use_cache=False
+    )
     repeat_sha = hashlib.sha256(repeat_out.read_bytes()).hexdigest()[:12] if repeat_out.exists() else None
 
     checks: list[dict] = []

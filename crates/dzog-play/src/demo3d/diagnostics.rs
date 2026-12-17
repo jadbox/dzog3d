@@ -5610,15 +5610,26 @@ pub fn run_emitters() -> Result<(), String> {
         image::ColorType::Rgba8,
     )
     .map_err(|error| format!("png: {error}"))?;
+    // 2x linearity must isolate the 200 field emitters; keeping the fixed key
+    // lights in the same buffer dilutes the ratio by K/(K+F). The parity image
+    // above remains keyed (16 pixel lights); the readback scene below uses the
+    // same single GI path with only the field sources so the ratio measures
+    // linear transport, not a fixture cap.
+    let mut field_scene = room.clone();
+    field_scene.lights = room.lights[authored..].to_vec();
+    for _ in 0..1024 {
+        renderer.update_with_frame(&queue, &field_scene, &frame.field)?;
+        let _ = render_image(&device, &queue, &mut renderer, &field_scene, width, height)?;
+    }
     let field_one = renderer.read_gi(&device, &queue, min, max)?;
-    let mut bright = room.clone();
-    for light in bright.lights[authored..].iter_mut() {
+    let mut bright = field_scene.clone();
+    for light in bright.lights.iter_mut() {
         light.intensity *= 2.0;
     }
     let mut rgba_two = Vec::new();
     for _ in 0..1024 {
         renderer.update_with_frame(&queue, &bright, &frame.field)?;
-        rgba_two = render_image(&device, &queue, &mut renderer, &room, width, height)?;
+        rgba_two = render_image(&device, &queue, &mut renderer, &bright, width, height)?;
     }
     image::save_buffer(
         "out/demo3d_emitters_2x.png",

@@ -21,6 +21,8 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from unfold_cache import unfold_scene
 GEN = ROOT / "target/fast/dzog-gen"
 TOOL = ROOT / "target/fast/dzog-tool"
 TMP = Path(os.environ.get("BIOME_GATE_WORK", "/tmp/opencode/biome_unfold_gate"))
@@ -146,8 +148,8 @@ def main() -> int:
             check(f"{label}: bundle present", False, str(bundle))
             continue
         unfolded = TMP / f"{label}_unfolded.lvl"
-        rc, stdout, stderr, elapsed = run(
-            [str(GEN), "--unfold-scene", str(bundle), str(unfolded)], 300
+        rc, stdout, stderr, elapsed = unfold_scene(
+            GEN, bundle, unfolded, env=os.environ, timeout=300, cwd=ROOT
         )
         (OUT / f"{label}_unfold.log").write_text(stdout + "\n" + stderr)
         parsed = parse_unfold_log(stdout + "\n" + stderr)
@@ -291,8 +293,8 @@ def main() -> int:
         fallback_dir.mkdir(parents=True, exist_ok=True)
         no_rooms = make_no_rooms_bundle(Path(args.wolf), fallback_dir)
         out_bundle = fallback_dir / "no_rooms_unfolded.lvl"
-        rc, stdout, stderr, elapsed = run(
-            [str(GEN), "--unfold-scene", str(no_rooms), str(out_bundle)], 300
+        rc, stdout, stderr, elapsed = unfold_scene(
+            GEN, no_rooms, out_bundle, env=os.environ, timeout=300, cwd=ROOT
         )
         (OUT / "observer_p_set_fallback.log").write_text(stdout + "\n" + stderr)
         parsed = parse_unfold_log(stdout + "\n" + stderr)

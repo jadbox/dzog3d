@@ -34,7 +34,7 @@ use crate::observed_world::{
 };
 use crate::provenance::{Origin, ProvenanceRecord};
 use crate::residual_refine::{
-    MaterialTarget, ObjectTarget, ResidualConfig, refine_observed_world_with_objects,
+    MaterialTarget, ObjectTarget, ResidualConfig, refine_observed_world_with_objects_and_holdout,
 };
 
 /// Magic of a bundle `observed/rooms` section.
@@ -2748,6 +2748,7 @@ pub fn observe_world_with_observer(
     let mut room_centroids: Vec<Vec<f32>> = Vec::with_capacity(kept.len());
     let mut material_support: Vec<u32> = Vec::new();
     let mut material_spatial: Vec<SpatialFormStats> = Vec::new();
+    let mut material_holdout: Vec<Option<SpatialFormStats>> = Vec::new();
     let mut material_emission: Vec<f32> = Vec::new();
     let mut material_coverage: Vec<f32> = Vec::new();
     let valid_total = valid.len() as f32;
@@ -2989,9 +2990,13 @@ pub fn observe_world_with_observer(
         let mut wall_stat = BandStat::default();
         let mut floor_stat = BandStat::default();
         let mut ceil_stat = BandStat::default();
+        let mut wall_hold_stat = BandStat::default();
+        let mut floor_hold_stat = BandStat::default();
+        let mut ceil_hold_stat = BandStat::default();
         let mut upper_pixels = 0u64;
         let mut non_ceil_upper = 0u64;
-        for &slot in cluster {
+        for (cluster_index, &slot) in cluster.iter().enumerate() {
+            let holdout_frame = (cluster_index + 1) % 4 == 3;
             let item = &valid[slot];
             let frame = &frames[item.index];
             let w = item.x1 - item.x0;
@@ -3011,6 +3016,18 @@ pub fn observe_world_with_observer(
                 ceil_y1.max(item.y0 + 1),
                 mask,
             );
+            if holdout_frame {
+                wall_hold_stat.add_rect(frame, item.x0, item.x1, wall_y0, wall_y1, mask);
+                floor_hold_stat.add_rect(frame, item.x0, item.x1, floor_y0, item.y1, mask);
+                ceil_hold_stat.add_rect(
+                    frame,
+                    item.x0,
+                    item.x1,
+                    item.y0,
+                    ceil_y1.max(item.y0 + 1),
+                    mask,
+                );
+            }
             if columns_hit.len() < w {
                 columns_hit.resize(w, false);
             }
@@ -3101,6 +3118,17 @@ pub fn observe_world_with_observer(
                 mask,
             );
         }
+        let holdout_from = |stat: &BandStat, base: &SpatialFormStats| -> Option<SpatialFormStats> {
+            if stat.pixels == 0 {
+                return None;
+            }
+            let mut stats = stat.to_spatial_form();
+            stats.component_size_mean = base.component_size_mean;
+            Some(stats)
+        };
+        let wall_holdout = holdout_from(&wall_hold_stat, &wall_stats);
+        let floor_holdout = holdout_from(&floor_hold_stat, &floor_stats);
+        let ceil_holdout = holdout_from(&ceil_hold_stat, &ceil_stats);
         // Accent/trim shares the wall band support and its measured structure.
         let accent_stats = wall_stats;
         for (offset, stats) in [wall_stats, accent_stats, floor_stats, ceil_stats]
@@ -3112,6 +3140,11 @@ pub fn observe_world_with_observer(
                 material.roughness = stats.roughness;
             }
             material_spatial.push(stats);
+            material_holdout.push(match offset {
+                0 | 1 => wall_holdout,
+                2 => floor_holdout,
+                _ => ceil_holdout,
+            });
             material_emission.push(0.0);
             material_coverage.push((cluster.len() as f32 / valid_total).clamp(0.0, 1.0));
         }
@@ -3284,6 +3317,7 @@ pub fn observe_world_with_observer(
             material.form = draft.form;
             material.roughness = draft.spatial_form.roughness;
             material_spatial.push(draft.spatial_form);
+            material_holdout.push(None);
             material_emission.push(draft.emission);
             material_coverage.push(draft.weight.clamp(0.0, 1.0));
             set.materials.push(material);
@@ -3555,10 +3589,16 @@ pub fn observe_world_with_observer(
         residual: None,
     };
     attach_observer_support(&mut world, &room_centroids, views);
-    refine_observed_world_with_objects(
+    let holdout_targets = if material_holdout.len() == world.materials.len() {
+        Some(material_holdout.as_slice())
+    } else {
+        None
+    };
+    refine_observed_world_with_objects_and_holdout(
         &mut world,
         &residual_targets,
         &object_targets,
+        holdout_targets,
         ResidualConfig {
             max_steps: 10,
             ..ResidualConfig::default()
@@ -5019,6 +5059,13 @@ mod tests {
         assert_eq!(residual.skipped_radiance, 0);
         assert!(residual.mean_delta_after < residual.mean_delta_before);
         assert!(residual.converged);
+        let decision = residual.acceptance.as_ref().expect("acceptance decision");
+        decision.validate().unwrap();
+        assert!(decision.accepted);
+        assert!(decision.acceptance.heldout_error_after < decision.acceptance.heldout_error_before);
+        assert!(decision.acceptance.consistency_after < decision.acceptance.consistency_before);
+        assert_eq!(decision.channels.len(), 6);
+        assert!(decision.channels.iter().any(|channel| channel.measured));
         // Reproduce the source-pixel wall target independently.
         let mut stat = BandStat::default();
         for frame in &frames {

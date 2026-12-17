@@ -9619,6 +9619,12 @@ fn record(
     config: &ResolvedConfig,
 ) -> Result<(), String> {
     let record_start = std::time::Instant::now();
+    let profile_timing = config.config.diagnostic.startup_timing == Some(true);
+    let profile = |label: &str, at: std::time::Instant| {
+        if profile_timing {
+            eprintln!("profile: {label} at {:.2} s", at.elapsed().as_secs_f32());
+        }
+    };
     let mut trace = RuntimeTrace::new(options.trace.as_deref());
     trace.event("config", config.manifest_json());
     let observer_record = load_observer_record(&options.bundle);
@@ -9630,6 +9636,7 @@ fn record(
         Some(authored.clone()),
         config,
     )?;
+    profile("scene_runtime loaded", record_start);
     let crate::scene_runtime::SceneRuntime {
         observed: runtime_observed,
         mesh: runtime_mesh,
@@ -9925,25 +9932,40 @@ fn record(
         };
         // The resident Holon complex is the projection of the same
         // seed-unfoldment plan as the exact carrier (one support authority).
-        let initial_unfold = rheo_dzog::unfoldment::unfold_brick(
-            &seed,
-            rheo_dzog::unfoldment::BrickKey::new(0, 0, 0),
-            win_options,
-        )?;
-        let pack = std::sync::Arc::new(initial_unfold.complex.pack());
+        let phase = std::time::Instant::now();
+        let pack = if options.walk {
+            let initial_unfold = rheo_dzog::unfoldment::unfold_brick(
+                &seed,
+                rheo_dzog::unfoldment::BrickKey::new(0, 0, 0),
+                win_options,
+            )?;
+            profile("unfold_brick", phase);
+            std::sync::Arc::new(initial_unfold.complex.pack())
+        } else {
+            // A static still already carries the bundle's seed unfold in the
+            // `holon` section. Reuse that same pack for the one support rather
+            // than re-running the 60 s unfold per process; walk/stream still
+            // recomputes its recentred window.
+            profile("unfold_brick reused bundle holon pack", phase);
+            authored.options.holon_pack.as_ref().unwrap().clone()
+        };
         eprintln!(
             "stream: toroidal HolonComplex window active (step {step:.1} m, dims {:?}, origin {:?}, {} regions)",
             pack.dims,
             pack.support_origin,
-            initial_unfold.complex.len()
+            pack.region_count
         );
+        let phase = std::time::Instant::now();
         let (arch, arch_metrics) =
             rheo_dzog::unfoldment::planar_architecture_triangles(&seed, win_options);
+        profile("planar_architecture_triangles", phase);
+        let phase = std::time::Instant::now();
         let (arch_forms, arch_carriers) = architecture_triangles_to_surface_form_carriers(
             &arch,
             Some(&seed),
             field_texture_upload.as_ref(),
         )?;
+        profile("architecture carriers", phase);
         eprintln!(
             "exact architecture carrier: {} triangles, {} direct SurfaceForm rows",
             arch_carriers.len(),
@@ -9955,8 +9977,11 @@ fn record(
             diag_origin[1] + win_options.dims[1] as f32 * win_options.cell,
             diag_origin[2] + win_options.dims[2] as f32 * win_options.cell,
         ];
+        let phase = std::time::Instant::now();
         let closure =
             rheo_dzog::unfoldment::closure_report(&seed, win_options, diag_origin, diag_high);
+        profile("closure_report", phase);
+        let phase = std::time::Instant::now();
         let route_input = crate::scene_runtime::RouteInput {
             seed: seed.clone(),
             options: win_options,
@@ -9964,6 +9989,7 @@ fn record(
             high: diag_high,
         };
         let route = route_input.report(observer_record.as_ref());
+        profile("route_report", phase);
         closure_digest = Some(closure.digest.clone());
         closure_summary = Some(serde_json::json!({
             "schema": "rheo-closure-summary/1",
@@ -10077,12 +10103,14 @@ fn record(
         support: runtime_support.as_ref(),
         exact_architecture,
     };
+    let phase = std::time::Instant::now();
     let mut carrier_records = crate::carriers::build_carrier_records(&carrier_sources)?;
     let mut carrier_dispatch = crate::carriers::build_carrier_dispatch(&carrier_records)?;
     let mut exact_carrier_records = crate::carriers::exact_architecture_carrier_records(
         &architecture_forms,
         &architecture_carriers,
     )?;
+    profile("carrier records", phase);
     let pulse_spec = load_pulse_spec(&options.bundle);
     let cloth_spec = load_cloth_spec(&options.bundle);
     let wood_spec = load_wood_spec(&options.bundle);
@@ -10106,7 +10134,7 @@ fn record(
     // switch separates them so the bake can keep the pixels while the render
     // path stays exactly as measured without them.
     if timing {
-        eprintln!("startup: bundle sections + surfels read at {:.2} s", startup.elapsed().as_secs_f32());
+        eprintln!("profile: style+bundle tail at {:.2} s (total {:.2} s)", startup.elapsed().as_secs_f32(), record_start.elapsed().as_secs_f32());
     }
     let mesh_geometry = if authored.options.scene_base
         || config.config.carrier.mesh == Some(false)
@@ -10728,7 +10756,7 @@ fn record(
     }
     let gi_period: u32 = config.config.render.gi_period.unwrap_or(1);
     if timing {
-        eprintln!("startup: renderer init start at {:.2} s", startup.elapsed().as_secs_f32());
+        eprintln!("profile: pre-renderer total at {:.2} s", record_start.elapsed().as_secs_f32());
     }
     let (gi_dims, optics_dims, scatter_dims, local_dims) =
         crate::scene_runtime::render_dims_for(&config.config.render);
@@ -12187,7 +12215,7 @@ fn record(
             }
         }
         if timing && frame == warmup {
-        eprintln!("startup: first render at {:.2} s", startup.elapsed().as_secs_f32());
+        eprintln!("profile: first render at {:.2} s (total {:.2} s)", startup.elapsed().as_secs_f32(), record_start.elapsed().as_secs_f32());
     }
     if let Some(spec) = pulse_spec {
         let time = frame.saturating_sub(warmup) as f32 / options.fps.max(1.0);

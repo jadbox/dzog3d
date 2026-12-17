@@ -1261,8 +1261,66 @@ now explicit and named: held-out error and whole-consistency energy must both
 fall, contact connectivity must hold before and after, and observed pixels may
 not upgrade; each refusal names its cause. The emitter diagnostic writes
 structured `rheo-emitter-parity/1`, and `scripts/cascade_parity_gate.py` records
-the exact-vs-refined edge mismatch and 2× field ratio; the current baseline is
-red (`406` px >2, peak `95`, 2× `1.638`), so G5 remains open.
+the exact-vs-refined edge mismatch and 2× field ratio; the initial G0 baseline
+was red (`406` px >2, peak `95`, 2× `1.638`), superseded by the green G5 parity
+result below.
+**Held-out composite, sparse residual acceptance and cascade parity (2026-12-17, G1/G2/G5 progress).**
+`heldout_truth_gate.py` binds each world split to the bundle/evidence
+SHA-256, composes held-out MAE/IoU/SSIM/MS-SSIM into a frozen
+`0.15/0.15/0.35/0.35` composite and rejects tile-shuffled source controls by `>=0.01` (margins `0.1096`/`0.1311`/`0.0607`); `source_fidelity_gate.py` folds the
+resulting `truth_gap` beside the old in-fit gap for Q2/Wolf/2D
+(`0.6139/0.6784/0.6543` vs `0.3950/0.3902/0.0000`), with disjoint
+fit/holdout, bundle-binding and fit-only-exposure checks. One
+`ResidualReport.acceptance` decision now spans all six sparse channels
+(`geometry`, `material`, `aperture`, `light`, `objects`, `level_topology`);
+the observer accumulates withheld cluster-frame support stats, evaluates the
+candidate re-enfolding on a clone and commits only when held-out error and
+whole-consistency energy both fall, contact connectivity holds and
+`observed_pixels_upgraded == 0`, otherwise leaving the world unchanged with
+a named refusal. `residual_fidelity_gate.py` binds the accepted pass to
+independent held-out error and keeps shuffled/swap controls plus the
+observed-only/inferred guard. `field_visibility()` is authoritative only
+for capsule-only section tables; mixed/observed/architecture scenes take
+the exact support ray in both exact and refined modes, removing the 406 px
+shadow-edge leak, and `run_emitters` isolates the 200 field emitters for the
+2x readback after the keyed parity capture. Cascade parity is green
+(`0 px`, ratio `1.9999`, `17 -> 17` passes, p95 `9.17 ms`). Deleting the key
+ray/16-light loop and the remaining ontology witnesses stays open.
+The same evaluator now restores authored synthetic material pattern forms
+(brick courses, bullseye/wood/panel/stone/tech/concrete/water) from the one
+material record's pattern/form data without role branches, and does not stack
+the generic band-lattice normal on authored patterns; `demo3d --fixture`
+patchwork is gone and the refreshed baseline passes clean. Intervention truth
+is recorded honestly in `scripts/intervention_gate.py`: held-out lamp
+interventions produce structured non-zero deltas (Q2 `5.16` mean_abs, Wolf
+`26.32`, 2D `5.92`), repeat bit-exact, keep one bundle/clock/world digest with
+only `control.spawn_light` changed, and reject the zero-intensity control,
+while canonical observed counterfactual pairs and door/cloth records are
+unavailable, so the gate stays `predicted_only`/open rather than claiming
+observed intervention fidelity.
+**Startup and gate profiling (2026-12-17).** Profiling one Q2 static player
+invocation with `RHEO_STARTUP_TIMING=1` measured `65.84 s` total, of which
+`60.49 s` was `unfold_brick` re-unfolding the seed even though the bundle
+already carries the identical `holon` pack (`scene_runtime` `2.23 s`,
+`planar_architecture_triangles` `0.50 s`, closure/route/carriers `<0.07 s`,
+renderer init + frame `<2 s`). Static `--play` stills now reuse the bundle's
+`holon` pack (walk/stream keeps its recentred unfold); the same Q2 pose drops
+to `4.84 s` with `0 px` image difference. Warmup is not reducible without
+changing pixels (`warmup 0` vs `48/90` changes `147k`/`204k` px), so it stays.
+Held-out truth combines fit+holdout+repeat after the fit-only exposure probe
+(bit-identical `0 px` vs separate processes); intervention keeps one-frame
+passes so manifest clock and field state stay identical across passes; the
+held-out gate drops from `393 s` (6m33) to `67.04 s` (1m07) with identical
+scores and the intervention gate drops from `420 s` (7m00) to `123.22 s`
+(2m03) with identical predicted deltas. Gate unfold probes share
+`scripts/unfold_cache.py`, keyed by generator binary SHA-256, bundle SHA-256
+and semantic env/options (diagnostics-only env excluded), replaying logs and
+diagnostics; a wolf cache hit measured `15.43 s -> 0.014 s` with byte-identical
+bundle and diagnostics (`biome_unfold_gate` `104.5 s -> 1.92 s`,
+`world_diversity_gate` `111.1 s -> 0.60 s`, full `qa.py gates`
+`466.2 s -> 180.74 s` on a cold mixed-closure cache). Remaining cost is mostly
+the one-time deterministic Q2 unfold cache miss and intentionally fresh
+mixed-closure/repeat probes.
 **Per-material field atlas and door form (2026-12-17, F1.2).**
 `dzog_gen` builds a deterministic 16x16 de-lit per-material field atlas
 (samples each material's own observed plane atoms, explicit

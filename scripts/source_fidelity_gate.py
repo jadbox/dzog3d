@@ -50,8 +50,22 @@ DEFAULT_Q2_CLIP = ROOT / "out" / "1327_q2_holon_free_6s.mp4"
 DEFAULT_WOLF_CLIP = ROOT / "out" / "1328_wolf3d_holon_free_6s.mp4"
 DEFAULT_OUT = Path("/mnt/storage/opencode/source_fidelity")
 DEFAULT_WORK = Path("/tmp/opencode/source_fidelity_gate")
+DEFAULT_HELDOUT = Path("/mnt/storage/opencode/truth_closure/heldout_truth.json")
 
 SCHEMA = "rheo-source-fidelity/1"
+HELDOUT_SCHEMA = "rheo-heldout-truth-gate/1"
+HELDOUT_COMPOSITE_SCHEMA = "rheo-heldout-composite/1"
+HELDOUT_WEIGHTS = {
+    "mae_similarity": 0.15,
+    "iou": 0.15,
+    "ssim": 0.35,
+    "ms_ssim": 0.35,
+}
+HELDOUT_WORLDS = {
+    "q2_rtx": "q2_rtx",
+    "wolf3d": "wolf3d",
+    "2d_holdout": "raptor_2d",
+}
 CROP_BOX = (0.10, 0.08, 0.90, 0.70)
 CROP_W, CROP_H = 320, 180
 WARMUP_FRAMES = 90
@@ -4585,6 +4599,103 @@ def build_baseline_comparison(current_worlds: dict[str, dict], snapshot: dict) -
     return comparison
 
 
+def heldout_composite_from_mean(mean: dict) -> dict:
+    def clamp(value: float) -> float:
+        return max(0.0, min(1.0, float(value)))
+    axes = {
+        "mae_similarity": clamp(1.0 - float(mean.get("mae", 255.0)) / 255.0),
+        "iou": clamp(mean.get("iou", 0.0)),
+        "ssim": clamp(mean.get("ssim", 0.0)),
+        "ms_ssim": clamp(mean.get("ms_ssim", 0.0)),
+    }
+    score = sum(HELDOUT_WEIGHTS[k] * axes[k] for k in HELDOUT_WEIGHTS)
+    return {
+        "axis_scores": axes,
+        "axis_gaps": {k: 1.0 - v for k, v in axes.items()},
+        "weights": dict(HELDOUT_WEIGHTS),
+        "composite_score": score,
+        "composite_gap": 1.0 - score,
+    }
+
+
+def load_heldout_truth(path: Path) -> tuple[dict | None, str | None, str | None]:
+    if not path.exists():
+        return None, None, f"held-out truth artifact missing: {path}"
+    try:
+        raw = path.read_bytes()
+        data = json.loads(raw)
+        sha = sha256_bytes(raw)
+    except Exception as exc:
+        return None, None, f"held-out truth artifact unreadable: {exc}"
+    if data.get("schema") != HELDOUT_SCHEMA:
+        return None, sha, f"held-out truth schema {data.get('schema')!r} is not {HELDOUT_SCHEMA}"
+    return data, sha, None
+
+
+def fold_heldout_truth(
+    baseline: dict[str, dict],
+    inputs: dict[str, dict],
+    heldout: dict,
+    heldout_sha: str,
+    heldout_path: Path,
+) -> dict:
+    worlds = {}
+    for gate_label, truth_label in HELDOUT_WORLDS.items():
+        row = (heldout.get("worlds") or {}).get(truth_label)
+        if row is None:
+            continue
+        fit_comp = row.get("fit_composite") or heldout_composite_from_mean(
+            (row.get("fit") or {}).get("mean") or {}
+        )
+        hold_comp = row.get("holdout_composite") or heldout_composite_from_mean(
+            (row.get("holdout") or {}).get("mean") or {}
+        )
+        fit_cams = set(row.get("fit_cameras") or [])
+        hold_cams = set(row.get("holdout_cameras") or [])
+        fit_used = set(row.get("fit_used") or [])
+        hold_used = set(row.get("holdout_used") or [])
+        block = {
+            "schema": HELDOUT_COMPOSITE_SCHEMA,
+            "truth_label": truth_label,
+            "split_digest": row.get("split_digest"),
+            "bundle_sha256": row.get("bundle_sha256"),
+            "evidence_sha256": row.get("evidence_sha256"),
+            "fit_cameras": row.get("fit_cameras") or [],
+            "holdout_cameras": row.get("holdout_cameras") or [],
+            "fit_used": row.get("fit_used") or [],
+            "holdout_used": row.get("holdout_used") or [],
+            "split_disjoint": bool(fit_cams) and bool(hold_cams) and not (fit_cams & hold_cams),
+            "used_disjoint": bool(fit_used) and bool(hold_used) and not (fit_used & hold_used),
+            "exposure_from_fit": row.get("exposure_from_fit"),
+            "fit_mean": (row.get("fit") or {}).get("mean") or {},
+            "holdout_mean": (row.get("holdout") or {}).get("mean") or {},
+            "fit_composite": fit_comp,
+            "holdout_composite": hold_comp,
+            "holdout_axis_gaps": row.get("heldout_axis_gaps") or hold_comp.get("axis_gaps"),
+            "controls": row.get("controls") or {},
+            "repeat_ok": bool(row.get("repeat_ok")),
+            "repeat_pose_delta": row.get("repeat_pose_delta"),
+            "truth_score": hold_comp["composite_score"],
+            "truth_gap": hold_comp["composite_gap"],
+        }
+        if gate_label in baseline:
+            score = baseline[gate_label]["score"]
+            block["in_fit_overall"] = score["overall"]
+            block["in_fit_gap"] = score["baseline_gap"]
+            block["truth_gap_minus_in_fit_gap"] = block["truth_gap"] - score["baseline_gap"]
+            score["heldout"] = block
+        worlds[gate_label] = block
+    return {
+        "schema": HELDOUT_COMPOSITE_SCHEMA,
+        "path": str(heldout_path),
+        "sha256": heldout_sha,
+        "weights": dict(HELDOUT_WEIGHTS),
+        "weights_digest": canonical_digest(HELDOUT_WEIGHTS),
+        "control_margin": heldout.get("control_margin"),
+        "worlds": worlds,
+    }
+
+
 def build_checks(
     inputs: dict[str, dict],
     baseline: dict[str, dict],
@@ -4900,6 +5011,77 @@ def build_checks(
     return checks
 
 
+def build_heldout_checks(
+    heldout_report: dict,
+    heldout: dict | None,
+    heldout_sha: str | None,
+    heldout_error: str | None,
+    inputs: dict[str, dict],
+) -> list[dict]:
+    checks: list[dict] = []
+    expected_weights = canonical_digest(HELDOUT_WEIGHTS)
+    weights_ok = (
+        heldout is not None
+        and heldout.get("weights_digest") == expected_weights
+        and heldout.get("weights") == HELDOUT_WEIGHTS
+    )
+    checks.append(
+        {
+            "label": "held-out truth artifact bound to measured bundles",
+            "ok": heldout is not None and heldout_error is None and weights_ok,
+            "detail": heldout_error
+            or f"sha256={str(heldout_sha)[:16]} weights={heldout.get('weights_digest')} "
+            f"expected_weights={expected_weights} "
+            f"worlds={sorted((heldout.get('worlds') or {}).keys())}",
+        }
+    )
+    if heldout is None:
+        return checks
+    for label, block in (heldout_report.get("worlds") or {}).items():
+        score_bundle = block.get("bundle_sha256")
+        expected_bundle = (inputs.get(label) or {}).get("bundle_sha256")
+        bound = expected_bundle is None or score_bundle == expected_bundle
+        finite = all(
+            _finite_number(block.get("truth_gap"))
+            and _finite_number(block.get("truth_score"))
+            and 0.0 <= float(block.get("truth_gap")) <= 1.0
+            and 0.0 <= float(block.get("truth_score")) <= 1.0
+            for _ in [0]
+        )
+        checks.append(
+            {
+                "label": f"{label}: held-out composite gap reported beside in-fit score",
+                "ok": finite and bound and bool(block.get("split_digest")),
+                "detail": f"truth_gap={float(block.get('truth_gap', 0)):.4f} "
+                f"in_fit_gap={float(block.get('in_fit_gap', 0)):.4f} "
+                f"bundle={str(score_bundle)[:16]} manifest={str(expected_bundle)[:16]} "
+                f"split={str(block.get('split_digest'))[:12]}",
+            }
+        )
+        checks.append(
+            {
+                "label": f"{label}: held-out composite excludes fit views/poses",
+                "ok": bool(block.get("split_disjoint"))
+                and bool(block.get("used_disjoint"))
+                and bool(block.get("repeat_ok"))
+                and _finite_number(block.get("exposure_from_fit")),
+                "detail": f"fit_used={block.get('fit_used')} holdout_used={block.get('holdout_used')} "
+                f"disjoint={block.get('used_disjoint')} repeat_ok={block.get('repeat_ok')} "
+                f"exposure_from_fit={block.get('exposure_from_fit')}",
+            }
+        )
+    required = set(HELDOUT_WORLDS)
+    present = set((heldout_report.get("worlds") or {}).keys())
+    checks.append(
+        {
+            "label": "held-out composite covers Q2, Wolf and 2D holdout on one path",
+            "ok": required <= present,
+            "detail": f"present={sorted(present)} required={sorted(required)}",
+        }
+    )
+    return checks
+
+
 def build_summary(report: dict) -> str:
     lines = []
     lines.append("# Source fidelity report (F0.2)")
@@ -5093,6 +5275,29 @@ def build_summary(report: dict) -> str:
                     f"{float(comp_rec.get('gap_closure_fraction', 0)):.3f} |"
                 )
         lines.append("")
+    heldout_report = report.get("heldout") or {}
+    if heldout_report:
+        lines.append("## Held-out truth (fit/test split)")
+        lines.append("")
+        lines.append(
+            "| world | split digest | fit SSIM | held-out SSIM | held-out MAE | "
+            "truth score | truth gap | in-fit gap | disjoint |"
+        )
+        lines.append("|---|---|---|---|---|---|---|---|---|")
+        for label, block in (heldout_report.get("worlds") or {}).items():
+            fit_mean = block.get("fit_mean") or {}
+            hold_mean = block.get("holdout_mean") or {}
+            lines.append(
+                f"| {label} | `{str(block.get('split_digest', ''))[:12]}` | "
+                f"{float(fit_mean.get('ssim', 0)):.4f} | "
+                f"{float(hold_mean.get('ssim', 0)):.4f} | "
+                f"{float(hold_mean.get('mae', 0)):.2f} | "
+                f"{float(block.get('truth_score', 0)):.4f} | "
+                f"{float(block.get('truth_gap', 0)):.4f} | "
+                f"{float(block.get('in_fit_gap', 0)):.4f} | "
+                f"{block.get('used_disjoint')} |"
+            )
+        lines.append("")
     lines.append("## Controls")
     lines.append("")
     lines.append(
@@ -5155,6 +5360,7 @@ def main() -> int:
     parser.add_argument("--out-dir", default=str(DEFAULT_OUT))
     parser.add_argument("--work-dir", default=str(DEFAULT_WORK))
     parser.add_argument("--report", default=None)
+    parser.add_argument("--heldout", default=str(DEFAULT_HELDOUT))
     parser.add_argument("--no-sheets", action="store_true")
     args = parser.parse_args()
 
@@ -5236,6 +5442,21 @@ def main() -> int:
     repeat_compare = canonical_digest(clean(first_payload)) == repeat_digest
     deterministic_ok = repeat_compare
 
+    heldout_path = Path(args.heldout)
+    heldout_data, heldout_sha, heldout_error = load_heldout_truth(heldout_path)
+    heldout_report = (
+        fold_heldout_truth(baseline, inputs, heldout_data, heldout_sha, heldout_path)
+        if heldout_data is not None
+        else {
+            "schema": HELDOUT_COMPOSITE_SCHEMA,
+            "path": str(heldout_path),
+            "sha256": heldout_sha,
+            "weights": dict(HELDOUT_WEIGHTS),
+            "weights_digest": canonical_digest(HELDOUT_WEIGHTS),
+            "worlds": {},
+            "error": heldout_error,
+        }
+    )
     baseline_snapshot = load_baseline_snapshot(out_dir)
     baseline_comparison = build_baseline_comparison(baseline, baseline_snapshot)
     for label in ("q2_rtx", "wolf3d"):
@@ -5268,6 +5489,7 @@ def main() -> int:
         "thresholds": THRESHOLDS,
         "weights_digest": weights_digest(),
         "worlds": baseline,
+        "heldout": heldout_report,
         "controls": controls,
         "baseline_comparison": baseline_comparison,
         "determinism": {
@@ -5285,6 +5507,11 @@ def main() -> int:
         },
     }
     checks = build_checks(inputs, baseline, controls, baseline_comparison)
+    checks.extend(
+        build_heldout_checks(
+            heldout_report, heldout_data, heldout_sha, heldout_error, inputs
+        )
+    )
     checks.append(
         {
             "label": "deterministic scoring repeat",
@@ -5343,6 +5570,10 @@ def main() -> int:
     report["checks"] = checks
     report["pass"] = all(chk["ok"] for chk in checks)
     report["baseline_gap"] = gaps
+    report["heldout_gap"] = {
+        label: block["truth_gap"]
+        for label, block in (heldout_report.get("worlds") or {}).items()
+    }
     report["timing"] = {
         "total_s": round(time.perf_counter() - t_start, 3),
         "controls_s": round(controls_secs, 3),
@@ -5373,6 +5604,14 @@ def main() -> int:
         )
         print(
             f"    surface={w['score']['surface']['components']} objects={w['score']['objects']['components']}"
+        )
+    print("  held-out truth (fit/test split):")
+    for label, block in (clean_report.get("heldout", {}).get("worlds") or {}).items():
+        print(
+            f"    {label}: truth_score={block['truth_score']:.4f} "
+            f"truth_gap={block['truth_gap']:.4f} "
+            f"in_fit_gap={block.get('in_fit_gap', 0):.4f} "
+            f"split={str(block.get('split_digest'))[:12]}"
         )
     print("  controls:")
     for kind in ("video_swap", "frame_shuffle", "tile_shuffle", "static_source"):

@@ -14,43 +14,46 @@
 ## Current status (2026-12-17, final f8 pass)
 
 - **F0–F6: 25/25 tasks checked**; **G0–G9 truth-closure plan** is active:
-  **G0 `[x]`**; **G1/G2/G5/G6/G8/G9 `[~]`**; **G3/G4/G7 `[ ]`**. The plan closes
+  **G0/G1/G2 `[x]`**; **G5/G6/G8/G9 `[~]`**; **G3/G4/G7 `[ ]`**. The plan closes
   the two measured truth gaps without adding capability: held-out inverse
   evidence and structural one-field enforcement.
-- **Resume checkpoint (2026-12-17, commit `afc95405`)**: working tree clean;
-  storage baseline `/mnt/storage/opencode/truth_closure/baseline.json` holds
-  source-fidelity gaps, residual ratios, 3-world held-out truth split
-  (`heldout_truth.json`), ontology witness inventory (`ontology_sweep.json`,
-  `167` red witnesses, digest `8ddd5ac97cbe…`) and cascade parity
-  (`cascade_parity.json`: red `406` px >2, peak `95`, 2× ratio `1.638`).
-  `truth_closure_gate.py --baseline` writes `ledger.json` and reports `open`
-  (only `interventions` artifact missing). Deterministic scripts to resume:
-  `heldout_truth_gate.py`, `ontology_sweep_gate.py --self-test`, `cascade_parity_gate.py`,
-  `truth_closure_gate.py --self-test`; `demo3d --emitters` writes
-  `out/demo3d_emitters_report.json`. Focused tests already green:
-  `room::surface_form_tests` 15/15, `room::architecture_closure_tests` 9/9,
-  `residual_accept` 1/1; `dzog-play` fast check and `demo3d` build pass.
-  Next resume slices: (1) G1 fold held-out axis scores into the source-fidelity
-  composite; (2) G2 wire `ResidualAcceptance` into observer/residual loop and
-  broaden the sparse residual channels; (3) G3 intervention gate using
-  `intervention_sequence.py` / `RHEO_SPAWN_LIGHT`, door and cloth controls;
-  (4) G4 wire flat-heat/shuffled-motor/single-scale/observed-only controls;
-  (5) G5 drive edge parity 406→0 and 2× ratio →2.0 then delete key ray and
-  16-light loop; (6) G6 delete `ROLE_FALLBACK_PROFILES`/descriptor role paths
-  and fold HUD/billboard/query/env switches; (7) G7 GI sub-cell aperture and
-  floor-wall refinement; (8) G8 wire ontology sweep into `STANDARD_GATES` after
-  green and enforce provenance/carrier types; (9) G9 refresh green artifacts,
-  `docs/gates.json`, whitepaper and archive. Rheo companion fix: `for`-cue
-  misread of question as spec doc fixed in `rheo-effect` commit `ca631558`.
+- **Truth closure current progress (2026-12-17):** **G0/G1/G2 `[x]`**;
+  **G5/G6/G8/G9 `[~]`**; **G3/G4/G7 `[ ]`**. Held-out composite gaps Q2
+  `0.6139` / Wolf `0.6784` / 2D `0.6543` with tile-shuffle control margins
+  `0.1096`/`0.1311`/`0.0607`; `residual_fidelity_gate.py` 14/14 with
+  six-channel `ResidualAcceptance` binding; cascade parity green (`0 px`,
+  ratio `1.9999`, `17 -> 17` passes, p95 `9.17 ms`; key-ray loop deletion
+  open); `intervention_gate.py` honest `predicted_only` (lamp deltas Q2
+  `5.162` / Wolf `26.322` / 2D `5.917`, repeat bit-exact, one-field
+  clock/world digest and only `control.spawn_light` changed, zero control
+  `0.0000`; observed counterfactuals/door/cloth unavailable); ontology sweep
+  red `167` witnesses; `demo3d` fixture pattern regression fixed (brick/
+  bullseye/wood patterns restored, baseline clean); truth ledger `open`
+  movement `780b99434a37…`.
+- **Performance profile (2026-12-17):** static `--play` reuses the bundle
+  `holon` pack instead of re-unfolding (`unfold_brick` was `60.49 s` of
+  `65.84 s` Q2 startup): Q2 one-pose `65.84 s -> 4.84 s` with `0 px` diff;
+  held-out gate `393 s -> 67.04 s` (combined scoring pass); intervention gate
+  `420 s -> 123.22 s`; `scripts/unfold_cache.py` (generator+bundle SHA and
+  semantic env keyed) reduced `biome_unfold_gate` `104.5 s -> 1.92 s`,
+  `world_diversity_gate` `111.1 s -> 0.60 s`, and full `qa.py gates`
+  `466.2 s -> 180.74 s` cold-mixed run; wolf cache hit `15.43 s -> 0.014 s`
+  byte-identical. Warmup kept (0 vs 48/90 changes `147k`/`204k` px).
 - **All 11 standard gates pass**; crate tests:
-  `rheo-dzog` 534, `rheo-dzog-render` 274, `dzog-play` 167, `rheo-bundle` 12;
-  `demo3d --fixture` pass.
+  `rheo-dzog` 538, `rheo-dzog-render` 275, `dzog-play` 167, `rheo-bundle` 12;
+  `demo3d --fixture` pass (pattern-restored baseline clean).
 - Final f8 canonical rebuilds: Q2 unfolded `5a853ca91e3e…` / world
   `4848ead96f2c…` / clip `f0f6e955bd2e…`; Wolf `ca3539550d8b…` /
   `fcca20b65d0a…` / `9709b730b79c…`; 2D holdout `11b264ed4a67…` /
   `becb4348482d…` / `3e9e4bf12242…`; clips `out/1327`–`1329`;
   `frame_audit.py` PASS Q2/Wolf (floor residual `0.000 m`, clearance
   `0.5625 m`).
+- G1/G2 truth closure landed: held-out composite gaps Q2 `0.6139`, Wolf
+  `0.6784`, 2D `0.6543` with tile-shuffle control margins
+  `0.1096`/`0.1311`/`0.0607`; residual gate 14/14 with six-channel acceptance
+  (`0.09697->0.01159` / `0.10141->0.02261`); cascade parity green (`0 px`,
+  `ratio 1.9999`, p95 `9.17 ms`); fixture patchwork restored (brick/bullseye/
+  wood patterns) and `--fixture` pass.
 - Source fidelity 39/39: Q2 `0.6050` / gap `0.3950`, Wolf `0.6098` / gap
   `0.3902`; controls reject margins `0.0253`/`0.0274`. Half-baseline gap
   target not reached (ratios `0.778`/`0.705`); Wolf surface residual `-0.0076`
@@ -59,7 +62,7 @@
   clipping (t3 foreground purple wall faces flagged floating), no black cutouts;
   2D holdout grey empty stage.
 - `docs/gates.json` (`rheo-gates/2`, 33 gates + `f6_closure`) and
-  `docs/tasks-archive-2026-12-17.md` hold the full evidence; storage `2.7G`.
+  `docs/tasks-archive-2026-12-17.md` hold the full evidence; storage `2.9G`.
 
 ## Mission
 
@@ -1046,7 +1049,7 @@ attested measurement.
     parallel_transport:27, role_branch:23}`, digest `8ddd5ac97cbe…`; baseline
     refreshed through 3-world held-out truth and cascade parity).
 
-- [~] **G1 — Held-out view and unseen-pose evaluation.** Score the unfolded
+- [x] **G1 — Held-out view and unseen-pose evaluation.** Score the unfolded
   world on held-out views and held-out poses/regions with a digest-bound
   fit/test split; fit-frame or fit-pose views must not enter the reported
   source-fidelity gap. Report the held-out gap and component table beside the
@@ -1061,17 +1064,24 @@ attested measurement.
     reproduction, score body/plan/policy predictions on held-out frames and
     identical interventions (`agent` is inferred only from a measured
     intervention, not a label).
-  - Progress (2026-12-17): `scripts/heldout_truth_gate.py` hashes the evidence
-    fit/holdout split (`evidence.json`), calibrates exposure on fit poses only,
-    renders fit and held-out poses in one process, scores MAE/IoU/SSIM/MS-SSIM
-    beside the in-fit source-fidelity gap, verifies disjoint split and
-    deterministic repeat, on Q2/Wolf/2D. Baseline artifact
-    `/mnt/storage/opencode/truth_closure/heldout_truth.json`: Q2 fit/held-out
-    SSIM `0.4066/0.4068`; Wolf `0.4284/0.3855`; 2D `1.0000/0.3158`.
-    Remaining: compose the same held-out axis scores into the source-fidelity
-    composite gap and wire residual acceptance/G4 controls.
+  - **Final evidence (2026-12-17):** `scripts/heldout_truth_gate.py` binds
+    the evidence split to bundle/evidence SHA-256, calibrates exposure on fit
+    poses only, renders fit/held-out poses in one process, composes
+    MAE/IoU/SSIM/MS-SSIM into frozen weights
+    `{mae_similarity:0.15, iou:0.15, ssim:0.35, ms_ssim:0.35}` (digest
+    `f43d106a2c3d…`) and rejects tile-shuffled sources by frozen margin
+    `0.01` (margins `0.1096`/`0.1311`/`0.0607`). `scripts/source_fidelity_gate.py`
+    folds the held-out block beside the in-fit score for Q2/Wolf/2D and checks
+    bundle binding, disjoint fit/holdout, fit-only exposure and repeat
+    determinism: Q2 truth_score `0.3861` / truth_gap `0.6139` (in-fit gap
+    `0.3950`, fit/held-out SSIM `0.3998/0.4032`), Wolf `0.3216` / `0.6784`
+    (`0.3902`, `0.4284/0.3855`), 2D `0.3457` / `0.6543` (`0.0000`,
+    `1.0000/0.3119`). Artifacts:
+    `/mnt/storage/opencode/truth_closure/heldout_truth.json`,
+    `/mnt/storage/opencode/source_fidelity/source_fidelity.json`; held-out
+    truth gate 12/12, source gate pass with held-out checks.
 
-- [~] **G2 — Sparse provenance-labelled residual re-enfold loop.** Add one
+- [x] **G2 — Sparse provenance-labelled residual re-enfold loop.** Add one
   sparse residual record over geometry, material, aperture, light, objects and
   level topology; run unfold → compare against held-out observation → re-enfold
   one residual; accept a residual only when held-out error and whole-
@@ -1097,13 +1107,22 @@ attested measurement.
     energy fall and contact connectivity holds. A wrong motor, chamber kit or
     seam must appear as held-out error and be corrected, not hidden behind a
     fixed observation envelope.
-  - Progress (2026-12-17): `rheo_dzog::residual_accept::{ResidualAcceptance,
-    ResidualChannel}` landed with the acceptance law and named refusals:
-    accept only when held-out error and whole-consistency energy both fall,
-    contact connectivity holds before/after, and `observed_pixels_upgraded == 0`.
-    Tests cover accept and each refusal (`residual_accept`). Remaining: extend
-    the sparse residual record over geometry/material/aperture/light/objects/
-    level topology and wire it into the observer loop and held-out gate.
+  - **Final evidence (2026-12-17):** `ResidualDecision`/`ResidualChannelSummary`
+    carry one sparse record over geometry, material, aperture, light, objects
+    and level topology (measured channels report error before/after, updates
+    and skips; unmeasured channels are explicit `measured:false` with cause).
+    The observer accumulates withheld cluster-frame support stats, evaluates a
+    candidate residual on a clone, and commits material+object re-enfolding
+    only when held-out error and whole-consistency energy both fall, contact
+    connectivity holds before/after and `observed_pixels_upgraded == 0`; refusal
+    leaves the world unchanged and names the cause (`residual_refine` tests).
+    `residual_fidelity_gate.py` 14/14 binds accepted decisions to independent
+    held-out error (Q2 `0.09697 -> 0.01159`, Wolf `0.10141 -> 0.02261`), keeps
+    shuffled-fit/swap controls (fractions `0.797`/`0.941`, swap
+    `0.799`/`0.681`) and the observed-only/inferred guard; tests
+    `residual_accept` 3, `residual_refine` 5, `observed_level` live observer
+    residual acceptance pass. Artifact:
+    `/mnt/storage/opencode/source_fidelity/residual_fidelity.json`.
 
 - [ ] **G3 — Intervention-faithful predictions.** Extend the same acceptance
   criterion from appearance to interventions: the world must predict held-out
@@ -1113,6 +1132,18 @@ attested measurement.
   **Falsifier:** the world cannot answer an intervention, returns an
   intervention-independent image, or mutates a separate presentation/layer
   rather than the one field.
+  - Progress (2026-12-17): `scripts/intervention_gate.py` landed with
+    `--self-test`; lamps on the digest-bound held-out evidence pose through
+    the one `RHEO_SPAWN_LIGHT` field path (no overlay/density bypass):
+    predicted delta Q2 mean_abs `5.16` / changed `134,084 px`, Wolf
+    `26.32` / `142,789`, 2D `5.92` / `102,279`; repeat bit-exact; zero-
+    intensity control delta `0.0000` (margins `5.16`/`26.32`/`5.92`); same
+    bundle/clock/presentation world digest and only `control.spawn_light`
+    differs in config. Artifact `/mnt/storage/opencode/truth_closure/interventions.json`.
+    Honest open: canonical capture has no paired observed counterfactual
+    frames and canonical bundles carry no doors/cloth records, so
+    predicted-vs-observed, door and cloth arms remain unavailable and the
+    gate reports `verdict=predicted_only`, `pass=false` (G3 stays unchecked).
   - Free roam makes interventions falsifiable: open a door, move the sun/lamp,
     tear cloth; compare predicted consequences with observed outcomes on
     held-out poses. For NPC/enemy reproduction, no enemy type exists: a torch
@@ -1139,6 +1170,17 @@ attested measurement.
   margin, and margins must be reported beside matched scores.
   **Falsifier:** any negative control passes, matches the held-out gain, or
   has its margin moved/thresholded mid-plan.
+  - Progress (2026-12-17): residual gate now reports `controls_summary`
+    beside matched scores (shuffled-fit fraction `0.797`/`0.941`, swap
+    `0.799`/`0.681`, frozen `CONTROL_MAX_FRACTION=0.95`) plus the
+    observed-only/inferred/radiance guard; intervention gate reports the
+    zero-intensity control margin (`5.16`/`26.32`/`5.92`, frozen
+    `CONTROL_MARGIN=0.5`); held-out gate adds the deterministic 20-px
+    tile-shuffle source control (`CONTROL_MARGIN=0.01`) and records margins.
+    Remaining: seed-derived controls (shuffled motors, flat heat, single-scale
+    seed, observed-only extension) still need `--unfold-scene --seed` wiring,
+    structured `seed audit --json`, and an explicit observed-only extension
+    option before they can enter heldout/intervention controls.
 
 ### G-B — Structural one-field ontology: parity, deletion, refinement
 
@@ -1150,14 +1192,21 @@ attested measurement.
   **Falsifier:** edge parity is nonzero, any per-pixel light loop or exact key
   ray remains, flatness/2× tests pass only on an alternate path, or 200 sources
   use a separate loop/cap.
-  - Progress (2026-12-17): `demo3d --emitters` now writes structured
+  - Progress (2026-12-17): `demo3d --emitters` writes structured
     `out/demo3d_emitters_report.json` (width/height, key/field counts, exact vs
-    refined mode, p95, bounce invariance, 2× field ratio); added
-    `scripts/cascade_parity_gate.py` to compare exact vs refined pixels
-    (`>2` px), 2× ratio within 2% of 2.0, pass invariance and p95. Baseline
-    `/mnt/storage/opencode/truth_closure/cascade_parity.json`: red — exact vs
-    refined `406` px >2, peak `95`, 2× ratio `1.638`, passes invariant. Deleting
-    the key ray/16-light loop remains open until edge parity reaches 0 px.
+    refined mode, p95, bounce invariance, 2× field ratio);
+    `scripts/cascade_parity_gate.py` compares exact vs refined pixels (`>2`
+    px), 2× ratio within 2% of 2.0, pass invariance and p95. **Final G5 parity
+    evidence:** `field_visibility_authoritative()` marks the shadow stratum
+    non-authoritative for observed/Holon/architecture templates so both modes
+    use the exact support ray (no missing-slot "visible" leak), and
+    `run_emitters` isolates the 200 field emitters for the 2× readback after
+    keyed parity capture. Gate is green: `0 px` (>2), ratio `1.9999`,
+    `17 -> 17` passes, p95 `9.17 ms`; artifact
+    `/mnt/storage/opencode/truth_closure/cascade_parity.json`; demo3d fixture
+    baseline refreshed for the intended shadow shader change and `--fixture`
+    passes clean. Remaining: delete exact key-light ray and 16-light per-pixel
+    loop/flatness once the field stratum covers all carriers.
 - [~] **G6 — One seed-derived material law; fold every transport into one
   complex/active set.** Collapse materials into one seed-derived material law
   with no role branch; fold billboards, HUD, query registries and environment
@@ -1181,6 +1230,15 @@ attested measurement.
     (`room.rs`). Role-branch sweep witnesses dropped 24→23; remaining:
     delete `ROLE_FALLBACK_PROFILES`/descriptor role branches, fold
     presentation/query/env paths into one complex/active set.
+  - **Render regression fixed (2026-12-17, F2.2 correction):** the one
+    SurfaceForm evaluator had dropped authored synthetic material pattern
+    forms (brick courses, bullseye/wood/panel patterns), producing a patchwork
+    surface in `demo3d --fixture`. `evaluate_micro_surface` now reads the
+    material record's pattern/form data through the restored data-driven
+    pattern functions (brick/wood/panel/bullseye/stone/tech/concrete/water;
+    no role branch) and does not stack the generic lattice normal on authored
+    patterns. Fixture baseline refreshed; `--fixture` passes clean; patchwork
+    gone.
 
 - [ ] **G7 — Refine the accepted GI limits away.** Implement a sub-cell GI
   aperture representation so the cell-scale aperture leak shrinks (does not
@@ -1232,8 +1290,12 @@ attested measurement.
     fidelity, residual, held-out truth, ontology sweep, cascade parity and
     optional interventions into one ledger with artifact SHA-256 provenance and
     a semantic `movement_digest`; `--self-test` proves volatile path/timing
-    stability and semantic sensitivity. Remaining: wire green ontology/cascade
-   /intervention artifacts and archive after G2–G8 land.
+    stability and semantic sensitivity. Ledger now carries held-out composite
+    gaps/controls, residual acceptance bindings and intervention outcomes;
+    current ledger is `open` with cascade green, ontology red `167` witnesses
+    and interventions `predicted_only` (observed counterfactuals unavailable).
+    Remaining: wire green ontology/intervention artifacts and archive after
+    G3/G6/G8 land.
 
 ## Verification ladder (each slice)
 

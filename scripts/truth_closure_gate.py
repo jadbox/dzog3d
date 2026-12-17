@@ -54,11 +54,21 @@ def summarize(name: str, data: dict) -> dict:
                 "overall_score": row.get("overall", {}).get("current_score"),
                 "delta": row.get("overall", {}).get("delta"),
             }
+        heldout = {}
+        for label, row in (data.get("heldout") or {}).get("worlds", {}).items():
+            heldout[label] = {
+                "split_digest": row.get("split_digest"),
+                "truth_score": row.get("truth_score"),
+                "truth_gap": row.get("truth_gap"),
+                "in_fit_gap": row.get("in_fit_gap"),
+                "holdout_axis_gaps": row.get("holdout_axis_gaps"),
+            }
         return {
             "schema": data.get("schema"),
             "weights_digest": data.get("weights_digest"),
             "pass": data.get("pass"),
             "worlds": worlds,
+            "heldout": heldout,
             "controls": sorted((data.get("controls") or {}).keys()),
             "checks": [
                 {"label": c.get("label"), "ok": c.get("ok")}
@@ -73,7 +83,9 @@ def summarize(name: str, data: dict) -> dict:
             canonical_rows[label] = {
                 "residual": matched.get("residual"),
                 "heldout": matched.get("heldout"),
+                "acceptance_binding": matched.get("acceptance_binding"),
                 "shuffled_heldout": shuffled.get("heldout"),
+                "shuffled_acceptance_binding": shuffled.get("acceptance_binding"),
             }
         return {
             "schema": data.get("schema"),
@@ -91,12 +103,24 @@ def summarize(name: str, data: dict) -> dict:
                 "holdout_used": row.get("holdout_used"),
                 "fit_mean": row.get("fit", {}).get("mean"),
                 "holdout_mean": row.get("holdout", {}).get("mean"),
+                "fit_composite": row.get("fit_composite"),
+                "holdout_composite": row.get("holdout_composite"),
+                "controls": {
+                    name: {
+                        "composite_gap": (control.get("composite") or {}).get("composite_gap"),
+                        "mean": control.get("mean"),
+                    }
+                    for name, control in (row.get("controls") or {}).items()
+                },
+                "observer_residual": row.get("observer_residual"),
                 "repeat_ok": row.get("repeat_ok"),
             }
         return {
             "schema": data.get("schema"),
             "pass": data.get("pass"),
             "fit_test_policy": data.get("fit_test_policy"),
+            "weights_digest": data.get("weights_digest"),
+            "control_margin": data.get("control_margin"),
             "worlds": worlds,
         }
     if name == "ontology_sweep":
@@ -152,6 +176,21 @@ def build_ledger(artifacts: dict[str, Path]) -> dict:
                            row.get("split_digest") and row.get("fit_used") and row.get("holdout_used")
                            and row.get("repeat_ok") for row in h["worlds"].values()),
                        "detail": sorted((h.get("worlds") or {}).keys())})
+        checks.append({"label": "held-out composite gap present for every world",
+                       "ok": bool(h.get("worlds")) and bool(h.get("weights_digest")) and all(
+                           isinstance((row.get("holdout_composite") or {}).get("composite_gap"), (int, float))
+                           for row in h["worlds"].values()),
+                       "detail": f"weights={h.get('weights_digest')} "
+                                 f"worlds={sorted((h.get('worlds') or {}).keys())}"})
+    if "residual_fidelity" in summaries:
+        r = summaries["residual_fidelity"]
+        canonical = r.get("canonical") or {}
+        checks.append({"label": "accepted residuals bind to held-out error decline",
+                       "ok": bool(canonical) and all(
+                           (row.get("acceptance_binding") or {}).get("heldout_error_fell") is True
+                           and (row.get("acceptance_binding") or {}).get("observer_accepted") is True
+                           for row in canonical.values()),
+                       "detail": sorted(canonical.keys())})
     if "ontology_sweep" in summaries:
         o = summaries["ontology_sweep"]
         checks.append({"label": "ontology sweep green (no parallel transport/role witness)",
@@ -162,6 +201,11 @@ def build_ledger(artifacts: dict[str, Path]) -> dict:
         checks.append({"label": "cascade edge parity and 2x invariance green",
                        "ok": c.get("verdict") == "green",
                        "detail": f"verdict={c.get('verdict')} px={c.get('edge_mismatch_px')}"})
+    if "interventions" in summaries:
+        i = summaries["interventions"]
+        checks.append({"label": "intervention outcomes available and pass",
+                       "ok": bool(i.get("pass")),
+                       "detail": f"pass={i.get('pass')}"})
     return {
         "schema": SCHEMA,
         "artifacts": provenance,

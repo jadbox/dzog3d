@@ -17,6 +17,93 @@ pub enum ResidualChannel {
     LevelTopology,
 }
 
+/// One sparse residual channel record. `measured` is false when the observer
+/// residual loop has no independent measured target for that channel yet; it
+/// is reported rather than silently omitted.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ResidualChannelSummary {
+    pub channel: ResidualChannel,
+    pub measured: bool,
+    pub error_before: f32,
+    pub error_after: f32,
+    pub updates: usize,
+    pub skipped: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+impl ResidualChannelSummary {
+    pub fn validate(&self) -> Result<(), String> {
+        for (name, value) in [
+            ("error_before", self.error_before),
+            ("error_after", self.error_after),
+        ] {
+            if !value.is_finite() || value < 0.0 {
+                return Err(format!("residual channel {} {name} is invalid", self.channel as u8));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The acceptance decision attached to one residual re-enfolding pass.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ResidualDecision {
+    pub acceptance: ResidualAcceptance,
+    pub accepted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refusal: Option<String>,
+    pub channels: Vec<ResidualChannelSummary>,
+    pub heldout_supports: usize,
+}
+
+impl ResidualDecision {
+    pub fn validate(&self) -> Result<(), String> {
+        self.acceptance.validate()?;
+        for channel in &self.channels {
+            channel.validate()?;
+        }
+        if self.accepted && self.refusal.is_some() {
+            return Err("accepted residual decision cannot carry a refusal".into());
+        }
+        if !self.accepted && self.refusal.is_none() {
+            return Err("refused residual decision must name its cause".into());
+        }
+        Ok(())
+    }
+}
+
+/// Connectivity of the observed contact graph over all regions. A single
+/// region is connected by definition; multiple regions must reach each other
+/// through observed contacts (no silent split after re-enfolding).
+pub fn contacts_connected(regions: usize, contacts: &[(u16, u16)]) -> bool {
+    if regions <= 1 {
+        return true;
+    }
+    let mut adjacency: Vec<Vec<usize>> = vec![Vec::new(); regions];
+    for &(a, b) in contacts {
+        let (a, b) = (a as usize, b as usize);
+        if a < regions && b < regions && a != b {
+            adjacency[a].push(b);
+            adjacency[b].push(a);
+        }
+    }
+    let mut seen = vec![false; regions];
+    let mut stack = vec![0usize];
+    seen[0] = true;
+    let mut reached = 1usize;
+    while let Some(node) = stack.pop() {
+        for &next in &adjacency[node] {
+            if !seen[next] {
+                seen[next] = true;
+                reached += 1;
+                stack.push(next);
+            }
+        }
+    }
+    reached == regions
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ResidualAcceptance {
     pub heldout_error_before: f32,
@@ -86,6 +173,44 @@ mod tests {
             contact_connected_after: true,
             observed_pixels_upgraded: 0,
         }
+    }
+
+    #[test]
+    fn contact_connectivity_requires_every_region_to_reach() {
+        assert!(contacts_connected(0, &[]));
+        assert!(contacts_connected(1, &[]));
+        assert!(contacts_connected(2, &[(0, 1)]));
+        assert!(!contacts_connected(3, &[(0, 1)]));
+        assert!(contacts_connected(3, &[(0, 1), (1, 2)]));
+        assert!(!contacts_connected(3, &[(0, 1), (0, 1)]));
+    }
+
+    #[test]
+    fn decision_requires_named_refusal_and_valid_channels() {
+        let acceptance = accepted();
+        let base = ResidualDecision {
+            acceptance,
+            accepted: false,
+            refusal: Some("residual refused: held-out error did not fall".into()),
+            channels: vec![ResidualChannelSummary {
+                channel: ResidualChannel::Material,
+                measured: true,
+                error_before: 0.4,
+                error_after: 0.3,
+                updates: 2,
+                skipped: 1,
+                note: None,
+            }],
+            heldout_supports: 3,
+        };
+        base.validate().unwrap();
+        let mut invalid = base.clone();
+        invalid.refusal = None;
+        assert!(invalid.validate().is_err());
+        let mut accepted_ok = base;
+        accepted_ok.accepted = true;
+        accepted_ok.refusal = None;
+        accepted_ok.validate().unwrap();
     }
 
     #[test]

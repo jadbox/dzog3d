@@ -148,8 +148,13 @@ pub use process::{
     ProcessSet, ProcessState, SupportTransform,
 };
 pub use provenance::{Authority, Origin, Role, authority_for};
+pub use residual_accept::{
+    ResidualAcceptance, ResidualChannel, ResidualChannelSummary, ResidualDecision,
+    contacts_connected,
+};
 pub use residual_refine::{
-    MaterialTarget, RESIDUAL_SCHEMA, ResidualConfig, ResidualReport, refine_surface_forms,
+    MaterialTarget, RESIDUAL_SCHEMA, ResidualConfig, ResidualReport,
+    refine_observed_world_with_objects_and_holdout, refine_surface_forms,
 };
 pub use surface_form::{SURFACE_FORM_SCHEMA, SurfaceForm};
 pub use pulse::{FieldPulse, PulseSample};

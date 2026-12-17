@@ -648,7 +648,7 @@
       "source": "scripts/residual_fidelity_gate.py",
       "artifact": {
         "path": "/mnt/storage/opencode/source_fidelity/residual_fidelity.json",
-        "sha256": "649bfcec65056747c76a00d3aa91b2440b1102157a0fe01eeb4e0500720d6dad"
+        "sha256": "4d6af8c27e96c1596febedd0bd1a3ebef3de8e476d6b8d9a840b6cdc8bd943f9"
       },
       "updated": "2026-12-17"
     },
@@ -682,7 +682,7 @@
       "source": "scripts/source_fidelity_gate.py",
       "artifact": {
         "path": "/mnt/storage/opencode/source_fidelity/source_fidelity.json",
-        "sha256": "7a1f2481098c80521087b0cf03aca762b219af56603420f1633ffb32e8677213"
+        "sha256": "968d31763398c890150324644e3e1732e511c6da32b0689d4d491dba852a9455"
       },
       "updated": "2026-12-17"
     },
@@ -717,7 +717,7 @@
       "source": "scripts/source_fidelity_gate.py",
       "artifact": {
         "path": "/mnt/storage/opencode/source_fidelity/source_fidelity.json",
-        "sha256": "7a1f2481098c80521087b0cf03aca762b219af56603420f1633ffb32e8677213"
+        "sha256": "968d31763398c890150324644e3e1732e511c6da32b0689d4d491dba852a9455"
       },
       "updated": "2026-12-17"
     },
@@ -850,14 +850,17 @@
         "wolf_gap_ratio": 0.705347766597561,
         "controls_rejected": true,
         "target_half_baseline_gap_met": false,
-        "visual_review": "Rheo f8 inspect_media: Q2 usable-with-defects (pillar seam, kiosk clipping); Wolf t3 flagged foreground purple wall faces as floating/critical, t5 shows coherent corridor; actual residuals seams/kiosk clipping; no black cutouts; 2D holdout clean empty grey stage."
+        "visual_review": "Rheo f8 inspect_media: Q2 usable-with-defects (pillar seam, kiosk clipping); Wolf t3 foreground wall faces flagged floating, t5 coherent corridor; no black cutouts; 2D grey empty stage. Demo3d fixture pattern regression fixed (brick/bullseye/wood restored); fixture baseline refreshed.",
+        "q2_heldout_gap": 0.613855,
+        "wolf_heldout_gap": 0.678361,
+        "2d_heldout_gap": 0.654318
       },
       "rule": "freeze baseline and record honest gap closure/residuals; controls fail; visual review and final f8 showcase clips saved",
       "verdict": "pass",
       "source": "scripts/source_fidelity_gate.py",
       "artifact": {
         "path": "/mnt/storage/opencode/source_fidelity/source_fidelity.json",
-        "sha256": "7a1f2481098c80521087b0cf03aca762b219af56603420f1633ffb32e8677213"
+        "sha256": "968d31763398c890150324644e3e1732e511c6da32b0689d4d491dba852a9455"
       },
       "updated": "2026-12-17"
     },
@@ -930,7 +933,7 @@
       },
       "measured": {
         "surface_query_tests": 4,
-        "renderer_tests": 274,
+        "renderer_tests": 275,
         "scene_runtime_tests": 5,
         "legacy_dmesh_ddens_decode": true,
         "headless_window_digest_parity": true,
@@ -989,18 +992,406 @@
         "min_checks": 8
       },
       "measured": {
-        "rheo_dzog_tests": 534,
-        "renderer_tests": 274,
+        "rheo_dzog_tests": 538,
+        "renderer_tests": 275,
         "dzog_play_tests": 167,
         "bundle_tests": 12,
         "process_runtime_tests": 6,
         "scene_runtime_tests": 5,
         "clock_rebase_return_bit_exact": true,
-        "storage_gb": 2.7
+        "storage_gb": 2.9
       },
       "rule": "deterministic repeat/controls/refusals/budget caps/legacy decode/clock-rebase slide-return and headless-window parity tests pass; storage under 10GB",
       "verdict": "pass",
       "source": "crates/rheo-dzog/src/{capture,implicate,observed_world,process}.rs; crates/dzog-play/src/{process_runtime,scene_runtime}.rs"
+    },
+    {
+      "id": "G1.heldout",
+      "schema": "rheo-gate/2",
+      "name": "G1 held-out fit/test composite beside in-fit score",
+      "corpus": "q2_rtx+wolf3d+2d_holdout",
+      "statistic": "digest-bound held-out pose composite gap, axis table, fit-only exposure and tile-shuffle control",
+      "controls": [
+        "tile shuffle 20 px",
+        "disjoint split",
+        "repeat determinism"
+      ],
+      "domain": {
+        "min_checks": 3
+      },
+      "measured": {
+        "pass": true,
+        "weights_digest": "f43d106a2c3d46895f0fcf5d7fdab8bce955effa65a621dd337a38ee62b23cce",
+        "q2_rtx": {
+          "truth_score": 0.3861453357229254,
+          "truth_gap": 0.6138546642770746,
+          "in_fit_gap": 0.394962,
+          "fit_used": [
+            "0001.jpg",
+            "0006.jpg",
+            "0011.jpg",
+            "0016.jpg"
+          ],
+          "holdout_used": [
+            "0017.jpg",
+            "0018.jpg",
+            "0019.jpg",
+            "0020.jpg"
+          ],
+          "split_digest": "abde457024289400ed0b41143b4b18128f9413ca566402b6c500d8a6a0cdfcdb",
+          "controls": {
+            "tile_shuffle": 0.7234948700141643
+          }
+        },
+        "wolf3d": {
+          "truth_score": 0.3216392290423287,
+          "truth_gap": 0.6783607709576713,
+          "in_fit_gap": 0.39024,
+          "fit_used": [
+            "0001.jpg",
+            "0006.jpg",
+            "0011.jpg",
+            "0016.jpg"
+          ],
+          "holdout_used": [
+            "0017.jpg",
+            "0018.jpg",
+            "0019.jpg",
+            "0020.jpg"
+          ],
+          "split_digest": "c1f33c97772c63cdac2b31b068dfe784e32f10275e5231899c4f09490f6d8195",
+          "controls": {
+            "tile_shuffle": 0.8094396674111721
+          }
+        },
+        "2d_holdout": {
+          "truth_score": 0.3456818707881521,
+          "truth_gap": 0.6543181292118478,
+          "in_fit_gap": null,
+          "fit_used": [
+            "0001.jpg",
+            "0006.jpg",
+            "0011.jpg",
+            "0016.jpg"
+          ],
+          "holdout_used": [
+            "0017.jpg",
+            "0018.jpg",
+            "0019.jpg",
+            "0020.jpg"
+          ],
+          "split_digest": "52c91e7f5c1236e513dff5c3de7b550a7ccb023da097a5a6003ee5f0ae63e784",
+          "controls": {
+            "tile_shuffle": 0.7149846616221174
+          }
+        }
+      },
+      "rule": "held-out split is digest/bundle bound, fit views do not enter gap, composite gap reported beside in-fit score, control rejected by margin",
+      "verdict": "pass",
+      "source": "scripts/heldout_truth_gate.py; scripts/source_fidelity_gate.py",
+      "updated": "2026-12-17",
+      "artifact": {
+        "path": "/mnt/storage/opencode/truth_closure/heldout_truth.json",
+        "sha256": "970fc901928e31115001cc3f46353a2d6d7f315a2472f1edccf89f5c439f2728"
+      }
+    },
+    {
+      "id": "G2.residual_accept",
+      "schema": "rheo-gate/2",
+      "name": "G2 sparse residual acceptance and held-out binding",
+      "corpus": "q2_rtx+wolf3d",
+      "statistic": "six-channel sparse acceptance decision, held-out error/consistency fall, connectivity and no-upgrade law",
+      "controls": [
+        "shuffled fit",
+        "video swap",
+        "observed-only/inferred guard"
+      ],
+      "domain": {
+        "min_checks": 14
+      },
+      "measured": {
+        "pass": true,
+        "checks": 14,
+        "controls_summary": {
+          "q2_rtx": {
+            "q2_rtx_world_on_wolf3d_frames": {
+              "control": 0.06820670985418428,
+              "margin": 0.017168754816935736,
+              "matched": 0.08537546467112002,
+              "ok": true,
+              "required_max_fraction": 0.95
+            },
+            "shuffled_fit": {
+              "control": 0.06803269678406666,
+              "margin": 0.017342767887053356,
+              "matched": 0.08537546467112002,
+              "ok": true,
+              "required_max_fraction": 0.95
+            }
+          },
+          "wolf3d": {
+            "shuffled_fit": {
+              "control": 0.0741372933136893,
+              "margin": 0.004660182139201635,
+              "matched": 0.07879747545289094,
+              "ok": true,
+              "required_max_fraction": 0.95
+            },
+            "wolf3d_world_on_q2_rtx_frames": {
+              "control": 0.05365681208816252,
+              "margin": 0.02514066336472842,
+              "matched": 0.07879747545289094,
+              "ok": true,
+              "required_max_fraction": 0.95
+            }
+          }
+        },
+        "acceptance": {
+          "q2_rtx": {
+            "channels": [
+              {
+                "channel": "geometry",
+                "error_after": 0.0,
+                "error_before": 0.0,
+                "measured": false,
+                "note": "no independent geometry residual target in observer pass",
+                "skipped": 0,
+                "updates": 0
+              },
+              {
+                "channel": "material",
+                "error_after": 0.0006868796,
+                "error_before": 0.092203505,
+                "measured": true,
+                "note": "held-out support stats from withheld cluster frames",
+                "skipped": 0,
+                "updates": 71
+              },
+              {
+                "channel": "aperture",
+                "error_after": 0.0,
+                "error_before": 0.0,
+                "measured": false,
+                "note": "no independent aperture residual target in observer pass",
+                "skipped": 0,
+                "updates": 0
+              },
+              {
+                "channel": "light",
+                "error_after": 0.0,
+                "error_before": 0.0,
+                "measured": false,
+                "note": "no independent light residual target in observer pass",
+                "skipped": 0,
+                "updates": 0
+              },
+              {
+                "channel": "objects",
+                "error_after": 0.00013491954,
+                "error_before": 0.0,
+                "measured": true,
+                "skipped": 1,
+                "updates": 0
+              },
+              {
+                "channel": "level_topology",
+                "error_after": 0.0,
+                "error_before": 0.0,
+                "measured": false,
+                "note": "contact connectivity checked; topology is not rewritten",
+                "skipped": 0,
+                "updates": 0
+              }
+            ],
+            "heldout_error_after": 0.011594499245317835,
+            "heldout_error_before": 0.09696996391643785,
+            "heldout_error_fell": true,
+            "heldout_supports": 28,
+            "observer_acceptance": {
+              "consistency_after": 0.0006284801,
+              "consistency_before": 0.08244802,
+              "contact_connected_after": true,
+              "contact_connected_before": true,
+              "heldout_error_after": 0.010433905,
+              "heldout_error_before": 0.09049236,
+              "observed_pixels_upgraded": 0
+            },
+            "observer_accepted": true,
+            "observer_refusal": null
+          },
+          "wolf3d": {
+            "channels": [
+              {
+                "channel": "geometry",
+                "error_after": 0.0,
+                "error_before": 0.0,
+                "measured": false,
+                "note": "no independent geometry residual target in observer pass",
+                "skipped": 0,
+                "updates": 0
+              },
+              {
+                "channel": "material",
+                "error_after": 0.0007116799,
+                "error_before": 0.09696634,
+                "measured": true,
+                "note": "held-out support stats from withheld cluster frames",
+                "skipped": 0,
+                "updates": 91
+              },
+              {
+                "channel": "aperture",
+                "error_after": 0.0,
+                "error_before": 0.0,
+                "measured": false,
+                "note": "no independent aperture residual target in observer pass",
+                "skipped": 0,
+                "updates": 0
+              },
+              {
+                "channel": "light",
+                "error_after": 0.0,
+                "error_before": 0.0,
+                "measured": false,
+                "note": "no independent light residual target in observer pass",
+                "skipped": 0,
+                "updates": 0
+              },
+              {
+                "channel": "objects",
+                "error_after": 0.00013862553,
+                "error_before": 0.0,
+                "measured": true,
+                "skipped": 1,
+                "updates": 0
+              },
+              {
+                "channel": "level_topology",
+                "error_after": 0.0,
+                "error_before": 0.0,
+                "measured": false,
+                "note": "contact connectivity checked; topology is not rewritten",
+                "skipped": 0,
+                "updates": 0
+              }
+            ],
+            "heldout_error_after": 0.0226118164864733,
+            "heldout_error_before": 0.10140929193936424,
+            "heldout_error_fell": true,
+            "heldout_supports": 36,
+            "observer_acceptance": {
+              "consistency_after": 0.00064555166,
+              "consistency_before": 0.08577679,
+              "contact_connected_after": true,
+              "contact_connected_before": true,
+              "heldout_error_after": 0.008865656,
+              "heldout_error_before": 0.09878472,
+              "observed_pixels_upgraded": 0
+            },
+            "observer_accepted": true,
+            "observer_refusal": null
+          }
+        }
+      },
+      "rule": "accepted residual falls both held-out error and consistency on six explicit channels, holds contact connectivity, upgrades zero observed pixels; refusal leaves world unchanged; controls reject",
+      "verdict": "pass",
+      "source": "crates/rheo-dzog/src/{residual_accept,residual_refine,observed_level}.rs; scripts/residual_fidelity_gate.py",
+      "updated": "2026-12-17",
+      "artifact": {
+        "path": "/mnt/storage/opencode/source_fidelity/residual_fidelity.json",
+        "sha256": "4d6af8c27e96c1596febedd0bd1a3ebef3de8e476d6b8d9a840b6cdc8bd943f9"
+      }
+    },
+    {
+      "id": "G3.interventions",
+      "schema": "rheo-gate/2",
+      "name": "G3 intervention-faithful predicted consequences and honest observed gap",
+      "corpus": "q2_rtx+wolf3d+2d_holdout",
+      "statistic": "lamp intervention predicted delta on held-out pose, repeat, one-field/clock identity and zero-intensity control; observed counterfactual availability",
+      "controls": [
+        "zero-intensity light",
+        "repeat exactness",
+        "same-bundle/clock/world-digest config diff"
+      ],
+      "domain": {
+        "min_outcomes": 3
+      },
+      "measured": {
+        "verdict": "predicted_only",
+        "pass": false,
+        "observed_counterfactual_available": false,
+        "outcomes": {
+          "q2_rtx": {
+            "mean_abs": 5.162148475646973,
+            "changed_px": 134084,
+            "repeat_ok": true,
+            "one_field_same_world": true,
+            "config_diff": [
+              "control.spawn_light"
+            ],
+            "observed_outcome": "unavailable"
+          },
+          "raptor_2d": {
+            "mean_abs": 5.917031288146973,
+            "changed_px": 102279,
+            "repeat_ok": true,
+            "one_field_same_world": true,
+            "config_diff": [
+              "control.spawn_light"
+            ],
+            "observed_outcome": "unavailable"
+          },
+          "wolf3d": {
+            "mean_abs": 26.32244873046875,
+            "changed_px": 142789,
+            "repeat_ok": true,
+            "one_field_same_world": true,
+            "config_diff": [
+              "control.spawn_light"
+            ],
+            "observed_outcome": "unavailable"
+          }
+        }
+      },
+      "rule": "predicted lamp delta is non-zero/repeatable/one-field and control rejects; canonical observed counterfactual pairs and door/cloth records are absent so G3 cannot pass yet",
+      "verdict": "data-requirement",
+      "source": "scripts/intervention_gate.py",
+      "updated": "2026-12-17",
+      "artifact": {
+        "path": "/mnt/storage/opencode/truth_closure/interventions.json",
+        "sha256": "a361797802776844d6ac7446ef7b5e2f68d57ac528e06a258aba5ddaa145d837"
+      }
+    },
+    {
+      "id": "G5.cascade_parity",
+      "schema": "rheo-gate/2",
+      "name": "G5 cascade edge parity and emitter linearity",
+      "corpus": "demo3d emitters",
+      "statistic": "exact vs refined edge mismatch px, 2x field source ratio, pass-count invariance and p95",
+      "controls": [
+        "exact key path vs refined field path",
+        "200 field emitters 2x"
+      ],
+      "domain": {
+        "min_checks": 4
+      },
+      "measured": {
+        "verdict": "green",
+        "edge_mismatch_px": 0,
+        "edge_peak_diff": 0,
+        "field_2x_ratio": 1.9998935123285864,
+        "gi_bounces": 17,
+        "gi_bounces_2x": 17,
+        "p95_ms": 9.173278999999999
+      },
+      "rule": "edge parity 0 px, 2x field ratio within 2% of 2.0, pass count invariant and p95 <=16.7 ms; deleting the exact loop remains open",
+      "verdict": "pass",
+      "source": "scripts/cascade_parity_gate.py; crates/rheo-dzog-render/src/room.wgsl; crates/dzog-play/src/demo3d/diagnostics.rs",
+      "updated": "2026-12-17",
+      "artifact": {
+        "path": "/mnt/storage/opencode/truth_closure/cascade_parity.json",
+        "sha256": "a0a305b25aa9e5888184b2c8869b5aaa04d3c5ae57472939145f8545e7736a91"
+      }
     }
   ],
   "gate_schema": "rheo-gates/2",
@@ -1179,5 +1570,89 @@
       "tasks_checked": "25/25",
       "visual_review": "Rheo f8 inspect_media + frame review: usable-with-defects Q2; Wolf t5 coherent corridor with seams/kiosk clipping, t3 foreground wall faces flagged floating; no black cutouts; 2D grey empty stage."
     }
+  },
+  "truth_closure": {
+    "schema": "rheo-truth-closure-ledger/1",
+    "ledger": {
+      "path": "/mnt/storage/opencode/truth_closure/ledger.json",
+      "sha256": "fc120b7278667e2f9224083e951615bad9957a10f1b396ee41a9cc7347c465fa",
+      "status": "open",
+      "movement_digest": "780b99434a37af1353fe59744721de7bc3db0158923e8b27a576de634f2a50cf"
+    },
+    "artifacts": {
+      "baseline": {
+        "path": "/mnt/storage/opencode/truth_closure/baseline.json",
+        "sha256": "b365903c81b8e1760cb853598d6b7cc095e1fa53f3b3603110d42f0d8d4ae8f0"
+      },
+      "heldout_truth": {
+        "path": "/mnt/storage/opencode/truth_closure/heldout_truth.json",
+        "sha256": "970fc901928e31115001cc3f46353a2d6d7f315a2472f1edccf89f5c439f2728"
+      },
+      "source_fidelity": {
+        "path": "/mnt/storage/opencode/source_fidelity/source_fidelity.json",
+        "sha256": "968d31763398c890150324644e3e1732e511c6da32b0689d4d491dba852a9455"
+      },
+      "residual_fidelity": {
+        "path": "/mnt/storage/opencode/source_fidelity/residual_fidelity.json",
+        "sha256": "4d6af8c27e96c1596febedd0bd1a3ebef3de8e476d6b8d9a840b6cdc8bd943f9"
+      },
+      "cascade_parity": {
+        "path": "/mnt/storage/opencode/truth_closure/cascade_parity.json",
+        "sha256": "a0a305b25aa9e5888184b2c8869b5aaa04d3c5ae57472939145f8545e7736a91"
+      },
+      "interventions": {
+        "path": "/mnt/storage/opencode/truth_closure/interventions.json",
+        "sha256": "a361797802776844d6ac7446ef7b5e2f68d57ac528e06a258aba5ddaa145d837"
+      },
+      "ontology_sweep": {
+        "path": "/mnt/storage/opencode/truth_closure/ontology_sweep.json",
+        "sha256": "fb1220012a7f0fd55c1d03e736dd393e02ce84c985726b22dc9acef91876739f"
+      }
+    },
+    "checks": [
+      {
+        "label": "all required truth artifacts present",
+        "ok": true,
+        "detail": null
+      },
+      {
+        "label": "held-out split recorded for every world",
+        "ok": true,
+        "detail": [
+          "q2_rtx",
+          "raptor_2d",
+          "wolf3d"
+        ]
+      },
+      {
+        "label": "held-out composite gap present for every world",
+        "ok": true,
+        "detail": "weights=f43d106a2c3d46895f0fcf5d7fdab8bce955effa65a621dd337a38ee62b23cce worlds=['q2_rtx', 'raptor_2d', 'wolf3d']"
+      },
+      {
+        "label": "accepted residuals bind to held-out error decline",
+        "ok": true,
+        "detail": [
+          "q2_rtx",
+          "wolf3d"
+        ]
+      },
+      {
+        "label": "ontology sweep green (no parallel transport/role witness)",
+        "ok": false,
+        "detail": "verdict=red witnesses=167"
+      },
+      {
+        "label": "cascade edge parity and 2x invariance green",
+        "ok": true,
+        "detail": "verdict=green px=0"
+      },
+      {
+        "label": "intervention outcomes available and pass",
+        "ok": false,
+        "detail": "pass=False"
+      }
+    ],
+    "updated": "2026-12-17"
   }
 }
