@@ -132,6 +132,13 @@ Q2 infinite-video-world plan:
   and automatic source-region vs closed-chamber contact sheets. Falsifiers:
   static clip, frame shuffle, video swap, seed swap. Existing conformance,
   lawful, single-world, wholeness, biome, observed-contact gates stay green.
+  **Progress (2026-12-17):** `world_diversity_gate.py` landed with **21
+  checks** over `world report` + unfold diagnostics (theme coverage/entropy/
+  dominance, feature support, form spread, extent variance, closure signature
+  diversity/variants/style/proportions) and passes 21/21 on canonical Q2+Wolf;
+  wired into `qa.py gates`. Automatic per-region source-vs-chamber contact
+  sheets and local falsifier controls remain to be folded in (currently
+  delegated to wholeness/biome/observer gates and `review_clip.py`).
 
 ### I1 — Whole-video observer → world-biome seed
 
@@ -155,6 +162,14 @@ Q2 infinite-video-world plan:
   468 tests / `dzog-seed` 50 pass. Still open: unify with `ObserverRecord`/
   wholeness contract (I0.2/I1.3), full-frame unknown/refusal policy, and
   rebuild canonical bundles.
+  **Canonical rebuild (2026-12-17):** Q2 `q2rtx_1280.lvl` SHA
+  `7a8823033d83...` (102,358 regions / 1,707 FormSpec planes; 14 themes /
+  158 materials / 80 features; biome 14/39/192); Wolf `wolf3d_1280.lvl` SHA
+  `bece45863008...` (38,254 regions / 410 planes; 15 themes / 153 materials /
+  85 features; biome 15/39/130); W8 bundles retained as
+  `q2rtx_1280_w8.lvl` / `wolf3d_1280_w8.lvl`. Biome-unfold gate **13/13**
+  (Q2 14/14 regions visited, Wolf 15/15, 160/160 contacts, 0 breaks,
+  aperiodic) and observed-contact gate **8/8** pass on the rebuilt bundles.
 - [ ] **I1.2 — Rich region invariants.** Per region carry material p-sets and
   forms, measured extents/aspect/height/openness/sky-ceiling evidence,
   aperture/portal evidence, multi-feature/object supports with anchors/sizes/
@@ -177,11 +192,27 @@ Q2 infinite-video-world plan:
   openness, portal width/offset/type with observer headroom, material/form
   style, light/flux cues, feature supports. Emit quads from the spec with one
   provenance law; observed envelope and inferred continuation share the plan.
+  **Progress (2026-12-17):** closure now records a serializable
+  `ClosureChamberReport` per emitted chamber (region/form/style/variant/
+  extents/portal/annex/features/luminaire/signature) and `ClosureReport`
+  (distinct signatures/repeated ratio/style & variant counts/digest) inside
+  `ProjectionDiagnostics`; pure `ChamberSpec` extraction is still inline.
 - [ ] **I2.2 — Meaningful level geometry.** Widen measured extent ranges,
   vary room height/openness and portal headroom; per-chamber wall-form style
   follows that region's observed form (no global boolean reskin); route walks
   observed region/contact order and supports branches/annexes where contact
   evidence permits. Keep the walkable spine/portals connected.
+  **Progress (2026-12-17):** width/length/height factors and jitter widened
+  (width 3.3–4.6 m Wolf, 7.6–9.9 m Q2; length 4.6–7.5 / 3.6–10.5 m; height
+  3.5–4.7 / 3.5–5.8 m); portal door-top clearance raised to 2.35 m above
+  floor; per-chamber style follows measured wall form inside panel-majority
+  worlds (Q2 4 panel + 4 stone chambers; stone/wood worlds stay stone/wood);
+  three structural variants distribute kit presence (console/stack/vents/
+  ducts/pilasters/plinth) across themed chambers. Test seed 468/468 pass;
+  canonical bundles rebuilt (Q2 102,358 regions, 1,707 FormSpec planes; Wolf
+  38,254 regions, 410 planes). `world_diversity_gate.py` confirms chamber
+  proportions vary on canonical bundles (Q2 width 7.6–9.9 m, length 3.6–10.5 m,
+  height 3.5–5.8 m; Wolf width 3.3–4.6 m, length 4.6–7.5 m, height 3.5–4.7 m).
 - [ ] **I2.3 — Per-region features and relief.** Place each region's features
   only in its own chambers on that chamber's support surfaces (no cross-room
   tiling), with relief/object carriers where supports justify them; inferred
@@ -192,6 +223,15 @@ Q2 infinite-video-world plan:
 - [ ] **I2.4 — Structural diversity gate.** Closure report records chamber
   signatures; gate requires distinct signatures/route theme coverage and
   catches repeated-kit regression before rendering.
+  **Progress (2026-12-17):** added `scripts/world_diversity_gate.py`
+  (world report + unfold diagnostics, no log parsing): 21 checks covering
+  theme coverage/entropy/dominance, feature support, form distribution,
+  extent variance, closure signature diversity, >=2 variants, per-chamber
+  style, wood-form presence and width/length/height variation. Passes
+  **21/21** on the fresh diagnostic bundles (Q2 14 themes/entropy 3.12,
+  Wolf 15/3.22; both 8/8 distinct chambers, repeat 0.00) and now passes
+  **21/21 on rebuilt canonical bundles**; controls still delegated to
+  wholeness/biome/observer gates.
 
 ### I3 — Runtime consumer and debugging integration
 

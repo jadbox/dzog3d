@@ -2033,6 +2033,74 @@ pub struct MixedDiagnostics {
     pub observed_atoms: usize,
 }
 
+/// One chamber in the inferential closure, with the exact invariants that
+/// determine its emitted structure (for the diversity debug gate).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClosureChamberReport {
+    pub k: i32,
+    pub region: usize,
+    pub form: u32,
+    pub style: String,
+    pub variant: u8,
+    pub width: f32,
+    pub length: f32,
+    pub height: f32,
+    pub portal_kind: u8,
+    pub opening: f32,
+    pub door_half: f32,
+    pub door_top: f32,
+    pub annex: bool,
+    pub annex_depth: f32,
+    pub feature_count: usize,
+    pub features_by_support: [usize; 3],
+    pub observed_luminaire: bool,
+    pub signature: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ClosureReport {
+    pub chambers: Vec<ClosureChamberReport>,
+    pub distinct_signatures: usize,
+    pub repeated_ratio: f32,
+    pub style_counts: BTreeMap<String, usize>,
+    pub variant_counts: [usize; 3],
+    pub digest: String,
+}
+
+impl ClosureReport {
+    fn from_chambers(chambers: Vec<ClosureChamberReport>) -> Self {
+        let mut distinct = BTreeSet::new();
+        let mut style_counts = BTreeMap::new();
+        let mut variant_counts = [0usize; 3];
+        let mut hasher = sha2::Sha256::new();
+        use sha2::Digest as _;
+        for chamber in &chambers {
+            distinct.insert(chamber.signature.clone());
+            *style_counts.entry(chamber.style.clone()).or_insert(0) += 1;
+            variant_counts[(chamber.variant as usize).min(2)] += 1;
+            hasher.update(chamber.signature.as_bytes());
+        }
+        let digest: String = hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let count = chambers.len();
+        ClosureReport {
+            chambers,
+            distinct_signatures: distinct.len(),
+            repeated_ratio: if count > 0 {
+                1.0 - distinct.len() as f32 / count as f32
+            } else {
+                0.0
+            },
+            style_counts,
+            variant_counts,
+            digest,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ProjectionDiagnostics {
     pub supports: Option<usize>,
@@ -2053,6 +2121,7 @@ pub struct ProjectionDiagnostics {
     pub projection_path: Option<String>,
     pub mixed: Option<MixedDiagnostics>,
     pub mixed_refusal: Option<String>,
+    pub closure: Option<ClosureReport>,
 }
 
 struct ArchPlan {
@@ -6544,6 +6613,17 @@ struct ClosureAnnex {
     far_u: f32,
 }
 
+/// Deterministic structural variant for a chamber theme. A single-theme
+/// seed keeps the full base kit (diagnostic/test fixtures stay stable); a
+/// multi-theme world spreads its observed regions across distinct room kits.
+fn closure_chamber_variant(seed: &ImplicateSeed, theme_idx: usize, theme_count: usize) -> usize {
+    if theme_count <= 1 {
+        return 0;
+    }
+    let h = cell_hash01(seed, theme_idx as i32, 73, 31);
+    (theme_idx + (h * 3.0) as usize) % 3
+}
+
 fn closure_wall_face(
     out: &mut Vec<ArchQuad>,
     seed: &ImplicateSeed,
@@ -6605,7 +6685,7 @@ fn inferred_surface_closure_with_features(
     options: UnfoldOptions,
     frame: &SeedFrame,
     include_features: bool,
-) -> (Vec<ArchQuad>, usize) {
+) -> (Vec<ArchQuad>, usize, ClosureReport) {
     inferred_surface_closure_impl(seed, options, frame, include_features)
 }
 
@@ -6614,7 +6694,7 @@ fn inferred_surface_closure_impl(
     _options: UnfoldOptions,
     frame: &SeedFrame,
     include_features: bool,
-) -> (Vec<ArchQuad>, usize) {
+) -> (Vec<ArchQuad>, usize, ClosureReport) {
     let SeedFrame {
         axis_u,
         axis_v,
@@ -6730,8 +6810,8 @@ fn inferred_surface_closure_impl(
     let margin = (u_max - u_min).abs().max((v_max - v_min).abs()) * 0.02;
     let v_lo = v_min - margin - pitch * 2.0;
     let v_hi = v_max + margin + pitch * 2.0;
-    let min_bay = (pitch * 1.15 * 0.75 * 0.92).max(1.2);
-    let max_bay = (pitch * 1.15 * 1.35 * 1.08).max(min_bay);
+    let min_bay = (pitch * 1.15 * 0.55 * 0.92).max(1.2);
+    let max_bay = (pitch * 1.15 * 1.50 * 1.08).max(min_bay);
     let search_lo = ((v_lo - v_anchor) / max_bay).floor() as i32 - 4;
     let search_hi = ((v_hi - v_anchor) / min_bay).ceil() as i32 + 4;
     let k_lo = search_lo.min(0) - 1;
@@ -6744,6 +6824,19 @@ fn inferred_surface_closure_impl(
     let theme_seq = biome_theme_sequence(seed, &themes, k_lo, k_hi);
     let theme_index_for = |k: i32| -> usize { theme_seq[seq_idx(k)] };
     let theme_for = |k: i32| -> SeedRoom { themes[theme_index_for(k)] };
+    // Per-chamber closure style: a panel-majority world dresses its panel
+    // rooms industrially and its non-panel rooms with the stone/wood closure;
+    // a stone/wood world stays stone/wood everywhere (one stray panel room
+    // never flips the whole world).
+    let chamber_industrial = |k: i32| -> bool {
+        if !industrial_world {
+            return false;
+        }
+        mat_form(theme_for(k).wall) == crate::observed_level::MATERIAL_FORM_PANEL
+    };
+    let extent_t = |scale: f32| -> f32 {
+        ((scale.clamp(0.82, 1.18) - 0.82) / 0.36).clamp(0.0, 1.0)
+    };
     // Inferred luminaires are added per room where that observed room theme
     // carries no measured luminaire feature; a bright fixture in one observed
     // room never suppresses lights for the rest of the level.
@@ -6761,19 +6854,21 @@ fn inferred_surface_closure_impl(
     let bay_len = |k: i32| -> f32 {
         let theme = theme_for(k);
         let jitter = 1.0 + (cell_hash01(seed, k, 43, 19) - 0.5) * 0.14;
-        (pitch * 1.15 * theme.depth_scale.clamp(0.75, 1.35) * jitter).clamp(3.2, 11.0)
+        let factor = 0.55 + 0.95 * extent_t(theme.depth_scale);
+        (pitch * 1.15 * factor * jitter).clamp(2.8, 12.0)
     };
     let room_half_w = |k: i32| -> f32 {
         let theme = theme_for(k);
-        let jitter = 1.0 + (cell_hash01(seed, k, 47, 23) - 0.5) * 0.10;
-        (half_w * (1.02 + 0.82 * (theme.width_scale.clamp(0.78, 1.32) - 1.0)) * jitter)
-            .clamp(1.4, 6.4)
+        let jitter = 1.0 + (cell_hash01(seed, k, 47, 23) - 0.5) * 0.40;
+        let factor = 0.32 + 0.48 * extent_t(theme.width_scale);
+        (half_w * factor * jitter).clamp(1.25, 5.8)
     };
     let room_ceil = |k: i32| -> f32 {
         let theme = theme_for(k);
-        let jitter = 1.0 + (cell_hash01(seed, k, 53, 29) - 0.5) * 0.10;
-        let h = (height * (0.64 + 0.58 * (theme.height_scale.clamp(0.80, 1.25) - 1.0)) * jitter)
-            .max(3.0);
+        let jitter = 1.0 + (cell_hash01(seed, k, 53, 29) - 0.5) * 0.32;
+        let factor = 0.80 + 0.55 * extent_t(theme.height_scale);
+        let base_h = height.clamp(3.0, 3.8);
+        let h = (base_h * factor * jitter).clamp(3.0, 6.0);
         floor_y + h
     };
     // Variable bay wall positions anchored at the certified v_anchor.
@@ -6797,7 +6892,7 @@ fn inferred_surface_closure_impl(
     }
     let mut emitted_features = 0usize;
     if room_ks.is_empty() {
-        return (Vec::new(), emitted_features);
+        return (Vec::new(), emitted_features, ClosureReport::default());
     }
     let first_k = *room_ks.first().unwrap();
     let last_k = *room_ks.last().unwrap();
@@ -6830,7 +6925,9 @@ fn inferred_surface_closure_impl(
         if ov1 - ov0 < 1.2 {
             continue;
         }
-        let open_top = (floor_y + room_h * 0.68).clamp(floor_y + 2.4, cy - 0.55);
+        let open_lo = (floor_y + room_h * 0.45).min(floor_y + 2.4).max(floor_y + 1.5);
+        let open_hi = (cy - 0.55).max(open_lo + 0.05);
+        let open_top = (floor_y + room_h * 0.68).clamp(open_lo, open_hi);
         let depth = (2.8 + 2.0 * cell_hash01(seed, k, 101, 61)).clamp(2.6, 4.6);
         let annex_ceil = (open_top + 0.35).min(cy - 0.35);
         let wall_u = if side > 0.0 { u_center + hw } else { u_center - hw };
@@ -6853,6 +6950,7 @@ fn inferred_surface_closure_impl(
     // Shell per chamber: floor/ceiling, thick side slabs, crown trim.
     for &k in &room_ks {
         let theme = theme_for(k);
+        let panel_here = chamber_industrial(k);
         let v0 = wall_v(k);
         let v1 = wall_v(k + 1);
         let f0 = if k == first_k { v0 } else { v0 + wall_thickness * 0.5 };
@@ -6916,7 +7014,7 @@ fn inferred_surface_closure_impl(
             let screen_u = a.far_u + inward_side * 0.02;
             let screen_half = ((a.v1 - a.v0) * 0.22).clamp(0.30, 0.55);
             let sv = 0.5 * (a.v0 + a.v1);
-            if industrial_world {
+            if panel_here {
                 closure_vent_panel(&mut out, seed, frame, a.far_u, inward_side, a.v0 + 0.18, a.v1 - 0.18, floor_y + 1.45, floor_y + 1.95, theme.accent);
                 push(
                     &mut out,
@@ -7007,11 +7105,11 @@ fn inferred_surface_closure_impl(
         }
         // Crown trim band per chamber (thinner stone/wood cornice band,
         // coated painted profile on panel motifs).
-        let trim_scale = if industrial_world { 1.0 } else { 0.55 };
+        let trim_scale = if panel_here { 1.0 } else { 0.55 };
         let trim_h = ((cy - floor_y) * (0.09 + 0.25 * theme.opening_share.clamp(0.02, 0.6)) * trim_scale).clamp(0.08, 0.42);
         let trim_y0 = (cy - trim_h).max(floor_y + trim_h * 0.25);
         if trim_y0 < cy - 1.0e-4 {
-            let trim_material = if industrial_world { theme.accent } else { theme.wall };
+            let trim_material = if panel_here { theme.accent } else { theme.wall };
             let trim_proj = (trim_h * 0.65).clamp(0.05, 0.16);
             let u_out_l = u_lo + trim_inset + trim_proj;
             let u_out_r = u_hi - trim_inset - trim_proj;
@@ -7035,6 +7133,7 @@ fn inferred_surface_closure_impl(
         push(&mut out, [wp(u_lo, v, floor_y), wp(u_hi, v, floor_y), wp(u_hi, v, cy), wp(u_lo, v, cy)], normal, 10, theme.wall, 0.0);
     }
     // Interior thick partition slabs and arched portals between chambers.
+    let mut portal_specs: BTreeMap<i32, (u8, f32, f32, f32)> = BTreeMap::new();
     for &k in &room_ks {
         if k == first_k {
             continue;
@@ -7071,15 +7170,19 @@ fn inferred_surface_closure_impl(
         let door_top = if open_portal {
             min_cy
         } else {
-            floor_y + min_h * (1.0 - opening - 0.16).clamp(0.55, 0.82)
+            let clearance = 2.35f32.min(min_h - 0.25);
+            (floor_y + min_h * (1.0 - opening - 0.16).clamp(0.55, 0.82))
+                .max(floor_y + clearance)
         };
-        let arch_rise = if open_portal || !industrial_world {
+        let panel_here = chamber_industrial(k);
+        let arch_rise = if open_portal || !panel_here {
             0.0
         } else if wide_arch {
             (min_h * 0.085).clamp(0.32, 0.70)
         } else {
             (min_h * 0.105).clamp(0.45, 0.95)
         };
+        portal_specs.insert(k, (portal_kind as u8, opening, door_half, door_top));
         let shoulder = (door_top - arch_rise).max(floor_y + min_h * 0.50);
         let arch_segments = if open_portal || arch_rise <= 1.0e-4 { 0usize } else { 8usize };
         let arch_points: Vec<[f32; 2]> = if arch_segments == 0 {
@@ -7124,8 +7227,8 @@ fn inferred_surface_closure_impl(
         }
         // Threshold floor between the two room finishes under the slab.
         push(&mut out, [wp(u_lo, v_front, floor_y), wp(u_hi, v_front, floor_y), wp(u_hi, v_back, floor_y), wp(u_lo, v_back, floor_y)], [0.0, 1.0, 0.0], 1, t_prev.floor, 0.0);
-        let reveal_role = if industrial_world { 14 } else { 10 };
-        let reveal_mat = if industrial_world { rib_material } else { t_cur.wall };
+        let reveal_role = if panel_here { 14 } else { 10 };
+        let reveal_mat = if panel_here { rib_material } else { t_cur.wall };
         if open_portal {
             // Open bay: a structural header beam and soffit close the height
             // change; no wall blocks the sightline between chambers.
@@ -7194,7 +7297,7 @@ fn inferred_surface_closure_impl(
             let sy0 = center_y - part_screen_half_h;
             let sy1 = center_y + part_screen_half_h;
             let pad = 0.055;
-            let screen_mat = if industrial_world {
+            let screen_mat = if panel_here {
                 detail_material(k * 41 + strip as i32)
             } else {
                 seed.features
@@ -7204,9 +7307,9 @@ fn inferred_surface_closure_impl(
                     .filter(|m| (*m as usize) < seed.materials.len())
                     .unwrap_or(t_prev.accent)
             };
-            let screen_em = if industrial_world { 0.20 } else { 0.10 };
+            let screen_em = if panel_here { 0.20 } else { 0.10 };
             let _ = (screen_mat, screen_em);
-            if industrial_world {
+            if panel_here {
                 push(&mut out, [wp(su0 - pad, vf, sy0 - pad), wp(su1 + pad, vf, sy0 - pad), wp(su1 + pad, vf, sy1 + pad), wp(su0 - pad, vf, sy1 + pad)], neg_v, 14, rib_material, 0.0);
                 push(&mut out, [wp(su0, vb, sy0), wp(su1, vb, sy0), wp(su1, vb, sy1), wp(su0, vb, sy1)], neg_v, 13, screen_mat, screen_em);
             }
@@ -7234,8 +7337,12 @@ fn inferred_surface_closure_impl(
         }
     }
     // Chamber structure, machinery, vents and luminaires.
+    let mut chamber_rows: Vec<ClosureChamberReport> = Vec::new();
     for &k in &room_ks {
         let theme = theme_for(k);
+        let theme_idx = theme_index_for(k);
+        let panel_here = chamber_industrial(k);
+        let variant = closure_chamber_variant(seed, theme_idx, themes.len());
         let v0 = wall_v(k);
         let v1 = wall_v(k + 1);
         let f0 = if k == first_k { v0 } else { v0 + wall_thickness * 0.5 };
@@ -7247,13 +7354,74 @@ fn inferred_surface_closure_impl(
         let u_hi = u_center + hw;
         let cy = room_ceil(k);
         let room_h = (cy - floor_y).max(1.0);
+        let mut report_support = [0usize; 3];
+        let mut report_features = 0usize;
+        for feature in seed
+            .features
+            .iter()
+            .filter(|feature| feature.room as usize == theme_idx)
+        {
+            report_features += 1;
+            report_support[(feature.support as usize).min(2)] += 1;
+        }
+        let portal = portal_specs.get(&k).copied().unwrap_or((0, 0.0, 0.0, floor_y));
+        let annex_row = annexes.get(&k);
+        let signature = format!(
+            "r{}:f{}:s{}:v{}:w{:.2}:l{:.2}:h{:.2}:p{}:{:.2}:{:.2}:{:.2}:a{}:ft{}:{:?}",
+            theme_idx,
+            mat_form(theme.wall),
+            if panel_here { "panel" } else { "stone" },
+            variant,
+            hw,
+            room_len,
+            room_h,
+            portal.0,
+            portal.1,
+            portal.2,
+            portal.3,
+            if annex_row.is_some() { 1 } else { 0 },
+            report_features,
+            report_support,
+        );
+        let signature = {
+            use sha2::Digest as _;
+            let mut h = sha2::Sha256::new();
+            h.update(signature.as_bytes());
+            h.finalize()
+                .iter()
+                .take(8)
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        };
+        chamber_rows.push(ClosureChamberReport {
+            k,
+            region: theme_idx,
+            form: mat_form(theme.wall),
+            style: if panel_here { "panel" } else { "stone" }.to_string(),
+            variant: variant as u8,
+            width: hw * 2.0,
+            length: room_len,
+            height: room_h,
+            portal_kind: portal.0,
+            opening: portal.1,
+            door_half: portal.2,
+            door_top: portal.3,
+            annex: annex_row.is_some(),
+            annex_depth: annex_row
+                .map(|a| (a.far_u - a.outer_u).abs())
+                .unwrap_or(0.0),
+            feature_count: report_features,
+            features_by_support: report_support,
+            observed_luminaire: room_observed_luminaire(k),
+            signature,
+        });
         // Structural columns and ceiling beam per chamber.
         let column_radius = (hw * 0.095).clamp(0.34, 0.54);
         let column_inset = (hw * 0.52).max(0.75).min((hw - 0.85).max(0.75));
         let column_u_l = u_center - column_inset;
         let column_u_r = u_center + column_inset;
         let column_sides = 12usize;
-        let free_columns = industrial_world && hw >= 2.1;
+        let free_columns = panel_here && hw >= 1.4;
         if free_columns {
         for center_u in [column_u_l, column_u_r] {
             for side in 0..column_sides {
@@ -7269,12 +7437,12 @@ fn inferred_surface_closure_impl(
                     0.0,
                     n_u[2] * amid.cos() + n_v[2] * amid.sin(),
                 ]);
-                push(&mut out, [wp(u0, v0c, floor_y), wp(u1, v1c, floor_y), wp(u1, v1c, cy), wp(u0, v0c, cy)], normal, 14, if industrial_world { rib_material } else { theme.wall }, 0.0);
+                push(&mut out, [wp(u0, v0c, floor_y), wp(u1, v1c, floor_y), wp(u1, v1c, cy), wp(u0, v0c, cy)], normal, 14, if panel_here { rib_material } else { theme.wall }, 0.0);
             }
         }
         }
         // Colored LED bands on one column face (industrial panel motifs only).
-        if free_columns && industrial_world {
+        if free_columns && panel_here && variant != 2 {
         let led_center_u = if cell_hash01(seed, k, 23, 57) > 0.5 { column_u_l } else { column_u_r };
         for row in 0..3 {
             let y = floor_y + room_h * (0.42 + 0.11 * row as f32);
@@ -7313,7 +7481,7 @@ fn inferred_surface_closure_impl(
             push(&mut out, [wp(u_lo, bv1, beam_y_bot), wp(u_hi, bv1, beam_y_bot), wp(u_hi, bv1, cy), wp(u_lo, bv1, cy)], n_v, 14, rib_material, 0.0);
         }
         // Curved overhead service duct running beside the monitor wall.
-        if industrial_world && has_ceiling && room_h > 2.2 {
+        if panel_here && has_ceiling && room_h > 2.2 && variant != 2 {
             let duct_u = u_center - pylon_side_for(k) * (hw - 0.72);
             let duct_y = cy - 0.40;
             let da = wp(duct_u, f0 + 0.22, duct_y);
@@ -7323,7 +7491,6 @@ fn inferred_surface_closure_impl(
         // Central ribbed service pylon with the sloped console deck wrapped
         // at its base. Placement, size and accent material read the observed
         // support-anchored feature records for this room motif.
-        let theme_idx = theme_index_for(k);
         let floor_feature = feature_for(theme_idx, 0);
         let wall_feature = feature_for(theme_idx, 1);
         let ceiling_feature = feature_for(theme_idx, 2);
@@ -7354,7 +7521,7 @@ fn inferred_surface_closure_impl(
             .map(|f| f.material)
             .filter(|m| (*m as usize) < seed.materials.len())
             .unwrap_or(theme.accent);
-        if industrial_world {
+        if panel_here && variant != 1 {
             closure_console_bank(
                 &mut out,
                 seed,
@@ -7389,7 +7556,7 @@ fn inferred_surface_closure_impl(
                 stack_v = f0 - 10.0;
             }
         }
-        if industrial_world && stack_v > f0 + 0.6 && stack_v < f1 - 0.6 {
+        if panel_here && variant != 2 && stack_v > f0 + 0.6 && stack_v < f1 - 0.6 {
             closure_monitor_stack(
                 &mut out,
                 seed,
@@ -7403,7 +7570,7 @@ fn inferred_surface_closure_impl(
                 k * 101 + 7,
             );
         }
-        if industrial_world {
+        if panel_here && variant != 1 {
         // Large louvered wall vents (upper wall) and lower grilles.
         for (side, wall_u, inward) in [(0usize, u_lo, 1.0f32), (1usize, u_hi, -1.0f32)] {
             let mut vc = v_mid + if side == 0 { -0.17 } else { 0.17 } * room_len;
@@ -7452,7 +7619,7 @@ fn inferred_surface_closure_impl(
             }
         }
         }
-        if industrial_world {
+        if panel_here {
         // Wall conduits/pipes on both sides and one diagonal structural brace.
         for (side, wall_u, inward) in [(0usize, u_lo, 1.0f32), (1usize, u_hi, -1.0f32)] {
             let pipe_v = f0 + if side == 0 { 0.34 } else { room_len - 0.34 };
@@ -7483,7 +7650,7 @@ fn inferred_surface_closure_impl(
             }
         }
         }
-        if !industrial_world {
+        if !panel_here {
             // Stone/wood closure dressing derived from the room's observed
             // feature records: wall pilasters, cloth/emblem banners, a low
             // feature plinth and warm sconces (no consoles or service ducts).
@@ -7544,7 +7711,7 @@ fn inferred_surface_closure_impl(
             // Stone wall pilasters at both sides of the room.
             let pil_v = f0 + (room_len * 0.20);
             let pil_v2 = f1 - (room_len * 0.20);
-            if room_len > 2.6 {
+            if room_len > 2.6 && variant != 2 {
                 for pv in [pil_v, pil_v2] {
                     for (w_u, inw) in [(u_lo, 1.0f32), (u_hi, -1.0f32)] {
                         let u0 = w_u;
@@ -7555,7 +7722,9 @@ fn inferred_surface_closure_impl(
                 }
             }
             // Floor feature plinth / offering block against the side wall.
-            if let Some(f) = floor_feature {
+            if let Some(f) = floor_feature
+                && variant != 1
+            {
                 let pv = (f0 + f.anchor[1].clamp(0.22, 0.78) * room_len)
                     .clamp(f0 + 0.55, f1 - 0.55);
                 let depth = (hw * 0.22).clamp(0.32, 0.55);
@@ -7741,7 +7910,7 @@ fn inferred_surface_closure_impl(
             }
         }
     }
-    (out, emitted_features)
+    (out, emitted_features, ClosureReport::from_chambers(chamber_rows))
 }
 
 /// Archived grammar baseline, compiled only for parity/regression tests.
@@ -7898,6 +8067,7 @@ fn architecture_plan(
             observed
         } else {
             let mixed_enabled = std::env::var_os("RHEO_MIXED_CLOSURE").is_some();
+            let mut closure_report = None;
             let (surfaces, emitted_features) = if mixed_enabled {
                 let surfaces = match mixed_surface_closure_plan(seed, options, &frame) {
                     Ok(plan) => {
@@ -7932,8 +8102,12 @@ fn architecture_plan(
                 };
                 (surfaces, 0usize)
             } else {
-                inferred_surface_closure_with_features(seed, options, &frame, feature_ok)
+                let (surfaces, emitted_features, report) =
+                    inferred_surface_closure_with_features(seed, options, &frame, feature_ok);
+                closure_report = Some(report);
+                (surfaces, emitted_features)
             };
+            diagnostics.closure = closure_report;
             diagnostics.projection_path = Some(
                 if mixed_enabled && diagnostics.mixed.is_some() {
                     "mixed_closure"

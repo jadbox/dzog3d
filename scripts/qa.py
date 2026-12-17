@@ -28,6 +28,7 @@ STANDARD_GATES = [
     "biome_unfold_gate.py",
     "observed_contact_gate.py",
     "holon_conformance_gate.py",
+    "world_diversity_gate.py",
 ]
 
 
