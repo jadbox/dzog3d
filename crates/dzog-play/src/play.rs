@@ -9919,6 +9919,7 @@ fn record(
             progression_axis,
             progression_origin,
             periodic_tiling: config.config.legacy.periodic == Some(true),
+            observed_only: config.config.generator.observed_only == Some(true),
             // Production default: observed-contact projection (with observed
             // feature/lamp closure and periodic seed-motor continuation) is
             // the exact architecture path; RHEO_GRAMMAR_BASELINE=1 keeps the

@@ -43,13 +43,22 @@ def semantic_env(env: dict[str, str] | None) -> dict[str, str]:
     }
 
 
-def cache_key(gen: Path, bundle: Path, env: dict[str, str] | None, extra: list[str] | None = None) -> str:
+def cache_key(
+    gen: Path,
+    bundle: Path,
+    env: dict[str, str] | None,
+    extra: list[str] | None = None,
+    seed: Path | None = None,
+    observed_only: bool = False,
+) -> str:
     payload = {
         "version": CACHE_VERSION,
         "gen_sha256": sha256_file(gen),
         "bundle_sha256": sha256_file(bundle),
         "env": semantic_env(env),
         "extra": list(extra or []),
+        "seed_sha256": sha256_file(seed) if seed is not None else None,
+        "observed_only": bool(observed_only),
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
@@ -64,6 +73,9 @@ def unfold_scene(
     cwd: Path | None = None,
     use_cache: bool = True,
     cache_root: Path = DEFAULT_CACHE,
+    seed: Path | None = None,
+    observed_only: bool = False,
+    extra: list[str] | None = None,
 ) -> tuple[int, str, str, float]:
     """Run or replay one unfold. Returns (rc, stdout, stderr, seconds)."""
     gen = Path(gen)
@@ -74,7 +86,7 @@ def unfold_scene(
         diagnostics.parent.mkdir(parents=True, exist_ok=True)
     out.parent.mkdir(parents=True, exist_ok=True)
     run_env = os.environ.copy() if env is None else dict(env)
-    key = cache_key(gen, bundle, run_env)
+    key = cache_key(gen, bundle, run_env, extra, Path(seed) if seed is not None else None, observed_only)
     entry = Path(cache_root) / key
     if use_cache and (entry / "unfolded.lvl").exists() and (entry / "log.txt").exists():
         shutil.copy2(entry / "unfolded.lvl", out)
@@ -86,6 +98,12 @@ def unfold_scene(
         scratch_dir = Path(scratch)
         temp_diag = scratch_dir / "diagnostics.json"
         cmd = [str(gen), "--unfold-scene", str(bundle), str(out)]
+        if seed is not None:
+            cmd += ["--seed", str(seed)]
+        if observed_only:
+            cmd.append("--observed-only")
+        if extra:
+            cmd += list(extra)
         if diagnostics is not None or use_cache:
             cmd += ["--diagnostics", str(temp_diag)]
         started = time.perf_counter()
@@ -105,6 +123,8 @@ def unfold_scene(
                 "schema": CACHE_VERSION,
                 "gen_sha256": sha256_file(gen),
                 "bundle_sha256": sha256_file(bundle),
+                "seed_sha256": sha256_file(Path(seed)) if seed is not None else None,
+                "observed_only": bool(observed_only),
                 "env": semantic_env(run_env),
             }, indent=2) + "\n")
         if diagnostics is not None and temp_diag.exists():

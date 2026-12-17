@@ -646,7 +646,13 @@ motors leave the atoms identical but fragment the inferred extension: brick
 [0,0,−1] **374 inferred / 225 forms** vs **436 / 211**, observed regions equal
 (+16.6% inferred, −6.2% forms), so the **inferred-extension gate FAILs** the
 control. The atom gate is motor-blind by construction; the motor control is a
-separate unfoldment gate.
+separate unfoldment gate. `dzog-gen --unfold-scene --seed` validates a raw
+unbound seed's `source_digest` against the observation evidence and accepts
+`--observed-only` (observed carriers only, config-persisted for player
+reconstruction); `seed audit --json` reports signed matched-vs-control margins
+beside the frozen detail gate. Shuffled motors and flat heat are retained as
+named controls, not pass criteria, until the production observed-projection
+path consumes motor relation and heat values load-bearingly.
 
 **Generalization (measured).** The same law runs on the 96-view Q2 game bundle
 with no code change: even views give **76,125 atoms / 5.9 MB**; the odd-view

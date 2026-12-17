@@ -18,6 +18,7 @@ use std::process::Command;
 use rheo_algebra::pga::Pga3;
 use rheo_evidence::Evidence;
 use rheo_geometry::primitives::{PlaneOptions, fit_planes};
+use sha2::{Digest, Sha256};
 
 fn main() {
     if let Err(error) = real_main() {
@@ -145,11 +146,18 @@ fn real_main_with_args(args: Vec<String>) -> Result<(), String> {
             .windows(2)
             .find(|w| w[0] == "--diagnostics")
             .map(|w| PathBuf::from(&w[1]));
+        let seed_override = args
+            .windows(2)
+            .find(|w| w[0] == "--seed")
+            .map(|w| PathBuf::from(&w[1]));
+        let observed_only = args.iter().any(|arg| arg == "--observed-only");
         return unfold_field_scene(
             Path::new(input),
             Path::new(output),
             texels,
             diagnostics.as_deref(),
+            seed_override.as_deref(),
+            observed_only,
             &generator,
         );
     }
@@ -695,9 +703,12 @@ fn unfold_field_scene(
     output: &Path,
     texels: u32,
     diagnostics_path: Option<&Path>,
+    seed_override: Option<&Path>,
+    observed_only: bool,
     generator: &dzog_play::config::GeneratorConfig,
 ) -> Result<(), String> {
     let t0 = std::time::Instant::now();
+    let observed_only = observed_only || generator.observed_only == Some(true);
     let bundle_bytes = std::fs::read(input).map_err(|e| format!("{}: {e}", input.display()))?;
     let obs_bytes = rheo_bundle::read_section(&bundle_bytes, "evidence/appearance")?;
     let dns_bytes = rheo_bundle::read_section(&bundle_bytes, "evidence/dense")?;
@@ -727,10 +738,32 @@ fn unfold_field_scene(
         capture_subspace.kind,
         capture_subspace.confidence
     );
-    let mut seed = dzog_seed::enfold::enfold_bundle(
-        &bundle_bytes,
-        &dzog_seed::enfold::EnfoldOptions::default(),
-    )?;
+    let mut seed = if let Some(path) = seed_override {
+        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let seed = rheo_dzog::implicate::ImplicateSeed::decode(&bytes)?;
+        if seed.biome.is_some() {
+            return Err(format!(
+                "{}: seed override must be a raw unbound seed from `dzog-gen seed enfold`",
+                path.display()
+            ));
+        }
+        let mut digest = Sha256::new();
+        digest.update(&obs_bytes);
+        digest.update(&dns_bytes);
+        let expected: [u8; 32] = digest.finalize().into();
+        if seed.source_digest != expected {
+            return Err(format!(
+                "{}: seed source_digest does not match this bundle's observation evidence",
+                path.display()
+            ));
+        }
+        seed
+    } else {
+        dzog_seed::enfold::enfold_bundle(
+            &bundle_bytes,
+            &dzog_seed::enfold::EnfoldOptions::default(),
+        )?
+    };
     let mut observed_world_binding = None;
     let mut observed_world_for_fields: Option<rheo_dzog::observed_world::ObservedWorld> = None;
     let mut observed_world_binding_for_fields: Option<
@@ -864,6 +897,7 @@ fn unfold_field_scene(
     options.periodic_tiling = generator.periodic == Some(true);
     options.capture_subspace = Some(capture_subspace);
     options.max_breadth = generator.unfold_breadth.unwrap_or(6);
+    options.observed_only = observed_only;
     options.origin = Some([
         bound_min[0] - margin,
         bound_min[1] - 1.0,
@@ -928,8 +962,22 @@ fn unfold_field_scene(
                 "merge": binding.merge,
             })
         });
+        let seed_encoded = seed.encode()?;
+        let seed_info = serde_json::json!({
+            "sha256": format!("{:x}", Sha256::digest(&seed_encoded)),
+            "source_digest": hex(&seed.source_digest),
+            "levels": seed.levels,
+            "atoms": seed.atoms.len(),
+            "motors": seed.motors.len(),
+            "materials": seed.materials.len(),
+            "rooms": seed.rooms.len(),
+            "features": seed.features.len(),
+            "override": seed_override.is_some(),
+            "observed_only": observed_only,
+        });
         let value = serde_json::json!({
             "schema": "rheo-unfold-diagnostics/1",
+            "seed": seed_info,
             "projection": projection,
             "regions": {
                 "total": brick.complex.len(),
@@ -1289,7 +1337,14 @@ fn unfold_field_scene(
             &repo,
         )?;
     }
-    if !input_has_config {
+    if observed_only {
+        let mut config = dzog_play::config::load_bundle_config(output)
+            .ok()
+            .flatten()
+            .unwrap_or_else(dzog_play::config::default_bundle_config);
+        config.generator.observed_only = Some(true);
+        pack_typed_config_section(output, &config)?;
+    } else if !input_has_config {
         pack_typed_config_section(output, &dzog_play::config::default_bundle_config())?;
     }
     let _ = std::fs::remove_dir_all(&tmp_dir);

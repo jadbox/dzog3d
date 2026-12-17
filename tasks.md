@@ -1177,10 +1177,20 @@ attested measurement.
     zero-intensity control margin (`5.16`/`26.32`/`5.92`, frozen
     `CONTROL_MARGIN=0.5`); held-out gate adds the deterministic 20-px
     tile-shuffle source control (`CONTROL_MARGIN=0.01`) and records margins.
-    Remaining: seed-derived controls (shuffled motors, flat heat, single-scale
-    seed, observed-only extension) still need `--unfold-scene --seed` wiring,
-    structured `seed audit --json`, and an explicit observed-only extension
-    option before they can enter heldout/intervention controls.
+    Seed-control plumbing landed: `--unfold-scene --seed <path>` validates
+    raw unbound seeds against the bundle `source_digest` (rejects bound seeds);
+    `--observed-only` emits only observed carriers and persists its config bit
+    for player/walk reconstruction (2D `260` observed / `0` inferred regions);
+    `dzog-gen seed audit --json` reports seed provenance and signed
+    matched-vs-control margins beside the frozen detail differential.
+    Single-scale audit margins: Wolf envelope `0.0888` / raw `0.0883`, 2D
+    `0.6304` / `0.1122`. `scripts/unfold_cache.py` keys seed hash and
+    observed-only flags. **Remaining G4 blocker:** shuffled motors and flat
+    heat are inert in the current production observed-projection path
+    (`seed shuffle` preserves the median motor length used for `pitch`;
+    contact-field `flat_heat` zeroes heats after atomization), so they cannot
+    be made to fail heldout/intervention margins without making motor relation
+    and heat load-bearing in production closure.
 
 ### G-B — Structural one-field ontology: parity, deletion, refinement
 

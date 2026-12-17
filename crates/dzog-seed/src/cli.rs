@@ -4,6 +4,8 @@
 
 use std::path::Path;
 
+use sha2::{Digest, Sha256};
+
 use rheo_dzog::implicate::ImplicateSeed;
 use crate::{EnfoldOptions, audit_holdout, enfold_bundle};
 
@@ -72,8 +74,14 @@ fn audit(bundle: &str, seed: &str, rest: &[String]) -> Result<(), String> {
     let mut view_mod = 2usize;
     let mut view_phase = 1usize;
     let mut control: Option<String> = None;
+    let mut json = false;
     let mut index = 0;
     while index < rest.len() {
+        if rest[index] == "--json" {
+            json = true;
+            index += 1;
+            continue;
+        }
         let value = rest
             .get(index + 1)
             .ok_or_else(|| format!("{} needs a value", rest[index]))?;
@@ -94,6 +102,93 @@ fn audit(bundle: &str, seed: &str, rest: &[String]) -> Result<(), String> {
     let report = audit_holdout(&bundle_bytes, &seed, &options, view_mod, view_phase)?;
     let coverage = report.coverage();
     let sign = report.sign_agreement();
+    if json {
+        let summary = |row: &crate::enfold::HoldoutAudit| {
+            serde_json::json!({
+                "views": row.views,
+                "samples": row.samples,
+                "cells": row.cells,
+                "covered_cells": row.covered_cells,
+                "coverage": row.coverage(),
+                "envelope_cells": row.envelope_cells,
+                "covered_envelope_cells": row.covered_envelope_cells,
+                "envelope_coverage": row.envelope_coverage(),
+                "raw_outlier_cells": row.raw_outlier_cells(),
+                "raw_outlier_fraction": row.raw_outlier_fraction(),
+                "envelope_excluded_cells": row.envelope_excluded_cells(),
+                "envelope_excluded_fraction": row.envelope_excluded_fraction(),
+                "covered_samples": row.covered_samples,
+                "sign_agree": row.sign_agree,
+                "sign_agreement": row.sign_agreement(),
+                "plane_rms": row.plane_rms,
+                "detail": {
+                    "samples": row.detail_samples,
+                    "covered": row.detail_covered,
+                    "coverage": row.detail_coverage(),
+                    "plane_rms": row.detail_plane_rms(),
+                    "normal_mean": row.detail_normal_mean(),
+                    "normal_agreement": row.detail_normal_agreement(),
+                    "normal_agree": row.detail_normal_agree,
+                    "normal_count": row.detail_normal_count,
+                },
+            })
+        };
+        let hex = |bytes: &[u8]| -> String {
+            bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+        };
+        let provenance = |bytes: &[u8], seed: &ImplicateSeed| {
+            serde_json::json!({
+                "sha256": format!("{:x}", Sha256::digest(bytes)),
+                "source_digest": hex(&seed.source_digest),
+                "levels": seed.levels,
+                "atoms": seed.atoms.len(),
+                "motors": seed.motors.len(),
+                "materials": seed.materials.len(),
+                "rooms": seed.rooms.len(),
+                "features": seed.features.len(),
+                "bound": seed.biome.is_some(),
+            })
+        };
+        let mut output = serde_json::json!({
+            "schema": "rheo-seed-audit/1",
+            "view_mod": view_mod,
+            "view_phase": view_phase,
+            "seed": provenance(&seed_bytes, &seed),
+            "report": summary(&report),
+        });
+        if let Some(control_path) = control {
+            let control_bytes = std::fs::read(&control_path).map_err(|error| error.to_string())?;
+            let control_seed = ImplicateSeed::decode(&control_bytes)?;
+            let control_report =
+                audit_holdout(&bundle_bytes, &control_seed, &options, view_mod, view_phase)?;
+            let coverage_delta = report.detail_coverage() - control_report.detail_coverage();
+            let plane_gain = control_report.detail_plane_rms() - report.detail_plane_rms();
+            let margins = serde_json::json!({
+                "coverage": report.coverage() - control_report.coverage(),
+                "envelope_coverage": report.envelope_coverage() - control_report.envelope_coverage(),
+                "sign_agreement": report.sign_agreement() - control_report.sign_agreement(),
+                "plane_rms_gain": control_report.plane_rms - report.plane_rms,
+                "detail_coverage": coverage_delta,
+                "detail_plane_rms_gain": plane_gain,
+                "detail_normal_agreement": report.detail_normal_agreement() - control_report.detail_normal_agreement(),
+            });
+            output["control"] = summary(&control_report);
+            output["control_seed"] = provenance(&control_bytes, &control_seed);
+            output["margins"] = margins;
+            output["differential"] = serde_json::json!({
+                "detail_coverage_delta": coverage_delta,
+                "plane_gain": plane_gain,
+                "min_detail_coverage_delta": 0.015,
+                "min_plane_gain": 0.002,
+                "pass": coverage_delta >= 0.015 && plane_gain >= 0.002,
+            });
+        }
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&output).map_err(|error| error.to_string())?
+        );
+        return Ok(());
+    }
     println!(
         "holdout: {} views, {} samples, {} cells",
         report.views, report.samples, report.cells

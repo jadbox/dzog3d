@@ -669,6 +669,7 @@ pub struct GeneratorConfig {
     pub no_mesh: Option<bool>,
     pub periodic: Option<bool>,
     pub unfold_breadth: Option<u32>,
+    pub observed_only: Option<bool>,
     pub unfold_diagnostics: Option<PathBuf>,
     pub unfold_forms: Option<bool>,
     pub replace_mesh: Option<bool>,
@@ -1442,6 +1443,7 @@ fn env_generator_patch_with(get: &dyn Fn(&str) -> Option<String>) -> GeneratorCo
         no_mesh: env_present(get, "DZOG_NO_MESH"),
         periodic: env_present(get, "DZOG_PERIODIC"),
         unfold_breadth: env_u32(get, "DZOG_UNFOLD_BREADTH"),
+        observed_only: env_present(get, "DZOG_UNFOLD_OBSERVED_ONLY"),
         unfold_diagnostics: env_path_raw(get, "RHEO_UNFOLD_DIAGNOSTICS"),
         unfold_forms: env_present(get, "DZOG_UNFOLD_FORMS"),
         replace_mesh: env_present(get, "DZOG_REPLACE_MESH"),
@@ -1977,6 +1979,7 @@ mod tests {
             ("DZOG_NO_MESH", "1"),
             ("DZOG_PERIODIC", "1"),
             ("DZOG_UNFOLD_BREADTH", "9"),
+            ("DZOG_UNFOLD_OBSERVED_ONLY", "1"),
             ("RHEO_UNFOLD_DIAGNOSTICS", "/tmp/diag.json"),
             ("DZOG_UNFOLD_FORMS", "1"),
             ("DZOG_REPLACE_MESH", "1"),
@@ -2075,6 +2078,7 @@ mod tests {
             ("DZOG_NO_MESH", "1"),
             ("DZOG_PERIODIC", "1"),
             ("DZOG_UNFOLD_BREADTH", "9"),
+            ("DZOG_UNFOLD_OBSERVED_ONLY", "1"),
             ("RHEO_UNFOLD_DIAGNOSTICS", "/tmp/diag.json"),
             ("DZOG_UNFOLD_FORMS", "1"),
             ("DZOG_REPLACE_MESH", "1"),
@@ -2088,6 +2092,7 @@ mod tests {
         assert_eq!(generator.no_mesh, Some(true));
         assert_eq!(generator.periodic, Some(true));
         assert_eq!(generator.unfold_breadth, Some(9));
+        assert_eq!(generator.observed_only, Some(true));
         assert_eq!(
             generator.unfold_diagnostics,
             Some(PathBuf::from("/tmp/diag.json"))

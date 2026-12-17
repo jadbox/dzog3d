@@ -98,6 +98,9 @@ pub struct UnfoldOptions {
     /// archived grammar baseline only in `cfg(test)` diagnostics; production
     /// ignores it and uses observed contacts/features + inferred closure.
     pub observed_projection: bool,
+    /// Negative-control option: keep only observed carriers; no inferred
+    /// motor extension or inferred closure is generated or retained.
+    pub observed_only: bool,
     /// Iterative start-fit overrides for exact continuous architecture.
     pub arch_fit: ArchFit,
     /// Optional measured capture subspace (A4). `None` keeps the seed-derived
@@ -126,6 +129,7 @@ impl Default for UnfoldOptions {
             progression_origin: None,
             periodic_tiling: false,
             observed_projection: true,
+            observed_only: false,
             arch_fit: ArchFit::default(),
             capture_subspace: None,
         }
@@ -1362,7 +1366,7 @@ pub fn unfold_brick(
     // seed cannot consume the entire region cap; observed atoms are ranked by
     // support, residual, and proximity to the start so the retained leaf is
     // the best-attested one.
-    let observed_budget = if options.max_breadth > 2 {
+    let observed_budget = if options.max_breadth > 2 && !options.observed_only {
         (options.max_regions * 55 / 100).max(1)
     } else {
         options.max_regions
@@ -1413,26 +1417,28 @@ pub fn unfold_brick(
         }
     }
 
-    if let Some(floor) = options.floor {
-        complete_floor(
-            &mut complex,
-            floor,
-            seed.materials.first().map(|_| 0u32).unwrap_or(0),
-            options,
-        )?;
-    }
-    if let (Some(floor), Some(ceiling), Some(room_min), Some(room_max)) =
-        (options.floor, options.ceiling, options.room_min, options.room_max)
-    {
-        complete_room(
-            &mut complex,
-            floor,
-            ceiling,
-            room_min,
-            room_max,
-            seed.materials.first().map(|_| 0u32).unwrap_or(0),
-            options,
-        )?;
+    if !options.observed_only {
+        if let Some(floor) = options.floor {
+            complete_floor(
+                &mut complex,
+                floor,
+                seed.materials.first().map(|_| 0u32).unwrap_or(0),
+                options,
+            )?;
+        }
+        if let (Some(floor), Some(ceiling), Some(room_min), Some(room_max)) =
+            (options.floor, options.ceiling, options.room_min, options.room_max)
+        {
+            complete_room(
+                &mut complex,
+                floor,
+                ceiling,
+                room_min,
+                room_max,
+                seed.materials.first().map(|_| 0u32).unwrap_or(0),
+                options,
+            )?;
+        }
     }
 
     // Motor breadth: extend the observed frontier outside the envelope.
@@ -1447,7 +1453,9 @@ pub fn unfold_brick(
     let mut inferred_regions = 0u32;
     let mut lamp_field: Vec<[f32; 3]> = Vec::new();
     let mut accent_rgb = [0.0f32; 3];
-    if options.max_breadth > 2 && options.periodic_tiling {
+    if options.observed_only {
+        // Observed-only control: no inferred motor extension.
+    } else if options.max_breadth > 2 && options.periodic_tiling {
         let (_, lamps, accent) = unfold_periodic_seed(
             seed,
             &mut complex,
@@ -11000,6 +11008,50 @@ fn architecture_plan(
         return ArchPlan { quads: Vec::new(), metrics: ArchMetrics::default(), diagnostics: ProjectionDiagnostics::default() };
     }
     let frame = derive_seed_frame(seed, options, origin, high);
+    if options.observed_only {
+        let mut contact_quads = Vec::new();
+        match observed_planar_surface_projection_plan(seed) {
+            Ok(plan) => {
+                diagnostics.supports = Some(plan.supports);
+                diagnostics.residual_fraction = Some(plan.residual_fraction());
+                diagnostics.residual_atoms = Some(plan.residual_atoms);
+                diagnostics.observed_atoms = Some(plan.observed_atoms);
+                diagnostics.residual_ok =
+                    plan.residual_fraction() <= OBSERVED_SURFACE_MAX_RESIDUAL_FRACTION;
+                contact_quads = plan.quads;
+            }
+            Err(error) => diagnostics.planar_rejection = Some(error),
+        }
+        let mut feature_quads =
+            match observed_feature_projection_plan_in_frame(seed, Some(&frame)) {
+                Ok(features) => features,
+                Err(error) => {
+                    diagnostics.feature_rejection = Some(error);
+                    Vec::new()
+                }
+            };
+        // Observed-only control: keep only explicitly observed carriers; no
+        // residual-subspace certification and no inferred closure extension.
+        contact_quads.retain(|quad| quad.provenance.origin == Origin::Observed);
+        feature_quads.retain(|quad| quad.provenance.origin == Origin::Observed);
+        diagnostics.projection_path = Some("observed_only".into());
+        diagnostics.surface_quads = contact_quads.len();
+        diagnostics.feature_quads = feature_quads.len();
+        let mut quads = contact_quads;
+        quads.extend(feature_quads);
+        let metrics = ArchMetrics {
+            floor_y: frame.floor_y,
+            ceil_y: frame.ceil_y,
+            half_w: frame.half_w,
+            has_ceiling: frame.has_ceiling,
+            u_center: frame.u_center,
+            v_stage: frame.v_anchor,
+            pitch: frame.pitch,
+            lamp_y_offset: options.arch_fit.lamp_y_offset,
+            masonry: frame.enclosed,
+        };
+        return ArchPlan { quads, metrics, diagnostics };
+    }
     #[cfg(test)]
     if !options.observed_projection {
         return architecture_plan_grammar(seed, options, origin, high, halo_bays);
@@ -11207,7 +11259,11 @@ pub fn planar_architecture_triangles(
         origin[2] + dims[2] as f32 * cell,
     ];
     let plan = architecture_plan(seed, options, origin, high, 12);
-    (triangulate_quads(&plan.quads), plan.metrics)
+    let mut triangles = triangulate_quads(&plan.quads);
+    if options.observed_only {
+        triangles.retain(|triangle| triangle.provenance.origin == Origin::Observed);
+    }
+    (triangles, plan.metrics)
 }
 
 /// Periodic contact-matrix tiling: repeat the observed seed's own Holon
@@ -12514,6 +12570,28 @@ mod tests {
         seed.push_motor(SeedMotor::new([0.0, 0.0, 2.0], [0.0, 0.0, 0.0, 1.0], 8.0, 2).unwrap())
             .unwrap();
         seed
+    }
+
+    #[test]
+    fn observed_only_control_excludes_inferred_extension() {
+        let seed = test_seed();
+        let mut options = default_options();
+        options.observed_only = true;
+        options.dims = [32, 24, 32];
+        options.cell = 0.25;
+        options.max_regions = 4096;
+        options.max_breadth = 3;
+        options.origin = Some([-1.0, -1.0, -1.0]);
+        let brick = unfold_brick(&seed, BrickKey::new(0, 0, 0), options).unwrap();
+        assert_eq!(brick.stats.inferred_regions, 0);
+        assert!(brick.stats.observed_regions > 0);
+        let (triangles, _) = planar_architecture_triangles(&seed, options);
+        assert!(
+            triangles
+                .iter()
+                .all(|triangle| triangle.provenance.origin == Origin::Observed),
+            "observed-only control emitted non-observed carriers"
+        );
     }
 
     #[test]
