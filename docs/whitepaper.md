@@ -1221,6 +1221,59 @@ compile as `Unknown` provenance (never observed), and validation rejects an
 inferred form carrying an observed radiance face; `ObservedWorld::surface_forms()`
 provides the table for architecture, observed surfaces, objects and actors.
 Renderer/`ArchQuad` consumers migrate to this table in F2.2.
+**Bounded residual re-enfolding (2026-12-17, F2.3 progress).**
+`rheo_dzog::residual_refine::refine_surface_forms` is the deterministic
+image-form residual step: a observed reflectance `SurfaceForm` blends its
+band energies, orientation, edge/contrast, scale, component size, relief,
+roughness and albedo toward a measured `MaterialTarget` at a fixed rate until
+the tolerance or step budget; inferred forms and observed radiance pages are
+never rewritten and are reported as skipped. Live source-frame target
+derivation and CLI wiring remain open in F2.3.
+**One shader micro-surface evaluator (2026-12-17, F2.2 progress).**
+`room.rs` uploads a validated bounded `SurfaceForm` table (binding 44: 256
+synthetic + 768 architecture rows, 128 B each) and rewrites architecture
+carrier `normal.w` to the row index. `room.wgsl` resolves every hit through
+`surface_form_for_hit` and one `evaluate_micro_surface`: footprint-limited
+bands/lattice/mottle, relief/cavity normal, roughness/sheen/emission, and an
+appearance lookup gated by provenance (observed supports may read a material
+atlas page or reserved de-lit field tile; inferred supports return before the
+observed atlas). Role/descriptor shading branches, Q2 priors, floor/ceiling
+gains and the green-marble branch are gone; shader parse/test 242/242 and
+`demo3d --fixture` pass. Host builders still translate legacy form/pattern
+hints into table rows; direct emission from unfoldment/play is the next step.
+**Tracked object p-sets and observer processes (2026-12-17, F3.1 progress).**
+`observed_level` replaces colour-bin feature peaks with localized residual
+connected components tracked across frames by bbox IoU/centroid; each track
+fills `ObjectDetail` orientation, extent, relief, emission, lifetime/cadence,
+temporal mode and confidence, and metric pose/depth-lifted anchor/extent/depth
+only on Metric3D regions. Observer/actor masks become tracked processes with
+explicit `Free`/`CameraViewport`/`CameraHeld` attachment, `observer_attached`
+and observer producers; `feature_is_world_surface` keeps them out of region
+feature refs and surface projections. Canonical Q2/Wolf rebuild to 79/93 rich
+features; 21 observed-level tests pass. Fission/fusion events, silhouette/
+trajectory fields and feature-quad provenance remain open.
+**Measured wall form on a canonical analysis grid (2026-12-17, F1.2/F2.4).**
+Observed wall texture (detail/anisotropy form classification) is evaluated on
+a 320x180 bilinear resampling of the central world window, not capture pixel
+scale, so form thresholds are resolution-independent and agree with the
+source-fidelity measurement (form agreement Q2 `0.923`, Wolf `1.0`; canonical
+Q2 overall `0.6072`/gap `0.3928`, Wolf `0.6165`/gap `0.3835`, worst control
+margins `0.0195`/`0.0243`).
+**Contact-graph region-complex unfoldment (2026-12-17, F4.1–F4.3 progress).**
+`unfoldment.rs` plans levels from the measured region/contact graph:
+`RegionComplexPlan` nodes carry measured extents/aspect/openness/ceiling/sky/
+floor/materials/features/objects/provenance; edges carry contact weight,
+portal/aperture geometry, motor, dihedral/level-delta and confidence. Placement
+follows contact edges with clearance, branches, loops, levels and measured
+sky; closure emission builds thick boundaries, multi-opening portals/reveals,
+stairs/ramps and open-sky edges from the plan, with observed relation detail
+pinned and emitted closure labelled inferred. `ChamberStyle`, hash kits and
+`k % 3` portal assignment are removed; `route_walk_path` drives floor-following
+walk waypoints over plan edges/portals and report/trace/manifest carry plan
+node/edge/level data. Q2 13 nodes/49 edges (12 tree, 37 loops, 3 branches, 3
+levels), Wolf 16/54 (15 tree, 39 loops, 3 branches, 1 level); unfoldment 55
+tests pass and diversity gate checks plan topology. Nav/support authority
+collapse, headless/window parity and contact-sheet plan edges remain open.
 **Carried closure + final showcase (2026-12-17).** All carried items closed:
 the coarse-to-fine subdivision operator `holon::subdivide_region` is
 conditioned on heat `h_i` and contact wedge `|P_i ∧ P_j|` (geometry/scale

@@ -2059,11 +2059,59 @@ pub struct ClosureChamberReport {
     pub features_by_support: [usize; 3],
     pub observed_luminaire: bool,
     pub signature: String,
+    #[serde(default)]
+    pub node: usize,
+    #[serde(default)]
+    pub parent: Option<usize>,
+    #[serde(default)]
+    pub layer: i32,
+    #[serde(default)]
+    pub floor_y: f32,
+    #[serde(default)]
+    pub floor_level: Option<f32>,
+    #[serde(default)]
+    pub measured_floor_level: Option<f32>,
+    #[serde(default)]
+    pub ceiling_openness: f32,
+    #[serde(default)]
+    pub sky_openness: f32,
+    #[serde(default)]
+    pub measured_openness: f32,
+    #[serde(default)]
+    pub portal_width: f32,
+    #[serde(default)]
+    pub contact_count: usize,
+    #[serde(default)]
+    pub measured: bool,
+    #[serde(default)]
+    pub wall: u16,
+    #[serde(default)]
+    pub accent: u16,
+    #[serde(default)]
+    pub floor: u16,
+    #[serde(default)]
+    pub ceiling: u16,
+    #[serde(default)]
+    pub aspect: f32,
+    #[serde(default)]
+    pub extent: [f32; 3],
+    #[serde(default)]
+    pub object_count: usize,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ClosureReport {
     pub chambers: Vec<ClosureChamberReport>,
+    #[serde(default)]
+    pub edges: Vec<ClosureEdgeReport>,
+    #[serde(default)]
+    pub branches: usize,
+    #[serde(default)]
+    pub loops: usize,
+    #[serde(default)]
+    pub components: usize,
+    #[serde(default)]
+    pub levels: usize,
     pub distinct_signatures: usize,
     pub repeated_ratio: f32,
     pub style_counts: BTreeMap<String, usize>,
@@ -2072,7 +2120,14 @@ pub struct ClosureReport {
 }
 
 impl ClosureReport {
-    fn from_chambers(chambers: Vec<ClosureChamberReport>) -> Self {
+    fn from_chambers_with_graph(
+        chambers: Vec<ClosureChamberReport>,
+        edges: Vec<ClosureEdgeReport>,
+        branches: usize,
+        loops: usize,
+        components: usize,
+        levels: usize,
+    ) -> Self {
         let mut distinct = BTreeSet::new();
         let mut style_counts = BTreeMap::new();
         let mut variant_counts = [0usize; 3];
@@ -2084,6 +2139,9 @@ impl ClosureReport {
             variant_counts[(chamber.variant as usize).min(2)] += 1;
             hasher.update(chamber.signature.as_bytes());
         }
+        for edge in &edges {
+            hasher.update(serde_json::to_vec(edge).unwrap_or_default().as_slice());
+        }
         let digest: String = hasher
             .finalize()
             .iter()
@@ -2092,6 +2150,11 @@ impl ClosureReport {
         let count = chambers.len();
         ClosureReport {
             chambers,
+            edges,
+            branches,
+            loops,
+            components,
+            levels,
             distinct_signatures: distinct.len(),
             repeated_ratio: if count > 0 {
                 1.0 - distinct.len() as f32 / count as f32
@@ -2126,6 +2189,9 @@ pub struct ProjectionDiagnostics {
     pub mixed: Option<MixedDiagnostics>,
     pub mixed_refusal: Option<String>,
     pub closure: Option<ClosureReport>,
+    /// Pure contact-graph region-complex plan for this window, when available.
+    #[serde(default)]
+    pub plan: Option<RegionComplexPlan>,
 }
 
 struct ArchPlan {
@@ -6651,37 +6717,1375 @@ pub fn chamber_spine(
     })
 }
 
-/// Room-form style of an inferred chamber derived from the observed material
-/// form of its owning biome region.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ChamberStyle {
-    Panel,
-    Stone,
+/// Measured portal/aperture relation carried by one contact edge.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct RegionPortalRelation {
+    pub width_share: f32,
+    pub height_share: f32,
+    pub offset_share: f32,
+    pub open_sky_share: f32,
+    pub measured: bool,
 }
 
-impl ChamberStyle {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Panel => "panel",
-            Self::Stone => "stone",
+/// One region volume of the contact-graph level plan. Every geometric value
+/// is derived from the measured biome region invariants and the contact graph;
+/// unobserved closure is labelled `InferredClosure`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RegionComplexNode {
+    pub id: usize,
+    pub k: i32,
+    pub region: usize,
+    pub parent: Option<usize>,
+    pub parent_edge: Option<usize>,
+    pub layer: i32,
+    pub u0: f32,
+    pub u1: f32,
+    pub v0: f32,
+    pub v1: f32,
+    pub u_center: f32,
+    pub v_mid: f32,
+    pub width: f32,
+    pub length: f32,
+    pub height: f32,
+    pub half_width: f32,
+    pub floor_y: f32,
+    pub ceil_y: f32,
+    pub floor_level: Option<f32>,
+    pub ceiling_level: Option<f32>,
+    pub openness: f32,
+    pub aperture: f32,
+    pub ceiling_openness: f32,
+    pub sky_openness: f32,
+    pub portal_width: f32,
+    pub portal_height: f32,
+    pub portal_offset: f32,
+    pub aspect: f32,
+    pub extent: [f32; 3],
+    pub material_form: u32,
+    pub wall: u16,
+    pub accent: u16,
+    pub floor: u16,
+    pub ceiling: u16,
+    pub light: [f32; 2],
+    pub features: Vec<usize>,
+    pub objects: Vec<usize>,
+    pub observed_luminaire: bool,
+    pub has_ceiling: bool,
+    pub sky: bool,
+    pub measured: bool,
+    pub provenance: ProvenanceRecord,
+}
+
+impl RegionComplexNode {
+    pub fn has_ceiling(&self) -> bool {
+        self.has_ceiling
+    }
+
+    pub fn center(&self) -> [f32; 3] {
+        [self.u_center, self.floor_y, self.v_mid]
+    }
+}
+
+/// One contact/gateway edge of the region complex. All contact weights,
+/// portal/aperture geometry, transition motors, dihedral/level deltas and
+/// confidence survive into the plan; observed relations are pinned, inferred
+/// relations are labelled.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RegionComplexEdge {
+    pub id: usize,
+    pub a: usize,
+    pub b: usize,
+    pub a_region: usize,
+    pub b_region: usize,
+    pub weight: f32,
+    pub aperture: f32,
+    pub transmission: f32,
+    pub portal: RegionPortalRelation,
+    pub dihedral: Option<f32>,
+    pub level_delta: Option<f32>,
+    pub motor: Option<crate::implicate::BiomeTransitionMotor>,
+    pub confidence: f32,
+    pub measured: bool,
+    pub provenance: ProvenanceRecord,
+    pub physical: bool,
+    pub tree: bool,
+    pub portal_kind: u8,
+}
+
+/// Pure deterministic region-complex level plan over the world/biome
+/// region/contact graph. Nodes are measured region volumes; edges are contact
+/// relations. Branches, loops, multi-level steps and open-sky regions arise
+/// from the contact graph and region invariants, never from a hash kit.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RegionComplexPlan {
+    pub schema: String,
+    pub nodes: Vec<RegionComplexNode>,
+    pub edges: Vec<RegionComplexEdge>,
+    pub wall_thickness: f32,
+    pub lamp_material: u16,
+    pub root: usize,
+    pub components: usize,
+    pub branches: usize,
+    pub loops: usize,
+    pub levels: usize,
+}
+
+impl Default for RegionComplexPlan {
+    fn default() -> Self {
+        Self {
+            schema: "rheo-region-complex-plan/1".into(),
+            nodes: Vec::new(),
+            edges: Vec::new(),
+            wall_thickness: 0.4,
+            lamp_material: 0,
+            root: 0,
+            components: 0,
+            branches: 0,
+            loops: 0,
+            levels: 0,
         }
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ChamberAnnexSpec {
-    pub side: f32,
-    pub v0: f32,
-    pub v1: f32,
-    pub open_top: f32,
-    pub annex_ceil: f32,
-    pub wall_u: f32,
-    pub outer_u: f32,
-    pub far_u: f32,
+impl RegionComplexPlan {
+    pub fn empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
+    pub fn node(&self, id: usize) -> Option<&RegionComplexNode> {
+        self.nodes.get(id)
+    }
+
+    pub fn edge(&self, id: usize) -> Option<&RegionComplexEdge> {
+        self.edges.get(id)
+    }
+
+    pub fn incident_edges(&self, node: usize) -> impl Iterator<Item = &RegionComplexEdge> {
+        self.edges.iter().filter(move |edge| edge.a == node || edge.b == node)
+    }
+
+    pub fn primary_edge(&self, node: usize) -> Option<&RegionComplexEdge> {
+        let node = self.nodes.get(node)?;
+        node.parent_edge.and_then(|edge| self.edges.get(edge))
+    }
+
+    pub fn child_count(&self, node: usize) -> usize {
+        self.nodes.iter().filter(|child| child.parent == Some(node)).count()
+    }
 }
 
-/// Portal relation of one chamber: width/offset/headroom and arch form derived
-/// from the transition between the predecessor and current biome regions.
+#[derive(Clone, Debug)]
+struct RegionInput {
+    materials: [u16; 4],
+    extent: [f32; 3],
+    aperture: f32,
+    form: u32,
+    weight: f32,
+    light: [f32; 2],
+    openness: f32,
+    ceiling_openness: f32,
+    sky_openness: f32,
+    portal_width: f32,
+    portal_height: f32,
+    portal_offset: f32,
+    aspect: f32,
+    confidence: f32,
+    floor_level: Option<f32>,
+    ceiling_level: Option<f32>,
+    provenance: ProvenanceRecord,
+    measured: bool,
+    neighbors: Vec<usize>,
+    contact_weights: [f32; 4],
+}
+
+#[derive(Clone, Debug)]
+struct EdgeDraft {
+    a_region: usize,
+    b_region: usize,
+    weight: f32,
+    aperture: f32,
+    transmission: f32,
+    portal: RegionPortalRelation,
+    dihedral: Option<f32>,
+    level_delta: Option<f32>,
+    motor: Option<crate::implicate::BiomeTransitionMotor>,
+    confidence: f32,
+    measured: bool,
+    provenance: ProvenanceRecord,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct PlacedRegion {
+    u0: f32,
+    u1: f32,
+    v0: f32,
+    v1: f32,
+    parent: Option<usize>,
+    parent_edge: Option<usize>,
+    floor_y: f32,
+    ceil_y: f32,
+}
+
+fn extent_t(scale: f32) -> f32 {
+    if !scale.is_finite() {
+        return 0.5;
+    }
+    ((scale.clamp(0.82, 1.18) - 0.82) / 0.36).clamp(0.0, 1.0)
+}
+
+fn region_observed_provenance(origin: Origin, measured: bool) -> ProvenanceRecord {
+    if measured && origin == Origin::Observed {
+        ProvenanceRecord::new(Origin::Observed, ProducerRelation::ObservedEvidence, 0)
+    } else if origin == Origin::Observed {
+        ProvenanceRecord::new(Origin::Observed, ProducerRelation::SeedContact, 1)
+    } else {
+        ProvenanceRecord::inferred_closure(0)
+    }
+}
+
+fn plan_region_inputs(seed: &ImplicateSeed, frame: &SeedFrame) -> Vec<RegionInput> {
+    let mat_form = |material: u16| -> u32 {
+        seed.materials
+            .get(material as usize)
+            .map(|material| material.form)
+            .unwrap_or(0)
+    };
+    let biome = seed.biome.as_ref().filter(|biome| !biome.regions.is_empty());
+    if let Some(biome) = biome {
+        let mut inputs = Vec::with_capacity(biome.regions.len());
+        for (index, region) in biome.regions.iter().enumerate() {
+            let detail = region.detail.as_ref();
+            let openness = detail
+                .map(|detail| detail.openness)
+                .unwrap_or(region.aperture)
+                .clamp(0.0, 1.0);
+            let ceiling_openness = detail
+                .map(|detail| detail.ceiling_openness)
+                .unwrap_or(if frame.has_ceiling { 0.0 } else { 1.0 })
+                .clamp(0.0, 1.0);
+            let sky_openness = detail
+                .map(|detail| detail.sky_openness)
+                .unwrap_or(ceiling_openness)
+                .clamp(0.0, 1.0);
+            let aspect = detail
+                .map(|detail| detail.aspect)
+                .filter(|aspect| aspect.is_finite() && *aspect > 0.0)
+                .unwrap_or(region.extent[0] / region.extent[1].max(1.0e-4));
+            let provenance = detail
+                .map(|detail| detail.provenance)
+                .unwrap_or_else(|| region_observed_provenance(region.provenance, false));
+            let mut neighbors = Vec::new();
+            for neighbor in region.contact {
+                if neighbor != u16::MAX
+                    && (neighbor as usize) < biome.regions.len()
+                    && neighbor as usize != index
+                    && !neighbors.contains(&(neighbor as usize))
+                {
+                    neighbors.push(neighbor as usize);
+                }
+            }
+            inputs.push(RegionInput {
+                materials: region.materials,
+                extent: region.extent,
+                aperture: region.aperture.clamp(0.0, 1.0),
+                form: region.form,
+                weight: region.weight.max(0.0),
+                light: [
+                    region.light[0].max(0.0),
+                    region.light[1].max(0.0),
+                ],
+                openness,
+                ceiling_openness,
+                sky_openness,
+                portal_width: detail.map(|detail| detail.portal_width).unwrap_or(0.0),
+                portal_height: detail.map(|detail| detail.portal_height).unwrap_or(0.0),
+                portal_offset: detail.map(|detail| detail.portal_offset).unwrap_or(0.0),
+                aspect,
+                confidence: detail.map(|detail| detail.confidence).unwrap_or(0.0),
+                floor_level: detail
+                    .and_then(|detail| detail.floor_level)
+                    .filter(|level| level.is_finite()),
+                ceiling_level: detail
+                    .and_then(|detail| detail.ceiling_level)
+                    .filter(|level| level.is_finite()),
+                provenance,
+                measured: detail.is_some(),
+                neighbors,
+                contact_weights: detail.map(|detail| detail.contact_weights).unwrap_or([0.0; 4]),
+            });
+        }
+        return inputs;
+    }
+    if !seed.rooms.is_empty() {
+        let mut inputs = Vec::with_capacity(seed.rooms.len());
+        for (index, room) in seed.rooms.iter().enumerate() {
+            let mut neighbors = Vec::new();
+            for neighbor in room.neighbors {
+                if neighbor != u16::MAX
+                    && (neighbor as usize) < seed.rooms.len()
+                    && neighbor as usize != index
+                    && !neighbors.contains(&(neighbor as usize))
+                {
+                    neighbors.push(neighbor as usize);
+                }
+            }
+            let mut light = [0.0f32; 2];
+            let mut total_weight = 0.0f32;
+            let mut weighted_emission = 0.0f32;
+            for feature in &seed.features {
+                if feature.room as usize == index {
+                    total_weight += feature.weight.max(0.0);
+                    weighted_emission += feature.emission.max(0.0) * feature.weight.max(0.0);
+                }
+            }
+            light[1] = total_weight;
+            light[0] = if total_weight > 1.0e-6 {
+                weighted_emission / total_weight
+            } else {
+                0.0
+            };
+            let open_fallback = if frame.has_ceiling { 0.0 } else { 1.0 };
+            inputs.push(RegionInput {
+                materials: [room.wall, room.accent, room.floor, room.ceiling],
+                extent: [room.width_scale, room.depth_scale, room.height_scale],
+                aperture: room.opening_share.clamp(0.0, 1.0),
+                form: mat_form(room.wall),
+                weight: room.weight.max(0.0),
+                light,
+                openness: room.opening_share.clamp(0.0, 1.0),
+                ceiling_openness: open_fallback,
+                sky_openness: open_fallback,
+                portal_width: 0.0,
+                portal_height: 0.0,
+                portal_offset: 0.0,
+                aspect: room.width_scale / room.depth_scale.max(1.0e-4),
+                confidence: 1.0,
+                floor_level: None,
+                ceiling_level: None,
+                provenance: ProvenanceRecord::new(Origin::Observed, ProducerRelation::SeedContact, 1),
+                measured: false,
+                neighbors,
+                contact_weights: [0.0; 4],
+            });
+        }
+        return inputs;
+    }
+    let open_fallback = if frame.has_ceiling { 0.0 } else { 1.0 };
+    vec![RegionInput {
+        materials: [frame.mat_wall_dark, frame.mat_wall_dark, frame.mat_floor, frame.mat_ceil],
+        extent: [1.0, 1.0, 1.0],
+        aperture: 0.12,
+        form: mat_form(frame.mat_wall_dark),
+        weight: 1.0,
+        light: [0.0, 0.0],
+        openness: 0.12,
+        ceiling_openness: open_fallback,
+        sky_openness: open_fallback,
+        portal_width: 0.0,
+        portal_height: 0.0,
+        portal_offset: 0.0,
+        aspect: 1.0,
+        confidence: 0.0,
+        floor_level: None,
+        ceiling_level: None,
+        provenance: ProvenanceRecord::inferred_closure(0),
+        measured: false,
+        neighbors: Vec::new(),
+        contact_weights: [0.0; 4],
+    }]
+}
+
+fn region_pair(a: usize, b: usize) -> (usize, usize) {
+    if a <= b { (a, b) } else { (b, a) }
+}
+
+fn plan_edge_drafts(seed: &ImplicateSeed, inputs: &[RegionInput]) -> Vec<EdgeDraft> {
+    let mut drafts: Vec<EdgeDraft> = Vec::new();
+    let mut seen: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+    let biome = seed.biome.as_ref().filter(|biome| !biome.regions.is_empty());
+    if let Some(biome) = biome {
+        for contact in &biome.contacts {
+            let a = contact.a as usize;
+            let b = contact.b as usize;
+            if a >= inputs.len() || b >= inputs.len() || a == b {
+                continue;
+            }
+            let key = region_pair(a, b);
+            if seen.contains_key(&key) {
+                continue;
+            }
+            let detail = contact.detail.as_ref();
+            let mut weight = contact.weight.max(0.0);
+            if let Some(detail) = detail {
+                weight = weight.max(detail.measured_weight);
+            }
+            let slot_a = inputs[key.0]
+                .neighbors
+                .iter()
+                .position(|neighbor| *neighbor == key.1)
+                .map(|slot| inputs[key.0].contact_weights[slot])
+                .unwrap_or(0.0);
+            let slot_b = inputs[key.1]
+                .neighbors
+                .iter()
+                .position(|neighbor| *neighbor == key.0)
+                .map(|slot| inputs[key.1].contact_weights[slot])
+                .unwrap_or(0.0);
+            weight = weight.max(slot_a).max(slot_b);
+            let region_portal_measured = inputs[key.0].measured || inputs[key.1].measured;
+            let portal = if let Some(detail) = detail {
+                let mut width_share = detail.portal_width.max(0.0);
+                let mut height_share = detail.portal_height.max(0.0);
+                let mut offset_share = detail.portal_offset;
+                let open_sky_share = detail.open_sky_share.clamp(0.0, 1.0);
+                if width_share <= 0.0 && height_share <= 0.0 && region_portal_measured {
+                    width_share =
+                        0.5 * (inputs[key.0].portal_width + inputs[key.1].portal_width);
+                    height_share =
+                        0.5 * (inputs[key.0].portal_height + inputs[key.1].portal_height);
+                    offset_share =
+                        0.5 * (inputs[key.0].portal_offset + inputs[key.1].portal_offset);
+                }
+                RegionPortalRelation {
+                    width_share,
+                    height_share,
+                    offset_share,
+                    open_sky_share,
+                    measured: width_share > 0.0
+                        || height_share > 0.0
+                        || open_sky_share > 0.0,
+                }
+            } else if region_portal_measured {
+                RegionPortalRelation {
+                    width_share: 0.5
+                        * (inputs[key.0].portal_width + inputs[key.1].portal_width),
+                    height_share: 0.5
+                        * (inputs[key.0].portal_height + inputs[key.1].portal_height),
+                    offset_share: 0.5
+                        * (inputs[key.0].portal_offset + inputs[key.1].portal_offset),
+                    open_sky_share: 0.0,
+                    measured: true,
+                }
+            } else {
+                RegionPortalRelation::default()
+            };
+            let provenance = detail
+                .map(|detail| detail.provenance)
+                .unwrap_or_else(|| {
+                    region_observed_provenance(contact.provenance, false)
+                });
+            let confidence = detail
+                .map(|detail| detail.confidence)
+                .unwrap_or_else(|| {
+                    if region_portal_measured {
+                        0.5 * (inputs[key.0].confidence + inputs[key.1].confidence)
+                    } else {
+                        0.0
+                    }
+                });
+            let index = drafts.len();
+            seen.insert(key, index);
+            drafts.push(EdgeDraft {
+                a_region: key.0,
+                b_region: key.1,
+                weight: weight.clamp(0.0, 1.0),
+                aperture: contact.aperture.clamp(0.0, 1.0),
+                transmission: contact.transmission.clamp(0.0, 1.0),
+                portal,
+                dihedral: detail.and_then(|detail| detail.dihedral),
+                level_delta: detail.and_then(|detail| detail.level_delta),
+                motor: detail.and_then(|detail| detail.motor),
+                confidence: confidence.clamp(0.0, 1.0),
+                measured: detail.is_some(),
+                provenance,
+            });
+        }
+    }
+    for (index, input) in inputs.iter().enumerate() {
+        for (slot, neighbor) in input.neighbors.iter().enumerate() {
+            let other = *neighbor;
+            if other >= inputs.len() || other == index {
+                continue;
+            }
+            let key = region_pair(index, other);
+            if seen.contains_key(&key) {
+                continue;
+            }
+            let aperture = 0.5 * (inputs[key.0].aperture + inputs[key.1].aperture);
+            let weight = inputs[key.0]
+                .weight
+                .min(inputs[key.1].weight)
+                .max(input.contact_weights.get(slot).copied().unwrap_or(0.0));
+            let portal_measured = inputs[key.0].measured || inputs[key.1].measured;
+            let portal = if portal_measured {
+                RegionPortalRelation {
+                    width_share: 0.5
+                        * (inputs[key.0].portal_width + inputs[key.1].portal_width),
+                    height_share: 0.5
+                        * (inputs[key.0].portal_height + inputs[key.1].portal_height),
+                    offset_share: 0.5
+                        * (inputs[key.0].portal_offset + inputs[key.1].portal_offset),
+                    open_sky_share: 0.0,
+                    measured: true,
+                }
+            } else {
+                RegionPortalRelation::default()
+            };
+            let provenance = inputs[key.0]
+                .provenance
+                .origin
+                .join(inputs[key.1].provenance.origin);
+            let provenance = if provenance == Origin::Observed {
+                ProvenanceRecord::new(Origin::Observed, ProducerRelation::SeedContact, 1)
+            } else {
+                ProvenanceRecord::inferred_closure(0)
+            };
+            let index = drafts.len();
+            seen.insert(key, index);
+            drafts.push(EdgeDraft {
+                a_region: key.0,
+                b_region: key.1,
+                weight: weight.clamp(0.0, 1.0),
+                aperture: aperture.clamp(0.0, 1.0),
+                transmission: (1.0 - aperture).clamp(0.0, 1.0),
+                portal,
+                dihedral: None,
+                level_delta: None,
+                motor: None,
+                confidence: if portal_measured {
+                    0.5 * (inputs[key.0].confidence + inputs[key.1].confidence)
+                } else {
+                    0.0
+                },
+                measured: false,
+                provenance,
+            });
+        }
+    }
+    drafts
+}
+
+fn plan_adjacency(inputs: &[RegionInput], drafts: &[EdgeDraft]) -> Vec<Vec<(usize, usize)>> {
+    let mut adjacency = vec![Vec::new(); inputs.len()];
+    for (index, draft) in drafts.iter().enumerate() {
+        adjacency[draft.a_region].push((draft.b_region, index));
+        adjacency[draft.b_region].push((draft.a_region, index));
+    }
+    for neighbors in &mut adjacency {
+        neighbors.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    }
+    adjacency
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WallDir {
+    NegU,
+    PosU,
+    NegV,
+    PosV,
+}
+
+impl WallDir {
+    const ALL: [WallDir; 4] = [WallDir::PosV, WallDir::PosU, WallDir::NegU, WallDir::NegV];
+
+    fn axis(self) -> u8 {
+        match self {
+            Self::NegU | Self::PosU => 0,
+            Self::NegV | Self::PosV => 1,
+        }
+    }
+}
+
+fn side_preference(draft: &EdgeDraft, frame: &SeedFrame) -> [WallDir; 4] {
+    let mut order = WallDir::ALL;
+    let preferred = if let Some(motor) = draft.motor {
+        let tu = motor.translation[0] * frame.axis_u[0]
+            + motor.translation[2] * frame.axis_u[2];
+        let tv = motor.translation[0] * frame.axis_v[0]
+            + motor.translation[2] * frame.axis_v[2];
+        if tu.abs() >= tv.abs() && tu.abs() > 1.0e-4 {
+            Some(if tu >= 0.0 { WallDir::PosU } else { WallDir::NegU })
+        } else if tv.abs() > 1.0e-4 {
+            Some(if tv >= 0.0 { WallDir::PosV } else { WallDir::NegV })
+        } else {
+            None
+        }
+    } else if let Some(dihedral) = draft.dihedral {
+        let (su, sv) = (dihedral.cos(), dihedral.sin());
+        if su.abs() >= sv.abs() {
+            Some(if su >= 0.0 { WallDir::PosU } else { WallDir::NegU })
+        } else {
+            Some(if sv >= 0.0 { WallDir::PosV } else { WallDir::NegV })
+        }
+    } else {
+        None
+    };
+    if let Some(first) = preferred {
+        let mut rest: Vec<WallDir> = WallDir::ALL
+            .into_iter()
+            .filter(|dir| *dir != first)
+            .collect();
+        let mut out = [first; 4];
+        for (slot, dir) in rest.drain(..).enumerate() {
+            out[slot + 1] = dir;
+        }
+        order = out;
+    }
+    order
+}
+
+const PLAN_MIN_PORTAL_OVERLAP: f32 = 1.45;
+
+fn region_dims(input: &RegionInput, frame: &SeedFrame) -> (f32, f32, f32) {
+    let width_scale = extent_t(input.extent[0]);
+    let depth_scale = extent_t(input.extent[1]);
+    let height_scale = extent_t(input.extent[2]);
+    let half_width = (frame.half_w * (0.32 + 0.48 * width_scale)).clamp(1.25, 5.8);
+    let width = half_width * 2.0;
+    let length = (frame.pitch * 1.15 * (0.55 + 0.95 * depth_scale)).clamp(2.8, 12.0);
+    let base_h = (frame.ceil_y - frame.floor_y).clamp(3.0, 3.8);
+    let height = (base_h * (0.80 + 0.55 * height_scale)).clamp(3.0, 6.0);
+    (width, length, height)
+}
+
+fn rect_overlaps(
+    a: (f32, f32, f32, f32),
+    b: (f32, f32, f32, f32),
+    eps: f32,
+) -> bool {
+    a.1.min(b.1) - a.0.max(b.0) > eps && a.3.min(b.3) - a.2.max(b.2) > eps
+}
+
+fn candidate_offsets(
+    parent_start: f32,
+    parent_end: f32,
+    child_span: f32,
+    placed_rects: &[(f32, f32, f32, f32)],
+    along_u: bool,
+) -> Vec<f32> {
+    let min_overlap = PLAN_MIN_PORTAL_OVERLAP;
+    let lo = parent_start - child_span + min_overlap;
+    let hi = parent_end - min_overlap;
+    if lo > hi + 1.0e-4 {
+        return Vec::new();
+    }
+    let center = 0.5 * (parent_start + parent_end) - 0.5 * child_span;
+    let mut raw = vec![
+        center,
+        parent_start,
+        parent_end - child_span,
+        lo,
+        hi,
+        0.5 * (lo + hi),
+    ];
+    for step in 1..8 {
+        let t = step as f32 / 8.0;
+        raw.push(lo + (hi - lo) * t);
+    }
+    for rect in placed_rects {
+        let (start, end) = if along_u {
+            (rect.0, rect.1)
+        } else {
+            (rect.2, rect.3)
+        };
+        raw.push(start);
+        raw.push(end - child_span);
+        raw.push(end);
+        raw.push(start - child_span);
+    }
+    let mut offsets = Vec::new();
+    for raw in raw {
+        let offset = raw.clamp(lo, hi);
+        if offsets
+            .iter()
+            .all(|existing: &f32| (existing - offset).abs() > 1.0e-3)
+        {
+            offsets.push(offset);
+        }
+    }
+    offsets
+}
+
+fn try_place_child(
+    parent: PlacedRegion,
+    child_width: f32,
+    child_length: f32,
+    side: WallDir,
+    placed: &[Option<PlacedRegion>],
+    placed_rects: &[(f32, f32, f32, f32)],
+) -> Option<PlacedRegion> {
+    let eps = 1.0e-3;
+    let mut candidates: Vec<(f32, f32, f32, f32)> = Vec::new();
+    match side {
+        WallDir::PosV => {
+            let v0 = parent.v1;
+            let v1 = v0 + child_length;
+            for u0 in candidate_offsets(parent.u0, parent.u1, child_width, placed_rects, true) {
+                candidates.push((u0, u0 + child_width, v0, v1));
+            }
+        }
+        WallDir::NegV => {
+            let v1 = parent.v0;
+            let v0 = v1 - child_length;
+            for u0 in candidate_offsets(parent.u0, parent.u1, child_width, placed_rects, true) {
+                candidates.push((u0, u0 + child_width, v0, v1));
+            }
+        }
+        WallDir::PosU => {
+            let u0 = parent.u1;
+            let u1 = u0 + child_width;
+            for v0 in candidate_offsets(parent.v0, parent.v1, child_length, placed_rects, false) {
+                candidates.push((u0, u1, v0, v0 + child_length));
+            }
+        }
+        WallDir::NegU => {
+            let u1 = parent.u0;
+            let u0 = u1 - child_width;
+            for v0 in candidate_offsets(parent.v0, parent.v1, child_length, placed_rects, false) {
+                candidates.push((u0, u1, v0, v0 + child_length));
+            }
+        }
+    }
+    for (u0, u1, v0, v1) in candidates {
+        let overlap = match side {
+            WallDir::PosV | WallDir::NegV => {
+                parent.u1.min(u1) - parent.u0.max(u0)
+            }
+            WallDir::PosU | WallDir::NegU => {
+                parent.v1.min(v1) - parent.v0.max(v0)
+            }
+        };
+        if overlap < PLAN_MIN_PORTAL_OVERLAP - 1.0e-3 {
+            continue;
+        }
+        if placed_rects
+            .iter()
+            .any(|rect| rect_overlaps((u0, u1, v0, v1), *rect, eps))
+        {
+            continue;
+        }
+        let _ = placed;
+        return Some(PlacedRegion {
+            u0,
+            u1,
+            v0,
+            v1,
+            parent: None,
+            parent_edge: None,
+            floor_y: 0.0,
+            ceil_y: 0.0,
+        });
+    }
+    None
+}
+
+fn resolve_floor(
+    input: &RegionInput,
+    parent_floor: Option<f32>,
+    draft: Option<&EdgeDraft>,
+    frame: &SeedFrame,
+) -> f32 {
+    if let Some(level) = input.floor_level {
+        level
+    } else if let (Some(parent), Some(draft)) = (parent_floor, draft) {
+        if let Some(delta) = draft.level_delta.filter(|delta| delta.is_finite()) {
+            parent + delta
+        } else {
+            parent
+        }
+    } else {
+        frame.floor_y
+    }
+}
+
+/// Build the pure region-complex plan for a derived seed frame. Deterministic:
+/// region order, contact order, layout and floor assignment are functions of
+/// the biome contact graph and measured region invariants only.
+pub fn region_complex_plan_for_frame(
+    seed: &ImplicateSeed,
+    frame: &SeedFrame,
+) -> Option<RegionComplexPlan> {
+    if seed.atoms.is_empty() {
+        return None;
+    }
+    let inputs = plan_region_inputs(seed, frame);
+    if inputs.is_empty() {
+        return None;
+    }
+    let drafts = plan_edge_drafts(seed, &inputs);
+    let adjacency = plan_adjacency(&inputs, &drafts);
+    let dims: Vec<(f32, f32, f32)> = inputs
+        .iter()
+        .map(|input| region_dims(input, frame))
+        .collect();
+    let wall_thickness = (frame.pitch * 0.065).clamp(0.34, 0.48);
+    let mut placed: Vec<Option<PlacedRegion>> = vec![None; inputs.len()];
+    let n = inputs.len();
+
+    // Root region is the first observed region (source contact order) and is
+    // anchored at the certified progression anchor.
+    let (root_width, root_length, _) = dims[0];
+    let root_rect = PlacedRegion {
+        u0: frame.u_center - 0.5 * root_width,
+        u1: frame.u_center + 0.5 * root_width,
+        v0: frame.v_anchor,
+        v1: frame.v_anchor + root_length,
+        parent: None,
+        parent_edge: None,
+        floor_y: resolve_floor(&inputs[0], None, None, frame),
+        ceil_y: 0.0,
+    };
+    placed[0] = Some(root_rect);
+    let mut placed_count = 1usize;
+    let mut components = 1usize;
+    let mut max_iterations = n * n + 8;
+    while placed_count < n && max_iterations > 0 {
+        max_iterations -= 1;
+        let placed_rects: Vec<(f32, f32, f32, f32)> = placed
+            .iter()
+            .flatten()
+            .map(|region| (region.u0, region.u1, region.v0, region.v1))
+            .collect();
+        let mut candidates: Vec<(usize, usize, usize)> = Vec::new();
+        for (edge_index, draft) in drafts.iter().enumerate() {
+            let a_placed = placed[draft.a_region].is_some();
+            let b_placed = placed[draft.b_region].is_some();
+            if a_placed && !b_placed {
+                candidates.push((draft.a_region, draft.b_region, edge_index));
+            } else if b_placed && !a_placed {
+                candidates.push((draft.b_region, draft.a_region, edge_index));
+            }
+        }
+        let neighbor_rank = |parent: usize, child: usize| -> usize {
+            inputs[parent]
+                .neighbors
+                .iter()
+                .position(|neighbor| *neighbor == child)
+                .unwrap_or(usize::MAX)
+        };
+        candidates.sort_by(|lhs, rhs| {
+            let placed_neighbors = |region: usize| -> usize {
+                adjacency[region]
+                    .iter()
+                    .filter(|(neighbor, _)| placed[*neighbor].is_some())
+                    .count()
+            };
+            placed_neighbors(rhs.1)
+                .cmp(&placed_neighbors(lhs.1))
+                .then_with(|| neighbor_rank(lhs.0, lhs.1).cmp(&neighbor_rank(rhs.0, rhs.1)))
+                .then_with(|| lhs.2.cmp(&rhs.2))
+                .then_with(|| lhs.0.cmp(&rhs.0))
+                .then_with(|| lhs.1.cmp(&rhs.1))
+        });
+        let mut placed_any = false;
+        for (parent_region, child_region, edge_index) in candidates {
+            let Some(parent) = placed[parent_region] else {
+                continue;
+            };
+            let (child_width, child_length, _) = dims[child_region];
+            for side in side_preference(&drafts[edge_index], frame) {
+                if let Some(mut child) = try_place_child(
+                    parent,
+                    child_width,
+                    child_length,
+                    side,
+                    &placed,
+                    &placed_rects,
+                ) {
+                    child.parent = Some(parent_region);
+                    child.parent_edge = Some(edge_index);
+                    child.floor_y = resolve_floor(
+                        &inputs[child_region],
+                        Some(parent.floor_y),
+                        Some(&drafts[edge_index]),
+                        frame,
+                    );
+                    placed[child_region] = Some(child);
+                    placed_count += 1;
+                    placed_any = true;
+                    break;
+                }
+            }
+            if placed_any {
+                break;
+            }
+        }
+        if placed_any {
+            continue;
+        }
+        // Disconnected graph component: place the next region at a
+        // deterministic free slot to the side of the existing cluster.
+        let Some(region) = (0..n).find(|region| placed[*region].is_none()) else {
+            break;
+        };
+        let (width, length, _) = dims[region];
+        let max_u = placed_rects
+            .iter()
+            .map(|rect| rect.1)
+            .fold(f32::NEG_INFINITY, f32::max);
+        let min_v = placed_rects
+            .iter()
+            .map(|rect| rect.2)
+            .fold(f32::INFINITY, f32::min);
+        let mut v0 = min_v;
+        let mut rect = (max_u + 4.0, max_u + 4.0 + width, v0, v0 + length);
+        let mut guard = 0;
+        while placed_rects
+            .iter()
+            .any(|existing| rect_overlaps(rect, *existing, 1.0e-3))
+            && guard < n * 4
+        {
+            v0 += length + 2.0;
+            rect = (max_u + 4.0, max_u + 4.0 + width, v0, v0 + length);
+            guard += 1;
+        }
+        placed[region] = Some(PlacedRegion {
+            u0: rect.0,
+            u1: rect.1,
+            v0: rect.2,
+            v1: rect.3,
+            parent: None,
+            parent_edge: None,
+            floor_y: resolve_floor(&inputs[region], None, None, frame),
+            ceil_y: 0.0,
+        });
+        placed_count += 1;
+        components += 1;
+    }
+    if placed_count == 0 {
+        return None;
+    }
+
+    // Resolve elevations and heights after every floor is pinned.
+    for region in 0..n {
+        let Some(base) = placed[region] else {
+            continue;
+        };
+        let (_, _, inferred_height) = dims[region];
+        let measured_ceiling = inputs[region]
+            .ceiling_level
+            .filter(|ceiling| *ceiling > base.floor_y + 1.2);
+        let ceil_y = measured_ceiling.unwrap_or(base.floor_y + inferred_height);
+        placed[region] = Some(PlacedRegion {
+            ceil_y,
+            ..base
+        });
+    }
+
+    // Spanning-tree order: depth-first preorder over the observed contact
+    // graph. Node ids follow this order; the route path walks the same tree.
+    let mut children: Vec<Vec<(usize, usize)>> = vec![Vec::new(); n];
+    let mut roots: Vec<usize> = Vec::new();
+    for (region, placed_region) in placed.iter().enumerate() {
+        if let Some(placed_region) = placed_region {
+            if let (Some(parent), Some(edge)) = (placed_region.parent, placed_region.parent_edge) {
+                children[parent].push((edge, region));
+            } else {
+                roots.push(region);
+            }
+        }
+    }
+    for list in &mut children {
+        list.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    }
+    roots.sort_by_key(|region| if *region == 0 { (0usize, 0usize) } else { (1usize, *region) });
+    let mut preorder: Vec<usize> = Vec::with_capacity(n);
+    fn visit(
+        region: usize,
+        children: &[Vec<(usize, usize)>],
+        visited: &mut [bool],
+        preorder: &mut Vec<usize>,
+    ) {
+        if visited[region] {
+            return;
+        }
+        visited[region] = true;
+        preorder.push(region);
+        for &(edge, child) in &children[region] {
+            let _ = edge;
+            visit(child, children, visited, preorder);
+        }
+    }
+    let mut visited = vec![false; n];
+    for root in &roots {
+        visit(*root, &children, &mut visited, &mut preorder);
+    }
+    for region in 0..n {
+        if placed[region].is_some() && !visited[region] {
+            visit(region, &children, &mut visited, &mut preorder);
+        }
+    }
+    let mut region_to_node = vec![usize::MAX; n];
+    for (node_id, region) in preorder.iter().enumerate() {
+        region_to_node[*region] = node_id;
+    }
+
+    // Feature/object ownership by biome region.
+    let mut features_by_region: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for (index, feature) in seed.features.iter().enumerate() {
+        let region = feature.room as usize;
+        if region < n {
+            features_by_region[region].push(index);
+        }
+    }
+    let mut objects_by_region: Vec<Vec<usize>> = vec![Vec::new(); n];
+    if let Some(biome) = seed.biome.as_ref().filter(|biome| !biome.regions.is_empty()) {
+        for (index, object) in biome.objects.iter().enumerate() {
+            let region = object.region as usize;
+            if region < n {
+                objects_by_region[region].push(index);
+            }
+        }
+    }
+
+    // Floor strata: distinct placed floor levels become ordered layers.
+    let mut floor_keys: Vec<i32> = (0..n)
+        .filter_map(|region| placed[region].map(|placed| (placed.floor_y * 20.0).round() as i32))
+        .collect();
+    floor_keys.sort_unstable();
+    floor_keys.dedup();
+    let levels = floor_keys.len().max(1);
+
+    let lamp_material = seed
+        .materials
+        .iter()
+        .enumerate()
+        .max_by(|(a, ma), (b, mb)| {
+            ma.weight
+                .total_cmp(&mb.weight)
+                .then_with(|| b.cmp(a))
+        })
+        .map(|(index, _)| index as u16)
+        .unwrap_or(frame.mat_wall_dark);
+
+    let mut nodes = Vec::with_capacity(n);
+    for (node_id, region) in preorder.iter().enumerate() {
+        let Some(placed_region) = placed[*region] else {
+            continue;
+        };
+        let input = &inputs[*region];
+        let (width, length, _) = dims[*region];
+        let layer = floor_keys
+            .iter()
+            .position(|key| *key == (placed_region.floor_y * 20.0).round() as i32)
+            .unwrap_or(0) as i32;
+        let sky = input.sky_openness >= 0.5 || input.ceiling_openness >= 0.5 || !frame.has_ceiling;
+        let has_ceiling =
+            frame.has_ceiling && input.sky_openness < 0.5 && input.ceiling_openness < 0.5;
+        let features = features_by_region[*region].clone();
+        let observed_luminaire = features
+            .iter()
+            .any(|index| feature_is_luminaire(&seed.features[*index]));
+        let parent_node = placed_region
+            .parent
+            .map(|parent| region_to_node[parent])
+            .filter(|parent| *parent != usize::MAX);
+        let parent_edge = placed_region.parent_edge;
+        nodes.push(RegionComplexNode {
+            id: node_id,
+            k: node_id as i32,
+            region: *region,
+            parent: parent_node,
+            parent_edge,
+            layer,
+            u0: placed_region.u0,
+            u1: placed_region.u1,
+            v0: placed_region.v0,
+            v1: placed_region.v1,
+            u_center: 0.5 * (placed_region.u0 + placed_region.u1),
+            v_mid: 0.5 * (placed_region.v0 + placed_region.v1),
+            width,
+            length,
+            height: (placed_region.ceil_y - placed_region.floor_y).max(1.0),
+            half_width: 0.5 * width,
+            floor_y: placed_region.floor_y,
+            ceil_y: placed_region.ceil_y,
+            floor_level: input.floor_level,
+            ceiling_level: input.ceiling_level,
+            openness: input.openness,
+            aperture: input.aperture,
+            ceiling_openness: input.ceiling_openness,
+            sky_openness: input.sky_openness,
+            portal_width: input.portal_width,
+            portal_height: input.portal_height,
+            portal_offset: input.portal_offset,
+            aspect: input.aspect,
+            extent: input.extent,
+            material_form: input.form,
+            wall: input.materials[0],
+            accent: input.materials[1],
+            floor: input.materials[2],
+            ceiling: input.materials[3],
+            light: input.light,
+            features,
+            objects: objects_by_region[*region].clone(),
+            observed_luminaire,
+            has_ceiling,
+            sky,
+            measured: input.measured,
+            provenance: input.provenance,
+        });
+    }
+    let mut edges = Vec::with_capacity(drafts.len());
+    for (edge_id, draft) in drafts.iter().enumerate() {
+        let a = region_to_node[draft.a_region];
+        let b = region_to_node[draft.b_region];
+        if a == usize::MAX || b == usize::MAX {
+            continue;
+        }
+        let mut edge = RegionComplexEdge {
+            id: edge_id,
+            a,
+            b,
+            a_region: draft.a_region,
+            b_region: draft.b_region,
+            weight: draft.weight,
+            aperture: draft.aperture,
+            transmission: draft.transmission,
+            portal: draft.portal,
+            dihedral: draft.dihedral,
+            level_delta: draft.level_delta,
+            motor: draft.motor,
+            confidence: draft.confidence,
+            measured: draft.measured,
+            provenance: draft.provenance,
+            physical: false,
+            tree: false,
+            portal_kind: 0,
+        };
+        edge.tree = nodes
+            .get(a)
+            .is_some_and(|node| node.parent_edge == Some(edge_id))
+            || nodes
+                .get(b)
+                .is_some_and(|node| node.parent_edge == Some(edge_id));
+        if let (Some(node_a), Some(node_b)) = (nodes.get(a), nodes.get(b)) {
+            edge.physical = shared_boundary(node_a, node_b)
+                .is_some_and(|(_, _, s0, s1)| s1 - s0 >= PLAN_MIN_PORTAL_OVERLAP - 0.05);
+        }
+        edge.portal_kind = edge_portal_kind(&edge);
+        edges.push(edge);
+    }
+    let node_count = nodes.len();
+    let edge_count = edges.len();
+    let branches = (0..node_count)
+        .filter(|node| {
+            nodes
+                .iter()
+                .filter(|child| child.parent == Some(*node))
+                .count()
+                >= 2
+        })
+        .count();
+    let loops = (edge_count + components).saturating_sub(node_count);
+    Some(RegionComplexPlan {
+        schema: "rheo-region-complex-plan/1".into(),
+        nodes,
+        edges,
+        wall_thickness,
+        lamp_material,
+        root: 0,
+        components,
+        branches,
+        loops,
+        levels,
+    })
+}
+
+/// Pure region-complex plan for an architecture window.
+pub fn region_complex_plan(
+    seed: &ImplicateSeed,
+    options: UnfoldOptions,
+    origin: [f32; 3],
+    high: [f32; 3],
+) -> Option<RegionComplexPlan> {
+    let frame = derive_seed_frame(seed, options, origin, high);
+    region_complex_plan_for_frame(seed, &frame)
+}
+
+fn edge_portal_kind(edge: &RegionComplexEdge) -> u8 {
+    let open = edge.aperture >= 0.65
+        || (edge.portal.measured
+            && edge.portal.height_share >= 0.65
+            && edge.portal.width_share >= 0.45)
+        || edge.portal.open_sky_share >= 0.5;
+    let wide = !open
+        && (edge.portal.width_share >= 0.35 || edge.aperture >= 0.30);
+    if open {
+        1
+    } else if wide {
+        2
+    } else {
+        0
+    }
+}
+
+/// Shared boundary between two region rectangles: `(axis, boundary, s0, s1)`
+/// where axis 0 is a constant-U wall and axis 1 a constant-V wall.
+fn shared_boundary(
+    a: &RegionComplexNode,
+    b: &RegionComplexNode,
+) -> Option<(u8, f32, f32, f32)> {
+    let eps = 0.05;
+    let mut best: Option<(u8, f32, f32, f32, f32)> = None;
+    let mut consider = |axis: u8, boundary: f32, s0: f32, s1: f32| {
+        let overlap = s1 - s0;
+        if overlap > 1.0e-3
+            && best.is_none_or(|existing| overlap > existing.4)
+        {
+            best = Some((axis, boundary, s0, s1, overlap));
+        }
+    };
+    if (a.u1 - b.u0).abs() <= eps {
+        consider(0, 0.5 * (a.u1 + b.u0), a.v0.max(b.v0), a.v1.min(b.v1));
+    }
+    if (b.u1 - a.u0).abs() <= eps {
+        consider(0, 0.5 * (b.u1 + a.u0), a.v0.max(b.v0), a.v1.min(b.v1));
+    }
+    if (a.v1 - b.v0).abs() <= eps {
+        consider(1, 0.5 * (a.v1 + b.v0), a.u0.max(b.u0), a.u1.min(b.u1));
+    }
+    if (b.v1 - a.v0).abs() <= eps {
+        consider(1, 0.5 * (b.v1 + a.v0), a.u0.max(b.u0), a.u1.min(b.u1));
+    }
+    best.map(|(axis, boundary, s0, s1, _)| (axis, boundary, s0, s1))
+}
+
+#[derive(Clone, Copy, Debug)]
+struct PortalBuild {
+    axis: u8,
+    boundary: f32,
+    s0: f32,
+    s1: f32,
+    o0: f32,
+    o1: f32,
+    door_half: f32,
+    door_top: f32,
+    shoulder: f32,
+    arch_rise: f32,
+    bottom_y: f32,
+    kind: u8,
+    opening: f32,
+    is_open: bool,
+    wide: bool,
+    partition_top: f32,
+    min_cy: f32,
+    min_floor: f32,
+    max_floor: f32,
+    wall_thickness: f32,
+    panel_arch: bool,
+}
+
+fn portal_build(
+    plan: &RegionComplexPlan,
+    edge: &RegionComplexEdge,
+    _frame: &SeedFrame,
+) -> Option<PortalBuild> {
+    let node_a = plan.nodes.get(edge.a)?;
+    let node_b = plan.nodes.get(edge.b)?;
+    let (axis, boundary, s0, s1) = shared_boundary(node_a, node_b)?;
+    let overlap_len = s1 - s0;
+    if overlap_len < 1.0 {
+        return None;
+    }
+    let measured_width = edge.portal.measured && edge.portal.width_share > 1.0e-4;
+    let legacy_frac = (2.0 * edge.aperture.clamp(0.0, 0.9)).sqrt().clamp(0.25, 0.68);
+    let frac = if measured_width {
+        edge.portal.width_share.clamp(0.10, 0.95)
+    } else {
+        legacy_frac
+    };
+    let reference_dim = if axis == 1 {
+        node_a.width.min(node_b.width)
+    } else {
+        node_a.length.min(node_b.length)
+    };
+    let max_half = (0.5 * overlap_len - 0.08).max(0.15);
+    let min_half = 0.55f32.min(max_half);
+    let door_half = (0.5 * reference_dim * frac).clamp(min_half, max_half);
+    let opening = edge.aperture.clamp(0.02, 0.8);
+    let kind = edge.portal_kind;
+    let wide = kind == 2;
+    let is_open = kind == 1;
+    let min_floor = node_a.floor_y.min(node_b.floor_y);
+    let max_floor = node_a.floor_y.max(node_b.floor_y);
+    let min_cy = node_a.ceil_y.min(node_b.ceil_y);
+    let partition_top = node_a.ceil_y.max(node_b.ceil_y);
+    let avail_h = (min_cy - max_floor).max(0.5);
+    let door_top = if is_open {
+        min_cy
+    } else {
+        let clearance = 2.35f32.min((avail_h - 0.08).max(0.5));
+        let raw = max_floor
+            + avail_h * (1.0 - opening - 0.16).clamp(0.55, 0.82);
+        raw.max(max_floor + clearance)
+            .min((min_cy - 0.02).max(max_floor + 0.4))
+    };
+    let panel_arch = !is_open
+        && (node_a.material_form == crate::observed_level::MATERIAL_FORM_PANEL
+            || node_b.material_form == crate::observed_level::MATERIAL_FORM_PANEL);
+    let (arch_rise, shoulder) = if panel_arch {
+        let min_h = (min_cy - max_floor).max(1.2);
+        let rise = if wide {
+            (min_h * 0.085).clamp(0.32, 0.70)
+        } else {
+            (min_h * 0.105).clamp(0.45, 0.95)
+        };
+        let shoulder = (door_top - rise).max(max_floor + min_h * 0.5);
+        let rise = (door_top - shoulder).max(0.0);
+        (rise, shoulder)
+    } else {
+        (0.0, door_top)
+    };
+    let free = (overlap_len - 2.0 * door_half).max(0.0);
+    let mid = (0.5 * (s0 + s1) + edge.portal.offset_share.clamp(-1.0, 1.0) * 0.5 * free)
+        .clamp(s0 + door_half, s1 - door_half);
+    let o0 = mid - door_half;
+    let o1 = mid + door_half;
+    Some(PortalBuild {
+        axis,
+        boundary,
+        s0,
+        s1,
+        o0,
+        o1,
+        door_half,
+        door_top,
+        shoulder,
+        arch_rise,
+        bottom_y: max_floor,
+        kind,
+        opening,
+        is_open,
+        wide,
+        partition_top,
+        min_cy,
+        min_floor,
+        max_floor,
+        wall_thickness: plan.wall_thickness,
+        panel_arch,
+    })
+}
+
+fn plan_portal_builds(
+    plan: &RegionComplexPlan,
+    frame: &SeedFrame,
+) -> Vec<Option<PortalBuild>> {
+    plan.edges
+        .iter()
+        .map(|edge| {
+            if edge.physical || edge.tree {
+                portal_build(plan, edge, frame)
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// Portal relation of one chamber (compatibility projection of the plan's
+/// primary ingress edge). Width/offset/headroom/arch form derive from the
+/// measured transition relation, never from `k`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ChamberPortalSpec {
     pub kind: u8,
@@ -6700,11 +8104,21 @@ pub struct ChamberPortalSpec {
     pub wall_thickness: f32,
 }
 
-/// Pure per-chamber closure specification derived from the biome region,
-/// predecessor transition and measured frame: extents/height/openness,
-/// portal with observer headroom, material/form style, light cues and the
-/// exact feature supports owned by this chamber's region. Emitted closure
-/// quads read this spec; no chamber-specific constants live in the emitters.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChamberAnnexSpec {
+    pub side: f32,
+    pub v0: f32,
+    pub v1: f32,
+    pub open_top: f32,
+    pub annex_ceil: f32,
+    pub wall_u: f32,
+    pub outer_u: f32,
+    pub far_u: f32,
+}
+
+/// Compatibility view of one plan node. Emitted geometry, reports and routes
+/// read [`RegionComplexPlan`] directly; this projection exists for callers of
+/// the older diagnostic API.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChamberSpec {
     pub k: i32,
@@ -6728,7 +8142,6 @@ pub struct ChamberSpec {
     pub openness: f32,
     pub aperture: f32,
     pub material_form: u32,
-    pub style: ChamberStyle,
     pub variant: usize,
     pub wall: u16,
     pub accent: u16,
@@ -6742,442 +8155,120 @@ pub struct ChamberSpec {
     pub pylon_side: f32,
 }
 
+fn material_form_style(material_form: u32) -> &'static str {
+    if material_form == crate::observed_level::MATERIAL_FORM_PANEL {
+        "panel"
+    } else {
+        "stone"
+    }
+}
+
+fn node_variant(plan: &RegionComplexPlan, node: &RegionComplexNode) -> u8 {
+    match plan.child_count(node.id) {
+        0 => 0,
+        1 => 1,
+        _ => 2,
+    }
+}
+
+fn node_pylon_side(seed: &ImplicateSeed, node: &RegionComplexNode) -> f32 {
+    for index in &node.features {
+        if let Some(feature) = seed.features.get(*index)
+            && feature.support == 1
+            && feature.anchor[0].abs() > 0.05
+        {
+            return if feature.anchor[0] >= 0.0 { 1.0 } else { -1.0 };
+        }
+    }
+    if node.region % 2 == 0 {
+        1.0
+    } else {
+        -1.0
+    }
+}
+
 impl ChamberSpec {
     pub fn style_label(&self) -> &'static str {
-        self.style.label()
-    }
-
-    pub fn as_room(&self) -> SeedRoom {
-        SeedRoom {
-            wall: self.wall,
-            accent: self.accent,
-            floor: self.floor,
-            ceiling: self.ceiling,
-            weight: 0.0,
-            width_scale: 1.0,
-            depth_scale: 1.0,
-            height_scale: 1.0,
-            opening_share: self.aperture,
-            neighbors: [u16::MAX; 4],
-        }
+        material_form_style(self.material_form)
     }
 }
 
-struct ChamberPlan {
-    wall_pos: Vec<f32>,
-    k_lo: i32,
-    first_k: i32,
-    last_k: i32,
-    wall_thickness: f32,
-    lamp_material: u16,
-    specs: Vec<ChamberSpec>,
-    spec_index: BTreeMap<i32, usize>,
+fn chamber_spec_from_plan(
+    seed: &ImplicateSeed,
+    plan: &RegionComplexPlan,
+    frame: &SeedFrame,
+    portal_builds: &[Option<PortalBuild>],
+    node: &RegionComplexNode,
+) -> ChamberSpec {
+    let primary_edge = node.parent_edge.and_then(|edge| plan.edges.get(edge));
+    let primary_build = node
+        .parent_edge
+        .and_then(|edge| portal_builds.get(edge).copied().flatten());
+    let portal = primary_build.map(|build| ChamberPortalSpec {
+        kind: build.kind,
+        opening: build.opening,
+        half_width: build.door_half,
+        door_top: build.door_top,
+        arch_rise: build.arch_rise,
+        shoulder: build.shoulder,
+        is_open: build.is_open,
+        wide_arch: build.wide,
+        u_lo: if build.axis == 1 { build.s0 } else { node.u0 },
+        u_hi: if build.axis == 1 { build.s1 } else { node.u1 },
+        partition_top: build.partition_top,
+        min_cy: build.min_cy,
+        v_wall: build.boundary,
+        wall_thickness: plan.wall_thickness,
+    });
+    let (iu0, iu1, iv0, iv1) = node_interior_bounds_for_node(plan, node);
+    let _ = frame;
+    ChamberSpec {
+        k: node.k,
+        region: node.region,
+        predecessor: node.parent.map(|parent| plan.nodes[parent].region),
+        transition_weight: primary_edge.map(|edge| edge.weight).unwrap_or(0.0),
+        width: node.width,
+        length: node.length,
+        height: node.height,
+        half_width: node.half_width,
+        f0: iv0,
+        f1: iv1,
+        v0: node.v0,
+        v1: node.v1,
+        u_lo: iu0,
+        u_hi: iu1,
+        u_center: node.u_center,
+        v_mid: node.v_mid,
+        floor_y: node.floor_y,
+        ceil_y: node.ceil_y,
+        openness: node.aperture,
+        aperture: node.aperture,
+        material_form: node.material_form,
+        variant: node_variant(plan, node) as usize,
+        wall: node.wall,
+        accent: node.accent,
+        floor: node.floor,
+        ceiling: node.ceiling,
+        portal,
+        annex: None,
+        observed_luminaire: node.observed_luminaire,
+        features: node.features.clone(),
+        light: node.light,
+        pylon_side: node_pylon_side(seed, node),
+    }
 }
 
-impl ChamberPlan {
-    fn spec(&self, k: i32) -> &ChamberSpec {
-        self.spec_index
-            .get(&k)
-            .map(|index| &self.specs[*index])
-            .unwrap_or(&self.specs[0])
-    }
-
-    fn wall_v(&self, k: i32) -> f32 {
-        self.wall_pos[(k - self.k_lo) as usize]
-    }
-}
-
-/// Deterministic structural variant for a chamber theme. A single-theme
-/// seed keeps the full base kit (diagnostic/test fixtures stay stable); a
-/// multi-theme world spreads its observed regions across distinct room kits.
-fn closure_chamber_variant(seed: &ImplicateSeed, theme_idx: usize, theme_count: usize) -> usize {
-    if theme_count <= 1 {
-        return 0;
-    }
-    let h = cell_hash01(seed, theme_idx as i32, 73, 31);
-    (theme_idx + (h * 3.0) as usize) % 3
-}
-
-fn biome_transition_weight(seed: &ImplicateSeed, from: usize, to: usize) -> f32 {
-    seed.biome
-        .as_ref()
-        .and_then(|biome| {
-            biome
-                .contacts
-                .iter()
-                .find(|contact| {
-                    (contact.a as usize == from && contact.b as usize == to)
-                        || (contact.a as usize == to && contact.b as usize == from)
-                })
-                .map(|contact| contact.weight)
-        })
-        .unwrap_or(0.0)
-}
-
-/// Pure closure planner: derive every chamber spec and its relation before
-/// any quad is emitted. Observed envelope and inferred continuation share the
-/// same plan; quads are emitted from these specs with one provenance law.
-fn chamber_plan(seed: &ImplicateSeed, frame: &SeedFrame) -> Option<ChamberPlan> {
-    let SeedFrame {
-        u_center,
-        v_anchor,
-        floor_y,
-        ceil_y,
-        half_w,
-        pitch,
-        u_min,
-        u_max,
-        v_min,
-        v_max,
-        mat_floor,
-        mat_wall_dark,
-        mat_ceil,
-        ..
-    } = *frame;
-    let biome_themes: Vec<SeedRoom> = seed
-        .biome
-        .as_ref()
-        .map(|biome| {
-            biome
-                .regions
-                .iter()
-                .map(|region| SeedRoom {
-                    wall: region.materials[0],
-                    accent: region.materials[1],
-                    floor: region.materials[2],
-                    ceiling: region.materials[3],
-                    weight: region.weight,
-                    width_scale: region.extent[0],
-                    depth_scale: region.extent[1],
-                    height_scale: region.extent[2],
-                    opening_share: region.aperture,
-                    neighbors: region.contact,
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    let default_theme = SeedRoom {
-        wall: mat_wall_dark,
-        accent: mat_wall_dark,
-        floor: mat_floor,
-        ceiling: mat_ceil,
-        weight: 1.0,
-        width_scale: 1.0,
-        depth_scale: 1.0,
-        height_scale: 1.0,
-        opening_share: 0.12,
-        neighbors: [u16::MAX; 4],
-    };
-    let themes: Vec<SeedRoom> = if !biome_themes.is_empty() {
-        biome_themes
-    } else if !seed.rooms.is_empty() {
-        seed.rooms.clone()
-    } else {
-        vec![default_theme]
-    };
-    let height = (ceil_y - floor_y).max(1.0);
-    let mat_form = |material: u16| -> u32 {
-        seed.materials
-            .get(material as usize)
-            .map(|m| m.form)
-            .unwrap_or(0)
-    };
-    let panel_weight: f32 = themes
-        .iter()
-        .filter(|theme| mat_form(theme.wall) == crate::observed_level::MATERIAL_FORM_PANEL)
-        .map(|theme| theme.weight.max(0.0))
-        .sum();
-    let total_theme_weight: f32 = themes.iter().map(|theme| theme.weight.max(0.0)).sum();
-    let industrial_world = total_theme_weight > 0.0
-        && panel_weight >= 0.5 * total_theme_weight;
-    let lamp_material = seed
-        .materials
-        .iter()
-        .enumerate()
-        .max_by(|(_, a), (_, b)| {
-            let la = 0.2126 * a.albedo[0] + 0.7152 * a.albedo[1] + 0.0722 * a.albedo[2];
-            let lb = 0.2126 * b.albedo[0] + 0.7152 * b.albedo[1] + 0.0722 * b.albedo[2];
-            la.total_cmp(&lb)
-        })
-        .map(|(index, _)| index as u16)
-        .unwrap_or(mat_wall_dark);
-    let margin = (u_max - u_min).abs().max((v_max - v_min).abs()) * 0.02;
-    let v_lo = v_min - margin - pitch * 2.0;
-    let v_hi = v_max + margin + pitch * 2.0;
-    let min_bay = (pitch * 1.15 * 0.55 * 0.92).max(1.2);
-    let max_bay = (pitch * 1.15 * 1.50 * 1.08).max(min_bay);
-    let search_lo = ((v_lo - v_anchor) / max_bay).floor() as i32 - 4;
-    let search_hi = ((v_hi - v_anchor) / min_bay).ceil() as i32 + 4;
-    let k_lo = search_lo.min(0) - 1;
-    let k_hi = search_hi.max(0) + 1;
-    let seq_idx = |k: i32| (k - k_lo) as usize;
-    let theme_seq = biome_theme_sequence(seed, &themes, k_lo, k_hi);
-    let theme_index_for = |k: i32| -> usize { theme_seq[seq_idx(k)] };
-    let theme_for = |k: i32| -> SeedRoom { themes[theme_index_for(k)] };
-    let chamber_industrial = |k: i32| -> bool {
-        if !industrial_world {
-            return false;
-        }
-        mat_form(theme_for(k).wall) == crate::observed_level::MATERIAL_FORM_PANEL
-    };
-    let extent_t = |scale: f32| -> f32 {
-        ((scale.clamp(0.82, 1.18) - 0.82) / 0.36).clamp(0.0, 1.0)
-    };
-    let room_observed_luminaire = |k: i32| -> bool {
-        let room = theme_index_for(k);
-        seed.features
-            .iter()
-            .any(|feature| feature.room as usize == room && feature_is_luminaire(feature))
-    };
-    let bay_len = |k: i32| -> f32 {
-        let theme = theme_for(k);
-        let jitter = 1.0 + (cell_hash01(seed, k, 43, 19) - 0.5) * 0.14;
-        let factor = 0.55 + 0.95 * extent_t(theme.depth_scale);
-        (pitch * 1.15 * factor * jitter).clamp(2.8, 12.0)
-    };
-    let room_half_w = |k: i32| -> f32 {
-        let theme = theme_for(k);
-        let jitter = 1.0 + (cell_hash01(seed, k, 47, 23) - 0.5) * 0.40;
-        let factor = 0.32 + 0.48 * extent_t(theme.width_scale);
-        (half_w * factor * jitter).clamp(1.25, 5.8)
-    };
-    let room_ceil = |k: i32| -> f32 {
-        let theme = theme_for(k);
-        let jitter = 1.0 + (cell_hash01(seed, k, 53, 29) - 0.5) * 0.32;
-        let factor = 0.80 + 0.55 * extent_t(theme.height_scale);
-        let base_h = height.clamp(3.0, 3.8);
-        let h = (base_h * factor * jitter).clamp(3.0, 6.0);
-        floor_y + h
-    };
-    let mut wall_pos = vec![0.0f32; (k_hi - k_lo + 2) as usize];
-    let widx = |k: i32| (k - k_lo) as usize;
-    wall_pos[widx(0)] = v_anchor;
-    for k in 0..=k_hi {
-        wall_pos[widx(k + 1)] = wall_pos[widx(k)] + bay_len(k);
-    }
-    for k in (k_lo..0).rev() {
-        wall_pos[widx(k)] = wall_pos[widx(k + 1)] - bay_len(k);
-    }
-    let wall_v = |k: i32| -> f32 { wall_pos[widx(k)] };
-    let mut room_ks: Vec<i32> = Vec::new();
-    for k in search_lo..=search_hi {
-        let v0 = wall_v(k);
-        let v1 = wall_v(k + 1);
-        if v1 > v_lo + 0.05 && v0 < v_hi - 0.05 {
-            room_ks.push(k);
-        }
-    }
-    if room_ks.is_empty() {
-        return None;
-    }
-    let first_k = *room_ks.first().unwrap();
-    let last_k = *room_ks.last().unwrap();
-    let wall_thickness = (pitch * 0.065).clamp(0.34, 0.48);
-    let pylon_side_for = |k: i32| -> f32 {
-        if cell_hash01(seed, k, 61, 37) > 0.5 { 1.0 } else { -1.0 }
-    };
-    let mut annexes: BTreeMap<i32, ChamberAnnexSpec> = BTreeMap::new();
-    for &k in &room_ks {
-        let want = k == 0 || cell_hash01(seed, k, 83, 47) > 0.40;
-        if !want {
-            continue;
-        }
-        let hw = room_half_w(k);
-        let v0 = wall_v(k);
-        let v1 = wall_v(k + 1);
-        let f0 = if k == first_k { v0 } else { v0 + wall_thickness * 0.5 };
-        let f1 = if k == last_k { v1 } else { v1 - wall_thickness * 0.5 };
-        let room_len = (v1 - v0).max(1.0);
-        let cy = room_ceil(k);
-        let room_h = (cy - floor_y).max(1.0);
-        let side = -pylon_side_for(k);
-        let vc = f0 + room_len * (0.58 + (cell_hash01(seed, k, 97, 59) - 0.5) * 0.10);
-        let open_len = (room_len * 0.42).clamp(2.2, 3.4);
-        let ov0 = (vc - 0.5 * open_len).max(f0 + 0.35);
-        let ov1 = (vc + 0.5 * open_len).min(f1 - 0.35);
-        if ov1 - ov0 < 1.2 {
-            continue;
-        }
-        let open_lo = (floor_y + room_h * 0.45).min(floor_y + 2.4).max(floor_y + 1.5);
-        let open_hi = (cy - 0.55).max(open_lo + 0.05);
-        let open_top = (floor_y + room_h * 0.68).clamp(open_lo, open_hi);
-        let depth = (2.8 + 2.0 * cell_hash01(seed, k, 101, 61)).clamp(2.6, 4.6);
-        let annex_ceil = (open_top + 0.35).min(cy - 0.35);
-        let wall_u = if side > 0.0 { u_center + hw } else { u_center - hw };
-        let outer_u = wall_u + side * 0.42;
-        let far_u = outer_u + side * depth;
-        annexes.insert(
-            k,
-            ChamberAnnexSpec {
-                side,
-                v0: ov0,
-                v1: ov1,
-                open_top,
-                annex_ceil,
-                wall_u,
-                outer_u,
-                far_u,
-            },
-        );
-    }
-    // Portal specs derived before emission from the predecessor transition.
-    let mut portals: BTreeMap<i32, ChamberPortalSpec> = BTreeMap::new();
-    for &k in &room_ks {
-        if k == first_k {
-            continue;
-        }
-        let prev = k - 1;
-        let t_prev = theme_for(prev);
-        let t_cur = theme_for(k);
-        let vw = wall_v(k);
-        let hw_prev = room_half_w(prev);
-        let hw_cur = room_half_w(k);
-        let u_lo = (u_center - hw_prev).min(u_center - hw_cur);
-        let u_hi = (u_center + hw_prev).max(u_center + hw_cur);
-        let cy_prev = room_ceil(prev);
-        let cy_cur = room_ceil(k);
-        let top = cy_prev.max(cy_cur);
-        let min_cy = cy_prev.min(cy_cur);
-        let opening = 0.5 * (t_prev.opening_share + t_cur.opening_share).clamp(0.02, 0.6);
-        let base_hw = hw_prev.min(hw_cur);
-        let min_h = (min_cy - floor_y).max(1.2);
-        let portal_kind = k.rem_euclid(3);
-        let open_portal = portal_kind == 1;
-        let wide_arch = portal_kind == 2;
-        let door_half = if open_portal {
-            base_hw
-        } else if wide_arch {
-            (base_hw * 0.64).clamp(0.5, base_hw * 0.72)
-        } else {
-            (base_hw * (2.0 * opening).sqrt().clamp(0.25, 0.68)).clamp(0.35, base_hw * 0.55)
-        };
-        let door_top = if open_portal {
-            min_cy
-        } else {
-            let clearance = 2.35f32.min(min_h - 0.25);
-            (floor_y + min_h * (1.0 - opening - 0.16).clamp(0.55, 0.82))
-                .max(floor_y + clearance)
-        };
-        let panel_here = chamber_industrial(k);
-        let arch_rise = if open_portal || !panel_here {
-            0.0
-        } else if wide_arch {
-            (min_h * 0.085).clamp(0.32, 0.70)
-        } else {
-            (min_h * 0.105).clamp(0.45, 0.95)
-        };
-        let shoulder = (door_top - arch_rise).max(floor_y + min_h * 0.50);
-        portals.insert(
-            k,
-            ChamberPortalSpec {
-                kind: portal_kind as u8,
-                opening,
-                half_width: door_half,
-                door_top,
-                arch_rise,
-                shoulder,
-                is_open: open_portal,
-                wide_arch,
-                u_lo,
-                u_hi,
-                partition_top: top,
-                min_cy,
-                v_wall: vw,
-                wall_thickness,
-            },
-        );
-    }
-    let mut specs: Vec<ChamberSpec> = Vec::with_capacity(room_ks.len());
-    for &k in &room_ks {
-        let region = theme_index_for(k);
-        let theme = themes[region];
-        let panel_here = chamber_industrial(k);
-        let variant = closure_chamber_variant(seed, region, themes.len());
-        let v0 = wall_v(k);
-        let v1 = wall_v(k + 1);
-        let f0 = if k == first_k { v0 } else { v0 + wall_thickness * 0.5 };
-        let f1 = if k == last_k { v1 } else { v1 - wall_thickness * 0.5 };
-        let hw = room_half_w(k);
-        let cy = room_ceil(k);
-        let predecessor = if k == first_k {
-            None
-        } else {
-            Some(theme_index_for(k - 1))
-        };
-        let transition_weight = predecessor
-            .map(|prev| biome_transition_weight(seed, prev, region))
-            .unwrap_or(0.0);
-        let light = seed
-            .biome
-            .as_ref()
-            .and_then(|biome| biome.regions.get(region))
-            .map(|region| region.light)
-            .unwrap_or([0.0, 0.0]);
-        let features = seed
-            .features
-            .iter()
-            .enumerate()
-            .filter(|(_, feature)| feature.room as usize == region)
-            .map(|(index, _)| index)
-            .collect();
-        specs.push(ChamberSpec {
-            k,
-            region,
-            predecessor,
-            transition_weight,
-            width: hw * 2.0,
-            length: (v1 - v0).max(1.0),
-            height: (cy - floor_y).max(1.0),
-            half_width: hw,
-            f0,
-            f1,
-            v0,
-            v1,
-            u_lo: u_center - hw,
-            u_hi: u_center + hw,
-            u_center,
-            v_mid: 0.5 * (v0 + v1),
-            floor_y,
-            ceil_y: cy,
-            openness: theme.opening_share.clamp(0.0, 1.0),
-            aperture: theme.opening_share.clamp(0.0, 1.0),
-            material_form: mat_form(theme.wall),
-            style: if panel_here { ChamberStyle::Panel } else { ChamberStyle::Stone },
-            variant,
-            wall: theme.wall,
-            accent: theme.accent,
-            floor: theme.floor,
-            ceiling: theme.ceiling,
-            portal: portals.get(&k).copied(),
-            annex: annexes.get(&k).copied(),
-            observed_luminaire: room_observed_luminaire(k),
-            features,
-            light,
-            pylon_side: pylon_side_for(k),
-        });
-    }
-    let spec_index = specs
-        .iter()
-        .enumerate()
-        .map(|(index, spec)| (spec.k, index))
-        .collect();
-    Some(ChamberPlan {
-        wall_pos,
-        k_lo,
-        first_k,
-        last_k,
-        wall_thickness,
-        lamp_material,
-        specs,
-        spec_index,
-    })
-}
-
-/// Pure chamber specs for the current closure frame (diagnostic/tests).
+/// Pure chamber specs projected from the region-complex plan for the current
+/// closure frame (diagnostic/tests).
 pub fn chamber_specs_for_frame(seed: &ImplicateSeed, frame: &SeedFrame) -> Vec<ChamberSpec> {
-    chamber_plan(seed, frame)
-        .map(|plan| plan.specs)
-        .unwrap_or_default()
+    let Some(plan) = region_complex_plan_for_frame(seed, frame) else {
+        return Vec::new();
+    };
+    let portal_builds = plan_portal_builds(&plan, frame);
+    plan.nodes
+        .iter()
+        .map(|node| chamber_spec_from_plan(seed, &plan, frame, &portal_builds, node))
+        .collect()
 }
 
 /// Pure chamber specs for an architecture window.
@@ -7191,40 +8282,131 @@ pub fn chamber_specs(
     chamber_specs_for_frame(seed, &frame)
 }
 
+/// One contact edge in the closure report.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClosureEdgeReport {
+    pub id: usize,
+    pub a: usize,
+    pub b: usize,
+    pub a_region: usize,
+    pub b_region: usize,
+    pub weight: f32,
+    pub aperture: f32,
+    pub transmission: f32,
+    pub portal_kind: u8,
+    pub portal_width: f32,
+    pub portal_height: f32,
+    pub portal_offset: f32,
+    pub open_sky_share: f32,
+    pub door_half: f32,
+    pub door_top: f32,
+    pub dihedral: Option<f32>,
+    pub level_delta: Option<f32>,
+    pub floor_delta: f32,
+    pub confidence: f32,
+    pub measured: bool,
+    pub physical: bool,
+    pub tree: bool,
+    pub provenance: ProvenanceRecord,
+    #[serde(default)]
+    pub motor: Option<crate::implicate::BiomeTransitionMotor>,
+}
+
+fn closure_edge_report(
+    plan: &RegionComplexPlan,
+    edge: &RegionComplexEdge,
+    portal: Option<&PortalBuild>,
+) -> ClosureEdgeReport {
+    let floor_delta = plan
+        .nodes
+        .get(edge.b)
+        .map(|node| node.floor_y)
+        .unwrap_or(0.0)
+        - plan
+            .nodes
+            .get(edge.a)
+            .map(|node| node.floor_y)
+            .unwrap_or(0.0);
+    ClosureEdgeReport {
+        id: edge.id,
+        a: edge.a,
+        b: edge.b,
+        a_region: edge.a_region,
+        b_region: edge.b_region,
+        weight: edge.weight,
+        aperture: edge.aperture,
+        transmission: edge.transmission,
+        portal_kind: edge.portal_kind,
+        portal_width: edge.portal.width_share,
+        portal_height: edge.portal.height_share,
+        portal_offset: edge.portal.offset_share,
+        open_sky_share: edge.portal.open_sky_share,
+        door_half: portal.map(|portal| portal.door_half).unwrap_or(0.0),
+        door_top: portal.map(|portal| portal.door_top).unwrap_or(0.0),
+        dihedral: edge.dihedral,
+        level_delta: edge.level_delta,
+        floor_delta,
+        confidence: edge.confidence,
+        measured: edge.measured,
+        physical: edge.physical,
+        tree: edge.tree,
+        provenance: edge.provenance,
+        motor: edge.motor,
+    }
+}
+
 fn chamber_report_row(
     seed: &ImplicateSeed,
-    spec: &ChamberSpec,
-    floor_y: f32,
+    plan: &RegionComplexPlan,
+    node: &RegionComplexNode,
+    portal: Option<&PortalBuild>,
 ) -> ClosureChamberReport {
     let mut report_support = [0usize; 3];
     let mut report_features = 0usize;
-    for &feature_index in &spec.features {
-        let feature = &seed.features[feature_index];
-        report_features += 1;
-        report_support[(feature.support as usize).min(2)] += 1;
+    for &feature_index in &node.features {
+        if let Some(feature) = seed.features.get(feature_index) {
+            report_features += 1;
+            report_support[(feature.support as usize).min(2)] += 1;
+        }
     }
-    let portal = spec
-        .portal
-        .map(|p| (p.kind, p.opening, p.half_width, p.door_top))
-        .unwrap_or((0, 0.0, 0.0, floor_y));
-    let annex_row = spec.annex;
+    let primary_edge = node.parent_edge.and_then(|edge| plan.edges.get(edge));
+    let portal_kind = portal.map(|portal| portal.kind).unwrap_or(0);
+    let opening = portal.map(|portal| portal.opening).unwrap_or(0.0);
+    let door_half = portal.map(|portal| portal.door_half).unwrap_or(0.0);
+    let door_top = portal
+        .map(|portal| portal.door_top)
+        .unwrap_or(node.floor_y);
+    let style = material_form_style(node.material_form);
+    let variant = node_variant(plan, node);
+    let predecessor_region = node.parent.map(|parent| plan.nodes[parent].region);
+    let contact_count = plan
+        .edges
+        .iter()
+        .filter(|edge| edge.a == node.id || edge.b == node.id)
+        .count();
     let signature = format!(
-        "r{}:p{}:f{}:s{}:v{}:w{:.2}:l{:.2}:h{:.2}:p{}:{:.2}:{:.2}:{:.2}:a{}:ft{}:{:?}",
-        spec.region,
-        spec.predecessor.map(|p| p as i32).unwrap_or(-1),
-        spec.material_form,
-        spec.style_label(),
-        spec.variant,
-        spec.half_width,
-        spec.length,
-        spec.height,
-        portal.0,
-        portal.1,
-        portal.2,
-        portal.3,
-        if annex_row.is_some() { 1 } else { 0 },
+        "n{}:r{}:p{}:f{}:s{}:v{}:w{:.2}:l{:.2}:h{:.2}:y{:.2}:c{:.2}:k{:.2}:p{}:{:.2}:{:.2}:{:.2}:a{}:ft{}:{:?}:lv{}:ct{}",
+        node.id,
+        node.region,
+        predecessor_region.map(|p| p as i32).unwrap_or(-1),
+        node.material_form,
+        style,
+        variant,
+        node.half_width,
+        node.length,
+        node.height,
+        node.floor_y,
+        node.ceiling_openness,
+        node.sky_openness,
+        portal_kind,
+        opening,
+        door_half,
+        door_top,
+        false,
         report_features,
         report_support,
+        node.layer,
+        contact_count,
     );
     let signature = {
         use sha2::Digest as _;
@@ -7237,74 +8419,804 @@ fn chamber_report_row(
             .collect::<String>()
     };
     ClosureChamberReport {
-        k: spec.k,
-        region: spec.region,
-        predecessor: spec.predecessor,
-        transition_weight: spec.transition_weight,
-        form: spec.material_form,
-        style: spec.style_label().to_string(),
-        variant: spec.variant as u8,
-        width: spec.width,
-        length: spec.length,
-        height: spec.height,
-        openness: spec.openness,
-        light: spec.light,
-        portal_kind: portal.0,
-        opening: portal.1,
-        door_half: portal.2,
-        door_top: portal.3,
-        annex: annex_row.is_some(),
-        annex_depth: annex_row
-            .map(|a| (a.far_u - a.outer_u).abs())
-            .unwrap_or(0.0),
+        k: node.k,
+        region: node.region,
+        predecessor: predecessor_region,
+        transition_weight: primary_edge.map(|edge| edge.weight).unwrap_or(0.0),
+        form: node.material_form,
+        style: style.to_string(),
+        variant,
+        width: node.width,
+        length: node.length,
+        height: node.height,
+        openness: node.aperture,
+        light: node.light,
+        portal_kind,
+        opening,
+        door_half,
+        door_top,
+        annex: false,
+        annex_depth: 0.0,
         feature_count: report_features,
         features_by_support: report_support,
-        observed_luminaire: spec.observed_luminaire,
+        observed_luminaire: node.observed_luminaire,
         signature,
+        node: node.id,
+        parent: node.parent,
+        layer: node.layer,
+        floor_y: node.floor_y,
+        floor_level: Some(node.floor_y),
+        measured_floor_level: node.floor_level,
+        ceiling_openness: node.ceiling_openness,
+        sky_openness: node.sky_openness,
+        measured_openness: node.openness,
+        portal_width: node.portal_width,
+        contact_count,
+        measured: node.measured,
+        wall: node.wall,
+        accent: node.accent,
+        floor: node.floor,
+        ceiling: node.ceiling,
+        aspect: node.aspect,
+        extent: node.extent,
+        object_count: node.objects.len(),
     }
 }
 
-fn closure_wall_face(
+fn closure_report_from_plan(
+    seed: &ImplicateSeed,
+    _frame: &SeedFrame,
+    plan: &RegionComplexPlan,
+    portal_builds: &[Option<PortalBuild>],
+) -> ClosureReport {
+    let chambers = plan
+        .nodes
+        .iter()
+        .map(|node| {
+            let portal = node
+                .parent_edge
+                .and_then(|edge| portal_builds.get(edge).copied().flatten());
+            chamber_report_row(seed, plan, node, portal.as_ref())
+        })
+        .collect();
+    let edges = plan
+        .edges
+        .iter()
+        .map(|edge| {
+            let portal = portal_builds.get(edge.id).and_then(|portal| portal.as_ref());
+            closure_edge_report(plan, edge, portal)
+        })
+        .collect();
+    ClosureReport::from_chambers_with_graph(
+        chambers,
+        edges,
+        plan.branches,
+        plan.loops,
+        plan.components,
+        plan.levels,
+    )
+}
+
+/// Pure closure report from the same region-complex plan used by the emit path.
+pub fn closure_report(
+    seed: &ImplicateSeed,
+    options: UnfoldOptions,
+    origin: [f32; 3],
+    high: [f32; 3],
+) -> ClosureReport {
+    let frame = derive_seed_frame(seed, options, origin, high);
+    let Some(plan) = region_complex_plan_for_frame(seed, &frame) else {
+        return ClosureReport::default();
+    };
+    let portal_builds = plan_portal_builds(&plan, &frame);
+    closure_report_from_plan(seed, &frame, &plan, &portal_builds)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct FaceOpening {
+    s0: f32,
+    s1: f32,
+    bottom_y: f32,
+    door_top: f32,
+    shoulder: f32,
+    arch_rise: f32,
+    panel_arch: bool,
+}
+
+fn wall_point(
+    frame: &SeedFrame,
+    axis: u8,
+    fixed: f32,
+    s: f32,
+    y: f32,
+) -> [f32; 3] {
+    if axis == 0 {
+        closure_wp(frame, fixed, s, y)
+    } else {
+        closure_wp(frame, s, fixed, y)
+    }
+}
+
+fn wall_normal(frame: &SeedFrame, axis: u8, sign: f32) -> [f32; 3] {
+    if axis == 0 {
+        closure_scale(closure_n_u(frame), sign)
+    } else {
+        closure_scale(closure_n_v(frame), sign)
+    }
+}
+
+fn emit_flat_wall(
     out: &mut Vec<ArchQuad>,
     seed: &ImplicateSeed,
     frame: &SeedFrame,
-    u_plane: f32,
-    normal: [f32; 3],
-    material: u16,
-    v0: f32,
-    v1: f32,
+    axis: u8,
+    fixed: f32,
+    s0: f32,
+    s1: f32,
     y0: f32,
     y1: f32,
+    normal: [f32; 3],
+    material: u16,
 ) {
-    if v1 <= v0 + 1.0e-4 || y1 <= y0 + 1.0e-4 {
+    if s1 <= s0 + 1.0e-4 || y1 <= y0 + 1.0e-4 {
         return;
     }
-    let p0 = closure_wp(frame, u_plane, v0, y0);
-    let p1 = closure_wp(frame, u_plane, v1, y0);
-    let p2 = closure_wp(frame, u_plane, v1, y1);
-    let p3 = closure_wp(frame, u_plane, v0, y1);
+    let p0 = wall_point(frame, axis, fixed, s0, y0);
+    let p1 = wall_point(frame, axis, fixed, s1, y0);
+    let p2 = wall_point(frame, axis, fixed, s1, y1);
+    let p3 = wall_point(frame, axis, fixed, s0, y1);
     closure_emit(out, seed, [p0, p1, p2, p3], normal, 10, material, 0.0);
 }
 
-fn closure_wall_face_opening(
+#[allow(clippy::too_many_arguments)]
+fn emit_wall_segment(
     out: &mut Vec<ArchQuad>,
     seed: &ImplicateSeed,
     frame: &SeedFrame,
-    u_plane: f32,
-    normal: [f32; 3],
-    material: u16,
-    v0: f32,
-    v1: f32,
+    axis: u8,
+    fixed: f32,
+    seg_s0: f32,
+    seg_s1: f32,
     y0: f32,
     y1: f32,
-    opening: Option<(f32, f32, f32)>,
+    normal: [f32; 3],
+    material: u16,
+    opening: Option<FaceOpening>,
 ) {
-    if let Some((o0, o1, top)) = opening {
-        closure_wall_face(out, seed, frame, u_plane, normal, material, v0, o0, y0, y1);
-        closure_wall_face(out, seed, frame, u_plane, normal, material, o1, v1, y0, y1);
-        closure_wall_face(out, seed, frame, u_plane, normal, material, o0, o1, top, y1);
+    if seg_s1 <= seg_s0 + 1.0e-4 || y1 <= y0 + 1.0e-4 {
+        return;
+    }
+    let Some(opening) = opening else {
+        emit_flat_wall(out, seed, frame, axis, fixed, seg_s0, seg_s1, y0, y1, normal, material);
+        return;
+    };
+    let o0 = opening.s0.max(seg_s0);
+    let o1 = opening.s1.min(seg_s1);
+    if o1 <= o0 + 1.0e-4 {
+        emit_flat_wall(out, seed, frame, axis, fixed, seg_s0, seg_s1, y0, y1, normal, material);
+        return;
+    }
+    if o0 > seg_s0 + 1.0e-4 {
+        emit_flat_wall(out, seed, frame, axis, fixed, seg_s0, o0, y0, y1, normal, material);
+    }
+    if seg_s1 > o1 + 1.0e-4 {
+        emit_flat_wall(out, seed, frame, axis, fixed, o1, seg_s1, y0, y1, normal, material);
+    }
+    let bottom = opening.bottom_y.clamp(y0, y1);
+    if bottom > y0 + 1.0e-4 {
+        emit_flat_wall(out, seed, frame, axis, fixed, o0, o1, y0, bottom, normal, material);
+    }
+    if opening.panel_arch && opening.arch_rise > 1.0e-4 && opening.shoulder < opening.door_top - 1.0e-4 {
+        let segments = 8usize;
+        let center = 0.5 * (opening.s0 + opening.s1);
+        let half = 0.5 * (opening.s1 - opening.s0).max(1.0e-4);
+        let mut previous_s = o0;
+        let mut previous_y = if (o0 - center).abs() <= 1.0e-4 {
+            opening.door_top
+        } else {
+            opening.shoulder
+        };
+        for index in 1..=segments {
+            let s = o0 + (o1 - o0) * index as f32 / segments as f32;
+            let y = if s <= center {
+                let t = ((center - s) / half).clamp(0.0, 1.0).acos();
+                opening.shoulder + opening.arch_rise * t.sin()
+            } else {
+                let t = ((s - center) / half).clamp(0.0, 1.0).acos();
+                opening.shoulder + opening.arch_rise * t.sin()
+            };
+            let top_limit = y1;
+            if top_limit - previous_y.max(y) > 1.0e-4 {
+                let p0 = wall_point(frame, axis, fixed, previous_s, previous_y);
+                let p1 = wall_point(frame, axis, fixed, s, y);
+                let p2 = wall_point(frame, axis, fixed, s, top_limit);
+                let p3 = wall_point(frame, axis, fixed, previous_s, top_limit);
+                closure_emit(out, seed, [p0, p1, p2, p3], normal, 10, material, 0.0);
+            }
+            previous_s = s;
+            previous_y = y;
+        }
+        let _ = (previous_s, previous_y);
+    } else if y1 - opening.door_top > 1.0e-4 {
+        emit_flat_wall(
+            out,
+            seed,
+            frame,
+            axis,
+            fixed,
+            o0,
+            o1,
+            opening.door_top.min(y1),
+            y1,
+            normal,
+            material,
+        );
+    }
+}
+
+fn node_has_ceiling_for_walls(node: &RegionComplexNode) -> bool {
+    node.has_ceiling
+}
+
+fn geometric_side_neighbors(
+    plan: &RegionComplexPlan,
+    node: &RegionComplexNode,
+    dir: WallDir,
+) -> Vec<(usize, f32, f32)> {
+    let eps = 0.03;
+    let mut out = Vec::new();
+    for other in &plan.nodes {
+        if other.id == node.id {
+            continue;
+        }
+        let overlap = match dir {
+            WallDir::NegU if (other.u1 - node.u0).abs() <= eps => {
+                Some((node.v0.max(other.v0), node.v1.min(other.v1)))
+            }
+            WallDir::PosU if (other.u0 - node.u1).abs() <= eps => {
+                Some((node.v0.max(other.v0), node.v1.min(other.v1)))
+            }
+            WallDir::NegV if (other.v1 - node.v0).abs() <= eps => {
+                Some((node.u0.max(other.u0), node.u1.min(other.u1)))
+            }
+            WallDir::PosV if (other.v0 - node.v1).abs() <= eps => {
+                Some((node.u0.max(other.u0), node.u1.min(other.u1)))
+            }
+            _ => None,
+        };
+        if let Some((s0, s1)) = overlap
+            && s1 - s0 > 0.02
+        {
+            out.push((other.id, s0, s1));
+        }
+    }
+    out.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    out
+}
+
+fn node_side_has_neighbor(
+    plan: &RegionComplexPlan,
+    node: &RegionComplexNode,
+    dir: WallDir,
+) -> bool {
+    !geometric_side_neighbors(plan, node, dir).is_empty()
+}
+
+fn node_interior_bounds_for_node(
+    plan: &RegionComplexPlan,
+    node: &RegionComplexNode,
+) -> (f32, f32, f32, f32) {
+    let inset = plan.wall_thickness * 0.5;
+    let iu0 = node.u0
+        + if node_side_has_neighbor(plan, node, WallDir::NegU) {
+            inset
+        } else {
+            0.0
+        };
+    let iu1 = node.u1
+        - if node_side_has_neighbor(plan, node, WallDir::PosU) {
+            inset
+        } else {
+            0.0
+        };
+    let iv0 = node.v0
+        + if node_side_has_neighbor(plan, node, WallDir::NegV) {
+            inset
+        } else {
+            0.0
+        };
+    let iv1 = node.v1
+        - if node_side_has_neighbor(plan, node, WallDir::PosV) {
+            inset
+        } else {
+            0.0
+        };
+    (
+        iu0.min(iu1 - 0.05),
+        iu1.max(iu0 + 0.05),
+        iv0.min(iv1 - 0.05),
+        iv1.max(iv0 + 0.05),
+    )
+}
+
+fn find_physical_edge(
+    plan: &RegionComplexPlan,
+    a: usize,
+    b: usize,
+) -> Option<&RegionComplexEdge> {
+    plan.edges.iter().find(|edge| {
+        edge.physical
+            && ((edge.a == a && edge.b == b) || (edge.a == b && edge.b == a))
+    })
+}
+
+fn face_opening_from_portal(portal: &PortalBuild) -> FaceOpening {
+    FaceOpening {
+        s0: portal.o0,
+        s1: portal.o1,
+        bottom_y: portal.bottom_y,
+        door_top: portal.door_top,
+        shoulder: portal.shoulder,
+        arch_rise: portal.arch_rise,
+        panel_arch: portal.panel_arch,
+    }
+}
+
+fn emit_node_shell_and_walls(
+    out: &mut Vec<ArchQuad>,
+    seed: &ImplicateSeed,
+    frame: &SeedFrame,
+    plan: &RegionComplexPlan,
+    node: &RegionComplexNode,
+    portal_builds: &[Option<PortalBuild>],
+) {
+    let (iu0, iu1, iv0, iv1) = node_interior_bounds_for_node(plan, node);
+    let wp = |u: f32, v: f32, y: f32| closure_wp(frame, u, v, y);
+    let push = |out: &mut Vec<ArchQuad>,
+                c: [[f32; 3]; 4],
+                normal: [f32; 3],
+                role: u32,
+                material: u16,
+                emission: f32| {
+        closure_emit(out, seed, c, normal, role, material, emission);
+    };
+    if iu1 > iu0 + 1.0e-4 && iv1 > iv0 + 1.0e-4 {
+        push(
+            out,
+            [wp(iu0, iv0, node.floor_y), wp(iu1, iv0, node.floor_y), wp(iu1, iv1, node.floor_y), wp(iu0, iv1, node.floor_y)],
+            [0.0, 1.0, 0.0],
+            1,
+            node.floor,
+            0.0,
+        );
+        if node.has_ceiling {
+            push(
+                out,
+                [wp(iu0, iv0, node.ceil_y), wp(iu1, iv0, node.ceil_y), wp(iu1, iv1, node.ceil_y), wp(iu0, iv1, node.ceil_y)],
+                [0.0, -1.0, 0.0],
+                3,
+                node.ceiling,
+                0.0,
+            );
+        }
+    }
+    let ext_thick = (frame.pitch * 0.07).clamp(0.26, 0.42);
+    let half_t = plan.wall_thickness * 0.5;
+    for dir in [WallDir::NegU, WallDir::PosU, WallDir::NegV, WallDir::PosV] {
+        let axis = dir.axis();
+        let inward_sign = match dir {
+            WallDir::NegU => 1.0,
+            WallDir::PosU => -1.0,
+            WallDir::NegV => 1.0,
+            WallDir::PosV => -1.0,
+        };
+        let (s_lo, s_hi) = if axis == 0 { (iv0, iv1) } else { (iu0, iu1) };
+        let fixed = match dir {
+            WallDir::NegU => iu0,
+            WallDir::PosU => iu1,
+            WallDir::NegV => iv0,
+            WallDir::PosV => iv1,
+        };
+        let boundary = match dir {
+            WallDir::NegU => node.u0,
+            WallDir::PosU => node.u1,
+            WallDir::NegV => node.v0,
+            WallDir::PosV => node.v1,
+        };
+        let outer_fixed = match dir {
+            WallDir::NegU => boundary - ext_thick,
+            WallDir::PosU => boundary + ext_thick,
+            WallDir::NegV => boundary - ext_thick,
+            WallDir::PosV => boundary + ext_thick,
+        };
+        let normal = wall_normal(frame, axis, inward_sign);
+        let outer_normal = closure_scale(normal, -1.0);
+        let neighbors = geometric_side_neighbors(plan, node, dir);
+        let mut cursor = s_lo;
+        let emit_exterior = |out: &mut Vec<ArchQuad>, a: f32, b: f32| {
+            if b <= a + 1.0e-4 {
+                return;
+            }
+            emit_wall_segment(
+                out,
+                seed,
+                frame,
+                axis,
+                fixed,
+                a,
+                b,
+                node.floor_y,
+                node.ceil_y,
+                normal,
+                node.wall,
+                None,
+            );
+            emit_wall_segment(
+                out,
+                seed,
+                frame,
+                axis,
+                outer_fixed,
+                a,
+                b,
+                node.floor_y,
+                node.ceil_y,
+                outer_normal,
+                node.wall,
+                None,
+            );
+        };
+        for (neighbor_id, raw_a, raw_b) in neighbors {
+            let a = raw_a.max(s_lo);
+            let b = raw_b.min(s_hi);
+            if b <= s_lo + 1.0e-4 || a >= s_hi - 1.0e-4 || b <= cursor + 1.0e-4 {
+                continue;
+            }
+            if a > cursor + 1.0e-4 {
+                emit_exterior(out, cursor, a);
+            }
+            let start = cursor.max(a);
+            let opening = find_physical_edge(plan, node.id, neighbor_id)
+                .and_then(|edge| portal_builds.get(edge.id).copied().flatten())
+                .map(|portal| face_opening_from_portal(&portal));
+            emit_wall_segment(
+                out,
+                seed,
+                frame,
+                axis,
+                fixed,
+                start,
+                b,
+                node.floor_y,
+                node.ceil_y,
+                normal,
+                node.wall,
+                opening,
+            );
+            cursor = cursor.max(b);
+        }
+        if cursor < s_hi - 1.0e-4 {
+            emit_exterior(out, cursor, s_hi);
+        }
+        let _ = half_t;
+    }
+    // Crown trim band around the room perimeter near the ceiling.
+    let panel_here = node.material_form == crate::observed_level::MATERIAL_FORM_PANEL;
+    let trim_scale = if panel_here { 1.0 } else { 0.55 };
+    let trim_h = (node.height
+        * (0.09 + 0.25 * node.aperture.clamp(0.02, 0.6))
+        * trim_scale)
+        .clamp(0.08, 0.42);
+    let trim_y0 = (node.ceil_y - trim_h).max(node.floor_y + trim_h * 0.25);
+    if trim_y0 < node.ceil_y - 1.0e-4 && node_has_ceiling_for_walls(node) || trim_y0 < node.ceil_y - 1.0e-4 {
+        let trim_material = if panel_here { node.accent } else { node.wall };
+        let n_u = closure_n_u(frame);
+        let n_v = closure_n_v(frame);
+        let neg_u = closure_scale(n_u, -1.0);
+        let neg_v = closure_scale(n_v, -1.0);
+        let trim_inset = 0.012f32;
+        let trim_proj = (trim_h * 0.65).clamp(0.05, 0.16);
+        let u_l = iu0 + trim_inset;
+        let u_r = iu1 - trim_inset;
+        let u_out_l = u_l + trim_proj;
+        let u_out_r = u_r - trim_proj;
+        let v_lo = iv0 + trim_inset;
+        let v_hi = iv1 - trim_inset;
+        let cy = node.ceil_y;
+        let f0 = iv0;
+        let f1 = iv1;
+        push(out, [wp(u_l, f0, trim_y0), wp(u_l, f1, trim_y0), wp(u_l, f1, cy), wp(u_l, f0, cy)], n_u, 11, trim_material, 0.0);
+        push(out, [wp(u_r, f0, trim_y0), wp(u_r, f1, trim_y0), wp(u_r, f1, cy), wp(u_r, f0, cy)], neg_u, 11, trim_material, 0.0);
+        push(out, [wp(u_l, f0, trim_y0), wp(u_l, f1, trim_y0), wp(u_out_l, f1, trim_y0), wp(u_out_l, f0, trim_y0)], [0.0, -1.0, 0.0], 11, trim_material, 0.0);
+        push(out, [wp(u_r, f0, trim_y0), wp(u_r, f1, trim_y0), wp(u_out_r, f1, trim_y0), wp(u_out_r, f0, trim_y0)], [0.0, -1.0, 0.0], 11, trim_material, 0.0);
+        push(out, [wp(u_out_l, f0, trim_y0), wp(u_out_l, f1, trim_y0), wp(u_out_l, f1, cy), wp(u_out_l, f0, cy)], neg_u, 11, trim_material, 0.0);
+        push(out, [wp(u_out_r, f0, trim_y0), wp(u_out_r, f1, trim_y0), wp(u_out_r, f1, cy), wp(u_out_r, f0, cy)], n_u, 11, trim_material, 0.0);
+        push(out, [wp(u_l, v_lo, trim_y0), wp(u_r, v_lo, trim_y0), wp(u_r, v_lo, cy), wp(u_l, v_lo, cy)], n_v, 11, trim_material, 0.0);
+        push(out, [wp(u_l, v_hi, trim_y0), wp(u_r, v_hi, trim_y0), wp(u_r, v_hi, cy), wp(u_l, v_hi, cy)], neg_v, 11, trim_material, 0.0);
+    }
+}
+
+fn emit_portal_geometry(
+    out: &mut Vec<ArchQuad>,
+    seed: &ImplicateSeed,
+    frame: &SeedFrame,
+    plan: &RegionComplexPlan,
+    edge: &RegionComplexEdge,
+    portal: &PortalBuild,
+) {
+    let Some(node_a) = plan.nodes.get(edge.a) else {
+        return;
+    };
+    let Some(node_b) = plan.nodes.get(edge.b) else {
+        return;
+    };
+    let wp = |u: f32, v: f32, y: f32| closure_wp(frame, u, v, y);
+    let push = |out: &mut Vec<ArchQuad>,
+                c: [[f32; 3]; 4],
+                normal: [f32; 3],
+                role: u32,
+                material: u16,
+                emission: f32| {
+        closure_emit(out, seed, c, normal, role, material, emission);
+    };
+    let n_u = closure_n_u(frame);
+    let n_v = closure_n_v(frame);
+    let half_t = portal.wall_thickness * 0.5;
+    let panel_here = portal.panel_arch;
+    let rib_material = frame.mat_wall_dark;
+    let reveal_role = if panel_here { 14 } else { 10 };
+    let reveal_mat = if panel_here { rib_material } else { node_b.wall };
+    let jamb_top = if portal.arch_rise > 1.0e-4 {
+        portal.shoulder
     } else {
-        closure_wall_face(out, seed, frame, u_plane, normal, material, v0, v1, y0, y1);
+        portal.door_top
+    };
+    let bottom = portal.bottom_y;
+    // Jamb reveals across the partition thickness.
+    if portal.axis == 1 {
+        push(
+            out,
+            [
+                wp(portal.o0, portal.boundary - half_t, bottom),
+                wp(portal.o0, portal.boundary + half_t, bottom),
+                wp(portal.o0, portal.boundary + half_t, jamb_top),
+                wp(portal.o0, portal.boundary - half_t, jamb_top),
+            ],
+            n_u,
+            reveal_role,
+            reveal_mat,
+            0.0,
+        );
+        push(
+            out,
+            [
+                wp(portal.o1, portal.boundary - half_t, bottom),
+                wp(portal.o1, portal.boundary + half_t, bottom),
+                wp(portal.o1, portal.boundary + half_t, jamb_top),
+                wp(portal.o1, portal.boundary - half_t, jamb_top),
+            ],
+            closure_scale(n_u, -1.0),
+            reveal_role,
+            reveal_mat,
+            0.0,
+        );
+    } else {
+        push(
+            out,
+            [
+                wp(portal.boundary - half_t, portal.o0, bottom),
+                wp(portal.boundary + half_t, portal.o0, bottom),
+                wp(portal.boundary + half_t, portal.o0, jamb_top),
+                wp(portal.boundary - half_t, portal.o0, jamb_top),
+            ],
+            n_v,
+            reveal_role,
+            reveal_mat,
+            0.0,
+        );
+        push(
+            out,
+            [
+                wp(portal.boundary - half_t, portal.o1, bottom),
+                wp(portal.boundary + half_t, portal.o1, bottom),
+                wp(portal.boundary + half_t, portal.o1, jamb_top),
+                wp(portal.boundary - half_t, portal.o1, jamb_top),
+            ],
+            closure_scale(n_v, -1.0),
+            reveal_role,
+            reveal_mat,
+            0.0,
+        );
+    }
+    // Intrados under the lintel or segmental arch.
+    if !portal.is_open {
+        if portal.panel_arch && portal.arch_rise > 1.0e-4 {
+            let segments = 8usize;
+            let center = 0.5 * (portal.o0 + portal.o1);
+            let half = 0.5 * (portal.o1 - portal.o0).max(1.0e-4);
+            for index in 0..segments {
+                let s0 = portal.o0 + (portal.o1 - portal.o0) * index as f32 / segments as f32;
+                let s1 = portal.o0 + (portal.o1 - portal.o0) * (index + 1) as f32 / segments as f32;
+                let y_for = |s: f32| -> f32 {
+                    let t = ((center - s).abs() / half).clamp(0.0, 1.0).acos();
+                    portal.shoulder + portal.arch_rise * t.sin()
+                };
+                let y0 = y_for(s0);
+                let y1 = y_for(s1);
+                let mid_s = 0.5 * (s0 + s1);
+                let mid_y = 0.5 * (y0 + y1);
+                let (corners, hint) = if portal.axis == 1 {
+                    let local = center - mid_s;
+                    let hint = closure_add(
+                        closure_add(closure_scale(n_u, local), [0.0, -0.25, 0.0]),
+                        closure_scale(n_v, 0.0),
+                    );
+                    (
+                        [
+                            wp(s0, portal.boundary - half_t, y0),
+                            wp(s1, portal.boundary - half_t, y1),
+                            wp(s1, portal.boundary + half_t, y1),
+                            wp(s0, portal.boundary + half_t, y0),
+                        ],
+                        hint,
+                    )
+                } else {
+                    let local = center - mid_s;
+                    let hint = closure_add(
+                        closure_add(closure_scale(n_v, local), [0.0, -0.25, 0.0]),
+                        closure_scale(n_u, 0.0),
+                    );
+                    (
+                        [
+                            wp(portal.boundary - half_t, s0, y0),
+                            wp(portal.boundary - half_t, s1, y1),
+                            wp(portal.boundary + half_t, s1, y1),
+                            wp(portal.boundary + half_t, s0, y0),
+                        ],
+                        hint,
+                    )
+                };
+                closure_quad_hint(out, seed, corners, hint, 14, rib_material, 0.0);
+                let _ = mid_y;
+            }
+        } else {
+            let top = portal.door_top;
+            if portal.axis == 1 {
+                push(
+                    out,
+                    [
+                        wp(portal.o0, portal.boundary - half_t, top),
+                        wp(portal.o1, portal.boundary - half_t, top),
+                        wp(portal.o1, portal.boundary + half_t, top),
+                        wp(portal.o0, portal.boundary + half_t, top),
+                    ],
+                    [0.0, -1.0, 0.0],
+                    reveal_role,
+                    reveal_mat,
+                    0.0,
+                );
+            } else {
+                push(
+                    out,
+                    [
+                        wp(portal.boundary - half_t, portal.o0, top),
+                        wp(portal.boundary - half_t, portal.o1, top),
+                        wp(portal.boundary + half_t, portal.o1, top),
+                        wp(portal.boundary + half_t, portal.o0, top),
+                    ],
+                    [0.0, -1.0, 0.0],
+                    reveal_role,
+                    reveal_mat,
+                    0.0,
+                );
+            }
+        }
+    }
+    // Threshold floor across the partition slab.
+    let threshold = |out: &mut Vec<ArchQuad>, y: f32, material: u16| {
+        if portal.axis == 1 {
+            push(
+                out,
+                [
+                    wp(portal.o0, portal.boundary - half_t, y),
+                    wp(portal.o1, portal.boundary - half_t, y),
+                    wp(portal.o1, portal.boundary + half_t, y),
+                    wp(portal.o0, portal.boundary + half_t, y),
+                ],
+                [0.0, 1.0, 0.0],
+                1,
+                material,
+                0.0,
+            );
+        } else {
+            push(
+                out,
+                [
+                    wp(portal.boundary - half_t, portal.o0, y),
+                    wp(portal.boundary - half_t, portal.o1, y),
+                    wp(portal.boundary + half_t, portal.o1, y),
+                    wp(portal.boundary + half_t, portal.o0, y),
+                ],
+                [0.0, 1.0, 0.0],
+                1,
+                material,
+                0.0,
+            );
+        }
+    };
+    let floor_delta = portal.max_floor - portal.min_floor;
+    if floor_delta <= 0.02 {
+        threshold(out, portal.max_floor, node_a.floor);
+        return;
+    }
+    let (low, high) = if node_a.floor_y <= node_b.floor_y {
+        (node_a, node_b)
+    } else {
+        (node_b, node_a)
+    };
+    threshold(out, portal.max_floor, high.floor);
+    let (low_iu0, low_iu1, low_iv0, low_iv1) = node_interior_bounds_for_node(plan, low);
+    let (dir, inner_wall, available) = if portal.axis == 1 {
+        if (low.v1 - portal.boundary).abs() <= (low.v0 - portal.boundary).abs() {
+            (
+                -1.0f32,
+                portal.boundary - half_t,
+                (portal.boundary - half_t - low_iv0).max(0.2),
+            )
+        } else {
+            (
+                1.0f32,
+                portal.boundary + half_t,
+                (low_iv1 - (portal.boundary + half_t)).max(0.2),
+            )
+        }
+    } else if (low.u1 - portal.boundary).abs() <= (low.u0 - portal.boundary).abs() {
+        (
+            -1.0f32,
+            portal.boundary - half_t,
+            (portal.boundary - half_t - low_iu0).max(0.2),
+        )
+    } else {
+        (
+            1.0f32,
+            portal.boundary + half_t,
+            (low_iu1 - (portal.boundary + half_t)).max(0.2),
+        )
+    };
+    let delta = floor_delta;
+    let steps = ((delta / 0.21).ceil() as usize).max(1);
+    let rise = delta / steps as f32;
+    let run = (delta / 0.55)
+        .min((available * 0.85).max(0.25))
+        .max(0.25);
+    let tread = run / steps as f32;
+    let s0 = portal.o0 + 0.02;
+    let s1 = (portal.o1 - 0.02).max(s0 + 0.05);
+    for index in 0..steps {
+        let top_y = portal.min_floor + (index as f32 + 1.0) * rise;
+        let d0 = (steps - 1 - index) as f32 * tread;
+        let d1 = (steps - index) as f32 * tread;
+        let q0 = inner_wall + dir * d0;
+        let q1 = inner_wall + dir * d1;
+        let (u0, u1, v0, v1) = if portal.axis == 1 {
+            (s0, s1, q0.min(q1), q0.max(q1))
+        } else {
+            (q0.min(q1), q0.max(q1), s0, s1)
+        };
+        closure_box(
+            out,
+            seed,
+            frame,
+            u0,
+            u1,
+            v0,
+            v1,
+            low.floor_y,
+            top_y,
+            low.floor,
+            1,
+            0.0,
+        );
     }
 }
 
@@ -7316,10 +9228,9 @@ fn inferred_surface_closure(
     inferred_surface_closure_impl(seed, options, frame, false).0
 }
 
-/// Inferred closure plus each chamber's own observed feature records
-/// projected onto that chamber's actual walls/floor/ceiling. The feature
-/// projection gate still certifies every record; features are never tiled
-/// across other rooms' motifs (a room's lamp belongs to that room's theme).
+/// Inferred closure plus each region's own observed feature records projected
+/// onto that region's walls/floor/ceiling. Features never tile across
+/// regions.
 fn inferred_surface_closure_with_features(
     seed: &ImplicateSeed,
     options: UnfoldOptions,
@@ -7338,9 +9249,6 @@ fn inferred_surface_closure_impl(
     let SeedFrame {
         axis_u,
         axis_v,
-        u_center,
-        floor_y,
-        has_ceiling,
         mat_wall_dark,
         ..
     } = *frame;
@@ -7358,13 +9266,10 @@ fn inferred_surface_closure_impl(
         closure_emit(out, seed, c, normal, role, material, emission);
     };
     let mut out = Vec::new();
-    let Some(plan) = chamber_plan(seed, frame) else {
+    let Some(plan) = region_complex_plan_for_frame(seed, frame) else {
         return (Vec::new(), 0, ClosureReport::default());
     };
-    let first_k = plan.first_k;
-    let last_k = plan.last_k;
-    let wall_thickness = plan.wall_thickness;
-    let trim_inset = 0.012;
+    let portal_builds = plan_portal_builds(&plan, frame);
     let rib_material = mat_wall_dark;
     let detail_material = |ordinal: i32| -> u16 { closure_detail_material(seed, ordinal) };
     let feature_for = |room_index: usize, support: u16| -> Option<SeedFeature> {
@@ -7375,450 +9280,118 @@ fn inferred_surface_closure_impl(
             .copied()
     };
     let lamp_material = plan.lamp_material;
-    let spec_for = |k: i32| -> &ChamberSpec { plan.spec(k) };
-    let theme_index_for = |k: i32| -> usize { spec_for(k).region };
-    let theme_for = |k: i32| -> SeedRoom { spec_for(k).as_room() };
-    let chamber_industrial = |k: i32| -> bool { spec_for(k).style == ChamberStyle::Panel };
-    let room_observed_luminaire = |k: i32| -> bool { spec_for(k).observed_luminaire };
-    let room_half_w = |k: i32| -> f32 { spec_for(k).half_width };
-    let room_ceil = |k: i32| -> f32 { spec_for(k).ceil_y };
-    let wall_v = |k: i32| -> f32 { plan.wall_v(k) };
-    let pylon_side_for = |k: i32| -> f32 { spec_for(k).pylon_side };
-    let annex_for = |k: i32| -> Option<ChamberAnnexSpec> { spec_for(k).annex };
-    let room_ks: Vec<i32> = plan.specs.iter().map(|spec| spec.k).collect();
+
+    for node in &plan.nodes {
+        emit_node_shell_and_walls(&mut out, seed, frame, &plan, node, &portal_builds);
+    }
+    for edge in &plan.edges {
+        if !edge.physical {
+            continue;
+        }
+        let Some(portal) = portal_builds.get(edge.id).copied().flatten() else {
+            continue;
+        };
+        emit_portal_geometry(&mut out, seed, frame, &plan, edge, &portal);
+    }
+
     let mut emitted_features = 0usize;
-    // Shell per chamber: floor/ceiling, thick side slabs, crown trim.
-    for &k in &room_ks {
-        let theme = theme_for(k);
-        let panel_here = chamber_industrial(k);
-        let v0 = wall_v(k);
-        let v1 = wall_v(k + 1);
-        let f0 = if k == first_k { v0 } else { v0 + wall_thickness * 0.5 };
-        let f1 = if k == last_k { v1 } else { v1 - wall_thickness * 0.5 };
-        if f1 <= f0 + 1.0e-4 {
-            continue;
-        }
-        let hw = room_half_w(k);
-        let u_lo = u_center - hw;
-        let u_hi = u_center + hw;
-        let cy = room_ceil(k);
-        push(
-            &mut out,
-            [wp(u_lo, f0, floor_y), wp(u_hi, f0, floor_y), wp(u_hi, f1, floor_y), wp(u_lo, f1, floor_y)],
-            [0.0, 1.0, 0.0],
-            1,
-            theme.floor,
-            0.0,
-        );
-        if has_ceiling {
-            push(
-                &mut out,
-                [wp(u_lo, f0, cy), wp(u_hi, f0, cy), wp(u_hi, f1, cy), wp(u_lo, f1, cy)],
-                [0.0, -1.0, 0.0],
-                3,
-                theme.ceiling,
-                0.0,
-            );
-        }
-        let side_thickness = 0.42f32;
-        let outer_lo = u_lo - side_thickness;
-        let outer_hi = u_hi + side_thickness;
-        let annex_here = annex_for(k);
-        let left_open = annex_here.filter(|a| a.side < 0.0).map(|a| (a.v0, a.v1, a.open_top));
-        let right_open = annex_here.filter(|a| a.side > 0.0).map(|a| (a.v0, a.v1, a.open_top));
-        closure_wall_face_opening(&mut out, seed, frame, u_lo, n_u, theme.wall, f0, f1, floor_y, cy, left_open);
-        closure_wall_face_opening(&mut out, seed, frame, u_hi, neg_u, theme.wall, f0, f1, floor_y, cy, right_open);
-        closure_wall_face_opening(&mut out, seed, frame, outer_lo, neg_u, theme.wall, f0, f1, floor_y, cy, left_open);
-        closure_wall_face_opening(&mut out, seed, frame, outer_hi, n_u, theme.wall, f0, f1, floor_y, cy, right_open);
-        if let Some(a) = annex_here {
-            let inward_side = -a.side;
-            let uw0 = a.wall_u;
-            let uw1 = a.outer_u;
-            let (uw_min, uw_max) = if uw0 <= uw1 { (uw0, uw1) } else { (uw1, uw0) };
-            // Opening reveals through the thick side wall.
-            push(&mut out, [wp(uw_min, a.v0, floor_y), wp(uw_max, a.v0, floor_y), wp(uw_max, a.v0, a.open_top), wp(uw_min, a.v0, a.open_top)], n_v, 14, rib_material, 0.0);
-            push(&mut out, [wp(uw_min, a.v1, floor_y), wp(uw_max, a.v1, floor_y), wp(uw_max, a.v1, a.open_top), wp(uw_min, a.v1, a.open_top)], neg_v, 14, rib_material, 0.0);
-            push(&mut out, [wp(uw_min, a.v0, a.open_top), wp(uw_max, a.v0, a.open_top), wp(uw_max, a.v1, a.open_top), wp(uw_min, a.v1, a.open_top)], [0.0, -1.0, 0.0], 14, rib_material, 0.0);
-            push(&mut out, [wp(uw_min, a.v0, floor_y), wp(uw_max, a.v0, floor_y), wp(uw_max, a.v1, floor_y), wp(uw_min, a.v1, floor_y)], [0.0, 1.0, 0.0], 1, theme.floor, 0.0);
-            // Annex floor, ceiling, far wall and side walls.
-            let (au0, au1) = if a.outer_u <= a.far_u { (a.outer_u, a.far_u) } else { (a.far_u, a.outer_u) };
-            push(&mut out, [wp(au0, a.v0, floor_y), wp(au1, a.v0, floor_y), wp(au1, a.v1, floor_y), wp(au0, a.v1, floor_y)], [0.0, 1.0, 0.0], 1, theme.floor, 0.0);
-            if has_ceiling {
-                push(&mut out, [wp(au0, a.v0, a.annex_ceil), wp(au1, a.v0, a.annex_ceil), wp(au1, a.v1, a.annex_ceil), wp(au0, a.v1, a.annex_ceil)], [0.0, -1.0, 0.0], 3, theme.ceiling, 0.0);
-            }
-            let far_normal = closure_scale(n_u, inward_side);
-            push(&mut out, [wp(a.far_u, a.v0, floor_y), wp(a.far_u, a.v1, floor_y), wp(a.far_u, a.v1, a.annex_ceil), wp(a.far_u, a.v0, a.annex_ceil)], far_normal, 10, theme.wall, 0.0);
-            push(&mut out, [wp(au0, a.v0, floor_y), wp(au1, a.v0, floor_y), wp(au1, a.v0, a.annex_ceil), wp(au0, a.v0, a.annex_ceil)], n_v, 10, theme.wall, 0.0);
-            push(&mut out, [wp(au0, a.v1, floor_y), wp(au1, a.v1, floor_y), wp(au1, a.v1, a.annex_ceil), wp(au0, a.v1, a.annex_ceil)], neg_v, 10, theme.wall, 0.0);
-            // Annex far wall dressing.
-            let screen_u = a.far_u + inward_side * 0.02;
-            let screen_half = ((a.v1 - a.v0) * 0.22).clamp(0.30, 0.55);
-            let sv = 0.5 * (a.v0 + a.v1);
-            if panel_here {
-                closure_vent_panel(&mut out, seed, frame, a.far_u, inward_side, a.v0 + 0.18, a.v1 - 0.18, floor_y + 1.45, floor_y + 1.95, theme.accent);
-                push(
-                    &mut out,
-                    [
-                        wp(screen_u, sv - screen_half, floor_y + 1.05),
-                        wp(screen_u, sv + screen_half, floor_y + 1.05),
-                        wp(screen_u, sv + screen_half, floor_y + 1.38),
-                        wp(screen_u, sv - screen_half, floor_y + 1.38),
-                    ],
-                    far_normal,
-                    13,
-                    detail_material(k * 113 + 31),
-                    0.18,
-                );
-                // A low equipment cabinet against the annex side wall.
-                let cab_u0 = if a.outer_u <= a.far_u { a.outer_u + 0.25 } else { a.far_u + 0.25 };
-                let cab_u1 = if a.outer_u <= a.far_u { a.far_u - 0.25 } else { a.outer_u - 0.25 };
-                let cab_v0 = a.v1 - 0.42;
-                let cab_v1 = a.v1 - 0.08;
-                let (cu0, cu1) = if cab_u0 <= cab_u1 { (cab_u0, cab_u1) } else { (cab_u1, cab_u0) };
-                if cu1 - cu0 > 0.4 {
-                    closure_box(&mut out, seed, frame, cu0, cu1, cab_v0, cab_v1, floor_y + 0.05, floor_y + 0.95, rib_material, 17, 0.0);
-                }
-            } else {
-                // Stone/wood annex: emblem slab and a low stone bench/plinth.
-                let feature_mat = seed
-                    .features
-                    .iter()
-                    .find(|f| f.room as usize == theme_index_for(k) && f.support == 1)
-                    .map(|f| f.material)
-                    .filter(|m| (*m as usize) < seed.materials.len())
-                    .unwrap_or(theme.accent);
-                push(
-                    &mut out,
-                    [
-                        wp(screen_u, sv - screen_half, floor_y + 1.12),
-                        wp(screen_u, sv + screen_half, floor_y + 1.12),
-                        wp(screen_u, sv + screen_half, floor_y + 1.78),
-                        wp(screen_u, sv - screen_half, floor_y + 1.78),
-                    ],
-                    far_normal,
-                    15,
-                    feature_mat,
-                    0.0,
-                );
-                let cab_u0 = if a.outer_u <= a.far_u { a.outer_u + 0.25 } else { a.far_u + 0.25 };
-                let cab_u1 = if a.outer_u <= a.far_u { a.far_u - 0.25 } else { a.outer_u - 0.25 };
-                let (cu0, cu1) = if cab_u0 <= cab_u1 { (cab_u0, cab_u1) } else { (cab_u1, cab_u0) };
-                if cu1 - cu0 > 0.4 {
-                    closure_box(&mut out, seed, frame, cu0, cu1, a.v0 + 0.10, a.v0 + 0.55, floor_y, floor_y + 0.62, theme.wall, 10, 0.0);
-                }
-            }
-            if !room_observed_luminaire(k) && has_ceiling {
-                let lu = 0.5 * (a.outer_u + a.far_u);
-                let lv = 0.5 * (a.v0 + a.v1);
-                let half_v = ((a.v1 - a.v0) * 0.10).clamp(0.18, 0.28);
-                let half_u = 0.22f32;
-                let ly = a.annex_ceil - 0.12;
-                push(
-                    &mut out,
-                    [
-                        wp(lu - half_u, lv - half_v, ly),
-                        wp(lu + half_u, lv - half_v, ly),
-                        wp(lu + half_u, lv + half_v, ly),
-                        wp(lu - half_u, lv + half_v, ly),
-                    ],
-                    [0.0, -1.0, 0.0],
-                    8,
-                    lamp_material,
-                    INFERRED_CEILING_LUMINAIRE_EMISSION,
-                );
-                let stem = 0.05f32;
-                closure_box(
-                    &mut out,
-                    seed,
-                    frame,
-                    lu - stem,
-                    lu + stem,
-                    lv - stem,
-                    lv + stem,
-                    ly + 0.02,
-                    a.annex_ceil,
-                    rib_material,
-                    14,
-                    0.0,
-                );
-            }
-        }
-        // Crown trim band per chamber (thinner stone/wood cornice band,
-        // coated painted profile on panel motifs).
-        let trim_scale = if panel_here { 1.0 } else { 0.55 };
-        let trim_h = ((cy - floor_y) * (0.09 + 0.25 * theme.opening_share.clamp(0.02, 0.6)) * trim_scale).clamp(0.08, 0.42);
-        let trim_y0 = (cy - trim_h).max(floor_y + trim_h * 0.25);
-        if trim_y0 < cy - 1.0e-4 {
-            let trim_material = if panel_here { theme.accent } else { theme.wall };
-            let trim_proj = (trim_h * 0.65).clamp(0.05, 0.16);
-            let u_out_l = u_lo + trim_inset + trim_proj;
-            let u_out_r = u_hi - trim_inset - trim_proj;
-            push(&mut out, [wp(u_lo + trim_inset, f0, trim_y0), wp(u_lo + trim_inset, f1, trim_y0), wp(u_lo + trim_inset, f1, cy), wp(u_lo + trim_inset, f0, cy)], n_u, 11, trim_material, 0.0);
-            push(&mut out, [wp(u_hi - trim_inset, f0, trim_y0), wp(u_hi - trim_inset, f1, trim_y0), wp(u_hi - trim_inset, f1, cy), wp(u_hi - trim_inset, f0, cy)], neg_u, 11, trim_material, 0.0);
-            push(&mut out, [wp(u_lo + trim_inset, f0, trim_y0), wp(u_lo + trim_inset, f1, trim_y0), wp(u_out_l, f1, trim_y0), wp(u_out_l, f0, trim_y0)], [0.0, -1.0, 0.0], 11, trim_material, 0.0);
-            push(&mut out, [wp(u_hi - trim_inset, f0, trim_y0), wp(u_hi - trim_inset, f1, trim_y0), wp(u_out_r, f1, trim_y0), wp(u_out_r, f0, trim_y0)], [0.0, -1.0, 0.0], 11, trim_material, 0.0);
-            push(&mut out, [wp(u_out_l, f0, trim_y0), wp(u_out_l, f1, trim_y0), wp(u_out_l, f1, cy), wp(u_out_l, f0, cy)], neg_u, 11, trim_material, 0.0);
-            push(&mut out, [wp(u_out_r, f0, trim_y0), wp(u_out_r, f1, trim_y0), wp(u_out_r, f1, cy), wp(u_out_r, f0, cy)], n_u, 11, trim_material, 0.0);
-        }
-    }
-    // Solid end walls at the window extremes.
-    for (k, at_end) in [(first_k, false), (last_k, true)] {
-        let theme = theme_for(k);
-        let hw = room_half_w(k);
-        let u_lo = u_center - hw;
-        let u_hi = u_center + hw;
-        let cy = room_ceil(k);
-        let v = if at_end { wall_v(k + 1) } else { wall_v(k) };
-        let normal = if at_end { neg_v } else { n_v };
-        push(&mut out, [wp(u_lo, v, floor_y), wp(u_hi, v, floor_y), wp(u_hi, v, cy), wp(u_lo, v, cy)], normal, 10, theme.wall, 0.0);
-    }
-    // Interior thick partition slabs and arched portals between chambers.
-    // Every partition reads its pure portal spec derived from the biome
-    // transition between the predecessor and current chamber region.
-    for &k in &room_ks {
-        let Some(portal) = spec_for(k).portal else {
-            continue;
+    for node in &plan.nodes {
+        let theme = SeedRoom {
+            wall: node.wall,
+            accent: node.accent,
+            floor: node.floor,
+            ceiling: node.ceiling,
+            weight: 0.0,
+            width_scale: 1.0,
+            depth_scale: 1.0,
+            height_scale: 1.0,
+            opening_share: node.aperture,
+            neighbors: [u16::MAX; 4],
         };
-        let prev = k - 1;
-        let t_prev = theme_for(prev);
-        let t_cur = theme_for(k);
-        let v_front = portal.v_wall - portal.wall_thickness * 0.5;
-        let v_back = portal.v_wall + portal.wall_thickness * 0.5;
-        let u_lo = portal.u_lo;
-        let u_hi = portal.u_hi;
-        let top = portal.partition_top;
-        let min_cy = portal.min_cy;
-        let open_portal = portal.is_open;
-        let door_half = portal.half_width;
-        let door_top = portal.door_top;
-        let panel_here = chamber_industrial(k);
-        let arch_rise = portal.arch_rise;
-        let shoulder = portal.shoulder;
-        let arch_segments = if open_portal || arch_rise <= 1.0e-4 { 0usize } else { 8usize };
-        let arch_points: Vec<[f32; 2]> = if arch_segments == 0 {
-            vec![[u_center - door_half, door_top], [u_center + door_half, door_top]]
-        } else {
-            (0..=arch_segments)
-                .map(|index| {
-                    let theta = std::f32::consts::PI * (1.0 - index as f32 / arch_segments as f32);
-                    [u_center + door_half * theta.cos(), shoulder + arch_rise * theta.sin()]
-                })
-                .collect()
-        };
-        let door_l = u_center - door_half;
-        let door_r = u_center + door_half;
-        // Both faces of a partition share the incoming chamber's wall
-        // material so crossing the doorway plane does not flash a whole wall
-        // from one observed room material to another in a single frame.
-        let partition_mat = t_cur.wall;
-        for (v_face, face_normal, wall_mat) in [
-            (v_front, neg_v, partition_mat),
-            (v_back, n_v, partition_mat),
-        ] {
-            if door_l > u_lo + 1.0e-4 {
-                push(&mut out, [wp(u_lo, v_face, floor_y), wp(door_l, v_face, floor_y), wp(door_l, v_face, top), wp(u_lo, v_face, top)], face_normal, 10, wall_mat, 0.0);
-            }
-            if door_r < u_hi - 1.0e-4 {
-                push(&mut out, [wp(door_r, v_face, floor_y), wp(u_hi, v_face, floor_y), wp(u_hi, v_face, top), wp(door_r, v_face, top)], face_normal, 10, wall_mat, 0.0);
-            }
-            if open_portal || arch_segments == 0 {
-                if top - door_top > 1.0e-4 {
-                    push(&mut out, [wp(door_l, v_face, door_top), wp(door_r, v_face, door_top), wp(door_r, v_face, top), wp(door_l, v_face, top)], face_normal, 10, wall_mat, 0.0);
-                }
-            } else {
-                for i in 0..arch_segments {
-                    let [u0, y0] = arch_points[i];
-                    let [u1, y1] = arch_points[i + 1];
-                    if top - y0.max(y1) > 1.0e-4 {
-                        push(&mut out, [wp(u0, v_face, y0), wp(u1, v_face, y1), wp(u1, v_face, top), wp(u0, v_face, top)], face_normal, 10, wall_mat, 0.0);
-                    }
-                }
-            }
-        }
-        // Threshold floor between the two room finishes under the slab.
-        push(&mut out, [wp(u_lo, v_front, floor_y), wp(u_hi, v_front, floor_y), wp(u_hi, v_back, floor_y), wp(u_lo, v_back, floor_y)], [0.0, 1.0, 0.0], 1, t_prev.floor, 0.0);
-        let reveal_role = if panel_here { 14 } else { 10 };
-        let reveal_mat = if panel_here { rib_material } else { t_cur.wall };
-        if open_portal {
-            // Open bay: a structural header beam and soffit close the height
-            // change; no wall blocks the sightline between chambers.
-            if door_l > u_lo + 1.0e-4 {
-                push(&mut out, [wp(door_l, v_front, floor_y), wp(door_l, v_front, top), wp(door_l, v_back, top), wp(door_l, v_back, floor_y)], n_u, reveal_role, reveal_mat, 0.0);
-            }
-            if door_r < u_hi - 1.0e-4 {
-                push(&mut out, [wp(door_r, v_front, floor_y), wp(door_r, v_front, top), wp(door_r, v_back, top), wp(door_r, v_back, floor_y)], neg_u, reveal_role, reveal_mat, 0.0);
-            }
-            let beam_h = 0.20f32;
-            closure_box(
-                &mut out,
-                seed,
-                frame,
-                door_l,
-                door_r,
-                v_front - 0.04,
-                v_back + 0.04,
-                (door_top - beam_h).max(floor_y + 1.8),
-                door_top,
-                reveal_mat,
-                reveal_role,
-                0.0,
-            );
-            if top - door_top > 1.0e-4 {
-                push(&mut out, [wp(u_lo, v_front, door_top), wp(u_hi, v_front, door_top), wp(u_hi, v_back, door_top), wp(u_lo, v_back, door_top)], [0.0, -1.0, 0.0], reveal_role, reveal_mat, 0.0);
-            }
-        } else {
-            // Jamb reveals and intrados across the slab thickness. Stone/wood
-            // closure uses a flat post-and-lintel opening; industrial panel
-            // closure carries the segmental arch.
-            push(&mut out, [wp(door_l, v_front, floor_y), wp(door_l, v_front, shoulder), wp(door_l, v_back, shoulder), wp(door_l, v_back, floor_y)], n_u, reveal_role, reveal_mat, 0.0);
-            push(&mut out, [wp(door_r, v_front, floor_y), wp(door_r, v_front, shoulder), wp(door_r, v_back, shoulder), wp(door_r, v_back, floor_y)], neg_u, reveal_role, reveal_mat, 0.0);
-            if arch_segments == 0 {
-                push(&mut out, [wp(door_l, v_front, door_top), wp(door_r, v_front, door_top), wp(door_r, v_back, door_top), wp(door_l, v_back, door_top)], [0.0, -1.0, 0.0], reveal_role, reveal_mat, 0.0);
-            } else {
-                for i in 0..arch_segments {
-                    let [u0, y0] = arch_points[i];
-                    let [u1, y1] = arch_points[i + 1];
-                    let p0 = wp(u0, v_front, y0);
-                    let p1 = wp(u1, v_front, y1);
-                    let p2 = wp(u1, v_back, y1);
-                    let p3 = wp(u0, v_back, y0);
-                    let mid_u = 0.5 * (u0 + u1);
-                    let mid_y = 0.5 * (y0 + y1);
-                    let inward = [n_u[0] * (u_center - mid_u), shoulder - mid_y, n_u[2] * (u_center - mid_u)];
-                    closure_quad_hint(&mut out, seed, [p0, p1, p2, p3], inward, 14, rib_material, 0.0);
-                }
-            }
-        }
-        // Display panel and hanging accent banner on the approaching face,
-        // placed in both side strips when width permits.
-        let vb = v_front - 0.022;
-        let vf = v_front - 0.035;
-        let strip_centers = [0.5 * (u_lo + door_l), 0.5 * (door_r + u_hi)];
-        for (strip, center_u) in strip_centers.into_iter().enumerate() {
-            let strip_half = 0.5 * if strip == 0 { door_l - u_lo } else { u_hi - door_r };
-            if strip_half < 0.55 {
-                continue;
-            }
-            let part_screen_half_u = (strip_half * 0.65).clamp(0.25, 0.62);
-            let part_screen_half_h = ((min_cy - floor_y) * 0.07).clamp(0.26, 0.48);
-            let center_y = floor_y + (min_cy - floor_y) * 0.33;
-            let su0 = center_u - part_screen_half_u;
-            let su1 = center_u + part_screen_half_u;
-            let sy0 = center_y - part_screen_half_h;
-            let sy1 = center_y + part_screen_half_h;
-            let pad = 0.055;
-            let screen_mat = if panel_here {
-                detail_material(k * 41 + strip as i32)
-            } else {
-                seed.features
-                    .iter()
-                    .find(|f| f.room as usize == theme_index_for(prev) && f.support == 1)
-                    .map(|f| f.material)
-                    .filter(|m| (*m as usize) < seed.materials.len())
-                    .unwrap_or(t_prev.accent)
-            };
-            let screen_em = if panel_here { 0.20 } else { 0.10 };
-            let _ = (screen_mat, screen_em);
-            if panel_here {
-                push(&mut out, [wp(su0 - pad, vf, sy0 - pad), wp(su1 + pad, vf, sy0 - pad), wp(su1 + pad, vf, sy1 + pad), wp(su0 - pad, vf, sy1 + pad)], neg_v, 14, rib_material, 0.0);
-                push(&mut out, [wp(su0, vb, sy0), wp(su1, vb, sy0), wp(su1, vb, sy1), wp(su0, vb, sy1)], neg_v, 13, screen_mat, screen_em);
-            }
-            let banner_half_u = (strip_half * 0.38).clamp(0.14, 0.32);
-            let banner_y = floor_y + (min_cy - floor_y) * 0.62;
-            let banner_half_h = ((min_cy - floor_y) * 0.12).clamp(0.28, 0.85);
-            let bu0 = center_u - banner_half_u;
-            let bu1 = center_u + banner_half_u;
-            let by0 = banner_y - banner_half_h;
-            let by1 = banner_y + banner_half_h;
-            if strip_half > 0.7 && by1 - by0 > 0.3 {
-                let mat = seed
-                    .features
-                    .iter()
-                    .filter(|feature| {
-                        feature.support == 1
-                            && feature.room as usize == theme_index_for(prev)
-                    })
-                    .max_by(|a, b| a.weight.total_cmp(&b.weight))
-                    .map(|feature| feature.material)
-                    .filter(|material| (*material as usize) < seed.materials.len())
-                    .unwrap_or(t_prev.accent);
-                push(&mut out, [wp(bu0, vb, by0), wp(bu1, vb, by0), wp(bu1, vb, by1), wp(bu0, vb, by1)], neg_v, 15, mat, 0.0);
-            }
-        }
-    }
-    // Chamber structure, machinery, vents and luminaires, emitted from each
-    // chamber's pure spec.
-    let mut chamber_rows: Vec<ClosureChamberReport> = Vec::new();
-    for spec in &plan.specs {
-        let k = spec.k;
-        let theme = spec.as_room();
-        let theme_idx = spec.region;
-        let panel_here = spec.style == ChamberStyle::Panel;
-        let variant = spec.variant;
-        let f0 = spec.f0;
-        let f1 = spec.f1;
-        let room_len = spec.length;
-        let v_mid = spec.v_mid;
-        let hw = spec.half_width;
-        let u_lo = spec.u_lo;
-        let u_hi = spec.u_hi;
-        let cy = spec.ceil_y;
-        let room_h = spec.height;
-        chamber_rows.push(chamber_report_row(seed, spec, floor_y));
-        // Structural columns and ceiling beam per chamber.
+        let theme_idx = node.region;
+        let panel_here = node.material_form == crate::observed_level::MATERIAL_FORM_PANEL;
+        let k = node.k;
+        let (u_lo, u_hi, f0, f1) = node_interior_bounds_for_node(&plan, node);
+        let v_mid = 0.5 * (f0 + f1);
+        let hw = node.half_width;
+        let cy = node.ceil_y;
+        let floor_y = node.floor_y;
+        let room_len = (f1 - f0).max(0.5);
+        let room_h = node.height;
+        let has_ceiling = node.has_ceiling;
+        let room_observed_luminaire = node.observed_luminaire;
+        let bank_side = node_pylon_side(seed, node);
+        // Structural columns and ceiling beam per region.
         let column_radius = (hw * 0.095).clamp(0.34, 0.54);
         let column_inset = (hw * 0.52).max(0.75).min((hw - 0.85).max(0.75));
-        let column_u_l = u_center - column_inset;
-        let column_u_r = u_center + column_inset;
+        let column_u_l = node.u_center - column_inset;
+        let column_u_r = node.u_center + column_inset;
         let column_sides = 12usize;
         let free_columns = panel_here && hw >= 1.4;
         if free_columns {
-        for center_u in [column_u_l, column_u_r] {
-            for side in 0..column_sides {
-                let a0 = std::f32::consts::TAU * side as f32 / column_sides as f32;
-                let a1 = std::f32::consts::TAU * (side + 1) as f32 / column_sides as f32;
-                let u0 = center_u + column_radius * a0.cos();
-                let v0c = v_mid + column_radius * a0.sin();
-                let u1 = center_u + column_radius * a1.cos();
-                let v1c = v_mid + column_radius * a1.sin();
-                let amid = 0.5 * (a0 + a1);
-                let normal = closure_normalize([
-                    n_u[0] * amid.cos() + n_v[0] * amid.sin(),
-                    0.0,
-                    n_u[2] * amid.cos() + n_v[2] * amid.sin(),
-                ]);
-                push(&mut out, [wp(u0, v0c, floor_y), wp(u1, v1c, floor_y), wp(u1, v1c, cy), wp(u0, v0c, cy)], normal, 14, if panel_here { rib_material } else { theme.wall }, 0.0);
-            }
-        }
-        }
-        // Colored LED bands on one column face (industrial panel motifs only).
-        if free_columns && panel_here && variant != 2 {
-        let led_center_u = if cell_hash01(seed, k, 23, 57) > 0.5 { column_u_l } else { column_u_r };
-        for row in 0..3 {
-            let y = floor_y + room_h * (0.42 + 0.11 * row as f32);
-            if y + 0.1 > cy - 0.4 {
-                break;
-            }
-            let radius = column_radius + 0.012;
-            for side in 0..8usize {
-                let a0 = std::f32::consts::TAU * side as f32 / 8.0;
-                let a1 = std::f32::consts::TAU * (side + 1) as f32 / 8.0;
-                if side % 2 == 1 {
-                    continue;
+            for center_u in [column_u_l, column_u_r] {
+                for side in 0..column_sides {
+                    let a0 = std::f32::consts::TAU * side as f32 / column_sides as f32;
+                    let a1 = std::f32::consts::TAU * (side + 1) as f32 / column_sides as f32;
+                    let u0 = center_u + column_radius * a0.cos();
+                    let v0 = v_mid + column_radius * a0.sin();
+                    let u1 = center_u + column_radius * a1.cos();
+                    let v1 = v_mid + column_radius * a1.sin();
+                    let amid = 0.5 * (a0 + a1);
+                    let normal = closure_normalize([
+                        n_u[0] * amid.cos() + n_v[0] * amid.sin(),
+                        0.0,
+                        n_u[2] * amid.cos() + n_v[2] * amid.sin(),
+                    ]);
+                    push(
+                        &mut out,
+                        [wp(u0, v0, floor_y), wp(u1, v1, floor_y), wp(u1, v1, cy), wp(u0, v0, cy)],
+                        normal,
+                        14,
+                        if panel_here { rib_material } else { theme.wall },
+                        0.0,
+                    );
                 }
-                let p0 = wp(led_center_u + radius * a0.cos(), v_mid + radius * a0.sin(), y - 0.055);
-                let p1 = wp(led_center_u + radius * a1.cos(), v_mid + radius * a1.sin(), y - 0.055);
-                let p2 = wp(led_center_u + radius * a1.cos(), v_mid + radius * a1.sin(), y + 0.055);
-                let p3 = wp(led_center_u + radius * a0.cos(), v_mid + radius * a0.sin(), y + 0.055);
-                let amid = 0.5 * (a0 + a1);
-                let normal = closure_normalize([
-                    n_u[0] * amid.cos() + n_v[0] * amid.sin(),
-                    0.0,
-                    n_u[2] * amid.cos() + n_v[2] * amid.sin(),
-                ]);
-                push(&mut out, [p0, p1, p2, p3], normal, 13, detail_material(k * 59 + row as i32 * 7 + side as i32), 0.15);
             }
         }
+        if free_columns && panel_here {
+            let led_center_u = if node.region % 2 == 0 {
+                column_u_l
+            } else {
+                column_u_r
+            };
+            for row in 0..3 {
+                let y = floor_y + room_h * (0.42 + 0.11 * row as f32);
+                if y + 0.1 > cy - 0.4 {
+                    break;
+                }
+                let radius = column_radius + 0.012;
+                for side in 0..8usize {
+                    let a0 = std::f32::consts::TAU * side as f32 / 8.0;
+                    let a1 = std::f32::consts::TAU * (side + 1) as f32 / 8.0;
+                    if side % 2 == 1 {
+                        continue;
+                    }
+                    let p0 = wp(led_center_u + radius * a0.cos(), v_mid + radius * a0.sin(), y - 0.055);
+                    let p1 = wp(led_center_u + radius * a1.cos(), v_mid + radius * a1.sin(), y - 0.055);
+                    let p2 = wp(led_center_u + radius * a1.cos(), v_mid + radius * a1.sin(), y + 0.055);
+                    let p3 = wp(led_center_u + radius * a0.cos(), v_mid + radius * a0.sin(), y + 0.055);
+                    let amid = 0.5 * (a0 + a1);
+                    let normal = closure_normalize([
+                        n_u[0] * amid.cos() + n_v[0] * amid.sin(),
+                        0.0,
+                        n_u[2] * amid.cos() + n_v[2] * amid.sin(),
+                    ]);
+                    push(
+                        &mut out,
+                        [p0, p1, p2, p3],
+                        normal,
+                        13,
+                        detail_material(k * 59 + row as i32 * 7 + side as i32),
+                        0.15,
+                    );
+                }
+            }
         }
         if has_ceiling && room_h > 1.2 {
             let beam_depth = (room_h * 0.045).clamp(0.18, 0.36);
@@ -7830,31 +9403,26 @@ fn inferred_surface_closure_impl(
             push(&mut out, [wp(u_lo, bv0, beam_y_bot), wp(u_hi, bv0, beam_y_bot), wp(u_hi, bv0, cy), wp(u_lo, bv0, cy)], neg_v, 14, rib_material, 0.0);
             push(&mut out, [wp(u_lo, bv1, beam_y_bot), wp(u_hi, bv1, beam_y_bot), wp(u_hi, bv1, cy), wp(u_lo, bv1, cy)], n_v, 14, rib_material, 0.0);
         }
-        // Curved overhead service duct running beside the monitor wall.
-        if panel_here && has_ceiling && room_h > 2.2 && variant != 2 {
-            let duct_u = u_center - pylon_side_for(k) * (hw - 0.72);
+        if panel_here && has_ceiling && room_h > 2.2 {
+            let duct_u = node.u_center - bank_side * (hw - 0.72);
             let duct_y = cy - 0.40;
             let da = wp(duct_u, f0 + 0.22, duct_y);
             let db = wp(duct_u, f1 - 0.22, duct_y);
             closure_tube(&mut out, seed, da, db, 0.115, 12, rib_material, 17, 0.0);
         }
-        // Central ribbed service pylon with the sloped console deck wrapped
-        // at its base. Placement, size and accent material read the observed
-        // support-anchored feature records for this room motif.
         let floor_feature = feature_for(theme_idx, 0);
         let wall_feature = feature_for(theme_idx, 1);
         let ceiling_feature = feature_for(theme_idx, 2);
-        let bank_side = pylon_side_for(k);
-        let pylon_center_u = if bank_side > 0.0 { column_u_r } else { column_u_l };
         let bank_inward = -bank_side;
+        let pylon_center_u = if bank_side > 0.0 { column_u_r } else { column_u_l };
         let bank_wall_u = pylon_center_u - bank_inward * 0.15;
         let extent_scale = floor_feature
             .map(|f| (0.80 + 2.4 * f.half_extent[0].clamp(0.02, 0.20)).clamp(0.80, 1.25))
             .unwrap_or(1.0);
-        let available = (f1 - f0 - 0.8).max(0.8);
+        let available_bank = (f1 - f0 - 0.8).max(0.8);
         let bank_len = ((room_len * 0.40).clamp(2.4, 3.5) * extent_scale)
             .clamp(1.4, 3.8)
-            .min(available);
+            .min(available_bank);
         let bank_margin = bank_len * 0.5 + 0.25;
         let (bank_lo, bank_hi) = if f1 - f0 > 2.0 * bank_margin {
             (f0 + bank_margin, f1 - bank_margin)
@@ -7864,14 +9432,13 @@ fn inferred_surface_closure_impl(
         let bank_v = if let Some(f) = floor_feature {
             (f0 + f.anchor[1].clamp(0.18, 0.82) * room_len).clamp(bank_lo, bank_hi)
         } else {
-            (v_mid + (cell_hash01(seed, k, 67, 41) - 0.5) * room_len * 0.08)
-                .clamp(bank_lo, bank_hi)
+            v_mid
         };
         let accent_mat = floor_feature
             .map(|f| f.material)
             .filter(|m| (*m as usize) < seed.materials.len())
             .unwrap_or(theme.accent);
-        if panel_here && variant != 1 {
+        if panel_here {
             closure_console_bank(
                 &mut out,
                 seed,
@@ -7890,23 +9457,12 @@ fn inferred_surface_closure_impl(
         let stack_side = -bank_side;
         let stack_wall_u = if stack_side > 0.0 { u_hi } else { u_lo };
         let stack_inward = -stack_side;
-        let mut stack_v = if let Some(f) = wall_feature {
+        let stack_v = if let Some(f) = wall_feature {
             f0 + ((0.5 + f.anchor[0].clamp(-0.35, 0.35) * 0.85) * room_len)
         } else {
-            v_mid + (cell_hash01(seed, k, 71, 43) - 0.5) * room_len * 0.20
+            v_mid
         };
-        if let Some(a) = annex_for(k) {
-            // Keep the monitor stack on a clear stretch of wall beside the
-            // annex opening instead of floating inside it.
-            if a.v0 - f0 > 1.55 {
-                stack_v = f0 + 0.78;
-            } else if f1 - a.v1 > 1.55 {
-                stack_v = f1 - 0.78;
-            } else {
-                stack_v = f0 - 10.0;
-            }
-        }
-        if panel_here && variant != 2 && stack_v > f0 + 0.6 && stack_v < f1 - 0.6 {
+        if panel_here && stack_v > f0 + 0.6 && stack_v < f1 - 0.6 {
             closure_monitor_stack(
                 &mut out,
                 seed,
@@ -7920,90 +9476,74 @@ fn inferred_surface_closure_impl(
                 k * 101 + 7,
             );
         }
-        if panel_here && variant != 1 {
-        // Large louvered wall vents (upper wall) and lower grilles.
-        for (side, wall_u, inward) in [(0usize, u_lo, 1.0f32), (1usize, u_hi, -1.0f32)] {
-            let mut vc = v_mid + if side == 0 { -0.17 } else { 0.17 } * room_len;
-            let mut region_lo = f0 + 0.22;
-            let mut region_hi = f1 - 0.22;
-            if let Some(a) = annex_for(k) {
-                let side_sign = if side == 0 { -1.0 } else { 1.0 };
-                if (a.side - side_sign).abs() < 0.5 {
-                    if f1 - a.v1 > a.v0 - f0 {
-                        region_lo = a.v1 + 0.16;
-                        vc = 0.5 * (region_lo + region_hi);
-                    } else {
-                        region_hi = a.v0 - 0.16;
-                        vc = 0.5 * (region_lo + region_hi);
-                    }
+        if panel_here {
+            for (side, wall_u, inward) in [(0usize, u_lo, 1.0f32), (1usize, u_hi, -1.0f32)] {
+                let mut vc = v_mid + if side == 0 { -0.17 } else { 0.17 } * room_len;
+                let mut region_lo = f0 + 0.22;
+                let mut region_hi = f1 - 0.22;
+                let _ = (side, wall_u);
+                let vent_len = (room_len * 0.24)
+                    .clamp(1.15, 2.15)
+                    .min((region_hi - region_lo).max(0.0));
+                let vent_lo = (vc - vent_len * 0.5).max(region_lo);
+                let vent_hi = (vc + vent_len * 0.5).min(region_hi);
+                if vent_hi - vent_lo > 0.5 {
+                    closure_vent_panel(
+                        &mut out,
+                        seed,
+                        frame,
+                        wall_u,
+                        inward,
+                        vent_lo,
+                        vent_hi,
+                        floor_y + room_h * 0.60,
+                        floor_y + room_h * 0.82,
+                        theme.accent,
+                    );
+                    closure_vent_panel(
+                        &mut out,
+                        seed,
+                        frame,
+                        wall_u,
+                        inward,
+                        vent_lo + 0.2,
+                        vent_hi - 0.2,
+                        floor_y + 0.62,
+                        floor_y + 1.04,
+                        theme.accent,
+                    );
                 }
+                let _ = &mut vc;
+                let _ = &mut region_lo;
+                let _ = &mut region_hi;
             }
-            let vent_len = (room_len * 0.24).clamp(1.15, 2.15).min((region_hi - region_lo).max(0.0));
-            let vent_lo = (vc - vent_len * 0.5).max(region_lo);
-            let vent_hi = (vc + vent_len * 0.5).min(region_hi);
-            if vent_hi - vent_lo > 0.5 {
-                closure_vent_panel(
-                    &mut out,
-                    seed,
-                    frame,
-                    wall_u,
-                    inward,
-                    vent_lo,
-                    vent_hi,
-                    floor_y + room_h * 0.60,
-                    floor_y + room_h * 0.82,
-                    theme.accent,
-                );
-                closure_vent_panel(
-                    &mut out,
-                    seed,
-                    frame,
-                    wall_u,
-                    inward,
-                    vent_lo + 0.2,
-                    vent_hi - 0.2,
-                    floor_y + 0.62,
-                    floor_y + 1.04,
-                    theme.accent,
-                );
-            }
-        }
         }
         if panel_here {
-        // Wall conduits/pipes on both sides and one diagonal structural brace.
-        for (side, wall_u, inward) in [(0usize, u_lo, 1.0f32), (1usize, u_hi, -1.0f32)] {
-            let pipe_v = f0 + if side == 0 { 0.34 } else { room_len - 0.34 };
-            let pu = wall_u + inward * 0.14;
-            let pa = wp(pu, pipe_v, floor_y + 0.08);
-            let pb = wp(pu, pipe_v, cy - 0.12);
-            closure_tube(&mut out, seed, pa, pb, 0.072, 10, rib_material, 17, 0.0);
-            let hu = wall_u + inward * 0.13;
-            let hy = cy - 0.46;
-            let ha = wp(hu, f0 + 0.18, hy);
-            let hb = wp(hu, f1 - 0.18, hy);
-            closure_tube(&mut out, seed, ha, hb, 0.062, 10, rib_material, 17, 0.0);
-            // Angled overhead braces from the column heads to the wall plate.
-            let brace_u = if side == 0 { u_lo + 0.18 } else { u_hi - 0.18 };
-            let col_u = if side == 0 { column_u_l } else { column_u_r };
-            let top_a = wp(col_u, v_mid, cy - 0.24);
-            let top_b = wp(brace_u, v_mid, cy - 1.25);
-            closure_strut(&mut out, seed, top_a, top_b, 0.075, 0.11, rib_material, 14, 0.0);
-            // Diagonal brace on the clean wall side near the entry partition.
-            let side_sign = if side == 0 { -1.0 } else { 1.0 };
-            let annex_here = annex_for(k).is_some_and(|a| (a.side - side_sign).abs() < 0.5);
-            let brace_side = if !annex_here && (k + side as i32) % 2 == 0 { 1.0 } else { 0.0 };
-            if brace_side > 0.5 {
-                let u_in = wall_u + inward * 0.30;
-                let a = wp(u_in, f0 + 0.48, floor_y + 0.12);
-                let b = wp(u_in, f0 + 1.62, (cy - 0.42).max(floor_y + 1.5));
-                closure_strut(&mut out, seed, a, b, 0.13, 0.20, rib_material, 14, 0.0);
+            for (side, wall_u, inward) in [(0usize, u_lo, 1.0f32), (1usize, u_hi, -1.0f32)] {
+                let pipe_v = f0 + if side == 0 { 0.34 } else { room_len - 0.34 };
+                let pu = wall_u + inward * 0.14;
+                let pa = wp(pu, pipe_v, floor_y + 0.08);
+                let pb = wp(pu, pipe_v, cy - 0.12);
+                closure_tube(&mut out, seed, pa, pb, 0.072, 10, rib_material, 17, 0.0);
+                let hu = wall_u + inward * 0.13;
+                let hy = cy - 0.46;
+                let ha = wp(hu, f0 + 0.18, hy);
+                let hb = wp(hu, f1 - 0.18, hy);
+                closure_tube(&mut out, seed, ha, hb, 0.062, 10, rib_material, 17, 0.0);
+                let brace_u = if side == 0 { u_lo + 0.18 } else { u_hi - 0.18 };
+                let col_u = if side == 0 { column_u_l } else { column_u_r };
+                let top_a = wp(col_u, v_mid, cy - 0.24);
+                let top_b = wp(brace_u, v_mid, cy - 1.25);
+                closure_strut(&mut out, seed, top_a, top_b, 0.075, 0.11, rib_material, 14, 0.0);
+                if (node.id + side) % 2 == 0 && has_ceiling {
+                    let u_in = wall_u + inward * 0.30;
+                    let a = wp(u_in, f0 + 0.48, floor_y + 0.12);
+                    let b = wp(u_in, f0 + 1.62, (cy - 0.42).max(floor_y + 1.5));
+                    closure_strut(&mut out, seed, a, b, 0.13, 0.20, rib_material, 14, 0.0);
+                }
             }
         }
-        }
         if !panel_here {
-            // Stone/wood closure dressing derived from the room's observed
-            // feature records: wall pilasters, cloth/emblem banners, a low
-            // feature plinth and warm sconces (no consoles or service ducts).
             let side = bank_side;
             let wall_u = if side > 0.0 { u_hi } else { u_lo };
             let inward = -side;
@@ -8038,8 +9578,6 @@ fn inferred_surface_closure_impl(
                     banner_mat,
                     0.0,
                 );
-                // Central emblem plaque on the banner in the observed room
-                // accent material (contrast, no self-luminous screen).
                 let ec = 0.5 * (b0 + b1);
                 let eh_u = ((b1 - b0) * 0.28).clamp(0.12, 0.28);
                 let eh_y = (banner_h * 0.28).clamp(0.16, 0.36);
@@ -8058,10 +9596,9 @@ fn inferred_surface_closure_impl(
                     0.0,
                 );
             }
-            // Stone wall pilasters at both sides of the room.
             let pil_v = f0 + (room_len * 0.20);
             let pil_v2 = f1 - (room_len * 0.20);
-            if room_len > 2.6 && variant != 2 {
+            if room_len > 2.6 {
                 for pv in [pil_v, pil_v2] {
                     for (w_u, inw) in [(u_lo, 1.0f32), (u_hi, -1.0f32)] {
                         let u0 = w_u;
@@ -8071,10 +9608,7 @@ fn inferred_surface_closure_impl(
                     }
                 }
             }
-            // Floor feature plinth / offering block against the side wall.
-            if let Some(f) = floor_feature
-                && variant != 1
-            {
+            if let Some(f) = floor_feature {
                 let pv = (f0 + f.anchor[1].clamp(0.22, 0.78) * room_len)
                     .clamp(f0 + 0.55, f1 - 0.55);
                 let depth = (hw * 0.22).clamp(0.32, 0.55);
@@ -8099,8 +9633,7 @@ fn inferred_surface_closure_impl(
                 );
             }
         }
-        // Inferred side luminaires and suspended pendant per room.
-        if !room_observed_luminaire(k) {
+        if !room_observed_luminaire {
             let lamp_half_w = (room_len * INFERRED_LUMINAIRE_WIDTH_FRAC).clamp(0.14, 0.34);
             let lamp_half_h = (room_h * INFERRED_LUMINAIRE_HEIGHT_FRAC).clamp(0.14, 0.34);
             let lamp_y = floor_y + room_h * 0.58;
@@ -8111,24 +9644,13 @@ fn inferred_surface_closure_impl(
                 let v1l = v_side + lamp_half_w;
                 let y0 = lamp_y - lamp_half_h;
                 let y1 = lamp_y + lamp_half_h;
-                let annex_here = annex_for(k);
-                let left_blocked = annex_here.is_some_and(|a| {
-                    a.side < 0.0 && v1l + 0.10 > a.v0 && v0l - 0.10 < a.v1
-                });
-                let right_blocked = annex_here.is_some_and(|a| {
-                    a.side > 0.0 && v1l + 0.10 > a.v0 && v0l - 0.10 < a.v1
-                });
-                if !left_blocked {
-                    push(&mut out, [wp(u_lo + inset, v0l, y0), wp(u_lo + inset, v1l, y0), wp(u_lo + inset, v1l, y1), wp(u_lo + inset, v0l, y1)], n_u, 8, lamp_material, INFERRED_LUMINAIRE_EMISSION);
-                }
-                if !right_blocked {
-                    push(&mut out, [wp(u_hi - inset, v0l, y0), wp(u_hi - inset, v1l, y0), wp(u_hi - inset, v1l, y1), wp(u_hi - inset, v0l, y1)], neg_u, 8, lamp_material, INFERRED_LUMINAIRE_EMISSION);
-                }
+                push(&mut out, [wp(u_lo + inset, v0l, y0), wp(u_lo + inset, v1l, y0), wp(u_lo + inset, v1l, y1), wp(u_lo + inset, v0l, y1)], n_u, 8, lamp_material, INFERRED_LUMINAIRE_EMISSION);
+                push(&mut out, [wp(u_hi - inset, v0l, y0), wp(u_hi - inset, v1l, y0), wp(u_hi - inset, v1l, y1), wp(u_hi - inset, v0l, y1)], neg_u, 8, lamp_material, INFERRED_LUMINAIRE_EMISSION);
             }
             if has_ceiling {
                 let ceil_half_u = (hw * 0.12).clamp(0.22, 0.46);
                 let ceil_half_v = (room_len * 0.07).clamp(0.22, 0.42);
-                let frac = if k.rem_euclid(2) == 0 { 0.32f32 } else { 0.68f32 };
+                let frac = if node.id % 2 == 0 { 0.32f32 } else { 0.68f32 };
                 let v_lamp = ceiling_feature
                     .map(|f| f0 + f.anchor[1].clamp(0.18, 0.82) * room_len)
                     .unwrap_or(f0 + room_len * frac);
@@ -8138,10 +9660,10 @@ fn inferred_surface_closure_impl(
                     push(
                         &mut out,
                         [
-                            wp(u_center - ceil_half_u, v_lamp - ceil_half_v, lamp_quad_y),
-                            wp(u_center + ceil_half_u, v_lamp - ceil_half_v, lamp_quad_y),
-                            wp(u_center + ceil_half_u, v_lamp + ceil_half_v, lamp_quad_y),
-                            wp(u_center - ceil_half_u, v_lamp + ceil_half_v, lamp_quad_y),
+                            wp(node.u_center - ceil_half_u, v_lamp - ceil_half_v, lamp_quad_y),
+                            wp(node.u_center + ceil_half_u, v_lamp - ceil_half_v, lamp_quad_y),
+                            wp(node.u_center + ceil_half_u, v_lamp + ceil_half_v, lamp_quad_y),
+                            wp(node.u_center - ceil_half_u, v_lamp + ceil_half_v, lamp_quad_y),
                         ],
                         [0.0, -1.0, 0.0],
                         8,
@@ -8149,8 +9671,8 @@ fn inferred_surface_closure_impl(
                         INFERRED_CEILING_LUMINAIRE_EMISSION,
                     );
                     let stem = 0.065f32;
-                    let su0 = u_center - stem;
-                    let su1 = u_center + stem;
+                    let su0 = node.u_center - stem;
+                    let su1 = node.u_center + stem;
                     let sv0 = v_lamp - stem;
                     let sv1 = v_lamp + stem;
                     let sy0 = lamp_quad_y + 0.03;
@@ -8162,15 +9684,11 @@ fn inferred_surface_closure_impl(
                 }
             }
         }
-        // Observed features of this chamber's theme, placed on this
-        // chamber's own support surfaces with relief/object carriers where
-        // the observed support and extent justify them. Each observed room
-        // owns its features; they are never tiled into other rooms' motifs.
         if include_features {
             let room_len = (f1 - f0).max(0.5);
-            let width = (2.0 * hw).max(0.5);
+            let width = (u_hi - u_lo).max(0.5);
             let height = (cy - floor_y).max(0.5);
-            for &feature_index in &spec.features {
+            for &feature_index in &node.features {
                 let feature = &seed.features[feature_index];
                 let anchor_x = feature.anchor[0].clamp(-0.5, 0.5);
                 let anchor_v = feature.anchor[1].clamp(0.0, 1.0);
@@ -8178,7 +9696,7 @@ fn inferred_surface_closure_impl(
                 let role = if luminaire { 8 } else { 6 };
                 let (base_center, normal, tangent_u, tangent_v, hu, hv) = match feature.support {
                     0 => {
-                        let u = u_center + anchor_x * width * 0.8;
+                        let u = node.u_center + anchor_x * width * 0.8;
                         let v = f0 + anchor_v * room_len;
                         (
                             wp(u, v, floor_y + 0.02),
@@ -8191,8 +9709,9 @@ fn inferred_surface_closure_impl(
                     }
                     1 => {
                         let positive = feature.anchor[0] >= 0.0;
-                        let u = u_center
-                            + (if positive { 1.0 } else { -1.0 }) * (hw - 0.025).max(0.05);
+                        let u = node.u_center
+                            + (if positive { 1.0 } else { -1.0 })
+                                * ((u_hi - u_lo) * 0.5 - 0.025).max(0.05);
                         let v = (f0 + (0.5 + anchor_x * 0.85) * room_len)
                             .clamp(f0 + 0.20, f1 - 0.20);
                         let y = floor_y + anchor_v * height;
@@ -8210,7 +9729,7 @@ fn inferred_surface_closure_impl(
                         if !has_ceiling {
                             continue;
                         }
-                        let u = u_center + anchor_x * width * 0.8;
+                        let u = node.u_center + anchor_x * width * 0.8;
                         let v = (f0 + anchor_v * room_len).clamp(f0 + 0.20, f1 - 0.20);
                         let y = if luminaire { cy - 0.10 } else { cy - 0.025 };
                         (
@@ -8228,10 +9747,6 @@ fn inferred_surface_closure_impl(
                 } else {
                     (hu, hv)
                 };
-                // Relief depth scales with measured feature extent; flat
-                // decals on observed walls/floor/ceiling become shallow
-                // relief/object carriers, and observed luminaires gain a
-                // housing connecting their measured plane to the ceiling.
                 let relief_depth = match feature.support {
                     0 => (0.020 + feature.half_extent[1].clamp(0.02, 0.20) * 0.30)
                         .clamp(0.020, 0.085),
@@ -8251,7 +9766,7 @@ fn inferred_surface_closure_impl(
                     match feature.support {
                         0 => {
                             let (u, v) = (
-                                u_center + anchor_x * width * 0.8,
+                                node.u_center + anchor_x * width * 0.8,
                                 f0 + anchor_v * room_len,
                             );
                             let top = floor_y + relief_depth;
@@ -8293,7 +9808,7 @@ fn inferred_surface_closure_impl(
                         }
                         _ => {
                             let (u, v) = (
-                                u_center + anchor_x * width * 0.8,
+                                node.u_center + anchor_x * width * 0.8,
                                 (f0 + anchor_v * room_len).clamp(f0 + 0.20, f1 - 0.20),
                             );
                             let underside = cy - relief_depth;
@@ -8315,17 +9830,10 @@ fn inferred_surface_closure_impl(
                         }
                     }
                 } else {
-                    // Observed luminaire: keep the measured plane/emission and
-                    // add a shallow inferred housing/relief where supported.
-                    let lift = 0.0f32;
-                    decal_center = [
-                        base_center[0] + normal[0] * lift,
-                        base_center[1] + normal[1] * lift,
-                        base_center[2] + normal[2] * lift,
-                    ];
+                    decal_center = base_center;
                     if feature.support == 2 && has_ceiling {
                         let ceiling_center = wp(
-                            u_center + anchor_x * width * 0.8,
+                            node.u_center + anchor_x * width * 0.8,
                             (f0 + anchor_v * room_len).clamp(f0 + 0.20, f1 - 0.20),
                             cy,
                         );
@@ -8383,30 +9891,12 @@ fn inferred_surface_closure_impl(
             }
         }
     }
-    (out, emitted_features, ClosureReport::from_chambers(chamber_rows))
+    let report = closure_report_from_plan(seed, frame, &plan, &portal_builds);
+    (out, emitted_features, report)
 }
 
-/// Pure closure report from the same chamber specs used by the emit path.
-pub fn closure_report(
-    seed: &ImplicateSeed,
-    options: UnfoldOptions,
-    origin: [f32; 3],
-    high: [f32; 3],
-) -> ClosureReport {
-    let frame = derive_seed_frame(seed, options, origin, high);
-    let Some(plan) = chamber_plan(seed, &frame) else {
-        return ClosureReport::default();
-    };
-    let chambers = plan
-        .specs
-        .iter()
-        .map(|spec| chamber_report_row(seed, spec, frame.floor_y))
-        .collect();
-    ClosureReport::from_chambers(chambers)
-}
-
-/// One ordered chamber stop along the player route, carrying the closure
-/// signature/portal/lights/features it will visit.
+/// One ordered region stop along the route, carrying the closure
+/// signature/portal/lights/features it visits.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RouteStop {
     pub order: usize,
@@ -8426,12 +9916,40 @@ pub struct RouteStop {
     pub feature_count: usize,
     pub features_by_support: [usize; 3],
     pub light: [f32; 2],
+    #[serde(default)]
+    pub node: usize,
+    #[serde(default)]
+    pub layer: i32,
+    #[serde(default)]
+    pub floor_y: f32,
+    #[serde(default)]
+    pub ceiling_openness: f32,
+    #[serde(default)]
+    pub sky_openness: f32,
+}
+
+/// One step of the tree walk traversed by the route. Consecutive steps with
+/// `via_edge: Some(_)` are adjacent plan nodes connected by that portal.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RoutePathStep {
+    pub order: usize,
+    pub node: usize,
+    pub k: i32,
+    pub region: usize,
+    pub center: [f32; 3],
+    pub floor_y: f32,
+    pub via_edge: Option<usize>,
+    pub level_delta: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RouteReport {
     pub schema: String,
     pub stops: Vec<RouteStop>,
+    #[serde(default)]
+    pub path: Vec<RoutePathStep>,
+    #[serde(default)]
+    pub edges: Vec<ClosureEdgeReport>,
     pub biome_sequence: Vec<usize>,
     pub distinct_regions: usize,
     pub biome_regions: usize,
@@ -8442,11 +9960,94 @@ pub struct RouteReport {
     pub walk_speed_mps: f32,
     pub source_frames: usize,
     pub digest: String,
+    #[serde(default)]
+    pub branches: usize,
+    #[serde(default)]
+    pub loops: usize,
+    #[serde(default)]
+    pub components: usize,
+    #[serde(default)]
+    pub levels: usize,
 }
 
-/// Route report consumed by `dzog-play` and diagnostics: the ordered chamber
-/// stops follow the same biome sequence and pure specs as the closure, with
-/// source-paced walking speed from the observer record when present.
+fn route_path_steps(
+    plan: &RegionComplexPlan,
+    frame: &SeedFrame,
+) -> Vec<RoutePathStep> {
+    let mut children: Vec<Vec<usize>> = vec![Vec::new(); plan.nodes.len()];
+    let mut roots = Vec::new();
+    for node in &plan.nodes {
+        if let Some(parent) = node.parent {
+            if parent < children.len() {
+                children[parent].push(node.id);
+            }
+        } else {
+            roots.push(node.id);
+        }
+    }
+    for list in &mut children {
+        list.sort_by(|a, b| {
+            let edge_a = plan.nodes[*a].parent_edge.unwrap_or(usize::MAX);
+            let edge_b = plan.nodes[*b].parent_edge.unwrap_or(usize::MAX);
+            edge_a.cmp(&edge_b).then_with(|| a.cmp(b))
+        });
+    }
+    roots.sort_by_key(|id| if *id == plan.root { (0usize, *id) } else { (1usize, *id) });
+    let center = |node: &RegionComplexNode| closure_wp(frame, node.u_center, node.v_mid, node.floor_y);
+    let mut steps = Vec::new();
+    fn visit(
+        node: usize,
+        via_edge: Option<usize>,
+        plan: &RegionComplexPlan,
+        children: &[Vec<usize>],
+        center: &dyn Fn(&RegionComplexNode) -> [f32; 3],
+        steps: &mut Vec<RoutePathStep>,
+    ) {
+        let Some(plan_node) = plan.nodes.get(node) else {
+            return;
+        };
+        let previous_floor = steps.last().map(|step| step.floor_y);
+        steps.push(RoutePathStep {
+            order: steps.len(),
+            node,
+            k: plan_node.k,
+            region: plan_node.region,
+            center: center(plan_node),
+            floor_y: plan_node.floor_y,
+            via_edge,
+            level_delta: previous_floor
+                .map(|floor| plan_node.floor_y - floor)
+                .unwrap_or(0.0),
+        });
+        for &child in &children[node] {
+            let edge = plan.nodes[child].parent_edge;
+            visit(child, edge, plan, children, center, steps);
+            if let Some(plan_node) = plan.nodes.get(node) {
+                let previous_floor = steps.last().map(|step| step.floor_y);
+                steps.push(RoutePathStep {
+                    order: steps.len(),
+                    node,
+                    k: plan_node.k,
+                    region: plan_node.region,
+                    center: center(plan_node),
+                    floor_y: plan_node.floor_y,
+                    via_edge: edge,
+                    level_delta: previous_floor
+                        .map(|floor| plan_node.floor_y - floor)
+                        .unwrap_or(0.0),
+                });
+            }
+        }
+    }
+    for root in roots {
+        visit(root, None, plan, &children, &center, &mut steps);
+    }
+    steps
+}
+
+/// Route report consumed by `dzog-play` and diagnostics: stops are the plan
+/// nodes in contact-tree order, `path` is the full tree walk with portals,
+/// and the same edges/levels drive walking.
 pub fn route_report(
     seed: &ImplicateSeed,
     options: UnfoldOptions,
@@ -8455,10 +10056,12 @@ pub fn route_report(
     observer: Option<&crate::observer::ObserverRecord>,
 ) -> RouteReport {
     let frame = derive_seed_frame(seed, options, origin, high);
-    let Some(plan) = chamber_plan(seed, &frame) else {
+    let Some(plan) = region_complex_plan_for_frame(seed, &frame) else {
         return RouteReport {
             schema: "rheo-route-report/1".into(),
             stops: Vec::new(),
+            path: Vec::new(),
+            edges: Vec::new(),
             biome_sequence: Vec::new(),
             distinct_regions: 0,
             biome_regions: 0,
@@ -8471,35 +10074,71 @@ pub fn route_report(
                 .unwrap_or(crate::observer::SOURCE_WALK_FALLBACK_SPEED),
             source_frames: observer.map_or(0, |record| record.frames.len()),
             digest: String::new(),
+            branches: 0,
+            loops: 0,
+            components: 0,
+            levels: 0,
         };
     };
-    let stops: Vec<RouteStop> = plan
-        .specs
+    let portal_builds = plan_portal_builds(&plan, &frame);
+    let rows: Vec<ClosureChamberReport> = plan
+        .nodes
         .iter()
+        .map(|node| {
+            let portal = node
+                .parent_edge
+                .and_then(|edge| portal_builds.get(edge).copied().flatten());
+            chamber_report_row(seed, &plan, node, portal.as_ref())
+        })
+        .collect();
+    let stops: Vec<RouteStop> = plan
+        .nodes
+        .iter()
+        .zip(rows.iter())
         .enumerate()
-        .map(|(order, spec)| {
-            let row = chamber_report_row(seed, spec, frame.floor_y);
+        .map(|(order, (node, row))| {
+            let primary = node
+                .parent_edge
+                .and_then(|edge| plan.edges.get(edge))
+                .zip(
+                    node.parent_edge
+                        .and_then(|edge| portal_builds.get(edge).copied().flatten()),
+                );
             RouteStop {
                 order,
-                k: spec.k,
-                region: spec.region,
-                predecessor: spec.predecessor,
-                transition_weight: spec.transition_weight,
-                style: row.style,
+                k: node.k,
+                region: node.region,
+                predecessor: node.parent.map(|parent| plan.nodes[parent].region),
+                transition_weight: primary.map(|(edge, _)| edge.weight).unwrap_or(0.0),
+                style: row.style.clone(),
                 variant: row.variant,
-                signature: row.signature,
-                center: closure_wp(&frame, spec.u_center, spec.v_mid, spec.floor_y),
-                portal_kind: spec.portal.map(|p| p.kind),
-                portal_open: spec.portal.is_some_and(|p| p.is_open),
-                portal_door_top: spec.portal.map(|p| p.door_top),
-                annex: spec.annex.is_some(),
-                observed_luminaire: spec.observed_luminaire,
+                signature: row.signature.clone(),
+                center: closure_wp(&frame, node.u_center, node.v_mid, node.floor_y),
+                portal_kind: primary.map(|(edge, _)| edge.portal_kind),
+                portal_open: primary.is_some_and(|(_, portal)| portal.is_open),
+                portal_door_top: primary.map(|(_, portal)| portal.door_top),
+                annex: false,
+                observed_luminaire: node.observed_luminaire,
                 feature_count: row.feature_count,
                 features_by_support: row.features_by_support,
-                light: spec.light,
+                light: node.light,
+                node: node.id,
+                layer: node.layer,
+                floor_y: node.floor_y,
+                ceiling_openness: node.ceiling_openness,
+                sky_openness: node.sky_openness,
             }
         })
         .collect();
+    let edges: Vec<ClosureEdgeReport> = plan
+        .edges
+        .iter()
+        .map(|edge| {
+            let portal = portal_builds.get(edge.id).and_then(|portal| portal.as_ref());
+            closure_edge_report(&plan, edge, portal)
+        })
+        .collect();
+    let path = route_path_steps(&plan, &frame);
     let biome_sequence: Vec<usize> = stops.iter().map(|stop| stop.region).collect();
     let mut distinct: Vec<usize> = biome_sequence.clone();
     distinct.sort_unstable();
@@ -8517,8 +10156,14 @@ pub fn route_report(
         .unwrap_or(crate::observer::SOURCE_WALK_FALLBACK_SPEED);
     let digest = {
         use sha2::Digest as _;
-        let bytes = serde_json::to_vec(&(&biome_sequence, &stops, walk_speed_mps))
-            .unwrap_or_default();
+        let bytes = serde_json::to_vec(&(
+            &biome_sequence,
+            &stops,
+            &edges,
+            &path,
+            walk_speed_mps,
+        ))
+        .unwrap_or_default();
         sha2::Sha256::digest(&bytes)
             .iter()
             .map(|b| format!("{b:02x}"))
@@ -8527,6 +10172,8 @@ pub fn route_report(
     RouteReport {
         schema: "rheo-route-report/1".into(),
         stops,
+        path,
+        edges,
         biome_sequence,
         distinct_regions: distinct.len(),
         biome_regions,
@@ -8541,8 +10188,206 @@ pub fn route_report(
         walk_speed_mps,
         source_frames: observer.map_or(0, |record| record.frames.len()),
         digest,
+        branches: plan.branches,
+        loops: plan.loops,
+        components: plan.components,
+        levels: plan.levels,
     }
 }
+
+/// One floor-following waypoint on the walk path through the plan graph.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RouteWalkWaypoint {
+    pub node: usize,
+    pub region: usize,
+    pub position: [f32; 3],
+    pub floor_y: f32,
+    pub via_edge: Option<usize>,
+}
+
+fn node_floor(plan: &RegionComplexPlan, id: usize) -> f32 {
+    plan.nodes.get(id).map(|node| node.floor_y).unwrap_or(0.0)
+}
+
+/// Continuous floor-following walk path through the region graph: room
+/// centers connected through their physical portals, including stair/ramp
+/// waypoints where contact level deltas are measured. Pure and deterministic;
+/// no teleport or falling.
+pub fn route_walk_path(
+    seed: &ImplicateSeed,
+    options: UnfoldOptions,
+    origin: [f32; 3],
+    high: [f32; 3],
+) -> Vec<RouteWalkWaypoint> {
+    let frame = derive_seed_frame(seed, options, origin, high);
+    let Some(plan) = region_complex_plan_for_frame(seed, &frame) else {
+        return Vec::new();
+    };
+    let portal_builds = plan_portal_builds(&plan, &frame);
+    let Some(root_node) = plan.nodes.get(plan.root).or_else(|| plan.nodes.first()) else {
+        return Vec::new();
+    };
+    let mut waypoints = Vec::new();
+    let start_v = root_node.v_mid - 0.22 * root_node.length;
+    waypoints.push(RouteWalkWaypoint {
+        node: root_node.id,
+        region: root_node.region,
+        position: closure_wp(&frame, root_node.u_center, start_v, root_node.floor_y),
+        floor_y: root_node.floor_y,
+        via_edge: None,
+    });
+    waypoints.push(RouteWalkWaypoint {
+        node: root_node.id,
+        region: root_node.region,
+        position: closure_wp(&frame, root_node.u_center, root_node.v_mid, root_node.floor_y),
+        floor_y: root_node.floor_y,
+        via_edge: None,
+    });
+    let path = route_path_steps(&plan, &frame);
+    for pair in path.windows(2) {
+        let from = &pair[0];
+        let to = &pair[1];
+        let Some(edge_id) = to.via_edge else {
+            continue;
+        };
+        let Some(edge) = plan.edges.get(edge_id) else {
+            continue;
+        };
+        let Some(to_node) = plan.nodes.get(to.node) else {
+            continue;
+        };
+        if edge.physical
+            && let Some(portal) = portal_builds.get(edge.id).copied().flatten()
+        {
+            let portal_pos = if portal.axis == 1 {
+                closure_wp(&frame, 0.5 * (portal.o0 + portal.o1), portal.boundary, portal.max_floor)
+            } else {
+                closure_wp(&frame, portal.boundary, 0.5 * (portal.o0 + portal.o1), portal.max_floor)
+            };
+            let portal_node = if from.node == edge.a { edge.b } else { edge.a };
+            let portal_waypoint = RouteWalkWaypoint {
+                node: portal_node,
+                region: plan
+                    .nodes
+                    .get(portal_node)
+                    .map(|node| node.region)
+                    .unwrap_or(to.region),
+                position: portal_pos,
+                floor_y: portal.max_floor,
+                via_edge: Some(edge.id),
+            };
+            let stair_waypoint = if (portal.max_floor - portal.min_floor).abs() > 0.02 {
+                if portal.axis == 1 {
+                    let low = if node_floor(&plan, edge.a) <= node_floor(&plan, edge.b) {
+                        &plan.nodes[edge.a]
+                    } else {
+                        &plan.nodes[edge.b]
+                    };
+                    let (_, _, low_iv0, low_iv1) = node_interior_bounds_for_node(&plan, low);
+                    let (dir, inner_wall, available) =
+                        if (low.v1 - portal.boundary).abs() <= (low.v0 - portal.boundary).abs() {
+                            (
+                                -1.0f32,
+                                portal.boundary - portal.wall_thickness * 0.5,
+                                (portal.boundary - portal.wall_thickness * 0.5 - low_iv0).max(0.2),
+                            )
+                        } else {
+                            (
+                                1.0f32,
+                                portal.boundary + portal.wall_thickness * 0.5,
+                                (low_iv1 - (portal.boundary + portal.wall_thickness * 0.5)).max(0.2),
+                            )
+                        };
+                    let delta = portal.max_floor - portal.min_floor;
+                    let run = (delta / 0.55)
+                        .min((available * 0.85).max(0.25))
+                        .max(0.25);
+                    Some(RouteWalkWaypoint {
+                        node: low.id,
+                        region: low.region,
+                        position: closure_wp(
+                            &frame,
+                            0.5 * (portal.o0 + portal.o1),
+                            inner_wall + dir * run,
+                            low.floor_y,
+                        ),
+                        floor_y: low.floor_y,
+                        via_edge: Some(edge.id),
+                    })
+                } else {
+                    let low = if node_floor(&plan, edge.a) <= node_floor(&plan, edge.b) {
+                        &plan.nodes[edge.a]
+                    } else {
+                        &plan.nodes[edge.b]
+                    };
+                    let (low_iu0, low_iu1, _, _) = node_interior_bounds_for_node(&plan, low);
+                    let (dir, inner_wall, available) =
+                        if (low.u1 - portal.boundary).abs() <= (low.u0 - portal.boundary).abs() {
+                            (
+                                -1.0f32,
+                                portal.boundary - portal.wall_thickness * 0.5,
+                                (portal.boundary - portal.wall_thickness * 0.5 - low_iu0).max(0.2),
+                            )
+                        } else {
+                            (
+                                1.0f32,
+                                portal.boundary + portal.wall_thickness * 0.5,
+                                (low_iu1 - (portal.boundary + portal.wall_thickness * 0.5)).max(0.2),
+                            )
+                        };
+                    let delta = portal.max_floor - portal.min_floor;
+                    let run = (delta / 0.55)
+                        .min((available * 0.85).max(0.25))
+                        .max(0.25);
+                    Some(RouteWalkWaypoint {
+                        node: low.id,
+                        region: low.region,
+                        position: closure_wp(
+                            &frame,
+                            inner_wall + dir * run,
+                            0.5 * (portal.o0 + portal.o1),
+                            low.floor_y,
+                        ),
+                        floor_y: low.floor_y,
+                        via_edge: Some(edge.id),
+                    })
+                }
+            } else {
+                None
+            };
+            let ascending = to.floor_y >= from.floor_y;
+            match (ascending, stair_waypoint) {
+                (true, Some(stair)) => {
+                    waypoints.push(stair);
+                    waypoints.push(portal_waypoint);
+                }
+                (false, Some(stair)) => {
+                    waypoints.push(portal_waypoint);
+                    waypoints.push(stair);
+                }
+                (_, None) => waypoints.push(portal_waypoint),
+            }
+        } else {
+            waypoints.push(RouteWalkWaypoint {
+                node: to.node,
+                region: to.region,
+                position: to.center,
+                floor_y: to.floor_y,
+                via_edge: Some(edge_id),
+            });
+            continue;
+        }
+        waypoints.push(RouteWalkWaypoint {
+            node: to_node.id,
+            region: to_node.region,
+            position: to.center,
+            floor_y: to_node.floor_y,
+            via_edge: Some(edge_id),
+        });
+    }
+    waypoints
+}
+
 
 /// Archived grammar baseline, compiled only for parity/regression tests.
 /// Production `architecture_plan` never calls this quarantined builder path.
@@ -8590,6 +10435,7 @@ fn architecture_plan(
     if !options.observed_projection {
         return architecture_plan_grammar(seed, options, origin, high, halo_bays);
     }
+    diagnostics.plan = region_complex_plan_for_frame(seed, &frame);
     #[cfg(not(test))]
     let _ = (halo_bays, options.observed_projection);
     if true {
@@ -12611,6 +14457,531 @@ mod tests {
             route,
             route_report(&seed, options, origin, high, None),
             "route report is deterministic"
+        );
+    }
+
+    fn topology_seed() -> ImplicateSeed {
+        let mut seed = feature_closure_seed();
+        seed.biome = None;
+        seed.rooms.clear();
+        seed.features.clear();
+        while seed.materials.len() < 4 {
+            let form = match seed.materials.len() {
+                1 => 0,
+                2 => crate::observed_level::MATERIAL_FORM_PANEL,
+                _ => 0,
+            };
+            let weight = match seed.materials.len() {
+                1 => 0.4,
+                2 => 0.3,
+                _ => 0.2,
+            };
+            seed.materials.push(SeedMaterial {
+                albedo: [0.25 + 0.15 * seed.materials.len() as f32, 0.35, 0.4],
+                roughness: 0.7,
+                form,
+                weight,
+            });
+        }
+        let observed = ProvenanceRecord::new(
+            Origin::Observed,
+            ProducerRelation::ObservedEvidence,
+            0,
+        );
+        let region_detail = |openness: f32,
+                             ceiling_openness: f32,
+                             sky_openness: f32,
+                             portal_width: f32,
+                             portal_height: f32,
+                             portal_offset: f32,
+                             floor_level: Option<f32>,
+                             ceiling_level: Option<f32>,
+                             aspect: f32| {
+            crate::implicate::BiomeRegionDetail {
+                openness,
+                ceiling_openness,
+                sky_openness,
+                portal_width,
+                portal_height,
+                portal_offset,
+                aspect,
+                confidence: 0.85,
+                support_count: 3,
+                contact_weights: [0.8, 0.6, 0.4, 0.2],
+                forms: [1, 0, 0, 1],
+                support_materials: [0, 0, 0],
+                floor_level,
+                ceiling_level,
+                measured_light: [0.2, 0.3],
+                features_by_support: [1, 1, 0],
+                max_feature_emission: 0.2,
+                plane_family: [0.0, 0.0, 1.0],
+                provenance: observed,
+            }
+        };
+        let region = |id: u16,
+                      materials: [u16; 4],
+                      extent: [f32; 3],
+                      contact: [u16; 4],
+                      form: u32,
+                      aperture: f32,
+                      detail: crate::implicate::BiomeRegionDetail| {
+            crate::implicate::BiomeRegion {
+                id,
+                materials,
+                plane_family: [0.0, 0.0, 1.0],
+                extent,
+                contact,
+                form,
+                aperture,
+                light: [0.2, 0.3],
+                weight: 0.2,
+                provenance: Origin::Observed,
+                detail: Some(detail),
+            }
+        };
+        let max = u16::MAX;
+        seed.biome = Some(crate::implicate::SeedBiome {
+            source_digest: [7u8; 32],
+            observer_digest: [8u8; 32],
+            regions: vec![
+                region(0, [0, 1, 3, 0], [0.9, 1.0, 1.0], [1, 2, max, max], 1, 0.10,
+                    region_detail(0.10, 0.0, 0.0, 0.20, 0.40, 0.0, None, None, 0.9)),
+                region(1, [2, 1, 3, 0], [1.15, 0.9, 1.05], [0, 3, 2, max], 9, 0.22,
+                    region_detail(0.22, 0.1, 0.1, 0.35, 0.55, 0.05, None, None, 1.1)),
+                region(2, [1, 0, 3, 0], [1.0, 1.1, 1.0], [1, 4, 0, max], 0, 0.18,
+                    region_detail(0.18, 0.0, 0.0, 0.30, 0.45, 0.0, None, None, 0.9)),
+                region(3, [0, 1, 3, 0], [0.85, 1.0, 0.9], [1, max, max, max], 1, 0.08,
+                    region_detail(0.08, 0.0, 0.0, 0.18, 0.35, 0.0, None, None, 0.8)),
+                region(4, [2, 1, 3, 0], [1.1, 1.15, 1.1], [2, max, max, max], 9, 0.20,
+                    region_detail(0.20, 0.9, 0.9, 0.40, 0.50, 0.0, None, None, 1.0)),
+            ],
+            contacts: vec![
+                crate::implicate::BiomeContact {
+                    a: 0, b: 1, aperture: 0.20, transmission: 0.80, weight: 0.8,
+                    provenance: Origin::Observed,
+                    detail: Some(crate::implicate::BiomeContactDetail {
+                        transitions: 3, measured_weight: 0.8, confidence: 0.9,
+                        portal_width: 0.25, portal_height: 0.50, portal_offset: 0.0,
+                        open_sky_share: 0.0, dihedral: None, level_delta: None, motor: None,
+                        provenance: observed,
+                    }),
+                },
+                crate::implicate::BiomeContact {
+                    a: 1, b: 2, aperture: 0.22, transmission: 0.78, weight: 0.7,
+                    provenance: Origin::Observed,
+                    detail: Some(crate::implicate::BiomeContactDetail {
+                        transitions: 2, measured_weight: 0.7, confidence: 0.85,
+                        portal_width: 0.30, portal_height: 0.45, portal_offset: 0.0,
+                        open_sky_share: 0.0, dihedral: Some(1.0), level_delta: None,
+                        motor: Some(crate::implicate::BiomeTransitionMotor {
+                            rotor: [0.0, 0.0, 0.0, 1.0],
+                            translation: [0.0, 0.0, 4.0],
+                            scale: 1.0,
+                        }),
+                        provenance: observed,
+                    }),
+                },
+                crate::implicate::BiomeContact {
+                    a: 1, b: 3, aperture: 0.12, transmission: 0.88, weight: 0.4,
+                    provenance: Origin::Observed,
+                    detail: Some(crate::implicate::BiomeContactDetail {
+                        transitions: 1, measured_weight: 0.4, confidence: 0.8,
+                        portal_width: 0.18, portal_height: 0.40, portal_offset: 0.0,
+                        open_sky_share: 0.0, dihedral: None, level_delta: None, motor: None,
+                        provenance: observed,
+                    }),
+                },
+                crate::implicate::BiomeContact {
+                    a: 0, b: 2, aperture: 0.16, transmission: 0.84, weight: 0.3,
+                    provenance: Origin::Observed,
+                    detail: Some(crate::implicate::BiomeContactDetail {
+                        transitions: 1, measured_weight: 0.3, confidence: 0.7,
+                        portal_width: 0.22, portal_height: 0.42, portal_offset: 0.0,
+                        open_sky_share: 0.0, dihedral: None, level_delta: None, motor: None,
+                        provenance: observed,
+                    }),
+                },
+                crate::implicate::BiomeContact {
+                    a: 2, b: 4, aperture: 0.25, transmission: 0.75, weight: 0.6,
+                    provenance: Origin::Observed,
+                    detail: Some(crate::implicate::BiomeContactDetail {
+                        transitions: 2, measured_weight: 0.6, confidence: 0.8,
+                        portal_width: 0.35, portal_height: 0.50, portal_offset: 0.0,
+                        open_sky_share: 0.30, dihedral: Some(1.57), level_delta: Some(0.5),
+                        motor: None, provenance: observed,
+                    }),
+                },
+            ],
+            motors: Vec::new(),
+            objects: vec![crate::implicate::BiomeObject {
+                region: 1,
+                support: 1,
+                material: 2,
+                anchor: [0.1, 0.5],
+                half_extent: [0.05, 0.1],
+                emission: 0.2,
+                weight: 1.0,
+                support_count: 2,
+                confidence: 0.8,
+                anchor_world: None,
+                orientation: None,
+                extent_world: None,
+                depth: None,
+                relief: None,
+                attachment: crate::observed_world::ObjectAttachment::Surface,
+                temporal: crate::observed_world::TemporalMode::Static,
+                lifetime_s: None,
+                cadence_hz: None,
+                observer_attached: false,
+                provenance: observed,
+            }],
+            world_merge: None,
+        });
+        let contacts = [[1u16, 2, max, max], [0, 3, 2, max], [1, 4, 0, max], [1, max, max, max], [2, max, max, max]];
+        for (index, region) in seed.biome.as_ref().unwrap().regions.iter().enumerate() {
+            seed.rooms.push(SeedRoom {
+                wall: region.materials[0],
+                accent: region.materials[1],
+                floor: region.materials[2],
+                ceiling: region.materials[3],
+                weight: region.weight,
+                width_scale: region.extent[0],
+                depth_scale: region.extent[1],
+                height_scale: region.extent[2],
+                opening_share: region.aperture,
+                neighbors: contacts[index],
+            });
+        }
+        for (room, support) in [(0u16, 0u16), (1, 1), (2, 0), (3, 1), (4, 1)] {
+            seed.features.push(SeedFeature {
+                room,
+                support,
+                material: seed.biome.as_ref().unwrap().regions[room as usize].materials[0],
+                anchor: [0.05, 0.5],
+                half_extent: [0.06, 0.10],
+                emission: 0.0,
+                weight: 0.8,
+                provenance: observed,
+            });
+        }
+        seed
+    }
+
+    #[test]
+    fn region_complex_plan_supports_branches_loops_levels_sky_and_ownership() {
+        let seed = topology_seed();
+        let options = UnfoldOptions {
+            observed_projection: false,
+            ..UnfoldOptions::default()
+        };
+        let origin = [-1.0, -1.0, -1.0];
+        let high = [8.0, 4.0, 8.0];
+        let frame = derive_seed_frame(&seed, options, origin, high);
+        let plan = region_complex_plan_for_frame(&seed, &frame).unwrap();
+        assert_eq!(plan.schema, "rheo-region-complex-plan/1");
+        assert_eq!(plan.nodes.len(), 5);
+        assert_eq!(plan.edges.len(), 5);
+        assert_eq!(plan.components, 1);
+        assert!(plan.branches >= 1, "contact graph has a branch");
+        assert!(plan.loops >= 1, "contact graph has an independent loop");
+        assert!(plan.levels >= 2, "measured level delta creates levels");
+        assert!(plan.nodes.iter().any(|node| {
+            node.sky && !node.has_ceiling && node.sky_openness >= 0.5 && node.ceiling_openness >= 0.5
+        }));
+        for node in &plan.nodes {
+            assert_eq!(node.id, node.k as usize);
+            assert!(node.width > 0.0 && node.length > 0.0 && node.height >= 1.0);
+            assert!((0.0..=1.0).contains(&node.openness));
+            assert!((0.0..=1.0).contains(&node.aperture));
+            assert!(node.provenance.validate().is_ok());
+            let expected_features: Vec<usize> = seed
+                .features
+                .iter()
+                .enumerate()
+                .filter(|(_, feature)| feature.room as usize == node.region)
+                .map(|(index, _)| index)
+                .collect();
+            assert_eq!(node.features, expected_features, "feature ownership follows region");
+            if let Some(parent) = node.parent {
+                let edge = plan.primary_edge(node.id).expect("tree node has ingress edge");
+                assert!(edge.tree && edge.physical);
+                assert!(
+                    (edge.a == node.id && edge.b == parent)
+                        || (edge.b == node.id && edge.a == parent)
+                );
+                assert!(parent < node.id, "preorder ids put parents before children");
+            } else {
+                assert!(node.parent_edge.is_none());
+            }
+        }
+        let region1 = plan.nodes.iter().find(|node| node.region == 1).unwrap();
+        assert_eq!(region1.objects.len(), 1);
+        let region2 = plan.nodes.iter().find(|node| node.region == 2).unwrap();
+        let region4 = plan.nodes.iter().find(|node| node.region == 4).unwrap();
+        assert!((region4.floor_y - region2.floor_y - 0.5).abs() < 1.0e-3);
+        assert!(region4.layer > region2.layer);
+        let level_edge = plan
+            .edges
+            .iter()
+            .find(|edge| {
+                (edge.a_region == 2 && edge.b_region == 4)
+                    || (edge.a_region == 4 && edge.b_region == 2)
+            })
+            .unwrap();
+        assert_eq!(level_edge.level_delta, Some(0.5));
+        assert!(level_edge.physical && level_edge.tree);
+        let motor_edge = plan
+            .edges
+            .iter()
+            .find(|edge| {
+                (edge.a_region == 1 && edge.b_region == 2)
+                    || (edge.a_region == 2 && edge.b_region == 1)
+            })
+            .unwrap();
+        assert!(motor_edge.motor.is_some());
+        assert!(motor_edge.measured && motor_edge.confidence > 0.0);
+        assert!(plan.edges.iter().all(|edge| {
+            edge.provenance.validate().is_ok() && edge.portal_kind <= 2 && edge.weight >= 0.0
+        }));
+        assert_eq!(
+            plan,
+            region_complex_plan_for_frame(&seed, &frame).unwrap(),
+            "plan is deterministic"
+        );
+        // Hue permutation cannot alter structure, provenance or ownership.
+        let mut hue = seed.clone();
+        let albedos: Vec<_> = hue.materials.iter().map(|material| material.albedo).rev().collect();
+        for (material, albedo) in hue.materials.iter_mut().zip(albedos) {
+            material.albedo = albedo;
+        }
+        let hue_frame = derive_seed_frame(&hue, options, origin, high);
+        assert_eq!(
+            plan,
+            region_complex_plan_for_frame(&hue, &hue_frame).unwrap(),
+            "no palette-hue branch in the plan"
+        );
+    }
+
+    #[test]
+    fn region_complex_route_covers_branches_levels_and_walk_without_teleport() {
+        let seed = topology_seed();
+        let options = UnfoldOptions {
+            observed_projection: false,
+            ..UnfoldOptions::default()
+        };
+        let origin = [-1.0, -1.0, -1.0];
+        let high = [8.0, 4.0, 8.0];
+        let frame = derive_seed_frame(&seed, options, origin, high);
+        let plan = region_complex_plan_for_frame(&seed, &frame).unwrap();
+        let route = route_report(&seed, options, origin, high, None);
+        assert_eq!(route.stops.len(), plan.nodes.len());
+        assert_eq!(route.edges.len(), plan.edges.len());
+        assert_eq!(route.biome_sequence.len(), plan.nodes.len());
+        assert_eq!(route.distinct_regions, 5);
+        assert!(route.branches >= 1 && route.loops >= 1 && route.levels >= 2);
+        assert!(route.path.len() >= plan.nodes.len());
+        for (index, step) in route.path.iter().enumerate() {
+            if index == 0 {
+                assert!(step.via_edge.is_none());
+                continue;
+            }
+            let previous = &route.path[index - 1];
+            let edge_id = step.via_edge.expect("connected tree walk has no teleport");
+            let edge = &plan.edges[edge_id];
+            assert!(edge.tree && edge.physical);
+            assert!(
+                (edge.a == previous.node && edge.b == step.node)
+                    || (edge.b == previous.node && edge.a == step.node),
+                "path step {index} must cross a plan edge"
+            );
+            assert!(
+                (step.level_delta - (step.floor_y - previous.floor_y)).abs() < 1.0e-3
+            );
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        let first_visits: Vec<usize> = route
+            .path
+            .iter()
+            .filter_map(|step| seen.insert(step.node).then_some(step.node))
+            .collect();
+        assert_eq!(
+            first_visits,
+            (0..plan.nodes.len()).collect::<Vec<_>>(),
+            "route visits every plan node in contact-tree order"
+        );
+        for stop in &route.stops {
+            let node = &plan.nodes[stop.node];
+            assert_eq!(stop.region, node.region);
+            assert_eq!(stop.k, node.k);
+            assert!((stop.floor_y - node.floor_y).abs() < 1.0e-4);
+            assert_eq!(stop.signature.starts_with(|c: char| c.is_ascii_hexdigit()), true);
+        }
+        let closure = closure_report(&seed, options, origin, high);
+        for (stop, chamber) in route.stops.iter().zip(&closure.chambers) {
+            assert_eq!(stop.signature, chamber.signature);
+            assert_eq!(stop.k, chamber.k);
+            assert_eq!(stop.region, chamber.region);
+        }
+        // Every tree edge is an observed biome contact edge.
+        for edge in plan.edges.iter().filter(|edge| edge.tree) {
+            let pair = if edge.a_region < edge.b_region {
+                (edge.a_region as u16, edge.b_region as u16)
+            } else {
+                (edge.b_region as u16, edge.a_region as u16)
+            };
+            assert!(
+                seed.biome.as_ref().unwrap().contacts.iter().any(|contact| {
+                    let cpair = if contact.a < contact.b {
+                        (contact.a, contact.b)
+                    } else {
+                        (contact.b, contact.a)
+                    };
+                    cpair == pair
+                }),
+                "tree edge must be an observed contact: {pair:?}"
+            );
+        }
+        let walk = route_walk_path(&seed, options, origin, high);
+        assert!(walk.len() >= 5);
+        assert!(walk.iter().any(|waypoint| waypoint.via_edge.is_some()));
+        assert!(walk.iter().any(|waypoint| waypoint.floor_y > frame.floor_y + 0.1));
+        for pair in walk.windows(2) {
+            let dx = pair[1].position[0] - pair[0].position[0];
+            let dz = pair[1].position[2] - pair[0].position[2];
+            let horizontal = dx.hypot(dz);
+            let dy = (pair[1].floor_y - pair[0].floor_y).abs();
+            if dy > 1.0e-3 {
+                assert!(
+                    dy <= 0.75 * horizontal + 0.05,
+                    "walk falls/teleports vertically: dy {dy} over {horizontal} m"
+                );
+            }
+        }
+        // Same-level portals preserve observer headroom and partition order.
+        for spec in chamber_specs(&seed, options, origin, high) {
+            if let Some(portal) = spec.portal {
+                assert!(portal.partition_top >= portal.door_top);
+                if !portal.is_open {
+                    let same_level = (spec.floor_y - frame.floor_y).abs() < 0.05;
+                    if same_level {
+                        assert!(
+                            portal.door_top - spec.floor_y >= 2.35 - 1.0e-3,
+                            "portal lacks headroom: {}",
+                            portal.door_top - spec.floor_y
+                        );
+                    }
+                }
+            }
+        }
+        assert_eq!(route, route_report(&seed, options, origin, high, None));
+        assert_eq!(walk, route_walk_path(&seed, options, origin, high));
+    }
+
+    #[test]
+    fn region_complex_emitter_keeps_thick_boundaries_levels_sky_and_inferred_provenance() {
+        let seed = topology_seed();
+        let options = UnfoldOptions {
+            observed_projection: false,
+            ..UnfoldOptions::default()
+        };
+        let origin = [-1.0, -1.0, -1.0];
+        let high = [8.0, 4.0, 8.0];
+        let frame = derive_seed_frame(&seed, options, origin, high);
+        let plan = region_complex_plan_for_frame(&seed, &frame).unwrap();
+        let (quads, emitted, report) =
+            inferred_surface_closure_with_features(&seed, options, &frame, true);
+        assert!(!quads.is_empty());
+        assert_eq!(report.chambers.len(), plan.nodes.len());
+        assert_eq!(report.edges.len(), plan.edges.len());
+        assert!(emitted >= plan.nodes.len());
+        assert!(quads.iter().all(|quad| {
+            quad.provenance.origin == Origin::Inferred
+                && quad.provenance.producer == ProducerRelation::InferredClosure
+                && quad.provenance.validate().is_ok()
+        }));
+        let open_sky = plan.nodes.iter().find(|node| node.region == 4).unwrap();
+        let low_node = plan.nodes.iter().find(|node| node.region == 2).unwrap();
+        assert!(!open_sky.has_ceiling);
+        // Open-sky region has no ceiling quad over its footprint.
+        assert!(
+            !quads.iter().any(|quad| {
+                if quad.role != 3 {
+                    return false;
+                }
+                let cx = quad.corners.iter().map(|c| c[0]).sum::<f32>() / 4.0;
+                let cz = quad.corners.iter().map(|c| c[2]).sum::<f32>() / 4.0;
+                let center = closure_wp(&frame, open_sky.u_center, open_sky.v_mid, 0.0);
+                let inside_u = (cx - center[0]).abs() <= open_sky.width * 0.5 + 0.05;
+                let inside_v = (cz - center[2]).abs() <= open_sky.length * 0.5 + 0.05;
+                inside_u && inside_v
+            }),
+            "open-sky region must not emit a ceiling"
+        );
+        // Level change emits stair/ramp floor geometry between the two floors.
+        let has_step = quads.iter().any(|quad| {
+            quad.role == 1
+                && quad.corners.iter().all(|corner| {
+                    corner[1] > low_node.floor_y + 0.08
+                        && corner[1] < open_sky.floor_y - 0.08
+                })
+                && quad
+                    .corners
+                    .iter()
+                    .all(|corner| corner[1].is_finite())
+        });
+        assert!(has_step, "level delta must emit stair/ramp treads");
+        // Every region owns at least its floor and walls.
+        for node in &plan.nodes {
+            let center = closure_wp(&frame, node.u_center, node.v_mid, 0.0);
+            let has_floor = quads.iter().any(|quad| {
+                quad.role == 1
+                    && (quad.corners[0][1] - node.floor_y).abs() < 1.0e-3
+                    && {
+                        let cx = quad.corners.iter().map(|c| c[0]).sum::<f32>() / 4.0;
+                        let cz = quad.corners.iter().map(|c| c[2]).sum::<f32>() / 4.0;
+                        (cx - center[0]).abs() <= node.width * 0.5 + 0.05
+                            && (cz - center[2]).abs() <= node.length * 0.5 + 0.05
+                    }
+            });
+            assert!(has_floor, "region {} lacks its floor", node.region);
+            assert!(
+                quads.iter().any(|quad| {
+                    quad.role == 10 && quad.material == node.wall
+                }),
+                "region {} lacks wall boundaries",
+                node.region
+            );
+        }
+        // Hue permutation preserves structure; only material colors change.
+        let mut hue = seed.clone();
+        let albedos: Vec<_> = hue.materials.iter().map(|material| material.albedo).rev().collect();
+        for (material, albedo) in hue.materials.iter_mut().zip(albedos) {
+            material.albedo = albedo;
+        }
+        let hue_closure =
+            inferred_surface_closure(&hue, options, &frame);
+        let structural = |quads: &[ArchQuad]| -> Vec<(u32, u16, u32, f32, [f32; 3], [[f32; 3]; 4])> {
+            quads
+                .iter()
+                .map(|quad| {
+                    (
+                        quad.role,
+                        quad.material,
+                        quad.form,
+                        quad.emission,
+                        quad.normal,
+                        quad.corners,
+                    )
+                })
+                .collect()
+        };
+        let base_closure = inferred_surface_closure(&seed, options, &frame);
+        assert_eq!(structural(&base_closure), structural(&hue_closure));
+        assert_eq!(
+            base_closure,
+            inferred_surface_closure(&seed, options, &frame),
+            "closure geometry is deterministic"
         );
     }
 

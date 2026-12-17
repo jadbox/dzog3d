@@ -193,7 +193,9 @@ impl SurfacePatch {
         if self.normal.iter().any(|v| !v.is_finite())
             || (normal_len - 1.0).abs() > 1.0e-2
             || self.extent.iter().any(|v| !v.is_finite() || *v < 0.0)
-            || self.center.is_some_and(|c| c.iter().any(|v| !v.is_finite()))
+            || self
+                .center
+                .is_some_and(|c| c.iter().any(|v| !v.is_finite()))
             || !self.coverage.is_finite()
             || !(0.0..=1.0).contains(&self.coverage)
             || !self.confidence.is_finite()
@@ -218,9 +220,14 @@ pub struct PortalGeometry {
 
 impl PortalGeometry {
     pub fn validate(&self) -> Result<(), String> {
-        if [self.width_share, self.height_share, self.offset_share, self.open_sky_share]
-            .iter()
-            .any(|v| !v.is_finite())
+        if [
+            self.width_share,
+            self.height_share,
+            self.offset_share,
+            self.open_sky_share,
+        ]
+        .iter()
+        .any(|v| !v.is_finite())
             || self.width_share < 0.0
             || self.height_share < 0.0
             || !(0.0..=1.0).contains(&self.open_sky_share)
@@ -268,7 +275,11 @@ impl RegionSupport {
         for patch in &self.surface_patches {
             patch.validate(materials)?;
         }
-        if self.support_materials.iter().any(|m| *m as usize >= materials) {
+        if self
+            .support_materials
+            .iter()
+            .any(|m| *m as usize >= materials)
+        {
             return Err("region support material is outside materials".into());
         }
         if self.floor_level.is_some_and(|v| !v.is_finite())
@@ -332,7 +343,9 @@ pub struct ObjectDetail {
 
 impl ObjectDetail {
     pub fn validate(&self) -> Result<(), String> {
-        if self.anchor_world.is_some_and(|a| a.iter().any(|v| !v.is_finite()))
+        if self
+            .anchor_world
+            .is_some_and(|a| a.iter().any(|v| !v.is_finite()))
             || self
                 .orientation
                 .is_some_and(|o| o.iter().any(|v| !v.is_finite()))
@@ -560,7 +573,10 @@ impl ObservedRegion {
             || !(0.0..=1.0).contains(&self.portal_width)
             || !self.confidence.is_finite()
             || !(0.0..=1.0).contains(&self.confidence)
-            || self.light.iter().any(|v| !v.is_finite() || !(0.0..=1.0).contains(v))
+            || self
+                .light
+                .iter()
+                .any(|v| !v.is_finite() || !(0.0..=1.0).contains(v))
             || !self.weight.is_finite()
             || self.weight < 0.0
             || !self.max_feature_emission.is_finite()
@@ -602,6 +618,15 @@ pub struct ObservedFeature {
     /// v2 object/feature attachment, geometry and temporal detail.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub object: Option<ObjectDetail>,
+}
+
+/// Whether a feature p-set is a world-surface object that may be baked into
+/// the world seed/architecture. Free actors and observer-attached processes
+/// stay in the one world record but never enter world surfaces.
+pub fn feature_is_world_surface(feature: &ObservedFeature) -> bool {
+    feature.object.as_ref().is_none_or(|object| {
+        !object.observer_attached && object.attachment == ObjectAttachment::Surface
+    })
 }
 
 impl ObservedFeature {
@@ -709,9 +734,7 @@ impl ObservedWorld {
         if self.dropped_frames.iter().sum::<usize>() != self.unknown_frames {
             return Err("observed world dropped-frame counts do not add up".into());
         }
-        if !self.unknown_fraction.is_finite()
-            || !(0.0..=1.0).contains(&self.unknown_fraction)
-        {
+        if !self.unknown_fraction.is_finite() || !(0.0..=1.0).contains(&self.unknown_fraction) {
             return Err("observed world unknown fraction is invalid".into());
         }
         for region in &self.regions {
@@ -797,7 +820,12 @@ impl ObservedWorld {
                 neighbors: region.contact,
             })
             .collect();
-        let features: Vec<SeedFeature> = self.features.iter().map(|f| f.to_seed()).collect();
+        let features: Vec<SeedFeature> = self
+            .features
+            .iter()
+            .filter(|feature| feature_is_world_surface(feature))
+            .map(|f| f.to_seed())
+            .collect();
         let set = ObservedRoomSet {
             materials,
             rooms,
@@ -992,7 +1020,11 @@ pub fn append_observed_world(
         world.materials[b]
             .support_count
             .cmp(&world.materials[a].support_count)
-            .then_with(|| world.materials[b].weight.total_cmp(&world.materials[a].weight))
+            .then_with(|| {
+                world.materials[b]
+                    .weight
+                    .total_cmp(&world.materials[a].weight)
+            })
             .then_with(|| a.cmp(&b))
     });
     let mut retained = vec![false; requested];
@@ -1071,7 +1103,11 @@ pub fn append_observed_world(
         });
     }
     let feature_base = seed.features.len() as u16;
-    for feature in &world.features {
+    for feature in world
+        .features
+        .iter()
+        .filter(|feature| feature_is_world_surface(feature))
+    {
         seed.features.push(SeedFeature {
             room: room_base + feature.region,
             support: feature.support,
@@ -1099,10 +1135,7 @@ pub fn append_observed_world(
 /// already bound to `world`: the appended rooms/features are the tail of the
 /// seed arrays (base rooms/features preserved before them). Remaining world
 /// materials map to the nearest existing seed material by albedo+form.
-pub fn bound_material_map(
-    seed: &ImplicateSeed,
-    world: &ObservedWorld,
-) -> Result<Vec<u16>, String> {
+pub fn bound_material_map(seed: &ImplicateSeed, world: &ObservedWorld) -> Result<Vec<u16>, String> {
     if seed.materials.is_empty() || world.materials.is_empty() {
         return Err("cannot map materials for an empty seed or world".into());
     }
@@ -1112,10 +1145,11 @@ pub fn bound_material_map(
         let room_base = seed.rooms.len() - world.regions.len();
         for (index, region) in world.regions.iter().enumerate() {
             let room = &seed.rooms[room_base + index];
-            for (world_material, seed_material) in region
-                .materials
-                .iter()
-                .zip([room.wall, room.accent, room.floor, room.ceiling])
+            for (world_material, seed_material) in
+                region
+                    .materials
+                    .iter()
+                    .zip([room.wall, room.accent, room.floor, room.ceiling])
             {
                 let slot = *world_material as usize;
                 if slot < map.len() {
@@ -1124,7 +1158,8 @@ pub fn bound_material_map(
                 }
             }
             if let Some(support) = &region.support {
-                for (support_index, world_material) in support.support_materials.iter().enumerate() {
+                for (support_index, world_material) in support.support_materials.iter().enumerate()
+                {
                     let slot = *world_material as usize;
                     if slot < map.len() && !assigned[slot] {
                         let role = match support_index {
@@ -1139,9 +1174,14 @@ pub fn bound_material_map(
             }
         }
     }
-    if seed.features.len() >= world.features.len() {
-        let feature_base = seed.features.len() - world.features.len();
-        for (index, feature) in world.features.iter().enumerate() {
+    let surface_features: Vec<&ObservedFeature> = world
+        .features
+        .iter()
+        .filter(|feature| feature_is_world_surface(feature))
+        .collect();
+    if seed.features.len() >= surface_features.len() {
+        let feature_base = seed.features.len() - surface_features.len();
+        for (index, feature) in surface_features.iter().enumerate() {
             let slot = feature.material as usize;
             if slot < map.len() && !assigned[slot] {
                 map[slot] = seed.features[feature_base + index].material;
@@ -1163,8 +1203,7 @@ pub fn bound_material_map(
             let score = albedo_distance(material.albedo, seed_material.albedo) + penalty;
             if best.is_none_or(|(best_score, best_index)| {
                 score < best_score - 1.0e-9
-                    || ((score - best_score).abs() <= 1.0e-9
-                        && (seed_index as u16) < best_index)
+                    || ((score - best_score).abs() <= 1.0e-9 && (seed_index as u16) < best_index)
             }) {
                 best = Some((score, seed_index as u16));
             }
@@ -1330,8 +1369,7 @@ mod tests {
                 requested: 6,
                 retained: 6,
                 merged: 0,
-                strategy: "support-ranked retain, nearest-albedo+form merge (deterministic)"
-                    .into(),
+                strategy: "support-ranked retain, nearest-albedo+form merge (deterministic)".into(),
             },
             provenance: Origin::Observed,
         }
@@ -1433,28 +1471,36 @@ mod tests {
     fn v2_requires_region_material_object_and_contact_detail() {
         let mut without_support = world();
         without_support.regions[0].support = None;
-        assert!(without_support
-            .validate()
-            .unwrap_err()
-            .contains("region is missing support"));
+        assert!(
+            without_support
+                .validate()
+                .unwrap_err()
+                .contains("region is missing support")
+        );
         let mut without_appearance = world();
         without_appearance.materials[0].appearance = None;
-        assert!(without_appearance
-            .validate()
-            .unwrap_err()
-            .contains("material is missing appearance"));
+        assert!(
+            without_appearance
+                .validate()
+                .unwrap_err()
+                .contains("material is missing appearance")
+        );
         let mut without_object = world();
         without_object.features[0].object = None;
-        assert!(without_object
-            .validate()
-            .unwrap_err()
-            .contains("feature is missing object"));
+        assert!(
+            without_object
+                .validate()
+                .unwrap_err()
+                .contains("feature is missing object")
+        );
         let mut without_relation = world();
         without_relation.contacts[0].relation = None;
-        assert!(without_relation
-            .validate()
-            .unwrap_err()
-            .contains("contact is missing relation"));
+        assert!(
+            without_relation
+                .validate()
+                .unwrap_err()
+                .contains("contact is missing relation")
+        );
     }
 
     #[test]
@@ -1546,5 +1592,68 @@ mod tests {
         assert!(forms.iter().all(|form| form.validate().is_ok()));
         assert_eq!(forms[0].form, 9);
         assert!(forms.iter().any(|form| form.coverage > 0.0));
+    }
+
+    #[test]
+    fn observer_and_free_processes_never_enter_surface_projection_or_seed() {
+        use crate::provenance::ProducerRelation;
+        let mut world = world();
+        let mut observer = world.features[0].clone();
+        observer.anchor = [0.25, 0.4];
+        observer.object = Some(ObjectDetail {
+            anchor_world: None,
+            orientation: Some([1.0, 0.0, 0.0]),
+            extent_world: None,
+            depth: None,
+            relief: Some(0.3),
+            attachment: ObjectAttachment::CameraViewport,
+            temporal: TemporalMode::ObserverAttached,
+            lifetime_s: Some([0.0, 3.0]),
+            cadence_hz: None,
+            observer_attached: true,
+        });
+        observer.provenance =
+            ProvenanceRecord::new(Origin::Observed, ProducerRelation::ObserverViewport, 0);
+        let mut actor = world.features[0].clone();
+        actor.anchor = [-0.25, 0.5];
+        actor.object = Some(ObjectDetail {
+            anchor_world: None,
+            orientation: Some([0.0, 1.0, 0.0]),
+            extent_world: None,
+            depth: None,
+            relief: Some(0.4),
+            attachment: ObjectAttachment::Free,
+            temporal: TemporalMode::Moving,
+            lifetime_s: Some([0.0, 5.0]),
+            cadence_hz: None,
+            observer_attached: false,
+        });
+        world.features.push(observer);
+        world.features.push(actor);
+        world.validate().unwrap();
+        let projected = world.project_room_set().unwrap();
+        assert_eq!(projected.features.len(), 1);
+        let mut seed = ImplicateSeed::new(
+            0.25,
+            SeedBounds::new([-2.0; 3], [2.0; 3]).unwrap(),
+            1,
+            [3u8; 32],
+        )
+        .unwrap();
+        let binding = append_observed_world(&mut seed, &world).unwrap();
+        assert_eq!(seed.features.len(), 1);
+        assert_eq!(
+            bound_material_map(&seed, &world).unwrap(),
+            binding.material_map
+        );
+        let biome = crate::implicate::SeedBiome::from_observed_world(
+            &seed,
+            &world,
+            &binding.material_map,
+            [9u8; 32],
+        )
+        .unwrap();
+        assert_eq!(biome.objects.len(), 2);
+        assert!(biome.objects.iter().all(|object| !object.observer_attached));
     }
 }

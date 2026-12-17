@@ -1023,6 +1023,21 @@ def match_features(
                 )
             )
         )
+        detail = feature.get("object") if isinstance(feature.get("object"), dict) else None
+        orientation_error = None
+        if detail is not None and isinstance(detail.get("orientation"), (list, tuple)):
+            orientation = detail.get("orientation")
+            if len(orientation) >= 3:
+                try:
+                    support = int(feature.get("support", 1))
+                    if support == 1:
+                        angle = math.atan2(float(orientation[1]), float(orientation[0]))
+                    else:
+                        angle = math.atan2(float(orientation[2]), float(orientation[0]))
+                    delta = (angle - float(det["orientation"]) + 0.5 * math.pi) % math.pi
+                    orientation_error = abs(delta - 0.5 * math.pi)
+                except (TypeError, ValueError):
+                    orientation_error = None
         matches.append(
             {
                 "feature": fi,
@@ -1034,11 +1049,42 @@ def match_features(
                 "emission_abs_error": abs(
                     float(det.get("emission", 0.0)) - float(feature.get("emission", 0.0))
                 ),
+                "detail_anchor_world": bool(
+                    detail is not None and detail.get("anchor_world") is not None
+                ),
+                "detail_orientation": bool(
+                    detail is not None and detail.get("orientation") is not None
+                ),
+                "detail_extent_world": bool(
+                    detail is not None and detail.get("extent_world") is not None
+                ),
+                "detail_depth": bool(
+                    detail is not None and detail.get("depth") is not None
+                ),
+                "detail_relief": bool(
+                    detail is not None and detail.get("relief") is not None
+                ),
+                "attachment": str(detail.get("attachment", "surface"))
+                if detail is not None
+                else None,
+                "temporal": str(detail.get("temporal", "static"))
+                if detail is not None
+                else None,
+                "observer_attached": bool(detail.get("observer_attached", False))
+                if detail is not None
+                else False,
+                "orientation_abs_error": orientation_error,
             }
         )
     n_feat = len(features)
     n_det = len(detections)
     n_match = len(matches)
+    orientation_errors = [
+        float(m["orientation_abs_error"])
+        for m in matches
+        if m["orientation_abs_error"] is not None
+    ]
+    rich_fields = ("detail_anchor_world", "detail_orientation", "detail_extent_world", "detail_depth", "detail_relief")
     return {
         "matches": matches,
         "n_features": n_feat,
@@ -1056,6 +1102,13 @@ def match_features(
         "emission_abs_error": float(np.mean([m["emission_abs_error"] for m in matches]))
         if matches
         else 0.0,
+        "orientation_abs_error": float(np.mean(orientation_errors))
+        if orientation_errors
+        else None,
+        "orientation_detail_matches": len(orientation_errors),
+        "rich_detail_matches": sum(
+            1 for m in matches if any(bool(m[field]) for field in rich_fields)
+        ),
     }
 
 
@@ -1876,6 +1929,207 @@ def wall_form_agreement(
     }
 
 
+def _finite_number(value) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(float(value))
+    )
+
+
+def _finite_vec(value, length: int, nonneg: bool = False) -> bool:
+    if not isinstance(value, (list, tuple)) or len(value) != length:
+        return False
+    try:
+        vals = [float(v) for v in value]
+    except (TypeError, ValueError):
+        return False
+    if any((not math.isfinite(v)) or (nonneg and v < 0.0) for v in vals):
+        return False
+    return True
+
+
+ATTACHMENT_KINDS = ("surface", "free", "camera_viewport", "camera_held", "observer")
+TEMPORAL_MODES = ("static", "animated", "moving", "transient", "observer_attached")
+OBSERVER_ATTACHMENTS = ("observer", "camera_held", "camera_viewport")
+RICH_DETAIL_FIELDS = (
+    "anchor_world",
+    "orientation",
+    "extent_world",
+    "depth",
+    "relief",
+    "lifetime_s",
+    "cadence_hz",
+)
+
+
+def object_detail_fidelity(world: dict) -> dict:
+    """Consume richer ObjectDetail fields where present and record coverage/gap."""
+    features = world.get("features", []) or []
+    materials = world.get("materials", []) or []
+    n = len(features)
+    field_counts = {field: 0 for field in RICH_DETAIL_FIELDS}
+    attachment_counts: dict[str, int] = {}
+    temporal_counts: dict[str, int] = {}
+    producer_counts: dict[str, int] = {}
+    observer_attached_count = 0
+    world_surface_count = 0
+    observer_flag_mismatch = 0
+    invalid_detail = 0
+    detail_valid_count = 0
+    base_counts = {
+        "anchor_2d": 0,
+        "half_extent": 0,
+        "emission": 0,
+        "material": 0,
+        "attachment": 0,
+        "temporal": 0,
+        "provenance_observed": 0,
+    }
+    for feature in features:
+        anchor = feature.get("anchor")
+        half_extent = feature.get("half_extent")
+        emission = feature.get("emission")
+        material = feature.get("material")
+        prov = feature.get("provenance") or {}
+        obj = feature.get("object")
+        valid_base = True
+        if _finite_vec(anchor, 2):
+            base_counts["anchor_2d"] += 1
+        else:
+            valid_base = False
+        if _finite_vec(half_extent, 2, nonneg=True):
+            base_counts["half_extent"] += 1
+        else:
+            valid_base = False
+        if _finite_number(emission) and float(emission) >= 0.0:
+            base_counts["emission"] += 1
+        else:
+            valid_base = False
+        if (
+            isinstance(material, int)
+            and not isinstance(material, bool)
+            and 0 <= material < len(materials)
+        ):
+            base_counts["material"] += 1
+        else:
+            valid_base = False
+        if (
+            str(prov.get("origin", "")) == "observed"
+            and str(prov.get("producer", "")) != "inferred_closure"
+        ):
+            base_counts["provenance_observed"] += 1
+        else:
+            valid_base = False
+        if not isinstance(obj, dict):
+            invalid_detail += 1
+            continue
+        detail_valid = True
+        if obj.get("anchor_world") is not None and not _finite_vec(
+            obj.get("anchor_world"), 3
+        ):
+            detail_valid = False
+        elif obj.get("anchor_world") is not None:
+            field_counts["anchor_world"] += 1
+        if obj.get("orientation") is not None and not _finite_vec(
+            obj.get("orientation"), 3
+        ):
+            detail_valid = False
+        elif obj.get("orientation") is not None:
+            field_counts["orientation"] += 1
+        if obj.get("extent_world") is not None and not _finite_vec(
+            obj.get("extent_world"), 3, nonneg=True
+        ):
+            detail_valid = False
+        elif obj.get("extent_world") is not None:
+            field_counts["extent_world"] += 1
+        for key in ("depth", "relief"):
+            value = obj.get(key)
+            if value is not None and (
+                not _finite_number(value) or float(value) < 0.0
+            ):
+                detail_valid = False
+            elif value is not None:
+                field_counts[key] += 1
+        life = obj.get("lifetime_s")
+        if life is not None:
+            if not _finite_vec(life, 2) or float(life[1]) < float(life[0]):
+                detail_valid = False
+            else:
+                field_counts["lifetime_s"] += 1
+        cadence = obj.get("cadence_hz")
+        if cadence is not None:
+            if not _finite_number(cadence) or float(cadence) < 0.0:
+                detail_valid = False
+            else:
+                field_counts["cadence_hz"] += 1
+        attachment = str(obj.get("attachment", "surface"))
+        temporal = str(obj.get("temporal", "static"))
+        if attachment not in ATTACHMENT_KINDS:
+            detail_valid = False
+        else:
+            base_counts["attachment"] += 1
+            attachment_counts[attachment] = attachment_counts.get(attachment, 0) + 1
+        if temporal not in TEMPORAL_MODES:
+            detail_valid = False
+        else:
+            base_counts["temporal"] += 1
+            temporal_counts[temporal] = temporal_counts.get(temporal, 0) + 1
+        observer_flag = obj.get("observer_attached")
+        if observer_flag is not None and not isinstance(observer_flag, bool):
+            detail_valid = False
+            observer_flag = False
+        observer_flag = bool(observer_flag)
+        observer_implied = temporal == "observer_attached" or attachment in OBSERVER_ATTACHMENTS
+        if observer_flag != observer_implied:
+            observer_flag_mismatch += 1
+        if observer_flag:
+            observer_attached_count += 1
+        elif attachment == "surface":
+            world_surface_count += 1
+        producer = str(prov.get("producer", "unknown"))
+        producer_counts[producer] = producer_counts.get(producer, 0) + 1
+        if not detail_valid:
+            invalid_detail += 1
+        else:
+            detail_valid_count += 1
+        if not valid_base:
+            pass
+    inv_n = 1.0 / max(n, 1)
+    field_coverage = {
+        field: (field_counts[field] * inv_n if n else 0.0)
+        for field in RICH_DETAIL_FIELDS
+    }
+    base_coverage = {
+        key: (base_counts[key] * inv_n if n else 0.0) for key in base_counts
+    }
+    base_score = (
+        float(np.mean(list(base_coverage.values()))) if n else 0.0
+    )
+    measured_score = (
+        float(np.mean(list(field_coverage.values()))) if n else 0.0
+    )
+    score = clamp01(0.35 * base_score + 0.65 * measured_score)
+    return {
+        "field_counts": field_counts,
+        "field_coverage": field_coverage,
+        "base_field_counts": base_counts,
+        "base_field_coverage": base_coverage,
+        "attachment_counts": attachment_counts,
+        "temporal_counts": temporal_counts,
+        "producer_counts": producer_counts,
+        "world_surface_count": world_surface_count,
+        "observer_attached_count": observer_attached_count,
+        "observer_flag_mismatch": observer_flag_mismatch,
+        "invalid_object_detail": invalid_detail,
+        "detail_valid_count": detail_valid_count,
+        "base_contract_score": base_score,
+        "measured_detail_score": measured_score,
+        "object_fidelity_score": score,
+        "object_fidelity_gap": 1.0 - score,
+    }
+
+
 def provenance_stats(world: dict) -> dict:
     features = world.get("features", []) or []
     honest = 0
@@ -1890,8 +2144,20 @@ def provenance_stats(world: dict) -> dict:
         producer_counts[producer] = producer_counts.get(producer, 0) + 1
         if origin == "observed" and producer != "inferred_closure":
             honest += 1
-        if origin == "observed" and producer not in ("observed_evidence", "seed_contact"):
-            invalid_observed += 1
+        obj = f.get("object") if isinstance(f.get("object"), dict) else None
+        observer_layer = False
+        if obj is not None:
+            observer_layer = (
+                bool(obj.get("observer_attached"))
+                or str(obj.get("temporal", "")) == "observer_attached"
+                or str(obj.get("attachment", "")) in OBSERVER_ATTACHMENTS
+            )
+        if origin == "observed":
+            if observer_layer:
+                if producer not in ("observer_viewport", "observer_held"):
+                    invalid_observed += 1
+            elif producer not in ("observed_evidence", "seed_contact"):
+                invalid_observed += 1
     n = len(features)
     objects = [f.get("object") for f in features if isinstance(f.get("object"), dict)]
     observer_attached = sum(
@@ -1899,7 +2165,7 @@ def provenance_stats(world: dict) -> dict:
         for o in objects
         if bool(o.get("observer_attached"))
         or str(o.get("temporal", "")) == "observer_attached"
-        or str(o.get("attachment", "")) in ("observer", "camera_held", "camera_viewport")
+        or str(o.get("attachment", "")) in OBSERVER_ATTACHMENTS
     )
     moving = sum(
         1
@@ -1911,6 +2177,7 @@ def provenance_stats(world: dict) -> dict:
         {str(o.get("attachment", "surface")) for o in objects}
     )
     orientation_detail = sum(1 for o in objects if o.get("orientation") is not None)
+    fidelity = object_detail_fidelity(world)
     return {
         "feature_count": n,
         "observed_origin_non_inferred_closure": honest,
@@ -1929,12 +2196,36 @@ def provenance_stats(world: dict) -> dict:
         "observer_layer_separation": 1.0
         if observer_attached == 0
         else max(0.0, 1.0 - observer_attached / max(n, 1)),
+        "object_detail_fidelity": fidelity,
     }
 
 
 def closure_feature_metrics(world: dict, diag: dict) -> dict:
     regions = world.get("regions", [])
-    features = world.get("features", [])
+    all_features = world.get("features", [])
+
+    def is_surface_feature(feature: dict) -> bool:
+        obj = feature.get("object")
+        if not isinstance(obj, dict):
+            return True
+        return (not bool(obj.get("observer_attached"))) and str(
+            obj.get("attachment", "surface")
+        ) == "surface"
+
+    features = [f for f in all_features if is_surface_feature(f)]
+    observer_process_count = sum(
+        1
+        for f in all_features
+        if isinstance(f.get("object"), dict)
+        and bool(f["object"].get("observer_attached"))
+    )
+    free_process_count = sum(
+        1
+        for f in all_features
+        if isinstance(f.get("object"), dict)
+        and not bool(f["object"].get("observer_attached"))
+        and str(f["object"].get("attachment", "surface")) != "surface"
+    )
     chambers = closure_chambers_sorted(diag)
     stops = route_stops_sorted(diag)
     unique_regions = sorted({int(c["region"]) for c in chambers})
@@ -2011,7 +2302,11 @@ def closure_feature_metrics(world: dict, diag: dict) -> dict:
         "chambers": len(chambers),
         "unique_regions": len(unique_regions),
         "unique_region_ids": unique_regions,
-        "total_world_features": total_features,
+        "total_world_features": len(all_features),
+        "surface_world_features": total_features,
+        "non_surface_process_count": len(all_features) - total_features,
+        "observer_attached_process_count": observer_process_count,
+        "free_process_count": free_process_count,
         "unique_region_feature_count": unique_region_feature_count,
         "unique_region_feature_recall": unique_region_feature_recall,
         "unique_region_count_recall": unique_region_feature_count_recall,
@@ -2250,6 +2545,9 @@ class WorldData:
                     "extent_log_error": match["extent_log_error"],
                     "support_agreement": match["support_agreement"],
                     "emission_abs_error": match["emission_abs_error"],
+                    "orientation_abs_error": match["orientation_abs_error"],
+                    "orientation_detail_matches": match["orientation_detail_matches"],
+                    "rich_detail_matches": match["rich_detail_matches"],
                     "detection_density_per_frame": dist["density_per_frame"],
                     "detection_area_per_frame": dist["area_fraction_per_frame"],
                     "detection_orientation_hist": dist["orientation_hist"],
@@ -2274,6 +2572,9 @@ class WorldData:
             else 0.0
         )
         matched_rows = [r for r in region_rows if r["matches"] > 0]
+        orientation_rows = [
+            r for r in region_rows if r.get("orientation_abs_error") is not None
+        ]
         return {
             "regions": region_rows,
             "region_detections": region_detections,
@@ -2299,6 +2600,17 @@ class WorldData:
                 )
                 if matched_rows
                 else 0.0,
+                "orientation_abs_error": float(
+                    np.mean([r["orientation_abs_error"] for r in orientation_rows])
+                )
+                if orientation_rows
+                else None,
+                "orientation_detail_matches": sum(
+                    int(r.get("orientation_detail_matches", 0)) for r in region_rows
+                ),
+                "rich_detail_matches": sum(
+                    int(r.get("rich_detail_matches", 0)) for r in region_rows
+                ),
                 "regions_with_matches": len(matched_rows),
                 "match_distinct_check_detections": global_match["n_detections"],
                 "match_distinct_check_precision": global_match["precision"],
@@ -2584,6 +2896,7 @@ def score_world_surface_and_objects(
             "render_density_similarity": render_density_sim,
             "closure": closure,
             "provenance": provenance,
+            "object_detail_fidelity": provenance["object_detail_fidelity"],
             "feature_emission_stats": feature_emission_stats,
             "observer_mask": observer,
             "scores": object_scores,
@@ -3144,6 +3457,25 @@ def build_checks(
             f"origin={prov.get('origin_counts')} producer={prov.get('producer_counts')} "
             f"gap={prov['honesty_gap']:.3f}",
         )
+        fidelity = res["objects"]["object_detail_fidelity"]
+        check(
+            f"{label}: object detail fields valid and observer layers separated",
+            fidelity["invalid_object_detail"] == 0
+            and fidelity["observer_flag_mismatch"] == 0
+            and prov["invalid_observed_provenance"] == 0
+            and 0.0 <= fidelity["object_fidelity_score"] <= 1.0
+            and fidelity["detail_valid_count"] + fidelity["invalid_object_detail"]
+            == prov["feature_count"],
+            f"object_fidelity_score={fidelity['object_fidelity_score']:.4f} "
+            f"gap={fidelity['object_fidelity_gap']:.4f} "
+            f"fields={fidelity['field_counts']} "
+            f"attachments={fidelity['attachment_counts']} "
+            f"temporal={fidelity['temporal_counts']} "
+            f"world_surface={fidelity['world_surface_count']} "
+            f"observer_attached={fidelity['observer_attached_count']} "
+            f"invalid={fidelity['invalid_object_detail']} "
+            f"observer_flag_mismatch={fidelity['observer_flag_mismatch']}",
+        )
         obs = res["objects"]["observer_mask"]
         check(
             f"{label}: observer mask honesty reported",
@@ -3276,6 +3608,38 @@ def build_summary(report: dict) -> str:
             f"duplication {w['objects']['closure']['duplication_rate']:.4f}, "
             f"render density similarity {w['objects']['render_density_similarity']:.4f}."
         )
+        fidelity = w["objects"].get("object_detail_fidelity") or w["objects"]["provenance"].get(
+            "object_detail_fidelity", {}
+        )
+        if fidelity:
+            fields = fidelity["field_coverage"]
+            orientation_match = w["objects"]["detection_global"].get(
+                "orientation_detail_matches", 0
+            )
+            orientation_err = w["objects"]["detection_global"].get(
+                "orientation_abs_error"
+            )
+            orientation_err_text = (
+                f"{orientation_err:.4f}" if orientation_err is not None else "n/a"
+            )
+            lines.append(
+                "Object detail fidelity: "
+                f"score {fidelity['object_fidelity_score']:.4f}, "
+                f"gap {fidelity['object_fidelity_gap']:.4f}; "
+                f"anchor_world {fields['anchor_world']:.3f}, "
+                f"orientation {fields['orientation']:.3f}, "
+                f"extent_world {fields['extent_world']:.3f}, "
+                f"depth {fields['depth']:.3f}, "
+                f"relief {fields['relief']:.3f}, "
+                f"lifetime {fields['lifetime_s']:.3f}, "
+                f"cadence {fields['cadence_hz']:.3f}; "
+                f"attachments {fidelity['attachment_counts']}, "
+                f"temporal {fidelity['temporal_counts']}, "
+                f"world_surface {fidelity['world_surface_count']}, "
+                f"observer_attached {fidelity['observer_attached_count']}, "
+                f"orientation match error {orientation_err_text} "
+                f"over {orientation_match} matches."
+            )
         lines.append("")
     lines.append("## Controls")
     lines.append("")

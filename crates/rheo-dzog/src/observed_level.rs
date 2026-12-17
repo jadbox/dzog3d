@@ -26,10 +26,10 @@ use crate::implicate::{
     feature_provenance_code, feature_provenance_from,
 };
 use crate::observed_world::{
-    AppearanceRecord, ContactRelation, MaterialAppearance, MaterialMergePolicy, OBSERVED_WORLD_SCHEMA,
-    ObjectAttachment, ObjectDetail, ObservedContact, ObservedFeature, ObservedMaterial,
-    ObservedRegion, ObservedWorld, PortalGeometry, RegionSupport, SpatialFormStats, SupportSpace,
-    SurfacePatch, TemporalMode, observed_evidence_provenance,
+    AppearanceRecord, ContactRelation, MaterialAppearance, MaterialMergePolicy,
+    OBSERVED_WORLD_SCHEMA, ObjectAttachment, ObjectDetail, ObservedContact, ObservedFeature,
+    ObservedMaterial, ObservedRegion, ObservedWorld, PortalGeometry, RegionSupport,
+    SpatialFormStats, SupportSpace, SurfacePatch, TemporalMode, observed_evidence_provenance,
 };
 use crate::provenance::{Origin, ProvenanceRecord};
 
@@ -98,10 +98,25 @@ const ACCENT_MIN_SHARE: f32 = 0.02;
 /// (the closure applies `OBSERVED_LUMINAIRE_EMISSION_GAIN` to lamp cues).
 const FEATURE_EMISSION_MAX: f32 = 0.18;
 const WALL_COVERAGE_DISTANCE: f32 = 55.0;
+/// A support pixel enters the residual mask when its lifted colour differs
+/// from the support's surface p-set by more than this measured distance.
+/// This is a residual-magnitude gate, never a hue/range threshold.
+const FEATURE_RESIDUAL_DISTANCE: f32 = WALL_COVERAGE_DISTANCE;
+const FEATURE_BRIGHT_LUMA: f32 = 0.85;
+/// A localized feature track occupies a bounded share of the observed window.
 const FEATURE_MIN_SHARE: f32 = 0.004;
 const FEATURE_MAX_SHARE: f32 = 0.08;
-const FEATURE_DISTANCE: f32 = 85.0;
 const FEATURE_MAX_PER_SUPPORT: usize = 2;
+const FEATURE_COMPONENT_MIN_PIXELS: usize = 6;
+const FEATURE_TRACK_CANDIDATES_PER_FRAME: usize = 4;
+const FEATURE_TRACK_MAX_GAP: usize = 2;
+const FEATURE_TRACK_IOU_MIN: f32 = 0.10;
+const FEATURE_TRACK_MATCH_DISTANCE: f32 = 0.14;
+const FEATURE_MOTION_THRESHOLD: f32 = 0.02;
+const FEATURE_ANIMATION_AREA_THRESHOLD: f32 = 0.15;
+const MASK_COMPONENT_MIN_PIXELS: usize = 8;
+const MASK_TRACK_CANDIDATES_PER_FRAME: usize = 4;
+const MASK_MAX_TRACKS: usize = 24;
 /// Horizontal-to-vertical luminance-gradient ratio above which the wall is
 /// observed to be vertical timber panelling (strong vertical seams) rather
 /// than block masonry. This is a measured texture orientation, not a colour.
@@ -116,6 +131,12 @@ const WALL_PANEL_DETAIL_RATIO: f64 = 0.18;
 /// 8-bit luma floor for the wall-detail normalisation so a genuinely flat
 /// wall is not mistaken for masonry merely because its contrast is tiny.
 const WALL_DETAIL_LUMA_FLOOR: f64 = 32.0;
+/// Canonical analysis grid for measured wall texture (band-limited spatial
+/// form is evaluated on this resolution-independent grid, not capture pixels).
+const WALL_ANALYSIS_W: usize = 320;
+const WALL_ANALYSIS_H: usize = 180;
+/// Central world window box (left, top, right, bottom) as shares of frame size.
+const WORLD_WINDOW_BOX: [f64; 4] = [0.10, 0.08, 0.90, 0.70];
 /// Seed material form id for observed flat industrial wall panelling. The
 /// renderer's analytic form registry reserves kind 9 for techbase panels.
 pub const MATERIAL_FORM_PANEL: u32 = 9;
@@ -244,6 +265,94 @@ fn frame_luma(rgb: [u8; 3]) -> f32 {
     0.2126 * rgb[0] as f32 + 0.7152 * rgb[1] as f32 + 0.0722 * rgb[2] as f32
 }
 
+/// Sample the central world window on the canonical analysis grid by bilinear
+/// resampling of the frame RGB. Returns the wall-band (30..70%) luma grid.
+fn analysis_wall_luma(frame: &RoomFrame) -> Vec<f64> {
+    if frame.width < 2 || frame.height < 2 || frame.rgb.len() != frame.width * frame.height {
+        return Vec::new();
+    }
+    let w = frame.width as f64;
+    let h = frame.height as f64;
+    let left = w * WORLD_WINDOW_BOX[0];
+    let top = h * WORLD_WINDOW_BOX[1];
+    let right = w * WORLD_WINDOW_BOX[2];
+    let bottom = h * WORLD_WINDOW_BOX[3];
+    let dx = (right - left) / WALL_ANALYSIS_W as f64;
+    let dy = (bottom - top) / WALL_ANALYSIS_H as f64;
+    let max_x = frame.width - 1;
+    let max_y = frame.height - 1;
+    let mut out = vec![0.0f64; WALL_ANALYSIS_W * WALL_ANALYSIS_H];
+    for oy in 0..WALL_ANALYSIS_H {
+        let sy = (top + (oy as f64 + 0.5) * dy - 0.5).clamp(0.0, max_y as f64);
+        let y0 = sy.floor() as usize;
+        let y1 = (y0 + 1).min(max_y);
+        let fy = sy - y0 as f64;
+        for ox in 0..WALL_ANALYSIS_W {
+            let sx = (left + (ox as f64 + 0.5) * dx - 0.5).clamp(0.0, max_x as f64);
+            let x0 = sx.floor() as usize;
+            let x1 = (x0 + 1).min(max_x);
+            let fx = sx - x0 as f64;
+            let p00 = frame.at(x0, y0);
+            let p01 = frame.at(x1, y0);
+            let p10 = frame.at(x0, y1);
+            let p11 = frame.at(x1, y1);
+            let mut rgb = [0.0f64; 3];
+            for channel in 0..3 {
+                let top_v = p00[channel] as f64 * (1.0 - fx) + p01[channel] as f64 * fx;
+                let bot_v = p10[channel] as f64 * (1.0 - fx) + p11[channel] as f64 * fx;
+                rgb[channel] = top_v * (1.0 - fy) + bot_v * fy;
+            }
+            out[oy * WALL_ANALYSIS_W + ox] =
+                0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+        }
+    }
+    out
+}
+
+/// Measured (detail, anisotropy) of the wall band on the canonical analysis
+/// grid. Detail is mean |dx|+|dy| over the band normalised by floored luma
+/// std; anisotropy is the horizontal/vertical gradient ratio.
+fn analysis_wall_texture(frame: &RoomFrame) -> Option<(f64, f64)> {
+    let luma = analysis_wall_luma(frame);
+    if luma.is_empty() {
+        return None;
+    }
+    let y0 = (WALL_ANALYSIS_H * 30) / 100;
+    let y1 = (WALL_ANALYSIS_H * 70) / 100;
+    let rows = y1.saturating_sub(y0);
+    if rows < 2 {
+        return None;
+    }
+    let mut sum = 0.0f64;
+    let mut sum2 = 0.0f64;
+    for y in y0..y1 {
+        for x in 0..WALL_ANALYSIS_W {
+            let l = luma[y * WALL_ANALYSIS_W + x];
+            sum += l;
+            sum2 += l * l;
+        }
+    }
+    let count = (rows * WALL_ANALYSIS_W) as f64;
+    let mean = sum / count;
+    let std = (sum2 / count - mean * mean).max(0.0).sqrt().max(WALL_DETAIL_LUMA_FLOOR);
+    let mut dx_sum = 0.0f64;
+    let mut dy_sum = 0.0f64;
+    for y in y0..y1 {
+        for x in 0..(WALL_ANALYSIS_W - 1) {
+            dx_sum += (luma[y * WALL_ANALYSIS_W + x + 1] - luma[y * WALL_ANALYSIS_W + x]).abs();
+        }
+    }
+    for y in y0..(y1 - 1) {
+        for x in 0..WALL_ANALYSIS_W {
+            dy_sum += (luma[(y + 1) * WALL_ANALYSIS_W + x] - luma[y * WALL_ANALYSIS_W + x]).abs();
+        }
+    }
+    let samples = ((WALL_ANALYSIS_W - 1) * (rows - 1)).max(1) as f64;
+    let detail = (dx_sum + dy_sum) / samples / std;
+    let anisotropy = dx_sum / dy_sum.max(1.0e-3);
+    Some((detail, anisotropy))
+}
+
 fn frame_stats(frame: &RoomFrame, x0: usize, x1: usize, y0: usize, y1: usize) -> (f32, f32, f32) {
     let count = ((x1 - x0) * (y1 - y0)) as f64;
     let mut sum = 0.0f64;
@@ -336,7 +445,9 @@ fn world_frame_metrics(
                 let mut sum2 = 0.0f32;
                 for dy in -1i32..=1 {
                     for dx in -1i32..=1 {
-                        let l = frame_luma(frame.at((x as i32 + dx) as usize, (y as i32 + dy) as usize));
+                        let l = frame_luma(
+                            frame.at((x as i32 + dx) as usize, (y as i32 + dy) as usize),
+                        );
                         sum += l;
                         sum2 += l * l;
                     }
@@ -410,7 +521,9 @@ fn border_fraction(
 /// symmetrically in luma while preserving hue (square root of encoded RGB).
 fn lift_rgb(rgb: [u8; 3]) -> [u8; 3] {
     let lift = |v: u8| -> u8 {
-        (255.0 * (v as f32 / 255.0).sqrt()).round().clamp(0.0, 255.0) as u8
+        (255.0 * (v as f32 / 255.0).sqrt())
+            .round()
+            .clamp(0.0, 255.0) as u8
     };
     [lift(rgb[0]), lift(rgb[1]), lift(rgb[2])]
 }
@@ -450,11 +563,7 @@ fn coarse_feature(
 }
 
 fn cluster_distance(a: &[f32], b: &[f32]) -> f32 {
-    0.5 * a
-        .iter()
-        .zip(b)
-        .map(|(x, y)| (x - y).abs())
-        .sum::<f32>()
+    0.5 * a.iter().zip(b).map(|(x, y)| (x - y).abs()).sum::<f32>()
 }
 
 /// Deterministic farthest-first k-means over the valid frames' four-band
@@ -469,7 +578,10 @@ fn kmeans_room_clusters(features: &[Vec<f32>]) -> Vec<Vec<usize>> {
     }
     let target = (n / ROOM_CLUSTER_FRAME_DIVISOR).clamp(ROOM_CLUSTER_MIN, ROOM_CLUSTER_MAX);
     let mut seeds = vec![0usize];
-    let mut nearest: Vec<f32> = features.iter().map(|f| cluster_distance(f, &features[0])).collect();
+    let mut nearest: Vec<f32> = features
+        .iter()
+        .map(|f| cluster_distance(f, &features[0]))
+        .collect();
     while seeds.len() < target.min(n) {
         let (index, distance) = nearest
             .iter()
@@ -549,9 +661,7 @@ fn kmeans_room_clusters(features: &[Vec<f32>]) -> Vec<Vec<usize>> {
             for b in (a + 1)..members.len() {
                 let cb = centroid_of(&members[b], features);
                 let d = cluster_distance(&ca, &cb);
-                if d <= ROOM_CLUSTER_MERGE_DISTANCE
-                    && closest.is_none_or(|(_, _, best)| d < best)
-                {
+                if d <= ROOM_CLUSTER_MERGE_DISTANCE && closest.is_none_or(|(_, _, best)| d < best) {
                     closest = Some((a, b, d));
                 }
             }
@@ -578,7 +688,12 @@ fn kmeans_room_clusters(features: &[Vec<f32>]) -> Vec<Vec<usize>> {
         let nearest = members
             .iter()
             .enumerate()
-            .map(|(ci, m)| (ci, cluster_distance(&small_centroid, &centroid_of(m, features))))
+            .map(|(ci, m)| {
+                (
+                    ci,
+                    cluster_distance(&small_centroid, &centroid_of(m, features)),
+                )
+            })
             .min_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)))
             .map(|(ci, _)| ci)
             .unwrap_or(0);
@@ -612,20 +727,12 @@ fn add_band(
 }
 
 fn colour_close(a: [f32; 3], b: [f32; 3]) -> bool {
-    (0..3)
-        .map(|c| (a[c] - b[c]).abs())
-        .fold(0.0f32, f32::max)
-        <= SUPPORT_COLOUR_DISTANCE
+    (0..3).map(|c| (a[c] - b[c]).abs()).fold(0.0f32, f32::max) <= SUPPORT_COLOUR_DISTANCE
 }
 
 fn sorted_bins(bins: &[BinStat; QUANT_BINS]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..QUANT_BINS).filter(|i| bins[*i].count > 0).collect();
-    order.sort_by(|a, b| {
-        bins[*b]
-            .count
-            .cmp(&bins[*a].count)
-            .then_with(|| a.cmp(b))
-    });
+    order.sort_by(|a, b| bins[*b].count.cmp(&bins[*a].count).then_with(|| a.cmp(b)));
     order
 }
 
@@ -701,10 +808,8 @@ impl BandStat {
                 self.pixels += 1;
                 self.luma_sum += l;
                 self.luma_sum2 += l * l;
-                let right_ok = x + 1 < x1
-                    && !pixel_excluded(mask, frame.width, x + 1, y);
-                let down_ok = y + 1 < y1
-                    && !pixel_excluded(mask, frame.width, x, y + 1);
+                let right_ok = x + 1 < x1 && !pixel_excluded(mask, frame.width, x + 1, y);
+                let down_ok = y + 1 < y1 && !pixel_excluded(mask, frame.width, x, y + 1);
                 if right_ok {
                     let d = (pixel_luma(frame.at(x + 1, y)) - l).abs();
                     self.dx_sum += d;
@@ -738,16 +843,12 @@ impl BandStat {
                     self.grad_n += 1.0;
                 }
                 for (band, lag) in LAGS.iter().copied().enumerate() {
-                    if x + lag < x1
-                        && !pixel_excluded(mask, frame.width, x + lag, y)
-                    {
+                    if x + lag < x1 && !pixel_excluded(mask, frame.width, x + lag, y) {
                         let d = (pixel_luma(frame.at(x + lag, y)) - l).abs();
                         self.scale_sum[band] += d;
                         self.scale_n[band] += 1.0;
                     }
-                    if y + lag < y1
-                        && !pixel_excluded(mask, frame.width, x, y + lag)
-                    {
+                    if y + lag < y1 && !pixel_excluded(mask, frame.width, x, y + lag) {
                         let d = (pixel_luma(frame.at(x, y + lag)) - l).abs();
                         self.scale_sum[band] += d;
                         self.scale_n[band] += 1.0;
@@ -765,13 +866,29 @@ impl BandStat {
         let mean = self.luma_sum / n;
         let variance = (self.luma_sum2 / n - mean * mean).max(0.0);
         let std = variance.sqrt();
-        let dx = if self.dx_n > 0.0 { self.dx_sum / self.dx_n } else { 0.0 };
-        let dy = if self.dy_n > 0.0 { self.dy_sum / self.dy_n } else { 0.0 };
+        let dx = if self.dx_n > 0.0 {
+            self.dx_sum / self.dx_n
+        } else {
+            0.0
+        };
+        let dy = if self.dy_n > 0.0 {
+            self.dy_sum / self.dy_n
+        } else {
+            0.0
+        };
         let edge_density = (0.5 * (dx + dy) / 255.0).clamp(0.0, 1.0);
         let contrast = (std / 255.0).clamp(0.0, 1.0);
         let orientation_anisotropy = ((dx + 0.5) / (dy + 0.5)).ln().clamp(-4.0, 4.0) as f32;
-        let lap_mean = if self.lap_n > 0.0 { self.lap_sum / self.lap_n } else { 0.0 };
-        let grad_mean = if self.grad_n > 0.0 { self.grad_sum / self.grad_n } else { 0.0 };
+        let lap_mean = if self.lap_n > 0.0 {
+            self.lap_sum / self.lap_n
+        } else {
+            0.0
+        };
+        let grad_mean = if self.grad_n > 0.0 {
+            self.grad_sum / self.grad_n
+        } else {
+            0.0
+        };
         let rough_ratio = (lap_mean / (grad_mean + 1.0)).clamp(0.0, 4.0);
         let roughness = (0.22 + 0.22 * rough_ratio).clamp(0.05, 0.95) as f32;
         let mut scale = [0.0f64; 4];
@@ -870,9 +987,14 @@ fn component_size_mean(
             grad_n += 1;
         }
     }
-    let mean_grad = if grad_n > 0 { grad_sum / grad_n as f64 } else { 0.0 };
+    let mean_grad = if grad_n > 0 {
+        grad_sum / grad_n as f64
+    } else {
+        0.0
+    };
     let threshold = (mean_grad * 1.2).max(2.0);
-    let active = |i: usize| visible[i] && (grad[i] > threshold || (luma[i] - mean_luma).abs() > 48.0);
+    let active =
+        |i: usize| visible[i] && (grad[i] > threshold || (luma[i] - mean_luma).abs() > 48.0);
     let mut seen = vec![false; w * h];
     let mut component_total = 0u64;
     let mut components = 0u64;
@@ -910,38 +1032,1139 @@ fn component_size_mean(
     }
 }
 
-struct FeatureAccum {
-    bins: [BinStat; QUANT_BINS],
-    anchor_u: [f64; QUANT_BINS],
-    anchor_v: [f64; QUANT_BINS],
-    /// Raw display-luma sum per lifted colour bin; emission is a source
-    /// radiance cue and is not taken from the lifted extraction colour.
-    raw_luma: [f64; QUANT_BINS],
-    pixels: u64,
+/// One localized residual/observer-mask component observed in one frame.
+#[derive(Clone, Copy, Debug)]
+struct ComponentObs {
+    region: usize,
+    frame_index: usize,
+    frame_order: usize,
+    support: u16,
+    bbox_norm: [f32; 4],
+    center_norm: [f32; 2],
+    center_window: [f32; 2],
+    half_window: [f32; 2],
+    anchor: [f32; 2],
+    half_extent: [f32; 2],
+    orientation_angle: f64,
+    centroid_px: (f64, f64),
+    area_px: usize,
+    area_share: f32,
+    mean_lifted: [f32; 3],
+    mean_luma: f32,
+    residual_contrast: f32,
+    spatial_form: SpatialFormStats,
 }
 
-impl FeatureAccum {
-    fn new() -> Self {
-        Self {
-            bins: std::array::from_fn(|_| BinStat::new()),
-            anchor_u: [0.0; QUANT_BINS],
-            anchor_v: [0.0; QUANT_BINS],
-            raw_luma: [0.0; QUANT_BINS],
-            pixels: 0,
+#[derive(Clone, Debug)]
+struct ComponentTrack {
+    obs: Vec<ComponentObs>,
+    last_bbox_norm: [f32; 4],
+    last_center_norm: [f32; 2],
+    last_area_share: f32,
+    iou_sum: f64,
+    iou_count: f64,
+}
+
+/// One object/feature p-set draft before materialization into the world.
+#[derive(Clone, Copy, Debug)]
+struct FeatureDraft {
+    region_index: usize,
+    support: u16,
+    colour_lifted: [f32; 3],
+    anchor: [f32; 2],
+    half_extent: [f32; 2],
+    emission: f32,
+    weight: f32,
+    pixel_count: u32,
+    confidence: f32,
+    provenance: ProvenanceRecord,
+    object: ObjectDetail,
+    spatial_form: SpatialFormStats,
+    /// Window-normalized bbox for metric depth lifting (`None` for mask
+    /// processes, which are observer/actor layers rather than world surfaces).
+    lift_bbox: Option<([f32; 2], [f32; 2])>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct TrackAggregate {
+    region: usize,
+    support: u16,
+    total_pixels: u32,
+    coverage: f32,
+    mean_center_track: [f32; 2],
+    mean_center_window: [f32; 2],
+    mean_half_window: [f32; 2],
+    mean_anchor: [f32; 2],
+    mean_half_extent: [f32; 2],
+    mean_lifted: [f32; 3],
+    mean_luma: f32,
+    residual_contrast: f32,
+    spatial_form: SpatialFormStats,
+    mean_angle: f64,
+    orientation_var: f32,
+    endpoint_disp: f32,
+    path_len: f32,
+    area_variation: f32,
+    weight: f32,
+    first_frame: usize,
+    last_frame: usize,
+    iou_mean: f32,
+    obs_len: usize,
+}
+
+fn bbox_iou(a: [f32; 4], b: [f32; 4]) -> f32 {
+    let x0 = a[0].max(b[0]);
+    let y0 = a[1].max(b[1]);
+    let x1 = a[2].min(b[2]);
+    let y1 = a[3].min(b[3]);
+    let inter = (x1 - x0).max(0.0) * (y1 - y0).max(0.0);
+    let area_a = (a[2] - a[0]).max(0.0) * (a[3] - a[1]).max(0.0);
+    let area_b = (b[2] - b[0]).max(0.0) * (b[3] - b[1]).max(0.0);
+    let union = area_a + area_b - inter;
+    if union <= 1.0e-9 {
+        0.0
+    } else {
+        (inter / union).clamp(0.0, 1.0)
+    }
+}
+
+/// Track localized components across frames by normalized bbox IoU and
+/// centroid proximity. Deterministic: frame order, component area/center
+/// order and lower-index tie breaks fully determine association.
+fn track_components(per_frame: Vec<Vec<ComponentObs>>, max_gap: usize) -> Vec<ComponentTrack> {
+    let mut tracks: Vec<ComponentTrack> = Vec::new();
+    for mut comps in per_frame {
+        comps.sort_by(|a, b| {
+            b.area_share
+                .total_cmp(&a.area_share)
+                .then_with(|| a.center_norm[0].total_cmp(&b.center_norm[0]))
+                .then_with(|| a.center_norm[1].total_cmp(&b.center_norm[1]))
+                .then_with(|| a.centroid_px.0.total_cmp(&b.centroid_px.0))
+                .then_with(|| a.centroid_px.1.total_cmp(&b.centroid_px.1))
+        });
+        let mut matched: Vec<usize> = Vec::new();
+        for comp in comps {
+            let order = comp.frame_order;
+            let mut best: Option<(usize, f32, f32)> = None;
+            for (ti, track) in tracks.iter().enumerate() {
+                if matched.contains(&ti) {
+                    continue;
+                }
+                let Some(last) = track.obs.last() else {
+                    continue;
+                };
+                if order <= last.frame_order || order - last.frame_order > max_gap + 1 {
+                    continue;
+                }
+                let a = comp.area_share.max(1.0e-6);
+                let b = track.last_area_share.max(1.0e-6);
+                let area_ratio = (a / b).max(b / a);
+                if area_ratio > 5.0 {
+                    continue;
+                }
+                let iou = bbox_iou(track.last_bbox_norm, comp.bbox_norm);
+                let dx = comp.center_norm[0] - track.last_center_norm[0];
+                let dy = comp.center_norm[1] - track.last_center_norm[1];
+                let dist = (dx * dx + dy * dy).sqrt();
+                if iou < FEATURE_TRACK_IOU_MIN && dist > FEATURE_TRACK_MATCH_DISTANCE {
+                    continue;
+                }
+                let better = match best {
+                    None => true,
+                    Some((_, best_iou, best_dist)) => {
+                        iou > best_iou + 1.0e-6
+                            || ((iou - best_iou).abs() <= 1.0e-6 && dist < best_dist - 1.0e-6)
+                    }
+                };
+                if better {
+                    best = Some((ti, iou, dist));
+                }
+            }
+            if let Some((ti, iou, _)) = best {
+                matched.push(ti);
+                let track = &mut tracks[ti];
+                track.iou_sum += iou as f64;
+                track.iou_count += 1.0;
+                track.last_bbox_norm = comp.bbox_norm;
+                track.last_center_norm = comp.center_norm;
+                track.last_area_share = comp.area_share;
+                track.obs.push(comp);
+            } else {
+                tracks.push(ComponentTrack {
+                    obs: vec![comp],
+                    last_bbox_norm: comp.bbox_norm,
+                    last_center_norm: comp.center_norm,
+                    last_area_share: comp.area_share,
+                    iou_sum: 0.0,
+                    iou_count: 0.0,
+                });
+            }
         }
     }
+    tracks
+}
 
-    fn add(&mut self, rgb: [u8; 3], u: f64, v: f64) {
-        let lifted = lift_rgb(rgb);
-        let bin = quant512(lifted);
-        self.bins[bin].add(lifted);
-        self.anchor_u[bin] += u;
-        self.anchor_v[bin] += v;
-        self.raw_luma[bin] += 0.2126 * rgb[0] as f64
-            + 0.7152 * rgb[1] as f64
-            + 0.0722 * rgb[2] as f64;
-        self.pixels += 1;
+fn aggregate_track(track: &ComponentTrack, denominator_frames: usize) -> TrackAggregate {
+    let obs = &track.obs;
+    let n = obs.len().max(1);
+    let mut total_pixels = 0u32;
+    let mut center_track = [0.0f64; 2];
+    let mut center_window = [0.0f64; 2];
+    let mut half_window = [0.0f64; 2];
+    let mut anchor = [0.0f64; 2];
+    let mut half_extent = [0.0f64; 3];
+    let mut lifted = [0.0f64; 3];
+    let mut luma = 0.0f64;
+    let mut contrast = 0.0f64;
+    let mut weight_w = 0.0f64;
+    let mut cos2 = 0.0f64;
+    let mut sin2 = 0.0f64;
+    let mut area_min = f32::INFINITY;
+    let mut area_max = 0.0f32;
+    let mut area_sum = 0.0f32;
+    let mut path_len = 0.0f64;
+    let mut region_counts = std::collections::BTreeMap::new();
+    let mut support_counts = std::collections::BTreeMap::new();
+    let mut spatial = [0.0f64; 11];
+    for (i, ob) in obs.iter().enumerate() {
+        total_pixels = total_pixels.saturating_add(ob.area_px as u32);
+        let w = ob.area_px.max(1) as f64;
+        weight_w += w;
+        for axis in 0..2 {
+            center_track[axis] += ob.center_norm[axis] as f64;
+            center_window[axis] += ob.center_window[axis] as f64;
+            half_window[axis] += ob.half_window[axis] as f64;
+            anchor[axis] += ob.anchor[axis] as f64;
+        }
+        for axis in 0..2 {
+            half_extent[axis] += ob.half_extent[axis] as f64;
+        }
+        for axis in 0..3 {
+            lifted[axis] += ob.mean_lifted[axis] as f64 * w;
+        }
+        luma += ob.mean_luma as f64 * w;
+        contrast += ob.residual_contrast as f64 * w;
+        cos2 += (2.0 * ob.orientation_angle).cos();
+        sin2 += (2.0 * ob.orientation_angle).sin();
+        area_min = area_min.min(ob.area_share);
+        area_max = area_max.max(ob.area_share);
+        area_sum += ob.area_share;
+        *region_counts.entry(ob.region).or_insert(0usize) += 1;
+        *support_counts.entry(ob.support).or_insert(0usize) += 1;
+        spatial[0] += ob.spatial_form.orientation_anisotropy as f64 * w;
+        spatial[1] += ob.spatial_form.edge_density as f64 * w;
+        spatial[2] += ob.spatial_form.contrast as f64 * w;
+        spatial[3] += ob.spatial_form.periodicity_scale as f64 * w;
+        spatial[4] += ob.spatial_form.component_size_mean as f64 * w;
+        spatial[5] += ob.spatial_form.relief as f64 * w;
+        spatial[6] += ob.spatial_form.roughness as f64 * w;
+        for band in 0..4 {
+            spatial[7 + band] += ob.spatial_form.band_energy[band] as f64 * w;
+        }
+        if i > 0 {
+            let prev = &obs[i - 1];
+            let dx = ob.center_norm[0] - prev.center_norm[0];
+            let dy = ob.center_norm[1] - prev.center_norm[1];
+            path_len += ((dx * dx + dy * dy) as f64).sqrt();
+        }
     }
+    let first = &obs[0];
+    let last = &obs[obs.len().saturating_sub(1)];
+    let dx = last.center_norm[0] - first.center_norm[0];
+    let dy = last.center_norm[1] - first.center_norm[1];
+    let endpoint_disp = ((dx * dx + dy * dy) as f64).sqrt() as f32;
+    let cos_mean = cos2 / n as f64;
+    let sin_mean = sin2 / n as f64;
+    let resultant = (cos_mean * cos_mean + sin_mean * sin_mean)
+        .sqrt()
+        .clamp(0.0, 1.0);
+    let mean_angle = 0.5 * sin_mean.atan2(cos_mean);
+    let region = region_counts
+        .iter()
+        .max_by(|a, b| a.1.cmp(b.1).then_with(|| b.0.cmp(a.0)))
+        .map(|(r, _)| *r)
+        .unwrap_or(first.region);
+    let support = support_counts
+        .iter()
+        .max_by(|a, b| a.1.cmp(b.1).then_with(|| b.0.cmp(a.0)))
+        .map(|(s, _)| *s)
+        .unwrap_or(first.support);
+    let inv_w = if weight_w > 0.0 { 1.0 / weight_w } else { 0.0 };
+    let inv_n = 1.0 / n as f64;
+    let band_energy = [
+        (spatial[7] * inv_w).max(0.0) as f32,
+        (spatial[8] * inv_w).max(0.0) as f32,
+        (spatial[9] * inv_w).max(0.0) as f32,
+        (spatial[10] * inv_w).max(0.0) as f32,
+    ];
+    let spatial_form = SpatialFormStats {
+        band_energy,
+        orientation_anisotropy: (spatial[0] * inv_w) as f32,
+        edge_density: (spatial[1] * inv_w).max(0.0) as f32,
+        contrast: (spatial[2] * inv_w).max(0.0) as f32,
+        periodicity_scale: (spatial[3] * inv_w).max(0.0) as f32,
+        component_size_mean: (spatial[4] * inv_w).max(0.0) as f32,
+        relief: (spatial[5] * inv_w).clamp(0.0, 1.0) as f32,
+        roughness: (spatial[6] * inv_w).clamp(0.0, 1.0) as f32,
+    };
+    let mean_area = area_sum / n as f32;
+    let area_variation = if mean_area > 1.0e-6 {
+        ((area_max - area_min) / mean_area).clamp(0.0, 10.0)
+    } else {
+        0.0
+    };
+    TrackAggregate {
+        region,
+        support,
+        total_pixels,
+        coverage: obs.len() as f32 / denominator_frames.max(1) as f32,
+        mean_center_track: [
+            (center_track[0] * inv_n) as f32,
+            (center_track[1] * inv_n) as f32,
+        ],
+        mean_center_window: [
+            (center_window[0] * inv_n) as f32,
+            (center_window[1] * inv_n) as f32,
+        ],
+        mean_half_window: [
+            (half_window[0] * inv_n) as f32,
+            (half_window[1] * inv_n) as f32,
+        ],
+        mean_anchor: [(anchor[0] * inv_n) as f32, (anchor[1] * inv_n) as f32],
+        mean_half_extent: [
+            (half_extent[0] * inv_n) as f32,
+            (half_extent[1] * inv_n) as f32,
+        ],
+        mean_lifted: [
+            (lifted[0] * inv_w) as f32,
+            (lifted[1] * inv_w) as f32,
+            (lifted[2] * inv_w) as f32,
+        ],
+        mean_luma: (luma * inv_w) as f32,
+        residual_contrast: (contrast * inv_w) as f32,
+        spatial_form,
+        mean_angle,
+        orientation_var: (1.0 - resultant).clamp(0.0, 1.0) as f32,
+        endpoint_disp,
+        path_len: path_len as f32,
+        area_variation,
+        weight: mean_area.clamp(0.0, 1.0),
+        first_frame: first.frame_index,
+        last_frame: last.frame_index,
+        iou_mean: if track.iou_count > 0.0 {
+            (track.iou_sum / track.iou_count).clamp(0.0, 1.0) as f32
+        } else {
+            1.0
+        },
+        obs_len: obs.len(),
+    }
+}
+
+fn support_orientation_vec(support: u16, angle: f64) -> [f32; 3] {
+    let c = angle.cos() as f32;
+    let s = angle.sin() as f32;
+    let v = match support {
+        1 => [c, s, 0.0],
+        _ => [c, 0.0, s],
+    };
+    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    if len > 1.0e-6 && len.is_finite() {
+        [v[0] / len, v[1] / len, v[2] / len]
+    } else {
+        [1.0, 0.0, 0.0]
+    }
+}
+
+fn track_cadence_hz(track: &ComponentTrack) -> Option<f32> {
+    if track.obs.len() < 3 {
+        return None;
+    }
+    let duration = track
+        .obs
+        .last()
+        .unwrap()
+        .frame_index
+        .saturating_sub(track.obs.first().unwrap().frame_index) as f32;
+    if duration <= 0.0 {
+        return None;
+    }
+    let values: Vec<f32> = track.obs.iter().map(|o| o.area_share).collect();
+    let mean = values.iter().sum::<f32>() / values.len() as f32;
+    let mut crossings = 0usize;
+    for pair in values.windows(2) {
+        let a = pair[0] - mean;
+        let b = pair[1] - mean;
+        if a * b < 0.0 {
+            crossings += 1;
+        }
+    }
+    if crossings >= 2 {
+        Some((crossings as f32 / (2.0 * duration)).max(0.0))
+    } else {
+        None
+    }
+}
+
+fn finalize_world_track(track: &ComponentTrack, agg: &TrackAggregate) -> FeatureDraft {
+    let mut colour_var = 0.0f32;
+    let mut luma_var = 0.0f32;
+    for ob in &track.obs {
+        let colour_delta = (0..3)
+            .map(|c| (ob.mean_lifted[c] - agg.mean_lifted[c]).abs() / 255.0)
+            .fold(0.0f32, f32::max);
+        colour_var = colour_var.max(colour_delta);
+        luma_var = luma_var.max((ob.mean_luma - agg.mean_luma).abs());
+    }
+    let temporal = if agg.obs_len <= 1 {
+        TemporalMode::Transient
+    } else if agg.endpoint_disp > FEATURE_MOTION_THRESHOLD
+        || (agg.path_len > FEATURE_MOTION_THRESHOLD * 2.0
+            && agg.endpoint_disp > FEATURE_MOTION_THRESHOLD * 0.5)
+    {
+        TemporalMode::Moving
+    } else if agg.path_len > FEATURE_MOTION_THRESHOLD * 2.0
+        || agg.area_variation > FEATURE_ANIMATION_AREA_THRESHOLD
+        || agg.orientation_var > 0.06
+        || colour_var > 0.18
+        || luma_var > 0.15
+    {
+        TemporalMode::Animated
+    } else if agg.coverage < 0.35 {
+        TemporalMode::Transient
+    } else {
+        TemporalMode::Static
+    };
+    let contrast_conf = (agg.residual_contrast / 0.35).clamp(0.0, 1.0);
+    let support_conf = agg.total_pixels as f32 / (agg.total_pixels as f32 + 32.0);
+    let iou_conf = 0.6 + 0.4 * agg.iou_mean.clamp(0.0, 1.0);
+    let confidence =
+        (agg.coverage.clamp(0.0, 1.0) * (0.45 + 0.55 * contrast_conf) * support_conf * iou_conf)
+            .clamp(0.01, 1.0);
+    let emission = ((agg.mean_luma - 0.55) * 3.0).clamp(0.0, FEATURE_EMISSION_MAX);
+    let relief = (agg.residual_contrast + 0.25 * agg.spatial_form.edge_density).clamp(0.0, 1.0);
+    let lifetime_s = Some([agg.first_frame as f32, agg.last_frame as f32]);
+    let cadence_hz = if matches!(temporal, TemporalMode::Animated | TemporalMode::Moving) {
+        track_cadence_hz(track)
+    } else {
+        None
+    };
+    let object = ObjectDetail {
+        anchor_world: None,
+        orientation: Some(support_orientation_vec(agg.support, agg.mean_angle)),
+        extent_world: None,
+        depth: None,
+        relief: Some(relief),
+        attachment: ObjectAttachment::Surface,
+        temporal,
+        lifetime_s,
+        cadence_hz,
+        observer_attached: false,
+    };
+    let mut spatial_form = agg.spatial_form;
+    spatial_form.roughness = spatial_form.roughness.clamp(0.05, 0.95);
+    spatial_form.relief = spatial_form.relief.clamp(0.0, 1.0);
+    FeatureDraft {
+        region_index: agg.region,
+        support: agg.support,
+        colour_lifted: agg.mean_lifted,
+        anchor: [
+            agg.mean_anchor[0].clamp(-0.45, 0.45),
+            agg.mean_anchor[1].clamp(0.05, 0.95),
+        ],
+        half_extent: [
+            agg.mean_half_extent[0].clamp(0.004, 0.45),
+            agg.mean_half_extent[1].clamp(0.004, 0.45),
+        ],
+        emission,
+        weight: agg.weight.clamp(0.0, 1.0),
+        pixel_count: agg.total_pixels.max(1),
+        confidence,
+        provenance: observed_evidence_provenance(),
+        object,
+        spatial_form,
+        lift_bbox: Some((agg.mean_center_window, agg.mean_half_window)),
+    }
+}
+
+fn finalize_mask_process(track: &ComponentTrack, agg: &TrackAggregate) -> FeatureDraft {
+    let moving = agg.endpoint_disp > FEATURE_MOTION_THRESHOLD
+        || (agg.path_len > FEATURE_MOTION_THRESHOLD * 2.0
+            && agg.endpoint_disp > FEATURE_MOTION_THRESHOLD * 0.5);
+    let (attachment, temporal, observer_attached, provenance) = if moving {
+        (
+            ObjectAttachment::Free,
+            TemporalMode::Moving,
+            false,
+            observed_evidence_provenance(),
+        )
+    } else if agg.mean_center_track[1] >= 0.72 {
+        (
+            ObjectAttachment::CameraHeld,
+            TemporalMode::ObserverAttached,
+            true,
+            ProvenanceRecord::new(
+                Origin::Observed,
+                crate::provenance::ProducerRelation::ObserverHeld,
+                0,
+            ),
+        )
+    } else {
+        (
+            ObjectAttachment::CameraViewport,
+            TemporalMode::ObserverAttached,
+            true,
+            ProvenanceRecord::new(
+                Origin::Observed,
+                crate::provenance::ProducerRelation::ObserverViewport,
+                0,
+            ),
+        )
+    };
+    let contrast_conf = (agg.residual_contrast / 0.35).clamp(0.0, 1.0);
+    let support_conf = agg.total_pixels as f32 / (agg.total_pixels as f32 + 32.0);
+    let iou_conf = 0.6 + 0.4 * agg.iou_mean.clamp(0.0, 1.0);
+    let confidence =
+        (agg.coverage.clamp(0.0, 1.0) * (0.45 + 0.55 * contrast_conf) * support_conf * iou_conf)
+            .clamp(0.01, 1.0);
+    let emission = ((agg.mean_luma - 0.55) * 3.0).clamp(0.0, FEATURE_EMISSION_MAX);
+    let relief = (agg.residual_contrast + 0.5 * agg.spatial_form.contrast + 0.1).clamp(0.0, 1.0);
+    let lifetime_s = Some([agg.first_frame as f32, agg.last_frame as f32]);
+    let cadence_hz = track_cadence_hz(track);
+    let object = ObjectDetail {
+        anchor_world: None,
+        orientation: Some(support_orientation_vec(agg.support, agg.mean_angle)),
+        extent_world: None,
+        depth: None,
+        relief: Some(relief),
+        attachment,
+        temporal,
+        lifetime_s,
+        cadence_hz,
+        observer_attached,
+    };
+    let mut spatial_form = agg.spatial_form;
+    spatial_form.roughness = spatial_form.roughness.clamp(0.05, 0.95);
+    spatial_form.relief = spatial_form.relief.clamp(0.0, 1.0);
+    FeatureDraft {
+        region_index: agg.region,
+        support: agg.support,
+        colour_lifted: agg.mean_lifted,
+        anchor: [
+            agg.mean_anchor[0].clamp(-0.45, 0.45),
+            agg.mean_anchor[1].clamp(0.05, 0.95),
+        ],
+        half_extent: [
+            agg.mean_half_extent[0].clamp(0.004, 0.45),
+            agg.mean_half_extent[1].clamp(0.004, 0.45),
+        ],
+        emission,
+        weight: agg.weight.clamp(0.0, 1.0),
+        pixel_count: agg.total_pixels.max(1),
+        confidence,
+        provenance,
+        object,
+        spatial_form,
+        lift_bbox: None,
+    }
+}
+
+fn component_spatial_form(frame: &RoomFrame, pixels: &[(usize, usize)]) -> SpatialFormStats {
+    if pixels.len() < 2 {
+        return SpatialFormStats::default();
+    }
+    let (mut min_x, mut max_x, mut min_y, mut max_y) = (usize::MAX, 0usize, usize::MAX, 0usize);
+    for &(x, y) in pixels {
+        min_x = min_x.min(x);
+        max_x = max_x.max(x);
+        min_y = min_y.min(y);
+        max_y = max_y.max(y);
+    }
+    let gw = max_x - min_x + 1;
+    let gh = max_y - min_y + 1;
+    let mut present = vec![false; gw * gh];
+    let mut luma = vec![0.0f64; gw * gh];
+    let mut sum = 0.0f64;
+    let mut sum2 = 0.0f64;
+    for &(x, y) in pixels {
+        let idx = (y - min_y) * gw + (x - min_x);
+        present[idx] = true;
+        let l = pixel_luma(frame.at(x, y));
+        luma[idx] = l;
+        sum += l;
+        sum2 += l * l;
+    }
+    let n = pixels.len() as f64;
+    let mean = sum / n;
+    let variance = (sum2 / n - mean * mean).max(0.0);
+    let std = variance.sqrt();
+    let (mut dx_sum, mut dx_n) = (0.0f64, 0.0f64);
+    let (mut dy_sum, mut dy_n) = (0.0f64, 0.0f64);
+    let (mut lap_sum, mut lap_n) = (0.0f64, 0.0f64);
+    let (mut grad_sum, mut grad_n) = (0.0f64, 0.0f64);
+    let mut scale_sum = [0.0f64; 4];
+    let mut scale_n = [0.0f64; 4];
+    const LAGS: [usize; 4] = [1, 2, 4, 8];
+    for ly in 0..gh {
+        for lx in 0..gw {
+            let i = ly * gw + lx;
+            if !present[i] {
+                continue;
+            }
+            let l = luma[i];
+            if lx + 1 < gw && present[i + 1] {
+                dx_sum += (luma[i + 1] - l).abs();
+                dx_n += 1.0;
+            }
+            if ly + 1 < gh && present[i + gw] {
+                dy_sum += (luma[i + gw] - l).abs();
+                dy_n += 1.0;
+            }
+            if lx > 0
+                && lx + 1 < gw
+                && ly > 0
+                && ly + 1 < gh
+                && present[i - 1]
+                && present[i + 1]
+                && present[i - gw]
+                && present[i + gw]
+            {
+                let lap = (luma[i - 1] + luma[i + 1] + luma[i - gw] + luma[i + gw] - 4.0 * l).abs();
+                lap_sum += lap;
+                lap_n += 1.0;
+            }
+            if lx + 1 < gw && ly + 1 < gh && present[i + 1] && present[i + gw] {
+                grad_sum += (luma[i + 1] - l).abs() + (luma[i + gw] - l).abs();
+                grad_n += 1.0;
+            }
+            for (band, lag) in LAGS.iter().copied().enumerate() {
+                if lx + lag < gw && present[i + lag] {
+                    scale_sum[band] += (luma[i + lag] - l).abs();
+                    scale_n[band] += 1.0;
+                }
+                if ly + lag < gh && present[i + lag * gw] {
+                    scale_sum[band] += (luma[i + lag * gw] - l).abs();
+                    scale_n[band] += 1.0;
+                }
+            }
+        }
+    }
+    let dx = if dx_n > 0.0 { dx_sum / dx_n } else { 0.0 };
+    let dy = if dy_n > 0.0 { dy_sum / dy_n } else { 0.0 };
+    let edge_density = (0.5 * (dx + dy) / 255.0).clamp(0.0, 1.0);
+    let contrast = (std / 255.0).clamp(0.0, 1.0);
+    let orientation_anisotropy = ((dx + 0.5) / (dy + 0.5)).ln().clamp(-4.0, 4.0);
+    let lap_mean = if lap_n > 0.0 { lap_sum / lap_n } else { 0.0 };
+    let grad_mean = if grad_n > 0.0 { grad_sum / grad_n } else { 0.0 };
+    let rough_ratio = (lap_mean / (grad_mean + 1.0)).clamp(0.0, 4.0);
+    let roughness = (0.22 + 0.22 * rough_ratio).clamp(0.05, 0.95);
+    let mut scale_total = 0.0;
+    let mut dominant = 0usize;
+    let mut scale = [0.0f64; 4];
+    for band in 0..4 {
+        if scale_n[band] > 0.0 {
+            scale[band] = scale_sum[band] / scale_n[band];
+        }
+        scale_total += scale[band];
+        if scale[band] > scale[dominant] {
+            dominant = band;
+        }
+    }
+    let mut band_energy = [0.0f32; 4];
+    if scale_total > 1.0e-6 {
+        for band in 0..4 {
+            band_energy[band] = (scale[band] / scale_total).clamp(0.0, 1.0) as f32;
+        }
+    }
+    let periodicity_scale = if scale_total > 1.0e-6 {
+        [1usize, 2, 4, 8][dominant] as f32 / 320.0
+    } else {
+        0.0
+    };
+    let relief = (0.45 * edge_density + 0.55 * roughness).clamp(0.0, 1.0);
+    SpatialFormStats {
+        band_energy,
+        orientation_anisotropy: orientation_anisotropy as f32,
+        edge_density: edge_density as f32,
+        contrast: contrast as f32,
+        periodicity_scale,
+        component_size_mean: 0.0,
+        relief: relief as f32,
+        roughness: roughness as f32,
+    }
+}
+
+/// Extract localized residual connected components on one support band,
+/// track them across the room's frames and return rank-bounded feature drafts.
+fn extract_support_feature_drafts(
+    cluster: &[usize],
+    valid: &[ValidFrame],
+    frames: &[RoomFrame],
+    frame_masks: &[Option<Vec<bool>>],
+    room_index: usize,
+    support: u16,
+    base_colour: [f32; 3],
+    global_floor_colour: [f32; 3],
+    global_ceil_colour: [f32; 3],
+) -> Vec<FeatureDraft> {
+    let mut per_frame: Vec<Vec<ComponentObs>> = Vec::new();
+    let mut sequence = 0usize;
+    for &slot in cluster {
+        let item = &valid[slot];
+        let frame = &frames[item.index];
+        let mask = frame_masks.get(item.index).and_then(|mask| mask.as_deref());
+        let w = item.x1 - item.x0;
+        let h = item.y1 - item.y0;
+        if w < 8 || h < 8 {
+            sequence += 1;
+            per_frame.push(Vec::new());
+            continue;
+        }
+        let wall_y0 = item.y0 + (h * 30) / 100;
+        let wall_y1 = (item.y0 + (h * 70) / 100).min(item.y1);
+        let floor_y0 = (item.y0 + (h * 88) / 100).min(item.y1);
+        let ceil_y1 = (item.y0 + (h * 10) / 100).max(item.y0 + 1).min(item.y1);
+        let (by0, by1) = match support {
+            2 => (item.y0, ceil_y1),
+            1 => (wall_y0, wall_y1),
+            _ => (floor_y0, item.y1),
+        };
+        if by1 <= by0 + 1 {
+            sequence += 1;
+            per_frame.push(Vec::new());
+            continue;
+        }
+        let bh = by1 - by0;
+        let mut residual = vec![false; w * bh];
+        let mut luma_sum = 0.0f64;
+        let mut visible_count = 0u64;
+        for y in by0..by1 {
+            let ly = y - by0;
+            for x in item.x0..item.x1 {
+                if pixel_excluded(mask, frame.width, x, y) {
+                    continue;
+                }
+                let rgb = frame.at(x, y);
+                let luma = pixel_luma(rgb) / 255.0;
+                luma_sum += luma;
+                visible_count += 1;
+                let lifted = lift_rgb(rgb);
+                let colour = [lifted[0] as f32, lifted[1] as f32, lifted[2] as f32];
+                if support == 1
+                    && (colour_close(colour, global_floor_colour)
+                        || colour_close(colour, global_ceil_colour))
+                {
+                    continue;
+                }
+                let dist = (0..3)
+                    .map(|c| (colour[c] - base_colour[c]).abs())
+                    .fold(0.0f32, f32::max);
+                if dist > FEATURE_RESIDUAL_DISTANCE
+                    || (luma > FEATURE_BRIGHT_LUMA as f64 && dist > 20.0)
+                {
+                    residual[ly * w + (x - item.x0)] = true;
+                }
+            }
+        }
+        let band_luma = if visible_count > 0 {
+            (luma_sum / visible_count as f64) as f32
+        } else {
+            0.0
+        };
+        let visible_world_pixels = w * h;
+        let mut seen = vec![false; w * bh];
+        let mut comps: Vec<ComponentObs> = Vec::new();
+        for start in 0..w * bh {
+            if seen[start] || !residual[start] {
+                continue;
+            }
+            let mut stack = vec![start];
+            seen[start] = true;
+            let mut pixels: Vec<(usize, usize)> = Vec::new();
+            while let Some(i) = stack.pop() {
+                let lx = i % w;
+                let ly = i / w;
+                pixels.push((item.x0 + lx, by0 + ly));
+                for dy in -1i32..=1 {
+                    for dx in -1i32..=1 {
+                        if dx == 0 && dy == 0 {
+                            continue;
+                        }
+                        let nx = lx as i32 + dx;
+                        let ny = ly as i32 + dy;
+                        if nx < 0 || ny < 0 || nx >= w as i32 || ny >= bh as i32 {
+                            continue;
+                        }
+                        let ni = ny as usize * w + nx as usize;
+                        if !seen[ni] && residual[ni] {
+                            seen[ni] = true;
+                            stack.push(ni);
+                        }
+                    }
+                }
+            }
+            let n = pixels.len();
+            if n < FEATURE_COMPONENT_MIN_PIXELS {
+                continue;
+            }
+            let area_share = n as f32 / visible_world_pixels as f32;
+            if area_share < FEATURE_MIN_SHARE || area_share > FEATURE_MAX_SHARE {
+                continue;
+            }
+            let (mut min_x, mut max_x, mut min_y, mut max_y) =
+                (usize::MAX, 0usize, usize::MAX, 0usize);
+            let (mut sum_x, mut sum_y) = (0.0f64, 0.0f64);
+            let mut sum_lifted = [0.0f64; 3];
+            let mut sum_luma = 0.0f64;
+            for &(x, y) in &pixels {
+                min_x = min_x.min(x);
+                max_x = max_x.max(x);
+                min_y = min_y.min(y);
+                max_y = max_y.max(y);
+                sum_x += x as f64 + 0.5;
+                sum_y += y as f64 + 0.5;
+                let rgb = frame.at(x, y);
+                let lifted = lift_rgb(rgb);
+                for c in 0..3 {
+                    sum_lifted[c] += lifted[c] as f64;
+                }
+                sum_luma += pixel_luma(rgb) / 255.0;
+            }
+            let bbox_w = max_x - min_x + 1;
+            let bbox_h = max_y - min_y + 1;
+            let band_w = w;
+            let band_h = bh;
+            if bbox_w >= (band_w * 9) / 10 && bbox_h >= (band_h * 9) / 10 {
+                continue;
+            }
+            if (bbox_h >= (band_h * 85) / 100 && bbox_w <= (band_w * 8) / 100)
+                || (bbox_w >= (band_w * 85) / 100 && bbox_h <= (band_h * 8) / 100)
+            {
+                continue;
+            }
+            let cx = sum_x / n as f64;
+            let cy = sum_y / n as f64;
+            let (mut mu20, mut mu02, mut mu11) = (0.0f64, 0.0f64, 0.0f64);
+            for &(x, y) in &pixels {
+                let dx = x as f64 + 0.5 - cx;
+                let dy = y as f64 + 0.5 - cy;
+                mu20 += dx * dx;
+                mu02 += dy * dy;
+                mu11 += dx * dy;
+            }
+            mu20 /= n as f64;
+            mu02 /= n as f64;
+            mu11 /= n as f64;
+            let orientation_angle = 0.5 * (2.0 * mu11).atan2(mu20 - mu02);
+            let mean_lifted = [
+                (sum_lifted[0] / n as f64) as f32,
+                (sum_lifted[1] / n as f64) as f32,
+                (sum_lifted[2] / n as f64) as f32,
+            ];
+            let mean_luma = (sum_luma / n as f64) as f32;
+            let colour_dev = (0..3)
+                .map(|c| (mean_lifted[c] - base_colour[c]).abs() / 255.0)
+                .fold(0.0f32, f32::max);
+            let residual_contrast = (mean_luma - band_luma).abs().max(colour_dev);
+            let spatial_form = component_spatial_form(frame, &pixels);
+            let center_window = [
+                ((cx - item.x0 as f64) / w as f64) as f32,
+                ((cy - item.y0 as f64) / h as f64) as f32,
+            ];
+            let half_window = [
+                (bbox_w as f32 * 0.5 / w as f32).clamp(0.0, 0.5),
+                (bbox_h as f32 * 0.5 / h as f32).clamp(0.0, 0.5),
+            ];
+            let bbox_norm = [
+                (min_x - item.x0) as f32 / w as f32,
+                (min_y - item.y0) as f32 / h as f32,
+                (max_x + 1 - item.x0) as f32 / w as f32,
+                (max_y + 1 - item.y0) as f32 / h as f32,
+            ];
+            let u = (cx - item.x0 as f64) / w as f64 - 0.5;
+            let v = match support {
+                0 => (cy - floor_y0 as f64) / (item.y1 - floor_y0).max(1) as f64,
+                2 => (cy - item.y0 as f64) / (ceil_y1 - item.y0).max(1) as f64,
+                _ => (cy - item.y0 as f64) / h as f64,
+            };
+            let anchor = [(u as f32).clamp(-0.45, 0.45), (v as f32).clamp(0.05, 0.95)];
+            let half_extent = [
+                (bbox_w as f32 * 0.5 / w as f32).clamp(0.004, 0.45),
+                (bbox_h as f32 * 0.5 / h as f32).clamp(0.004, 0.45),
+            ];
+            comps.push(ComponentObs {
+                region: room_index,
+                frame_index: item.index,
+                frame_order: sequence,
+                support,
+                bbox_norm,
+                center_norm: center_window,
+                center_window,
+                half_window,
+                anchor,
+                half_extent,
+                orientation_angle,
+                centroid_px: (cx, cy),
+                area_px: n,
+                area_share,
+                mean_lifted,
+                mean_luma,
+                residual_contrast,
+                spatial_form,
+            });
+        }
+        comps.sort_by(|a, b| {
+            let sa = a.area_share * (0.5 + a.residual_contrast);
+            let sb = b.area_share * (0.5 + b.residual_contrast);
+            sb.total_cmp(&sa)
+                .then_with(|| a.center_norm[0].total_cmp(&b.center_norm[0]))
+                .then_with(|| a.center_norm[1].total_cmp(&b.center_norm[1]))
+        });
+        comps.truncate(FEATURE_TRACK_CANDIDATES_PER_FRAME);
+        per_frame.push(comps);
+        sequence += 1;
+    }
+    let tracks = track_components(per_frame, FEATURE_TRACK_MAX_GAP);
+    let mut drafts: Vec<FeatureDraft> = tracks
+        .iter()
+        .map(|track| {
+            let agg = aggregate_track(track, cluster.len());
+            (track, agg)
+        })
+        .filter(|(_, agg)| agg.obs_len >= 1)
+        .map(|(track, agg)| finalize_world_track(track, &agg))
+        .collect();
+
+    drafts.sort_by(|a, b| {
+        let sa = a.weight * (0.5 + a.confidence);
+        let sb = b.weight * (0.5 + b.confidence);
+        sb.total_cmp(&sa).then_with(|| {
+            a.anchor[0]
+                .total_cmp(&b.anchor[0])
+                .then_with(|| a.anchor[1].total_cmp(&b.anchor[1]))
+        })
+    });
+    drafts.truncate(FEATURE_MAX_PER_SUPPORT);
+    drafts
+}
+
+/// Promote observer/actor exclusion masks into tracked processes. Mask pixels
+/// never enter the world-surface residual extractor; each track is emitted on
+/// the one record with explicit attachment/temporal/provenance.
+fn extract_mask_process_drafts(
+    valid: &[ValidFrame],
+    frames: &[RoomFrame],
+    frame_masks: &[Option<Vec<bool>>],
+    slot_room: &[usize],
+) -> Vec<FeatureDraft> {
+    let mut per_frame: Vec<Vec<ComponentObs>> = Vec::new();
+    let mut order = 0usize;
+    for (slot, item) in valid.iter().enumerate() {
+        let Some(mask) = frame_masks.get(item.index).and_then(|mask| mask.as_deref()) else {
+            continue;
+        };
+        let frame = &frames[item.index];
+        let width = frame.width;
+        let height = frame.height;
+        if width < 8 || height < 8 || mask.len() != width * height {
+            continue;
+        }
+        let Some((x0, x1, y0, y1)) = world_bounds(frame) else {
+            continue;
+        };
+        let region = slot_room.get(slot).copied().unwrap_or(usize::MAX);
+        if region == usize::MAX {
+            continue;
+        }
+        let w = x1 - x0;
+        let h = y1 - y0;
+        let wall_y0 = y0 + (h * 30) / 100;
+        let wall_y1 = (y0 + (h * 70) / 100).min(y1);
+        let floor_y0 = (y0 + (h * 88) / 100).min(y1);
+        let ceil_y1 = (y0 + (h * 10) / 100).max(y0 + 1).min(y1);
+        let mut seen = vec![false; width * height];
+        let mut comps: Vec<ComponentObs> = Vec::new();
+        for start in 0..width * height {
+            if seen[start] || !mask[start] {
+                continue;
+            }
+            let mut stack = vec![start];
+            seen[start] = true;
+            let mut pixels: Vec<(usize, usize)> = Vec::new();
+            while let Some(i) = stack.pop() {
+                let x = i % width;
+                let y = i / width;
+                pixels.push((x, y));
+                for dy in -1i32..=1 {
+                    for dx in -1i32..=1 {
+                        if dx == 0 && dy == 0 {
+                            continue;
+                        }
+                        let nx = x as i32 + dx;
+                        let ny = y as i32 + dy;
+                        if nx < 0 || ny < 0 || nx >= width as i32 || ny >= height as i32 {
+                            continue;
+                        }
+                        let ni = ny as usize * width + nx as usize;
+                        if !seen[ni] && mask[ni] {
+                            seen[ni] = true;
+                            stack.push(ni);
+                        }
+                    }
+                }
+            }
+            let n = pixels.len();
+            if n < MASK_COMPONENT_MIN_PIXELS {
+                continue;
+            }
+            let area_share = n as f32 / (width * height) as f32;
+            if area_share > 0.8 {
+                continue;
+            }
+            let (mut min_x, mut max_x, mut min_y, mut max_y) =
+                (usize::MAX, 0usize, usize::MAX, 0usize);
+            let (mut sum_x, mut sum_y) = (0.0f64, 0.0f64);
+            let mut sum_lifted = [0.0f64; 3];
+            let mut sum_luma = 0.0f64;
+            for &(x, y) in &pixels {
+                min_x = min_x.min(x);
+                max_x = max_x.max(x);
+                min_y = min_y.min(y);
+                max_y = max_y.max(y);
+                sum_x += x as f64 + 0.5;
+                sum_y += y as f64 + 0.5;
+                let rgb = frame.at(x, y);
+                let lifted = lift_rgb(rgb);
+                for c in 0..3 {
+                    sum_lifted[c] += lifted[c] as f64;
+                }
+                sum_luma += pixel_luma(rgb) / 255.0;
+            }
+            let cx = sum_x / n as f64;
+            let cy = sum_y / n as f64;
+            let (mut mu20, mut mu02, mut mu11) = (0.0f64, 0.0f64, 0.0f64);
+            for &(x, y) in &pixels {
+                let dx = x as f64 + 0.5 - cx;
+                let dy = y as f64 + 0.5 - cy;
+                mu20 += dx * dx;
+                mu02 += dy * dy;
+                mu11 += dx * dy;
+            }
+            mu20 /= n as f64;
+            mu02 /= n as f64;
+            mu11 /= n as f64;
+            let orientation_angle = 0.5 * (2.0 * mu11).atan2(mu20 - mu02);
+            let mean_lifted = [
+                (sum_lifted[0] / n as f64) as f32,
+                (sum_lifted[1] / n as f64) as f32,
+                (sum_lifted[2] / n as f64) as f32,
+            ];
+            let mean_luma = (sum_luma / n as f64) as f32;
+            let support = if cy < y0 as f64 || cy < ceil_y1 as f64 {
+                2
+            } else if cy >= y1 as f64 || cy >= floor_y0 as f64 {
+                0
+            } else if cy >= wall_y0 as f64 && cy < wall_y1 as f64 {
+                1
+            } else {
+                1
+            };
+            let u = (cx - x0 as f64) / w as f64 - 0.5;
+            let v = match support {
+                0 => (cy - floor_y0 as f64) / (y1 - floor_y0).max(1) as f64,
+                2 => (cy - y0 as f64) / (ceil_y1 - y0).max(1) as f64,
+                _ => (cy - y0 as f64) / h as f64,
+            };
+            let anchor = [(u as f32).clamp(-0.45, 0.45), (v as f32).clamp(0.05, 0.95)];
+            let bbox_w = max_x - min_x + 1;
+            let bbox_h = max_y - min_y + 1;
+            let half_extent = [
+                (bbox_w as f32 * 0.5 / w as f32).clamp(0.004, 0.45),
+                (bbox_h as f32 * 0.5 / h as f32).clamp(0.004, 0.45),
+            ];
+            let spatial_form = component_spatial_form(frame, &pixels);
+            let residual_contrast =
+                (spatial_form.contrast + 0.25 * spatial_form.edge_density).clamp(0.0, 1.0);
+            comps.push(ComponentObs {
+                region,
+                frame_index: item.index,
+                frame_order: order,
+                support,
+                bbox_norm: [
+                    min_x as f32 / width as f32,
+                    min_y as f32 / height as f32,
+                    (max_x + 1) as f32 / width as f32,
+                    (max_y + 1) as f32 / height as f32,
+                ],
+                center_norm: [cx as f32 / width as f32, cy as f32 / height as f32],
+                center_window: [
+                    ((cx - x0 as f64) / w as f64) as f32,
+                    ((cy - y0 as f64) / h as f64) as f32,
+                ],
+                half_window: [
+                    bbox_w as f32 * 0.5 / w as f32,
+                    bbox_h as f32 * 0.5 / h as f32,
+                ],
+                anchor,
+                half_extent,
+                orientation_angle,
+                centroid_px: (cx, cy),
+                area_px: n,
+                area_share,
+                mean_lifted,
+                mean_luma,
+                residual_contrast,
+                spatial_form,
+            });
+        }
+        comps.sort_by(|a, b| {
+            let sa = a.area_share * (0.5 + a.residual_contrast);
+            let sb = b.area_share * (0.5 + b.residual_contrast);
+            sb.total_cmp(&sa)
+                .then_with(|| a.center_norm[0].total_cmp(&b.center_norm[0]))
+                .then_with(|| a.center_norm[1].total_cmp(&b.center_norm[1]))
+        });
+        comps.truncate(MASK_TRACK_CANDIDATES_PER_FRAME);
+        per_frame.push(comps);
+        order += 1;
+    }
+    if per_frame.is_empty() {
+        return Vec::new();
+    }
+    let mask_frame_count = per_frame.len();
+    let tracks = track_components(per_frame, FEATURE_TRACK_MAX_GAP);
+    let mut drafts: Vec<FeatureDraft> = tracks
+        .iter()
+        .map(|track| {
+            let agg = aggregate_track(track, mask_frame_count);
+            (track, agg)
+        })
+        .filter(|(_, agg)| agg.obs_len >= 1)
+        .map(|(track, agg)| finalize_mask_process(track, &agg))
+        .collect();
+    drafts.sort_by(|a, b| {
+        let sa = a.weight * (0.5 + a.confidence);
+        let sb = b.weight * (0.5 + b.confidence);
+        sb.total_cmp(&sa)
+            .then_with(|| a.anchor[0].total_cmp(&b.anchor[0]))
+            .then_with(|| a.anchor[1].total_cmp(&b.anchor[1]))
+    });
+    let mut counts: std::collections::BTreeMap<(usize, u16), usize> =
+        std::collections::BTreeMap::new();
+    let mut kept = Vec::new();
+    for draft in drafts {
+        if kept.len() >= MASK_MAX_TRACKS {
+            break;
+        }
+        let entry = counts
+            .entry((draft.region_index, draft.support))
+            .or_insert(0);
+        if *entry >= FEATURE_MAX_PER_SUPPORT {
+            continue;
+        }
+        *entry += 1;
+        kept.push(draft);
+    }
+    kept
 }
 
 struct ObservedRoomDraft {
@@ -1076,9 +2299,7 @@ pub fn observe_world_with_observer(
                 continue;
             }
         }
-        let mask = frame_masks
-            .get(index)
-            .and_then(|mask| mask.as_deref());
+        let mask = frame_masks.get(index).and_then(|mask| mask.as_deref());
         let mut feature = coarse_feature(frame, x0, x1, y0, y1, mask);
         let h = y1 - y0;
         let w = x1 - x0;
@@ -1199,13 +2420,15 @@ pub fn observe_world_with_observer(
     let valid_total = valid.len() as f32;
     let mut raw_geom: Vec<[f32; 3]> = Vec::new();
     let mut room_drafts: Vec<ObservedRoomDraft> = Vec::new();
-    let mut pending_features: Vec<(usize, u16, [f32; 3], [f32; 2], [f32; 2], f32, f32, u32)> =
-        Vec::new();
+    let mut pending_features: Vec<FeatureDraft> = Vec::new();
+    let mut slot_room = vec![usize::MAX; valid.len()];
     for (room_index, cluster) in kept.iter().enumerate() {
-        let feature_len = valid
-            .first()
-            .map(|frame| frame.feature.len())
-            .unwrap_or(0);
+        for &slot in cluster {
+            slot_room[slot] = room_index;
+        }
+    }
+    for (room_index, cluster) in kept.iter().enumerate() {
+        let feature_len = valid.first().map(|frame| frame.feature.len()).unwrap_or(0);
         let mut centroid = vec![0.0f32; feature_len];
         for &slot in cluster {
             for (sum, value) in centroid.iter_mut().zip(&valid[slot].feature) {
@@ -1230,9 +2453,7 @@ pub fn observe_world_with_observer(
         for &slot in cluster {
             let item = &valid[slot];
             let frame = &frames[item.index];
-            let mask = frame_masks
-                .get(item.index)
-                .and_then(|mask| mask.as_deref());
+            let mask = frame_masks.get(item.index).and_then(|mask| mask.as_deref());
             let h = item.y1 - item.y0;
             let wall_y0 = item.y0 + (h * 30) / 100;
             let wall_y1 = item.y0 + (h * 70) / 100;
@@ -1265,12 +2486,9 @@ pub fn observe_world_with_observer(
                 &mut ceil_bins,
                 mask,
             );
-            let mut grad_x = 0.0f64;
-            let mut grad_y = 0.0f64;
             let mut luma_sum = 0.0f64;
             let mut luma_sum2 = 0.0f64;
             let mut luma_count = 0.0f64;
-            let mut grad_samples = 0.0f64;
             let luma = |rgb: [u8; 3]| -> f64 {
                 0.2126 * rgb[0] as f64 + 0.7152 * rgb[1] as f64 + 0.0722 * rgb[2] as f64
             };
@@ -1282,23 +2500,13 @@ pub fn observe_world_with_observer(
                     luma_count += 1.0;
                 }
             }
-            for y in wall_y0..wall_y1.saturating_sub(1) {
-                for x in item.x0..item.x1.saturating_sub(1) {
-                    let l0 = luma(frame.at(x, y));
-                    grad_x += (l0 - luma(frame.at(x + 1, y))).abs();
-                    grad_y += (l0 - luma(frame.at(x, y + 1))).abs();
-                    grad_samples += 1.0;
-                }
-            }
-            grad_ratios.push(grad_x / grad_y.max(1.0e-3));
             cluster_luma_sum += luma_sum;
             cluster_luma_sum2 += luma_sum2;
             cluster_luma_count += luma_count;
-            let mean = luma_sum / luma_count.max(1.0);
-            let variance = (luma_sum2 / luma_count.max(1.0) - mean * mean).max(0.0);
-            let luma_std = variance.sqrt().max(WALL_DETAIL_LUMA_FLOOR);
-            let detail = (grad_x + grad_y) / grad_samples.max(1.0) / luma_std;
-            wall_details.push(detail);
+            if let Some((detail, anisotropy)) = analysis_wall_texture(frame) {
+                grad_ratios.push(anisotropy);
+                wall_details.push(detail);
+            }
         }
         let cluster_luma_mean = cluster_luma_sum / cluster_luma_count.max(1.0);
         let cluster_luma_var = (cluster_luma_sum2 / cluster_luma_count.max(1.0)
@@ -1345,6 +2553,13 @@ pub fn observe_world_with_observer(
             .or_else(|| wall_order.first().copied())
             .unwrap_or(0);
         let wall_colour = wall_bins[wall_bin].mean();
+        // Residual extraction is anchored to the modal wall-band surface
+        // p-set (not the role-filtered wall material), so a room whose wall
+        // shares a palette with the floor still has an honest base surface.
+        let wall_surface_colour = wall_order
+            .first()
+            .map(|index| wall_bins[*index].mean())
+            .unwrap_or(wall_colour);
         let accent_bin = wall_order
             .iter()
             .copied()
@@ -1425,9 +2640,6 @@ pub fn observe_world_with_observer(
         let mut wall_band_pixels = 0u64;
         let mut columns_hit: Vec<bool> = Vec::new();
         let mut rows_hit: Vec<bool> = Vec::new();
-        let mut wall_feat = FeatureAccum::new();
-        let mut floor_feat = FeatureAccum::new();
-        let mut ceil_feat = FeatureAccum::new();
         let mut wall_stat = BandStat::default();
         let mut floor_stat = BandStat::default();
         let mut ceil_stat = BandStat::default();
@@ -1442,9 +2654,7 @@ pub fn observe_world_with_observer(
             let wall_y1 = item.y0 + (h * 70) / 100;
             let floor_y0 = item.y0 + (h * 88) / 100;
             let ceil_y1 = item.y0 + (h * 10) / 100;
-            let mask = frame_masks
-                .get(item.index)
-                .and_then(|mask| mask.as_deref());
+            let mask = frame_masks.get(item.index).and_then(|mask| mask.as_deref());
             wall_stat.add_rect(frame, item.x0, item.x1, wall_y0, wall_y1, mask);
             floor_stat.add_rect(frame, item.x0, item.x1, floor_y0, item.y1, mask);
             ceil_stat.add_rect(
@@ -1470,9 +2680,10 @@ pub fn observe_world_with_observer(
                     }
                     let rgb = frame.at(x, y);
                     let colour = [rgb[0] as f32, rgb[1] as f32, rgb[2] as f32];
-                    let near_wall =
-                        (0..3).map(|c| (colour[c] - wall_colour[c]).abs()).fold(0.0f32, f32::max)
-                            <= WALL_COVERAGE_DISTANCE;
+                    let near_wall = (0..3)
+                        .map(|c| (colour[c] - wall_colour[c]).abs())
+                        .fold(0.0f32, f32::max)
+                        <= WALL_COVERAGE_DISTANCE;
                     if near_wall {
                         col_counts[lx] += 1;
                         row_counts[ly] += 1;
@@ -1481,26 +2692,11 @@ pub fn observe_world_with_observer(
                         upper_pixels += 1;
                         if !colour_close(colour, ceil_colour) {
                             non_ceil_upper += 1;
-                            let u = lx as f64 / w.max(1) as f64 - 0.5;
-                            let v = (y - item.y0) as f64 / (ceil_y1 - item.y0).max(1) as f64;
-                            ceil_feat.add(rgb, u, v);
                         }
                     } else if y >= wall_y0 && y < wall_y1 {
                         wall_band_pixels += 1;
                         if near_wall {
                             wall_cov_pixels += 1;
-                        } else if !colour_close(colour, global_floor_colour)
-                            && !colour_close(colour, global_ceil_colour)
-                        {
-                            let u = lx as f64 / w.max(1) as f64 - 0.5;
-                            let v = ly as f64 / h.max(1) as f64;
-                            wall_feat.add(rgb, u, v);
-                        }
-                    } else if y >= floor_y0 {
-                        if !colour_close(colour, floor_colour) {
-                            let u = lx as f64 / w.max(1) as f64 - 0.5;
-                            let v = (y - floor_y0) as f64 / (item.y1 - floor_y0).max(1) as f64;
-                            floor_feat.add(rgb, u, v);
                         }
                     }
                 }
@@ -1540,30 +2736,16 @@ pub fn observe_world_with_observer(
         if let Some(&first_slot) = cluster.first() {
             let item = &valid[first_slot];
             let frame = &frames[item.index];
-            let mask = frame_masks
-                .get(item.index)
-                .and_then(|mask| mask.as_deref());
+            let mask = frame_masks.get(item.index).and_then(|mask| mask.as_deref());
             let h = item.y1 - item.y0;
             let wall_y0 = item.y0 + (h * 30) / 100;
             let wall_y1 = item.y0 + (h * 70) / 100;
             let floor_y0 = item.y0 + (h * 88) / 100;
             let ceil_y1 = item.y0 + (h * 10) / 100;
-            wall_stats.component_size_mean = component_size_mean(
-                frame,
-                item.x0,
-                item.x1,
-                wall_y0,
-                wall_y1,
-                mask,
-            );
-            floor_stats.component_size_mean = component_size_mean(
-                frame,
-                item.x0,
-                item.x1,
-                floor_y0,
-                item.y1,
-                mask,
-            );
+            wall_stats.component_size_mean =
+                component_size_mean(frame, item.x0, item.x1, wall_y0, wall_y1, mask);
+            floor_stats.component_size_mean =
+                component_size_mean(frame, item.x0, item.x1, floor_y0, item.y1, mask);
             ceil_stats.component_size_mean = component_size_mean(
                 frame,
                 item.x0,
@@ -1630,8 +2812,7 @@ pub fn observe_world_with_observer(
             None
         };
         let support_conf = cluster.len() as f32 / (cluster.len() as f32 + 3.0);
-        let confidence = (support_conf * (0.5 + 0.5 * pixel_cov.clamp(0.0, 1.0)))
-            .clamp(0.0, 1.0);
+        let confidence = (support_conf * (0.5 + 0.5 * pixel_cov.clamp(0.0, 1.0))).clamp(0.0, 1.0);
         room_drafts.push(ObservedRoomDraft {
             support_count: cluster.len() as u32,
             confidence,
@@ -1641,58 +2822,56 @@ pub fn observe_world_with_observer(
             portal_width,
             portal,
         });
-        // Collect candidate features from this room's non-surface p-sets.
-        for (support, accum) in [(1u16, &wall_feat), (0u16, &floor_feat), (2u16, &ceil_feat)] {
-            if accum.pixels == 0 {
-                continue;
-            }
-            let mut order: Vec<usize> = (0..QUANT_BINS)
-                .filter(|i| accum.bins[*i].count > 0)
-                .collect();
-            order.sort_by(|a, b| accum.bins[*b].count.cmp(&accum.bins[*a].count));
-            let mut taken = 0usize;
-            for bin in order {
-                if taken >= FEATURE_MAX_PER_SUPPORT {
-                    break;
-                }
-                let stat = &accum.bins[bin];
-                let count = stat.count;
-                let share = count as f32 / accum.pixels as f32;
-                if share < FEATURE_MIN_SHARE || share > FEATURE_MAX_SHARE {
-                    continue;
-                }
-                let colour = stat.mean();
-                let exclude = match support {
-                    0 => floor_colour,
-                    2 => ceil_colour,
-                    _ => wall_colour,
-                };
-                if (0..3).map(|c| (colour[c] - exclude[c]).abs()).fold(0.0f32, f32::max)
-                    <= FEATURE_DISTANCE
-                {
-                    continue;
-                }
-                let u = (accum.anchor_u[bin] / count as f64) as f32;
-                let v = (accum.anchor_v[bin] / count as f64) as f32;
-                let half = [
-                    (share * 1.5).clamp(0.012, 0.14),
-                    (share * 1.1).clamp(0.010, 0.12),
-                ];
-                let raw_luma = accum.raw_luma[bin] / count.max(1) as f64 / 255.0;
-                let emission = ((raw_luma as f32 - 0.55) * 3.0).clamp(0.0, FEATURE_EMISSION_MAX);
-                pending_features.push((
-                    room_index,
-                    support,
-                    colour,
-                    [u.clamp(-0.45, 0.45), v.clamp(0.05, 0.95)],
-                    half,
-                    emission,
-                    share,
-                    count as u32,
-                ));
-                taken += 1;
-            }
-        }
+        // Localized residual connected components tracked across frames on
+        // each support (wall, floor, ceiling). No hue/range threshold: the
+        // residual is distance from the measured support surface p-set.
+        pending_features.extend(extract_support_feature_drafts(
+            cluster,
+            &valid,
+            &frames,
+            frame_masks,
+            room_index,
+            1,
+            wall_surface_colour,
+            global_floor_colour,
+            global_ceil_colour,
+        ));
+        pending_features.extend(extract_support_feature_drafts(
+            cluster,
+            &valid,
+            &frames,
+            frame_masks,
+            room_index,
+            0,
+            floor_colour,
+            global_floor_colour,
+            global_ceil_colour,
+        ));
+        pending_features.extend(extract_support_feature_drafts(
+            cluster,
+            &valid,
+            &frames,
+            frame_masks,
+            room_index,
+            2,
+            ceil_colour,
+            global_floor_colour,
+            global_ceil_colour,
+        ));
+    }
+    // Observer/actor masks are promoted to tracked processes after the world
+    // surface p-sets so observer layers never consume surface slots or get
+    // baked into world surfaces.
+    if frame_masks.iter().any(|mask| {
+        mask.as_ref()
+            .is_some_and(|pixels| pixels.iter().any(|v| *v))
+    }) {
+        pending_features.extend(extract_mask_process_drafts(
+            &valid,
+            &frames,
+            frame_masks,
+            &slot_room,
+        ));
     }
     // Normalise observed room geometry variation to a bounded relative range
     // (uniform rooms stay at 1; varied room coverage varies dimensions).
@@ -1725,12 +2904,6 @@ pub fn observe_world_with_observer(
     // Observed room adjacency from temporal transitions between room classes.
     let n_rooms = kept.len();
     let mut transitions = vec![vec![0u32; n_rooms]; n_rooms];
-    let mut slot_room = vec![usize::MAX; valid.len()];
-    for (room_index, cluster) in kept.iter().enumerate() {
-        for slot in cluster {
-            slot_room[*slot] = room_index;
-        }
-    }
     for pair in slot_room.windows(2) {
         let (a, b) = (pair[0], pair[1]);
         if a != usize::MAX && b != usize::MAX && a != b {
@@ -1757,20 +2930,17 @@ pub fn observe_world_with_observer(
     let free_feature_slots = MAX_SEED_MATERIALS.saturating_sub(room_material_count);
     let keep_features = pending_features.len().min(free_feature_slots);
     let mut merged_features = 0u32;
-    for (feature_index, (room_index, support, colour, anchor, half, emission, weight, count)) in
-        pending_features.into_iter().enumerate()
-    {
+    let mut feature_meta: Vec<FeatureDraft> = Vec::with_capacity(pending_features.len());
+    for (feature_index, draft) in pending_features.into_iter().enumerate() {
         let material = if feature_index < keep_features {
             let index = set.materials.len() as u16;
-            let material = material_from_radiance(colour, weight);
-            material_spatial.push(SpatialFormStats {
-                roughness: material.roughness,
-                ..SpatialFormStats::default()
-            });
-            material_emission.push(emission);
-            material_coverage.push(weight.clamp(0.0, 1.0));
+            let mut material = material_from_radiance(draft.colour_lifted, draft.weight);
+            material.roughness = draft.spatial_form.roughness;
+            material_spatial.push(draft.spatial_form);
+            material_emission.push(draft.emission);
+            material_coverage.push(draft.weight.clamp(0.0, 1.0));
             set.materials.push(material);
-            material_support.push(count);
+            material_support.push(draft.pixel_count);
             index
         } else {
             // Keep the world contract consistent under overflow: merge into
@@ -1779,7 +2949,7 @@ pub fn observe_world_with_observer(
             let mut best_d = f32::INFINITY;
             for (candidate, m) in set.materials.iter().enumerate() {
                 let d = (0..3)
-                    .map(|c| (m.albedo[c] - colour[c] / 255.0).powi(2))
+                    .map(|c| (m.albedo[c] - draft.colour_lifted[c] / 255.0).powi(2))
                     .sum::<f32>();
                 if d < best_d {
                     best_d = d;
@@ -1790,19 +2960,16 @@ pub fn observe_world_with_observer(
             best
         };
         set.features.push(SeedFeature {
-            room: room_index as u16,
-            support,
+            room: draft.region_index as u16,
+            support: draft.support,
             material,
-            anchor,
-            half_extent: half,
-            emission,
-            weight,
-            provenance: ProvenanceRecord::new(
-                Origin::Observed,
-                crate::provenance::ProducerRelation::ObservedEvidence,
-                0,
-            ),
+            anchor: draft.anchor,
+            half_extent: draft.half_extent,
+            emission: draft.emission,
+            weight: draft.weight,
+            provenance: draft.provenance,
         });
+        feature_meta.push(draft);
     }
     let merge_policy = MaterialMergePolicy {
         budget: MAX_SEED_MATERIALS,
@@ -1827,8 +2994,8 @@ pub fn observe_world_with_observer(
         for b in (a + 1)..n_rooms {
             let pair_transitions = transitions[a][b] + transitions[b][a];
             if pair_transitions > 0 {
-                let weight = (pair_transitions as f32 / total_transitions.max(1) as f32)
-                    .clamp(0.0, 1.0);
+                let weight =
+                    (pair_transitions as f32 / total_transitions.max(1) as f32).clamp(0.0, 1.0);
                 world_contacts.push(ObservedContact {
                     a: a as u16,
                     b: b as u16,
@@ -1840,8 +3007,7 @@ pub fn observe_world_with_observer(
                                 width_share: 0.5 * (left.width_share + right.width_share),
                                 height_share: 0.5 * (left.height_share + right.height_share),
                                 offset_share: 0.5 * (left.offset_share + right.offset_share),
-                                open_sky_share: 0.5
-                                    * (left.open_sky_share + right.open_sky_share),
+                                open_sky_share: 0.5 * (left.open_sky_share + right.open_sky_share),
                             }),
                             (Some(portal), None) | (None, Some(portal)) => Some(portal),
                             (None, None) => None,
@@ -1890,7 +3056,8 @@ pub fn observe_world_with_observer(
     let features_world: Vec<ObservedFeature> = set
         .features
         .iter()
-        .map(|feature| ObservedFeature {
+        .zip(feature_meta.iter())
+        .map(|(feature, meta)| ObservedFeature {
             region: feature.room,
             support: feature.support,
             material: feature.material,
@@ -1898,24 +3065,10 @@ pub fn observe_world_with_observer(
             half_extent: feature.half_extent,
             emission: feature.emission,
             weight: feature.weight,
-            support_count: materials
-                .get(feature.material as usize)
-                .map(|m| m.support_count)
-                .unwrap_or(0),
-            confidence: feature.weight.clamp(0.0, 1.0),
+            support_count: meta.pixel_count,
+            confidence: meta.confidence.clamp(0.0, 1.0),
             provenance: feature.provenance,
-            object: Some(ObjectDetail {
-                anchor_world: None,
-                orientation: None,
-                extent_world: None,
-                depth: None,
-                relief: None,
-                attachment: ObjectAttachment::Surface,
-                temporal: TemporalMode::Static,
-                lifetime_s: None,
-                cadence_hz: None,
-                observer_attached: false,
-            }),
+            object: Some(meta.object),
         })
         .collect();
     let mut regions: Vec<ObservedRegion> = Vec::with_capacity(n_rooms);
@@ -1935,9 +3088,20 @@ pub fn observe_world_with_observer(
         };
         let mut features_by_support = [0usize; 3];
         let mut max_feature_emission = 0.0f32;
-        for feature in set.features.iter().filter(|f| f.room as usize == room_index) {
+        let mut feature_refs: Vec<u16> = Vec::new();
+        for (index, feature) in features_world.iter().enumerate() {
+            if feature.region != room_index as u16 {
+                continue;
+            }
+            let surface_owned = feature.object.as_ref().is_none_or(|object| {
+                !object.observer_attached && object.attachment == ObjectAttachment::Surface
+            });
+            if !surface_owned {
+                continue;
+            }
             features_by_support[(feature.support as usize).min(2)] += 1;
             max_feature_emission = max_feature_emission.max(feature.emission.max(0.0));
+            feature_refs.push(index.min(u16::MAX as usize) as u16);
         }
         let portal = draft.portal;
         regions.push(ObservedRegion {
@@ -1963,12 +3127,7 @@ pub fn observe_world_with_observer(
                 support_space: SupportSpace::Planar,
                 surface_patches: Vec::new(),
                 support_materials: [room.floor, room.wall, room.ceiling],
-                feature_refs: features_world
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, feature)| feature.region == room_index as u16)
-                    .map(|(index, _)| index.min(u16::MAX as usize) as u16)
-                    .collect(),
+                feature_refs,
                 floor_level: None,
                 ceiling_level: None,
                 sky_openness: draft.ceiling_openness.clamp(0.0, 1.0),
@@ -1999,6 +3158,7 @@ pub fn observe_world_with_observer(
         provenance: Origin::Observed,
     };
     attach_observer_support(&mut world, &room_centroids, views);
+    lift_observed_feature_details(&mut world, &feature_meta, &room_centroids, views);
     world.validate()?;
     Ok(world)
 }
@@ -2008,10 +3168,7 @@ fn attach_observer_support(
     room_centroids: &[Vec<f32>],
     views: &[ObserverView],
 ) {
-    if views.is_empty()
-        || world.regions.is_empty()
-        || room_centroids.len() != world.regions.len()
-    {
+    if views.is_empty() || world.regions.is_empty() || room_centroids.len() != world.regions.len() {
         return;
     }
     let region_count = world.regions.len();
@@ -2174,15 +3331,12 @@ fn attach_observer_support(
                     mean[1] - centroid[1],
                     mean[2] - centroid[2],
                 ];
-                if normal[0] * toward[0] + normal[1] * toward[1] + normal[2] * toward[2]
-                    < 0.0
-                {
+                if normal[0] * toward[0] + normal[1] * toward[1] + normal[2] * toward[2] < 0.0 {
                     normal = [-normal[0], -normal[1], -normal[2]];
                 }
             }
-            let offset = -(normal[0] * centroid[0]
-                + normal[1] * centroid[1]
-                + normal[2] * centroid[2]);
+            let offset =
+                -(normal[0] * centroid[0] + normal[1] * centroid[1] + normal[2] * centroid[2]);
             let rms = (samples
                 .iter()
                 .map(|p| {
@@ -2214,8 +3368,12 @@ fn attach_observer_support(
             };
             let tu = normalize(cross(normal, helper));
             let tv = normalize(cross(normal, tu));
-            let (mut u_lo, mut u_hi, mut v_lo, mut v_hi) =
-                (f32::INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::NEG_INFINITY);
+            let (mut u_lo, mut u_hi, mut v_lo, mut v_hi) = (
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+            );
             for p in samples {
                 let d = [p[0] - centroid[0], p[1] - centroid[1], p[2] - centroid[2]];
                 let u = d[0] * tu[0] + d[1] * tu[1] + d[2] * tu[2];
@@ -2295,8 +3453,7 @@ fn attach_observer_support(
             }
             if let Some(relation) = contact.relation.as_mut() {
                 if let (Some(na), Some(nb)) = (normals[a], normals[b]) {
-                    let dot = (na[0] * nb[0] + na[1] * nb[1] + na[2] * nb[2])
-                        .clamp(-1.0, 1.0);
+                    let dot = (na[0] * nb[0] + na[1] * nb[1] + na[2] * nb[2]).clamp(-1.0, 1.0);
                     relation.dihedral = Some(dot.abs().clamp(0.0, 1.0).acos());
                 }
                 if let (Some(la), Some(lb)) = (levels[a], levels[b]) {
@@ -2304,6 +3461,279 @@ fn attach_observer_support(
                 }
             }
         }
+    }
+}
+
+fn symmetric_eigen_3x3(mut a: [[f64; 3]; 3]) -> ([f64; 3], [[f64; 3]; 3]) {
+    let mut v = [[1.0f64, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    for _ in 0..32 {
+        let (mut p, mut q, mut max_off) = (0usize, 1usize, 0.0f64);
+        for i in 0..3 {
+            for j in (i + 1)..3 {
+                let value = a[i][j].abs();
+                if value > max_off {
+                    max_off = value;
+                    p = i;
+                    q = j;
+                }
+            }
+        }
+        if max_off < 1.0e-12 {
+            break;
+        }
+        let theta = 0.5 * (2.0 * a[p][q]).atan2(a[q][q] - a[p][p]);
+        let c = theta.cos();
+        let s = theta.sin();
+        for k in 0..3 {
+            if k != p && k != q {
+                let akp = a[k][p];
+                let akq = a[k][q];
+                a[k][p] = c * akp - s * akq;
+                a[p][k] = a[k][p];
+                a[k][q] = s * akp + c * akq;
+                a[q][k] = a[k][q];
+            }
+        }
+        let app = a[p][p];
+        let aqq = a[q][q];
+        let apq = a[p][q];
+        a[p][p] = c * c * app - 2.0 * s * c * apq + s * s * aqq;
+        a[q][q] = s * s * app + 2.0 * s * c * apq + c * c * aqq;
+        a[p][q] = 0.0;
+        a[q][p] = 0.0;
+        for k in 0..3 {
+            let vkp = v[k][p];
+            let vkq = v[k][q];
+            v[k][p] = c * vkp - s * vkq;
+            v[k][q] = s * vkp + c * vkq;
+        }
+    }
+    let mut pairs = [
+        (a[0][0], [v[0][0], v[1][0], v[2][0]]),
+        (a[1][1], [v[0][1], v[1][1], v[2][1]]),
+        (a[2][2], [v[0][2], v[1][2], v[2][2]]),
+    ];
+    pairs.sort_by(|x, y| y.0.total_cmp(&x.0));
+    (
+        [pairs[0].0, pairs[1].0, pairs[2].0],
+        [pairs[0].1, pairs[1].1, pairs[2].1],
+    )
+}
+
+/// Lift world-space object detail (3D anchor/orientation/extent/depth/relief)
+/// only for Metric3D regions backed by pose+depth evidence. Planar regions
+/// keep their 3D fields honestly `None`.
+fn lift_observed_feature_details(
+    world: &mut ObservedWorld,
+    drafts: &[FeatureDraft],
+    room_centroids: &[Vec<f32>],
+    views: &[ObserverView],
+) {
+    if views.is_empty()
+        || drafts.len() != world.features.len()
+        || world.regions.is_empty()
+        || room_centroids.len() != world.regions.len()
+    {
+        return;
+    }
+    let mut samples: Vec<Vec<([f32; 3], f32)>> = vec![Vec::new(); world.features.len()];
+    for view in views {
+        let (Some(pose), Some(depth)) = (view.pose, view.depth.as_ref()) else {
+            continue;
+        };
+        let width = view.frame.width;
+        let height = view.frame.height;
+        if width == 0
+            || height == 0
+            || depth.len() != width * height
+            || !pose.fx.is_finite()
+            || !pose.fy.is_finite()
+            || pose.fx <= 0.0
+            || pose.fy <= 0.0
+        {
+            continue;
+        }
+        let mut depth_sum = 0.0f64;
+        let mut depth_sum2 = 0.0f64;
+        let mut depth_count = 0u64;
+        for &value in depth {
+            if value.is_finite() && value > 0.05 && value < 250.0 {
+                depth_sum += value as f64;
+                depth_sum2 += (value as f64) * (value as f64);
+                depth_count += 1;
+            }
+        }
+        if depth_count < 64 {
+            continue;
+        }
+        let mean = depth_sum / depth_count as f64;
+        let variance = (depth_sum2 / depth_count as f64 - mean * mean).max(0.0);
+        if mean <= 1.0e-6 || variance.sqrt() / mean < 0.05 {
+            continue;
+        }
+        let Some((x0, x1, y0, y1)) = world_bounds(&view.frame) else {
+            continue;
+        };
+        let mask = view.mask.as_deref();
+        let feature = coarse_feature(&view.frame, x0, x1, y0, y1, mask);
+        let Some((region_index, _)) = room_centroids
+            .iter()
+            .enumerate()
+            .map(|(index, centroid)| (index, cluster_distance(&feature, centroid)))
+            .min_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)))
+        else {
+            continue;
+        };
+        let is_metric = world
+            .regions
+            .get(region_index)
+            .and_then(|region| region.support.as_ref())
+            .is_some_and(|support| support.support_space == SupportSpace::Metric3D);
+        if !is_metric {
+            continue;
+        }
+        let w = x1 - x0;
+        let h = y1 - y0;
+        let rotation = &pose.world_to_camera;
+        for (fi, draft) in drafts.iter().enumerate() {
+            if draft.region_index != region_index
+                || draft.object.observer_attached
+                || draft.object.attachment != ObjectAttachment::Surface
+            {
+                continue;
+            }
+            let Some((center, half)) = draft.lift_bbox else {
+                continue;
+            };
+            if samples[fi].len() >= 2048 {
+                continue;
+            }
+            let cx = x0 as f32 + center[0] * w as f32;
+            let cy = y0 as f32 + center[1] * h as f32;
+            let hx = half[0] * w as f32;
+            let hy = half[1] * h as f32;
+            let px0 = ((cx - hx).floor().max(x0 as f32)) as usize;
+            let px1 = ((cx + hx).ceil().min(x1 as f32)) as usize;
+            let py0 = ((cy - hy).floor().max(y0 as f32)) as usize;
+            let py1 = ((cy + hy).ceil().min(y1 as f32)) as usize;
+            'rows: for y in py0..py1.min(y1) {
+                for x in px0..px1.min(x1) {
+                    if samples[fi].len() >= 2048 {
+                        break 'rows;
+                    }
+                    if pixel_excluded(mask, width, x, y) {
+                        continue;
+                    }
+                    let d = depth[y * width + x];
+                    if !d.is_finite() || d <= 0.05 || d > 250.0 {
+                        continue;
+                    }
+                    let xc = (x as f32 + 0.5 - pose.cx) / pose.fx;
+                    let yc = (y as f32 + 0.5 - pose.cy) / pose.fy;
+                    let pc = [xc * d, yc * d, d];
+                    let p = [
+                        pose.center[0]
+                            + rotation[0][0] * pc[0]
+                            + rotation[1][0] * pc[1]
+                            + rotation[2][0] * pc[2],
+                        pose.center[1]
+                            + rotation[0][1] * pc[0]
+                            + rotation[1][1] * pc[1]
+                            + rotation[2][1] * pc[2],
+                        pose.center[2]
+                            + rotation[0][2] * pc[0]
+                            + rotation[1][2] * pc[1]
+                            + rotation[2][2] * pc[2],
+                    ];
+                    if p.iter().all(|value| value.is_finite()) {
+                        samples[fi].push((p, d));
+                    }
+                }
+            }
+        }
+    }
+    for (fi, points) in samples.into_iter().enumerate() {
+        if points.len() < 6 {
+            continue;
+        }
+        let Some(object) = world
+            .features
+            .get_mut(fi)
+            .and_then(|feature| feature.object.as_mut())
+        else {
+            continue;
+        };
+        let n = points.len() as f64;
+        let mut centroid = [0.0f64; 3];
+        let mut depth_sum = 0.0f64;
+        let mut min = [f32::INFINITY; 3];
+        let mut max = [f32::NEG_INFINITY; 3];
+        for &(p, d) in &points {
+            for axis in 0..3 {
+                centroid[axis] += p[axis] as f64;
+                min[axis] = min[axis].min(p[axis]);
+                max[axis] = max[axis].max(p[axis]);
+            }
+            depth_sum += d as f64;
+        }
+        for value in &mut centroid {
+            *value /= n;
+        }
+        let mut cov = [[0.0f64; 3]; 3];
+        for &(p, _) in &points {
+            let d = [
+                p[0] as f64 - centroid[0],
+                p[1] as f64 - centroid[1],
+                p[2] as f64 - centroid[2],
+            ];
+            for i in 0..3 {
+                for j in 0..3 {
+                    cov[i][j] += d[i] * d[j];
+                }
+            }
+        }
+        for i in 0..3 {
+            for j in 0..3 {
+                cov[i][j] /= n;
+            }
+        }
+        let (vals, vecs) = symmetric_eigen_3x3(cov);
+        let mut principal = vecs[0];
+        let axis = (0..3)
+            .max_by(|a, b| principal[*a].abs().total_cmp(&principal[*b].abs()))
+            .unwrap_or(0);
+        if principal[axis] < 0.0 {
+            for value in &mut principal {
+                *value = -*value;
+            }
+        }
+        let len = (principal[0] * principal[0]
+            + principal[1] * principal[1]
+            + principal[2] * principal[2])
+            .sqrt();
+        let orientation = if len > 1.0e-6 && len.is_finite() {
+            [
+                (principal[0] / len) as f32,
+                (principal[1] / len) as f32,
+                (principal[2] / len) as f32,
+            ]
+        } else {
+            [1.0, 0.0, 0.0]
+        };
+        let major = vals[0].max(0.0).sqrt();
+        let thickness = vals[2].max(0.0).sqrt();
+        let metric_relief = (thickness / (major + 1.0e-4)).clamp(0.0, 1.0) as f32;
+        let existing_relief = object.relief.unwrap_or(0.0);
+        let half_extent = [
+            ((max[0] - min[0]) * 0.5).max(1.0e-4),
+            ((max[1] - min[1]) * 0.5).max(1.0e-4),
+            ((max[2] - min[2]) * 0.5).max(1.0e-4),
+        ];
+        object.anchor_world = Some([centroid[0] as f32, centroid[1] as f32, centroid[2] as f32]);
+        object.orientation = Some(orientation);
+        object.extent_world = Some(half_extent);
+        object.depth = Some((depth_sum / n).max(0.0) as f32);
+        object.relief = Some(metric_relief.max(existing_relief).clamp(0.0, 1.0));
     }
 }
 
@@ -2442,9 +3872,8 @@ impl ObservedRoomSet {
         let mut offset = 20;
         let mut materials = Vec::with_capacity(material_count);
         for _ in 0..material_count {
-            let f = |off: usize| -> f32 {
-                f32::from_le_bytes(bytes[off..off + 4].try_into().unwrap())
-            };
+            let f =
+                |off: usize| -> f32 { f32::from_le_bytes(bytes[off..off + 4].try_into().unwrap()) };
             let albedo = [f(offset), f(offset + 4), f(offset + 8)];
             let roughness = f(offset + 12);
             let form = u32::from_le_bytes(bytes[offset + 16..offset + 20].try_into().unwrap());
@@ -2459,12 +3888,10 @@ impl ObservedRoomSet {
         }
         let mut rooms = Vec::with_capacity(room_count);
         for _ in 0..room_count {
-            let u = |off: usize| -> u16 {
-                u16::from_le_bytes(bytes[off..off + 2].try_into().unwrap())
-            };
-            let f = |off: usize| -> f32 {
-                f32::from_le_bytes(bytes[off..off + 4].try_into().unwrap())
-            };
+            let u =
+                |off: usize| -> u16 { u16::from_le_bytes(bytes[off..off + 2].try_into().unwrap()) };
+            let f =
+                |off: usize| -> f32 { f32::from_le_bytes(bytes[off..off + 4].try_into().unwrap()) };
             rooms.push(SeedRoom {
                 wall: u(offset),
                 accent: u(offset + 2),
@@ -2486,12 +3913,10 @@ impl ObservedRoomSet {
         }
         let mut features = Vec::with_capacity(feature_count);
         for _ in 0..feature_count {
-            let u = |off: usize| -> u16 {
-                u16::from_le_bytes(bytes[off..off + 2].try_into().unwrap())
-            };
-            let f = |off: usize| -> f32 {
-                f32::from_le_bytes(bytes[off..off + 4].try_into().unwrap())
-            };
+            let u =
+                |off: usize| -> u16 { u16::from_le_bytes(bytes[off..off + 2].try_into().unwrap()) };
+            let f =
+                |off: usize| -> f32 { f32::from_le_bytes(bytes[off..off + 4].try_into().unwrap()) };
             let room = u(offset);
             let support = u(offset + 2);
             let material = u(offset + 4);
@@ -2544,11 +3969,7 @@ mod tests {
                 rgb[y * width + x] = colour;
             }
         }
-        RoomFrame {
-            width,
-            height,
-            rgb,
-        }
+        RoomFrame { width, height, rgb }
     }
 
     #[test]
@@ -2694,8 +4115,14 @@ mod tests {
             .map(|r| set.materials[r.wall as usize].albedo)
             .collect();
         walls.sort_by(|a, b| (a[0] - a[2]).total_cmp(&(b[0] - b[2])));
-        assert!(walls[0][2] > walls[0][0], "blue wall keeps blue dominance: {walls:?}");
-        assert!(walls[1][0] > walls[1][2], "red wall keeps red dominance: {walls:?}");
+        assert!(
+            walls[0][2] > walls[0][0],
+            "blue wall keeps blue dominance: {walls:?}"
+        );
+        assert!(
+            walls[1][0] > walls[1][2],
+            "red wall keeps red dominance: {walls:?}"
+        );
     }
 
     #[test]
@@ -2740,7 +4167,12 @@ mod tests {
         assert_ne!(biome_a.summary(), biome_b.summary());
     }
 
-    fn world_with_dynamic_detail(wall: [u8; 3], floor: [u8; 3], ceiling: [u8; 3], seed: u32) -> RoomFrame {
+    fn world_with_dynamic_detail(
+        wall: [u8; 3],
+        floor: [u8; 3],
+        ceiling: [u8; 3],
+        seed: u32,
+    ) -> RoomFrame {
         let (width, height) = (320usize, 200usize);
         let border = [0u8, 56, 66];
         let mut rgb = vec![border; width * height];
@@ -2765,11 +4197,7 @@ mod tests {
                 ];
             }
         }
-        RoomFrame {
-            width,
-            height,
-            rgb,
-        }
+        RoomFrame { width, height, rgb }
     }
 
     #[test]
@@ -2790,7 +4218,11 @@ mod tests {
                 card[(y + 1) * width + x] = [220, 255, 255];
             }
         }
-        let card = RoomFrame { width, height, rgb: card };
+        let card = RoomFrame {
+            width,
+            height,
+            rgb: card,
+        };
         // Transient red damage wash between two normal world frames.
         let mut wash = world_with_dynamic_detail(wall, floor, ceiling, 99);
         for rgb in &mut wash.rgb {
@@ -2804,8 +4236,7 @@ mod tests {
         assert_eq!(set.rooms.len(), 1);
         let wall_rgb = set.materials[set.rooms[0].wall as usize].albedo;
         assert!(
-            (wall_rgb[0] - wall_rgb[1]).abs() < 0.08
-                && (wall_rgb[1] - wall_rgb[2]).abs() < 0.08,
+            (wall_rgb[0] - wall_rgb[1]).abs() < 0.08 && (wall_rgb[1] - wall_rgb[2]).abs() < 0.08,
             "room wall must remain neutral world wall, got {wall_rgb:?}"
         );
     }
@@ -2844,7 +4275,11 @@ mod tests {
         assert_eq!(world.dropped_frames.iter().sum::<usize>(), 1);
         assert_eq!(world.chronology[4], u16::MAX);
         assert!(world.chronology.iter().enumerate().all(|(i, slot)| {
-            if i == 4 { *slot == u16::MAX } else { *slot != u16::MAX }
+            if i == 4 {
+                *slot == u16::MAX
+            } else {
+                *slot != u16::MAX
+            }
         }));
         assert_eq!(world.regions.len(), 2);
         for region in &world.regions {
@@ -2869,7 +4304,11 @@ mod tests {
     fn bright_outdoor_and_dark_interior_stay_distinct_observed_regions() {
         let mut frames = Vec::new();
         for _ in 0..4 {
-            frames.push(synthetic_room([190, 200, 220], [200, 185, 150], [230, 238, 250]));
+            frames.push(synthetic_room(
+                [190, 200, 220],
+                [200, 185, 150],
+                [230, 238, 250],
+            ));
         }
         for _ in 0..4 {
             frames.push(synthetic_room([55, 48, 42], [70, 70, 70], [22, 22, 22]));
@@ -2883,7 +4322,12 @@ mod tests {
             "bright outdoor and dark interior must differ in measured light: {lights:?}"
         );
         assert!(world.regions.iter().all(|r| r.support_count == 4));
-        assert!(world.regions.iter().all(|r| (r.weight - 0.5).abs() < 1.0e-4));
+        assert!(
+            world
+                .regions
+                .iter()
+                .all(|r| (r.weight - 0.5).abs() < 1.0e-4)
+        );
     }
 
     #[test]
@@ -2904,10 +4348,12 @@ mod tests {
         let distinct_world = observe_world(&distinct).unwrap();
         assert_eq!(distinct_world.regions.len(), 3);
         assert!(distinct_world.regions.iter().all(|r| r.support_count >= 3));
-        assert!(distinct_world
-            .regions
-            .iter()
-            .all(|r| (r.weight - 1.0 / 3.0).abs() < 0.05));
+        assert!(
+            distinct_world
+                .regions
+                .iter()
+                .all(|r| (r.weight - 1.0 / 3.0).abs() < 0.05)
+        );
     }
 
     #[test]
@@ -2970,7 +4416,10 @@ mod tests {
             assert_eq!(region.forms[0], region.wall_form);
         }
         for material in &world.materials {
-            let appearance = material.appearance.as_ref().expect("v2 material appearance");
+            let appearance = material
+                .appearance
+                .as_ref()
+                .expect("v2 material appearance");
             assert!(appearance.spatial_form.contrast.is_finite());
             assert!(appearance.spatial_form.roughness > 0.0);
             assert!(appearance.coverage > 0.0);
@@ -3099,16 +4548,15 @@ mod tests {
             }),
             depth: Some(depth),
         };
-        let world = observe_world_with_observer(
-            &frames,
-            &vec![None; frames.len()],
-            &[view],
-        )
-        .expect("metric support world");
+        let world = observe_world_with_observer(&frames, &vec![None; frames.len()], &[view])
+            .expect("metric support world");
         assert_eq!(world.regions.len(), 1);
         let support = world.regions[0].support.as_ref().expect("support");
         assert_eq!(support.support_space, SupportSpace::Metric3D);
-        assert!(support.surface_patches.len() >= 2, "expected floor/wall/ceiling patches");
+        assert!(
+            support.surface_patches.len() >= 2,
+            "expected floor/wall/ceiling patches"
+        );
         assert!(
             support
                 .surface_patches
@@ -3124,9 +4572,17 @@ mod tests {
         let floor_level = support.floor_level.expect("floor level");
         let ceiling_level = support.ceiling_level.expect("ceiling level");
         assert!((floor_level - 0.0).abs() < 0.2, "floor {floor_level}");
-        assert!((ceiling_level - ceiling_y).abs() < 0.3, "ceiling {ceiling_level}");
+        assert!(
+            (ceiling_level - ceiling_y).abs() < 0.3,
+            "ceiling {ceiling_level}"
+        );
         for patch in &support.surface_patches {
-            assert!(patch.extent.iter().all(|value| value.is_finite() && *value > 0.0));
+            assert!(
+                patch
+                    .extent
+                    .iter()
+                    .all(|value| value.is_finite() && *value > 0.0)
+            );
             assert!(patch.coverage.is_finite() && patch.confidence.is_finite());
         }
     }
@@ -3154,7 +4610,11 @@ mod tests {
         }
         // Separate neutral smooth room (brightness differs, no hue semantics).
         for _ in 0..4 {
-            frames.push(synthetic_room([105, 105, 105], [112, 112, 112], [55, 55, 55]));
+            frames.push(synthetic_room(
+                [105, 105, 105],
+                [112, 112, 112],
+                [55, 55, 55],
+            ));
         }
         let world = observe_world(&frames).expect("two neutral rooms");
         assert_eq!(world.regions.len(), 2);
@@ -3166,7 +4626,11 @@ mod tests {
                 .spatial_form
         };
         let stats: Vec<SpatialFormStats> = world.regions.iter().map(wall_stats).collect();
-        let textured = if stats[0].edge_density > stats[1].edge_density { 0 } else { 1 };
+        let textured = if stats[0].edge_density > stats[1].edge_density {
+            0
+        } else {
+            1
+        };
         let smooth = 1 - textured;
         assert!(
             stats[textured].edge_density > stats[smooth].edge_density * 1.5,
@@ -3210,5 +4674,373 @@ mod tests {
         let graph = world.contact_graph_metrics();
         assert_eq!(graph.regions, 2);
         assert!(graph.chronology_contact_coverage.is_finite());
+    }
+
+    fn paint_rect(
+        frame: &mut RoomFrame,
+        x0: usize,
+        x1: usize,
+        y0: usize,
+        y1: usize,
+        colour: [u8; 3],
+    ) {
+        for y in y0..y1.min(frame.height) {
+            for x in x0..x1.min(frame.width) {
+                frame.rgb[y * frame.width + x] = colour;
+            }
+        }
+    }
+
+    fn nearest_feature<'a>(
+        world: &'a ObservedWorld,
+        support: u16,
+        anchor: [f32; 2],
+    ) -> &'a ObservedFeature {
+        world
+            .features
+            .iter()
+            .filter(|feature| feature.support == support)
+            .min_by(|a, b| {
+                let da = (a.anchor[0] - anchor[0]).powi(2) + (a.anchor[1] - anchor[1]).powi(2);
+                let db = (b.anchor[0] - anchor[0]).powi(2) + (b.anchor[1] - anchor[1]).powi(2);
+                da.total_cmp(&db)
+            })
+            .expect("feature on support")
+    }
+
+    #[test]
+    fn localized_wall_and_floor_objects_fill_measured_object_detail() {
+        let mut frames = Vec::new();
+        for _ in 0..4 {
+            let mut frame = synthetic_room([80, 90, 100], [90, 90, 90], [35, 35, 35]);
+            // Horizontal localized object on the wall band.
+            paint_rect(&mut frame, 120, 168, 62, 86, [230, 190, 50]);
+            // Horizontal localized object on the floor band.
+            paint_rect(&mut frame, 100, 160, 127, 138, [240, 60, 40]);
+            frames.push(frame);
+        }
+        let world = observe_world(&frames).expect("observed object world");
+        assert_eq!(world.regions.len(), 1);
+
+        let wall = nearest_feature(&world, 1, [-0.0625, 0.468]);
+        let wall_object = wall.object.as_ref().expect("wall object detail");
+        assert!(
+            (wall.anchor[0] + 0.0625).abs() < 0.04,
+            "wall anchor {:?}",
+            wall.anchor
+        );
+        assert!(
+            (wall.anchor[1] - 0.468).abs() < 0.07,
+            "wall v {:?}",
+            wall.anchor
+        );
+        assert!(
+            wall.half_extent[0] > 0.05 && wall.half_extent[0] < 0.16,
+            "wall extent {:?}",
+            wall.half_extent
+        );
+        assert_eq!(wall_object.attachment, ObjectAttachment::Surface);
+        assert_eq!(wall_object.temporal, TemporalMode::Static);
+        assert!(!wall_object.observer_attached);
+        assert!(wall_object.orientation.is_some());
+        let orientation = wall_object.orientation.unwrap();
+        assert!(
+            orientation[0].abs() > 0.8,
+            "horizontal wall object orientation {orientation:?}"
+        );
+        assert!(wall_object.relief.is_some_and(|r| r > 0.1));
+        assert!(wall_object.lifetime_s.is_some());
+        assert!(wall_object.anchor_world.is_none());
+        assert!(wall_object.extent_world.is_none());
+        assert!(wall_object.depth.is_none());
+        assert_eq!(wall.provenance.origin, Origin::Observed);
+        assert_eq!(
+            wall.provenance.producer,
+            crate::provenance::ProducerRelation::ObservedEvidence
+        );
+        let material = world.materials[wall.material as usize]
+            .appearance
+            .as_ref()
+            .expect("feature material appearance");
+        assert!(material.spatial_form.roughness > 0.0);
+
+        let floor = nearest_feature(&world, 0, [-0.117, 0.5]);
+        let floor_object = floor.object.as_ref().expect("floor object detail");
+        assert!(
+            (floor.anchor[1] - 0.5).abs() < 0.25,
+            "floor v {:?}",
+            floor.anchor
+        );
+        assert!(
+            floor.half_extent[0] > 0.05,
+            "floor extent {:?}",
+            floor.half_extent
+        );
+        assert_eq!(floor_object.attachment, ObjectAttachment::Surface);
+        assert_eq!(floor_object.temporal, TemporalMode::Static);
+        let floor_orientation = floor_object.orientation.expect("floor orientation");
+        assert!(floor_orientation[0].abs() > 0.8);
+        assert!(floor_object.relief.is_some_and(|r| r > 0.05));
+        assert!(floor_object.anchor_world.is_none());
+        assert!(floor_object.extent_world.is_none());
+        assert!(floor_object.depth.is_none());
+
+        assert_eq!(observe_world(&frames).expect("repeat"), world);
+    }
+
+    #[test]
+    fn tracked_world_objects_separate_static_moving_and_animated_modes() {
+        let mut frames = Vec::new();
+        for k in 0..4usize {
+            let mut frame = synthetic_room([80, 90, 100], [90, 90, 90], [35, 35, 35]);
+            // Static wall object.
+            paint_rect(&mut frame, 60, 88, 60, 78, [230, 190, 50]);
+            // Moving floor object: shifts 8 px per frame.
+            let mx = 80 + 8 * k;
+            paint_rect(&mut frame, mx, mx + 36, 127, 137, [240, 60, 40]);
+            // Animated ceiling object: alternating size/area.
+            if k % 2 == 0 {
+                paint_rect(&mut frame, 180, 200, 18, 26, [140, 240, 140]);
+            } else {
+                paint_rect(&mut frame, 174, 210, 18, 28, [140, 240, 140]);
+            }
+            frames.push(frame);
+        }
+        let world = observe_world(&frames).expect("tracked modes world");
+        assert_eq!(world.regions.len(), 1);
+        let static_feature = nearest_feature(&world, 1, [-0.25, 0.46]);
+        let moving_feature = nearest_feature(&world, 0, [-0.19, 0.5]);
+        let animated_feature = nearest_feature(&world, 2, [0.12, 0.5]);
+        let static_detail = static_feature.object.as_ref().unwrap();
+        let moving_detail = moving_feature.object.as_ref().unwrap();
+        let animated_detail = animated_feature.object.as_ref().unwrap();
+        assert_eq!(static_detail.temporal, TemporalMode::Static);
+        assert_eq!(moving_detail.temporal, TemporalMode::Moving);
+        assert_eq!(animated_detail.temporal, TemporalMode::Animated);
+        for detail in [static_detail, moving_detail, animated_detail] {
+            assert_eq!(detail.attachment, ObjectAttachment::Surface);
+            assert!(!detail.observer_attached);
+            let life = detail.lifetime_s.expect("lifetime");
+            assert!(life[0] <= life[1]);
+            assert!(detail.relief.is_some());
+            assert!(detail.orientation.is_some());
+        }
+        assert!(static_detail.lifetime_s.unwrap()[1] > static_detail.lifetime_s.unwrap()[0]);
+        assert!(moving_detail.lifetime_s.unwrap()[1] > moving_detail.lifetime_s.unwrap()[0]);
+        assert!(animated_detail.cadence_hz.is_some());
+        assert_eq!(observe_world(&frames).expect("repeat"), world);
+    }
+
+    #[test]
+    fn observer_masks_become_separate_attached_or_free_processes() {
+        let mut frames = Vec::new();
+        let mut masks = Vec::new();
+        for _ in 0..4 {
+            let mut frame = synthetic_room([80, 90, 100], [90, 90, 90], [35, 35, 35]);
+            // A dim world object on the wall, plus a bright observer-layer box.
+            paint_rect(&mut frame, 200, 228, 60, 78, [180, 120, 60]);
+            paint_rect(&mut frame, 110, 150, 50, 80, [250, 220, 60]);
+            let mut mask = vec![false; frame.width * frame.height];
+            for y in 50..80 {
+                for x in 110..150 {
+                    mask[y * frame.width + x] = true;
+                }
+            }
+            frames.push(frame);
+            masks.push(Some(mask));
+        }
+        let world =
+            observe_world_with_observer(&frames, &masks, &[]).expect("masked observer world");
+        let surface: Vec<&ObservedFeature> = world
+            .features
+            .iter()
+            .filter(|feature| {
+                feature
+                    .object
+                    .as_ref()
+                    .is_some_and(|object| !object.observer_attached)
+            })
+            .collect();
+        let observer: Vec<&ObservedFeature> = world
+            .features
+            .iter()
+            .filter(|feature| {
+                feature
+                    .object
+                    .as_ref()
+                    .is_some_and(|object| object.observer_attached)
+            })
+            .collect();
+        assert_eq!(surface.len(), 1, "one world-surface object");
+        assert_eq!(observer.len(), 1, "one observer-attached process");
+        let surface_detail = surface[0].object.as_ref().unwrap();
+        let observer_detail = observer[0].object.as_ref().unwrap();
+        assert_eq!(surface_detail.attachment, ObjectAttachment::Surface);
+        assert_eq!(surface_detail.temporal, TemporalMode::Static);
+        assert_eq!(
+            surface[0].provenance.producer,
+            crate::provenance::ProducerRelation::ObservedEvidence
+        );
+        assert!(matches!(
+            observer_detail.attachment,
+            ObjectAttachment::CameraViewport | ObjectAttachment::CameraHeld
+        ));
+        assert_eq!(observer_detail.temporal, TemporalMode::ObserverAttached);
+        assert!(matches!(
+            observer[0].provenance.producer,
+            crate::provenance::ProducerRelation::ObserverViewport
+                | crate::provenance::ProducerRelation::ObserverHeld
+        ));
+        assert_ne!(
+            observer[0].provenance.producer,
+            surface[0].provenance.producer
+        );
+        // Observer layer never enters world-surface ownership or luminaire stats.
+        let region = &world.regions[0];
+        let support = region.support.as_ref().expect("region support");
+        let observer_index = world
+            .features
+            .iter()
+            .position(|feature| {
+                feature
+                    .object
+                    .as_ref()
+                    .is_some_and(|object| object.observer_attached)
+            })
+            .unwrap() as u16;
+        assert!(!support.feature_refs.contains(&observer_index));
+        assert_eq!(region.features_by_support[1], 1);
+        assert!(region.max_feature_emission < observer[0].emission);
+        assert_eq!(
+            observe_world_with_observer(&frames, &masks, &[]).expect("repeat"),
+            world
+        );
+
+        // A moving mask track is a free world actor process, not an attached
+        // HUD/viewmodel layer, and still never enters world surfaces.
+        let mut moving_frames = Vec::new();
+        let mut moving_masks = Vec::new();
+        for k in 0..4usize {
+            let frame = synthetic_room([80, 90, 100], [90, 90, 90], [35, 35, 35]);
+            let mut mask = vec![false; frame.width * frame.height];
+            let x0 = 80 + 10 * k;
+            for y in 60..90 {
+                for x in x0..x0 + 30 {
+                    mask[y * frame.width + x] = true;
+                }
+            }
+            moving_frames.push(frame);
+            moving_masks.push(Some(mask));
+        }
+        let moving_world = observe_world_with_observer(&moving_frames, &moving_masks, &[])
+            .expect("moving actor mask world");
+        let actor = moving_world
+            .features
+            .iter()
+            .find(|feature| {
+                feature
+                    .object
+                    .as_ref()
+                    .is_some_and(|object| object.attachment == ObjectAttachment::Free)
+            })
+            .expect("free actor process");
+        let actor_detail = actor.object.as_ref().unwrap();
+        assert!(!actor_detail.observer_attached);
+        assert_eq!(actor_detail.temporal, TemporalMode::Moving);
+        assert!(actor_detail.lifetime_s.is_some());
+        let region = &moving_world.regions[0];
+        assert_eq!(region.features_by_support[1], 0);
+        assert!(region.support.as_ref().unwrap().feature_refs.is_empty());
+    }
+
+    #[test]
+    fn metric_depth_lifts_wall_object_world_fields() {
+        let mut frames = Vec::new();
+        for _ in 0..4 {
+            let mut frame = synthetic_room([80, 90, 100], [90, 90, 90], [35, 35, 35]);
+            paint_rect(&mut frame, 120, 168, 60, 84, [230, 190, 50]);
+            frames.push(frame);
+        }
+        let view_frame = frames[0].clone();
+        let width = view_frame.width;
+        let height = view_frame.height;
+        let (x0, x1, y0, y1) = world_bounds(&view_frame).expect("world bounds");
+        let h = y1 - y0;
+        let ceil_max = y0 + (h * 10) / 100;
+        let floor_y0 = y0 + (h * 88) / 100;
+        let fx = 160.0f32;
+        let fy = 160.0f32;
+        let cx = width as f32 * 0.5;
+        let cy = height as f32 * 0.5;
+        let center_y = 1.5f32;
+        let wall_z = 4.0f32;
+        let ceiling_y = 3.0f32;
+        let mut depth = vec![wall_z; width * height];
+        for y in 0..height {
+            let yc = (y as f32 + 0.5 - cy) / fy;
+            for x in 0..width {
+                if x < x0 || x >= x1 {
+                    depth[y * width + x] = 0.0;
+                } else if y < ceil_max && yc < -1.0e-4 {
+                    depth[y * width + x] = (ceiling_y - center_y) / (-yc);
+                } else if y >= floor_y0 && yc > 1.0e-4 {
+                    depth[y * width + x] = center_y / yc;
+                } else {
+                    depth[y * width + x] = wall_z;
+                }
+            }
+        }
+        // Localized object protrudes from the wall in depth evidence.
+        for y in 60..84 {
+            for x in 120..168 {
+                depth[y * width + x] = wall_z - 0.6;
+            }
+        }
+        let view = ObserverView {
+            frame: view_frame,
+            mask: None,
+            pose: Some(ObserverViewPose {
+                center: [0.0, center_y, 0.0],
+                world_to_camera: [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]],
+                fx,
+                fy,
+                cx,
+                cy,
+            }),
+            depth: Some(depth),
+        };
+        let world = observe_world_with_observer(&frames, &vec![None; frames.len()], &[view])
+            .expect("metric object world");
+        let support = world.regions[0].support.as_ref().unwrap();
+        assert_eq!(support.support_space, SupportSpace::Metric3D);
+        let feature = nearest_feature(&world, 1, [-0.0625, 0.468]);
+        let detail = feature.object.as_ref().unwrap();
+        assert!(
+            detail
+                .anchor_world
+                .is_some_and(|a| a.iter().all(|v| v.is_finite()))
+        );
+        assert!(
+            detail
+                .extent_world
+                .is_some_and(|e| { e.iter().all(|v| v.is_finite() && *v > 0.0) })
+        );
+        assert!(detail.depth.is_some_and(|d| d > 2.0 && d < 5.0));
+        assert!(detail.relief.is_some_and(|r| r > 0.05));
+        assert!(
+            detail.orientation.is_some_and(|o| {
+                (o[0] * o[0] + o[1] * o[1] + o[2] * o[2] - 1.0).abs() < 1.0e-3
+            })
+        );
+        assert_eq!(
+            observe_world_with_observer(&frames, &vec![None; frames.len()], &[])
+                .expect("planar repeat")
+                .features[0]
+                .object
+                .as_ref()
+                .unwrap()
+                .anchor_world,
+            None
+        );
     }
 }

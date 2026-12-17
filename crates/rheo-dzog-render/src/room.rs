@@ -3120,6 +3120,941 @@ pub fn material_record_bytes(
     bytes
 }
 
+/// Bounded surface-form table uploaded to room.wgsl (`SurfaceForm`, binding 44).
+/// Bank 0 holds the 256 resident synthetic material slots; bank 1 holds exact
+/// architecture form descriptors (base `SURFACE_FORM_ARCH_BASE`, slot 0 of the
+/// bank is the neutral fallback). Values are validated before upload; inferred
+/// forms never carry an observed radiance face or atlas page.
+pub const SURFACE_FORM_SLOTS: usize = 1024;
+pub const SURFACE_FORM_ARCH_BASE: usize = 256;
+pub const SYNTH_SURFACE_FORM_SLOTS: usize = 256;
+pub const SURFACE_FORM_SLOT_BYTES: usize = 128;
+pub const SURFACE_FACE_REFLECTANCE: u32 = 0;
+pub const SURFACE_FACE_RADIANCE: u32 = 1;
+pub const SURFACE_ATLAS_NONE: u32 = u32::MAX;
+pub const SURFACE_APPEARANCE_SAMPLE_BEFORE_FORM: u32 = 1;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct SurfaceFormGpu {
+    pub albedo: [f32; 4],
+    pub optics: [f32; 4],
+    pub bands: [f32; 4],
+    pub stats: [f32; 4],
+    pub relief: [f32; 4],
+    pub seed: [u32; 4],
+    pub appearance: [u32; 4],
+    pub uv: [f32; 4],
+}
+
+fn origin_form_code(origin: rheo_dzog::provenance::Origin) -> u32 {
+    use rheo_dzog::provenance::Origin;
+    match origin {
+        Origin::Observed => 0,
+        Origin::Mirrored => 1,
+        Origin::Inferred => 2,
+        Origin::Hypothesized => 3,
+        Origin::Relit => 4,
+        Origin::Hybrid => 5,
+        Origin::Imported => 6,
+        Origin::NewInstance => 7,
+        Origin::Unsupported => 8,
+        Origin::Unknown => 9,
+    }
+}
+
+fn origin_from_form_code(code: u32) -> Option<rheo_dzog::provenance::Origin> {
+    use rheo_dzog::provenance::Origin;
+    Some(match code {
+        0 => Origin::Observed,
+        1 => Origin::Mirrored,
+        2 => Origin::Inferred,
+        3 => Origin::Hypothesized,
+        4 => Origin::Relit,
+        5 => Origin::Hybrid,
+        6 => Origin::Imported,
+        7 => Origin::NewInstance,
+        8 => Origin::Unsupported,
+        9 => Origin::Unknown,
+        _ => return None,
+    })
+}
+
+impl Default for SurfaceFormGpu {
+    fn default() -> Self {
+        Self {
+            albedo: [0.35, 0.33, 0.30, 0.70],
+            optics: [0.0, 0.0, 0.50, 1.0],
+            bands: [0.25, 0.25, 0.25, 0.25],
+            stats: [0.0, 0.05, 0.10, 0.0],
+            relief: [0.45, 0.10, 0.70, 0.0],
+            seed: [0, 2, 2, 0],
+            appearance: [SURFACE_FACE_REFLECTANCE, SURFACE_ATLAS_NONE, 0, 0],
+            uv: [1.0, 1.0, 0.0, 1.0],
+        }
+    }
+}
+
+impl SurfaceFormGpu {
+    pub fn validate(&self) -> Result<(), String> {
+        use rheo_dzog::provenance::{Origin, ProducerRelation, ProvenanceRecord};
+        let finite = |values: &[f32]| values.iter().all(|value| value.is_finite());
+        if !finite(&self.albedo) || self.albedo[..3].iter().any(|v| !(0.0..=1.0).contains(v))
+            || !(0.0..=1.0).contains(&self.albedo[3])
+        {
+            return Err("surface form albedo/roughness is invalid".into());
+        }
+        if !finite(&self.optics[..3])
+            || !(0.0..=1.0).contains(&self.optics[0])
+            || self.optics[1] < 0.0
+            || self.optics[2] < 0.0
+            || !(0.0..=1.0).contains(&self.optics[3])
+        {
+            return Err("surface form optics is invalid".into());
+        }
+        if !finite(&self.bands) || self.bands.iter().any(|v| *v < 0.0) {
+            return Err("surface form bands are invalid".into());
+        }
+        if !finite(&self.stats)
+            || self.stats[1] < 0.0
+            || self.stats[2] < 0.0
+            || self.stats[3] < 0.0
+        {
+            return Err("surface form spatial stats are invalid".into());
+        }
+        if !finite(&self.relief)
+            || self.relief[0] < 0.0
+            || !(0.0..=1.0).contains(&self.relief[1])
+            || !(0.0..=1.0).contains(&self.relief[2])
+            || self.relief[3] < 0.0
+        {
+            return Err("surface form relief is invalid".into());
+        }
+        if !finite(&self.uv)
+            || self.uv[0] <= 0.0
+            || self.uv[1] <= 0.0
+            || !(0.0..=1.0).contains(&self.uv[3])
+        {
+            return Err("surface form uv basis is invalid".into());
+        }
+        let origin = origin_from_form_code(self.seed[1])
+            .ok_or_else(|| "surface form origin code is invalid".to_string())?;
+        if self.seed[2] > u32::from(u8::MAX) {
+            return Err("surface form producer code is invalid".into());
+        }
+        let producer = ProducerRelation::from_code(self.seed[2] as u8)
+            .ok_or_else(|| "surface form producer code is invalid".to_string())?;
+        ProvenanceRecord::new(origin, producer, self.seed[3]).validate()?;
+        if self.appearance[0] != SURFACE_FACE_REFLECTANCE
+            && self.appearance[0] != SURFACE_FACE_RADIANCE
+        {
+            return Err("surface form appearance face is invalid".into());
+        }
+        if self.appearance[1] != SURFACE_ATLAS_NONE
+            && self.appearance[1] as usize >= OBSERVED_ATLAS_TILES * OBSERVED_ATLAS_TILES
+        {
+            return Err("surface form atlas tile is out of bounds".into());
+        }
+        if self.appearance[2] & !SURFACE_APPEARANCE_SAMPLE_BEFORE_FORM != 0 {
+            return Err("surface form appearance flags are invalid".into());
+        }
+        if self.appearance[3] > 0xFFFF {
+            return Err("surface form appearance mip bias is out of bounds".into());
+        }
+        if !origin.writes_evidence() {
+            if self.appearance[0] == SURFACE_FACE_RADIANCE {
+                return Err("inferred surface form cannot carry a radiance face".into());
+            }
+            if self.appearance[1] != SURFACE_ATLAS_NONE {
+                return Err("inferred surface form cannot claim an observed page".into());
+            }
+        }
+        if origin == Origin::Observed && !producer.allows_observed() {
+            return Err("surface form provenance producer cannot claim observed".into());
+        }
+        Ok(())
+    }
+
+    pub fn writes_evidence(&self) -> bool {
+        origin_from_form_code(self.seed[1]).is_some_and(|origin| origin.writes_evidence())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SurfaceSpatialData {
+    bands: [f32; 4],
+    anisotropy: f32,
+    edge_density: f32,
+    contrast: f32,
+    periodicity_scale: f32,
+    component_size_mean: f32,
+    relief: f32,
+    spatial_roughness: f32,
+    flow: f32,
+    form_scale: f32,
+    uv: [f32; 4],
+}
+
+fn normalized_bands(mut bands: [f32; 4]) -> [f32; 4] {
+    let sum: f32 = bands.iter().sum::<f32>().max(1.0e-4);
+    for value in &mut bands {
+        *value /= sum;
+    }
+    bands
+}
+
+fn material_spatial_data(
+    form_kind: u32,
+    pattern: u32,
+    depth: f32,
+    scale: f32,
+    anisotropy: f32,
+    roughness: f32,
+    transmission: f32,
+) -> SurfaceSpatialData {
+    let mut kind = form_kind;
+    if kind == 0 {
+        kind = match pattern {
+            0 => 1,
+            1 => 2,
+            2 => 0,
+            3 => 3,
+            4 => 4,
+            5 => 10,
+            6 => 7,
+            8 => 1,
+            9 => 9,
+            _ => 0,
+        };
+    }
+    let (bands, base_aniso, edge, contrast, period, component, relief0, pitch0, uv, flow0) =
+        match kind {
+            1 => (
+                [0.30, 0.42, 0.32, 0.18],
+                0.75,
+                0.14,
+                0.34,
+                1.0,
+                0.35,
+                0.30,
+                0.26,
+                [0.35, 1.0, 0.0, 1.0],
+                0.0,
+            ),
+            2 => (
+                [0.18, 0.32, 0.42, 0.22],
+                0.35,
+                0.08,
+                0.30,
+                1.0,
+                0.20,
+                0.25,
+                0.12,
+                [1.0, 1.0, 0.0, 1.0],
+                0.0,
+            ),
+            3 => (
+                [0.26, 0.34, 0.22, 0.10],
+                0.60,
+                0.42,
+                0.34,
+                1.0,
+                0.52,
+                0.55,
+                0.52,
+                [1.0, 0.5, 0.0, 1.0],
+                0.0,
+            ),
+            4 => (
+                [0.22, 0.28, 0.22, 0.12],
+                0.15,
+                0.36,
+                0.26,
+                1.0,
+                0.60,
+                0.30,
+                1.00,
+                [1.0, 1.0, 0.0, 1.0],
+                0.0,
+            ),
+            5 => (
+                [0.12, 0.32, 0.34, 0.18],
+                0.85,
+                0.22,
+                0.32,
+                1.0,
+                0.25,
+                0.45,
+                0.18,
+                [1.0, 1.0, 0.0, 1.0],
+                0.0,
+            ),
+            6 => (
+                [0.34, 0.26, 0.22, 0.16],
+                0.05,
+                0.12,
+                0.28,
+                0.0,
+                0.70,
+                0.30,
+                0.40,
+                [1.0, 1.0, 0.0, 1.0],
+                0.0,
+            ),
+            7 | 34 => (
+                [0.28, 0.34, 0.22, 0.10],
+                0.50,
+                0.40,
+                0.32,
+                1.0,
+                0.52,
+                0.50,
+                0.48,
+                [1.0, 0.5, 0.0, 1.0],
+                0.0,
+            ),
+            9 => (
+                [0.20, 0.30, 0.28, 0.16],
+                0.30,
+                0.42,
+                0.30,
+                1.0,
+                0.62,
+                0.45,
+                0.62,
+                [1.0, 1.0, 0.0, 1.0],
+                0.0,
+            ),
+            10 => (
+                [0.08, 0.14, 0.22, 0.20],
+                0.10,
+                0.02,
+                0.24,
+                0.0,
+                0.35,
+                0.35,
+                0.30,
+                [1.0, 1.0, 0.0, 1.0],
+                1.0,
+            ),
+            _ => (
+                [0.12, 0.10, 0.08, 0.05],
+                0.0,
+                0.06,
+                0.12,
+                0.0,
+                0.45,
+                0.05,
+                0.50,
+                [1.0, 1.0, 0.0, 1.0],
+                0.0,
+            ),
+        };
+    let form_scale = if scale.is_finite() && scale > 0.0 {
+        match kind {
+            1 | 2 => (1.0 / scale).clamp(0.02, 4.0),
+            _ => scale.clamp(0.02, 8.0),
+        }
+    } else {
+        pitch0
+    };
+    let aniso_scale = if anisotropy.is_finite() {
+        (0.5 + 0.5 * anisotropy.clamp(0.0, 1.0)).clamp(0.25, 1.0)
+    } else {
+        1.0
+    };
+    let flow = if kind == 10 {
+        clamp01(transmission).max(0.35) * flow0
+    } else {
+        flow0
+    };
+    let relief = if depth.is_finite() && depth > 0.0 {
+        depth.clamp(0.0, 1.0)
+    } else {
+        relief0
+    };
+    SurfaceSpatialData {
+        bands: normalized_bands(bands),
+        anisotropy: (base_aniso * aniso_scale).clamp(-1.0, 1.0),
+        edge_density: edge,
+        contrast: contrast * (0.75 + 0.25 * clamp01(roughness)),
+        periodicity_scale: period,
+        component_size_mean: component,
+        relief,
+        spatial_roughness: clamp01(roughness),
+        flow,
+        form_scale,
+        uv,
+    }
+}
+
+fn clamp01(value: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+fn surface_seed_hash(slot: usize, tag: u32, values: &[u32]) -> u32 {
+    let mut hash = 0x811c_9dc5u32;
+    let mut feed = |word: u32| {
+        for byte in word.to_le_bytes() {
+            hash ^= u32::from(byte);
+            hash = hash.wrapping_mul(0x0100_0193);
+        }
+    };
+    feed(slot as u32);
+    feed(tag);
+    for &value in values {
+        feed(value);
+    }
+    hash
+}
+
+/// Compile one resident synthetic material slot into the one surface form
+/// descriptor. The material pattern/form is an input datum, never a shader
+/// branch; spatial bands, relief, roughness and scale are all stored as data.
+pub fn compile_material_surface_form(
+    slot: usize,
+    material: &crate::level::SyntheticMaterial,
+) -> Result<SurfaceFormGpu, String> {
+    use rheo_dzog::provenance::{Origin, ProducerRelation};
+    if slot >= SYNTH_SURFACE_FORM_SLOTS {
+        return Err("surface form material slot is out of bounds".into());
+    }
+    let scalars = [
+        material.roughness,
+        material.metallic,
+        material.transmission,
+        material.ior,
+        material.density,
+        material.bullseye,
+        material.dispersion,
+    ];
+    let all_finite = material
+        .base
+        .iter()
+        .chain(material.accent.iter())
+        .chain(material.absorption.iter())
+        .chain(material.back_albedo.iter())
+        .chain(material.form.iter())
+        .chain(scalars.iter())
+        .all(|value| value.is_finite());
+    if !all_finite {
+        return Err("material surface form input is not finite".into());
+    }
+    let form_kind = material.form[0].round().max(0.0) as u32;
+    let spatial = material_spatial_data(
+        form_kind,
+        material.kind,
+        material.form[1],
+        material.form[2],
+        material.form[3],
+        material.roughness,
+        material.transmission,
+    );
+    let seed = surface_seed_hash(
+        slot,
+        form_kind,
+        &[
+            material.kind,
+            material.form[1].to_bits(),
+            material.form[2].to_bits(),
+            material.form[3].to_bits(),
+            material.base[0].to_bits(),
+            material.base[1].to_bits(),
+            material.base[2].to_bits(),
+            material.roughness.to_bits(),
+            material.metallic.to_bits(),
+        ],
+    );
+    let form = SurfaceFormGpu {
+        albedo: [
+            clamp01(material.base[0]),
+            clamp01(material.base[1]),
+            clamp01(material.base[2]),
+            clamp01(if material.roughness > 0.0 { material.roughness } else { 0.55 }),
+        ],
+        optics: [
+            clamp01(material.metallic),
+            0.0,
+            spatial.form_scale,
+            1.0,
+        ],
+        bands: spatial.bands,
+        stats: [
+            spatial.anisotropy,
+            spatial.edge_density,
+            spatial.contrast,
+            spatial.periodicity_scale,
+        ],
+        relief: [
+            spatial.component_size_mean,
+            spatial.relief,
+            spatial.spatial_roughness,
+            spatial.flow,
+        ],
+        seed: [seed, origin_form_code(Origin::Inferred), u32::from(ProducerRelation::InferredClosure.code()), 0],
+        appearance: [SURFACE_FACE_REFLECTANCE, SURFACE_ATLAS_NONE, SURFACE_APPEARANCE_SAMPLE_BEFORE_FORM, 0],
+        uv: spatial.uv,
+    };
+    form.validate()?;
+    Ok(form)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ArchitectureSurfaceInput {
+    pub role: u32,
+    pub material_form: u32,
+    pub form_scale: f32,
+    pub roughness: f32,
+    pub metallic: f32,
+    pub albedo: [f32; 3],
+    pub emission: f32,
+    pub origin: rheo_dzog::provenance::Origin,
+    pub generation: u32,
+    /// Seed-measured closure record `[lamp_white_mix, lamp_radiance, trim_level, trim_neutral_mix]`.
+    pub closure: [f32; 4],
+    /// Reserved field swatch tile granted only to observed provenance.
+    pub field_atlas: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct ArchitectureFormKey {
+    role: u32,
+    material_form: u32,
+    form_scale: u32,
+    roughness: u32,
+    metallic: u32,
+    albedo: [u32; 3],
+    emission: u32,
+    origin: u32,
+    generation: u32,
+    closure: [u32; 4],
+    field_atlas: u32,
+}
+
+fn architecture_form_key(input: &ArchitectureSurfaceInput) -> ArchitectureFormKey {
+    ArchitectureFormKey {
+        role: input.role,
+        material_form: input.material_form,
+        form_scale: input.form_scale.to_bits(),
+        roughness: input.roughness.to_bits(),
+        metallic: input.metallic.to_bits(),
+        albedo: [
+            input.albedo[0].to_bits(),
+            input.albedo[1].to_bits(),
+            input.albedo[2].to_bits(),
+        ],
+        emission: input.emission.to_bits(),
+        origin: origin_form_code(input.origin),
+        generation: input.generation,
+        closure: [
+            input.closure[0].to_bits(),
+            input.closure[1].to_bits(),
+            input.closure[2].to_bits(),
+            input.closure[3].to_bits(),
+        ],
+        field_atlas: input.field_atlas.unwrap_or(SURFACE_ATLAS_NONE),
+    }
+}
+
+/// Preserve the seed material's chromaticity while setting the reflectance
+/// luminance for one carrier. Runs once on the host; the shader sees only the
+/// resulting albedo data.
+fn architecture_albedo(seed_rgb: [f32; 3], level: f32, gain: f32) -> [f32; 3] {
+    let seed_luma = (0.2126 * seed_rgb[0] + 0.7152 * seed_rgb[1] + 0.0722 * seed_rgb[2]).max(0.04);
+    let mut out = [0.0f32; 3];
+    for axis in 0..3 {
+        let ratio = (seed_rgb[axis] / seed_luma.max(0.04)).clamp(0.50, 2.00);
+        let tint = 1.0 + (ratio - 1.0) * 0.55;
+        out[axis] = (tint * level * gain).clamp(0.012, 0.90);
+    }
+    out
+}
+
+fn architecture_spatial_data(
+    role: u32,
+    material_form: u32,
+    form_scale: f32,
+    rough: f32,
+    closure: [f32; 4],
+) -> (f32, f32, f32, [f32; 3], SurfaceSpatialData) {
+    // (level, gain, neutral_mix, neutral_color, spatial)
+    let trim_level = if closure[2].is_finite() && closure[2] >= 0.0 {
+        closure[2]
+    } else {
+        1.0
+    };
+    let trim_mix = clamp01(closure[3]);
+    let neutral_trim = [0.96, 0.92, 0.84];
+    let neutral_white = [1.0, 1.0, 1.0];
+    let std = |form_scale: f32| {
+        let scale = if form_scale.is_finite() && form_scale > 0.0 {
+            form_scale.clamp(0.02, 8.0)
+        } else {
+            0.5
+        };
+        SurfaceSpatialData {
+            bands: [0.25, 0.25, 0.25, 0.25],
+            anisotropy: 0.0,
+            edge_density: 0.05,
+            contrast: 0.10,
+            periodicity_scale: 0.0,
+            component_size_mean: 0.45,
+            relief: 0.10,
+            spatial_roughness: clamp01(rough),
+            flow: 0.0,
+            form_scale: scale,
+            uv: [1.0, 1.0, 0.0, 1.0],
+        }
+    };
+    let (level, gain, neutral_mix, neutral_color, form): (f32, f32, f32, [f32; 3], u32) =
+        match material_form {
+            34 => (0.36, 0.62, 0.0, neutral_trim, 3),   // masonry
+            35 => (0.36, 0.62, 0.0, neutral_trim, 1),   // timber
+            36 => (trim_level, 1.16, trim_mix, neutral_trim, 0), // crown trim
+            37 => (0.07, 0.62, 0.0, neutral_trim, 0),   // dark reveal
+            38 => (0.42, 0.62, 0.0, neutral_trim, 0),   // decal
+            39 => (0.56, 0.62, 0.0, neutral_trim, 9),   // wall panel
+            40 => (0.36, 0.62, 0.0, neutral_white, 9),  // screen
+            41 => (0.22, 0.62, 0.0, neutral_trim, 5),   // rib
+            42 => (0.42, 0.62, 0.0, neutral_trim, 2),   // accent cloth
+            43 => (0.56, 0.62, 0.0, neutral_trim, 9),   // vent
+            44 => (0.22, 0.62, 0.0, neutral_trim, 9),   // machine
+            0 => match role {
+                1 | 9 => (1.12, 0.62, 0.0, neutral_trim, 4), // floor tiles
+                3 => (0.125, 0.62, 0.0, neutral_trim, 6),    // ceiling
+                4 => (0.50, 0.62, 0.0, neutral_trim, 5),     // facade slats
+                5 => (0.30, 0.62, 0.0, neutral_trim, 7),     // stone
+                6 => (0.22, 0.62, 0.0, neutral_trim, 5),     // beam
+                7 => (0.085, 0.62, 0.0, neutral_trim, 5),    // portal frame
+                8 => (0.70, 0.62, clamp01(closure[0]), neutral_white, 0), // luminaire
+                10 => (0.36, 0.62, 0.0, neutral_trim, 3),
+                11 => (trim_level, 1.16, trim_mix, neutral_trim, 0),
+                12 => (0.07, 0.62, 0.0, neutral_trim, 0),
+                13 => (0.36, 0.62, 0.0, neutral_white, 9),
+                14 => (0.22, 0.62, 0.0, neutral_trim, 5),
+                15 => (0.42, 0.62, 0.0, neutral_trim, 2),
+                16 => (0.56, 0.62, 0.0, neutral_trim, 9),
+                17 => (0.22, 0.62, 0.0, neutral_trim, 9),
+                _ => (0.36, 0.62, 0.0, neutral_trim, 0),
+            },
+            _ => (0.36, 0.62, 0.0, neutral_trim, 0),
+        };
+    let mut spatial = match form {
+        1 => {
+            let mut s = std(form_scale);
+            s.bands = normalized_bands([0.38, 0.42, 0.30, 0.18]);
+            s.anisotropy = 0.78;
+            s.edge_density = 0.16;
+            s.contrast = 0.32;
+            s.periodicity_scale = 1.0;
+            s.relief = 0.50;
+            s.component_size_mean = 0.26;
+            s.uv = [0.35, 1.0, 0.0, 1.0];
+            if !(form_scale.is_finite() && form_scale > 0.0) {
+                s.form_scale = 0.26;
+            }
+            s
+        }
+        2 => {
+            let mut s = std(form_scale);
+            s.bands = normalized_bands([0.16, 0.28, 0.36, 0.20]);
+            s.anisotropy = 0.40;
+            s.edge_density = 0.10;
+            s.contrast = 0.28;
+            s.periodicity_scale = 1.0;
+            s.relief = 0.35;
+            s.uv = [1.0, 1.0, 0.0, 1.0];
+            s
+        }
+        3 => {
+            let mut s = std(form_scale);
+            s.bands = normalized_bands([0.30, 0.35, 0.22, 0.12]);
+            s.anisotropy = 0.55;
+            s.edge_density = 0.38;
+            s.contrast = 0.34;
+            s.periodicity_scale = 1.0;
+            s.relief = 0.55;
+            s.component_size_mean = 0.52;
+            s.uv = [1.0, 0.5, 0.0, 1.0];
+            if !(form_scale.is_finite() && form_scale > 0.0) {
+                s.form_scale = 0.52;
+            }
+            s
+        }
+        4 => {
+            let mut s = std(form_scale);
+            s.bands = normalized_bands([0.20, 0.28, 0.22, 0.12]);
+            s.anisotropy = 0.10;
+            s.edge_density = 0.32;
+            s.contrast = 0.28;
+            s.periodicity_scale = 1.0;
+            s.relief = 0.32;
+            s.component_size_mean = 0.60;
+            s.uv = [1.0, 1.0, 0.0, 1.0];
+            if !(form_scale.is_finite() && form_scale > 0.0) {
+                s.form_scale = 1.28;
+            }
+            s
+        }
+        5 => {
+            let mut s = std(form_scale);
+            s.bands = normalized_bands([0.10, 0.28, 0.34, 0.20]);
+            s.anisotropy = 0.80;
+            s.edge_density = 0.35;
+            s.contrast = 0.30;
+            s.periodicity_scale = 1.0;
+            s.relief = 0.40;
+            s.component_size_mean = 0.18;
+            s.uv = [1.0, 1.0, 0.0, 1.0];
+            if !(form_scale.is_finite() && form_scale > 0.0) {
+                s.form_scale = 0.16;
+            }
+            s
+        }
+        6 => {
+            let mut s = std(form_scale);
+            s.bands = normalized_bands([0.18, 0.22, 0.22, 0.14]);
+            s.anisotropy = 0.20;
+            s.edge_density = 0.28;
+            s.contrast = 0.22;
+            s.periodicity_scale = 1.0;
+            s.relief = 0.25;
+            s.uv = [1.0, 1.0, 0.0, 1.0];
+            if !(form_scale.is_finite() && form_scale > 0.0) {
+                s.form_scale = 0.65;
+            }
+            s
+        }
+        7 => {
+            let mut s = std(form_scale);
+            s.bands = normalized_bands([0.24, 0.32, 0.24, 0.12]);
+            s.anisotropy = 0.50;
+            s.edge_density = 0.36;
+            s.contrast = 0.30;
+            s.periodicity_scale = 1.0;
+            s.relief = 0.45;
+            s.uv = [1.0, 0.5, 0.0, 1.0];
+            if !(form_scale.is_finite() && form_scale > 0.0) {
+                s.form_scale = 0.48;
+            }
+            s
+        }
+        9 => {
+            let mut s = std(form_scale);
+            s.bands = normalized_bands([0.20, 0.30, 0.28, 0.16]);
+            s.anisotropy = 0.30;
+            s.edge_density = 0.42;
+            s.contrast = 0.30;
+            s.periodicity_scale = 1.0;
+            s.relief = 0.45;
+            s.uv = [1.0, 1.0, 0.0, 1.0];
+            if !(form_scale.is_finite() && form_scale > 0.0) {
+                s.form_scale = 0.62;
+            }
+            s
+        }
+        _ => std(form_scale),
+    };
+    spatial.spatial_roughness = clamp01(rough);
+    (level, gain, neutral_mix, neutral_color, spatial)
+}
+
+/// Compile one exact-architecture carrier into a surface form row. Role and
+/// material-form are host-side indexing hints into the measured surface data;
+/// the shader receives data only.
+pub fn compile_architecture_surface_form(
+    input: &ArchitectureSurfaceInput,
+) -> Result<SurfaceFormGpu, String> {
+    use rheo_dzog::provenance::ProducerRelation;
+    let all_finite = input.albedo.iter().all(|value| value.is_finite())
+        && input.form_scale.is_finite()
+        && input.roughness.is_finite()
+        && input.metallic.is_finite()
+        && input.emission.is_finite()
+        && input.closure.iter().all(|value| value.is_finite());
+    if !all_finite {
+        return Err("architecture surface form input is not finite".into());
+    }
+    if input.metallic < 0.0 || input.metallic > 1.0 || input.roughness < 0.0 || input.roughness > 1.0
+    {
+        return Err("architecture surface form optics out of range".into());
+    }
+    let closure = [
+        clamp01(input.closure[0]),
+        input.closure[1].max(0.0),
+        input.closure[2].max(0.0),
+        clamp01(input.closure[3]),
+    ];
+    let (level, gain, neutral_mix, neutral_color, spatial) =
+        architecture_spatial_data(input.role, input.material_form, input.form_scale, input.roughness, closure);
+    let seed = [
+        clamp01(input.albedo[0]),
+        clamp01(input.albedo[1]),
+        clamp01(input.albedo[2]),
+    ];
+    let base = architecture_albedo(seed, level, gain);
+    let albedo = [
+        base[0] + (neutral_color[0] - base[0]) * neutral_mix,
+        base[1] + (neutral_color[1] - base[1]) * neutral_mix,
+        base[2] + (neutral_color[2] - base[2]) * neutral_mix,
+    ];
+    let producer = if input.origin.writes_evidence() {
+        ProducerRelation::ObservedEvidence
+    } else {
+        ProducerRelation::InferredClosure
+    };
+    let (coverage, atlas_tile, flags) = if input.origin.writes_evidence() {
+        if let Some(tile) = input.field_atlas {
+            if tile < FIELD_ATLAS_TILES as u32 {
+                (1.0, tile, SURFACE_APPEARANCE_SAMPLE_BEFORE_FORM)
+            } else {
+                (1.0, SURFACE_ATLAS_NONE, SURFACE_APPEARANCE_SAMPLE_BEFORE_FORM)
+            }
+        } else {
+            (1.0, SURFACE_ATLAS_NONE, SURFACE_APPEARANCE_SAMPLE_BEFORE_FORM)
+        }
+    } else {
+        (1.0, SURFACE_ATLAS_NONE, SURFACE_APPEARANCE_SAMPLE_BEFORE_FORM)
+    };
+    let emission = if input.role == 8 && input.material_form == 0 {
+        input.emission.max(if closure[1] > 0.0 { closure[1] } else { 0.88 })
+    } else {
+        input.emission.max(0.0)
+    };
+    let seed_hash = surface_seed_hash(
+        input.role as usize,
+        input.material_form,
+        &[
+            input.form_scale.to_bits(),
+            input.roughness.to_bits(),
+            input.metallic.to_bits(),
+            input.albedo[0].to_bits(),
+            input.albedo[1].to_bits(),
+            input.albedo[2].to_bits(),
+            input.emission.to_bits(),
+            origin_form_code(input.origin),
+            input.generation,
+            input.closure[0].to_bits(),
+            input.closure[1].to_bits(),
+            input.closure[2].to_bits(),
+            input.closure[3].to_bits(),
+        ],
+    );
+    let form = SurfaceFormGpu {
+        albedo: [
+            clamp01(albedo[0]),
+            clamp01(albedo[1]),
+            clamp01(albedo[2]),
+            clamp01(if input.roughness > 0.0 { input.roughness } else { 0.55 }),
+        ],
+        optics: [clamp01(input.metallic), emission, spatial.form_scale, coverage],
+        bands: spatial.bands,
+        stats: [
+            spatial.anisotropy,
+            spatial.edge_density,
+            spatial.contrast,
+            spatial.periodicity_scale,
+        ],
+        relief: [
+            spatial.component_size_mean,
+            spatial.relief,
+            spatial.spatial_roughness,
+            spatial.flow,
+        ],
+        seed: [
+            seed_hash,
+            origin_form_code(input.origin),
+            u32::from(producer.code()),
+            input.generation,
+        ],
+        appearance: [SURFACE_FACE_REFLECTANCE, atlas_tile, flags, 0],
+        uv: spatial.uv,
+    };
+    form.validate()?;
+    Ok(form)
+}
+
+/// Bounded CPU mirror of the shader's surface-form table.
+#[derive(Clone, Debug)]
+pub struct SurfaceFormTable {
+    forms: Vec<SurfaceFormGpu>,
+    arch_slots: std::collections::HashMap<ArchitectureFormKey, u32>,
+    arch_next: usize,
+    pub arch_dropped: usize,
+}
+
+impl Default for SurfaceFormTable {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SurfaceFormTable {
+    pub fn new() -> Self {
+        Self {
+            forms: vec![SurfaceFormGpu::default(); SURFACE_FORM_SLOTS],
+            arch_slots: std::collections::HashMap::new(),
+            arch_next: SURFACE_FORM_ARCH_BASE + 1,
+            arch_dropped: 0,
+        }
+    }
+
+    pub fn reset_arch(&mut self) {
+        self.arch_slots.clear();
+        self.arch_next = SURFACE_FORM_ARCH_BASE + 1;
+        self.arch_dropped = 0;
+        for form in &mut self.forms[SURFACE_FORM_ARCH_BASE..] {
+            *form = SurfaceFormGpu::default();
+        }
+    }
+
+    pub fn set_synth(&mut self, slot: usize, form: SurfaceFormGpu) -> Result<(), String> {
+        if slot >= SYNTH_SURFACE_FORM_SLOTS {
+            return Err("surface form synthetic slot is out of bounds".into());
+        }
+        form.validate()?;
+        self.forms[slot] = form;
+        Ok(())
+    }
+
+    pub fn intern_arch(
+        &mut self,
+        input: &ArchitectureSurfaceInput,
+        form: SurfaceFormGpu,
+    ) -> Result<u32, String> {
+        form.validate()?;
+        let key = architecture_form_key(input);
+        if let Some(&index) = self.arch_slots.get(&key) {
+            return Ok(index);
+        }
+        if self.arch_next >= SURFACE_FORM_SLOTS {
+            self.arch_dropped += 1;
+            return Ok(SURFACE_FORM_ARCH_BASE as u32);
+        }
+        let index = self.arch_next;
+        self.arch_next += 1;
+        self.forms[index] = form;
+        self.arch_slots.insert(key, index as u32);
+        Ok(index as u32)
+    }
+
+    pub fn form(&self, index: usize) -> Option<&SurfaceFormGpu> {
+        self.forms.get(index)
+    }
+
+    pub fn arch_count(&self) -> usize {
+        self.arch_next.saturating_sub(SURFACE_FORM_ARCH_BASE + 1)
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        bytemuck::cast_slice(&self.forms)
+    }
+}
+
 /// A bounded material pool with LRU residency. The pool is one active set over
 /// material records: geometry keeps a logical index, the frame maps it to a
 /// slot, and a record that does not fit is a labelled absence, not a silent
@@ -4867,6 +5802,9 @@ pub struct RoomRenderer {
     wit_params: wgpu::Buffer,
     material_tiles: wgpu::Buffer,
     synthetic_materials: wgpu::Buffer,
+    surface_forms: wgpu::Buffer,
+    surface_form_table: SurfaceFormTable,
+    surface_form_hash: u64,
     observed_texture_hash: u64,
     observed_texture_count: usize,
     /// Material -> texture index from the observed scene (rebuilt on change).
@@ -5606,6 +6544,7 @@ impl RoomRenderer {
                     },
                 ),
                 entry(41, storage(true)),
+                entry(44, storage(true)),
                 wgpu::BindGroupLayoutEntry {
                     binding: 45,
                     visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
@@ -7679,6 +8618,12 @@ impl RoomRenderer {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let surface_forms = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room surface forms"),
+            size: (SURFACE_FORM_SLOTS * SURFACE_FORM_SLOT_BYTES) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let observed_page_roots = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dzog room observed page roots"),
             size: 528,
@@ -8382,6 +9327,10 @@ impl RoomRenderer {
                 wgpu::BindGroupEntry {
                     binding: 45,
                     resource: synthetic_materials.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 44,
+                    resource: surface_forms.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 46,
@@ -9234,6 +10183,9 @@ impl RoomRenderer {
             wit_params,
             material_tiles,
             synthetic_materials,
+            surface_forms,
+            surface_form_table: SurfaceFormTable::new(),
+            surface_form_hash: 0,
             observed_texture_hash: 0,
             billboards: Vec::new(),
             billboard_pipeline: None,
@@ -10143,6 +11095,19 @@ impl RoomRenderer {
                 0.0,
             ]),
         );
+    }
+
+    fn upload_surface_forms(&mut self, queue: &wgpu::Queue) {
+        let bytes = self.surface_form_table.bytes();
+        let mut hash = 1469598103934665603u64;
+        for &byte in bytes {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(1099511628211);
+        }
+        if hash != self.surface_form_hash {
+            queue.write_buffer(&self.surface_forms, 0, bytes);
+            self.surface_form_hash = hash;
+        }
     }
 
     pub fn set_field_texture(&mut self, queue: &wgpu::Queue, rgba: &[u8], thresholds: [f32; 2]) {
@@ -13105,10 +14070,14 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                     let record = material_record_bytes(material);
                     let base = slot * MATERIAL_SLOT_BYTES;
                     material_bytes[base..base + MATERIAL_SLOT_BYTES].copy_from_slice(&record);
+                    let form = compile_material_surface_form(slot, material)
+                        .unwrap_or_else(|_| SurfaceFormGpu::default());
+                    let _ = self.surface_form_table.set_synth(slot, form);
                 }
             }
             self.has_secondary_materials = has_secondary;
             queue.write_buffer(&self.synthetic_materials, 0, &material_bytes);
+            self.upload_surface_forms(queue);
             self.materials_dropped = self.material_pool.absent;
             self.materials_resident = self.material_pool.resident.len();
             self.materials_evicted = self.material_pool.evicted;
@@ -13878,8 +14847,65 @@ fn build_architecture_bvh(
             if let Some(l) = lights.first() { eprintln!("  first: pos {:?} int {} col {:?}", l.position, l.intensity, l.color); }
         }
         self.architecture_lights = lights;
+        // Compile one surface-form descriptor per unique architecture material
+        // and rewrite the uploaded carrier to point at its table row. The
+        // shader sees a data row, never a semantic role.
+        self.surface_form_table.reset_arch();
+        let closure = self.architecture_material;
+        let field_enabled = self.field_texture_enabled;
+        let mut gpu_triangles = Vec::with_capacity(triangles.len());
+        for tri in triangles {
+            let role = if tri.normal[3] <= -4100.0 {
+                (-tri.normal[3] - 4100.0).round().max(0.0) as u32
+            } else {
+                0
+            };
+            let origin = decode_architecture_provenance(tri.p2[3])
+                .unwrap_or(rheo_dzog::provenance::Origin::Inferred);
+            let material_form = if tri.uv0[1].is_finite() {
+                tri.uv0[1].round().max(0.0) as u32
+            } else {
+                0
+            };
+            let input = ArchitectureSurfaceInput {
+                role,
+                material_form,
+                form_scale: tri.uv0[0],
+                roughness: tri.uv0[2],
+                metallic: tri.uv0[3],
+                albedo: [tri.albedo[0], tri.albedo[1], tri.albedo[2]],
+                emission: tri.albedo[3],
+                origin,
+                generation: 0,
+                closure,
+                field_atlas: if field_enabled
+                    && origin.writes_evidence()
+                    && tri.normal[3] <= -4100.0
+                {
+                    Some(0)
+                } else {
+                    None
+                },
+            };
+            let form = compile_architecture_surface_form(&input).unwrap_or_default();
+            let index = self
+                .surface_form_table
+                .intern_arch(&input, form)
+                .unwrap_or(SURFACE_FORM_ARCH_BASE as u32);
+            let mut gpu = *tri;
+            gpu.normal[3] = -(4100.0 + index as f32);
+            if tri.normal[3] <= -4100.0 {
+                // The compiled form albedo is the carrier colour; the emission
+                // scalar stays in albedo.w.
+                gpu.albedo[0] = form.albedo[0];
+                gpu.albedo[1] = form.albedo[1];
+                gpu.albedo[2] = form.albedo[2];
+            }
+            gpu_triangles.push(gpu);
+        }
+        self.upload_surface_forms(queue);
         let (ordered, arch_nodes, arch_root) =
-            Self::build_architecture_bvh(triangles, self.observed_leaf_nodes as u32);
+            Self::build_architecture_bvh(&gpu_triangles, self.observed_leaf_nodes as u32);
         let size = std::mem::size_of::<ObservedTriangle>() as u64;
         let offset = self.observed_leaf_triangles as u64 * size;
         if !ordered.is_empty() {
@@ -17216,32 +18242,36 @@ mod tests {
     }
 
     #[test]
-    fn holon_inferred_ceiling_and_wall_uv_frames_are_distinct() {
-        // Floor/ceiling share |n.y| only as a plane test; conflating them put
-        // floor grout on ceilings and made tile 2 unreachable. Wall UVs use the
-        // horizontal tangent so diagonal walls keep world-scale texture.
+    fn surface_form_frame_uses_one_geometry_projection() {
         let shader = include_str!("room.wgsl");
-        assert!(shader.contains("let is_floor = n.y > 0.65;"));
-        assert!(shader.contains("let is_ceiling = n.y < -0.65;"));
-        assert!(shader.contains("let wall_coord = dot(p_hit, wall_tangent);"));
-        assert!(shader.contains("let wall_raw = vec2<f32>(normal.z, -normal.x);"));
-        assert!(shader.contains("vec2<f32>(dot(hit.p.xz, wall_t), hit.p.y)"));
+        assert!(shader.contains("fn surface_frame(p: vec3<f32>, n: vec3<f32>) -> SurfaceFrame"));
+        assert!(shader.contains("fn surface_form_for_hit(hit: Hit) -> SurfaceForm"));
+        assert!(shader.contains("let coord = vec2<f32>(dot(p, t), dot(p, b));"));
+        assert!(shader.contains("struct SurfaceForm"));
+        assert!(shader.contains("struct SurfaceFrame"));
     }
 
     #[test]
-    fn arch_wall_forms_carry_layered_relief_detail() {
+    fn surface_form_evaluator_is_band_limited_and_data_driven() {
         let shader = include_str!("room.wgsl");
         for token in [
-            "struct ArchReflectance",
-            "fn arch_panel_height",
-            "fn arch_brick_height",
-            "n_bump = normalize(n - grad * (0.055 * pdetail)",
-            "n_bump = normalize(n - grad * (0.075 * resolved)",
-            "plate_edge",
-            "face_grain",
-            "n_bump = normalize(n - wall_tangent * (grain - 0.5)",
+            "fn evaluate_micro_surface(",
+            "fn micro_terms(",
+            "fn micro_height(",
+            "fn surface_page_sample(",
+            "fn surface_origin_writes_evidence(form: SurfaceForm) -> bool",
+            "form.bands",
+            "form.albedo.a",
+            "form.optics.z",
+            "form.stats.x",
+            "form.relief.y",
+            "detail_fade(freq * fp_cells)",
+            "pixel_footprint(p, n)",
+            "form.appearance.y",
+            "form.appearance.z",
+            "form.appearance.w",
         ] {
-            assert!(shader.contains(token), "missing wall relief law: {token}");
+            assert!(shader.contains(token), "missing micro-surface law: {token}");
         }
     }
 
@@ -19465,45 +20495,76 @@ mod architecture_closure_tests {
     use super::*;
 
     #[test]
-    fn architecture_role_10_11_12_branches_are_material_descriptors() {
+    fn surface_shader_parses_and_has_no_role_or_descriptor_branches() {
         let source = include_str!("room.wgsl");
-        assert!(source.contains("ARCH_FORM_WALL_MASONRY"));
-        assert!(source.contains("ARCH_FORM_WALL_TIMBER"));
-        assert!(source.contains("ARCH_FORM_CROWN_TRIM"));
-        assert!(source.contains("ARCH_FORM_DARK_REVEAL"));
-        assert!(source.contains("ARCH_FORM_DECAL"));
-        assert!(source.contains("descriptor == ARCH_FORM_DECAL"));
-        for token in [
-            "ROLE_LUMA_FLOOR", "ROLE_LUMA_CEILING", "ROLE_LUMA_FACADE",
-            "ROLE_LUMA_STONE", "ROLE_LUMA_BEAM", "ROLE_LUMA_PORTAL_FRAME",
-            "ROLE_LUMA_REVEAL", "ROLE_LUMA_CORRIDOR_WALL", "ROLE_LUMA_WALL",
-            "ROLE_LUMA_DECAL", "BRICK_BASE_WIDTH", "BRICK_ROW_ASPECT",
-            "BRICK_JOINT_U", "BRICK_JOINT_V", "WOOD_PLANK_WIDTH",
-            "WOOD_BOARD_ASPECT", "WOOD_SEAM", "WOOD_END_SEAM",
+        let module = naga::front::wgsl::parse_str(source).expect("room.wgsl parses");
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .expect("room.wgsl validates");
+        for (name, projected) in [
+            ("visibility", visibility_shader_source(source)),
+            ("resolve", resolve_shader_source(source)),
+            ("transport", transport_shader_source(source)),
+            ("diagnostic", diagnostic_shader_source(source)),
         ] {
-            assert!(source.contains(token), "missing named prior {token}");
+            naga::front::wgsl::parse_str(&projected)
+                .unwrap_or_else(|error| panic!("{name} projection: {error}"));
         }
-        assert!(source.contains("TRIM_REFLECTANCE_GAIN"));
-        assert!(source.contains("descriptor == ARCH_FORM_CROWN_TRIM"));
-        assert!(source.contains("descriptor == ARCH_FORM_DARK_REVEAL"));
-        assert!(source.contains("descriptor == ARCH_FORM_WALL_MASONRY || descriptor == ARCH_FORM_WALL_TIMBER"));
-        assert!(!source.contains("else if (role == 12u)"));
-        assert!(!source.contains("else if (role == 11u)"));
-        assert!(!source.contains("else if (role == 10u)"));
-        assert!(!source.contains("* 1.16, vec3<f32>(0.0), vec3<f32>(1.25)"));
-        assert!(!source.contains("u32(form_kind + 0.5) == 1u"));
+        for forbidden in [
+            "q2_role_reflectance",
+            "arch_panel_height",
+            "arch_brick_height",
+            "ARCH_FORM_",
+            "ROLE_LUMA_",
+            "role_luma_base",
+            "descriptor ==",
+            "role ==",
+            "let marble =",
+            "hit.color.g",
+            "material_micro",
+            "synth_material_color",
+            "holon_field_material",
+            "use_field_texture",
+            "field_material_lum",
+            "* 3.25",
+            "* 1.60",
+            "else if (role ==",
+            "is_floor =",
+            "is_ceiling =",
+        ] {
+            assert!(
+                !source.contains(forbidden),
+                "semantic shading branch survives: {forbidden}"
+            );
+        }
+        for required in [
+            "struct SurfaceForm",
+            "fn evaluate_micro_surface(",
+            "fn surface_split_mode(",
+            "SURFACE_FORM_SLOTS",
+        ] {
+            assert!(source.contains(required), "missing unified path: {required}");
+        }
     }
 
     #[test]
-    fn architecture_field_tile_uses_stable_material_luminance() {
+    fn surface_provenance_gates_observed_pages_before_sampling() {
         let source = include_str!("room.wgsl");
-        assert!(source.contains("let field_material_lum = select("));
-        assert!(source.contains("let lum = field_material_lum;"));
-        assert!(source.contains("let mat_lum = dot(seed_rgb, vec3<f32>(0.2126, 0.7152, 0.0722));"));
-        assert!(!source.contains("let lum = dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722));"));
-        // The visibility projection must not pull the full shade() helper in;
-        // a semicolon-ending comment before the shade signature previously
-        // split the block and dragged shade/ambient_field into visibility.
+        let function = source
+            .split("fn surface_page_sample(")
+            .nth(1)
+            .expect("surface_page_sample");
+        let gate = function.find("if (!observed_support").expect("provenance gate");
+        let first_sample = function
+            .find("textureSampleLevel(observed_textures")
+            .expect("observed page sample");
+        assert!(gate < first_sample, "atlas is read before the provenance gate");
+        assert!(source.contains("if (hit.page == 0xFFFFFFFDu || hit.synth == 4098u)"));
+        assert!(!source.contains("synth == 4098u && camera.field_tex.x > 0.5"));
+        assert!(source.contains("surface_origin_writes_evidence(form)"));
         let visibility = visibility_shader_source(SHADER);
         assert!(!visibility.contains("fn shade("));
         assert!(!visibility.contains("ambient_field("));
@@ -19646,8 +20707,8 @@ mod architecture_closure_tests {
         assert!(source.contains("camera.arch_bvh.x"));
         assert!(source.contains("camera.arch_bvh.y"));
         assert!(source.contains("camera.arch_bvh.z"));
-        assert!(source.contains("ARCH_FORM_VENT"));
-        assert!(source.contains("ARCH_FORM_MACHINE"));
+        assert!(source.contains("@binding(44) var<storage, read> surface_forms"));
+        assert!(source.contains("fn evaluate_micro_surface("));
     }
 
     #[test]
@@ -19658,24 +20719,269 @@ mod architecture_closure_tests {
         assert!(source.contains("ARCH_CONTACT_AO_RAYS"));
         assert!(source.contains("trace_architecture_shadow(origin, dir, ARCH_CONTACT_AO_RADIUS)"));
         assert!(source.contains("abs(n.x) > 0.9"));
-        assert!(source.contains("role == 8u || role == 13u"));
+        assert!(source.contains("hit.arch_form > 0u && micro.emission <= 0.0"));
         assert!(source.contains("abs(n.y) >= 0.999"));
-        assert!(source.contains("hit.arch_role == 0u"));
+        assert!(source.contains("hit.arch_form == 0u"));
         assert!(!source.contains("ARCH_WEDGE_AO_STRENGTH"));
     }
 
     #[test]
-    fn architecture_luminaire_and_trim_read_seed_closure_uniform() {
+    fn architecture_luminaire_and_trim_closure_is_compiled_into_the_form() {
         let source = include_str!("room.wgsl");
         assert!(source.contains("arch6: vec4<f32>"));
-        assert!(source.contains("holon_params.arch6.x"));
-        assert!(source.contains("holon_params.arch6.y"));
-        assert!(source.contains("holon_params.arch6.z"));
-        assert!(source.contains("holon_params.arch6.w"));
+        assert!(!source.contains("holon_params.arch6"));
         assert!(source.contains("holon_params.arch5.y"));
-        assert!(!source.contains("let lamp = mix(vec3<f32>(1.0), tint, 0.12);"));
-        assert!(!source.contains("radiance = lamp * 0.88;"));
-        assert!(!source.contains("role_luma_base(seed_rgb, 1.0)"));
-        assert!(!source.contains("vec3<f32>(0.96, 0.92, 0.84), 0.38)"));
+        let base = ArchitectureSurfaceInput {
+            role: 11,
+            material_form: 36,
+            form_scale: 0.3,
+            roughness: 0.5,
+            metallic: 0.0,
+            albedo: [0.5, 0.3, 0.2],
+            emission: 0.0,
+            origin: rheo_dzog::provenance::Origin::Inferred,
+            generation: 0,
+            closure: [0.12, 0.88, 1.0, 0.38],
+            field_atlas: None,
+        };
+        let a = compile_architecture_surface_form(&base).expect("trim form");
+        let mut b_in = base;
+        b_in.closure[2] = 1.6;
+        b_in.closure[3] = 0.0;
+        let b = compile_architecture_surface_form(&b_in).expect("trim form");
+        assert!(a.albedo[..3] != b.albedo[..3], "trim closure did not change the form");
+        let mut lamp = base;
+        lamp.role = 8;
+        lamp.material_form = 0;
+        lamp.closure[1] = 1.4;
+        let form = compile_architecture_surface_form(&lamp).expect("lamp form");
+        assert!(form.optics[1] >= 1.4);
+    }
+}
+
+#[cfg(test)]
+mod surface_form_tests {
+    use super::*;
+    use rheo_dzog::provenance::Origin;
+
+    fn material(kind: u32, form: [f32; 4], roughness: f32) -> crate::level::SyntheticMaterial {
+        crate::level::SyntheticMaterial {
+            base: [0.35, 0.30, 0.25],
+            accent: [0.2, 0.2, 0.2],
+            kind,
+            roughness,
+            form,
+            ..crate::level::SyntheticMaterial::default()
+        }
+    }
+
+    fn arch(role: u32, material_form: u32) -> ArchitectureSurfaceInput {
+        ArchitectureSurfaceInput {
+            role,
+            material_form,
+            form_scale: 0.5,
+            roughness: 0.55,
+            metallic: 0.0,
+            albedo: [0.42, 0.36, 0.28],
+            emission: 0.0,
+            origin: Origin::Inferred,
+            generation: 0,
+            closure: [0.12, 0.88, 1.0, 0.38],
+            field_atlas: None,
+        }
+    }
+
+    #[test]
+    fn surface_form_shader_layout_and_constants_match_host() {
+        let module = naga::front::wgsl::parse_str(include_str!("room.wgsl")).expect("wgsl");
+        let mut found = false;
+        for (_, ty) in module.types.iter() {
+            let naga::TypeInner::Struct { members, span } = &ty.inner else {
+                continue;
+            };
+            if members.first().and_then(|m| m.name.as_deref()) != Some("albedo")
+                || members.len() != 8
+            {
+                continue;
+            }
+            found = true;
+            let offset = |name: &str| {
+                members
+                    .iter()
+                    .find(|member| member.name.as_deref() == Some(name))
+                    .map(|member| member.offset)
+                    .unwrap_or_else(|| panic!("missing {name}"))
+            };
+            assert_eq!(offset("albedo"), 0);
+            assert_eq!(offset("optics"), 16);
+            assert_eq!(offset("bands"), 32);
+            assert_eq!(offset("stats"), 48);
+            assert_eq!(offset("relief"), 64);
+            assert_eq!(offset("seed"), 80);
+            assert_eq!(offset("appearance"), 96);
+            assert_eq!(offset("uv"), 112);
+            assert_eq!(*span, 128);
+        }
+        assert!(found, "SurfaceForm struct not found");
+        assert_eq!(std::mem::size_of::<SurfaceFormGpu>(), SURFACE_FORM_SLOT_BYTES);
+        assert_eq!(SURFACE_FORM_SLOT_BYTES, 128);
+        let shader = include_str!("room.wgsl");
+        assert!(shader.contains("const SURFACE_FORM_SLOTS: u32 = 1024u;"));
+        assert!(shader.contains("const SURFACE_FORM_ARCH_BASE: u32 = 256u;"));
+        assert!(shader.contains("const FIELD_ATLAS_TILES: u32 = 5u;"));
+        assert_eq!(SURFACE_FORM_SLOTS, 1024);
+        assert_eq!(SURFACE_FORM_ARCH_BASE, 256);
+        assert_eq!(FIELD_ATLAS_TILES, 5);
+    }
+
+    #[test]
+    fn surface_form_validation_rejects_invalid_and_inferred_pages() {
+        let base = SurfaceFormGpu::default();
+        assert!(base.validate().is_ok());
+        let mut bad = base;
+        bad.albedo[0] = f32::NAN;
+        assert!(bad.validate().is_err());
+        let mut bad = base;
+        bad.optics[3] = 2.0;
+        assert!(bad.validate().is_err());
+        let mut inferred_page = base;
+        inferred_page.appearance = [SURFACE_FACE_RADIANCE, SURFACE_ATLAS_NONE, 0, 0];
+        assert!(inferred_page.validate().is_err());
+        let mut inferred_atlas = base;
+        inferred_atlas.appearance = [SURFACE_FACE_REFLECTANCE, 7, 0, 0];
+        assert!(inferred_atlas.validate().is_err());
+        // Observed supports may carry a confident radiance page or field tile.
+        let mut observed = base;
+        observed.seed[1] = 0;
+        observed.seed[2] = 0;
+        observed.appearance = [SURFACE_FACE_RADIANCE, 0, 1, 0];
+        assert!(observed.validate().is_ok());
+        // An observed origin with an inferred producer relation is unlawful.
+        let mut unlawful = observed;
+        unlawful.seed[2] = 3;
+        assert!(unlawful.validate().is_err());
+        // Atlas tile bounds.
+        let mut out_of_atlas = observed;
+        out_of_atlas.appearance[1] = 256;
+        assert!(out_of_atlas.validate().is_err());
+    }
+
+    #[test]
+    fn pattern_roughness_scale_data_changes_the_compiled_form() {
+        let brick = material(3, [3.0, 0.7, 0.52, 0.5], 0.45);
+        let form = compile_material_surface_form(0, &brick).expect("form");
+        assert_eq!(form.appearance[0], SURFACE_FACE_REFLECTANCE);
+        assert_eq!(form.appearance[1], SURFACE_ATLAS_NONE);
+        assert_eq!(form.seed[1], 2, "synthetic material form is inferred");
+        assert!(form.writes_evidence() == false);
+        let sum: f32 = form.bands.iter().sum();
+        assert!((sum - 1.0).abs() < 1.0e-4, "bands not normalized: {sum}");
+        let again = compile_material_surface_form(0, &brick).expect("form");
+        assert_eq!(form, again, "compiler is not deterministic");
+        // Pattern data changes the spatial bands.
+        let plain = material(2, [0.0, 0.0, 0.0, 0.0], 0.45);
+        let plain_form = compile_material_surface_form(0, &plain).expect("form");
+        assert!(form.bands != plain_form.bands);
+        // Roughness changes the reflective lobe datum.
+        let mut rough = brick;
+        rough.roughness = 0.9;
+        let rough_form = compile_material_surface_form(0, &rough).expect("form");
+        assert!(form.albedo[3] != rough_form.albedo[3]);
+        assert!(form.relief[2] != rough_form.relief[2]);
+        // Scale changes the periodic pitch.
+        let mut scaled = brick;
+        scaled.form[2] = 1.4;
+        let scaled_form = compile_material_surface_form(0, &scaled).expect("form");
+        assert!(form.optics[2] != scaled_form.optics[2]);
+        // Relief depth changes the relief datum.
+        let mut flat = brick;
+        flat.form[1] = 0.1;
+        let flat_form = compile_material_surface_form(0, &flat).expect("form");
+        assert!(form.relief[1] != flat_form.relief[1]);
+        // Invalid input is rejected.
+        let mut broken = brick;
+        broken.base[0] = f32::INFINITY;
+        assert!(compile_material_surface_form(0, &broken).is_err());
+        assert!(compile_material_surface_form(SYNTH_SURFACE_FORM_SLOTS, &brick).is_err());
+    }
+
+    #[test]
+    fn architecture_form_compiler_is_data_driven_and_provenance_isolated() {
+        let base = arch(10, 34);
+        let form = compile_architecture_surface_form(&base).expect("arch form");
+        assert_eq!(form.appearance[0], SURFACE_FACE_REFLECTANCE);
+        assert_eq!(form.appearance[1], SURFACE_ATLAS_NONE);
+        assert!(!form.writes_evidence());
+        let mut timber = base;
+        timber.material_form = 35;
+        let timber_form = compile_architecture_surface_form(&timber).expect("timber");
+        assert!(form.bands != timber_form.bands);
+        assert!(form.uv != timber_form.uv);
+        let mut rough = base;
+        rough.roughness = 0.9;
+        let rough_form = compile_architecture_surface_form(&rough).expect("rough");
+        assert!(form.albedo[3] != rough_form.albedo[3]);
+        let mut scaled = base;
+        scaled.form_scale = 1.7;
+        let scaled_form = compile_architecture_surface_form(&scaled).expect("scale");
+        assert!(form.optics[2] != scaled_form.optics[2]);
+        let mut broken = base;
+        broken.albedo[0] = f32::NAN;
+        assert!(compile_architecture_surface_form(&broken).is_err());
+        // An observed support may sample a reserved de-lit field swatch tile.
+        let mut observed = base;
+        observed.origin = Origin::Observed;
+        observed.field_atlas = Some(0);
+        let observed_form = compile_architecture_surface_form(&observed).expect("observed");
+        assert!(observed_form.writes_evidence());
+        assert_eq!(observed_form.appearance[1], 0);
+        assert!(observed_form.validate().is_ok());
+        // A non-reserved tile is not silently used as a field swatch.
+        let mut outside = observed;
+        outside.field_atlas = Some(FIELD_ATLAS_TILES as u32 + 1);
+        let outside_form = compile_architecture_surface_form(&outside).expect("observed");
+        assert_eq!(outside_form.appearance[1], SURFACE_ATLAS_NONE);
+    }
+
+    #[test]
+    fn surface_form_table_is_bounded_dedupes_and_preserves_atlas_ownership() {
+        let mut table = SurfaceFormTable::new();
+        assert_eq!(
+            table.bytes().len(),
+            SURFACE_FORM_SLOTS * SURFACE_FORM_SLOT_BYTES
+        );
+        let brick = material(3, [3.0, 0.7, 0.52, 0.5], 0.45);
+        let form = compile_material_surface_form(0, &brick).expect("form");
+        table.set_synth(0, form).expect("synth slot");
+        assert!(table.set_synth(SYNTH_SURFACE_FORM_SLOTS, form).is_err());
+        let a = arch(10, 34);
+        let form_a = compile_architecture_surface_form(&a).expect("form");
+        let first = table.intern_arch(&a, form_a).expect("intern");
+        let second = table.intern_arch(&a, form_a).expect("intern");
+        assert_eq!(first, second, "identical architecture form is not deduped");
+        let mut b = a;
+        b.form_scale = 0.75;
+        let form_b = compile_architecture_surface_form(&b).expect("form");
+        let third = table.intern_arch(&b, form_b).expect("intern");
+        assert_ne!(first, third);
+        assert_eq!(table.arch_count(), 2);
+        // Bounded bank: overflow falls back to the neutral arch row and reports
+        // the drop instead of writing past the table.
+        for index in 0..SURFACE_FORM_SLOTS {
+            let mut unique = a;
+            unique.form_scale = 0.5 + index as f32 * 0.001;
+            let form = compile_architecture_surface_form(&unique).expect("form");
+            let _ = table.intern_arch(&unique, form).expect("intern");
+        }
+        assert!(table.arch_dropped > 0);
+        assert!(table.arch_count() <= SURFACE_FORM_SLOTS - SURFACE_FORM_ARCH_BASE - 1);
+        table.reset_arch();
+        assert_eq!(table.arch_count(), 0);
+        assert_eq!(table.arch_dropped, 0);
+        // Atlas ownership stays split: material tiles are 5..256; field tiles
+        // 0..5 stay reserved and only observed forms can name one.
+        assert_eq!(material_tile_candidates().start, FIELD_ATLAS_TILES);
+        assert_eq!(table.form(0).unwrap().appearance[1], SURFACE_ATLAS_NONE);
+        assert_eq!(table.form(SURFACE_FORM_ARCH_BASE).unwrap().appearance[1], SURFACE_ATLAS_NONE);
     }
 }

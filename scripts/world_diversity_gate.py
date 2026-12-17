@@ -6,8 +6,8 @@ For each world bundle:
   2. `dzog-gen --unfold-scene --diagnostics` -> projection + closure chamber
      report (one structured JSON, no log parsing);
   3. checks theme entropy/dominance/feature support/extent variation, closure
-     chamber-signature diversity, per-chamber structural style/variant spread
-     and per-world form consistency;
+     chamber-signature diversity, contact-graph plan topology/edges, per-chamber
+     measured material form/topology-class spread and per-world form consistency;
   4. writes report.json + summary.md under /mnt/storage/opencode/world_diversity_gate.
 
 Controls (static clip, frame shuffle, video swap) remain enforced by the
@@ -154,6 +154,26 @@ def main() -> int:
             f"portals={route.get('portal_count')} luminaires={route.get('observed_luminaires')} "
             f"features={route.get('feature_count')} speed={route.get('walk_speed_mps', 0.0):.2f}",
         )
+        route_edges = route.get("edges") or []
+        route_path = route.get("path") or []
+        plan_tree_edges = sum(1 for e in (closure or {}).get("edges", []) if e.get("tree"))
+        route_tree_edges = sum(1 for e in route_edges if e.get("tree"))
+        route_graph_ok = (
+            len(route_edges) >= max(len(route.get("stops") or []) - 1, 0)
+            and len(route_path) >= len(route.get("stops") or [])
+            and route_tree_edges >= max(len(route.get("stops") or []) - 1, 0)
+            and all(
+                step.get("via_edge") is not None
+                for step in route_path[1:2]
+            )
+        )
+        check(
+            f"{label}: route walks the contact-graph tree path (no teleport)",
+            route_graph_ok,
+            f"path={len(route_path)} edges={len(route_edges)} "
+            f"tree_edges={route_tree_edges} levels={route.get('levels')} "
+            f"branches={route.get('branches')} loops={route.get('loops')}",
+        )
         chamber_rows = closure.get("chambers") or []
         route_stops = route.get("stops") or []
         aligned = len(chamber_rows) == len(route_stops) and all(
@@ -296,25 +316,63 @@ def main() -> int:
             f"chambers={len(chambers)} distinct={(closure or {}).get('distinct_signatures')} "
             f"repeat={(closure or {}).get('repeated_ratio', 1.0):.2f}",
         )
+        closure_edges = (closure or {}).get("edges") or []
+        cyclic_hits = sum(
+            1
+            for chamber in chambers
+            if (int(chamber.get("portal_kind", -1)) % 3)
+            == (int(chamber.get("k", 0)) % 3)
+        )
+        cyclic_fraction = cyclic_hits / max(len(chambers), 1)
+        plan_fields_ok = all(
+            ("floor_y" in chamber and "sky_openness" in chamber)
+            for chamber in chambers
+        ) if chambers else False
+        check(
+            f"{label}: closure is a contact-graph plan (edges/tree/sky/levels, no k%3 kit)",
+            bool(closure)
+            and len(closure_edges) >= max(len(chambers) - 1, 0)
+            and plan_tree_edges >= max(len(chambers) - 1, 0)
+            and plan_fields_ok
+            and cyclic_fraction < 0.80
+            and any(
+                float(chamber.get("sky_openness", 0.0)) > 0.0
+                or float(chamber.get("ceiling_openness", 0.0)) > 0.0
+                for chamber in chambers
+            ),
+            f"edges={len(closure_edges)} tree={plan_tree_edges} "
+            f"loops={(closure or {}).get('loops')} branches={(closure or {}).get('branches')} "
+            f"levels={(closure or {}).get('levels')} cyclic={cyclic_fraction:.2f}",
+        )
         variant_counts = (closure or {}).get("variant_counts", [0, 0, 0])
         variants_used = sum(1 for v in variant_counts if v > 0)
         check(
-            f"{label}: closure uses >=2 structural variants",
+            f"{label}: closure uses >=2 topology classes (leaf/chain/branch)",
             variants_used >= 2,
             f"variant counts {variant_counts}",
         )
         style_counts = (closure or {}).get("style_counts") or {}
-        panel_weight = form_weights.get("panel", 0.0)
-        non_panel_weight = 1.0 - panel_weight
-        if panel_weight > 0.5 and non_panel_weight > 0.10:
-            style_ok = style_counts.get("panel", 0) > 0 and style_counts.get("stone", 0) > 0
-            style_detail = f"panel-majority world expects mixed room styles: {style_counts}"
-        elif panel_weight <= 0.5:
-            style_ok = style_counts.get("panel", 0) == 0
-            style_detail = f"stone/wood world keeps no panel-style chamber: {style_counts}"
-        else:
-            style_ok = True
-            style_detail = f"styles {style_counts}"
+        region_forms = {
+            int(region.get("id", -1)): int(region.get("form", -1))
+            for region in biome.get("regions", [])
+        }
+        style_mismatches = [
+            chamber.get("region")
+            for chamber in chambers
+            if int(chamber.get("region", -1)) in region_forms
+            and (chamber.get("style") == "panel")
+            != (region_forms[int(chamber.get("region", -1))] == 9)
+        ]
+        distinct_forms = len(
+            {region_forms[int(c.get("region", -1))] for c in chambers if int(c.get("region", -1)) in region_forms}
+        )
+        style_ok = not style_mismatches and (
+            distinct_forms < 2 or len(style_counts) >= 2
+        )
+        style_detail = (
+            f"chamber styles follow measured region forms: {style_counts}, "
+            f"mismatched regions {style_mismatches}"
+        )
         check(f"{label}: per-chamber style follows observed material form", style_ok, style_detail)
         wood_weight = form_weights.get("wood", 0.0)
         if wood_weight > 0.05:

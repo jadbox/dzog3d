@@ -50,8 +50,15 @@ for pat in hue_patterns:
     hits += re.findall(pat, UNFOLD)
 check("unfoldment: no palette-hue/luma/chroma role thresholds", not hits, ",".join(sorted(set(hits))))
 check("unfoldment: roles from spatial material p-sets", all(t in UNFOLD for t in ("weighted_mode", "orientation_pure", "mat_wall_dark", "mat_floor", "mat_ceil", "heat_material_sum")))
-# 22: explicit arch role carrier; no synth handle range checks.
-check("shader: explicit Hit.arch_role carrier field", "arch_role: u32" in WGSL and "hit.arch_role" in WGSL)
+# 22: explicit surface-form carrier; no role/type shading branches.
+check(
+    "shader: explicit SurfaceForm carrier (arch_form table index, no semantic role)",
+    "arch_form: u32" in WGSL
+    and "hit.arch_form" in WGSL
+    and "surface_forms: array<SurfaceForm" in WGSL
+    and "surface_form_for_hit" in WGSL
+    and "evaluate_micro_surface" in WGSL,
+)
 check("shader: no synth 4099..4108 range checks", not re.search(r"synth\s*>=\s*4099u|synth\s*<=\s*4108u", WGSL))
 # 21: removed analytic bounce / sky bleed / masonry flag plumbing.
 for token in ("q2_arch_bounce", "arch_sky_visibility", "arch4.z", "set_architecture_masonry", "architecture_masonry"):
@@ -110,27 +117,26 @@ check(
     )
     and "seed.features" in UNFOLD
     and "seed.rooms[a].neighbors.contains" in UNFOLD
-    and "fwidth(bu)" in WGSL
-    and ("fwidth(u)" in WGSL or "fwidth(pu)" in WGSL),
+    and "pixel_footprint" in WGSL
+    and "detail_fade" in WGSL
+    and "fwidth(hit.tex_uv" in WGSL,
 )
 check(
-    "shader: role 10/11/12 branches use explicit material descriptors",
-    all(
-        token in WGSL
-        for token in (
-            "ARCH_FORM_WALL_MASONRY",
-            "ARCH_FORM_WALL_TIMBER",
-            "ARCH_FORM_CROWN_TRIM",
-            "ARCH_FORM_DARK_REVEAL",
-            "TRIM_REFLECTANCE_GAIN",
-            "descriptor == ARCH_FORM_CROWN_TRIM",
-            "descriptor == ARCH_FORM_DARK_REVEAL",
-        )
-    )
+    "shader: no role 10/11/12 branches or descriptor chains; one SurfaceForm evaluator",
+    "q2_role_reflectance" not in WGSL
+    and "material_micro" not in WGSL
+    and "synth_material_color" not in WGSL
+    and "holon_field_material" not in WGSL
+    and "ARCH_FORM_WALL_MASONRY" not in WGSL
+    and "ARCH_FORM_WALL_TIMBER" not in WGSL
+    and "ARCH_FORM_CROWN_TRIM" not in WGSL
+    and "ARCH_FORM_DARK_REVEAL" not in WGSL
+    and "TRIM_REFLECTANCE_GAIN" not in WGSL
     and "else if (role == 12u)" not in WGSL
     and "else if (role == 11u)" not in WGSL
     and "else if (role == 10u)" not in WGSL
-    and "surface_form_descriptor" in UNFOLD,
+    and "surface_form_descriptor" in UNFOLD
+    and "compile_architecture_surface_form" in ROOM,
 )
 check(
     "capture assessment: observed/assessment persisted and consumed by unfoldment",
@@ -140,9 +146,12 @@ check(
     and "ASSESSMENT_SECTION" in GEN,
 )
 check(
-    "shader: room wall hue is the observed material record, not a fixed tint",
+    "shader: appearance sampling is provenance-gated, no fixed room wall tint",
     "0.88, 0.62, 1.35" not in WGSL
-    and "Observed room wall material" in WGSL
+    and "surface_origin_writes_evidence" in WGSL
+    and "surface_page_sample" in WGSL
+    and "if (!observed_support" in WGSL
+    and "surface_form_for_hit" in WGSL
     and "Observed wall micro-form" in UNFOLD
     and "MaterialForm::WOOD" in OBSERVED,
 )

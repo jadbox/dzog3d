@@ -250,16 +250,22 @@ check(
     and "observed projection leaks" in UNFOLD,
 )
 check(
-    "renderer: explicit arch_role carrier and material-form descriptors, no role 10/11/12 shading branches",
-    "arch_role: u32" in WGSL
-    and "hit.arch_role" in WGSL
+    "renderer: explicit SurfaceForm table carrier, no role 10/11/12 or descriptor shading branches",
+    "arch_form: u32" in WGSL
+    and "hit.arch_form" in WGSL
+    and "surface_forms: array<SurfaceForm" in WGSL
+    and "surface_form_for_hit" in WGSL
+    and "evaluate_micro_surface" in WGSL
     and "surface_form_descriptor" in UNFOLD
     and "else if (role == 10u)" not in WGSL
     and "else if (role == 11u)" not in WGSL
     and "else if (role == 12u)" not in WGSL
-    and "descriptor == ARCH_FORM_CROWN_TRIM" in WGSL
-    and "descriptor == ARCH_FORM_DARK_REVEAL" in WGSL
-    and "descriptor == ARCH_FORM_DECAL" in WGSL,
+    and "q2_role_reflectance" not in WGSL
+    and "material_micro" not in WGSL
+    and "synth_material_color" not in WGSL
+    and "ARCH_FORM_CROWN_TRIM" not in WGSL
+    and "ARCH_FORM_DARK_REVEAL" not in WGSL
+    and "ARCH_FORM_DECAL" not in WGSL,
 )
 check(
     "renderer: no Actor/Cell/Sprite identity/type branch on the renderer path",

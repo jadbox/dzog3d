@@ -162,13 +162,22 @@ def main() -> int:
             f"merged={merge.get('merged')}",
         )
         legacy = report.get("observed_rooms") or {}
+        surface_features = observed.get("surface_feature_count")
+        if surface_features is None:
+            surface_features = sum(
+                len((region.get("support") or {}).get("feature_refs") or [])
+                for region in regions
+            )
+        non_surface = int(observed.get("features", 0)) - int(surface_features)
         check(
             f"{label}: legacy observed/rooms is the diagnostic projection of the world",
             legacy.get("rooms") == observed.get("region_count")
             and legacy.get("materials") == observed.get("material_count")
-            and legacy.get("features") == observed.get("features"),
-            f"world regions/materials/features={observed.get('region_count')}/"
-            f"{observed.get('material_count')}/{observed.get('features')} vs legacy "
+            and legacy.get("features") == surface_features
+            and non_surface >= 0,
+            f"world regions/materials/total features/surface features={observed.get('region_count')}/"
+            f"{observed.get('material_count')}/{observed.get('features')}/{surface_features} "
+            f"(non-surface processes {non_surface}) vs legacy "
             f"{legacy.get('rooms')}/{legacy.get('materials')}/{legacy.get('features')}",
         )
 

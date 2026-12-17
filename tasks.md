@@ -442,6 +442,21 @@ attested measurement.
   never read observed radiance. Shader tests: band-limit/no-aliasing,
   provenance isolation, deterministic repeat; extend conformance/lawful gates
   to reject role-switch shading; update whitepaper material law.
+  **Progress (2026-12-17):** `room.wgsl` evaluates one compiled `SurfaceForm`
+  GPU record (128 B, storage binding 44) through `surface_form_for_hit`/
+  `evaluate_micro_surface`: footprint-limited bands, lattice/mottle, relief/
+  cavity/roughness/sheen/emission, and provenance-gated appearance lookup
+  (material atlas or reserved de-lit field tile on observed supports only;
+  inferred supports return before observing atlas). `q2_role_reflectance`,
+  `arch_*_height`, role/descriptor chains, Q2 priors, floor/ceiling gains and
+  the `kind == 6` green-marble branch are removed; `room.rs` builds/validates/
+  dedupes the bounded 1024-slot table (256 synth + 768 arch) and rewrites
+  carrier `normal.w` to a table row. Shader parse/no-role token tests,
+  provenance/data-sensitivity/atlas tests and `rheo-dzog-render --lib`
+  242 tests pass; `demo3d --fixture` runs. Residual: host builders still pass
+  role/pattern hints to compile synthetic/architecture rows instead of direct
+  `SurfaceForm` emission from unfoldment/play, and conformance/lawful gates
+  do not yet reject role tokens.
 - [ ] **F2.3 — Residual re-enfolding (analysis-by-synthesis) on observed
   supports.** Add one generic deterministic loop: project the current record
   through the renderer/projector at observed poses, compare predicted
@@ -453,6 +468,16 @@ attested measurement.
   styled) into the live observed-support path. Gate on held-out source frames
   and controls (video swap, shuffled frames); measure improvement over F0
   baseline; no per-game script.
+  **Progress (2026-12-17):** `crates/rheo-dzog/src/residual_refine.rs`
+  (`rheo-residual-refine/1`) adds the deterministic bounded residual step:
+  `refine_surface_forms` compares `SurfaceForm` spatial forms to measured
+  `MaterialTarget`s and blends band energies/orientation/edge/contrast/
+  periodicity/component-size/relief/roughness and albedo at a fixed rate to a
+  step/tolerance fixed point; only observed reflectance forms update (inferred
+  and observed radiance pages skipped and counted), with validation and
+  deterministic repeat tests. Remaining wiring: derive targets from the live
+  source-frame projection and surface the loop through observe/CLI before
+  ticking F2.3.
 - [ ] **F2.4 — Material fidelity gate and source/render evidence.** Extend
   `source_fidelity_gate.py` surface/material component; record source-crop vs
   render-crop sheets at matched regions/materials and observed poses; verify
@@ -475,6 +500,19 @@ attested measurement.
   features as decals; stop relabelling observed feature quads inferred. Tests:
   synthetic static/animated/free/attached objects; Q2/Wolf object support
   tables; no hue thresholds.
+  **Progress (2026-12-17):** `observed_level.rs` replaces colour-bin peaks
+  with support-anchored residual connected components tracked by bbox IoU/
+  centroid across frames; measurements fill `ObjectDetail` (ellipse
+  orientation, bbox half-extent, residual relief, emission, lifetime/cadence,
+  temporal mode, confidence, and metric pose/depth-lifted anchor/extent/depth
+  on Metric3D regions only). Observer/actor masks become tracked processes with
+  explicit `Free`/`CameraViewport`/`CameraHeld`, `observer_attached` and
+  observer producer provenance; they are excluded from region feature refs and
+  surface projections (`feature_is_world_surface`). 21 observed-level tests
+  pass (localized wall/floor, static/moving/animated, attached/free masks,
+  metric lift, deterministic repeat). Canonical Q2 79/Wolf 93 rich features
+  rebuild; remaining: explicit fission/fusion events, actor silhouette/
+  trajectory fields, and feature-emission quad provenance in unfoldment.
 - [ ] **F3.2 — One object geometry/material emitter through the support.**
   Emit region-owned observed/inferred objects via a generic carrier from
   `ObjectPset` (silhouette/extruded relief/bevel/fixture/volume profile) and
@@ -502,10 +540,18 @@ attested measurement.
   object component (support recall/placement/extent/attachment, actor/observer
   separation controls); source-vs-render object crop sheets; quantify closure
   against the F0 baseline.
+  **Progress (2026-12-17):** `source_fidelity_gate.py` consumes rich
+  `ObjectDetail` fields (per-field coverage, attachment/temporal counts,
+  observer separation/flags, orientation match error, rich-detail matches) and
+  records `object_fidelity_score`/gap plus per-world validity/observer checks;
+  frozen weights/thresholds and controls unchanged. Current canonical rebuild
+  populates rich details (Q2 object fidelity 0.6873/gap 0.3127, Wolf
+  0.6595/0.3405). Remaining: per-object source-vs-render crop sheets and
+  folding object fidelity into closure reporting against F0 baseline.
 
 ### F4 — Contact-graph level unfoldment
 
-- [ ] **F4.1 — Pure region-complex planner.** Replace the `k`-chain
+- [x] **F4.1 — Pure region-complex planner.** Replace the `k`-chain
   `chamber_plan` with a pure deterministic `RegionComplexPlan` over the world
   record's region/contact graph: nodes carry measured region extents/
   proportions/levels/openness/ceiling-openness/sky/materials/objects; edges
@@ -518,7 +564,16 @@ attested measurement.
   single-axis frame clamping and discarded `portal_width`/`light`/contact
   weights. Pure plan exposed in diagnostics and computed once per
   seed/options; synthetic topology tests.
-- [ ] **F4.2 — General boundary/aperture emitter.** Emit region boundaries,
+  **Progress (2026-12-17):** `unfoldment.rs` adds pure deterministic
+  `RegionComplexPlan` (`region_complex_plan[_for_frame]`) with nodes carrying
+  measured extents/aspect/openness/ceiling-openness/sky/floor-level/materials/
+  features/objects/provenance and edges carrying contact weight/aperture/
+  transmission/portal geometry/motor/dihedral/level-delta/confidence; placement
+  follows the contact graph with overlap/portal clearance, branches, loops and
+  measured level/sky derivation. `ChamberStyle`, hash annexing and
+  `k.rem_euclid(3)` portal assignment are removed; plan is exposed in
+  diagnostics. Synthetic branch/loop/level/sky tests pass.
+- [x] **F4.2 — General boundary/aperture emitter.** Emit region boundaries,
   floors/ceilings, thick partitions, steps/ramps, portals/doors/windows and
   open-sky edges from the complex plan with one provenance law (observed
   relations pinned, inferred labelled). Preserve walkability/headroom/
@@ -527,6 +582,15 @@ attested measurement.
   consume the plan. Tests: branch/loop/level/outdoor synthetic worlds; no
   game/name/hue branches or template kit; regenerate diversity checks on the
   new plan.
+  **Progress (2026-12-17):** closure emission is plan-driven: thick shared/
+  exterior walls with multi-opening intervals, lintel/portal reveal/intrados,
+  open-sky ceiling omission, level-change stair/ramp geometry, preserved
+  dressings/material-form/feature ownership and one provenance law (observed
+  relation detail pinned, emitted closure `InferredClosure`). `ChamberSpec::
+  as_room` is retired; `chamber_specs_for_frame` is diagnostic projection of
+  the plan. Synthetic emitter test covers boundary thickness, levels, sky and
+  inferred provenance; `world_diversity_gate.py` checks plan fields/edges/
+  tree/levels/sky and rejects linear kits.
 - [ ] **F4.3 — Route/walk/nav/report on the same graph.** Route report, walk
   planning, navigation, streaming and exposure read the same complex/contact
   graph and portals; route is not merely nearest-stop tracing, and walk uses
@@ -538,6 +602,15 @@ attested measurement.
   trace schema; contact sheets render source regions vs plan nodes/edges; new
   topology gate checks held-out source contact-order prediction and fails on
   linear-kit regression.
+  **Progress (2026-12-17):** route report consumes the plan (contact-tree DFS
+  stops/path/edges/branches/loops/components/levels, per-stop node/layer/
+  floor/sky); `route_walk_path` emits center/portal/stair waypoints with
+  interpolated floor height, and `play.rs` walk fallback samples it instead of
+  `chamber_spine` (compat helper kept); manifest/trace expose plan counts.
+  Synthetic route test covers branches/levels without teleport; 55 unfoldment
+  tests pass. Residual: unify Holon/observed nav authority, headless/window
+  walk parity test, contact-sheet plan edges and held-out contact-order
+  topology gate.
 - [ ] **F4.4 — Level fidelity gate and evidence.** Extend the fidelity gate's
   level/topology component; measure source region/contact/portal/open-sky/
   extent agreement and visual level structure on Q2/Wolf; compare to F0

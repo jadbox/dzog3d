@@ -114,6 +114,10 @@ pub struct ObservedWorldReport {
     pub region_count: usize,
     pub material_count: usize,
     pub features: usize,
+    /// World-surface features projected into rooms/closure (observer/free
+    /// processes are counted in `features` but excluded here).
+    #[serde(default)]
+    pub surface_feature_count: usize,
     pub contacts: usize,
     pub merge: MaterialMergePolicy,
     pub region_entropy_bits: f32,
@@ -374,6 +378,11 @@ fn observed_world_report(world: &ObservedWorld) -> ObservedWorldReport {
         region_count: world.regions.len(),
         material_count: world.materials.len(),
         features: world.features.len(),
+        surface_feature_count: world
+            .features
+            .iter()
+            .filter(|feature| crate::observed_world::feature_is_world_surface(feature))
+            .count(),
         contacts: world.contacts.len(),
         merge: world.merge_policy.clone(),
         region_entropy_bits,

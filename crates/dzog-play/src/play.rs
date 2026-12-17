@@ -10210,6 +10210,12 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 "features": route.feature_count,
                 "walk_speed_mps": route.walk_speed_mps,
                 "source_frames": route.source_frames,
+                "path_steps": route.path.len(),
+                "edges": route.edges.len(),
+                "branches": route.branches,
+                "loops": route.loops,
+                "levels": route.levels,
+                "components": route.components,
                 "closure_digest": closure.digest,
             }),
         );
@@ -10948,72 +10954,120 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                                 origin[1] + opts.dims[1] as f32 * opts.cell,
                                 origin[2] + opts.dims[2] as f32 * opts.cell,
                             ];
-                            if let Some(spine) = rheo_dzog::unfoldment::chamber_spine(
+                            let waypoints = rheo_dzog::unfoldment::route_walk_path(
                                 &stream.seed,
                                 opts,
                                 origin,
                                 high,
-                            ) {
-                                let eye_y = spine.floor_y - support.down_y * eye;
-                                let start = rheo_dzog_render::room::RoomCamera {
-                                    position: [
-                                        spine.origin[0],
-                                        eye_y,
-                                        spine.origin[2],
-                                    ],
-                                    yaw: spine.yaw,
-                                    pitch: 0.0,
-                                    fov_deg: observed_views
+                            );
+                            if waypoints.len() >= 2 {
+                                let mut cumulative = Vec::with_capacity(waypoints.len());
+                                cumulative.push(0.0f32);
+                                for pair in waypoints.windows(2) {
+                                    let d = [
+                                        pair[1].position[0] - pair[0].position[0],
+                                        pair[1].position[1] - pair[0].position[1],
+                                        pair[1].position[2] - pair[0].position[2],
+                                    ];
+                                    cumulative.push(
+                                        cumulative.last().copied().unwrap_or(0.0)
+                                            + d[0].hypot(d[1]).hypot(d[2]),
+                                    );
+                                }
+                                let available_path = cumulative.last().copied().unwrap_or(0.0);
+                                if available_path > 0.05 {
+                                    let traversed = target.min(available_path);
+                                    let mut segment_yaw = Vec::with_capacity(waypoints.len() - 1);
+                                    let mut last_yaw = observed_views
                                         .first()
-                                        .map_or(60.0, |v| v.fov_deg),
-                                };
-                                let step = 0.10f32;
-                                let count = ((target / step).ceil() as usize).max(2);
-                                let mut poses = Vec::with_capacity(count + 1);
-                                for index in 0..=count {
-                                    let s = (target * index as f32 / count as f32).min(target);
-                                    poses.push(rheo_dzog_render::room::RoomCamera {
-                                        position: [
-                                            spine.origin[0] + spine.axis_v[0] * s,
-                                            eye_y,
-                                            spine.origin[2] + spine.axis_v[2] * s,
-                                        ],
-                                        yaw: spine.yaw,
-                                        pitch: 0.0,
-                                        fov_deg: start.fov_deg,
-                                    });
-                                }
-                                let start = poses[0].clone();
-                                eprintln!(
-                                    "walk: source-paced spine fallback ({:.1} m support path < {:.1} m target), {:.1} m along axis {:?}",
-                                    available, target, target, spine.axis_v
-                                );
-                                if std::env::var("RHEO_WALK_DEBUG").is_ok() {
+                                        .map_or(0.0, |v| v.yaw);
+                                    for pair in waypoints.windows(2) {
+                                        let dx = pair[1].position[0] - pair[0].position[0];
+                                        let dz = pair[1].position[2] - pair[0].position[2];
+                                        if dx.hypot(dz) > 1.0e-4 {
+                                            last_yaw = dx.atan2(dz);
+                                        }
+                                        segment_yaw.push(last_yaw);
+                                    }
+                                    let step = 0.10f32;
+                                    let count = ((traversed / step).ceil() as usize).max(2);
+                                    let mut poses = Vec::with_capacity(count + 1);
+                                    let fov = observed_views
+                                        .first()
+                                        .map_or(60.0, |v| v.fov_deg);
+                                    let mut segment = 0usize;
+                                    for index in 0..=count {
+                                        let s = traversed * index as f32 / count as f32;
+                                        while segment + 2 < waypoints.len()
+                                            && cumulative[segment + 1] < s
+                                        {
+                                            segment += 1;
+                                        }
+                                        let a = waypoints[segment];
+                                        let b = waypoints[segment + 1];
+                                        let span =
+                                            (cumulative[segment + 1] - cumulative[segment])
+                                                .max(1.0e-6);
+                                        let t = ((s - cumulative[segment]) / span).clamp(0.0, 1.0);
+                                        let x = a.position[0] + (b.position[0] - a.position[0]) * t;
+                                        let z = a.position[2] + (b.position[2] - a.position[2]) * t;
+                                        let floor = a.floor_y + (b.floor_y - a.floor_y) * t;
+                                        let yaw = segment_yaw
+                                            .get(segment)
+                                            .copied()
+                                            .unwrap_or(last_yaw);
+                                        poses.push(rheo_dzog_render::room::RoomCamera {
+                                            position: [
+                                                x,
+                                                floor - support.down_y * eye,
+                                                z,
+                                            ],
+                                            yaw,
+                                            pitch: 0.0,
+                                            fov_deg: fov,
+                                        });
+                                    }
+                                    let start = poses[0].clone();
                                     eprintln!(
-                                        "walk: spine start {:?} yaw {:.2} pitch {:.2} -> origin {:?} yaw {:.2} eye_y {:.2} floor {:.2}",
-                                        start.position, start.yaw, start.pitch,
-                                        spine.origin, spine.yaw, eye_y, spine.floor_y
+                                        "walk: source-paced route fallback ({:.1} m support path < {:.1} m target), {:.1} m over {} waypoints ({} nodes, portals via {})",
+                                        available,
+                                        target,
+                                        traversed,
+                                        waypoints.len(),
+                                        stream.route.stops.len(),
+                                        stream.route.portal_count,
                                     );
-                                }
-                                walk_poses = poses;
-                                walk_rolls = vec![walk_roll; walk_poses.len()];
-                                if let Ok(path) = std::env::var("RHEO_WALK_POSES") {
-                                    let values: Vec<serde_json::Value> = walk_poses
-                                        .iter()
-                                        .map(|c| {
-                                            serde_json::json!({
-                                                "position": c.position,
-                                                "yaw": c.yaw,
-                                                "pitch": c.pitch,
-                                                "roll": walk_roll,
-                                                "fov_deg": c.fov_deg
+                                    if std::env::var("RHEO_WALK_DEBUG").is_ok() {
+                                        eprintln!(
+                                            "walk: route start {:?} yaw {:.2} pitch {:.2} -> origin {:?} floor {:.2}",
+                                            start.position,
+                                            start.yaw,
+                                            start.pitch,
+                                            waypoints[0].position,
+                                            waypoints[0].floor_y
+                                        );
+                                    }
+                                    walk_poses = poses;
+                                    walk_rolls = vec![walk_roll; walk_poses.len()];
+                                    if let Ok(path) = std::env::var("RHEO_WALK_POSES") {
+                                        let values: Vec<serde_json::Value> = walk_poses
+                                            .iter()
+                                            .map(|c| {
+                                                serde_json::json!({
+                                                    "position": c.position,
+                                                    "yaw": c.yaw,
+                                                    "pitch": c.pitch,
+                                                    "roll": walk_roll,
+                                                    "fov_deg": c.fov_deg
+                                                })
                                             })
-                                        })
-                                        .collect();
-                                    let _ = std::fs::write(
-                                        path,
-                                        serde_json::to_string_pretty(&values).unwrap_or_default(),
-                                    );
+                                            .collect();
+                                        let _ = std::fs::write(
+                                            path,
+                                            serde_json::to_string_pretty(&values)
+                                                .unwrap_or_default(),
+                                        );
+                                    }
                                 }
                             }
                         }
@@ -13175,7 +13229,12 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 .map(|stop| {
                     serde_json::json!({
                         "stop": index,
+                        "node": stop.node,
+                        "k": stop.k,
                         "region": stop.region,
+                        "layer": stop.layer,
+                        "floor_y": stop.floor_y,
+                        "sky_openness": stop.sky_openness,
                         "signature": stop.signature,
                         "portal_kind": stop.portal_kind,
                         "observed_luminaire": stop.observed_luminaire,
@@ -13212,6 +13271,13 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         "route": {
             "digest": route_digest,
             "visited_stops": route_visit_detail,
+            "stops": stream_state.as_ref().map_or(0, |stream| stream.route.stops.len()),
+            "path_steps": stream_state.as_ref().map_or(0, |stream| stream.route.path.len()),
+            "edges": stream_state.as_ref().map_or(0, |stream| stream.route.edges.len()),
+            "branches": stream_state.as_ref().map_or(0, |stream| stream.route.branches),
+            "loops": stream_state.as_ref().map_or(0, |stream| stream.route.loops),
+            "levels": stream_state.as_ref().map_or(0, |stream| stream.route.levels),
+            "components": stream_state.as_ref().map_or(0, |stream| stream.route.components),
         },
         "implicate_sha256": implicate_sha256,
         "render": {
