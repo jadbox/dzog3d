@@ -1247,6 +1247,40 @@ material's own field tile only behind the observed-support provenance gate.
 `observed_level` measures a distinct door form (`MATERIAL_FORM_DOOR = 10`)
 from wall-band inset geometry without hue thresholds (neutral-gray
 door/panel/masonry test).
+**Shared runtime loaders and frame clock (2026-12-17, F5.1 progress).**
+`crates/dzog-play/src/scene_runtime.rs` provides `FrameClock`, shared grid
+dimensions, pure `decode_density` (DDENS1/2) and `decode_mesh_section`
+(DMESH1-4) with corruption/truncation/finite validation, observed carrier/
+witness/support/route adapters, and `SceneRuntime` constructors for headless
+(`play.rs`) and window (`play_window.rs`). Both paths now load bundle/scene/
+mesh/density/field/observed/support state through those adapters; unsupported
+legacy texture/material/synthetic tables are explicit labelled states rather
+than silent empties. Tests cover legacy decode, identical headless/window
+runtime digests and fixed-clock walk parity; headless `--walk` candidate
+support, window field-atlas/route/observed-depth presentation and a Rust
+`SurfaceQuery` GPU registry remain open.
+**Process normal form, clock and robustness (2026-12-17, F3.3/F5.3
+progress).** `rheo-process/1` defines one serializable `ProcessRecord` for
+observed/inferred objects and observer/free processes (support transform,
+extent/orientation/relief, material/form/emission + optional `SurfaceForm`,
+attachment/temporal/lifetime/cadence, observer flag, provenance, alpha/
+composition) with conversions from features/biome objects, world-vs-observer
+separation and `ProcessSet` branch/restore. `ProcessClock` derives phases,
+offsets, lifetime visibility and alpha from time/fps/epoch (`rebase` bumps
+epoch) with no per-object timers. Robustness tests cover budget caps/atomic
+refusal, unknown frames, legacy/truncated bundle/SEED/assessment/observed-world
+decode, missing/invalid pose/depth/normal/view refusal and zero-spread depth
+controls; `rheo-dzog --lib` 517 tests pass. Runtime manifest/trace wiring and
+headless/window clock parity remain open.
+**One object carrier through the support (2026-12-17, F3.2 progress).**
+`feature_object_quads` emits one support-attached oriented volume carrier
+(front + four bevel sides, back face on the support plane, room-envelope
+clamping) from measured `BiomeObject`/`ObjectDetail` (extent/orientation/
+relief/depth or bounded fallback) and carries the feature's material/form/
+provenance/emission unchanged. Observed/inferred paths share it; observer/free
+actors are filtered; inferred closure drops the max-feature pick and emits
+per-object carriers/dressings with per-room ownership. 59 unfoldment tests
+pass; removing the legacy decal skip and occlusion/walk evidence remain.
 **Fidelity evidence closure (2026-12-17, F2.4/F3.4/F4.4).**
 `source_fidelity_gate.py` now writes per-world material and object crop
 sheets (`source_vs_render_materials.png`, `source_vs_render_objects.png`),
