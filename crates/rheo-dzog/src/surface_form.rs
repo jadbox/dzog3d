@@ -10,14 +10,316 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::implicate::{ImplicateSeed, SeedFeature, SeedMaterial};
 use crate::observed_world::{
-    AppearanceFace, AppearanceRecord, MaterialAppearance, ObservedMaterial, ObservedWorld,
-    SpatialFormStats,
+    AppearanceFace, AppearanceRecord, MaterialAppearance, ObservedFeature, ObservedMaterial,
+    ObservedWorld, SpatialFormStats,
 };
 use crate::provenance::{Origin, ProducerRelation, ProvenanceRecord};
 
 /// Schema string carried by serialized surface-form tables.
 pub const SURFACE_FORM_SCHEMA: &str = "rheo-surface-form/1";
+
+/// One deterministic descriptor/prior table for every architecture, observed,
+/// object and actor carrier. IDs below are the legacy `ARCH_FORM_*` values
+/// (re-exported by `unfoldment` for compatibility); the table lives here so
+/// `SurfaceForm` is the one source of form/optics/spatial data.
+pub const SURFACE_FORM_DESCRIPTOR_WALL_MASONRY: u32 = 34;
+pub const SURFACE_FORM_DESCRIPTOR_WALL_TIMBER: u32 = 35;
+pub const SURFACE_FORM_DESCRIPTOR_CROWN_TRIM: u32 = 36;
+pub const SURFACE_FORM_DESCRIPTOR_DARK_REVEAL: u32 = 37;
+pub const SURFACE_FORM_DESCRIPTOR_DECAL: u32 = 38;
+pub const SURFACE_FORM_DESCRIPTOR_WALL_PANEL: u32 = 39;
+pub const SURFACE_FORM_DESCRIPTOR_SCREEN: u32 = 40;
+pub const SURFACE_FORM_DESCRIPTOR_RIB: u32 = 41;
+pub const SURFACE_FORM_DESCRIPTOR_ACCENT: u32 = 42;
+pub const SURFACE_FORM_DESCRIPTOR_VENT: u32 = 43;
+pub const SURFACE_FORM_DESCRIPTOR_MACHINE: u32 = 44;
+pub const SURFACE_FORM_DESCRIPTOR_DOOR: u32 = 45;
+
+/// Named surface prior. Values are used only where the measured carrier or
+/// material p-set left a field unmeasured (zero/absent); measured values always
+/// win. No hue or renderer role enters a prior: entries are material-form /
+/// carrier-class descriptors.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SurfaceFormPrior {
+    pub descriptor: u32,
+    pub name: &'static str,
+    /// Canonical measured material form this descriptor represents.
+    pub material_form: u32,
+    pub roughness: f32,
+    pub metallic: f32,
+    pub form_scale: f32,
+    pub spatial: SpatialFormStats,
+}
+
+const fn prior_spatial(
+    band_energy: [f32; 4],
+    orientation_anisotropy: f32,
+    edge_density: f32,
+    contrast: f32,
+    periodicity_scale: f32,
+    component_size_mean: f32,
+    relief: f32,
+    roughness: f32,
+) -> SpatialFormStats {
+    SpatialFormStats {
+        band_energy,
+        orientation_anisotropy,
+        edge_density,
+        contrast,
+        periodicity_scale,
+        component_size_mean,
+        relief,
+        roughness,
+    }
+}
+
+const fn prior(
+    descriptor: u32,
+    name: &'static str,
+    material_form: u32,
+    roughness: f32,
+    metallic: f32,
+    form_scale: f32,
+    spatial: SpatialFormStats,
+) -> SurfaceFormPrior {
+    SurfaceFormPrior {
+        descriptor,
+        name,
+        material_form,
+        roughness,
+        metallic,
+        form_scale,
+        spatial,
+    }
+}
+
+/// One named prior per surface descriptor. These are architectural/material
+/// *form* priors, not measured reflectance: measured fields override them.
+pub const SURFACE_FORM_PRIORS: [SurfaceFormPrior; 12] = [
+    prior(
+        SURFACE_FORM_DESCRIPTOR_WALL_MASONRY,
+        "masonry",
+        0,
+        0.72,
+        0.0,
+        0.52,
+        prior_spatial([0.30, 0.35, 0.22, 0.12], 0.55, 0.38, 0.34, 0.52, 0.52, 0.55, 0.72),
+    ),
+    prior(
+        SURFACE_FORM_DESCRIPTOR_WALL_TIMBER,
+        "timber",
+        1,
+        0.58,
+        0.0,
+        0.26,
+        prior_spatial([0.38, 0.42, 0.30, 0.18], 0.78, 0.16, 0.32, 0.26, 0.26, 0.50, 0.58),
+    ),
+    prior(
+        SURFACE_FORM_DESCRIPTOR_CROWN_TRIM,
+        "crown-trim",
+        0,
+        0.45,
+        0.10,
+        0.50,
+        prior_spatial([0.16, 0.20, 0.18, 0.10], 0.20, 0.18, 0.22, 0.50, 0.35, 0.25, 0.45),
+    ),
+    prior(
+        SURFACE_FORM_DESCRIPTOR_DARK_REVEAL,
+        "dark-reveal",
+        0,
+        0.80,
+        0.0,
+        0.50,
+        prior_spatial([0.12, 0.10, 0.08, 0.05], 0.0, 0.06, 0.12, 0.50, 0.45, 0.05, 0.80),
+    ),
+    prior(
+        SURFACE_FORM_DESCRIPTOR_DECAL,
+        "decal",
+        0,
+        0.50,
+        0.0,
+        0.50,
+        prior_spatial([0.12, 0.10, 0.08, 0.05], 0.0, 0.06, 0.12, 0.50, 0.45, 0.05, 0.50),
+    ),
+    prior(
+        SURFACE_FORM_DESCRIPTOR_WALL_PANEL,
+        "wall-panel",
+        9,
+        0.36,
+        0.15,
+        0.62,
+        prior_spatial([0.20, 0.30, 0.28, 0.16], 0.30, 0.42, 0.30, 0.62, 0.45, 0.45, 0.36),
+    ),
+    prior(
+        SURFACE_FORM_DESCRIPTOR_SCREEN,
+        "screen",
+        9,
+        0.28,
+        0.10,
+        0.62,
+        prior_spatial([0.20, 0.30, 0.28, 0.16], 0.30, 0.42, 0.30, 0.62, 0.45, 0.45, 0.28),
+    ),
+    prior(
+        SURFACE_FORM_DESCRIPTOR_RIB,
+        "rib",
+        5,
+        0.55,
+        0.10,
+        0.16,
+        prior_spatial([0.10, 0.28, 0.34, 0.20], 0.80, 0.35, 0.30, 0.16, 0.18, 0.40, 0.55),
+    ),
+    prior(
+        SURFACE_FORM_DESCRIPTOR_ACCENT,
+        "accent",
+        2,
+        0.45,
+        0.0,
+        0.50,
+        prior_spatial([0.16, 0.28, 0.36, 0.20], 0.40, 0.10, 0.28, 0.50, 0.45, 0.35, 0.45),
+    ),
+    prior(
+        SURFACE_FORM_DESCRIPTOR_VENT,
+        "vent",
+        9,
+        0.58,
+        0.20,
+        0.62,
+        prior_spatial([0.20, 0.30, 0.28, 0.16], 0.30, 0.42, 0.30, 0.62, 0.45, 0.45, 0.58),
+    ),
+    prior(
+        SURFACE_FORM_DESCRIPTOR_MACHINE,
+        "machine",
+        9,
+        0.42,
+        0.35,
+        0.62,
+        prior_spatial([0.20, 0.30, 0.28, 0.16], 0.30, 0.42, 0.30, 0.62, 0.45, 0.45, 0.42),
+    ),
+    prior(
+        SURFACE_FORM_DESCRIPTOR_DOOR,
+        "door",
+        10,
+        0.45,
+        0.20,
+        0.68,
+        prior_spatial([0.08, 0.14, 0.28, 0.40], 0.68, 0.56, 0.42, 0.68, 0.30, 0.72, 0.45),
+    ),
+];
+
+/// Carrier-class prior scales for form-unmeasured architecture roles
+/// (floor/ceiling/facade/stone/portal etc.). Only the spatial scale is a
+/// prior; material form/roughness/emission stay measured.
+const CARRIER_ROLE_SCALE_PRIORS: &[(u32, f32)] = &[
+    (1, 1.28),
+    (2, 0.50),
+    (3, 0.65),
+    (4, 0.16),
+    (5, 0.48),
+    (6, 0.50),
+    (7, 0.16),
+    (8, 0.50),
+    (9, 1.28),
+];
+
+/// Ordered descriptor rules. Measured explicit material forms (door, wall
+/// timber, wall panel) win first; remaining rows are form-unmeasured carrier
+/// priors. This is data, not a role branch chain, and contains no hue test.
+const DESCRIPTOR_RULES: &[(u32, Option<u32>, u32)] = &[
+    // (role, required material form (None = any), descriptor)
+    (u32::MAX, Some(10), SURFACE_FORM_DESCRIPTOR_DOOR),
+    (10, Some(1), SURFACE_FORM_DESCRIPTOR_WALL_TIMBER),
+    (10, Some(9), SURFACE_FORM_DESCRIPTOR_WALL_PANEL),
+    (10, None, SURFACE_FORM_DESCRIPTOR_WALL_MASONRY),
+    (6, Some(0), SURFACE_FORM_DESCRIPTOR_DECAL),
+    (11, None, SURFACE_FORM_DESCRIPTOR_CROWN_TRIM),
+    (12, None, SURFACE_FORM_DESCRIPTOR_DARK_REVEAL),
+    (13, None, SURFACE_FORM_DESCRIPTOR_SCREEN),
+    (14, None, SURFACE_FORM_DESCRIPTOR_RIB),
+    (15, None, SURFACE_FORM_DESCRIPTOR_ACCENT),
+    (16, None, SURFACE_FORM_DESCRIPTOR_VENT),
+    (17, None, SURFACE_FORM_DESCRIPTOR_MACHINE),
+];
+
+/// Resolve a material form + carrier class to its explicit surface descriptor.
+/// Measured door form always wins; wood/panel map on the wall carrier; other
+/// form-unmeasured carrier classes use named priors; unmeasured ordinary
+/// material forms pass through unchanged.
+pub fn surface_form_descriptor(role: u32, material_form: u32) -> u32 {
+    for &(rule_role, required_form, descriptor) in DESCRIPTOR_RULES {
+        if rule_role != u32::MAX && rule_role != role {
+            continue;
+        }
+        if let Some(form) = required_form
+            && form != material_form
+        {
+            continue;
+        }
+        return descriptor;
+    }
+    material_form
+}
+
+/// Named prior for one explicit descriptor id.
+pub fn surface_form_prior(descriptor: u32) -> Option<&'static SurfaceFormPrior> {
+    SURFACE_FORM_PRIORS
+        .iter()
+        .find(|prior| prior.descriptor == descriptor)
+}
+
+fn material_form_prior(material_form: u32) -> &'static SurfaceFormPrior {
+    let descriptor = match material_form {
+        1 => SURFACE_FORM_DESCRIPTOR_WALL_TIMBER,
+        2 => SURFACE_FORM_DESCRIPTOR_ACCENT,
+        5 => SURFACE_FORM_DESCRIPTOR_RIB,
+        9 => SURFACE_FORM_DESCRIPTOR_WALL_PANEL,
+        10 => SURFACE_FORM_DESCRIPTOR_DOOR,
+        _ => SURFACE_FORM_DESCRIPTOR_WALL_MASONRY,
+    };
+    surface_form_prior(descriptor).unwrap_or(&SURFACE_FORM_PRIORS[0])
+}
+
+fn carrier_prior(descriptor: u32, material_form: u32, role: u32) -> SurfaceFormPrior {
+    if let Some(&prior) = surface_form_prior(descriptor) {
+        return prior;
+    }
+    let mut prior = *material_form_prior(material_form);
+    prior.descriptor = descriptor;
+    // Carrier-class scale prior applies only when the material form itself is
+    // unmeasured (form 0); a measured form always selects its own prior.
+    if material_form == 0
+        && let Some(&(_, scale)) = CARRIER_ROLE_SCALE_PRIORS
+            .iter()
+            .find(|(candidate, _)| *candidate == role)
+    {
+        prior.form_scale = scale;
+        prior.spatial.periodicity_scale = scale;
+    }
+    prior
+}
+
+/// Measured carrier fields for the one surface-form compiler. Architecture
+/// quads/triangles, observed surfaces, objects and actors all compile through
+/// [`SurfaceForm::from_carrier`]; named priors fill only unmeasured fields.
+#[derive(Clone, Copy, Debug)]
+pub struct SurfaceCarrierSample {
+    pub slot: u16,
+    pub role: u32,
+    pub material_form: u32,
+    /// Explicit descriptor id; `None` resolves through `surface_form_descriptor`.
+    pub descriptor: Option<u32>,
+    pub albedo: [f32; 3],
+    pub roughness: f32,
+    pub metallic: f32,
+    pub emission: f32,
+    pub form_scale: f32,
+    pub spatial: Option<SpatialFormStats>,
+    pub appearance: Option<AppearanceRecord>,
+    pub coverage: Option<f32>,
+    pub confidence: Option<f32>,
+    pub provenance: ProvenanceRecord,
+}
 
 /// Versioned serialization envelope for one compiled surface-form table.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -36,6 +338,10 @@ impl SurfaceFormDocument {
 
     pub fn from_world(world: &ObservedWorld) -> Self {
         Self::new(SurfaceForm::table_from_world(world))
+    }
+
+    pub fn from_seed(seed: &ImplicateSeed) -> Self {
+        Self::new(SurfaceForm::table_from_seed(seed))
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -116,6 +422,53 @@ fn unit_hash(value: u32) -> f32 {
     (hash32(value) & 0x00ff_ffff) as f32 / 16_777_215.0
 }
 
+/// Deterministic band-limited spatial prior seeded by material identity. The
+/// named prior supplies the form family profile; identity supplies a bounded
+/// phase/amplitude variation so two material p-sets never collapse to one
+/// artificial texture while still validating as normalized bands.
+fn identity_spatial(
+    slot: u16,
+    albedo: [f32; 3],
+    material_form: u32,
+    base: SpatialFormStats,
+    roughness: f32,
+    form_scale: f32,
+) -> SpatialFormStats {
+    let seed = surface_seed(slot, albedo, material_form);
+    let mut state = seed ^ 0x9e37_79b9;
+    let mut next = || {
+        state = state.wrapping_add(0x9e37_79b9);
+        unit_hash(state)
+    };
+    let mut band_energy = [0.0f32; 4];
+    for (index, energy) in band_energy.iter_mut().enumerate() {
+        *energy = (base.band_energy[index].max(0.0) * (0.9 + 0.2 * next())).max(0.0);
+    }
+    let sum: f32 = band_energy.iter().sum();
+    if sum > 1.0e-6 {
+        for energy in &mut band_energy {
+            *energy /= sum;
+        }
+    } else {
+        band_energy = [0.25; 4];
+    }
+    let orientation = (base.orientation_anisotropy + (next() * 2.0 - 1.0) * 0.08).clamp(-4.0, 4.0);
+    let edge_density = (base.edge_density * (0.9 + 0.2 * next())).max(0.0);
+    let contrast = (base.contrast * (0.9 + 0.2 * next())).max(0.0);
+    let component_size_mean = (base.component_size_mean * (0.9 + 0.2 * next())).max(0.0);
+    let relief = (base.relief * (0.9 + 0.2 * next())).clamp(0.0, 1.0);
+    SpatialFormStats {
+        band_energy,
+        orientation_anisotropy: orientation,
+        edge_density,
+        contrast,
+        periodicity_scale: form_scale.max(0.0),
+        component_size_mean,
+        relief,
+        roughness: roughness.clamp(0.0, 1.0),
+    }
+}
+
 impl SurfaceForm {
     /// Compile a current observed material p-set (v2 detail present).
     pub fn from_observed_material(slot: u16, material: &ObservedMaterial) -> Self {
@@ -137,45 +490,287 @@ impl SurfaceForm {
             appearance: AppearanceRecord::observed_reflectance(1.0, slot),
             prior_spatial_form: None,
         });
-        SurfaceForm {
-            albedo: material.albedo,
-            roughness: material.roughness,
-            metallic: detail.metallic,
-            emission: detail.emission,
-            form: material.form,
-            form_scale: detail.spatial_form.periodicity_scale,
-            spatial: detail.spatial_form,
-            appearance: detail.appearance,
-            coverage: detail.coverage,
-            confidence: detail.confidence,
-            seed: surface_seed(slot, material.albedo, material.form),
-            provenance: detail.provenance,
-        }
+        Self::assemble(
+            material.albedo,
+            material.roughness,
+            detail.metallic,
+            detail.emission,
+            material.form,
+            detail.spatial_form.periodicity_scale,
+            detail.spatial_form,
+            detail.appearance,
+            detail.coverage,
+            detail.confidence,
+            surface_seed(slot, material.albedo, material.form),
+            detail.provenance,
+        )
     }
 
     /// Compile an inferred/seed material (no observed page detail). The face
-    /// is always `Reflectance` and provenance is explicit.
+    /// is always `Reflectance` and provenance is explicit; measured form,
+    /// roughness and albedo are preserved, while the band-limited spatial
+    /// basis and scale use the one named prior (seeded by material identity)
+    /// only because a bare `SeedMaterial` carries no spatial measurement.
     pub fn from_seed_material(
         slot: u16,
-        material: &crate::implicate::SeedMaterial,
+        material: &SeedMaterial,
+        provenance: ProvenanceRecord,
+    ) -> Self {
+        let prior = carrier_prior(material.form, material.form, 0);
+        let roughness = if material.roughness.is_finite() {
+            material.roughness.clamp(0.0, 1.0)
+        } else {
+            prior.roughness
+        };
+        let form_scale = prior.form_scale;
+        let spatial = identity_spatial(
+            slot,
+            material.albedo,
+            material.form,
+            prior.spatial,
+            roughness,
+            form_scale,
+        );
+        Self::assemble(
+            material.albedo,
+            roughness,
+            prior.metallic,
+            0.0,
+            material.form,
+            form_scale,
+            spatial,
+            // An inferred form owns no observed page or atlas slot.
+            AppearanceRecord::observed_reflectance(0.0, 0),
+            0.0,
+            0.0,
+            surface_seed(slot, material.albedo, material.form),
+            provenance,
+        )
+    }
+
+    /// Compile one architecture/observed/object carrier row from measured
+    /// fields through the one descriptor/prior table. Measurements always win;
+    /// priors fill only unmeasured scale/spatial/optics.
+    pub fn from_carrier(sample: &SurfaceCarrierSample) -> Self {
+        let descriptor = sample
+            .descriptor
+            .unwrap_or_else(|| surface_form_descriptor(sample.role, sample.material_form));
+        let prior = carrier_prior(descriptor, sample.material_form, sample.role);
+        let roughness = if sample.roughness.is_finite() {
+            sample.roughness.clamp(0.0, 1.0)
+        } else {
+            prior.roughness
+        };
+        let metallic = if sample.metallic.is_finite() {
+            sample.metallic.clamp(0.0, 1.0)
+        } else {
+            prior.metallic
+        };
+        let emission = if sample.emission.is_finite() {
+            sample.emission.max(0.0)
+        } else {
+            0.0
+        };
+        let form_scale = if sample.form_scale.is_finite() && sample.form_scale > 0.0 {
+            sample.form_scale
+        } else {
+            prior.form_scale
+        };
+        let spatial = match sample.spatial {
+            Some(spatial) => spatial,
+            None => identity_spatial(
+                sample.slot,
+                sample.albedo,
+                sample.material_form,
+                prior.spatial,
+                roughness,
+                form_scale,
+            ),
+        };
+        let writes_evidence = sample.provenance.origin.writes_evidence();
+        let mut appearance = match sample.appearance {
+            Some(appearance) => appearance,
+            None => AppearanceRecord::observed_reflectance(
+                if writes_evidence {
+                    sample.coverage.unwrap_or(0.0).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                },
+                0,
+            ),
+        };
+        if let Some(coverage) = sample.coverage {
+            appearance.coverage = coverage.clamp(0.0, 1.0);
+        }
+        if !writes_evidence {
+            // Inferred carriers never own observed reflectance pages/radiance.
+            appearance.face = AppearanceFace::Reflectance;
+            appearance.coverage = 0.0;
+            appearance.atlas_owner = 0;
+            appearance.atlas_slot = 0;
+            appearance.mip_owner = 0;
+            appearance.sample_before_form = false;
+        }
+        let coverage = if writes_evidence {
+            appearance.coverage
+        } else {
+            0.0
+        };
+        let confidence = sample.confidence.unwrap_or(if writes_evidence {
+            1.0
+        } else {
+            0.0
+        });
+        Self::assemble(
+            [
+                sample.albedo[0].clamp(0.0, 1.0),
+                sample.albedo[1].clamp(0.0, 1.0),
+                sample.albedo[2].clamp(0.0, 1.0),
+            ],
+            roughness,
+            metallic,
+            emission,
+            descriptor,
+            form_scale,
+            spatial,
+            appearance,
+            coverage,
+            confidence.clamp(0.0, 1.0),
+            surface_seed(sample.slot, sample.albedo, sample.material_form),
+            sample.provenance,
+        )
+    }
+
+    /// Compile one observed feature/object/actor row from its measured material
+    /// p-set, preserving measured form/roughness/scale/atlas/mip/provenance.
+    /// Inferred carriers keep measured form but own no observed page/radiance.
+    pub fn from_observed_feature(
+        slot: u16,
+        feature: &ObservedFeature,
+        material: &ObservedMaterial,
+    ) -> Self {
+        let mut form = Self::from_observed_material(slot, material);
+        let material_provenance = form.provenance;
+        form.provenance = ProvenanceRecord::new(
+            material_provenance.origin.join(feature.provenance.origin),
+            feature.provenance.producer,
+            feature.provenance
+                .generation
+                .max(material_provenance.generation),
+        );
+        if feature.emission.is_finite() {
+            form.emission = form.emission.max(feature.emission.max(0.0));
+        }
+        if !form.provenance.origin.writes_evidence() {
+            form.appearance.face = AppearanceFace::Reflectance;
+            form.appearance.coverage = 0.0;
+            form.appearance.atlas_owner = 0;
+            form.appearance.atlas_slot = 0;
+            form.appearance.mip_owner = 0;
+            form.appearance.sample_before_form = false;
+            form.coverage = 0.0;
+        }
+        form.seed = surface_seed(slot, form.albedo, form.form);
+        form
+    }
+
+    /// Compile one seed feature/object/actor row from the seed material table.
+    /// Measured form/roughness/albedo pass through; the carrier emission and
+    /// provenance are the feature's own.
+    pub fn from_seed_feature(slot: u16, feature: &SeedFeature, material: &SeedMaterial) -> Self {
+        Self::from_seed_material_carrier(
+            slot,
+            material,
+            feature.emission,
+            feature.provenance,
+        )
+    }
+
+    /// Compile a form-unmeasured carrier from its explicit material form id
+    /// using only named priors (no material table was carried with the carrier).
+    pub fn from_material_form_prior(
+        slot: u16,
+        material_form: u32,
+        emission: f32,
+        provenance: ProvenanceRecord,
+    ) -> Self {
+        let prior = *material_form_prior(material_form);
+        let albedo = [0.5; 3];
+        let roughness = prior.roughness;
+        let form_scale = prior.form_scale;
+        let spatial = identity_spatial(
+            slot,
+            albedo,
+            material_form,
+            prior.spatial,
+            roughness,
+            form_scale,
+        );
+        Self::assemble(
+            albedo,
+            roughness,
+            prior.metallic,
+            if emission.is_finite() {
+                emission.max(0.0)
+            } else {
+                0.0
+            },
+            material_form,
+            form_scale,
+            spatial,
+            AppearanceRecord::observed_reflectance(0.0, 0),
+            0.0,
+            0.0,
+            surface_seed(slot, albedo, material_form),
+            provenance,
+        )
+    }
+
+    /// Compile one seed material carrier (biome object/track) with measured
+    /// form/roughness and the caller's carrier emission/provenance.
+    pub fn from_seed_material_carrier(
+        slot: u16,
+        material: &SeedMaterial,
+        emission: f32,
+        provenance: ProvenanceRecord,
+    ) -> Self {
+        let mut form = Self::from_seed_material(slot, material, provenance);
+        if emission.is_finite() {
+            form.emission = emission.max(0.0);
+        }
+        if !form.provenance.origin.writes_evidence() {
+            form.appearance = AppearanceRecord::observed_reflectance(0.0, 0);
+            form.coverage = 0.0;
+        }
+        form
+    }
+
+    fn assemble(
+        albedo: [f32; 3],
+        roughness: f32,
+        metallic: f32,
+        emission: f32,
+        form: u32,
+        form_scale: f32,
+        spatial: SpatialFormStats,
+        appearance: AppearanceRecord,
+        coverage: f32,
+        confidence: f32,
+        seed: u32,
         provenance: ProvenanceRecord,
     ) -> Self {
         SurfaceForm {
-            albedo: material.albedo,
-            roughness: material.roughness,
-            metallic: 0.0,
-            emission: 0.0,
-            form: material.form,
-            form_scale: 0.0,
-            spatial: SpatialFormStats {
-                roughness: material.roughness,
-                ..SpatialFormStats::default()
-            },
-            // An inferred form owns no observed page or atlas slot.
-            appearance: AppearanceRecord::observed_reflectance(0.0, 0),
-            coverage: 0.0,
-            confidence: 0.0,
-            seed: surface_seed(slot, material.albedo, material.form),
+            albedo,
+            roughness,
+            metallic,
+            emission,
+            form,
+            form_scale,
+            spatial,
+            appearance,
+            coverage,
+            confidence,
+            seed,
             provenance,
         }
     }
@@ -188,6 +783,61 @@ impl SurfaceForm {
             .enumerate()
             .map(|(index, material)| {
                 Self::from_observed_material(index.min(u16::MAX as usize) as u16, material)
+            })
+            .collect()
+    }
+
+    /// Compile the one surface-form table from a seed's material p-sets.
+    pub fn table_from_seed(seed: &ImplicateSeed) -> Vec<SurfaceForm> {
+        Self::table_from_seed_with_provenance(seed, ProvenanceRecord::inferred_closure(0))
+    }
+
+    /// Compile a seed material table with explicit carrier provenance.
+    pub fn table_from_seed_with_provenance(
+        seed: &ImplicateSeed,
+        provenance: ProvenanceRecord,
+    ) -> Vec<SurfaceForm> {
+        seed.materials
+            .iter()
+            .enumerate()
+            .map(|(index, material)| {
+                Self::from_seed_material(
+                    index.min(u16::MAX as usize) as u16,
+                    material,
+                    provenance,
+                )
+            })
+            .collect()
+    }
+
+    /// Compile one row per observed feature (world objects, free actors and
+    /// observer-attached processes). Rows preserve measured material ownership;
+    /// inferred rows carry no observed page/radiance.
+    pub fn feature_table_from_world(world: &ObservedWorld) -> Vec<SurfaceForm> {
+        world
+            .features
+            .iter()
+            .filter_map(|feature| {
+                world
+                    .materials
+                    .get(feature.material as usize)
+                    .map(|material| {
+                        Self::from_observed_feature(feature.material, feature, material)
+                    })
+            })
+            .collect()
+    }
+
+    /// Compile one row per seed feature (world surface objects).
+    pub fn feature_table_from_seed(seed: &ImplicateSeed) -> Vec<SurfaceForm> {
+        seed.features
+            .iter()
+            .filter_map(|feature| {
+                seed.materials
+                    .get(feature.material as usize)
+                    .map(|material| {
+                        Self::from_seed_feature(feature.material, feature, material)
+                    })
             })
             .collect()
     }
@@ -232,7 +882,18 @@ impl SurfaceForm {
         }
         self.spatial.validate()?;
         self.appearance.validate()?;
-        self.provenance.validate()?;
+        if let Err(error) = self.provenance.validate() {
+            // Observer viewport/held support is measured observer evidence
+            // carried by an observer-attached process; the process record
+            // owns the attachment context, so the form permits the same pair.
+            let observer_producer = matches!(
+                self.provenance.producer,
+                ProducerRelation::ObserverViewport | ProducerRelation::ObserverHeld
+            );
+            if !(observer_producer && self.provenance.origin == Origin::Observed) {
+                return Err(error);
+            }
+        }
         if !self.provenance.origin.writes_evidence()
             && self.appearance.face == AppearanceFace::Radiance
         {
@@ -694,6 +1355,265 @@ mod tests {
                 .unwrap()
                 .appearance);
         }
+        let feature_forms = world.feature_surface_forms();
+        assert_eq!(feature_forms.len(), world.features.len());
+        for (feature, form) in world.features.iter().zip(&feature_forms) {
+            form.validate().unwrap();
+            let material = &world.materials[feature.material as usize];
+            assert_eq!(form.form, material.form);
+            assert_eq!(form.form_scale, table[feature.material as usize].form_scale);
+            assert_eq!(form.appearance, material.appearance.as_ref().unwrap().appearance);
+            assert_eq!(form.provenance.origin, Origin::Observed);
+        }
+    }
+
+    #[test]
+    fn architecture_observed_object_actor_forms_derive_from_one_surface_form_law() {
+        let door_seed = SeedMaterial {
+            albedo: [0.42, 0.42, 0.42],
+            roughness: 0.41,
+            form: 10,
+            weight: 1.0,
+        };
+        let provenance =
+            ProvenanceRecord::new(Origin::Observed, ProducerRelation::SeedContact, 1);
+        let seed_form = SurfaceForm::from_seed_material(5, &door_seed, provenance);
+        seed_form.validate().unwrap();
+        assert_eq!(seed_form.form, 10);
+        assert!((seed_form.roughness - 0.41).abs() < 1.0e-6);
+        assert!(seed_form.form_scale > 0.0);
+        let band_sum: f32 = seed_form.spatial.band_energy.iter().sum();
+        assert!((band_sum - 1.0).abs() < 1.0e-4, "band sum {band_sum}");
+
+        let carrier = SurfaceForm::from_carrier(&SurfaceCarrierSample {
+            slot: 5,
+            role: 10,
+            material_form: 10,
+            descriptor: None,
+            albedo: [0.42, 0.42, 0.42],
+            roughness: 0.41,
+            metallic: 0.2,
+            emission: 0.0,
+            form_scale: 0.0,
+            spatial: None,
+            appearance: None,
+            coverage: None,
+            confidence: None,
+            provenance: ProvenanceRecord::inferred_closure(0),
+        });
+        carrier.validate().unwrap();
+        assert_eq!(carrier.form, SURFACE_FORM_DESCRIPTOR_DOOR);
+        assert_eq!(carrier.form, surface_form_descriptor(10, 10));
+        assert_eq!(carrier.form, surface_form_descriptor(6, 10));
+        assert_eq!(carrier.form_scale, seed_form.form_scale);
+        assert_eq!(carrier.roughness, seed_form.roughness);
+        assert_eq!(carrier.spatial, seed_form.spatial);
+        assert_eq!(carrier.observed_page_slot(), None);
+
+        let mut material = observed_material(10, 0.41, 0.27, [0.42; 3], 0.05, 11, 0.65);
+        {
+            let detail = material.appearance.as_mut().unwrap();
+            detail.appearance.atlas_owner = 2;
+            detail.appearance.mip_owner = 3;
+            detail.appearance.sample_before_form = true;
+        }
+        let feature = ObservedFeature {
+            region: 0,
+            support: 1,
+            material: 11,
+            anchor: [0.0, 0.5],
+            half_extent: [0.05, 0.08],
+            emission: 0.3,
+            weight: 0.5,
+            support_count: 3,
+            confidence: 0.8,
+            provenance: observed_evidence_provenance(),
+            object: Some(ObjectDetail::default()),
+            track: None,
+        };
+        let actor_form = SurfaceForm::from_observed_feature(11, &feature, &material);
+        actor_form.validate().unwrap();
+        assert_eq!(actor_form.form, 10);
+        assert_eq!(actor_form.seed, SurfaceForm::from_observed_material(11, &material).seed);
+        assert!((actor_form.roughness - 0.41).abs() < 1.0e-6);
+        assert!((actor_form.form_scale - 0.27).abs() < 1.0e-6);
+        assert_eq!(actor_form.appearance, material.appearance.as_ref().unwrap().appearance);
+        assert_eq!(actor_form.observed_page_slot(), Some(11));
+        assert_eq!(actor_form.provenance.origin, Origin::Observed);
+        assert_eq!(actor_form.emission, 0.3);
+    }
+
+    #[test]
+    fn door_wood_panel_masonry_descriptors_are_material_form_and_hue_blind() {
+        assert_eq!(surface_form_descriptor(10, 10), SURFACE_FORM_DESCRIPTOR_DOOR);
+        assert_eq!(surface_form_descriptor(6, 10), SURFACE_FORM_DESCRIPTOR_DOOR);
+        assert_eq!(surface_form_descriptor(10, 1), SURFACE_FORM_DESCRIPTOR_WALL_TIMBER);
+        assert_eq!(surface_form_descriptor(10, 9), SURFACE_FORM_DESCRIPTOR_WALL_PANEL);
+        assert_eq!(surface_form_descriptor(10, 0), SURFACE_FORM_DESCRIPTOR_WALL_MASONRY);
+        assert_eq!(surface_form_descriptor(1, 1), 1);
+        for descriptor in [
+            SURFACE_FORM_DESCRIPTOR_WALL_MASONRY,
+            SURFACE_FORM_DESCRIPTOR_WALL_TIMBER,
+            SURFACE_FORM_DESCRIPTOR_WALL_PANEL,
+            SURFACE_FORM_DESCRIPTOR_DOOR,
+        ] {
+            let prior = surface_form_prior(descriptor).expect("named prior row");
+            assert!(!prior.name.is_empty());
+            assert!(prior.form_scale > 0.0);
+            prior.spatial.validate().unwrap();
+        }
+        let compile = |albedo: [f32; 3]| {
+            SurfaceForm::from_carrier(&SurfaceCarrierSample {
+                slot: 2,
+                role: 10,
+                material_form: 9,
+                descriptor: None,
+                albedo,
+                roughness: 0.36,
+                metallic: 0.15,
+                emission: 0.0,
+                form_scale: 0.0,
+                spatial: None,
+                appearance: None,
+                coverage: None,
+                confidence: None,
+                provenance: ProvenanceRecord::inferred_closure(0),
+            })
+        };
+        let red = compile([0.8, 0.1, 0.1]);
+        let blue = compile([0.1, 0.1, 0.8]);
+        assert_eq!(red.form, SURFACE_FORM_DESCRIPTOR_WALL_PANEL);
+        assert_eq!(red.form, blue.form);
+        assert_eq!(red.roughness, blue.roughness);
+        assert_eq!(red.form_scale, blue.form_scale);
+        assert_ne!(red.seed, blue.seed);
+        // No role-only branch may overwrite a measured explicit form.
+        assert_eq!(surface_form_descriptor(13, 10), SURFACE_FORM_DESCRIPTOR_DOOR);
+        assert_eq!(surface_form_descriptor(10, 9), SURFACE_FORM_DESCRIPTOR_WALL_PANEL);
+    }
+
+    #[test]
+    fn object_and_actor_forms_preserve_owner_pages_only_for_evidence() {
+        let mut material = observed_material(9, 0.47, 0.56, [0.5; 3], 0.2, 7, 0.9);
+        {
+            let detail = material.appearance.as_mut().unwrap();
+            detail.appearance.face = AppearanceFace::Radiance;
+            detail.appearance.coverage = 0.72;
+            detail.appearance.atlas_owner = 2;
+            detail.appearance.mip_owner = 3;
+            detail.appearance.sample_before_form = true;
+        }
+        let mut feature = ObservedFeature {
+            region: 0,
+            support: 1,
+            material: 7,
+            anchor: [0.0, 0.5],
+            half_extent: [0.05, 0.08],
+            emission: 0.3,
+            weight: 0.5,
+            support_count: 3,
+            confidence: 0.8,
+            provenance: observed_evidence_provenance(),
+            object: Some(ObjectDetail::default()),
+            track: None,
+        };
+        let observed = SurfaceForm::from_observed_feature(7, &feature, &material);
+        observed.validate().unwrap();
+        assert_eq!(observed.form, 9);
+        assert!((observed.roughness - 0.47).abs() < 1.0e-6);
+        assert!((observed.form_scale - 0.56).abs() < 1.0e-6);
+        assert_eq!(observed.appearance.face, AppearanceFace::Radiance);
+        assert_eq!(observed.appearance.atlas_owner, 2);
+        assert_eq!(observed.appearance.mip_owner, 3);
+        assert!(observed.appearance.sample_before_form);
+        assert_eq!(observed.observed_page_slot(), Some(7));
+
+        feature.provenance = ProvenanceRecord::inferred_closure(0);
+        let inferred = SurfaceForm::from_observed_feature(7, &feature, &material);
+        inferred.validate().unwrap();
+        assert_eq!(inferred.form, 9);
+        assert!((inferred.roughness - 0.47).abs() < 1.0e-6);
+        assert!((inferred.form_scale - 0.56).abs() < 1.0e-6);
+        assert_eq!(inferred.appearance.face, AppearanceFace::Reflectance);
+        assert_eq!(inferred.appearance.coverage, 0.0);
+        assert_eq!(inferred.appearance.atlas_owner, 0);
+        assert_eq!(inferred.appearance.atlas_slot, 0);
+        assert_eq!(inferred.appearance.mip_owner, 0);
+        assert!(!inferred.appearance.sample_before_form);
+        assert_eq!(inferred.observed_page_slot(), None);
+        assert_eq!(inferred.provenance, ProvenanceRecord::inferred_closure(0));
+    }
+
+    #[test]
+    fn seed_table_and_feature_carriers_derive_from_one_law_without_pages() {
+        let bounds = crate::implicate::SeedBounds::new([-2.0; 3], [2.0; 3]).unwrap();
+        let mut seed = crate::implicate::ImplicateSeed::new(
+            0.25,
+            bounds,
+            1,
+            [1u8; 32],
+        )
+        .unwrap();
+        for (albedo, roughness, form) in [
+            ([0.42, 0.42, 0.42], 0.41, 10),
+            ([0.5, 0.5, 0.5], 0.36, 9),
+            ([0.6, 0.4, 0.2], 0.58, 1),
+            ([0.4, 0.4, 0.4], 0.72, 0),
+        ] {
+            seed.push_material(SeedMaterial {
+                albedo,
+                roughness,
+                form,
+                weight: 1.0,
+            })
+            .unwrap();
+        }
+        let table = seed.surface_forms();
+        assert_eq!(table.len(), 4);
+        for (form, material) in table.iter().zip(&seed.materials) {
+            form.validate().unwrap();
+            assert_eq!(form.form, material.form);
+            assert!((form.roughness - material.roughness).abs() < 1.0e-6);
+            assert!(form.form_scale > 0.0);
+            assert!(form.spatial.band_energy.iter().sum::<f32>() > 0.99);
+            assert_eq!(form.observed_page_slot(), None);
+        }
+        let document = SurfaceFormDocument::from_seed(&seed);
+        let encoded = document.encode().unwrap();
+        let decoded = SurfaceFormDocument::decode(&encoded).unwrap();
+        assert_eq!(decoded, document);
+        assert_eq!(decoded.digest().unwrap(), SurfaceForm::table_digest(&table).unwrap());
+
+        let feature = crate::implicate::SeedFeature {
+            room: 0,
+            support: 1,
+            material: 0,
+            anchor: [0.0, 0.5],
+            half_extent: [0.05, 0.08],
+            emission: 0.8,
+            weight: 1.0,
+            provenance: ProvenanceRecord::inferred_closure(0),
+        };
+        let feature_form = SurfaceForm::from_seed_feature(0, &feature, &seed.materials[0]);
+        feature_form.validate().unwrap();
+        assert_eq!(feature_form.form, 10);
+        assert!((feature_form.roughness - 0.41).abs() < 1.0e-6);
+        assert_eq!(feature_form.emission, 0.8);
+        assert_eq!(feature_form.appearance.coverage, 0.0);
+        assert_eq!(feature_form.observed_page_slot(), None);
+
+        let prior_form = SurfaceForm::from_material_form_prior(
+            0,
+            9,
+            0.25,
+            ProvenanceRecord::new(Origin::Observed, ProducerRelation::ObservedEvidence, 0),
+        );
+        prior_form.validate().unwrap();
+        assert_eq!(prior_form.form, 9);
+        assert_ne!(prior_form.roughness, 0.75);
+        assert!(prior_form.form_scale > 0.0);
+        assert_eq!(prior_form.emission, 0.25);
+        assert_eq!(prior_form.observed_page_slot(), None);
     }
 
     #[test]

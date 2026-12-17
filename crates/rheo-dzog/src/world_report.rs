@@ -169,11 +169,31 @@ pub struct WorldReport {
 }
 
 pub fn form_label(form: u32) -> String {
+    use crate::surface_form::{
+        SURFACE_FORM_DESCRIPTOR_ACCENT, SURFACE_FORM_DESCRIPTOR_CROWN_TRIM,
+        SURFACE_FORM_DESCRIPTOR_DARK_REVEAL, SURFACE_FORM_DESCRIPTOR_DECAL,
+        SURFACE_FORM_DESCRIPTOR_DOOR, SURFACE_FORM_DESCRIPTOR_MACHINE, SURFACE_FORM_DESCRIPTOR_RIB,
+        SURFACE_FORM_DESCRIPTOR_SCREEN, SURFACE_FORM_DESCRIPTOR_VENT,
+        SURFACE_FORM_DESCRIPTOR_WALL_MASONRY, SURFACE_FORM_DESCRIPTOR_WALL_PANEL,
+        SURFACE_FORM_DESCRIPTOR_WALL_TIMBER,
+    };
     match form {
         0 => "default".to_string(),
         1 => "wood".to_string(),
         9 => "panel".to_string(),
         10 => "door".to_string(),
+        SURFACE_FORM_DESCRIPTOR_WALL_MASONRY => "masonry".to_string(),
+        SURFACE_FORM_DESCRIPTOR_WALL_TIMBER => "timber".to_string(),
+        SURFACE_FORM_DESCRIPTOR_CROWN_TRIM => "crown-trim".to_string(),
+        SURFACE_FORM_DESCRIPTOR_DARK_REVEAL => "dark-reveal".to_string(),
+        SURFACE_FORM_DESCRIPTOR_DECAL => "decal".to_string(),
+        SURFACE_FORM_DESCRIPTOR_WALL_PANEL => "wall-panel".to_string(),
+        SURFACE_FORM_DESCRIPTOR_SCREEN => "screen".to_string(),
+        SURFACE_FORM_DESCRIPTOR_RIB => "rib".to_string(),
+        SURFACE_FORM_DESCRIPTOR_ACCENT => "accent".to_string(),
+        SURFACE_FORM_DESCRIPTOR_VENT => "vent".to_string(),
+        SURFACE_FORM_DESCRIPTOR_MACHINE => "machine".to_string(),
+        SURFACE_FORM_DESCRIPTOR_DOOR => "door".to_string(),
         other => format!("form-{other}"),
     }
 }

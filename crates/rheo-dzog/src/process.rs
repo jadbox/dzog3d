@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::implicate::{BiomeObject, SeedBiome};
+use crate::implicate::{BiomeObject, ImplicateSeed, SeedBiome, SeedMaterial};
 use crate::observed_world::{
     ObjectAttachment, ObjectDetail, ObservedFeature, ObservedWorld, ProcessTrack, TemporalMode,
 };
@@ -712,6 +712,35 @@ impl ProcessClock {
     }
 }
 
+/// Recover the measured material form for a biome carrier from the region
+/// invariants (`BiomeRegion.detail.forms` when present, else the wall form).
+fn biome_material_form(
+    biome: &SeedBiome,
+    region: u16,
+    material: u16,
+    support: u16,
+) -> Option<u32> {
+    let region = biome.regions.iter().find(|candidate| candidate.id == region)?;
+    let slot = region
+        .materials
+        .iter()
+        .position(|candidate| *candidate == material);
+    let role_slot = match support {
+        0 => 2,
+        1 => 0,
+        _ => 3,
+    };
+    if let Some(detail) = region.detail.as_ref() {
+        let index = slot.unwrap_or(role_slot).min(3);
+        return Some(detail.forms[index]);
+    }
+    if slot == Some(0) || role_slot == 0 {
+        Some(region.form)
+    } else {
+        None
+    }
+}
+
 fn validate_processes(processes: &[ProcessRecord]) -> Result<(), String> {
     if processes.len() > MAX_PROCESSES {
         return Err("process set exceeds record bound".into());
@@ -772,7 +801,9 @@ impl ProcessSet {
     }
 
     /// Deterministic conversion of every observed feature (world objects,
-    /// free actors and observer-attached HUD/viewmodel) on one clock.
+    /// free actors and observer-attached HUD/viewmodel) on one clock. Each
+    /// record carries the compiled `SurfaceForm` row of its measured material
+    /// p-set (form/roughness/scale/atlas/mip/provenance preserved).
     pub fn from_observed_world(world: &ObservedWorld, clock: ProcessClock) -> Result<Self, String> {
         world.validate()?;
         let mut processes = Vec::with_capacity(world.features.len());
@@ -780,7 +811,12 @@ impl ProcessSet {
             let id = u32::try_from(index).map_err(|_| "process id overflow".to_string())?;
             let mut record = ProcessRecord::from_observed_feature(id, feature);
             if let Some(material) = world.materials.get(feature.material as usize) {
-                record = record.with_form(material.form);
+                let surface = SurfaceForm::from_observed_feature(
+                    feature.material,
+                    feature,
+                    material,
+                );
+                record = record.with_surface_form(surface);
             }
             processes.push(record);
         }
@@ -788,8 +824,48 @@ impl ProcessSet {
     }
 
     /// Deterministic conversion of the preserved world-object biome record and
-    /// its carried actor/process track metadata.
+    /// its carried actor/process track metadata. Form ids are recovered from
+    /// the biome region invariants; named priors fill fields the biome did not
+    /// carry. Use `from_seed_biome_with_materials` / `from_seed` when the seed
+    /// material table is available for measured form/roughness rows.
     pub fn from_seed_biome(biome: &SeedBiome, clock: ProcessClock) -> Result<Self, String> {
+        Self::from_seed_biome_impl(biome, None, clock)
+    }
+
+    /// Biome process conversion with the seed material table, preserving each
+    /// carrier's measured material form/roughness/scale/spatial basis in its
+    /// compiled `SurfaceForm`.
+    pub fn from_seed_biome_with_materials(
+        biome: &SeedBiome,
+        materials: &[SeedMaterial],
+        clock: ProcessClock,
+    ) -> Result<Self, String> {
+        Self::from_seed_biome_impl(biome, Some(materials), clock)
+    }
+
+    fn from_seed_biome_impl(
+        biome: &SeedBiome,
+        materials: Option<&[SeedMaterial]>,
+        clock: ProcessClock,
+    ) -> Result<Self, String> {
+        let seed_form = |material: u16,
+                         region: u16,
+                         support: u16,
+                         emission: f32,
+                         provenance: ProvenanceRecord|
+         -> Option<SurfaceForm> {
+            if let Some(material_record) = materials.and_then(|table| table.get(material as usize)) {
+                return Some(SurfaceForm::from_seed_material_carrier(
+                    material,
+                    material_record,
+                    emission,
+                    provenance,
+                ));
+            }
+            biome_material_form(biome, region, material, support).map(|form| {
+                SurfaceForm::from_material_form_prior(material, form, emission, provenance)
+            })
+        };
         let mut processes = Vec::with_capacity(biome.objects.len());
         let mut track_used = vec![
             false;
@@ -802,6 +878,15 @@ impl ProcessSet {
             let id = u32::try_from(processes.len())
                 .map_err(|_| "process id overflow".to_string())?;
             let mut record = ProcessRecord::from_biome_object(id, object);
+            if let Some(surface) = seed_form(
+                object.material,
+                object.region,
+                object.support,
+                object.emission,
+                object.provenance,
+            ) {
+                record = record.with_surface_form(surface);
+            }
             if let Some(meta) = biome.world_merge.as_ref() {
                 if let Some((index, track)) = meta.process_tracks.iter().enumerate().find(
                     |(index, track)| {
@@ -850,12 +935,59 @@ impl ProcessSet {
                     track.provenance,
                     &detail,
                 );
+                if let Some(surface) = seed_form(
+                    track.material,
+                    track.region,
+                    track.support,
+                    track.emission,
+                    track.provenance,
+                ) {
+                    record = record.with_surface_form(surface);
+                }
                 record.weight = track.weight;
                 record.support_count = track.support_count;
                 record.confidence = track.confidence;
                 record.track = Some(track.track.clone());
                 processes.push(record);
             }
+        }
+        Self::new(clock, processes)
+    }
+
+    /// Deterministic conversion of a whole seed (biome objects/tracks when
+    /// present, otherwise seed surface features) with the seed material table.
+    pub fn from_seed(seed: &ImplicateSeed, clock: ProcessClock) -> Result<Self, String> {
+        if let Some(biome) = seed.biome.as_ref() {
+            return Self::from_seed_biome_with_materials(biome, &seed.materials, clock);
+        }
+        let mut processes = Vec::with_capacity(seed.features.len());
+        for (index, feature) in seed.features.iter().enumerate() {
+            let id = u32::try_from(processes.len())
+                .map_err(|_| "process id overflow".to_string())?;
+            let detail = ObjectDetail::default();
+            let mut record = ProcessRecord::from_object_detail(
+                id,
+                feature.room,
+                feature.support,
+                feature.material,
+                feature.anchor,
+                feature.half_extent,
+                feature.emission,
+                feature.provenance,
+                &detail,
+            );
+            record.weight = feature.weight;
+            record.confidence = 1.0;
+            if let Some(material) = seed.materials.get(feature.material as usize) {
+                let surface = SurfaceForm::from_seed_feature(
+                    feature.material,
+                    feature,
+                    material,
+                );
+                record = record.with_surface_form(surface);
+            }
+            let _ = index;
+            processes.push(record);
         }
         Self::new(clock, processes)
     }
@@ -1390,5 +1522,270 @@ mod tests {
         assert!(ProcessSet::decode(&bytes[..bytes.len() / 2]).is_err());
         assert!(ProcessSet::decode(b"{}").is_err());
         assert!(ProcessBranch::decode(&branch_bytes[..branch_bytes.len() / 2]).is_err());
+    }
+
+    #[test]
+    fn observed_and_seed_process_forms_carry_measured_material_ownership() {
+        use crate::implicate::{
+            BiomeObject, BiomeRegion, MAX_SEED_MATERIALS, SeedBounds,
+        };
+        use crate::observed_world::{
+            AppearanceFace, AppearanceRecord, MaterialAppearance, MaterialMergePolicy,
+            OBSERVED_WORLD_SCHEMA, ObservedMaterial, ObservedRegion, RegionSupport,
+            SpatialFormStats, SupportSpace,
+        };
+        let material = ObservedMaterial {
+            albedo: [0.42, 0.42, 0.42],
+            roughness: 0.41,
+            form: 10,
+            weight: 1.0,
+            support_count: 5,
+            merged_from: 0,
+            appearance: Some(MaterialAppearance {
+                metallic: 0.2,
+                emission: 0.05,
+                spatial_form: SpatialFormStats {
+                    band_energy: [0.1, 0.2, 0.3, 0.4],
+                    orientation_anisotropy: 0.3,
+                    edge_density: 0.4,
+                    contrast: 0.3,
+                    periodicity_scale: 0.27,
+                    component_size_mean: 0.04,
+                    relief: 0.5,
+                    roughness: 0.41,
+                },
+                coverage: 0.8,
+                confidence: 0.7,
+                provenance: observed_evidence_provenance(),
+                appearance: AppearanceRecord {
+                    face: AppearanceFace::Reflectance,
+                    coverage: 0.8,
+                    uv_u: [1.0, 0.0, 0.0],
+                    uv_v: [0.0, 1.0, 0.0],
+                    atlas_owner: 2,
+                    atlas_slot: 11,
+                    mip_owner: 3,
+                    sample_before_form: true,
+                },
+                prior_spatial_form: None,
+            }),
+        };
+        let detail = |attachment, temporal, observer_attached| ObjectDetail {
+            anchor_world: Some([0.5, 1.0, 2.0]),
+            orientation: Some([1.0, 0.0, 0.0]),
+            extent_world: Some([0.1, 0.2, 0.05]),
+            depth: Some(1.0),
+            relief: Some(0.4),
+            attachment,
+            temporal,
+            lifetime_s: Some([0.0, 4.0]),
+            cadence_hz: Some(2.0),
+            observer_attached,
+        };
+        let feature = |attachment, temporal, observer_attached, provenance| ObservedFeature {
+            region: 0,
+            support: 1,
+            material: 0,
+            anchor: [0.1, 0.5],
+            half_extent: [0.05, 0.08],
+            emission: 0.3,
+            weight: 0.5,
+            support_count: 4,
+            confidence: 0.8,
+            provenance,
+            object: Some(detail(attachment, temporal, observer_attached)),
+            track: None,
+        };
+        let world = ObservedWorld {
+            schema: OBSERVED_WORLD_SCHEMA.into(),
+            frame_count: 1,
+            valid_frames: 1,
+            unknown_frames: 0,
+            unknown_fraction: 0.0,
+            dropped_frames: [0; 4],
+            chronology: vec![0],
+            regions: vec![ObservedRegion {
+                id: 0,
+                materials: [0; 4],
+                forms: [10; 4],
+                wall_form: 10,
+                weight: 1.0,
+                support_count: 1,
+                confidence: 0.8,
+                extent: [1.0; 3],
+                aspect: 1.0,
+                openness: 0.1,
+                ceiling_openness: 0.1,
+                aperture: 0.1,
+                portal_width: 0.1,
+                light: [0.4, 0.2],
+                features_by_support: [0, 3, 0],
+                max_feature_emission: 0.3,
+                contact: [u16::MAX; 4],
+                contact_weights: [0.0; 4],
+                support: Some(RegionSupport {
+                    support_space: SupportSpace::Planar,
+                    surface_patches: Vec::new(),
+                    support_materials: [0, 0, 0],
+                    feature_refs: Vec::new(),
+                    floor_level: None,
+                    ceiling_level: None,
+                    sky_openness: 0.1,
+                    portal: None,
+                    plane_family: [0.0, 0.0, 1.0],
+                    provenance: observed_evidence_provenance(),
+                }),
+            }],
+            materials: vec![material],
+            features: vec![
+                feature(
+                    ObjectAttachment::Surface,
+                    TemporalMode::Static,
+                    false,
+                    observed_evidence_provenance(),
+                ),
+                feature(
+                    ObjectAttachment::Free,
+                    TemporalMode::Moving,
+                    false,
+                    observed_evidence_provenance(),
+                ),
+                feature(
+                    ObjectAttachment::CameraViewport,
+                    TemporalMode::ObserverAttached,
+                    true,
+                    ProvenanceRecord::new(Origin::Observed, ProducerRelation::ObserverViewport, 0),
+                ),
+            ],
+            contacts: Vec::new(),
+            merge_policy: MaterialMergePolicy {
+                budget: MAX_SEED_MATERIALS,
+                requested: 1,
+                retained: 1,
+                merged: 0,
+                strategy: "test".into(),
+            },
+            provenance: Origin::Observed,
+            residual: None,
+        };
+        world.validate().unwrap();
+        let clock = ProcessClock::at_zero(30.0).unwrap();
+        let processes = ProcessSet::from_observed_world(&world, clock).unwrap();
+        assert_eq!(processes.processes.len(), 3);
+        for record in &processes.processes {
+            record.validate().unwrap();
+            let form = record.surface_form.as_ref().expect("compiled process surface form");
+            assert_eq!(record.form, 10);
+            assert_eq!(form.form, 10);
+            assert!((form.roughness - 0.41).abs() < 1.0e-6);
+            assert!((form.form_scale - 0.27).abs() < 1.0e-6);
+            assert!((form.spatial.periodicity_scale - 0.27).abs() < 1.0e-6);
+            assert_eq!(form.appearance.atlas_owner, 2);
+            assert_eq!(form.appearance.atlas_slot, 11);
+            assert_eq!(form.appearance.mip_owner, 3);
+            assert!(form.appearance.sample_before_form);
+            assert!((form.emission - 0.3).abs() < 1.0e-6);
+            assert!((form.metallic - 0.2).abs() < 1.0e-6);
+        }
+        assert_eq!(
+            processes.processes[0].surface_form.as_ref().unwrap().provenance,
+            observed_evidence_provenance()
+        );
+        assert_eq!(
+            processes.processes[2].surface_form.as_ref().unwrap().provenance.producer,
+            ProducerRelation::ObserverViewport
+        );
+        let bytes = processes.encode().unwrap();
+        let decoded = ProcessSet::decode(&bytes).unwrap();
+        assert_eq!(decoded, processes);
+
+        let mut seed = ImplicateSeed::new(
+            0.25,
+            SeedBounds::new([-2.0; 3], [2.0; 3]).unwrap(),
+            1,
+            [3u8; 32],
+        )
+        .unwrap();
+        seed.push_material(SeedMaterial {
+            albedo: [0.42, 0.42, 0.42],
+            roughness: 0.41,
+            form: 10,
+            weight: 1.0,
+        })
+        .unwrap();
+        let biome = SeedBiome {
+            source_digest: [0u8; 32],
+            observer_digest: [1u8; 32],
+            regions: vec![BiomeRegion {
+                id: 0,
+                materials: [0; 4],
+                plane_family: [0.0, 1.0, 0.0],
+                extent: [1.0; 3],
+                contact: [u16::MAX; 4],
+                form: 10,
+                aperture: 0.1,
+                light: [0.0, 0.2],
+                weight: 1.0,
+                provenance: Origin::Observed,
+                detail: None,
+            }],
+            contacts: Vec::new(),
+            motors: Vec::new(),
+            objects: vec![BiomeObject {
+                region: 0,
+                support: 1,
+                material: 0,
+                anchor: [0.1, 0.5],
+                half_extent: [0.05, 0.08],
+                emission: 0.3,
+                weight: 0.5,
+                support_count: 4,
+                confidence: 0.8,
+                anchor_world: Some([0.5, 1.0, 2.0]),
+                orientation: Some([1.0, 0.0, 0.0]),
+                extent_world: Some([0.1, 0.2, 0.05]),
+                depth: Some(1.0),
+                relief: Some(0.4),
+                attachment: ObjectAttachment::Surface,
+                temporal: TemporalMode::Static,
+                lifetime_s: Some([0.0, 4.0]),
+                cadence_hz: Some(2.0),
+                observer_attached: false,
+                provenance: observed_evidence_provenance(),
+            }],
+            world_merge: None,
+        };
+        let with_materials =
+            ProcessSet::from_seed_biome_with_materials(&biome, &seed.materials, clock).unwrap();
+        with_materials.validate().unwrap();
+        let form = with_materials.processes[0]
+            .surface_form
+            .as_ref()
+            .expect("seed material form");
+        assert_eq!(form.form, 10);
+        assert!((form.roughness - 0.41).abs() < 1.0e-6);
+        assert!(form.form_scale > 0.0);
+        assert!(form.spatial.band_energy.iter().sum::<f32>() > 0.99);
+        assert_eq!(form.observed_page_slot(), None);
+        let biome_only = ProcessSet::from_seed_biome(&biome, clock).unwrap();
+        biome_only.validate().unwrap();
+        let form = biome_only.processes[0]
+            .surface_form
+            .as_ref()
+            .expect("biome region form");
+        assert_eq!(form.form, 10);
+        assert_ne!(form.roughness, 0.75);
+        assert!(form.form_scale > 0.0);
+        seed.biome = Some(biome);
+        let from_seed = ProcessSet::from_seed(&seed, clock).unwrap();
+        from_seed.validate().unwrap();
+        let form = from_seed.processes[0]
+            .surface_form
+            .as_ref()
+            .expect("seed process form");
+        assert_eq!(form.form, 10);
+        assert!((form.roughness - 0.41).abs() < 1.0e-6);
+        assert!(form.form_scale > 0.0);
+        assert_eq!(form.observed_page_slot(), None);
     }
 }

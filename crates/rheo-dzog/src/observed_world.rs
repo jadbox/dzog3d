@@ -859,6 +859,17 @@ pub fn feature_is_world_surface(feature: &ObservedFeature) -> bool {
 }
 
 impl ObservedFeature {
+    /// Compile this object/actor carrier's `SurfaceForm` from its measured
+    /// material p-set, preserving measured form/roughness/scale/atlas/mip and
+    /// stripping observed pages from inferred provenance.
+    pub fn surface_form(
+        &self,
+        slot: u16,
+        material: &ObservedMaterial,
+    ) -> crate::surface_form::SurfaceForm {
+        crate::surface_form::SurfaceForm::from_observed_feature(slot, self, material)
+    }
+
     pub fn to_seed(&self) -> SeedFeature {
         SeedFeature {
             room: self.region,
@@ -1108,6 +1119,39 @@ impl ObservedWorld {
     /// Compile the one deterministic surface-form table from material p-sets.
     pub fn surface_forms(&self) -> Vec<crate::surface_form::SurfaceForm> {
         crate::surface_form::SurfaceForm::table_from_world(self)
+    }
+
+    /// One compiled material row by world material index.
+    pub fn surface_form(&self, material: u16) -> Option<crate::surface_form::SurfaceForm> {
+        self.materials
+            .get(material as usize)
+            .map(|pset| crate::surface_form::SurfaceForm::from_observed_material(material, pset))
+    }
+
+    /// Compile one observed feature/object/actor row from its owning material.
+    /// Preserves measured roughness/form/scale/atlas/mip/provenance; inferred
+    /// carriers own no observed page/radiance.
+    pub fn feature_surface_form(&self, feature_index: usize) -> Option<crate::surface_form::SurfaceForm> {
+        let feature = self.features.get(feature_index)?;
+        let material = self.materials.get(feature.material as usize)?;
+        Some(crate::surface_form::SurfaceForm::from_observed_feature(
+            feature.material,
+            feature,
+            material,
+        ))
+    }
+
+    /// One compiled form per observed feature (world objects, free actors,
+    /// observer-attached processes) in feature order.
+    pub fn feature_surface_forms(&self) -> Vec<crate::surface_form::SurfaceForm> {
+        (0..self.features.len())
+            .filter_map(|index| self.feature_surface_form(index))
+            .collect()
+    }
+
+    /// Versioned document of the one compiled material-form table.
+    pub fn surface_form_document(&self) -> crate::surface_form::SurfaceFormDocument {
+        crate::surface_form::SurfaceFormDocument::from_world(self)
     }
 
     /// Measured contact-graph metrics (branching, loops, components,
@@ -2350,5 +2394,107 @@ mod tests {
         let legacy_decoded = ObservedWorld::decode(&legacy_bytes).unwrap();
         assert_eq!(legacy_decoded, legacy);
         assert_eq!(legacy_decoded.encode().unwrap(), legacy_bytes);
+    }
+
+    #[test]
+    fn observed_world_feature_forms_carry_measured_ownership_and_no_inferred_pages() {
+        use crate::provenance::ProducerRelation;
+        let mut world = world();
+        let door = 1usize;
+        world.materials[door].form = crate::observed_level::MATERIAL_FORM_DOOR;
+        world.materials[door].roughness = 0.41;
+        {
+            let detail = world.materials[door].appearance.as_mut().unwrap();
+            detail.spatial_form = SpatialFormStats {
+                band_energy: [0.1, 0.2, 0.3, 0.4],
+                orientation_anisotropy: 0.25,
+                edge_density: 0.35,
+                contrast: 0.3,
+                periodicity_scale: 0.33,
+                component_size_mean: 0.05,
+                relief: 0.5,
+                roughness: 0.41,
+            };
+            detail.appearance.coverage = 0.75;
+            detail.appearance.atlas_owner = 2;
+            detail.appearance.atlas_slot = 13;
+            detail.appearance.mip_owner = 4;
+            detail.appearance.sample_before_form = true;
+        }
+        world.features[0].material = door as u16;
+        let actor = world.features[0].clone();
+        let observer = world.features[0].clone();
+        let inferred = world.features[0].clone();
+        world.features.push(actor);
+        world.features.push(observer);
+        world.features.push(inferred);
+        world.features[1].object = Some(ObjectDetail {
+            attachment: ObjectAttachment::Free,
+            temporal: TemporalMode::Moving,
+            ..ObjectDetail::default()
+        });
+        world.features[1].anchor = [-0.25, 0.5];
+        world.features[2].object = Some(ObjectDetail {
+            attachment: ObjectAttachment::CameraViewport,
+            temporal: TemporalMode::ObserverAttached,
+            observer_attached: true,
+            ..ObjectDetail::default()
+        });
+        world.features[2].provenance =
+            ProvenanceRecord::new(Origin::Observed, ProducerRelation::ObserverViewport, 0);
+        world.features[3].object = Some(ObjectDetail {
+            attachment: ObjectAttachment::Free,
+            temporal: TemporalMode::Moving,
+            ..ObjectDetail::default()
+        });
+        world.features[3].provenance = ProvenanceRecord::inferred_closure(0);
+        world.validate().unwrap();
+
+        let material_form = world.surface_form(door as u16).unwrap();
+        material_form.validate().unwrap();
+        assert_eq!(material_form.form, 10);
+        assert!((material_form.roughness - 0.41).abs() < 1.0e-6);
+        assert!((material_form.form_scale - 0.33).abs() < 1.0e-6);
+        assert_eq!(material_form.appearance.atlas_slot, 13);
+
+        let forms = world.feature_surface_forms();
+        assert_eq!(forms.len(), world.features.len());
+        for form in &forms {
+            form.validate().unwrap();
+            assert_eq!(form.form, 10);
+            assert!((form.roughness - 0.41).abs() < 1.0e-6);
+            assert!((form.form_scale - 0.33).abs() < 1.0e-6);
+        }
+        // World object and free actor preserve measured atlas/mip ownership.
+        for index in [0usize, 1] {
+            let form = &forms[index];
+            assert_eq!(form.appearance.atlas_owner, 2);
+            assert_eq!(form.appearance.atlas_slot, 13);
+            assert_eq!(form.appearance.mip_owner, 4);
+            assert!(form.appearance.sample_before_form);
+            assert_eq!(form.observed_page_slot(), Some(13));
+        }
+        // Observer layer keeps measured owner metadata under its own provenance.
+        assert_eq!(forms[2].provenance.producer, ProducerRelation::ObserverViewport);
+        assert_eq!(forms[2].appearance.atlas_slot, 13);
+        // Inferred actor keeps measured form/roughness/scale but no observed page.
+        let inferred = &forms[3];
+        assert_eq!(inferred.provenance, ProvenanceRecord::inferred_closure(0));
+        assert_eq!(inferred.appearance.face, AppearanceFace::Reflectance);
+        assert_eq!(inferred.appearance.coverage, 0.0);
+        assert_eq!(inferred.appearance.atlas_owner, 0);
+        assert_eq!(inferred.appearance.atlas_slot, 0);
+        assert_eq!(inferred.appearance.mip_owner, 0);
+        assert!(!inferred.appearance.sample_before_form);
+        assert_eq!(inferred.observed_page_slot(), None);
+        let document = world.surface_form_document();
+        let encoded = document.encode().unwrap();
+        assert_eq!(
+            crate::surface_form::SurfaceFormDocument::decode(&encoded)
+                .unwrap()
+                .digest()
+                .unwrap(),
+            document.digest().unwrap()
+        );
     }
 }

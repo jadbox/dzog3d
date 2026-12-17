@@ -762,7 +762,10 @@ fn material_from_radiance(color: [f32; 3], weight: f32) -> SeedMaterial {
     ];
     SeedMaterial {
         albedo,
-        roughness: 0.75,
+        // The spatial-form measurement pass overwrites roughness/form with
+        // measured values; zero is the explicit unmeasured sentinel here
+        // (never a fixed 0.75/form-0 fallback that survives into carriers).
+        roughness: 0.0,
         form: 0,
         weight: weight.max(0.0),
     }

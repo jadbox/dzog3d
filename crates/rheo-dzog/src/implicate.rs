@@ -489,6 +489,16 @@ impl SeedFeature {
         }
         Ok(())
     }
+
+    /// Compile this feature/object carrier's `SurfaceForm` from the owning
+    /// seed material row (measured form/roughness/spatial prior preserved).
+    pub fn surface_form(
+        &self,
+        slot: u16,
+        material: &SeedMaterial,
+    ) -> crate::surface_form::SurfaceForm {
+        crate::surface_form::SurfaceForm::from_seed_feature(slot, self, material)
+    }
 }
 
 /// Upper bounds keep a malformed or accidental biome record from exhausting
@@ -830,6 +840,20 @@ impl BiomeObject {
         self.provenance.validate()?;
         Ok(())
     }
+
+    /// Compile this object carrier's `SurfaceForm` from the owning seed
+    /// material row (measured form/roughness preserved, no observed pages).
+    pub fn surface_form(
+        &self,
+        material: &SeedMaterial,
+    ) -> crate::surface_form::SurfaceForm {
+        crate::surface_form::SurfaceForm::from_seed_material_carrier(
+            self.material,
+            material,
+            self.emission,
+            self.provenance,
+        )
+    }
 }
 
 /// One observed actor/process track carried by the biome record (non-surface
@@ -890,6 +914,17 @@ impl BiomeProcessTrack {
             return Err("biome process track event provenance is invalid".into());
         }
         Ok(())
+    }
+
+    /// Compile this actor/process carrier's `SurfaceForm` from the owning seed
+    /// material row (measured form/roughness preserved, no observed pages).
+    pub fn surface_form(&self, material: &SeedMaterial) -> crate::surface_form::SurfaceForm {
+        crate::surface_form::SurfaceForm::from_seed_material_carrier(
+            self.material,
+            material,
+            self.emission,
+            self.provenance,
+        )
     }
 }
 
@@ -1447,6 +1482,11 @@ impl ImplicateSeed {
             features: Vec::new(),
             biome: None,
         })
+    }
+
+    /// Compile the one surface-form table for this seed's material p-sets.
+    pub fn surface_forms(&self) -> Vec<crate::surface_form::SurfaceForm> {
+        crate::surface_form::SurfaceForm::table_from_seed(self)
     }
 
     /// Append one observed material and return its index.

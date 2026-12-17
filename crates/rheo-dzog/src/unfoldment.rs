@@ -1945,51 +1945,148 @@ pub struct ArchQuad {
     pub provenance: ProvenanceRecord,
 }
 
-/// Explicit material/surface form descriptors carried by architecture quads
-/// (replaces renderer semantic role branches for role 10/11/12 walls/trim).
-pub const ARCH_FORM_WALL_MASONRY: u32 = 34;
-pub const ARCH_FORM_WALL_TIMBER: u32 = 35;
-pub const ARCH_FORM_CROWN_TRIM: u32 = 36;
-pub const ARCH_FORM_DARK_REVEAL: u32 = 37;
-/// Non-emissive observed feature decal/plaque panel descriptor.
-pub const ARCH_FORM_DECAL: u32 = 38;
-/// Observed flat industrial wall panelling (measured smooth panel texture,
-/// no colour role); renders panel modules with seams, rails and vents.
-pub const ARCH_FORM_WALL_PANEL: u32 = 39;
-/// Inferred closure display/indicator panel using a seed material p-set.
-pub const ARCH_FORM_SCREEN: u32 = 40;
-/// Inferred closure ribbed structural member (columns, pilasters, beams).
-pub const ARCH_FORM_RIB: u32 = 41;
-/// Inferred closure painted accent / hanging banner panel.
-pub const ARCH_FORM_ACCENT: u32 = 42;
-/// Explicit recessed louver/vent grille panel form.
-pub const ARCH_FORM_VENT: u32 = 43;
-/// Painted/coated machinery cabinet and bezel form (seams, bolts, slots).
-pub const ARCH_FORM_MACHINE: u32 = 44;
-/// Observed door/hatch form: frame, inset leaf and bevel relief.
-pub const ARCH_FORM_DOOR: u32 = 45;
+/// Explicit material/surface form descriptors carried by architecture quads.
+/// The one descriptor/prior table lives in `surface_form`; these names are
+/// compatibility aliases for existing callers and tests.
+pub use crate::surface_form::{
+    SURFACE_FORM_DESCRIPTOR_ACCENT as ARCH_FORM_ACCENT,
+    SURFACE_FORM_DESCRIPTOR_CROWN_TRIM as ARCH_FORM_CROWN_TRIM,
+    SURFACE_FORM_DESCRIPTOR_DARK_REVEAL as ARCH_FORM_DARK_REVEAL,
+    SURFACE_FORM_DESCRIPTOR_DECAL as ARCH_FORM_DECAL,
+    SURFACE_FORM_DESCRIPTOR_DOOR as ARCH_FORM_DOOR,
+    SURFACE_FORM_DESCRIPTOR_MACHINE as ARCH_FORM_MACHINE,
+    SURFACE_FORM_DESCRIPTOR_RIB as ARCH_FORM_RIB,
+    SURFACE_FORM_DESCRIPTOR_SCREEN as ARCH_FORM_SCREEN,
+    SURFACE_FORM_DESCRIPTOR_VENT as ARCH_FORM_VENT,
+    SURFACE_FORM_DESCRIPTOR_WALL_MASONRY as ARCH_FORM_WALL_MASONRY,
+    SURFACE_FORM_DESCRIPTOR_WALL_PANEL as ARCH_FORM_WALL_PANEL,
+    SURFACE_FORM_DESCRIPTOR_WALL_TIMBER as ARCH_FORM_WALL_TIMBER,
+};
 
 /// Map an architecture surface role + seed material form to its explicit
-/// material-form descriptor. Observed door form 10 is explicit on every
-/// carrier; roles 10/11/12 become descriptors; all other role forms pass
-/// through unchanged.
+/// material-form descriptor through the one `surface_form` descriptor table.
+/// Kept as a compatibility adapter; all host carriers compile through
+/// `SurfaceForm::from_carrier`.
 pub fn surface_form_descriptor(role: u32, material_form: u32) -> u32 {
-    if material_form == crate::observed_level::MATERIAL_FORM_DOOR {
-        return ARCH_FORM_DOOR;
+    crate::surface_form::surface_form_descriptor(role, material_form)
+}
+
+/// Compile one architecture carrier row through the one `SurfaceForm` law.
+/// Measured albedo/roughness/metallic/emission propagate; unmeasured scale and
+/// spatial basis come from the named descriptor prior.
+#[allow(clippy::too_many_arguments)]
+fn arch_surface_form(
+    material: u16,
+    role: u32,
+    material_form: u32,
+    descriptor: Option<u32>,
+    albedo: [f32; 3],
+    roughness: f32,
+    metallic: f32,
+    emission: f32,
+    form_scale: f32,
+    provenance: ProvenanceRecord,
+) -> crate::surface_form::SurfaceForm {
+    crate::surface_form::SurfaceForm::from_carrier(&crate::surface_form::SurfaceCarrierSample {
+        slot: material,
+        role,
+        material_form,
+        descriptor,
+        albedo,
+        roughness,
+        metallic,
+        emission,
+        form_scale,
+        spatial: None,
+        appearance: None,
+        coverage: None,
+        confidence: None,
+        provenance,
+    })
+}
+
+fn descriptor_material_form(descriptor: u32) -> u32 {
+    crate::surface_form::surface_form_prior(descriptor)
+        .map_or(descriptor, |prior| prior.material_form)
+}
+
+impl ArchTriangle {
+    /// Compile the unified `SurfaceForm` this carrier carries. Accepted as-is:
+    /// descriptor/roughness/metallic/emission/scale/provenance are measured
+    /// carrier fields; unmeasured spatial basis comes from the named prior.
+    pub fn surface_form(&self) -> crate::surface_form::SurfaceForm {
+        let material_form = descriptor_material_form(self.form);
+        arch_surface_form(
+            self.form.min(u16::MAX as u32) as u16,
+            self.role,
+            material_form,
+            Some(self.form),
+            self.color,
+            self.roughness,
+            self.metallic,
+            self.emission,
+            self.form_scale,
+            self.provenance,
+        )
     }
-    match role {
-        6 if material_form == 0 => ARCH_FORM_DECAL,
-        10 if material_form == 1 => ARCH_FORM_WALL_TIMBER,
-        10 if material_form == crate::observed_level::MATERIAL_FORM_PANEL => ARCH_FORM_WALL_PANEL,
-        10 => ARCH_FORM_WALL_MASONRY,
-        11 => ARCH_FORM_CROWN_TRIM,
-        12 => ARCH_FORM_DARK_REVEAL,
-        13 => ARCH_FORM_SCREEN,
-        14 => ARCH_FORM_RIB,
-        15 => ARCH_FORM_ACCENT,
-        16 => ARCH_FORM_VENT,
-        17 => ARCH_FORM_MACHINE,
-        _ => material_form,
+
+    /// Compile the unified `SurfaceForm` with the owning seed material's form
+    /// identity (exact descriptor and material-identity seed).
+    pub fn surface_form_with_material(
+        &self,
+        material: &SeedMaterial,
+    ) -> crate::surface_form::SurfaceForm {
+        arch_surface_form(
+            self.form.min(u16::MAX as u32) as u16,
+            self.role,
+            material.form,
+            Some(self.form),
+            self.color,
+            self.roughness,
+            self.metallic,
+            self.emission,
+            self.form_scale,
+            self.provenance,
+        )
+    }
+}
+
+impl ArchQuad {
+    /// Compile the unified `SurfaceForm` this carrier carries.
+    pub fn surface_form(&self) -> crate::surface_form::SurfaceForm {
+        let material_form = descriptor_material_form(self.form);
+        arch_surface_form(
+            self.material,
+            self.role,
+            material_form,
+            Some(self.form),
+            self.color,
+            self.roughness,
+            self.metallic,
+            self.emission,
+            self.form_scale,
+            self.provenance,
+        )
+    }
+
+    /// Compile the unified `SurfaceForm` with the owning seed material's form
+    /// identity (exact descriptor and material-identity seed).
+    pub fn surface_form_with_material(
+        &self,
+        material: &SeedMaterial,
+    ) -> crate::surface_form::SurfaceForm {
+        arch_surface_form(
+            self.material,
+            self.role,
+            material.form,
+            Some(self.form),
+            self.color,
+            self.roughness,
+            self.metallic,
+            self.emission,
+            self.form_scale,
+            self.provenance,
+        )
     }
 }
 
@@ -2657,18 +2754,30 @@ fn plan_masonry(
         if cross[0] * normal[0] + cross[1] * normal[1] + cross[2] * normal[2] < 0.0 {
             c = [c[0], c[3], c[2], c[1]];
         }
+        let surface = arch_surface_form(
+            material,
+            role,
+            form,
+            None,
+            color,
+            roughness,
+            metallic,
+            emission,
+            0.0,
+            ProvenanceRecord::template_grammar(0),
+        );
         out.push(ArchQuad {
             corners: c,
             normal,
-            color,
-            emission,
+            color: surface.albedo,
+            emission: surface.emission,
             role,
             material,
-            roughness,
-            metallic,
-            form_scale: 0.0,
-            form: surface_form_descriptor(role, form),
-            provenance: ProvenanceRecord::template_grammar(0),
+            roughness: surface.roughness,
+            metallic: surface.metallic,
+            form_scale: surface.form_scale,
+            form: surface.form,
+            provenance: surface.provenance,
         });
     };
     let hsh = |a: i32, b: i32, c: i32| -> f32 {
@@ -3560,7 +3669,31 @@ fn plan_corridor(
             .get(material as usize)
             .map(|m| m.form)
             .unwrap_or(0);
-        out.push(ArchQuad { corners: c, normal, color, emission, role, material, roughness, metallic, form_scale: 0.0, form: surface_form_descriptor(role, form), provenance: ProvenanceRecord::template_grammar(0) });
+        let surface = arch_surface_form(
+            material,
+            role,
+            form,
+            None,
+            color,
+            roughness,
+            metallic,
+            emission,
+            0.0,
+            ProvenanceRecord::template_grammar(0),
+        );
+        out.push(ArchQuad {
+            corners: c,
+            normal,
+            color: surface.albedo,
+            emission: surface.emission,
+            role,
+            material,
+            roughness: surface.roughness,
+            metallic: surface.metallic,
+            form_scale: surface.form_scale,
+            form: surface.form,
+            provenance: surface.provenance,
+        });
     };
     // Stage the certified start camera 20% into the first corridor bay so the
     // portal/facade framing matches the observed start view instead of
@@ -4417,22 +4550,35 @@ fn observed_contact_projection_plan_filtered(
         } else {
             10
         };
+        let provenance = ProvenanceRecord::new(
+            Origin::Observed,
+            ProducerRelation::SeedContact,
+            1,
+        );
+        let surface = arch_surface_form(
+            material,
+            role,
+            material_record.form,
+            None,
+            material_record.albedo,
+            material_record.roughness,
+            0.0,
+            0.0,
+            0.0,
+            provenance,
+        );
         quads.push(ArchQuad {
             corners,
             normal,
-            color: material_record.albedo,
-            emission: 0.0,
+            color: surface.albedo,
+            emission: surface.emission,
             role,
             material,
-            roughness: material_record.roughness,
-            metallic: 0.0,
-            form_scale: 0.0,
-            form: surface_form_descriptor(role, material_record.form),
-            provenance: ProvenanceRecord::new(
-                Origin::Observed,
-                ProducerRelation::SeedContact,
-                1,
-            ),
+            roughness: surface.roughness,
+            metallic: surface.metallic,
+            form_scale: surface.form_scale,
+            form: surface.form,
+            provenance: surface.provenance,
         });
     }
     Ok(quads)
@@ -4733,22 +4879,35 @@ fn observed_planar_surface_projection_plan_with_threshold(
             } else {
                 10
             };
+            let provenance = ProvenanceRecord::new(
+                Origin::Observed,
+                ProducerRelation::SeedContact,
+                1,
+            );
+            let surface = arch_surface_form(
+                material,
+                role,
+                material_record.form,
+                None,
+                material_record.albedo,
+                material_record.roughness,
+                0.0,
+                0.0,
+                0.0,
+                provenance,
+            );
             out.push(ArchQuad {
                 corners,
                 normal,
-                color: material_record.albedo,
-                emission: 0.0,
+                color: surface.albedo,
+                emission: surface.emission,
                 role,
                 material,
-                roughness: material_record.roughness,
-                metallic: 0.0,
-                form_scale: 0.0,
-                form: surface_form_descriptor(role, material_record.form),
-                provenance: ProvenanceRecord::new(
-                    Origin::Observed,
-                    ProducerRelation::SeedContact,
-                    1,
-                ),
+                roughness: surface.roughness,
+                metallic: surface.metallic,
+                form_scale: surface.form_scale,
+                form: surface.form,
+                provenance: surface.provenance,
             });
         }
     }
@@ -4822,22 +4981,35 @@ fn observed_planar_surface_projection_plan_with_threshold(
         } else {
             10
         };
+        let provenance = ProvenanceRecord::new(
+            Origin::Observed,
+            ProducerRelation::SeedContact,
+            1,
+        );
+        let surface = arch_surface_form(
+            atom.material,
+            role,
+            material_record.form,
+            None,
+            material_record.albedo,
+            material_record.roughness,
+            0.0,
+            0.0,
+            0.0,
+            provenance,
+        );
         out.push(ArchQuad {
             corners,
             normal,
-            color: material_record.albedo,
-            emission: 0.0,
+            color: surface.albedo,
+            emission: surface.emission,
             role,
             material: atom.material,
-            roughness: material_record.roughness,
-            metallic: 0.0,
-            form_scale: 0.0,
-            form: surface_form_descriptor(role, material_record.form),
-            provenance: ProvenanceRecord::new(
-                Origin::Observed,
-                ProducerRelation::SeedContact,
-                1,
-            ),
+            roughness: surface.roughness,
+            metallic: surface.metallic,
+            form_scale: surface.form_scale,
+            form: surface.form,
+            provenance: surface.provenance,
         });
         residual_quads += 1;
     }
@@ -5387,8 +5559,19 @@ fn feature_object_quads(
     } else {
         material.albedo
     };
-    let form = surface_form_descriptor(role, material.form);
     let provenance = feature.provenance;
+    let surface = arch_surface_form(
+        feature.material,
+        role,
+        material.form,
+        None,
+        color,
+        material.roughness,
+        0.0,
+        emission,
+        0.0,
+        provenance,
+    );
     let du = closure_scale(tu, hu);
     let dv = closure_scale(tv, hv);
     let back = [
@@ -5413,15 +5596,15 @@ fn feature_object_quads(
         quads.push(ArchQuad {
             corners: oriented_quad(corners, quad_normal),
             normal: quad_normal,
-            color,
-            emission,
+            color: surface.albedo,
+            emission: surface.emission,
             role,
             material: feature.material,
-            roughness: material.roughness,
-            metallic: 0.0,
-            form_scale: 0.0,
-            form,
-            provenance,
+            roughness: surface.roughness,
+            metallic: surface.metallic,
+            form_scale: surface.form_scale,
+            form: surface.form,
+            provenance: surface.provenance,
         });
     };
     push(
@@ -5722,25 +5905,39 @@ fn observed_feature_projection_plan_in_frame(
             [pt(-1.0, -1.0), pt(1.0, -1.0), pt(1.0, 1.0), pt(-1.0, 1.0)],
             normal,
         );
+        let descriptor =
+            if role == 6 && material.form != crate::observed_level::MATERIAL_FORM_DOOR {
+                Some(ARCH_FORM_DECAL)
+            } else {
+                None
+            };
+        let surface = arch_surface_form(
+            feature.material,
+            role,
+            material.form,
+            descriptor,
+            color,
+            material.roughness,
+            0.0,
+            projected_feature_emission(feature),
+            0.0,
+            provenance,
+        );
         // Lamps use a seed-tinted warm-white core (same relation as the
         // architecture luminaire law) so an emissive feature reads as a
         // fixture, not a grey decal; emission parity stays the raw record.
         quads.push(ArchQuad {
             corners,
             normal,
-            color,
-            emission: projected_feature_emission(feature),
+            color: surface.albedo,
+            emission: surface.emission,
             role,
             material: feature.material,
-            roughness: material.roughness,
-            metallic: 0.0,
-            form_scale: 0.0,
-            form: if role == 6 && material.form != crate::observed_level::MATERIAL_FORM_DOOR {
-                ARCH_FORM_DECAL
-            } else {
-                surface_form_descriptor(role, material.form)
-            },
-            provenance,
+            roughness: surface.roughness,
+            metallic: surface.metallic,
+            form_scale: surface.form_scale,
+            form: surface.form,
+            provenance: surface.provenance,
         });
     }
     Ok(quads)
@@ -6164,22 +6361,34 @@ fn closure_emit(
 ) {
     c = oriented_quad(c, normal);
     let mat = seed.materials.get(material as usize);
-    out.push(ArchQuad {
-        corners: c,
-        normal,
-        color: if role == 8 {
+    let surface = arch_surface_form(
+        material,
+        role,
+        mat.map(|m| m.form).unwrap_or(0),
+        None,
+        if role == 8 {
             seed_lamp_color(seed)
         } else {
             mat.map(|m| m.albedo).unwrap_or([0.45; 3])
         },
+        mat.map(|m| m.roughness).unwrap_or(f32::NAN),
+        0.0,
         emission,
+        0.0,
+        ProvenanceRecord::inferred_closure(0),
+    );
+    out.push(ArchQuad {
+        corners: c,
+        normal,
+        color: surface.albedo,
+        emission: surface.emission,
         role,
         material,
-        roughness: mat.map(|m| m.roughness).unwrap_or(0.75),
-        metallic: 0.0,
-        form_scale: 0.0,
-        form: surface_form_descriptor(role, mat.map(|m| m.form).unwrap_or(0)),
-        provenance: ProvenanceRecord::inferred_closure(0),
+        roughness: surface.roughness,
+        metallic: surface.metallic,
+        form_scale: surface.form_scale,
+        form: surface.form,
+        provenance: surface.provenance,
     });
 }
 
@@ -16222,6 +16431,143 @@ mod tests {
             inferred_surface_closure(&seed, options, &frame),
             "closure geometry is deterministic"
         );
+    }
+
+    #[test]
+    fn architecture_carrier_forms_derive_from_one_surface_form_table() {
+        let cases = [
+            (
+                crate::observed_level::MATERIAL_FORM_DOOR,
+                ARCH_FORM_DOOR,
+                "door",
+            ),
+            (1, ARCH_FORM_WALL_TIMBER, "timber"),
+            (
+                crate::observed_level::MATERIAL_FORM_PANEL,
+                ARCH_FORM_WALL_PANEL,
+                "wall-panel",
+            ),
+            (0, ARCH_FORM_WALL_MASONRY, "masonry"),
+        ];
+        for (material_form, expected_descriptor, _name) in cases {
+            let bounds = SeedBounds::new([-2.0; 3], [2.0; 3]).unwrap();
+            let mut seed = ImplicateSeed::new(0.25, bounds, 1, [7u8; 32]).unwrap();
+            let material = seed
+                .push_material(SeedMaterial {
+                    albedo: [0.42, 0.42, 0.42],
+                    roughness: 0.41 + material_form as f32 * 0.01,
+                    form: material_form,
+                    weight: 1.0,
+                })
+                .unwrap();
+            for (x, y) in [(0.0, 0.0), (0.5, 0.0), (0.0, 0.5), (0.5, 0.5)] {
+                seed.push_atom(SeedAtom {
+                    position: [x, y, 1.0],
+                    plane: SeedPlane::new([0.0, 0.0, 1.0], -1.0, 1.0, 0.0).unwrap(),
+                    distinction: [0.8, 0.4, 0.2, 0.8],
+                    heat: SeedHeat::new(0.7, 0.5, 0.2, 0.4).unwrap(),
+                    scale: 0,
+                    material,
+                    provenance: Origin::Observed,
+                    observations: 3,
+                    residual: 0.01,
+                })
+                .unwrap();
+            }
+            let quads = observed_contact_projection_plan(&seed).unwrap();
+            assert_eq!(quads.len(), 1);
+            let quad = &quads[0];
+            assert_eq!(quad.role, 10);
+            assert_eq!(quad.form, expected_descriptor);
+            let form = quad.surface_form();
+            form.validate().unwrap();
+            assert_eq!(form.form, quad.form);
+            assert_eq!(form.albedo, quad.color);
+            assert_eq!(form.roughness, quad.roughness);
+            assert_eq!(form.form_scale, quad.form_scale);
+            assert!(form.form_scale > 0.0);
+            assert_eq!(form.provenance, quad.provenance);
+            assert_eq!(form.observed_page_slot(), None);
+            let with_material = quads[0].surface_form_with_material(&seed.materials[0]);
+            assert_eq!(with_material, quad.surface_form());
+            let prior = crate::surface_form::surface_form_prior(expected_descriptor).unwrap();
+            assert!((form.form_scale - prior.form_scale).abs() < 1.0e-6);
+            assert!(form.spatial.band_energy.iter().sum::<f32>() > 0.99);
+        }
+        // Hue must never choose the descriptor: same material form, swapped
+        // albedo, identical descriptor/roughness/scale.
+        let compile_quad = |albedo: [f32; 3]| {
+            let bounds = SeedBounds::new([-2.0; 3], [2.0; 3]).unwrap();
+            let mut seed = ImplicateSeed::new(0.25, bounds, 1, [7u8; 32]).unwrap();
+            let material = seed
+                .push_material(SeedMaterial {
+                    albedo,
+                    roughness: 0.5,
+                    form: crate::observed_level::MATERIAL_FORM_PANEL,
+                    weight: 1.0,
+                })
+                .unwrap();
+            for (x, y) in [(0.0, 0.0), (0.5, 0.0), (0.0, 0.5), (0.5, 0.5)] {
+                seed.push_atom(SeedAtom {
+                    position: [x, y, 1.0],
+                    plane: SeedPlane::new([0.0, 0.0, 1.0], -1.0, 1.0, 0.0).unwrap(),
+                    distinction: [0.8, 0.4, 0.2, 0.8],
+                    heat: SeedHeat::new(0.7, 0.5, 0.2, 0.4).unwrap(),
+                    scale: 0,
+                    material,
+                    provenance: Origin::Observed,
+                    observations: 3,
+                    residual: 0.01,
+                })
+                .unwrap();
+            }
+            observed_contact_projection_plan(&seed).unwrap()[0]
+        };
+        let red = compile_quad([0.8, 0.1, 0.1]);
+        let blue = compile_quad([0.1, 0.1, 0.8]);
+        assert_eq!(red.form, ARCH_FORM_WALL_PANEL);
+        assert_eq!(red.form, blue.form);
+        assert_eq!(red.roughness, blue.roughness);
+        assert_eq!(red.form_scale, blue.form_scale);
+    }
+
+    #[test]
+    fn feature_and_inferred_quad_forms_validate_with_no_inferred_pages() {
+        let seed = feature_closure_seed();
+        let quads = observed_feature_projection_plan(&seed).unwrap();
+        assert!(!quads.is_empty());
+        for quad in &quads {
+            let form = quad.surface_form();
+            form.validate().unwrap();
+            assert_eq!(form.form, quad.form);
+            assert_eq!(form.emission, quad.emission);
+            assert_eq!(form.provenance, quad.provenance);
+            assert_eq!(form.observed_page_slot(), None);
+            let with_material = quad.surface_form_with_material(
+                &seed.materials[quad.material as usize],
+            );
+            assert_eq!(with_material.form, quad.form);
+            assert!(with_material.spatial.band_energy.iter().sum::<f32>() > 0.99);
+        }
+        let options = UnfoldOptions {
+            observed_projection: false,
+            ..UnfoldOptions::default()
+        };
+        let origin = [-1.0, -1.0, -1.0];
+        let high = [8.0, 4.0, 8.0];
+        let frame = derive_seed_frame(&seed, options, origin, high);
+        let closure = inferred_surface_closure(&seed, options, &frame);
+        assert!(!closure.is_empty());
+        for quad in &closure {
+            let form = quad.surface_form();
+            form.validate().unwrap();
+            assert_eq!(form.form, quad.form);
+            assert_eq!(form.provenance.origin, Origin::Inferred);
+            assert_eq!(form.appearance.face, crate::observed_world::AppearanceFace::Reflectance);
+            assert_eq!(form.appearance.coverage, 0.0);
+            assert_eq!(form.observed_page_slot(), None);
+            assert!(form.form_scale > 0.0);
+        }
     }
 
 }
