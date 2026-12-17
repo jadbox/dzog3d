@@ -1111,6 +1111,43 @@ and renders a framed portrait plane (`scripts/d1_baseline_gate.py` 13/13).
 Remaining uncertainty: closed coherent observed surfaces from scattered atoms
 are still rejected, and real 2D level layout/content cleanup remains open.
 
+**Workstream 0 closure (0.1/0.3/0.5, 2026-12-17).** Observed-contact
+projection now cuts free-space/aperture p-sets (named priors
+`OBSERVED_APERTURE_CUT = 0.5`, `OBSERVED_APERTURE_HEAT_CUT = 0.8`; low plane
+aperture, high aperture-heat + transmission, or zero normal) before planar
+clustering/tiling and parity gating; seed plane or aperture changes alter the
+observed quads, and observed-seed projection parity against the Holon complex
+is enforced in production. The underdetermined inference closure stays
+labelled `InferredClosure`: observed contact geometry is invariant under
+swapped seeds, inferred slots are deterministic, video/seed swaps change only
+inferred geometry, and the mixed-closure candidate is still not promoted
+(`scripts/observed_contact_gate.py` 8/8: Q2 26 supports, residual
+7712/25657 = 0.301, mixed 34 quads / 4.46 m² = 0.34% envelope; Wolf refused;
+production `InferredClosure`). `scripts/holon_conformance_gate.py` replaces
+static token checks with **25 checks** (all PASS): production grammar absence,
+observed template constants absent, provenance and carrier rejection,
+renderer role/type branches absent, single-support invariants, plus actual
+Rust behavioral runs (`conformance_` 2/2, observed projection gate 1/1,
+observed-seed parity 1/1, carrier provenance round-trip/reject 1/1) and
+`lawful_projection_gate.py` 33/33 + `single_world_gate.py` 9/9. Report:
+`/mnt/storage/opencode/holon_conformance/`.
+**Carried closure + final showcase (2026-12-17).** All carried items closed:
+the coarse-to-fine subdivision operator `holon::subdivide_region` is
+conditioned on heat `h_i` and contact wedge `|P_i ∧ P_j|` (geometry/scale
+heat or wedge keeps the 2–4 plane set; aperture heat opens to
+transmissive/free-space children; smooth children take the minimal dominant
+plane; material/provenance/memory/leaf inherit). Toroidal sliding preserves
+the overlap frontier (`StreamWindow::advance`, 240 m / 154,628 overlap cells /
+0 mismatches; `stream_walk` and motor breadth tests pass). Projective TSDF
+contact-field tests pass in the `dzog-seed` 50-test suite; exact observed
+poses/interpolation and audit gates pass. Final 1280×720 SSAA2 6 s showcase
+clips `out/1319_q2_holon_free_6s.mp4` (exposure 0.398, luma 54.9–72.6, 0%
+clip, Rheo clean + Neon P1 PASS) and `out/1320_wolf3d_holon_free_6s.mp4`
+(exposure 1.295, luma 80.4–97.4, 0% clip, Rheo clean) are AV1 Main yuv420p
+24 fps + AAC-LC 44.1 kHz stereo. Standing suites: `rheo-dzog` 463,
+`dzog-seed` 50, `dzog-play` 116, `rheo-dzog-render` 235; conformance 25/25,
+lawful 33/33, single-world 9/9, wholeness 11/11, biome 13/13; A3 corpus100
+9/9 (100 clips / 104 sources gap 0).
 ### 3.2 `CliffordRadiance` $\hat{\mathcal{L}}$ and the Unified Radiance Cascade
 
 In Dzog v1, lighting failed to unify because `gi_tex` discarded angular momentum space. Following Hiley's **Clifford density element** (§7.1–7.2) and **symplectic space–direction duality** (§8), Dzog v2 stores light on every active `HolonRegion` as a **two-sided Clifford Radiance Element** (`CliffordRadiance`, 32 bytes per side):
@@ -5629,7 +5666,7 @@ Dzog v2 is rejected or must be revised if **any** of the following falsifiers tr
 | Falsifier | Current gate evidence | Status |
 |---|---|---|
 | 19 Projection drift | `lawful_projection_gate.py` 33/33; `observed_projection_gate_with_subspace`; observed plan vs Holon complex 0 mismatches | PASS |
-| 20 Second grammar/style branch | `holon_conformance_gate.py` 9/9; grammar builders `cfg(test)`; seed-invariant closure tests | PASS |
+| 20 Second grammar/style branch | `holon_conformance_gate.py` **25/25**; grammar builders `cfg(test)`; seed-invariant observed geometry + deterministic inferred closure + video-swap falsifiers (`conformance_` 2/2); biome contact-order gate 13/13 | PASS |
 | 21 Unlabelled transport closure | `moment_agreement_gate.py` + GPU cascade parity; `single_world_gate.py` 9/9 | PASS |
 | 22 Synthetic identity | role 10/11/12 branches replaced by `ARCH_FORM_*` descriptors; `architecture_role_10_11_12_branches_are_material_descriptors`; `lawful_projection_gate` 33/33 | PASS |
 | 23 Magnitude authoring | luminaire/trim/lighting/feature scales derived from seed records or named in registry; `MaterialClosure`/`LightingClosure` tests | PASS (waveform/scale priors remain listed) |

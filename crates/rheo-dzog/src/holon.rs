@@ -185,6 +185,79 @@ impl HolonRegion {
     }
 }
 
+/// Magnitude of the bivector wedge `|P_i ∧ P_j|` between two unit plane
+/// normals: zero for parallel/coincident planes, one for orthogonal planes.
+pub fn plane_wedge(a: &HolonPlane, b: &HolonPlane) -> f32 {
+    let n = a.normal();
+    let m = b.normal();
+    let cross = [
+        n[1] * m[2] - n[2] * m[1],
+        n[2] * m[0] - n[0] * m[2],
+        n[0] * m[1] - n[1] * m[0],
+    ];
+    (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2])
+        .sqrt()
+        .clamp(0.0, 1.0)
+}
+
+/// Maximum contact wedge between the plane sets of two adjacent regions.
+pub fn region_contact_wedge(a: &HolonRegion, b: &HolonRegion) -> f32 {
+    let mut worst = 0.0f32;
+    for p in a.planes() {
+        for q in b.planes() {
+            worst = worst.max(plane_wedge(p, q));
+        }
+    }
+    worst
+}
+
+/// Coarse-to-fine subdivision operator `ℓ -> ℓ - 1` for one coarse region,
+/// conditioned on the child distinction heat `h_i = [geometry, material,
+/// aperture, scale]` and its contact wedge `|P_i ∧ P_j|`. High geometry heat,
+/// high scale heat, or a strong contact wedge preserves the coarse plane set
+/// (corners, ribs, steps); high aperture heat projects to the transmissive/
+/// opening planes only (a closed wall opens into a free-space aperture);
+/// otherwise the child is the minimal dominant-plane region. Material,
+/// provenance, generation, memory and leaf handles inherit from the parent;
+/// observed never upgrades.
+pub fn subdivide_region(
+    parent: &HolonRegion,
+    heat: [f32; 4],
+    wedge: f32,
+) -> Result<HolonRegion, String> {
+    if heat.iter().any(|value| !value.is_finite() || !(0.0..=1.0).contains(value)) {
+        return Err("subdivision heat is outside [0, 1]".into());
+    }
+    if !wedge.is_finite() {
+        return Err("subdivision contact wedge is not finite".into());
+    }
+    let wedge = wedge.clamp(0.0, 1.0);
+    let parent_planes = parent.planes();
+    let planes: Vec<HolonPlane> = if heat[2] > 0.5 {
+        parent_planes
+            .iter()
+            .filter(|plane| plane.transmission > 0.5 || plane.aperture < 0.5)
+            .copied()
+            .collect()
+    } else if heat[0] > 0.5 || heat[3] > 0.5 || wedge > 0.5 {
+        parent_planes.to_vec()
+    } else {
+        parent_planes.iter().take(1).copied().collect()
+    };
+    let mut child = HolonRegion::from_planes(&planes, parent.material, parent.provenance)?;
+    child.producer = parent.producer;
+    child.generation = parent.generation;
+    child.memory_slot = parent.memory_slot;
+    child.leaf = parent.leaf;
+    child.distinction = [
+        (parent.distinction[0] * (1.0 - 0.35 * wedge)).clamp(0.0, 1.0),
+        parent.distinction[1].max(heat[1]),
+        parent.distinction[2].max(heat[3]).max(wedge),
+        parent.distinction[3].max(heat[2]),
+    ];
+    Ok(child)
+}
+
 /// One contact between two adjacent regions. This is the explicit relation
 /// the coarse plane sets already carry: the shared face axis, the attenuation
 /// across it, and whether either side is a boundary. It is derived from the
@@ -1468,4 +1541,56 @@ mod tests {
             ))
             .is_err());
     }
+    #[test]
+    fn subdivision_operator_conditions_on_heat_and_contact_wedge() {
+        let wall_x = HolonPlane::new([1.0, 0.0, 0.0], -1.0, 1.0, 0.0).unwrap();
+        let wall_z = HolonPlane::new([0.0, 0.0, 1.0], -2.0, 1.0, 0.0).unwrap();
+        let glass = HolonPlane::new([0.0, 1.0, 0.0], 0.0, 0.5, 1.0).unwrap();
+        let mut parent = HolonRegion::from_planes(&[wall_x, wall_z, glass], 7, Origin::Observed).unwrap();
+        parent.generation = 3;
+        parent.memory_slot = 9;
+        parent.leaf = 42;
+        parent.distinction = [0.8, 0.4, 0.2, 0.9];
+        assert!((plane_wedge(&wall_x, &wall_z) - 1.0).abs() < 1e-6);
+        assert!(plane_wedge(&wall_x, &wall_x).abs() < 1e-6);
+        let neighbor = HolonRegion::from_planes(&[wall_x], 7, Origin::Inferred).unwrap();
+        assert!((region_contact_wedge(&parent, &neighbor) - 1.0).abs() < 1e-6);
+
+        // Smooth low-heat child keeps only the minimal dominant plane.
+        let smooth = subdivide_region(&parent, [0.1, 0.1, 0.1, 0.1], 0.1).unwrap();
+        assert_eq!(smooth.planes().len(), 1);
+        assert_eq!(smooth.material, 7);
+        assert_eq!(smooth.provenance, Origin::Observed);
+        assert_eq!((smooth.generation, smooth.memory_slot, smooth.leaf), (3, 9, 42));
+
+        // High geometry heat preserves the full plane set (corner/ribs/steps).
+        let geometry = subdivide_region(&parent, [0.9, 0.1, 0.1, 0.1], 0.1).unwrap();
+        assert_eq!(geometry.planes().len(), 3);
+
+        // A strong contact wedge preserves the corner planes even at low heat.
+        let wedged = subdivide_region(&parent, [0.1, 0.1, 0.1, 0.1], 0.8).unwrap();
+        assert_eq!(wedged.planes().len(), 3);
+        assert!(wedged.distinction[2] >= 0.8);
+        assert!(wedged.distinction[0] < smooth.distinction[0]);
+
+        // High aperture heat projects to the transmissive opening plane only.
+        let opening = subdivide_region(&parent, [0.1, 0.1, 0.9, 0.1], 0.1).unwrap();
+        assert_eq!(opening.planes().len(), 1);
+        assert!(opening.transmission_along([0.0, 1.0, 0.0]) >= 1.0 - 1e-6);
+        assert!(opening.distinction[3] >= 0.9);
+
+        // Opaque-only parent under high aperture opens into free space.
+        let opaque = HolonRegion::from_planes(&[wall_x, wall_z], 7, Origin::Inferred).unwrap();
+        let free = subdivide_region(&opaque, [0.1, 0.1, 0.9, 0.1], 0.0).unwrap();
+        assert!(!free.is_boundary());
+        assert!(matches!(
+            subdivide_region(&parent, [1.5, 0.1, 0.1, 0.1], 0.1),
+            Err(_)
+        ));
+        assert!(matches!(
+            subdivide_region(&parent, [0.1, 0.1, 0.1, 0.1], f32::NAN),
+            Err(_)
+        ));
+    }
+
 }

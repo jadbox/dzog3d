@@ -3874,6 +3874,22 @@ pub const OBSERVED_SURFACE_RANSAC_SEED: u64 = 0x5eed_c0de_9a3c_4d11;
 /// support cell (each uncovered atom gets one small observed cell, never a
 /// padded cluster bounding box).
 pub const OBSERVED_RESIDUAL_QUAD_HALF_SCALE: f32 = 0.25;
+/// Named prior: observed p-set atoms below this plane support aperture or
+/// above this aperture-heat are free-space/opening p-sets, cut from the
+/// observed contact surface instead of carried as closed wall quads.
+pub const OBSERVED_APERTURE_CUT: f32 = 0.5;
+pub const OBSERVED_APERTURE_HEAT_CUT: f32 = 0.8;
+
+/// True when an observed atom is a free-space/opening p-set (zero normal,
+/// low support aperture, or high aperture-heat) and must be cut from closed
+/// observed contact surfaces.
+fn observed_atom_is_open(atom: &crate::implicate::SeedAtom) -> bool {
+    atom.plane.is_free_space()
+        || atom.plane.aperture < OBSERVED_APERTURE_CUT
+        || atom.heat.aperture > OBSERVED_APERTURE_HEAT_CUT
+        || (atom.plane.transmission > OBSERVED_APERTURE_CUT
+            && atom.heat.aperture > OBSERVED_APERTURE_HEAT_CUT)
+}
 /// Named prior: maximum fraction of observed atoms allowed to remain off
 /// planar supports before the observed planar carrier is rejected in favour
 /// of the labelled inferred closure (coherent closed observed surfaces must
@@ -3926,7 +3942,7 @@ fn observed_contact_projection_plan_filtered(
     for (atom_index, atom) in seed.atoms.iter().enumerate() {
         if atom.provenance != Origin::Observed
             || atom.observations == 0
-            || atom.plane.is_free_space()
+            || observed_atom_is_open(atom)
         {
             continue;
         }
@@ -4287,7 +4303,7 @@ fn observed_planar_surface_projection_plan_with_threshold(
     for (index, atom) in seed.atoms.iter().enumerate() {
         if atom.provenance != Origin::Observed
             || atom.observations == 0
-            || atom.plane.is_free_space()
+            || observed_atom_is_open(atom)
         {
             continue;
         }
@@ -5502,7 +5518,7 @@ pub fn observed_projection_gate_with_subspace(
     for atom in &seed.atoms {
         if atom.provenance != Origin::Observed
             || atom.observations == 0
-            || atom.plane.is_free_space()
+            || observed_atom_is_open(atom)
         {
             continue;
         }
@@ -10353,6 +10369,93 @@ mod tests {
         assert!(
             observed_projection_gate_with_subspace(&seed, &quads, Some(&refused)).is_err()
         );
+    }
+
+    #[test]
+    fn conformance_observed_projection_cuts_apertures_and_tracks_planes() {
+        let (seed, _) = observed_projection_seed();
+        let base = observed_contact_projection_plan(&seed).unwrap();
+        assert_eq!(base.len(), 1);
+        let parity = observed_projection_gate(&seed, &base).unwrap();
+        assert_eq!((parity.observed_atoms, parity.covered_atoms), (4, 4));
+
+        // Moving the seed planes moves the projected quad corners.
+        let mut moved = seed.clone();
+        for atom in &mut moved.atoms {
+            if atom.provenance == Origin::Observed {
+                atom.position[2] = 1.25;
+                atom.plane.offset = -1.25;
+            }
+        }
+        let moved_quads = observed_contact_projection_plan(&moved).unwrap();
+        assert_ne!(base, moved_quads, "seed plane change must change observed quads");
+        observed_projection_gate(&moved, &moved_quads).unwrap();
+
+        // Cutting a row of atoms as free-space/opening p-sets shrinks the
+        // observed surface; the projection is recomputed and parity certifies
+        // the remaining observed atoms only.
+        let mut cut_aperture = seed.clone();
+        cut_aperture.atoms[0].plane.aperture = 0.0;
+        cut_aperture.atoms[1].plane.aperture = 0.0;
+        let cut = observed_contact_projection_plan(&cut_aperture).unwrap();
+        assert_ne!(base, cut, "low plane aperture cuts the observed patch");
+        let parity = observed_projection_gate(&cut_aperture, &cut).unwrap();
+        assert_eq!((parity.observed_atoms, parity.covered_atoms), (2, 2));
+
+        // High aperture heat + transmission is an opening p-set.
+        let mut cut_heat = seed.clone();
+        for index in [2usize, 3usize] {
+            cut_heat.atoms[index].heat = SeedHeat::new(0.7, 0.5, 0.95, 0.4).unwrap();
+            cut_heat.atoms[index].plane.transmission = 1.0;
+        }
+        let cut = observed_contact_projection_plan(&cut_heat).unwrap();
+        assert_ne!(base, cut, "high aperture-heat atoms are cut from walls");
+        let parity = observed_projection_gate(&cut_heat, &cut).unwrap();
+        assert_eq!((parity.observed_atoms, parity.covered_atoms), (2, 2));
+    }
+
+    #[test]
+    fn conformance_inferred_closure_only_underdetermined_and_seed_swapped() {
+        let seed = feature_closure_seed();
+        let observed = observed_contact_projection_plan(&seed).unwrap();
+        assert!(!observed.is_empty());
+        // Observed geometry is a pure function of observed seed p-sets: a
+        // different source digest / inferred-room set cannot alter it.
+        let mut different_seed = seed.clone();
+        different_seed.source_digest[0] ^= 0x5a;
+        different_seed.rooms[0].weight = 0.2;
+        different_seed.rooms[0].opening_share = 0.45;
+        let observed_other = observed_contact_projection_plan(&different_seed).unwrap();
+        assert_eq!(observed, observed_other, "observed geometry is seed-invariant");
+
+        let options = UnfoldOptions {
+            observed_projection: false,
+            ..default_options()
+        };
+        let origin = [-1.0, -1.0, -1.0];
+        let high = [8.0, 4.0, 8.0];
+        let frame = derive_seed_frame(&seed, options, origin, high);
+        let inferred_a = inferred_surface_closure(&seed, options, &frame);
+        let inferred_b = inferred_surface_closure(&seed, options, &frame);
+        assert_eq!(inferred_a, inferred_b, "unobserved closure is deterministic");
+        assert!(!inferred_a.is_empty());
+        assert!(inferred_a.iter().all(|quad| {
+            quad.provenance.origin == Origin::Inferred
+                && quad.provenance.producer == ProducerRelation::InferredClosure
+                && quad.provenance.validate().is_ok()
+        }));
+        let swapped = inferred_surface_closure(&different_seed, options, &frame);
+        assert_ne!(inferred_a, swapped, "video/seed swap changes inferred world");
+
+        // Production-plan primitive provenance is explicit on every quad and
+        // triangle (no missing or grammar provenance).
+        let plan = architecture_plan(&seed, UnfoldOptions::default(), origin, high, 1);
+        assert!(plan.quads.iter().all(|q| q.provenance.validate().is_ok()));
+        assert!(plan.quads.iter().all(|q| {
+            q.provenance.producer != ProducerRelation::TemplateGrammar
+        }));
+        let triangles = triangulate_quads(&plan.quads);
+        assert!(triangles.iter().all(|t| t.provenance.validate().is_ok()));
     }
 
     #[test]
